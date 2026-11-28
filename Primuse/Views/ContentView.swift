@@ -1382,8 +1382,8 @@ struct LibraryReadyContent<Content: View>: View {
         switch section {
         case .radio, .podcasts, .spokenWord: .always
         // 专辑页、歌曲页读曲库目录,还读整库数组的那几种自己占用(6c 单元 4 U4a、U5);MV 页、收藏页(U8b)、艺术家页(U4b)、
-        // 流派页、环境音页(U6a)、统计页与目录页(U6b)、歌单页(U9b,与 Mac 的歌单总览是同一个页面)同。
-        case .albums, .songs, .musicVideos, .favorites, .artists, .genres, .ambient, .statistics, .folders, .playlists: .catalog
+        // 流派页、环境音页(U6a)、统计页与目录页(U6b)、歌单页(U9b,与 Mac 的歌单总览是同一个页面)、发行日期页(U10)同。
+        case .albums, .songs, .musicVideos, .favorites, .artists, .genres, .ambient, .statistics, .folders, .playlists, .releaseDate: .catalog
         default: .legacy
         }
     }
@@ -2169,7 +2169,7 @@ struct ContentView: View {
         case .libraryRadio:
             librarySubpane(title: "radio_title", startupSection: .radio) { RadioStationsView() }
         case .libraryReleaseDate:
-            librarySubpane(title: "library_release_date_title") { ReleaseDateLibraryView() }
+            librarySubpane(title: "library_release_date_title", startupSection: .releaseDate) { ReleaseDatePage() }
         case .libraryPodcasts:
             librarySubpane(title: "listening_space_podcast", startupSection: .podcasts) { PodcastLibraryView() }
         case .libraryAmbient:

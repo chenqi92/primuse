@@ -1020,10 +1020,10 @@ struct SourcesContentView: View {
             // 本机导入的源算的是导入进来的歌本身。
             var sizes: [String: Int64] = [:]
             for source in sources {
-                let size = await sourceManager.sourceStorageUsage(
+                guard let size = await SourcePageCatalog.storageUsage(
                     sourceID: source.id,
-                    songs: library.visibleSongs(forSourceID: source.id)
-                ).totalBytes
+                    library: library, sourceManager: sourceManager // 模型不在内存里时从目录对离线下载;答不了就整轮不更新(U10)
+                )?.totalBytes else { return }
                 if Task.isCancelled { return }
                 sizes[source.id] = size
             }

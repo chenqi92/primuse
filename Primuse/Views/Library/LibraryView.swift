@@ -2293,7 +2293,7 @@ struct LibraryView: View {
         case .statistics:
             ListeningStatsScreen()
         case .releaseDate:
-            ReleaseDateLibraryView()
+            ReleaseDatePage()
         case .recommendations:
             AIRecommendationLibraryView()
         case .songs:

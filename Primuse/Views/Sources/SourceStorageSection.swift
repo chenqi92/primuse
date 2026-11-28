@@ -16,10 +16,10 @@ final class SourceStorageUsageModel {
     }
 
     func reload(sourceManager: SourceManager, library: MusicLibrary) async {
-        let measured = await sourceManager.sourceStorageUsage(
-            sourceID: sourceID,
-            songs: library.visibleSongs(forSourceID: sourceID)
-        )
+        // 模型不在内存里时离线下载从曲库目录对(U10);目录答不了就不量,留着上一份。
+        guard let measured = await SourcePageCatalog.storageUsage(
+            sourceID: sourceID, library: library, sourceManager: sourceManager
+        ) else { return }
         if measured != usage { usage = measured }
     }
 

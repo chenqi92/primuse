@@ -327,9 +327,9 @@ struct SourceFolderPage: View {
             model.refresh(library: library, countsFolders: countsFolders)
         }
         .navigationDestination(item: $openedFolder) { child in
-            SourceFolderPage(source: current, location: child, model: model, actions: actions)
+            SourceFolderPage(source: current, location: child, model: model, actions: actions).songModelPage(keepsInputOnRelease: true)
         }
-        .navigationDestination(isPresented: $showsMetadata) { SourceMetadataStatusView(source: current) }
+        .navigationDestination(isPresented: $showsMetadata) { SourceMetadataStatusView(source: current).songModelPage(keepsInputOnRelease: true) }
         .navigationDestination(isPresented: $showsLocalRemovals) { SourceLocalRemovalsView(source: current) }
         .sheet(isPresented: $showsHiddenPlaylists) { SourceHiddenPlaylistsView(source: current) }
         .sheet(item: $openedFile) { selection in

@@ -31,7 +31,11 @@ struct SourceDetailPage: View {
     var body: some View {
         let current = sourcesStore.source(id: source.id) ?? source
         if SourceFileBrowserPolicy.browsesFiles(current.type) {
+            // 文件页按这个源的整份歌建路径索引(哪些文件已入库、各目录几首),改名、删目录也按整份歌判断:还读整库数组。
+            // 歌曲模型不在内存里时盖着加载、替它占用,装回来再画;画过之后被放掉也挂着不拆(勾选中的扫描目录留着)。
+            // 推进去的各级目录页、元数据状态页同样(U10;iPhone 设置里的来源页与 Mac 的弹框是同一个页面)。
             SourceFilesRootPage(source: current, actions: actions, startsScopeEditing: startsScopeEditing)
+                .songModelPage(keepsInputOnRelease: true)
         } else if current.type == .appleMusic {
             AppleMusicSourcePage(source: current)
         } else {
@@ -440,7 +444,10 @@ struct SourceOverviewPage: View {
         .sourceDetailSheets(source: source, actions: actions, presented: $sheet)
         .sourceStorageUsage(storage, songCount: source.songCount)
         .pmToastHost(toasts)
-        .navigationDestination(isPresented: $showsMetadata) { SourceMetadataStatusView(source: source) }
+        // 元数据状态页的待补列表要整库对账,模型不在内存里时答不出(U10):自己占用,装回来再列。
+        .navigationDestination(isPresented: $showsMetadata) {
+            SourceMetadataStatusView(source: source).songModelPage(keepsInputOnRelease: true)
+        }
         .navigationDestination(isPresented: $showsLocalRemovals) { SourceLocalRemovalsView(source: source) }
         .navigationDestination(isPresented: $showsUsers) {
             if let adminAccess { ServerUsersPage(source: source, access: adminAccess) }
@@ -489,6 +496,13 @@ private struct SourceOverviewMetrics: View {
             )
         }
         .task(id: source.songCount) {
+            // 模型不在内存里:从曲库目录数(U10);目录答不了时留着上一份(没有就是「—」),不拿空数组数成 0。
+            guard library.isReady else {
+                if let fromCatalog = await SourcePageCatalog.albumAndArtistCounts(sourceID: source.id, library: library) {
+                    counts = fromCatalog
+                }
+                return
+            }
             let songs = library.visibleSongs(forSourceID: source.id)
             counts = await Task.detached(priority: .utility) {
                 (

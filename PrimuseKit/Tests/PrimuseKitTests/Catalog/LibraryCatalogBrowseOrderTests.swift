@@ -50,6 +50,41 @@ struct LibraryCatalogBrowseOrderTests {
         }
     }
 
+    /// U10:发行日期页的键(专辑先后)、一年一段的分段,以及由分段算出的年代、计数与分布图,与内存里
+    /// `ReleaseDateBrowseLayoutBuilder.layout` 对同一份专辑逐项一致(年份有没有、两位数、远古、明年、写成日期串)。
+    @Test("Release-date keys and outline match ReleaseDateBrowseLayoutBuilder", arguments: [UInt64(5), 17, 64])
+    func releaseDateOrder(seed: UInt64) throws {
+        var eras = Set<ReleaseDateBrowseLayout.Era>()
+        for disabled in [Set<String>(), ["src-nas", "src-webdav"]] {
+            let temporary = try Self.makeCatalog(seed: seed, count: 600, disabled: disabled)
+            let catalog = temporary.catalog
+            for visibleOnly in [true, false] {
+                let albums = try catalog.albums(keys: catalog.albumKeys(visibleOnly: visibleOnly).keys, visibleCounts: visibleOnly)
+                #expect(albums.count > 20, "seed \(seed): the fixture needs a real album wall")
+                let expected = ReleaseDateBrowseLayoutBuilder.layout(
+                    albums: albums, currentYear: Self.currentYear, unknownArtistName: Self.unknownArtist
+                )
+                let actual = try catalog.releaseDateBrowseKeys(
+                    unknownArtistName: Self.unknownArtist, currentYear: Self.currentYear, visibleOnly: visibleOnly
+                )
+                let actualIDs = try catalog.albums(keys: actual.keys, visibleCounts: visibleOnly).map(\.id)
+                let outline = ReleaseDateBrowseOutline(sections: actual.sections, currentYear: Self.currentYear)
+                let context = "seed \(seed) disabled \(disabled.sorted()) visibleOnly \(visibleOnly)"
+                #expect(actualIDs == expected.decades.flatMap { $0.years.flatMap { $0.albums.map(\.id) } }, "\(context): order")
+                #expect(outline.decades.map(\.era) == expected.decades.map(\.era), "\(context): eras")
+                #expect(outline.decades.map { $0.years.map(\.year) } == expected.decades.map { $0.years.map(\.year) },
+                        "\(context): years")
+                #expect(outline.decades.map { $0.years.map(\.range.count) }
+                        == expected.decades.map { $0.years.map(\.albums.count) }, "\(context): year counts")
+                #expect(outline.decades.map(\.albumCount) == expected.decades.map(\.albumCount), "\(context): decade counts")
+                #expect(outline.chartBars == expected.chartBars, "\(context): chart")
+                #expect(outline.albumCount == expected.albumCount, "\(context): total")
+                eras.formUnion(expected.decades.map(\.era))
+            }
+        }
+        #expect(eras.contains(.unknown) && eras.contains(.earlier), "seed \(seed): the fixture has unknown and earlier years")
+    }
+
     @Test("Artist wall order and sections match LibraryArtistBrowseLayoutBuilder", arguments: [UInt64(3), 11, 99])
     func artistOrder(seed: UInt64) throws {
         for disabled in [Set<String>(), ["src-smb"]] {

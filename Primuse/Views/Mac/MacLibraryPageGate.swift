@@ -51,6 +51,13 @@ extension MacRoute {
     }
 }
 
+extension MacTool {
+    /// 「工具」弹框是哪种页:设备互传还读整库数组(`.transferTool`),其余三个读目录或不读曲库(`.tool`,U10)。
+    var pageKind: MacPageKind {
+        self == .deviceTransfer ? .transferTool : .tool
+    }
+}
+
 /// 一页在等歌曲模型装回来:只铺底色,慢的时候(半秒后)再亮出进度与一句话,同主窗口的启动占位。
 struct MacLibraryPageLoading: View {
     @State private var showsProgress = false

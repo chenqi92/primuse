@@ -453,7 +453,10 @@ struct OfflineDownloadsView: View {
         if let fromCatalog = await sourceManager.catalogOfflineDownloadItems(sourceID: sourceID) {
             loaded = fromCatalog
         } else {
-            let songs = sourceID.map { id in library.songs.filter { $0.sourceID == id } } ?? library.songs
+            // 目录给不了时整库数组可能是空的(模型不在内存里):先装回来;装不回来不刷新,留着上一份(U10)。
+            guard let songs = await SongModelArrayRead.read(library, {
+                sourceID.map { id in library.songs.filter { $0.sourceID == id } } ?? library.songs
+            }) else { return }
             loaded = await sourceManager.offlineDownloadItems(in: songs)
         }
         guard !Task.isCancelled else { return }

@@ -352,7 +352,7 @@ enum SmartPlaylistEngine {
     }
 
     /// 规则编辑器的实时预览。曲库目录可读时在主线程外流式匹配目录(同 `evaluatePreview` 的算法:
-    /// 随机排序洗牌后截断,封面取最前面四首),否则照旧把内存里的候选交给 `evaluatePreview`。
+    /// 随机排序洗牌后截断,封面取最前面四首),否则照旧把内存里的候选交给 `evaluatePreview`(U10:模型不在内存里时先占用、装回来再交,不拿空数组算成 0 首)。
     static func preview(
         for smart: SmartPlaylist,
         in library: MusicLibrary,
@@ -391,7 +391,7 @@ enum SmartPlaylistEngine {
                 plog("🎯 SmartPlaylist preview catalog match failed (\(error)); using the in-memory library")
             }
         }
-        let songs = candidateSongs(in: library)
+        let songs = await library.isReady ? candidateSongs(in: library) : library.withSongModel(.userAction) { candidateSongs(in: library) }
         return await Task.detached(priority: .userInitiated) {
             evaluatePreview(songs: songs, plan: plan)
         }.value

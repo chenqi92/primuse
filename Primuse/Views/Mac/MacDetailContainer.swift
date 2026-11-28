@@ -154,7 +154,7 @@ struct MacDetailContainer: View {
             case .statistics:
                 ListeningStatsScreen(model: listeningStatsModel)
             case .releaseDate:
-                ReleaseDateLibraryView()
+                ReleaseDatePage()
             case .recommendations:
                 AIRecommendationLibraryView()
             case .songs:

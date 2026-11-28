@@ -28,42 +28,16 @@ extension LibraryCatalog {
         currentYear: Int,
         visibleOnly: Bool = true
     ) throws -> LibraryCatalogBrowseKeys? {
-        // 与内存的比较链一一对应:键比的是首字母桶再比折叠后的文本,BLOB 按字节比正是这个顺序。
-        let orderSQL: String
-        switch order {
-        case .title: orderSQL = "a.titleKey, artistSort, a.id"
-        case .artist: orderSQL = "artistSort, a.artistName, yearLast, a.titleKey, a.id"
-        case .year: orderSQL = "releaseYear DESC, artistSort, a.titleKey, a.id"
-        case .recentlyAdded, .liked: return nil
-        }
-        let trailing = LibraryCatalogDerivedFields.keyData(LibraryCollationPolicy.trailingKey)
+        guard let orderSQL = Self.albumBrowseOrderSQL(order) else { return nil }
         return try reader.read { db in
-            let revision = try Self.revision(in: db)
-            let splitsLibrary = try Self.visibleSplitsLibrary(in: db)
-            let filter = visibleOnly && splitsLibrary
-                ? """
-                  WHERE a.key IN (SELECT albumKey FROM albumSourceStat
-                      WHERE kind = 0 AND sourceKey IN (\(Self.enabledSourcesSQL)))
-                  """
-                : ""
-            // 没有艺术家名(键里只有首字母桶那一个字节)或是占位名的,按艺术家比时排在最后。
-            let cursor = try Row.fetchCursor(db, sql: """
-                SELECT a.key, a.titleKey,
-                       CASE WHEN length(a.artistKey) <= 1 OR a.artistName = ? THEN ? ELSE a.artistKey END AS artistSort,
-                       CASE WHEN a.year > 0 THEN a.year ELSE \(Int64.max) END AS yearLast,
-                       CASE WHEN a.year >= ? AND a.year <= ? THEN a.year ELSE NULL END AS releaseYear
-                FROM album a \(filter)
-                ORDER BY \(orderSQL)
-                """, arguments: [
-                    unknownArtistName, trailing,
-                    ReleaseDateBrowseLayoutBuilder.earliestPlausibleYear, currentYear + 1,
-                ])
             var keys = ContiguousArray<Int32>()
             var buckets: [Int] = []
             var years: [Int?] = []
-            while let row = try cursor.next() {
-                let key: Int64 = row[0]
-                keys.append(try Self.rowid32(key))
+            let revision = try Self.forEachAlbumBrowseRow(
+                orderSQL: orderSQL, unknownArtistName: unknownArtistName, currentYear: currentYear,
+                visibleOnly: visibleOnly, in: db
+            ) { key, row in
+                keys.append(key)
                 switch order {
                 case .title: buckets.append(Self.bucketIndex(of: row[1]))
                 case .artist: buckets.append(Self.bucketIndex(of: row[2]))
@@ -77,6 +51,55 @@ extension LibraryCatalog {
                 : LibraryBrowseLayout<Album>.sections(bucketIndices: buckets)
             return LibraryCatalogBrowseKeys(keys: keys, sections: sections, revision: revision)
         }
+    }
+
+    /// 专辑墙三种排法的 `ORDER BY`;`.recentlyAdded`、`.liked` 不在这里排,为 nil。
+    static func albumBrowseOrderSQL(_ order: LibraryAlbumBrowseOrder) -> String? {
+        // 与内存的比较链一一对应:键比的是首字母桶再比折叠后的文本,BLOB 按字节比正是这个顺序。
+        switch order {
+        case .title: "a.titleKey, artistSort, a.id"
+        case .artist: "artistSort, a.artistName, yearLast, a.titleKey, a.id"
+        case .year: "releaseYear DESC, artistSort, a.titleKey, a.id"
+        case .recentlyAdded, .liked: nil
+        }
+    }
+
+    /// 按 `orderSQL` 走一遍专辑墙的专辑(专辑墙与发行日期页共用这一条语句),每行交出键与这几列:
+    /// 1 `titleKey`、2 `artistSort`、3 `yearLast`、4 `releaseYear`(像样的发行年份,不像样为 NULL)。返回目录修订号。
+    static func forEachAlbumBrowseRow(
+        orderSQL: String,
+        unknownArtistName: String?,
+        currentYear: Int,
+        visibleOnly: Bool,
+        in db: Database,
+        _ body: (Int32, Row) throws -> Void
+    ) throws -> Int64 {
+        let trailing = LibraryCatalogDerivedFields.keyData(LibraryCollationPolicy.trailingKey)
+        let revision = try Self.revision(in: db)
+        let splitsLibrary = try Self.visibleSplitsLibrary(in: db)
+        let filter = visibleOnly && splitsLibrary
+            ? """
+              WHERE a.key IN (SELECT albumKey FROM albumSourceStat
+                  WHERE kind = 0 AND sourceKey IN (\(Self.enabledSourcesSQL)))
+              """
+            : ""
+        // 没有艺术家名(键里只有首字母桶那一个字节)或是占位名的,按艺术家比时排在最后。
+        let cursor = try Row.fetchCursor(db, sql: """
+            SELECT a.key, a.titleKey,
+                   CASE WHEN length(a.artistKey) <= 1 OR a.artistName = ? THEN ? ELSE a.artistKey END AS artistSort,
+                   CASE WHEN a.year > 0 THEN a.year ELSE \(Int64.max) END AS yearLast,
+                   CASE WHEN a.year >= ? AND a.year <= ? THEN a.year ELSE NULL END AS releaseYear
+            FROM album a \(filter)
+            ORDER BY \(orderSQL)
+            """, arguments: [
+                unknownArtistName, trailing,
+                ReleaseDateBrowseLayoutBuilder.earliestPlausibleYear, currentYear + 1,
+            ])
+        while let row = try cursor.next() {
+            let key: Int64 = row[0]
+            try body(try Self.rowid32(key), row)
+        }
+        return revision
     }
 
     /// 艺人墙:按名字读音排序并分段,`unknownArtistName` 和没有名字的放最后(对应 `visibleArtists`)。

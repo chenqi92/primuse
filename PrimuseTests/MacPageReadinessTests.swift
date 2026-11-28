@@ -40,12 +40,16 @@ final class MacPageReadinessTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(MacPageKind.smartPlaylist.readiness, .catalog, "U6a: rule playlists match on the catalog")
         XCTAssertEqual(MacPageKind.smartPlaylistDetail.readiness, .catalog)
         XCTAssertEqual(MacPageKind.listeningStats.readiness, .catalog, "U6b")
-        let legacySections: [LibrarySection] = [.releaseDate, .recommendations]
+        XCTAssertEqual(MacPageKind.section(.releaseDate).readiness, .catalog, "U10")
+        for page in [MacPageKind.sources, .source, .tool, .smartPlaylistEditor] {
+            XCTAssertEqual(page.readiness, .catalog, "U10: \(page)")
+        }
+        let legacySections: [LibrarySection] = [.recommendations]
         for section in legacySections {
             XCTAssertEqual(MacPageKind.section(section).readiness, .legacy, "\(section)")
         }
         let legacyPages: [MacPageKind] = [
-            .sources, .source, .tool, .recommendationsPanel, .smartPlaylistEditor,
+            .transferTool, .recommendationsPanel,
         ]
         for page in legacyPages {
             XCTAssertEqual(page.readiness, .legacy, "\(page)")
@@ -64,7 +68,7 @@ final class MacPageReadinessTests: LibraryReleasedTwinTestCase {
     }
 
     /// 模型真放掉之后:首页、歌单、歌曲这些读目录的页直接画,不占用、不装、不读整库数组;还读数组的页
-    /// (这里拿发行年代页)显示加载并占用 `.legacyPage`,装回来就画,页面消失就放手。
+    /// (这里拿设备互传,U10 之前是发行年代页)显示加载并占用 `.legacyPage`,装回来就画,页面消失就放手。
     func testPagesAfterTheSongModelWasReleased() async throws {
         let (library, _) = try makeLaunchedTwin("mac-pages-released", songs: Self.fixture(prefix: "mac-pages-released"))
         await assertShadowMatches(library, "fixture")
@@ -118,7 +122,7 @@ final class MacPageReadinessTests: LibraryReleasedTwinTestCase {
         file: StaticString = #filePath, line: UInt = #line
     ) async throws {
         for kind in [MacPageKind.home, .playlist, .section(.playlists), .section(.songs), .section(.genres), .section(.ambient),
-                     .smartPlaylistDetail, .section(.radio)] {
+                     .smartPlaylistDetail, .section(.radio), .section(.releaseDate), .sources, .source, .tool, .smartPlaylistEditor] {
             XCTAssertTrue(MacPageKind.showsContent(kind.readiness, isUsable: library.isUsable, isReady: library.isReady),
                           "\(state): \(kind) shows at once", file: file, line: line)
             let page = SongModelPageHold()
@@ -128,12 +132,12 @@ final class MacPageReadinessTests: LibraryReleasedTwinTestCase {
         try await Task.sleep(for: .milliseconds(100))
         assertNoLoadAndNoArrayRead(library, since: before, "\(state): converted pages", file: file, line: line)
 
-        let legacy = MacPageKind.section(.releaseDate)
+        let legacy = MacPageKind.transferTool
         XCTAssertFalse(MacPageKind.showsContent(legacy.readiness, isUsable: library.isUsable, isReady: library.isReady),
-                       "\(state): the release-date page shows loading", file: file, line: line)
+                       "\(state): the transfer tool shows loading", file: file, line: line)
         let page = SongModelPageHold()
         page.update(library: library, needsArrays: legacy.readiness == .legacy, isVisible: true, isActive: true)
-        XCTAssertTrue(page.isHolding, "\(state): the release-date page holds", file: file, line: line)
+        XCTAssertTrue(page.isHolding, "\(state): the transfer tool holds", file: file, line: line)
         try await waitUntilReady(library)
         XCTAssertTrue(library.isReady, "\(state): the hold brought the model", file: file, line: line)
         XCTAssertTrue(MacPageKind.showsContent(legacy.readiness, isUsable: library.isUsable, isReady: library.isReady),

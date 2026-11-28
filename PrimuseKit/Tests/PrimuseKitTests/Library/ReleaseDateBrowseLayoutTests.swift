@@ -128,6 +128,75 @@ struct ReleaseDateBrowseLayoutTests {
         #expect(none.albumCount == 0)
     }
 
+    /// U10:目录那一侧只给按艺术家排好的键与各自的像样年份;`releaseDateOrder` 重排、`ReleaseDateBrowseOutline` 分组之后,
+    /// 专辑先后、年代、年份、计数与分布图都与 `layout` 一样(随机曲库:同年同艺术家、同音不同字、没有年份、两位数年份、
+    /// 「更早」、明年、写成日期串、占位艺术家)。
+    @Test("The outline over the artist order matches the layout", arguments: [UInt64(1), 9, 23, 77])
+    func outlineMatchesLayout(seed: UInt64) {
+        var state = seed &* 0x9E37_79B9_7F4A_7C15 | 1
+        func next(_ bound: Int) -> Int {
+            state ^= state << 13
+            state ^= state >> 7
+            state ^= state << 17
+            return Int(state % UInt64(bound))
+        }
+        let artists = ["Adele", "adele", "周杰伦", "Blur", "Unknown Artist", "", "Beyond", "北京", "Ａｄｅｌｅ"]
+        let years: [Int?] = [nil, 0, 87, 999, 1000, 1685, 1959, 1960, 1969, 1994, 2003, 2003, 2015, 2026, 2027, 2028, 20150101]
+        for count in [0, 1, 7, 160] {
+            let albums = (0..<count).map { index in
+                album("a\(index)-\(next(5))", "T\(next(9))", artists[next(artists.count)], years[next(years.count)])
+            }
+            let expected = ReleaseDateBrowseLayoutBuilder.layout(
+                albums: albums, currentYear: currentYear, unknownArtistName: "Unknown Artist"
+            )
+            let artistOrdered = LibraryAlbumBrowseLayoutBuilder.layout(
+                albums: albums, order: .artist, unknownArtistName: "Unknown Artist"
+            ).items
+            let order = ReleaseDateBrowseLayoutBuilder.releaseDateOrder(
+                plausibleYears: artistOrdered.map { ReleaseDateBrowseLayoutBuilder.plausibleYear($0.year, currentYear: currentYear) }
+            )
+            let ordered = order.positions.map { artistOrdered[$0] }
+            let outline = ReleaseDateBrowseOutline(sections: order.sections, currentYear: currentYear)
+            let context = "seed \(seed) count \(count)"
+            assertOutline(outline, ordered: ordered, equals: expected, context)
+
+            // 「在本页里找」:目录那一侧筛掉一部分键再重切分段,与 `filtered` 一样(分布图在找的时候不显示,不比)。
+            func isKept(_ album: Album) -> Bool { album.artistName?.lowercased() == "adele" || album.year == 2003 }
+            let kept = ordered.indices.filter { isKept(ordered[$0]) }
+            let filteredOutline = ReleaseDateBrowseOutline(
+                sections: LibraryBrowseLayout<Album>.sections(order.sections, keeping: kept), currentYear: currentYear
+            )
+            let filteredExpected = expected.filtered(isKept)
+            #expect(filteredOutline.decades.map(\.era) == filteredExpected.decades.map(\.era), "\(context): find eras")
+            #expect(filteredOutline.decades.map(\.albumCount) == filteredExpected.decades.map(\.albumCount),
+                    "\(context): find counts")
+            #expect(filteredOutline.decades.map { $0.years.map(\.year) } == filteredExpected.decades.map { $0.years.map(\.year) },
+                    "\(context): find years")
+            #expect(kept.map { ordered[$0].id } == filteredExpected.decades.flatMap { $0.years.flatMap { $0.albums.map(\.id) } },
+                    "\(context): find order")
+            #expect(filteredOutline.albumCount == filteredExpected.albumCount, "\(context): find total")
+        }
+        #expect(ReleaseDateBrowseOutline.empty.decades.isEmpty)
+        let notYears = [LibraryBrowseSection(bucket: "A", range: 0..<2)]
+        #expect(ReleaseDateBrowseOutline(sections: notYears, currentYear: currentYear).albumCount == 0,
+                "a section name that is not a year gives an empty outline")
+    }
+
+    private func assertOutline(
+        _ outline: ReleaseDateBrowseOutline, ordered: [Album], equals expected: ReleaseDateBrowseLayout, _ context: String
+    ) {
+        let expectedIDs = expected.decades.flatMap { $0.years.flatMap { $0.albums.map(\.id) } }
+        #expect(ordered.map(\.id) == expectedIDs, "\(context): order")
+        #expect(outline.decades.map(\.era) == expected.decades.map(\.era), "\(context): eras")
+        #expect(outline.decades.map(\.albumCount) == expected.decades.map(\.albumCount), "\(context): decade counts")
+        #expect(outline.decades.map { $0.years.map(\.year) } == expected.decades.map { $0.years.map(\.year) }, "\(context): years")
+        #expect(outline.decades.flatMap { $0.years.map(\.id) } == expected.decades.flatMap { $0.years.map(\.id) }, "\(context): ids")
+        #expect(outline.decades.flatMap { $0.years.map { $0.range.map { ordered[$0].id } } }
+                == expected.decades.flatMap { $0.years.map { $0.albums.map(\.id) } }, "\(context): albums per year")
+        #expect(outline.chartBars == expected.chartBars, "\(context): chart")
+        #expect(outline.albumCount == expected.albumCount, "\(context): total")
+    }
+
     private func album(_ id: String, _ title: String, _ artist: String, _ year: Int?) -> Album {
         Album(id: id, title: title, artistName: artist, year: year)
     }

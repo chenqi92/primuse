@@ -24,8 +24,10 @@ enum MacPageKind: Hashable, Sendable {
     case searchCollection
     case appleMusicArtist
     case spokenWordBook
-    /// 标题栏「工具」里的弹框(缓存同步、设备互传、歌词转换、重复歌曲)。
+    /// 标题栏「工具」里的弹框:缓存同步、歌词转换、重复歌曲。
     case tool
+    /// 「工具」里的设备互传(发送那一侧按源列出整库的歌,U10 单列出来)。
+    case transferTool
     /// 右侧的智能推荐面板。
     case recommendationsPanel
     /// 新建智能歌单、AI 歌单的编辑器。
@@ -62,7 +64,24 @@ extension MacPageKind {
         case .search, .searchCollection:
             // 搜索的歌、专辑、艺人、有声与环境音从目录答;智能搜索、超大范围的搜索自己占用(U7)。
             .catalog
-        case .sources, .source, .tool, .recommendationsPanel, .smartPlaylistEditor:
+        case .sources, .source:
+            // 音乐源页:卡片上的歌数、扫描状态与进度、上次扫描、错误都是源与扫描的小状态;点进去的文件页、
+            // 元数据状态页答不了时各自占用。单个源那一页是歌曲页按源列(`SongListView(sourceID:)`,读目录,
+            // 目录给不出的那几种自己占用)(U10)。
+            .catalog
+        case .tool:
+            // 歌词转换不读曲库;重复歌曲在目录上找(读不了时自己装回模型),清理前按目录(或装回的模型)再核一遍;
+            // 缓存同步的清单从目录读,答不了时服务自己占用(U10)。
+            .catalog
+        case .smartPlaylistEditor:
+            // 规则编辑器:候选值是格式、音乐源与歌单(小状态),右侧的预览在目录上匹配(同规则歌单),目录答不了时
+            // 留着上一份预览;AI 歌单编辑器只在生成时从整库挑歌,生成自己占着模型(UB),其余按 id 取(U10)。
+            .catalog
+        case .transferTool:
+            // 设备互传:发送一侧按源列出整库的歌(`visibleSongs(forSourceID:)`),收完重扫后按歌词文件找歌读整库:
+            // 还要数组,装回模型再画(U10 记在「默认打开之前要修」)。
+            .legacy
+        case .recommendationsPanel:
             .legacy
         }
     }
@@ -87,7 +106,10 @@ extension MacPageKind {
         case .genres, .ambient, .statistics, .folders:
             // 流派、环境音(U6a);统计、目录页(U6b:目录索引按目录建)。
             .catalog
-        case .releaseDate, .recommendations:
+        case .releaseDate:
+            // 发行日期页从目录按同样的年代、年份与先后列,专辑按页取;目录答不了时自己占用(U10)。
+            .catalog
+        case .recommendations:
             .legacy
         }
     }

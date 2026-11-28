@@ -239,7 +239,9 @@ extension DuplicateCleanupService {
                 plog("Duplicate cleanup catalog copy lookup failed; using the in-memory library: \(error.localizedDescription)")
             }
         }
-        return DuplicateDetector.copies(of: song, in: library.songs)
+        // 目录给不了时整库数组是空的(模型不在内存里),不是「没有别的副本」:先装回来;装不回来不认副本,什么都不删(U10)。
+        guard let songs = await SongModelArrayRead.read(library, { library.songs }) else { return [] }
+        return DuplicateDetector.copies(of: song, in: songs)
     }
 
     /// 此刻整个资料库(含停用源)的重复分组,同 `DuplicateDetector.detect(in: library.songs)`。
@@ -252,7 +254,9 @@ extension DuplicateCleanupService {
                 plog("Duplicate cleanup catalog scan failed; using the in-memory library: \(error.localizedDescription)")
             }
         }
-        return DuplicateDetector.detect(in: library.songs)
+        // 同上:装不回来时没有分组,一首都不删(U10)。
+        guard let songs = await SongModelArrayRead.read(library, { library.songs }) else { return [] }
+        return DuplicateDetector.detect(in: songs)
     }
 
     /// 串行删除 songs (按源端逐首)。已有任务进行中时忽略再次触发。

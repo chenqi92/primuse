@@ -503,7 +503,7 @@ struct SmartPlaylistEditorView: View {
             limit: Int(limitText.trimmingCharacters(in: .whitespaces)),
             collectionRevision: library.visibleSongCollectionRevision,
             replacementToken: library.songReplacementToken,
-            librarySongs: library.songMutationGenerationForMaintenance,
+            librarySongs: SmartPlaylistPreviewRevision.librarySongs(library),
             playlists: usesPlaylists ? library.playlistContentVersion : nil,
             historyVersion: usesPlayStats ? PlayHistoryStore.shared.playCountsVersion : nil,
             artistNameConfiguration: library.artistNameConfiguration,

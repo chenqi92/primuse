@@ -279,7 +279,7 @@ struct ReleaseDateLibraryView: View {
 
 /// 年代分布:一根柱子一个年代,柱高是专辑数。Canvas 一次画完,不做动画;柱子下面的
 /// 年代标签是按钮,点了跳到那个年代。
-private struct ReleaseDateDistributionChart: View {
+struct ReleaseDateDistributionChart: View {
     let bars: [ReleaseDateBrowseLayout.ChartBar]
     let albumCount: Int
     let title: (ReleaseDateBrowseLayout.Era) -> String

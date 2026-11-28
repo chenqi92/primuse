@@ -460,7 +460,7 @@ struct MacContentView: View {
             MacListeningStatsSheet(model: listeningStatsModel).macLibraryPage(.listeningStats)
         }
         .sheet(item: $activeTool) { tool in
-            toolSheet(tool).macLibraryPage(.tool)
+            toolSheet(tool).macLibraryPage(tool.pageKind)
         }
         .sheet(item: $lyricsTranscriptionEditorTargetSong) { song in
             LyricsEditorSheet(song: song, autoStartsAudioTranscription: true) { updated in
