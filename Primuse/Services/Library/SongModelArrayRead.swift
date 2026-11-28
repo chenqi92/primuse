@@ -34,9 +34,12 @@ enum SongModelArrayRead {
 
     /// 拿一个 `.userAction` 占用(日志里分得清是一个操作、不是一个页面),等模型在内存里(模型本来就在时也登记,
     /// 用完 `end()`);`timeout` 内没等到(或任务取消)时撤掉占用,nil。给一段跨几个等待的操作用(AI 歌单的生成)。
-    static func hold(_ library: MusicLibrary, timeout: Duration = defaultTimeout) async -> MusicLibrary.SongModelHold? {
+    /// 车机上的操作记成 `.carPlay`(`reason`)。
+    static func hold(
+        _ library: MusicLibrary, reason: MusicLibrary.SongModelHoldReason = .userAction, timeout: Duration = defaultTimeout
+    ) async -> MusicLibrary.SongModelHold? {
         // 占用放在自己的任务里,超时就取消它:`holdSongModel` 被取消时撤掉这次占用、不再等。
-        let acquisition = Task { @MainActor in await library.holdSongModel(.userAction) }
+        let acquisition = Task { @MainActor in await library.holdSongModel(reason) }
         let timer = Task { @MainActor in
             try? await Task.sleep(for: timeout)
             guard !Task.isCancelled else { return }

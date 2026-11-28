@@ -106,28 +106,37 @@ final class HomeHeroRecommendationModel {
             }
         }
 
-        // 6c(Q1):重新挑要整份音乐的特征;歌曲模型不在内存里时不挑,手上这一组(或上面按 id 还原的)留着,
-        // 等模型装好再按今天的挑。
-        guard library.isReady else { return }
+        // 6c(Q1)、R1:重新挑要整份音乐的特征。歌曲模型不在内存里时在曲库目录建的特征表上挑(与装着模型时同样的候选);
+        // 目录答不了时不挑,手上这一组(或上面按 id 还原的)留着,不记成空的,下一次再挑。
+        guard library.isReady || library.isUsable else { return }
         isLoading = true
         defer { if operation == generation { isLoading = false } }
         let round = force && saved?.day == day ? (saved?.round ?? 0) + 1 : 0
-        let snapshot = MusicDiscoveryEngine.recommendationSnapshot(in: library, now: now)
         let previousSongs = Set(saved?.songIDs ?? [])
         let previousAlbums = Set(saved?.albumIDs ?? [])
         let theme = self.theme
-        let worker = Task.detached(priority: .utility) {
-            let input = snapshot.makeInput()
-            let ranked = MusicDiscoveryEngine.dailyRecommendations(
-                from: input, limit: HomeHeroRecommendationPolicy.rankedSongLimit, isCancelled: { Task.isCancelled }
-            )
-            return HomeHeroRecommendationPolicy.songCandidates(
-                ranked: ranked.map(\.song), librarySongs: input.songs, excludedSongIDs: input.excludedSongIDs,
-                theme: theme, minimumCount: configuration.songCount, day: day, round: round,
-                previous: previousSongs, isCancelled: { Task.isCancelled }
-            )
+        let candidates: [Song]
+        if library.isReady {
+            let snapshot = MusicDiscoveryEngine.recommendationSnapshot(in: library, now: now)
+            let worker = Task.detached(priority: .utility) {
+                let input = snapshot.makeInput()
+                let ranked = MusicDiscoveryEngine.dailyRecommendations(
+                    from: input, limit: HomeHeroRecommendationPolicy.rankedSongLimit, isCancelled: { Task.isCancelled }
+                )
+                return HomeHeroRecommendationPolicy.songCandidates(
+                    ranked: ranked.map(\.song), librarySongs: input.songs, excludedSongIDs: input.excludedSongIDs,
+                    theme: theme, minimumCount: configuration.songCount, day: day, round: round,
+                    previous: previousSongs, isCancelled: { Task.isCancelled }
+                )
+            }
+            candidates = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+        } else {
+            guard let picked = await MusicDiscoveryEngine.catalogHeroSongCandidates(
+                in: library, rankedLimit: HomeHeroRecommendationPolicy.rankedSongLimit, theme: theme,
+                minimumCount: configuration.songCount, day: day, round: round, previous: previousSongs, now: now
+            ) else { return }
+            candidates = picked
         }
-        let candidates = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
         guard operation == generation, !Task.isCancelled else { return }
         var seenAlbums = Set<String>()
         let availableAlbums = candidates.compactMap { song -> Album? in

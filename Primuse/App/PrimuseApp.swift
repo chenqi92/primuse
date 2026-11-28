@@ -3824,8 +3824,8 @@ private struct DebugListeningFeatureAutomation: ViewModifier {
                     guard !Task.isCancelled else { return }
                     guard let song = services.playerService.currentSong else { continue }
                     try? await Task.sleep(for: .seconds(4))
-                    let related = MusicDiscoveryEngine.similarSongs(to: song, in: services.musicLibrary, limit: 6)
-                        .map(\.song)
+                    let related = (await MusicDiscoveryEngine.similarSongsAnswer(
+                        to: song, in: services.musicLibrary, limit: 6, fallback: .unanswered) ?? []).map(\.song)
                     plog("🧪 Debug: present nudge \(kind.rawValue) for '\(song.title)'")
                     SmartNudgeCenter.shared.debugPresent(kind, song: song, songs: related)
                     return

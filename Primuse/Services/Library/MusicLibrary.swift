@@ -2478,41 +2478,9 @@ enum MusicDiscoveryEngine {
         /// Songs the listener disliked (#193): never recommended, never a seed.
         var excludedSongIDs: Set<String> = []
 
+        /// 做法在 `makeInput(rows:)`(歌曲模型不在内存里时种子在目录建的特征表里认)。
         func makeInput() -> RecommendationInput {
-            func entries(in range: PlayHistoryStore.Range) -> [PlayHistoryStore.Entry] {
-                let cutoff = range.startDate(now: now)
-                return historyEntries.filter { $0.playedAt.timeIntervalSinceReferenceDate >= cutoff.timeIntervalSinceReferenceDate && $0.playedAt.timeIntervalSinceReferenceDate <= now.timeIntervalSinceReferenceDate }
-            }
-            let monthEntries = entries(in: .month)
-            // 种子不必先认同一首歌（几处在主线程上取），两份各当一个种子也无妨。
-            let topSongs = PlayHistoryStore.rankedItems(from: entries(in: .year), category: .songs, limit: 12, songKeys: [:])
-            let topArtists = PlayHistoryStore.rankedItems(from: monthEntries, category: .artists, limit: 6)
-            // 种子只能是库里可播放的歌。候选最多二十几首, 只为它们查一遍,
-            // 不为整库建 id 集合、也不复制一份只含可播放歌曲的数组。
-            let candidateSeedIDs = topSongs.map(\.id) + recentSongs.map(\.id)
-            let wanted = Set(candidateSeedIDs)
-            var playableSeedIDs = Set<String>()
-            if !wanted.isEmpty {
-                for song in songs where wanted.contains(song.id) && song.isPlayable
-                    && !excludedSongIDs.contains(song.id) {
-                    playableSeedIDs.insert(song.id)
-                    if playableSeedIDs.count == wanted.count { break }
-                }
-            }
-            var seenSeedIDs = Set<String>()
-            let seedIDs = candidateSeedIDs.filter {
-                playableSeedIDs.contains($0) && seenSeedIDs.insert($0).inserted
-            }
-            return RecommendationInput(
-                songs: songs,
-                recentWeekIDs: Set(entries(in: .week).map(\.songID)),
-                recentMonthIDs: Set(monthEntries.map(\.songID)),
-                topArtists: Set(topArtists.map { normalized($0.title) }),
-                seedIDs: seedIDs,
-                now: now,
-                libraryRevision: libraryRevision,
-                excludedSongIDs: excludedSongIDs
-            )
+            makeInput(rows: SongDiscoveryRows(songs))
         }
     }
 
@@ -2538,6 +2506,8 @@ enum MusicDiscoveryEngine {
         history: PlayHistoryStore = .shared,
         limit: Int = 24
     ) -> [MusicDiscoveryResult] {
+        // 歌曲模型不在内存里:不读整库数组,目录建的特征表在手时照样算(`similarSongsNow`),不在手时空着、主线程外去建。
+        guard library.isReady else { return similarSongsNow(to: seed, in: library, history: history, limit: limit) ?? [] }
         let recentIDs = Set(history.entries(in: .month).map(\.songID))
         // Music only: spoken word is never suggested as "similar".
         let songs = library.musicSongs
@@ -2621,27 +2591,10 @@ enum MusicDiscoveryEngine {
         excluding excluded: Set<String> = [],
         limit: Int
     ) -> [MusicDiscoveryResult] {
-        guard limit > 0, let index else { return [] }
-        let seedFeature = index.feature(for: seed)
-        var results: [Candidate] = []
-        for position in index.ids.indices where index.playable[position] {
-            guard index.ids[position] != seed.id, !excluded.contains(index.ids[position]) else { continue }
-            var match = similarity(between: seedFeature, and: position, in: index)
-            guard match.score > 0 else { continue }
-            if !recentIDs.contains(index.ids[position]) {
-                match.score += 4
-                match.reasons.insert(.notRecentlyPlayed)
-            }
-            results.append(Candidate(position: position, score: match.score, reasons: match.reasons))
-        }
-        guard var ranking = CandidateRanking(
-            results, in: index, limit: limit, orderingByTitle: true, isCancelled: { false }
-        ) else { return [] }
-        var selected: [MusicDiscoveryResult] = []
-        while selected.count < limit, let candidate = ranking.next() {
-            selected.append(candidate.result(in: songs))
-        }
-        return selected
+        guard let index else { return [] }
+        // 打分与排名在 `similarCandidates`(目录建的特征表上走同一份)。
+        return similarCandidates(to: seed, index: index, recentIDs: recentIDs, excluding: excluded, limit: limit)
+            .map { $0.result(in: songs) }
     }
 
     /// Songs to follow a music queue that ran out (#166): the songs most like
@@ -2850,19 +2803,12 @@ enum MusicDiscoveryEngine {
     ) -> [MusicDiscoveryResult] {
         let songs = input.songs
         guard limit > 0, !songs.isEmpty, !isCancelled() else { return [] }
-        let seedIDSet = Set(input.seedIDs)
-        var seedPositionByID: [String: Int] = [:]
-        if !seedIDSet.isEmpty {
-            for (position, song) in songs.enumerated() {
-                if position.isMultiple(of: 512), isCancelled() { return [] }
-                guard seedIDSet.contains(song.id), song.isPlayable else { continue }
-                if seedPositionByID[song.id] == nil { seedPositionByID[song.id] = position }
-                if seedPositionByID.count == seedIDSet.count { break }
-            }
-        }
+        // 种子的位置、冷启动与整表那条路都按 `MusicDiscoveryRows` 写(目录建的特征表上走同一份)。
+        guard let seedPositionByID = seedPositions(of: input.seedIDs, in: SongDiscoveryRows(songs), isCancelled: isCancelled)
+        else { return [] }
         guard !seedPositionByID.isEmpty else {
             return coldStartCandidates(
-                in: songs,
+                in: SongDiscoveryRows(songs),
                 excluding: input.excludedSongIDs,
                 limit: limit,
                 now: input.now,
@@ -2874,7 +2820,7 @@ enum MusicDiscoveryEngine {
         let cached = reusableFeatureIndex(revision: input.libraryRevision, count: songs.count)
         if songs.count > 16_384, cached == nil {
             let seedSongs = seedPositions.map { songs[$0] }
-            let selected = rankedCandidates(in: songs, limit: limit, personalized: input,
+            let selected = rankedCandidates(in: SongDiscoveryRows(songs), limit: limit, personalized: input,
                                             isCancelled: isCancelled) { visit in
                 for start in stride(from: 0, to: songs.count, by: 4_096) {
                     let page = songs[start..<min(start + 4_096, songs.count)]
@@ -2890,63 +2836,13 @@ enum MusicDiscoveryEngine {
         guard !isCancelled(),
               let index = cached ?? featureIndex(for: songs, revision: input.libraryRevision, isCancelled: isCancelled),
               !isCancelled() else { return [] }
-        let seeds = seedPositions.map { index.feature(at: $0) }
-        var results: [Candidate] = []
-        guard scoreRecommendations(in: index, seeds: seeds, offset: 0, input: input,
-                                   isCancelled: isCancelled, visit: { results.append($0) }) else { return [] }
-
-        guard !isCancelled() else { return [] }
-        guard var ranking = CandidateRanking(results, in: index, limit: limit, isCancelled: isCancelled) else { return [] }
-        // 目标最多 4 位艺人, 数够就停。
-        let artistCountCap = min(4, max(0, limit))
-        var availableArtists = Set<Int64>()
-        for position in index.ids.indices {
-            if availableArtists.count >= artistCountCap { break }
-            guard index.playable[position], !input.recentWeekIDs.contains(index.ids[position]) else { continue }
-            availableArtists.insert(index.artistIdentity[position])
-        }
-        let targetArtistCount = min(artistCountCap, availableArtists.count)
-        var ranked: [Candidate] = []
-        var rankedIDs = Set<String>()
-        var rankedArtists = Set<Int64>()
-        while ranked.count < limit || rankedArtists.count < targetArtistCount {
-            guard !isCancelled() else { return [] }
-            guard let candidate = ranking.next() else { break }
-            guard rankedIDs.insert(index.ids[candidate.position]).inserted else { continue }
-            ranked.append(candidate)
-            rankedArtists.insert(index.artistIdentity[candidate.position])
-        }
-        if ranked.count < limit || rankedArtists.count < targetArtistCount {
-            let excluded = rankedIDs
-                .union(input.recentWeekIDs)
-                .union(input.excludedSongIDs)
-            ranked.append(contentsOf: coldStartCandidates(
-                in: songs,
-                excluding: excluded,
-                limit: max(limit * 2, limit - ranked.count),
-                now: input.now,
-                isCancelled: isCancelled
-            ))
-            guard !isCancelled() else { return [] }
-            return diversified(ranked, limit: limit, in: index).map { $0.result(in: songs) }
-        }
-        guard !isCancelled() else { return [] }
-        var offset = 0
-        return diversified(
-            limit: limit, in: index,
-            artistCount: ranking.artistCount, albumCount: ranking.albumCount,
-            isCancelled: isCancelled,
-            nextCandidate: {
-                if offset < ranked.count {
-                    defer { offset += 1 }
-                    return ranked[offset]
-                }
-                return ranking.next()
-            }
+        return indexRecommendations(
+            index: index, seedPositions: seedPositions, input: input, rows: SongDiscoveryRows(songs), limit: limit,
+            isCancelled: isCancelled
         ).map { $0.result(in: songs) }
     }
 
-    private static func scoreRecommendations(
+    static func scoreRecommendations(
         in index: FeatureIndex, seeds: [Feature], offset: Int, input: RecommendationInput,
         isCancelled: () -> Bool, visit: (Candidate) -> Void
     ) -> Bool {
@@ -3017,14 +2913,7 @@ enum MusicDiscoveryEngine {
             limit: max(limit * 3, limit),
             isCancelled: isCancelled
         )
-            .sorted { lhs, rhs in
-                let left = lhs.score + stableDailyNoise(lhs.song.id, now: input.now) * 8
-                let right = rhs.score + stableDailyNoise(rhs.song.id, now: input.now) * 8
-                if left != right { return left > right }
-                return lhs.song.title.localizedCompare(rhs.song.title) == .orderedAscending
-            }
-        guard !isCancelled() else { return [] }
-        return diversifiedRecommendations(ranked, limit: limit)
+        return dailyOrder(ranked, now: input.now, limit: limit, isCancelled: isCancelled)
     }
 
     @MainActor
@@ -3087,44 +2976,14 @@ enum MusicDiscoveryEngine {
         limit: Int,
         now: Date
     ) -> [MusicDiscoveryResult] {
-        let seedResult = MusicDiscoveryResult(song: seed, score: .greatestFiniteMagnitude, reasons: [.libraryPick])
-        guard limit > 1, let index else { return [seedResult] }
-        let seedFeature = index.feature(for: seed)
-        let day = dailyNoiseDay(now)
-        // 限量会挡下一部分,多留几倍再交给限量去挑。
-        let keep = (limit - 1) * 4
-        var top: [(sortScore: Double, candidate: Candidate)] = []
-        top.reserveCapacity(keep + 1)
-        for position in index.ids.indices where index.playable[position] {
-            let id = index.ids[position]
-            // 不喜欢的歌(#193)电台一路都不会走到; 种子本身是点名的, 照放。
-            guard id != seed.id, !excluded.contains(id) else { continue }
-            var match = similarity(between: seedFeature, and: position, in: index)
-            guard match.score > 0 else { continue }
-            if !recentMonthIDs.contains(id) {
-                match.score += 4
-                match.reasons.insert(.notRecentlyPlayed)
-            }
-            let sortScore = match.score + stableDailyNoise(id, day: day) * 3
-            if top.count == keep, sortScore <= top[keep - 1].sortScore { continue }
-            var low = 0
-            var high = top.count
-            while low < high {
-                let middle = (low + high) / 2
-                if top[middle].sortScore >= sortScore { low = middle + 1 } else { high = middle }
-            }
-            top.insert((sortScore, Candidate(position: position, score: match.score, reasons: match.reasons)), at: low)
-            if top.count > keep { top.removeLast() }
+        guard limit > 1, let index else {
+            return [MusicDiscoveryResult(song: seed, score: .greatestFiniteMagnitude, reasons: [.libraryPick])]
         }
-        let ranked = top.map { $0.candidate.result(in: songs) }
-        return [seedResult] + mixed(
-            seed: seed,
-            sources: [ranked],
-            fallback: fallbacks,
-            excluding: excluded,
-            limit: limit - 1,
-            limits: .radio
-        )
+        // 排名与出歌在 `radioCandidates` / `radioQueue`(目录建的特征表上走同一份)。
+        let ranked = radioCandidates(
+            from: seed, index: index, recentMonthIDs: recentMonthIDs, excluding: excluded, limit: limit, now: now
+        ).map { $0.result(in: songs) }
+        return radioQueue(seed: seed, ranked: ranked, fallbacks: fallbacks, excluding: excluded, limit: limit)
     }
 
     // MARK: - Feature index
@@ -3132,7 +2991,7 @@ enum MusicDiscoveryEngine {
     /// Reasons in the order the scoring steps add them. Every step adds a
     /// reason at most once and always in this order, so a set reproduces the
     /// list exactly.
-    private struct ReasonSet: Equatable {
+    struct ReasonSet: Equatable {
         private static let order: [MusicDiscoveryReason] = [
             .sameAlbum, .sameArtist, .sameGenre, .sameEra, .similarDuration, .sameFolder,
             .recentFavorite, .notRecentlyPlayed, .newToLibrary, .libraryPick,
@@ -3162,7 +3021,7 @@ enum MusicDiscoveryEngine {
         }
     }
 
-    private struct Match {
+    struct Match {
         var score: Double
         var reasons: ReasonSet
 
@@ -3172,7 +3031,7 @@ enum MusicDiscoveryEngine {
         }
     }
 
-    private struct Candidate {
+    struct Candidate {
         let position: Int
         let score: Double
         let reasons: ReasonSet
@@ -3184,7 +3043,7 @@ enum MusicDiscoveryEngine {
 
     /// Heapify once, then rank only the prefix needed by the diversity passes.
     /// Position preserves the stable ordering of equal scores and dates.
-    private struct CandidateRanking {
+    struct CandidateRanking {
         private var heap: [Candidate]
         private let dates: DiscoveryDateColumn
         private let titles: DiscoveryStringColumn?
@@ -3249,13 +3108,13 @@ enum MusicDiscoveryEngine {
     }
 
     /// The comparison features of one song, as keys into a `FeatureIndex`.
-    private typealias Feature = DiscoveryFeature
+    typealias Feature = DiscoveryFeature
 
     /// Struct-of-arrays feature table over one song list (`DiscoveryFeatureTable`). Every text field is
     /// case/diacritic-folded once and interned to an integer key, so scoring a 200K-song library compares
     /// integers instead of copying and re-folding strings. 整库那份写成 Caches 下的只读映射文件,常驻的
     /// 只有干净页;分页打分、按调用方给的列表临时建的仍在进程里。
-    private typealias FeatureIndex = DiscoveryFeatureTable
+    typealias FeatureIndex = DiscoveryFeatureTable
 
     private struct CachedFeatureIndex: Sendable {
         let revision: UInt64
@@ -3275,6 +3134,8 @@ enum MusicDiscoveryEngine {
             $0.releaseGeneration &+= 1
             $0.index = nil
         }
+        // 歌曲模型不在内存里时从目录建的那一份同样放掉(在建的停下)。
+        MusicDiscoveryCatalogTable.release()
     }
 
     static var hasFeatureIndex: Bool {
@@ -3347,7 +3208,7 @@ enum MusicDiscoveryEngine {
 
     /// Scoring over interned features; identical rules and weights to the
     /// string comparison it replaces (folded, non-empty equality). 规则本身在 `DiscoveryFeatureTable`。
-    private static func similarity(
+    static func similarity(
         between seed: Feature,
         and position: Int,
         in index: FeatureIndex
@@ -3358,138 +3219,8 @@ enum MusicDiscoveryEngine {
         return match
     }
 
-    private enum RankedArtistKey: Hashable {
-        case id(String), name(String), row(Int)
-    }
-
-    private enum RankedAlbumKey: Hashable {
-        case id(String), title(artist: RankedArtistKey, title: String), row(Int)
-    }
-
-    private static func coldStartCandidates(
-        in songs: [Song],
-        excluding excludedIDs: Set<String>,
-        limit: Int,
-        now: Date,
-        isCancelled: @Sendable () -> Bool = { false }
-    ) -> [Candidate] {
-        let newReason = ReasonSet([.newToLibrary]), libraryReason = ReasonSet([.libraryPick])
-        func scan(_ visit: (Candidate) -> Void) -> Bool {
-            for (position, song) in songs.enumerated() {
-                if position.isMultiple(of: 128), isCancelled() { return false }
-                guard song.isPlayable, !excludedIDs.contains(song.id) else { continue }
-                let age = now.timeIntervalSince(song.dateAdded)
-                var score = song.coverArtFileName?.isEmpty == false ? 12.0 : 0.0
-                score += max(0, 10 - age / (7 * 24 * 60 * 60))
-                if song.artistName?.isEmpty == false { score += 3 }
-                if song.albumTitle?.isEmpty == false { score += 3 }
-                if song.genre?.isEmpty == false { score += 2 }
-                score += stableNoise(song.id)
-                visit(Candidate(position: position, score: score,
-                                reasons: age <= 30 * 24 * 60 * 60 ? newReason : libraryReason))
-            }
-            return !isCancelled()
-        }
-        return rankedCandidates(in: songs, limit: limit, isCancelled: isCancelled, scan: scan)
-    }
-
-    private static func rankedCandidates(
-        in songs: [Song], limit: Int, personalized: RecommendationInput? = nil, isCancelled: @Sendable () -> Bool,
-        scan: (_ visit: (Candidate) -> Void) -> Bool
-    ) -> [Candidate] {
-        func precedes(_ lhs: Candidate, _ rhs: Candidate) -> Bool {
-            if lhs.score != rhs.score { return lhs.score > rhs.score }
-            let left = songs[lhs.position].dateAdded, right = songs[rhs.position].dateAdded
-            return left != right ? left > right : lhs.position < rhs.position
-        }
-        var normalizedText: [String: String] = [:]
-        func key(_ raw: String?) -> String? {
-            guard let raw else { return nil }
-            let value = normalizedText[raw] ?? normalized(raw)
-            if normalizedText.count < 1_024 { normalizedText[raw] = value }
-            return value.isEmpty ? nil : value
-        }
-        func artistKey(at position: Int) -> RankedArtistKey {
-            let song = songs[position]
-            if let id = key(song.artistID) { return .id(id) }
-            if let name = key(song.artistName) { return .name(name) }
-            return .row(position)
-        }
-        func albumKey(at position: Int, artist: RankedArtistKey) -> RankedAlbumKey {
-            let song = songs[position]
-            if let id = key(song.albumID) { return .id(id) }
-            if let title = key(song.albumTitle) { return .title(artist: artist, title: title) }
-            return .row(position)
-        }
-        var artists = Set<RankedArtistKey>(), albums = Set<RankedAlbumKey>()
-        func select(_ ordered: [Candidate], truncated: Bool, includesFallbacks: Bool = false) -> [Candidate] {
-            var iterator = ordered.makeIterator()
-            return diversified(limit: limit, idAt: { songs[$0].id }, groupsAt: { position in
-                let artist = artistKey(at: position)
-                return (artist, albumKey(at: position, artist: artist))
-            }, artistCount: includesFallbacks ? nil : artists.count, albumCount: includesFallbacks ? nil : albums.count,
-               truncated: truncated,
-               isCancelled: isCancelled, nextCandidate: { iterator.next() })
-        }
-
-        // If the strongest rows fill each diversity pass to its global capacity, lower rows cannot change the result.
-        // Similarity scores cluster by artist and album, so keep a wider window for personalized rankings.
-        let width = personalized == nil ? 4 : 16
-        let capacity = limit > songs.count / width ? songs.count : max(64, limit * width)
-        var best = TopKBuffer<Candidate>(limit: capacity, by: precedes)
-        guard scan({ candidate in
-            best.insert(candidate)
-            if artists.count < limit || albums.count < limit {
-                let artist = artistKey(at: candidate.position)
-                if artists.count < limit { artists.insert(artist) }
-                if albums.count < limit { albums.insert(albumKey(at: candidate.position, artist: artist)) }
-            }
-        }) else { return [] }
-        let prefix = best.sorted()
-        let selected = select(prefix, truncated: best.didDiscard)
-        guard !isCancelled() else { return [] }
-        var artistTarget = 0
-        if let personalized {
-            let cap = min(4, limit)
-            var eligible = Set<RankedArtistKey>()
-            for (position, song) in songs.enumerated() {
-                if position.isMultiple(of: 512), isCancelled() { return [] }
-                guard song.isPlayable, !personalized.recentWeekIDs.contains(song.id) else { continue }
-                eligible.insert(artistKey(at: position))
-                if eligible.count == cap { break }
-            }
-            artistTarget = eligible.count
-        }
-        if selected.count == limit, artistTarget == 0 || Set(selected.map { artistKey(at: $0.position) }).count >= artistTarget {
-            return selected
-        }
-        if !best.didDiscard, personalized == nil { return selected }
-
-        // A concentrated artist or album can hide the next eligible row arbitrarily far down the ranking.
-        var ordered = prefix
-        if best.didDiscard {
-            ordered = []
-            guard scan({ ordered.append($0) }) else { return [] }
-            ordered.sort(by: precedes)
-        }
-        guard let personalized else { return select(ordered, truncated: false) }
-        var ranked: [Candidate] = []
-        var ids = Set<String>(), rankedArtists = Set<RankedArtistKey>()
-        for (offset, candidate) in ordered.enumerated() {
-            if offset.isMultiple(of: 512), isCancelled() { return [] }
-            guard ids.insert(songs[candidate.position].id).inserted else { continue }
-            ranked.append(candidate)
-            rankedArtists.insert(artistKey(at: candidate.position))
-            if ranked.count >= limit, rankedArtists.count >= artistTarget { return select(ordered, truncated: false) }
-        }
-        let excluded = ids.union(personalized.recentWeekIDs).union(personalized.excludedSongIDs)
-        ranked += coldStartCandidates(in: songs, excluding: excluded, limit: max(limit * 2, limit - ranked.count),
-                                      now: personalized.now, isCancelled: isCancelled)
-        return select(ranked, truncated: false, includesFallbacks: true)
-    }
-
     /// `diversifiedRecommendations` over index positions.
-    private static func diversified(
+    static func diversified(
         _ rankedCandidates: [Candidate],
         limit: Int,
         in index: FeatureIndex
@@ -3502,7 +3233,7 @@ enum MusicDiscoveryEngine {
         })
     }
 
-    private static func diversified(
+    static func diversified(
         limit: Int, in index: FeatureIndex,
         artistCount: Int? = nil, albumCount: Int? = nil,
         isCancelled: () -> Bool = { false },
@@ -3514,7 +3245,7 @@ enum MusicDiscoveryEngine {
                     isCancelled: isCancelled, nextCandidate: nextCandidate)
     }
 
-    private static func diversified<Artist: Hashable, Album: Hashable>(
+    static func diversified<Artist: Hashable, Album: Hashable>(
         limit: Int, idAt: (Int) -> String, groupsAt: (Int) -> (Artist, Album),
         artistCount: Int? = nil, albumCount: Int? = nil, truncated: Bool = false,
         isCancelled: () -> Bool, nextCandidate: () -> Candidate?
@@ -3637,24 +3368,24 @@ enum MusicDiscoveryEngine {
     }
 
     /// 与特征表同一套折叠(`DiscoveryFeatureText`)。
-    private static func normalized(_ text: String) -> String {
+    static func normalized(_ text: String) -> String {
         DiscoveryFeatureText.normalized(text)
     }
 
-    private static func stableNoise(_ id: String) -> Double {
+    static func stableNoise(_ id: String) -> Double {
         let sum = id.unicodeScalars.reduce(0) { ($0 &+ Int($1.value)) % 997 }
         return Double(sum) / 997.0
     }
 
-    private static func stableDailyNoise(_ id: String, now: Date) -> Double {
+    static func stableDailyNoise(_ id: String, now: Date) -> Double {
         stableDailyNoise(id, day: dailyNoiseDay(now))
     }
 
-    private static func dailyNoiseDay(_ now: Date) -> Int {
+    static func dailyNoiseDay(_ now: Date) -> Int {
         Calendar.current.ordinality(of: .day, in: .era, for: now) ?? 0
     }
 
-    private static func stableDailyNoise(_ id: String, day: Int) -> Double {
+    static func stableDailyNoise(_ id: String, day: Int) -> Double {
         let mixed = "\(id):\(day)"
         let sum = mixed.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) % 997 }
         return Double(sum) / 997.0
@@ -18788,6 +18519,13 @@ extension MusicLibrary {
                   !songModelAnswersFromMemory, lookupOutsideTheModel != nil else { return nil }
         }
         return lookup.catalog
+    }
+
+    /// 同上,不等:路上没有没确认的写(目录此刻就是内存模型的样子)时给目录,否则 nil。给只能同步答的推荐调用方。
+    var discoveryCatalogNow: LibraryCatalog? {
+        guard !songModelAnswersFromMemory, let lookup = lookupOutsideTheModel else { return nil }
+        let writes = lookup.pendingWrites
+        return writes.pendingCount == 0 && writes.answersLikeMemory ? lookup.catalog : nil
     }
 
     var exportsWithoutTheSongModel: Bool {

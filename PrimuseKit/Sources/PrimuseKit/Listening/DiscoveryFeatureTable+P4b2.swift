@@ -6,7 +6,7 @@ import Foundation
 ///
 /// 布局(小端,各段 8 字节对齐):文件头 → dateAdded、duration、year、artistIdentity、albumIdentity
 /// (各 8 字节 × n) → albumID、albumTitle、artistID、artistName、genre、folder、source(各 4 字节 × n)
-/// → 标志位(1 字节 × n:可播放、有封面、有年份) → id、标题(偏移表 + 正文) → 文本键表、源键表
+/// → 标志位(1 字节 × n:可播放、有封面、有年份,原样的艺人名、专辑名、风格非空) → id、标题(偏移表 + 正文) → 文本键表、源键表
 /// (按 Swift 字符串顺序排好的文本 + 键,查键用二分,与字典查找同一个相等口径)。
 public final class DiscoveryFeatureTable: @unchecked Sendable {
     /// Nil or empty after normalization: never equal to anything.
@@ -451,54 +451,26 @@ public struct DiscoveryFeatureColumns {
     var duration: [TimeInterval] = []
     var artistIdentity: [Int64] = []
     var albumIdentity: [Int64] = []
+    /// 冷启动打分看的原样字段非空(艺人名、专辑名、风格,`DiscoveryFeatureLayout` 的后三位):只有空白的写法
+    /// 折叠成键时是 `noKey`,原样却不算空,键分不出来。
+    var detailFlags: [UInt8] = []
     var textKeys: [String: Int32] = [:]
     var sourceKeys: [String: Int32] = [:]
+    /// 逐首 `append` 时的折叠与键;`finish()` 之后不再用。
+    var interner = DiscoveryFeatureInterner()
 
     public var count: Int { ids.count }
 
-    public init?(songs: some Collection<Song>, isCancelled: () -> Bool = { false }) {
-        let count = songs.count
-        ids.reserveCapacity(count)
-        titles.reserveCapacity(count)
-        dateAdded.reserveCapacity(count)
-        playable.reserveCapacity(count)
-        hasCoverArt.reserveCapacity(count)
-        albumID.reserveCapacity(count)
-        albumTitle.reserveCapacity(count)
-        artistID.reserveCapacity(count)
-        artistName.reserveCapacity(count)
-        genre.reserveCapacity(count)
-        folder.reserveCapacity(count)
-        source.reserveCapacity(count)
-        year.reserveCapacity(count)
-        duration.reserveCapacity(count)
-        artistIdentity.reserveCapacity(count)
-        albumIdentity.reserveCapacity(count)
-        var interner = DiscoveryFeatureInterner()
+    /// 空的,逐首 `append`、最后 `finish()`(从曲库目录流式建时用,`DiscoveryFeatureColumns+Streaming`)。
+    public init() {}
 
+    public init?(songs: some Collection<Song>, isCancelled: () -> Bool = { false }) {
+        reserveCapacity(songs.count)
         for (position, song) in songs.enumerated() {
             if position.isMultiple(of: 512), isCancelled() { return nil }
-            ids.append(song.id)
-            titles.append(song.title)
-            dateAdded.append(song.dateAdded)
-            playable.append(song.isPlayable)
-            hasCoverArt.append(song.coverArtFileName?.isEmpty == false)
-            let row = interner.row(song, position: position)
-            albumID.append(row.feature.albumID)
-            albumTitle.append(row.feature.albumTitle)
-            artistID.append(row.feature.artistID)
-            artistName.append(row.feature.artistName)
-            genre.append(row.feature.genre)
-            folder.append(row.feature.folder)
-            source.append(row.feature.source)
-            year.append(song.year)
-            duration.append(song.duration)
-            artistIdentity.append(row.artistIdentity)
-            albumIdentity.append(row.albumIdentity)
+            append(song)
         }
-        interner.dropBuildCaches()
-        textKeys = interner.textKeys
-        sourceKeys = interner.sourceKeys
+        finish()
     }
 
     // MARK: Serialization
@@ -581,7 +553,7 @@ public struct DiscoveryFeatureColumns {
             if playable[position] { flags |= DiscoveryFeatureLayout.playableFlag }
             if hasCoverArt[position] { flags |= DiscoveryFeatureLayout.coverFlag }
             if year[position] != nil { flags |= DiscoveryFeatureLayout.yearFlag }
-            try sink.append(flags)
+            try sink.append(flags | detailFlags[position])
         }
         func strings<S: Sequence>(_ values: S, section first: Int) throws where S.Element == String {
             try section(first)
@@ -797,6 +769,9 @@ struct DiscoveryFeatureLayout {
     static let playableFlag: UInt8 = 1 << 0
     static let coverFlag: UInt8 = 1 << 1
     static let yearFlag: UInt8 = 1 << 2
+    static let artistNameFlag: UInt8 = 1 << 3
+    static let albumTitleFlag: UInt8 = 1 << 4
+    static let genreFlag: UInt8 = 1 << 5
 
     let count: Int
     let textCount: Int

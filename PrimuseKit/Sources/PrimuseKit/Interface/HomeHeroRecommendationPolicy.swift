@@ -82,9 +82,27 @@ public enum HomeHeroRecommendationPolicy {
         theme: HomeHeroRecommendationTheme, minimumCount: Int, day: Int, round: Int,
         previous: Set<String>, isCancelled: () -> Bool = { false }
     ) -> [Song] {
+        let positions = songCandidatePositions(
+            ranked: ranked, libraryCount: librarySongs.count, libraryID: { librarySongs[$0].id },
+            libraryIsPlayable: { librarySongs[$0].isPlayable }, libraryYear: { librarySongs[$0].year },
+            excludedSongIDs: excludedSongIDs, theme: theme, minimumCount: minimumCount, day: day, round: round,
+            previous: previous, isCancelled: isCancelled
+        )
+        return positions.map { $0 < ranked.count ? ranked[$0] : librarySongs[$0 - ranked.count] }
+    }
+
+    /// 同 `songCandidates`,曲库那一份按位置给(id、能不能播、年份):歌曲模型不在内存里时是曲库目录建的特征表,
+    /// 位置是 `musicSongs` 里的下标。返回挑中的位置,小于 `ranked.count` 的指 `ranked`,其余减去 `ranked.count`
+    /// 是曲库里的位置;取消时为空。
+    public static func songCandidatePositions(
+        ranked: [Song], libraryCount: Int, libraryID: (Int) -> String, libraryIsPlayable: (Int) -> Bool,
+        libraryYear: (Int) -> Int?, excludedSongIDs: Set<String>,
+        theme: HomeHeroRecommendationTheme, minimumCount: Int, day: Int, round: Int,
+        previous: Set<String>, isCancelled: () -> Bool = { false }
+    ) -> [Int] {
         guard !isCancelled() else { return [] }
-        func song(at position: Int) -> Song {
-            position < ranked.count ? ranked[position] : librarySongs[position - ranked.count]
+        func id(at position: Int) -> String {
+            position < ranked.count ? ranked[position].id : libraryID(position - ranked.count)
         }
         var pool = Array(ranked.indices)
         var years = SongsByReleaseYear<Int>()
@@ -93,13 +111,15 @@ public enum HomeHeroRecommendationPolicy {
         }
         if theme != .daily || pool.count < AIRecommendationRequest.maximumCandidates {
             var seen = Set(ranked.map(\.id))
-            for (index, song) in librarySongs.enumerated() {
+            for index in 0..<libraryCount {
                 if index.isMultiple(of: 512), isCancelled() { return [] }
-                guard song.isPlayable, !excludedSongIDs.contains(song.id) else { continue }
+                guard libraryIsPlayable(index) else { continue }
+                let songID = libraryID(index)
+                guard !excludedSongIDs.contains(songID) else { continue }
                 if theme == .daily {
-                    if seen.insert(song.id).inserted { pool.append(ranked.count + index) }
+                    if seen.insert(songID).inserted { pool.append(ranked.count + index) }
                     if pool.count >= rankedSongLimit { break }
-                } else if let year = song.year, year > 0, seen.insert(song.id).inserted {
+                } else if let year = libraryYear(index), year > 0, seen.insert(songID).inserted {
                     years.append(ranked.count + index, year: year)
                 }
             }
@@ -107,10 +127,11 @@ public enum HomeHeroRecommendationPolicy {
         guard !isCancelled() else { return [] }
         if theme != .daily { pool = years.window(for: theme, minimumCount: minimumCount) }
         let maximum = AIRecommendationRequest.maximumCandidates
-        let freshCount = pool.lazy.filter { !previous.contains(song(at: $0).id) }.prefix(maximum).count
+        var freshCount = 0
+        for position in pool where freshCount < maximum && !previous.contains(id(at: position)) { freshCount += 1 }
         let selected = candidates(in: pool, day: day + theme.rotationOffset, round: round, excluding: previous,
-                                  limit: min(maximum, max(minimumCount, freshCount)), id: { song(at: $0).id })
-        return isCancelled() ? [] : selected.map(song(at:))
+                                  limit: min(maximum, max(minimumCount, freshCount)), id: { id(at: $0) })
+        return isCancelled() ? [] : selected
     }
 
     /// Preserve the recommendation engine's ranking within a rotating window,

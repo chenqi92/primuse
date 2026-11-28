@@ -3828,16 +3828,13 @@ final class AppServices {
             // 音乐前的那首为种子,不拿章节或电台去找「相似歌曲」。
             guard let seed = siriMusicSeedSong else { return nil }
             await awaitLibraryForIntent()
-            // 相似歌曲要比对整库:歌曲模型不在内存里时此刻答不了(45 万首时 8 秒内装不完,不装)。
-            guard library.isReady else {
-                plog("🎙️ Siri song radio: the song model is released; cannot answer now")
+            // 相似歌曲要比对整库:歌曲模型不在内存里时在曲库目录建的特征表上算(R1),不装模型(45 万首时 8 秒内装不完);
+            // 目录答不了、或表在 Siri 的预算里建不完时此刻答不了(表在后台照样建完,下一次就快)。
+            guard let radio = await MusicDiscoveryEngine.songRadioAnswer(from: seed, in: library, limit: 48, within: .seconds(6)) else {
+                plog("🎙️ Siri song radio: the song model is released and the catalog cannot answer in time; cannot answer now")
                 return nil
             }
-            let queue = MusicDiscoveryEngine.songRadio(
-                from: seed,
-                in: library,
-                limit: 48
-            ).map(\.song)
+            let queue = radio.map(\.song)
             guard startIntentQueue(queue) != nil else { return nil }
             return String(
                 format: String(localized: "intent_playing_similar_format"),

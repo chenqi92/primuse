@@ -324,13 +324,13 @@ private struct HomeHeroRecommendationRefresh: ViewModifier {
     @State private var handledRefreshRound = 0
 
     private var refreshKey: String {
-        "\(models.map { $0.theme.rawValue }.joined(separator: ","))#\(day)#\(refreshRound)#\(contentKind.rawValue)#\(songCount)#\(albumCount)#\(isEnabled && scenePhase == .active)#\(library.isReady)#\(library.musicSongs.count)#\(library.musicSongsRevision)#\(intelligence.settingsStore.revision)#\(intelligence.regionAvailability.revision)"
+        "\(models.map { $0.theme.rawValue }.joined(separator: ","))#\(day)#\(refreshRound)#\(contentKind.rawValue)#\(songCount)#\(albumCount)#\(isEnabled && scenePhase == .active)#\(library.isReady)\(library.isUsable)#\(library.isReady ? library.musicSongs.count : 0)#\(library.isReady ? library.musicSongsRevision : MusicDiscoveryEngine.catalogForYouRevision(library))#\(intelligence.settingsStore.revision)#\(intelligence.regionAvailability.revision)"
     }
 
     func body(content: Content) -> some View {
         content
             .task(id: refreshKey) {
-                guard isEnabled, scenePhase == .active, library.isReady else { return }
+                guard isEnabled, scenePhase == .active, library.isReady || library.isUsable else { return }
                 let force = refreshRound != handledRefreshRound
                 for model in models {
                     guard !Task.isCancelled else { return }

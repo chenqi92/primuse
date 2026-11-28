@@ -38,6 +38,8 @@ final class SmartNudgeCenter {
     @ObservationIgnored private var skips: [String: [Date]]
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var dismissTask: Task<Void, Never>?
+    /// 歌曲模型不在内存里时在曲库目录上挑「相似 / 接着推荐」那几首(R1);挑着的时候不再起一次。
+    @ObservationIgnored private var catalogPickTask: Task<Void, Never>?
 
     // Continuous listening, for the late-night prompt.
     @ObservationIgnored private var listeningSince: Date?
@@ -150,9 +152,12 @@ extension SmartNudgeCenter {
             now: now
         ) else { return }
 
-        // 这两种提示的歌要在整库的音乐上挑(`MusicDiscoveryEngine` 读整库数组)。歌曲模型不在内存里时那是空的:
-        // 这一轮不提,不为一条提示去装模型;装回来之后的下一轮照常。
-        if kind == .playSimilar || kind == .continueWithRecommendations, !library.isReady { return }
+        // 这两种提示的歌要在整库的音乐上挑。歌曲模型不在内存里时在曲库目录建的特征表上、主线程外挑(R1),挑好时
+        // 这首歌还在放、没有别的提示才提;目录答不了时这一轮不提,不为一条提示去装模型。
+        if kind == .playSimilar || kind == .continueWithRecommendations, !library.isReady {
+            pickFromTheCatalog(kind, for: song, player: player, library: library, now: now)
+            return
+        }
         var songs: [Song] = []
         switch kind {
         case .playSimilar:
@@ -176,6 +181,23 @@ extension SmartNudgeCenter {
         }
 
         show(SmartNudge(kind: kind, songID: song.id, songTitle: song.title, songs: songs), now: now)
+    }
+
+    private func pickFromTheCatalog(
+        _ kind: SmartNudgeKind, for song: Song, player: AudioPlayerService, library: MusicLibrary, now: Date
+    ) {
+        guard catalogPickTask == nil else { return }
+        let queued = Set(player.queue.map(\.id))
+        catalogPickTask = Task { @MainActor [weak self] in
+            let picked = kind == .playSimilar
+                ? await MusicDiscoveryEngine.similarSongsAnswer(to: song, in: library, limit: 12, fallback: .unanswered)
+                : await MusicDiscoveryEngine.songRadioAnswer(from: song, in: library, limit: 30, now: now, fallback: .unanswered)
+            guard let self else { return }
+            self.catalogPickTask = nil
+            let songs = (picked ?? []).map(\.song).filter { !queued.contains($0.id) }.prefix(kind == .playSimilar ? 8 : 20)
+            guard !songs.isEmpty, self.isEnabled, self.activeNudge == nil, player.currentSong?.id == song.id else { return }
+            self.show(SmartNudge(kind: kind, songID: song.id, songTitle: song.title, songs: Array(songs)), now: now)
+        }
     }
 
     private func trackListeningSession(isPlaying: Bool, now: Date) {

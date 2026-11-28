@@ -1113,11 +1113,10 @@ final class PlayMediaIntentHandler: NSObject,
         }
         guard let seed else { return nil }
 
-        let queue = MusicDiscoveryEngine.songRadio(
-            from: seed,
-            in: services.musicLibrary,
-            limit: 48
-        ).map(\.song).filteredPlayable()
+        // 歌曲模型不在内存里时在曲库目录建的特征表上算(R1),不装模型;答不了(或超出预算)时不给。
+        let queue = (await MusicDiscoveryEngine.songRadioAnswer(
+            from: seed, in: services.musicLibrary, limit: 48, within: .seconds(6)
+        ) ?? []).map(\.song).filteredPlayable()
         guard !queue.isEmpty else { return nil }
         return .songs(queue, shouldShuffle: false)
     }

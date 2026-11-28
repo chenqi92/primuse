@@ -561,11 +561,13 @@ private struct NowPlayingCarouselSimilarCard: View {
             localResults = cached
             return
         }
-        // 整库扫描在主线程上,只在停稳后才算,转动途中不卡。
+        // 整库扫描在主线程上,只在停稳后才算,转动途中不卡。歌曲模型放掉了:在曲库目录建的特征表上、主线程外算(R1);
+        // 目录答不了时不占用模型、不记成「没有相似的歌」,这一面留在加载中。
         guard isSettled else { return }
         await Task.yield()
         guard !Task.isCancelled else { return }
-        let computed = MusicDiscoveryEngine.similarSongs(to: seed, in: library, limit: 30)
+        guard let computed = await MusicDiscoveryEngine.similarSongsAnswer(to: seed, in: library, limit: 30, fallback: .unanswered),
+              !Task.isCancelled else { return }
         state.similarResults[seed.id] = computed
         localResults = computed
     }
@@ -579,10 +581,12 @@ private struct NowPlayingCarouselSimilarCard: View {
         guard isSettled, !LastFmCredentialsStore.effectiveAPIKey().isEmpty else { return }
         isLoadingLastFm = true
         defer { isLoadingLastFm = false }
+        // 歌曲模型放掉了:在曲库目录里对(R1);目录答不了时不对,也不记成「没有」。
+        guard let pool = await SimilarTrackLibrary.answering(library, fallback: .unanswered) else { return }
         let candidates = try? await AppServices.shared.similarTracks.fetchSimilar(
             to: seed,
             limit: 30,
-            library: library.musicSongs,
+            in: pool,
             excluding: library.dislikedSongIDs,
             includeUnmatched: false
         )

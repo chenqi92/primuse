@@ -850,6 +850,8 @@ targets:
           - "Info-preview.plist"
       # 复用 iOS app 的「干净」曲库数据核心(直接编进 tvOS app)
       - path: Primuse/Services/Library/MusicLibrary.swift
+      # 推荐引擎的排名按 `MusicDiscoveryRows` 写(装着歌曲模型时的 `[Song]` 与曲库目录建的特征表共用),MusicLibrary 直接用到。
+      - path: Primuse/Services/Library/MusicDiscoveryEngine+Rows.swift
       # 曲库目录的 App 侧包装层整个目录都给电视用：新增文件不必再逐个登记。
       - path: Primuse/Services/Library/Catalog
       - path: Primuse/Services/Library/ServerPlaylistMirror.swift

@@ -2179,11 +2179,11 @@ struct MacSimilarSongsPopover: View {
         var score: Int { min(99, max(1, (affinity * 100).rounded().finiteInt(or: 1))) }
     }
 
-    /// 全库相似度计算 (较重) —— 只在 seed 变化时算一次, 结果缓存到 `localRows`。
-    private func computeLocalRows() -> [Row] {
+    /// 全库相似度计算 (较重) —— 只在 seed 变化时算一次, 结果缓存到 `localRows`。歌曲模型不在内存里时在曲库目录上算(R1),目录答不了才装回来。
+    private func computeLocalRows() async -> [Row] {
         // 本地特征分用 120 作软上限:同专辑 (~46+) 叠到接近满,同艺术家+流派+年代
         // (~84) 折到 0.7 左右,跟 Last.fm 的 0~1 同量级,合并排序才不串味。
-        MusicDiscoveryEngine.similarSongs(to: seed, in: library, limit: 30).map { result in
+        (await MusicDiscoveryEngine.similarSongsAnswer(to: seed, in: library, limit: 30, fallback: .hold(.userAction)) ?? []).map { result in
             Row(song: result.song, affinity: min(1.0, max(0.0, result.score / 120.0)))
         }
     }
@@ -2227,7 +2227,7 @@ struct MacSimilarSongsPopover: View {
         // 跟主菜单一致: 铺 flat 不透明底, 避免半透材质叠深色背景发灰 (不画圆角边框)。
         .background(PMColor.bg)
         .task(id: seed.id) {
-            localRows = computeLocalRows()
+            localRows = await computeLocalRows()
             displayRows = mergedRows()
             await loadLastFm()
             // Last.fm 候选加载完后再合并一次 (SimilarTracksCandidate 非 Equatable,
@@ -2432,7 +2432,7 @@ struct MacSimilarSongsPopover: View {
             return
         }
         let service = AppServices.shared.similarTracks
-        guard let pool = await SongModelArrayRead.read(library, { library.musicSongs }) else { // 模型装不回来:不给候选
+        guard let pool = await SimilarTrackLibrary.answering(library, fallback: .hold(.userAction)) else { // 放掉了在目录里流式对(R1);答不了才装回来,等不到不给候选
             isLoadingLastFm = false
             return
         }
@@ -2440,7 +2440,7 @@ struct MacSimilarSongsPopover: View {
             lastFmCandidates = try await service.fetchSimilar(
                 to: seed,
                 limit: 30,
-                library: pool,
+                in: pool,
                 excluding: library.dislikedSongIDs,
                 includeUnmatched: false
             )

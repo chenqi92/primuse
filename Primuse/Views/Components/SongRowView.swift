@@ -1973,8 +1973,8 @@ struct SimilarSongsSheet: View {
     private func loadLocalResults() async {
         guard !resultsLoaded else { return }
         await Task.yield()
-        // 整库相似度要歌曲模型:放掉了先占用、装回来再算;等不到时不算成「没有相似的歌」(6c 单元 4 U9b)。
-        guard let found = await SongModelArrayRead.read(library, { MusicDiscoveryEngine.similarSongs(to: seed, in: library, limit: 30) })
+        // 歌曲模型放掉了:在曲库目录建的特征表上算(R1);目录答不了才占用、装回来再算;等不到时不算成「没有相似的歌」。
+        guard let found = await MusicDiscoveryEngine.similarSongsAnswer(to: seed, in: library, limit: 30, fallback: .hold(.userAction))
         else { return }
         results = found
         resultsLoaded = true
@@ -1986,13 +1986,13 @@ struct SimilarSongsSheet: View {
             return
         }
         let service = AppServices.shared.similarTracks
-        // 对回库里的歌要整库音乐:同上,放掉了先装回来;等不到就不对。
-        guard let pool = await SongModelArrayRead.read(library, { library.musicSongs }) else { isLoadingLastFm = false; return }
+        // 对回库里的歌:放掉了在曲库目录里流式对(R1);目录答不了才装回来,等不到就不对。
+        guard let pool = await SimilarTrackLibrary.answering(library, fallback: .hold(.userAction)) else { isLoadingLastFm = false; return }
         do {
             lastFmCandidates = try await service.fetchSimilar(
                 to: seed,
                 limit: 30,
-                library: pool,
+                in: pool,
                 excluding: library.dislikedSongIDs,
                 includeUnmatched: false
             )
@@ -2057,10 +2057,8 @@ struct SimilarSongsSheet: View {
         // 让按钮 loading 态上屏, 万首库上点这个按钮才不会像彻底卡死。
         Task { @MainActor in
             await Task.yield()
-            // 本地那一路在整库数组上算:占着歌曲模型做完(放掉了先装回来,等不到就不播)。
-            let queue = await SongModelArrayRead.holding(library) {
-                await SongRadioBuilder.queue(from: seed, in: library, limit: 48)
-            }?.filteredPlayable() ?? []
+            // 本地那一路:放掉了在曲库目录建的特征表上算,目录答不了才占用模型(都在 `SongRadioBuilder` 里,R1)。
+            let queue = await SongRadioBuilder.queue(from: seed, in: library, limit: 48).filteredPlayable()
             isBuildingRadio = false
             guard !queue.isEmpty else { return }
             player.shuffleEnabled = false

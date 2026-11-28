@@ -446,7 +446,8 @@ extension CarPlayEditorCatalog {
 
 extension CarPlayEditorCatalog {
     /// 「为你推荐」最近算好的那一批:哪一天、本机挑的先后、每首在首页的那一项。模型不在内存里时首页按它与此刻的
-    /// 智能排序重排(同 `project` 的排法);换了一天就要重算(要整库打分,目录答不了,见 `holdForYou`)。
+    /// 智能排序重排(同 `project` 的排法);换了一天就要重算(要整库打分:在目录建的特征表上算,目录答不了时占用模型,
+    /// 见 `holdForYou`)。
     struct ForYouCarry {
         let day: Int
         let localIDs: [String]
@@ -573,41 +574,48 @@ extension CarPlayEditorCatalog {
         return request
     }
 
-    /// 这一天的「为你推荐」要整库打分,目录答不了:为它占用一次歌曲模型(`.carPlay`),按模型在内存里时同一套输入挑出
-    /// 来、记下,放手;之后模型放掉了首页仍用这一批。一天至多一次;占用等不到、被取消时这一块先空着。
+    /// 这一天的「为你推荐」要整库打分:在曲库目录建的特征表上挑(R1,不占用模型),与模型在内存里时同一套输入挑出的
+    /// 相同;目录答不了时才为它占用一次歌曲模型(`.carPlay`)按内存挑。挑好记下、之后模型放掉了首页仍用这一批。
+    /// 一天至多挑成一次;没挑成(车机断开、等不到模型)时这一块先空着,这一天还可以再试。
     private func holdForYou(_ library: MusicLibrary, day: Int) {
         guard library.isUsable, forYouHoldDay != day, forYouHoldTask == nil else { return }
         forYouHoldDay = day
         forYouHoldTask = Task { @MainActor [weak self, weak library] in
             guard let library else { return }
-            let hold = await library.holdSongModel(.carPlay)
-            guard !Task.isCancelled, library.isReady else {
-                hold.end()
-                // 没挑成(车机断开、等不到模型):这一天还可以再试。
-                self?.forYouHoldTask = nil
-                self?.forYouHoldDay = nil
-                return
-            }
             let now = Date()
-            let recommendation = MusicDiscoveryEngine.RecommendationSnapshot(
-                // crash-pattern: allow legacy-library-api 刚为这一下占用、模型在内存里时才读;快照握着它直到挑完
-                songs: library.musicSongs, recentSongs: library.recentlyPlayedSongs(limit: 12),
-                historyEntries: PlayHistoryStore.shared.musicEntries, now: now,
-                libraryRevision: library.musicSongsRevision, excludedSongIDs: library.dislikedSongIDs
-            )
             let names = library.artistNameConfiguration
-            hold.end()
-            let picked = await Task.detached(priority: .userInitiated) {
-                MusicDiscoveryEngine.dailyRecommendations(from: recommendation.makeInput(), limit: 12,
-                                                          isCancelled: { Task.isCancelled }).map(\.song)
-            }.value
+            var picked = await MusicDiscoveryEngine.catalogDailyRecommendations(in: library, limit: 12, now: now)?.map(\.song)
+            if picked == nil, !Task.isCancelled { picked = await Self.pickForYouHoldingTheModel(library, now: now) }
             guard let self else { return }
             self.forYouHoldTask = nil
-            guard !Task.isCancelled else { return }
+            guard let picked, !Task.isCancelled else {
+                self.forYouHoldDay = nil
+                return
+            }
             // 「为你推荐」那一批在版本里,记下之后再问一次就会按它重来。
             self.forYouCarry = ForYouCarry(day: Self.day(of: now), songs: picked, names: names)
             self.refresh()
         }
+    }
+
+    /// 目录答不了时:占用一次歌曲模型,按模型在内存里时同一套输入挑。等不到模型、被取消时 nil。
+    private static func pickForYouHoldingTheModel(_ library: MusicLibrary, now: Date) async -> [Song]? {
+        let hold = await library.holdSongModel(.carPlay)
+        guard !Task.isCancelled, library.isReady else {
+            hold.end()
+            return nil
+        }
+        let recommendation = MusicDiscoveryEngine.RecommendationSnapshot(
+            // crash-pattern: allow legacy-library-api 刚为这一下占用、模型在内存里时才读;快照握着它直到挑完
+            songs: library.musicSongs, recentSongs: library.recentlyPlayedSongs(limit: 12),
+            historyEntries: PlayHistoryStore.shared.musicEntries, now: now,
+            libraryRevision: library.musicSongsRevision, excludedSongIDs: library.dislikedSongIDs
+        )
+        hold.end()
+        return await Task.detached(priority: .userInitiated) {
+            MusicDiscoveryEngine.dailyRecommendations(from: recommendation.makeInput(), limit: 12,
+                                                      isCancelled: { Task.isCancelled }).map(\.song)
+        }.value
     }
 }
 

@@ -3769,11 +3769,10 @@ struct HomeView: View {
             signature: signature,
             readsTheCatalogOnly: released
         )
-        if showForYou, !released {
-            scheduleRecommendationRefresh(
-                input: MusicDiscoveryEngine.recommendationSnapshot(in: library),
-                signature: signature
-            )
+        if showForYou {
+            // 模型放掉了:推荐在曲库目录建的特征表上算(R1,`input` 为 nil),答不了时沿用存下的那一份。
+            scheduleRecommendationRefresh(input: released ? nil : MusicDiscoveryEngine.recommendationSnapshot(in: library),
+                                          signature: signature)
         }
         if homeSnapshotSignature != signature {
             scheduleDebouncedHomeRefresh()
@@ -4296,7 +4295,7 @@ struct HomeView: View {
         let retainedRecentlyAddedSongs = model.snapshot.recentlyAddedSongs.filter {
             library.unobservedVisibleSong(id: $0.id) != nil
         }
-        // 推荐要整份音乐的特征:模型不在内存里时不重算,沿用手上的(15c 的 Q1)。
+        // 推荐要整份音乐的特征:模型不在内存里时在曲库目录建的特征表上算(R1),目录答不了时沿用手上的(15c 的 Q1)。
         let recommendationInput = showForYou && !released
             ? MusicDiscoveryEngine.recommendationSnapshot(in: library)
             : nil
@@ -4330,11 +4329,8 @@ struct HomeView: View {
             readsTheCatalogOnly: released
         )
 
-        if let recommendationInput {
-            scheduleRecommendationRefresh(
-                input: recommendationInput,
-                signature: signature
-            )
+        if showForYou {
+            scheduleRecommendationRefresh(input: recommendationInput, signature: signature)
         } else {
             refreshCoordinator.recommendationTask?.cancel()
             refreshCoordinator.recommendationTask = nil
@@ -4507,17 +4503,19 @@ struct HomeView: View {
 
     /// Capture array references on the main actor; prepare and score the
     /// recommendation input in the worker while the current page stays visible.
+    /// `input` 为 nil:歌曲模型不在内存里,在曲库目录建的特征表上算(R1);目录答不了时不发布,沿用手上的那一份。
     private func scheduleRecommendationRefresh(
-        input: MusicDiscoveryEngine.RecommendationSnapshot,
+        input: MusicDiscoveryEngine.RecommendationSnapshot?,
         signature: HomeSnapshotSignature
     ) {
         guard showsMusicHomeSnapshot, isHomeVisible, isSceneActive, !playerCoversContent else { return }
         refreshCoordinator.recommendationTask?.cancel()
         refreshCoordinator.recommendationTask = Task { @MainActor in
+            let fromCatalog = input == nil ? await MusicDiscoveryEngine.catalogDailyRecommendations(in: library, limit: 12) : nil
             let worker = Task.detached(priority: .utility) {
                 let startedAt = Date()
-                let results = MusicDiscoveryEngine.dailyRecommendations(from: input.makeInput(), limit: 12, isCancelled: { Task.isCancelled })
-                return (results, Date().timeIntervalSince(startedAt))
+                let results = input.map { MusicDiscoveryEngine.dailyRecommendations(from: $0.makeInput(), limit: 12, isCancelled: { Task.isCancelled }) }
+                return (results ?? fromCatalog, Date().timeIntervalSince(startedAt))
             }
             let payload = await withTaskCancellationHandler {
                 await worker.value
@@ -4525,12 +4523,12 @@ struct HomeView: View {
                 worker.cancel()
             }
 
-            guard !Task.isCancelled, homeSnapshotSignature == signature else { return }
-            if model.snapshot.forYouResults != payload.0 {
-                model.snapshot.forYouResults = payload.0
+            guard !Task.isCancelled, homeSnapshotSignature == signature, let results = payload.0 else { return }
+            if model.snapshot.forYouResults != results {
+                model.snapshot.forYouResults = results
             }
             model.recommendationSignature = signature
-            tintProvider.prepare(payload.0.map(\.song))
+            tintProvider.prepare(results.map(\.song))
             persistInitialHomeSnapshotCache(signature: signature)
 
             #if DEBUG
@@ -4538,7 +4536,7 @@ struct HomeView: View {
                 plog(String(
                     format: "🏠 recommendations background %.0fms songs=%d",
                     payload.1 * 1000,
-                    input.songs.count
+                    input?.songs.count ?? 0
                 ))
             }
             #endif

@@ -47,21 +47,31 @@ actor SimilarTracksService {
         excluding excluded: Set<String> = [],
         includeUnmatched: Bool = false
     ) async throws -> [SimilarTracksCandidate] {
+        try await fetchSimilar(
+            to: seed, limit: limit, in: .songs(library), excluding: excluded, includeUnmatched: includeUnmatched
+        )
+    }
+
+    /// 同上,曲库是 `SimilarTrackLibrary`(歌曲模型不在内存里时是曲库目录)。
+    func fetchSimilar(
+        to seed: Song,
+        limit: Int = 30,
+        in pool: SimilarTrackLibrary,
+        excluding excluded: Set<String> = [],
+        includeUnmatched: Bool = false
+    ) async throws -> [SimilarTracksCandidate] {
         guard let key = Self.seedKey(for: seed) else { return [] }
         let raws = try await similarTracks(for: key)
         let items = Array(raws.prefix(max(0, limit)))
         let tracks = items.filter { !$0.title.isEmpty }
         let artists = items.filter(\.title.isEmpty).map(\.artist)
-        let pool = Self.matchPool(library, excluding: excluded.union([seed.id]))
-        let matched = SimilarTrackLibraryMatcher.match(
-            tracks: tracks.map { .init(title: $0.title, artist: $0.artist) },
-            artists: artists,
-            songs: pool,
-            songsPerArtist: 1
+        var pass = SimilarTrackLibraryMatcher.Pass(
+            tracks: tracks.map { .init(title: $0.title, artist: $0.artist) }, artists: artists
         )
-        let songsByID = Self.songs(
-            withIDs: Set(matched.trackSongIDs.compactMap { $0 } + matched.artistSongIDs.joined()),
-            in: library
+        pass = try await pool.feeding(pass, excluding: excluded.union([seed.id]))
+        let matched = pass.result(songsPerArtist: 1)
+        let songsByID = try await pool.songs(
+            withIDs: Set(matched.trackSongIDs.compactMap { $0 } + matched.artistSongIDs.joined())
         )
         var trackIDs = matched.trackSongIDs.makeIterator()
         var artistIDs = matched.artistSongIDs.makeIterator()
@@ -95,19 +105,19 @@ actor SimilarTracksService {
     /// - Parameter day: 相似艺人的歌按天换着挑。
     func radioCandidates(
         for seed: Song,
-        library: [Song],
+        in pool: SimilarTrackLibrary,
         excluding excluded: Set<String>,
         day: Int
     ) async throws -> SimilarRadioCandidates {
         guard let key = Self.seedKey(for: seed) else { return SimilarRadioCandidates() }
         let raws = try await similarTracks(for: key)
         let tracks = raws.filter { !$0.title.isEmpty }
-        let pool = Self.matchPool(library, excluding: excluded.union([seed.id]))
-        let trackMatches = SimilarTrackLibraryMatcher.match(
-            tracks: tracks.map { .init(title: $0.title, artist: $0.artist) },
-            artists: [],
-            songs: pool
+        let poolExclusions = excluded.union([seed.id])
+        var trackPass = SimilarTrackLibraryMatcher.Pass(
+            tracks: tracks.map { .init(title: $0.title, artist: $0.artist) }, artists: []
         )
+        trackPass = try await pool.feeding(trackPass, excluding: poolExclusions)
+        let trackMatches = trackPass.result()
         var seen = Set<String>()
         let trackSongIDs = trackMatches.trackSongIDs.compactMap { $0 }.filter { seen.insert($0).inserted }
         guard trackSongIDs.count < Self.radioArtistFallbackThreshold else {
@@ -128,13 +138,9 @@ actor SimilarTracksService {
         }
         try Task.checkCancellation()
         let salt = UInt64(truncatingIfNeeded: day)
-        let artistMatches = SimilarTrackLibraryMatcher.match(
-            tracks: [],
-            artists: artists.map(\.artist),
-            songs: pool,
-            songsPerArtist: 3,
-            ordering: { Self.stableHash($0, salt: salt) }
-        )
+        var artistPass = SimilarTrackLibraryMatcher.Pass(tracks: [], artists: artists.map(\.artist))
+        artistPass = try await pool.feeding(artistPass, excluding: poolExclusions)
+        let artistMatches = artistPass.result(songsPerArtist: 3, ordering: { Self.stableHash($0, salt: salt) })
         return SimilarRadioCandidates(
             trackSongIDs: trackSongIDs,
             artistSongIDs: SimilarTrackLibraryMatcher.interleaved(artistMatches.artistSongIDs)
@@ -240,32 +246,92 @@ actor SimilarTracksService {
         lruOrder.append(key)
     }
 
-    private static func matchPool(
-        _ library: [Song],
-        excluding excluded: Set<String>
-    ) -> [SimilarTrackLibraryMatcher.LibrarySong] {
-        library.compactMap { song in
-            guard song.isPlayable, !excluded.contains(song.id) else { return nil }
-            return .init(id: song.id, title: song.title, artist: song.artistName)
-        }
-    }
-
-    private static func songs(withIDs ids: Set<String>, in library: [Song]) -> [String: Song] {
-        guard !ids.isEmpty else { return [:] }
-        var result: [String: Song] = [:]
-        for song in library where ids.contains(song.id) && result[song.id] == nil {
-            result[song.id] = song
-            if result.count == ids.count { break }
-        }
-        return result
-    }
-
     private static func stableHash(_ id: String, salt: UInt64) -> UInt64 {
         var hash: UInt64 = 14_695_981_039_346_656_037 ^ salt
         for byte in id.utf8 {
             hash = (hash ^ UInt64(byte)) &* 1_099_511_628_211
         }
         return hash
+    }
+}
+
+/// Last.fm 的结果对回曲库时扫的那一份曲库:装着歌曲模型时是 `musicSongs`(与原来相同,在这个 actor 里扫);不在
+/// 内存里时是曲库目录 —— 在目录的一个版本里按库内顺序流式扫可见音乐(`.visibleMusic`,就是 `musicSongs` 的那一组、
+/// 那个先后),主线程与这个 actor 之外,内存里只有对得上的歌;对上的歌再按 id 从目录取。两边对出的歌与先后相同。
+enum SimilarTrackLibrary: Sendable {
+    case songs([Song])
+    case catalog(LibraryCatalog)
+
+    /// 装着歌曲模型时的那一份(`musicSongs`);不在内存里时 nil。
+    @MainActor
+    static func loaded(_ library: MusicLibrary) -> SimilarTrackLibrary? {
+        library.isReady ? .songs(library.musicSongs) : nil
+    }
+
+    /// 此刻对回去的曲库:装着模型时是它,不在内存里时是曲库目录;目录也答不了时按 `fallback` 占用模型等它装回来
+    /// (`.hold`),或 nil(`.unanswered`,答不了,不是「没有对得上的」)。
+    @MainActor
+    static func answering(
+        _ library: MusicLibrary, fallback: MusicDiscoveryEngine.ReleasedFallback
+    ) async -> SimilarTrackLibrary? {
+        if let loaded = loaded(library) { return loaded }
+        if let catalog = await library.continuationCatalogOutsideTheModel() { return .catalog(catalog) }
+        guard case .hold(let reason) = fallback,
+              let hold = await SongModelArrayRead.hold(library, reason: reason) else { return loaded(library) }
+        defer { hold.end() }
+        return loaded(library)
+    }
+
+    /// 能播、不在 `excluded` 里的歌按曲库的先后喂给 `pass`。没有可对的艺人时不扫。
+    func feeding(
+        _ pass: SimilarTrackLibraryMatcher.Pass, excluding excluded: Set<String>
+    ) async throws -> SimilarTrackLibraryMatcher.Pass {
+        guard pass.wantsSongs else { return pass }
+        switch self {
+        case .songs(let songs):
+            var pass = pass
+            for song in songs where song.isPlayable && !excluded.contains(song.id) {
+                pass.add(.init(id: song.id, title: song.title, artist: song.artistName))
+            }
+            return pass
+        case .catalog(let catalog):
+            let worker = Task.detached(priority: .userInitiated) { () throws -> SimilarTrackLibraryMatcher.Pass in
+                var pass = pass
+                var seen = 0
+                _ = try catalog.readingOneVersion { read in
+                    try read.forEachSong(.visibleMusic) { _, song in
+                        seen += 1
+                        if seen.isMultiple(of: 4_096), Task.isCancelled { throw CancellationError() }
+                        guard song.isPlayable, !excluded.contains(song.id) else { return true }
+                        pass.add(.init(id: song.id, title: song.title, artist: song.artistName))
+                        return true
+                    }
+                }
+                return pass
+            }
+            return try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+        }
+    }
+
+    /// 对上的歌按 id 取:内存里是第一份同 id 的歌,目录里是可见音乐里的那一首。
+    func songs(withIDs ids: Set<String>) async throws -> [String: Song] {
+        guard !ids.isEmpty else { return [:] }
+        switch self {
+        case .songs(let songs):
+            var result: [String: Song] = [:]
+            for song in songs where ids.contains(song.id) && result[song.id] == nil {
+                result[song.id] = song
+                if result.count == ids.count { break }
+            }
+            return result
+        case .catalog(let catalog):
+            let wanted = Array(ids)
+            return try await Task.detached(priority: .userInitiated) {
+                var result: [String: Song] = [:]
+                for song in try catalog.songs(ids: wanted, scope: .visibleMusic) { result[song.id] = song }
+                return result
+            }.value
+        }
     }
 }
 
@@ -301,16 +367,24 @@ enum SongRadioBuilder {
     static let lastFmWait: Duration = .seconds(5)
     static let serverWait: Duration = .seconds(4)
 
-    static func queue(from seed: Song, in library: MusicLibrary, limit: Int = 48) async -> [Song] {
+    /// - Parameter fallbackHold: 歌曲模型不在内存里、曲库目录也答不了本地那一路时占用模型用的理由(车机上是 `.carPlay`)。
+    ///   目录答得了时不占用(R1)。
+    static func queue(
+        from seed: Song, in library: MusicLibrary, limit: Int = 48,
+        fallbackHold: MusicLibrary.SongModelHoldReason = .userAction
+    ) async -> [Song] {
         guard seed.isPlayable, limit > 0 else { return [] }
         let sourceManager = AppServices.shared.sourceManager
         let seedOffline = sourceManager.isSourceManuallyOffline(seed.sourceID)
         let globalOffline = sourceManager.isGlobalOfflineMode
 
-        // 并行发起音乐源原生电台接口与 Last.fm 查询，本地相似度同时在主线程算。
+        // 并行发起音乐源原生电台接口与 Last.fm 查询，本地相似度同时在主线程算(装着歌曲模型时);
+        // 模型不在内存里时在曲库目录建的特征表上、主线程外算,目录答不了才占用模型(`songRadioAnswer`)。
         let serverFetch = seedOffline ? nil : serverSimilarFetch(for: seed, in: library, limit: limit)
         let lastFmFetchTask = globalOffline ? nil : lastFmFetch(for: seed, in: library)
-        let local = MusicDiscoveryEngine.songRadio(from: seed, in: library, limit: limit)
+        let local = await MusicDiscoveryEngine.songRadioAnswer(
+            from: seed, in: library, limit: limit, fallback: .hold(fallbackHold)
+        ) ?? []
 
         let serverSongs = await serverFetch?.value ?? []
         let fetchedLastFm = await lastFmFetchTask?.value ?? nil
@@ -402,14 +476,20 @@ enum SongRadioBuilder {
     ) -> Task<SimilarRadioCandidates?, Never>? {
         guard !LastFmCredentialsStore.effectiveAPIKey().isEmpty else { return nil }
         let service = AppServices.shared.similarTracks
-        let songs = library.musicSongs
+        // 歌曲模型不在内存里时对回曲库目录(流式扫,不读整库数组);目录也答不了时这一路不给。
+        let songs = SimilarTrackLibrary.loaded(library)
         let excluded = library.dislikedSongIDs
         let day = Calendar.current.ordinality(of: .day, in: .era, for: Date()) ?? 0
         let wait = lastFmWait
         return Task.detached(priority: .userInitiated) {
             await withTaskGroup(of: SimilarRadioCandidates?.self) { group in
                 group.addTask {
-                    try? await service.radioCandidates(for: seed, library: songs, excluding: excluded, day: day)
+                    let pool: SimilarTrackLibrary?
+                    if let songs { pool = songs } else {
+                        pool = await library.continuationCatalogOutsideTheModel().map(SimilarTrackLibrary.catalog)
+                    }
+                    guard let pool else { return nil }
+                    return try? await service.radioCandidates(for: seed, in: pool, excluding: excluded, day: day)
                 }
                 group.addTask {
                     try? await Task.sleep(for: wait)

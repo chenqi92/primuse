@@ -60,7 +60,7 @@ legacy-library-api	Primuse/Services/Sources/SourceManager.swift	1
 legacy-library-api	Primuse/Views/Components/BatchSelection/BatchTagEditorView.swift	1
 legacy-library-api	Primuse/Views/Components/CachedArtworkView.swift	1
 legacy-library-api	Primuse/Views/Components/MediaDetailActionBar.swift	1
-legacy-library-api	Primuse/Views/Components/SongRowView.swift	2
+legacy-library-api	Primuse/Views/Components/SongRowView.swift	1
 legacy-library-api	Primuse/Views/Components/StoredCoverArtView.swift	4
 legacy-library-api	Primuse/Views/ContentView.swift	11
 legacy-library-api	Primuse/Views/Home/HomeDiscoveryModel.swift	3
@@ -93,9 +93,8 @@ legacy-library-api	Primuse/Views/Mac/MacImmersivePlayerView.swift	1
 legacy-library-api	Primuse/Views/Mac/MacSettingsView.swift	1
 legacy-library-api	Primuse/Views/Mac/MacSidebar.swift	4
 legacy-library-api	Primuse/Views/Mac/PMTitleBar.swift	1
-legacy-library-api	Primuse/Views/Mac/PlayerMoreMenu.swift	1
 legacy-library-api	Primuse/Views/NowPlaying/ImmersivePlayerView.swift	1
-legacy-library-api	Primuse/Views/NowPlaying/NowPlayingCarouselExploreFace.swift	3
+legacy-library-api	Primuse/Views/NowPlaying/NowPlayingCarouselExploreFace.swift	2
 legacy-library-api	Primuse/Views/Search/LibrarySearchCatalog.swift	3
 legacy-library-api	Primuse/Views/Search/SearchView.swift	12
 legacy-library-api	Primuse/Views/Settings/CarPlayEditorCanvas.swift	2

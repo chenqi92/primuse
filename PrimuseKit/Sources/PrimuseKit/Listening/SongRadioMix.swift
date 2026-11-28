@@ -223,35 +223,51 @@ public struct SimilarTrackLibraryMatcher {
         songsPerArtist: Int = 3,
         ordering: (String) -> UInt64 = { _ in 0 }
     ) -> Result {
-        var lookupKeys = Set<String>()
-        for track in tracks { lookupKeys.formUnion(SongDiscoveryMatching.artistLookupKeys(track.artist)) }
-        for name in artists { lookupKeys.formUnion(SongDiscoveryMatching.artistLookupKeys(name)) }
-        guard !lookupKeys.isEmpty else {
-            return Result(
-                trackSongIDs: Array(repeating: nil, count: tracks.count),
-                artistSongIDs: Array(repeating: [], count: artists.count)
-            )
+        var pass = Pass(tracks: tracks, artists: artists)
+        if pass.wantsSongs {
+            for song in songs { pass.add(song) }
         }
+        return pass.result(songsPerArtist: songsPerArtist, ordering: ordering)
+    }
 
-        // 原样的艺人字段 → 对得上的艺人键;对不上的记空数组,同一个字段只折叠一次。
+    /// 曲库那一遍:歌按曲库的先后一首首喂进来(装着歌曲模型时是一份 `[LibrarySong]`,不在内存里时是曲库目录的流),
+    /// 只记下艺人对得上的歌。与先把整库排成一份数组再 `match` 逐项相同。
+    public struct Pass: Sendable {
+        let tracks: [Track]
+        let artists: [String]
+        let lookupKeys: Set<String>
+        /// 原样的艺人字段 → 对得上的艺人键;对不上的记空数组,同一个字段只折叠一次。
         var artistCache: [String: [String]] = [:]
         var songByPair: [String: String] = [:]
         var songsByArtist: [String: [String]] = [:]
-        for song in songs {
-            guard let raw = song.artist, !song.id.isEmpty else { continue }
+
+        public init(tracks: [Track], artists: [String]) {
+            self.tracks = tracks
+            self.artists = artists
+            var lookupKeys = Set<String>()
+            for track in tracks { lookupKeys.formUnion(SongDiscoveryMatching.artistLookupKeys(track.artist)) }
+            for name in artists { lookupKeys.formUnion(SongDiscoveryMatching.artistLookupKeys(name)) }
+            self.lookupKeys = lookupKeys
+        }
+
+        /// 没有可对的艺人时整库都不用看。
+        public var wantsSongs: Bool { !lookupKeys.isEmpty }
+
+        public mutating func add(_ song: LibrarySong) {
+            guard wantsSongs, let raw = song.artist, !song.id.isEmpty else { return }
             let keys: [String]
             if let cached = artistCache[raw] {
                 keys = cached
             } else {
                 var resolved: [String] = []
-                for part in artistParts(raw) where lookupKeys.contains(SongDiscoveryMatching.key(part)) {
+                for part in SimilarTrackLibraryMatcher.artistParts(raw) where lookupKeys.contains(SongDiscoveryMatching.key(part)) {
                     let key = SongDiscoveryMatching.artistKey(part)
                     if !resolved.contains(key) { resolved.append(key) }
                 }
                 artistCache[raw] = resolved
                 keys = resolved
             }
-            guard !keys.isEmpty else { continue }
+            guard !keys.isEmpty else { return }
             let titleKey = SongDiscoveryMatching.titleKey(song.title)
             for key in keys {
                 let pair = titleKey + "\u{1F}" + key
@@ -260,23 +276,32 @@ public struct SimilarTrackLibraryMatcher {
             }
         }
 
-        let trackSongIDs = tracks.map { track -> String? in
-            let artistKey = SongDiscoveryMatching.artistKey(track.artist)
-            guard !artistKey.isEmpty else { return nil }
-            return songByPair[SongDiscoveryMatching.titleKey(track.title) + "\u{1F}" + artistKey]
-        }
-        let perArtist = max(0, songsPerArtist)
-        let artistSongIDs = artists.map { name -> [String] in
-            let key = SongDiscoveryMatching.artistKey(name)
-            guard perArtist > 0, let ids = songsByArtist[key] else { return [] }
-            let ordered = ids.enumerated().sorted { lhs, rhs in
-                let left = ordering(lhs.element)
-                let right = ordering(rhs.element)
-                return left != right ? left < right : lhs.offset < rhs.offset
+        /// 喂完之后:每首 Last.fm 歌对上的曲库歌,每位艺人在曲库里的歌(按 `ordering`,至多 `songsPerArtist` 首)。
+        public func result(songsPerArtist: Int = 3, ordering: (String) -> UInt64 = { _ in 0 }) -> Result {
+            guard wantsSongs else {
+                return Result(
+                    trackSongIDs: Array(repeating: nil, count: tracks.count),
+                    artistSongIDs: Array(repeating: [], count: artists.count)
+                )
             }
-            return Array(ordered.prefix(perArtist).map(\.element))
+            let trackSongIDs = tracks.map { track -> String? in
+                let artistKey = SongDiscoveryMatching.artistKey(track.artist)
+                guard !artistKey.isEmpty else { return nil }
+                return songByPair[SongDiscoveryMatching.titleKey(track.title) + "\u{1F}" + artistKey]
+            }
+            let perArtist = max(0, songsPerArtist)
+            let artistSongIDs = artists.map { name -> [String] in
+                let key = SongDiscoveryMatching.artistKey(name)
+                guard perArtist > 0, let ids = songsByArtist[key] else { return [] }
+                let ordered = ids.enumerated().sorted { lhs, rhs in
+                    let left = ordering(lhs.element)
+                    let right = ordering(rhs.element)
+                    return left != right ? left < right : lhs.offset < rhs.offset
+                }
+                return Array(ordered.prefix(perArtist).map(\.element))
+            }
+            return Result(trackSongIDs: trackSongIDs, artistSongIDs: artistSongIDs)
         }
-        return Result(trackSongIDs: trackSongIDs, artistSongIDs: artistSongIDs)
     }
 
     /// 相似艺人的歌轮流排:每位艺人先各出一首,再各出第二首。
