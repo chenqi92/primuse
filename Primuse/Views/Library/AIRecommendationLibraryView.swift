@@ -109,8 +109,7 @@ struct AIRecommendationLibraryView: View {
             selectedIntent.prompt ?? "",
             String(sceneSettings.songCount),
             sceneSettings.refreshInterval?.rawValue ?? "",
-            String(library.visibleSongCollectionRevision),
-            library.songReplacementToken.uuidString,
+            Self.libraryRevisionKey(library),
             String(intelligence.settingsStore.revision),
             String(intelligence.regionAvailability.revision),
             String(historyRevision),
@@ -120,8 +119,7 @@ struct AIRecommendationLibraryView: View {
     private var localContentRevision: String {
         [
             String(sceneSettings.candidatePoolSize),
-            String(library.visibleSongCollectionRevision),
-            library.songReplacementToken.uuidString,
+            Self.libraryRevisionKey(library),
             String(historyRevision),
         ].joined(separator: "#")
     }
@@ -1229,15 +1227,10 @@ struct AIRecommendationLibraryView: View {
         refreshGeneration &+= 1
         let generation = refreshGeneration
         loadMoreFailed = false
-        let input = MusicDiscoveryEngine.recommendationInput(in: library)
         let settings = sceneSettings
         let recommendationPoolSize = settings.candidatePoolSize
-        let results = await Task.detached(priority: .userInitiated) {
-            MusicDiscoveryEngine.dailyRecommendations(
-                from: input,
-                limit: recommendationPoolSize
-            )
-        }.value
+        // 歌曲模型不在内存里时从曲库目录算(R2,`+Catalog`);答不了时留着手上的这一页。
+        guard let results = await Self.localRecommendations(in: library, limit: recommendationPoolSize) else { return }
         guard generation == refreshGeneration,
               !Task.isCancelled,
               operationRefreshState == refreshState,

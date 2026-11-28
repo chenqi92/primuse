@@ -190,8 +190,12 @@ extension SmartNudgeCenter {
         let queued = Set(player.queue.map(\.id))
         catalogPickTask = Task { @MainActor [weak self] in
             let picked = kind == .playSimilar
-                ? await MusicDiscoveryEngine.similarSongsAnswer(to: song, in: library, limit: 12, fallback: .unanswered)
-                : await MusicDiscoveryEngine.songRadioAnswer(from: song, in: library, limit: 30, now: now, fallback: .unanswered)
+                ? await MusicDiscoveryEngine.similarSongsAnswer(
+                    to: song, in: library, limit: 12, fallback: .unanswered, freshness: .settled
+                )
+                : await MusicDiscoveryEngine.songRadioAnswer(
+                    from: song, in: library, limit: 30, now: now, fallback: .unanswered, freshness: .settled
+                )
             guard let self else { return }
             self.catalogPickTask = nil
             let songs = (picked ?? []).map(\.song).filter { !queued.contains($0.id) }.prefix(kind == .playSimilar ? 8 : 20)

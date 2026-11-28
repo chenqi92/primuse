@@ -897,7 +897,7 @@ struct MacHomeView: View {
     }
 
     /// 歌曲模型不在内存里(放掉了):从曲库目录读首页这几块(`MacHomeDashboardSnapshot.fromCatalog`),不装模型、
-    /// 不读整库数组;推荐沿用上一份(按 id 换成目录里的歌),模型装回来后再重算。目录这会儿不可读时留着上一份;
+    /// 不读整库数组;推荐先摆上一份(按 id 换成目录里的歌),再在目录建的特征表上算今天的(R2,与装着时相同)。目录这会儿不可读时留着上一份;
     /// 读失败时首页替自己占用模型(`needsSongModel`),装回来后按整库数组重算。
     private func refreshDerivedFromCatalog(signature: DerivedSignature, refresh: Int, startedAt: TimeInterval) {
         let diagnostics = model.diagnostics
@@ -919,20 +919,14 @@ struct MacHomeView: View {
                 plog("🏠 Mac home catalog snapshot failed: \(error)")
             }
             guard !Task.isCancelled else { return }
-            refreshCoordinator.computeTask = nil
             if diagnostics.refreshSequence == refresh { diagnostics.refreshStage = "idle" }
             guard var snapshot = result else {
+                refreshCoordinator.computeTask = nil
                 model.needsSongModel = true
                 return
             }
-            // 推荐沿用这次进程里上一份;一份都没有(这次启动没装模型)时取存着的上一次那组(UB)。
-            snapshot.recommendationResults = model.snapshot.recommendationResults.isEmpty
-                ? MacHomeRecommendationMemory.restore(in: library)
-                : model.snapshot.recommendationResults.compactMap { result in
-                    library.unobservedVisibleSong(id: result.song.id).map {
-                        MusicDiscoveryResult(song: $0, score: result.score, reasons: result.reasons)
-                    }
-                }
+            // 推荐先摆这次进程里上一份;一份都没有(这次启动没装模型)时取存着的上一次那组(UB)。
+            snapshot.recommendationResults = model.provisionalRecommendations(in: library)
             if signature.showsExternalAlbums != showsExternalAlbums {
                 snapshot.clearRecentlyAddedAlbums()
             }
@@ -942,6 +936,9 @@ struct MacHomeView: View {
             model.signature = signature
             model.recommendationSignature = signature
             diagnostics.mark("snapshot_ready", "refresh=\(refresh) source=catalog total_ms=\(MacHomePerformanceDiagnostics.ms(ProcessInfo.processInfo.systemUptime - startedAt))")
+            await model.refreshRecommendationsFromCatalog(in: library)
+            guard !Task.isCancelled else { return }
+            refreshCoordinator.computeTask = nil
             let current = derivedSignature
             if current != signature {
                 scheduleDerivedRefresh(libraryDriven: current.differsOnlyInLibraryContent(from: signature))

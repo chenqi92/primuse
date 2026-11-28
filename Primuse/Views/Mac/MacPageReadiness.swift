@@ -82,7 +82,9 @@ extension MacPageKind {
             // 还要数组,装回模型再画(U10 记在「默认打开之前要修」)。
             .legacy
         case .recommendationsPanel:
-            .legacy
+            // 窗口右侧的推荐面板与推荐页是同一个视图:候选从曲库目录建的特征表算(与装着时相同),其余只用手上的
+            // 几十首歌;「发现新歌」自己占用(R2)。
+            .catalog
         }
     }
 
@@ -110,7 +112,8 @@ extension MacPageKind {
             // 发行日期页从目录按同样的年代、年份与先后列,专辑按页取;目录答不了时自己占用(U10)。
             .catalog
         case .recommendations:
-            .legacy
+            // 推荐页:同右侧的推荐面板(R2)。
+            .catalog
         }
     }
 

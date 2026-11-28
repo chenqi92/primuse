@@ -298,12 +298,13 @@ enum SimilarTrackLibrary: Sendable {
             let worker = Task.detached(priority: .userInitiated) { () throws -> SimilarTrackLibraryMatcher.Pass in
                 var pass = pass
                 var seen = 0
+                // 只读 id、标题、艺人与判断能不能播的两列(R2),不解整首歌:50 万首从 7 秒多降到建电台等得起的时长。
                 _ = try catalog.readingOneVersion { read in
-                    try read.forEachSong(.visibleMusic) { _, song in
+                    try read.forEachSongTitleAndArtist(.visibleMusic) { id, title, artist, isPlayable in
                         seen += 1
                         if seen.isMultiple(of: 4_096), Task.isCancelled { throw CancellationError() }
-                        guard song.isPlayable, !excluded.contains(song.id) else { return true }
-                        pass.add(.init(id: song.id, title: song.title, artist: song.artistName))
+                        guard isPlayable, !excluded.contains(id) else { return true }
+                        pass.add(.init(id: id, title: title, artist: artist))
                         return true
                     }
                 }

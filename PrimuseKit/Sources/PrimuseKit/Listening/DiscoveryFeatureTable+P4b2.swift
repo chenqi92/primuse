@@ -40,7 +40,7 @@ public final class DiscoveryFeatureTable: @unchecked Sendable {
 
     private let storage: DiscoveryFeatureStorage
 
-    fileprivate init(storage: DiscoveryFeatureStorage, layout: DiscoveryFeatureLayout, revision: UInt64) {
+    init(storage: DiscoveryFeatureStorage, layout: DiscoveryFeatureLayout, revision: UInt64) {
         self.storage = storage
         self.revision = revision
         self.isMapped = storage.isMapped
@@ -338,6 +338,11 @@ public struct DiscoveryFeatureInterner {
     }
 
     public mutating func row(_ song: Song, position: Int) -> Row {
+        row(DiscoveryFeatureFields(song), position: position)
+    }
+
+    /// 同上,只给建表读的那几项(目录流式建时从投影来,不解整首歌)。
+    mutating func row(_ song: DiscoveryFeatureFields, position: Int) -> Row {
         let albumIDKey = intern(song.albumID)
         let albumTitleKey = intern(song.albumTitle)
         let artistIDKey = intern(song.artistID)
@@ -430,151 +435,6 @@ public struct DiscoveryFeatureInterner {
         let key = Int32(sourceKeys.count)
         sourceKeys[sourceID] = key
         return key
-    }
-}
-
-/// 建表时的各列(一份歌曲列表的特征,按列存)。建好后写成映射文件或一块内存就放掉。
-public struct DiscoveryFeatureColumns {
-    var ids: [String] = []
-    var titles: [String] = []
-    var dateAdded: [Date] = []
-    var playable: [Bool] = []
-    var hasCoverArt: [Bool] = []
-    var albumID: [Int32] = []
-    var albumTitle: [Int32] = []
-    var artistID: [Int32] = []
-    var artistName: [Int32] = []
-    var genre: [Int32] = []
-    var folder: [Int32] = []
-    var source: [Int32] = []
-    var year: [Int?] = []
-    var duration: [TimeInterval] = []
-    var artistIdentity: [Int64] = []
-    var albumIdentity: [Int64] = []
-    /// 冷启动打分看的原样字段非空(艺人名、专辑名、风格,`DiscoveryFeatureLayout` 的后三位):只有空白的写法
-    /// 折叠成键时是 `noKey`,原样却不算空,键分不出来。
-    var detailFlags: [UInt8] = []
-    var textKeys: [String: Int32] = [:]
-    var sourceKeys: [String: Int32] = [:]
-    /// 逐首 `append` 时的折叠与键;`finish()` 之后不再用。
-    var interner = DiscoveryFeatureInterner()
-
-    public var count: Int { ids.count }
-
-    /// 空的,逐首 `append`、最后 `finish()`(从曲库目录流式建时用,`DiscoveryFeatureColumns+Streaming`)。
-    public init() {}
-
-    public init?(songs: some Collection<Song>, isCancelled: () -> Bool = { false }) {
-        reserveCapacity(songs.count)
-        for (position, song) in songs.enumerated() {
-            if position.isMultiple(of: 512), isCancelled() { return nil }
-            append(song)
-        }
-        finish()
-    }
-
-    // MARK: Serialization
-
-    private func sortedKeys(_ keys: [String: Int32]) -> [(text: String, key: Int32)] {
-        keys.map { ($0.key, $0.value) }.sorted { $0.text < $1.text }
-    }
-
-    fileprivate func layout(textCount: Int, sourceCount: Int, texts: [(text: String, key: Int32)],
-                            sources: [(text: String, key: Int32)]) throws -> DiscoveryFeatureHeader {
-        func blobLength<S: Sequence>(_ strings: S) throws -> Int where S.Element == String {
-            var length = 0
-            for string in strings { length += string.utf8.count }
-            guard length <= Int(UInt32.max) else { throw CocoaError(.fileWriteOutOfSpace) }
-            return length
-        }
-        return DiscoveryFeatureHeader(
-            token: UUID(), revision: 0, count: count, textCount: textCount, sourceCount: sourceCount,
-            idsBlob: try blobLength(ids), titlesBlob: try blobLength(titles),
-            textBlob: try blobLength(texts.lazy.map(\.text)), sourceBlob: try blobLength(sources.lazy.map(\.text))
-        )
-    }
-
-    /// 写成一块进程里的内存(小范围用,或写不了文件时)。
-    public func makeTable() throws -> DiscoveryFeatureTable {
-        let texts = sortedKeys(textKeys)
-        let sources = sortedKeys(sourceKeys)
-        var header = try layout(textCount: texts.count, sourceCount: sources.count, texts: texts, sources: sources)
-        header.token = DiscoveryFeatureTable.processToken
-        guard let layout = DiscoveryFeatureLayout(validating: header, length: nil) else { throw CocoaError(.fileWriteUnknown) }
-        let storage = DiscoveryFeatureStorage(allocating: layout.length, header: header)
-        var sink = DiscoveryByteSink(memory: storage.mutableBase, capacity: layout.length)
-        try serialize(into: &sink, header: header, layout: layout, texts: texts, sources: sources)
-        try sink.finish()
-        return DiscoveryFeatureTable(storage: storage, layout: layout, revision: 0)
-    }
-
-    func write(to url: URL, revision: UInt64, token: UUID) throws {
-        let texts = sortedKeys(textKeys)
-        let sources = sortedKeys(sourceKeys)
-        var header = try layout(textCount: texts.count, sourceCount: sources.count, texts: texts, sources: sources)
-        header.token = token
-        header.revision = revision
-        guard let layout = DiscoveryFeatureLayout(validating: header, length: nil) else { throw CocoaError(.fileWriteUnknown) }
-        FileManager.default.createFile(atPath: url.path, contents: nil)
-        let handle = try FileHandle(forWritingTo: url)
-        defer { try? handle.close() }
-        var sink = DiscoveryByteSink(file: handle)
-        try serialize(into: &sink, header: header, layout: layout, texts: texts, sources: sources)
-        try sink.finish()
-        try handle.synchronize()
-    }
-
-    private func serialize(
-        into sink: inout DiscoveryByteSink,
-        header: DiscoveryFeatureHeader,
-        layout: DiscoveryFeatureLayout,
-        texts: [(text: String, key: Int32)],
-        sources: [(text: String, key: Int32)]
-    ) throws {
-        try sink.append(header.encoded)
-        func section(_ index: Int) throws { try sink.pad(to: layout.offsets[index]) }
-        try section(0)
-        for date in dateAdded { try sink.append(date.timeIntervalSinceReferenceDate.bitPattern) }
-        try section(1)
-        for value in duration { try sink.append(value.bitPattern) }
-        try section(2)
-        for value in year { try sink.append(Int64(value ?? 0)) }
-        try section(3)
-        for value in artistIdentity { try sink.append(value) }
-        try section(4)
-        for value in albumIdentity { try sink.append(value) }
-        for (offset, column) in [albumID, albumTitle, artistID, artistName, genre, folder, source].enumerated() {
-            try section(DiscoveryFeatureLayout.firstInt32 + offset)
-            for value in column { try sink.append(value) }
-        }
-        try section(DiscoveryFeatureLayout.flagsSection)
-        for position in 0..<count {
-            var flags: UInt8 = 0
-            if playable[position] { flags |= DiscoveryFeatureLayout.playableFlag }
-            if hasCoverArt[position] { flags |= DiscoveryFeatureLayout.coverFlag }
-            if year[position] != nil { flags |= DiscoveryFeatureLayout.yearFlag }
-            try sink.append(flags | detailFlags[position])
-        }
-        func strings<S: Sequence>(_ values: S, section first: Int) throws where S.Element == String {
-            try section(first)
-            var offset: UInt32 = 0
-            try sink.append(offset)
-            for value in values {
-                offset += UInt32(value.utf8.count)
-                try sink.append(offset)
-            }
-            try section(first + 1)
-            for value in values { try sink.append(string: value) }
-        }
-        try strings(ids, section: DiscoveryFeatureLayout.idsSection)
-        try strings(titles, section: DiscoveryFeatureLayout.titlesSection)
-        try strings(texts.lazy.map(\.text), section: DiscoveryFeatureLayout.textSection)
-        try section(DiscoveryFeatureLayout.textSection + 2)
-        for entry in texts { try sink.append(entry.key) }
-        try strings(sources.lazy.map(\.text), section: DiscoveryFeatureLayout.sourceSection)
-        try section(DiscoveryFeatureLayout.sourceSection + 2)
-        for entry in sources { try sink.append(entry.key) }
-        try sink.pad(to: layout.length)
     }
 }
 
@@ -705,6 +565,11 @@ struct DiscoveryFeatureHeader {
     var titlesBlob: Int
     var textBlob: Int
     var sourceBlob: Int
+    /// 落盘复用的表才有(R2,`DiscoveryFeatureTable+Persisted`):格式标记、文件头之后各字节的校验和、文件长度。
+    /// 进程内的表与装着模型时写的那份这三项是 0(文件头的这一段原本就补零),字节与原来相同。
+    var persistedMarker: UInt64 = 0
+    var checksum: UInt64 = 0
+    var fileLength: UInt64 = 0
 
     init(token: UUID, revision: UInt64, count: Int, textCount: Int, sourceCount: Int,
          idsBlob: Int, titlesBlob: Int, textBlob: Int, sourceBlob: Int) {
@@ -740,6 +605,9 @@ struct DiscoveryFeatureHeader {
         self.titlesBlob = titlesBlob
         self.textBlob = textBlob
         self.sourceBlob = sourceBlob
+        persistedMarker = value(8)
+        checksum = value(9)
+        fileLength = value(10)
     }
 
     func matches(token: UUID, revision: UInt64, count: Int) -> Bool {
@@ -750,7 +618,7 @@ struct DiscoveryFeatureHeader {
         var bytes = Self.magic
         withUnsafeBytes(of: token.uuid) { bytes.append(contentsOf: $0) }
         for value in [revision, UInt64(count), UInt64(textCount), UInt64(sourceCount), UInt64(idsBlob),
-                      UInt64(titlesBlob), UInt64(textBlob), UInt64(sourceBlob)] {
+                      UInt64(titlesBlob), UInt64(textBlob), UInt64(sourceBlob), persistedMarker, checksum, fileLength] {
             withUnsafeBytes(of: value.littleEndian) { bytes.append(contentsOf: $0) }
         }
         bytes.append(contentsOf: [UInt8](repeating: 0, count: Self.size - bytes.count))
@@ -864,12 +732,15 @@ final class DiscoveryFeatureStorage: @unchecked Sendable {
     }
 }
 
-/// 顺序写出字节:写进一块内存,或经 64 KB 缓冲写进文件。
+/// 顺序写出字节:写进一块内存,或经 64 KB 缓冲写进文件。整列一次交进来时也按 64 KB 分段写,缓冲不随列变大。
+/// `startChecksum()` 之后写的每个字节都进校验和(落盘复用的表,文件头之后的部分)。
 struct DiscoveryByteSink {
+    private static let bufferSize = 1 << 16
     private var memory: UnsafeMutableRawPointer?
     private var capacity = 0
     private var file: FileHandle?
     private var buffer: [UInt8] = []
+    private var checksum: DiscoveryFileChecksum?
     private(set) var position = 0
 
     init(memory: UnsafeMutableRawPointer, capacity: Int) {
@@ -879,8 +750,16 @@ struct DiscoveryByteSink {
 
     init(file: FileHandle) {
         self.file = file
-        buffer.reserveCapacity(1 << 16)
+        buffer.reserveCapacity(Self.bufferSize)
     }
+
+    /// 此后写的字节算进校验和。
+    mutating func startChecksum() {
+        checksum = DiscoveryFileChecksum()
+    }
+
+    /// 从 `startChecksum()` 起写过的字节的校验和(字节数是 8 的倍数时才完整)。
+    var checksumValue: UInt64? { checksum?.value }
 
     mutating func append(string: String) throws {
         var string = string
@@ -896,6 +775,15 @@ struct DiscoveryByteSink {
         try withUnsafeBytes(of: &little) { try append(raw: $0) }
     }
 
+    /// 一整列(小端):与逐个 `append(_:)` 写出的字节相同。
+    mutating func append<T: FixedWidthInteger>(contentsOf values: [T]) throws {
+        #if _endian(little)
+        try values.withUnsafeBytes { try append(raw: $0) }
+        #else
+        for value in values { try append(value) }
+        #endif
+    }
+
     mutating func pad(to offset: Int) throws {
         guard offset >= position else { throw CocoaError(.fileWriteUnknown) }
         let zeros = [UInt8](repeating: 0, count: offset - position)
@@ -904,12 +792,18 @@ struct DiscoveryByteSink {
 
     private mutating func append(raw: UnsafeRawBufferPointer) throws {
         guard !raw.isEmpty else { return }
+        checksum?.add(raw)
         if let memory {
             guard position + raw.count <= capacity, let source = raw.baseAddress else { throw CocoaError(.fileWriteOutOfSpace) }
             (memory + position).copyMemory(from: source, byteCount: raw.count)
         } else {
-            buffer.append(contentsOf: raw)
-            if buffer.count >= 1 << 16 { try flush() }
+            var offset = 0
+            while offset < raw.count {
+                let length = min(raw.count - offset, Self.bufferSize - buffer.count)
+                buffer.append(contentsOf: UnsafeRawBufferPointer(rebasing: raw[offset..<(offset + length)]))
+                offset += length
+                if buffer.count >= Self.bufferSize { try flush() }
+            }
         }
         position += raw.count
     }

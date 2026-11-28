@@ -89,6 +89,9 @@ struct AISongDiscoveryView: View {
         }
         .builtInAIConsentSheet($builtInConsent)
         // 离开页面不取消:请求做完照样记进历史,下次打开就能看到。
+        // 口味、风格候选与「库里已有的不推」都要扫整份音乐:歌曲模型不在内存里时这一页自己占用、等它装回来(推荐页本身
+        // 读目录,R2);显示过之后模型被放掉也不换下来,选的风格与结果都留着。
+        .songModelPage(keepsInputOnRelease: true)
     }
 
     // MARK: - Sections
@@ -486,6 +489,8 @@ struct AISongDiscoveryView: View {
     }
 
     private func loadGenreChoices() async {
+        // 模型不在内存里(这一页正盖着加载)时不按空数组重算,选过的风格不被清掉。
+        guard library.isReady else { return }
         let songs = library.musicSongs
         let genres = await Task.detached(priority: .utility) {
             var accumulator = SongDiscoveryTasteAccumulator()

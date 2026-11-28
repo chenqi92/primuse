@@ -640,6 +640,11 @@ struct ExtraReader {
         return bytes[offset..<(offset + count)]
     }
 
+    /// 跳过 `count` 个字节(只取列原值时跳过别的标签,`decodeOverrides`)。
+    mutating func skip(_ count: Int) throws {
+        _ = try take(count)
+    }
+
     mutating func string() throws -> String {
         let count = Int(try varint())
         return String(decoding: try take(count), as: UTF8.self)

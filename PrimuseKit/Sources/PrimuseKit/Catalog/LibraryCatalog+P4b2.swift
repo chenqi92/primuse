@@ -102,8 +102,8 @@ extension LibraryCatalog {
         )
     }
 
-    /// 目录文件本身:文件号与建立时间。文件删了重建,这两个就变。
-    private func fileStamp() -> String {
+    /// 目录文件本身:文件号与建立时间。文件删了重建,这两个就变。推荐特征表落盘复用时也拿它认目录(R2)。
+    func fileStamp() -> String {
         let attributes = (try? FileManager.default.attributesOfItem(atPath: path)) ?? [:]
         let number = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
         let created = (attributes[.creationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0

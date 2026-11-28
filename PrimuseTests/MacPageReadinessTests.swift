@@ -44,12 +44,13 @@ final class MacPageReadinessTests: LibraryReleasedTwinTestCase {
         for page in [MacPageKind.sources, .source, .tool, .smartPlaylistEditor] {
             XCTAssertEqual(page.readiness, .catalog, "U10: \(page)")
         }
-        let legacySections: [LibrarySection] = [.recommendations]
-        for section in legacySections {
-            XCTAssertEqual(MacPageKind.section(section).readiness, .legacy, "\(section)")
-        }
+        // 推荐页与右侧的推荐面板(R2):与 iPhone 的推荐分区相同,读目录。
+        XCTAssertEqual(MacPageKind.section(.recommendations).readiness, .catalog, "R2")
+        XCTAssertEqual(MacPageKind.recommendationsPanel.readiness, .catalog, "R2")
+        XCTAssertEqual(MacPageKind.section(.recommendations).readiness, LibraryReadyContent<EmptyView>.readiness(for: .recommendations))
+        // 每个分区都不再是 `.legacy`:剩下的只有设备互传(U10 的「默认打开之前要修」)。
         let legacyPages: [MacPageKind] = [
-            .transferTool, .recommendationsPanel,
+            .transferTool,
         ]
         for page in legacyPages {
             XCTAssertEqual(page.readiness, .legacy, "\(page)")
@@ -122,7 +123,8 @@ final class MacPageReadinessTests: LibraryReleasedTwinTestCase {
         file: StaticString = #filePath, line: UInt = #line
     ) async throws {
         for kind in [MacPageKind.home, .playlist, .section(.playlists), .section(.songs), .section(.genres), .section(.ambient),
-                     .smartPlaylistDetail, .section(.radio), .section(.releaseDate), .sources, .source, .tool, .smartPlaylistEditor] {
+                     .smartPlaylistDetail, .section(.radio), .section(.releaseDate), .sources, .source, .tool, .smartPlaylistEditor,
+                     .section(.recommendations), .recommendationsPanel] {
             XCTAssertTrue(MacPageKind.showsContent(kind.readiness, isUsable: library.isUsable, isReady: library.isReady),
                           "\(state): \(kind) shows at once", file: file, line: line)
             let page = SongModelPageHold()

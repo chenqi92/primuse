@@ -432,3 +432,97 @@ extension MusicDiscoveryEngine {
         return select(ranked, truncated: false, includesFallbacks: true)
     }
 }
+
+extension MusicDiscoveryEngine {
+    /// 目录那一遍扫的规模:扫过的音乐行数,各种子打分大于零(进得了候选)的行数(规模测试报)。
+    struct ContinuationCatalogScan: Sendable {
+        var rows = 0
+        var positiveBySeed: [Int] = []
+    }
+
+    /// 续播的候选(`continuationSongIDs(seeds:songs:…)` 的打分、榜与合并),在一张特征表上:装着模型时是按 `musicSongs`
+    /// 建的那张,不在内存里时是曲库目录建的那张(R2:原来那条在目录里流式扫、另写一份打分的路去掉了)。两张表逐列相同,
+    /// 所以同样的种子、最近放过的与要跳过的挑出同样的歌、同样的先后。整库没有相像的时在整张表里均匀随机挑。
+    static func continuationSongIDs(
+        seeds: [Song],
+        index: FeatureIndex,
+        recentIDs: Set<String>,
+        excluding excluded: Set<String>,
+        limit: Int,
+        scan: ((ContinuationCatalogScan) -> Void)? = nil,
+        isCancelled: () -> Bool = { false }
+    ) -> [String] {
+        guard limit > 0, !seeds.isEmpty else { return [] }
+        let keep = limit * 3
+        var rankings: [[String]] = []
+        var positionByID: [String: Int] = [:]
+        var statistics = ContinuationCatalogScan(rows: index.count)
+        for seed in seeds {
+            guard !isCancelled() else { return [] }
+            let seedFeature = index.feature(for: seed)
+            var ranking = QueueContinuationPolicy.SeedRanking(seedID: seed.id, keep: keep)
+            var positive = 0
+            for position in index.ids.indices where index.playable[position] {
+                if position.isMultiple(of: 4_096), isCancelled() { return [] }
+                let match = similarity(between: seedFeature, and: position, in: index)
+                guard match.score > 0 else { continue }
+                positive += 1
+                let jitter = ranking.jitter(at: position)
+                guard ranking.mayEnter(matchScore: match.score, jitter: jitter) else { continue }
+                ranking.offer(
+                    id: index.ids[position], matchScore: match.score, jitter: jitter, position: position,
+                    recentIDs: recentIDs, excluded: excluded
+                )
+            }
+            statistics.positiveBySeed.append(positive)
+            rankings.append(ranking.entries.map { entry in
+                let id = index.ids[entry.position]
+                positionByID[id] = entry.position
+                return id
+            })
+        }
+        scan?(statistics)
+        var merged = QueueContinuationPolicy.merge(
+            rankedBySeed: rankings,
+            excluding: excluded,
+            limit: limit,
+            groupLimits: [
+                .init(maximum: 3, key: { id in positionByID[id].map { String(index.albumIdentity[$0]) } }),
+                .init(maximum: 5, key: { id in positionByID[id].map { String(index.artistIdentity[$0]) } }),
+            ]
+        )
+        // A library with nothing alike (no tags at all) still keeps playing.
+        if merged.count < limit {
+            var taken = excluded.union(merged)
+            for seed in seeds { taken.insert(seed.id) }
+            var attempts = 0
+            while merged.count < limit, attempts < limit * 20, !index.ids.isEmpty {
+                attempts += 1
+                let position = Int.random(in: index.ids.indices)
+                guard index.playable[position] else { continue }
+                let id = index.ids[position]
+                if taken.insert(id).inserted { merged.append(id) }
+            }
+        }
+        return merged
+    }
+
+    /// 同上,在目录的一个版本(`read`)里现建一张特征表再挑(与装着模型时对同一份音乐列表挑的相同;测试与规模测试用 ——
+    /// 播放器用的是 `continuationSongIDsAnswer`,表在手、或从落盘的文件映射回来时不再整库建)。
+    static func continuationSongIDsFromTheCatalog(
+        seeds: [Song],
+        read: LibraryCatalogVersionRead,
+        recentIDs: Set<String>,
+        excluding excluded: Set<String>,
+        limit: Int,
+        scan: ((ContinuationCatalogScan) -> Void)? = nil,
+        isCancelled: () -> Bool = { false }
+    ) throws -> [String] {
+        guard limit > 0, !seeds.isEmpty,
+              let columns = try read.discoveryFeatureColumns(isCancelled: isCancelled) else { return [] }
+        return continuationSongIDs(
+            seeds: seeds, index: try columns.makeTable(), recentIDs: recentIDs, excluding: excluded, limit: limit,
+            scan: scan, isCancelled: isCancelled
+        )
+    }
+}

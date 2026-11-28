@@ -4,13 +4,26 @@ import PrimuseKit
 
 /// 歌曲模型不在内存里时推荐引擎(相似歌曲、歌曲电台、每日推荐)用的特征表:在曲库目录的一个版本里按库内顺序建
 /// (`LibraryCatalog.discoveryFeatureColumns`),与装着模型时按 `musicSongs` 建的是同一张表(同一个 `append`、
-/// 同样的歌、同样的先后),只是不经过 `[Song]`。
+/// 同样的歌、同样的先后),只是不经过 `[Song]`,只读表要的那几列。
 ///
-/// - 按目录与读到的那个版本的修订号记住:目录一动(扫描写进一批、改了标签、停用一个源)就是另一个版本,下次用时重建。
-/// - 写成 Caches 下的只读映射文件再映射回来(与装着模型时那份同一个写法),常驻的只有干净页;写不了文件时退回进程里的一份。
+/// - 按目录与表键(`LibraryCatalogDiscoveryKey`)记住。表键只在表读的东西变了时才动(R2):扫描写进一批、改了
+///   标题 / 艺人 / 风格 / 年份、找到了第一张封面、停用一个源是另一个版本,下次用时重建;补读歌词、补码率与回放增益、
+///   服务器播放次数、扫描索引给的文件名不动它。
+/// - 写成 Caches 下的只读映射文件再映射回来,常驻的只有干净页。文件头记着来源(目录文件、这次导入、折叠用的语言与
+///   系统、App 版本)、表键、格式、长度与校验和(`DiscoveryFeatureTable.writePersisted`):放掉之后(退后台、内存告警)
+///   与重新启动之后,对得上就映射回来,不再整库重建;对不上、被截短、写坏的一律不用,重建。写不了文件时退回进程里的一份。
 /// - 在主线程外建;同一个目录同时只建一次,同时来的请求等同一次。
-/// - `release()`(退后台、内存告警时 `MusicDiscoveryEngine.releaseFeatureIndex()` 调)放掉在手的那份,在建的停下。
+/// - 被动的界面(`Freshness.settled`)在目录正一批批写着时可以先用上一份(`DiscoveryTableFreshnessPolicy`),不一批建一次。
+/// - `release()`(退后台、内存告警时 `MusicDiscoveryEngine.releaseFeatureIndex()` 调)放掉在手的那份(文件留着),在建的停下。
 enum MusicDiscoveryCatalogTable {
+    /// 问的人要多新的表。
+    enum Freshness: Sendable {
+        /// 此刻目录的表:用户点的(电台、「相似歌曲」、Siri、车机电台)。
+        case current
+        /// 被动的界面(首页「为你推荐」、主卡推荐、播放中的提示、车机首页):目录还在一批批写、上一份又不旧时先用上一份。
+        case settled
+    }
+
     struct Key: Equatable, Sendable {
         let catalog: ObjectIdentifier
         let revision: Int64
@@ -19,11 +32,13 @@ enum MusicDiscoveryCatalogTable {
     private struct Entry {
         /// 弱引用:目录对象释放后同一个地址上的另一个目录不会认成这一份。
         weak var catalog: LibraryCatalog?
-        let key: Key
+        let catalogID: ObjectIdentifier
+        let key: LibraryCatalogDiscoveryKey
         let table: DiscoveryFeatureTable
+        let installedAt: ContinuousClock.Instant
 
-        func matches(_ catalog: LibraryCatalog, revision: Int64) -> Bool {
-            self.catalog === catalog && key.revision == revision
+        func matches(_ catalog: LibraryCatalog, _ key: LibraryCatalogDiscoveryKey) -> Bool {
+            self.catalog === catalog && self.key.matches(key)
         }
     }
 
@@ -38,9 +53,13 @@ enum MusicDiscoveryCatalogTable {
         var building: Building?
         /// 每次 `release()` 加一;建好时代数变了的不放进来。
         var generation: UInt64 = 0
-        /// 测试用:建过几次;为 true 时一律答不了(看「答不了」怎么处理)。
+        /// 测试与诊断:整库建过几次、从落盘的文件映射回来几次、被动的问法用了几次上一份;为 true 时一律答不了。
         var builds = 0
+        var mapBacks = 0
+        var previousAnswers = 0
         var refusesForTesting = false
+        /// 测试用:「此刻」(看目录最近一次让表变了是不是还不到安静的时长)。
+        var now: (@Sendable () -> Date)?
     }
 
     private static let state = OSAllocatedUnfairLock(initialState: State())
@@ -59,36 +78,58 @@ enum MusicDiscoveryCatalogTable {
         task?.cancel()
     }
 
-    /// 测试与诊断:在手的那份的键、一共建过几次。
-    static var snapshotForTesting: (key: Key?, builds: Int) {
-        state.withLock { ($0.entry?.key, $0.builds) }
+    /// 测试与诊断:在手的那份的键、整库建过几次、映射回来几次、被动的问法用了几次上一份。
+    static var snapshotForTesting: (key: Key?, builds: Int, mapBacks: Int, previousAnswers: Int) {
+        state.withLock { state in
+            (state.entry.map { Key(catalog: $0.catalogID, revision: $0.key.revision) }, state.builds, state.mapBacks,
+             state.previousAnswers)
+        }
     }
+
+    /// 测试用:落盘的那份表的位置(弄坏、截短、换成别的文件)。
+    static var fileURLForTesting: URL { fileURL }
 
     /// 测试用:此后一律答不了(`compute` 给 nil),直到改回 false。
     static func setRefusesForTesting(_ refuses: Bool) {
         state.withLock { $0.refusesForTesting = refuses }
     }
 
-    /// 在手的、与目录此刻的版本对得上的那一份;没有时 nil(不建)。读一次修订号,给只能同步答的调用方。
-    static func cachedTable(for catalog: LibraryCatalog) -> DiscoveryFeatureTable? {
-        guard let revision = try? catalog.revision() else { return nil }
-        return state.withLock { $0.entry?.matches(catalog, revision: revision) == true ? $0.entry?.table : nil }
+    /// 测试用:「此刻」换成 `now`(nil 恢复系统时钟)。
+    static func setNowForTesting(_ now: (@Sendable () -> Date)?) {
+        state.withLock { $0.now = now }
     }
 
-    /// 与目录此刻的版本对得上的表,没有就在主线程外建(或等正在建的那一次)。目录读不了、建的途中被放掉时 nil。
+    /// 在手的、与目录此刻的表键对得上的那一份;没有时 nil(不建、不映射)。读一条 meta 语句,给只能同步答的调用方。
+    static func cachedTable(for catalog: LibraryCatalog) -> DiscoveryFeatureTable? {
+        guard let key = try? catalog.discoveryTableKey(includingIdentity: false) else { return nil }
+        return state.withLock { $0.entry?.matches(catalog, key) == true ? $0.entry?.table : nil }
+    }
+
+    /// 与目录此刻的表键对得上的表:在手的;没有就在主线程外从落盘的文件映射回来或建一份(或等正在建的那一次)。
+    /// `.settled` 时目录还在一批批写、手上的上一份又不旧,就先用上一份。目录读不了、建的途中被放掉时 nil。
     /// 建好时目录已经又动了(扫描正写着)就再建一次;第三次建好的照用(那时的目录还在变,与装着模型时扫描途中
     /// 按当时的 `musicSongs` 算一样)。
-    static func table(for catalog: LibraryCatalog) async -> DiscoveryFeatureTable? {
+    static func table(for catalog: LibraryCatalog, freshness: Freshness = .current) async -> DiscoveryFeatureTable? {
         let id = ObjectIdentifier(catalog)
         var built: DiscoveryFeatureTable?
         for _ in 0..<3 {
-            guard let revision = await Task.detached(priority: .userInitiated, operation: { try? catalog.revision() }).value
+            guard let key = await Task.detached(priority: .userInitiated, operation: { try? catalog.discoveryTableKey() }).value
             else { return nil }
             let (cached, task) = state.withLock { state -> (DiscoveryFeatureTable?, Task<DiscoveryFeatureTable?, Never>?) in
-                if let entry = state.entry, entry.matches(catalog, revision: revision) { return (entry.table, nil) }
+                if let entry = state.entry, entry.matches(catalog, key) { return (entry.table, nil) }
+                if freshness == .settled, let entry = state.entry, entry.catalog === catalog {
+                    let age = entry.installedAt.duration(to: .now).components
+                    let seconds = Double(age.seconds) + Double(age.attoseconds) / 1e18
+                    if DiscoveryTableFreshnessPolicy.mayUsePrevious(
+                        changedAt: key.changedAt, now: state.now?() ?? Date(), previousAge: seconds
+                    ) {
+                        state.previousAnswers += 1
+                        return (entry.table, nil)
+                    }
+                }
                 if let building = state.building, building.catalog == id { return (nil, building.task) }
                 let generation = state.generation
-                let task = Task.detached(priority: .userInitiated) { build(catalog, generation: generation) }
+                let task = Task.detached(priority: .userInitiated) { build(catalog, expected: key, generation: generation) }
                 state.building = Building(catalog: id, generation: generation, task: task)
                 return (nil, task)
             }
@@ -148,10 +189,11 @@ enum MusicDiscoveryCatalogTable {
     /// 取消时引擎给的是空列表,不能当答案)。
     static func compute<T: Sendable>(
         _ catalog: LibraryCatalog,
+        freshness: Freshness = .current,
         _ body: @escaping @Sendable (MusicDiscoveryCatalogPass) throws -> T
     ) async -> T? {
         guard !state.withLock({ $0.refusesForTesting }),
-              let table = await table(for: catalog), !Task.isCancelled else { return nil }
+              let table = await table(for: catalog, freshness: freshness), !Task.isCancelled else { return nil }
         let pass = MusicDiscoveryCatalogPass(table: table, catalog: catalog)
         let worker = Task.detached(priority: .userInitiated) { () -> T? in
             do {
@@ -166,7 +208,10 @@ enum MusicDiscoveryCatalogTable {
         return Task.isCancelled ? nil : value
     }
 
-    private static func build(_ catalog: LibraryCatalog, generation: UInt64) -> DiscoveryFeatureTable? {
+    /// 落盘的那份与 `expected` 对得上就映射回来;不然在目录的一个版本里建一份(键是那个版本的),写成落盘的文件。
+    private static func build(
+        _ catalog: LibraryCatalog, expected: LibraryCatalogDiscoveryKey, generation: UInt64
+    ) -> DiscoveryFeatureTable? {
         let id = ObjectIdentifier(catalog)
         let started = ContinuousClock.now
         defer {
@@ -177,7 +222,12 @@ enum MusicDiscoveryCatalogTable {
             }
         }
         let current = { !Task.isCancelled && state.withLock { $0.generation } == generation }
-        let built: (columns: DiscoveryFeatureColumns, revision: Int64)?
+        if let identity = expected.identity,
+           let mapped = DiscoveryFeatureTable.openPersisted(at: fileURL, identity: identity, key: expected.revision) {
+            guard current() else { return nil }
+            return install(mapped, key: expected, catalog: catalog, generation: generation, mapped: true, started: started)
+        }
+        let built: (columns: DiscoveryFeatureColumns, key: LibraryCatalogDiscoveryKey)?
         do {
             built = try catalog.discoveryFeatureColumns(isCancelled: { !current() })
         } catch {
@@ -185,20 +235,36 @@ enum MusicDiscoveryCatalogTable {
             return nil
         }
         guard let built, current() else { return nil }
-        let catalogRevision = built.revision
-        let revision = UInt64(bitPattern: catalogRevision)
-        guard let table = (try? DiscoveryFeatureTable.writeMapped(built.columns, to: fileURL, revision: revision))
-            ?? (try? built.columns.makeTable()) else { return nil }
+        let written: DiscoveryFeatureTable?
+        if let identity = built.key.identity {
+            written = try? DiscoveryFeatureTable.writePersisted(
+                built.columns, to: fileURL, identity: identity, key: built.key.revision
+            )
+        } else {
+            // 导入没做完、分组整库重建做到一半:这一份只在这个进程里用(进程标记),不留给以后。
+            written = try? DiscoveryFeatureTable.writeMapped(
+                built.columns, to: fileURL, revision: UInt64(bitPattern: built.key.revision)
+            )
+        }
+        guard let table = written ?? (try? built.columns.makeTable()) else { return nil }
+        return install(table, key: built.key, catalog: catalog, generation: generation, mapped: false, started: started)
+    }
+
+    private static func install(
+        _ table: DiscoveryFeatureTable, key: LibraryCatalogDiscoveryKey, catalog: LibraryCatalog, generation: UInt64,
+        mapped: Bool, started: ContinuousClock.Instant
+    ) -> DiscoveryFeatureTable? {
         let stored = state.withLock { state -> Bool in
-            state.builds += 1
+            if mapped { state.mapBacks += 1 } else { state.builds += 1 }
             guard state.generation == generation else { return false }
-            state.entry = Entry(catalog: catalog, key: Key(catalog: id, revision: catalogRevision), table: table)
+            state.entry = Entry(catalog: catalog, catalogID: ObjectIdentifier(catalog), key: key, table: table, installedAt: .now)
             return true
         }
         let elapsed = started.duration(to: .now).components
         let milliseconds = elapsed.seconds * 1_000 + elapsed.attoseconds / 1_000_000_000_000_000
-        plog("🧭 discovery table from the catalog: \(table.count) songs, \(table.byteCount / 1_024) KiB"
-             + "\(table.isMapped ? " mapped" : ""), revision \(catalogRevision), \(milliseconds) ms\(stored ? "" : " (released meanwhile)")")
+        plog("🧭 discovery table from the catalog: \(mapped ? "mapped back, " : "")\(table.count) songs, "
+             + "\(table.byteCount / 1_024) KiB\(table.isMapped ? " mapped" : "")\(key.identity == nil ? " (not kept)" : ""), "
+             + "revision \(key.revision), \(milliseconds) ms\(stored ? "" : " (released meanwhile)")")
         return stored ? table : nil
     }
 }

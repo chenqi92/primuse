@@ -81,7 +81,7 @@ final class SongModelPageHoldTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(MacPageKind.section(.playlists).readiness, LibraryReadyContent<EmptyView>.readiness(for: .playlists))
         XCTAssertEqual(LibraryReadyContent<EmptyView>.readiness(for: .releaseDate), .catalog, "U10")
         XCTAssertEqual(LibraryReadyContent<EmptyView>.readiness(for: .musicVideos), .catalog, "U8b")
-        XCTAssertEqual(LibraryReadyContent<EmptyView>.readiness(for: .recommendations), .legacy)
+        XCTAssertEqual(LibraryReadyContent<EmptyView>.readiness(for: .recommendations), .catalog, "R2")
         XCTAssertEqual(LibraryReadyContent<EmptyView>.readiness(for: nil), .legacy)
     }
 

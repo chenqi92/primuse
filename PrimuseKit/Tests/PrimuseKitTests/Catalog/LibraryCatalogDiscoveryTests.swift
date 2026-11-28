@@ -42,7 +42,7 @@ struct LibraryCatalogDiscoveryTests {
             try catalog.apply(upserts: music)
             let reference = try #require(DiscoveryFeatureColumns(songs: LibraryCatalogDashboardQueriesTests.visibleMusic(catalog)))
             let streamed = try #require(try catalog.discoveryFeatureColumns())
-            #expect(streamed.revision == (try catalog.revision()), "the revision of the version it read")
+            #expect(streamed.key == (try catalog.discoveryTableKey()), "the key of the version it read")
             let left = try reference.makeTable()
             let right = try streamed.columns.makeTable()
             #expect(left.count == music.count)
@@ -86,6 +86,109 @@ struct LibraryCatalogDiscoveryTests {
             #expect(table.hasGenre[position] == (song.genre?.isEmpty == false))
             #expect(table.hasCoverArt[position] == (song.coverArtFileName?.isEmpty == false))
             #expect(table.year[position] == song.year)
+        }
+    }
+
+    // MARK: - R2: the projection
+
+    /// 一张表写成的字节(固定的标记与修订号):两份各列写出的字节逐个相同,表就相同。
+    static func bytes(_ columns: DiscoveryFeatureColumns) throws -> Data {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("discovery-bytes-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try columns.write(to: url, revision: 7, token: UUID(uuid: (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)))
+        return try Data(contentsOf: url)
+    }
+
+    /// 带极端值的随机曲库:字符串含 NUL(标题、专辑、封面,另把几首的艺人、风格、专辑 / 艺人 id、路径也塞进 NUL)、
+    /// 时长与加入时间是 NaN / -0.0 / 无穷,只有空白与缺失的艺人、多值风格、离谱的年份、Apple Music 的行、停用的源。
+    static func exoticCatalog(seed: UInt64, disabled: Set<String>) throws -> TemporaryCatalog {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        try catalog.setGroupingConfiguration(LibraryGroupingConfiguration(unknownArtist: "Unknown Artist"))
+        var rng = CatalogTestRandom(seed: seed)
+        var songs = (0..<400).map { CatalogSongFactory.randomSong(&rng, index: $0, exotic: true) }
+        for index in songs.indices {
+            switch index % 11 {
+            case 0: songs[index].artistName = "  "
+            case 1: songs[index].artistName = nil
+            case 2: songs[index].genre = "Rock; Pop/Jazz"
+            case 3: songs[index].artistName = "Ada\0Lovelace"
+            case 4: songs[index].genre = "Ro\0ck"
+            case 5:
+                songs[index].albumID = "album\0id"
+                songs[index].artistID = "artist\0id"
+            case 6: songs[index].filePath = "Music/x\0y/\(index).flac"
+            case 7: songs[index].year = rng.pick([Int.min, Int.max, -1, 0, 30_000])
+            case 8: songs[index].duration = rng.pick([Double.nan, -0.0, 0, Double.infinity, -1])
+            case 9: songs[index].dateAdded = Date(timeIntervalSinceReferenceDate: rng.pick([Double.nan, -0.0, 0]))
+            default: songs[index].coverArtFileName = rng.pick([nil, "", "\0", "cover.jpg"])
+            }
+        }
+        try catalog.apply(upserts: songs)
+        for sourceID in disabled.sorted() { try catalog.setSourceEnabled(false, sourceID: sourceID) }
+        // `Song` 现在把非有限的时长、加入时间规整掉了(C3),旧版本写下的行里还有:直接改几行的列与 extra 里的原值
+        // (NaN、-0.0 记在 extra,无穷存在列里),看投影与整首解码是不是同样规整。
+        let musicRowids = Array(try catalog.rowList(.visibleMusic).rowids.prefix(12))
+        func bits(_ tag: UInt8, _ value: Double) -> [UInt8] {
+            [tag] + withUnsafeBytes(of: value.bitPattern.littleEndian) { Array($0) }
+        }
+        typealias Column = LibraryCatalogSongCodec.Column
+        let durationTag = LibraryCatalogSongCodec.Tag.doubleOverride + UInt8(Column.duration)
+        let dateTag = LibraryCatalogSongCodec.Tag.doubleOverride + UInt8(Column.dateAdded)
+        try catalog.pool.write { db in
+            for (index, rowid) in musicRowids.enumerated() {
+                switch index % 4 {
+                case 0:
+                    try db.execute(sql: "UPDATE song SET duration = 0, extra = ? WHERE rowid = ?",
+                                   arguments: [Data([ExtraWriter.version] + bits(durationTag, .nan)), rowid])
+                case 1:
+                    try db.execute(sql: "UPDATE song SET duration = 0, extra = ? WHERE rowid = ?",
+                                   arguments: [Data([ExtraWriter.version] + bits(durationTag, -0.0)), rowid])
+                case 2:
+                    // 列与 extra 一起改(写入方总是两边一起写):路径的原值若在 extra 里,也一并去掉。
+                    try db.execute(sql: "UPDATE song SET duration = 9e999, filePath = '', extra = NULL WHERE rowid = ?",
+                                   arguments: [rowid])
+                default:
+                    try db.execute(sql: "UPDATE song SET dateAdded = 0, extra = ? WHERE rowid = ?",
+                                   arguments: [Data([ExtraWriter.version] + bits(dateTag, .nan) + bits(durationTag, .infinity)), rowid])
+                }
+            }
+        }
+        return temporary
+    }
+
+    @Test("The projection gives the same fields as decoding whole rows, and the same table bytes", arguments: [UInt64(2), 13, 47])
+    func projectionEqualsWholeRows(seed: UInt64) throws {
+        for disabled in [Set<String>(), ["src-smb", "primuse.appleMusic.system"]] {
+            let temporary = try Self.exoticCatalog(seed: seed, disabled: disabled)
+            let catalog = temporary.catalog
+            let music = try LibraryCatalogDashboardQueriesTests.visibleMusic(catalog)
+            #expect(music.count > 100, "seed \(seed): the fixture needs music")
+            var projected: [DiscoveryFeatureFields] = []
+            var matchRows: [String] = []
+            _ = try catalog.readingOneVersion { read in
+                try read.forEachDiscoveryFields(.visibleMusic) { projected.append($0); return true }
+                try read.forEachSongTitleAndArtist(.visibleMusic) { id, title, artist, playable in
+                    matchRows.append([id, title, artist ?? "<nil>", "\(playable)"].joined(separator: "|"))
+                    return true
+                }
+            }
+            #expect(projected.count == music.count)
+            for (fields, song) in zip(projected, music) {
+                let expected = DiscoveryFeatureFields(song)
+                #expect(fields.hasSameTableInputs(as: expected), "seed \(seed): \(song.id)")
+                #expect(fields.isPlayable == song.isPlayable)
+                #expect(fields.coverArtFileName == song.coverArtFileName)
+            }
+            #expect(matchRows == music.map { [$0.id, $0.title, $0.artistName ?? "<nil>", "\($0.isPlayable)"].joined(separator: "|") })
+            // 原值在 extra 里的那几种都出现过(否则这个比对证明不了什么)。
+            #expect(music.contains { $0.title.contains("\0") } && music.contains { $0.artistName?.contains("\0") == true })
+            #expect(music.contains { $0.duration.sign == .minus }, "a -0.0 duration from extra")
+            #expect(music.contains { $0.dateAdded.timeIntervalSinceReferenceDate == 0 }, "a NaN date added, normalized")
+            let reference = try #require(DiscoveryFeatureColumns(songs: music))
+            let streamed = try #require(try catalog.discoveryFeatureColumns())
+            #expect(try Self.bytes(streamed.columns) == Self.bytes(reference), "seed \(seed) disabled \(disabled.sorted())")
+            #expect(Self.picture(try streamed.columns.makeTable()) == Self.picture(try reference.makeTable()))
         }
     }
 }

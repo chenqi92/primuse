@@ -87,26 +87,13 @@ extension AudioPlayerService {
                 }
             }
             guard !Task.isCancelled else { return }
-            // 歌曲模型不在内存里而曲库目录答得了:在目录的一个版本里按音乐列表流式扫一遍(与装着模型时对同一份
-            // 音乐列表算出的相同),不占用、不装模型。目录读不了时才照旧占住模型等它装回来。
+            // 歌曲模型不在内存里而曲库目录答得了:在目录建的特征表上挑(与装着模型时同一份打分,结果相同;表在手、
+            // 或从落盘的文件映射回来时不再整库扫,R2),不占用、不装模型。目录读不了时才照旧占住模型等它装回来。
             if let catalog = await library.continuationCatalogOutsideTheModel() {
-                let worker = Task.detached(priority: .userInitiated) { () -> [String]? in
-                    try? catalog.readingOneVersion { read in
-                        try MusicDiscoveryEngine.continuationSongIDsFromTheCatalog(
-                            seeds: seeds,
-                            read: read,
-                            recentIDs: recentIDs,
-                            excluding: excluded,
-                            limit: QueueContinuationPolicy.batchSize,
-                            isCancelled: { Task.isCancelled }
-                        )
-                    }.value
-                }
-                let fromCatalog = await withTaskCancellationHandler {
-                    await worker.value
-                } onCancel: {
-                    worker.cancel()
-                }
+                let fromCatalog = await MusicDiscoveryEngine.continuationSongIDsAnswer(
+                    seeds: seeds, catalog: catalog, recentIDs: recentIDs, excluding: excluded,
+                    limit: QueueContinuationPolicy.batchSize
+                )
                 guard let self, !Task.isCancelled else { return }
                 if let ids = fromCatalog {
                     self.finishAutoContinuation(

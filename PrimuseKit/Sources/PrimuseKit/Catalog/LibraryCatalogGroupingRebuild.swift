@@ -382,7 +382,8 @@ extension LibraryCatalog {
                 }
                 try grouping.flush()
             }
-            try Self.bumpRevision(in: db)
+            // 只动推断专辑艺人用的目录列与分组表,歌曲行读进推荐特征表的那几项与类别都不变(R2)。
+            try Self.bumpRevision(in: db, discoveryRelevant: false)
         }
     }
 }

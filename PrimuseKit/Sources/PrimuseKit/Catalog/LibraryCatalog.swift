@@ -238,10 +238,13 @@ public final class LibraryCatalog: @unchecked Sendable {
         try metaValue(MetaKey.revision, in: db).flatMap(Int64.init) ?? 0
     }
 
+    /// `discoveryRelevant`:这次写动没动推荐特征表读的东西(R2,`LibraryCatalog+DiscoveryRevision`)。拿不准的一律 true。
     @discardableResult
-    static func bumpRevision(in db: Database) throws -> Int64 {
-        let next = try revision(in: db) &+ 1
+    static func bumpRevision(in db: Database, discoveryRelevant: Bool = true) throws -> Int64 {
+        let previous = try revision(in: db)
+        let next = previous &+ 1
         try setMeta(MetaKey.revision, String(next), in: db)
+        try noteDiscoveryRevision(previous: previous, next: next, relevant: discoveryRelevant, in: db)
         return next
     }
 

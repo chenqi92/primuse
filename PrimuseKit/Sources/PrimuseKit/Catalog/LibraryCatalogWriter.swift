@@ -103,9 +103,11 @@ extension LibraryCatalog {
             for (key, value) in mirrorMetadata {
                 try Self.setMeta(Self.mirrorMetaPrefix + key, value, in: db)
             }
+            // 推荐特征表只在可见音乐的成员、先后或它读的那几项变了时重建(R2):增、删、改名一律算,改了的行比一比。
             let revision = inserted.isEmpty && updated.isEmpty && deleted.isEmpty
                 ? try Self.revision(in: db)
-                : try Self.bumpRevision(in: db)
+                : try Self.bumpRevision(in: db, discoveryRelevant: !inserted.isEmpty || !deleted.isEmpty
+                    || !renamedIDs.isEmpty || context.discoveryInputsChanged)
             if !inserted.isEmpty || !updated.isEmpty || !deleted.isEmpty {
                 try Self.trimChangeFeed(in: db)
             }
@@ -165,7 +167,8 @@ extension LibraryCatalog {
             } else {
                 try context.recomputeFileNames(sourceKey: key)
             }
-            try Self.bumpRevision(in: db)
+            // 只动文件名列,推荐特征表不读(R2)。
+            try Self.bumpRevision(in: db, discoveryRelevant: false)
         }
     }
 
@@ -206,12 +209,14 @@ extension LibraryCatalog {
         try pool.write { db in
             var context = try SongWriteContext(db: db)
             let key = try context.sourceKey(for: sourceID)
+            let wasEnabled = try Int.fetchOne(db, sql: "SELECT enabled FROM source WHERE key = ?", arguments: [key]) != 0
             try db.execute(sql: "UPDATE source SET enabled = ? WHERE key = ?", arguments: [enabled ? 1 : 0, key])
             // 书架只排可见的有声条目,停用/启用源都要重新归书。
             var grouping = GroupingMaintenance(db: db, configuration: groupingConfiguration)
             grouping.dirty.allBooks = true
             try grouping.rebuildBooks()
-            try Self.bumpRevision(in: db)
+            // 可见音乐的成员跟着变;状态没变时推荐特征表不重建(R2)。
+            try Self.bumpRevision(in: db, discoveryRelevant: wasEnabled != enabled)
         }
     }
 
@@ -287,6 +292,8 @@ struct SongWriteContext {
     private var sources: [String: SourceEntry] = [:]
     private var nextOrderKey: Int64?
     var recordsChanges = true
+    /// 这个事务里改过的行有没有哪一行动了推荐特征表读的那几项或类别(R2;增、删、改名由 `apply` 另算)。
+    var discoveryInputsChanged = false
 
     init(db: Database) throws {
         self.db = db
@@ -313,6 +320,7 @@ struct SongWriteContext {
         """
     private static let existingSourceKeyColumn = LibraryCatalogSongCodec.Column.extra + 1
     private static let existingDerivedColumn = existingSourceKeyColumn + 1
+    private static let existingKindColumn = existingDerivedColumn + LibraryCatalogDerivedFields.columnNames.firstIndex(of: "kind")!
     private static let existingAlbumColumn = existingDerivedColumn + LibraryCatalogDerivedFields.columnNames.count
 
     static func values(sourceKey: Int64, stored: LibraryCatalogSongCodec.StoredValues, derived: LibraryCatalogDerivedFields) -> [CatalogValue] {
@@ -432,6 +440,10 @@ struct SongWriteContext {
         }
         let source = try sourceEntry(for: row.song.sourceID)
         let folderKey = try complete(&derived, row: row, source: source, grouping: grouping)
+        if !discoveryInputsChanged, (existing[Self.existingKindColumn] as Int) != derived.kind
+            || !DiscoveryFeatureFields(previous).hasSameTableInputs(as: DiscoveryFeatureFields(row.song)) {
+            discoveryInputsChanged = true
+        }
 
         let newValues = Self.values(sourceKey: source.key, stored: row.stored, derived: derived)
         var oldValues: [CatalogValue] = [CatalogValue(existing[Self.existingSourceKeyColumn] as DatabaseValue)]
