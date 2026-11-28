@@ -1,6 +1,5 @@
 import CloudKit
 import Compression
-import CryptoKit
 import Foundation
 import os
 import PrimuseKit
@@ -105,6 +104,8 @@ final class LibrarySnapshotSync: Sendable {
     private let credRecordName = "credential-snapshot"
     private let fullUploadSingleFlight = SnapshotUploadSingleFlight()
     private let cloudMutationLock = SnapshotMutationLock()
+    /// 正在做的那次自动上传(DL6,`LibrarySnapshotSync+AutomaticUpload.swift`)。
+    let automaticAttempt = OSAllocatedUnfairLock(initialState: AutomaticLibraryUploadAttempt())
 
     /// 写盘的快照不带歌(歌在增量库里), 往外送时由曲库按需导出带歌的完整快照。
     /// App 启动时接上(`AppServices`); 没接上时照旧拒发这种快照。
@@ -115,34 +116,7 @@ final class LibrarySnapshotSync: Sendable {
         fullLibrarySnapshotExporter.withLock { $0 = exporter }
     }
 
-    private struct FileIdentity: Codable, Equatable, Sendable {
-        let size: Int64
-        let modificationNanoseconds: Int64
-        let fileNumber: UInt64?
-        let auxiliaryIdentity: String?
-    }
-
-    private struct AutomaticUploadFingerprint: Codable, Equatable, Sendable {
-        let formatVersion: Int
-        let library: FileIdentity
-        let cloudSourcesDigest: String?
-        let radioStations: FileIdentity?
-        let lyricsDirectory: FileIdentity?
-        let customArtworkDirectory: FileIdentity?
-        let songArtworkDirectory: FileIdentity?
-        let albumArtworkDirectory: FileIdentity?
-        let artistArtworkDirectory: FileIdentity?
-    }
-
-    private static let automaticUploadFingerprintKey =
-        "primuse.librarySnapshot.automaticUploadFingerprint.v1"
-    private static let automaticUploadLastAttemptKey =
-        "primuse.librarySnapshot.automaticUploadLastAttempt.v1"
-    private static let automaticUploadRetryInterval: TimeInterval = 60 * 60
-    private static let readingProgressPendingKey = "primuse.librarySnapshot.readingProgressPending.v1"
-    private static let readingProgressUploadInterval: TimeInterval = 15 * 60
-
-    private var database: CKDatabase? {
+    var database: CKDatabase? {
         CloudKitRuntime.makeContainer()?.privateCloudDatabase
     }
     private var recordID: CKRecord.ID { CKRecord.ID(recordName: recordName) }
@@ -186,7 +160,7 @@ final class LibrarySnapshotSync: Sendable {
         case failure(Error?)
     }
 
-    private var directory: URL {
+    var directory: URL {
         if let storageDirectoryURL { return storageDirectoryURL }
         // tvOS 只允许写 Caches / tmp,Application Support 不可创建/写入,会导致
         // 快照写盘失败("No such file or directory")。tvOS 改用 Caches。
@@ -197,120 +171,15 @@ final class LibrarySnapshotSync: Sendable {
         #endif
         return base.appendingPathComponent("Primuse", isDirectory: true)
     }
-    private var libraryCacheURL: URL { directory.appendingPathComponent("library-cache.json") }
+    var libraryCacheURL: URL { directory.appendingPathComponent("library-cache.json") }
     private var sourcesURL: URL { directory.appendingPathComponent("sources.json") }
     private var sourceDeletionsURL: URL {
         directory.appendingPathComponent(MusicSourceDeletionRecord.fileName)
     }
-    private var radioStationsURL: URL { directory.appendingPathComponent("radio-stations.json") }
-
-    func hasPendingAutomaticUpload() -> Bool {
-        guard let current = automaticUploadFingerprint() else { return false }
-        guard let data = UserDefaults.standard.data(
-            forKey: Self.automaticUploadFingerprintKey
-        ), let completed = try? PropertyListDecoder().decode(
-            AutomaticUploadFingerprint.self,
-            from: data
-        ) else {
-            return true
-        }
-        return completed != current
-    }
-
-    /// Automatic lifecycle retries are intentionally rate-limited. A CloudKit
-    /// outage must not make every foreground/background transition rebuild and
-    /// recompress the complete library. Explicit user-triggered uploads still
-    /// call `uploadNowResult()` directly and bypass this cadence.
-    func shouldAttemptAutomaticUpload(now: Date = Date()) -> Bool {
-        guard hasPendingAutomaticUpload() else { return false }
-        let readingProgressPending = UserDefaults.standard.bool(forKey: Self.readingProgressPendingKey)
-        return AutomaticMaintenanceCadencePolicy.isDue(
-            lastCompletedAt: UserDefaults.standard.object(
-                forKey: Self.automaticUploadLastAttemptKey
-            ) as? Date,
-            now: now,
-            minimumInterval: readingProgressPending
-                ? Self.readingProgressUploadInterval
-                : Self.automaticUploadRetryInterval
-        )
-    }
-
-    /// 这台设备刚读完一批标签(一次扫描或一轮补读收尾)。同账号的别的 iPhone / iPad /
-    /// Mac 会拿这份结果省掉自己读文件,所以下一次成功上传之前,自动上传的间隔从一小时
-    /// 缩到十五分钟。
-    func noteLibraryReadingProgress() {
-        UserDefaults.standard.set(true, forKey: Self.readingProgressPendingKey)
-    }
+    var radioStationsURL: URL { directory.appendingPathComponent("radio-stations.json") }
 
     /// 本机在账号里的曲库记录用的设备 id。拉别的设备的快照时据此跳过自己这一条。
     var localDeviceID: String { deviceID }
-
-    @discardableResult
-    func uploadAutomaticallyIfNeeded(now: Date = Date()) async -> Bool {
-        guard shouldAttemptAutomaticUpload(now: now) else { return false }
-        UserDefaults.standard.set(now, forKey: Self.automaticUploadLastAttemptKey)
-        return await uploadNow(owner: .automatic)
-    }
-
-    private func automaticUploadFingerprint() -> AutomaticUploadFingerprint? {
-        guard let library = Self.fileIdentity(at: libraryCacheURL) else { return nil }
-        let cloudSourcesDigest = localSourcesData(including: [])
-            .flatMap { cloudOutgoingSourcesData($0) }
-            .flatMap { Self.sanitizedSourcesData($0, includeDeviceLocalSources: false) }
-            .map(Self.sha256Hex)
-        return AutomaticUploadFingerprint(
-            formatVersion: 3,
-            library: library,
-            cloudSourcesDigest: cloudSourcesDigest,
-            radioStations: Self.fileIdentity(at: radioStationsURL),
-            lyricsDirectory: Self.fileIdentity(
-                at: MetadataAssetStore.shared.lyricsDirectoryURL
-            ),
-            customArtworkDirectory: Self.fileIdentity(
-                at: MetadataAssetStore.shared.customArtworkDirectoryURL
-            ),
-            songArtworkDirectory: Self.fileIdentity(
-                at: MetadataAssetStore.shared.artworkDirectoryURL
-            ),
-            albumArtworkDirectory: Self.fileIdentity(
-                at: MetadataAssetStore.shared.artworkDirectoryURL.appendingPathComponent("album")
-            ),
-            artistArtworkDirectory: Self.fileIdentity(
-                at: MetadataAssetStore.shared.artworkDirectoryURL.appendingPathComponent("artist")
-            )
-        )
-    }
-
-    private func recordCompletedAutomaticUpload(
-        fingerprint: AutomaticUploadFingerprint?
-    ) {
-        UserDefaults.standard.removeObject(forKey: Self.readingProgressPendingKey)
-        guard let fingerprint,
-              let data = try? PropertyListEncoder().encode(fingerprint) else { return }
-        UserDefaults.standard.set(data, forKey: Self.automaticUploadFingerprintKey)
-    }
-
-    private static func fileIdentity(at url: URL) -> FileIdentity? {
-        guard let attributes = try? FileManager.default.attributesOfItem(
-            atPath: url.path
-        ), let size = (attributes[.size] as? NSNumber)?.int64Value,
-        let modifiedAt = attributes[.modificationDate] as? Date else {
-            return nil
-        }
-        return FileIdentity(
-            size: size,
-            modificationNanoseconds: Int64(
-                (modifiedAt.timeIntervalSince1970 * 1_000_000_000).rounded()
-            ),
-            fileNumber: (attributes[.systemFileNumber] as? NSNumber)?.uint64Value,
-            auxiliaryIdentity: url.lastPathComponent == "library-cache.json"
-                ? MusicLibrary.snapshotDeltaIdentity(for: url) : nil
-        )
-    }
-
-    private static func sha256Hex(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    }
 
     /// 要发往 iCloud / Apple TV 的整库快照。写盘的快照不带歌(增量库健康时)时由曲库按需
     /// 导出带歌的那份; 整库超过一次发送的上限时报 `libraryTooLarge`, 附上首数。
@@ -394,7 +263,9 @@ final class LibrarySnapshotSync: Sendable {
     /// scene-update watchdog window. Only the automatic lifecycle upload is
     /// cancellable — a user-initiated push must survive an incoming call or a
     /// Control Center pull-down.
-    func cancelUpload() async {
+    /// DL6:只取消还在导出、整理的那次;已经在传的只剩网络,继续传完(`automaticUploadMayBeCancelled`)。
+    func cancelUpload(reason: String = "the scene became active") async {
+        guard automaticUploadMayBeCancelled(reason: reason) else { return }
         await fullUploadSingleFlight.cancelAutomatic()
     }
 
@@ -402,29 +273,19 @@ final class LibrarySnapshotSync: Sendable {
         owner: SnapshotUploadOwner
     ) async -> Result<Void, AppleTVTransferFailure> {
         guard !Task.isCancelled else { return .failure(.cancelled) }
-        let uploadedFingerprint = automaticUploadFingerprint()
-        guard let database else {
+        guard let database = uploadDatabase else {
             plog("LibrarySnapshotSync: CloudKit unavailable in this build, skip upload")
             return .failure(.cloudUnavailable)
         }
-        let rawLibraryData: Data
-        switch await libraryDataForTransfer() {
-        case .success(let data):
-            rawLibraryData = data
+        // 导出、整理(自动上传留着一份整理好的、曲库也没变时直接用它),见 `preparedLibraryUpload(owner:)`。
+        let upload: PreparedLibraryUpload
+        switch await preparedLibraryUpload(owner: owner) {
+        case .success(let prepared):
+            upload = prepared
         case .failure(let failure):
             return .failure(failure)
         }
-        guard let cloudSources = cloudSnapshotSources(),
-              let preparedSnapshot = await MusicLibrary
-                  .preparePortableSnapshotDataIncludingArtworkAssets(
-                      rawLibraryData,
-                      cloudSources: cloudSources,
-                      excludedSourceIDs: Self.deviceSettings(in: directory).optedOutSourceIDs
-                  ) else {
-            guard !Task.isCancelled else { return .failure(.cancelled) }
-            plog("LibrarySnapshotSync: cloud snapshot source filtering failed")
-            return .failure(.snapshotPreparationFailed)
-        }
+        let preparedSnapshot = upload.snapshot
         let libraryData = preparedSnapshot.data
         let fm = FileManager.default
 
@@ -441,7 +302,7 @@ final class LibrarySnapshotSync: Sendable {
         if uploadsLibrary {
             let deviceRecord: CKRecord
             do {
-                deviceRecord = try await database.record(for: deviceRecordID)
+                deviceRecord = try await database.fetchUploadRecord(deviceRecordID)
             } catch is CancellationError {
                 return .failure(.cancelled)
             } catch {
@@ -458,8 +319,10 @@ final class LibrarySnapshotSync: Sendable {
                 data: libraryData,
                 gzKey: "libraryGz",
                 assetKey: "library",
-                inlineLimit: deviceBudget
+                inlineLimit: deviceBudget,
+                assetFileURL: upload.keptFileURL
             ) else {
+                guard !Task.isCancelled else { return .failure(.cancelled) }
                 plog("LibrarySnapshotSync: cannot stage library snapshot, keeping cloud record unchanged")
                 return .failure(.snapshotPreparationFailed)
             }
@@ -496,6 +359,7 @@ final class LibrarySnapshotSync: Sendable {
                 return .failure(.cloudConflict)
             case .failure(let error):
                 plog("LibrarySnapshotSync: device library upload failed — \(error?.localizedDescription ?? "no per-record result")")
+                if Self.isCancellation(error) { return .failure(.cancelled) }
                 if let schemaFailure = Self.schemaFailure(error) {
                     return .failure(schemaFailure)
                 }
@@ -503,7 +367,7 @@ final class LibrarySnapshotSync: Sendable {
             }
         } else {
             do {
-                _ = try await database.deleteRecord(withID: deviceRecordID)
+                try await database.deleteUploadRecord(deviceRecordID)
                 libInfo = "library=removed-own-record"
             } catch let error as CKError where error.code == .unknownItem {
                 // 本来就没有。
@@ -517,7 +381,7 @@ final class LibrarySnapshotSync: Sendable {
         // 2. 单例记录: 源、电台、设备清单。旧的曲库字段一并清掉(曲库已按设备分开存)。
         let record: CKRecord
         do {
-            record = try await database.record(for: recordID)
+            record = try await database.fetchUploadRecord(recordID)
         } catch is CancellationError {
             return .failure(.cancelled)
         } catch {
@@ -603,6 +467,7 @@ final class LibrarySnapshotSync: Sendable {
             return .failure(.cloudConflict)
         case .failure(let error):
             plog("LibrarySnapshotSync: upload failed — \(error?.localizedDescription ?? "no per-record result")")
+            if Self.isCancellation(error) { return .failure(.cancelled) }
             if let schemaFailure = Self.schemaFailure(error) {
                 return .failure(schemaFailure)
             }
@@ -612,11 +477,11 @@ final class LibrarySnapshotSync: Sendable {
         guard !Task.isCancelled else { return .failure(.cancelled) }
         let credentialResult = await gatherAndUploadCredentialsResult()
         if case .success = credentialResult {
-            recordCompletedAutomaticUpload(fingerprint: uploadedFingerprint)
+            recordConfirmedUpload(upload)
         }
         return credentialResult
         #else
-        recordCompletedAutomaticUpload(fingerprint: uploadedFingerprint)
+        recordConfirmedUpload(upload)
         return .success(())
         #endif
     }
@@ -764,12 +629,12 @@ final class LibrarySnapshotSync: Sendable {
     /// Combines the live local file with durable tombstones captured before a
     /// permanent delete removed their rows. LWW still lets a newer local restore
     /// supersede an older queued delete.
-    private func localSourcesData(including tombstones: [MusicSource]) -> Data? {
+    func localSourcesData(including tombstones: [MusicSource]) -> Data? {
         let local = try? Data(contentsOf: sourcesURL)
         return augmentedSourcesData(local, including: tombstones)
     }
 
-    private func cloudSnapshotSources() -> [MusicSource]? {
+    func cloudSnapshotSources() -> [MusicSource]? {
         // Without the source ledger there is no safe way to tell whether a
         // song belongs to a device-local import. Abort instead of treating the
         // missing file as an empty source list and leaking every local song.
@@ -780,7 +645,7 @@ final class LibrarySnapshotSync: Sendable {
     }
 
     /// 本机各音乐源的设备设置(`MusicSourceDeviceSettings`),与 sources.json 同目录。
-    private nonisolated static func deviceSettings(in root: URL) -> MusicSourceDeviceSettings {
+    nonisolated static func deviceSettings(in root: URL) -> MusicSourceDeviceSettings {
         MusicSourceDeviceSettings.load(
             from: root.appendingPathComponent(MusicSourceDeviceSettings.fileName)
         ) ?? MusicSourceDeviceSettings()
@@ -789,7 +654,7 @@ final class LibrarySnapshotSync: Sendable {
     /// 本机源清单往 iCloud 写之前:启用状态换成同步配置里的值(这台设备的选择不出设备),
     /// 这台设备关了同步的源不写本机那行;`remoteData` 是服务器上现有的清单,关了同步的源
     /// 从它那里原样带上。只在本机的源与信任令牌仍由 `sanitizedSourcesData` 去掉。
-    private func cloudOutgoingSourcesData(_ localData: Data, carryingRemote remoteData: Data? = nil) -> Data? {
+    func cloudOutgoingSourcesData(_ localData: Data, carryingRemote remoteData: Data? = nil) -> Data? {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard let local = try? decoder.decode([MusicSource].self, from: localData) else { return nil }
@@ -876,16 +741,11 @@ final class LibrarySnapshotSync: Sendable {
 
     private func saveChangedRecord(
         _ record: CKRecord,
-        in database: CKDatabase,
+        in database: any LibrarySnapshotUploadDatabase,
         savePolicy: CKModifyRecordsOperation.RecordSavePolicy = .changedKeys
     ) async -> RecordSaveOutcome {
         do {
-            let (saveResults, _) = try await database.modifyRecords(
-                saving: [record],
-                deleting: [],
-                savePolicy: savePolicy
-            )
-            switch saveResults[record.recordID] {
+            switch try await database.saveUploadRecord(record, savePolicy: savePolicy) {
             case .success:
                 return .success
             case .failure(let error):
@@ -1235,7 +1095,8 @@ final class LibrarySnapshotSync: Sendable {
         data: Data,
         gzKey: String,
         assetKey: String,
-        inlineLimit: Int = LibrarySnapshotSync.inlineGzLimit
+        inlineLimit: Int = LibrarySnapshotSync.inlineGzLimit,
+        assetFileURL: URL? = nil
     ) -> SnapshotAttachment? {
         if data.count <= Self.maxInlineSnapshotInputBytes,
            let gz = try? (data as NSData).compressed(using: .zlib) as Data,
@@ -1249,6 +1110,11 @@ final class LibrarySnapshotSync: Sendable {
         }
 
         guard !Task.isCancelled else { return nil }
+        // 自动上传留着的那份(DL6)本来就是独占、写完不再改的副本:直接当附件,不另写暂存,传完也不删(重试还要用)。
+        if let assetFileURL {
+            record[assetKey] = CKAsset(fileURL: assetFileURL)
+            return SnapshotAttachment(info: "\(assetKey)=asset raw=\(data.count)B", stagingURL: nil)
+        }
         let stagingURL = directory.appendingPathComponent(
             ".library-sync-\(UUID().uuidString).json",
             isDirectory: false
@@ -1306,7 +1172,7 @@ final class LibrarySnapshotSync: Sendable {
         }
     }
 
-    private static func sanitizedSourcesData(
+    static func sanitizedSourcesData(
         _ data: Data,
         includeDeviceLocalSources: Bool,
         removingDeviceTokens: Bool = true

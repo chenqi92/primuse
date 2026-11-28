@@ -512,7 +512,7 @@ final class PeerScanSeedCoordinator {
                case .failure = await library.persistNowAndWait() {
                 return
             }
-            _ = await LibrarySnapshotSync.shared.uploadAutomaticallyIfNeeded()
+            _ = await LibrarySnapshotSync.shared.uploadAutomaticallyIfNeeded(trigger: "reading progress")
         }
     }
 

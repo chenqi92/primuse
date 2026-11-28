@@ -1200,84 +1200,6 @@ private actor ScheduledFileMaintenance {
     }
 }
 
-/// Coordinates automatic full-library uploads with scene activity. iOS runs
-/// them only after the UI has entered background; macOS keeps its settled
-/// foreground behavior because a window losing focus does not suspend the app.
-@MainActor
-private final class LifecycleSnapshotUploadCoordinator {
-    static let shared = LifecycleSnapshotUploadCoordinator()
-
-    private var scheduledTask: Task<Void, Never>?
-
-    func sceneDidBecomeActive(syncEnabled: Bool, library: MusicLibrary) {
-        scheduledTask?.cancel()
-        guard syncEnabled,
-              library.hasPendingPortableSnapshotChanges
-                || LibrarySnapshotSync.shared.shouldAttemptAutomaticUpload() else {
-            return
-        }
-
-        scheduledTask = Task(priority: .utility) {
-            do {
-                // Let startup, scene restoration, and the first home snapshot
-                // settle. Cancellation on the next inactive phase is immediate.
-                try await Task.sleep(for: .seconds(20))
-            } catch {
-                return
-            }
-            guard !Task.isCancelled,
-                  LifecycleSnapshotUploadCoordinator.songModelAllowsAutomaticUpload(library) else { return }
-            if library.hasPendingPortableSnapshotChanges,
-               case .failure = await library.persistNowAndWait(materializePortableSnapshot: false) {
-                return
-            }
-            _ = await LibrarySnapshotSync.shared.uploadAutomaticallyIfNeeded()
-        }
-    }
-
-    func sceneDidEnterBackground(syncEnabled: Bool, library: MusicLibrary) {
-        scheduledTask?.cancel()
-        guard syncEnabled,
-              library.hasPendingPortableSnapshotChanges
-                || LibrarySnapshotSync.shared.shouldAttemptAutomaticUpload() else {
-            return
-        }
-        scheduledTask = Task(priority: .utility) {
-            do {
-                try await Task.sleep(for: .seconds(8))
-            } catch {
-                return
-            }
-            guard !Task.isCancelled,
-                  LifecycleSnapshotUploadCoordinator.songModelAllowsAutomaticUpload(library) else { return }
-            if library.hasPendingPortableSnapshotChanges,
-               case .failure = await library.persistNowAndWait(materializePortableSnapshot: false) {
-                return
-            }
-            _ = await LibrarySnapshotSync.shared.uploadAutomaticallyIfNeeded()
-        }
-    }
-
-    func cancelScheduledUpload() {
-        scheduledTask?.cancel()
-        scheduledTask = nil
-        Task {
-            await LibrarySnapshotSync.shared.cancelUpload()
-        }
-    }
-
-    /// 自动上传整座曲库要不要做:模型装着,或者模型不在内存里但整库快照能从曲库目录一页一页导出
-    /// (`exportsWithoutTheSongModel`,与装着时导出的同一份字节)。两样都不行(目录也答不了)时跳过,
-    /// 下一次场景切换再看;从不为上传占用或装回模型。
-    static func songModelAllowsAutomaticUpload(_ library: MusicLibrary) -> Bool {
-        guard library.isReady || library.exportsWithoutTheSongModel else {
-            plog("☁️ Automatic library upload skipped: the song model is not loaded and the catalog cannot export")
-            return false
-        }
-        return true
-    }
-}
-
 #if os(iOS)
 /// Owns cancellable maintenance that is useful but not required for the
 /// current foreground interaction. Returning to the app cancels the tasks;
@@ -2963,6 +2885,10 @@ struct PrimuseApp: App {
                                 }
                             )
                         }
+                        // 有要传的整库快照时当场要一段后台时间,撑过场景收尾和上传(DL6)。
+                        LifecycleSnapshotUploadCoordinator.shared.sceneWillSettleInBackground(
+                            syncEnabled: iCloudSyncEnabled, isPlaybackActive: playerService.isPlaybackActive
+                        )
                         BackgroundLibraryMaintenanceCoordinator.shared.scheduleSceneSettle {
                             musicLibrary.endSceneTransitionQuiescence()
                             musicLibrary.persistNow()

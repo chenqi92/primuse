@@ -948,6 +948,8 @@ targets:
       - path: Primuse/Services/Metadata/LyricsParser.swift
       - path: Primuse/Services/Cloud/CloudKitRuntime.swift
       - path: Primuse/Services/Cloud/LibrarySnapshotSync.swift
+      # 整库上传的记账、留着的那份与 CloudKit 接缝(DL6),`LibrarySnapshotSync.swift` 用到。
+      - path: Primuse/Services/Cloud/SnapshotUpload
       # 扫码直传带来的设置在电视上落地(接收端);发送端那一半只编进 iOS / macOS。
       - path: Primuse/Services/Cloud/LANSettingsTransferService.swift
       - path: Primuse/Services/Cloud/CloudSyncChannel.swift
