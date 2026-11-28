@@ -772,9 +772,10 @@ private func daoLiYuInt64(_ value: Any?) -> Int64? {
     return nil
 }
 
+/// 只收有限值(C3):字符串 "NaN"、"Infinity"、"1e400" 也能被 `Double(_:)` 读成数,时长就成了 NaN,日期成了无穷大。
 private func daoLiYuDouble(_ value: Any?) -> Double? {
-    if let value = value as? Double { return value }
-    if let value = value as? NSNumber { return value.doubleValue }
-    if let value = value as? String { return Double(value.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    if let value = value as? Double { return value.isFinite ? value : nil }
+    if let value = value as? NSNumber { return value.doubleValue.isFinite ? value.doubleValue : nil }
+    if let value = value as? String { return Double(value.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isFinite ? $0 : nil } }
     return nil
 }

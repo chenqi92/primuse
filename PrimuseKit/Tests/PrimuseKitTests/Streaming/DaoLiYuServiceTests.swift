@@ -446,3 +446,28 @@ private actor DaoLiYuRequestRecorder {
         (dataPaths, downloadPaths)
     }
 }
+
+/// C3:服务端把数写成字符串时,"NaN"、"Infinity"、"1e400" 不当成数 —— 以前时长成了 NaN(旧库整批写入失败),
+/// 创建时间 "Infinity" 在算修订号时直接崩溃。
+@Test func daoLiYuTreatsNonFiniteNumberStringsAsMissing() throws {
+    let base = try #require(URL(string: "https://music.example.com"))
+    for text in ["NaN", "nan", "Infinity", "-inf", "1e400"] {
+        let json: [String: Any] = [
+            "id": "trk_nonfinite", "title": "Odd Numbers", "artistName": "Primuse QA",
+            "filePath": "/data/music/odd.flac", "fileFormat": "flac",
+            "durationSeconds": text, "duration": text, "createdAt": text, "updatedAt": text,
+        ]
+        let track = try #require(DaoLiYuCatalogTrack(json: json))
+        #expect(track.durationSeconds == 0, "\(text)")
+        #expect(track.createdAt == nil && track.updatedAt == nil, "\(text)")
+        let song = try #require(track.makeSong(sourceID: "source-1", serverBaseURL: base))
+        #expect(song.duration == 0, "\(text)")
+        #expect(song.lastModified == nil && song.serverDateAdded == nil, "\(text)")
+    }
+    let finite = try #require(DaoLiYuCatalogTrack(json: [
+        "id": "trk_finite", "title": "Finite", "filePath": "/data/music/f.flac", "fileFormat": "flac",
+        "durationSeconds": "241.5", "createdAt": "1754092800",
+    ]))
+    #expect(finite.durationSeconds == 241.5)
+    #expect(finite.createdAt == Date(timeIntervalSince1970: 1_754_092_800))
+}

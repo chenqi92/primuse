@@ -57,7 +57,7 @@ public struct Song: Codable, Identifiable, Hashable, Sendable {
     }
     public var duration: TimeInterval {
         get { core.values.duration }
-        set { updateCore { $0.duration = newValue } }
+        set { updateCore { $0.duration = SongFiniteNumbers.duration(newValue) } }
     }
     public var fileFormat: AudioFormat {
         get { core.values.fileFormat }
@@ -100,7 +100,7 @@ public struct Song: Codable, Identifiable, Hashable, Sendable {
     }
     public var dateAdded: Date {
         get { core.values.dateAdded }
-        set { updateCore { $0.dateAdded = newValue } }
+        set { updateCore { $0.dateAdded = SongFiniteNumbers.dateAdded(newValue) } }
     }
     /// Authoritative catalogue dates, separate from device import time and
     /// file modification time. Albums may predate tracks added to them later.
@@ -112,7 +112,7 @@ public struct Song: Codable, Identifiable, Hashable, Sendable {
     }
     public var serverAlbumDateAdded: Date? {
         get { rare.values.serverAlbumDateAdded }
-        set { updateRare { $0.serverAlbumDateAdded = newValue } }
+        set { updateRare { $0.serverAlbumDateAdded = SongFiniteNumbers.date(newValue) } }
     }
     public var serverCatalogAlbum: ServerCatalogAlbumReference? {
         get { rare.values.serverCatalogAlbum }
@@ -277,18 +277,18 @@ public struct Song: Codable, Identifiable, Hashable, Sendable {
     }
     public var isoAudioTrack: ISOAudioTrack? {
         get { rare.values.isoAudioTrack }
-        set { updateRare { $0.isoAudioTrack = newValue } }
+        set { updateRare { $0.isoAudioTrack = SongFiniteNumbers.isoAudioTrack(newValue) } }
     }
     /// Track boundaries inside `filePath`, expressed on the decoded PCM
     /// timeline. INDEX 01 is used for the start; the next INDEX 01 in the same
     /// FILE block is used for the end.
     public var cueStartTime: TimeInterval? {
         get { rare.values.cueStartTime }
-        set { updateRare { $0.cueStartTime = newValue } }
+        set { updateRare { $0.cueStartTime = SongFiniteNumbers.number(newValue) } }
     }
     public var cueEndTime: TimeInterval? {
         get { rare.values.cueEndTime }
-        set { updateRare { $0.cueEndTime = newValue } }
+        set { updateRare { $0.cueEndTime = SongFiniteNumbers.number(newValue) } }
     }
     /// 整曲歌词的纯文本 dump (去时间戳), 给 FTS5 全文搜索用。nil 表示
     /// 这首歌没有歌词或还没 backfill 完, MetadataBackfillService 异步读
@@ -302,7 +302,7 @@ public struct Song: Codable, Identifiable, Hashable, Sendable {
     /// preserve the user-controlled identity fields while this marker exists.
     public var userMetadataEditedAt: Date? {
         get { rare.values.userMetadataEditedAt }
-        set { updateRare { $0.userMetadataEditedAt = newValue } }
+        set { updateRare { $0.userMetadataEditedAt = SongFiniteNumbers.date(newValue) } }
     }
     /// Apple Music 目录曲目提供的音质版本（无损 / 高解析度无损 / 杜比全景声…）。
     /// nil = 不是 Apple Music 曲目，或者还没查到。标的是「提供哪些版本」而不是
@@ -393,14 +393,14 @@ public struct Song: Codable, Identifiable, Hashable, Sendable {
             artistName: artistName,
             sourceArtistNames: sourceArtistNames,
             albumArtistName: albumArtistName,
-            duration: duration,
+            duration: SongFiniteNumbers.duration(duration),
             fileFormat: fileFormat,
             audioCodec: audioCodec,
             filePath: filePath,
             sourceID: sourceID,
             fileSize: fileSize,
             genre: genre,
-            dateAdded: dateAdded,
+            dateAdded: SongFiniteNumbers.dateAdded(dateAdded),
             coverArtFileName: coverArtFileName,
             artistArtworkFileName: artistArtworkFileName,
             lyricsFileName: lyricsFileName,
@@ -429,14 +429,14 @@ public struct Song: Codable, Identifiable, Hashable, Sendable {
             values.contentMetadata = contentMetadata
             values.mvPath = mvPath
             values.cueSheetPath = cueSheetPath
-            values.cueStartTime = cueStartTime
-            values.cueEndTime = cueEndTime
+            values.cueStartTime = SongFiniteNumbers.number(cueStartTime)
+            values.cueEndTime = SongFiniteNumbers.number(cueEndTime)
             values.sacdTrackNumber = sacdTrackNumber
-            values.isoAudioTrack = isoAudioTrack
+            values.isoAudioTrack = SongFiniteNumbers.isoAudioTrack(isoAudioTrack)
             values.lyricsText = lyricsText
-            values.userMetadataEditedAt = userMetadataEditedAt
+            values.userMetadataEditedAt = SongFiniteNumbers.date(userMetadataEditedAt)
             values.audioVariants = audioVariants
-            values.serverAlbumDateAdded = serverAlbumDateAdded
+            values.serverAlbumDateAdded = SongFiniteNumbers.date(serverAlbumDateAdded)
             values.serverCatalogAlbum = serverCatalogAlbum
             values.isExternal = isExternal
             values.titlePinyin = titlePinyin
@@ -535,7 +535,7 @@ public struct Song: Codable, Identifiable, Hashable, Sendable {
         try container.encodeIfPresent(sourceAlbumArtistNames, forKey: .sourceAlbumArtistNames)
         try container.encodeIfPresent(trackNumber, forKey: .trackNumber)
         try container.encodeIfPresent(discNumber, forKey: .discNumber)
-        try container.encode(appliedPlaybackRange?.songDuration ?? duration, forKey: .duration)
+        try container.encode(SongFiniteNumbers.duration(appliedPlaybackRange?.songDuration ?? duration), forKey: .duration)
         try container.encode(fileFormat, forKey: .fileFormat)
         try container.encode(filePath, forKey: .filePath)
         try container.encodeIfPresent(serverFilePath, forKey: .serverFilePath)
@@ -655,7 +655,7 @@ private enum SongOptionalDouble {
     static let absent: UInt64 = 0x7FF8_0000_5052_494D
 
     static func bits(_ value: Double?) -> UInt64 {
-        value.map(\.bitPattern) ?? absent
+        SongFiniteNumbers.number(value).map(\.bitPattern) ?? absent
     }
 
     static func value(_ bits: UInt64) -> Double? {

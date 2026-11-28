@@ -49,6 +49,7 @@
 		034DE2927BC6BE3B93CB12C2 /* FileFormatRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 111D15C431BBFAC41E4D37B1 /* FileFormatRouter.swift */; };
 		0364309EC7356F9392A42749 /* LibraryCatalog+ScopeMembership.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3142B39C89D5F04CD2D7740 /* LibraryCatalog+ScopeMembership.swift */; };
 		0370BE128DDF0347C93FE343 /* AnimatedArtworkDataView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F44E04BAF67DF37C98C9FDAF /* AnimatedArtworkDataView.swift */; };
+		0374788159102EA1DE1EDF2A /* MusicLibrary+SearchIndexCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3755AB46C9DA9F7A9C59EF69 /* MusicLibrary+SearchIndexCatalog.swift */; };
 		038A1DFB062D662B1D3B53BB /* BaiduWriteReplayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F45777B346934B7C89B279F3 /* BaiduWriteReplayTests.swift */; };
 		03D8E55E1FAE0BADE4E8B57F /* FileManager+PrimuseDirectory.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBC93E345392986CFF5EB743 /* FileManager+PrimuseDirectory.swift */; };
 		044131CD0E4D897FEDBE8D34 /* CatalogWalkDriftTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = C63DE467CCE046A441252F30 /* CatalogWalkDriftTracker.swift */; };
@@ -79,6 +80,7 @@
 		05FEEECAC78C364237505773 /* Artist.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10291362C83153950BFA661 /* Artist.swift */; };
 		06145D06EE30908CD141E72E /* DaoLiYuAPIProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49599E6563DECC420DE66CF4 /* DaoLiYuAPIProtocol.swift */; };
 		061BB213919F479A0F3099FF /* ImmersiveSyllableCrestText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45BFBE2A0B4C7D9F44560EF2 /* ImmersiveSyllableCrestText.swift */; };
+		0656271F2AC8C3409FBC8FF2 /* LibraryCatalog+SearchIndexSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1229C0437D537CBDAF5EB73 /* LibraryCatalog+SearchIndexSource.swift */; };
 		068C1018A4032AF64424E603 /* Localization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F457801D28BAE87C0804871 /* Localization.swift */; };
 		06929EE7475088939801783D /* MusicHapticsAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7926CA96CD465662E09CE5C5 /* MusicHapticsAnalyzer.swift */; };
 		06CB44F745B4CEFFE99F02A3 /* FnMusicLibraryClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A13E6D6C650C45976A4F3108 /* FnMusicLibraryClient.swift */; };
@@ -437,6 +439,7 @@
 		24480E19CBF8A0B6037531C7 /* CloudBackedLocalSourceRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCBB09C06832B8DE0E406837 /* CloudBackedLocalSourceRegistry.swift */; };
 		247B0B8696CDDC4BD8AA5736 /* LyricsTextBackfillService.swift in Sources */ = {isa = PBXBuildFile; fileRef = D222BDEED4421F58F8D1C957 /* LyricsTextBackfillService.swift */; };
 		247CCD18F184ABFABF6B4F2F /* ImmersiveEffectDrawer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E2D4C63C61A4242A2B2D15E /* ImmersiveEffectDrawer.swift */; };
+		2498866C3F34D4F2B26D9CA9 /* MusicLibrary+SongStoreRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EA115BAB1E7B919DB534007 /* MusicLibrary+SongStoreRecovery.swift */; };
 		24BC318AAA8898E4197F3443 /* SourceLyricsDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1365182302DDAB2FEAD0FB48 /* SourceLyricsDocument.swift */; };
 		24D7E64811701E5301E0D0A3 /* PodcastFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAE2612A6C872FDE582BFD30 /* PodcastFormat.swift */; };
 		24DF4A084D53826A0EF74605 /* CloudHTTPRetryPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FED0B4693AC78E5BCEDF088 /* CloudHTTPRetryPolicy.swift */; };
@@ -549,6 +552,7 @@
 		2F09AF9820B07E36BBDEDC15 /* FileMetadataReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8607E666A6AB28E00D1C257 /* FileMetadataReader.swift */; };
 		2F32D16BBC02F77A951DBCDB /* ExportedFileDelivery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A57B6D451C75008013085647 /* ExportedFileDelivery.swift */; };
 		2F3F715F5A6429231311EBA1 /* LocalFileSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DF35A49EBE68F0FDA253D9A /* LocalFileSource.swift */; };
+		2F5EF5ECFF1212B5B8D1B343 /* MusicLibrary+SearchIndexCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3755AB46C9DA9F7A9C59EF69 /* MusicLibrary+SearchIndexCatalog.swift */; };
 		2F6B4354289A9A1DC3F6D527 /* AudioDurationPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95D479841BD1149764DC73A9 /* AudioDurationPolicy.swift */; };
 		2F6D1EF0DCD4977E503DE89B /* YearlyReportArtworkService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56DA21A02278233EBC144E42 /* YearlyReportArtworkService.swift */; };
 		2F70FAA3AB5460F1E628D03D /* MotionCoverStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16D263F16FC43B6E68540049 /* MotionCoverStore.swift */; };
@@ -938,6 +942,7 @@
 		4DAE6FB178AE2115691C9A6B /* KaraokeStemExportPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7EBFB311B1F11C5E8E59E51 /* KaraokeStemExportPolicy.swift */; };
 		4DC0539B60873695B56A4A2E /* MacVolumeSliderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F87C23687A99BD4C594B6B2E /* MacVolumeSliderTests.swift */; };
 		4DD5558020E7B520626CAC20 /* PlaybackTimePitchProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38002FF215908AEBA390E564 /* PlaybackTimePitchProcessor.swift */; };
+		4DDC0627511B98D28254CA58 /* SongFiniteNumbers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6AA57A5EDFD96B49204C1947 /* SongFiniteNumbers.swift */; };
 		4E541563B89E37687AF677E5 /* CloudKVSSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40B99E78FCFE74931F1FA0DA /* CloudKVSSyncTests.swift */; };
 		4E64E573D19CAC351BD640C6 /* TopShelfShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1F85323CE4A8996744901D /* TopShelfShared.swift */; };
 		4E7C7C7061A236384A34D70C /* LibraryFavoritesStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37C1C17D74E6EAC6D172793C /* LibraryFavoritesStore.swift */; };
@@ -1173,6 +1178,7 @@
 		60E5B1FD6BDC269EC90C8FEB /* AudioOutputPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 252F65F36897EF6DB9E6BCD8 /* AudioOutputPickerView.swift */; };
 		612F1649D21B0D1309E7FA79 /* InterfaceEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A841284C4AD23DCF2EE2EDA /* InterfaceEditorView.swift */; };
 		613CDE59DCEB23F59F54812C /* ImmersiveWatercolorTheaterPuppets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2928D4088BF6A06377AF7CDF /* ImmersiveWatercolorTheaterPuppets.swift */; };
+		613ECF82B8053A73A62B6C31 /* MusicLibrary+SongStoreRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EA115BAB1E7B919DB534007 /* MusicLibrary+SongStoreRecovery.swift */; };
 		614A676E66D4BEC93DE7386E /* ScreenIdleHoldController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48421F3CE508B47E44A5C5FF /* ScreenIdleHoldController.swift */; };
 		6153969F52602487188DB46D /* LibraryFolderBrowserCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84D43A033E1D52399C880CD7 /* LibraryFolderBrowserCache.swift */; };
 		616AD869A890ED788E4D9479 /* MusicLibrary+LaunchMaintenance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0015676702644C7DD0E8FF /* MusicLibrary+LaunchMaintenance.swift */; };
@@ -1508,6 +1514,7 @@
 		7D0832BD21EB9CCBD63E37FD /* ScanTLSTrustRetryPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 288A55230618464469979B71 /* ScanTLSTrustRetryPolicy.swift */; };
 		7D0C759614CAB0E41E588E71 /* SleepTimerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D95C407321BB61F2AE5D951 /* SleepTimerSheet.swift */; };
 		7D8736FFAAE20B2823E60C34 /* PodcastLibraryPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA2748845933B33CC78DD5D /* PodcastLibraryPolicy.swift */; };
+		7DA4E111362645ABB3868BB3 /* SearchIndexCatalogScaleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04025F7EA99DFCEDBF27AC4B /* SearchIndexCatalogScaleTests.swift */; };
 		7DAA6248DD6B317C33A9E6D2 /* RadioLiveStreamSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97FB13B152F50AF650611FA5 /* RadioLiveStreamSource.swift */; };
 		7DD96D1CF6D16EBBEE716545 /* MusicDiscoveryCatalogTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = 960F55477F22335D96112864 /* MusicDiscoveryCatalogTable.swift */; };
 		7DE1571611EC23B1B198A77A /* DeferredContentPresentationPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6738807C794ED5C5987362C /* DeferredContentPresentationPolicy.swift */; };
@@ -1726,6 +1733,7 @@
 		8F0445DECEC9F9E78038D931 /* SMBBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFF0DF0592D356324C4E9A4C /* SMBBrowserView.swift */; };
 		8F5CB7FC92B90BFA52E26ABB /* ScrapeWritebackProgress.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCF036D82727CE6DA48EB6B9 /* ScrapeWritebackProgress.swift */; };
 		8F7D17836D398A7F6B2CD980 /* LibraryInsightBatchViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0178243499743E59140E4898 /* LibraryInsightBatchViews.swift */; };
+		8FA1A6DDA84F850A04263492 /* SearchIndexCatalogPreparationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C2F2A32EB20CECF3D1A9F5B /* SearchIndexCatalogPreparationTests.swift */; };
 		8FE1DF0BACE0BB120F0DA796 /* CarPlayListRefreshPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 387934EF813204847441C55C /* CarPlayListRefreshPolicy.swift */; };
 		8FFA770D0A8358F6AAFE344D /* LibraryFolderCatalogSongs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78CE32B84A0BEBE2B5764FC4 /* LibraryFolderCatalogSongs.swift */; };
 		9010018E8A105A9C3BAABCBA /* ServerMediaSharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = B352D3C7348AF3F95DFA540C /* ServerMediaSharing.swift */; };
@@ -1783,6 +1791,7 @@
 		9471C2F6251B3A0764C1288B /* TagEditorView+Queue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22E87BBC6E0A7C293A818F11 /* TagEditorView+Queue.swift */; };
 		94870D01586827AD77F5E785 /* FolderPlaylistMembership.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB7E4BB2916CE1370F4541DF /* FolderPlaylistMembership.swift */; };
 		94907B58B7B3E74AA36C6B0F /* SiriMediaSearchResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4A905B591F7B89FE5C4EFA4 /* SiriMediaSearchResolver.swift */; };
+		949E3EA6BE69471605FB01BC /* MusicLibrary+SongStoreRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EA115BAB1E7B919DB534007 /* MusicLibrary+SongStoreRecovery.swift */; };
 		94A5111757C71BF07381CEB5 /* LyricLineComments.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFC31403B864F4DEC4CB33AE /* LyricLineComments.swift */; };
 		94AF63404194A33638687EEF /* LyricsTranslationCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8CBD34CDDF944EDE45F0D28 /* LyricsTranslationCache.swift */; };
 		94B2B95DBF69F6EEC6AD7B99 /* LibraryInsightStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C89D1C8746C6AC4E67D9D0FB /* LibraryInsightStore.swift */; };
@@ -1812,6 +1821,7 @@
 		96673BC4F1B1949F57ECC1B8 /* ScraperSourceGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9492D5CC5D1370DFED401085 /* ScraperSourceGate.swift */; };
 		96AF9CD85444F274C1171033 /* PodcastPlayerComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7608FA3171F7C4546526AFB8 /* PodcastPlayerComponents.swift */; };
 		96B283F41FBDFCEBD9C0222D /* BaiduPanSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40F5CE9382F37C345E04D5B /* BaiduPanSource.swift */; };
+		96C3F66A597D3F16DB7DE567 /* NonFiniteSongPersistenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D3EB44902FAD68244A08A55 /* NonFiniteSongPersistenceTests.swift */; };
 		96FCB00848E085C37C96C680 /* LibraryView+Catalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 849EF16B9D4CCDF707FB66FA /* LibraryView+Catalog.swift */; };
 		970121D080EDEFB60954221A /* DebugAutoplayLookup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13DE2EC13172581E162A1E3E /* DebugAutoplayLookup.swift */; };
 		97032CCE0E754A3C0D12AF90 /* DuplicateDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2117016184001B6F46168B00 /* DuplicateDetector.swift */; };
@@ -2187,6 +2197,7 @@
 		B7C95AD987F7406BA8D62C7D /* CoverTintProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30B7398D5BCEB0CAED2FB0E0 /* CoverTintProvider.swift */; };
 		B7FAE6B153AADDC3B9D45EF8 /* GaplessSuccessorDiscardPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2778F36A706B273F55402AF /* GaplessSuccessorDiscardPolicy.swift */; };
 		B7FD317073899299BFD88D85 /* ArtistFeaturedReleaseCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79EF90091FDA19FEF9B71415 /* ArtistFeaturedReleaseCard.swift */; };
+		B80E3B15BB25C99BDF00ADFE /* LibrarySearchIndex+CatalogPreparation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70995769C2339FBC71FD4F36 /* LibrarySearchIndex+CatalogPreparation.swift */; };
 		B825C6357FBC9410D16C8615 /* ServerSongIdentityCarryPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFFB3EDF95BE4CD8AB359203 /* ServerSongIdentityCarryPolicy.swift */; };
 		B83A5937CA1E870785FB4EDC /* URL+AudioFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81BF3B3BCA7A1454E6731DDC /* URL+AudioFormat.swift */; };
 		B83A9BC75E671956EB906311 /* WatchOfflineLocalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B1164F5D4FE9D4012B6A956 /* WatchOfflineLocalization.swift */; };
@@ -2268,6 +2279,7 @@
 		BEB291FBADAB1813D2379B09 /* PMVolumeSlider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C762DE96ECE88A51C812174 /* PMVolumeSlider.swift */; };
 		BEB7D80462349BF2B227ED79 /* PlayHistoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCE1922E4E88CC38539151C4 /* PlayHistoryStore.swift */; };
 		BEBBB278ED635DDC2520483B /* MusicLibrary+PortableSnapshotPreparation.swift in Sources */ = {isa = PBXBuildFile; fileRef = F73C1C0218EC776BDE0ED4B1 /* MusicLibrary+PortableSnapshotPreparation.swift */; };
+		BEC08057BD965FCC945D2505 /* MusicLibrary+SearchIndexCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3755AB46C9DA9F7A9C59EF69 /* MusicLibrary+SearchIndexCatalog.swift */; };
 		BED6F36D2D0C2E85D6DC20C6 /* ListeningHistoryTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB258DA7985E332A2CB20569 /* ListeningHistoryTimeline.swift */; };
 		BEDC249FC1AF38BC9516765B /* AIPlaylistEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59AC4982B4765828C0F0817B /* AIPlaylistEditorView.swift */; };
 		BEE20CFB91BEB23BAA5495E3 /* ArtworkSongCatalogMemo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8870A7469BD84B6A7C0E46A9 /* ArtworkSongCatalogMemo.swift */; };
@@ -2450,6 +2462,7 @@
 		CD95FC18673651BFBBB4B7F1 /* ImmersiveEffectRotationPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6AB974C48968273080BA8AE4 /* ImmersiveEffectRotationPolicy.swift */; };
 		CD9A71AAAF2507192D415B71 /* AppleMusicLibrarySource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BE82C5DF65A566D6D3CDE4E /* AppleMusicLibrarySource.swift */; };
 		CDBD0B8CE2640CC6AE815FAD /* PlayerTextFont.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFB1A119B3344B83A31B67D5 /* PlayerTextFont.swift */; };
+		CDCB2B131606F12140CD5AF1 /* LibrarySearchIndex+CatalogPreparation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70995769C2339FBC71FD4F36 /* LibrarySearchIndex+CatalogPreparation.swift */; };
 		CE14FE12FB1FF6D66625D2FD /* ListeningShareDownload.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EF0BEBF95B0084EC26BCBC0 /* ListeningShareDownload.swift */; };
 		CE40D8BDEF11398B40964F4A /* ParametricEqualizerUnit.swift in Sources */ = {isa = PBXBuildFile; fileRef = E29AA1A6283A60FD0B2BA640 /* ParametricEqualizerUnit.swift */; };
 		CE52AE04E3ADA2E8AD2BE6A3 /* AudioStreamHeaderParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = B89BB98A6C3A6867E408C907 /* AudioStreamHeaderParser.swift */; };
@@ -2780,6 +2793,7 @@
 		ECEDFBC81578D3110BFAC3B9 /* MusicVideoStreamingLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11600D843C3681F87A75F59B /* MusicVideoStreamingLoader.swift */; };
 		ECEE25BE33784AD9E79E0CB7 /* SubsonicFavoriteWritebackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F930250B3D0D1AC8E8FD8088 /* SubsonicFavoriteWritebackTests.swift */; };
 		ECF5609754ACB43E3C074C7D /* TVScanPipelinePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6730326570777B1C25F0EF96 /* TVScanPipelinePolicy.swift */; };
+		ECFC9D7087B5BD401591A8AC /* LibrarySearchIndex+CatalogPreparation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70995769C2339FBC71FD4F36 /* LibrarySearchIndex+CatalogPreparation.swift */; };
 		ED5197E708CC23A311F0D6B6 /* ITunesScraper.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1254C88A6F33F2A3A73C2CA /* ITunesScraper.swift */; };
 		ED5685157FF3ACC9ACA8421D /* MacRadioStationsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF1F59E05FD764211336C02D /* MacRadioStationsView.swift */; };
 		ED6C83C800B9160C4A8EF3E4 /* WideCanvasColumnsPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A980270B0E31B4B1D6CE9B0 /* WideCanvasColumnsPolicy.swift */; };
@@ -3315,6 +3329,7 @@
 		03E76257A9B1AE61877A8055 /* NowPlayingLyricsChromeAutoHidePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingLyricsChromeAutoHidePolicy.swift; sourceTree = "<group>"; };
 		03F527F89BB056AD3BB3E532 /* LocalImportService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalImportService.swift; sourceTree = "<group>"; };
 		04002C8BB4785770E0222559 /* AudioPlayerService+SmartSpeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AudioPlayerService+SmartSpeed.swift"; sourceTree = "<group>"; };
+		04025F7EA99DFCEDBF27AC4B /* SearchIndexCatalogScaleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchIndexCatalogScaleTests.swift; sourceTree = "<group>"; };
 		040CD8D85207480295C5334F /* PlexServerLinkRefresher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlexServerLinkRefresher.swift; sourceTree = "<group>"; };
 		04202B79276932465E3233C4 /* LibrarySearchCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySearchCatalog.swift; sourceTree = "<group>"; };
 		04268E35349CDAE4C8DCD94E /* ScrapeOptionsTaskTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrapeOptionsTaskTests.swift; sourceTree = "<group>"; };
@@ -3683,6 +3698,7 @@
 		2E729AB94E482510F46F5B72 /* LibraryCatalogShadowVerifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryCatalogShadowVerifier.swift; sourceTree = "<group>"; };
 		2E92A864271E38E25A6430A4 /* SongPlaybackRangeEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongPlaybackRangeEditor.swift; sourceTree = "<group>"; };
 		2E939B4F62B0E16588D1CD8F /* ListeningIntentService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningIntentService.swift; sourceTree = "<group>"; };
+		2EA115BAB1E7B919DB534007 /* MusicLibrary+SongStoreRecovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MusicLibrary+SongStoreRecovery.swift"; sourceTree = "<group>"; };
 		2ED64A9CEF96E0A4A91703E4 /* ScraperSettingsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScraperSettingsStore.swift; sourceTree = "<group>"; };
 		2F2E03BE3176F3FA0271F742 /* SynologyQueryURLBuilderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SynologyQueryURLBuilderTests.swift; sourceTree = "<group>"; };
 		2F457801D28BAE87C0804871 /* Localization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Localization.swift; sourceTree = "<group>"; };
@@ -3760,6 +3776,7 @@
 		372F5D0E16A1A363B8051C53 /* ListeningMood.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningMood.swift; sourceTree = "<group>"; };
 		3730A1C5E7D0C9C59E5CB3EC /* FireflySwarmSimulation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FireflySwarmSimulation.swift; sourceTree = "<group>"; };
 		373AF97D287CEC4353F91AEB /* QueueTraversalPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueueTraversalPolicy.swift; sourceTree = "<group>"; };
+		3755AB46C9DA9F7A9C59EF69 /* MusicLibrary+SearchIndexCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MusicLibrary+SearchIndexCatalog.swift"; sourceTree = "<group>"; };
 		3780F0FF21DCD61F9EB21085 /* FormSafeQueryURLBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FormSafeQueryURLBuilder.swift; sourceTree = "<group>"; };
 		37C1C17D74E6EAC6D172793C /* LibraryFavoritesStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryFavoritesStore.swift; sourceTree = "<group>"; };
 		37E46072DE8544B1377ECC7A /* LibrarySnapshotBackupPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySnapshotBackupPolicy.swift; sourceTree = "<group>"; };
@@ -4242,6 +4259,7 @@
 		6A7D755018ABB7BF34856412 /* OfflineAudioCompactor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineAudioCompactor.swift; sourceTree = "<group>"; };
 		6A87A6490195DABF8B0A7CB5 /* ListenerRestartPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListenerRestartPolicy.swift; sourceTree = "<group>"; };
 		6AA364C4026F60378A8F421A /* HomeFolderCoversReleasedTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeFolderCoversReleasedTests.swift; sourceTree = "<group>"; };
+		6AA57A5EDFD96B49204C1947 /* SongFiniteNumbers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongFiniteNumbers.swift; sourceTree = "<group>"; };
 		6AB974C48968273080BA8AE4 /* ImmersiveEffectRotationPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImmersiveEffectRotationPolicy.swift; sourceTree = "<group>"; };
 		6AD50002EC6A6A3B5C6C70D2 /* DaoLiYuStreamResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DaoLiYuStreamResolver.swift; sourceTree = "<group>"; };
 		6ADC1B41DA4BA75C34DA164D /* AudioFileRenamePlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioFileRenamePlan.swift; sourceTree = "<group>"; };
@@ -4291,6 +4309,7 @@
 		7048F8E72921573543E56075 /* AppleMusicPlaylistPaginationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleMusicPlaylistPaginationTests.swift; sourceTree = "<group>"; };
 		704D629527CC26A59E4AA639 /* ListeningWidgetSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningWidgetSnapshot.swift; sourceTree = "<group>"; };
 		706956FFD4F6B3E0F21B65E2 /* SourceConnectionRouterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceConnectionRouterTests.swift; sourceTree = "<group>"; };
+		70995769C2339FBC71FD4F36 /* LibrarySearchIndex+CatalogPreparation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LibrarySearchIndex+CatalogPreparation.swift"; sourceTree = "<group>"; };
 		70AF95E5E81784D9E3FB8D36 /* ListeningStatsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningStatsView.swift; sourceTree = "<group>"; };
 		70CEE47ECC2F61C3EB617AF3 /* pl */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = pl; path = pl.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		711BE9B1B4C73B9C5781186D /* uk */ = {isa = PBXFileReference; lastKnownFileType = text.plist; name = uk; path = uk.lproj/AppIntentVocabulary.plist; sourceTree = "<group>"; };
@@ -4543,6 +4562,7 @@
 		8CBB2FFF8359202218FA16DB /* TVLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVLibraryView.swift; sourceTree = "<group>"; };
 		8CC059C2CB9CE5328D923210 /* MenuBarPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarPlayerView.swift; sourceTree = "<group>"; };
 		8D173D8CC7D37EB5E31E5B8D /* CloudInputSourceObjC.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CloudInputSourceObjC.h; sourceTree = "<group>"; };
+		8D3EB44902FAD68244A08A55 /* NonFiniteSongPersistenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NonFiniteSongPersistenceTests.swift; sourceTree = "<group>"; };
 		8D5809673781FF8F935A6E82 /* PodcastModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PodcastModels.swift; sourceTree = "<group>"; };
 		8D6C666CF15C82AE6B8454A0 /* SmartNudgeCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartNudgeCenter.swift; sourceTree = "<group>"; };
 		8D96641030CF424B634F4265 /* ListeningIntentRanking.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningIntentRanking.swift; sourceTree = "<group>"; };
@@ -4653,6 +4673,7 @@
 		9BCC2F2CA888D230A046720F /* ScrapeParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrapeParts.swift; sourceTree = "<group>"; };
 		9BDA4BF8B2BC7C8290D21F46 /* RadioFLACAudioDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RadioFLACAudioDecoder.swift; sourceTree = "<group>"; };
 		9C25D3D08BB0FD71403FAFD2 /* AISettingsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AISettingsStore.swift; sourceTree = "<group>"; };
+		9C2F2A32EB20CECF3D1A9F5B /* SearchIndexCatalogPreparationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchIndexCatalogPreparationTests.swift; sourceTree = "<group>"; };
 		9C3FFB11853B2B7F713CDF18 /* KaraokeVocalReducerUnit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaraokeVocalReducerUnit.swift; sourceTree = "<group>"; };
 		9C762DE96ECE88A51C812174 /* PMVolumeSlider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PMVolumeSlider.swift; sourceTree = "<group>"; };
 		9C97847160F9C32E9789C1FB /* AudioSilenceStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSilenceStream.swift; sourceTree = "<group>"; };
@@ -5198,6 +5219,7 @@
 		E0D61C87A5E9C4A579E85C9C /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/HomeDiscovery.strings"; sourceTree = "<group>"; };
 		E106B1361F3375DA1DE4CDF9 /* AudiobookPlayerDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudiobookPlayerDesign.swift; sourceTree = "<group>"; };
 		E1074C1C1E4B666D0F5A91B0 /* QueueContinuation+P4b2.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "QueueContinuation+P4b2.swift"; sourceTree = "<group>"; };
+		E1229C0437D537CBDAF5EB73 /* LibraryCatalog+SearchIndexSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LibraryCatalog+SearchIndexSource.swift"; sourceTree = "<group>"; };
 		E13A26B7A3BB728F4ECFDD87 /* RadioTitleHistoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RadioTitleHistoryStore.swift; sourceTree = "<group>"; };
 		E155726354BEF06B6BCABFB7 /* YearlyReportAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YearlyReportAnalyzer.swift; sourceTree = "<group>"; };
 		E159208815D5636E24E264EF /* WiFiTransferThroughput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WiFiTransferThroughput.swift; sourceTree = "<group>"; };
@@ -5699,10 +5721,13 @@
 				996F36882D3328CD4A82416E /* LibraryCatalogReader+Siri.swift */,
 				2E729AB94E482510F46F5B72 /* LibraryCatalogShadowVerifier.swift */,
 				2D683788510FD09E885E4BE3 /* LibraryListModel.swift */,
+				70995769C2339FBC71FD4F36 /* LibrarySearchIndex+CatalogPreparation.swift */,
 				960F55477F22335D96112864 /* MusicDiscoveryCatalogTable.swift */,
 				5C0015676702644C7DD0E8FF /* MusicLibrary+LaunchMaintenance.swift */,
 				F73C1C0218EC776BDE0ED4B1 /* MusicLibrary+PortableSnapshotPreparation.swift */,
 				144D53146BB4245CC44747A9 /* MusicLibrary+PortableSnapshotPreparationReference.swift */,
+				3755AB46C9DA9F7A9C59EF69 /* MusicLibrary+SearchIndexCatalog.swift */,
+				2EA115BAB1E7B919DB534007 /* MusicLibrary+SongStoreRecovery.swift */,
 				357DFDFDC6F7F52D70377EC6 /* PortableArtworkCollector.swift */,
 			);
 			path = Catalog;
@@ -6223,6 +6248,7 @@
 				3E5976F34056CDA97B46FB95 /* LibraryCatalog+P4b2.swift */,
 				AECF36E20CC45C0A79E011AC /* LibraryCatalog+ReleaseCategoryHealth.swift */,
 				E3142B39C89D5F04CD2D7740 /* LibraryCatalog+ScopeMembership.swift */,
+				E1229C0437D537CBDAF5EB73 /* LibraryCatalog+SearchIndexSource.swift */,
 				BDEFF03F694CEEA426716816 /* LibraryCatalog+SongListPage.swift */,
 				90DDF13F2101FDB7B4306376 /* LibraryCatalogAlbumArtistMaintenance.swift */,
 				9525C90B59A6CCCCD6DD14E1 /* LibraryCatalogBrowseOrders.swift */,
@@ -6559,6 +6585,7 @@
 				27678E1E349C28A0B8CFA6BE /* ServerListeningStats.swift */,
 				52372EA9E4EDCA492D106A05 /* SmartPlaylist.swift */,
 				34FA9CB76C020D1783D91368 /* Song.swift */,
+				6AA57A5EDFD96B49204C1947 /* SongFiniteNumbers.swift */,
 				4C46A7CFAEE41704BC45A8CB /* SongIdentity.swift */,
 				C1A1765941615E09CBA248B3 /* SourceScanWalkLog.swift */,
 				676882203084E2A631CC04EF /* SourceSyncIndex.swift */,
@@ -8070,6 +8097,7 @@
 				D03AD6BE2F6F8943FFB29029 /* NativeScraperHTTPTests.swift */,
 				64243D76BBA29B6B1E38F212 /* NetworkURLBuilderIPv6Tests.swift */,
 				5B0402164A2E1EB3A2881870 /* NeverLoadedSessionLoadersTests.swift */,
+				8D3EB44902FAD68244A08A55 /* NonFiniteSongPersistenceTests.swift */,
 				1C10855DDECCC3CB3ABFD1DA /* OfflineAudioCompactorTests.swift */,
 				68E7F6C6355F3ED4C8A7D31D /* OfflineDownloadStoreTests.swift */,
 				5EBFB113C5765B93854AF59F /* OfflineRangeDownloadRetryTests.swift */,
@@ -8103,6 +8131,8 @@
 				BF5AEA62DA6DCCE70D8C4B5B /* ScrobbleRequestTests.swift */,
 				2260E096995057443D14C8ED /* SearchCatalogTests.swift */,
 				502D5EFB720F730676C38919 /* SearchExperienceTests.swift */,
+				9C2F2A32EB20CECF3D1A9F5B /* SearchIndexCatalogPreparationTests.swift */,
+				04025F7EA99DFCEDBF27AC4B /* SearchIndexCatalogScaleTests.swift */,
 				BB256319740D20E5F27C1FDC /* ServerFavoriteSyncServiceTests.swift */,
 				57E5CB7F4B45F29DC1E8F30D /* ServerListeningStatsConnectorTests.swift */,
 				31F300281145AEB5C3A9BC87 /* ServerListeningStatsServiceTests.swift */,
@@ -9178,6 +9208,7 @@
 				D9DBE9996C1FC8988941DA4D /* NativeScraperHTTPTests.swift in Sources */,
 				26A573E7842EB96A6C81BB47 /* NetworkURLBuilderIPv6Tests.swift in Sources */,
 				7B54D216683AFF15545D7B46 /* NeverLoadedSessionLoadersTests.swift in Sources */,
+				96C3F66A597D3F16DB7DE567 /* NonFiniteSongPersistenceTests.swift in Sources */,
 				FB9B3C487D7300AEADDA03FC /* OfflineAudioCompactorTests.swift in Sources */,
 				84DF6F26980577A3A0D99780 /* OfflineDownloadStoreTests.swift in Sources */,
 				B075343784EC60A5A09AB40B /* OfflineRangeDownloadRetryTests.swift in Sources */,
@@ -9211,6 +9242,8 @@
 				43726EA5E25F3B25EFEFBF8E /* ScrobbleRequestTests.swift in Sources */,
 				E00A692D24F8E08D44B587E7 /* SearchCatalogTests.swift in Sources */,
 				49C04C8ECE526F33E1822F24 /* SearchExperienceTests.swift in Sources */,
+				8FA1A6DDA84F850A04263492 /* SearchIndexCatalogPreparationTests.swift in Sources */,
+				7DA4E111362645ABB3868BB3 /* SearchIndexCatalogScaleTests.swift in Sources */,
 				F79F326876ABF324B5E317C6 /* ServerFavoriteSyncServiceTests.swift in Sources */,
 				0942CA3CF25753C75FD0119F /* ServerListeningStatsConnectorTests.swift in Sources */,
 				75EB658DF4EA4FA781A5A776 /* ServerListeningStatsServiceTests.swift in Sources */,
@@ -9568,6 +9601,7 @@
 				DAAE04D6F88594FEE35B3D37 /* LibraryCatalog+P4b2.swift in Sources */,
 				C6E6271F1015834112905D64 /* LibraryCatalog+ReleaseCategoryHealth.swift in Sources */,
 				0364309EC7356F9392A42749 /* LibraryCatalog+ScopeMembership.swift in Sources */,
+				0656271F2AC8C3409FBC8FF2 /* LibraryCatalog+SearchIndexSource.swift in Sources */,
 				C973BF67C0A0D94AD0DD71E0 /* LibraryCatalog+SongListPage.swift in Sources */,
 				B1E4F7E70A9D5638467D9877 /* LibraryCatalog.swift in Sources */,
 				2C9828C6AC0FBCB41E2135F7 /* LibraryCatalogAlbumArtistMaintenance.swift in Sources */,
@@ -9944,6 +9978,7 @@
 				D76BBF35A0ED0B3EE0C0812C /* Song.swift in Sources */,
 				7B5B07987B01F78C7E2DBAE9 /* SongDetailsState.swift in Sources */,
 				997D0730B4F0EC4F0E5BDE5A /* SongDiscovery.swift in Sources */,
+				4DDC0627511B98D28254CA58 /* SongFiniteNumbers.swift in Sources */,
 				45792DBCB1B655DB7EDEBFE7 /* SongIdentity.swift in Sources */,
 				E95E6769DD8DCA51DE0D695A /* SongListAppearanceMotion.swift in Sources */,
 				71ACB1638CC7C8284D670CC5 /* SongListSnapshot.swift in Sources */,
@@ -10470,6 +10505,7 @@
 				33FCC95BEA69195D0F315910 /* LibraryPageFind.swift in Sources */,
 				3F2CAD472F0CA866AEDB634E /* LibrarySearchCatalog.swift in Sources */,
 				696D36A5F892B5AB00F41577 /* LibrarySearchCatalogSnapshot.swift in Sources */,
+				B80E3B15BB25C99BDF00ADFE /* LibrarySearchIndex+CatalogPreparation.swift in Sources */,
 				295FD543DC4C492F5F77E517 /* LibrarySectionRail.swift in Sources */,
 				A2147B659CB4A824B288F10D /* LibrarySectionSwipeContainer.swift in Sources */,
 				6F577B2D1BA585A651766505 /* LibrarySnapshotSync.swift in Sources */,
@@ -10596,6 +10632,8 @@
 				35184A9C93B45557BA229C02 /* MusicLibrary+MirrorRoundReads.swift in Sources */,
 				8AD9FEF43D842EB711102508 /* MusicLibrary+PortableSnapshotPreparation.swift in Sources */,
 				4303EF307CDE2703AEC29052 /* MusicLibrary+PortableSnapshotPreparationReference.swift in Sources */,
+				2F5EF5ECFF1212B5B8D1B343 /* MusicLibrary+SearchIndexCatalog.swift in Sources */,
+				613ECF82B8053A73A62B6C31 /* MusicLibrary+SongStoreRecovery.swift in Sources */,
 				A19AAA0FCB37214487EC2B79 /* MusicLibrary.swift in Sources */,
 				D9CA501795819604F34FE041 /* MusicPersonality.swift in Sources */,
 				1796183C484EAF5D198BF953 /* MusicScraperFactory.swift in Sources */,
@@ -11024,6 +11062,7 @@
 				4E7C7C7061A236384A34D70C /* LibraryFavoritesStore.swift in Sources */,
 				94B2B95DBF69F6EEC6AD7B99 /* LibraryInsightStore.swift in Sources */,
 				B671C3C6AACDEB2DE65E5CC7 /* LibraryListModel.swift in Sources */,
+				ECFC9D7087B5BD401591A8AC /* LibrarySearchIndex+CatalogPreparation.swift in Sources */,
 				A6EADEB6B4EB2509DE5A8EC9 /* LibrarySnapshotSync.swift in Sources */,
 				65A9D0F81E7FAA57B1E33107 /* LiquidArtworkBackdrop.swift in Sources */,
 				125ED1B145809F1A00F98827 /* ListenBrainzProvider.swift in Sources */,
@@ -11051,6 +11090,8 @@
 				34E2FF489160A9D0A96CCD8C /* MusicLibrary+LaunchMaintenance.swift in Sources */,
 				BEBBB278ED635DDC2520483B /* MusicLibrary+PortableSnapshotPreparation.swift in Sources */,
 				D3074FF8FE40A7A666564FA6 /* MusicLibrary+PortableSnapshotPreparationReference.swift in Sources */,
+				BEC08057BD965FCC945D2505 /* MusicLibrary+SearchIndexCatalog.swift in Sources */,
+				949E3EA6BE69471605FB01BC /* MusicLibrary+SongStoreRecovery.swift in Sources */,
 				B6478D5D5A143841A9E7CBA3 /* MusicLibrary.swift in Sources */,
 				E2915EA85132DB3DAB79C7D8 /* MusicScraperFactory.swift in Sources */,
 				1D80B0675412BDC74EFEABFB /* MusicScraperProtocol.swift in Sources */,
@@ -11526,6 +11567,7 @@
 				2FE556608B4EE9CB93532EAD /* LibraryPageFind.swift in Sources */,
 				6467D35FC4C29B7DF50D6EED /* LibrarySearchCatalog.swift in Sources */,
 				8E93716645F234104AFF77EA /* LibrarySearchCatalogSnapshot.swift in Sources */,
+				CDCB2B131606F12140CD5AF1 /* LibrarySearchIndex+CatalogPreparation.swift in Sources */,
 				54D0B71A283EE15C7D72AC1C /* LibrarySectionRail.swift in Sources */,
 				CEB337D49BD6067BDC01D6A2 /* LibrarySectionSwipeContainer.swift in Sources */,
 				0A18CCDD67F005E9D83F5B18 /* LibrarySnapshotSync.swift in Sources */,
@@ -11652,6 +11694,8 @@
 				A26311457EDF85F95258C83B /* MusicLibrary+MirrorRoundReads.swift in Sources */,
 				68CF68DBE63A0D6FA8616A84 /* MusicLibrary+PortableSnapshotPreparation.swift in Sources */,
 				12B1F313AEE40DA58334C3F2 /* MusicLibrary+PortableSnapshotPreparationReference.swift in Sources */,
+				0374788159102EA1DE1EDF2A /* MusicLibrary+SearchIndexCatalog.swift in Sources */,
+				2498866C3F34D4F2B26D9CA9 /* MusicLibrary+SongStoreRecovery.swift in Sources */,
 				0A29AD1261453B6735CB9962 /* MusicLibrary.swift in Sources */,
 				E7415A19D2AE170BC458C1E3 /* MusicPersonality.swift in Sources */,
 				6AE046838D6546471C6E2457 /* MusicScraperFactory.swift in Sources */,

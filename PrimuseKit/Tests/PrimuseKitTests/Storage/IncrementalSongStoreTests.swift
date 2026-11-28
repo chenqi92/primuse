@@ -224,14 +224,28 @@ struct IncrementalSongStoreTests {
         #expect(try store.startupState().contentRevision == revision)
     }
 
-    @Test("Encoding failure leaves the previous transaction intact")
-    func atomicEncodingFailure() throws {
-        try withStore { store in
+    /// 以前拿 NaN 时长造编码失败;C3 起歌曲只收有限值(NaN 时长记 0,写得进),这里改成写到半截的那一行失败。
+    @Test("A failure partway through a write leaves the previous transaction intact")
+    func atomicFailurePartway() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("songs.sqlite").path
+        do {
+            let store = try IncrementalSongStore(path: path)
             let original = makeSong(id: "first", path: "/a.mp3", title: "Stable")
             try store.replaceAll(with: [original])
             var invalid = original
+            invalid.id = "invalid"
             invalid.duration = .nan
+            #expect(invalid.duration == 0)
             let inserted = makeSong(id: "inserted", path: "/b.mp3", title: "Inserted")
+            try DatabaseQueue(path: path).write { db in
+                try db.execute(sql: """
+                    CREATE TRIGGER fail_invalid BEFORE INSERT ON librarySongRecords WHEN NEW.id = 'invalid'
+                    BEGIN SELECT RAISE(ABORT, 'test write failure'); END
+                    """)
+            }
             #expect(throws: (any Error).self) {
                 try store.apply(upserts: [inserted, invalid], deletingIDs: [original.id])
             }

@@ -3789,8 +3789,8 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(withoutCatalog.songs.count, songs.count)
     }
 
-    /// 放掉之后:按源的歌数从目录来、与放掉之前相同,不读整库数组;没有待认领的身份;搜索索引没有欠着的准备就不装模型,
-    /// 欠着才拿占用装回来做。
+    /// 放掉之后:按源的歌数从目录来、与放掉之前相同,不读整库数组;没有待认领的身份;搜索索引没有欠着的准备就什么都不做,
+    /// 欠着就从曲库目录做(C3),也不装模型。
     func testAReleasedLibraryCountsSourcesAndSkipsIdleMaintenanceWithoutTheModel() async throws {
         let songs = Self.fixture(prefix: "requests")
         let library = try makeLaunchedTwin("requests", songs: songs).library
@@ -3804,7 +3804,10 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
         XCTAssertFalse(library.hasPendingIdentityResolution)
         let preparationOwed = LibrarySearchIndex.hasPendingPreparation(defaults: LibrarySearchIndex.maintenanceDefaults)
         await library.prepareSearchIndexIfNeeded()
-        XCTAssertEqual(library.isReady, preparationOwed, "the model comes back only for an owed preparation")
+        XCTAssertFalse(library.isReady, "owed \(preparationOwed): the model does not come back for the search index")
+        XCTAssertFalse(LibrarySearchIndex.hasPendingPreparation(defaults: LibrarySearchIndex.maintenanceDefaults),
+                       "owed \(preparationOwed): prepared from the catalog")
+        XCTAssertEqual(library.songModelResidencyStatistics.arrayReadsWhileUnloaded, readsBefore, "no array was read")
     }
 
     /// 主线程外的一步停在这里,直到测试放行。

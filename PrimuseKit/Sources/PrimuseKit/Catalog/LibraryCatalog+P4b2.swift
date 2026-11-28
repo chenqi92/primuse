@@ -41,42 +41,53 @@ extension LibraryCatalog {
     /// 查不到的就是删了。改名只记新 id(行号不变),旧 id 要调用方另行清理。
     public func changedSongIDs(since cursor: LibraryCatalogChangeCursor, limit: Int) throws -> LibraryCatalogChangeBatch? {
         let fileStamp = fileStamp()
-        return try reader.read { db in
-            guard let epoch = try Self.changeEpoch(fileStamp: fileStamp, in: db), epoch == cursor.epoch else { return nil }
-            let maxSeq = try Int64.fetchOne(db, sql: "SELECT max(seq) FROM catalogChange") ?? 0
-            // 流水只会在重新导入时清空(那时 epoch 已变);末尾比记下的还小,说明不是同一条流水。
-            guard maxSeq >= cursor.seq else { return nil }
-            // 流水只留最近 `changeFeedLimit` 条:记下的位置之后有一段已经剪掉了,接不上,调用方改走整库对账。
-            if let minSeq = try Int64.fetchOne(db, sql: "SELECT min(seq) FROM catalogChange"), minSeq > cursor.seq + 1 {
-                return nil
-            }
-            var ids: [String] = []
-            var seen = Set<String>()
-            var last = cursor.seq
-            var truncated = false
-            let rows = try Row.fetchCursor(
-                db,
-                sql: "SELECT seq, songID FROM catalogChange WHERE seq > ? ORDER BY seq",
-                arguments: [cursor.seq]
-            )
-            while let row = try rows.next() {
-                let songID: String = row[1]
-                if !seen.contains(songID) {
-                    guard ids.count < limit else {
-                        truncated = true
-                        break
-                    }
-                    seen.insert(songID)
-                    ids.append(songID)
-                }
-                last = row[0]
-            }
-            return LibraryCatalogChangeBatch(
-                songIDs: ids,
-                cursor: LibraryCatalogChangeCursor(epoch: epoch, seq: last),
-                isTruncated: truncated
-            )
+        return try reader.read { db in try Self.changedSongIDs(since: cursor, limit: limit, fileStamp: fileStamp, in: db) }
+    }
+
+    /// 同上,只是在调用方的读事务里读(`readingOneVersion`):改过的 id 与同一个版本里按 id 取的行、计数对得上(C3)。
+    public func changedSongIDs(
+        since cursor: LibraryCatalogChangeCursor, limit: Int, in read: LibraryCatalogVersionRead
+    ) throws -> LibraryCatalogChangeBatch? {
+        try Self.changedSongIDs(since: cursor, limit: limit, fileStamp: fileStamp(), in: read.db)
+    }
+
+    private static func changedSongIDs(
+        since cursor: LibraryCatalogChangeCursor, limit: Int, fileStamp: String, in db: Database
+    ) throws -> LibraryCatalogChangeBatch? {
+        guard let epoch = try Self.changeEpoch(fileStamp: fileStamp, in: db), epoch == cursor.epoch else { return nil }
+        let maxSeq = try Int64.fetchOne(db, sql: "SELECT max(seq) FROM catalogChange") ?? 0
+        // 流水只会在重新导入时清空(那时 epoch 已变);末尾比记下的还小,说明不是同一条流水。
+        guard maxSeq >= cursor.seq else { return nil }
+        // 流水只留最近 `changeFeedLimit` 条:记下的位置之后有一段已经剪掉了,接不上,调用方改走整库对账。
+        if let minSeq = try Int64.fetchOne(db, sql: "SELECT min(seq) FROM catalogChange"), minSeq > cursor.seq + 1 {
+            return nil
         }
+        var ids: [String] = []
+        var seen = Set<String>()
+        var last = cursor.seq
+        var truncated = false
+        let rows = try Row.fetchCursor(
+            db,
+            sql: "SELECT seq, songID FROM catalogChange WHERE seq > ? ORDER BY seq",
+            arguments: [cursor.seq]
+        )
+        while let row = try rows.next() {
+            let songID: String = row[1]
+            if !seen.contains(songID) {
+                guard ids.count < limit else {
+                    truncated = true
+                    break
+                }
+                seen.insert(songID)
+                ids.append(songID)
+            }
+            last = row[0]
+        }
+        return LibraryCatalogChangeBatch(
+            songIDs: ids,
+            cursor: LibraryCatalogChangeCursor(epoch: epoch, seq: last),
+            isTruncated: truncated
+        )
     }
 
     /// 流水最多留这么多条。搜索库补流水超过 2 万首就改走整库对账,留得再多也用不上;

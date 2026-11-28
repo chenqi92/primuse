@@ -1,0 +1,413 @@
+import Foundation
+import os
+import PrimuseKit
+import XCTest
+@testable import Primuse
+
+/// C3 第二部分:搜索索引欠着的准备在歌曲模型不在内存里时从曲库目录做(`LibrarySearchIndex.prepare(fromCatalog:…)`)。
+/// 同一份曲库、同一个起点,一边拿装着时的整库数组做(`prepare(songs:…)`),一边从目录做:索引里的每一行(元数据状态、
+/// 四张元数据全文表、歌词文档)逐行相同,一组查询(标题、艺人、拼音全拼与首字母、歌词原文与拼音、路径)的答案逐个相同 ——
+/// 在真放掉之后、在从没装过模型的启动之后;增、改、删、本机移除之后再准备一次(这次走目录变更流水)也相同。目录答不了
+/// (没确认路上的写、读的途中目录换了状态、目录里有本机移除的歌、读不了)时一行不删、标记照旧欠着;取消停在两页之间。
+/// 准备本身不装模型、不读整库数组;只有目录答不了时 `prepareSearchIndexIfNeeded` 才照旧占用。
+@MainActor
+final class SearchIndexCatalogPreparationTests: LibraryReleasedTwinTestCase {
+    private var savedCatalogWait: Duration = .milliseconds(500)
+
+    override func setUp() async throws {
+        try await super.setUp()
+        savedCatalogWait = MusicLibrary.unloadedLaunchCatalogWait
+        MusicLibrary.unloadedLaunchCatalogWait = .seconds(10)
+    }
+
+    override func tearDown() async throws {
+        MusicLibrary.unloadedLaunchCatalogWait = savedCatalogWait
+        MusicLibrary.launchMaintenanceEventsForTesting = nil
+        MusicLibrary.songModelHoldRequestsForTesting = nil
+        MusicLibrary.searchIndexCatalogUnavailableForTesting = false
+        try await super.tearDown()
+    }
+
+    // MARK: Fixture
+
+    /// 两个源的样例库,加上中文歌名(拼音、首字母)、内嵌歌词(中英文,一首在停用的源里)与 1,100 首批量的歌
+    /// (整库对账要走好几页、歌词要走好几批;每 7 首一首带歌词,每 11 首一首中文名)。
+    static func searchFixture(prefix: String) -> [Song] {
+        var songs = fixture(prefix: prefix)
+        func add(_ id: String, _ title: String, artist: String, album: String, lyrics: String?, path: String,
+                 source: String = sourceA) {
+            var song = Song(id: "\(prefix)-\(id)", title: title, albumTitle: album, artistName: artist, duration: 200,
+                            fileFormat: .flac, filePath: path, sourceID: source, lyricsText: lyrics)
+            song.dateAdded = Date(timeIntervalSince1970: 1_700_100_000 + Double(songs.count))
+            songs.append(song)
+        }
+        add("yequ", "夜曲", artist: "周杰伦", album: "十一月的萧邦", lyrics: "一群嗜血的蚂蚁\n被腐肉所吸引", path: "/Music/周杰伦/夜曲.flac")
+        add("qingtian", "晴天", artist: "周杰伦", album: "叶惠美", lyrics: "故事的小黄花\n从出生那年就飘着", path: "/Music/周杰伦/晴天.flac")
+        add("night", "Night Drive", artist: "Ben", album: "Roads", lyrics: "neon lights along the highway\nwe keep driving",
+            path: "/Music/Ben/Roads/night.flac")
+        add("rainb", "Rain Song", artist: "Ada", album: "Weather", lyrics: "rainfall on the window", path: "/Share/Ada/rain.flac",
+            source: sourceB)
+        add("filelyric", "Lyric File Song", artist: "Cara", album: "Files", lyrics: nil, path: "/Music/Cara/filelyric.flac")
+        for index in 0..<1_100 {
+            let chinese = index % 11 == 0
+            add(String(format: "bulk-%04d", index), chinese ? "批量歌曲\(index)" : "Bulk Track \(index)",
+                artist: "Bulk Artist \(index % 37)", album: "Bulk Album \(index % 53)",
+                lyrics: index % 7 == 0 ? "bulkline \(index) chorus\n第二行 \(index)" : nil,
+                path: "/Music/Bulk/\(index % 53)/\(index).flac")
+        }
+        return songs
+    }
+
+    private static let queries = [
+        "blue", "comp", "mixtape", "ada", "夜曲", "yequ", "yq", "zhoujielun", "zjl", "蚂蚁", "mayi", "小黄花", "xiaohuanghua",
+        "neon", "highway", "rainfall", "chorus", "bulkline 77", "piliang", "批量", "Bulk Track 1000", "Music/Ben", "Roads",
+        "chapter", "renamed", "freshly", "lyricfilefixture", "新歌",
+    ]
+
+    private func makeIndex(_ name: String, store: MetadataAssetStore,
+                           metadataBatch: (@Sendable (Int) async -> Void)? = nil) -> LibrarySearchIndex {
+        LibrarySearchIndex(storageDirectory: directory.appendingPathComponent("\(name)-index", isDirectory: true),
+                           assetStore: store, metadataBatchDidWriteForTesting: metadataBatch)
+    }
+
+    private func assetStore(_ name: String, lyricSongID: String) async -> MetadataAssetStore {
+        let store = MetadataAssetStore(storageDirectory: directory.appendingPathComponent("\(name)-assets", isDirectory: true))
+        _ = await store.cacheLyrics([LyricLine(timestamp: 12, text: "lyricfilefixture line one"),
+                                     LyricLine(timestamp: 30, text: "歌词文件第二行")], forSongID: lyricSongID)
+        return store
+    }
+
+    /// 装着模型时的那条:欠着(推进一次代次),拿整库数组做。
+    private func loadedPreparation(_ index: LibrarySearchIndex, songs: [Song]) async {
+        let generation = LibrarySearchIndex.persistLibraryChangePending()
+        await index.prepare(songs: songs, generation: generation, sourceTypes: [:])
+    }
+
+    /// 曲库目录的那条:欠着,从这个库的目录做。
+    private func catalogPreparation(
+        _ index: LibrarySearchIndex, _ library: MusicLibrary
+    ) async throws -> LibrarySearchIndex.CatalogPreparationOutcome {
+        LibrarySearchIndex.persistLibraryChangePending()
+        let source = try XCTUnwrap(library.searchIndexCatalogSource())
+        return await index.prepare(fromCatalog: source, sourceTypes: [:])
+    }
+
+    /// 每个查询的答案(歌、命中类别、分数、歌词片段与时间),拿同一份歌曲快照过滤。
+    private func answers(_ index: LibrarySearchIndex, songs: [Song], step: String) async throws -> [String: [String]] {
+        var result: [String: [String]] = [:]
+        for query in Self.queries {
+            for (label, kinds) in [("all", LibrarySearchMatchKind.all), ("lyrics", Set([LibrarySearchMatchKind.lyrics]))] {
+                let searched = await index.search(
+                    query: query, songs: songs, albums: [], metadataRevisionKey: "c3-\(step)-\(query)-\(label)",
+                    matchKinds: kinds, songLimit: 300
+                )
+                let output = try XCTUnwrap(searched, "\(step) \(query)")
+                result["\(query) \(label)"] = ["complete=\(output.lyricsIndexComplete)"] + output.output.songResults.map {
+                    "\($0.song.id)|\($0.matchKind)|\($0.score)|\($0.lyricSnippet ?? "-")|\($0.lyricTimestamp.map { "\($0)" } ?? "-")"
+                }
+            }
+        }
+        return result
+    }
+
+    private func assertSameIndex(
+        _ loaded: LibrarySearchIndex, _ catalog: LibrarySearchIndex, songs: [Song], _ step: String,
+        file: StaticString = #filePath, line: UInt = #line
+    ) async throws {
+        let loadedRows = try await loaded.contentsForTesting()
+        let catalogRows = try await catalog.contentsForTesting()
+        XCTAssertGreaterThan(loadedRows.count, songs.count, "\(step): the index is not trivially empty", file: file, line: line)
+        XCTAssertEqual(catalogRows.count, loadedRows.count, "\(step): row count", file: file, line: line)
+        for (offset, (lhs, rhs)) in zip(loadedRows, catalogRows).enumerated() where lhs != rhs {
+            XCTFail("\(step): row \(offset) differs\n loaded:  \(lhs.prefix(300))\n catalog: \(rhs.prefix(300))", file: file, line: line)
+            break
+        }
+        let expected = try await answers(loaded, songs: songs, step: "\(step)-loaded")
+        let actual = try await answers(catalog, songs: songs, step: "\(step)-catalog")
+        for key in expected.keys.sorted() {
+            XCTAssertEqual(actual[key], expected[key], "\(step): \(key)", file: file, line: line)
+        }
+    }
+
+    /// 放掉;刚写完、刚装回来时整库重建、延后的维护、路上的写还没做完会先拒一下,等它们做完再放(最多 15 秒)。
+    private func releaseWhenSettled(_ library: MusicLibrary, _ step: String) async throws -> MusicLibrary.SongModelResidencyStatistics {
+        library.songModelResidencyEnabled = true
+        let deadline = ContinuousClock.now + .seconds(15)
+        var outcome = await releaseOnceShadowVerificationIsDone(library, trigger: step)
+        while case .skipped = outcome, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+            outcome = await releaseOnceShadowVerificationIsDone(library, trigger: step)
+        }
+        guard case .released = outcome else {
+            XCTFail("\(step): not released: \(outcome)")
+            throw CancellationError()
+        }
+        return library.songModelResidencyStatistics
+    }
+
+    private func events() -> [String] {
+        (MusicLibrary.launchMaintenanceEventsForTesting ?? []).filter { $0.site == .searchIndex }.map(\.event)
+    }
+
+    // MARK: Equality after a real release, then after adds, edits and deletes
+
+    func testTheCatalogPreparationEqualsTheLoadedOneAfterAReleaseAndAfterChanges() async throws {
+        let prefix = "c3-equal"
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.searchFixture(prefix: prefix))
+        await assertShadowMatches(library, "fixture")
+        let store = await assetStore(prefix, lyricSongID: "\(prefix)-filelyric")
+        // 那首靠歌词文件的歌带上文件引用,歌词签名走「file:」那一支。
+        var fileLyric = try XCTUnwrap(library.song(id: "\(prefix)-filelyric"))
+        fileLyric.lyricsFileName = "filelyric.lrc"
+        library.replaceSongs([fileLyric])
+        guard case .success = await library.persistNowAndWait() else { return XCTFail("persisted") }
+        await assertShadowMatches(library, "with the lyric file")
+        let loaded = makeIndex("\(prefix)-loaded", store: store)
+        let fromCatalog = makeIndex("\(prefix)-catalog", store: store)
+
+        // 一、从空索引整库准备。
+        let firstSongs = library.songs
+        await loadedPreparation(loaded, songs: firstSongs)
+        XCTAssertFalse(LibrarySearchIndex.hasPendingPreparation)
+        let before = try await releaseWhenSettled(library, "first release")
+        let first = try await catalogPreparation(fromCatalog, library)
+        guard case .reconciled(let songs, let removed) = first else { return XCTFail("a new index reconciles: \(first)") }
+        XCTAssertEqual(songs, firstSongs.count)
+        XCTAssertEqual(removed, 0)
+        XCTAssertFalse(LibrarySearchIndex.hasPendingPreparation, "done: no longer owed")
+        let cursor = try await fromCatalog.storedCatalogCursorForTesting()
+        XCTAssertNotNil(cursor, "the feed position is recorded for the next time")
+        assertNoLoadAndNoArrayRead(library, since: before, "the catalog preparation")
+        try await assertSameIndex(loaded, fromCatalog, songs: firstSongs, "after a real release")
+
+        // 二、装回来,增、改、删、本机移除;两个索引都没跟着改(它们不是库的那份),之后各自再准备一次。
+        let hold = await library.holdSongModel(.legacyPage)
+        XCTAssertTrue(library.isReady)
+        var renamed = try XCTUnwrap(library.song(id: "\(prefix)-blue-2"))
+        renamed.title = "Blue Renamed"
+        var moved = try XCTUnwrap(library.song(id: "\(prefix)-comp-1"))
+        moved.artistName = "Someone Else"
+        var gainedLyrics = try XCTUnwrap(library.song(id: "\(prefix)-bulk-0005"))
+        gainedLyrics.lyricsText = "freshly written words"
+        var lostLyrics = try XCTUnwrap(library.song(id: "\(prefix)-night"))
+        lostLyrics.lyricsText = nil
+        library.replaceSongs([renamed, moved, gainedLyrics, lostLyrics])
+        let added = [
+            Song(id: "\(prefix)-new-1", title: "新歌一号", albumTitle: "新专辑", artistName: "新人", duration: 199,
+                 fileFormat: .flac, filePath: "/Music/New/1.flac", sourceID: Self.sourceA, lyricsText: "新歌的歌词\nfreshly sung"),
+            Song(id: "\(prefix)-new-2", title: "Freshly Added", albumTitle: "New Album", artistName: "Newcomer", duration: 201,
+                 fileFormat: .flac, filePath: "/Music/New/2.flac", sourceID: Self.sourceA),
+        ]
+        library.addSongs(added, affectedSourceIDs: [Self.sourceA], pruneMissingSongs: false)
+        let deleted = [try XCTUnwrap(library.song(id: "\(prefix)-yequ")), try XCTUnwrap(library.song(id: "\(prefix)-bulk-0700"))]
+        _ = library.deleteSongs(deleted)
+        try library.removeSongsFromThisDevice([try XCTUnwrap(library.song(id: "\(prefix)-bulk-0014"))])
+        guard case .success = await library.persistNowAndWait() else { return XCTFail("persisted the changes") }
+        await assertShadowMatches(library, "after the changes")
+        let secondSongs = library.songs
+        XCTAssertNil(secondSongs.first { $0.id == "\(prefix)-bulk-0014" }, "removed from this device")
+        await loadedPreparation(loaded, songs: secondSongs)
+        hold.end()
+        let afterChanges = try await releaseWhenSettled(library, "second release")
+        let second = try await catalogPreparation(fromCatalog, library)
+        guard case .recovered(let changed, let removedRows) = second else { return XCTFail("the change feed answers: \(second)") }
+        XCTAssertGreaterThanOrEqual(changed, 9, "four edits, two adds, two deletes, one removal")
+        XCTAssertEqual(removedRows, 3, "two deletes and the removal")
+        XCTAssertFalse(LibrarySearchIndex.hasPendingPreparation)
+        assertNoLoadAndNoArrayRead(library, since: afterChanges, "the catalog preparation after the changes")
+        try await assertSameIndex(loaded, fromCatalog, songs: secondSongs, "after adds, edits and deletes")
+
+        // 三、同一个起点再走一次整库对账(没有流水位置的新索引从第一份内容开始):与装着时的整库对账相同。
+        let reconciled = makeIndex("\(prefix)-reconciled", store: store)
+        let loadedAgain = makeIndex("\(prefix)-loaded-again", store: store)
+        await loadedPreparation(loadedAgain, songs: secondSongs)
+        let third = try await catalogPreparation(reconciled, library)
+        guard case .reconciled = third else { return XCTFail("a new index reconciles: \(third)") }
+        try await assertSameIndex(loadedAgain, reconciled, songs: secondSongs, "a full reconciliation after the changes")
+        assertNoLoadAndNoArrayRead(library, since: afterChanges, "the full reconciliation")
+    }
+
+    // MARK: A launch that never loaded the song model
+
+    func testAfterALaunchThatNeverLoadedTheModelTheCatalogPreparationEqualsTheLoadedOne() async throws {
+        let prefix = "c3-never"
+        let (source, storage) = try await launchFixture(prefix, songs: Self.searchFixture(prefix: prefix))
+        let store = await assetStore(prefix, lyricSongID: "\(prefix)-filelyric")
+        let library = await launch(try copyOfDirectory(storage, "\(prefix)-launch"), unloaded: true)
+        try await waitUntilUsable(library)
+        for _ in 0..<250 where library.readableCatalogReader == nil { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(library.songModelLaunch, "unloaded")
+        let before = library.songModelResidencyStatistics
+        let loaded = makeIndex("\(prefix)-loaded", store: store)
+        let fromCatalog = makeIndex("\(prefix)-catalog", store: store)
+        await loadedPreparation(loaded, songs: source.songs)
+        let outcome = try await catalogPreparation(fromCatalog, library)
+        guard case .reconciled(let songs, _) = outcome else { return XCTFail("reconciled: \(outcome)") }
+        XCTAssertEqual(songs, source.songs.count)
+        assertNoLoadAndNoArrayRead(library, since: before, "never loaded: the catalog preparation")
+        XCTAssertFalse(library.isReady)
+        try await assertSameIndex(loaded, fromCatalog, songs: source.songs, "after a launch that never loaded the model")
+    }
+
+    /// 整条路:从没装过模型的会话,搜索索引欠着准备(`prepareSearchIndexIfNeeded`,进后台的计时到点那一刻)。目录答得了:
+    /// 不占用、不装、不读整库数组,记一行 `without the song model`,不再欠;答案与装着时准备的相同。目录答不了:照旧占用
+    /// 一次、装回来做,占用那一行带着原因。
+    func testPrepareSearchIndexIfNeededPreparesFromTheCatalogAndHoldsOnlyWhenTheCatalogCannotAnswer() async throws {
+        let prefix = "c3-site"
+        let (source, storage) = try await launchFixture(prefix, songs: Self.searchFixture(prefix: prefix))
+        let library = await launch(try copyOfDirectory(storage, "\(prefix)-launch"), unloaded: true)
+        try await waitUntilUsable(library)
+        for _ in 0..<250 where library.readableCatalogReader == nil { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(library.songModelLaunch, "unloaded")
+        let before = library.songModelResidencyStatistics
+        MusicLibrary.launchMaintenanceEventsForTesting = []
+        MusicLibrary.songModelHoldRequestsForTesting = []
+
+        LibrarySearchIndex.persistLibraryChangePending()
+        await library.prepareSearchIndexIfNeeded()
+        XCTAssertEqual(events().count, 1)
+        XCTAssertEqual(events().first, "without the song model")
+        XCTAssertEqual(songModelHolds(of: library), [], "no hold")
+        assertNoLoadAndNoArrayRead(library, since: before, "the owed preparation from the catalog")
+        XCTAssertFalse(LibrarySearchIndex.hasPendingPreparation, "no longer owed")
+        let store = MetadataAssetStore.shared
+        let loaded = makeIndex("\(prefix)-loaded", store: store)
+        await loadedPreparation(loaded, songs: source.songs)
+        // 共用的那份索引里原有的行留着原来的行号(测试宿主之前用过它),全文检索同分时按行号排,先后可能与新建的不同;
+        // 这里比命中的歌与命中类别。逐行、逐个先后的相同由上面几个测试在同一个起点上比。
+        func hits(_ answers: [String: [String]]) -> [String: Set<String>] {
+            answers.mapValues { Set($0.map { $0.split(separator: "|").prefix(2).joined(separator: "|") }) }
+        }
+        let expected = hits(try await answers(loaded, songs: source.songs, step: "site-loaded"))
+        let actual = hits(try await answers(LibrarySearchIndex.shared, songs: source.songs, step: "site-shared"))
+        for key in expected.keys.sorted() { XCTAssertEqual(actual[key], expected[key], "shared index: \(key)") }
+
+        // 目录答不了:占用一次,装回来照旧准备。
+        MusicLibrary.searchIndexCatalogUnavailableForTesting = true
+        MusicLibrary.launchMaintenanceEventsForTesting = []
+        let generation = LibrarySearchIndex.persistLibraryChangePending()
+        await library.prepareSearchIndexIfNeeded()
+        XCTAssertEqual(events(), ["hold: a preparation is owed generation=\(generation); "
+                                  + "the catalog cannot answer: unavailable for testing"])
+        XCTAssertEqual(songModelHolds(of: library), [.launchMaintenance])
+        XCTAssertEqual(library.songModelResidencyStatistics.loads, before.loads + 1)
+        XCTAssertFalse(LibrarySearchIndex.hasPendingPreparation, "prepared with the model")
+    }
+
+    // MARK: Cannot answer is not none
+
+    /// 目录答不了的几种:路上的写没确认、读的途中目录换了状态(冻结、对账)、目录读不了、目录里有本机移除的歌。每一种都
+    /// 一行不删(删掉的那首在索引里的行还在)、标记照旧欠着;之后目录答得了,同一份索引照常做完,与装着时的相同。
+    func testWhenTheCatalogCannotAnswerNothingIsRemovedAndThePreparationStaysOwed() async throws {
+        let prefix = "c3-cannot"
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.searchFixture(prefix: prefix))
+        await assertShadowMatches(library, "fixture")
+        let store = await assetStore(prefix, lyricSongID: "\(prefix)-filelyric")
+        let loaded = makeIndex("\(prefix)-loaded", store: store)
+        let fromCatalog = makeIndex("\(prefix)-catalog", store: store)
+        await loadedPreparation(loaded, songs: library.songs)
+        _ = try await releaseWhenSettled(library, "release")
+        let first = try await catalogPreparation(fromCatalog, library)
+        guard case .reconciled = first else { return XCTFail("first preparation: \(first)") }
+        // 装回来删一首:两个索引里它的行都还在,要靠下一次准备删。
+        let hold = await library.holdSongModel(.legacyPage)
+        let gone = try XCTUnwrap(library.song(id: "\(prefix)-qingtian"))
+        _ = library.deleteSongs([gone])
+        guard case .success = await library.persistNowAndWait() else { return XCTFail("persisted") }
+        await assertShadowMatches(library, "after the delete")
+        let songs = library.songs
+        hold.end()
+        let before = try await releaseWhenSettled(library, "release again")
+        let base = try XCTUnwrap(library.searchIndexCatalogSource())
+        let rowsBefore = try await fromCatalog.contentsForTesting()
+        XCTAssertTrue(rowsBefore.contains { $0.hasPrefix("metadataSearchState|") && $0.contains("|s\(gone.id)|") })
+
+        let calls = OSAllocatedUnfairLock(initialState: 0)
+        let cases: [(String, LibrarySearchCatalogSource, String)] = [
+            ("writes not confirmed", LibrarySearchCatalogSource(catalog: base.catalog, acknowledgeWrites: { false },
+                                                                isExcluded: base.isExcluded),
+             "the catalog did not confirm the song store's writes within 5 s"),
+            ("the catalog changed state during the read", LibrarySearchCatalogSource(
+                catalog: {
+                    base.catalog().map { (catalog: $0.catalog, spell: $0.spell + calls.withLock { value in value += 1; return value }) }
+                },
+                acknowledgeWrites: base.acknowledgeWrites, isExcluded: base.isExcluded),
+             "the catalog changed state during the read"),
+            ("not readable", LibrarySearchCatalogSource(catalog: { nil }, acknowledgeWrites: base.acknowledgeWrites,
+                                                        isExcluded: base.isExcluded),
+             "the catalog is not readable"),
+        ]
+        for (label, source, reason) in cases {
+            LibrarySearchIndex.persistLibraryChangePending()
+            let outcome = await fromCatalog.prepare(fromCatalog: source, sourceTypes: [:])
+            XCTAssertEqual(outcome, .cannotAnswer(reason), label)
+            XCTAssertTrue(LibrarySearchIndex.hasPendingPreparation, "\(label): still owed")
+            let rowsAfter = try await fromCatalog.contentsForTesting()
+            XCTAssertEqual(rowsAfter, rowsBefore, "\(label): not a row removed or written")
+        }
+        // 目录里有本机移除的歌(本不该有):整库对账翻到它那一页就停,照旧欠着。新索引,没有流水位置。
+        let fresh = makeIndex("\(prefix)-fresh", store: store)
+        LibrarySearchIndex.persistLibraryChangePending()
+        let excluded = LibrarySearchCatalogSource(catalog: base.catalog, acknowledgeWrites: base.acknowledgeWrites,
+                                                  isExcluded: { $0.id == "\(prefix)-bulk-1000" })
+        let excludedOutcome = await fresh.prepare(fromCatalog: excluded, sourceTypes: [:])
+        XCTAssertEqual(excludedOutcome, .cannotAnswer("a song removed from this device is in the catalog"))
+        XCTAssertTrue(LibrarySearchIndex.hasPendingPreparation)
+
+        // 答得了:照常做完,删掉的那首没了,与装着时的相同。
+        await loadedPreparation(loaded, songs: songs)
+        let done = try await catalogPreparation(fromCatalog, library)
+        guard case .recovered(_, let removed) = done else { return XCTFail("recovered: \(done)") }
+        XCTAssertEqual(removed, 1)
+        try await assertSameIndex(loaded, fromCatalog, songs: songs, "after the catalog could answer again")
+        // 新索引对照从空开始拿同一份数组做的那份(行号从头连着排,与先建后删的那份不同)。
+        let loadedFresh = makeIndex("\(prefix)-loaded-fresh", store: store)
+        await loadedPreparation(loadedFresh, songs: songs)
+        let freshOutcome = try await catalogPreparation(fresh, library)
+        guard case .reconciled = freshOutcome else { return XCTFail("the fresh index: \(freshOutcome)") }
+        try await assertSameIndex(loadedFresh, fresh, songs: songs, "the fresh index after the catalog could answer again")
+        assertNoLoadAndNoArrayRead(library, since: before, "cannot answer")
+    }
+
+    /// 取消停在两页之间:标记照旧欠着,已经写下的那一页是对的;再来一次照常做完,与装着时的相同。
+    func testACancelledCatalogPreparationStopsBetweenPagesAndStaysOwed() async throws {
+        let prefix = "c3-cancel"
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.searchFixture(prefix: prefix))
+        await assertShadowMatches(library, "fixture")
+        let store = await assetStore(prefix, lyricSongID: "\(prefix)-filelyric")
+        let loaded = makeIndex("\(prefix)-loaded", store: store)
+        let songs = library.songs
+        await loadedPreparation(loaded, songs: songs)
+        let before = try await releaseWhenSettled(library, "release")
+
+        let firstPage = expectation(description: "the first page is written")
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        let pages = OSAllocatedUnfairLock(initialState: [Int]())
+        let fromCatalog = makeIndex("\(prefix)-catalog", store: store, metadataBatch: { count in
+            let first = pages.withLock { values in values.append(count); return values.count == 1 }
+            if first {
+                firstPage.fulfill()
+                for await _ in gate.stream { break }
+            }
+        })
+        LibrarySearchIndex.persistLibraryChangePending()
+        let source = try XCTUnwrap(library.searchIndexCatalogSource())
+        let preparation = Task { await fromCatalog.prepare(fromCatalog: source, sourceTypes: [:]) }
+        await fulfillment(of: [firstPage], timeout: 30)
+        preparation.cancel()
+        gate.continuation.finish()
+        let cancelled = await preparation.value
+        XCTAssertEqual(cancelled, .cancelled)
+        XCTAssertEqual(pages.withLock { $0 }, [LibrarySearchIndex.metadataBatchSize], "stopped after one page")
+        XCTAssertTrue(LibrarySearchIndex.hasPendingPreparation, "still owed")
+        let partial = try await fromCatalog.contentsForTesting().filter { $0.hasPrefix("metadataSearchState|") }
+        XCTAssertEqual(partial.count, LibrarySearchIndex.metadataBatchSize)
+
+        let finished = try await catalogPreparation(fromCatalog, library)
+        guard case .reconciled = finished else { return XCTFail("finished: \(finished)") }
+        XCTAssertFalse(LibrarySearchIndex.hasPendingPreparation)
+        try await assertSameIndex(loaded, fromCatalog, songs: songs, "after a cancelled preparation was redone")
+        assertNoLoadAndNoArrayRead(library, since: before, "cancelled and redone")
+    }
+}

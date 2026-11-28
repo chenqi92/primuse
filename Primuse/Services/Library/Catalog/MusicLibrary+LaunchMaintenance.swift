@@ -74,32 +74,21 @@ extension MusicLibrary {
 
     /// 搜索索引欠着准备(`LibrarySearchIndex.hasPendingPreparation`)而歌曲模型不在内存里时,要不要、什么时候占用。
     ///
-    /// 准备要整库的歌:整库对账逐首比元数据与歌词的指纹;按目录流水补时也要在整库列表里按 id 找改过的歌,并拿整库的
-    /// id 清掉索引里多出来的行。搜索索引那一侧还没有从曲库目录一页一页取歌的入口(P3-design 20p),所以欠着时照旧占用、
-    /// 装回来做 —— 这是真活,记一行。只有一处不同:进后台排上的计时是挂起之后才到点的(恢复的那一刻),先等
+    /// C3 起先从曲库目录准备(`prepareOwedSearchIndexOutsideTheModel`),只有目录此刻答不了才走到这里占用、装回来做 ——
+    /// 这是真活,记一行(带上目录答不了的原因)。进后台排上的计时是挂起之后才到点的(恢复的那一刻)时先等
     /// `suspendedTimerResumeGrace`。用户回来时场景切换在这段时间里取消这个计时(`BackgroundLibraryMaintenanceCoordinator`
     /// 的 `cancel()`),这次什么都不做,标记留着,下一次后台再来;系统在后台唤醒时没人取消,等完照做。以前在这一刻也做
     /// 不成:占用等装载的途中就被 `.inactive` 取消了,白装一次模型。
     /// 没欠着:nil,不装。返回的占用由调用方在准备做完之后结束;等的途中任务被取消或者没装上:nil。
     func holdSongModelForOwedSearchIndexPreparation(
-        timer: BackgroundMaintenanceTimer?, defaults: UserDefaults
+        timer: BackgroundMaintenanceTimer?, defaults: UserDefaults, catalogReason: String? = nil
     ) async -> SongModelHold? {
         guard LibrarySearchIndex.hasPendingPreparation(defaults: defaults) else { return nil }
-        if let timer, timer.firedAfterSuspension {
-            let grace = LibraryIndexMaintenancePolicy.suspendedTimerResumeGrace
-            Self.noteLaunchMaintenance(.searchIndex, "waits", detail: "reason=the timer fired after a suspension "
-                + "graceMs=\(Int(grace / .milliseconds(1)))")
-            try? await Task.sleep(for: grace)
-            guard !Task.isCancelled else {
-                Self.noteLaunchMaintenance(.searchIndex, "dropped", detail: "reason=the scene is coming back; "
-                    + "the preparation stays owed for the next background")
-                return nil
-            }
-            guard LibrarySearchIndex.hasPendingPreparation(defaults: defaults) else { return nil }
-        }
+        guard await searchIndexTimerMayProceed(timer, defaults: defaults) else { return nil }
         if !isReady {
             let generation = LibrarySearchIndex.pendingPreparationGeneration(defaults: defaults)
-            Self.noteLaunchMaintenanceHold(.searchIndex, reason: "a preparation is owed generation=\(generation)")
+            let catalog = catalogReason.map { "; the catalog cannot answer: \($0)" } ?? ""
+            Self.noteLaunchMaintenanceHold(.searchIndex, reason: "a preparation is owed generation=\(generation)\(catalog)")
         }
         let hold = await holdSongModel(.launchMaintenance)
         guard isReady, !Task.isCancelled else {
@@ -107,6 +96,22 @@ extension MusicLibrary {
             return nil
         }
         return hold
+    }
+
+    /// 计时是挂起之后才到点的(恢复的那一刻):先等 `suspendedTimerResumeGrace`,等的途中被取消(场景回来了)就不做,
+    /// 标记留着。false:这次不做(被取消,或者等完已经不欠了)。照常到点、或者不是计时触发的:true。
+    func searchIndexTimerMayProceed(_ timer: BackgroundMaintenanceTimer?, defaults: UserDefaults) async -> Bool {
+        guard let timer, timer.firedAfterSuspension else { return true }
+        let grace = LibraryIndexMaintenancePolicy.suspendedTimerResumeGrace
+        Self.noteLaunchMaintenance(.searchIndex, "waits", detail: "reason=the timer fired after a suspension "
+            + "graceMs=\(Int(grace / .milliseconds(1)))")
+        try? await Task.sleep(for: grace)
+        guard !Task.isCancelled else {
+            Self.noteLaunchMaintenance(.searchIndex, "dropped", detail: "reason=the scene is coming back; "
+                + "the preparation stays owed for the next background")
+            return false
+        }
+        return LibrarySearchIndex.hasPendingPreparation(defaults: defaults)
     }
 
     // MARK: 等认领的云端身份

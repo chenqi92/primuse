@@ -283,6 +283,11 @@ public final class IncrementalSongStore: @unchecked Sendable {
         }
     }
 
+    #if DEBUG
+    /// 测试:接下来这么多次 `apply` 直接失败(像磁盘写不进那样),看写入链与恢复怎么接上。
+    public nonisolated(unsafe) static var applyFailuresForTesting = 0
+    #endif
+
     public func lastSnapshotImportID() throws -> String? {
         try database.read { db in
             try Self.metadataValue(forKey: "last-snapshot-import", in: db)
@@ -298,6 +303,9 @@ public final class IncrementalSongStore: @unchecked Sendable {
         guard !upserts.isEmpty || !deletingIDs.isEmpty || !renaming.isEmpty else {
             return try startupState().contentRevision
         }
+        #if DEBUG
+        if Self.applyFailuresForTesting > 0 { Self.applyFailuresForTesting -= 1; throw CocoaError(.fileWriteUnknown) }
+        #endif
         let mirrored = journalLock.withLock { () -> Int64? in
             defer { mirroredRevisionAwaitingPrune = nil }
             return mirroredRevisionAwaitingPrune

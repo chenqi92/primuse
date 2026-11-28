@@ -667,15 +667,15 @@ actor LibrarySearchIndex {
     private static let collectionSearchSchemaVersion = "v7_collection_search_text"
     private static let catalogCursorSchemaVersion = "v8_catalog_change_cursor"
     /// 按目录流水补的歌超过这么多首就改走整库对账(两者的工作量差不多了)。
-    private static let catalogRecoveryLimit = 20_000
+    static let catalogRecoveryLimit = 20_000
     /// 被杀后再启动时目录可能还在跟上旧库(不可读),最多等这么久(每次 0.5 s)。
     private static let catalogRecoveryWaitSteps = 60
     /// FTS5 external-content triggers touch several indexes per transaction.
     /// Larger utility batches drastically reduce WAL checkpoints/write
     /// amplification while the short inter-batch pause keeps reads responsive.
-    private static let metadataBatchSize = 512
-    private static let lyricsBatchSize = 96
-    private static let lyricsInventoryMinimumCount = 512
+    static let metadataBatchSize = 512
+    static let lyricsBatchSize = 96
+    static let lyricsInventoryMinimumCount = 512
     private static let lyricQueryMinimumLength = 3
     private static let preparationPendingKey =
         "primuse.librarySearchIndex.preparationPending.v1"
@@ -683,19 +683,19 @@ actor LibrarySearchIndex {
         "primuse.librarySearchIndex.preparationGeneration.v1"
     private static let completedPreparationGenerationKey =
         "primuse.librarySearchIndex.completedPreparationGeneration.v1"
-    private static let reportedPathsPreparedKey = "primuse.librarySearchIndex.reportedPathsPrepared.v1"
+    static let reportedPathsPreparedKey = "primuse.librarySearchIndex.reportedPathsPrepared.v1"
     nonisolated(unsafe) static let maintenanceDefaults = LibraryMaintenanceDefaults.migrating([
         preparationPendingKey,
         preparationGenerationKey,
         completedPreparationGenerationKey,
     ])
 
-    private let dbPool: DatabasePool?
+    let dbPool: DatabasePool?
     private let suppliedAssetStore: MetadataAssetStore?
-    private var assetStore: MetadataAssetStore { suppliedAssetStore ?? .shared }
+    var assetStore: MetadataAssetStore { suppliedAssetStore ?? .shared }
     private let metadataBatchDidWriteForTesting: (@Sendable (Int) async -> Void)?
     private let lyricsBatchDidWriteForTesting: (@Sendable (Int) async -> Void)?
-    private var lastMetadataRevisionKey: String?
+    var lastMetadataRevisionKey: String?
     private struct SearchDisplayPath {
         let filePath: String
         let sourceID: String
@@ -724,7 +724,7 @@ actor LibrarySearchIndex {
 
     /// 搜索页专辑、艺人索引用的库(就是这份搜索库);打不开时为 nil。
     nonisolated var collectionSearchDatabase: DatabasePool? { dbPool }
-    private var isPreparing = false
+    var isPreparing = false
 
     private struct PendingFullPreparation {
         let songs: [Song]
@@ -804,7 +804,7 @@ actor LibrarySearchIndex {
         return generation
     }
 
-    private nonisolated static func isPreparationPending(
+    nonisolated static func isPreparationPending(
         defaults: UserDefaults = maintenanceDefaults
     ) -> Bool {
         !defaults.bool(forKey: reportedPathsPreparedKey)
@@ -829,7 +829,7 @@ actor LibrarySearchIndex {
         defaults.integer(forKey: preparationGenerationKey)
     }
 
-    private nonisolated static func markPreparationCompleted(
+    nonisolated static func markPreparationCompleted(
         generation: Int,
         defaults: UserDefaults = maintenanceDefaults
     ) {
@@ -1089,7 +1089,7 @@ actor LibrarySearchIndex {
         await drainPendingWork()
     }
 
-    private func drainPendingWork() async {
+    func drainPendingWork() async {
         guard !isPreparing else { return }
         isPreparing = true
         var didCompleteWork = false
@@ -1192,7 +1192,7 @@ actor LibrarySearchIndex {
         }
     }
 
-    private static func storedCatalogCursor(in pool: DatabasePool) throws -> LibraryCatalogChangeCursor? {
+    static func storedCatalogCursor(in pool: DatabasePool) throws -> LibraryCatalogChangeCursor? {
         try pool.read { db in
             try Row.fetchOne(db, sql: "SELECT epoch, seq FROM catalogChangeCursor WHERE id = 1").map {
                 LibraryCatalogChangeCursor(epoch: $0["epoch"], seq: $0["seq"])
@@ -1605,7 +1605,7 @@ actor LibrarySearchIndex {
         }
     }
 
-    private func synchronizeMetadataChanges(
+    func synchronizeMetadataChanges(
         upserts: [Song],
         deletingIDs: Set<String>,
         sourceTypes: [String: MusicSourceType]
@@ -1629,7 +1629,7 @@ actor LibrarySearchIndex {
     }
 
     /// `existing` 为 nil 时每批只取这一批歌的已存状态。
-    private func writeMetadataBatches(
+    func writeMetadataBatches(
         songs: [Song], removed: [Int64], existing knownStates: [String: StoredMetadataState]?, pool: DatabasePool,
         sourceTypes: [String: MusicSourceType]
     ) async throws {
@@ -1691,7 +1691,7 @@ actor LibrarySearchIndex {
         }
     }
 
-    private static func yieldAfterIndexBatch(startedAt: TimeInterval) async throws {
+    static func yieldAfterIndexBatch(startedAt: TimeInterval) async throws {
         let delay = SearchIndexWorkPacing.delay(
             workSeconds: ProcessInfo.processInfo.systemUptime - startedAt,
             thermalLevel: ProcessInfo.processInfo.thermalState.rawValue
@@ -1755,50 +1755,8 @@ actor LibrarySearchIndex {
                 let startedAt = ProcessInfo.processInfo.systemUptime
                 if Task.isCancelled { return false }
                 let end = min(start + Self.lyricsBatchSize, songs.count)
-                var existing = try await Self.lyricsStates(songIDs: Set(songs[start..<end].lazy.map(\.id)), in: pool)
-                var documents: [LyricsDocument] = []
-                var removals: [Int64] = []
-
-                for song in songs[start..<end] {
-                    let fileSignature = store.cachedLyricsSearchSignature(
-                        songID: song.id,
-                        lyricsFileName: song.lyricsFileName,
-                        availableFileNames: localFiles
-                    )
-                    let inlineText = song.lyricsText?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let signature: String?
-                    if let fileSignature {
-                        signature = "file:\(fileSignature)"
-                    } else if let inlineText, !inlineText.isEmpty {
-                        signature = "inline:\(Self.digest(inlineText))"
-                    } else {
-                        signature = nil
-                    }
-
-                    guard let signature else {
-                        if let old = existing.removeValue(forKey: song.id) { removals.append(old.id) }
-                        continue
-                    }
-                    if existing[song.id]?.signature == signature { continue }
-
-                    let lines = fileSignature == nil ? Self.lines(fromPlainText: inlineText)
-                        : store.cachedLyricsForSearch(songID: song.id, lyricsFileName: song.lyricsFileName)
-                            ?? Self.lines(fromPlainText: inlineText)
-                    guard let lines, !lines.isEmpty else { continue }
-                    documents.append(Self.makeLyricsDocument(
-                        songID: song.id,
-                        signature: signature,
-                        lines: lines
-                    ))
-                    existing[song.id] = StoredLyricsState(id: existing[song.id]?.id ?? -1, signature: signature)
-                }
-
-                if !removals.isEmpty {
-                    try Self.removeLyricsDocuments(ids: removals, in: pool)
-                }
-                if !documents.isEmpty {
-                    try Self.upsertLyricsDocuments(documents, in: pool)
-                }
+                // 一批的比对与写入(曲库目录那条整库对账逐页调同一段,`LibrarySearchIndex+CatalogPreparation`)。
+                try await synchronizeLyricsBatch(songs[start..<end], store: store, localFiles: localFiles, pool: pool)
 
                 if Task.isCancelled { return false }
 
@@ -1824,7 +1782,7 @@ actor LibrarySearchIndex {
         }
     }
 
-    private func synchronizeLyricsChanges(
+    func synchronizeLyricsChanges(
         upserts: [Song],
         deletingIDs: Set<String>
     ) async -> Bool {
@@ -1886,12 +1844,12 @@ actor LibrarySearchIndex {
         }
     }
 
-    private struct StoredMetadataState: Sendable {
+    struct StoredMetadataState: Sendable {
         let id: Int64
         let fingerprint: String
     }
 
-    private struct StoredLyricsState: Sendable {
+    struct StoredLyricsState: Sendable {
         let id: Int64
         let signature: String
     }
@@ -1904,7 +1862,7 @@ actor LibrarySearchIndex {
         let compact: String
     }
 
-    private struct LyricsDocument {
+    struct LyricsDocument {
         let songID: String
         let signature: String
         let originalText: String
@@ -1980,7 +1938,7 @@ actor LibrarySearchIndex {
         }
     }
 
-    private static func lyricsStates(
+    static func lyricsStates(
         songIDs: Set<String>,
         in pool: DatabasePool
     ) async throws -> [String: StoredLyricsState] {
@@ -2020,7 +1978,7 @@ actor LibrarySearchIndex {
         }
     }
 
-    private static func upsertLyricsDocuments(_ documents: [LyricsDocument], in pool: DatabasePool) throws {
+    static func upsertLyricsDocuments(_ documents: [LyricsDocument], in pool: DatabasePool) throws {
         guard !documents.isEmpty else { return }
         try pool.write { db in
             for document in documents {
@@ -2054,7 +2012,7 @@ actor LibrarySearchIndex {
         }
     }
 
-    private static func removeLyricsDocuments(ids: [Int64], in pool: DatabasePool) throws {
+    static func removeLyricsDocuments(ids: [Int64], in pool: DatabasePool) throws {
         guard !ids.isEmpty else { return }
         try pool.write { db in
             for id in ids {
@@ -2164,7 +2122,7 @@ actor LibrarySearchIndex {
         )
     }
 
-    private static func makeLyricsDocument(
+    static func makeLyricsDocument(
         songID: String,
         signature: String,
         lines: [LyricLine]
@@ -2259,7 +2217,7 @@ actor LibrarySearchIndex {
         ].joined(separator: "\u{1F}"))
     }
 
-    private static func digest(_ text: String) -> String {
+    static func digest(_ text: String) -> String {
         SHA256.hash(data: Data(text.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -2295,7 +2253,7 @@ actor LibrarySearchIndex {
         text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
     }
 
-    private static func lines(fromPlainText text: String?) -> [LyricLine]? {
+    static func lines(fromPlainText text: String?) -> [LyricLine]? {
         guard let text else { return nil }
         let lines = splitLines(text)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -4322,7 +4280,7 @@ final class MusicLibrary {
     @ObservationIgnored private var fullReleaseAlbumArtistsCache: (key: FullReleaseAlbumArtistsKey, artists: [Artist])?
 
     /// 搜索索引准备代际的偏好存储。测试注入独立 suite, 生产是 `.standard`。
-    @ObservationIgnored private let searchIndexDefaults: UserDefaults
+    @ObservationIgnored let searchIndexDefaults: UserDefaults
     /// 歌词索引刷新的注入点。非 nil 时替代 `LibrarySearchIndex.shared`,
     /// 让"代际分配与入链发生在同一个主线程轮次"这条不变量可以被确定性地断言。
     @ObservationIgnored private let lyricsSearchIndexRefresh: (
@@ -4634,7 +4592,7 @@ final class MusicLibrary {
     /// compatibility snapshot. Scan cursor commits await this chain.
     private var songStoreWriteTask: Task<Int64?, Never>?
     @ObservationIgnored private var pendingSongPersistenceBatch: PendingSongPersistenceBatch?
-    @ObservationIgnored private var songStoreRequiresReplacement = false
+    @ObservationIgnored private(set) var songStoreRequiresReplacement = false { didSet { scheduleSongStoreRecovery(after: oldValue) } }
     @ObservationIgnored private var pendingSnapshotImportID: String?
     @ObservationIgnored private var songStoreSnapshotWriter: @Sendable (IncrementalSongStore, [Song], String?) throws -> Int64 = {
         try $0.replaceAll(with: $1, snapshotImportID: $2)
@@ -6757,10 +6715,10 @@ extension MusicLibrary {
         // 标记置为已完成。`.preparing` 期间 songs 还是空的, 那一次就会永久地
         // 把搜索索引标成"已经准备好的空索引"。标记留着, 下一次机会再跑。
         guard isReady else {
-            // 歌曲模型放掉了(或者启动时没装):没有欠着的准备就什么都不做;欠着(上次准备到一半被杀)才拿占用装回来做。
-            // DL5:进后台排上的计时挂起之后才到点时先等场景切换,占用之前记一行(`MusicLibrary+LaunchMaintenance`)。
+            // 歌曲模型放掉了(或者启动时没装):没有欠着的准备就什么都不做;欠着(上次准备到一半被杀)先从曲库目录做(C3),
+            // 目录答不了才拿占用装回来做。DL5:进后台排上的计时挂起之后才到点时先等场景切换(`MusicLibrary+SearchIndexCatalog`)。
             guard songModelLoadsOnDemand,
-                  let hold = await holdSongModelForOwedSearchIndexPreparation(timer: timer, defaults: searchIndexDefaults) else { return }
+                  let hold = await prepareOwedSearchIndexOutsideTheModel(timer: timer, defaults: searchIndexDefaults) else { return }
             defer { hold.end() }
             await prepareSearchIndexIfNeeded()
             return
@@ -18122,6 +18080,7 @@ extension MusicLibrary {
                         return revision
                     } catch {
                         plog("⛔ Incremental song persistence failed: \(error.localizedDescription)")
+                        await MainActor.run { self?.songStoreRequiresReplacement = true }
                         return nil
                     }
                 }
@@ -18606,7 +18565,7 @@ extension MusicLibrary {
 
     private enum CatalogExportError: Error { case rowsChanged, unexpectedHead, excludedRow }
 
-    private nonisolated static func deviceExclusionCheck(
+    nonisolated static func deviceExclusionCheck(
         exclusions: Set<String>, prefixes: [String: String]
     ) -> (@Sendable (Song) -> Bool)? {
         guard !exclusions.isEmpty else { return nil }

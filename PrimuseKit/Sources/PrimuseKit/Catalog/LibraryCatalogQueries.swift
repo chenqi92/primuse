@@ -83,28 +83,7 @@ extension LibraryCatalog {
         let admitted = LibraryScaleGuard.admitMaterialization(count: ids.count, file: file, line: line)
         let requested = Array(ids.prefix(admitted))
         guard !requested.isEmpty else { return [] }
-        var byID: [String: Song] = [:]
-        byID.reserveCapacity(requested.count)
-        try reader.read { db in
-            let (scopeSQL, scopeArguments) = try scope.whereClause(in: db)
-            for chunk in Self.chunks(of: Array(Set(requested))) {
-                var arguments = StatementArguments(chunk)
-                arguments += scopeArguments
-                let rows = try Row.fetchCursor(
-                    db,
-                    sql: """
-                        SELECT \(LibraryCatalogSongCodec.selectColumns) FROM song s
-                        JOIN source ON source.key = s.sourceKey
-                        WHERE s.id IN (\(Self.placeholders(chunk.count))) AND \(scopeSQL)
-                        """.replacingOccurrences(of: "song.", with: "s."),
-                    arguments: arguments
-                )
-                while let row = try rows.next() {
-                    let song = try LibraryCatalogSongCodec.decode(row)
-                    byID[song.id] = song
-                }
-            }
-        }
+        let byID = try reader.read { db in try Self.songsByID(requested, scope: scope, in: db) }
         return requested.compactMap { byID[$0] }
     }
 
