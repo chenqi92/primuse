@@ -32,10 +32,9 @@ struct SourceDetailPage: View {
         let current = sourcesStore.source(id: source.id) ?? source
         if SourceFileBrowserPolicy.browsesFiles(current.type) {
             // 文件页按这个源的整份歌建路径索引(哪些文件已入库、各目录几首),改名、删目录也按整份歌判断:还读整库数组。
-            // 歌曲模型不在内存里时盖着加载、替它占用,装回来再画;画过之后被放掉也挂着不拆(勾选中的扫描目录留着)。
-            // 推进去的各级目录页、元数据状态页同样(U10;iPhone 设置里的来源页与 Mac 的弹框是同一个页面)。
+            // 歌曲模型不在内存里时文件页从曲库目录答,目录答不了时它自己盖着加载、占用;推进去的各级目录页、元数据状态页
+            // 同样(U12;U10 是整页占用。iPhone 设置里的来源页与 Mac 的弹框是同一个页面)。
             SourceFilesRootPage(source: current, actions: actions, startsScopeEditing: startsScopeEditing)
-                .songModelPage(keepsInputOnRelease: true)
         } else if current.type == .appleMusic {
             AppleMusicSourcePage(source: current)
         } else {
@@ -444,9 +443,9 @@ struct SourceOverviewPage: View {
         .sourceDetailSheets(source: source, actions: actions, presented: $sheet)
         .sourceStorageUsage(storage, songCount: source.songCount)
         .pmToastHost(toasts)
-        // 元数据状态页的待补列表要整库对账,模型不在内存里时答不出(U10):自己占用,装回来再列。
+        // 元数据状态页的待补列表:模型不在内存里时从目录算,答不了的那一次才占用(U12;U10 是整页占用)。
         .navigationDestination(isPresented: $showsMetadata) {
-            SourceMetadataStatusView(source: source).songModelPage(keepsInputOnRelease: true)
+            SourceMetadataStatusView(source: source).sourceMetadataStatusPage(sourceID: source.id)
         }
         .navigationDestination(isPresented: $showsLocalRemovals) { SourceLocalRemovalsView(source: source) }
         .navigationDestination(isPresented: $showsUsers) {

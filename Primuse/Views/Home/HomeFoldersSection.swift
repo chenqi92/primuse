@@ -1523,7 +1523,7 @@ struct HomeFolderBrowser: View {
 @MainActor
 @Observable
 private final class HomeFolderCacheAction {
-    var request: FolderOfflineDownloadRequest?
+    var request: HomeFolderDownloadRequest?
     var folderTitle = ""
     var preparingNodeID: LibraryFolderNodeID?
     @ObservationIgnored private var preparation: Task<Void, Never>?
@@ -1605,10 +1605,10 @@ private struct HomeFolderCacheConfirmation: ViewModifier {
                     title: Text("source_cache_all_confirm"),
                     message: Text(String(
                         format: HomeDiscoveryText.string("folder_cache_confirm_format"),
-                        action.folderTitle, request.songs.count
+                        action.folderTitle, request.count
                     )),
                     primaryButton: .default(Text("source_cache_all_confirm")) {
-                        sourceManager.downloadForOffline(songs: request.songs, ownerID: request.ownerID)
+                        request.start(on: sourceManager)
                     },
                     secondaryButton: .cancel()
                 )

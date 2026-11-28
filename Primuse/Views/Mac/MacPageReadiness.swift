@@ -26,7 +26,7 @@ enum MacPageKind: Hashable, Sendable {
     case spokenWordBook
     /// 标题栏「工具」里的弹框:缓存同步、歌词转换、重复歌曲。
     case tool
-    /// 「工具」里的设备互传(发送那一侧按源列出整库的歌,U10 单列出来)。
+    /// 「工具」里的设备互传(发送那一侧按源列出整库的歌,U10 单列出来;U12 起从目录列)。
     case transferTool
     /// 右侧的智能推荐面板。
     case recommendationsPanel
@@ -78,9 +78,9 @@ extension MacPageKind {
             // 留着上一份预览;AI 歌单编辑器只在生成时从整库挑歌,生成自己占着模型(UB),其余按 id 取(U10)。
             .catalog
         case .transferTool:
-            // 设备互传:发送一侧按源列出整库的歌(`visibleSongs(forSourceID:)`),收完重扫后按歌词文件找歌读整库:
-            // 还要数组,装回模型再画(U10 记在「默认打开之前要修」)。
-            .legacy
+            // 设备互传:发送一侧每个源从目录建(按批物化,只留行号与组号),行上的歌按可见区一批批取;收完重扫后按歌词
+            // 文件名主干在目录里找歌;目录答不了时那一处自己占用(U12)。
+            .catalog
         case .recommendationsPanel:
             // 窗口右侧的推荐面板与推荐页是同一个视图:候选从曲库目录建的特征表算(与装着时相同),其余只用手上的
             // 几十首歌;「发现新歌」自己占用(R2)。

@@ -309,7 +309,7 @@ final class MetadataBackfillService {
     /// Source-wide authentication/connection failures use a separate budget so
     /// a 10k-song source cannot evade the cap by failing on a different row at
     /// every launch.
-    @ObservationIgnored private var sourceTransientFailureCounts: [String: Int] = [:]
+    @ObservationIgnored private(set) var sourceTransientFailureCounts: [String: Int] = [:]
 
     /// 连续回 5xx 的源的退让状态。和 `sourceTransientFailureCounts` 不同 ——
     /// 那条计的是"源整体不可用"并会把整批歌 park 掉; 网关 5xx 说明连接和鉴权
@@ -359,7 +359,7 @@ final class MetadataBackfillService {
     @ObservationIgnored private var diagnosticRecords: MetadataBackfillDiagnostics
 
     /// 上面这些逐首的账实际存在这里:迁移前照旧在内存(存 JSON),迁移后在曲库目录的 `songMaintenance` 表。
-    @ObservationIgnored private let maintenance: MetadataBackfillMaintenanceStore
+    @ObservationIgnored let maintenance: MetadataBackfillMaintenanceStore
     /// 目录还没接上时推迟的一次性修复与开工(`.catalog` 存法下,接上之前看不到账)。
     @ObservationIgnored private var maintenanceReadyActions: [@MainActor () -> Void] = []
     @ObservationIgnored private var maintenanceConnectTask: Task<Void, Never>?
@@ -376,19 +376,19 @@ final class MetadataBackfillService {
     /// automatically until next launch.
     @ObservationIgnored private var cellularPromptDismissedThisSession = false
 
-    private let library: MusicLibrary
+    let library: MusicLibrary
     private let sourceManager: SourceManager
     /// 到点的发布遇上用户在滑动时往后压, 见 `LibraryPublishTimingPolicy`。
     private let scrollActivityMonitor: UserScrollActivityMonitor
-    private let backfillableSourceIDs: () -> Set<String>
+    let backfillableSourceIDs: () -> Set<String>
     /// Local discovery deliberately creates duration-less rows. Once that
     /// initial detail read succeeds, older fully-populated local rows must not
     /// be swept again merely because their optional artwork/title inspection
     /// markers predate the shared backfill pipeline.
-    private let bareOnlySourceIDs: () -> Set<String>
+    let bareOnlySourceIDs: () -> Set<String>
     /// 服务端曲库源(Subsonic 一族): 目录信息以服务端为准, 回填只为认编码读一次
     /// 文件头, 见 `MusicSourceType.readsContainerCodecFromFileHeader`。
-    private let containerCodecOnlySourceIDs: () -> Set<String>
+    let containerCodecOnlySourceIDs: () -> Set<String>
     /// Sources whose bytes live in the app sandbox and remain readable while
     /// Wi-Fi-only blocks connector and File Provider traffic.
     private let offlineReadableSourceIDs: () -> Set<String>
@@ -400,7 +400,7 @@ final class MetadataBackfillService {
     /// iOS 上的文件夹书签源两边都不在, 用它们判断「能不能白读一次完整文件」
     /// 会漏掉整整一类本地源。
     private let directFileSourceIDs: () -> Set<String>
-    private let manuallyReadableSourceIDs: () -> Set<String>
+    let manuallyReadableSourceIDs: () -> Set<String>
     var catalogProvidesOriginalMedia: (String) -> Bool = { _ in false }
     /// 标签读取走 URLSession 每主机连接池的源。只有一轮里的源全在这个集合里,
     /// 读取位才放宽 —— 见 `MusicSourceType.supportsParallelMetadataRangeReads`。
@@ -3302,7 +3302,7 @@ extension MetadataBackfillService {
         completedRemainingCounts != nil && backfillableSourceIDs().contains(sourceID)
     }
 
-    private struct RemainingCountsInput: Sendable {
+    struct RemainingCountsInput: Sendable {
         var sourceIDs: Set<String>
         let bareOnlySourceIDs: Set<String>
         let containerCodecOnlySourceIDs: Set<String>
@@ -3346,7 +3346,7 @@ extension MetadataBackfillService {
         }
     }
 
-    private struct RemainingCountsComputation: Sendable {
+    struct RemainingCountsComputation: Sendable {
         let remainingBySource: [String: Int]
         let deferredBySource: [String: Int]
         let statusBySource: [String: Int]
@@ -3537,7 +3537,7 @@ extension MetadataBackfillService {
         return value.contains { !$0.isWhitespace && !$0.isNewline }
     }
 
-    private nonisolated static func computeRemainingCounts(
+    nonisolated static func computeRemainingCounts(
         _ input: RemainingCountsInput
     ) -> RemainingCountsComputation {
         var bySource: [String: Int] = [:]

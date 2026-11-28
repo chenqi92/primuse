@@ -52,7 +52,7 @@ extension MacRoute {
 }
 
 extension MacTool {
-    /// 「工具」弹框是哪种页:设备互传还读整库数组(`.transferTool`),其余三个读目录或不读曲库(`.tool`,U10)。
+    /// 「工具」弹框是哪种页:设备互传(`.transferTool`,U12 起从目录列),其余三个读目录或不读曲库(`.tool`,U10)。
     var pageKind: MacPageKind {
         self == .deviceTransfer ? .transferTool : .tool
     }

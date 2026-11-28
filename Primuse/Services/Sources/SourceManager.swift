@@ -3881,9 +3881,9 @@ final class SourceManager {
     /// 歌单、专辑、智能歌单页和多选「下载」发起的手动批量离线下载(#336),按发起的页面一轮一份。
     /// 此前这几轮没有登记,在 App 里停不下来:几千首的歌单误点一下只能杀掉 App。
     /// 多选发起的没有页面,各记一个随机键,只能从「离线下载」页一起停。
-    @ObservationIgnored private var offlineBatchRuns = KeyedRunRegistry<Task<Void, Never>>()
+    @ObservationIgnored var offlineBatchRuns = KeyedRunRegistry<Task<Void, Never>>()
     /// 每一轮还没下完(也没放弃)的歌数。
-    @ObservationIgnored private var offlineBatchRemainingCounts: [String: Int] = [:]
+    @ObservationIgnored var offlineBatchRemainingCounts: [String: Int] = [:]
     /// 正在跑的那几轮的发起者:页面上的下载键在自己那一轮跑着时换成停止键。只在开始、停下时变。
     private(set) var activeOfflineBatchOwnerIDs: Set<String> = []
     /// 这几轮合起来还剩的歌数,「离线下载」页显示「正在下载」那一行用。一首下完或放弃时变。
@@ -9316,7 +9316,7 @@ extension SourceManager {
         plog("⏹️ Offline batches stopped by user count=\(count)")
     }
 
-    private func recordOfflineBatchSongFinished(key: String, runID: UUID) {
+    func recordOfflineBatchSongFinished(key: String, runID: UUID) {
         guard offlineBatchRuns.run(forKey: key)?.id == runID,
               let remaining = offlineBatchRemainingCounts[key] else { return }
         offlineBatchRemainingCounts[key] = max(0, remaining - 1)
@@ -9324,13 +9324,13 @@ extension SourceManager {
     }
 
     /// 停下之后旧那一轮还要排空一会儿,它晚到的收尾不能把同一页新开的一轮一起清掉。
-    private func finishOfflineBatchRun(key: String, runID: UUID) {
+    func finishOfflineBatchRun(key: String, runID: UUID) {
         guard offlineBatchRuns.finish(key: key, runID: runID) != nil else { return }
         offlineBatchRemainingCounts[key] = nil
         publishOfflineBatchState()
     }
 
-    private func publishOfflineBatchState() {
+    func publishOfflineBatchState() {
         let owners = Set(offlineBatchRemainingCounts.keys)
         if owners != activeOfflineBatchOwnerIDs {
             activeOfflineBatchOwnerIDs = owners

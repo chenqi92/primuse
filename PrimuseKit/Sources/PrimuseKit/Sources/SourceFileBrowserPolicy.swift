@@ -147,6 +147,11 @@ public enum SourceFileBrowserPolicy {
 
         public init() {}
 
+        /// 只有按目录的计数(`FolderCounter` 数出来的;不知道每个文件几首)。
+        init(songsUnderFolder: [String: Int]) {
+            self.songsUnderFolder = songsUnderFolder
+        }
+
         /// `songPaths` 是这个源每首歌的 `filePath`(CUE 分轨一首一条,同一个文件会出现几次)。
         public init(songPaths: [String], countsFolders: Bool) {
             for path in songPaths {
@@ -169,6 +174,22 @@ public enum SourceFileBrowserPolicy {
         }
 
         public var isEmpty: Bool { songsByFile.isEmpty }
+
+        /// 一首一首喂路径、只数目录(U12:歌曲模型不在内存里时从曲库目录流式读路径):与 `init(songPaths:countsFolders: true)`
+        /// 的 `songCount(inFolder:)` 相同,不留每个文件的那一份(内存与目录个数同阶,不与歌数同阶)。
+        public struct FolderCounter: Sendable {
+            private var counts: [String: Int] = [:]
+
+            public init() {}
+
+            public mutating func add(songPath path: String) {
+                for folder in LibraryIndex.enclosingFolders(of: path) {
+                    counts[folder, default: 0] += 1
+                }
+            }
+
+            public var index: LibraryIndex { LibraryIndex(songsUnderFolder: counts) }
+        }
 
         static func folderKey(_ path: String) -> String {
             var key = path

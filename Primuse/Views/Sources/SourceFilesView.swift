@@ -34,83 +34,6 @@ struct SourceFolderLocation: Hashable, Identifiable {
     }
 }
 
-/// 一个源的文件页共用:曲库里这个源的歌按路径建好的索引。进下一层不重建,
-/// 改名、删除、扫完一次之后重建。
-@MainActor
-@Observable
-final class SourceFilesModel {
-    let sourceID: String
-    private(set) var index = SourceFileBrowserPolicy.LibraryIndex()
-    private(set) var songsByPath: [String: [Song]] = [:]
-    /// 第一次建好之前不说哪首「还没入库」,免得一进来整页先闪一遍橙字。
-    private(set) var isLoaded = false
-    /// 每重建一次加一。
-    private(set) var revision = 0
-    /// 正在文件页里勾选扫描目录时,记着开始勾之前的目录;点「完成」或离开文件页时
-    /// 按前后差异重扫。各级目录页共用这一份,进下一层也还在勾选。
-    private(set) var scopeEditingBaseline: [String]?
-    /// 根页此刻在不在屏幕上。推进、返回时系统偶尔让它先消失再出现一下,
-    /// 离开后过一会儿还不在,才算真的退出了文件页。
-    @ObservationIgnored var isRootVisible = false
-    @ObservationIgnored private var refreshTask: Task<Void, Never>?
-    /// 这个源在本机占了多少:根页头上的大小和下面「本机占用」一段共用。
-    let storage: SourceStorageUsageModel
-
-    init(sourceID: String) {
-        self.sourceID = sourceID
-        storage = SourceStorageUsageModel(sourceID: sourceID)
-    }
-
-    var isEditingScope: Bool { scopeEditingBaseline != nil }
-
-    func beginScopeEditing(directories: [String]) {
-        guard scopeEditingBaseline == nil else { return }
-        scopeEditingBaseline = directories
-        plog("🗂️ Source files scope editing began source=\(sourceID.prefix(8)) dirs=\(directories.count)")
-    }
-
-    /// 结束勾选,交回开始时的目录;本来没在勾选时为 nil。
-    func endScopeEditing() -> [String]? {
-        defer { scopeEditingBaseline = nil }
-        return scopeEditingBaseline
-    }
-
-    func refresh(library: MusicLibrary, countsFolders: Bool) {
-        refreshTask?.cancel()
-        let songs = library.visibleSongs(forSourceID: sourceID)
-        refreshTask = Task { [weak self] in
-            let built = await Task.detached(priority: .userInitiated) {
-                (
-                    index: SourceFileBrowserPolicy.LibraryIndex(
-                        songPaths: songs.map(\.filePath),
-                        countsFolders: countsFolders
-                    ),
-                    byPath: Dictionary(grouping: songs, by: \.filePath)
-                )
-            }.value
-            guard !Task.isCancelled, let self else { return }
-            self.index = built.index
-            self.songsByPath = built.byPath
-            self.isLoaded = true
-            self.revision &+= 1
-        }
-    }
-
-    func songs(atPath path: String) -> [Song] {
-        songsByPath[path] ?? []
-    }
-
-    /// 这个目录里(含子目录)已入库的歌,按路径自然排序。
-    func songs(underFolder path: String) -> [Song] {
-        let prefix = path.hasSuffix("/") ? path : path + "/"
-        let isRoot = path == "/" || path.isEmpty
-        return songsByPath
-            .filter { isRoot || $0.key.hasPrefix(prefix) }
-            .sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }
-            .flatMap(\.value)
-    }
-}
-
 /// 一层目录在扫描范围里的位置。
 enum SourceFolderScope: Equatable {
     /// 本机这类源整个都扫。
@@ -158,6 +81,7 @@ struct SourceFilesRootPage: View {
 
     @State private var model: SourceFilesModel
     @State private var appliedInitialScopeEditing = false
+    @Environment(MusicLibrary.self) private var library
 
     init(source: MusicSource, actions: SourceDetailActions, startsScopeEditing: Bool = false) {
         self.source = source
@@ -174,6 +98,8 @@ struct SourceFilesRootPage: View {
             actions: actions
         )
         .sourceStorageUsage(model.storage, songCount: source.songCount)
+        // 模型不在内存里时从曲库目录答(U12),只在目录答不了时盖着加载、替它占用;画过之后被放掉也挂着不拆。
+        .songModelPage(needsArrays: model.needsTheSongModel(library), keepsInputOnRelease: true)
         .onAppear {
             guard startsScopeEditing, !appliedInitialScopeEditing,
                   SourceFolderPage.canEditScope(source) else { return }
@@ -279,7 +205,7 @@ struct SourceFolderPage: View {
                 Section {
                     SourceFolderScopeBanner(
                         scope: scope,
-                        songCount: countsFolders ? model.index.songCount(inFolder: location.path) : nil,
+                        songCount: countsFolders ? model.folderCount(location.path) : nil,
                         isRoot: location.isRoot,
                         usesExternalFilePicker: current.type.usesExternalFilePicker,
                         canScanHere: ScanService.supportsFolderRescan(current) && current.isEnabled,
@@ -326,10 +252,15 @@ struct SourceFolderPage: View {
             guard wasScanning, !isScanning, location.isRoot else { return }
             model.refresh(library: library, countsFolders: countsFolders)
         }
-        .navigationDestination(item: $openedFolder) { child in
-            SourceFolderPage(source: current, location: child, model: model, actions: actions).songModelPage(keepsInputOnRelease: true)
+        .onChange(of: library.isReady) { _, _ in
+            // 模型装回来(或被放掉)了:按此刻的那一条路重建(U12)。
+            if location.isRoot { model.refresh(library: library, countsFolders: countsFolders) }
         }
-        .navigationDestination(isPresented: $showsMetadata) { SourceMetadataStatusView(source: current).songModelPage(keepsInputOnRelease: true) }
+        .navigationDestination(item: $openedFolder) { child in
+            SourceFolderPage(source: current, location: child, model: model, actions: actions)
+                .songModelPage(needsArrays: model.needsTheSongModel(library), keepsInputOnRelease: true)
+        }
+        .navigationDestination(isPresented: $showsMetadata) { SourceMetadataStatusView(source: current).sourceMetadataStatusPage(sourceID: current.id) }
         .navigationDestination(isPresented: $showsLocalRemovals) { SourceLocalRemovalsView(source: current) }
         .sheet(isPresented: $showsHiddenPlaylists) { SourceHiddenPlaylistsView(source: current) }
         .sheet(item: $openedFile) { selection in
@@ -462,7 +393,7 @@ struct SourceFolderPage: View {
     private func folderRow(_ folder: SourceFileBrowserPolicy.Entry) -> some View {
         let child = location.child(path: folder.path, title: folder.name)
         let childScope = SourceFolderScope.resolve(path: child.path, ancestors: child.ancestors, source: current)
-        let count = countsFolders ? model.index.songCount(inFolder: folder.path) : nil
+        let count = countsFolders ? model.folderCount(folder.path) : nil
         return Button {
             openedFolder = child
         } label: {
@@ -651,7 +582,7 @@ struct SourceFolderPage: View {
 
     private func selectedDirectoryRow(_ path: String) -> some View {
         let target = selectedDirectoryLocation(path)
-        let count = countsFolders ? model.index.songCount(inFolder: path) : nil
+        let count = countsFolders ? model.folderCount(path) : nil
         return Button {
             openedFolder = target
         } label: {
@@ -737,7 +668,7 @@ struct SourceFolderPage: View {
 
     private func scopeEditingFolderRow(_ folder: SourceFileBrowserPolicy.Entry) -> some View {
         let child = location.child(path: folder.path, title: folder.name)
-        let count = countsFolders ? model.index.songCount(inFolder: folder.path) : 0
+        let count = countsFolders ? model.folderCount(folder.path) ?? 0 : 0
         return DirectoryCheckRow(
             name: folder.name,
             subtitle: count > 0
@@ -912,7 +843,7 @@ struct SourceFolderPage: View {
                     )
                 }
                 let listing = SourceFileBrowserPolicy.listing(of: entries)
-                phase = .loaded(listing)
+                phase = .loaded(model.listed(listing, at: location.path, library: library))
                 #if DEBUG
                 openDebugTargetsIfRequested(listing)
                 #endif
@@ -1074,9 +1005,11 @@ struct SourceFolderPage: View {
     }
 
     private func playFolder(_ path: String) {
-        let queue = model.songs(underFolder: path)
-        guard !queue.isEmpty else { return }
-        Task { await player.play(queue: queue, startingAt: 0) }
+        // 模型不在内存里时队列从目录按同一个先后取,答不了不放(U12)。
+        Task {
+            guard let queue = await model.queue(underFolder: path, library: library), !queue.isEmpty else { return }
+            await player.play(queue: queue, startingAt: 0)
+        }
     }
 
     private func copyPath(_ path: String) {

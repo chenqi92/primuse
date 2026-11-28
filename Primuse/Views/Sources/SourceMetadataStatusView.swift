@@ -151,7 +151,7 @@ struct SourceMetadataStatusView: View {
     @State private var showsExplanation = false
 
     private var summary: MetadataBackfillSourceSummary {
-        backfill.sourceStatusSummary(forSource: source.id)
+        SourceMetadataCatalogStatus.shared.summary(source.id, backfill: backfill)
     }
 
     /// 这个源上由本页发起、服务持有的那一批重读; 离开页面再回来看到的是同一批。
@@ -1180,9 +1180,9 @@ struct SourceMetadataStatusView: View {
     private func diagnosticCallout(_ item: MetadataBackfillStatusDisplayItem) -> some View {
         let isFailure = item.state.isFailure
         let tint: Color = isFailure ? .red : .secondary
-        let canReread = backfill.canRereadTags(
+        let canReread = SourceMetadataCatalogStatus.shared.canReread(
             songID: item.songID,
-            expectedSourceID: source.id
+            expectedSourceID: source.id, backfill: backfill
         )
 
         if let diagnostic = item.diagnostic {
@@ -1322,10 +1322,10 @@ struct SourceMetadataStatusView: View {
         return relative.isEmpty ? "/" : "/\(relative)"
     }
 
-    /// 展示行不在服务里常驻:每次按这个源现算(主线程外),页面离开就放掉。
+    /// 展示行不在服务里常驻:每次按这个源现算(主线程外),页面离开就放掉。模型不在内存里时从目录算(U12)。
     private func reload(force: Bool) async {
         if force { await backfill.refreshStatusSnapshotOffMain() }
-        let items = await backfill.loadStatusDisplayItems(forSource: source.id)
+        guard let items = await SourceMetadataCatalogStatus.shared.items(source.id, backfill: backfill) else { return }
         guard !Task.isCancelled else { return }
         sourceItems = items
         scheduleProjection(resetVisibleWindow: false)

@@ -495,11 +495,18 @@ struct WiFiTransferView: View {
                         ids = try await reader.songIDs(sourceID: sourceID, filePath: filePath)
                     } catch {
                         plog("📚 Wi-Fi transfer catalog path lookup failed, using memory: \(error)")
-                        ids = library.songs.filter { $0.sourceID == sourceID && $0.filePath == filePath }.map(\.id)
+                        // 模型不在内存里时先装回来再筛(U12);答不了就不动队列,不拿空数组当「没有」。
+                        ids = await WiFiTransferReceivedSongs.songIDs(sourceID: sourceID, filePath: filePath, library: library) ?? []
                     }
                     if !ids.isEmpty {
                         await player.prepareQueueForRemovingSongs(withIDs: Set(ids))
                     }
+                }
+            } else if !library.isReady {
+                // 目录读不了、模型也不在内存里:装回来再筛(U12),不拿空数组当「没有」。
+                Task {
+                    let ids = await WiFiTransferReceivedSongs.songIDs(sourceID: source.id, filePath: "/" + path, library: library)
+                    if let ids, !ids.isEmpty { await player.prepareQueueForRemovingSongs(withIDs: Set(ids)) }
                 }
             } else {
                 let removed = library.songs.filter { $0.sourceID == source.id && $0.filePath == "/" + path }
@@ -534,12 +541,13 @@ struct WiFiTransferView: View {
                 if needsScan { continue }
                 let lyricsStems = changedLyrics
                 changedLyrics.removeAll()
-                let changedSongs = library.songs.filter {
-                    $0.sourceID == source.id && lyricsStems.contains(URL(fileURLWithPath: $0.filePath).deletingPathExtension().path)
-                }
-                for song in changedSongs {
-                    if await MetadataAssetStore.shared.invalidateLyricsCache(forSongID: song.id) {
-                        NotificationCenter.default.post(name: .primuseLyricsDidChange, object: song.id)
+                // 模型在内存里同原来在整库上筛;放掉了按文件名主干问曲库目录,答不了就这一轮不清(U12)。
+                let changedSongIDs = await WiFiTransferReceivedSongs.songIDs(
+                    withLyricsStems: lyricsStems, sourceID: source.id, library: library
+                ) ?? []
+                for songID in changedSongIDs {
+                    if await MetadataAssetStore.shared.invalidateLyricsCache(forSongID: songID) {
+                        NotificationCenter.default.post(name: .primuseLyricsDidChange, object: songID)
                     }
                 }
             }

@@ -336,6 +336,26 @@ extension AudioPlayerService {
     }
 }
 
+/// 文件页上目录的改名、移动、删除要整库数组(找这个目录里的歌、改它们的路径、从曲库移除):模型不在内存里时占着模型
+/// 做完(装回来再做,做完放手);装不回来时不做,报一句「曲库准备中」,不在空数组上改名或删除(21c,U12)。
+@MainActor
+enum SourceFolderActionHold {
+    static func run<T>(_ library: MusicLibrary, _ body: () async throws -> T) async throws -> T {
+        if library.isReady { return try await body() }
+        let held: Result<T, Error>? = await SongModelArrayRead.holding(library) {
+            do { return .success(try await body()) } catch { return .failure(error) }
+        }
+        guard let held else { throw SourceFolderActionHoldError.libraryNotReady }
+        return try held.get()
+    }
+}
+
+enum SourceFolderActionHoldError: LocalizedError {
+    case libraryNotReady
+
+    var errorDescription: String? { String(localized: "library_preparing") }
+}
+
 // MARK: - 界面
 
 enum SourceFolderAction: Equatable {
@@ -400,15 +420,22 @@ struct SourceFolderActionsModifier: ViewModifier {
                 Text("source_folder_rename_message")
             }
             .sheet(item: $deleteTarget) { folder in
+                // 删掉哪些歌、动到几张歌单要整库数组才答得全(21c):模型不在内存里时这张确认页自己占用、装回来再算、再画;
+                // 删除本身也占着模型做完(文件页不再整页占用,U12)。
                 SourceFolderDeleteSheet(
                     source: source,
                     folder: folder,
-                    impact: operations.deletionImpact(folder: folder.path, in: currentSource),
-                    perform: { try await operations.delete(folder: folder.path, in: currentSource) },
+                    impact: { operations.deletionImpact(folder: folder.path, in: currentSource) },
+                    perform: {
+                        try await SourceFolderActionHold.run(library) {
+                            try await operations.delete(folder: folder.path, in: currentSource)
+                        }
+                    },
                     onDeleted: {
                         onFinished(String(format: String(localized: "source_file_deleted_format"), folder.title))
                     }
                 )
+                .songModelPage(needsArrays: true, keepsInputOnRelease: true)
             }
             .sheet(item: $moveTarget) { folder in
                 SourceFolderPickerSheet(
@@ -432,7 +459,9 @@ struct SourceFolderActionsModifier: ViewModifier {
         moveTarget = nil
         Task { @MainActor in
             do {
-                _ = try await operations.move(folder: folder.path, in: currentSource, into: destination.path)
+                _ = try await SourceFolderActionHold.run(library) {
+                    try await operations.move(folder: folder.path, in: currentSource, into: destination.path)
+                }
                 onFinished(String(format: String(localized: "source_moved_format"), destination.title))
             } catch {
                 errorMessage = error.localizedDescription
@@ -450,7 +479,9 @@ struct SourceFolderActionsModifier: ViewModifier {
         renameTarget = nil
         Task { @MainActor in
             do {
-                _ = try await operations.rename(folder: folder.path, in: currentSource, to: name)
+                _ = try await SourceFolderActionHold.run(library) {
+                    try await operations.rename(folder: folder.path, in: currentSource, to: name)
+                }
                 onFinished(String(localized: "source_folder_renamed"))
             } catch {
                 errorMessage = error.localizedDescription
@@ -473,7 +504,8 @@ extension View {
 private struct SourceFolderDeleteSheet: View {
     let source: MusicSource
     let folder: SourceFolderLocation
-    let impact: SourceFolderDeletionImpact
+    /// 在画的时候算(外面的占用把模型装回来之后才画)。
+    let impact: () -> SourceFolderDeletionImpact
     let perform: () async throws -> Int
     let onDeleted: () -> Void
 
@@ -483,6 +515,7 @@ private struct SourceFolderDeleteSheet: View {
     @State private var errorMessage: String?
 
     var body: some View {
+        let impact = impact()
         NavigationStack {
             List {
                 Section {

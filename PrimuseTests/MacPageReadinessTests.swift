@@ -48,9 +48,9 @@ final class MacPageReadinessTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(MacPageKind.section(.recommendations).readiness, .catalog, "R2")
         XCTAssertEqual(MacPageKind.recommendationsPanel.readiness, .catalog, "R2")
         XCTAssertEqual(MacPageKind.section(.recommendations).readiness, LibraryReadyContent<EmptyView>.readiness(for: .recommendations))
-        // 每个分区都不再是 `.legacy`:剩下的只有设备互传(U10 的「默认打开之前要修」)。
+        XCTAssertEqual(MacPageKind.transferTool.readiness, .catalog, "U12: device transfer lists from the catalog")
+        // R2、U12 之后没有哪一页还是 `.legacy`;以后再有,列在这里。
         let legacyPages: [MacPageKind] = [
-            .transferTool,
         ]
         for page in legacyPages {
             XCTAssertEqual(page.readiness, .legacy, "\(page)")
@@ -124,7 +124,7 @@ final class MacPageReadinessTests: LibraryReleasedTwinTestCase {
     ) async throws {
         for kind in [MacPageKind.home, .playlist, .section(.playlists), .section(.songs), .section(.genres), .section(.ambient),
                      .smartPlaylistDetail, .section(.radio), .section(.releaseDate), .sources, .source, .tool, .smartPlaylistEditor,
-                     .section(.recommendations), .recommendationsPanel] {
+                     .section(.recommendations), .recommendationsPanel, .transferTool] {
             XCTAssertTrue(MacPageKind.showsContent(kind.readiness, isUsable: library.isUsable, isReady: library.isReady),
                           "\(state): \(kind) shows at once", file: file, line: line)
             let page = SongModelPageHold()
@@ -134,15 +134,16 @@ final class MacPageReadinessTests: LibraryReleasedTwinTestCase {
         try await Task.sleep(for: .milliseconds(100))
         assertNoLoadAndNoArrayRead(library, since: before, "\(state): converted pages", file: file, line: line)
 
-        let legacy = MacPageKind.transferTool
-        XCTAssertFalse(MacPageKind.showsContent(legacy.readiness, isUsable: library.isUsable, isReady: library.isReady),
-                       "\(state): the transfer tool shows loading", file: file, line: line)
+        // 还读整库数组的一页(U12 起设备互传也读目录了,这里直接用规则本身,不挑哪一页)。
+        let legacy = LibraryPageReadiness.legacy
+        XCTAssertFalse(MacPageKind.showsContent(legacy, isUsable: library.isUsable, isReady: library.isReady),
+                       "\(state): a legacy page shows loading", file: file, line: line)
         let page = SongModelPageHold()
-        page.update(library: library, needsArrays: legacy.readiness == .legacy, isVisible: true, isActive: true)
-        XCTAssertTrue(page.isHolding, "\(state): the transfer tool holds", file: file, line: line)
+        page.update(library: library, needsArrays: legacy == .legacy, isVisible: true, isActive: true)
+        XCTAssertTrue(page.isHolding, "\(state): a legacy page holds", file: file, line: line)
         try await waitUntilReady(library)
         XCTAssertTrue(library.isReady, "\(state): the hold brought the model", file: file, line: line)
-        XCTAssertTrue(MacPageKind.showsContent(legacy.readiness, isUsable: library.isUsable, isReady: library.isReady),
+        XCTAssertTrue(MacPageKind.showsContent(legacy, isUsable: library.isUsable, isReady: library.isReady),
                       file: file, line: line)
         XCTAssertEqual(library.songModelResidencyStatistics.loads, before.loads + 1, file: file, line: line)
         page.update(library: library, needsArrays: true, isVisible: false, isActive: true)

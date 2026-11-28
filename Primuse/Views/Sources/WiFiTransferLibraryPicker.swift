@@ -52,7 +52,10 @@ struct WiFiTransferLibraryTree: View {
                 .id(model.scrollReset)
                 .accessibilityIdentifier("transfer.library.tree")
                 .overlay {
-                    if model.rows.count == 0 {
+                    // 模型不在内存里、目录还没答出来(或答不了)时是转圈,不是「没有歌」。
+                    if model.rows.count == 0, model.awaitingLibrary, !library.isReady {
+                        ProgressView().padding(24)
+                    } else if model.rows.count == 0 {
                         Text(WiFiTransferText.string("libraryEmpty"))
                             .foregroundStyle(.secondary).padding(24)
                     }
@@ -61,22 +64,25 @@ struct WiFiTransferLibraryTree: View {
                 TransferFeedback(text: error, isError: true).padding(12)
             }
         }
-        .task(id: LoadKey(version: .init(collectionRevision: library.visibleSongCollectionRevision,
-                                        replacementToken: library.songReplacementToken),
+        .task(id: LoadKey(version: TransferLibraryLoad.version(library, sourceIDs: enabledSources.map(\.id)),
                           query: query, sources: enabledSources.map {
                               .init(id: $0.id, scope: MusicSourceSecurityRevision.scopedFingerprint(for: $0))
                           })) {
-            do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+            // 从目录建要整源走一遍:目录接着变(扫描)时等它停一秒再建;第一次与换查找词照旧 0.2 秒。
+            let quiet = model.rows.count > 0 && model.query == query.trimmingCharacters(in: .whitespacesAndNewlines)
+                && TransferLibraryLoad.readsTheCatalog(TransferLibraryLoad.version(library, sourceIDs: enabledSources.map(\.id)))
+            do { try await Task.sleep(for: quiet ? TransferLibraryLoad.catalogQuietPeriod : .milliseconds(200)) } catch { return }
+            let sources = enabledSources
+            guard let input = await TransferLibraryLoad.input(library: library, sources: sources, selected: selected),
+                  !Task.isCancelled else { return }
             await model.reload(
-                sources: enabledSources.map {
-                    .init(id: $0.id, name: $0.name, type: $0.type, count: library.visibleSongCount(forSourceID: $0.id))
-                }, query: query, selected: selected,
-                version: .init(collectionRevision: library.visibleSongCollectionRevision, replacementToken: library.songReplacementToken),
-                sourceScopes: Dictionary(uniqueKeysWithValues: enabledSources.map {
+                sources: input.sources, query: query, selected: selected,
+                version: input.version,
+                sourceScopes: Dictionary(uniqueKeysWithValues: sources.map {
                     ($0.id, MusicSourceSecurityRevision.scopedFingerprint(for: $0))
                 }),
-                selectedSources: Set(selected.compactMap { library.unobservedVisibleSong(id: $0)?.sourceID }),
-                snapshot: { library.visibleSongs(forSourceID: $0) },
+                selectedSources: input.selectedSources,
+                songs: input.songs,
                 commit: { selected = $0 })
         }
         .onChange(of: query) { _, _ in model.cancelSelection() }
@@ -179,16 +185,18 @@ final class TransferLibraryTreeModel {
     private(set) var selecting = false
     private(set) var query = ""
     private(set) var scrollReset = 0
+    /// 还没有任何一份可以列的(模型不在内存里、目录还没答出来):树摆转圈。
+    private(set) var awaitingLibrary = true
     var error: String?
 
     @ObservationIgnored private(set) var sourceByID: [String: Source] = [:]
-    @ObservationIgnored private(set) var indices: [String: WiFiTransferLibraryIndex] = [:]
+    @ObservationIgnored private(set) var indices: [String: any WiFiTransferLibraryIndexing] = [:]
     @ObservationIgnored private var sourceOrder: [String] = []
     @ObservationIgnored private var pages: [WiFiTransferLibraryGroupID: [[String]]] = [:]
     @ObservationIgnored private var loadedCounts: [WiFiTransferLibraryGroupID: Int] = [:]
     @ObservationIgnored private var albumLimits: [String: Int] = [:]
     @ObservationIgnored private var pageStores: [String: WiFiTransferLibraryPages] = [:]
-    @ObservationIgnored private var sourceJobs: [String: Task<WiFiTransferLibraryIndex, Error>] = [:]
+    @ObservationIgnored private var sourceJobs: [String: Task<any WiFiTransferLibraryIndexing, Error>] = [:]
     @ObservationIgnored private var sourceTickets: [String: UUID] = [:]
     @ObservationIgnored private var pageJobs: [WiFiTransferLibraryGroupID: Task<Void, Never>] = [:]
     @ObservationIgnored private var failedGroups: Set<WiFiTransferLibraryGroupID> = []
@@ -197,8 +205,10 @@ final class TransferLibraryTreeModel {
     @ObservationIgnored private var selectionRevision = UUID()
     @ObservationIgnored private var version: SongListSnapshotVersion?
     @ObservationIgnored private var sourceScopes: [String: String] = [:]
-    @ObservationIgnored private var snapshot: ((String) -> [Song])?
+    @ObservationIgnored private(set) var songSource: TransferLibrarySongSource?
     @ObservationIgnored private var commit: ((Set<String>) -> Void)?
+    /// 从目录取时行上的歌(U12)。
+    @ObservationIgnored let rowSongs = TransferTreeRowSongs()
 }
 
 extension TransferLibraryTreeModel {
@@ -210,7 +220,7 @@ extension TransferLibraryTreeModel {
     }
 
     var canSelectAll: Bool {
-        guard rows.count > 0, snapshot != nil else { return false }
+        guard rows.count > 0, songSource != nil else { return false }
         return sourceOrder.contains { id in
             guard let source = sourceByID[id], source.type != .appleMusic else { return false }
             if let index = indices[id] {
@@ -222,7 +232,7 @@ extension TransferLibraryTreeModel {
 
     func reload(sources: [Source], query: String, selected: Set<String>,
                 version: SongListSnapshotVersion, sourceScopes: [String: String], selectedSources: Set<String>,
-                snapshot: @escaping (String) -> [Song], commit: @escaping (Set<String>) -> Void) async {
+                songs: TransferLibrarySongSource, commit: @escaping (Set<String>) -> Void) async {
         let firstLoad = sourceOrder.isEmpty
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let reuse = self.version == version && self.sourceScopes == sourceScopes && self.query == query
@@ -232,7 +242,8 @@ extension TransferLibraryTreeModel {
         self.query = query
         self.version = version
         self.sourceScopes = sourceScopes
-        self.snapshot = snapshot
+        songSource = songs
+        awaitingLibrary = false
         self.commit = commit
         if reuse { updateSelection(selected) } else { self.selected = selected }
         error = nil
@@ -242,6 +253,7 @@ extension TransferLibraryTreeModel {
         if !reuse {
             indices = [:]; pages = [:]; loadedCounts = [:]; pageStores = [:]
             selectedCounts = [:]; sourceSelectedCounts = [:]; failedGroups = []
+            if case .catalog(let reader) = songs { rowSongs.reset(reader: reader) } else { rowSongs.reset(reader: nil) }
         }
         rebuildRows()
         for source in sources where sourceExpanded(source.id) || selectedSources.contains(source.id) {
@@ -275,20 +287,32 @@ extension TransferLibraryTreeModel {
         rebuildRows()
     }
 
-    private func ensureIndex(_ id: String) async -> WiFiTransferLibraryIndex? {
+    private func ensureIndex(_ id: String) async -> (any WiFiTransferLibraryIndexing)? {
         if let index = indices[id] { return index }
-        guard let source = sourceByID[id], let snapshot else { return nil }
+        guard let source = sourceByID[id], let songSource else { return nil }
         let generation = revision
         let ticket: UUID
-        let worker: Task<WiFiTransferLibraryIndex, Error>
+        let worker: Task<any WiFiTransferLibraryIndexing, Error>
         if let pending = sourceJobs[id], let pendingTicket = sourceTickets[id] {
             worker = pending; ticket = pendingTicket
         } else {
-            // The library has already built this per-source COW slice.
-            let songs = snapshot(id), query = query, sourceType = source.type
+            let query = query, sourceType = source.type
             ticket = UUID()
-            worker = Task.detached(priority: .userInitiated) {
-                try await WiFiTransferLibraryIndex.build(sourceID: id, sourceType: sourceType, songs: songs, query: query)
+            switch songSource {
+            case .snapshot(let snapshot):
+                // The library has already built this per-source COW slice.
+                let songs = snapshot(id)
+                worker = Task.detached(priority: .userInitiated) {
+                    try await WiFiTransferLibraryIndex.build(sourceID: id, sourceType: sourceType, songs: songs, query: query)
+                }
+            case .catalog(let reader):
+                // 模型不在内存里:从目录建(按批物化,只留行号与组号),已勾的歌顺带认出组(U12)。
+                let selected = selected
+                worker = Task.detached(priority: .userInitiated) {
+                    try await TransferLibraryLoad.catalogIndex(
+                        reader: reader, sourceID: id, sourceType: sourceType, query: query, selected: selected
+                    )
+                }
             }
             sourceJobs[id] = worker; sourceTickets[id] = ticket
             loadingSources.insert(id)
@@ -439,7 +463,7 @@ extension TransferLibraryTreeModel {
         for job in pageJobs.values { job.cancel() }
         sourceJobs = [:]; sourceTickets = [:]; pageJobs = [:]
         loadingSources = []; loadingGroups = []
-        snapshot = nil; commit = nil
+        songSource = nil; commit = nil
         cancelSelection()
     }
 
@@ -569,7 +593,7 @@ private struct TransferLibraryWindow: View {
                 }.padding(.leading, 10 + TransferTreeLayout.indent).padding(.trailing, 10)
             }
         case .song(let id, let group):
-            if let song = library.unobservedVisibleSong(id: id), let source = model.sourceByID[group.sourceID] {
+            if let song = model.rowSong(id: id, library: library), let source = model.sourceByID[group.sourceID] {
                 songRow(song, source: source, ordinal: ordinal, totalCount: totalCount)
             }
         case .loading:

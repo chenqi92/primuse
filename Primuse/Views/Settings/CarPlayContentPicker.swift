@@ -16,6 +16,8 @@ struct CarPlayContentPicker: View {
     @State private var owner = UUID()
     /// 歌曲模型不在内存里时的歌、专辑候选(曲库目录,分页,U11)。
     @State private var catalogList = CarPlayPickerCatalogList(debounce: .seconds(1))
+    /// 歌的整份标题顺序按目录修订号记住,换查找词、目录没变时不再整列重排(U12)。
+    @State private var songOrder = CarPlayPickerSongOrder()
 
     init(catalog: CarPlayEditorCatalog, initialKind: CarPlayLayoutItem.Kind = .playlist, allowedKinds: [CarPlayLayoutItem.Kind] = CarPlayLayoutItem.Kind.allCases, add: @escaping (CarPlayLayoutItem) -> Bool) {
         self.catalog = catalog
@@ -178,7 +180,7 @@ struct CarPlayContentPicker: View {
             do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
         }
         guard let host = AppServices.shared.musicLibrary.catalogHost, host.revisions.isReadable else { return }
-        catalogList.update(key, host: host, query: CarPlayPickerCatalogQuery(kind: key.kind, query: key.query))
+        catalogList.update(key, host: host, query: CarPlayPickerCatalogQuery(kind: key.kind, query: key.query, songOrder: songOrder))
     }
 
     /// 换了查找词先留着上一份,新的取好再换;还没有答案、目录答不出时摆转圈,不说「没有内容」。

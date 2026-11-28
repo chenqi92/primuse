@@ -94,7 +94,7 @@ public final class WiFiTransferLibraryIndex: Sendable {
         return next
     }
 
-    fileprivate func orderedSongIDs(in group: WiFiTransferLibraryGroupID) throws -> [String] {
+    public func orderedSongIDs(in group: WiFiTransferLibraryGroupID) throws -> [String] {
         try Task.checkCancellation()
         let ordered = (members[group] ?? []).sorted { lhs, rhs in
             let order = songs[lhs].title.localizedStandardCompare(songs[rhs].title)
@@ -105,13 +105,15 @@ public final class WiFiTransferLibraryIndex: Sendable {
     }
 }
 
+extension WiFiTransferLibraryIndex: WiFiTransferLibraryIndexing {}
+
 /// Retains lightweight IDs for expanded albums, never hydrated row models.
 public actor WiFiTransferLibraryPages {
     public static let pageSize = 100
-    private let index: WiFiTransferLibraryIndex
+    private let index: any WiFiTransferLibraryIndexing
     private var orders: [WiFiTransferLibraryGroupID: [String]] = [:]
 
-    public init(index: WiFiTransferLibraryIndex) { self.index = index }
+    public init(index: any WiFiTransferLibraryIndexing) { self.index = index }
 
     public func page(in group: WiFiTransferLibraryGroupID, offset: Int) async throws -> [String] {
         if orders[group] == nil {

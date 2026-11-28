@@ -75,29 +75,27 @@ extension HomeFolderSongs {
 
     /// 「下载整个文件夹」的请求,与模型在内存里时按可见歌建的相同(`FolderOfflineDownloadRequest`)。
     /// 外层 nil = 答不了(不弹确认、不下载);内层 nil = 文件夹里没有能下载的歌(同原来,不弹)。
+    /// 放掉了(或这次启动没装)时是按页的计划(U12):整棵子树按页从目录挑,只留挑中的行号,歌在下载时按页再取。
     static func offlineRequest(
         node: LibraryFolderNode,
         index: LibraryFolderIndex,
         library: MusicLibrary,
         source: MusicSource?,
         cloudBackedLocalSourceIDs: Set<String>
-    ) async -> FolderOfflineDownloadRequest?? {
+    ) async -> HomeFolderDownloadRequest?? {
         let nodeID = node.id
         if !library.isReady, let reader = library.readableCatalogReader {
             do {
-                return try await reader.readCancellable { catalog, cancellation -> FolderOfflineDownloadRequest?? in
-                    // 整棵子树的 id(读失败就抛,不当成空文件夹),可见歌按 id 分段取(每段至多物化上限那么多),
-                    // 交给同一套规则挑能下载的。
-                    let ids = try LibraryFolderCatalogSongOrder.songIDs(
-                        in: nodeID, scope: .descendants, index: index, catalog: catalog, isCancelled: { cancellation.isCancelled }
+                let pageSize = OfflineSourceCachePages.pageSize
+                // 整棵子树的行号(读失败就抛,不当成空文件夹),按页物化,交给同一套规则挑能下载的。
+                let rowids = try await reader.readCancellable { catalog, cancellation in
+                    try FolderOfflineDownloadPlan.rowids(
+                        nodeID: nodeID, index: index, source: source, cloudBackedLocalSourceIDs: cloudBackedLocalSourceIDs,
+                        catalog: catalog, pageSize: pageSize, isCancelled: { cancellation.isCancelled }
                     )
-                    let songs = try catalogSongs(ids, catalog: catalog, cancellation: cancellation)
-                    let byID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-                    return .some(FolderOfflineDownloadRequest(
-                        nodeID: nodeID, songIDs: ids, source: source, cloudBackedLocalSourceIDs: cloudBackedLocalSourceIDs,
-                        songForID: { byID[$0] }
-                    ))
                 }
+                guard !rowids.isEmpty else { return .some(nil) }
+                return .some(.pages(nodeID, OfflineSourceCachePages(sourceID: nodeID.sourceID, rowids: rowids, reader: reader)))
             } catch is CancellationError {
                 return nil
             } catch {
@@ -111,7 +109,7 @@ extension HomeFolderSongs {
                 songForID: lookup.song
             )
         }.value
-        return .some(request)
+        return .some(request.map(HomeFolderDownloadRequest.songs))
     }
 
     /// 「专辑元数据」那张表要的歌:`ids` 里的可见歌,先后不变(同 `ids.compactMap(unobservedVisibleSong)`)。

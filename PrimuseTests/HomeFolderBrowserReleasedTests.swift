@@ -50,6 +50,21 @@ final class HomeFolderBrowserReleasedTests: LibraryReadyCatalogFixture {
         return [leaf, middle, root]
     }
 
+    /// 下载请求里的歌:模型在内存里是那一份,放掉了按页取(同 `downloadForOfflineBatch(pages:)` 的取法)。
+    private static func songs(of request: HomeFolderDownloadRequest?) async -> [Song] {
+        switch request {
+        case .songs(let request)?:
+            return request.songs
+        case .pages(_, let pages)?:
+            let feed = OfflineSourceCachePageFeed(pages: pages)
+            var songs: [Song] = []
+            while let song = await feed.next() { songs.append(song) }
+            return songs
+        case nil:
+            return []
+        }
+    }
+
     private struct Picture: Equatable {
         var orders: [String: [String]] = [:]
         var offline: [String] = []
@@ -79,7 +94,11 @@ final class HomeFolderBrowserReleasedTests: LibraryReadyCatalogFixture {
                 cloudBackedLocalSourceIDs: []
             )
             let answered = try XCTUnwrap(request, "the download request is answered")
-            picture.offline += (answered?.songs ?? []).map { "\($0.id)|\($0.title)|\($0.filePath)" }
+            // 模型在内存里是那一份 `[Song]`;放掉了是按页的计划(U12),按下载那一轮的取法一页页取出来比。
+            let songs = await Self.songs(of: answered)
+            XCTAssertEqual(answered?.count ?? 0, songs.count, "the confirmation's number")
+            if case .songs? = answered, expectRowids { XCTFail("released: the paged plan, not one [Song]") }
+            picture.offline += songs.map { "\($0.id)|\($0.title)|\($0.filePath)" }
             let batch = Box<BatchSongSelection?>(nil)
             HomeFolderSongs.selectBatch(in: node, index: index, library: library) { batch.value = $0 }
             try await waitUntil("album metadata songs") { batch.value != nil }

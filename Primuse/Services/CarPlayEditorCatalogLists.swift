@@ -14,6 +14,8 @@ struct CarPlayPickerCatalogQuery: LibraryListQuery {
     let kind: CarPlayLayoutItem.Kind
     /// 去掉两端空白的查找词;空:不筛。
     let query: String
+    /// 歌的整份标题顺序按目录修订号记在这里(选歌页一份,U12);nil:每次都排。
+    var songOrder: CarPlayPickerSongOrder?
 
     func fetchRows(_ catalog: LibraryCatalog) throws -> LibraryListRows {
         let query = query
@@ -24,7 +26,7 @@ struct CarPlayPickerCatalogQuery: LibraryListQuery {
             let keys = query.isEmpty ? list.keys : try catalog.albumKeys(list.keys, whereTitle: matches)
             return LibraryListRows(ids: keys, sections: [], revision: list.revision)
         default:
-            let list = try catalog.songKeysByStandardTitle()
+            let list = try songOrder?.songKeys(in: catalog) ?? catalog.songKeysByStandardTitle()
             let rowids = query.isEmpty ? list.keys : try catalog.songRowids(list.keys, whereTitle: matches)
             return LibraryListRows(ids: rowids, sections: [], revision: list.revision)
         }
@@ -48,6 +50,33 @@ struct CarPlayPickerCatalogQuery: LibraryListQuery {
 
     /// 标题、成员一变先后就可能变:都重排(列表模型防抖,连着变的时候停下来才排一次)。
     func isAffected(by change: LibraryCatalogChange) -> Bool { true }
+}
+
+/// 「添加内容」歌曲候选的整份标题顺序,按目录修订号记住(U12):打开、换查找词、目录静下来一秒后都要这一份,
+/// 整列标题按 `localizedStandardCompare` 排一遍在 50 万首上要几秒(U11 量过);目录没变(修订号相同)就用上一次排好的。
+/// 只留一份行号(4 字节一首),跟着选歌页走,页面关了就放掉。先后就是 `songKeysByStandardTitle` 排出来的那一份。
+final class CarPlayPickerSongOrder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var memo: (catalog: ObjectIdentifier, list: LibraryCatalogKeyList)?
+    private var sortCount = 0
+
+    /// 整份排过几次(测试用)。
+    var sorts: Int { lock.withLock { sortCount } }
+
+    /// 主线程外调用(列表模型的读)。修订号与上次排的那份相同就直接给;排好的那份带着它自己读到的修订号。
+    func songKeys(in catalog: LibraryCatalog) throws -> LibraryCatalogKeyList {
+        let identity = ObjectIdentifier(catalog)
+        let revision = try catalog.revision()
+        if let memo = lock.withLock({ memo }), memo.catalog == identity, memo.list.revision == revision {
+            return memo.list
+        }
+        let list = try catalog.songKeysByStandardTitle()
+        lock.withLock {
+            memo = (identity, list)
+            sortCount += 1
+        }
+        return list
+    }
 }
 
 struct CarPlayPickerCatalogKey: Hashable, Sendable {

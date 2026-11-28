@@ -167,15 +167,13 @@ final class SourcePagesCatalogTests: LibraryReadyCatalogFixture {
         XCTAssertEqual(library.songModelResidencyStatistics.loads, before.loads + 1)
     }
 
-    /// 显示规则:音乐源、单个源、工具(歌词转换、重复歌曲、缓存同步)、规则编辑器随可用就画、不占用;设备互传还要
-    /// 整库数组(加载、占用);文件页、元数据状态页在页内自己占用。
+    /// 显示规则:音乐源、单个源、工具(歌词转换、重复歌曲、缓存同步)、规则编辑器、设备互传(U12)随可用就画、不占用;
+    /// 文件页、元数据状态页在页内自己占用。
     func testSourcePagesToolsAndEditorsReadiness() {
-        for kind in [MacPageKind.sources, .source, .tool, .smartPlaylistEditor] {
+        for kind in [MacPageKind.sources, .source, .tool, .smartPlaylistEditor, .transferTool] {
             XCTAssertEqual(kind.readiness, .catalog, "\(kind)")
             XCTAssertTrue(MacPageKind.showsContent(kind.readiness, isUsable: true, isReady: false), "\(kind)")
         }
-        XCTAssertEqual(MacPageKind.transferTool.readiness, .legacy)
-        XCTAssertFalse(MacPageKind.showsContent(MacPageKind.transferTool.readiness, isUsable: true, isReady: false))
         XCTAssertTrue(MacPageKind.smartPlaylistEditor.keepsInputOnRelease, "the editors keep what the user typed")
         XCTAssertFalse(MacPageKind.transferTool.keepsInputOnRelease)
     }
