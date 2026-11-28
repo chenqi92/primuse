@@ -3266,7 +3266,8 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(log.events.last, .holdsEnded)
         guard await released(library, "second release") else { return }
 
-        // 排了队的突变自己把模型装回来;就绪回调排在重放之后,看得到重放的结果。
+        // 排了队的突变自己把模型装回来;就绪回调排在重放之后,看得到重放的结果。S7a 起只合并的一批按 id 当场落地,
+        // 要剪枝而没有事先读好那一份的一批(这里交来整个源加一首,剪不掉什么)照旧排队。
         let seenAtReady = Tally()
         library.onReady { seenAtReady.count = library.songs.count }
         let added = Song(
@@ -3274,7 +3275,7 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
             trackNumber: 5, discNumber: 1, duration: 200, fileFormat: .flac,
             filePath: "/Music/Ada/Blue Room/5.flac", sourceID: Self.sourceA, genre: "Pop", year: 2001
         )
-        library.addSongs([added], affectedSourceIDs: [Self.sourceA], notifyRemovals: false, pruneMissingSongs: false)
+        library.addSongs(songs.filter { $0.sourceID == Self.sourceA } + [added], affectedSourceIDs: [Self.sourceA], notifyRemovals: false)
         XCTAssertEqual(library.deferredMutationCountForTesting, 1, "it waits for the model")
         XCTAssertTrue(library.isLoadingSongModelForTesting, "and asks for it")
         try await waitUntilReady(library)
@@ -3658,7 +3659,7 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
         XCTAssertFalse(library.isLoadingSongModelForTesting, "nothing asked for the model")
         XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
 
-        // 启动之后马上的突变:喜欢当场做;加歌排队、把模型装回来。
+        // 启动之后马上的突变:喜欢当场做;加歌(只合并的一批)S7a 起也按 id 当场落地,不装模型。
         library.setLiked(songID: songs[3].id, isLiked: true, propagatesServerMutation: false)
         XCTAssertEqual(library.deferredMutationCountForTesting, 0, "small state is written without the model")
         XCTAssertFalse(library.isLoadingSongModelForTesting)
@@ -3668,7 +3669,10 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
         added.trackNumber = 9
         added.filePath = "/Music/Ada/Blue Room/9.flac"
         library.addSongs([added], affectedSourceIDs: [Self.sourceA], notifyRemovals: false, pruneMissingSongs: false)
-        XCTAssertTrue(library.isLoadingSongModelForTesting || library.isReady, "a queued mutation asks for the model")
+        XCTAssertEqual(library.deferredMutationCountForTesting, 0, "the new row lands by id")
+        XCTAssertFalse(library.isLoadingSongModelForTesting, "no load for it")
+        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
+        XCTAssertEqual(library.storedSong(id: added.id)?.title, "Blue 9")
         let hold = await library.holdSongModel(.legacyPage)
         XCTAssertTrue(library.isReady)
         XCTAssertEqual(library.songs.count, songs.count + 1)
@@ -4079,7 +4083,8 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
             _ = try library.removeSongsFromThisDevice([songs[15]])
         }))
         steps.append(("enable the other source", false, { library in library.updateDisabledSourceIDs([]) }))
-        steps.append(("add songs", true, { library in
+        // S7a 起只合并的一批按 id 当场落地,不等模型;要剪枝的那一批(下面「一个源扫完」)照旧等。
+        steps.append(("add songs", false, { library in
             library.addSongs([addedSong], affectedSourceIDs: [Self.sourceA], notifyRemovals: false, pruneMissingSongs: false)
         }))
         steps.append(("regrouping edit", true, { library in
@@ -5111,7 +5116,11 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
         fresh.id = "amf-playlist-only"
         fresh.filePath = "/Music/Online/only.mp3"
         released.admitCollectionOnlySongs([fresh], sourceID: Self.sourceA, indexMaintenance: .immediate)
-        XCTAssertEqual(released.deferredMutationCountForTesting, 1, "a new playlist-only song still waits for the model")
+        // S7a 起新的仅歌单歌曲也按 id 当场入库,不再等模型。
+        XCTAssertEqual(released.deferredMutationCountForTesting, 0, "a new playlist-only song is admitted without the model")
+        XCTAssertEqual(released.storedSong(id: fresh.id)?.filePath, fresh.filePath)
+        assertNoLoadAndNoArrayRead(released, since: before, "a new playlist-only song")
+        CollectionOnlySongStore.shared.replace([], forSourceID: Self.sourceA)
     }
 
     // MARK: CF-a — classification, chapter titles and counts while the song model is out

@@ -1,0 +1,694 @@
+import Foundation
+import PrimuseKit
+
+// MARK: - 交来的歌在歌曲模型不在内存里时按 id 落地(S7a)
+
+/// 扫描的一次提交、Apple Music 资料库的一次刷新、仅歌单歌曲的入库与放掉,在歌曲模型放掉之后(或者从没装过)不再排队、
+/// 把模型装回来:要合并的那几行按 id 读出来,逐首过 `addSongs` 那一步(`mergeIncomingRow`),新行、改了的行、剪掉的行按 id
+/// 交给 `persistSongChanges(withoutTheModel:)` —— 旧库、目录、搜索索引的增量与模型在内存里时 `addSongs` 落地的相同;墓碑、
+/// 本机移除、歌单成员(剪掉的歌换到另一份,没有另一份的留置灰占位)、带走的标记、歌单与最近播放的清理、通知、替换令牌也相同。
+/// 只有数组在才有的(数组本身、可见缓存、派生集合、可见行的路径补丁、字符串共用表)不做:下次装模型时从同一份旧库读出来,
+/// 整库重新分组纠正的专辑 id 那时写回旧库(同 6b 删歌之后);目录自己按写入重新分组,这期间各页读到的跟着走。
+///
+/// 读法有两种:
+/// - 只合并、不剪枝的一批(扫描的中间提交、续扫的种子、仅歌单歌曲入库、导入):在主线程上按 id 读这一批的行,与别的
+///   按 id 写同一个读法(路上的改动先看待写登记,其余看目录),每一行都是那一刻曲库里的样子。
+/// - 要剪枝的一批(Apple Music 整份刷新):剪枝是删除,事先在主线程外读好(`prepareIncomingSongsWithoutTheModel`):路上的写
+///   都确认了,在目录的一个版本里读这一批的行、这个源的全部 id、要删的行,要删的歌被手动歌单引用时连同另一份的候选;落地时
+///   (同一轮主线程里)曲库、目录的连续段与读的那一刻一点没变才用。别的调用方要剪枝时照旧排队等模型。
+/// 读不出来、对不上就什么都不动,照旧排队 —— 「答不了」不当成「没有」,不拿残缺的 id 表剪枝,不盲加行。
+/// 在 `Catalog/`:`MusicLibrary.swift` 用到它,tvOS 编译这个目录。
+extension MusicLibrary {
+    /// `addSongs` 一次调用的参数(原样)。排队时排的也是它,重放时原样交回 `addSongs`。
+    struct IncomingSongBatch {
+        // crash-pattern: allow library-array-property 调用方交来的那一批(一次扫描提交、一个源的一次刷新),落地完就丢
+        let rows: [Song]
+        let affectedSourceIDs: Set<String>?
+        let notifyRemovals: Bool
+        let pruneMissingSongs: Bool
+        let authoritativeIncomingIDs: Set<String>?
+        let mergeServerCatalogRows: Bool
+        let indexMaintenance: LibraryMaintenanceDisposition
+        let derivedFieldsArePrepared: Bool
+    }
+
+    func addSongs(_ batch: IncomingSongBatch) {
+        addSongs(
+            batch.rows, affectedSourceIDs: batch.affectedSourceIDs, notifyRemovals: batch.notifyRemovals,
+            pruneMissingSongs: batch.pruneMissingSongs, authoritativeIncomingIDs: batch.authoritativeIncomingIDs,
+            mergeServerCatalogRows: batch.mergeServerCatalogRows, indexMaintenance: batch.indexMaintenance,
+            derivedFieldsArePrepared: batch.derivedFieldsArePrepared
+        )
+    }
+
+    #if DEBUG
+    /// 测试:主线程外的那一次读做完、回到主线程核对之前调一次(在读的途中落一笔写、开始一次装载)。
+    static var incomingRowsReadDidFinishForTesting: (() async -> Void)?
+    /// 测试:不靠模型落地不了时记下为什么(nil 时不记)。
+    static var incomingRowsRefusalsForTesting: [String]?
+    #endif
+
+    /// 交来的歌此刻能不能不靠模型落地:模型不在内存里(放掉之后、从没装过的启动),小状态落得了盘、目录答得出、前面没有
+    /// 排着的突变(`smallStateWritesWithoutTheModel`)。装载中、删源期间、第一次发布之前、电视(快照带歌)都不行。
+    var appliesIncomingSongsWithoutTheModel: Bool {
+        readiness == .preparing && !songModelAnswersFromMemory && smallStateWritesWithoutTheModel != nil
+    }
+
+    /// `addSongs` 排队之前问它:模型在内存里时立刻 false(照原路,一点不多做)。放掉之后只合并、不剪枝的一批在这里按 id 当场
+    /// 落地,返回 true;要剪枝的(没有事先读好的那一份)、此刻读不出行的返回 false,调用方照旧排队等模型。
+    func applyingIncomingSongsWithoutTheModel(_ batch: IncomingSongBatch) -> Bool {
+        guard readiness == .preparing, appliesIncomingSongsWithoutTheModel,
+              let lookup = smallStateWritesWithoutTheModel else { return false }
+        guard !batch.pruneMissingSongs else {
+            noteIncomingRowsRefusal("a pruning batch needs a preparation read off the main actor", batch)
+            return false
+        }
+        let started = ContinuousClock.now
+        var seen = Set<String>()
+        let ids = batch.rows.map(\.id).filter { seen.insert($0).inserted }
+        let base: IncomingRowsBase
+        do {
+            base = try IncomingRowsBase(byID: ids, lookup: lookup)
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            noteIncomingRowsRefusal("the catalog cannot answer by id", batch)
+            return false
+        }
+        return applyIncomingRows(batch, admission: incomingAdmission(batch), base: base, started: started)
+    }
+
+    // MARK: Preparation for a batch that prunes
+
+    /// 要剪枝的一批事先在主线程外读好的那一份。落地前用 `applyPreparedIncomingSongs` 核对、落地。
+    struct IncomingSongsPreparation {
+        let batch: IncomingSongBatch
+        let base: IncomingRowsBase
+        /// 读的那一刻按准入算出的「留下的 id」与剪的源:落地时按那一刻再算一遍,要相同。
+        let keptIDs: Set<String>
+        let sourceIDs: Set<String>
+        fileprivate let state: IncomingRowsState
+
+        /// 读的那一刻要剪掉的行数(还没按本机移除表筛)。
+        var removedRowCount: Int { base.removed.count }
+    }
+
+    /// 读的那一刻曲库的样子:路上的写(都确认了)、目录与它的连续段、墓碑、本机移除、歌单成员、名字规则、自动艺人图。
+    fileprivate struct IncomingRowsState: Equatable {
+        let pendingWrites: ObjectIdentifier
+        let sequence: UInt64
+        let catalog: ObjectIdentifier
+        let spell: Int
+        let exclusions: UInt64
+        let tombstones: UInt64
+        let membership: UInt64
+        let artistNames: ArtistNameConfiguration
+        let artwork: UInt64
+    }
+
+    /// 此刻的样子;不能不靠模型落地、路上还有没确认的写、目录不能这样答(冻着读者、不可读、落后)时 nil。连续段同搜索索引
+    /// 从目录准备时那一个:镜像的冻结、不可读、对账、导入、分组重建、出错次数之和,读的途中发生过任何一样它就变。
+    fileprivate func incomingRowsState() -> IncomingRowsState? {
+        guard appliesIncomingSongsWithoutTheModel, let host = catalogHost else { return nil }
+        let writes = host.pendingWrites
+        let mirror = host.mirror
+        guard writes.pendingCount == 0, writes.answersLikeMemory, !mirror.readsAreFrozen,
+              let catalog = mirror.caughtUpCatalog, !catalog.isFrozenView else { return nil }
+        let statistics = mirror.statistics
+        return IncomingRowsState(
+            pendingWrites: ObjectIdentifier(writes), sequence: writes.lastSequence, catalog: ObjectIdentifier(catalog),
+            spell: statistics.frozenReads + statistics.unreadableSpells + statistics.resyncs + statistics.importRuns
+                + statistics.groupingRebuilds + statistics.failures,
+            exclusions: deviceLocalExclusionRevision, tombstones: deletedSongIdentitiesRevision,
+            membership: playlistMembershipRevision, artistNames: artistNameConfiguration,
+            artwork: automaticArtistArtworkCatalogRevision
+        )
+    }
+
+    /// 一整源交来的歌(要剪掉这次没交来的)在主线程外读好落地要的那一份:先等路上的写都被目录确认(最多 2 秒,同 AM-a),
+    /// 再在目录的一个版本里读这一批的行(带行号)、这几个源的全部 id、要删的行(库内顺序),要删的歌被手动歌单引用时连同
+    /// 另一份的候选(标题粗筛,不在主线程上扫标题)。读完回到主线程核对:曲库、目录与连续段都没变才给;途中有别处的写
+    /// 落下来就等它确认后从头再读,最多三次。
+    ///
+    /// nil:此刻不这样做(模型在内存里、小状态落不了盘、目录答不了、写等不到确认、要删的行或候选多过物化上限、一直在变)——
+    /// 调用方照旧 `addSongs`(放掉时它排队等模型)。
+    func prepareIncomingSongsWithoutTheModel(
+        _ prepared: PreparedIncomingSongs,
+        affectedSourceIDs: Set<String>,
+        notifyRemovals: Bool,
+        pruneMissingSongs: Bool,
+        mergeServerCatalogRows: Bool,
+        indexMaintenance: LibraryMaintenanceDisposition
+    ) async -> IncomingSongsPreparation? {
+        guard readiness == .preparing, !songModelAnswersFromMemory else { return nil }
+        let started = ContinuousClock.now
+        for attempt in 1...3 {
+            // 派生字段按模型在内存里时的规则取:名字规则与自动艺人图没变就用后台算好的那份(核对的样子里带着这两样)。
+            let derivationIsCurrent = !mergeServerCatalogRows
+                && prepared.artistNameConfiguration == artistNameConfiguration
+                && prepared.automaticArtworkCatalogRevision == automaticArtistArtworkCatalogRevision
+            let batch = IncomingSongBatch(
+                rows: derivationIsCurrent ? prepared.derived : prepared.original, affectedSourceIDs: affectedSourceIDs,
+                notifyRemovals: notifyRemovals, pruneMissingSongs: pruneMissingSongs, authoritativeIncomingIDs: nil,
+                mergeServerCatalogRows: mergeServerCatalogRows, indexMaintenance: indexMaintenance,
+                derivedFieldsArePrepared: derivationIsCurrent
+            )
+            if let why = await unchangedIncomingCheckRefusalAfterSettling() {
+                noteIncomingRowsRefusal("preparation: \(why)", batch)
+                return nil
+            }
+            guard let lookup = smallStateWritesWithoutTheModel, let state = incomingRowsState() else {
+                noteIncomingRowsRefusal("preparation: the catalog cannot answer now", batch)
+                return nil
+            }
+            let admission = incomingAdmission(batch)
+            var seen = Set<String>()
+            let ids = batch.rows.map(\.id).filter { seen.insert($0).inserted }
+            let kept = admission.incomingIDs
+            let pruned = pruneMissingSongs ? admission.sourceIDs : []
+            let members = manualPlaylistMemberIDs()
+            let catalog = lookup.catalog
+            let read = await Task.detached(priority: .utility) {
+                try? IncomingRowsBase(oneVersionOf: catalog, ids: ids, pruning: pruned, keeping: kept, members: members)
+            }.value
+            #if DEBUG
+            if let pause = Self.incomingRowsReadDidFinishForTesting { await pause() }
+            #endif
+            guard let read else {
+                noteIncomingRowsRefusal("preparation: the catalog read failed or more rows than the cap", batch)
+                return nil
+            }
+            guard incomingRowsState() == state else {
+                // 别处的写(补读、封面补丁、iCloud 的墓碑……)落在读的这一会儿:等它确认后从头再读。
+                if attempt < 3 { continue }
+                noteIncomingRowsRefusal("preparation: the library kept changing during the read (\(attempt) attempts)", batch)
+                return nil
+            }
+            let elapsed = Int((ContinuousClock.now - started) / .milliseconds(1))
+            plog("🧠 S7a: incoming rows prepared without the song model sources=\(affectedSourceIDs.count) "
+                 + "songs=\(batch.rows.count) stored=\(read.stored.count) removed=\(read.removed.count) "
+                 + "siblingCandidates=\(read.siblingCandidates?.count ?? 0) ms=\(elapsed)"
+                 + (attempt > 1 ? " attempts=\(attempt)" : ""))
+            return IncomingSongsPreparation(
+                batch: batch, base: read, keptIDs: kept, sourceIDs: admission.sourceIDs, state: state
+            )
+        }
+        return nil
+    }
+
+    /// 紧接着落地(同一轮主线程里):读的那一刻之后曲库一点没变(路上没有新写、目录没换、墓碑、本机移除、歌单成员、名字规则、
+    /// 自动艺人图都没变,模型还不在内存里)、按此刻的准入留下的 id 与剪的源也相同,就按读好的那一份落地,返回 true。
+    /// false:什么都没动,调用方照旧 `addSongs`。
+    func applyPreparedIncomingSongs(_ preparation: IncomingSongsPreparation) -> Bool {
+        guard readiness == .preparing, let now = incomingRowsState(), now == preparation.state else {
+            noteIncomingRowsRefusal("the preparation no longer holds at commit", preparation.batch)
+            return false
+        }
+        let admission = incomingAdmission(preparation.batch)
+        guard admission.incomingIDs == preparation.keptIDs, admission.sourceIDs == preparation.sourceIDs else {
+            noteIncomingRowsRefusal("the admission changed after the preparation", preparation.batch)
+            return false
+        }
+        return applyIncomingRows(preparation.batch, admission: admission, base: preparation.base, started: .now)
+    }
+
+    /// 手动歌单(没删的、允许手动加歌的)里的成员:`reassignPlaylistMembers` 只换这些歌单里的。读之前在主线程上取一份。
+    private func manualPlaylistMemberIDs() -> Set<String> {
+        var ids = Set<String>()
+        for playlist in allPlaylists where !playlist.isDeleted && playlist.allowsManualSongMembership {
+            ids.formUnion(playlistSongIDs[playlist.id] ?? [])
+        }
+        return ids
+    }
+
+    // MARK: Collection-only songs released
+
+    /// `releaseUnreferencedCollectionOnlySongs` 在歌曲模型放掉之后有要放掉的几首时的做法:这些 id 此刻还在曲库里的(按 id 读,
+    /// 同 `songIndexByID`)就是要删的;与模型在内存里时 `addSongs([], 权威 id = 这个源的其余)` 删的相同,又不用读这个源全部的 id。
+    /// 这些歌不在任何歌单里(登记表减去歌单成员与播放队列),所以没有要换到另一份的成员。返回 false:什么都没动(读不出行,
+    /// 本机保留行不都在留下的那一份里,或者意外地被手动歌单引用),调用方照旧排队等模型。
+    func releasingCollectionOnlySongsWithoutTheModel(_ released: Set<String>, retained: Set<String>, sourceID: String) -> Bool {
+        guard readiness == .preparing, appliesIncomingSongsWithoutTheModel,
+              let lookup = smallStateWritesWithoutTheModel else { return false }
+        // 剪枝按「这个源留下的 id」丢本机保留行。保留行都在 `locallyRemovedSongIDs` 里(账本有身份时就是这样)时一行也不丢,
+        // 留下的那一份只要它;不都在时(账本里没有身份、只剩保留行)判不了,照旧排队。
+        let kept = locallyRemovedSongIDs(forSourceID: sourceID)
+        let batch = IncomingSongBatch(
+            rows: [], affectedSourceIDs: [sourceID], notifyRemovals: true, pruneMissingSongs: true,
+            authoritativeIncomingIDs: kept, mergeServerCatalogRows: false, indexMaintenance: .immediate,
+            derivedFieldsArePrepared: false
+        )
+        guard deviceLocalExcludedSongsByID.values.allSatisfy({ $0.sourceID != sourceID || kept.contains($0.id) }) else {
+            noteIncomingRowsRefusal("retained rows of the source outside the kept ids", batch)
+            return false
+        }
+        let started = ContinuousClock.now
+        let asked = released.sorted()
+        var base: IncomingRowsBase
+        do {
+            base = try IncomingRowsBase(byID: asked, lookup: lookup)
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            noteIncomingRowsRefusal("the catalog cannot answer by id", batch)
+            return false
+        }
+        let present = asked.compactMap { base.stored[$0].flatMap { admittedOutsideTheModel($0) } }
+        // 只剪这个源的(同 `addSongs` 只剪受影响的源);库内顺序。
+        base.removed = Self.inLibraryOrder(present.filter { $0.sourceID == sourceID }, rowids: base.rowids)
+        base.stored = [:]
+        if let why = incomingRowsBlocker(base) {
+            noteIncomingRowsRefusal(why, batch)
+            return false
+        }
+        CollectionOnlySongStore.shared.replace(retained, forSourceID: sourceID)
+        guard !present.isEmpty else { return true }
+        commitIncomingRows(batch, admission: incomingAdmission(batch), base: base, started: started)
+        plog("Server playlists source=\(LogRedactionPolicy.digest(sourceID)) stage=collection-only result=released released=\(present.count) retained=\(retained.count)")
+        return true
+    }
+
+    // MARK: Admission
+
+    /// `addSongs` 的准入那一遍,先算不改:剪枝要丢的本机保留行先在一份拷贝上去掉(`addSongs` 是先丢、后准入),再逐首判墓碑与
+    /// 本机移除;墓碑挡下而能撤销的(本机文件此刻在、远端同一路径换了文件)、本机移除让路给替换文件的,记下来,落地时才改。
+    struct IncomingAdmission {
+        var blockedIDs: Set<String> = []
+        var revokedKeys: Set<String> = []
+        /// 有命中墓碑、可能撤销的行(`addSongs` 这时才调 `revokeDeletedSongIdentities`)。
+        var hadTombstonedCandidates = false
+        var replacedExclusions: [(scanned: Song, retained: Song?)] = []
+        /// 剪枝时留下的 id 与剪的源;不剪枝时不填(同 `addSongs`)。
+        var incomingIDs: Set<String> = []
+        var sourceIDs: Set<String> = []
+    }
+
+    func incomingAdmission(_ batch: IncomingSongBatch) -> IncomingAdmission {
+        var retained = deviceLocalExcludedSongsByID
+        var exclusions = deviceLocalExcludedSongIdentities
+        if batch.pruneMissingSongs, !retained.isEmpty {
+            let discards = Self.retainedDiscardPredicate(batch, retained: retained)
+            for song in retained.values where discards(song) {
+                if let key = SongLocalRemovalPolicy.segmentExclusionKey(for: song) { exclusions.remove(key) }
+                retained[song.id] = nil
+            }
+        }
+        var admission = IncomingAdmission()
+        admission.incomingIDs = batch.authoritativeIncomingIDs ?? []
+        admission.sourceIDs = batch.affectedSourceIDs ?? []
+        let tombstones = deletedSongIdentities
+        let hasAdmissionFilters = LibrarySongAdmissionPolicy.hasAdmissionFilters(tombstones: tombstones, deviceExclusions: exclusions)
+        var prefixes: [String: String] = [:]
+        if hasAdmissionFilters {
+            for sourceID in Set(batch.rows.map(\.sourceID)) { prefixes[sourceID] = sourceIdentityResolver?(sourceID) }
+        }
+        var tombstonedCandidates: [Song] = []
+        var tombstoneKeyBySongID: [String: String] = [:]
+        let canRevokeTombstones = deviceLocalFilePresenceProbe != nil || !deletedSongIdentityDetails.isEmpty
+        func keep(_ song: Song) {
+            guard batch.pruneMissingSongs else { return }
+            if batch.authoritativeIncomingIDs == nil { admission.incomingIDs.insert(song.id) }
+            if batch.affectedSourceIDs == nil { admission.sourceIDs.insert(song.sourceID) }
+        }
+        for song in batch.rows {
+            if hasAdmissionFilters {
+                switch LibrarySongAdmissionPolicy.verdict(
+                    for: song, prefix: prefixes[song.sourceID], tombstones: tombstones, deviceExclusions: exclusions
+                ) {
+                case .admitted:
+                    break
+                case .blockedByTombstone(let key):
+                    admission.blockedIDs.insert(song.id)
+                    if canRevokeTombstones, tombstoneKeyBySongID.updateValue(key, forKey: song.id) == nil {
+                        tombstonedCandidates.append(song)
+                    }
+                    continue
+                case .blockedByDeviceExclusion:
+                    if deviceExclusionsYieldToReplacedFiles {
+                        let retainedRow = Self.retainedRow(forExclusionOf: song, in: retained)
+                        if LibrarySongAdmissionPolicy.replacedFileReleasesDeviceExclusion(retained: retainedRow, scanned: song) {
+                            admission.replacedExclusions.append((song, retainedRow))
+                            break
+                        }
+                    }
+                    admission.blockedIDs.insert(song.id)
+                    continue
+                }
+            }
+            keep(song)
+        }
+        if !tombstonedCandidates.isEmpty {
+            admission.hadTombstonedCandidates = true
+            let presentSongIDs = deviceLocalFilePresenceProbe?(tombstonedCandidates) ?? []
+            for song in tombstonedCandidates {
+                guard let recordedKey = tombstoneKeyBySongID[song.id],
+                      let key = LibrarySongAdmissionPolicy.revocableTombstoneKey(
+                          for: .blockedByTombstone(key: recordedKey),
+                          isDeviceLocalFilePresent: presentSongIDs.contains(song.id),
+                          detail: deletedSongIdentityDetails[recordedKey],
+                          scannedFileSize: song.fileSize,
+                          scannedLastModified: song.lastModified,
+                          scannedRevision: song.revision
+                      ) else { continue }
+                admission.revokedKeys.insert(key)
+                admission.blockedIDs.remove(song.id)
+                keep(song)
+            }
+        }
+        return admission
+    }
+
+    /// `addSongs` 剪枝时丢掉的本机保留行:这几个源里、这次没交来的(CUE 分轨按规范化 id 认)。同一个判法既给落地之前的准入
+    /// 演算,也交给 `discardRetainedSongs`。
+    static func retainedDiscardPredicate(_ batch: IncomingSongBatch, retained: [String: Song]) -> (Song) -> Bool {
+        let scannedSourceIDs = batch.affectedSourceIDs ?? Set(batch.rows.map(\.sourceID))
+        let scannedIDs = batch.authoritativeIncomingIDs ?? Set(batch.rows.map(\.id))
+        let needsCanonicalIDs = retained.values.contains {
+            scannedSourceIDs.contains($0.sourceID) && !scannedIDs.contains($0.id) && SourceFileDeletionPolicy.isFileSegment($0)
+        }
+        let canonicalIDs = needsCanonicalIDs ? Set(scannedIDs.map(TVScanPipelinePolicy.canonicalSongID)) : []
+        return { song in
+            guard scannedSourceIDs.contains(song.sourceID), !scannedIDs.contains(song.id) else { return false }
+            return !SourceFileDeletionPolicy.isFileSegment(song)
+                || !canonicalIDs.contains(TVScanPipelinePolicy.canonicalSongID(song.id))
+        }
+    }
+
+    /// 同 `retainedSongForExclusion(of:)`,在给的保留目录上找(准入演算用的是丢过剪枝那几行的拷贝)。
+    private static func retainedRow(forExclusionOf song: Song, in retained: [String: Song]) -> Song? {
+        if let row = retained[song.id], row.sourceID == song.sourceID, row.filePath == song.filePath { return row }
+        let key = SongLocalRemovalPolicy.segmentExclusionKey(for: song) ?? song.filePath
+        return retained.values.first {
+            $0.sourceID == song.sourceID && (SongLocalRemovalPolicy.segmentExclusionKey(for: $0) ?? $0.filePath) == key
+        }
+    }
+
+    // MARK: Apply
+
+    /// 落地之前(还什么都没动)查一遍要用的都齐了没有:被手动歌单引用的要删的歌,另一份的候选要读过、覆盖它们的标题粗键。
+    /// nil = 齐了;否则是为什么不能这样落地。
+    private func incomingRowsBlocker(_ base: IncomingRowsBase) -> String? {
+        let referenced = removedSongsReferencedByManualPlaylists(base.removed)
+        guard !referenced.isEmpty else { return nil }
+        let keys = Set(referenced.map { Self.coarseTitleKey($0.title) }.filter { !$0.isEmpty })
+        guard base.siblingCandidates != nil, keys.isSubset(of: base.siblingKeys) else {
+            return "removed playlist members without sibling candidates (\(referenced.count))"
+        }
+        return nil
+    }
+
+    /// 合并的底与要删的行先按此刻(任何改动之前)的本机移除表筛,与模型里的 `songIndexByID`、`songs` 同一口径;要用的齐了才落地。
+    private func applyIncomingRows(
+        _ batch: IncomingSongBatch, admission: IncomingAdmission, base: IncomingRowsBase, started: ContinuousClock.Instant
+    ) -> Bool {
+        var admitted = base
+        if !deviceLocalExcludedSongIdentities.isEmpty {
+            admitted.stored = base.stored.compactMapValues { admittedOutsideTheModel($0) }
+            admitted.removed = base.removed.filter { admittedOutsideTheModel($0) != nil }
+        }
+        if let why = incomingRowsBlocker(admitted) {
+            noteIncomingRowsRefusal(why, batch)
+            return false
+        }
+        commitIncomingRows(batch, admission: admission, base: admitted, started: started)
+        return true
+    }
+
+    /// 与 `addSongs` 同样的改动、同样的先后;不同在两处:没有数组可改(行按 id 交给旧库与目录),改动先交(`persistSongChanges`)
+    /// 再清歌单与最近播放 —— 「在不在曲库里」这时按 id 问目录,先交了才认得出这一批的新行与剪掉的行(同 6b 删歌)。
+    private func commitIncomingRows(
+        _ batch: IncomingSongBatch, admission: IncomingAdmission, base: IncomingRowsBase, started: ContinuousClock.Instant
+    ) {
+        let playlistCleanupWasVerified = playlistCleanupIsVerified
+        if batch.pruneMissingSongs, !deviceLocalExcludedSongsByID.isEmpty {
+            discardRetainedSongs(where: Self.retainedDiscardPredicate(batch, retained: deviceLocalExcludedSongsByID))
+        }
+        if admission.hadTombstonedCandidates { revokeDeletedSongIdentities(admission.revokedKeys) }
+        if !admission.replacedExclusions.isEmpty { releaseDeviceLocalExclusions(admission.replacedExclusions) }
+
+        let removed = base.removed
+        let removedIDs = Set(removed.map(\.id))
+        // 库里此刻的样子:读出来的行,随着这一批逐首落地跟着变(同一首交来两次时第二次对着第一次的结果)。
+        var current = base.stored
+        for id in removedIDs { current[id] = nil }
+        var appendedOrder: [String] = []
+        var appended = Set<String>()
+        var changedOrder: [String] = []
+        var changedIDs = Set<String>()
+        var contentChanged: [Song] = []
+        var previousLocationsByID: [String: Song] = [:]
+        var replacementIDs: Set<String> = []
+        var songListSnapshotChanged = false
+        func recordPersistence(_ id: String) {
+            guard !appended.contains(id), changedIDs.insert(id).inserted else { return }
+            changedOrder.append(id)
+        }
+        let memo = DerivedIDMemo()
+        for song in batch.rows where !admission.blockedIDs.contains(song.id) {
+            let existing = current[song.id]
+            let merge = mergeIncomingRow(
+                song, existing: existing, mergeServerCatalogRows: batch.mergeServerCatalogRows,
+                derivedFieldsArePrepared: batch.derivedFieldsArePrepared, memo: memo
+            )
+            if merge.serverReplacedArtwork {
+                // 封面先查歌曲 id 的镜像再查引用,新引用落下之前先失效(同 `addSongs`)。
+                MetadataAssetStore.shared.invalidateCoverCacheSync(forSongID: merge.row.id)
+            }
+            guard let existing else {
+                current[merge.row.id] = merge.row
+                if appended.insert(merge.row.id).inserted { appendedOrder.append(merge.row.id) }
+                continue
+            }
+            if merge.movesFile { previousLocationsByID[merge.row.id] = existing }
+            switch merge.change {
+            case .appended:
+                break
+            case .contentChanged:
+                current[merge.row.id] = merge.row
+                contentChanged.append(merge.row)
+                replacementIDs.insert(merge.row.id)
+                if existing.sourceID != merge.row.sourceID || existing.isPlayable != merge.row.isPlayable {
+                    songListSnapshotChanged = true
+                }
+                recordPersistence(merge.row.id)
+                continue
+            case .keptMetadata(let changed), .replaced(let changed):
+                if changed {
+                    current[merge.row.id] = merge.row
+                    recordPersistence(merge.row.id)
+                }
+            }
+            if merge.presentationChanged {
+                replacementIDs.insert(merge.row.id)
+                if existing.sourceID != merge.row.sourceID || existing.isPlayable != merge.row.isPlayable {
+                    songListSnapshotChanged = true
+                }
+            }
+        }
+
+        // 按库里的先后交给旧库:改了的已有行按库内位置(目录行号;路上还没提交到目录的排在后面,按这一批里先见到的先后),
+        // 新行按交来的先后接在最后 —— 同 `addSongs` 按数组下标排的那一份。
+        let existingInLibraryOrder = changedOrder.enumerated().sorted { lhs, rhs in
+            let left = base.rowids[lhs.element] ?? .max
+            let right = base.rowids[rhs.element] ?? .max
+            return left != right ? left < right : lhs.offset < rhs.offset
+        }.map(\.element)
+        let upserts = (existingInLibraryOrder + appendedOrder).compactMap { current[$0] }
+        persistSongChanges(upserts: upserts, deletingIDs: removedIDs, withoutTheModel: true)
+
+        let referenced = removedSongsReferencedByManualPlaylists(removed)
+        let replacements = referenced.isEmpty ? [:] : siblingReplacements(
+            for: referenced, base: base, current: current, changed: changedIDs, appendedOrder: appendedOrder,
+            removedIDs: removedIDs
+        )
+        reassignPlaylistMembers(ofRemoved: removed, leavingPlaceholders: true, preparedReplacements: replacements)
+        recordCarriedMarks(of: removed, origin: .removedSource)
+        // 剪掉了行:模型在内存里时这时歌单成员整遍核对(行少了,核对过的记号作废)。核对过的记号此刻还作数时,不在的只会是
+        // 剪掉的那几首,直接去掉它们(与整遍核对的结果相同);没核对过的照常整遍核对(按 id 问目录)。
+        if !removed.isEmpty, playlistCleanupWasVerified { dropRemovedSongsFromPlaylistsAndHistory(removedIDs) }
+        cleanPlaylistEntries()
+        cleanPlaybackHistoryEntries()
+        // 新来的歌可能认得出 iCloud 先到的歌单成员与播放记录(目录候选先答,答不了才占用,同 DL5)。
+        schedulePendingIdentityFlush()
+        invalidateSearchCaches()
+        // 派生集合没有可重建的(目录按写入自己重新分组);Spotlight 的脏位照常(立即 / 合并到延后维护里)。分类输入里的仅歌单
+        // 歌曲变了就交给目录(同装着时整库重建拿到的那一份)。
+        if !deferredDerivedIndexMaintenancePending {
+            requestLibraryIndexMaintenance(batch.indexMaintenance, rebuildDerivedCollections: false)
+        }
+        reclassifyInTheCatalogWithoutTheModel()
+
+        if !replacementIDs.isEmpty {
+            lastReplacedSongIDs = replacementIDs
+            lastReplacedSong = replacementIDs.count == 1 ? replacementIDs.first.flatMap { current[$0] } : nil
+            if songListSnapshotChanged { songListSnapshotInvalidationRevision &+= 1 }
+            songReplacementToken = UUID()
+        }
+        let locationTransitions = previousLocationsByID.values
+            .sorted { $0.id < $1.id }
+            .compactMap { previous -> (previous: Song, current: Song)? in
+                guard let now = current[previous.id], now.filePath != previous.filePath else { return nil }
+                return (previous, now)
+            }
+        if !locationTransitions.isEmpty {
+            NotificationCenter.default.post(
+                name: .primuseSongLocationChanged,
+                object: nil,
+                userInfo: [
+                    "previousSongs": locationTransitions.map { $0.previous },
+                    "songs": locationTransitions.map { $0.current },
+                ]
+            )
+        }
+        if !contentChanged.isEmpty {
+            NotificationCenter.default.post(name: .primuseSongContentChanged, object: nil, userInfo: ["songs": contentChanged])
+        }
+        if batch.notifyRemovals && !removed.isEmpty {
+            NotificationCenter.default.post(
+                name: .primuseSongsRemoved,
+                object: self,
+                userInfo: ["songs": removed, "songIDs": removedIDs, "sourceIDs": Array(admission.sourceIDs)]
+            )
+        }
+        if batch.notifyRemovals && batch.pruneMissingSongs && !admission.sourceIDs.isEmpty {
+            NotificationCenter.default.post(
+                name: .primuseSourceCatalogPruned,
+                object: self,
+                userInfo: ["sourceIDs": admission.sourceIDs]
+            )
+        }
+        let elapsed = Int((ContinuousClock.now - started) / .milliseconds(1))
+        plog("🧠 S7a: incoming rows applied without the song model songs=\(batch.rows.count) new=\(appendedOrder.count) "
+             + "changed=\(changedOrder.count) removed=\(removed.count) blocked=\(admission.blockedIDs.count) ms=\(elapsed)")
+    }
+
+    /// 被手动歌单引用的要删的歌 → 同一首歌的另一份(同 `siblingReplacements(for:)`)。候选是读好的那几行(目录里标题粗筛
+    /// 对得上的,库内顺序)叠上这一批落地之后的样子:改了的行换成合并结果(标题变得对不上的去掉,变得对得上的按它的库内位置
+    /// 补进来),新行按追加的先后排在最后;去掉要删的、停用源里的、本机移除的 —— 与拿落地之后的整库数组筛出的相同。
+    private func siblingReplacements(
+        for referenced: [Song], base: IncomingRowsBase, current: [String: Song], changed: Set<String>,
+        appendedOrder: [String], removedIDs: Set<String>
+    ) -> [String: String] {
+        let keys = Set(referenced.map { Self.coarseTitleKey($0.title) }.filter { !$0.isEmpty })
+        guard !keys.isEmpty, let read = base.siblingCandidates else { return [:] }
+        let disabled = preparingDisabledSourceIDs ?? disabledSourceIDs
+        func eligible(_ song: Song) -> Bool {
+            !removedIDs.contains(song.id) && !disabled.contains(song.sourceID)
+                && keys.contains(Self.coarseTitleKey(song.title)) && admittedOutsideTheModel(song) != nil
+        }
+        var placed: [(rowid: Int32, song: Song)] = []
+        var seen = Set<String>()
+        for (rowid, song) in read {
+            seen.insert(song.id)
+            let now = changed.contains(song.id) ? (current[song.id] ?? song) : song
+            if eligible(now) { placed.append((rowid, now)) }
+        }
+        for id in changed where !seen.contains(id) {
+            guard let row = current[id], let rowid = base.rowids[id], eligible(row) else { continue }
+            placed.append((rowid, row))
+        }
+        placed.sort { $0.rowid < $1.rowid }
+        var candidates = placed.map(\.song)
+        for id in appendedOrder {
+            if let row = current[id], eligible(row) { candidates.append(row) }
+        }
+        guard !candidates.isEmpty else { return [:] }
+        let matcher = PlaylistEntryMatcher(songs: candidates)
+        var result: [String: String] = [:]
+        for song in referenced {
+            if let best = matcher.match(PlaylistEntryMatcher.subject(of: song)).best { result[song.id] = best.id }
+        }
+        return result
+    }
+
+    private static func inLibraryOrder(_ songs: [Song], rowids: [String: Int32]) -> [Song] {
+        songs.enumerated().sorted { lhs, rhs in
+            let left = rowids[lhs.element.id] ?? .max
+            let right = rowids[rhs.element.id] ?? .max
+            return left != right ? left < right : lhs.offset < rhs.offset
+        }.map(\.element)
+    }
+
+    private func noteIncomingRowsRefusal(_ why: String, _ batch: IncomingSongBatch) {
+        #if DEBUG
+        Self.incomingRowsRefusalsForTesting?.append(why)
+        #endif
+        plog("🧠 S7a: incoming rows not applied without the song model (\(why)) songs=\(batch.rows.count) "
+             + "prune=\(batch.pruneMissingSongs)")
+    }
+}
+
+/// 落地要读的那一份:交来的 id 在曲库里存着的行(带目录行号)、要剪掉的行(库内顺序)、要换到另一份的歌单成员的候选。
+extension MusicLibrary {
+    struct IncomingRowsBase: Sendable {
+        /// 交来的 id 在曲库里存着的行(还没按本机移除表筛)。
+        // crash-pattern: allow library-array-property 一次交来的那么多行(一次扫描提交、一个源的一次刷新),落地完就丢
+        var stored: [String: Song] = [:]
+        /// 这些行在目录里的行号(库内位置);路上还没提交到目录的新行没有。
+        var rowids: [String: Int32] = [:]
+        /// 剪掉的行,库内顺序。
+        // crash-pattern: allow library-array-property 不超过物化上限(`LibraryScale.maxMaterializedRows`),落地完就丢
+        var removed: [Song] = []
+        /// 剪掉的歌被手动歌单引用时,另一份的候选(目录里标题粗筛对得上的行,带行号,库内顺序)与读它们用的粗键。nil:没读。
+        var siblingCandidates: [(rowid: Int32, song: Song)]?
+        var siblingKeys: Set<String> = []
+    }
+}
+
+extension MusicLibrary.IncomingRowsBase {
+    /// 只合并的一批:按 id 读(路上的改动先看待写登记,其余看目录),与别的按 id 写同一个读法;行号另查目录(一条语句)。
+    init(byID ids: [String], lookup: LibraryCatalogSongLookup) throws {
+        for (id, row) in zip(ids, try lookup.songs(ids: ids)) {
+            if let row { stored[id] = row }
+        }
+        let present = Array(stored.keys)
+        let batchSize = LibraryScale.maxMaterializedRows / 2
+        var start = 0
+        while start < present.count {
+            let chunk = Array(present[start..<min(present.count, start + batchSize)])
+            for (id, rowid) in zip(chunk, try lookup.catalog.rowids(forIDs: chunk)) {
+                if let rowid { rowids[id] = rowid }
+            }
+            start += chunk.count
+        }
+    }
+
+    /// 要剪枝的一批:路上的写都确认之后,在目录的一个版本里读 —— 交来的 id 存着的行(带行号)、`pruning` 这几个源的全部 id
+    /// 减去 `kept` 就是要删的(读出行,库内顺序),要删的歌在 `members`(手动歌单成员)里时,按它们标题的粗键读另一份的候选。
+    /// 要删的或候选多过物化上限时抛 `unavailable`(答不全就不剪)。在主线程外调。
+    init(oneVersionOf catalog: LibraryCatalog, ids: [String], pruning sourceIDs: Set<String>, keeping kept: Set<String>,
+         members: Set<String>) throws {
+        let read = try catalog.readingOneVersion { version -> MusicLibrary.IncomingRowsBase in
+            var base = MusicLibrary.IncomingRowsBase()
+            let batchSize = LibraryScale.maxMaterializedRows / 2
+            var start = 0
+            while start < ids.count {
+                let chunk = Array(ids[start..<min(ids.count, start + batchSize)])
+                for (rowid, song) in try version.songsInLibraryOrder(ids: chunk) {
+                    base.stored[song.id] = song
+                    base.rowids[song.id] = rowid
+                }
+                start += chunk.count
+            }
+            guard !sourceIDs.isEmpty else { return base }
+            var removedIDs: [String] = []
+            for sourceID in sourceIDs.sorted() {
+                for id in try version.songIDSet(.source(sourceID)) where !kept.contains(id) { removedIDs.append(id) }
+            }
+            guard removedIDs.count <= LibraryScale.maxMaterializedRows else { throw LibraryCatalogReaderError.unavailable }
+            base.removed = try version.songsInLibraryOrder(ids: removedIDs).map(\.song)
+            let referenced = base.removed.filter { members.contains($0.id) }
+            guard !referenced.isEmpty else { return base }
+            let keys = Set(referenced.map { MusicLibrary.coarseTitleKey($0.title) }.filter { !$0.isEmpty })
+            base.siblingKeys = keys
+            guard !keys.isEmpty else {
+                base.siblingCandidates = []
+                return base
+            }
+            guard let candidates = try version.songs(titleMatching: { keys.contains(MusicLibrary.coarseTitleKey($0)) }) else {
+                throw LibraryCatalogReaderError.unavailable
+            }
+            base.siblingCandidates = candidates
+            return base
+        }
+        self = read.value
+    }
+}

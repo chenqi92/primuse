@@ -1850,9 +1850,14 @@ extension AppleMusicLibraryService {
                 pruneMissingSongs: fetchResult.syncMode.shouldPruneMissingSongs,
                 mergeServerCatalogRows: false
             )
+            // S7a: 有新行、少了的行、改了分组的行时,在主线程外按 id 读好落地要的那一份,落地时同样不装模型。
+            let incoming = unchanged == nil ? await library.prepareIncomingSongsWithoutTheModel(
+                prepared, affectedSourceIDs: [Self.systemSourceID], notifyRemovals: fetchResult.syncMode.shouldPruneMissingSongs,
+                pruneMissingSongs: fetchResult.syncMode.shouldPruneMissingSongs, mergeServerCatalogRows: false, indexMaintenance: .immediate
+            ) : nil
             guard syncGeneration == generation, !Task.isCancelled else { return }
             commitLibrarySongs(
-                prepared, librarySongIDs: songs.map(\.id), syncMode: fetchResult.syncMode, unchanged: unchanged
+                prepared, librarySongIDs: songs.map(\.id), syncMode: fetchResult.syncMode, unchanged: unchanged, incoming: incoming
             )
             if let restrictions {
                 applyPlaybackRestrictions(restrictions, librarySongIDs: librarySongIDs)
@@ -1905,11 +1910,13 @@ extension AppleMusicLibraryService {
     /// `unchanged`:歌曲模型不在内存里时比过的凭据(`prepareUnchangedIncomingSongs`):没有新行、没有少了的行,
     /// 改了的行都只改不影响分组的字段。落地这一刻还作数就不调 `addSongs`:改了的那几行不靠模型写下去
     /// (与 `addSongs` 落地的同一个合并结果),再做它对整源也会做的那几步;不作数(或没有、写不了)照旧 `addSongs`。
+    /// `incoming`(S7a):有改动时事先读好的那一份(`prepareIncomingSongsWithoutTheModel`),落地这一刻还作数就按 id 落地。
     func commitLibrarySongs(
         _ prepared: MusicLibrary.PreparedIncomingSongs,
         librarySongIDs: [String],
         syncMode: AppleMusicLibrarySyncMode,
-        unchanged: MusicLibrary.UnchangedIncomingSongs? = nil
+        unchanged: MusicLibrary.UnchangedIncomingSongs? = nil,
+        incoming: MusicLibrary.IncomingSongsPreparation? = nil
     ) {
         if let unchanged, library.incomingSongsAreUnchanged(unchanged), library.applyChangedIncomingRows(of: unchanged) {
             library.noteUnchangedIncomingSongs(
@@ -1917,7 +1924,7 @@ extension AppleMusicLibraryService {
                 notifyRemovals: syncMode.shouldPruneMissingSongs,
                 pruneMissingSongs: syncMode.shouldPruneMissingSongs
             )
-        } else {
+        } else if incoming.map({ library.applyPreparedIncomingSongs($0) }) != true {
             library.addSongs(
                 prepared,
                 affectedSourceIDs: [Self.systemSourceID],

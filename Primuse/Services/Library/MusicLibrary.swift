@@ -3616,7 +3616,7 @@ final class MusicLibrary {
     @ObservationIgnored private var didMigrateLegacyArtistIdentities = false
     @ObservationIgnored
     private var automaticArtistArtworkCatalogsBySource: [String: SourceArtistArtworkCatalog] = [:]
-    @ObservationIgnored private var automaticArtistArtworkCatalogRevision: UInt64 = 0
+    @ObservationIgnored private(set) var automaticArtistArtworkCatalogRevision: UInt64 = 0
     /// Lightweight invalidation token for album, artist, and playlist artwork surfaces.
     /// It is intentionally separate from song and playlist collection
     /// revisions so choosing a cover does not rebuild unrelated lists.
@@ -3631,7 +3631,7 @@ final class MusicLibrary {
     /// 只存定义 (规则 / 排序 / 上限), 不缓存匹配结果 ── 每次 query 实时算,
     /// 避免不同设备 PlayHistoryStore 不一致导致显示错位。
     private(set) var allSmartPlaylists: [SmartPlaylist] = []
-    private var playlistSongIDs: [String: [String]] = [:] {
+    private(set) var playlistSongIDs: [String: [String]] = [:] {
         didSet {
             playlistMembershipRevision &+= 1
             refreshShuffleLinkMembers()
@@ -3640,7 +3640,7 @@ final class MusicLibrary {
     /// `playlistSongIDs` 每改一次就加一。`isLiked(songID:)` 靶着它决定要不要重建
     /// 「我喜欢」的 Set —— 曲目表本身是有序数组 (顺序要保住),但列表每行都要判一次
     /// 喜欢没喜欢,按数组 `contains` 走是 O(喜欢数) 的线性扫描 (#156)。
-    @ObservationIgnored private var playlistMembershipRevision: UInt64 = 0
+    @ObservationIgnored private(set) var playlistMembershipRevision: UInt64 = 0
     @ObservationIgnored private var likedSongIDLookup: (revision: UInt64, ids: Set<String>)?
     @ObservationIgnored private var dislikedSongIDLookup: (revision: UInt64, ids: Set<String>)?
     /// 「随机时连播」两份记录的成员(#335), 跟着 `playlistSongIDs` 抄一份不登记观察的,
@@ -3696,7 +3696,7 @@ final class MusicLibrary {
     private(set) var deletedSongIdentities: Set<String> = [] {
         didSet { deletedSongIdentitiesRevision &+= 1 }
     }
-    @ObservationIgnored private var deletedSongIdentitiesRevision: UInt64 = 0
+    @ObservationIgnored private(set) var deletedSongIdentitiesRevision: UInt64 = 0
 
     /// 每条墓碑的证据: 什么时候删的、源文件到底删了没有、删除那一刻这行的
     /// 签名, 以及撤销时刻。远端源问不到"文件此刻在不在磁盘上", 只能靠比签名
@@ -3717,10 +3717,10 @@ final class MusicLibrary {
     /// but persisted in a separate device-local file that is never encoded
     /// into `Snapshot`, uploaded to CloudKit, or put into the Apple TV payload.
     private(set) var deviceLocalExcludedSongIdentities: Set<String> = []
-    @ObservationIgnored private var deviceLocalExcludedSongsByID: [String: Song] = [:] {
+    @ObservationIgnored private(set) var deviceLocalExcludedSongsByID: [String: Song] = [:] {
         didSet { deviceLocalExclusionRevision &+= 1 }
     }
-    @ObservationIgnored private var deviceLocalExclusionRevision: UInt64 = 0
+    @ObservationIgnored private(set) var deviceLocalExclusionRevision: UInt64 = 0
     /// Why each retained row was removed, so the recovery screen can explain an
     /// entry long after the deletion attempt that produced it.
     @ObservationIgnored
@@ -4239,7 +4239,7 @@ final class MusicLibrary {
     /// CF-a: 歌曲模型不在内存里时 `displayTitle(for:)` 从目录读到的书架章节名(nil:没有改名),目录一变就清空。
     @ObservationIgnored private var releasedChapterTitles: [String: String?] = [:]
     /// S2 例外 1: `.preparing` 期间记录下来的配置最新值, 发布后对账用。
-    @ObservationIgnored private var preparingDisabledSourceIDs: Set<String>?
+    @ObservationIgnored private(set) var preparingDisabledSourceIDs: Set<String>?
     @ObservationIgnored private var preparingArtistNameConfiguration: ArtistNameConfiguration?
     @ObservationIgnored private var preparingAlbumArtistFolders: AlbumArtistFolderIndex?
     @ObservationIgnored private var preparingGenreSeparatorsChanged = false
@@ -4541,19 +4541,19 @@ final class MusicLibrary {
 
     /// Most recently replaced song — observable so consumers (e.g. player) can sync.
     /// Use songReplacementToken for onChange triggers (it changes on every replace, even same song).
-    private(set) var lastReplacedSong: Song?
+    var lastReplacedSong: Song?
     /// IDs of every song touched in the most recent replace operation.
     /// Single-song `replaceSong` populates this with one element; batch
     /// `replaceSongs` populates the whole batch. Consumers (e.g. the
     /// player) use this to sync currentSong/queue when a backfilled
     /// song happened to NOT be the last one in a batch.
-    private(set) var lastReplacedSongIDs: Set<String> = []
+    var lastReplacedSongIDs: Set<String> = []
     /// Advances when a replacement changes source grouping or playability
     /// used by immutable song-list snapshots. Unlike a latest-value Boolean,
     /// this cannot be cleared by a later metadata-only replacement before UI
     /// observation delivers the change.
-    private(set) var songListSnapshotInvalidationRevision: UInt64 = 0
-    private(set) var songReplacementToken = UUID() {
+    var songListSnapshotInvalidationRevision: UInt64 = 0
+    var songReplacementToken = UUID() {
         didSet { scheduleArtworkLookupTokenRefresh() }
     }
 
@@ -4569,7 +4569,7 @@ final class MusicLibrary {
     private var rebuildIndexWorkState = LatestOnlyLibraryIndexWorkState()
     private var pendingRebuildIndexRequest: DerivedIndexRequest?
     private var deferredLibraryMaintenancePending = false
-    private var deferredDerivedIndexMaintenancePending = false
+    private(set) var deferredDerivedIndexMaintenancePending = false
     /// 这一批待落地的维护里是否包含扫描的中间 flush。中间 flush 不受
     /// `deferredMaintenanceAllowed()` 闸门约束, 见 requestLibraryIndexMaintenance。
     private var deferredIncrementalScanMaintenancePending = false
@@ -6675,7 +6675,7 @@ extension MusicLibrary {
         LibraryGroupingReference.makeSongIndex(songs)
     }
 
-    private func invalidateSearchCaches() {
+    func invalidateSearchCaches() {
         searchRevision &+= 1
     }
 
@@ -7194,9 +7194,9 @@ extension MusicLibrary {
     /// 处理放在主线程上, 正好落在用户滑动的时候。
     struct PreparedIncomingSongs: Sendable {
         let original: [Song]
-        fileprivate let derived: [Song]
-        fileprivate let artistNameConfiguration: ArtistNameConfiguration
-        fileprivate let automaticArtworkCatalogRevision: UInt64
+        let derived: [Song]
+        let artistNameConfiguration: ArtistNameConfiguration
+        let automaticArtworkCatalogRevision: UInt64
     }
 
     func prepareIncomingSongsOffMain(_ incoming: [Song]) async -> PreparedIncomingSongs {
@@ -7279,18 +7279,15 @@ extension MusicLibrary {
         derivedFieldsArePrepared: Bool = false
     ) {
         // S2: 发布前排队, 发布后按原顺序重放, 免得扫描/Siri 把结果并进空库。
-        if deferringUntilReady({ [weak self] in
-            self?.addSongs(
-                newSongs,
-                affectedSourceIDs: explicitAffectedSourceIDs,
-                notifyRemovals: notifyRemovals,
-                pruneMissingSongs: pruneMissingSongs,
-                authoritativeIncomingIDs: authoritativeIncomingIDs,
-                mergeServerCatalogRows: mergeServerCatalogRows,
-                indexMaintenance: indexMaintenance,
-                derivedFieldsArePrepared: derivedFieldsArePrepared
-            )
-        }) { return }
+        let batch = IncomingSongBatch(
+            rows: newSongs, affectedSourceIDs: explicitAffectedSourceIDs, notifyRemovals: notifyRemovals,
+            pruneMissingSongs: pruneMissingSongs, authoritativeIncomingIDs: authoritativeIncomingIDs,
+            mergeServerCatalogRows: mergeServerCatalogRows, indexMaintenance: indexMaintenance,
+            derivedFieldsArePrepared: derivedFieldsArePrepared
+        )
+        // S7a: 歌曲模型放掉之后(小状态落得了盘、前面没有排着的突变)按 id 当场落地,不排队、不装模型(`MusicLibrary+IncomingRows`)。
+        if applyingIncomingSongsWithoutTheModel(batch) { return }
+        if deferringUntilReady({ [weak self] in self?.addSongs(batch) }) { return }
         let signpost = PrimuseSignposts.hitch.beginInterval("library.addSongs")
         defer { PrimuseSignposts.hitch.endInterval("library.addSongs", signpost) }
         let playlistCleanupWasVerified = playlistCleanupIsVerified
@@ -7696,7 +7693,7 @@ extension MusicLibrary {
     /// `addSongs` 逐首的那一步:交来的这一首与库里那一行(没有时 nil)合并成要存的样子,以及与那一行比算哪一种改动。
     /// 只读不写(封面缓存的失效由调用方按 `serverReplacedArtwork` 做)。歌曲模型不在内存里时判「这一批改不改东西」
     /// (`prepareUnchangedIncomingSongs`)用的也是它,所以两边对「改了」的口径是同一份。
-    fileprivate struct IncomingRowMerge {
+    struct IncomingRowMerge {
         enum Change {
             case appended
             case contentChanged
@@ -7720,7 +7717,7 @@ extension MusicLibrary {
         }
     }
 
-    fileprivate func mergeIncomingRow(
+    func mergeIncomingRow(
         _ song: Song,
         existing: Song?,
         mergeServerCatalogRows: Bool,
@@ -8023,7 +8020,7 @@ extension MusicLibrary {
     }
 
     /// 开始比之前:条件齐不齐;只差路上的目录写(整份替换也算)没确认时,等它们确认(最多 2 秒)再看,不当场放弃。
-    private func unchangedIncomingCheckRefusalAfterSettling() async -> String? {
+    func unchangedIncomingCheckRefusalAfterSettling() async -> String? {
         if let why = incomingSongsCheckRefusal(ignoringCatalogWrites: true) { return why }
         guard let writes = catalogHost?.pendingWrites else { return "no catalog attached" }
         if writes.pendingCount > 0 || !writes.answersLikeMemory {
@@ -8879,7 +8876,7 @@ extension MusicLibrary {
     }
 
     /// 同一路径上换了文件, 撤掉这几首的本机排除(两种键形态和保留行一起), 落盘一次。
-    private func releaseDeviceLocalExclusions(_ released: [(scanned: Song, retained: Song?)]) {
+    func releaseDeviceLocalExclusions(_ released: [(scanned: Song, retained: Song?)]) {
         for (scanned, retained) in released {
             if let key = SongLocalRemovalPolicy.segmentExclusionKey(for: scanned),
                deviceLocalExcludedSongIdentities.contains(key) {
@@ -8901,7 +8898,7 @@ extension MusicLibrary {
         catch { plog("Device-local exclusion release failed: \(error.localizedDescription)") }
     }
 
-    private func discardRetainedSongs(where shouldRemove: (Song) -> Bool) {
+    func discardRetainedSongs(where shouldRemove: (Song) -> Bool) {
         let removed = deviceLocalExcludedSongsByID.values.filter(shouldRemove)
         guard !removed.isEmpty else { return }
         for song in removed {
@@ -8936,7 +8933,7 @@ extension MusicLibrary {
     /// 光把键从集合里拿掉撑不过一次跨设备同步 —— 另一台设备尚未同步的旧快照
     /// 会在并集里把它原样带回来。所以撤销要在证据表上打 `revivedAt`, 合并时
     /// 按键做 last-writer-wins 才减得掉(见 `LibrarySongTombstoneLedgerMergePolicy`)。
-    private func revokeDeletedSongIdentities(_ keys: Set<String>) {
+    func revokeDeletedSongIdentities(_ keys: Set<String>) {
         let revoked = keys.intersection(deletedSongIdentities)
         guard !revoked.isEmpty else { return }
         deletedSongIdentities.subtract(revoked)
@@ -12252,7 +12249,7 @@ extension MusicLibrary {
             self?.admitCollectionOnlySongs(incoming, sourceID: sourceID, indexMaintenance: indexMaintenance)
         }
         // AM-a: 歌曲模型放掉之后(小状态落得了盘、前面没有排着的突变)先由目录答「哪些还不在曲库里」:都在就什么都
-        // 不做,不排队;有新的(要 `addSongs`)才排队等模型。别的时候与以前相同:要排就先排。
+        // 不做,不排队;有新的(要 `addSongs`)时 S7a 起由 `addSongs` 按 id 当场落地,此刻落不了才排队等模型。别的时候与以前相同:要排就先排。
         let access: SmallStateSongAccess
         if smallStateWritesWithoutTheModel != nil {
             guard let resolved = songAccessForSmallState(incoming.map(\.id), orDeferring: work) else { return }
@@ -12266,7 +12263,7 @@ extension MusicLibrary {
             $0.sourceID == sourceID && !librarySongIsStored($0.id, access) && admittedIDs.insert($0.id).inserted
         }
         guard !fresh.isEmpty else { return }
-        if case .stored = access {
+        if case .stored = access, !appliesIncomingSongsWithoutTheModel {
             _ = deferringUntilReady(work)
             return
         }
@@ -12286,7 +12283,7 @@ extension MusicLibrary {
     func releaseUnreferencedCollectionOnlySongs(sourceID: String) {
         let work: @MainActor () -> Void = { [weak self] in self?.releaseUnreferencedCollectionOnlySongs(sourceID: sourceID) }
         // AM-a: 歌曲模型放掉之后(小状态落得了盘、前面没有排着的突变)先看有没有要放掉的 —— 只看登记表、播放队列与
-        // 歌单成员;没有就什么都不做,不排队。有才排队等模型(要按源剪掉那几行)。
+        // 歌单成员;没有就什么都不做,不排队。有时 S7a 起按 id 从曲库删掉那几行(`MusicLibrary+IncomingRows`),此刻删不了才排队等模型。
         let releasesWithoutTheModel = smallStateWritesWithoutTheModel != nil
         if !releasesWithoutTheModel, deferringUntilReady(work) { return }
         let store = CollectionOnlySongStore.shared
@@ -12298,7 +12295,8 @@ extension MusicLibrary {
         }
         let released = tracked.subtracting(retained)
         guard !released.isEmpty else { return }
-        if releasesWithoutTheModel, deferringUntilReady(work) { return }
+        if releasesWithoutTheModel, releasingCollectionOnlySongsWithoutTheModel(released, retained: retained, sourceID: sourceID)
+            || deferringUntilReady(work) { return }
         store.replace(retained, forSourceID: sourceID)
         let present = released.filter { songIndexByID[$0] != nil }
         guard !present.isEmpty else { return }
@@ -13433,7 +13431,7 @@ extension MusicLibrary {
     /// `leavingPlaceholders` 为真(音乐源被移除、文件从源里消失)留下置灰占位,
     /// 以后有了再点亮; 为假(用户亲手删歌)照旧从歌单里去掉。「我喜欢」不留占位 ——
     /// 它和服务端收藏双向同步, 占位在那边没有对应物。
-    private func reassignPlaylistMembers(
+    func reassignPlaylistMembers(
         ofRemoved removed: [Song], leavingPlaceholders: Bool,
         preparedReplacements: [String: String]? = nil
     ) {
@@ -13576,7 +13574,7 @@ extension MusicLibrary {
     /// 或点过喜欢的各记一条, 等同一首歌以新 id 出现时还回去。必须在 `cleanPlaylistEntries`
     /// 之前调 —— 那之后「我喜欢」里就没有它们了; 也要在 `reassignPlaylistMembers` 之后:
     /// 已经换到另一份上的喜欢不必再记。用户亲手删歌不走这里。
-    private func recordCarriedMarks(of removed: [Song], origin: CarriedSongMarks.Origin) {
+    func recordCarriedMarks(of removed: [Song], origin: CarriedSongMarks.Origin) {
         guard !removed.isEmpty else { return }
         let liked = Set(playlistSongIDs[Self.likedSongsPlaylistID] ?? [])
         let hasReviews = !libraryReviewsBySubject.isEmpty
@@ -13825,7 +13823,7 @@ extension MusicLibrary {
     }
 
     /// 标题在第一个括号之前的部分, 只折叠大小写与空白。用来粗筛候选, 不求精确。
-    nonisolated private static func coarseTitleKey(_ title: String) -> String {
+    nonisolated static func coarseTitleKey(_ title: String) -> String {
         let head = title.prefix { !"([（【［".contains($0) }
         return String(head.lowercased().filter { !$0.isWhitespace })
     }
@@ -14731,7 +14729,7 @@ extension MusicLibrary {
     /// lookup on the main actor. Resolve once after the mutation burst settles;
     /// the pending entries are durable, so this changes latency rather than
     /// correctness.
-    private func schedulePendingIdentityFlush(after delay: Duration = .seconds(8)) {
+    func schedulePendingIdentityFlush(after delay: Duration = .seconds(8)) {
         schedulePlaylistPendingResolution()
         scheduleCarriedMarksResolution()
         guard !pendingPlaylistIdentities.isEmpty || !pendingHistoryIdentities.isEmpty else { return }
@@ -15803,7 +15801,7 @@ extension MusicLibrary {
     }
     var indexRebuildGenerationForTesting: Int { rebuildIndexGeneration }
 
-    private func requestLibraryIndexMaintenance(
+    func requestLibraryIndexMaintenance(
         _ disposition: LibraryMaintenanceDisposition,
         rebuildDerivedCollections: Bool = true
     ) {
@@ -17999,7 +17997,7 @@ extension MusicLibrary {
         }
     }
 
-    private func persistSongChanges(
+    func persistSongChanges(
         upserts: [Song] = [],
         deletingIDs: Set<String> = [],
         renaming: [String: String] = [:],
@@ -19383,7 +19381,7 @@ extension MusicLibrary {
         )
     }
 
-    private var playlistCleanupIsVerified: Bool {
+    var playlistCleanupIsVerified: Bool {
         verifiedPlaylistCleanupInputs == playlistCleanupInputs
     }
 
@@ -19396,7 +19394,7 @@ extension MusicLibrary {
         verifiedPlaylistCleanupInputs = verified
     }
 
-    private func cleanPlaylistEntries() {
+    func cleanPlaylistEntries() {
         guard !playlistCleanupIsVerified else { return }
         // 「这首歌还在不在曲库里」此刻答不了(歌曲模型不在内存里、目录那条路也不通,或者目录读失败)就不清:
         // 那时每个成员都查不到,清下去是把歌单清空。没清就不记成核对过,下次照常再来。
@@ -19433,7 +19431,7 @@ extension MusicLibrary {
         return referenced
     }
 
-    private func cleanPlaybackHistoryEntries() {
+    func cleanPlaybackHistoryEntries() {
         // 同上:答不了就不清,最近播放不能因为模型不在内存里被清空。
         guard let isInLibrary = librarySongPresence(among: { recentPlaybackSongIDs }) else { return }
         recentPlaybackSongIDs = recentPlaybackSongIDs.filter(isInLibrary)
@@ -20838,7 +20836,7 @@ extension MusicLibrary {
     }
 
     /// 按 id 的读法此刻由内存答:模型发布着,或者正在重载、旧数组还在(电视装快照)。
-    fileprivate var songModelAnswersFromMemory: Bool {
+    var songModelAnswersFromMemory: Bool {
         readiness == .ready || !songIndexByID.isEmpty
     }
 
@@ -20868,7 +20866,7 @@ extension MusicLibrary {
     /// 小状态也没装);发布之后再装载一次的那段时间不算(装载会带来目录里还没有的行,这期间的写照旧排队,
     /// 重放时对着装载之后的行);删源期间不算;前面已经排着等模型的突变时也不算 —— 这次写跟在它们后面排队,
     /// 先后与模型在内存里时一样,不会越到排在前面的那一次前头。今天的发版里没有放掉模型的入口,这条路走不到。
-    fileprivate var rowWritesWithoutTheModel: LibraryCatalogSongLookup? {
+    var rowWritesWithoutTheModel: LibraryCatalogSongLookup? {
         guard songModelReleased, songModelLoadTask == nil, catalogAttached, songStore != nil,
               !persistenceBlockedByCorruption, !sourceRemovalInProgress, deferredMutations.isEmpty else { return nil }
         return lookupOutsideTheModel
@@ -20894,7 +20892,7 @@ extension MusicLibrary {
     /// 歌曲模型放掉之后,播放历史、喜欢/不喜欢、歌单成员与先后、评价这些小状态的突变不排队等模型:条件同
     /// `rowWritesWithoutTheModel`(目录答得出、前面没有排着的突变……),外加小状态此刻落得了盘。
     /// 今天的发版里没有放掉模型的入口,这条路走不到。
-    fileprivate var smallStateWritesWithoutTheModel: LibraryCatalogSongLookup? {
+    var smallStateWritesWithoutTheModel: LibraryCatalogSongLookup? {
         guard portableSnapshotIsSongless else { return nil }
         return rowWritesWithoutTheModel
     }
@@ -21201,7 +21199,7 @@ extension MusicLibrary {
     }
 
     /// 被删的歌里,还被某个手动歌单引用着的那些(同 `reassignPlaylistMembers` 开头那一遍;只看小状态)。
-    private func removedSongsReferencedByManualPlaylists(_ removed: [Song]) -> [Song] {
+    func removedSongsReferencedByManualPlaylists(_ removed: [Song]) -> [Song] {
         guard !removed.isEmpty, !playlistSongIDs.isEmpty else { return [] }
         let removedByID = Dictionary(removed.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var referenced: [String: Song] = [:]
@@ -21248,7 +21246,7 @@ extension MusicLibrary {
     /// 歌单成员、最近播放里去掉刚删的那些 id(置灰占位、等身份认领的成员不动)。模型在内存里时这一步由
     /// `cleanPlaylistEntries` / `cleanPlaybackHistoryEntries` 整遍核对来做;这里已经知道删的是哪些,不必把每个
     /// 成员都拿去问目录。
-    private func dropRemovedSongsFromPlaylistsAndHistory(_ removedIDs: Set<String>) {
+    func dropRemovedSongsFromPlaylistsAndHistory(_ removedIDs: Set<String>) {
         for playlistID in playlistSongIDs.keys {
             let current = playlistSongIDs[playlistID] ?? []
             guard current.contains(where: removedIDs.contains) else { continue }
@@ -21617,7 +21615,7 @@ extension MusicLibrary {
     /// 模型不在内存里而目录答得出它的样子(已经跟上旧库、在跟写、没有等着跟上的整份替换)时,按 id 读的那条路;
     /// 否则 nil,调用方照今天的答法。先看索引(不登记观察,模型在的时候一步答完),再看许不许、目录答不答得了,
     /// 最后才读发布状态:冷启动期间开关关着,走不到最后一步,不多登记一份观察。
-    fileprivate var lookupOutsideTheModel: LibraryCatalogSongLookup? {
+    var lookupOutsideTheModel: LibraryCatalogSongLookup? {
         guard songIndexByID.isEmpty, visibleSongIndexByID.isEmpty, mayAnswerOutsideTheModel else { return nil }
         guard let lookup = catalogHost?.songLookup() else {
             // 放掉了而目录答不了(不再跟写、正在整库对账):「答不了」不能一直当答案用,把模型装回来。
@@ -21649,7 +21647,7 @@ extension MusicLibrary {
     }
 
     /// 本机移除的歌不在内存模型里;目录里万一还有(另一台设备的快照带回来、还没重新装载),这条路也不给。
-    private func admittedOutsideTheModel(_ song: Song?) -> Song? {
+    func admittedOutsideTheModel(_ song: Song?) -> Song? {
         guard let song, !deviceLocalExcludedSongIdentities.isEmpty, isExcludedOnThisDevice(song) else { return song }
         return nil
     }
@@ -21661,7 +21659,7 @@ extension MusicLibrary {
         _ = revisions.isReadable
     }
 
-    private func noteCatalogByIDReadFailure(_ error: Error) {
+    func noteCatalogByIDReadFailure(_ error: Error) {
         catalogByIDReadFailureCount &+= 1
         // 放掉之后读失败:这一次照「答不了」答,同时把模型装回来。
         if songModelLoadsOnDemand { scheduleSongModelLoad(reason: "a by-id catalog read failed") }
@@ -23564,7 +23562,7 @@ extension MusicLibrary {
     /// 重分组落下来是一次「全都可能变了」的目录变化,入口、计数与有声 / 环境音的 id 表随之从目录重读
     /// (`catalogDidChangeWhileTheModelIsOut`)。没有装模型:用户点了就看得到,不必等别的什么把模型装回来。
     /// 那个「下次装好再刷一遍」的标记照旧留着:装好时可见缓存按当时的分类算,那一遍会发现没有变化。
-    private func reclassifyInTheCatalogWithoutTheModel() {
+    func reclassifyInTheCatalogWithoutTheModel() {
         guard songModelReleased, !songModelAnswersFromMemory, catalogAttached, let catalogHost else { return }
         let next = SpokenWordStore.shared.classificationSnapshot
         guard visibleContentClassification != next else { return }
