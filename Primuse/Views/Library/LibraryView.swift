@@ -1899,7 +1899,7 @@ struct LibraryView: View {
         if hasCurrentArtworkPreviewSelection {
             return []
         }
-        return library.preferredArtworkSong(forAlbumID: album.id).map { [$0] } ?? []
+        return LibraryHubAlbumFallback.songs(for: album, library: library)
     }
 
     private func artistFallbackSongs(_ artist: Artist) -> [Song] {

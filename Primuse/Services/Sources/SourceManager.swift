@@ -933,7 +933,7 @@ enum AutomaticOfflineDownloadResult: Sendable {
     case failed(kind: AutomaticOfflineFailureKind, message: String)
 }
 
-private struct OfflineDownloadSongResult: Sendable {
+struct OfflineDownloadSongResult: Sendable {
     let song: Song
     let snapshot: OfflineAudioCacheSnapshot
     let fallbackByteCount: Int64
@@ -941,7 +941,7 @@ private struct OfflineDownloadSongResult: Sendable {
     let failureCategory: OfflineBatchFailureCategory?
 }
 
-private enum OfflineDownloadPinIntent: Sendable {
+enum OfflineDownloadPinIntent: Sendable {
     case manual
     case playlists(Set<String>)
 }
@@ -998,7 +998,7 @@ private struct MusicVideoCacheRun: KeyedRunCancellable {
 }
 
 /// 一次「缓存整个源」的批量离线下载。
-private struct OfflineSourceCacheBatchRun: KeyedRunCancellable {
+struct OfflineSourceCacheBatchRun: KeyedRunCancellable {
     let task: Task<OfflineDownloadBatchResult, Never>
 
     func cancelRun() { task.cancel() }
@@ -3868,16 +3868,16 @@ final class SourceManager {
     /// 驱逐保护 (protectedVideoCachePaths) 都再也找不到那个下载。
     private var musicVideoCacheDownloads = KeyedRunRegistry<MusicVideoCacheRun>()
     /// 整源离线批量任务, 便于源被停用时整批取消。
-    private var offlineSourceCacheBatches = KeyedRunRegistry<OfflineSourceCacheBatchRun>()
+    var offlineSourceCacheBatches = KeyedRunRegistry<OfflineSourceCacheBatchRun>()
     /// 每个源当前在跑的整源缓存 run 身份, 支撑 `activeOfflineSourceCacheSourceIDs`
     /// 在「替换」期间的引用计数。
     @ObservationIgnored private var offlineSourceCacheRunIDs: [String: Set<UUID>] = [:]
     /// 整源缓存这一轮的计数(#313),卡片的进度条读它。放在这里而不是页面状态里:离开再回到音乐源页,
     /// 页面重建后照样接着显示。只在一首下完或失败时变,下载中的零头见 `offlineSourceCacheInFlightBytes`。
-    private(set) var offlineSourceCacheTallies: [String: OfflineSourceCacheTally] = [:]
+    var offlineSourceCacheTallies: [String: OfflineSourceCacheTally] = [:]
     /// 这一轮每首歌在资料库里记的大小,算正在下的那几首的零头用。
-    @ObservationIgnored private var offlineSourceCacheSongSizes: [String: [String: Int64]] = [:]
-    @ObservationIgnored private var offlineSourceCacheTallyRunIDs: [String: UUID] = [:]
+    @ObservationIgnored var offlineSourceCacheSongSizes: [String: [String: Int64]] = [:]
+    @ObservationIgnored var offlineSourceCacheTallyRunIDs: [String: UUID] = [:]
     /// 歌单、专辑、智能歌单页和多选「下载」发起的手动批量离线下载(#336),按发起的页面一轮一份。
     /// 此前这几轮没有登记,在 App 里停不下来:几千首的歌单误点一下只能杀掉 App。
     /// 多选发起的没有页面,各记一个随机键,只能从「离线下载」页一起停。
@@ -3977,7 +3977,7 @@ extension SourceManager {
         "audio_cache_source_credential_scopes.json"
     private nonisolated static let legacyAudioCacheAdoptionStateFileName =
         "audio_cache_legacy_adoption.json"
-    private static let offlineBatchConcurrency = 2
+    static let offlineBatchConcurrency = 2
     private static let directDownloadUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
 
     /// 缓存根目录在进程里不变，算一次就够。
@@ -9442,7 +9442,7 @@ extension SourceManager {
 
     /// 批量离线下载实际会去下的那些歌:Apple Music 的歌由系统播放器播放、拿不到音频文件,
     /// 和歌曲行菜单一样不进离线下载;混进整张歌单里只会逐首失败, 还按源不可用各重试几轮。
-    private static func offlineBatchCandidates(_ songs: [Song]) -> [Song] {
+    static func offlineBatchCandidates(_ songs: [Song]) -> [Song] {
         songs.filteredPlayable().filter {
             $0.sourceID != AppleMusicLibraryIdentity.sourceID
         }
@@ -9451,12 +9451,12 @@ extension SourceManager {
     /// `activeOfflineSourceCacheSourceIDs` 是给 UI 看的「这个源正在跑整源
     /// 缓存」。替换期间会短暂有两轮并存, 所以按 run 计数: 旧 run 收尾时
     /// 不能把新 run 的进行中状态一起抹掉 (卡片会提前变回「可缓存」)。
-    private func beginOfflineSourceCacheRun(sourceID: String, runID: UUID) {
+    func beginOfflineSourceCacheRun(sourceID: String, runID: UUID) {
         offlineSourceCacheRunIDs[sourceID, default: []].insert(runID)
         activeOfflineSourceCacheSourceIDs.insert(sourceID)
     }
 
-    private func endOfflineSourceCacheRun(sourceID: String, runID: UUID) {
+    func endOfflineSourceCacheRun(sourceID: String, runID: UUID) {
         var runIDs = offlineSourceCacheRunIDs[sourceID] ?? []
         runIDs.remove(runID)
         if runIDs.isEmpty {
@@ -9600,7 +9600,7 @@ extension SourceManager {
 
     /// 批量里的一首: 普通失败按 `OfflineBatchRetryPolicy` 退避重试; 手机整个断网时
     /// 不算一次尝试, 等网络回来从断点接着下。
-    private func downloadOfflineBatchSong(
+    func downloadOfflineBatchSong(
         _ song: Song,
         pinIntent: OfflineDownloadPinIntent? = .manual,
         compactsAfterPin: Bool
@@ -9667,7 +9667,7 @@ extension SourceManager {
     /// 断网时停在这里等网络回来。有网立刻返回 `true`; 等满
     /// `OfflineBatchNetworkWaitPolicy.maximumWait` 或被取消返回 `false`。按轮询次数
     /// 计时而不是墙钟: App 被挂起的那段不算等过, 回到前台网络一恢复就接着下。
-    private func waitForReachableNetwork() async -> Bool {
+    func waitForReachableNetwork() async -> Bool {
         guard deviceIsOffline else { return true }
         plog("📶 Offline batch waiting for network")
         let interval = OfflineBatchNetworkWaitPolicy.pollInterval

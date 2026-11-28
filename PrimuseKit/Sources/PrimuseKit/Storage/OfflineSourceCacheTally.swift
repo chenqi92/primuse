@@ -23,6 +23,15 @@ public struct OfflineSourceCacheTally: Equatable, Sendable {
         unknownCount = sizes.filter { $0 <= 0 }.count
     }
 
+    /// 歌按页来的那一轮(整源缓存从曲库目录分页取,U11):一页一页并进来,与一次给全的 `init(sizes:)` 相同。
+    /// 只在开始前用(还没有处理过的歌)。
+    public mutating func include(sizes: some Sequence<Int64>) {
+        for size in sizes {
+            totalCount += 1
+            if size > 0 { knownBytes += size } else { unknownCount += 1 }
+        }
+    }
+
     public var handledCount: Int { completedCount + failedCount }
 
     public mutating func record(size: Int64, completed: Bool) {

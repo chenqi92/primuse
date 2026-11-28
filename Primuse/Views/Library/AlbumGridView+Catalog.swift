@@ -216,9 +216,12 @@ final class LibraryCatalogBrowseList<Query: LibraryListQuery, Key: Hashable & Se
     @ObservationIgnored private var pendingTask: Task<Void, Never>?
     @ObservationIgnored private var railCache: (generation: UInt64, offers: Bool, model: LibraryIndexRailModel?)?
     @ObservationIgnored private let pageSize: Int
+    /// 目录变了等多久再重查(要整表重排的列表放长一点:连着变的时候停下来才排一次)。
+    @ObservationIgnored private let debounce: Duration
 
-    init(pageSize: Int = 120) {
+    init(pageSize: Int = 120, debounce: Duration = .milliseconds(250)) {
         self.pageSize = pageSize
+        self.debounce = debounce
     }
 
     func update(_ next: Key, host: LibraryCatalogHost, query: @autoclosure () -> Query) {
@@ -227,7 +230,7 @@ final class LibraryCatalogBrowseList<Query: LibraryListQuery, Key: Hashable & Se
         pendingKey = next
         let model = LibraryListModel(
             query: query(), reader: host.reader, revisions: host.revisions,
-            pageSize: pageSize, prefetchDistance: pageSize
+            pageSize: pageSize, prefetchDistance: pageSize, debounce: debounce
         )
         pendingTask = Task { [weak self] in
             await model.reload()

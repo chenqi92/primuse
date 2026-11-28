@@ -167,15 +167,17 @@ struct CarPlayEditorCanvas: View {
             ForEach(libraryPreviewKinds, id: \.self) { kind in
                 Button { browseKind = kind } label: { menuRow(NSLocalizedString(kind.titleKey, comment: ""), symbol: kind.symbol) }
             }
-        case .songs: mediaRows(Array((catalog.entries[.song] ?? []).prefix(60)))
-        case .albums: mediaRows(Array((catalog.entries[.album] ?? []).prefix(60)).map { $0.configured(directly: false) })
+        case .songs: catalogRows(.songs) { Array((catalog.entries[.song] ?? []).prefix(60)) }
+        case .albums: catalogRows(.albums, map: { $0.configured(directly: false) }) { Array((catalog.entries[.album] ?? []).prefix(60)) }
         case .playlists: playlistRows
         case .radio: mediaRows(Array((catalog.entries[.radio] ?? []).prefix(60)))
         case .artists:
-            ForEach(catalog.artists.prefix(60)) { entry in
-                Button { artist = entry } label: { menuRow(entry.name, symbol: "music.mic") }
-            }
-            if catalog.artists.isEmpty { emptyContent }
+            if let artists = previewArtists {
+                ForEach(artists) { entry in
+                    Button { artist = entry } label: { menuRow(entry.name, symbol: "music.mic") }
+                }
+                if artists.isEmpty { emptyContent }
+            } else { previewLoading }
         case .folders:
             mediaRows((CarPlayFolderLibrary.shared.index?.sourceNodes ?? []).prefix(60).map { CarPlayEditorCatalog.Snapshot.folder($0).configured(directly: false) })
         case .search: searchRows
@@ -201,7 +203,9 @@ struct CarPlayEditorCanvas: View {
 
     /// The car's library menu, which lists spoken word and podcasts once there are some.
     private var libraryPreviewKinds: [CarPlayMainTab.Kind] {
-        let hasSpokenWord = !AppServices.shared.musicLibrary.spokenWordSongs.isEmpty
+        let library = AppServices.shared.musicLibrary
+        // 歌曲模型不在内存里时那份数组是空的:看启动时从目录补上、放掉时留着的那个标记(U11)。
+        let hasSpokenWord = library.isReady ? !library.spokenWordSongs.isEmpty : library.hasSpokenWordContent
         let hasPodcasts = !PodcastStore.shared.shows.isEmpty
         return [.folders, .playlists, .songs, .albums, .artists]
             + (hasSpokenWord ? [.spokenWord] : [])
@@ -234,8 +238,10 @@ struct CarPlayEditorCanvas: View {
     /// Book titles in the order the car lists them.
     @ViewBuilder private var spokenWordRows: some View {
         let library = AppServices.shared.musicLibrary
+        // 歌曲模型不在内存里时书架的歌从曲库目录取(与车机同一份,C2);还没取到时先空着。
         let books = SpokenWordBookGrouping.books(
-            from: library.spokenWordSongs.map { SpokenWordBookSupport.item(for: $0, store: .shared) }
+            from: (library.isReady ? library.spokenWordSongs : CarPlayCatalogLists.shared.shelfSongs(.books, in: library) ?? [])
+                .map { SpokenWordBookSupport.item(for: $0, store: .shared) }
         )
         let listed = SpokenWordCarPlayShelfPolicy.sections(
             from: books,
@@ -279,12 +285,13 @@ struct CarPlayEditorCanvas: View {
     }
 
     @ViewBuilder private func collectionRows(_ item: CarPlayHomeItem) -> some View {
-        let rows = detailItems(item)
-        if !rows.isEmpty {
-            Button { localPlayer = item; activate(item) } label: { menuRow(String(localized: "carplay_play_all"), symbol: "play.fill") }
-            Button { localPlayer = item; activate(item) } label: { menuRow(String(localized: "carplay_shuffle_all"), symbol: "shuffle") }
-        }
-        mediaRows(rows)
+        if let rows = detailItems(item) {
+            if !rows.isEmpty {
+                Button { localPlayer = item; activate(item) } label: { menuRow(String(localized: "carplay_play_all"), symbol: "play.fill") }
+                Button { localPlayer = item; activate(item) } label: { menuRow(String(localized: "carplay_shuffle_all"), symbol: "shuffle") }
+            }
+            mediaRows(rows)
+        } else { previewLoading }
     }
 
     private func clearNavigation() {
@@ -329,9 +336,11 @@ struct CarPlayEditorCanvas: View {
 
     @ViewBuilder private var searchRows: some View {
         if let searchQuery {
-            mediaRows(Array((catalog.entries[.song] ?? []).lazy.filter {
-                $0.title.localizedStandardContains(searchQuery) || ($0.subtitle?.localizedStandardContains(searchQuery) ?? false)
-            }.prefix(60)))
+            catalogRows(.search(searchQuery)) {
+                Array((catalog.entries[.song] ?? []).lazy.filter {
+                    $0.title.localizedStandardContains(searchQuery) || ($0.subtitle?.localizedStandardContains(searchQuery) ?? false)
+                }.prefix(60))
+            }
         } else {
             let queries = UserDefaults.standard.stringArray(forKey: CloudKVSKey.recentSearches) ?? []
             if queries.isEmpty { Text("carplay_search_no_results").font(.system(size: 16)).foregroundStyle(.secondary).padding(20) }
@@ -347,7 +356,9 @@ struct CarPlayEditorCanvas: View {
             ScrollView {
                 VStack(spacing: 10) {
                     if let artist {
-                        mediaRows(Array((catalog.artistSongs[artist.id] ?? []).lazy.compactMap { catalog.lookup[.song]?[$0] }.prefix(60)))
+                        catalogRows(.artistSongs(artist.id)) {
+                            Array((catalog.artistSongs[artist.id] ?? []).lazy.compactMap { catalog.lookup[.song]?[$0] }.prefix(60))
+                        }
                     } else if let browseKind { tabContents(CarPlayMainTab(kind: browseKind)) }
                 }.padding(12)
             }
@@ -497,19 +508,63 @@ struct CarPlayEditorCanvas: View {
         }
     }
 
-    private func detailItems(_ item: CarPlayHomeItem) -> [CarPlayHomeItem] {
+    /// nil:这一页的歌还在从曲库目录取(歌曲模型不在内存里时,U11)。
+    private func detailItems(_ item: CarPlayHomeItem) -> [CarPlayHomeItem]? {
         if case .folder(let id, _) = item.target {
             let folders = CarPlayFolderLibrary.shared.index
             let children = (folders?.children(of: id) ?? []).prefix(30).map { CarPlayEditorCatalog.Snapshot.folder($0).configured(directly: false) }
+            if let generation = catalog.catalogGeneration {
+                let ids = folders?.songIDs(in: id, scope: .direct) ?? []
+                guard let songs = previewLists.items(.folderSongs(ids), generation: generation, library: AppServices.shared.musicLibrary) else { return nil }
+                return children + songs
+            }
             let songs = (folders?.songIDs(in: id, scope: .direct) ?? []).lazy.compactMap { catalog.lookup[.song]?[$0] }.prefix(30)
             return children + songs
         }
-        return catalog.detail(for: item)
+        return collectionDetail(item)
+    }
+
+    /// 歌单、专辑那一页的歌(同 `Snapshot.detail(for:)`);从目录取的投影里没有,从目录取,还没有时 nil。
+    private func collectionDetail(_ item: CarPlayHomeItem) -> [CarPlayHomeItem]? {
+        guard let generation = catalog.catalogGeneration else { return catalog.detail(for: item) }
+        let request: CarPlayEditorPreviewLists.Request
+        switch item.target {
+        case .playlist(let id, _): request = .playlistSongs(id, members: catalog.memberships[id] ?? [])
+        case .album(let id, _): request = .albumSongs(id)
+        default: return []
+        }
+        return previewLists.items(request, generation: generation, library: AppServices.shared.musicLibrary)
+    }
+
+    private var previewLists: CarPlayEditorPreviewLists { .shared }
+
+    /// 「艺人」分页的前 60 位:模型在内存里时照旧读投影,从目录取的投影里没有,从目录取。
+    private var previewArtists: [Artist]? {
+        guard let generation = catalog.catalogGeneration else { return Array(catalog.artists.prefix(60)) }
+        return previewLists.artists(generation: generation, library: AppServices.shared.musicLibrary)
+    }
+
+    /// 模型在内存里时照旧读投影(`loaded`);从目录取的投影里没有整库的歌、专辑,这一份从目录取,还没有时转圈,不说「没有内容」。
+    @ViewBuilder private func catalogRows(
+        _ request: CarPlayEditorPreviewLists.Request, map: (CarPlayHomeItem) -> CarPlayHomeItem = { $0 },
+        loaded: () -> [CarPlayHomeItem]
+    ) -> some View {
+        if let generation = catalog.catalogGeneration {
+            if let items = previewLists.items(request, generation: generation, library: AppServices.shared.musicLibrary) {
+                mediaRows(items.map(map))
+            } else { previewLoading }
+        } else {
+            mediaRows(loaded().map(map))
+        }
+    }
+
+    private var previewLoading: some View {
+        ProgressView().frame(maxWidth: .infinity).padding(24)
     }
 
     private func displayedItem(_ item: CarPlayHomeItem?) -> CarPlayHomeItem {
         if let item {
-            if let first = catalog.detail(for: item).first { return first }
+            if let first = collectionDetail(item)?.first { return first }
             return item
         }
         return CarPlayHomeItem(id: "empty", title: String(localized: "carplay_nothing_playing"), symbol: "music.note", target: .nowPlaying)

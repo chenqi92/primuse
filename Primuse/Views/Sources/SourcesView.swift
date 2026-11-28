@@ -39,7 +39,7 @@ private struct SourceLocalImportAlert: Identifiable {
 private struct SourceCacheRequest: Identifiable {
     let id = UUID()
     let source: MusicSource
-    let songs: [Song]
+    let songs: SourceCacheSongs
     let estimate: SourceCacheEstimate
 }
 
@@ -47,7 +47,7 @@ private struct SourceCacheRun: Identifiable {
     let id = UUID()
     let sourceID: String
     let sourceName: String
-    let songs: [Song]
+    let songs: SourceCacheSongs
     let estimate: SourceCacheEstimate
 }
 
@@ -1080,7 +1080,7 @@ struct SourcesContentView: View {
         // 卡片主体刻意不读 `scanStates`, 也不读整库引用 —— 这两样在扫描期间每秒
         // 都在变, 读一下就意味着整张卡片(连同长按菜单和滑动操作)跟着重建。真正
         // 跟着动的几小块各自向下订阅, 整源歌曲清单等到按下去那一刻再取。
-        let hasPlayableSongs = library.sourceIDsWithPlayableSongs.contains(source.id)
+        let hasPlayableSongs = SourceCachePlayableSources.shared.hasPlayableSongs(source.id, library: library)
         let cachePresentation = SourceCachePresentationPolicy.resolve(
             sourceID: source.id,
             preparingSourceID: preparingCacheSourceID,
@@ -1943,11 +1943,11 @@ struct SourcesContentView: View {
         sourceStore.sources.filter { !optimisticallyHiddenIDs.contains($0.id) }
     }
 
-    private func playableSongs(for source: MusicSource) -> [Song] {
-        library.playableSongs(forSourceID: source.id)
+    private func playableSongs(for source: MusicSource) -> SourceCacheSongs {
+        SourceCacheSongs.forSource(source.id, library: library)
     }
 
-    private func presentCacheConfirmation(for source: MusicSource, songs: [Song]) {
+    private func presentCacheConfirmation(for source: MusicSource, songs: SourceCacheSongs) {
         if let trustTarget = explicitHTTPTrustTarget(for: source),
            !SSLTrustStore.shared.allowsInsecureHTTP(domain: trustTarget) {
             Task { @MainActor in
@@ -1962,15 +1962,13 @@ struct SourcesContentView: View {
         preparingCacheSourceID = source.id
         cachePreparationTask = Task { @MainActor in
             // 在后台成批探测,结果不往逐首状态表里留(原来为整源每首留一份状态与歌曲副本)。
-            let estimate = await sourceManager.offlineSourceCacheEstimate(for: songs)
+            let prepared = await songs.prepared(library: library, sourceManager: sourceManager)
             guard !Task.isCancelled, preparingCacheSourceID == source.id else { return }
             preparingCacheSourceID = nil
             cachePreparationTask = nil
-            sourceAlert = .confirm(SourceCacheRequest(
-                source: source,
-                songs: songs,
-                estimate: estimate
-            ))
+            // 模型不在内存里而目录答不出(nil):不弹确认框,什么都不下。
+            guard let prepared else { return }
+            sourceAlert = .confirm(SourceCacheRequest(source: source, songs: prepared.songs, estimate: prepared.estimate))
         }
     }
 
@@ -2049,10 +2047,10 @@ struct SourcesContentView: View {
         activeCacheRun = run
 
         Task { @MainActor in
-            let result = await sourceManager.downloadSourceForOffline(
+            let result = await request.songs.download(
                 sourceID: request.source.id,
                 sourceName: request.source.name,
-                songs: request.songs
+                sourceManager: sourceManager
             )
             guard activeCacheRun?.id == run.id else { return }
             activeCacheRun = nil

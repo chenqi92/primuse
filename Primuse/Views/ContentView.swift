@@ -994,7 +994,7 @@ private struct MinimalNavigationDetailTransitionReporter: UIViewControllerRepres
 /// (rawValueTab 暴露 0/1/2/3 给 `selectedTab` mirror),Library 还细分到
 /// 子列表 (.libraryAlbums / .librarySongs 等) 直接路由 detail,少一层
 /// 点击。
-private enum SidebarItem: String, Hashable, Identifiable, CaseIterable {
+enum SidebarItem: String, Hashable, Identifiable, CaseIterable {
     case home
     case library
     case libraryRecommendations
@@ -2145,37 +2145,37 @@ struct ContentView: View {
         case .library:
             LibraryView(deepLink: $libraryDeepLink)
         case .libraryRecommendations:
-            librarySubpane(title: "library_recommendations_title") {
+            librarySubpane(item, title: "library_recommendations_title") {
                 AIRecommendationLibraryView()
             }
         case .libraryFavorites:
             LibraryView(rootSection: .favorites)
         case .libraryFolders:
-            librarySubpane(title: "library_browse_folder", startupSection: .folders) { HomeFolderManagementView() }
+            librarySubpane(item, title: "library_browse_folder") { HomeFolderManagementView() }
         case .libraryStatistics:
-            librarySubpane(title: "stats_title", startupSection: .statistics) { ListeningStatsScreen() }
+            librarySubpane(item, title: "stats_title") { ListeningStatsScreen() }
         case .librarySongs:
-            librarySubpane(title: "tab_songs", startupSection: .songs) { SongListView() }
+            librarySubpane(item, title: "tab_songs") { SongListView() }
         case .librarySpokenWord:
-            librarySubpane(title: "tab_spoken_word", startupSection: .spokenWord) { SpokenWordLibraryView() }
+            librarySubpane(item, title: "tab_spoken_word") { SpokenWordLibraryView() }
         case .libraryAlbums:
-            librarySubpane(title: "tab_albums", startupSection: .albums) { AlbumGridView() }
+            librarySubpane(item, title: "tab_albums") { AlbumGridView() }
         case .libraryArtists:
-            librarySubpane(title: "tab_artists", startupSection: .artists) { ArtistListView() }
+            librarySubpane(item, title: "tab_artists") { ArtistListView() }
         case .libraryGenres:
-            librarySubpane(title: "tab_genres", startupSection: .genres) { GenreLibraryView() }
+            librarySubpane(item, title: "tab_genres") { GenreLibraryView() }
         case .libraryPlaylists:
-            librarySubpane(title: "tab_playlists", startupSection: .playlists) { PlaylistListView() }
+            librarySubpane(item, title: "tab_playlists") { PlaylistListView() }
         case .libraryRadio:
-            librarySubpane(title: "radio_title", startupSection: .radio) { RadioStationsView() }
+            librarySubpane(item, title: "radio_title") { RadioStationsView() }
         case .libraryReleaseDate:
-            librarySubpane(title: "library_release_date_title", startupSection: .releaseDate) { ReleaseDatePage() }
+            librarySubpane(item, title: "library_release_date_title") { ReleaseDatePage() }
         case .libraryPodcasts:
-            librarySubpane(title: "listening_space_podcast", startupSection: .podcasts) { PodcastLibraryView() }
+            librarySubpane(item, title: "listening_space_podcast") { PodcastLibraryView() }
         case .libraryAmbient:
-            librarySubpane(title: "listening_space_ambient", startupSection: .ambient) { AmbientSoundsView() }
+            librarySubpane(item, title: "listening_space_ambient") { AmbientSoundsView() }
         case .libraryMusicVideos:
-            librarySubpane(title: "library_music_videos_title") { MusicVideoLibraryView() }
+            librarySubpane(item, title: "library_music_videos_title") { MusicVideoLibraryView() }
         case .search:
             SearchView(searchText: $searchText, scope: $searchScope,
                        activatesSearchField: $searchFieldActivationRequested,
@@ -2187,12 +2187,12 @@ struct ContentView: View {
 
     @ViewBuilder
     private func librarySubpane<Content: View>(
+        _ item: SidebarItem,
         title: LocalizedStringKey,
-        startupSection: LibrarySection? = nil,
         @ViewBuilder _ content: @escaping () -> Content
     ) -> some View {
         NavigationStack {
-            LibraryReadyContent(startupSection: startupSection, content: content)
+            LibraryReadyContent(startupSection: item.librarySubpaneSection, content: content)
                 .navigationTitle(title)
                 .navigationDestination(for: Album.self) {
                     AlbumDetailView(album: $0)

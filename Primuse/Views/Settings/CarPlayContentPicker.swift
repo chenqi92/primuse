@@ -14,6 +14,8 @@ struct CarPlayContentPicker: View {
     @State private var folderID: LibraryFolderNodeID?
     @State private var folders = CarPlayFolderLibrary.shared
     @State private var owner = UUID()
+    /// 歌曲模型不在内存里时的歌、专辑候选(曲库目录,分页,U11)。
+    @State private var catalogList = CarPlayPickerCatalogList(debounce: .seconds(1))
 
     init(catalog: CarPlayEditorCatalog, initialKind: CarPlayLayoutItem.Kind = .playlist, allowedKinds: [CarPlayLayoutItem.Kind] = CarPlayLayoutItem.Kind.allCases, add: @escaping (CarPlayLayoutItem) -> Bool) {
         self.catalog = catalog
@@ -49,15 +51,19 @@ struct CarPlayContentPicker: View {
                         }
                     }
                     Section {
-                        ForEach(results) { item in row(item) }
-                        if results.isEmpty {
-                            if isLoading {
-                                ProgressView().frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 20)
-                            } else {
-                                Text("carplay_no_content")
-                                    .foregroundStyle(.secondary)
-                                    .frame(maxWidth: .infinity, alignment: .center)
-                                    .padding(.vertical, 20)
+                        if let catalogKey {
+                            catalogRows(catalogKey)
+                        } else {
+                            ForEach(results) { item in row(item) }
+                            if results.isEmpty {
+                                if isLoading {
+                                    ProgressView().frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 20)
+                                } else {
+                                    Text("carplay_no_content")
+                                        .foregroundStyle(.secondary)
+                                        .frame(maxWidth: .infinity, alignment: .center)
+                                        .padding(.vertical, 20)
+                                }
                             }
                         }
                     }
@@ -76,6 +82,8 @@ struct CarPlayContentPicker: View {
             }
         }
         .task(id: requestID) { await search() }
+        // 首页投影换了代(目录变了、又能读了)也再问一次;同一组条件列表自己跟着目录变。
+        .task(id: "\(String(describing: catalogKey)):\(catalog.revision)") { await updateCatalogList() }
         .onChange(of: kind) { query = ""; folderID = nil; updateFolderAccess() }
         .onAppear { updateFolderAccess() }
         .onDisappear { folders.release(owner) }
@@ -152,6 +160,47 @@ struct CarPlayContentPicker: View {
         let values = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
         guard !Task.isCancelled else { return }
         results = values
+    }
+
+    /// 歌曲模型不在内存里(这份首页投影是从曲库目录取的)时,歌与专辑的候选从目录分页列(先后、查找与投影里的相同);
+    /// 其余几种与以前一样。
+    private var catalogKey: CarPlayPickerCatalogKey? {
+        guard catalog.snapshot.catalogGeneration != nil, kind == .song || kind == .album else { return nil }
+        return CarPlayPickerCatalogKey(kind: kind, query: query.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private func updateCatalogList() async {
+        guard let key = catalogKey else {
+            catalogList.reset()
+            return
+        }
+        if !key.query.isEmpty {
+            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+        }
+        guard let host = AppServices.shared.musicLibrary.catalogHost, host.revisions.isReadable else { return }
+        catalogList.update(key, host: host, query: CarPlayPickerCatalogQuery(kind: key.kind, query: key.query))
+    }
+
+    /// 换了查找词先留着上一份,新的取好再换;还没有答案、目录答不出时摆转圈,不说「没有内容」。
+    @ViewBuilder
+    private func catalogRows(_ key: CarPlayPickerCatalogKey) -> some View {
+        if let model = catalogList.model, catalogList.key?.kind == key.kind {
+            ForEach(0..<model.count, id: \.self) { index in
+                if let item = model.item(at: index) {
+                    row(item)
+                } else {
+                    Color.clear.frame(height: 36)
+                }
+            }
+            if model.count == 0, catalogList.key == key {
+                Text("carplay_no_content")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 20)
+            }
+        } else {
+            ProgressView().frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 20)
+        }
     }
 
     private func row(_ item: CarPlayLayoutItem) -> some View {

@@ -599,55 +599,6 @@ private struct FavoriteCollectionEditorRow: Identifiable {
     var id: String { pin.id }
 }
 
-/// 一次整库筛选的产物。这部分放到后台算完再整体交给视图；已收藏的那几条则在
-/// 主线程同步解析（都是 O(1) 查找），勾选后立刻出现，不用等后台那一轮。
-private struct FavoriteCollectionEditorContent: Sendable {
-    var albums: [Album] = []
-    var artists: [Artist] = []
-    var playlists: [Playlist] = []
-    var playlistSongCounts: [String: Int] = [:]
-}
-
-/// 整库筛选的实际工作。写成文件作用域的自由函数，明确不带任何 actor 隔离，
-/// 可以直接在后台任务里跑。
-private func buildFavoriteCollectionEditorContent(
-    pins: [QuickAccessPinReference],
-    albums: [Album],
-    artists: [Artist],
-    playlists: [Playlist],
-    playlistSongCounts: [String: Int],
-    query: String
-) -> FavoriteCollectionEditorContent {
-    let pinnedAlbumIDs = Set(pins.lazy.filter { $0.kind == .album }.map(\.itemID))
-    let pinnedArtistIDs = Set(pins.lazy.filter { $0.kind == .artist }.map(\.itemID))
-    let pinnedPlaylistIDs = Set(pins.lazy.filter { $0.kind == .playlist }.map(\.itemID))
-
-    return FavoriteCollectionEditorContent(
-        albums: QuickAccessCandidatePolicy.filtered(
-            albums,
-            id: \.id,
-            pinnedIDs: pinnedAlbumIDs,
-            query: query,
-            searchFields: { [$0.title, $0.artistName] }
-        ),
-        artists: QuickAccessCandidatePolicy.filtered(
-            artists,
-            id: \.id,
-            pinnedIDs: pinnedArtistIDs,
-            query: query,
-            searchFields: { [$0.name] }
-        ),
-        playlists: QuickAccessCandidatePolicy.filtered(
-            playlists,
-            id: \.id,
-            pinnedIDs: pinnedPlaylistIDs,
-            query: query,
-            searchFields: { [$0.name] }
-        ),
-        playlistSongCounts: playlistSongCounts
-    )
-}
-
 /// 「编辑收藏」：拖动排序、取消收藏，再从资料库里挑歌单、专辑、艺人加进来。
 /// 目录在目录页里收藏，这里只排序和取消。
 struct FavoriteCollectionEditor: View {
@@ -661,6 +612,8 @@ struct FavoriteCollectionEditor: View {
     @State private var selection = Selection()
     @State private var content = FavoriteCollectionEditorContent()
     @State private var isBuilding = false
+    /// 歌曲模型不在内存里时专辑、艺人候选从曲库目录分页列(U11)。
+    @State private var catalogCandidates = FavoriteCatalogCandidates()
 
     private struct Selection {
         var key: String?
@@ -745,7 +698,7 @@ struct FavoriteCollectionEditor: View {
                     }
                 }
 
-                if isBuilding {
+                if isBuilding || (!library.isReady && catalogCandidates.isPending) {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
                         Text("library_quick_access_loading").foregroundStyle(.secondary)
@@ -767,31 +720,31 @@ struct FavoriteCollectionEditor: View {
                     }
                 }
 
-                if !content.albums.isEmpty {
-                    Section("tab_albums") {
-                        ForEach(content.albums) { album in
-                            pinButton(QuickAccessPinReference(kind: .album, itemID: album.id)) {
-                                AlbumArtworkView(album: album, size: 42, cornerRadius: 7)
-                            } title: {
-                                Text(album.title)
-                            } subtitle: {
-                                Text(album.artistName ?? String(localized: "unknown_artist"))
+                if !library.isReady, let albums = catalogCandidates.albums.model {
+                    if albums.count > 0 {
+                        Section("tab_albums") {
+                            ForEach(0..<albums.count, id: \.self) { index in
+                                if case .album(let album)? = albums.item(at: index) { albumCandidate(album) }
                             }
                         }
                     }
+                } else if !content.albums.isEmpty {
+                    Section("tab_albums") {
+                        ForEach(content.albums) { album in albumCandidate(album) }
+                    }
                 }
 
-                if !content.artists.isEmpty {
-                    Section("tab_artists") {
-                        ForEach(content.artists) { artist in
-                            pinButton(QuickAccessPinReference(kind: .artist, itemID: artist.id)) {
-                                ArtistArtworkView(artist: artist, size: 42, cornerRadius: 21)
-                            } title: {
-                                Text(artist.name)
-                            } subtitle: {
-                                Text(verbatim: LibraryCountText.albums(artist.albumCount))
+                if !library.isReady, let artists = catalogCandidates.artists.model {
+                    if artists.count > 0 {
+                        Section("tab_artists") {
+                            ForEach(0..<artists.count, id: \.self) { index in
+                                if case .artist(let artist)? = artists.item(at: index) { artistCandidate(artist) }
                             }
                         }
+                    }
+                } else if !content.artists.isEmpty {
+                    Section("tab_artists") {
+                        ForEach(content.artists) { artist in artistCandidate(artist) }
                     }
                 }
             }
@@ -838,19 +791,22 @@ struct FavoriteCollectionEditor: View {
         .task(id: rebuildKey) {
             await rebuildContent()
         }
-        .songModelPage()
+        // 目录答得了时候选从目录列,不为它占用模型;答不了时照旧占用,装回来再列(U8b)。
+        .songModelPage(needsArrays: !catalogCandidates.answers(library))
     }
 
     /// 整库筛选。专辑与艺术家来自资料库已经排好序的集合，歌单来自用户排定的
     /// 顺序 —— 这里一律保持原顺序，既省掉一次 localizedCompare 全表排序，也不会
     /// 把用户排好的歌单顺序又打乱一次。
     private func rebuildContent() async {
-        // U8b:候选要整份专辑、艺人。模型不在内存里时这一页替自己占用(`.songModelPage`),装回来再列,先显示加载。
-        guard library.isReady else { isBuilding = true; return }
+        // U8b:候选要整份专辑、艺人。模型不在内存里时从曲库目录分页列(U11,歌单照旧在这里筛);目录答不了时这一页
+        // 替自己占用(`.songModelPage`),装回来再列,先显示加载。
+        let fromTheCatalog = catalogCandidates.update(pins: selection.pins, query: searchText, library: library)
+        guard library.isReady || fromTheCatalog else { isBuilding = true; return }
         let query = searchText
         let currentPins = selection.pins
-        let albumsSnapshot = library.visibleAlbums
-        let artistsSnapshot = library.visibleArtists
+        let albumsSnapshot = fromTheCatalog ? [] : library.visibleAlbums
+        let artistsSnapshot = fromTheCatalog ? [] : library.visibleArtists
         let liked = FavoriteCollectionResolver.likedSongsPlaylist(in: library)
         let playlistsSnapshot = [liked] + library.playlists.filter {
             $0.id != MusicLibrary.likedSongsPlaylistID
@@ -911,6 +867,26 @@ struct FavoriteCollectionEditor: View {
                     Text(FavoriteCollectionResolver.subtitle(entry, library: library))
                 }
             }
+        }
+    }
+
+    private func albumCandidate(_ album: Album) -> some View {
+        pinButton(QuickAccessPinReference(kind: .album, itemID: album.id)) {
+            AlbumArtworkView(album: album, size: 42, cornerRadius: 7)
+        } title: {
+            Text(album.title)
+        } subtitle: {
+            Text(album.artistName ?? String(localized: "unknown_artist"))
+        }
+    }
+
+    private func artistCandidate(_ artist: Artist) -> some View {
+        pinButton(QuickAccessPinReference(kind: .artist, itemID: artist.id)) {
+            ArtistArtworkView(artist: artist, size: 42, cornerRadius: 21)
+        } title: {
+            Text(artist.name)
+        } subtitle: {
+            Text(verbatim: LibraryCountText.albums(artist.albumCount))
         }
     }
 

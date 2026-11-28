@@ -80,9 +80,26 @@ final class SongModelPageHoldTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(LibraryReadyContent<EmptyView>.readiness(for: .playlists), .catalog, "U9b, as Mac's .section(.playlists)")
         XCTAssertEqual(MacPageKind.section(.playlists).readiness, LibraryReadyContent<EmptyView>.readiness(for: .playlists))
         XCTAssertEqual(LibraryReadyContent<EmptyView>.readiness(for: .releaseDate), .catalog, "U10")
+        XCTAssertEqual(LibraryReadyContent<EmptyView>.readiness(for: .musicVideos), .catalog, "U8b")
         XCTAssertEqual(LibraryReadyContent<EmptyView>.readiness(for: .recommendations), .legacy)
         XCTAssertEqual(LibraryReadyContent<EmptyView>.readiness(for: nil), .legacy)
     }
+
+    #if os(iOS)
+    /// iPad 侧栏的资料库子页与 iPhone 上同一分类同一条显示规则(U11:MV 子页以前没给分类,在 iPad 上是 `.legacy`)。
+    func testIPadLibrarySubpanesFollowTheirSectionsReadiness() {
+        for section in LibrarySection.allCases where section != .favorites {
+            let item = SidebarItem.libraryChild(for: section)
+            XCTAssertEqual(
+                LibraryReadyContent<EmptyView>.readiness(for: item.librarySubpaneSection),
+                LibraryReadyContent<EmptyView>.readiness(for: section), "\(section)"
+            )
+            if section != .recommendations { XCTAssertEqual(item.librarySubpaneSection, section, "\(section)") }
+        }
+        XCTAssertEqual(LibraryReadyContent<EmptyView>.readiness(for: SidebarItem.libraryMusicVideos.librarySubpaneSection), .catalog)
+        XCTAssertEqual(MacPageKind.section(.musicVideos).readiness, .catalog, "the same page on the Mac")
+    }
+    #endif
 
     /// 计数(S2):模型在内存里时与数组的数相同;放掉之后目录计数还没读到时是 nil(不知道,不是 0),
     /// 读到之后是目录的数,与数组的相同;都不读整库数组、不装模型。

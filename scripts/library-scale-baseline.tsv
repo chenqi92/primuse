@@ -107,8 +107,6 @@ legacy-library-api	Primuse/Views/Sources/SourceDetailViews.swift	1
 legacy-library-api	Primuse/Views/Sources/SourceFileDetailSheet.swift	1
 legacy-library-api	Primuse/Views/Sources/SourceFilesView.swift	2
 legacy-library-api	Primuse/Views/Sources/SourceFolderActions.swift	1
-legacy-library-api	Primuse/Views/Sources/SourceStorageSection.swift	1
-legacy-library-api	Primuse/Views/Sources/SourcesView.swift	1
 legacy-library-api	Primuse/Views/Sources/WiFiTransferLibraryPicker.swift	1
 legacy-library-api	Primuse/Views/Sources/WiFiTransferView.swift	3
 legacy-library-api	PrimuseKit/Sources/PrimuseKit/Catalog/LibraryGroupingReference.swift	3
@@ -204,7 +202,6 @@ library-array-property	Primuse/Views/Settings/OfflineDownloadsView.swift	1
 library-array-property	Primuse/Views/Settings/PlaylistImportView.swift	4
 library-array-property	Primuse/Views/Sources/SourceFileDetailSheet.swift	2
 library-array-property	Primuse/Views/Sources/SourceFilesView.swift	1
-library-array-property	Primuse/Views/Sources/SourcesView.swift	2
 library-array-property	PrimuseKit/Sources/PrimuseKit/Catalog/LibraryCatalogImporter.swift	1
 library-array-property	PrimuseKit/Sources/PrimuseKit/Integrations/SiriMediaSearchResolver.swift	2
 library-array-property	PrimuseKit/Sources/PrimuseKit/Library/LibraryIndexMaintenancePolicy.swift	2

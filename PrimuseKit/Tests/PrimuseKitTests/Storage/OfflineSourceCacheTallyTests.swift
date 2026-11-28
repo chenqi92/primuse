@@ -46,4 +46,18 @@ struct OfflineSourceCacheTallyTests {
         #expect(tally.wasCancelled)
         #expect(OfflineSourceCacheTally(sizes: []).fraction(inFlightBytes: 0) == nil)
     }
+
+    @Test("Sizes included page by page equal the whole list at once", arguments: [1, 2, 3, 7, 50])
+    func pagedInclude(pageSize: Int) {
+        var generator = SystemRandomNumberGenerator()
+        let sizes: [Int64] = (0..<37).map { index in
+            index % 5 == 0 ? 0 : (index % 7 == 0 ? -1 : Int64.random(in: 1...9_000_000, using: &generator))
+        }
+        var paged = OfflineSourceCacheTally(sizes: [])
+        for start in stride(from: 0, to: sizes.count, by: pageSize) {
+            paged.include(sizes: sizes[start..<min(sizes.count, start + pageSize)])
+        }
+        #expect(paged == OfflineSourceCacheTally(sizes: sizes))
+        #expect(paged.unknownCount == sizes.filter { $0 <= 0 }.count)
+    }
 }

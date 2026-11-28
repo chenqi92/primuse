@@ -66,6 +66,8 @@ extension CarPlayEditorCatalog {
         var searchItems: [CarPlayLayoutItem.Kind: [CarPlayLayoutItem]] = [:]
         /// 「为你推荐」本机挑出的那几首(智能排序之前的先后):模型放掉之后首页按它与新的智能排序重排(C2)。
         var forYouLocalIDs: [String] = []
+        /// 从曲库目录取的那份是第几份(模型在内存里投影的为 nil):编辑器的整库清单按它从目录取、换答案(U11)。
+        var catalogGeneration: Int?
 
         func resolve(_ item: CarPlayLayoutItem, directly: Bool) -> CarPlayHomeItem {
             if item.kind == .nowPlaying {
@@ -545,7 +547,7 @@ extension CarPlayEditorCatalog {
             self.isLoading = false
             guard let result else { return }
             self.answered = true
-            self.snapshot = result
+            self.snapshot = result.fromTheCatalog(self.revision &+ 1)
             self.cachedVersion = sourceVersion
             self.revision &+= 1
             self.projectionCount &+= 1
