@@ -633,7 +633,7 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
     /// 被放掉的库上各做一遍:交给 `persistSongChanges` 的改动相同(同样的行、同样的先后、同样的派生字段),
     /// 做完之后两边旧库与目录里的行也相同。库里有停用的源、本机移除的歌、删过的歌(墓碑)、一次已经落定的改名,
     /// 和一次还在路上的改名(内存里改完了,旧库与目录都还没写到,只在待写登记里 —— 放掉模型之后按 id 读写
-    /// 都得经登记认出新 id、不认旧 id)。分组输入变了的替换不走这条路,照旧排队等模型。
+    /// 都得经登记认出新 id、不认旧 id)。分组输入变了的替换(S7b)也按 id 落地,与装着的库相同。
     func testRowWritesWithoutTheSongModelMatchTheLoadedLibrary() async throws {
         // 第二个库的目录放在测试目录里面:收尾时先停下两个库的目录,再一起删。
         let loadedDirectory = directory.appendingPathComponent("loaded", isDirectory: true)
@@ -726,23 +726,32 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(dropped.storedSong(id: lateRenamedID)?.bitRate, 777)
         XCTAssertNil(dropped.storedSong(id: songs[8].id), "a row removed from this device is not written back")
 
-        // 分组输入变了(改标题):要按目录判专辑艺人、整库重新分组,等模型。之后同一行的技术性替换也跟着排队,
-        // 不能越过排在前面的那一次。
+        // 分组输入变了(改标题):S7b 起也不等模型 —— 按目录兄弟算专辑艺人、按 id 落地,与装着的库交的相同;之后同一行的
+        // 技术性替换同样按 id 写。先等目录认下前面那次改名(路上有改 id 时这条路答不了,照旧排队)。
+        let droppedHost = try XCTUnwrap(dropped.catalogHost)
+        let renameSettled = await droppedHost.pendingWrites.waitUntilAcknowledged(through: droppedHost.pendingWrites.lastSequence, timeout: .seconds(20))
+        XCTAssertTrue(renameSettled, "the rename in flight settled")
         let queued = dropped.deferredMutationCountForTesting
-        var retitled = try XCTUnwrap(dropped.storedSong(id: songs[4].id))
-        retitled.title = "Needs the model"
-        dropped.replaceSong(retitled)
-        var timedAgain = try XCTUnwrap(dropped.storedSong(id: songs[4].id))
-        XCTAssertEqual(timedAgain.title, "Needs the model")
-        timedAgain.duration = 555
-        dropped.replaceSong(timedAgain)
-        XCTAssertEqual(dropped.persistedSongChangeSetsForTesting?.count, loadedSets.count)
-        XCTAssertEqual(dropped.deferredMutationCountForTesting, queued + 2)
-        // 排了队的字段改动在范围查询里也看得到,与按 id 读到的同一行一致。这一首自成一张专辑(同目录三首署名各不
-        // 相同,推断不出专辑艺人),所以再读一张没有排队改动的专辑:范围查询给的每一行都与按 id 读到的相同。
-        let queuedAlbumID = try XCTUnwrap(timedAgain.albumID)
+        var regroupedSets: [[LibraryPersistedSongChangeSet]] = []
+        for library in [loaded, dropped] {
+            library.persistedSongChangeSetsForTesting = []
+            var retitled = try XCTUnwrap(library.storedSong(id: songs[4].id))
+            retitled.title = "Without the model"
+            library.replaceSong(retitled)
+            var timedAgain = try XCTUnwrap(library.storedSong(id: songs[4].id))
+            XCTAssertEqual(timedAgain.title, "Without the model")
+            timedAgain.duration = 555
+            library.replaceSong(timedAgain)
+            regroupedSets.append(library.persistedSongChangeSetsForTesting ?? [])
+        }
+        XCTAssertEqual(dropped.deferredMutationCountForTesting, queued, "nothing queued")
+        XCTAssertEqual(regroupedSets.map(\.count), [2, 2])
+        for (actual, expected) in zip(regroupedSets[1], regroupedSets[0]) { assertSameSongs(actual.upserts, expected.upserts, "regrouped row") }
+        // 刚按 id 写的那一行在范围查询里也看得到,与按 id 读到的同一行一致。这一首自成一张专辑(同目录三首署名各不
+        // 相同,推断不出专辑艺人),所以再读一张没有改动的专辑:范围查询给的每一行都与按 id 读到的相同。
+        let queuedAlbumID = try XCTUnwrap(dropped.storedSong(id: songs[4].id)?.albumID)
         let albumRows = dropped.songs(forAlbum: queuedAlbumID)
-        XCTAssertEqual(albumRows.first { $0.id == songs[4].id }?.title, "Needs the model")
+        XCTAssertEqual(albumRows.first { $0.id == songs[4].id }?.title, "Without the model")
         XCTAssertEqual(albumRows.first { $0.id == songs[4].id }?.duration, 555)
         let untouchedAlbumID = try XCTUnwrap(dropped.storedSong(id: songs[0].id)?.albumID)
         let untouchedRows = dropped.songs(forAlbum: untouchedAlbumID)
@@ -753,7 +762,6 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
 
         // 两边旧库与目录里的行相同。
         await loaded.waitForCatalogMirror()
-        let droppedHost = try XCTUnwrap(dropped.catalogHost)
         let acknowledged = await droppedHost.pendingWrites.waitUntilAcknowledged(
             through: droppedHost.pendingWrites.lastSequence, timeout: .seconds(20)
         )
@@ -773,7 +781,7 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(droppedCatalog.first { $0.id == songs[2].id }?.duration, 321)
         XCTAssertEqual(droppedCatalog.first { $0.id == lateRenamedID }?.lyricsText, "renamed a moment ago")
         XCTAssertNil(droppedCatalog.first { $0.id == songs[6].id })
-        XCTAssertEqual(droppedCatalog.first { $0.id == songs[4].id }?.title, songs[4].title, "the queued replacement is not written")
+        XCTAssertEqual(droppedCatalog.first { $0.id == songs[4].id }?.title, "Without the model", "the regrouping replacement is written by id")
     }
 
     /// 模型不在内存里时,要数组的写(这里用整库换 id)照旧排队;排在它们后面到的行写、小状态的写也跟着排队,
@@ -2362,10 +2370,11 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
         XCTAssertFalse(library.storedSongs(forPlaylist: everything.id).contains { $0.id == songs[3].id })
         XCTAssertEqual(library.songForSynchronization(id: songs[3].id)?.id, songs[3].id)
 
-        // 这个状态下突变照旧排队,不写:待写登记里什么都没有,目录里的行没动。排队的整行替换按字段记着,
-        // 这期间按 id 再读,读得到(调用方读回自己刚交的改动)。
+        // 这个状态下要等模型的突变(这里是挪了文件的整行替换;S7b 起改分组的已经按 id 落地)照旧排队,不写:待写登记里
+        // 什么都没有,目录里的行没动。排队的整行替换按字段记着,这期间按 id 再读,读得到(调用方读回自己刚交的改动)。
         var edited = songs[0]
         edited.title = "queued while not loaded"
+        edited.filePath += ".moved"
         library.replaceSong(edited)
         XCTAssertEqual(host.pendingWrites.pendingCount, 0)
         XCTAssertEqual(try XCTUnwrap(host.mirror.readableCatalog).song(id: songs[0].id)?.title, songs[0].title)
@@ -4083,11 +4092,11 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
             _ = try library.removeSongsFromThisDevice([songs[15]])
         }))
         steps.append(("enable the other source", false, { library in library.updateDisabledSourceIDs([]) }))
-        // S7a 起只合并的一批按 id 当场落地,不等模型;要剪枝的那一批(下面「一个源扫完」)照旧等。
+        // S7a 起只合并的一批按 id 当场落地,不等模型;要剪枝的那一批(下面「一个源扫完」)照旧等。S7b 起改分组的整行替换也不等。
         steps.append(("add songs", false, { library in
             library.addSongs([addedSong], affectedSourceIDs: [Self.sourceA], notifyRemovals: false, pruneMissingSongs: false)
         }))
-        steps.append(("regrouping edit", true, { library in
+        steps.append(("regrouping edit", false, { library in
             var edited = try XCTUnwrap(library.storedSong(id: songs[5].id))
             edited.albumTitle = "Mixtape Deluxe"
             library.replaceSong(edited)

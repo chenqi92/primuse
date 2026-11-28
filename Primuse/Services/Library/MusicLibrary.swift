@@ -4345,7 +4345,7 @@ final class MusicLibrary {
     private var pendingLyricsFlushTask: Task<Void, Never>?
     /// 等待应用的 (songID → 旁挂资源补丁)。同一首歌多次入队按字段合并,
     /// 最后一次写入获胜。
-    private var pendingAssetPatches: [String: PendingAssetReferencePatch] = [:]
+    private(set) var pendingAssetPatches: [String: PendingAssetReferencePatch] = [:]
     private var pendingAssetPatchFlushTask: Task<Void, Never>?
     private var searchIndexUpdateTask: Task<Void, Never>?
     private var lyricsSearchInvalidationTask: Task<Void, Never>?
@@ -5134,7 +5134,7 @@ extension MusicLibrary {
 
     /// 一首歌的旁挂资源补丁。`nil` = 不改这一项; MV 的"清空"是有意义的写入,
     /// 所以额外用 `updatesMusicVideo` 区分"不改"与"改成 nil"。
-    private struct PendingAssetReferencePatch {
+    struct PendingAssetReferencePatch {
         var coverRef: String? = nil
         var lyricsRef: String? = nil
         var musicVideoPath: String? = nil
@@ -6935,7 +6935,7 @@ extension MusicLibrary {
     /// 先落地, 再被这一行的旧封面 / 旧歌词指针整行盖回去 (丢更新)。所以先把
     /// 受影响歌曲的待落地补丁取出来, flush 之后再把补丁写过的字段叠回整行 ——
     /// 补丁总是比调用方手里的那次读取更新, 与两者的调用先后无关。
-    private func flushPendingAssetReferencePatches(overlaying incoming: [Song]) -> [Song] {
+    func flushPendingAssetReferencePatches(overlaying incoming: [Song]) -> [Song] {
         var overlays: [String: PendingAssetReferencePatch] = [:]
         if !pendingAssetPatches.isEmpty {
             for song in incoming {
@@ -10450,7 +10450,7 @@ extension MusicLibrary {
         persistSongChanges(upserts: changedSongs)
     }
 
-    private func applyAutomaticArtistArtwork(to song: inout Song) {
+    func applyAutomaticArtistArtwork(to song: inout Song) {
         Self.applyAutomaticArtistArtwork(
             to: &song,
             catalogsBySource: automaticArtistArtworkCatalogsBySource,
@@ -14855,7 +14855,7 @@ extension MusicLibrary {
         // S2: 与 `replaceSongs` 一致地排队。空库上 `validatedSongIndex` 返回 nil,
         // 不排队的话标签编辑 / 歌词回写 / 播放时长纠正会被直接丢掉。
         if let lookup = rowWritesWithoutTheModel,
-           replaceSongsWithoutTheModel([updatedSong], choosingCover: selectedCover, isBatch: false, lookup: lookup) { return }
+           replaceSongsWithoutTheModel([updatedSong], choosingCover: selectedCover, entry: .single, lookup: lookup) { return }
         if queuingRowEdits(for: [updatedSong], replay: { [weak self] merged in
             if let row = merged.first { self?.replaceSong(row, choosingCover: selectedCover) }
         }) { return }
@@ -14952,7 +14952,7 @@ extension MusicLibrary {
 
     /// Same text in every field that album/artist grouping and text repair
     /// read, so the derived IDs of the previous row still apply.
-    private nonisolated static func sharesGroupingInputs(_ previous: Song, _ updated: Song) -> Bool {
+    nonisolated static func sharesGroupingInputs(_ previous: Song, _ updated: Song) -> Bool {
         previous.id == updated.id
             && previous.sourceID == updated.sourceID
             && previous.filePath == updated.filePath
@@ -14979,7 +14979,7 @@ extension MusicLibrary {
     ) {
         guard !updatedSongs.isEmpty else { return }
         if let lookup = rowWritesWithoutTheModel,
-           replaceSongsWithoutTheModel(updatedSongs, choosingCover: nil, isBatch: true, lookup: lookup) { return }
+           replaceSongsWithoutTheModel(updatedSongs, choosingCover: nil, entry: .batch(maintenance), lookup: lookup) { return }
         if queuingRowEdits(for: updatedSongs, replay: { [weak self] merged in
             self?.replaceSongs(merged, maintenance: maintenance)
         }) { return }
@@ -15173,8 +15173,8 @@ extension MusicLibrary {
         maintenance: LibraryMaintenanceDisposition = .deferred
     ) async {
         guard !updatedSongs.isEmpty else { return }
-        // 模型不在内存里: 交给同步入口, 它按 id 读出行直接写(分组输入变了的照旧排队)。
-        if rowWritesWithoutTheModel != nil { return replaceSongs(updatedSongs, maintenance: maintenance) }
+        // 模型不在内存里: 按 id 读出行直接写(分组输入变了的照这个入口逐首口径算, S7b), 写不了交给同步入口(它排队)。
+        if let lookup = rowWritesWithoutTheModel { return await replacingSongsPreparedOffMainWithoutTheModel(updatedSongs, maintenance: maintenance, lookup: lookup) }
         // S2: 异步入口排队它的同步回退路径。
         if deferringUntilReady({ [weak self] in
             self?.replaceSongs(updatedSongs, maintenance: maintenance)
@@ -15577,7 +15577,7 @@ extension MusicLibrary {
         return true
     }
 
-    private func postArtworkInvalidation(songID: String, oldRef: String?, newRef: String?) {
+    func postArtworkInvalidation(songID: String, oldRef: String?, newRef: String?) {
         var userInfo: [AnyHashable: Any] = ["songID": songID]
         if let oldRef { userInfo["oldRef"] = oldRef }
         if let newRef { userInfo["newRef"] = newRef }
@@ -15589,7 +15589,7 @@ extension MusicLibrary {
     }
 
     /// 一批封面失效要随通知带的东西。补读写回走离主线程的准备, 在那里就建好。
-    private struct ArtworkInvalidationNotice: Sendable {
+    struct ArtworkInvalidationNotice: Sendable {
         let songIDs: [String]
         let references: [String]
         let batch: ArtworkInvalidationBatch
@@ -15610,7 +15610,7 @@ extension MusicLibrary {
         }
     }
 
-    private func postArtworkInvalidations(_ notice: ArtworkInvalidationNotice) {
+    func postArtworkInvalidations(_ notice: ArtworkInvalidationNotice) {
         NotificationCenter.default.post(
             name: .primuseArtworkDidInvalidate,
             object: nil,
@@ -19254,7 +19254,7 @@ extension MusicLibrary {
     /// 提交开头取一次 `playlistCleanupIsVerified`, 提交只改了歌曲内容或只加了歌
     /// (库里的 ID 一个没少) 时在清理前调用: 开头时成立的核对结果此刻依然成立。
     /// 其余输入在提交中途变了的话, 顺延后仍然对不上, 照样整遍核对。
-    private func carryPlaylistCleanupVerification(_ wasVerified: Bool) {
+    func carryPlaylistCleanupVerification(_ wasVerified: Bool) {
         guard wasVerified, var verified = verifiedPlaylistCleanupInputs else { return }
         verified.songs = songMutationGeneration
         verifiedPlaylistCleanupInputs = verified
@@ -19309,9 +19309,9 @@ extension MusicLibrary {
     private func librarySongPresence<IDs: Sequence>(among ids: () -> IDs) -> ((String) -> Bool)? where IDs.Element == String {
         if songModelAnswersFromMemory { return { [self] id in songForSynchronization(id: id) != nil } }
         let asked = Array(Set(ids()))
+        if let present = presentSongIDsOutsideTheModel(asked) { return { present.contains($0) } }
         guard let rows = songsForSynchronization(ids: asked) else { return nil }
-        var present = Set<String>()
-        for (id, row) in zip(asked, rows) where row != nil { present.insert(id) }
+        let present = Set(zip(asked, rows).compactMap { id, row in row == nil ? nil : id })
         return { present.contains($0) }
     }
 
@@ -21344,16 +21344,16 @@ extension MusicLibrary {
         return true
     }
 
-    /// `replaceSong` / `replaceSongs` 在模型不在内存里时的做法,只管「分组输入没变」的替换(播放开始纠正时长、
+    /// `replaceSong` / `replaceSongs` / `replaceSongsPreparedOffMain` 在模型不在内存里时的做法。这里管「分组输入没变」的替换(播放开始纠正时长、
     /// 技术信息刷新、补读的时长与码率):专辑/艺人 id 沿用存着的那一行,自动艺人图照常套,改动与数组那条路相同。
     ///
-    /// 返回 false(什么都没动):有一行的分组输入变了(要按目录判专辑艺人、要整库重新分组,得等模型),或者这些 id
-    /// 上还有发布之前排队的字段改动,或者此刻读不出行。调用方照旧排队。
+    /// 有一行的分组输入(或推断要看的年份、碟号、曲号、服务器专辑)变了:整批交给 `replacingRegroupedSongsWithoutTheModel`(S7b)。返回 false(什么都没动):
+    /// 那边答不了,或者这些 id 上还有发布之前排队的字段改动,或者此刻读不出行。调用方照旧排队。
     ///
     /// 不做的(都要数组或专辑那一层):就地发布、首选封面修订号、派生集合的维护请求、待认领身份的重试
     /// (`schedulePendingIdentityFlush`);歌单与最近播放的清理不需要做(id 一个没动)。
-    fileprivate func replaceSongsWithoutTheModel(
-        _ updatedSongs: [Song], choosingCover selectedCover: String?, isBatch: Bool, lookup: LibraryCatalogSongLookup
+    func replaceSongsWithoutTheModel(
+        _ updatedSongs: [Song], choosingCover selectedCover: String?, entry: RowReplacementEntry, lookup: LibraryCatalogSongLookup
     ) -> Bool {
         let ids = updatedSongs.map(\.id)
         guard !ids.contains(where: { queuedSongFieldEdits[$0] != nil }),
@@ -21362,7 +21362,7 @@ extension MusicLibrary {
             guard let previous = before[updated.id] else { continue }
             var candidate = updated
             if let selectedCover { candidate.coverArtFileName = selectedCover }
-            guard Self.sharesGroupingInputs(previous, candidate) else { return false }
+            guard Self.sharesGroupingInputs(previous, candidate), !Self.changesInferenceInputs(previous, candidate) else { return replacingRegroupedSongsWithoutTheModel(updatedSongs, choosingCover: selectedCover, entry: entry, lookup: lookup) }
         }
         // 与数组那条路同一个约定:窗口内的资源补丁先落地,再把补丁写过的字段叠回这一批整行。
         let updatedSongs = flushPendingAssetReferencePatches(overlaying: updatedSongs)
@@ -21397,7 +21397,7 @@ extension MusicLibrary {
         lastReplacedSongIDs = appliedIDs
         if songListSnapshotChanged { songListSnapshotInvalidationRevision &+= 1 }
         songReplacementToken = UUID()
-        if isBatch {
+        if entry.isBatch {
             if !artworkChanges.isEmpty { postArtworkInvalidations(ArtworkInvalidationNotice(artworkChanges)) }
         } else if let change = artworkChanges.first {
             postArtworkInvalidation(songID: change.songID, oldRef: change.oldRef, newRef: change.newRef)

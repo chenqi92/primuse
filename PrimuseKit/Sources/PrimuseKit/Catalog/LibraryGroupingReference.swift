@@ -196,6 +196,20 @@ public enum LibraryGroupingReference {
         folders: AlbumArtistFolderIndex,
         configuration: ArtistNameConfiguration = .defaultValue
     ) -> [String: String] {
+        inferredAlbumArtists(for: candidates, among: library, configuration: configuration, knownAuthority: nil) {
+            albumArtistInferenceTrack($0, folders: folders)
+        }
+    }
+
+    /// 同上,每首歌的推断输入由调用方给(`track`,目录也由它定)。`knownAuthority` 给了时目录权威不从 `library`
+    /// 数:调用方只交得出同标题的那几行(歌曲模型不在内存里时从曲库目录读),权威由目录按整个源答。
+    public static func inferredAlbumArtists(
+        for candidates: [Song],
+        among library: [Song],
+        configuration: ArtistNameConfiguration,
+        knownAuthority: Set<String>?,
+        track inferenceTrack: (Song) -> AlbumArtistInferencePolicy.Track
+    ) -> [String: String] {
         guard !candidates.isEmpty else { return [:] }
         var titlesBySource: [String: Set<String>] = [:]
         for song in candidates {
@@ -206,23 +220,25 @@ public enum LibraryGroupingReference {
         let sharedTitles = Set(titlesBySource.values.flatMap { $0 })
 
         let candidateIDs = Set(candidates.map(\.id))
-        let candidateTracks = candidates.map { albumArtistInferenceTrack($0, folders: folders) }
+        let candidateTracks = candidates.map(inferenceTrack)
         var directoriesBySource: [String: Set<String>] = [:]
-        var authoritative: Set<String> = []
-        for track in candidateTracks {
-            guard let directory = track.directory else { continue }
-            directoriesBySource[track.sourceID, default: []].insert(directory)
+        var authoritative: Set<String> = knownAuthority ?? []
+        if knownAuthority == nil {
+            for track in candidateTracks {
+                guard let directory = track.directory else { continue }
+                directoriesBySource[track.sourceID, default: []].insert(directory)
+            }
         }
 
         var scoped: [AlbumArtistInferencePolicy.Track] = []
         for song in library where !candidateIDs.contains(song.id) {
             guard let titles = (configuration.mergesCollaborativeAlbums || configuration.mergesSameNamedAlbums)
                     ? sharedTitles : titlesBySource[song.sourceID] else { continue }
-            let needsAuthority = !authoritative.contains(song.sourceID)
+            let needsAuthority = knownAuthority == nil && !authoritative.contains(song.sourceID)
             let sharesTitle = albumArtistInferenceTitle(song.albumTitle)
                 .map { titles.contains($0) } ?? false
             guard needsAuthority || sharesTitle else { continue }
-            let track = albumArtistInferenceTrack(song, folders: folders)
+            let track = inferenceTrack(song)
             if needsAuthority, let directory = track.directory {
                 directoriesBySource[song.sourceID, default: []].insert(directory)
                 if (directoriesBySource[song.sourceID]?.count ?? 0) >= 2 {
@@ -250,6 +266,29 @@ public enum LibraryGroupingReference {
         guard let title = value?.trimmingCharacters(in: .whitespacesAndNewlines),
               !title.isEmpty else { return nil }
         return title
+    }
+
+    /// `computeAlbumsAndArtists` 末尾那一段(每首歌应有的专辑 id,与歌曲行上的不同就是要纠正的)只在给的这几行上算。
+    /// `songs` 与 `tracks` 一一对应、按库内顺序,必须是完整的推断范围:同一个去空白专辑标题的全部行(跨源);目录权威
+    /// 按整个源给。没有专辑身份的行为 nil(整库那一遍不纠正它们)。
+    public static func expectedAlbumIDs(
+        songs: [Song],
+        tracks: [AlbumArtistInferencePolicy.Track],
+        directoryAuthoritativeSourceIDs: Set<String>,
+        configuration: ArtistNameConfiguration,
+        unknownArtist: String
+    ) -> [String?] {
+        let inferred = AlbumArtistInferencePolicy.inferredAlbumArtists(
+            for: tracks, directoryAuthoritativeSourceIDs: directoryAuthoritativeSourceIDs, configuration: configuration
+        )
+        return songs.map { song in
+            AlbumGroupingPolicy.identity(
+                albumTitle: song.albumTitle,
+                albumArtistName: inferred[song.id] ?? song.albumArtistName,
+                trackArtistName: song.artistName,
+                unknownArtistName: unknownArtist
+            ).map { hashID("\($0.artistName):\($0.albumTitle)") }
+        }
     }
 
     /// 后台 derive albums / artists 集合。纯函数 ── 给定 songs 数组, 算出
