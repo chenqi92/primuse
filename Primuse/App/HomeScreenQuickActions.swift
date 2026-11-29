@@ -230,9 +230,10 @@ final class SystemActivityRouter {
     }
 
     /// `song` 直接进队列开播; album / artist / playlist 进资料库推到对应详情页。
+    /// 只等「可用」(P1):按 id 取专辑、艺人与点的那首歌、拼整库队列都不要歌曲模型在内存里,不为点开一项去装模型。
     private func open(_ item: SpotlightItem) async {
         let library = AppServices.shared.musicLibrary
-        await library.whenReady()
+        await library.whenUsable()
         switch item {
         case .song(let id):
             await playSongWithLibrary(id: id, caller: "Spotlight")
@@ -270,10 +271,16 @@ final class SystemActivityRouter {
             plog("🔎 \(caller) song \(id.prefix(12)) is not in the visible library")
             return
         }
-        var ids = [id]
-        ids.reserveCapacity(library.visibleSongs.count)
-        for song in library.visibleSongs where song.id != id { ids.append(song.id) }
-        await AppServices.shared.playerService.play(queueIDs: ids, startingAt: 0, caller: caller)
+        // 目录拼不出来时才读整库数组;歌曲模型不在内存里时先占用装回来(P1),不读放掉之后的空数组只放这一首。
+        let rest: [String]? = await SongModelArrayRead.read(library) {
+            library.visibleSongs.compactMap { $0.id == id ? nil : $0.id }
+        }
+        guard let rest else {
+            plog("🔎 \(caller) song \(id.prefix(12)): the song model did not come back; nothing played")
+            AppServices.shared.playerService.showPlaybackError(String(localized: "library_preparing"))
+            return
+        }
+        await AppServices.shared.playerService.play(queueIDs: [id] + rest, startingAt: 0, caller: caller)
     }
 
     /// 接力过来的播放上下文 (当前歌、队列、播放位置、播放或暂停、shuffle、repeat)。
@@ -303,7 +310,8 @@ final class SystemActivityRouter {
     private func continueHandoff(_ request: HandoffRequest) async {
         let library = AppServices.shared.musicLibrary
         let player = AppServices.shared.playerService
-        await library.whenReady()
+        // 只等「可用」(P1):接力来的队列至多 50 首,按 id 取;不为接力去装歌曲模型。
+        await library.whenUsable()
         // 受方 library 现在可能比 publisher 少 (CloudKit 同步未到位 / 不同 source
         // 启用状态),compactMap 后丢失的歌不影响其它歌正常播。
         let resolvedQueue = request.queueIDs.compactMap { library.visibleSong(id: $0) }

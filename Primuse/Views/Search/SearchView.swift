@@ -4837,8 +4837,8 @@ struct SearchView: View {
         // 仍走内存快照。
         let catalogReader = startupSourceIDs == nil ? P2cCatalogAccess.reader(for: library) : nil
         let scopeSnapshot = scope
-        let scopeFromCatalog = catalogReader != nil
-            && (scopeSnapshot?.songIDs.count ?? 0) <= LibraryScale.maxMaterializedRows
+        let scopeFromCatalog = catalogReader != nil   // 歌曲模型不在内存里时范围再大也只有目录答得了(分段取,P1)
+            && ((scopeSnapshot?.songIDs.count ?? 0) <= LibraryScale.maxMaterializedRows || !library.isReady)
         let memorySnapshot: LibrarySearchSongSnapshot? = catalogReader == nil
             ? library.searchSongSnapshot(musicOnly: !scopedSearch, startupSourceIDs: startupSourceIDs)
             : nil
@@ -4882,8 +4882,8 @@ struct SearchView: View {
                 var fromCatalog: [PrimuseKit.Song]?
                 do {
                     let songs = try await catalogReader.songsInLibraryOrder(ids: scopeSnapshot.songIDs, scope: .visible)
-                    // 目录跟写内存有一小段滞后:少了歌(刚加进来的)时这一次照旧读内存。
-                    if songs.count == scopeSnapshot.songIDs.count { fromCatalog = songs }
+                    // 目录跟写内存有一小段滞后:少了歌(刚加进来的)时这一次照旧读内存;模型不在内存里时目录就是答案(P1)。
+                    if songs.count == scopeSnapshot.songIDs.count || !library.isReady { fromCatalog = songs }
                 } catch {
                     guard !Task.isCancelled else { return }
                     plog("🔎 Catalog scoped search failed, using in-memory songs: \(error.localizedDescription)")

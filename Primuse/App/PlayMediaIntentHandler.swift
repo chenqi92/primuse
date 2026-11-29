@@ -204,8 +204,8 @@ final class PlayMediaIntentHandler: NSObject,
                 case .unavailable:
                     break
                 }
-                // 目录读失败:照旧从内存模型拼。
-                let ids = library.musicSongsExcludingDisliked.compactMap { $0.isPlayable ? $0.id : nil }
+                // 目录读失败:照旧从内存模型拼;歌曲模型不在内存里时先占用装回来(P1),等不到才答「没找到」,不读放掉后的空数组。
+                let ids = await SongModelArrayRead.read(library, timeout: .seconds(8)) { library.musicSongsExcludingDisliked.compactMap { $0.isPlayable ? $0.id : nil } } ?? []
                 guard !ids.isEmpty else {
                     Self.respond(.failureUnknownMediaType, completion: completion, startedAt: startedAt, detail: "unresolved")
                     return

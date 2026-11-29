@@ -2159,69 +2159,10 @@ extension AudioPlayerService {
         )
     }
 
-    /// Play requests over lists that can be the whole library (all songs, a
-    /// folder, a search result). Callers hand over IDs only; filtering,
-    /// rotating, shuffling and cutting the window run off the main actor, and
-    /// only the installed window is turned into `Song` values.
-    func play(
-        queueIDs ids: [String],
-        startingAt index: Int = 0,
-        order: LargeQueueRequestOrder = .asGiven,
-        playableOnly: Bool = true,
-        recentItem: RecentPlaybackItem? = nil,
-        caller: String = #fileID,
-        callerLine: Int = #line
-    ) async {
-        guard !ids.isEmpty, let library else { return }
-        queueRequestToken &+= 1
-        let token = queueRequestToken
-        let lookup = library.visibleSongLookup()
-        // 随机的整库请求也按抽歌偏好(#332)排, 装进窗口的那一段才是偏好想先播的歌。
-        let isShuffled = !(order == .asGiven || order == .rotatedToStart)
-        let weighting = isShuffled ? shuffleWeighting() : nil
-        // 随机时连着放的歌(#335)排在一起。
-        let linkGraph = isShuffled ? shuffleLinkGraph() : .empty
-        let startedAt = ProcessInfo.processInfo.systemUptime
-        let prepared = await Task.detached(priority: .userInitiated) {
-            LargeQueueRequestPlanner.plan(
-                ids: ids,
-                startIndex: index,
-                order: order,
-                includes: { id in lookup.contains(id: id, playableOnly: playableOnly) },
-                resolve: { lookup.song(id: $0) },
-                linkGraph: linkGraph,
-                shuffleInPlace: { ids in
-                    if let weighting {
-                        ids = weighting.shuffled(ids: ids, lookup: lookup)
-                    } else {
-                        ids.shuffle()
-                    }
-                }
-            )
-        }.value
-        guard queueRequestToken == token else {
-            plog("🎶 Queue request of \(ids.count) ids superseded while preparing")
-            return
-        }
-        guard let prepared else {
-            plog("🎶 Queue request of \(ids.count) ids resolved to nothing")
-            return
-        }
-        let prepareMS = Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000)
-        plog("🎶 Queue request ids=\(ids.count) order=\(order) installed=\(prepared.items.count) continuation=\(prepared.continuation?.requestedCount ?? 0) prepare=\(prepareMS)ms")
-        await play(
-            queue: prepared.items,
-            startingAt: prepared.selectedIndex,
-            preparedContinuation: prepared.continuation,
-            recentItem: recentItem,
-            caller: caller,
-            callerLine: callerLine
-        )
-    }
-
-    func play(prepared: PreparedQueueRequest<Song>, caller: String = #fileID, callerLine: Int = #line) async {
-        await play(queue: prepared.items, startingAt: prepared.selectedIndex,
-                   preparedContinuation: prepared.continuation, caller: caller, callerLine: callerLine)
+    func play(prepared: PreparedQueueRequest<Song>, recentItem: RecentPlaybackItem? = nil,
+              caller: String = #fileID, callerLine: Int = #line) async {
+        await play(queue: prepared.items, startingAt: prepared.selectedIndex, preparedContinuation: prepared.continuation,
+                   recentItem: recentItem, caller: caller, callerLine: callerLine)
     }
 
     private func play(

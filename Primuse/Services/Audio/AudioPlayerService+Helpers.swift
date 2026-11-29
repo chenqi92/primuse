@@ -235,8 +235,10 @@ extension AudioPlayerService {
         let graph = shuffleLinkGraph()
         let weighting = shuffleWeighting()
         let lookup = library.visibleSongLookup()
+        var random = QueueRequestRandom()
         let shuffle: ([String]) -> [String] = { ids in
-            weighting?.shuffled(ids: ids, lookup: lookup) ?? ids.shuffled()
+            if let weighting { return weighting.shuffled(ids: ids, lookup: lookup, using: &random) }
+            return ids.shuffled(using: &random)
         }
         let orderedIDs: [String]
         if graph.isEmpty {
@@ -250,16 +252,7 @@ extension AudioPlayerService {
         let additions = ShuffleLinkPolicy
             .prefix(orderedIDs, maxCount: QueueWindowPolicy.windowLimit, graph: graph, id: { $0 })
             .compactMap { library.unobservedVisibleSong(id: $0) }
-        guard !additions.isEmpty else { return false }
-
-        let firstNewIndex = queueEntries.count
-        invalidatePreparedQueueSuccessor()
-        queueEntries.append(contentsOf: additions.map { QueueEntry(song: $0) })
-        pendingNextShuffleIndices = nil
-        shuffledIndices = shuffledQueueIndices(firstNewIndex..<queueEntries.count, leading: currentIndex)
-        shufflePosition = 0
-        plog("🔀 Extended exhausted shuffle queue by \(additions.count) library songs")
-        return true
+        return appendShuffleExtension(additions)
     }
 
     /// 同 `extendExhaustedShuffleFromLibrary`, 给曲终和「下一首」用: 歌曲模型不在内存里、而这一轮随机确实
@@ -273,6 +266,8 @@ extension AudioPlayerService {
               ShuffleLibraryContinuationPolicy.continuesFromLibrary(currentSpace: currentListeningSpace),
               nextSongInQueue() == nil,
               queueEntries.indices.contains(currentIndex) else { return false }
+        // 目录答得了就在目录上挑, 不装模型(P1); 答不了才占住模型照上面那样挑。
+        if let extended = await extendExhaustedShuffleFromTheCatalog() { return extended }
         let hold = await library.holdSongModel(.playbackContinuation)
         defer { hold.end() }
         return extendExhaustedShuffleFromLibrary()

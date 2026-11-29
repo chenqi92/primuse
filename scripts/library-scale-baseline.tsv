@@ -4,14 +4,13 @@ catalog-sql-outside-catalog	PrimuseKit/Sources/PrimuseKit/Storage/IncrementalSon
 legacy-library-api	Primuse/App/AppServices.swift	19
 legacy-library-api	Primuse/App/CarPlaySceneDelegate.swift	9
 legacy-library-api	Primuse/App/DebugAccessibilityScript.swift	5
-legacy-library-api	Primuse/App/HomeScreenQuickActions.swift	2
+legacy-library-api	Primuse/App/HomeScreenQuickActions.swift	1
 legacy-library-api	Primuse/App/PlayMediaIntentHandler.swift	7
 legacy-library-api	Primuse/App/PrimuseApp.swift	11
 legacy-library-api	Primuse/Services/AI/LibraryInsightBatchFill.swift	2
 legacy-library-api	Primuse/Services/AppleMusic/AppleMusicLibraryService.swift	1
 legacy-library-api	Primuse/Services/Audio/AudioCacheSyncService.swift	2
 legacy-library-api	Primuse/Services/Audio/AudioPlayerService+AutoContinuation.swift	1
-legacy-library-api	Primuse/Services/Audio/AudioPlayerService+Casting.swift	1
 legacy-library-api	Primuse/Services/Audio/AudioPlayerService+Helpers.swift	2
 legacy-library-api	Primuse/Services/Audio/AudioPlayerService+ListeningSpaces.swift	1
 legacy-library-api	Primuse/Services/Audio/AudioPlayerService+ReplayGain.swift	2

@@ -3845,22 +3845,20 @@ final class AppServices {
         bridge.shuffleLibrary = { [self] in
             await awaitLibraryForIntent()
             // 歌曲模型不在内存里:整库的 id 在曲库目录里拼、在主线程外打乱(同首页「随机播放全部」),不装模型。
-            // 目录也答不了时此刻答不了。
-            guard library.isReady else {
+            // 目录也答不了时占用一次把模型装回来,照下面装着时那样排(P1:点了就要放);装不回来才不放。
+            if !library.isReady {
                 let request = CatalogLibraryQueueRequest(
                     order: .shuffled, kinds: [.music], excludedIDs: library.dislikedSongIDs
                 )
                 let outcome = await playerService.queueLibraryFromCatalog(request, caller: "AppIntent") {
                     playerService.shuffleEnabled = true
                 }
-                if outcome == .unavailable {
-                    plog("🎙️ Siri shuffle library: the song model is released and the catalog cannot answer; cannot answer now")
-                }
-                return
+                guard outcome == .unavailable else { return }
+                plog("🎙️ Siri shuffle library: the song model is released and the catalog cannot answer; holding the song model")
             }
             // 整库随机是替人挑歌, 不挑不喜欢的歌(#193)。
-            let ids = library.musicSongIDsExcludingDisliked
-            guard !ids.isEmpty else { return }
+            let read = await SongModelArrayRead.read(library, timeout: .seconds(20)) { library.musicSongIDsExcludingDisliked }
+            guard let ids = read, !ids.isEmpty else { return }
             playerService.shuffleEnabled = true
             Task { @MainActor [playerService] in
                 await playerService.play(queueIDs: ids, order: .shuffled, caller: "AppIntent")
