@@ -53,9 +53,7 @@ extension CloudKitSyncService {
         }
         guard !plan.needsSongModel, !plan.identities.isEmpty else { return plan }
         if !library.isUsable { await library.whenUsable() }
-        if !library.isReady {
-            plan.resolution = await library.prepareCatalogIdentityResolution(for: plan.identities)
-        }
+        plan.resolution = await library.prepareCatalogIdentityResolution(for: plan.identities)
         return plan
     }
 

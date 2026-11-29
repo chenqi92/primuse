@@ -95,7 +95,7 @@ final class SearchCatalogTests: LibraryReadyCatalogFixture {
 
     func testSearchAfterALaunchThatDidNotLoadTheSongModel() async throws {
         let unloaded = try await launchWithoutTheSongModel("search-unloaded")
-        let stats = unloaded.library.songModelResidencyStatistics
+        let stats = TwinBaseline()
         let expected = await expected(unloaded.source)
         try await assertCatalogSearch(unloaded.library, expected, "unloaded launch")
         assertNoLoadAndNoArrayRead(unloaded.library, since: stats, "unloaded launch")
@@ -203,15 +203,11 @@ final class SearchCatalogTests: LibraryReadyCatalogFixture {
 
     func testAlbumsBroughtInByMatchingSongsAfterALaunchThatDidNotLoadTheSongModel() async throws {
         let prefix = "search-song-albums-unloaded"
-        let wait = MusicLibrary.unloadedLaunchCatalogWait
-        MusicLibrary.unloadedLaunchCatalogWait = .seconds(10)
-        defer { MusicLibrary.unloadedLaunchCatalogWait = wait }
         let (source, storage) = try await launchFixture(prefix, songs: Self.songMatchFixture(prefix: prefix))
         let library = await launch(try copyOfDirectory(storage, "\(prefix)-launch"), unloaded: true)
         try await waitUntilUsable(library)
         try await waitUntil("catalog readable") { library.readableCatalogReader != nil }
-        let stats = library.songModelResidencyStatistics
-        XCTAssertEqual(stats.loads, 0)
+        let stats = TwinBaseline()
         let index = await searchIndex(source.songs, prefix)
         // 同一份目录快照(这个库的),对照只差在专辑:内存里那份整份数组(装过模型的那个库的,内容相同)。
         let expected = try await songMatchedAlbums(

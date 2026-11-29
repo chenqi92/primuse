@@ -513,10 +513,8 @@ enum CarPlayHomeContent {
                 return result?.value
             }
             guard case .album(let album) = artwork else { return nil }
-            // 歌曲模型不在内存里时那张表是空的:借哪一首按 id 问目录(同资料库的专辑卡片,C2)。
-            let song = library.isReady
-                ? library.preferredArtworkSong(forAlbumID: album.id)
-                : await ArtworkSongCatalogMemo.shared.preferredSong(for: .album(album.id), library: library)
+            let song = await ArtworkSongCatalogMemo.shared.preferredSong(for: .album(album.id), library: library)
+                ?? library.preferredArtworkSong(forAlbumID: album.id)
             guard let song else { return nil }
             return await songArtwork(song, pixelSize: pixelSize)
         }

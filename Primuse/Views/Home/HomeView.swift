@@ -4264,7 +4264,6 @@ struct HomeView: View {
     private func refreshHomeSnapshot() {
         // 6c: 模型放掉了而目录读得到时照样刷新,只是不读整库数组(见 `scheduleLibraryHighlightsRefresh`)。
         guard library.isReady || Self.refreshesFromTheCatalog(library), showsMusicHomeSnapshot else { return }
-        let released = !library.isReady
         guard isSceneActive, isHomeVisible, !playerCoversContent else {
             needsHomeRefreshWhenActive = true
             refreshCoordinator.cancelAll()
@@ -5829,17 +5828,11 @@ struct HomeView: View {
         // Build queue from recently played songs, supplemented by library.
         // Those are songs only; a chapter found by search plays on its own
         // rather than running on into music. 环境音同样单独放(循环着)。
-        if !library.isReady {
-            // 6c: 模型放掉了:这一首是什么、最近放过的歌都从曲库目录问(S6),不装模型。
-            Task {
-                let isSpokenWord = await Self.isNonMusic(song.id, library: library) ?? false
-                let recent = isSpokenWord ? [song] : (await Self.recentMusicSongs(limit: 50, library: library) ?? [])
-                playSong(song, isSpokenWord: isSpokenWord, queueSongs: recent)
-            }
-            return
+        Task {
+            let isSpokenWord = await Self.isNonMusic(song.id, library: library) ?? library.nonMusicSongIDs.contains(song.id)
+            let recent = isSpokenWord ? [song] : (await Self.recentMusicSongs(limit: 50, library: library) ?? library.recentlyPlayedSongs(limit: 50))
+            playSong(song, isSpokenWord: isSpokenWord, queueSongs: recent)
         }
-        let isSpokenWord = library.nonMusicSongIDs.contains(song.id)
-        playSong(song, isSpokenWord: isSpokenWord, queueSongs: isSpokenWord ? [song] : library.recentlyPlayedSongs(limit: 50))
     }
 
     private func playSong(_ song: Song, isSpokenWord: Bool, queueSongs recentQueue: [Song]) {

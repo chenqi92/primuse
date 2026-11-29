@@ -148,7 +148,7 @@ final class CarPlayEditorCatalogListsTests: LibraryReadyCatalogFixture {
         let kept = try XCTUnwrap(unloaded.source.allPlaylists.first { $0.name == "Kept" })
         let folder = ["blue-4", "blueb-2", "missing", "blue-1", "rain"].map { "\(name)-\($0)" }
         let expected = try expected(unloaded.source, playlistID: kept.id, folderIDs: folder)
-        let stats = unloaded.library.songModelResidencyStatistics
+        let stats = TwinBaseline()
         try await assertFromTheCatalog(unloaded.library, expected, "unloaded launch")
         assertNoLoadAndNoArrayRead(unloaded.library, since: stats, "unloaded launch")
     }

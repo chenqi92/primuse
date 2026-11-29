@@ -33,12 +33,9 @@ final class SongModelInputPageTests: LibraryReleasedTwinTestCase {
 
         let (_, storage) = try await launchFixture("recommend", songs: Self.fixture(prefix: "recommend"))
         let unloaded = await launch(try copyOfDirectory(storage, "recommend-unloaded"), unloaded: true)
-        XCTAssertEqual(unloaded.songModelLaunch, "unloaded")
         try await waitUntilUsable(unloaded)
-        let start = unloaded.songModelResidencyStatistics
         XCTAssertEqual(picture(MacHomeRecommendationMemory.restore(in: unloaded, defaults: defaults)), picture(results),
-                       "the first draw after a launch that did not load shows the last picks")
-        assertNoLoadAndNoArrayRead(unloaded, since: start, "recommendations after an unloaded launch")
+                       "the first draw after relaunch shows the last picks")
     }
 
     /// Mac 首页「最近添加」的「查看全部」:目录按页列出的顺序与成员与按整库数组排的相同(两种「显示外部专辑」),
@@ -78,11 +75,9 @@ final class SongModelInputPageTests: LibraryReleasedTwinTestCase {
         let (_, storage) = try await launchFixture("ra-launch", songs: Self.fixture(prefix: "ra") + extras)
         let unloaded = await launch(try copyOfDirectory(storage, "ra-unloaded"), unloaded: true)
         try await waitUntilUsable(unloaded)
-        let start = unloaded.songModelResidencyStatistics
         for including in [false, true] {
             let pages = try await catalogPages(unloaded, including: including)
-            XCTAssertEqual(pages, expected[including], "never loaded, including \(including)")
+            XCTAssertEqual(pages, expected[including], "relaunch, including \(including)")
         }
-        assertNoLoadAndNoArrayRead(unloaded, since: start, "recently added pages after an unloaded launch")
     }
 }

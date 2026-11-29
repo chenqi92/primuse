@@ -29,6 +29,7 @@ public enum AudiobookOfflinePolicy {
     /// 和最近一次书架分好组时这本书的章节。
     public struct Record: Codable, Equatable, Sendable {
         public var title: String
+        // crash-pattern: allow song-id-collection-property 用户手动开启「保持离线」的单本有声书章节 ID 列表
         public var songIDs: [String]
 
         public init(title: String, songIDs: [String]) {

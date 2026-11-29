@@ -20,7 +20,6 @@ final class SongsPageReleasedTests: LibraryReleasedTwinTestCase {
         let released = await LibraryStartupPlaybackCoordinator.wholeLibraryPlaybackIDs(library: library)
         XCTAssertEqual(released, loaded, "the same ids from the catalog")
         assertNoLoadAndNoArrayRead(library, since: before, "whole-library play while released")
-        // 目录给不出时的那条路(先装回模型再拼)走 `SongModelArrayRead`,它自己的测试管。
     }
 
     /// 目录给得出除「已下载」以外的每一种排序(「已下载」要等离线状态补全,页面另判)。

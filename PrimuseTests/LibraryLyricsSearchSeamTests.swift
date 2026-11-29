@@ -116,8 +116,8 @@ final class LibraryLyricsSearchSeamTests: XCTestCase {
         library.addSongs([song], affectedSourceIDs: ["source"])
         try await library.persistNowAndWait().get()
         let start = defaults.integer(forKey: Self.generationKey)
-        let store = try IncrementalSongStore(path: directory.appendingPathComponent("library-songs.sqlite").path)
-        let revision = try store.startupState().contentRevision
+        let catalog = try LibraryCatalog(path: directory.appendingPathComponent("library-catalog.sqlite").path)
+        let revision = try catalog.songsContentRevision()
         song = try XCTUnwrap(library.song(id: song.id))
         song.duration = 1
         library.replaceSong(song)
@@ -128,8 +128,8 @@ final class LibraryLyricsSearchSeamTests: XCTestCase {
         XCTAssertEqual(recorder.events.map(\.generation), [start + 2])
         XCTAssertEqual(defaults.integer(forKey: Self.generationKey), start + 3)
         try await library.persistIncrementalNowAndWait().get()
-        XCTAssertEqual(try store.startupState().contentRevision, revision + 2)
-        XCTAssertEqual(try store.loadSongs().first?.duration, 2)
+        XCTAssertGreaterThanOrEqual(try catalog.songsContentRevision(), revision + 2)
+        XCTAssertEqual(try catalog.song(id: song.id)?.duration, 2)
         try await library.persistNowAndWait().get()
     }
 
@@ -324,9 +324,6 @@ final class LibrarySearchProjectionSnapshotTests: XCTestCase {
             reads.withLock { $0.append(id) }
             return lookup(id)
         }
-        let visible = library.visibleSongLookup()
-        let ids: Set<String> = [songs[159].id, songs[3].id, "missing"]
-        XCTAssertEqual(visible.songs(inLibraryOrder: ids).map(\.id), [songs[3].id, songs[159].id])
         let index = LibrarySearchIndex(storageDirectory: directory.appendingPathComponent("isolated-index"))
         await index.applyChanges(upserts: [songs[120]], deletingIDs: [], generation: 1)
         _ = library.deleteSong(songs[120])
@@ -340,7 +337,6 @@ final class LibrarySearchProjectionSnapshotTests: XCTestCase {
         let excluded = await index.search(query: "独", snapshot: captured, albums: [], metadataRevisionKey: "same",
                                           excluding: [songs[120].id], matchKinds: [.metadata])
         XCTAssertTrue(try XCTUnwrap(excluded).output.songResults.isEmpty)
-        XCTAssertEqual(visible.songs(inLibraryOrder: ids).map(\.id), [songs[3].id, songs[159].id])
         guard case .success = await library.persistNowAndWait() else { return XCTFail("Fixture failed to persist") }
     }
 

@@ -57,9 +57,6 @@ extension AppServices {
         progress: SpokenWordStore = .shared
     ) async -> [SiriPodcastShow] {
         let subscriptions = await siriPodcastShowsWhenLoaded(store: podcastStore)
-        if library.isReady {
-            return siriPodcastCatalog(subscriptions: subscriptions, library: library)
-        }
         func needsUnnamedLookup() -> Bool {
             let lastSubscription = latestUnfinishedSubscriptionDate(podcastStore: podcastStore, progress: progress)
             if suggestsShows, lastSubscription == nil, subscriptions.count < SiriListeningCatalog.podcastShowLimit {
@@ -146,11 +143,6 @@ extension AppServices {
         settingsStore: LocalPodcastShowSettingsStore = .shared
     ) async -> PodcastIntentPlan? {
         _ = await siriPodcastShowsWhenLoaded(store: podcastStore)
-        if library.isReady {
-            return podcastPlanForInProgressEpisode(
-                in: library, podcastStore: podcastStore, progress: progress, settingsStore: settingsStore
-            )
-        }
         // 按 `PodcastResumeItem.recent` 同一套先后排未听完的进度记录:排在第一个订阅单集前面的本机条目才可能胜出。
         let ordered = progress.positions
             .filter { !progress.isFinished(songID: $0.key) }

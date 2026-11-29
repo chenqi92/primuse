@@ -721,7 +721,7 @@ final class SpotlightIndexService {
         do {
             let withSongs = try await selectingCatalogSongs(base, reader: reader)
             #if DEBUG
-            if !library.isReady { catalogGroupPagingCountForTesting += 1 }
+            catalogGroupPagingCountForTesting += 1
             #endif
             return try await selectingCatalogGroups(withSongs, reader: reader)
         } catch {

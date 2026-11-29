@@ -115,9 +115,7 @@ final class FavoriteCollectionStore {
                 Task { @MainActor [weak self] in self?.enqueueLikeChanges(ids, isLocal: isLocal) }
             }
         }
-        // 6c: 一次性迁移要整份专辑、艺人。歌曲模型放掉了(可用而不在内存里)时先问曲库目录库里有没有可见的歌
-        // (没有就像以前库空时一样下次启动再来),有才占用模型做;做完再接上 iCloud,先后与模型在内存里时相同。
-        if !defaults.bool(forKey: Self.migrationKey), !library.isReady, library.isUsable {
+        if !defaults.bool(forKey: Self.migrationKey), library.isUsable {
             Task { @MainActor [weak self] in
                 await self?.migrateHoldingTheSongModelIfNeeded(library)
                 self?.startCloudSync()
@@ -245,8 +243,8 @@ final class FavoriteCollectionStore {
     /// 模型在内存里就是全的;不在时等曲库目录对出此刻的那一份(同跟着喜欢挪顺序,S7e)。false:目录答不了,调用方照旧等模型。
     /// 答全之后调用方在同一轮主线程里落地(中间再等过什么,落地前用 `answersAlbumsAndArtists` 再问一次)。
     func answersMembershipForReordering(library: MusicLibrary) async -> Bool {
-        if library.isReady { return true }
-        return await catalogLikes.fresh(library: library, favorites: favorites) != nil
+        if await catalogLikes.fresh(library: library, favorites: favorites) != nil { return true }
+        return library.catalogHost == nil && library.isReady
     }
 
     func isCollected(_ pin: QuickAccessPinReference, library: MusicLibrary) -> Bool {
@@ -271,8 +269,7 @@ final class FavoriteCollectionStore {
 
     private func membership(library: MusicLibrary) -> Membership {
         let folders = folderRawValue
-        // U8b:歌曲模型不在内存里时专辑、艺人的整份列表是空的,喜欢从曲库目录对;还没对出来时这两类先空着。
-        if !library.isReady, library.isUsable {
+        if library.catalogHost != nil, library.isUsable {
             let liked = catalogLikes.current(library: library, favorites: favorites)
             let key = MembershipKey(
                 favoritesRevision: favorites.revision, libraryRevision: -1, albumCount: -1, artistCount: -1,
@@ -480,7 +477,7 @@ final class FavoriteCollectionStore {
         if let answered, answered.key.favoritesRevision == favorites.revision {
             likedAlbums = answered.albums
             likedArtists = answered.artists
-        } else if library.isReady {
+        } else if library.catalogHost == nil, library.isReady {
             likedAlbums = favorites.likedAlbums(in: library.catalogAlbums())
             likedArtists = favorites.likedArtists(in: library.favoriteArtistCandidates)
         } else {

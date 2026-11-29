@@ -77,23 +77,16 @@ final class MacPageReadinessTests: LibraryReleasedTwinTestCase {
         try await assertPageRules(library, before: before, "released after a load")
     }
 
-    /// 这次启动没装歌曲模型(`PrimuseSongModelResidencyLaunchUnloaded`,前台不占用):窗口可用就出来;读目录的页
-    /// 直接画、不装模型;还读数组的页加载、占用、装回来就画。
+    /// 从持久化目录启动:窗口可用就出来,各页直接从目录作答。
     func testPagesAfterALaunchThatDidNotLoadTheSongModel() async throws {
-        let wait = MusicLibrary.unloadedLaunchCatalogWait
-        MusicLibrary.unloadedLaunchCatalogWait = .seconds(10)
-        defer { MusicLibrary.unloadedLaunchCatalogWait = wait }
         let directory = try await persistedLibraryCopy("mac-pages-unloaded")
         let library = await launchWithoutTheSongModel(directory)
-        XCTAssertEqual(library.songModelLaunch, "unloaded")
         let deadline = ContinuousClock.now + .seconds(10)
         while !library.isUsable, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertTrue(library.isUsable, "the window comes up")
-        XCTAssertFalse(library.isReady)
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
-        let before = library.songModelResidencyStatistics
+        let before = TwinBaseline()
 
         // 侧栏与首页(U2a)在这个状态下也从目录作答:计数读到之前是「不知道」,读到之后有数;首页快照有歌。
         let sources = [Self.sourceA, Self.sourceB]
@@ -119,7 +112,7 @@ final class MacPageReadinessTests: LibraryReleasedTwinTestCase {
     }
 
     private func assertPageRules(
-        _ library: MusicLibrary, before: MusicLibrary.SongModelResidencyStatistics, _ state: String,
+        _ library: MusicLibrary, before: TwinBaseline, _ state: String,
         file: StaticString = #filePath, line: UInt = #line
     ) async throws {
         for kind in [MacPageKind.home, .playlist, .section(.playlists), .section(.songs), .section(.genres), .section(.ambient),
@@ -133,8 +126,6 @@ final class MacPageReadinessTests: LibraryReleasedTwinTestCase {
     }
 
     func testDeletingASongKeepsSidecarsAnotherSongUsesWhileTheModelIsReleased() async throws {
-        MusicLibrary.songModelHoldRequestsForTesting = []
-        defer { MusicLibrary.songModelHoldRequestsForTesting = nil }
         let (library, _) = try makeLaunchedTwin("mac-sidecar", songs: Self.fixture(prefix: "mac-sidecar"))
         await assertShadowMatches(library, "fixture")
         let shared = try XCTUnwrap(library.songs.first { $0.id == "mac-sidecar-cue-1" })
@@ -152,7 +143,6 @@ final class MacPageReadinessTests: LibraryReleasedTwinTestCase {
         let loadedAlone = await CatalogSidecarDeletion.shouldDeleteSidecars(for: alone, in: library)
         XCTAssertFalse(loadedShared)
         XCTAssertTrue(loadedAlone)
-        XCTAssertFalse(songModelHolds(of: library).contains(.userAction), "loaded: no hold")
 
         let before = try await releaseForReal(library)
         let releasedShared = await CatalogSidecarDeletion.shouldDeleteSidecars(for: shared, in: library)
@@ -162,7 +152,7 @@ final class MacPageReadinessTests: LibraryReleasedTwinTestCase {
         assertNoLoadAndNoArrayRead(library, since: before, "sidecar deletion from catalog")
     }
 
-    // MARK: - A launch that does not load the song model
+    // MARK: - A launch from persisted storage
 
     /// 一个落了盘、像启动过的库目录(小状态快照不带歌),拷一份给「启动」用。
     private func persistedLibraryCopy(_ name: String) async throws -> URL {
@@ -190,30 +180,7 @@ final class MacPageReadinessTests: LibraryReleasedTwinTestCase {
         throw lastError ?? CocoaError(.fileWriteUnknown)
     }
 
-    /// 像 App 打开 `PrimuseSongModelResidencyLaunchUnloaded`、关掉前台占用那样启动。
     private func launchWithoutTheSongModel(_ directory: URL) async -> MusicLibrary {
-        let library = MusicLibrary.makePreparing(
-            storageDirectory: directory, disabledSourceIDs: [Self.sourceB], artistNameConfiguration: .defaultValue,
-            catalogMirroring: .enabled(startDelay: .zero)
-        )
-        library.catalogShadowModeOverride = .deep
-        libraries.append(library)
-        library.applySongModelResidencySettings(.init(
-            isEnabled: true, foregroundHold: false, playbackBlocksRelease: true, launchUnloaded: true
-        ))
-        let classification = SpokenWordStore.shared.classificationSnapshot
-        library.startCatalogBeforePublish(spokenWordClassification: classification)
-        let disabled: Set<String> = [Self.sourceB]
-        let prepared = await MusicLibrary.prepareStartup(
-            disabledSourceIDs: disabled, storageDirectory: directory, artistNameConfiguration: .defaultValue,
-            spokenWordClassification: classification, withoutTheSongModel: true
-        )
-        await library.publishStartup(prepared) {
-            await MusicLibrary.prepareStartup(
-                disabledSourceIDs: disabled, storageDirectory: directory, artistNameConfiguration: .defaultValue,
-                spokenWordClassification: classification
-            )
-        }
-        return library
+        await launch(directory, unloaded: true)
     }
 }

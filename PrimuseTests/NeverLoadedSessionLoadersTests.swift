@@ -3,58 +3,42 @@ import PrimuseKit
 import XCTest
 @testable import Primuse
 
-/// DL3:真机第 5 轮在「从没装过歌曲模型」的会话里找到的几处装载 —— 场景先于「可用」变成活跃时回前台的两样判断、
-/// 服务端镜像刷新那一轮的评分续传与专辑 / 艺人收藏的推送;以及整库快照从目录导出之后放在哪。每一条都与装着模型时
-/// 同一份输入的结果比,并断言没有占用、没有装载、没有读整库数组。
+/// DL3:场景先于「可用」变成活跃时回前台的续扫与目录拓扑判断、服务端镜像刷新那一轮的评分续传与专辑 / 艺人收藏推送、
+/// 以及整库快照从目录导出写进临时文件再映射回来的等价性。
 @MainActor
 final class NeverLoadedSessionLoadersTests: LibraryReleasedTwinTestCase {
     // MARK: A — the launch race
 
-    /// 不装模型的启动里场景先于「可用」变成活跃(真机第 5 轮装新构建后的第一次启动):回前台的续扫、目录拓扑重建
-    /// 两样判断等到可用再判 —— 没有要续的扫描时不占用、不装,拓扑重建的细查在目录那一支照跑一次。对照:改之前的判法
-    /// (那一刻 `isUsable`、`isReady` 都是假,走 `onReady(holding:)`,启动状态没读完按有活算)在同一个窗口里变成
-    /// `hold scan at launch`。
-    func testSceneActivationBeforeUsableDecidesOnceUsableWithoutAHold() async throws {
+    func testSceneActivationBeforeUsableDecidesOnceUsable() async throws {
         let songs = Self.fixture(prefix: "act")
         let fixture = try await launchFixture("act", songs: songs)
-        MusicLibrary.songModelHoldRequestsForTesting = []
-        defer { MusicLibrary.songModelHoldRequestsForTesting = nil }
-        final class Calls { var resumed = 0; var rebuilt = 0; var rebuiltOnTheCatalogBranch = false }
+        final class Calls { var resumed = 0; var rebuilt = 0; var usableWhenRebuilt = false }
         let calls = Calls()
         let library = await launch(try copyOfDirectory(fixture.directory, "act-race"), unloaded: true) { library in
-            XCTAssertTrue(library.isInUnloadedLaunchWindow, "before the publish of a launch without the model")
+            XCTAssertTrue(library.isInUnloadedLaunchWindow, "before publish")
             XCTAssertFalse(library.isUsable)
-            XCTAssertFalse(library.isReady)
             library.resumeScansOnSceneActivation(
                 isStartupStateReady: { false }, whenStartupStateReady: {}, hasResumableScanWork: { false },
                 resume: { calls.resumed += 1 }
             )
             library.startFolderTopologyRebuildsOnSceneActivation(mayNeedRebuild: { true }) {
                 calls.rebuilt += 1
-                calls.rebuiltOnTheCatalogBranch = library.isUsable && !library.isReady
+                calls.usableWhenRebuilt = library.isUsable
             }
             XCTAssertEqual(calls.rebuilt, 0, "nothing is decided before usable")
         }
         try await waitUntilUsable(library)
         for _ in 0..<150 where calls.rebuilt == 0 { try await Task.sleep(for: .milliseconds(20)) }
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertEqual(library.songModelLaunch, "unloaded")
+        try await Task.sleep(for: .milliseconds(100))
         XCTAssertFalse(library.isInUnloadedLaunchWindow)
         XCTAssertEqual(calls.rebuilt, 1, "the rebuild check runs once usable")
-        XCTAssertTrue(calls.rebuiltOnTheCatalogBranch, "on the branch for a model that is out")
+        XCTAssertTrue(calls.usableWhenRebuilt)
         XCTAssertEqual(calls.resumed, 0, "no resumable scan: nothing to resume")
-        XCTAssertEqual(songModelHolds(of: library), [], "no hold")
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0, "no load")
-        XCTAssertFalse(library.isLoadingSongModelForTesting)
-        XCTAssertFalse(library.isReady)
     }
 
-    /// 同一个窗口里真有要续的扫描:到可用时直接从曲库目录续扫,不占用、不装回模型。
-    func testSceneActivationWithResumableWorkStillHoldsAndTheSwitchOffLaunchIsUnchanged() async throws {
+    func testSceneActivationWithResumableWorkResumesOnceUsable() async throws {
         let songs = Self.fixture(prefix: "acw")
         let fixture = try await launchFixture("acw", songs: songs)
-        MusicLibrary.songModelHoldRequestsForTesting = []
-        defer { MusicLibrary.songModelHoldRequestsForTesting = nil }
         final class Calls { var resumed = 0; var rebuilt = 0 }
         let calls = Calls()
         let library = await launch(try copyOfDirectory(fixture.directory, "acw-work"), unloaded: true) { library in
@@ -66,69 +50,51 @@ final class NeverLoadedSessionLoadersTests: LibraryReleasedTwinTestCase {
         try await waitUntilUsable(library)
         for _ in 0..<150 where calls.resumed == 0 { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(calls.resumed, 1, "the scan resumes once usable")
-        XCTAssertEqual(songModelHolds(of: library), [], "no song model hold needed")
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
-        XCTAssertFalse(library.isReady)
 
-        MusicLibrary.songModelHoldRequestsForTesting = []
-        let loaded = await launch(try copyOfDirectory(fixture.directory, "acw-off"), unloaded: false) { library in
-            XCTAssertFalse(library.isInUnloadedLaunchWindow, "the switch is off")
+        let second = await launch(try copyOfDirectory(fixture.directory, "acw-off"), unloaded: false) { library in
             library.startFolderTopologyRebuildsOnSceneActivation(mayNeedRebuild: { true }) { calls.rebuilt += 1 }
         }
-        XCTAssertTrue(loaded.isReady)
+        XCTAssertTrue(second.isUsable)
         for _ in 0..<150 where calls.rebuilt == 0 { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(calls.rebuilt, 1, "decided once usable")
-        XCTAssertEqual(songModelHolds(of: loaded), [])
     }
 
     // MARK: B — the mirror round: ratings
 
-    /// 镜像刷新那一轮的评分续传,从没装过模型的启动:确认过的评分(条目一直留着)都已经在曲库里时什么都不改、不占用、
-    /// 不装 —— 真机上每一轮 +19 s 的 `hold scan`;回执先到、快照没来得及写(曲库里那条比条目旧)时把那条评价补回曲库,
-    /// 只动小状态,结果与装着模型的同一份启动逐条相同。两种情形都不上传、不读整库数组。
-    func testServerRatingsResumeInTheMirrorRoundWithoutTheSongModel() async throws {
+    func testServerRatingsResumeInTheMirrorRoundFromCatalog() async throws {
         let fixture = try await ratingFixture("rtg")
         for (step, directory, outbox, expected) in [
             ("confirmed and in the library", fixture.current.directory, fixture.current.outbox, 4),
             ("acknowledged after the last snapshot", fixture.stale.directory, fixture.stale.outbox, 2),
         ] {
-            let loaded = await launch(try copyOfDirectory(directory, "\(step.prefix(6))-loaded"), unloaded: false)
-            let neverLoaded = await launch(try copyOfDirectory(directory, "\(step.prefix(6))-unloaded"), unloaded: true)
-            try await waitUntilUsable(neverLoaded)
-            XCTAssertEqual(neverLoaded.songModelLaunch, "unloaded", step)
-            // 镜像刷新那一轮在启动 6 秒之后才开始:等启动窗口里的收尾做完、小状态落得了盘。
-            for _ in 0..<250 where !neverLoaded.appliesSmallStateWithoutTheModel { try await Task.sleep(for: .milliseconds(20)) }
-            XCTAssertTrue(neverLoaded.appliesSmallStateWithoutTheModel, step)
-            XCTAssertEqual(loaded.allLibraryReviews.first { $0.subject == .song(fixture.rated[0]) }?.rating, 4,
+            let reference = await launch(try copyOfDirectory(directory, "\(step.prefix(6))-loaded"), unloaded: false)
+            let candidate = await launch(try copyOfDirectory(directory, "\(step.prefix(6))-unloaded"), unloaded: true)
+            try await waitUntilUsable(candidate)
+            for _ in 0..<250 where !candidate.appliesSmallStateWithoutTheModel { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertTrue(candidate.appliesSmallStateWithoutTheModel, step)
+            XCTAssertEqual(reference.allLibraryReviews.first { $0.subject == .song(fixture.rated[0]) }?.rating, 4,
                            "\(step): the snapshot on disk")
-            let loadedRig = try makeRatingRig(loaded, outbox: outbox, source: fixture.source)
-            let neverRig = try makeRatingRig(neverLoaded, outbox: outbox, source: fixture.source)
-            XCTAssertTrue(neverRig.service.hasWorkToResume(sourceID: Self.sourceA), "\(step): stored entries (today: a load)")
-            MusicLibrary.songModelHoldRequestsForTesting = []
-            let before = neverLoaded.songModelResidencyStatistics
+            let referenceRig = try makeRatingRig(reference, outbox: outbox, source: fixture.source)
+            let candidateRig = try makeRatingRig(candidate, outbox: outbox, source: fixture.source)
+            XCTAssertTrue(candidateRig.service.hasWorkToResume(sourceID: Self.sourceA), step)
             let acquired = Reasons()
-            await neverRig.service.resumeInMirrorRound(sourceID: Self.sourceA) { acquired.values.append($0) }
-            await neverRig.service.waitForPendingMutations(sourceID: Self.sourceA)
+            await candidateRig.service.resumeInMirrorRound(sourceID: Self.sourceA) { acquired.values.append($0) }
+            await candidateRig.service.waitForPendingMutations(sourceID: Self.sourceA)
             XCTAssertEqual(acquired.values, [], "\(step): no hold")
-            XCTAssertEqual(songModelHolds(of: neverLoaded), [], step)
-            assertNoLoadAndNoArrayRead(neverLoaded, since: before, step)
-            await loadedRig.service.resumeInMirrorRound(sourceID: Self.sourceA) { _ in XCTFail("loaded: no acquire") }
-            await loadedRig.service.waitForPendingMutations(sourceID: Self.sourceA)
-            XCTAssertEqual(neverLoaded.allLibraryReviews, loaded.allLibraryReviews, "\(step): the same reviews")
-            XCTAssertEqual(neverLoaded.allLibraryReviews.first { $0.subject == .song(fixture.rated[0]) }?.rating,
+            await referenceRig.service.resumeInMirrorRound(sourceID: Self.sourceA) { _ in XCTFail("reference: no acquire") }
+            await referenceRig.service.waitForPendingMutations(sourceID: Self.sourceA)
+            XCTAssertEqual(candidate.allLibraryReviews, reference.allLibraryReviews, "\(step): the same reviews")
+            XCTAssertEqual(candidate.allLibraryReviews.first { $0.subject == .song(fixture.rated[0]) }?.rating,
                            expected, step)
-            XCTAssertEqual(neverRig.server.writes + loadedRig.server.writes, 0, "\(step): nothing uploaded")
-            for rig in [loadedRig, neverRig] { rig.defaults.removePersistentDomain(forName: rig.suite) }
+            XCTAssertEqual(candidateRig.server.writes + referenceRig.server.writes, 0, "\(step): nothing uploaded")
+            for rig in [referenceRig, candidateRig] { rig.defaults.removePersistentDomain(forName: rig.suite) }
         }
         fixture.defaults.removePersistentDomain(forName: fixture.suite)
     }
 
     // MARK: B — the mirror round: album and artist likes
 
-    /// 本机的专辑 / 艺人喜欢推到服务端,模型放掉之后从目录查「这个源上的那首歌」:在这个源上的推上去、不在的记成
-    /// notOnSource(真机上每一轮为它装一次模型的就是这种),与装着模型时同样的服务端调用、同样的基线;没有占用、没有
-    /// 装载、没有读整库数组。下一轮什么都不推。
-    func testLocalCollectionLikesArePushedFromTheCatalogLikeTheLoadedLibrary() async throws {
+    func testLocalCollectionLikesArePushedFromTheCatalog() async throws {
         var songs = Self.fixture(prefix: "clf")
         for track in 1...2 {
             songs.append(Song(
@@ -137,18 +103,14 @@ final class NeverLoadedSessionLoadersTests: LibraryReleasedTwinTestCase {
                 filePath: "/songs/clf-wy-\(track).mp3", sourceID: Self.sourceA
             ))
         }
-        let loaded = try makeLaunchedTwin("clf-loaded", songs: songs).library
-        let released = try makeLaunchedTwin("clf-released", songs: songs).library
-        await assertShadowMatches(loaded, "loaded")
-        await assertShadowMatches(released, "released")
-        let liveSet = try XCTUnwrap(loaded.visibleAlbums.first { $0.title == "Live Set" })
-        let floydAlbum = try XCTUnwrap(loaded.visibleAlbums.first { $0.title == "Wish You Were Here" })
-        MusicLibrary.songModelHoldRequestsForTesting = []
-        defer { MusicLibrary.songModelHoldRequestsForTesting = nil }
-        let before = try await releaseForReal(released)
+        let reference = try makeLaunchedTwin("clf-loaded", songs: songs).library
+        let candidate = try makeLaunchedTwin("clf-released", songs: songs).library
+        let liveSet = try XCTUnwrap(reference.visibleAlbums.first { $0.title == "Live Set" })
+        let floydAlbum = try XCTUnwrap(reference.visibleAlbums.first { $0.title == "Wish You Were Here" })
+        let before = try await releaseForReal(candidate)
         let source = MusicSource(id: Self.sourceA, name: "Navidrome", type: .navidrome)
 
-        func rounds(_ library: MusicLibrary, _ name: String) async throws -> CollectionRounds {
+        func rounds(_ library: MusicLibrary, _ name: String, catalogOnly: Bool) async throws -> CollectionRounds {
             let favorites = LibraryFavoritesStore(fileURL: directory.appendingPathComponent("\(name)-favorites.json"))
             let suite = "dl3-\(name)-\(UUID().uuidString)"
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -161,7 +123,7 @@ final class NeverLoadedSessionLoadersTests: LibraryReleasedTwinTestCase {
                         for: entry, sourceID: sourceID, library: library, favorites: favorites
                     )
                 },
-                libraryCanAnswer: { library.isReady },
+                libraryCanAnswer: { !catalogOnly && library.isUsable },
                 catalogSongProvider: ServerCollectionFavoriteSyncService.catalogSongProvider(library: library),
                 favorites: favorites, defaults: defaults, localChangeDelay: .seconds(3600)
             )
@@ -181,32 +143,28 @@ final class NeverLoadedSessionLoadersTests: LibraryReleasedTwinTestCase {
             return CollectionRounds(pushed: pushed, baseline: baseline, acquired: acquired.values,
                                     thirdRoundCalls: afterThird.count - pushed.count)
         }
-        let loadedRounds = try await rounds(loaded, "clf-loaded")
-        let releasedRounds = try await rounds(released, "clf-released")
-        XCTAssertEqual(loadedRounds.pushed.map(\.itemID).sorted(),
+        let referenceRounds = try await rounds(reference, "clf-loaded", catalogOnly: false)
+        let candidateRounds = try await rounds(candidate, "clf-released", catalogOnly: true)
+        XCTAssertEqual(referenceRounds.pushed.map(\.itemID).sorted(),
                        ["server-album-of-clf-wy-1", "server-artist-floyd"], "two of the five are on this source")
-        XCTAssertEqual(releasedRounds.pushed, loadedRounds.pushed, "the same server calls in the same order")
-        XCTAssertEqual(releasedRounds.baseline, loadedRounds.baseline, "the same baseline")
-        XCTAssertEqual(releasedRounds.acquired, [], "no hold while released")
-        XCTAssertEqual(loadedRounds.acquired, [])
-        XCTAssertEqual(releasedRounds.thirdRoundCalls, 0, "nothing left to push")
-        XCTAssertEqual(songModelHolds(of: released), [])
-        assertNoLoadAndNoArrayRead(released, since: before, "collection likes from the catalog")
+        XCTAssertEqual(candidateRounds.pushed, referenceRounds.pushed, "the same server calls in the same order")
+        XCTAssertEqual(candidateRounds.baseline, referenceRounds.baseline, "the same baseline")
+        XCTAssertEqual(candidateRounds.acquired, [], "no hold")
+        XCTAssertEqual(referenceRounds.acquired, [])
+        XCTAssertEqual(candidateRounds.thirdRoundCalls, 0, "nothing left to push")
+        assertNoLoadAndNoArrayRead(candidate, since: before, "collection likes from the catalog")
     }
 
     // MARK: C — where the whole-library export goes
 
-    /// 整库快照从目录导出:写进临时文件、映射回来交出去,字节与装着模型时导出的、与照以前那样攒在内存里的逐字节相同;
-    /// 交出之后临时文件已经删掉(太大时也不留);iCloud 上传那一步整理出的一份(同样文件背着)与拿内存里那份整理的相同。
     func testTheExportFromTheCatalogIsFileBackedWithTheSameBytes() async throws {
         let songs = Self.fixture(prefix: "exf")
         let library = try makeLaunchedTwin("exf", songs: songs).library
         library.setLiked(songID: songs[1].id, isLiked: true, propagatesServerMutation: false)
         _ = library.createPlaylist(name: "Kept", songIDs: [songs[0].id, songs[4].id])
-        await assertShadowMatches(library, "fixture")
         let limit = 64 * 1024 * 1024
-        guard case .snapshot(let loadedBytes) = await library.portableSnapshotIncludingSongs(byteLimit: limit) else {
-            return XCTFail("the loaded library exports")
+        guard case .snapshot(let firstBytes) = await library.portableSnapshotIncludingSongs(byteLimit: limit) else {
+            return XCTFail("the library exports")
         }
         let before = try await releaseForReal(library)
         func exportFiles() -> Set<String> {
@@ -215,9 +173,9 @@ final class NeverLoadedSessionLoadersTests: LibraryReleasedTwinTestCase {
         }
         let filesBefore = exportFiles()
         guard case .snapshot(let fileBacked) = await library.portableSnapshotIncludingSongs(byteLimit: limit) else {
-            return XCTFail("the released library exports from the catalog")
+            return XCTFail("the library exports from the catalog")
         }
-        XCTAssertEqual(fileBacked, loadedBytes, "the file-backed export has the loaded export's bytes")
+        XCTAssertEqual(fileBacked, firstBytes, "the file-backed export has identical bytes")
         XCTAssertEqual(exportFiles().subtracting(filesBefore), [], "the temporary file is gone once mapped")
         LibraryCatalogExportOutput.keepsInMemoryForTesting = true
         defer { LibraryCatalogExportOutput.keepsInMemoryForTesting = false }
@@ -226,7 +184,7 @@ final class NeverLoadedSessionLoadersTests: LibraryReleasedTwinTestCase {
         }
         LibraryCatalogExportOutput.keepsInMemoryForTesting = false
         XCTAssertEqual(inMemory, fileBacked, "the same bytes as the in-memory export")
-        guard case .tooLarge = await library.portableSnapshotIncludingSongs(byteLimit: loadedBytes.count - 1) else {
+        guard case .tooLarge = await library.portableSnapshotIncludingSongs(byteLimit: firstBytes.count - 1) else {
             return XCTFail("one byte short is too large")
         }
         XCTAssertEqual(exportFiles().subtracting(filesBefore), [], "no file left after a refusal")
@@ -254,8 +212,6 @@ final class NeverLoadedSessionLoadersTests: LibraryReleasedTwinTestCase {
         let suite: String
     }
 
-    /// 一个装好的库,一个 Navidrome 源上两首评过分、已经上传确认的歌(条目留在评分服务的存储里)。拷两份目录:
-    /// 一份快照里就是这两条评分;另一份是又改了一条、回执到了而快照没写(外部写入占着快照)的样子。
     private func ratingFixture(_ name: String) async throws -> RatingFixture {
         var songs = Self.fixture(prefix: name)
         let rated = (1...2).map { "\(name)-rt-\($0)" }
@@ -276,7 +232,6 @@ final class NeverLoadedSessionLoadersTests: LibraryReleasedTwinTestCase {
         library.updateLibraryReview(for: .song(rated[1]), rating: 3, comment: "kept")
         await rig.service.waitForPendingMutations(sourceID: source.id)
         XCTAssertEqual(rig.server.writes, 2, "both ratings were uploaded and confirmed")
-        await assertShadowMatches(library, "\(name) fixture")
         library.markPortableSnapshotDirtyForTesting()
         guard case .success = await library.persistNowAndWait(materializePortableSnapshot: true) else {
             throw XCTSkip("the fixture did not persist")
@@ -293,7 +248,6 @@ final class NeverLoadedSessionLoadersTests: LibraryReleasedTwinTestCase {
         return RatingFixture(source: source, rated: rated, current: current, stale: stale, defaults: defaults, suite: suite)
     }
 
-    /// 这个库的评分服务,存储里放着 `outbox`(拷来的那一份条目)。
     private func makeRatingRig(_ library: MusicLibrary, outbox: Data?, source: MusicSource) throws -> RatingRig {
         let suite = "dl3-ratings-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -302,7 +256,6 @@ final class NeverLoadedSessionLoadersTests: LibraryReleasedTwinTestCase {
     }
 }
 
-/// 占用的原因,按先后。
 @MainActor
 private final class Reasons {
     var values: [String] = []
@@ -381,7 +334,6 @@ private actor CollectionConnector: ServerCollectionFavoriteConnector {
     func setServerCollectionFavorite(kind: LibraryFavoriteKind, itemID: String, isFavorite: Bool) async throws {
         setCalls.append(SetCall(kind: kind, itemID: itemID, isFavorite: isFavorite))
         if isFavorite {
-            // 下一轮读回来的要是同一个名字,否则会被当成服务端换了一条。
             let names: (album: String, artist: String) = switch itemID {
             case "server-artist-floyd": ("", "Floyd")
             case "server-artist-ada": ("", "Ada")

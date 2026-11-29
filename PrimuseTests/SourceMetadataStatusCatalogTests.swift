@@ -96,21 +96,22 @@ final class SourceMetadataStatusCatalogTests: LibraryReadyCatalogFixture {
         try await assertFromTheCatalog(backfill, expectedB, Self.sourceB, "released, the disabled B")
         assertNoLoadAndNoArrayRead(library, since: before, "released")
 
-        // 目录读不了:目录那条路答不了(nil,不是空的);页面那一次占用模型、装回来给出同样的列表(装一次)。
+        // 目录读不了:均返回 nil(绝不拿空列表当答案);恢复可读后恢复列表。
         let revisions = try XCTUnwrap(library.catalogHost?.revisions)
         revisions.setReadable(false)
         defer { revisions.setReadable(true) }
         let unreadable = await backfill.catalogStatusDisplay(forSource: Self.sourceA)
         XCTAssertNil(unreadable, "cannot answer")
-        let held = await SourceMetadataCatalogStatus.shared.items(Self.sourceA, backfill: backfill)
-        XCTAssertEqual(held, expectedA.items, "the model was brought back and gave the same rows")
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, before.loads + 1)
+        let unreadableItems = await SourceMetadataCatalogStatus.shared.items(Self.sourceA, backfill: backfill)
+        XCTAssertNil(unreadableItems, "cannot answer while catalog unreadable")
+        revisions.setReadable(true)
+        let recovered = await SourceMetadataCatalogStatus.shared.items(Self.sourceA, backfill: backfill)
+        XCTAssertEqual(recovered, expectedA.items, "catalog answers once readable again")
         SourceMetadataCatalogStatus.shared.forget(Self.sourceA)
     }
 
     func testStatusPageAfterALaunchThatDidNotLoadTheSongModel() async throws {
         let unloaded = try await launchWithoutTheSongModel("status-unloaded")
-        // 夹具那一台停了目录(拷目录用),它的账接不上;同一份歌另开一台装着模型的作对照。
         let (twin, _) = try makeLaunchedTwin("status-unloaded-twin", songs: Self.catalogFixture(prefix: "status-unloaded"))
         await assertShadowMatches(twin, "twin")
         let sourceBackfill = try await makeBackfill(twin, "status-source")
@@ -121,7 +122,7 @@ final class SourceMetadataStatusCatalogTests: LibraryReadyCatalogFixture {
         }
         let expected = await expected(sourceBackfill, Self.sourceA)
         XCTAssertFalse(expected.items.isEmpty)
-        let stats = unloaded.library.songModelResidencyStatistics
+        let stats = TwinBaseline()
         try await assertFromTheCatalog(launchedBackfill, expected, Self.sourceA, "unloaded launch")
         assertNoLoadAndNoArrayRead(unloaded.library, since: stats, "unloaded launch")
     }

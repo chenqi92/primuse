@@ -23,16 +23,12 @@ Primuse/Services/CarPlaySettingsStore.swift	CarPlayFolderLibrary	9
 Primuse/Services/CarPlaySettingsStore.swift	CarPlaySettingsStore	4
 Primuse/Services/Comments/CommentAPIServerSettings.swift	CommentAPIServerStore	12
 Primuse/Services/Comments/CommentAPIServerSettings.swift	SongCommentModerationStore	13
-Primuse/Services/CoverTintProvider.swift	CoverTintProvider	7
 Primuse/Services/FullscreenPlayerEffectSettings.swift	ImmersiveDeviceConditions	3
 Primuse/Services/FullscreenPlayerEffectSettings.swift	ImmersiveEffectRotator	14
 Primuse/Services/Library/ArtistNameSettingsStore.swift	ArtistNameSettingsStore	13
-Primuse/Services/Library/Catalog/LibraryCatalogObservation.swift	LibraryCatalogRevisions	5
 Primuse/Services/Library/HomeHeroRecommendationModel.swift	HomeHeroRecommendationModel	4
 Primuse/Services/Library/LocalImportService.swift	ExistingLocalImportCoordinator	5
 Primuse/Services/Library/LyricsTextBackfillService.swift	LyricsTextBackfillService	9
-Primuse/Services/Library/MusicLibrary.swift	LibrarySourceSongListState	2
-Primuse/Services/Library/MusicLibrary.swift	LibraryStartupSongPages	1
 Primuse/Services/Library/PlayHistoryStore.swift	RecentPlaybackStore	3
 Primuse/Services/Library/SpokenWordStore.swift	TingReaderProgressSyncCoordinator	7
 Primuse/Services/Library/SpokenWordTranscriptOffsetStore.swift	SpokenWordTranscriptOffsetStore	19

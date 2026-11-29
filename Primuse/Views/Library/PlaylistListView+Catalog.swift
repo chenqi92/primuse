@@ -11,16 +11,14 @@ enum PlaylistListCatalog {
     /// 模型在内存里:照原来(成员按 id 从内存取)。放掉了(或这次启动没装):成员 id 是小状态,歌在主线程外
     /// 按段从曲库目录取可见的那些(每段至多物化上限),不再逐首在主线程上按 id 读。nil = 答不了。
     static func offlineProbeSongs(playlist: Playlist, library: MusicLibrary) async -> [Song]? {
-        if library.isReady {
+        if library.catalogHost == nil, library.isReady {
             return library.songIDs(forPlaylist: playlist.id).compactMap { library.visibleSong(id: $0) }
         }
         return await catalogSongs(library.songIDs(forPlaylist: playlist.id), library: library)
     }
 
-    /// 同上,智能歌单命中的歌。模型在内存里照原来(`SmartPlaylistEngine.matchedSongs`)。放掉了:规则歌单的 id 照原来
-    /// 在曲库目录上匹配,歌按段从目录取;AI 歌单要按身份对回整库(`visibleSongs(matching:)`),先占用模型装回来再对。
     static func offlineProbeSongs(smart: SmartPlaylist, library: MusicLibrary) async -> [Song]? {
-        if library.isReady {
+        if library.catalogHost == nil, library.isReady {
             return await SmartPlaylistEngine.matchedSongs(smart, in: library, history: PlayHistoryStore.shared)
         }
         guard let ids = await matchedSongIDs(smart, library: library) else { return nil }
@@ -81,7 +79,7 @@ extension PlaylistShareTargets {
     }
 
     func target(for playlist: Playlist, library: MusicLibrary, sourcesStore: SourcesStore) -> ServerMediaShareTarget? {
-        if library.isReady { return Self.make(for: playlist, library: library, sourcesStore: sourcesStore) }
+        if library.catalogHost == nil, library.isReady { return Self.make(for: playlist, library: library, sourcesStore: sourcesStore) }
         let version = library.playlistContentVersion
         let entry = entries[playlist.id]
         if entry?.version != version, building[playlist.id] != version {

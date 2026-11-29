@@ -52,8 +52,8 @@ struct WiFiTransferLibraryTree: View {
                 .id(model.scrollReset)
                 .accessibilityIdentifier("transfer.library.tree")
                 .overlay {
-                    // 模型不在内存里、目录还没答出来(或答不了)时是转圈,不是「没有歌」。
-                    if model.rows.count == 0, model.awaitingLibrary, !library.isReady {
+                    // 目录还没答出来(或答不了)时是转圈,不是「没有歌」。
+                    if model.rows.count == 0, model.awaitingLibrary {
                         ProgressView().padding(24)
                     } else if model.rows.count == 0 {
                         Text(WiFiTransferText.string("libraryEmpty"))

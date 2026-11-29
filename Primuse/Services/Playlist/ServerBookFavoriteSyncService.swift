@@ -143,8 +143,7 @@ final class ServerBookFavoriteSyncService {
                 collectedLocalBookIDs: collection.collectedBookIDs,
                 baseline: previous
             )
-            let collectsWhileOut = !plan.collectLocally.isEmpty && !library.isReady
-            if collectsWhileOut {
+            if !plan.collectLocally.isEmpty {
                 guard let answered = await collectionPlanWithoutTheModel(
                     sourceID: sourceID, server: server, baseline: previous, library: library
                 ), !answered.books.isEmpty else { return }

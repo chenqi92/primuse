@@ -123,7 +123,6 @@ final class MusicLibrarySourceRemovalFenceTests: XCTestCase {
         let kept = makeSong(id: "kept", sourceID: "kept-source")
         library.addSongs([makeSong(id: "removed", sourceID: "old"), kept], pruneMissingSongs: false)
         await library.waitForPendingIndex()
-        library.stableMetadataPreparationDelayForTesting = .milliseconds(120)
         library.sourceSongRemovalPreparationDelayForTesting = .milliseconds(220)
         var updated = kept
         updated.duration = 321

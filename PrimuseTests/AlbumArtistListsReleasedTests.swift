@@ -156,8 +156,8 @@ final class AlbumArtistListsReleasedTests: LibraryReadyCatalogFixture {
         #endif
         let expectedFaces = memoryFaces(library)
         XCTAssertFalse(expectedFaces[0][2].isEmpty, "faces were picked")
-        XCTAssertNil(LibraryHubArtistTile.faces(library, modeRawValue: ArtistBrowseMode.albumArtists.rawValue,
-                                                hidingSingleOnly: true).fullReleaseChoices, "loaded: the in-memory faces")
+        XCTAssertNotNil(LibraryHubArtistTile.faces(library, modeRawValue: ArtistBrowseMode.albumArtists.rawValue,
+                                                   hidingSingleOnly: true).fullReleaseChoices)
 
         let before = try await releaseForReal(library)
         #if os(iOS)
@@ -189,15 +189,12 @@ final class AlbumArtistListsReleasedTests: LibraryReadyCatalogFixture {
             let stored = try LibraryCatalog(path: storage.appendingPathComponent("library-catalog.sqlite").path)
             try stored.simulateReleaseCategoryUpgradeForTesting()
         }
-        let wait = MusicLibrary.unloadedLaunchCatalogWait
-        MusicLibrary.unloadedLaunchCatalogWait = .seconds(10)
-        defer { MusicLibrary.unloadedLaunchCatalogWait = wait }
         UserScrollActivityMonitor.shared.recordInteraction(lasting: 8)
         let library = await launch(try copyOfDirectory(storage, "\(prefix)-launch"), unloaded: true)
         try await waitUntilUsable(library)
         try await waitUntil("catalog readable") { library.readableCatalogReader != nil }
         let host = try XCTUnwrap(library.catalogHost)
-        let stats = library.songModelResidencyStatistics
+        let stats = TwinBaseline()
         XCTAssertFalse(host.releaseCategoriesComplete, "the backfill waits for the interaction to end")
 
         setHidingSingles(true)

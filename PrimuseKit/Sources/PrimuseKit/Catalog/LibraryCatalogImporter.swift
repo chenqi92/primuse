@@ -437,6 +437,7 @@ extension LibraryCatalog {
 /// 导入的下一批:读旧库一页、解码、按当时的源特征逐行派生(都不碰目录的写事务)。
 struct ImportBatch: @unchecked Sendable {
     let rows: [(orderKey: Int64, id: String)]
+    // crash-pattern: allow library-array-property 单批流式导入缓冲(受 batchSize 限制,默认 LibraryScale.importBatchSize = 2,000 首),该批落库后即弃
     let songs: [Song]
     let traits: [String: LibraryCatalogDerivedFields.SourceTraits]
     let prepared: [SongWriteContext.PreparedRow]
@@ -500,7 +501,7 @@ struct ImportBatchProducer: @unchecked Sendable {
         }
         guard !records.isEmpty else { return nil }
         var songs = try LibraryCatalogImportProfile.measure("decodeJSON") {
-            try IncrementalSongStore.decodeSongs(records.map(\.payload)).map(\.withoutAppliedPlaybackRange)
+            try IncrementalSongStoreScanner.decodeSongs(records.map(\.payload)).map(\.withoutAppliedPlaybackRange)
         }
         if let repairSong {
             for index in songs.indices {
@@ -562,7 +563,7 @@ extension IncrementalSongStoreScanner {
         _ body: (IncrementalSongStoreChangeBatch) throws -> Void
     ) throws -> IncrementalSongStoreChangeReplay {
         try database.read { db in
-            let journal = IncrementalSongStore.ChangeJournal.self
+            let journal = LegacySongStoreChangeJournal.self
             guard try Bool.fetchOne(
                 db, sql: "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)",
                 arguments: [journal.table]
@@ -594,7 +595,7 @@ extension IncrementalSongStoreScanner {
                 arguments: [mirroredRevision]
             )
             while let row = try rows.next() {
-                guard let kind = IncrementalSongStore.ChangeJournal.Kind(rawValue: row[1]) else {
+                guard let kind = LegacySongStoreChangeJournal.Kind(rawValue: row[1]) else {
                     return .unavailable("an unknown journal entry kind")
                 }
                 entries.append(StoreChangeJournalEntry(revision: row[0], kind: kind, id: row[2], newID: row[3]))
@@ -625,7 +626,7 @@ extension IncrementalSongStoreScanner {
                         db, sql: "SELECT orderKey, id, payload FROM librarySongRecords WHERE id IN (\(placeholders))",
                         arguments: StatementArguments(chunk)
                     )
-                    let songs = try IncrementalSongStore.decodeSongs(fetched.map { $0[2] as Data })
+                    let songs = try IncrementalSongStoreScanner.decodeSongs(fetched.map { $0[2] as Data })
                     guard songs.count == fetched.count else { throw LibraryCatalogError.corruptRow }
                     for (row, song) in zip(fetched, songs) { stored[row[1]] = (row[0], song) }
                 }
@@ -659,7 +660,7 @@ extension IncrementalSongStoreScanner {
 
 struct StoreChangeJournalEntry: Equatable {
     var revision: Int64
-    var kind: IncrementalSongStore.ChangeJournal.Kind
+    var kind: LegacySongStoreChangeJournal.Kind
     var id: String
     var newID: String?
 }

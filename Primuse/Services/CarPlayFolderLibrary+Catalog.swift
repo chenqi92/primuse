@@ -38,11 +38,9 @@ extension CarPlayFolderLibrary {
         }
     }
 
-    /// 播放整个文件夹(连同子树)用的歌,先后同 `songs(in:)`。模型在内存里时当场给(与以前相同);不在时在主线程外
-    /// 从目录取,取到了再给;答不出(没有索引、目录读不了、读失败)时什么都不做,不放一份空的或缺了的队列。
+    /// 播放整个文件夹(连同子树)用的歌:在主线程外从曲库目录取,取到了再给;答不出时什么都不做。
     func songs(in id: LibraryFolderNodeID, then play: @escaping @MainActor ([Song]) -> Void) {
         let library = AppServices.shared.musicLibrary
-        guard !library.isReady else { return play(songs(in: id)) }
         Task { @MainActor in
             guard let songs = await catalogSongs(in: id, library: library) else { return }
             play(songs)

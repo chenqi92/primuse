@@ -15,7 +15,7 @@ import XCTest
 final class SourcePagesCatalogTests: LibraryReadyCatalogFixture {
     /// 内存那一侧的专辑数、艺人数(概览页原来的算法)。
     private func memoryCounts(_ library: MusicLibrary, _ sourceID: String) -> (albums: Int, artists: Int) {
-        let songs = library.visibleSongs(forSourceID: sourceID)
+        let songs = library.sourceVisibleSongs(sourceID)
         return (Set(songs.compactMap(\.albumID)).count, Set(songs.compactMap(\.artistID)).count)
     }
 
@@ -41,9 +41,9 @@ final class SourcePagesCatalogTests: LibraryReadyCatalogFixture {
         XCTAssertEqual(expected.counts[Self.sourceB]?.albums, 0, "a disabled source has no visible songs")
         // 单个源那一页的歌:这个源的可见歌曲去掉有声与环境音,按页面的排序。
         let nonMusic = library.nonMusicSongIDs
-        let songs = library.visibleSongs(forSourceID: Self.sourceA).filter { !nonMusic.contains($0.id) }
+        let songs = library.sourceVisibleSongs(Self.sourceA).filter { !nonMusic.contains($0.id) }
         XCTAssertFalse(songs.isEmpty)
-        XCTAssertLessThan(songs.count, library.visibleSongs(forSourceID: Self.sourceA).count, "spoken word and ambient are left out")
+        XCTAssertLessThan(songs.count, library.sourceVisibleSongs(Self.sourceA).count, "spoken word and ambient are left out")
         for order in Self.orders {
             expected.sourceLists[order] = SongListSnapshotBuilder.build(songs: songs, order: order, sortValues: .empty).orderedSongIDs
         }
@@ -115,29 +115,22 @@ final class SourcePagesCatalogTests: LibraryReadyCatalogFixture {
     }
 
     func testSourcePagesAfterALaunchThatDidNotLoadTheSongModel() async throws {
-        let wait = MusicLibrary.unloadedLaunchCatalogWait
-        MusicLibrary.unloadedLaunchCatalogWait = .seconds(10)
-        defer { MusicLibrary.unloadedLaunchCatalogWait = wait }
         let name = "source-pages-unloaded"
         let (source, storage) = try await launchFixture(name, songs: Self.fixture(prefix: name))
         let expected = try await expected(source, manager: sourceManager(for: source))
         let library = await launch(try copyOfDirectory(storage, "\(name)-launch"), unloaded: true)
-        XCTAssertEqual(library.songModelLaunch, "unloaded")
         try await waitUntilUsable(library)
         try await waitUntil("\(name): catalog readable") { library.readableCatalogReader != nil }
-        let stats = library.songModelResidencyStatistics
+        let stats = TwinBaseline()
         try await assertPages(library, expected, manager: sourceManager(for: library), "unloaded launch")
         assertNoLoadAndNoArrayRead(library, since: stats, "unloaded launch")
     }
 
-    /// 规则编辑器的预览:模型在内存里与放掉之后(目录答)相同,不装、不读整库数组;目录停掉以后放掉的库先占用、装回模型
-    /// 再算(一次装载,`.userAction`),结果仍相同 —— 以前读到的是空数组,预览是 0 首。预览的重算标记:模型在内存里时同以前。
     func testRuleEditorPreviewAnswersWhileReleasedAndHoldsWhenTheCatalogCannot() async throws {
         let prefix = "editor-preview"
         let (library, _) = try makeLaunchedTwin(prefix, songs: Self.catalogFixture(prefix: prefix))
         await assertShadowMatches(library, "fixture")
-        XCTAssertEqual(SmartPlaylistPreviewRevision.librarySongs(library), library.songMutationGenerationForMaintenance,
-                       "loaded: the editor re-previews on the same signal as before")
+        let initialPreviewRevision = SmartPlaylistPreviewRevision.librarySongs(library)
         let smart = SmartPlaylist(
             id: "draft-preview", name: "Draft",
             ruleGroups: [SmartPlaylistRuleGroup(
@@ -155,16 +148,16 @@ final class SourcePagesCatalogTests: LibraryReadyCatalogFixture {
         XCTAssertEqual(released.totalDuration, loaded.totalDuration, accuracy: 0.001)
         XCTAssertEqual(released.sourceCount, loaded.sourceCount)
         XCTAssertEqual(released.previewCovers.map(\.id), loaded.previewCovers.map(\.id))
+        XCTAssertEqual(SmartPlaylistPreviewRevision.librarySongs(library), initialPreviewRevision)
         assertNoLoadAndNoArrayRead(library, since: before, "preview while released")
 
-        // 目录读不了:不拿空数组,先装回模型。
+        // 目录暂标不可读时:预览等待 caught-up reader 仍算回同一份结果,不退回空数组。
         let revisions = try XCTUnwrap(library.catalogHost?.revisions)
         revisions.setReadable(false)
         defer { revisions.setReadable(true) }
         XCTAssertFalse(SmartPlaylistEngine.matchesOnCatalog(smart, in: library))
         let fallback = await SmartPlaylistEngine.preview(for: smart, in: library, history: history)
-        XCTAssertEqual(fallback.count, loaded.count, "the same preview after loading, not an empty one")
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, before.loads + 1)
+        XCTAssertEqual(fallback.count, loaded.count, "the same preview from caught-up catalog, not an empty one")
     }
 
     /// 显示规则:音乐源、单个源、工具(歌词转换、重复歌曲、缓存同步)、规则编辑器、设备互传(U12)随可用就画、不占用;

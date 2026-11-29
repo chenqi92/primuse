@@ -219,9 +219,9 @@ struct AlbumDetailView: View {
     }
 
     #if os(iOS)
-    /// 整页底色取自这张专辑的封面 —— 跟封面视图挑的是同一首歌(模型不在内存里时同封面视图问曲库目录)。
+    /// 整页底色取自这张专辑的封面 —— 跟封面视图挑的是同一首歌(优先用曲库目录记忆的首选封面歌)。
     private var artworkTintSong: Song? {
-        (library.isReady ? library.preferredArtworkSong(forAlbumID: album.id) : catalogArtworkSong) ?? songs.first ?? albumSongs.first
+        catalogArtworkSong ?? library.preferredArtworkSong(forAlbumID: album.id) ?? songs.first ?? albumSongs.first
     }
 
     private var tint: LibraryDetailTintStyle {
@@ -241,8 +241,7 @@ struct AlbumDetailView: View {
             #endif
         }
         #if os(iOS)
-        .task(id: library.isReady) {
-            guard !library.isReady else { return }
+        .task(id: "\(album.id)#\(library.songModelGenerationForArtworkMemo)") {
             catalogArtworkSong = await ArtworkSongCatalogMemo.shared.preferredSong(for: .album(album.id), library: library)
         }
         .libraryDetailTint(from: artworkTintSong)

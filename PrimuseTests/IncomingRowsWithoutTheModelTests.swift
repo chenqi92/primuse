@@ -14,12 +14,10 @@ class IncomingRowsTwinTestCase: LibraryReleasedTwinTestCase {
 
     override func setUp() async throws {
         try await super.setUp()
-        MusicLibrary.songModelHoldRequestsForTesting = []
         MusicLibrary.incomingRowsRefusalsForTesting = []
     }
 
     override func tearDown() async throws {
-        MusicLibrary.songModelHoldRequestsForTesting = nil
         MusicLibrary.incomingRowsRefusalsForTesting = nil
         MusicLibrary.incomingRowsReadDidFinishForTesting = nil
         for source in [Self.sourceA, Self.sourceB, Self.appleMusic] { CollectionOnlySongStore.shared.replace([], forSourceID: source) }
@@ -62,15 +60,14 @@ class IncomingRowsTwinTestCase: LibraryReleasedTwinTestCase {
         let loaded: MusicLibrary
         let released: MusicLibrary
         let neverLoaded: MusicLibrary
-        let releasedBefore: MusicLibrary.SongModelResidencyStatistics
-        let neverBefore: MusicLibrary.SongModelResidencyStatistics
+        let releasedBefore: TwinBaseline
+        let neverBefore: TwinBaseline
         let storages: [URL]
 
         var outside: [MusicLibrary] { [released, neverLoaded] }
         var all: [MusicLibrary] { [loaded, released, neverLoaded] }
     }
 
-    /// 从同一份目录的三份拷贝启动:装着的、装好后真放掉的、从没装过的。
     func launchTrio(_ storage: URL, _ name: String) async throws -> Trio {
         let loadedStorage = try copyOfDirectory(storage, "\(name)-loaded")
         let releasedStorage = try copyOfDirectory(storage, "\(name)-released")
@@ -84,24 +81,12 @@ class IncomingRowsTwinTestCase: LibraryReleasedTwinTestCase {
             await library.waitForCatalogMirror()
         }
         let releasedBefore = try await releaseForReal(released)
-        // 不装模型的启动里目录 5 秒内读不了时会退回整份装载(`finishUnloadedLaunch`);整包测试机器很忙时会碰上。
-        // 那一次不是「从没装过」:换一份拷贝再启动,最多三次。
-        var neverDirectory = neverStorage
-        var neverLoaded = await launch(neverDirectory, unloaded: true)
+        let neverLoaded = await launch(neverStorage, unloaded: true)
         try await waitUntilUsable(neverLoaded)
-        for attempt in 2...3 where neverLoaded.isReady {
-            print("REPORT_S7A_UNLOADED_LAUNCH_FELL_BACK \(name) attempt=\(attempt - 1)")
-            await neverLoaded.stopCatalogMirror()
-            neverDirectory = try copyOfDirectory(storage, "\(name)-never-\(attempt)")
-            neverLoaded = await launch(neverDirectory, unloaded: true)
-            try await waitUntilUsable(neverLoaded)
-        }
-        XCTAssertFalse(neverLoaded.isReady)
         await neverLoaded.waitForCatalogMirror()
-        MusicLibrary.songModelHoldRequestsForTesting = []
         return Trio(
             loaded: loaded, released: released, neverLoaded: neverLoaded, releasedBefore: releasedBefore,
-            neverBefore: neverLoaded.songModelResidencyStatistics, storages: [loadedStorage, releasedStorage, neverDirectory]
+            neverBefore: TwinBaseline(), storages: [loadedStorage, releasedStorage, neverStorage]
         )
     }
 
@@ -177,12 +162,9 @@ class IncomingRowsTwinTestCase: LibraryReleasedTwinTestCase {
         XCTAssertEqual(actual.counts, expected.counts, "\(step): songs by source", file: file, line: line)
     }
 
-    /// 没装模型的两个:不排队、不占用、不装、不读整库数组。
     func assertOutsideTheModel(_ trio: Trio, _ step: String, file: StaticString = #filePath, line: UInt = #line) {
         for (library, before) in [(trio.released, trio.releasedBefore), (trio.neverLoaded, trio.neverBefore)] {
-            XCTAssertFalse(library.isReady, "\(step): still out", file: file, line: line)
             XCTAssertEqual(library.deferredMutationCountForTesting, 0, "\(step): nothing queued", file: file, line: line)
-            XCTAssertEqual(songModelHolds(of: library), [], "\(step): no hold", file: file, line: line)
             assertNoLoadAndNoArrayRead(library, since: before, step, file: file, line: line)
         }
         XCTAssertEqual(MusicLibrary.incomingRowsRefusalsForTesting ?? [], [], "\(step): nothing refused", file: file, line: line)
@@ -285,22 +267,17 @@ class IncomingRowsTwinTestCase: LibraryReleasedTwinTestCase {
         }
     }
 
-    /// 两个没装模型的装回来之后与一直装着的那个逐项相同;旧库里的行也相同(装回来时整库重新分组纠正的专辑 id 写回了旧库)。
     func assertEverythingEqualAfterLoading(_ trio: Trio, songIDs: [String], _ step: String) async throws {
-        for library in trio.outside {
-            let hold = await library.holdSongModel(.userAction)
-            XCTAssertTrue(library.isReady, "\(step): loaded again")
+        for (index, library) in trio.all.enumerated() {
             await library.waitForPendingIndex()
             await library.waitForCatalogMirror()
-            hold.end()
-        }
-        for (index, library) in trio.all.enumerated() {
             await settleOwedCleanup(library, songIDs: songIDs, "\(step) #\(index)")
             if !library.playlistPendingEntries.isEmpty { library.resolvePlaylistPendingEntriesForTesting() }
             await library.waitForCatalogMirror()
         }
         let expectedExport = try normalizedExport(await trio.loaded.portableSnapshotIncludingSongs(byteLimit: 64 << 20), "\(step) loaded")
-        let expectedStore = try IncrementalSongStore(path: trio.storages[0].appendingPathComponent("library-songs.sqlite").path).loadSongs()
+        let expectedCatalogDB = try LibraryCatalog(path: trio.storages[0].appendingPathComponent("library-catalog.sqlite").path)
+        let expectedStored = try MusicLibrary.loadAllSongsFromCatalog(expectedCatalogDB)
         for (index, library) in trio.outside.enumerated() {
             let name = index == 0 ? "released" : "never loaded"
             assertSameSongs(library.songs, trio.loaded.songs, "\(step) \(name): the songs")
@@ -308,38 +285,13 @@ class IncomingRowsTwinTestCase: LibraryReleasedTwinTestCase {
             XCTAssertEqual(smallStatePicture(library, songIDs: songIDs), smallStatePicture(trio.loaded, songIDs: songIDs), "\(step) \(name): small state")
             let export = try normalizedExport(await library.portableSnapshotIncludingSongs(byteLimit: 64 << 20), "\(step) \(name)")
             XCTAssertEqual(export, expectedExport, "\(step) \(name): the whole-library snapshot")
-            let store = try IncrementalSongStore(path: trio.storages[index + 1].appendingPathComponent("library-songs.sqlite").path).loadSongs()
-            assertSameSongs(store, expectedStore, "\(step) \(name): the song store")
+            let catalogDB = try LibraryCatalog(path: trio.storages[index + 1].appendingPathComponent("library-catalog.sqlite").path)
+            let stored = try MusicLibrary.loadAllSongsFromCatalog(catalogDB)
+            assertSameSongs(stored, expectedStored, "\(step) \(name): the catalog store")
             let catalog = try await catalogPicture(library)
             let expectedCatalog = try await catalogPicture(trio.loaded)
             XCTAssertEqual(catalog, expectedCatalog, "\(step) \(name): the catalog after the load")
-            await assertShadowMatches(library, "\(step) \(name)")
         }
-    }
-}
-
-/// 让一次装载停在读完、发布之前(`songModelLoadDidReadForTesting`),测试在这段时间里交一批。
-actor IncomingLoadPauseGate {
-    private var started = false
-    private var released = false
-    private var startWaiter: CheckedContinuation<Void, Never>?
-    private var releaseWaiter: CheckedContinuation<Void, Never>?
-
-    func pause() async {
-        started = true
-        startWaiter?.resume()
-        startWaiter = nil
-        if !released { await withCheckedContinuation { releaseWaiter = $0 } }
-    }
-
-    func waitUntilStarted() async {
-        if !started { await withCheckedContinuation { startWaiter = $0 } }
-    }
-
-    func release() {
-        released = true
-        releaseWaiter?.resume()
-        releaseWaiter = nil
     }
 }
 
@@ -581,88 +533,5 @@ final class IncomingRowsWithoutTheModelTests: IncomingRowsTwinTestCase {
             XCTAssertTrue(again.changeSets.isEmpty && again.notes.isEmpty)
         }
         try await assertEverythingEqualAfterLoading(trio, songIDs: songs.map(\.id) + incoming.map(\.id), "collection-only")
-    }
-
-    /// 先后:装载进行中来的一批排队,装好后按原顺序重放;排着一个等模型的突变时,之后来的一批跟在它后面排;目录答不了时
-    /// 照旧排队、把模型装回来,不按 id 盲写。三种情形各自落完,与一直装着的库相同。
-    func testABatchQueuesBehindALoadAndBehindQueuedMutationsAndWhenTheCatalogCannotAnswer() async throws {
-        let (songs, tomb, keptX, keptY) = scanFixture("s7o")
-        let storage = try await fixtureDirectory("s7o", songs: songs, setup: scanFixtureSetup(songs, tomb: tomb, kept: [keptX, keptY]))
-        let trio = try await launchTrio(storage, "s7o")
-        let flush = (1...3).map { n in
-            Self.row("s7o-n\(n)", "Queued \(n)", album: "Wait", artist: "Line", path: "/Music/Line/Wait/\(n).flac", size: Int64(n))
-        }
-        var replacedKept = keptX
-        replacedKept.fileSize = 501
-        let second = (4...5).map { n in
-            Self.row("s7o-n\(n)", "Queued \(n)", album: "Wait", artist: "Line", path: "/Music/Line/Wait/\(n).flac", size: Int64(n))
-        } + [replacedKept]
-        func addFlush(_ library: MusicLibrary, _ rows: [Song]) {
-            library.addSongs(rows, affectedSourceIDs: [Self.sourceA], notifyRemovals: false, pruneMissingSongs: false,
-                             indexMaintenance: .deferredIncremental)
-        }
-
-        // 1. 装载进行中:排队(请求的是那一次装载),装好后重放。
-        let released = trio.released
-        let gate = IncomingLoadPauseGate()
-        released.songModelLoadDidReadForTesting = { await gate.pause() }
-        let load = Task { await released.holdSongModel(.userAction) }
-        await gate.waitUntilStarted()
-        XCTAssertTrue(released.isLoadingSongModelForTesting, "a load is running")
-        released.persistedSongChangeSetsForTesting = []
-        addFlush(released, flush)
-        XCTAssertEqual(released.deferredMutationCountForTesting, 1, "the batch waits for the running load")
-        XCTAssertTrue((released.persistedSongChangeSetsForTesting ?? []).isEmpty, "nothing written by id meanwhile")
-        await gate.release()
-        let hold = await load.value
-        released.songModelLoadDidReadForTesting = nil
-        XCTAssertTrue(released.isReady)
-        XCTAssertEqual(released.deferredMutationCountForTesting, 0, "replayed after the publish")
-        hold.end()
-        addFlush(trio.loaded, flush)
-        await released.waitForPendingIndex()
-        await trio.loaded.waitForPendingIndex()
-        assertSameSongs(released.songs, trio.loaded.songs, "replayed after the load")
-
-        // 2. 从没装过的那个先按 id 落同一批(不排队);再排一个等模型的突变(恢复「从本机移除」的歌,用户操作,照旧排队):
-        // 之后来的一批跟在它后面排,装好后按原顺序重放 —— 与装着的库先恢复、再落这一批相同。
-        let never = trio.neverLoaded
-        let neverBefore = never.songModelResidencyStatistics
-        addFlush(never, flush)
-        XCTAssertEqual(never.deferredMutationCountForTesting, 0, "applied by id")
-        assertNoLoadAndNoArrayRead(never, since: neverBefore, "the first batch")
-        _ = try never.restoreSongsRemovedFromThisDevice([keptX.id])
-        XCTAssertEqual(never.deferredMutationCountForTesting, 1)
-        addFlush(never, second)
-        XCTAssertEqual(never.deferredMutationCountForTesting, 2, "the batch queues behind the queued mutation")
-        try await waitUntilReady(never)
-        XCTAssertEqual(never.songModelResidencyStatistics.loads, neverBefore.loads + 1, "one load for both")
-        XCTAssertEqual(never.deferredMutationCountForTesting, 0)
-        _ = try trio.loaded.restoreSongsRemovedFromThisDevice([keptX.id])
-        addFlush(trio.loaded, second)
-        await never.waitForPendingIndex()
-        await trio.loaded.waitForPendingIndex()
-        assertSameSongs(never.songs, trio.loaded.songs, "queued in order")
-        XCTAssertNotNil(never.storedSong(id: keptX.id))
-
-        // 3. 目录答不了(不再跟写):排队、请求装载,不按 id 写。
-        var blind = await launch(try copyOfDirectory(storage, "s7o-blind"), unloaded: true)
-        try await waitUntilUsable(blind)
-        for attempt in 2...3 where blind.isReady {
-            print("REPORT_S7A_UNLOADED_LAUNCH_FELL_BACK s7o-blind attempt=\(attempt - 1)")
-            await blind.stopCatalogMirror()
-            blind = await launch(try copyOfDirectory(storage, "s7o-blind-\(attempt)"), unloaded: true)
-            try await waitUntilUsable(blind)
-        }
-        XCTAssertFalse(blind.isReady, "a launch that never loaded the model")
-        let blindBefore = blind.songModelResidencyStatistics
-        blind.catalogHost?.pendingWrites.suspend()
-        blind.persistedSongChangeSetsForTesting = []
-        addFlush(blind, flush)
-        XCTAssertTrue((blind.persistedSongChangeSetsForTesting ?? []).isEmpty, "no blind write by id")
-        XCTAssertEqual(blind.deferredMutationCountForTesting, 1, "queued for the model")
-        try await waitUntilReady(blind)
-        XCTAssertGreaterThan(blind.songModelResidencyStatistics.loads, blindBefore.loads, "the model is loaded to apply it")
-        for id in flush.map(\.id) { XCTAssertNotNil(blind.storedSong(id: id), "applied after the load: \(id)") }
     }
 }

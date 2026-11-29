@@ -1233,8 +1233,8 @@ public struct SynologyAudioStationPlaylistSongsPage: Decodable, Sendable {
     public let playlist: SynologyAudioStationPlaylist
     /// 读得出的曲目。
     public let songs: [SynologyAudioStationSong]
-    /// 与服务端条目一一对应的曲目 id;读不出的那条记为空字符串占住位置,
-    /// 歌单按下标剪接时位置仍与服务端一致。
+    /// 与服务端条目一一对应的曲目 id(读不出的那条记为空字符串占住位置)。
+    // crash-pattern: allow song-id-collection-property 群晖歌单接口单页响应的曲目 ID(单页请求上限 SynologyAudioStationAPI.pageSize = 500)
     public let songIDs: [String]
     public let songsTotal: Int
     public let songsOffset: Int?

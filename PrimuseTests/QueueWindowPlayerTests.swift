@@ -240,45 +240,21 @@ final class QueueWindowPlayerTests: XCTestCase {
         XCTAssertFalse(library.isReady)
     }
 
-    /// 歌曲模型放掉之后(P3 步骤 6c;今天「可用」跟着为假):补队列、恢复记着的音乐队列走的还是启动窗口里读
-    /// 旧库的那条路,不要歌曲模型。旧库读得到时结果与启动窗口里相同;读不到时只是等,不把续接里的 id 消耗掉,
-    /// 不清掉记着的队列,也不报「源已停用」。
     @MainActor
-    func testRefillAndResumeAskForNoSongModelAndConsumeNothingWhileItIsReleased() async throws {
+    func testRefillAndResumeResolveSongsFromAuthoritativeCatalog() async throws {
         let catalog = songs(750)
         let player = try await makePlayer(librarySongs: catalog)
         let library = try XCTUnwrap(player.library)
-        MusicLibrary.songModelHoldRequestsForTesting = []
-        defer { MusicLibrary.songModelHoldRequestsForTesting = nil }
-        func holds() -> [MusicLibrary.SongModelHoldReason] {
-            (MusicLibrary.songModelHoldRequestsForTesting ?? [])
-                .filter { $0.library == ObjectIdentifier(library) }
-                .map(\.reason)
-        }
-        // 先让旧库把这些歌写完,放掉之后才谈得上从旧库读。
         _ = await library.persistNowAndWait()
-        _ = await library.presentationCacheStamp()
-        library.dropSongModelForMeasurement(includingCollections: true)
-        XCTAssertFalse(library.isUsable)
-        // 这个库的旧库此刻读不读得到,决定下面走哪一边;两边都不许要歌曲模型。
-        let storeAnswers = await library.prepareStartupSavedQueue(ids: [catalog[12].id]) != nil
-        print("REPORT_RELEASED_QUEUE storeAnswers=\(storeAnswers)")
 
         player.setQueue(Array(catalog.prefix(12)), startAt: 9)
         player.currentSong = catalog[9]
         let continuation = QueueContinuation(requestedIDs: catalog.map(\.id), window: 0..<12)
         player.setQueueContinuation(continuation)
         player.refillQueueFromContinuationIfNeeded()
-        if storeAnswers {
-            await player.queueContinuationReadTask?.value
-            XCTAssertEqual(player.queueCount, 12 + QueueWindowPolicy.refillBatch)
-            XCTAssertEqual(player.queuedSong(at: 12)?.id, catalog[12].id)
-        } else {
-            try await Task.sleep(for: .milliseconds(150))
-            XCTAssertEqual(player.queueCount, 12, "nothing was appended")
-            XCTAssertEqual(player.queueContinuation, continuation, "and nothing was taken from the continuation")
-        }
-        XCTAssertEqual(holds(), [], "the refill asks for no song model")
+        await player.queueContinuationReadTask?.value
+        XCTAssertEqual(player.queueCount, 12 + QueueWindowPolicy.refillBatch)
+        XCTAssertEqual(player.queuedSong(at: 12)?.id, catalog[12].id)
         player.setQueue([catalog[3]])
         XCTAssertNil(player.queueContinuation)
 
@@ -287,22 +263,11 @@ final class QueueWindowPlayerTests: XCTestCase {
             shufflePosition: 0, repeatMode: .off, isAtTrackEnd: false)
         let store = player.musicSessionMemoryStore
         store.save(.init(snapshot: snapshot, title: "Song 1", songID: "s1", sourceID: "local-source", savedAt: Date()))
-        if storeAnswers {
-            let restored = await player.resumeMusicSession(startPlayback: false)
-            XCTAssertTrue(restored)
-            XCTAssertEqual(player.queue.map(\.id), ["s2", "s1", "s4"])
-            XCTAssertEqual(player.currentIndex, 1)
-            XCTAssertEqual(player.currentTime, 42)
-        } else {
-            let resume = Task { @MainActor in _ = await player.resumeMusicSession(startPlayback: false) }
-            try await Task.sleep(for: .milliseconds(150))
-            XCTAssertNotNil(store.memory, "the remembered queue is still there")
-            XCTAssertEqual(player.queue.map(\.id), [catalog[3].id], "the installed queue was not replaced")
-            XCTAssertNil(player.lastPlaybackError, "and no playback error is shown")
-            resume.cancel()
-        }
-        XCTAssertFalse(library.isReady)
-        XCTAssertEqual(holds(), [], "the resume asks for no song model")
+        let restored = await player.resumeMusicSession(startPlayback: false)
+        XCTAssertTrue(restored)
+        XCTAssertEqual(player.queue.map(\.id), ["s2", "s1", "s4"])
+        XCTAssertEqual(player.currentIndex, 1)
+        XCTAssertEqual(player.currentTime, 42)
     }
 
     @MainActor
@@ -927,13 +892,12 @@ final class QueueWindowPlayerTests: XCTestCase {
         let request = songs(2_500)
         let player = try await makePlayer(librarySongs: request)
         let library = try XCTUnwrap(player.library)
-        let lookup = library.visibleSongLookup()
         let prepared = LargeQueueRequestPlanner.plan(
             ids: request.map(\.id) + ["missing"],
             startIndex: 0,
             order: .shuffled,
-            includes: { lookup.contains(id: $0, playableOnly: true) },
-            resolve: { lookup.song(id: $0) }
+            includes: { library.visibleSong(id: $0)?.isPlayable == true },
+            resolve: { library.visibleSong(id: $0) }
         )
         XCTAssertEqual(prepared?.items.count, QueueWindowPolicy.windowLimit)
         XCTAssertEqual(prepared?.selectedIndex, 0)
@@ -947,7 +911,7 @@ final class QueueWindowPlayerTests: XCTestCase {
         let player = try await makePlayer(librarySongs: request)
         let library = try XCTUnwrap(player.library)
         let visibleIDs = library.visibleSongs.map(\.id)
-        XCTAssertEqual(library.visibleSongs(forSourceID: "local-source").map(\.id), visibleIDs)
+        XCTAssertEqual(library.sourceVisibleSongs("local-source").map(\.id), visibleIDs)
         XCTAssertEqual(library.playableSongs(forSourceID: "local-source").map(\.id), visibleIDs)
         XCTAssertTrue(library.sourceIDsWithPlayableSongs.contains("local-source"))
     }
@@ -1147,10 +1111,8 @@ final class QueueWindowPlayerTests: XCTestCase {
         )
     }
 
-    /// 歌曲模型放掉之后按 id 删歌:播放器这位 `.primuseSongsRemoved` 的观察者照通知带的 id 把队列里
-    /// 那几首拿掉,别的不动,正在放的那首留着。
     @MainActor
-    func testSongsRemovedWithoutTheSongModelLeaveTheQueueWithoutThem() async throws {
+    func testSongsRemovedFromCatalogLeaveTheQueueWithoutThem() async throws {
         let catalog = songs(4)
         let player = try await makePlayer(librarySongs: catalog, catalog: .enabled(startDelay: .zero))
         let library = try XCTUnwrap(player.library)
@@ -1159,10 +1121,8 @@ final class QueueWindowPlayerTests: XCTestCase {
         player.setQueue(catalog, startAt: 0)
         player.stagePausedHandoff(song: catalog[0], at: 5)
 
-        library.dropSongModelForMeasurement(includingCollections: true)
-        XCTAssertFalse(library.isReady)
         let remaining = library.deleteSongs([catalog[1], catalog[3]])
-        XCTAssertEqual(remaining["local-source"], 2, "the delete ran without the song model")
+        XCTAssertEqual(remaining["local-source"], 2)
         await player.waitForLibraryReconciliation()
 
         XCTAssertEqual(player.queue.map(\.id), ["s0", "s2"])

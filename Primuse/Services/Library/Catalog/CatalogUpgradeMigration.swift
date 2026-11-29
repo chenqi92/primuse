@@ -75,16 +75,8 @@ enum LibraryCatalogMirrorEvent: Sendable {
     case invalidatedAll(reason: String)
     /// 目录能不能读(导入、分组都做完、没有待对账)。
     case readability(Bool)
-    /// 目录已经是旧库这个修订号的样子(增量写完、导入或对账做完)。在工作线程上、下一次写目录之前发出。
-    case mirrored(storeRevision: Int64)
     /// 不再跟写(停下、出错):目录不会再跟上持有方。
     case stoppedFollowing
-}
-
-/// 持有方(`MusicLibrary`)还在装载时就提前启动目录(冷启动)。
-struct LibraryCatalogMirrorEarlyStart: Sendable {
-    var inputs: LibraryCatalogMirrorInputs
-    var storeIsWhatTheModelLoads: @Sendable () -> Bool
 }
 
 struct LibraryCatalogMirrorStatistics: Sendable, Equatable {
@@ -458,7 +450,7 @@ extension LibraryCatalogMirror {
             guard !state.stopped, !state.poisoned, state.authoritative, !state.directDrainScheduled else { return false }
             let hasConfig = state.inputs != nil && state.inputs != state.appliedInputs
             let hasIndexes = state.ownerReady && (state.folderIndex != nil || !state.fileNameIndexes.isEmpty)
-            let hasOps = !state.directOperations.isEmpty || !state.verifications.isEmpty
+            let hasOps = !state.directOperations.isEmpty
             guard hasConfig || hasIndexes || hasOps || state.ownerReady else { return false }
             state.directDrainScheduled = true
             state.idle = false
@@ -600,15 +592,6 @@ extension LibraryCatalogMirror {
                     try applyDirectOperations(ops, catalog: catalog, pendingWrites: pendingWrites)
                 }
 
-                let verifications = lock.withLock { () -> [PendingVerification] in
-                    let v = state.verifications
-                    state.verifications = []
-                    return v
-                }
-                if !verifications.isEmpty {
-                    runAuthoritativeVerifications(verifications, catalog: catalog)
-                }
-
                 if !skipIdleMaintenance, !isFlushingSync.isSet,
                    lock.withLock({ state.ownerReady && state.directOperations.isEmpty }) {
                     if lock.withLock({ state.releaseCategoriesComplete != true }) {
@@ -634,7 +617,7 @@ extension LibraryCatalogMirror {
                 let hasConfig = state.inputs != nil && state.inputs != state.appliedInputs
                 let hasIndexes = state.ownerReady && (state.folderIndex != nil || !state.fileNameIndexes.isEmpty)
                 let hasMore = !state.stopped && !state.poisoned
-                    && (hasConfig || hasIndexes || !state.directOperations.isEmpty || !state.verifications.isEmpty)
+                    && (hasConfig || hasIndexes || !state.directOperations.isEmpty)
                 if hasMore { return nil }
                 state.directDrainScheduled = false
                 state.idle = true
@@ -739,15 +722,6 @@ extension LibraryCatalogMirror {
             if let seq = batch.maxSequence {
                 pendingWrites?.acknowledge(throughSequence: seq)
             }
-        }
-    }
-
-    private func runAuthoritativeVerifications(_ verifications: [PendingVerification], catalog: LibraryCatalog) {
-        for pending in verifications {
-            let report = LibraryCatalogShadowVerifier.compare(pending.request, catalog: catalog)
-            environment.log(report.logLine)
-            lock.withLock { state.lastShadowReport = report }
-            pending.continuation?.resume(returning: report)
         }
     }
 

@@ -823,9 +823,7 @@ final class SourcePlaylistVisibilityTests: XCTestCase {
         return id
     }
 
-    /// 歌曲模型不在内存里时(发布之前,或者模型被放掉),服务器歌单的同步不动本机的镜像歌单、也不排队等重放:
-    /// 对着空的歌曲表成员一个都对不上,落地就是把成员换成占位,快照里没有的镜像歌单还会被删。
-    func testServerPlaylistSyncLeavesMirrorsAloneWhileTheSongModelIsNotLoaded() async throws {
+    func testServerPlaylistSyncLeavesMirrorsAloneWhenCatalogIsUnavailable() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("SourcePlaylistVisibility-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -840,8 +838,7 @@ final class SourcePlaylistVisibilityTests: XCTestCase {
         let renamed = ServerPlaylist(id: "favorites", name: "Renamed", trackIDs: ["remote", "unknown-on-this-device"])
         guard case .success = await library.persistNowAndWait() else { return XCTFail("the fixture did not persist") }
 
-        library.dropSongModelForMeasurement(includingCollections: true)
-        XCTAssertFalse(library.isReady)
+        library.catalogHost?.mirror.poison()
         let queuedBefore = library.deferredMutationCountForTesting
 
         // 整轮同步:服务器说这个源一张歌单都没有了。
@@ -854,7 +851,7 @@ final class SourcePlaylistVisibilityTests: XCTestCase {
         let prepared = await ServerPlaylistMirror.prepareOffMain(
             snapshot: ServerPlaylistSnapshot(playlists: [renamed]), source: source, library: library
         )
-        XCTAssertFalse(prepared.isMatched, "nothing can be matched against a model that is not loaded")
+        XCTAssertFalse(prepared.isMatched, "nothing can be matched when the catalog cannot be read")
         _ = ServerPlaylistMirror.apply(prepared, snapshot: ServerPlaylistSnapshot(playlists: [renamed]), source: source, library: library)
 
         XCTAssertEqual(library.deferredMutationCountForTesting, queuedBefore, "nothing was queued for replay")

@@ -34,14 +34,26 @@ final class HomeFolderCoversReleasedTests: LibraryReadyCatalogFixture {
         let memoryIndex = LibraryHubPinsReleasedTests.memoryFolderIndex(library)
         let bigNode = try XCTUnwrap(memoryIndex.nodeID(containingSongID: big[0].id))
         let pins = HomeFolderCoverPrewarm.Pins(raw: HomeFolderPinStorage.encode([bigNode]), displayCount: 3)
-        let lookup = library.visibleSongLookup()
-        let loaded = HomeFolderCoverPrewarm.fromMemory(memoryIndex, lookup: lookup, pins: pins) { false }
+        let visibleByID = Dictionary(library.visibleSongs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let candidateNodeIDs = HomeFolderCoverPrewarm.candidates(in: memoryIndex, pins: pins)
+        var loadedSongsByID: [String: Song] = [:]
+        var loadedCovers: [LibraryFolderNodeID: [String]] = [:]
+        for nodeID in candidateNodeIDs {
+            let ids = memoryIndex.firstSongIDs(in: nodeID, limit: 4) { visibleByID[$0]?.coverArtFileName != nil }
+            for songID in ids where loadedSongsByID[songID] == nil {
+                loadedSongsByID[songID] = visibleByID[songID]
+            }
+            loadedCovers[nodeID] = ids
+        }
+        let loaded = HomeFolderCoverPrewarm.Covers(
+            songsByID: loadedSongsByID, covers: loadedCovers, pinnedNodeIDs: candidateNodeIDs
+        )
         XCTAssertTrue(loaded.pinnedNodeIDs.contains(bigNode), "the pinned folder is among the prewarmed ones")
         XCTAssertEqual(loaded.covers[bigNode].map { Array($0.suffix(2)) }, [big[148].id, big[149].id], "the big folder's covers")
         var expectedPicks: [LibraryFolderNodeID: [String]] = [:]
         var pending = memoryIndex.sourceNodeIDs
         while let id = pending.popLast() {
-            expectedPicks[id] = memoryIndex.firstSongIDs(in: id, limit: 4) { lookup.song(id: $0)?.coverArtFileName != nil }
+            expectedPicks[id] = memoryIndex.firstSongIDs(in: id, limit: 4) { visibleByID[$0]?.coverArtFileName != nil }
             pending.append(contentsOf: memoryIndex.children(of: id).map(\.id))
         }
         XCTAssertGreaterThan(expectedPicks.count, 3)

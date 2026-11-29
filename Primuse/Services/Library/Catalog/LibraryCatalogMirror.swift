@@ -1,24 +1,8 @@
 import Foundation
 import PrimuseKit
 
-/// 曲库目录(`library-catalog.sqlite`)在 App 里的持有者(权威模式直接作为唯一歌曲真相;旧库镜像模式供对账测试)。
+/// 曲库目录(`library-catalog.sqlite`)在 App 里的持有者(唯一权威歌曲真相)。
 final class LibraryCatalogMirror: @unchecked Sendable {
-    enum Operation: Sendable {
-        case apply(upserts: [Song], deletingIDs: Set<String>, renaming: [String: String], storeRevision: Int64)
-        case replaceAll(storeRevision: Int64)
-
-        var songCount: Int {
-            if case .apply(let u, let d, let r, _) = self { return u.count + d.count + r.count }
-            return 0
-        }
-    }
-
-    struct PendingVerification {
-        let request: LibraryCatalogShadowRequest
-        let deadline: ContinuousClock.Instant
-        let continuation: CheckedContinuation<LibraryCatalogShadowReport?, Never>?
-    }
-
     struct State {
         var started = false
         var authoritative = false
@@ -26,34 +10,33 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         var upgradeCompletionTask: Task<Void, Never>?
         /// 持有方已经发布(或者一开始就不是提前启动的):列表读者可以读、整库的活可以做。
         var ownerReady = true
-        var earlyStart: LibraryCatalogMirrorEarlyStart?
         var stopped = false
         var poisoned = false
         var catalog: LibraryCatalog?
-        /// 跟旧库用的那个只读连接(导入、补流水、对账都经它读);放页缓存时一起放。
-        var scanner: IncrementalSongStoreScanner?
-        /// 整库重建分组、对账期间给读者的冻结视图(开始那一刻的目录);nil 时读者读实时目录。
+        /// 整库重建分组期间给读者的冻结视图(开始那一刻的目录);nil 时读者读实时目录。
         var frozenView: LibraryCatalog?
         var readable = false
-        var operations: [Operation] = []
         var directOperations: [DirectOperation] = []
         var directDrainScheduled = false
-        var queuedSongs = 0
-        var overflowed = false
         var inputs: LibraryCatalogMirrorInputs?
         var appliedInputs: LibraryCatalogMirrorInputs?
         var folderIndex: AlbumArtistFolderIndex?
         var fileNameIndexes: [String: SourceSyncIndex?] = [:]
-        var verifications: [PendingVerification] = []
-        var wakeup: CheckedContinuation<Void, Never>?
         var idleWaiters: [CheckedContinuation<Void, Never>] = []
         var idle = false
         var statistics = LibraryCatalogMirrorStatistics()
-        var lastShadowReport: LibraryCatalogShadowReport?
         var mirroredRevision: Int64?
-        var worker: Task<Void, Never>?
         /// 专辑的发行类别在目录里算齐了没有;nil:还没看过。齐了不会再变回去(之后写的专辑都连同发行类别一起写)。
         var releaseCategoriesComplete: Bool?
+    }
+
+    /// 只在工作队列上读写(供首次升级追平 Case C2 使用)。
+    struct Progress {
+        var needsImport = false
+        var needsCatchUp = false
+        var needsResync = false
+        var mirroredRevision: Int64?
+        var baselineRevision: Int64?
     }
 
     static let workQueueKey = DispatchSpecificKey<Bool>()
@@ -68,14 +51,16 @@ final class LibraryCatalogMirror: @unchecked Sendable {
     /// 增量写入要不要让路(只看滑动)。
     let applyInteraction = InteractionFlag()
     let isFlushingSync = InteractionFlag()
-    /// 只在工作线程上(经 `perform` 串行)读写。
     var progress = Progress()
     /// `announceReadability()` 用:上一次发出去的可读状态,与发事件一起串行。
     private let readabilityAnnouncements = NSLock()
     private var announcedReadable = false
 
-    init(environment: LibraryCatalogMirrorEnvironment, pendingWrites: LibraryPendingSongWrites? = nil,
-         events: @escaping @Sendable (LibraryCatalogMirrorEvent) -> Void = { _ in }) {
+    init(
+        environment: LibraryCatalogMirrorEnvironment,
+        pendingWrites: LibraryPendingSongWrites? = nil,
+        events: @escaping @Sendable (LibraryCatalogMirrorEvent) -> Void = { _ in }
+    ) {
         self.environment = environment
         self.defaultPendingWrites = pendingWrites
         self.events = events
@@ -84,71 +69,49 @@ final class LibraryCatalogMirror: @unchecked Sendable {
 
     // MARK: - Public surface (thread-safe)
 
-    /// 开始后台工作(打开、迁移、跟写)。重复调用无效。
-    func start(beforeOwnerIsReady early: LibraryCatalogMirrorEarlyStart? = nil) {
-        let scheduleAuthDrain = lock.withLock { () -> Bool in
-            if state.authoritative || state.upgradeRunning {
-                if let early, !state.ownerReady {
-                    state.earlyStart = early
-                    state.inputs = early.inputs
-                }
-                return state.authoritative && early != nil
-            }
-            return false
+    /// 启动权威目录排空(幂等)。
+    func start() {
+        let isAuth = lock.withLock { () -> Bool in
+            if !state.stopped { state.started = true }
+            return state.authoritative
         }
-        if scheduleAuthDrain {
+        if isAuth {
             scheduleAuthoritativeDrain(pendingWrites: nil)
-            return
         }
-        let shouldStart = lock.withLock { () -> Bool in
-            guard !state.authoritative, !state.upgradeRunning, !state.started, !state.stopped else { return false }
-            state.started = true
-            state.ownerReady = early == nil
-            state.earlyStart = early
-            return true
-        }
-        guard shouldStart else { return }
-        let task = Task.detached(priority: .utility) { [self] in await self.run() }
-        lock.withLock { state.worker = task }
     }
 
-    /// 提前启动的目录:持有方发布了(正式输入已经用 `updateInputs` 交上)。这之后列表读者能读、整库的活能做。
+    /// 持有方已发布正式输入,这之后列表读者能读、整库的活能做。
     func ownerBecameReady() {
-        let (changed, wakeup, isAuth) = lock.withLock { () -> (Bool, CheckedContinuation<Void, Never>?, Bool) in
-            guard !state.ownerReady else { return (false, nil, state.authoritative) }
+        let (changed, isAuth) = lock.withLock { () -> (Bool, Bool) in
+            guard !state.ownerReady else { return (false, state.authoritative) }
             state.ownerReady = true
-            state.earlyStart = nil
-            return (true, takeWakeup(), state.authoritative)
+            return (true, state.authoritative)
         }
         guard changed else { return }
         announceReadability()
-        wakeup?.resume()
         if isAuth { scheduleAuthoritativeDrain(pendingWrites: nil) }
     }
 
     /// 停下(测试、库释放)。在途的一批写完就退出;等待中的调用方都会被唤醒。
     func stop() async {
-        let (wakeup, waiters, verifications, worker, completion, wasFollowing, needsQueueDrain) = lock.withLock {
-            () -> (CheckedContinuation<Void, Never>?, [CheckedContinuation<Void, Never>], [PendingVerification], Task<Void, Never>?, Task<Void, Never>?, Bool, Bool) in
+        let (waiters, completion, wasFollowing, needsQueueDrain) = lock.withLock {
+            () -> ([CheckedContinuation<Void, Never>], Task<Void, Never>?, Bool, Bool) in
             let wasFollowing = !state.stopped && !state.poisoned
             let needsDrain = state.authoritative || state.upgradeRunning
             state.stopped = true
             state.frozenView = nil
             state.directOperations.removeAll()
-            let wakeup = state.wakeup
-            state.wakeup = nil
             let waiters = state.idleWaiters
             state.idleWaiters = []
-            let verifications = state.verifications
-            state.verifications = []
-            return (wakeup, waiters, verifications, state.worker, state.upgradeCompletionTask, wasFollowing, needsDrain)
+            return (waiters, state.upgradeCompletionTask, wasFollowing, needsDrain)
         }
         if wasFollowing { events(.stoppedFollowing) }
-        wakeup?.resume()
         waiters.forEach { $0.resume() }
-        verifications.forEach { $0.continuation?.resume(returning: nil) }
-        await worker?.value
-        if needsQueueDrain { await performNonThrowing {} }
+        if needsQueueDrain {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                workQueue.async { continuation.resume() }
+            }
+        }
         await completion?.value
     }
 
@@ -159,15 +122,14 @@ final class LibraryCatalogMirror: @unchecked Sendable {
 
     var isStopped: Bool { lock.withLock { state.stopped } }
 
-    /// 目录可读时给出句柄(导入与分组都做完、没有待对账、没出过错),并且持有方已经发布:列表、搜索、
-    /// 扫描这些读者在内存模型装好之前不读目录(与目录改成提前启动之前一样)。
+    /// 目录可读且持有方已发布时给出句柄。
     var readableCatalog: LibraryCatalog? {
         lock.withLock {
             state.readable && state.ownerReady && !state.poisoned ? state.frozenView ?? state.catalog : nil
         }
     }
 
-    /// 目录此刻就是歌曲真相时给出句柄,不管持有方发布了没有(`LibraryCatalogHost.songLookup()`)。
+    /// 目录此刻就是歌曲真相时给出句柄(`LibraryCatalogHost.songLookup()`)。
     var caughtUpCatalog: LibraryCatalog? {
         lock.withLock { state.readable && !state.poisoned ? state.frozenView ?? state.catalog : nil }
     }
@@ -192,125 +154,49 @@ final class LibraryCatalogMirror: @unchecked Sendable {
     }
 
     private func releaseMemoryNow() {
-        let held = lock.withLock { () -> (LibraryCatalog, IncrementalSongStoreScanner?)? in
-            guard !state.stopped, let catalog = state.catalog else { return nil }
-            return (catalog, state.scanner)
+        let catalog = lock.withLock { () -> LibraryCatalog? in
+            guard !state.stopped else { return nil }
+            return state.catalog
         }
-        guard let (catalog, scanner) = held else { return }
+        guard let catalog else { return }
         catalog.releaseMemory()
-        scanner?.releaseMemory()
         lock.withLock { state.statistics.memoryReleases += 1 }
     }
 
     var readsAreFrozen: Bool { lock.withLock { state.frozenView != nil } }
 
     var statistics: LibraryCatalogMirrorStatistics { lock.withLock { state.statistics } }
-    var lastShadowReport: LibraryCatalogShadowReport? { lock.withLock { state.lastShadowReport } }
     var mirroredStoreRevision: Int64? { lock.withLock { state.mirroredRevision } }
 
-    /// 提前启动的目录已经认下了预估的输入,并且此刻至少是旧库 `storeRevision` 那一刻的样子(不装歌曲模型的启动,
-    /// P3 15b 启动条件第 4 条)。持有方发布之后(不再是提前启动)恒为假。
-    func earlyStartIsCaughtUp(through storeRevision: Int64) -> Bool {
-        lock.withLock {
-            if state.authoritative {
-                return state.readable && !state.poisoned && (state.inputs == nil || state.appliedInputs == state.inputs)
-            }
-            return state.earlyStart != nil && state.inputs != nil && state.readable && !state.poisoned
-                && (state.mirroredRevision ?? -1) >= storeRevision
-        }
-    }
-
-    /// `library-songs.sqlite` 刚提交了一次增量(按提交顺序调用)。
-    func enqueueApply(upserts: [Song], deletingIDs: Set<String>, renaming: [String: String] = [:], storeRevision: Int64) {
-        guard !upserts.isEmpty || !deletingIDs.isEmpty || !renaming.isEmpty else { return }
-        enqueue(.apply(upserts: upserts, deletingIDs: deletingIDs, renaming: renaming, storeRevision: storeRevision))
-    }
-
-    /// `library-songs.sqlite` 刚被整份替换(外部快照、恢复写入、首次播种)。
-    func enqueueReplaceAll(storeRevision: Int64) {
-        enqueue(.replaceAll(storeRevision: storeRevision))
-    }
-
-    private func enqueue(_ operation: Operation) {
-        let wakeup = lock.withLock { () -> CheckedContinuation<Void, Never>? in
-            guard !state.stopped, !state.poisoned else { return nil }
-            switch operation {
-            case .replaceAll:
-                // 整份替换之前排着的增量都被它盖掉了。
-                state.operations = [operation]
-                state.queuedSongs = 0
-                state.overflowed = false
-            case .apply:
-                if state.overflowed { return takeWakeup() }
-                if state.queuedSongs + operation.songCount > environment.maximumQueuedSongs {
-                    state.operations.removeAll { if case .apply = $0 { return true } else { return false } }
-                    state.queuedSongs = 0
-                    state.overflowed = true
-                    state.statistics.overflows += 1
-                } else {
-                    state.operations.append(operation)
-                    state.queuedSongs += operation.songCount
-                }
-            }
-            return takeWakeup()
-        }
-        wakeup?.resume()
-    }
-
     func updateInputs(_ inputs: LibraryCatalogMirrorInputs) {
-        let (wakeup, isAuth) = lock.withLock { () -> (CheckedContinuation<Void, Never>?, Bool) in
-            guard state.inputs != inputs else { return (nil, false) }
+        let isAuth = lock.withLock { () -> Bool in
+            guard state.inputs != inputs else { return false }
             state.inputs = inputs
-            return (takeWakeup(), state.authoritative)
+            return state.authoritative
         }
-        wakeup?.resume()
         if isAuth { scheduleAuthoritativeDrain(pendingWrites: nil) }
     }
 
-    /// 按文件 id 寻址的网盘:扫描索引给的父文件夹(内存模型用的那一整份)。
-    /// 索引里没有的源按路径取目录;以前给过、这次没有的源恢复按路径。
+    /// 按文件 id 寻址的网盘:扫描索引给的父文件夹。
     func updateFolderParents(_ index: AlbumArtistFolderIndex) {
-        let (wakeup, isAuth) = lock.withLock { () -> (CheckedContinuation<Void, Never>?, Bool) in
+        let isAuth = lock.withLock { () -> Bool in
             state.folderIndex = index
-            return (takeWakeup(), state.authoritative)
+            return state.authoritative
         }
-        wakeup?.resume()
         if isAuth { scheduleAuthoritativeDrain(pendingWrites: nil) }
     }
 
-    /// 文件名排序用的扫描索引(只在内存排序也用它的平台上给)。值为 nil 恢复按路径取名。
+    /// 文件名排序用的扫描索引。值为 nil 恢复按路径取名。
     func updateFileNameIndexes(_ indexes: [String: SourceSyncIndex?]) {
         guard !indexes.isEmpty else { return }
-        let (wakeup, isAuth) = lock.withLock { () -> (CheckedContinuation<Void, Never>?, Bool) in
+        let isAuth = lock.withLock { () -> Bool in
             for (sourceID, index) in indexes { state.fileNameIndexes[sourceID] = .some(index) }
-            return (takeWakeup(), state.authoritative)
+            return state.authoritative
         }
-        wakeup?.resume()
         if isAuth { scheduleAuthoritativeDrain(pendingWrites: nil) }
     }
 
-    /// 排一次影子校验:目录追上 `request.storeRevision`、输入与请求一致时比对;过时了就跳过。
-    @discardableResult
-    func verify(_ request: LibraryCatalogShadowRequest) async -> LibraryCatalogShadowReport? {
-        await withCheckedContinuation { continuation in
-            let (wakeup, isAuth) = lock.withLock { () -> (CheckedContinuation<Void, Never>?, Bool) in
-                guard !state.stopped, !state.poisoned else {
-                    continuation.resume(returning: nil)
-                    return (nil, false)
-                }
-                state.verifications.append(PendingVerification(
-                    request: request,
-                    deadline: .now + environment.verificationTimeout,
-                    continuation: continuation
-                ))
-                return (takeWakeup(), state.authoritative)
-            }
-            wakeup?.resume()
-            if isAuth { scheduleAuthoritativeDrain(pendingWrites: nil) }
-        }
-    }
-
-    /// 等到手上的工作都做完(测试与发版前对账用)。没启动或已停止时立即返回。
+    /// 等到手上的工作都做完。没启动或已停止时立即返回。
     func waitUntilIdle() async {
         await waitUntilQueueIdleOnce()
         if let completion = lock.withLock({ state.upgradeCompletionTask }) {
@@ -330,317 +216,14 @@ final class LibraryCatalogMirror: @unchecked Sendable {
                 if state.authoritative {
                     let hasIndexes = state.ownerReady && (state.folderIndex != nil || !state.fileNameIndexes.isEmpty)
                     let hasConfig = state.inputs != nil && state.inputs != state.appliedInputs
-                    if !hasConfig, !hasIndexes, state.verifications.isEmpty { return true }
+                    if !hasConfig, !hasIndexes { return true }
                     state.idleWaiters.append(continuation)
                     return false
                 }
-                if state.idle, state.inputs == nil { return true }
-                let hasSourceIndexes = state.ownerReady && (state.folderIndex != nil || !state.fileNameIndexes.isEmpty)
-                if state.idle, state.operations.isEmpty, !state.overflowed, state.verifications.isEmpty,
-                   state.inputs == state.appliedInputs, !hasSourceIndexes {
-                    return true
-                }
-                state.idleWaiters.append(continuation)
-                return false
+                return true
             }
             if ready { continuation.resume() }
         }
-    }
-
-    /// 调用时必须持锁。
-    func takeWakeup() -> CheckedContinuation<Void, Never>? {
-        state.idle = false
-        let wakeup = state.wakeup
-        state.wakeup = nil
-        return wakeup
-    }
-
-    // MARK: - Worker
-
-    private enum Step {
-        case configure(LibraryCatalogMirrorInputs?, AlbumArtistFolderIndex?, [String: SourceSyncIndex?])
-        case operations([Operation], overflowed: Bool)
-        case verify([PendingVerification])
-        case idle
-    }
-
-    /// 只在工作线程上读写。
-    struct Progress {
-        var needsImport = false
-        /// 打开时目录落后旧库、知道落在哪个修订号:先试着按旧库的变更流水追(接不上再置 `needsResync`)。
-        var needsCatchUp = false
-        var needsResync = false
-        var mirroredRevision: Int64?
-        /// 导入或对账开始时旧库的修订号:修订号不超过它的排队增量已经包含在内。
-        var baselineRevision: Int64?
-    }
-
-    private func run() async {
-        // 迁移过的目录打开只要几十毫秒:直接开,不等整库那道门(App 在后台、温度高时也开):开了才能跟写增量、
-        // 按流水追上旧库,读目录的地方从启动那一刻起就能用。
-        // 还没有目录(第一次迁移,整库的活)才先等持有方发布、再等 `startDelay`(从发布算起,与提前启动之前
-        // 一样)、再等那道门,不跟冷启动抢资源;续导等 `resumeDelay`(见下)。
-        let catalogExisted = FileManager.default.fileExists(atPath: environment.catalogURL.path)
-        if !catalogExisted {
-            await waitForOwner()
-            if environment.startDelay > .zero, !isStopped { try? await Task.sleep(for: environment.startDelay) }
-            guard !isStopped else { return finishWorker() }
-            await waitForGate()
-        }
-        guard !isStopped else { return finishWorker() }
-
-        var startedAt = ProcessInfo.processInfo.systemUptime
-        var opened: (LibraryCatalog, IncrementalSongStoreScanner)?
-        while opened == nil {
-            do {
-                opened = try await perform { [self] in try self.open() }
-            } catch {
-                // 提前启动时旧库可能正被装载那一边打开(恢复 WAL、头一回建流水表):这一次不算数,等持有方发布
-                // (那时旧库已经开好,也就是目录改成提前启动之前打开它的时刻)再开一次,再失败才算目录用不了。
-                guard lock.withLock({ !state.ownerReady }) else {
-                    environment.log("📚 catalog open failed: \(error.localizedDescription)")
-                    poison()
-                    return finishWorker()
-                }
-                environment.log("📚 catalog early open failed, retrying when the library is ready: \(error.localizedDescription)")
-                await waitForOwner()
-                guard !isStopped else { return finishWorker() }
-                startedAt = ProcessInfo.processInfo.systemUptime
-            }
-        }
-        guard let (catalog, scanner) = opened else { return finishWorker() }
-        let summary = await performNonThrowing { [self] in
-            (self.progress.needsImport, self.progress.needsResync, self.progress.mirroredRevision, self.progress.needsCatchUp)
-        }
-        lock.withLock {
-            state.catalog = catalog
-            state.scanner = scanner
-            state.mirroredRevision = summary.2
-        }
-        if catalogExisted, summary.0, environment.resumeDelay > .zero {
-            // 上次没导完:稍等再续,不跟冷启动抢资源。
-            try? await Task.sleep(for: environment.resumeDelay)
-            guard !isStopped else { return finishWorker() }
-        }
-        environment.log(String(
-            format: "📚 catalog open ms=%.0f import=%@ resync=%@ catchUp=%@ mirrored=%@",
-            (ProcessInfo.processInfo.systemUptime - startedAt) * 1_000,
-            summary.0 ? "needed" : "done",
-            summary.1 ? "needed" : "no",
-            summary.3 ? "needed" : "no",
-            summary.2.map(String.init) ?? "none"
-        ))
-        if let early = lock.withLock({ state.earlyStart }) {
-            // 提前启动:预估的输入与目录里存着的一致才采用(不写目录);不一致、问不出来都等发布时的正式输入。
-            do {
-                try await perform { [self] in try self.adoptEarlyInputs(early, catalog: catalog) }
-            } catch {
-                environment.log("📚 catalog early start: inputs not adopted (\(error.localizedDescription))")
-            }
-        }
-
-        let watcher = Task.detached(priority: .utility) { [environment, interaction, applyInteraction] in
-            while !Task.isCancelled {
-                let allowed = await environment.interactionGate()
-                interaction.set(!allowed)
-                let applyAllowed = await environment.incrementalApplyGate()
-                applyInteraction.set(!applyAllowed)
-                try? await Task.sleep(for: .milliseconds(250))
-            }
-        }
-        defer { watcher.cancel() }
-
-        while !isStopped {
-            do {
-                // 还没有输入(提前启动、预估的输入没被采用,等持有方发布)时不动目录:配置、导入、按流水追
-                // 都照目录当前的分组配置逐行派生,配置不对写下去的派生就是错的。
-                guard lock.withLock({ state.inputs != nil }) else {
-                    await waitForWork()
-                    continue
-                }
-                // 配置先于导入:导入按目录当前的分组配置逐行派生,配置不对就要再整库重建一遍。
-                if case .configure(let inputs, let parents, let fileNames) = nextConfigurationStep() {
-                    try await perform { [self] in
-                        try self.applyConfiguration(inputs, folderParents: parents, fileNameIndexes: fileNames, catalog: catalog)
-                    }
-                    continue
-                }
-                // 还没拿到输入(App 侧先给输入再启动,这里只是兜底):先不动目录。
-                guard lock.withLock({ state.appliedInputs != nil }) else {
-                    await waitForWork()
-                    continue
-                }
-                let pending = await performNonThrowing { [self] in
-                    (self.progress.needsImport, self.progress.needsCatchUp, self.progress.needsResync)
-                }
-                // 整库的活(导入、整库重建分组、整库对账)先让读者让开,再等整库那道门(持有方已发布、App 在前台、
-                // 温度正常、没在滑),然后才动手;动手之后滑动、转场时原地停。
-                if pending.0 {
-                    setReadable(false)
-                    // 整库导入写得多,不留快照拖住检查点。
-                    releaseFrozenView(reason: "import")
-                    try await waitForBulkGate()
-                    try await perform { [self] in try self.runImport(catalog: catalog, scanner: scanner) }
-                    continue
-                }
-                if try await perform({ try catalog.groupingNeedsRebuild }) {
-                    try await perform { [self] in try self.freezeReadsOrMakeUnreadable(catalog) }
-                    try await waitForBulkGate()
-                    try await perform { [self] in try self.runGroupingRebuild(catalog: catalog) }
-                    continue
-                }
-                if pending.1 {
-                    // 按旧库的变更流水追上:只补改过的行,算增量写入,不等整库那道门。接不上就改成整库对账。
-                    try await perform { [self] in try self.runJournalCatchUp(catalog: catalog, scanner: scanner) }
-                    continue
-                }
-                if pending.2 {
-                    try await perform { [self] in try self.freezeReadsOrMakeUnreadable(catalog) }
-                    try await waitForBulkGate()
-                    try await perform { [self] in try self.runResync(catalog: catalog, scanner: scanner) }
-                    continue
-                }
-                if lock.withLock({ state.releaseCategoriesComplete != true }) {
-                    await performNonThrowing { [self] in self.noteReleaseCategoryState(catalog) }
-                }
-                // 不变量(按 id 读目录的前提,见 `caughtUpCatalog`):走到这里,目录已经是旧库此刻的样子 ——
-                // 导入做完,分组不欠重建,打开时落后的修订号按流水追上了或者整库对过账。在这之前目录对
-                // 谁都不可读,按 id 读照内存模型没装好的答法;这之后旧库的每一次写都先进待写登记再排进来。
-                setReadable(true)
-                switch nextStep() {
-                case .configure:
-                    continue
-                case .operations(let operations, let overflowed):
-                    try await perform { [self] in
-                        try self.applyOperations(operations, overflowed: overflowed, catalog: catalog, scanner: scanner)
-                    }
-                case .verify(let verifications):
-                    await performNonThrowing { [self] in
-                        self.runVerifications(verifications, catalog: catalog)
-                    }
-                case .idle:
-                    // 迁移后留到后台的排序索引(艺人、专辑、文件名)在空闲时补:排序照样对,只是没建好前要整表排。
-                    // 整库的活:持有方发布之后才做。
-                    if lock.withLock({ state.ownerReady }),
-                       try await perform({ try catalog.hasPendingSortIndexes() }),
-                       try await perform({ [self] in try self.runPendingSortIndexes(catalog: catalog) }) {
-                        continue
-                    }
-                    // 从 v3 升上来时已经在的专辑补算发行类别(可续;滑动、转场、来了增量就停在两批之间)。
-                    if lock.withLock({ state.ownerReady }),
-                       try await perform({ try catalog.hasPendingReleaseCategoryBackfill() }),
-                       try await perform({ [self] in try self.runReleaseCategoryBackfill(catalog: catalog) }) {
-                        continue
-                    }
-                    await waitForWork()
-                }
-            } catch LibraryCatalogError.cancelled {
-                continue
-            } catch {
-                environment.log("⛔ catalog dual-write failed; the catalog re-syncs on the next launch: \(error.localizedDescription)")
-                lock.withLock { state.statistics.failures += 1 }
-                poison()
-                break
-            }
-        }
-        finishWorker()
-    }
-
-    private func open() throws -> (LibraryCatalog, IncrementalSongStoreScanner) {
-        try FileManager.default.createDirectory(
-            at: environment.catalogURL.deletingLastPathComponent(), withIntermediateDirectories: true
-        )
-        let catalog = try LibraryCatalog(path: environment.catalogURL.path)
-        let scanner = try IncrementalSongStoreScanner(path: environment.storeURL.path)
-        let storeRevision = try scanner.contentRevision()
-        progress = Progress()
-        progress.mirroredRevision = try catalog.mirrorMetadata(MetaKey.storeRevision).flatMap(Int64.init)
-        if try !catalog.hasCompletedImport {
-            progress.needsImport = true
-        } else if progress.mirroredRevision != storeRevision {
-            environment.log("📚 catalog drift store=\(storeRevision) mirrored=\(progress.mirroredRevision.map(String.init) ?? "none")")
-            // 知道落在哪个修订号:先按旧库的变更流水追;不知道(很旧的目录)只能整库对账。
-            if progress.mirroredRevision != nil { progress.needsCatchUp = true } else { progress.needsResync = true }
-        } else {
-            let storeCount = try scanner.songCount()
-            let catalogCount = try catalog.songCount(.everything)
-            if storeCount != catalogCount {
-                environment.log("📚 catalog drift store=\(storeCount) catalog=\(catalogCount) songs at the same revision")
-                progress.needsResync = true
-            }
-        }
-        return (catalog, scanner)
-    }
-
-    private func nextConfigurationStep() -> Step? {
-        lock.withLock {
-            // 父文件夹、文件名索引是按源整批改写:持有方发布之前先攒着(与目录改成提前启动之前同一个时刻生效)。
-            let hasSourceIndexes = state.ownerReady && (state.folderIndex != nil || !state.fileNameIndexes.isEmpty)
-            guard state.inputs != state.appliedInputs || hasSourceIndexes else { return nil }
-            let step = Step.configure(
-                state.inputs != state.appliedInputs ? state.inputs : nil,
-                hasSourceIndexes ? state.folderIndex : nil,
-                hasSourceIndexes ? state.fileNameIndexes : [:]
-            )
-            if hasSourceIndexes {
-                state.folderIndex = nil
-                state.fileNameIndexes = [:]
-            }
-            return step
-        }
-    }
-
-    private func nextStep() -> Step {
-        if let configure = nextConfigurationStep() { return configure }
-        return lock.withLock {
-            if !state.operations.isEmpty || state.overflowed {
-                let step = Step.operations(state.operations, overflowed: state.overflowed)
-                state.operations = []
-                state.queuedSongs = 0
-                state.overflowed = false
-                return step
-            }
-            if !state.verifications.isEmpty {
-                let pending = state.verifications
-                state.verifications = []
-                return .verify(pending)
-            }
-            return .idle
-        }
-    }
-
-    private func waitForWork() async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let (resumeNow, waiters) = lock.withLock { () -> (Bool, [CheckedContinuation<Void, Never>]) in
-                // 还没有输入时别的都做不了(见 `run()`),只等输入来。
-                let hasSourceIndexes = state.ownerReady && (state.folderIndex != nil || !state.fileNameIndexes.isEmpty)
-                let hasWork = state.stopped || (state.inputs != nil && (
-                    state.inputs != state.appliedInputs || hasSourceIndexes
-                        || !state.operations.isEmpty || state.overflowed || !state.verifications.isEmpty
-                ))
-                if hasWork { return (true, []) }
-                state.idle = true
-                state.wakeup = continuation
-                let waiters = state.idleWaiters
-                state.idleWaiters = []
-                return (false, waiters)
-            }
-            waiters.forEach { $0.resume() }
-            if resumeNow { continuation.resume() }
-        }
-    }
-
-    private func finishWorker() {
-        let (waiters, verifications) = lock.withLock { () -> ([CheckedContinuation<Void, Never>], [PendingVerification]) in
-            state.idle = true
-            let waiters = state.idleWaiters
-            state.idleWaiters = []
-            let verifications = state.verifications
-            state.verifications = []
-            return (waiters, verifications)
-        }
-        waiters.forEach { $0.resume() }
-        verifications.forEach { $0.continuation?.resume(returning: nil) }
     }
 
     func poison() {
@@ -648,9 +231,7 @@ final class LibraryCatalogMirror: @unchecked Sendable {
             let wasFollowing = !state.stopped && !state.poisoned
             state.poisoned = true
             state.frozenView = nil
-            state.operations = []
             state.directOperations = []
-            state.queuedSongs = 0
             state.readable = false
             return wasFollowing
         }
@@ -658,15 +239,12 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         if wasFollowing { events(.stoppedFollowing) }
     }
 
-    /// 整库重建分组、对账之前调用:读者正在读目录时冻结一份此刻的目录接着给他们读(各表还是上一次
-    /// 分组的完整样子);冻不了(上次重建没做完、各表新旧混着,或取不到快照)就先不让读。
-    /// 本来就不可读(刚启动、还在导入)时不动。
-    private func freezeReadsOrMakeUnreadable(_ catalog: LibraryCatalog) throws {
+    /// 整库重建分组之前调用:读者正在读目录时冻结一份此刻的目录接着给他们读;冻不了就先不让读。
+    func freezeReadsOrMakeUnreadable(_ catalog: LibraryCatalog) throws {
         guard lock.withLock({ state.readable }) else { return }
         if try !freezeReadsIfConsistent(catalog) { setReadable(false) }
     }
 
-    /// 给读者冻结一份此刻的目录(已经冻着就沿用)。整库分组重建上次没做完、各表不一致时不冻,返回 false。
     private func freezeReadsIfConsistent(_ catalog: LibraryCatalog) throws -> Bool {
         if lock.withLock({ state.frozenView != nil }) { return true }
         guard try !catalog.groupingRebuildInProgress else { return false }
@@ -674,7 +252,6 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         do {
             view = try catalog.frozenView()
         } catch {
-            // 取不到快照不算目录出错:这一回照旧先不让读。
             environment.log("📚 catalog reads not frozen: \(error.localizedDescription)")
             return false
         }
@@ -686,15 +263,14 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         return true
     }
 
-    /// 放掉冻结视图,读者改读实时目录,整个目录按变了通知一次(行缓存、列表都重取)。
-    private func thawReads(reason: String) {
+    /// 放掉冻结视图,读者改读实时目录,整个目录按变了通知一次。
+    func thawReads(reason: String) {
         releaseFrozenView(reason: reason)
         events(.invalidatedAll(reason: reason))
     }
 
-    /// 只放掉冻结视图,不另发通知(调用方随后自己通知,或目录这时本来就不可读)。
-    /// 真放掉了就记一行,诊断日志里与「reads frozen」成对。
-    private func releaseFrozenView(reason: String) {
+    /// 只放掉冻结视图,不另发通知。
+    func releaseFrozenView(reason: String) {
         let wasFrozen = lock.withLock { () -> Bool in
             let wasFrozen = state.frozenView != nil
             state.frozenView = nil
@@ -703,7 +279,7 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         if wasFrozen { environment.log("📚 catalog reads thawed (\(reason))") }
     }
 
-    private func setReadable(_ readable: Bool) {
+    func setReadable(_ readable: Bool) {
         let changed = lock.withLock { () -> Bool in
             guard state.readable != readable else { return false }
             state.readable = readable
@@ -713,8 +289,6 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         if changed { announceReadability() }
     }
 
-    /// 读者那边看到的可读状态(目录可读、持有方已发布、没出过错)变了就发一次事件。工作线程与持有方的线程都会
-    /// 走到这里,串行着算、串行着发,发出去的最后一个值才一定是此刻的状态。
     func announceReadability() {
         readabilityAnnouncements.withLock {
             let readable = lock.withLock { state.readable && state.ownerReady && !state.poisoned }
@@ -724,32 +298,7 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         }
     }
 
-    /// 提前启动的目录:等持有方发布(或者停止)。不是提前启动的立即返回。
-    private func waitForOwner() async {
-        while !isStopped, lock.withLock({ !state.ownerReady }) {
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-    }
-
-    /// 等整库那道门:持有方已经发布(提前启动的目录在那之前不做整库的活),App 侧说此刻可以。
-    private func waitForGate() async {
-        while !isStopped {
-            if lock.withLock({ state.ownerReady }), await environment.interactionGate() {
-                interaction.set(false)
-                return
-            }
-            try? await Task.sleep(for: .milliseconds(250))
-        }
-    }
-
-    /// 整库的活动手之前调用。停止时抛 `cancelled`。
-    private func waitForBulkGate() async throws {
-        await waitForGate()
-        if isStopped { throw LibraryCatalogError.cancelled }
-    }
-
-    /// 在工作队列上调用:用户在滑动、转场时原地等(不放弃已经做到一半的批次)。
-    /// 停止时抛 `cancelled`。
+    /// 在工作队列上调用:用户在滑动、转场时原地等。停止时抛 `cancelled`。
     func pauseWhileInteracting() throws {
         while interaction.isSet, !isFlushingSync.isSet {
             if isStopped { throw LibraryCatalogError.cancelled }
@@ -758,19 +307,17 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         if isStopped { throw LibraryCatalogError.cancelled }
     }
 
-    /// 在工作队列上、可读期间的整库活两步之间调用:排着增量、或者已经停止时返回 true(先停下);
-    /// 整库那道门关着时原地等,其间来了增量也停下。
+    /// 在工作队列上、可读期间的整库活两步之间调用:排着增量或已停止时返回 true。
     func bulkWorkShouldYield() -> Bool {
         while true {
             if isStopped || isFlushingSync.isSet { return true }
-            if lock.withLock({ !state.operations.isEmpty || !state.directOperations.isEmpty || state.overflowed }) { return true }
+            if lock.withLock({ !state.directOperations.isEmpty }) { return true }
             if !interaction.isSet { return false }
             Thread.sleep(forTimeInterval: 0.1)
         }
     }
 
     /// 在工作队列上调用:增量写入前,用户正在滑就等一等,最多等 `incrementalApplyMaximumPause`。
-    /// 停止时抛 `cancelled`。
     func pauseForIncrementalApply() throws {
         let deadline = ContinuousClock.now.advanced(by: environment.incrementalApplyMaximumPause)
         while applyInteraction.isSet, !isFlushingSync.isSet, ContinuousClock.now < deadline {
@@ -780,74 +327,9 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         if isStopped { throw LibraryCatalogError.cancelled }
     }
 
-    private func perform<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
-        try await withCheckedThrowingContinuation { continuation in
-            workQueue.async {
-                continuation.resume(with: Result { try body() })
-            }
-        }
-    }
+    // MARK: - Grouping, Sort Indexes & Release Category Maintenance
 
-    private func performNonThrowing<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
-        await withCheckedContinuation { continuation in
-            workQueue.async {
-                continuation.resume(returning: body())
-            }
-        }
-    }
-
-    // MARK: - Import (first migration, replaced store)
-
-    private func runImport(catalog: LibraryCatalog, scanner: IncrementalSongStoreScanner) throws {
-        let startedAt = ProcessInfo.processInfo.systemUptime
-        let baseline = try scanner.contentRevision()
-        let hook = environment.importBatchHook
-        let log = environment.log
-        let killed = InteractionFlag()
-        var firstReport: Int?
-        var batches = 0
-        lock.withLock { state.statistics.importRuns += 1 }
-        LibraryCatalogImportProfile.reset()
-        log("📚 catalog import stage=begin storeRevision=\(baseline)")
-        let result = try LibraryCatalogImporter.importIncrementalSongStore(
-            at: environment.storeURL.path,
-            into: catalog,
-            batchSize: environment.importBatchSize,
-            progress: { [self] report in
-                if firstReport == nil {
-                    firstReport = report.imported
-                    let resumedFrom = max(0, report.imported - min(environment.importBatchSize, report.imported))
-                    lock.withLock { state.statistics.lastImportStartedAt = resumedFrom }
-                }
-                batches += 1
-                if batches.isMultiple(of: 25) || report.isComplete {
-                    log("📚 catalog import stage=batch imported=\(report.imported)/\(report.total)")
-                }
-                if let hook, !hook(report) {
-                    killed.set(true)
-                    lock.withLock { state.stopped = true }
-                }
-                // 批与批之间:在滑就原地等,不丢已导入的进度(不同进程之间靠 meta 里的游标续导)。
-                while interaction.isSet && !isStopped && !killed.isSet { Thread.sleep(forTimeInterval: 0.1) }
-            },
-            isCancelled: { [self] in killed.isSet || isStopped }
-        )
-        guard result.isComplete else { throw LibraryCatalogError.cancelled }
-        progress.needsImport = false
-        progress.needsResync = false
-        progress.baselineRevision = baseline
-        try recordMirroredRevision(baseline, catalog: catalog)
-        lock.withLock { state.statistics.importsCompleted += 1 }
-        log(String(
-            format: "📚 catalog import stage=done songs=%d ms=%.0f %@",
-            result.total,
-            (ProcessInfo.processInfo.systemUptime - startedAt) * 1_000,
-            LibraryCatalogImportProfile.summary()
-        ))
-        events(.invalidatedAll(reason: "import"))
-    }
-
-    private func runGroupingRebuild(catalog: LibraryCatalog) throws {
+    func runGroupingRebuild(catalog: LibraryCatalog) throws {
         let startedAt = ProcessInfo.processInfo.systemUptime
         environment.log("📚 catalog grouping stage=begin")
         try catalog.rebuildGrouping(isCancelled: { [self] in
@@ -860,9 +342,6 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         thawReads(reason: "grouping")
     }
 
-    /// 补建迁移后留到后台的排序索引。每条一个写事务,用户在滑动时停在两条之间等;
-    /// 排进了增量就先停下,让循环先把增量写进目录,下次空闲再接着建。
-    /// 建好返回 true,停下或目录拒绝(导入还没收尾)返回 false。
     func runPendingSortIndexes(catalog: LibraryCatalog) throws -> Bool {
         let startedAt = ProcessInfo.processInfo.systemUptime
         environment.log("📚 catalog sortIndexes stage=begin")
@@ -876,7 +355,6 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         return done
     }
 
-    /// 补算升级之前就在的专辑的发行类别。补完返回 true(并记下「算齐了」、通知读者),停下返回 false。
     func runReleaseCategoryBackfill(catalog: LibraryCatalog) throws -> Bool {
         let startedAt = ProcessInfo.processInfo.systemUptime
         environment.log("📚 catalog releaseCategories stage=begin")
@@ -889,8 +367,6 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         return done
     }
 
-    /// 工作线程上:看一眼目录的发行类别算齐了没有。第一次看只记下;之后由「没齐」变成「齐了」时通知读者一次,
-    /// 读它的界面改问目录。第一次看时先查有没有发行类别没写过的行(降级后旧版写的),有就退回补算(RC-b)。
     func noteReleaseCategoryState(_ catalog: LibraryCatalog) {
         let complete = (try? catalog.releaseCategoriesAreComplete(checkingRows: lock.withLock { state.releaseCategoriesComplete == nil })) ?? false
         let became = lock.withLock { () -> Bool in
@@ -902,46 +378,13 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         if became { events(.invalidatedAll(reason: "release categories")) }
     }
 
-    // MARK: - Early start (before the owner publishes)
-
-    /// 提前启动时预估的输入:目录里存着的停用源、分组指纹都与它相同(分组也没有做到一半的整库重建),
-    /// 并且内存模型这一次原样装旧库里的行,才当作已经生效的输入 —— 一个字节都不写。之后发布时交来的正式输入
-    /// 与它不同的话走普通的配置步骤(该重建就重建)。
-    private func adoptEarlyInputs(_ early: LibraryCatalogMirrorEarlyStart, catalog: LibraryCatalog) throws {
-        guard lock.withLock({ state.inputs == nil && !state.ownerReady }) else { return }
-        guard try catalog.hasCompletedImport else { return }
-        guard early.storeIsWhatTheModelLoads() else {
-            environment.log("📚 catalog early start: waiting for the library (the model does not load the store as it is)")
-            return
-        }
-        guard try appliedDisabledSources(in: catalog) == early.inputs.disabledSourceIDs,
-              try catalog.adoptGroupingConfigurationIfCurrent(early.inputs.grouping) else {
-            environment.log("📚 catalog early start: waiting for the library (inputs differ from the catalog's)")
-            return
-        }
-        let adopted = lock.withLock { () -> Bool in
-            // 正式输入抢先到了:走普通的配置步骤。
-            guard state.inputs == nil else { return false }
-            state.inputs = early.inputs
-            state.appliedInputs = early.inputs
-            return true
-        }
-        if adopted { environment.log("📚 catalog early start: inputs match the catalog") }
-    }
-
     private func appliedDisabledSources(in catalog: LibraryCatalog) throws -> Set<String> {
         Set(try catalog.mirrorMetadata(MetaKey.disabledSources)
             .flatMap { try? JSONDecoder().decode([String].self, from: Data($0.utf8)) } ?? [])
     }
 
-    // MARK: - Journal catch-up (replays only what the store changed)
+    // MARK: - Upgrade Catch-up & Resync Helpers (Case C2)
 
-    /// 目录停在旧库的修订号 `progress.mirroredRevision`,旧库这之后又写过(上次两边之间被杀、目录晚打开、
-    /// 目录写失败过):旧库的变更流水接得上就只补改过的行。每个修订号一批,连同「镜像到这个修订号」在目录的
-    /// 一个事务里写下去,中途被杀下次从停下的那个修订号接着追。
-    ///
-    /// 流水接不上(旧库还没有流水、整份替换过、超限清空过、缺修订号、要补的太多)、重放中途出错、追完行数
-    /// 对不上:都改成整库对账(`needsResync`),与没有流水时一样。追的过程中目录一直不可读。
     func runJournalCatchUp(catalog: LibraryCatalog, scanner: IncrementalSongStoreScanner) throws {
         guard let mirrored = progress.mirroredRevision else {
             progress.needsCatchUp = false
@@ -972,7 +415,6 @@ final class LibraryCatalogMirror: @unchecked Sendable {
                 if !summary.isEmpty {
                     events(.applied(summary, touchedSourceIDs: Set(batch.upserts.map(\.sourceID))))
                 }
-                events(.mirrored(storeRevision: batch.storeRevision))
             }
         } catch LibraryCatalogError.cancelled {
             throw LibraryCatalogError.cancelled
@@ -983,13 +425,11 @@ final class LibraryCatalogMirror: @unchecked Sendable {
             if case .unavailable(let reason) = outcome { fallBack(reason) }
             return
         }
-        // 追完再核一遍行数(读流水那一刻旧库的行数;目录只有这条线程在写)。
         let catalogSongCount = try catalog.songCount(.everything)
         guard catalogSongCount == storeSongCount else {
             return fallBack("\(catalogSongCount) catalog rows, \(storeSongCount) store rows after the replay")
         }
         progress.needsCatchUp = false
-        // 修订号不超过 `storeRevision` 的排队增量已经包含在内(发布那一步写的可能已经排进来了)。
         progress.baselineRevision = storeRevision
         if progress.mirroredRevision != storeRevision { try recordMirroredRevision(storeRevision, catalog: catalog) }
         lock.withLock {
@@ -1002,18 +442,12 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         ))
     }
 
-    // MARK: - Drift re-sync (streams ids, no re-import)
-
-    /// 旧库在目录没跟上的时候写过(两次写之间被杀、旧版本只写了旧库、目录写失败过):
-    /// 按库内顺序分批读旧库,交给目录的 upsert(没变的行目录自己跳过),再删掉旧库里没有的行。
-    /// 行序对不上(旧版本整份替换过)就改为重新导入。
     func runResync(catalog: LibraryCatalog, scanner: IncrementalSongStoreScanner) throws {
         let startedAt = ProcessInfo.processInfo.systemUptime
         let baseline = try scanner.contentRevision()
         lock.withLock { state.statistics.resyncs += 1 }
         environment.log("📚 catalog resync stage=begin storeRevision=\(baseline)")
 
-        // 目录里现有行的库内顺序(4 字节一行,与行号列表同阶)。
         let order = try catalog.rowList(.everything)
         let maximumRowid = Int(order.rowids.max() ?? 0)
         var positionByRowid = ContiguousArray<Int32>(repeating: -1, count: maximumRowid + 1)
@@ -1053,7 +487,6 @@ final class LibraryCatalogMirror: @unchecked Sendable {
             if rows.count < environment.applyChunkSize { break }
         }
 
-        // 目录里有、旧库里没有的行。每轮最多收一批,删完从头再找,内存只占一批。
         var deletedRows = 0
         while true {
             try pauseWhileInteracting()
@@ -1087,7 +520,6 @@ final class LibraryCatalogMirror: @unchecked Sendable {
 
         progress.needsResync = false
         progress.baselineRevision = baseline
-        // 先换回实时目录再确认修订号:确认之后按 id 读不再看待写登记,读者必须已经在读对过账的目录。
         thawReads(reason: "resync")
         try recordMirroredRevision(baseline, catalog: catalog)
         environment.log(String(
@@ -1096,146 +528,10 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         ))
     }
 
-    // MARK: - Dual-write
-
-    private func applyOperations(
-        _ operations: [Operation],
-        overflowed: Bool,
-        catalog: LibraryCatalog,
-        scanner: IncrementalSongStoreScanner
-    ) throws {
-        let pending = operations[...]
-        // 整份替换:之前的都作废,从头导入;之后的增量留着,导入完再按修订号补。
-        if let replaceIndex = pending.lastIndex(where: { if case .replaceAll = $0 { return true } else { return false } }) {
-            try catalog.invalidateImport()
-            progress.needsImport = true
-            progress.needsResync = false
-            let remaining = Array(pending[pending.index(after: replaceIndex)...])
-            requeue(remaining, overflowed: overflowed)
-            environment.log("📚 catalog store replaced → full import")
-            return
-        }
-        if overflowed {
-            // 队列攒得太大被丢掉了:目录行数不到旧库一半时重新导入更快,否则对账。
-            let storeCount = try scanner.songCount()
-            let catalogCount = try catalog.songCount(.everything)
-            if catalogCount * 2 < storeCount {
-                try catalog.invalidateImport()
-                progress.needsImport = true
-            } else {
-                progress.needsResync = true
-            }
-            requeue(Array(pending), overflowed: false)
-            environment.log("📚 catalog queue overflow → \(progress.needsImport ? "full import" : "resync")")
-            return
-        }
-
-        var skipped = 0
-        var merged = MergedOperation()
-        var groups: [MergedOperation] = []
-        let baseline = progress.baselineRevision ?? .min
-        let mirrored = progress.mirroredRevision ?? .min
-        // 旧库的提交是串行的,修订号就是提交顺序;排队时偶尔先后颠倒(启动迁移在主线程直写),按修订号排回去。
-        let ordered = pending.enumerated().sorted { lhs, rhs in
-            guard case .apply(_, _, _, let left) = lhs.element, case .apply(_, _, _, let right) = rhs.element else { return lhs.offset < rhs.offset }
-            return left != right ? left < right : lhs.offset < rhs.offset
-        }.map(\.element)
-        for operation in ordered {
-            guard case .apply(let upserts, let deletingIDs, let renaming, let revision) = operation else { continue }
-            // 已经包含在导入或对账的起点里,或者与已镜像的那次是同一个修订号(旧库没变)。
-            if revision <= baseline || revision == mirrored {
-                skipped += 1
-                continue
-            }
-            if revision < mirrored {
-                // 比已经写进目录的更早:顺序乱了,内容可能被盖回旧的。对账一次。
-                environment.log("📚 catalog late write rev=\(revision) < mirrored=\(mirrored) → resync")
-                progress.needsResync = true
-                return
-            }
-            if !merged.canAbsorb(deletingIDs: deletingIDs, renaming: renaming) {
-                groups.append(merged)
-                merged = MergedOperation()
-            }
-            merged.absorb(upserts: upserts, deletingIDs: deletingIDs, renaming: renaming, revision: revision)
-        }
-        if !merged.isEmpty { groups.append(merged) }
-        if skipped > 0 { lock.withLock { state.statistics.skippedOperations += skipped } }
-
-        for group in groups {
-            if !group.renaming.isEmpty {
-                // 先原地改名(与旧库同序:改名、删除、写入),改了名的行目录自己按新值重算派生。
-                try pauseForIncrementalApply()
-                let summary = try catalog.apply(upserts: [], renaming: group.renaming)
-                if !summary.isEmpty { events(.applied(summary, touchedSourceIDs: [])) }
-            }
-            let deletions = Array(group.deletingIDs)
-            let upserts = group.orderedIDs.compactMap { group.songsByID[$0] }
-            var deletionStart = 0
-            while deletionStart < deletions.count {
-                try pauseForIncrementalApply()
-                let end = min(deletions.count, deletionStart + environment.applyChunkSize)
-                let summary = try catalog.apply(upserts: [], deletingIDs: deletions[deletionStart..<end])
-                if !summary.isEmpty { events(.applied(summary, touchedSourceIDs: [])) }
-                deletionStart = end
-            }
-            var upsertStart = 0
-            while upsertStart < upserts.count {
-                try pauseForIncrementalApply()
-                let end = min(upserts.count, upsertStart + environment.applyChunkSize)
-                let chunk = Array(upserts[upsertStart..<end])
-                let summary = try catalog.apply(upserts: chunk)
-                if !summary.isEmpty {
-                    events(.applied(summary, touchedSourceIDs: Set(chunk.map(\.sourceID))))
-                }
-                upsertStart = end
-            }
-            try recordMirroredRevision(group.revision, catalog: catalog)
-            lock.withLock { state.statistics.appliedOperations += group.operationCount }
-        }
-    }
-
-    /// 合并后的一组增量。规则保证与逐次写入结果相同:新行按第一次出现的先后追加,
-    /// 同一首取最后一次的值;后一次要删前面刚 upsert 过的行时另起一组。
-    private struct MergedOperation {
-        var orderedIDs: [String] = []
-        var songsByID: [String: Song] = [:]
-        var deletingIDs: Set<String> = []
-        var renaming: [String: String] = [:]
-        var revision: Int64 = .min
-        var operationCount = 0
-
-        var isEmpty: Bool { operationCount == 0 }
-
-        /// 带改名的一次单独成组(很少见:改标签换了身份),组内顺序才与逐次写入一致。
-        func canAbsorb(deletingIDs: Set<String>, renaming: [String: String]) -> Bool {
-            isEmpty || (renaming.isEmpty && self.renaming.isEmpty && deletingIDs.isDisjoint(with: songsByID.keys))
-        }
-
-        mutating func absorb(upserts: [Song], deletingIDs: Set<String>, renaming: [String: String], revision: Int64) {
-            self.renaming.merge(renaming) { _, new in new }
-            self.deletingIDs.formUnion(deletingIDs)
-            for song in upserts {
-                if songsByID.updateValue(song, forKey: song.id) == nil { orderedIDs.append(song.id) }
-            }
-            self.revision = max(self.revision, revision)
-            operationCount += 1
-        }
-    }
-
-    private func requeue(_ operations: [Operation], overflowed: Bool) {
-        lock.withLock {
-            state.operations.insert(contentsOf: operations, at: 0)
-            state.queuedSongs += operations.reduce(0) { $0 + $1.songCount }
-            state.overflowed = state.overflowed || overflowed
-        }
-    }
-
     private func recordMirroredRevision(_ revision: Int64, catalog: LibraryCatalog) throws {
         try catalog.setMirrorMetadata([MetaKey.storeRevision: String(revision)])
         progress.mirroredRevision = revision
         lock.withLock { state.mirroredRevision = revision }
-        events(.mirrored(storeRevision: revision))
     }
 
     // MARK: - Configuration
@@ -1270,9 +566,7 @@ final class LibraryCatalogMirror: @unchecked Sendable {
             }
             let before = try catalog.groupingNeedsRebuild
             let previousFingerprint = catalog.groupingConfiguration
-            // 配置变了就按要整库重建算(指纹相同不重建时只是白冻一回)。
             let rebuilds = before || previousFingerprint != inputs.grouping
-            // 要整库重建分组:还在用旧配置、各表完整时冻结一份给读者,重建期间读者读它,不读重建到一半的表。
             if rebuilds { try freezeReadsOrMakeUnreadable(catalog) }
             try catalog.setGroupingConfiguration(inputs.grouping, isCancelled: { [self] in
                 (try? pauseWhileInteracting()) == nil
@@ -1311,7 +605,6 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         if invalidated { events(.invalidatedAll(reason: "configuration")) }
     }
 
-    /// 与顺序无关的 64 位指纹(FNV-1a 逐项,再相加),跨进程稳定。
     static func fingerprint(_ items: some Sequence<String>) -> String {
         var total: UInt64 = 0
         var count: UInt64 = 0
@@ -1336,39 +629,6 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         return fingerprint(entries)
     }
 
-    // MARK: - Shadow verification
-
-    private func runVerifications(_ verifications: [PendingVerification], catalog: LibraryCatalog) {
-        let mirroredRevision = progress.mirroredRevision
-        var waiting: [PendingVerification] = []
-        for pending in verifications {
-            let request = pending.request
-            let applied = lock.withLock { state.appliedInputs }
-            let report: LibraryCatalogShadowReport?
-            if let mirroredRevision, mirroredRevision > request.storeRevision {
-                report = .skipped(reason: "catalog moved past the snapshot (\(mirroredRevision) > \(request.storeRevision))", request: request)
-            } else if mirroredRevision != request.storeRevision || applied != request.inputs {
-                if ContinuousClock.now >= pending.deadline {
-                    report = .skipped(reason: "catalog did not catch up before the deadline", request: request)
-                } else {
-                    waiting.append(pending)
-                    continue
-                }
-            } else {
-                report = LibraryCatalogShadowVerifier.compare(request, catalog: catalog)
-            }
-            if let report {
-                environment.log(report.logLine)
-                lock.withLock { state.lastShadowReport = report }
-            }
-            pending.continuation?.resume(returning: report)
-        }
-        guard !waiting.isEmpty else { return }
-        lock.withLock { state.verifications.insert(contentsOf: waiting, at: 0) }
-        // 还没追上:过一会儿再看(新的增量或配置会先唤醒工作线程)。
-        Thread.sleep(forTimeInterval: 0.2)
-    }
-
     enum MetaKey {
         static let storeRevision = "storeRevision"
         static let disabledSources = "disabledSources"
@@ -1380,16 +640,14 @@ final class LibraryCatalogMirror: @unchecked Sendable {
 }
 
 extension LibraryCatalogMirror {
-    /// 只换停用的源,其余输入照这里手上的那一份。持有方的歌曲模型不在内存里时用:它这时不重新给一整份输入
-    /// (分组输入是跟着模型算的),而停用哪些源只是一份设置。还没收到过输入时不动。
+    /// 只换停用的源,其余输入照这里手上的那一份。还没收到过输入时不动。
     func updateDisabledSourceIDs(_ ids: Set<String>) {
-        let (wakeup, isAuth) = lock.withLock { () -> (CheckedContinuation<Void, Never>?, Bool) in
-            guard var inputs = state.inputs, inputs.disabledSourceIDs != ids else { return (nil, false) }
+        let isAuth = lock.withLock { () -> Bool in
+            guard var inputs = state.inputs, inputs.disabledSourceIDs != ids else { return false }
             inputs.disabledSourceIDs = ids
             state.inputs = inputs
-            return (takeWakeup(), state.authoritative)
+            return state.authoritative
         }
-        wakeup?.resume()
         if isAuth { scheduleAuthoritativeDrain(pendingWrites: nil) }
     }
 }

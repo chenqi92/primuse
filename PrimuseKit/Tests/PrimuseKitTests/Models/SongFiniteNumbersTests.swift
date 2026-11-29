@@ -101,9 +101,10 @@ struct SongFiniteNumbersTests {
         // 整份替换(恢复写入走它)也写得进、读得回。
         try store.replaceAll(with: reloaded)
         #expect(try IncrementalSongStore(path: path).loadSongs().map(\.id) == reloaded.map(\.id))
-        // 按页读的那条路(启动预览、存储页)同样解得出。
-        let reader = try IncrementalSongPageReader(path: path)
-        #expect(try reader.page(at: 0).count == reloaded.count)
+        // 升级扫描器与按 ID 读取那条路同样解得出。
+        let scanner = try IncrementalSongStoreScanner(path: path)
+        #expect(try scanner.rows(after: nil, limit: 100).count == reloaded.count)
+        #expect(try IncrementalSongPageReader.savedQueueSongs(at: path, ids: reloaded.map(\.id), minimumMigration: 0).count == reloaded.count)
     }
 
     @Test("The catalog row and the portable snapshot encoder carry the normalized song unchanged")

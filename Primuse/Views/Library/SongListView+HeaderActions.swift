@@ -16,7 +16,7 @@ enum SongListHeaderSongs {
         holdTimeout: Duration = .seconds(60)
     ) async -> [Song]? {
         guard !ids.isEmpty else { return [] }
-        if library.launchMayPublishWithoutTheSongModel, !library.isUsable {
+        if !library.isUsable {
             _ = await library.whenUsable(timeout: holdTimeout)
         }
         return await resolveFromCatalog(ids: ids, playableOnly: playableOnly, library: library)

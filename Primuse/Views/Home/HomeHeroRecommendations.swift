@@ -324,7 +324,7 @@ private struct HomeHeroRecommendationRefresh: ViewModifier {
     @State private var handledRefreshRound = 0
 
     private var refreshKey: String {
-        "\(models.map { $0.theme.rawValue }.joined(separator: ","))#\(day)#\(refreshRound)#\(contentKind.rawValue)#\(songCount)#\(albumCount)#\(isEnabled && scenePhase == .active)#\(library.isReady)\(library.isUsable)#\(library.isReady ? library.musicSongs.count : 0)#\(library.isReady ? library.musicSongsRevision : MusicDiscoveryEngine.catalogForYouRevision(library))#\(intelligence.settingsStore.revision)#\(intelligence.regionAvailability.revision)"
+        "\(models.map { $0.theme.rawValue }.joined(separator: ","))#\(day)#\(refreshRound)#\(contentKind.rawValue)#\(songCount)#\(albumCount)#\(isEnabled && scenePhase == .active)#\(library.isReady)\(library.isUsable)#\(library.musicSongCount)#\(MusicDiscoveryEngine.catalogForYouRevision(library))#\(intelligence.settingsStore.revision)#\(intelligence.regionAvailability.revision)"
     }
 
     func body(content: Content) -> some View {

@@ -43,6 +43,7 @@ public struct ArtworkFallbackAttempts: Equatable, Sendable {
     public static let maximumAttempts = 4
 
     public private(set) var identities: Set<String> = []
+    // crash-pattern: allow song-id-collection-property 单张卡片封面回退尝试过的歌曲,上限 ArtworkFallbackAttempts.maximumAttempts(4 首)
     public private(set) var songIDs: Set<String> = []
     public private(set) var references: Set<String> = []
 

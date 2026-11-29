@@ -28,7 +28,7 @@ final class ScanWithoutTheModelScaleTests: XCTestCase {
     }
 
     private static func megabytes(_ bytes: UInt64) -> String { String(format: "%.1f", Double(bytes) / 1_048_576) }
-    private static func footprint() -> UInt64 { MusicLibrary.residencyFootprintBytes() ?? 0 }
+    private static func footprint() -> UInt64 { LibraryTestMemoryMeasurement.physFootprintBytes() ?? 0 }
     private static func milliseconds(since start: ContinuousClock.Instant) -> Double {
         Double((ContinuousClock.now - start) / .microseconds(1)) / 1_000
     }
@@ -112,16 +112,9 @@ final class ScanWithoutTheModelScaleTests: XCTestCase {
         children = [:]
 
         if released {
-            library.applySongModelResidencySettings(.init(isEnabled: true, foregroundHold: false, playbackBlocksRelease: true))
-            var outcome = await library.releaseSongModelIfIdle(trigger: "s7f scale")
-            for _ in 0..<120 where outcome == .skipped("catalog shadow verification in flight") {
-                try await Task.sleep(for: .seconds(1))
-                outcome = await library.releaseSongModelIfIdle(trigger: "s7f scale")
-            }
-            guard case .released = outcome else { return XCTFail("not released: \(outcome)") }
-            await library.songModelReleaseDidReclaimMemory()
+            await library.releaseDatabaseMemoryAndWait()
+            host.reader.rowCache.removeAll()
         }
-        await MusicLibrary.drainDisplacedArraysForMeasurement()
         try await Task.sleep(for: .milliseconds(500))
         await MusicLibrary.returnFreedMemoryToSystem()
         try await Task.sleep(for: .seconds(1))
@@ -153,13 +146,12 @@ final class ScanWithoutTheModelScaleTests: XCTestCase {
         let manager = SourceManager(sourcesProvider: { [source] })
         MusicLibrary.incomingRowsRefusalsForTesting = []
         defer { MusicLibrary.incomingRowsRefusalsForTesting = nil }
-        let statisticsBefore = library.songModelResidencyStatistics
 
         let before = Self.footprint()
         let sampler = PeakSampler(before)
         let sampling = Task.detached(priority: .high) {
             while !Task.isCancelled {
-                sampler.note(MusicLibrary.residencyFootprintBytes() ?? 0)
+                sampler.note(LibraryTestMemoryMeasurement.physFootprintBytes() ?? 0)
                 try? await Task.sleep(for: .milliseconds(5))
             }
         }
@@ -195,11 +187,7 @@ final class ScanWithoutTheModelScaleTests: XCTestCase {
         XCTAssertNil(scan.scanStates[Self.sourceID]?.failureMessage, "\(leg): the scan finished")
         XCTAssertEqual(finalCount, sourceSongs - removed, "\(leg): \(removed) rows pruned")
         if released {
-            XCTAssertFalse(library.isReady, "released: still out")
             XCTAssertEqual(library.deferredMutationCountForTesting, 0, "released: nothing queued")
-            XCTAssertEqual(library.songModelResidencyStatistics.loads, statisticsBefore.loads, "released: no load")
-            XCTAssertEqual(library.songModelResidencyStatistics.arrayReadsWhileUnloaded, statisticsBefore.arrayReadsWhileUnloaded,
-                           "released: no array read")
             XCTAssertEqual(MusicLibrary.incomingRowsRefusalsForTesting ?? [], [], "released: nothing refused")
         }
         Self.report("📏 S7f scale scan leg=\(leg) library=\(try catalog.songCount(.everything) + removed) source=\(sourceSongs) "

@@ -207,22 +207,10 @@ final class CarPlayFolderLibrary {
                     return
                 }
             }
-            // C2:歌曲模型不在内存里时不读整库数组(同手机上的文件夹索引,U6b):Apple Music 虚拟集合只看那个源的歌,
-            // 从目录取;索引按目录建;目录答不出这一轮不发布,留着上一份(没有就一直是「正在载入」),目录能读时再建。
-            let released = !library.isReady
-            // crash-pattern: allow legacy-library-api 模型在内存里时同原来;不在时不读
-            let songs = released ? [] : library.visibleSongs
+            // C2:Apple Music 虚拟集合只看那个源的歌,从目录取;索引按目录建;目录答不出这一轮不发布,
+            // 留着上一份(没有就一直是「正在载入」),目录能读时再建。
             let collectionSnapshot = library.appleMusicFolderSnapshot()
-            var descriptors = configuredDescriptors
-            var known = Set(descriptors.map(\.sourceID))
-            for song in songs where known.insert(song.sourceID).inserted {
-                descriptors.append(LibraryFolderSourceDescriptor(
-                    sourceID: song.sourceID,
-                    displayName: song.sourceID == AppleMusicLibraryIdentity.sourceID
-                        ? String(localized: "apple_music_library_section") : String(localized: "source_label"),
-                    scanRoots: [], pathSemantics: .opaque
-                ))
-            }
+            let descriptors = configuredDescriptors
             var providers: [String: ProviderInput] = [:]
             for source in sources where source.type.isCloudDrive || source.type.isServerLibrary || source.type == .upnp {
                 providers[source.id] = ProviderInput(
@@ -235,9 +223,10 @@ final class CarPlayFolderLibrary {
             let appleMusicName = String(localized: "apple_music_library_section")
             let genericSourceName = String(localized: "source_label")
             let task = Task.detached(priority: .utility) { [descriptors, providers, catalogReader] () async -> LibraryFolderIndex? in
-                guard let collectionSongs = released
-                    ? await LibraryFolderCatalogSongs.appleMusicSongs(collectionSnapshot, scope: .visible, reader: catalogReader)
-                    : songs else { return nil }
+                guard let catalogReader,
+                      let collectionSongs = await LibraryFolderCatalogSongs.appleMusicSongs(
+                          collectionSnapshot, scope: .visible, reader: catalogReader
+                      ) else { return nil }
                 let collections = collectionSnapshot.collections(availableSongs: collectionSongs)
                 // 和歌曲页同一套挂法：借来的索引和自己建的一样。
                 let resolved = descriptors.map { descriptor in
@@ -248,35 +237,29 @@ final class CarPlayFolderLibrary {
                         usesIndexedRoots: provider.indexedRoots
                     )
                 }
-                if let catalogReader {
-                    // 目录可读:按目录建,索引里每首歌只留行号。
-                    let virtualSourceIDs = Set(collections.filter { $0.kind == .librarySongs }.map(\.sourceID))
-                    let memorySongs = virtualSourceIDs.isEmpty ? [] : collectionSongs.filter { virtualSourceIDs.contains($0.sourceID) }
-                    do {
-                        return try await catalogReader.folderIndex { [resolved] catalog, isCancelled in
-                            try LibraryFolderIndexBuilder.build(
-                                sources: resolved,
-                                catalog: LibraryFolderCatalogInput(
-                                    catalog: catalog, kinds: nil, ordersSpokenWordLikeShelf: !spokenWordSongIDs.isEmpty
-                                ),
-                                unlistedSource: { sourceID in
-                                    LibraryFolderUnlistedSource.descriptor(
-                                        sourceID: sourceID, appleMusicName: appleMusicName, genericName: genericSourceName
-                                    )
-                                },
-                                memorySongs: memorySongs,
-                                virtualCollections: collections,
-                                spokenWordSongIDs: spokenWordSongIDs,
-                                isCancelled: isCancelled
-                            )
-                        }
-                    } catch {
-                        // 取消也落到这里:外面按取消丢弃结果,其余错误改按内存建。
+                let virtualSourceIDs = Set(collections.filter { $0.kind == .librarySongs }.map(\.sourceID))
+                let memorySongs = virtualSourceIDs.isEmpty ? [] : collectionSongs.filter { virtualSourceIDs.contains($0.sourceID) }
+                do {
+                    return try await catalogReader.folderIndex { [resolved] catalog, isCancelled in
+                        try LibraryFolderIndexBuilder.build(
+                            sources: resolved,
+                            catalog: LibraryFolderCatalogInput(
+                                catalog: catalog, kinds: nil, ordersSpokenWordLikeShelf: !spokenWordSongIDs.isEmpty
+                            ),
+                            unlistedSource: { sourceID in
+                                LibraryFolderUnlistedSource.descriptor(
+                                    sourceID: sourceID, appleMusicName: appleMusicName, genericName: genericSourceName
+                                )
+                            },
+                            memorySongs: memorySongs,
+                            virtualCollections: collections,
+                            spokenWordSongIDs: spokenWordSongIDs,
+                            isCancelled: isCancelled
+                        )
                     }
+                } catch {
+                    return nil
                 }
-                if released { return nil }
-                return LibraryFolderIndexBuilder.build(sources: resolved, songs: songs, virtualCollections: collections,
-                                                       spokenWordSongIDs: spokenWordSongIDs)
             }
             let result = await withTaskCancellationHandler {
                 await task.value

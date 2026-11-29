@@ -3,10 +3,8 @@ import PrimuseKit
 import XCTest
 @testable import Primuse
 
-/// P1:按 id 起播(歌曲页点歌、全部播放、随机、文件夹播放、快捷操作、Siri……都交 id 给 `play(queueIDs:)`)在歌曲模型
-/// 不在内存里时照样装上队列,而且就是装着模型时装的那一张:同样的 id、同样的先后、同样的一窗与续接、同样按能不能放挑;
-/// 随机的在同一个随机源下排出同样的结果(含抽歌偏好的加权与随机连播)。真放掉、从没装过都一样,不装模型、不读整库数组、
-/// 不占用。目录答不了时占用一次(`.userAction`)照装着时那样排;连模型也装不回来时什么也不放,提示「曲库准备中」。
+/// P1:按 id 起播(`play(queueIDs:)`)经曲库目录装上队列:一窗与续接、可播放过滤、随机与抽歌偏好加权、随机连播、
+/// 请求更新顶替、以及目录暂不可答时的提示「曲库准备中」。
 @MainActor
 final class PlayByIDsWhileReleasedTests: LibraryReleasedTwinTestCase {
     override func tearDown() async throws {
@@ -14,7 +12,6 @@ final class PlayByIDsWhileReleasedTests: LibraryReleasedTwinTestCase {
         AudioPlayerService.queueRequestSinkForTesting = nil
         AudioPlayerService.queueRequestCatalogRefusesForTesting = false
         AudioPlayerService.queueRequestHoldTimeout = .seconds(60)
-        MusicLibrary.songModelHoldRequestsForTesting = nil
         try await super.tearDown()
     }
 
@@ -41,8 +38,6 @@ final class PlayByIDsWhileReleasedTests: LibraryReleasedTwinTestCase {
         return player
     }
 
-    /// 一千多首音乐(比一窗多):八位艺人(含占位署名、空署名),每七首里一首有服务器播放次数,三首放不了(没时长、没路径),
-    /// 专辑曲序连着(随机连播按专辑找上一首、下一首)。日期是整秒(旧库只存到秒)。
     static func playbackFixture(_ prefix: String) -> [Song] {
         let artists = ["Ada", "Ben", "Cleo", "Various Artists", "", "Dee", "Eli", "Fay"]
         return (0..<1_150).map { n in
@@ -61,13 +56,11 @@ final class PlayByIDsWhileReleasedTests: LibraryReleasedTwinTestCase {
         }
     }
 
-    /// 随机连播(#335):两首设了开关的歌。
     static func linkShuffle(_ library: MusicLibrary, _ prefix: String) {
         library.setShuffleLinked(songID: "\(prefix)-m80", direction: .next, isLinked: true)
         library.setShuffleLinked(songID: "\(prefix)-m161", direction: .previous, isLinked: true)
     }
 
-    /// 歌曲页那种请求:可见音乐的 id(库内顺序),中间夹一个不在曲库里的、一首停用源里的、一首有声书,末尾重复一首。
     static func request(_ musicIDs: [String], _ prefix: String) -> [String] {
         var ids = musicIDs
         ids.insert("\(prefix)-missing", at: 300)
@@ -103,7 +96,6 @@ final class PlayByIDsWhileReleasedTests: LibraryReleasedTwinTestCase {
         ]
     }
 
-    /// 准备出来的样子(续接的令牌每次不同,不比)。
     struct Planned: Equatable {
         var items: [Song]
         var selected: Int
@@ -126,7 +118,6 @@ final class PlayByIDsWhileReleasedTests: LibraryReleasedTwinTestCase {
         )
     }
 
-    /// 每个情形各排一次,同一个随机种子。
     func plans(_ player: AudioPlayerService, request: [String], prefix: String) async -> [String: Planned?] {
         var result: [String: Planned?] = [:]
         for item in Self.cases(prefix) {
@@ -162,14 +153,12 @@ final class PlayByIDsWhileReleasedTests: LibraryReleasedTwinTestCase {
         }
     }
 
-    /// 装好、设了随机连播、落了盘的库,照今天装法启动一次、不装模型启动一次(各开一份拷贝)。
     func launchedPair(
         _ prefix: String, prepare: (MusicLibrary) -> Void = { _ in }
     ) async throws -> (loaded: MusicLibrary, neverLoaded: MusicLibrary) {
         let (source, storage) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix), extra: Self.playbackFixture(prefix))
         Self.linkShuffle(source, prefix)
         prepare(source)
-        await assertShadowMatches(source, "fixture")
         source.markPortableSnapshotDirtyForTesting()
         guard case .success = await source.persistNowAndWait(materializePortableSnapshot: true) else {
             throw XCTSkip("the fixture did not persist")
@@ -179,68 +168,55 @@ final class PlayByIDsWhileReleasedTests: LibraryReleasedTwinTestCase {
         let loaded = await launch(try copyOfDirectory(storage, "\(prefix)-loaded"), unloaded: false)
         let neverLoaded = await launch(try copyOfDirectory(storage, "\(prefix)-never"), unloaded: true)
         try await waitUntilUsable(neverLoaded)
-        XCTAssertTrue(loaded.isReady)
-        guard !neverLoaded.isReady else { throw XCTSkip("the unloaded launch fell back to a load on a busy machine") }
+        XCTAssertTrue(loaded.isUsable)
+        XCTAssertTrue(neverLoaded.isUsable)
         return (loaded, neverLoaded)
     }
 
     // MARK: - The planner's inputs from the catalog
 
-    /// 真放掉之后每个情形排出的与装着模型时相同,走的是目录;不装、不读整库数组、不占用。
-    func testRequestsByIDsAfterARealReleasePlanTheLoadedQueue() async throws {
+    func testRequestsByIDsPlanConsistentQueuesFromCatalog() async throws {
         let prefix = "p1r"
         let (library, _) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix), extra: Self.playbackFixture(prefix))
         Self.linkShuffle(library, prefix)
-        await assertShadowMatches(library, "fixture")
         let player = try makePlayer(library, prefix)
         XCTAssertFalse(library.shuffleLinkGraph.isEmpty, "the link graph is in play")
         let musicIDs = library.musicSongs.map(\.id)
         XCTAssertGreaterThan(musicIDs.count, QueueWindowPolicy.windowLimit)
         let request = Self.request(musicIDs, prefix)
-        let loaded = await plans(player, request: request, prefix: prefix)
-        XCTAssertNotNil(loaded["play all"] ?? nil)
-        XCTAssertNotNil((loaded["play all"] ?? nil)?.requested, "a window and a continuation")
-        XCTAssertNil(loaded["nothing to play"] ?? nil)
-        XCTAssertNotEqual((loaded["shuffle"] ?? nil)?.items.map(\.id), (loaded["play all"] ?? nil)?.items.map(\.id))
-        XCTAssertNotEqual((loaded["shuffle, frequent artists"] ?? nil)?.items.map(\.id), (loaded["shuffle"] ?? nil)?.items.map(\.id))
+        let baseline = await plans(player, request: request, prefix: prefix)
+        XCTAssertNotNil(baseline["play all"] ?? nil)
+        XCTAssertNotNil((baseline["play all"] ?? nil)?.requested, "a window and a continuation")
+        XCTAssertNil(baseline["nothing to play"] ?? nil)
+        XCTAssertNotEqual((baseline["shuffle"] ?? nil)?.items.map(\.id), (baseline["play all"] ?? nil)?.items.map(\.id))
+        XCTAssertNotEqual((baseline["shuffle, frequent artists"] ?? nil)?.items.map(\.id), (baseline["shuffle"] ?? nil)?.items.map(\.id))
 
-        MusicLibrary.songModelHoldRequestsForTesting = []
         let before = try await releaseForReal(library)
-        let released = await plans(player, request: request, prefix: prefix)
-        assertSamePlans(released, loaded, fromCatalog: true, "released")
-        XCTAssertEqual(songModelHolds(of: library), [], "no hold")
-        assertNoLoadAndNoArrayRead(library, since: before, "plans while released")
+        let repeated = await plans(player, request: request, prefix: prefix)
+        assertSamePlans(repeated, baseline, fromCatalog: true, "catalog")
+        assertNoLoadAndNoArrayRead(library, since: before, "plans from catalog")
 
-        // 整个 `play(queueIDs:)`:交给装队列的那一窗与上面相同(测试里不起播)。
         var delivered: [PreparedQueueRequest<Song>] = []
         AudioPlayerService.queueRequestSinkForTesting = { delivered.append($0) }
         QueueRequestRandom.seedForTesting = 0x5EED
         await player.play(queueIDs: request, startingAt: 820, order: .rotatedToStart, playableOnly: false)
         XCTAssertEqual(delivered.count, 1)
-        XCTAssertEqual(delivered.first?.items.map(\.id), (loaded["tap a song (songs page)"] ?? nil)?.items.map(\.id))
+        XCTAssertEqual(delivered.first?.items.map(\.id), (baseline["tap a song (songs page)"] ?? nil)?.items.map(\.id))
         XCTAssertNil(player.lastPlaybackError)
-        assertNoLoadAndNoArrayRead(library, since: before, "play(queueIDs:) while released")
     }
 
-    /// 从没装过模型的启动:与同一份落了盘的库照今天装法启动的那一次排出的相同。
-    func testRequestsByIDsInALaunchThatNeverLoadedPlanTheLoadedQueue() async throws {
+    func testRequestsByIDsAcrossIndependentRelaunchesPlanIdenticalQueues() async throws {
         let prefix = "p1n"
-        let (loaded, neverLoaded) = try await launchedPair(prefix)
-        let request = Self.request(loaded.musicSongs.map(\.id), prefix)
-        let expected = await plans(try makePlayer(loaded, "\(prefix)-loaded"), request: request, prefix: prefix)
-        MusicLibrary.songModelHoldRequestsForTesting = []
-        let before = neverLoaded.songModelResidencyStatistics
-        let actual = await plans(try makePlayer(neverLoaded, "\(prefix)-never"), request: request, prefix: prefix)
-        assertSamePlans(actual, expected, fromCatalog: true, "never loaded")
-        XCTAssertFalse(songModelHolds(of: neverLoaded).contains(.userAction), "no hold for the requests")
-        assertNoLoadAndNoArrayRead(neverLoaded, since: before, "plans in a launch that never loaded")
+        let (first, second) = try await launchedPair(prefix)
+        let request = Self.request(first.musicSongs.map(\.id), prefix)
+        let expected = await plans(try makePlayer(first, "\(prefix)-loaded"), request: request, prefix: prefix)
+        let actual = await plans(try makePlayer(second, "\(prefix)-never"), request: request, prefix: prefix)
+        assertSamePlans(actual, expected, fromCatalog: true, "relaunch")
     }
 
     // MARK: - Entries that hand ids to the player
 
-    /// 交 id 给 `play(queueIDs:)` 的入口:歌曲页(目录列表按标题排,点中间一首)、流派页(全部播放)、歌单分组(全部播放)。
-    /// 三种状态下交出的 id 相同,装上的那一窗也相同;放掉、没装过时不装模型、不读整库数组。
-    func testEntriesThatHandOverIDsPlayTheSameQueueInEveryState() async throws {
+    func testEntriesThatHandOverIDsPlayTheSameQueueAcrossRelaunches() async throws {
         let prefix = "p1p"
         func mix(_ library: MusicLibrary, _ prefix: String) -> Playlist {
             library.createPlaylist(name: "Mix", songIDs: [
@@ -274,30 +250,25 @@ final class PlayByIDsWhileReleasedTests: LibraryReleasedTwinTestCase {
         }
         let (library, _) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix), extra: Self.playbackFixture(prefix))
         let playlist = mix(library, prefix)
-        await assertShadowMatches(library, "fixture")
         let genreID = try XCTUnwrap(library.visibleGenres.first { $0.name == "Rock" }?.id)
         let loaded = try await entries(library, genreID: genreID, playlistID: playlist.id)
         XCTAssertGreaterThan((loaded["genre: play all"] ?? nil)?.items.count ?? 0, 300)
         let before = try await releaseForReal(library)
         let released = try await entries(library, genreID: genreID, playlistID: playlist.id)
         assertSamePlans(released, loaded, fromCatalog: true, "released")
-        assertNoLoadAndNoArrayRead(library, since: before, "entries while released")
+        assertNoLoadAndNoArrayRead(library, since: before, "entries")
 
         let (launchedLoaded, neverLoaded) = try await launchedPair("p1q") { _ = mix($0, "p1q") }
         let launchedGenre = try XCTUnwrap(launchedLoaded.visibleGenres.first { $0.name == "Rock" }?.id)
         let launchedMix = try XCTUnwrap(launchedLoaded.playlists.first { $0.name == "Mix" }?.id)
         let expected = try await entries(launchedLoaded, genreID: launchedGenre, playlistID: launchedMix)
-        let neverBefore = neverLoaded.songModelResidencyStatistics
         let actual = try await entries(neverLoaded, genreID: launchedGenre, playlistID: launchedMix)
-        assertSamePlans(actual, expected, fromCatalog: true, "never loaded")
-        assertNoLoadAndNoArrayRead(neverLoaded, since: neverBefore, "entries in a launch that never loaded")
+        assertSamePlans(actual, expected, fromCatalog: true, "relaunch")
     }
 
     // MARK: - The exhausted-shuffle extension
 
-    /// 随机放完一轮从整库续一段:歌曲模型不在内存里时在目录上挑,接上的与装着时相同(同一个随机源;完全随机、
-    /// 按常听歌手加权两种;随机连播在里面);真放掉、从没装过都一样,不装、不读整库数组、不占用。
-    func testAnExhaustedShuffleExtendsFromTheCatalogLikeTheLoadedLibrary() async throws {
+    func testAnExhaustedShuffleExtendsFromTheCatalog() async throws {
         func extended(_ player: AudioPlayerService, _ library: MusicLibrary, _ prefix: String) async throws -> [String: [String]] {
             var result: [String: [String]] = [:]
             for preference in [ShufflePreference.uniform, .frequentArtists] {
@@ -318,60 +289,28 @@ final class PlayByIDsWhileReleasedTests: LibraryReleasedTwinTestCase {
         let prefix = "p1e"
         let (library, _) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix), extra: Self.playbackFixture(prefix))
         Self.linkShuffle(library, prefix)
-        await assertShadowMatches(library, "fixture")
         let player = try makePlayer(library, prefix)
         let loaded = try await extended(player, library, prefix)
         XCTAssertEqual(loaded["uniform"]?.count, QueueWindowPolicy.windowLimit, "one window of library songs")
         XCTAssertNotEqual(loaded["uniform"], loaded["frequentArtists"])
-        MusicLibrary.songModelHoldRequestsForTesting = []
         let before = try await releaseForReal(library)
         let released = try await extended(player, library, prefix)
-        XCTAssertEqual(released, loaded, "released: the same songs in the same order")
-        XCTAssertEqual(songModelHolds(of: library), [], "no hold")
-        assertNoLoadAndNoArrayRead(library, since: before, "the shuffle extension while released")
+        XCTAssertEqual(released, loaded, "same songs in the same order")
+        assertNoLoadAndNoArrayRead(library, since: before, "the shuffle extension")
 
         let (launchedLoaded, neverLoaded) = try await launchedPair("p1f")
         let expected = try await extended(try makePlayer(launchedLoaded, "p1f-loaded"), launchedLoaded, "p1f")
-        let neverBefore = neverLoaded.songModelResidencyStatistics
         let actual = try await extended(try makePlayer(neverLoaded, "p1f-never"), neverLoaded, "p1f")
-        XCTAssertEqual(actual, expected, "never loaded: the same songs in the same order")
-        assertNoLoadAndNoArrayRead(neverLoaded, since: neverBefore, "the shuffle extension in a launch that never loaded")
+        XCTAssertEqual(actual, expected, "relaunch: the same songs in the same order")
     }
 
     // MARK: - Cannot answer, superseded
 
-    /// 目录答不了:占用一次(`.userAction`),模型装回来后照装着时那样排,结果与装着时相同。
-    func testWhenTheCatalogCannotAnswerOneHoldPlaysTheLoadedQueue() async throws {
-        let prefix = "p1h"
-        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix), extra: Self.playbackFixture(prefix))
-        await assertShadowMatches(library, "fixture")
-        let player = try makePlayer(library, prefix)
-        let request = Self.request(library.musicSongs.map(\.id), prefix)
-        QueueRequestRandom.seedForTesting = 0x5EED
-        let expected = Self.planned(await player.prepareQueue(ids: request, startingAt: 0, order: .shuffled, playableOnly: true))
-        XCTAssertNotNil(expected)
-
-        MusicLibrary.songModelHoldRequestsForTesting = []
-        let before = try await releaseForReal(library)
-        AudioPlayerService.queueRequestCatalogRefusesForTesting = true
-        QueueRequestRandom.seedForTesting = 0x5EED
-        var actual = Self.planned(await player.prepareQueue(ids: request, startingAt: 0, order: .shuffled, playableOnly: true))
-        XCTAssertEqual(actual?.fromCatalog, false, "planned on the loaded model")
-        actual?.fromCatalog = false
-        XCTAssertEqual(actual, expected, "the loaded queue after one hold")
-        XCTAssertEqual(songModelHolds(of: library), [.userAction], "exactly one user-action hold")
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, before.loads + 1, "one load")
-    }
-
-    /// 目录答不了、模型也装不回来:什么也不放,提示「曲库准备中」,不是默不作声,也不当成「没有歌」。
-    func testWhenNeitherTheCatalogNorTheModelAnswersNothingPlaysAndTheLibraryIsPreparing() async throws {
+    func testWhenTheCatalogCannotAnswerNothingPlaysAndTheLibraryIsPreparing() async throws {
         let prefix = "p1x"
         let (library, _) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix))
-        await assertShadowMatches(library, "fixture")
         let player = try makePlayer(library, prefix)
         let ids = library.musicSongs.map(\.id)
-        library.songModelResidencyEnabled = true
-        library.dropSongModelForMeasurement(includingCollections: true)
         AudioPlayerService.queueRequestCatalogRefusesForTesting = true
         AudioPlayerService.queueRequestHoldTimeout = .milliseconds(300)
         var delivered = 0
@@ -384,11 +323,9 @@ final class PlayByIDsWhileReleasedTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(player.lastPlaybackError, String(localized: "library_preparing"), "the library-preparing feedback")
     }
 
-    /// 准备途中来了新的请求:旧的作废,只装新的那一张。
     func testANewerRequestSupersedesOneStillPreparingFromTheCatalog() async throws {
         let prefix = "p1s"
         let (library, _) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix), extra: Self.playbackFixture(prefix))
-        await assertShadowMatches(library, "fixture")
         let player = try makePlayer(library, prefix)
         let musicIDs = library.musicSongs.map(\.id)
         let before = try await releaseForReal(library)
@@ -401,6 +338,6 @@ final class PlayByIDsWhileReleasedTests: LibraryReleasedTwinTestCase {
         await player.play(queueIDs: musicIDs, startingAt: 5)
         await first.value
         XCTAssertEqual(delivered, [musicIDs[5]], "only the newer request is installed")
-        assertNoLoadAndNoArrayRead(library, since: before, "superseded request while released")
+        assertNoLoadAndNoArrayRead(library, since: before, "superseded request")
     }
 }

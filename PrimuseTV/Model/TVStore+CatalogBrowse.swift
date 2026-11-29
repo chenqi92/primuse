@@ -91,6 +91,15 @@ extension TVStore {
         songs.first
     }
 
+    var spokenWordDisplayTitleLookup: (@Sendable (String) -> String?)? {
+        guard library.hasSpokenWordContent,
+              let catalog = library.catalogHost?.mirror.readableCatalog else { return nil }
+        return { id in
+            let placement = try? catalog.bookPlacement(songID: id)
+            return placement?.kind == .spokenWord ? placement?.displayTitle : nil
+        }
+    }
+
     func isVisibleMusicSong(_ id: String) -> Bool {
         isVisibleSong(id) && !library.nonMusicSongIDs.contains(id)
     }
@@ -676,26 +685,32 @@ extension TVStore {
         for song in library.artistSongs(artist.id) where !nonMusicIDs.contains(song.id) {
             if let albumID = song.albumID { songAlbumIDs.insert(albumID) }
         }
-        let automatic = library.releaseCategorySnapshot
         let trimmedName = artist.name.trimmingCharacters(in: .whitespacesAndNewlines)
         let displayName = trimmedName.isEmpty ? String(localized: "unknown_artist") : trimmedName
         let artistID = artist.id
         let startedAt = ProcessInfo.processInfo.systemUptime
         let candidates: (albums: [Album], creditedAlbumIDs: Set<String>)
+        let automaticByAlbumID: [String: Set<AlbumReleaseCategory>]?
         if let host = library.catalogHost,
            let fetched = try? await host.reader.read({ [songAlbumIDs] in
-               try $0.artistAlbumShelfCandidates(
+               let cand = try $0.artistAlbumShelfCandidates(
                    artistID: artistID, displayName: displayName, songAlbumIDs: songAlbumIDs
                )
+               let auto = try $0.albumReleaseCategories(albumIDs: cand.albums.map(\.id))
+               return (cand, auto)
            }) {
-            candidates = fetched
+            candidates = fetched.0
+            automaticByAlbumID = fetched.1
         } else if let catalog = caughtUpCatalog,
                   let fetched = try? catalog.artistAlbumShelfCandidates(
                       artistID: artistID, displayName: displayName, songAlbumIDs: songAlbumIDs
                   ) {
             candidates = fetched
+            automaticByAlbumID = try? catalog.albumReleaseCategories(albumIDs: fetched.albums.map(\.id))
         } else {
-            candidates = (library.catalogAlbums(), library.albumIDs(creditedToArtist: artistID))
+            let albums = library.catalogAlbums()
+            candidates = (albums, library.albumIDs(creditedToArtist: artistID))
+            automaticByAlbumID = try? caughtUpCatalog?.albumReleaseCategories(albumIDs: albums.map(\.id))
         }
         let worker = Task.detached(priority: .userInitiated) {
             let partition = ArtistAlbumShelfPolicy.partition(
@@ -705,8 +720,8 @@ extension TVStore {
                 songAlbumIDs: songAlbumIDs,
                 isCredited: { candidates.creditedAlbumIDs.contains($0.id) }
             )
-            let releaseShelves = ArtistAlbumShelfPolicy.releaseShelves(partition.releases) {
-                manual[$0.id] ?? automatic.categories(albumID: $0.id)
+            let releaseShelves = ArtistAlbumShelfPolicy.releaseShelves(partition.releases) { album in
+                manual[album.id] ?? automaticByAlbumID?[album.id] ?? AlbumReleaseCategoryRule.titleFlags(album.title).categories
             }
             return TVArtistAlbumShelves(partition: partition, releaseShelves: releaseShelves)
         }

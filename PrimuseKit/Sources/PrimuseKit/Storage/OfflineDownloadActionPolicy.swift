@@ -117,6 +117,7 @@ public enum OfflineDownloadActionPolicy {
 
 public struct FolderOfflineDownloadRequest: Identifiable, Sendable {
     public let id: LibraryFolderNodeID
+    // crash-pattern: allow library-array-property 单次文件夹离线下载确认与启动瞬态值(目录主路径走 HomeFolderDownloadRequest.pages 行号分页)
     public let songs: [Song]
 
     public var ownerID: String { Self.ownerID(for: id) }

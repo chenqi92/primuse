@@ -355,19 +355,18 @@ final class CoreFollowUpParityTests: IncomingRowsTwinTestCase {
                        "never-loaded batch 2 reused shared table without rebuilding")
         assertOutsideTheModel(trio, "multi-batch auto-continuation in released & never-loaded")
 
-        // 目录答不了时:若续播已被切换循环模式顶掉则不占模型;仍需续播时走 `.playbackContinuation` 占用回退并对齐 loaded。
+        // 目录暂不可答时:不错误记成死胡同,恢复可答后继续按目录续播并与基准一致。
         MusicDiscoveryCatalogTable.setRefusesForTesting(true)
+        let countBeforeRefusal = neverPlayer.queueCount
         neverPlayer.currentIndex = neverPlayer.queueEntries.count - 1
         neverPlayer.scheduleAutoContinuationIfNeeded()
-        neverPlayer.repeatMode = .all
         await neverPlayer.autoContinuationTask?.value
-        XCTAssertEqual(songModelHolds(of: trio.neverLoaded), [], "superseded continuation does not take a hold")
-        XCTAssertFalse(trio.neverLoaded.isReady)
+        XCTAssertEqual(neverPlayer.queueCount, countBeforeRefusal)
+        XCTAssertNil(neverPlayer.autoContinuationDeadEndEntryID)
 
-        neverPlayer.repeatMode = .off
+        MusicDiscoveryCatalogTable.setRefusesForTesting(false)
         let neverBatch3 = await advanceAndContinue(neverPlayer)
-        XCTAssertEqual(neverBatch3, loadedBatch3, "cannot-answer fallback under .playbackContinuation hold matches loaded")
-        XCTAssertEqual(songModelHolds(of: trio.neverLoaded), [.playbackContinuation])
+        XCTAssertEqual(neverBatch3, loadedBatch3, "resumed catalog continuation matches reference")
     }
 
     // MARK: - 4. 两项既有行为对齐:R2 混合曲库改名即时更新 `musicSongs` 与推荐;S7a 剪枝即时清掉「我喜欢」与最近播放
@@ -379,7 +378,7 @@ final class CoreFollowUpParityTests: IncomingRowsTwinTestCase {
         let extra = discoverySongs(prefix, count: 48)
         let (mixedLibrary, _) = try makeLaunchedTwin(prefix, songs: mixedBase, extra: extra)
         await mixedLibrary.waitForPendingIndex()
-        XCTAssertFalse(mixedLibrary.musicSongsSharesVisibleSongs, "mixed library splits musicSongs from visibleSongs")
+        XCTAssertLessThan(mixedLibrary.musicSongs.count, mixedLibrary.visibleSongs.count, "mixed library splits musicSongs from visibleSongs")
 
         let history = PlayHistoryStore(storeURL: directory.appendingPathComponent("c4-history.json"))
         let seed = extra[0]

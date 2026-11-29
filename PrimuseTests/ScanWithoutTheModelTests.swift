@@ -205,9 +205,6 @@ final class ScanWithoutTheModelTests: IncomingRowsTwinTestCase {
         XCTAssertFalse(merged(landings[0]).deletes.isEmpty, "the walk removed rows")
         XCTAssertTrue(merged(landings[0]).upserts.contains { $0.filePath == "/Music/D29/moved.flac" })
         assertOutsideTheModel(trio, "walk")
-        let outside = Set(trio.outside.map(ObjectIdentifier.init))
-        XCTAssertFalse((MusicLibrary.songModelHoldRequestsForTesting ?? []).contains { outside.contains($0.library) },
-                       "nobody asked for the song model of the two without it")
         let loadedCatalog = try await catalogPicture(trio.loaded)
         for library in trio.outside {
             let picture = try await catalogPicture(library)
@@ -335,7 +332,6 @@ final class ScanWithoutTheModelTests: IncomingRowsTwinTestCase {
             let changeSets = library.persistedSongChangeSetsForTesting ?? []
             XCTAssertTrue(changeSets.allSatisfy { $0.deletingIDs.isEmpty && $0.upserts.isEmpty }, "suspended catalog aborts without mutating songs")
         }
-        XCTAssertTrue((MusicLibrary.songModelHoldRequestsForTesting ?? []).isEmpty)
         MusicLibrary.incomingRowsRefusalsForTesting = []
     }
 
@@ -427,7 +423,6 @@ final class ScanWithoutTheModelTests: IncomingRowsTwinTestCase {
             rigs.append(try makePagedRig("\(name)-\(index)", items: nextItems, playlistIDs: nextPlaylistIDs, library: library))
         }
         defer { rigs.forEach { $0.defaults.removePersistentDomain(forName: $0.suite) } }
-        MusicLibrary.songModelHoldRequestsForTesting = []
 
         var landings: [Landing] = []
         for (library, rig) in zip(trio.all, rigs) {
@@ -444,9 +439,6 @@ final class ScanWithoutTheModelTests: IncomingRowsTwinTestCase {
             })
         }
 
-        let outside = Set(trio.outside.map(ObjectIdentifier.init))
-        XCTAssertFalse((MusicLibrary.songModelHoldRequestsForTesting ?? []).contains { outside.contains($0.library) },
-                       "paged server scan and post-scan maintenance took zero holds without the model")
         assertOutsideTheModel(trio, "paged server scan + post-scan maintenance")
 
         let expectedMerged = merged(landings[0])
@@ -471,8 +463,6 @@ final class ScanWithoutTheModelTests: IncomingRowsTwinTestCase {
             await rig.scan.waitForActiveScansToComplete()
             while !rig.scan.postScanMaintenance.pendingSourceIDs.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
         }
-        XCTAssertFalse((MusicLibrary.songModelHoldRequestsForTesting ?? []).contains { outside.contains($0.library) },
-                       "unchanged paged rescan took zero holds")
         assertOutsideTheModel(trio, "unchanged paged rescan")
         try await assertEverythingEqualAfterLoading(trio, songIDs: [tr0ID], "paged server scan")
     }
@@ -544,7 +534,6 @@ final class ScanWithoutTheModelTests: IncomingRowsTwinTestCase {
         let trio = try await launchTrio(storage, name)
         try await waitUntilSmallStateIsWritable(trio)
         let combos = trio.all.enumerated().map { makeComboScanner("\(name)-\($0.offset)", fnTracks: nextFN, davTree: nextTree) }
-        MusicLibrary.songModelHoldRequestsForTesting = []
 
         var landings: [Landing] = []
         for (library, combo) in zip(trio.all, combos) {
@@ -563,9 +552,6 @@ final class ScanWithoutTheModelTests: IncomingRowsTwinTestCase {
             })
         }
 
-        let outside = Set(trio.outside.map(ObjectIdentifier.init))
-        XCTAssertFalse((MusicLibrary.songModelHoldRequestsForTesting ?? []).contains { outside.contains($0.library) },
-                       "SongScanningConnector walk and folder-playlist post-scan took zero holds")
         assertOutsideTheModel(trio, "SongScanningConnector + folder playlist")
 
         let expected = merged(landings[0])

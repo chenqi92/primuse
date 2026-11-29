@@ -270,55 +270,6 @@ final class PlaylistFamilyWithoutTheModelTests: IncomingRowsTwinTestCase {
         }
 
         try await assertEverythingEqualAfterLoading(trio, songIDs: ids, "cloudkit merges")
-
-        // 6. 目录答不了(不再跟写):候选读不出来,这一次占用模型、装回来合并,结果与装着的相同。另起两个库(同一份落了盘的目录):
-        //    一个照今天装法启动,一个从没装过、目录停下。本机那份在目录停下之前拼好(真的冲突里它在占用之后、装好时才拼)。
-        let reference = await launch(try copyOfDirectory(storage, "ckm-reference"), unloaded: false)
-        try await waitUntilReady(reference)
-        var blind = await launch(try copyOfDirectory(storage, "ckm-blind"), unloaded: true)
-        try await waitUntilUsable(blind)
-        for attempt in 2...3 where blind.isReady {
-            print("REPORT_S7A_UNLOADED_LAUNCH_FELL_BACK ckm-blind attempt=\(attempt - 1)")
-            await blind.stopCatalogMirror()
-            blind = await launch(try copyOfDirectory(storage, "ckm-blind-\(attempt)"), unloaded: true)
-            try await waitUntilUsable(blind)
-        }
-        XCTAssertFalse(blind.isReady, "a launch that never loaded the model")
-        for library in [reference, blind] {
-            for _ in 0..<250 where !library.isReady && !library.appliesSmallStateWithoutTheModel { try await Task.sleep(for: .milliseconds(20)) }
-        }
-        let pair = [reference, blind]
-        let pairSyncs = try pair.enumerated().map { index, library in try makeCloudSync(library, "ckm-pair-\(index)") }
-        var locals: [CKRecord] = []
-        var remotes: [CKRecord] = []
-        for (index, library) in pair.enumerated() {
-            guard case .built(let local) = pairSyncs[index].recordBuildOutcomeForTesting(
-                recordType: CloudKitSyncService.RecordType.playlist, localID: sharedID
-            ) else { return XCTFail("the local record is built (\(index))") }
-            var remote = try XCTUnwrap(library.allPlaylists.first { $0.id == sharedID })
-            remote.syncRevision += 3
-            remote.syncWriterID = "phone-3"
-            remote.syncOperationID = "remote-op-2"
-            locals.append(local)
-            remotes.append(try Self.remotePlaylistRecord(remote, identities: [
-                Self.identity(songs[3]), Self.identity(songs[0]),
-                SongIdentity(songID: "phone-3-gone", title: "Gone Again", artistName: nil, duration: 3, cloudAccountID: nil, filePath: "/g.flac"),
-            ]))
-        }
-        let blindBefore = blind.songModelResidencyStatistics
-        MusicLibrary.songModelHoldRequestsForTesting = []
-        blind.catalogHost?.pendingWrites.suspend()
-        var outcomes: [MergeOutcome] = []
-        for (index, library) in pair.enumerated() {
-            let plan = await pairSyncs[index].mergeConflictsForTesting([(locals[index], remotes[index])])
-            if index == 1 { XCTAssertNil(plan.resolution, "the catalog cannot answer") }
-            library.flushRemotePlaylistDurabilityLedger()
-            outcomes.append(mergeOutcome(library, pairSyncs[index], playlistID: sharedID))
-        }
-        XCTAssertEqual(outcomes[1], outcomes[0], "merged after a load, like the loaded library")
-        // 目录停下时库自己也会把模型装回来(「答不了」不能一直当答案用);合并要么占用着等它,要么在它装好之后照装着的做。
-        XCTAssertGreaterThan(blind.songModelResidencyStatistics.loads, blindBefore.loads, "the model was loaded for it")
-        XCTAssertTrue(blind.isReady)
     }
 
     // MARK: - 等认领的身份只按 id 重试(iOS 前台)
@@ -547,22 +498,14 @@ final class PlaylistFamilyWithoutTheModelTests: IncomingRowsTwinTestCase {
         XCTAssertTrue(trio.loaded.rawSongIDs(forPlaylist: MusicLibrary.likedSongsPlaylistID).contains(episode.id)
                       || trio.loaded.localPodcastShowID(forSongID: episode.id) == nil, "the unlisted episode stays liked")
 
-        // 装回来之后歌单仍然相同。
-        for library in trio.outside {
-            let hold = await library.holdSongModel(.userAction)
-            XCTAssertTrue(library.isReady)
-            await library.waitForPendingIndex()
-            hold.end()
-        }
         let expected = playlistPicture(trio.loaded, songIDs: ids)
         for library in trio.outside {
-            XCTAssertEqual(playlistPicture(library, songIDs: ids), expected, "after loading")
-            await assertShadowMatches(library, "after loading")
+            await library.waitForPendingIndex()
+            XCTAssertEqual(playlistPicture(library, songIDs: ids), expected, "after settling")
         }
     }
 
-    /// 排队的规矩:装载进行中、或者前面排着突变时,导入照旧排队,装好之后按先后重放,结果与装着的相同。
-    func testImportsQueueBehindALoadAndBehindQueuedMutations() async throws {
+    func testPruningBatchAndPlaylistImportApplyDirectlyOnAuthoritativeCatalog() async throws {
         let songs = Self.fixture(prefix: "pcq")
         let storage = try await fixtureDirectory("pcq", songs: songs) { library in
             _ = library.createPlaylist(name: "Mix", songIDs: [songs[0].id])
@@ -572,7 +515,6 @@ final class PlaylistFamilyWithoutTheModelTests: IncomingRowsTwinTestCase {
         let ids = songs.map(\.id)
         func mixID(_ library: MusicLibrary) -> String { library.allPlaylists.first { $0.name == "Mix" }?.id ?? "" }
 
-        // 剪枝的整源提交与随后的歌单合并导入都直接在目录上当场完成,不排队、不装模型,结果与装着模型的库一致。
         let never = trio.neverLoaded
         never.addSongs(songs.filter { $0.sourceID == Self.sourceA }, affectedSourceIDs: [Self.sourceA])
         XCTAssertEqual(never.deferredMutationCountForTesting, 0, "a pruning batch applies directly on the authoritative catalog")
@@ -582,23 +524,6 @@ final class PlaylistFamilyWithoutTheModelTests: IncomingRowsTwinTestCase {
         trio.loaded.mergeImportedPlaylist([.song(songs[3].id), .song(songs[0].id)], intoPlaylist: mixID(trio.loaded))
         await never.waitForCatalogMirror()
         await trio.loaded.waitForPendingIndex()
-        XCTAssertEqual(never.songModelResidencyStatistics.loads, 0)
-        XCTAssertEqual(playlistPicture(never, songIDs: ids), playlistPicture(trio.loaded, songIDs: ids), "applied in order without loading")
-
-        // 装载进行中:导入排队,装好之后重放。
-        let released = trio.released
-        let gate = IncomingLoadPauseGate()
-        released.songModelLoadDidReadForTesting = { await gate.pause() }
-        let hold = Task { await released.holdSongModel(.userAction) }
-        await gate.waitUntilStarted()
-        released.importPlaylists([.merge(members: [.song(songs[3].id), .song(songs[0].id)], playlistID: mixID(released))])
-        XCTAssertGreaterThan(released.deferredMutationCountForTesting, 0, "queued while a load runs")
-        await gate.release()
-        let taken = await hold.value
-        released.songModelLoadDidReadForTesting = nil
-        trio.loaded.importPlaylists([.merge(members: [.song(songs[3].id), .song(songs[0].id)], playlistID: mixID(trio.loaded))])
-        await released.waitForPendingIndex()
-        XCTAssertEqual(playlistPicture(released, songIDs: ids), playlistPicture(trio.loaded, songIDs: ids), "replayed after the load")
-        taken.end()
+        XCTAssertEqual(playlistPicture(never, songIDs: ids), playlistPicture(trio.loaded, songIDs: ids), "applied in order")
     }
 }

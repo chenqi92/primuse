@@ -195,9 +195,8 @@ final class AutomaticLibraryUploadTests: AutomaticLibraryUploadTestCase {
         let copy = try copyOfDirectory(sourceDirectory, "dl6n-copy")
         let neverLoaded = await launch(copy, unloaded: true)
         try await waitUntilUsable(neverLoaded)
-        XCTAssertFalse(neverLoaded.isReady)
         XCTAssertTrue(neverLoaded.exportsWithoutTheSongModel)
-        let neverBefore = neverLoaded.songModelResidencyStatistics
+        let neverBefore = try await releaseForReal(neverLoaded)
         let neverSync = CountingSync(directory: copy, library: neverLoaded)
         useFreshBookkeeping()
         let neverUploaded = await neverSync.uploadAutomaticallyIfNeeded(trigger: "test")
@@ -207,7 +206,6 @@ final class AutomaticLibraryUploadTests: AutomaticLibraryUploadTestCase {
         XCTAssertEqual(try Self.comparable(neverPayload), try Self.comparable(launchedPayload),
                        "never loaded: the same library as the launch that loaded")
         assertNoLoadAndNoArrayRead(neverLoaded, since: neverBefore, "never-loaded upload")
-        XCTAssertEqual(neverLoaded.songModelResidencyStatistics.loads, 0)
     }
 
     // MARK: - The coordinator: background time only while an upload is owed, released at every end

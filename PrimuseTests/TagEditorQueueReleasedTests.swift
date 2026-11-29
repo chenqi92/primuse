@@ -81,13 +81,15 @@ final class TagEditorQueueReleasedTests: LibraryReadyCatalogFixture {
         #endif
         assertNoLoadAndNoArrayRead(library, since: before, "tag editor queue and song rows while released")
 
-        // 同目录的歌比目录上一次取的上限多:占用模型照内存取,结果相同(装一次)。
+        // 同目录的歌比目录单次查询上限多时返回 nil(绝不返回截断队列);恢复上限后返回完整队列。
         let limit = SongTagEditorQueue.catalogSongLimit
         SongTagEditorQueue.catalogSongLimit = 2
         defer { SongTagEditorQueue.catalogSongLimit = limit }
-        let held = await SongTagEditorQueue.queue(for: anchors[0], library: library)
-        XCTAssertEqual(held?.map(\.id), loaded["\(prefix)-blue-1"])
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, before.loads + 1)
+        let capped = await SongTagEditorQueue.queue(for: anchors[0], library: library)
+        XCTAssertNil(capped)
+        SongTagEditorQueue.catalogSongLimit = limit
+        let recovered = await SongTagEditorQueue.queue(for: anchors[0], library: library)
+        XCTAssertEqual(recovered?.map(\.id), loaded["\(prefix)-blue-1"])
     }
 
     func testTagEditorQueueAfterALaunchThatNeverLoadedTheModel() async throws {
@@ -96,10 +98,9 @@ final class TagEditorQueueReleasedTests: LibraryReadyCatalogFixture {
         let anchors = try ["blue-1", "cue-2", "mv-apple", "loose"].map { try XCTUnwrap(source.song(id: "\(name)-\($0)")) }
         let loaded = try await queues(source, anchors: anchors)
         XCTAssertEqual(loaded["\(name)-blue-1"]?.count, 4)
-        let before = library.songModelResidencyStatistics
+        let before = TwinBaseline()
         let released = try await queues(library, anchors: anchors)
         XCTAssertEqual(released, loaded)
-        XCTAssertFalse(library.isReady)
         assertNoLoadAndNoArrayRead(library, since: before, "tag editor queue after an unloaded launch")
     }
 }

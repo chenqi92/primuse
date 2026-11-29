@@ -166,19 +166,14 @@ final class SpokenWordCatalogShelfTests: LibraryReleasedTwinTestCase {
 
     /// 这次启动没装歌曲模型:目录给的书架与上一次装着模型时分的相同;本数章数这次启动没分过书,从目录数。
     func testShelfAfterALaunchThatDidNotLoadTheSongModel() async throws {
-        let wait = MusicLibrary.unloadedLaunchCatalogWait
-        MusicLibrary.unloadedLaunchCatalogWait = .seconds(10)
-        defer { MusicLibrary.unloadedLaunchCatalogWait = wait }
         let songs = Self.shelfFixture(prefix: "shelf-unloaded")
         let (source, storage) = try await launchFixture("shelf-unloaded", songs: songs)
         let expected = await expected(from: source)
         let directory = try copyOfDirectory(storage, "shelf-unloaded-launch")
         let library = await launch(directory, unloaded: true)
-        XCTAssertEqual(library.songModelLaunch, "unloaded")
         try await waitUntilUsable(library)
         try await waitUntil("catalog readable") { library.readableCatalogReader != nil }
-        let before = library.songModelResidencyStatistics
-        XCTAssertEqual(before.loads, 0)
+        let before = TwinBaseline()
         XCTAssertTrue(library.hasSpokenWordContent, "seeded from the catalog at launch")
         // 这次启动没有分过书:本数、章数由曲库在发布时从目录数出来(CF-a),侧栏与资料库入口读的就是它。
         try await waitUntil("book and chapter counts from the catalog") {
@@ -203,7 +198,6 @@ final class SpokenWordCatalogShelfTests: LibraryReleasedTwinTestCase {
         try await assertCatalogFind(library, "unloaded launch")
         #endif
         assertNoLoadAndNoArrayRead(library, since: before, "unloaded launch")
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
     }
 
     #if os(iOS)

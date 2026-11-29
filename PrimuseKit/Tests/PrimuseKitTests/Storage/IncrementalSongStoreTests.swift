@@ -396,43 +396,51 @@ struct IncrementalSongStoreTests {
         }
     }
 
-    @Test("Launch pages seek past tied keys, skip filtered rows and reject a changed catalogue")
-    func launchPageCursor() throws {
+    @Test("Upgrade reader probes startup state, saved queue IDs and ordered scanner batches")
+    func upgradeReaderProbesAndScans() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let path = directory.appendingPathComponent("songs.sqlite").path
         let store = try IncrementalSongStore(path: path)
-        let songs = (0..<641).map { index -> Song in
-            var song = makeSong(id: String(format: "%04d", index), path: "/\(index).mp3", title: "Track")
-            song.sourceID = index.isMultiple(of: 7) ? "hidden" : "shown"
-            return song
+        #expect(try IncrementalSongPageReader.startupState(at: path) == IncrementalSongStoreStartupState(
+            isAuthoritative: false,
+            contentRevision: 0,
+            completedMigrationVersion: 0
+        ))
+        #expect(throws: IncrementalSongPageError.unavailable) {
+            try IncrementalSongPageReader.savedQueueSongs(at: path, ids: ["0000"], minimumMigration: 0)
+        }
+
+        let songs = (0..<25).map { index in
+            makeSong(id: String(format: "%04d", index), path: "/\(index).mp3", title: "Track \(index)")
         }
         try store.replaceAll(with: songs)
         try store.markMigrationCompleted(version: 10)
-        try DatabaseQueue(path: path).write { db in try db.execute(sql: "UPDATE librarySongRecords SET orderKey = 1") }
-        func read(_ cursor: IncrementalSongPreviewCursor? = nil, ids: [String] = []) throws -> IncrementalSongPreviewPage {
-            try IncrementalSongPageReader.preview(at: path, sources: ["shown"], minimumMigration: 10, ids: ids,
-                                                  browseIfMissing: true, after: cursor) { !$0.id.hasSuffix("3") }
+
+        let state = try IncrementalSongPageReader.startupState(at: path)
+        #expect(state == IncrementalSongStoreStartupState(
+            isAuthoritative: true,
+            contentRevision: 1,
+            completedMigrationVersion: 10
+        ))
+        #expect(throws: IncrementalSongPageError.unavailable) {
+            try IncrementalSongPageReader.savedQueueSongs(at: path, ids: ["0000"], minimumMigration: 11)
         }
-        let first = try read()
-        let cursor = try #require(first.next)
-        let second = try read(cursor)
-        let finalCursor = try #require(second.next)
-        let last = try read(finalCursor)
-        #expect(first.songs.count == 200 && second.songs.count == 200 && last.next == nil)
-        #expect((first.songs + second.songs + last.songs).map(\.id) == songs.filter {
-            $0.sourceID == "shown" && !$0.id.hasSuffix("3")
-        }.map(\.id))
-        #expect(try read(ids: ["0640", "0000", "0640", "0003", "missing"]).songs.map(\.id) == ["0640", "0640"])
-        try DatabaseQueue(path: path).write { db in
-            try db.execute(sql: "DROP INDEX librarySongRecords_on_orderKey_id")
-        }
-        #expect(try read(cursor).songs == second.songs)
-        let olderStore = try IncrementalSongPageReader(path: path, sourceIDs: ["shown"])
-        #expect(try olderStore.page(at: 0) == Array(songs.filter { $0.sourceID == "shown" }.prefix(200)))
-        try store.apply(upserts: [], deletingIDs: ["0640"])
-        #expect(throws: IncrementalSongPageError.snapshotChanged) { try read(cursor) }
+        let saved = try IncrementalSongPageReader.savedQueueSongs(
+            at: path, ids: ["0024", "0000", "missing", "0024"], minimumMigration: 10
+        )
+        #expect(saved.map(\.id) == ["0024", "0000", "0024"])
+
+        let scanner = try IncrementalSongStoreScanner(path: path)
+        #expect(try scanner.songCount() == 25)
+        #expect(try scanner.contentRevision() == 1)
+        #expect(try scanner.existingIDs(among: ["0000", "0024", "absent"]) == ["0000", "0024"])
+        let firstBatch = try scanner.rows(after: nil, limit: 10)
+        #expect(firstBatch.map(\.song.id) == Array(songs.prefix(10)).map(\.id))
+        let lastRow = try #require(firstBatch.last)
+        let secondBatch = try scanner.rows(after: (lastRow.orderKey, lastRow.song.id), limit: 20)
+        #expect(secondBatch.map(\.song.id) == Array(songs.dropFirst(10)).map(\.id))
     }
 
     private func withStore(_ body: (IncrementalSongStore) throws -> Void) throws {
@@ -445,81 +453,6 @@ struct IncrementalSongStoreTests {
         }
         let store = try IncrementalSongStore(path: url.path)
         try body(store)
-    }
-
-    @Test("Pages keep canonical order across sources and never decode outside the requested page")
-    func boundedPages() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let path = directory.appendingPathComponent("songs.sqlite").path
-        let store = try IncrementalSongStore(path: path)
-        let songs = (0..<1_003).map { index -> Song in
-            var song = makeSong(id: "song-\(index)", path: "/\(index).mp3", title: "Song \(index)")
-            song.sourceID = index.isMultiple(of: 2) ? "a" : "b"
-            return song
-        }
-        try store.replaceAll(with: songs)
-        let all = try IncrementalSongPageReader(path: path)
-        #expect(all.count == songs.count)
-        #expect(try all.page(at: 0) == Array(songs.prefix(200)))
-        #expect(try all.page(at: 5) == Array(songs.suffix(3)))
-        #expect(try all.page(at: 6).isEmpty)
-        #expect(throws: IncrementalSongPageError.invalidRange) { try all.page(at: -1) }
-        #expect(throws: IncrementalSongPageError.invalidRange) { try all.page(at: Int.max) }
-        let filtered = try IncrementalSongPageReader(path: path, sourceIDs: ["b"])
-        let expected = songs.filter { $0.sourceID == "b" }
-        #expect(filtered.count == expected.count)
-        #expect(try filtered.page(at: 1) == Array(expected[200..<400]))
-        let requested = Array(songs.reversed().map(\.id)) + ["missing", "song-3"]
-        #expect(try filtered.songs(ids: requested) == Array(expected.reversed()) + [songs[3]])
-        #expect(try IncrementalSongPageReader(path: path, sourceIDs: []).count == 0)
-        #expect(try IncrementalSongPageReader(path: path, sourceIDs: []).songs(ids: requested).isEmpty)
-        #expect(try all.queryPlan().allSatisfy { !$0.contains("TEMP B-TREE") })
-        #expect(try filtered.queryPlan().allSatisfy { !$0.contains("TEMP B-TREE") })
-
-        let raw = try DatabaseQueue(path: path)
-        try raw.write { db in
-            try db.execute(sql: "UPDATE librarySongRecords SET payload = ? WHERE id = ?",
-                           arguments: [Data("broken".utf8), "song-1002"])
-        }
-        #expect(try all.page(at: 0).count == 200)
-        #expect(try all.songs(ids: ["song-1", "song-900"]) == [songs[1], songs[900]])
-        #expect(throws: (any Error).self) { try all.page(at: 5) }
-    }
-
-    @Test("A changed canonical revision cannot mix two page snapshots")
-    func changedPageSnapshot() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let path = directory.appendingPathComponent("songs.sqlite").path
-        let store = try IncrementalSongStore(path: path)
-        #expect(throws: IncrementalSongPageError.unavailable) { try IncrementalSongPageReader(path: path) }
-        var song = makeSong(id: "one", path: "/one.mp3", title: "Old")
-        try store.replaceAll(with: [song])
-        let reader = try IncrementalSongPageReader(path: path)
-        song.title = "New"
-        try store.apply(upserts: [song])
-        #expect(throws: IncrementalSongPageError.snapshotChanged) { try reader.page(at: 0) }
-        #expect(throws: IncrementalSongPageError.snapshotChanged) { try reader.songs(ids: [song.id]) }
-        #expect(try IncrementalSongPageReader(path: path).page(at: 0) == [song])
-    }
-
-    @Test("Browsing and late page arrivals retain at most three pages")
-    func boundedPageWindow() {
-        let page = (0..<200).map { makeSong(id: "\($0)", path: "/\($0)", title: "\($0)") }
-        var window = SongPageWindow()
-        for center in [0, 1, 2, 100, 3_499, 20, 0] {
-            window.move(toRow: center * 200)
-            for index in window.missingPages(totalCount: 700_000) { window.insert(page, at: index) }
-            #expect(window.cachedSongCount <= 600)
-            #expect(window.song(at: center * 200) == page.first)
-        }
-        window.insert(page, at: 3_499)
-        #expect(window.song(at: 3_499 * 200) == nil)
-        #expect(window.song(at: -1) == nil)
-        #expect(window.missingPages(totalCount: 0).isEmpty)
     }
 
     @Test("SongStringInterner shares long lyricsFileName and revision storage across songs")

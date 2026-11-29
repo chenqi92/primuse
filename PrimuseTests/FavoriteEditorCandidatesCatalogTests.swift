@@ -114,7 +114,7 @@ final class FavoriteEditorCandidatesCatalogTests: LibraryReadyCatalogFixture {
         let unloaded = try await launchWithoutTheSongModel("fav-editor-unloaded")
         let pins = try pins(unloaded.source)
         let expected = expected(unloaded.source, pins: pins)
-        let stats = unloaded.library.songModelResidencyStatistics
+        let stats = TwinBaseline()
         try await assertFromTheCatalog(unloaded.library, pins: pins, expected, "unloaded launch")
         assertNoLoadAndNoArrayRead(unloaded.library, since: stats, "unloaded launch")
     }

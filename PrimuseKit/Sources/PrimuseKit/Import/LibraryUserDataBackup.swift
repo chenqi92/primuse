@@ -200,6 +200,7 @@ public enum LibraryUserDataRestorePolicy {
     /// 本机此刻的状态里恢复要用到的那几样。
     public struct LocalState: Sendable {
         public var ratings: [String: (rating: Int?, comment: String)]
+        // crash-pattern: allow song-id-collection-property 单次备份恢复计划计算时的用户手标「我喜欢」集合,算完即弃
         public var likedSongIDs: Set<String>
         /// 能往里加歌的自建歌单（不含「我喜欢」）。
         public var playlists: [(id: String, name: String)]

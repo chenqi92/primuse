@@ -697,7 +697,7 @@ struct FavoriteCollectionEditor: View {
                     }
                 }
 
-                if isBuilding || (!library.isReady && catalogCandidates.isPending) {
+                if isBuilding || catalogCandidates.isPending {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
                         Text("library_quick_access_loading").foregroundStyle(.secondary)
@@ -719,7 +719,7 @@ struct FavoriteCollectionEditor: View {
                     }
                 }
 
-                if !library.isReady, let albums = catalogCandidates.albums.model {
+                if let albums = catalogCandidates.albums.model {
                     if albums.count > 0 {
                         Section("tab_albums") {
                             ForEach(0..<albums.count, id: \.self) { index in
@@ -733,7 +733,7 @@ struct FavoriteCollectionEditor: View {
                     }
                 }
 
-                if !library.isReady, let artists = catalogCandidates.artists.model {
+                if let artists = catalogCandidates.artists.model {
                     if artists.count > 0 {
                         Section("tab_artists") {
                             ForEach(0..<artists.count, id: \.self) { index in

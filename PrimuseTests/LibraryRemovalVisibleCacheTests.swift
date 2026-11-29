@@ -105,7 +105,7 @@ final class LibraryRemovalVisibleCacheTests: XCTestCase {
             [first.id, third.id]
         )
         XCTAssertEqual(
-            Set(library.visibleSongs(forSourceID: Self.sourceID).map(\.id)),
+            Set(library.sourceVisibleSongs(Self.sourceID).map(\.id)),
             [first.id, third.id]
         )
         // 保留下来的行仍然要能按新下标解析。
@@ -167,7 +167,7 @@ final class LibraryRemovalVisibleCacheTests: XCTestCase {
         XCTAssertEqual(library.songCount, 1)
         XCTAssertEqual(library.visibleSongCount(forSourceID: Self.sourceID), 0)
         XCTAssertTrue(library.playableSongs(forSourceID: Self.sourceID).isEmpty)
-        XCTAssertTrue(library.visibleSongs(forSourceID: Self.sourceID).isEmpty)
+        XCTAssertTrue(library.sourceVisibleSongs(Self.sourceID).isEmpty)
         // 另一个源不受影响。
         XCTAssertEqual(library.visibleSongCount(forSourceID: "source-b"), 1)
         XCTAssertNotNil(library.visibleSong(id: kept.id))

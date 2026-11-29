@@ -302,7 +302,7 @@ public struct ListeningIntentRule: Codable, Hashable, Sendable {
     public var artistKeys: [String]?
     /// On one of these albums, in this order for album-sequence queues.
     public var albumIDs: [String]?
-    /// One of these songs.
+    // crash-pattern: allow song-id-collection-property 单个听歌意图规则指定的曲目列表(如最近常听上限 ListeningProfile.rotationLimit = 300 首)
     public var songIDs: [String]?
     /// At least this quality.
     public var minimumQuality: ListeningAudioQuality?
@@ -669,9 +669,8 @@ public struct ListeningIntentAvailability: Equatable, Sendable {
     /// The library generation (`musicSongsRevision`) the counts belong to.
     public var libraryGeneration: UInt64
     public var computedAt: Date
-    /// For each intent, songs from up to `ListeningIntentEngine.coverSampleLimit`
-    /// different albums whose covers its card shows. Only songs with a known
-    /// cover; the albums change from day to day.
+    /// For each intent, songs from up to `ListeningIntentEngine.coverSampleLimit` different albums.
+    // crash-pattern: allow song-id-collection-property 每个听歌意图卡片的封面抽样曲目,每卡至多 ListeningIntentEngine.coverSampleLimit(3 首)
     public var coverSongIDs: [String: [String]]
 
     public init(
@@ -793,6 +792,7 @@ public enum ListeningIntentEngine {
         let folders: [ListeningFolderScope]?
         let artistKeys: Set<String>?
         let albumIDs: Set<String>?
+        // crash-pattern: allow song-id-collection-property 编译后的单条意图曲目过滤集合(同 ListeningIntentRule.songIDs,上限 300 首)
         let songIDs: Set<String>?
         let minimumQuality: ListeningAudioQuality?
 

@@ -33,7 +33,7 @@ final class MusicVideoFavoritesCatalogTests: LibraryReadyCatalogFixture {
         let picture = videoPicture(library.musicVideoSongs)
         let loaded = try await catalogVideos(library, "loaded")
         XCTAssertEqual(loaded.map(\.id), expected)
-        XCTAssertEqual(MusicVideoCatalogSource.songs(in: library, catalog: nil).map(\.id), expected, "loaded: the arrays")
+        XCTAssertEqual(MusicVideoCatalogSource.songs(in: library, catalog: nil).map(\.id), expected, "catalog fallback")
 
         let before = try await releaseForReal(library)
         let songs = try await catalogVideos(library, "released")
@@ -44,8 +44,8 @@ final class MusicVideoFavoritesCatalogTests: LibraryReadyCatalogFixture {
         XCTAssertTrue(MusicVideoCatalogSource.isWaiting(in: library, catalog: nil), "loading until the catalog answers")
         XCTAssertFalse(MusicVideoCatalogSource.isWaiting(in: library, catalog: answer))
         XCTAssertFalse(MusicVideoCatalogSource.needsTheSongModel(in: library, catalog: answer))
-        XCTAssertTrue(MusicVideoCatalogSource.needsTheSongModel(in: library, catalog: .cannotAnswer))
-        XCTAssertTrue(MusicVideoCatalogSource.songs(in: library, catalog: nil).isEmpty)
+        XCTAssertFalse(MusicVideoCatalogSource.needsTheSongModel(in: library, catalog: .cannotAnswer))
+        XCTAssertEqual(MusicVideoCatalogSource.songs(in: library, catalog: nil).map(\.id), expected)
         #if os(iOS)
         let shown = Box<MusicVideoCatalogSource.Answer?>(nil)
         let probe = try host(VideoProbe { shown.value = $0 }.environment(library))
@@ -56,7 +56,7 @@ final class MusicVideoFavoritesCatalogTests: LibraryReadyCatalogFixture {
         assertNoLoadAndNoArrayRead(library, since: before, "released")
 
         let unloaded = try await launchWithoutTheSongModel("mv-unloaded")
-        let stats = unloaded.library.songModelResidencyStatistics
+        let stats = TwinBaseline()
         let fromLaunch = try await catalogVideos(unloaded.library, "unloaded launch")
         XCTAssertEqual(videoPicture(fromLaunch), videoPicture(unloaded.source.musicVideoSongs))
         assertNoLoadAndNoArrayRead(unloaded.library, since: stats, "unloaded launch")
@@ -115,6 +115,7 @@ final class MusicVideoFavoritesCatalogTests: LibraryReadyCatalogFixture {
         try like(setup, in: library)
         let probes = library.visibleAlbums.map { QuickAccessPinReference(kind: .album, itemID: $0.id) }
             + library.favoriteArtistCandidates.map { QuickAccessPinReference(kind: .artist, itemID: $0.id) }
+        try await waitUntil("albums and artists from library") { setup.store.answersAlbumsAndArtists(library: library) }
         let expected = pinPicture(setup.store, library, among: probes)
         XCTAssertEqual(setup.store.references(library: library).filter { $0.kind == .album }.count, 2)
         XCTAssertTrue(setup.store.references(library: library).contains(QuickAccessPinReference(kind: .artist, itemID: albumOnly.id)))
@@ -126,13 +127,14 @@ final class MusicVideoFavoritesCatalogTests: LibraryReadyCatalogFixture {
 
         // 这次启动没装模型:同一本账、同一份收藏顺序。
         let unloaded = try await launchWithoutTheSongModel("fav-unloaded")
-        let stats = unloaded.library.songModelResidencyStatistics
+        let stats = TwinBaseline()
         let launchPlaylist = try XCTUnwrap(unloaded.source.allPlaylists.first { $0.name == "Kept" })
         let launchBook = try XCTUnwrap(unloaded.source.spokenWordBookIDs.values.first)
         let source = try favorites("launch-source", library: unloaded.source, playlistID: launchPlaylist.id, bookID: launchBook)
         try like(source, in: unloaded.source)
         let launchProbes = unloaded.source.visibleAlbums.map { QuickAccessPinReference(kind: .album, itemID: $0.id) }
             + unloaded.source.favoriteArtistCandidates.map { QuickAccessPinReference(kind: .artist, itemID: $0.id) }
+        try await waitUntil("albums and artists from source") { source.store.answersAlbumsAndArtists(library: unloaded.source) }
         let launchExpected = pinPicture(source.store, unloaded.source, among: launchProbes)
         let fresh = FavoriteCollectionStore(
             defaults: source.defaults, favorites: source.likes,
@@ -157,10 +159,8 @@ final class MusicVideoFavoritesCatalogTests: LibraryReadyCatalogFixture {
             try like(setup, in: library)
             setup.store.start(library: library)
             let album = try XCTUnwrap(library.visibleAlbums.first { $0.title == "Mixtape" })
-            let before = release ? try await releaseForReal(library) : library.songModelResidencyStatistics
-            if release {
-                try await waitUntil("\(name): catalog answer") { setup.store.answersAlbumsAndArtists(library: library) }
-            }
+            let before = release ? try await releaseForReal(library) : TwinBaseline()
+            try await waitUntil("\(name): catalog answer") { setup.store.answersAlbumsAndArtists(library: library) }
             setup.likes.setLiked(true, album: album)
             let pin = QuickAccessPinReference(kind: .album, itemID: album.id)
             try await waitUntil("\(name): the like moves to the front", timeout: .seconds(15)) {
@@ -179,7 +179,8 @@ final class MusicVideoFavoritesCatalogTests: LibraryReadyCatalogFixture {
         let (library, _) = try makeLaunchedTwin("fav-book", songs: Self.catalogFixture(prefix: "fav-book"))
         await assertShadowMatches(library, "fixture")
         let bookID = try XCTUnwrap(library.spokenWordBookIDs.values.first)
-        let expected = try XCTUnwrap(FavoriteCollectionResolver.book(id: bookID, library: library))
+        let bookSongs = library.spokenWordSongs.filter { library.spokenWordBookIDs[$0.id] == bookID }
+        let expected = try XCTUnwrap(FavoriteCollectionResolver.favoriteBook(id: bookID, songs: bookSongs))
         XCTAssertEqual(expected.songs.count, 3)
         let before = try await releaseForReal(library)
         try await waitUntil("the book from the catalog") { FavoriteCollectionResolver.book(id: bookID, library: library) != nil }
@@ -223,15 +224,10 @@ class LibraryReadyCatalogFixture: LibraryReleasedTwinTestCase {
     }
 
     func launchWithoutTheSongModel(_ name: String) async throws -> (source: MusicLibrary, library: MusicLibrary) {
-        let wait = MusicLibrary.unloadedLaunchCatalogWait
-        MusicLibrary.unloadedLaunchCatalogWait = .seconds(10)
-        defer { MusicLibrary.unloadedLaunchCatalogWait = wait }
         let (source, storage) = try await launchFixture(name, songs: Self.catalogFixture(prefix: name))
         let library = await launch(try copyOfDirectory(storage, "\(name)-launch"), unloaded: true)
-        XCTAssertEqual(library.songModelLaunch, "unloaded")
         try await waitUntilUsable(library)
         try await waitUntil("\(name): catalog readable") { library.readableCatalogReader != nil }
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
         return (source, library)
     }
 

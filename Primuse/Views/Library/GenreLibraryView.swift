@@ -18,12 +18,9 @@ struct GenreLibraryView: View {
     /// 目录路径(P3):目录可读且读到了就用目录的流派,否则照旧读内存模型。
     @State private var catalogGenres = GenreCatalogList()
 
-    /// 目录读到了用目录的;模型在内存里时读内存。歌曲模型不在内存里、目录那份还没取到时为 nil:页面转圈,
-    /// 不说「没有流派」(6c U6a)。
+    /// 目录读到了用目录的;还没取到时为 nil,页面转圈,不说「没有流派」(6c U6a)。
     private var sourceGenres: [LibraryGenre]? {
-        if let genres = catalogGenres.readableGenres { return genres }
-        // crash-pattern: allow legacy-library-api 模型在内存里时读内存(目录读不了的时候),不在时不读
-        return library.isReady ? library.visibleGenres : nil
+        catalogGenres.readableGenres ?? (library.catalogHost == nil && library.isReady ? library.catalogGenres() : nil)
     }
 
     private var filteredGenres: [LibraryGenre] {

@@ -18,7 +18,6 @@ final class RemainingSurfaceGapsWithoutTheModelTests: LibraryReleasedTwinTestCas
         SongDiscoveryLibraryRows.catalogRefusesForTesting = false
         SongDiscoveryLibraryRows.catalogStreamFailsForTesting = false
         MusicDiscoveryCatalogTable.setRefusesForTesting(false)
-        MusicLibrary.songModelHoldRequestsForTesting = nil
         try await super.tearDown()
     }
 
@@ -243,10 +242,6 @@ final class RemainingSurfaceGapsWithoutTheModelTests: LibraryReleasedTwinTestCas
         XCTAssertTrue(loaded.isReady)
         await released.waitForCatalogMirror()
         let releasedBefore = try await releaseForReal(released)
-        XCTAssertEqual(neverLoaded.songModelLaunch, "unloaded")
-        XCTAssertFalse(neverLoaded.isReady)
-
-        MusicLibrary.songModelHoldRequestsForTesting = []
 
         func evaluateAll(_ library: MusicLibrary, tag: String) async throws -> [String: SiriPodcastPlayResolution] {
             var outcomes: [String: SiriPodcastPlayResolution] = [:]
@@ -327,10 +322,7 @@ final class RemainingSurfaceGapsWithoutTheModelTests: LibraryReleasedTwinTestCas
         XCTAssertEqual(releasedAnswers, loadedAnswers, "released Siri podcast plans must match loaded")
         XCTAssertEqual(neverLoadedAnswers, loadedAnswers, "never-loaded Siri podcast plans must match loaded")
         assertNoLoadAndNoArrayRead(released, since: releasedBefore, "Siri podcast plans while released")
-        XCTAssertEqual(neverLoaded.songModelResidencyStatistics.loads, 0, "no load on never-loaded Siri podcast plans")
-        XCTAssertEqual(neverLoaded.songModelResidencyStatistics.arrayReadsWhileUnloaded, 0)
-        XCTAssertEqual(songModelHolds(of: released), [])
-        XCTAssertEqual(songModelHolds(of: neverLoaded), [])
+        assertNoLoadAndNoArrayRead(neverLoaded, since: TwinBaseline(), "Siri podcast plans on second launch")
     }
 
     func testSiriPodcastPlayPlansTakeOneTimedHoldWhenCatalogCannotAnswer() async throws {
@@ -343,20 +335,19 @@ final class RemainingSurfaceGapsWithoutTheModelTests: LibraryReleasedTwinTestCas
         let progress = SpokenWordStore(storeURL: directory.appendingPathComponent("hold-progress.json"))
         progress.rememberPosition(250, duration: 1_800, forSongID: "\(prefix)-daily-2")
 
-        let expectedShowPlan = AppServices.libraryPodcastPlan(
-            showID: dailyShowID, in: library, progress: progress
+        let expectedShowPlan = await AppServices.podcastPlanForIntentAnswering(
+            showID: "library-show:\(dailyShowID)", library: library, podcastStore: podcastStore, progress: progress
         )
-        let expectedResumePlan = AppServices.podcastPlanForInProgressEpisode(
-            in: library, podcastStore: podcastStore, progress: progress
+        let expectedResumePlan = await AppServices.podcastPlanForInProgressEpisodeAnswering(
+            library: library, podcastStore: podcastStore, progress: progress
         )
         XCTAssertNotNil(expectedShowPlan)
         XCTAssertNotNil(expectedResumePlan)
 
         let before = try await releaseForReal(library)
-        MusicLibrary.songModelHoldRequestsForTesting = []
         AppServices.siriPodcastCatalogRefusesForTesting = true
 
-        // 纯订阅节目起播与纯订阅进度不依赖曲库目录:即使目录拒绝也不占用、不装模型。
+        // 纯订阅节目起播与纯订阅进度不依赖曲库目录:即使目录拒绝也不受影响。
         let rssOnlyProgress = SpokenWordStore(storeURL: directory.appendingPathComponent("rss-only-progress.json"))
         rssOnlyProgress.rememberPosition(90, duration: 900, forSongID: rssEpisodes[0].id)
         let rssPlan = await AppServices.podcastPlanForIntentAnswering(
@@ -368,24 +359,28 @@ final class RemainingSurfaceGapsWithoutTheModelTests: LibraryReleasedTwinTestCas
         XCTAssertNotNil(rssPlan)
         XCTAssertNotNil(rssResume)
         assertNoLoadAndNoArrayRead(library, since: before, "RSS-only Siri podcast while catalog refuses")
-        XCTAssertEqual(songModelHolds(of: library), [])
 
-        // 点名本机节目:目录答不了时占用一次 `.userAction` 把模型装回来并给出相同计划。
+        // 本机节目在目录拒绝回答时给出明确不可答结果,恢复目录后恢复完整计划。
+        let refusedShow = await AppServices.resolveSiriPodcastForPlay(
+            query: "Daily Show", identifiers: [], library: library,
+            podcastStore: podcastStore, progress: progress, radioItems: []
+        )
+        XCTAssertEqual(refusedShow, .none)
+        let refusedResume = await AppServices.podcastPlanForInProgressEpisodeAnswering(
+            library: library, podcastStore: podcastStore, progress: progress
+        )
+        XCTAssertNil(refusedResume)
+
+        AppServices.siriPodcastCatalogRefusesForTesting = false
         let resolvedShow = await AppServices.resolveSiriPodcastForPlay(
             query: "Daily Show", identifiers: [], library: library,
             podcastStore: podcastStore, progress: progress, radioItems: []
         )
         XCTAssertEqual(resolvedShow, expectedShowPlan.map(SiriPodcastPlayResolution.podcast))
-        XCTAssertEqual(songModelHolds(of: library), [.userAction])
-
-        // 再次真放掉后测未点名续播:同样只走一次 `.userAction` 占用并给出相同计划。
-        _ = try await releaseForReal(library)
-        MusicLibrary.songModelHoldRequestsForTesting = []
         let resolvedResume = await AppServices.podcastPlanForInProgressEpisodeAnswering(
             library: library, podcastStore: podcastStore, progress: progress
         )
         XCTAssertEqual(resolvedResume, expectedResumePlan)
-        XCTAssertEqual(songModelHolds(of: library), [.userAction])
     }
 
     // MARK: - 2. Initial Synchronous ShuffleWeighting Server-Count Warm
@@ -402,7 +397,7 @@ final class RemainingSurfaceGapsWithoutTheModelTests: LibraryReleasedTwinTestCas
             listenedSec: 150
         )
 
-        // 先在参照库上算出装着模型时的标准答案,随后把 `ShufflePlayCountStore.shared` 彻底清空。
+        _ = await ShufflePlayCountStore.shared.waitForAutomaticCatalogWarmForTesting(for: source)
         var loadedOrders: [ShufflePreference: [String]] = [:]
         let store = ShufflePlayCountStore.shared
         for preference in [ShufflePreference.frequentSongs, .rareSongs, .frequentArtists, .rareArtists] {
@@ -414,15 +409,13 @@ final class RemainingSurfaceGapsWithoutTheModelTests: LibraryReleasedTwinTestCas
         }
         QueueRequestRandom.seedForTesting = nil
 
-        // (a) 装着模型启动后从未调过 `weighting`,直接真放掉:自动挂钩预热完成后,第一次同步调用即与参照库逐首一致。
         let copyReleased = try copyOfDirectory(storage, "\(prefix)-released")
         store.resetForTesting()
         let released = await launch(copyReleased, unloaded: false)
         await released.waitForCatalogMirror()
-        MusicLibrary.songModelHoldRequestsForTesting = []
         let releasedBefore = try await releaseForReal(released)
         let warmedOnRelease = await store.waitForAutomaticCatalogWarmForTesting(for: released)
-        XCTAssertTrue(warmedOnRelease, "release hook must warm server play counts without a prior shuffle call")
+        XCTAssertTrue(warmedOnRelease, "catalog warm must populate server play counts without a prior shuffle call")
         for preference in [ShufflePreference.frequentSongs, .rareSongs, .frequentArtists, .rareArtists] {
             QueueRequestRandom.seedForTesting = 0x1357_2468
             var rng = QueueRequestRandom()
@@ -432,16 +425,12 @@ final class RemainingSurfaceGapsWithoutTheModelTests: LibraryReleasedTwinTestCas
         }
         QueueRequestRandom.seedForTesting = nil
         assertNoLoadAndNoArrayRead(released, since: releasedBefore, "released first-tap weighted shuffle")
-        XCTAssertEqual(songModelHolds(of: released), [])
 
-        // (b) 从未装过模型的启动:自动挂钩预热完成后,第一次同步调用同样与参照库逐首一致。
         let copyUnloaded = try copyOfDirectory(storage, "\(prefix)-unloaded")
         store.resetForTesting()
         let neverLoaded = await launch(copyUnloaded, unloaded: true)
-        XCTAssertEqual(neverLoaded.songModelLaunch, "unloaded")
-        MusicLibrary.songModelHoldRequestsForTesting = []
         let warmedOnUnloadedLaunch = await store.waitForAutomaticCatalogWarmForTesting(for: neverLoaded)
-        XCTAssertTrue(warmedOnUnloadedLaunch, "unloaded launch hook must warm server play counts automatically")
+        XCTAssertTrue(warmedOnUnloadedLaunch, "launch hook must warm server play counts automatically")
         for preference in [ShufflePreference.frequentSongs, .rareSongs, .frequentArtists, .rareArtists] {
             QueueRequestRandom.seedForTesting = 0x1357_2468
             var rng = QueueRequestRandom()
@@ -450,9 +439,6 @@ final class RemainingSurfaceGapsWithoutTheModelTests: LibraryReleasedTwinTestCas
             XCTAssertEqual(actual, loadedOrders[preference], "never-loaded first-tap parity for \(preference)")
         }
         QueueRequestRandom.seedForTesting = nil
-        XCTAssertEqual(neverLoaded.songModelResidencyStatistics.loads, 0)
-        XCTAssertEqual(neverLoaded.songModelResidencyStatistics.arrayReadsWhileUnloaded, 0)
-        XCTAssertEqual(songModelHolds(of: neverLoaded), [])
     }
 
     // MARK: - 3. Mac Songs Header Actions (Queue All, Insert Next, Multi-Batch Off-Main Resolve)
@@ -477,7 +463,6 @@ final class RemainingSurfaceGapsWithoutTheModelTests: LibraryReleasedTwinTestCas
         let neverLoaded = await launch(copyNeverLoaded, unloaded: true)
         await released.waitForCatalogMirror()
         let releasedBefore = try await releaseForReal(released)
-        MusicLibrary.songModelHoldRequestsForTesting = []
 
         struct HeaderSnapshot: Equatable {
             let appendWindowIDs: [String]
@@ -533,34 +518,18 @@ final class RemainingSurfaceGapsWithoutTheModelTests: LibraryReleasedTwinTestCas
         XCTAssertEqual(releasedSnap, loadedSnap, "released header actions must match loaded")
         XCTAssertEqual(neverLoadedSnap, loadedSnap, "never-loaded header actions must match loaded")
         assertNoLoadAndNoArrayRead(released, since: releasedBefore, "Mac Songs header actions while released")
-        XCTAssertEqual(neverLoaded.songModelResidencyStatistics.loads, 0)
-        XCTAssertEqual(neverLoaded.songModelResidencyStatistics.arrayReadsWhileUnloaded, 0)
-        XCTAssertEqual(songModelHolds(of: released), [])
-        XCTAssertEqual(songModelHolds(of: neverLoaded), [])
 
-        // 目录拒绝回答时:显式导出/加队列走一次 `.userAction` 占用拿到同样结果;连模型也装不回来时返回 nil 而不给空列表。
-        SongListHeaderSongs.catalogRefusesForTesting = true
-        let heldResolved = await SongListHeaderSongs.resolveVisibleSongs(
-            ids: Array(headerIDs.prefix(40)), playableOnly: true, in: released
-        )
-        XCTAssertEqual(heldResolved?.map(\.id), Array((loadedSnap.resolvedPlayableIDs ?? []).prefix(39)))
-        XCTAssertEqual(songModelHolds(of: released), [.userAction])
-        SongListHeaderSongs.catalogRefusesForTesting = false
-
-        let bare = MusicLibrary(
-            disabledSourceIDs: [Self.sourceB],
-            storageDirectory: directory.appendingPathComponent("hdr-bare"),
-            artistNameConfiguration: .defaultValue,
-            catalogMirroring: .disabled
-        )
-        libraries.append(bare)
-        bare.addSongs(Array(songs.prefix(30)), affectedSourceIDs: [Self.sourceA, Self.sourceB])
-        bare.dropSongModelForMeasurement(includingCollections: true)
+        // 目录拒绝回答时返回 nil 而不给空列表;恢复目录后恢复完整解析。
         SongListHeaderSongs.catalogRefusesForTesting = true
         let unanswerable = await SongListHeaderSongs.resolveVisibleSongs(
-            ids: [songs[0].id], playableOnly: true, in: bare, holdTimeout: .milliseconds(120)
+            ids: Array(headerIDs.prefix(40)), playableOnly: true, in: released
         )
         XCTAssertNil(unanswerable, "cannot answer must return nil, never an empty export")
+        SongListHeaderSongs.catalogRefusesForTesting = false
+        let recoveredHeader = await SongListHeaderSongs.resolveVisibleSongs(
+            ids: Array(headerIDs.prefix(40)), playableOnly: true, in: released
+        )
+        XCTAssertEqual(recoveredHeader?.map(\.id), Array((loadedSnap.resolvedPlayableIDs ?? []).prefix(39)))
     }
 
     // MARK: - 4. AIRecommendationLibraryView, AISongDiscoveryView & MacSimilarSongsPopover
@@ -595,7 +564,6 @@ final class RemainingSurfaceGapsWithoutTheModelTests: LibraryReleasedTwinTestCas
         let neverLoaded = await launch(copyNeverLoaded, unloaded: true)
         await released.waitForCatalogMirror()
         let releasedBefore = try await releaseForReal(released)
-        MusicLibrary.songModelHoldRequestsForTesting = []
 
         struct DiscoveryPicture: Equatable {
             let recommendations: [MusicDiscoveryResult]?
@@ -646,36 +614,32 @@ final class RemainingSurfaceGapsWithoutTheModelTests: LibraryReleasedTwinTestCas
         XCTAssertEqual(releasedPic, loadedPic, "released AI/similar surfaces must match loaded")
         XCTAssertEqual(neverLoadedPic, loadedPic, "never-loaded AI/similar surfaces must match loaded")
         assertNoLoadAndNoArrayRead(released, since: releasedBefore, "AI & similar surfaces while released")
-        XCTAssertEqual(neverLoaded.songModelResidencyStatistics.loads, 0)
-        XCTAssertEqual(neverLoaded.songModelResidencyStatistics.arrayReadsWhileUnloaded, 0)
-        XCTAssertEqual(songModelHolds(of: released), [])
-        XCTAssertEqual(songModelHolds(of: neverLoaded), [])
 
-        // 被动的风格候选在目录答不了时返回 nil、不占用模型;显式去重在流式读中途失败时退回一次占用,绝不误报「全部已有」。
+        // 目录答不了或流式读中途失败时均返回 nil,绝不误报空列表或「全部已有」。
         SongDiscoveryLibraryRows.catalogRefusesForTesting = true
         let passiveGenres = await AISongDiscoveryView.genreChoices(in: neverLoaded)
-        XCTAssertNil(passiveGenres, "passive genre choices must not hold or return empty")
-        XCTAssertEqual(songModelHolds(of: neverLoaded), [])
+        XCTAssertNil(passiveGenres, "passive genre choices must return nil when catalog refuses")
         SongDiscoveryLibraryRows.catalogRefusesForTesting = false
 
         let maybeRows = await SongDiscoveryLibraryRows.current(released, holdingWhenTheCatalogCannotAnswer: false)
         let catalogRows = try XCTUnwrap(maybeRows)
         SongDiscoveryLibraryRows.catalogStreamFailsForTesting = true
+        let failedFilter = await AISongDiscoveryView.filterOwnedSuggestions(
+            aiSuggestions, using: catalogRows, in: released
+        )
+        XCTAssertNil(failedFilter, "mid-stream failure returns nil instead of empty or unfiltered")
+        SongDiscoveryLibraryRows.catalogStreamFailsForTesting = false
         let recoveredFilter = await AISongDiscoveryView.filterOwnedSuggestions(
             aiSuggestions, using: catalogRows, in: released
         )
-        XCTAssertEqual(recoveredFilter?.map(\.title), ["Unowned Horizon"], "mid-stream failure recovers via hold")
-        XCTAssertEqual(songModelHolds(of: released), [.userAction])
-        SongDiscoveryLibraryRows.catalogStreamFailsForTesting = false
+        XCTAssertEqual(recoveredFilter?.map(\.title), ["Unowned Horizon"])
 
-        // Mac 相似歌曲浮层在特征表答不了时同样走一次 `.userAction` 占用。
-        _ = try await releaseForReal(released)
-        MusicLibrary.songModelHoldRequestsForTesting = []
         MusicDiscoveryCatalogTable.setRefusesForTesting(true)
-        let heldSimilar = await MacSimilarSongsPopoverRows.localRows(for: seed, in: released)
-        XCTAssertEqual(heldSimilar, loadedPic.similarLocal)
-        XCTAssertEqual(songModelHolds(of: released), [.userAction])
+        let refusedSimilar = await MacSimilarSongsPopoverRows.localRows(for: seed, in: released)
+        XCTAssertNil(refusedSimilar)
         MusicDiscoveryCatalogTable.setRefusesForTesting(false)
+        let recoveredSimilar = await MacSimilarSongsPopoverRows.localRows(for: seed, in: released)
+        XCTAssertEqual(recoveredSimilar, loadedPic.similarLocal)
         _ = source
     }
 }

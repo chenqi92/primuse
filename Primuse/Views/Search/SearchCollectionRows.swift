@@ -31,17 +31,16 @@ extension SearchCollectionRows {
     /// 第 `position` 行(从 0 起)那首。目录那条路上这一页还没到时是 nil(先不画,已排期取那一页,到了重画)。
     func song(at position: Int, id: String, library: MusicLibrary) -> Song? {
         if let rows {
-            if let song = rows.item(at: position), song.id == id { return song }
-            guard library.isReady else { return nil }
+            return rows.item(at: position).flatMap { $0.id == id ? $0 : nil }
         }
         // Unobserved: a metadata write elsewhere must not make
         // the page walk every ID of a huge folder again.
         return library.unobservedVisibleSong(id: id)
     }
 
-    /// 按这一页的 id 准备行。模型在内存里时什么都不做(行照原来取);读不了目录时也不建(行照原来按 id 取)。
+    /// 按这一页的 id 准备行。读不了目录时不建(行退回按 id 取)。
     func refresh(ids: [String], library: MusicLibrary) async {
-        guard !library.isReady, let host = library.catalogHost, host.revisions.isReadable else {
+        guard let host = library.catalogHost, host.revisions.isReadable else {
             replace(with: nil, ids: nil)
             return
         }

@@ -34,7 +34,24 @@ final class CoverTintProvider {
     private var invalidatedWhileInFlight: Set<String> = []
     /// Latest Home inputs let an artwork cache notification retry immediately
     /// even when the visible song identity itself did not change.
+    // crash-pattern: allow library-array-property 首页卡片封面取色重试缓冲,按先进先出限制至多 512 首(Self.maxKnownSongs)
     private var knownSongs: [String: Song] = [:]
+    private var knownSongOrder: [String] = []
+}
+
+extension CoverTintProvider {
+    static let maxKnownSongs = 512
+
+    private func recordKnownSong(_ song: Song) {
+        if knownSongs[song.id] == nil {
+            while knownSongOrder.count >= Self.maxKnownSongs {
+                let evicted = knownSongOrder.removeFirst()
+                knownSongs.removeValue(forKey: evicted)
+            }
+            knownSongOrder.append(song.id)
+        }
+        knownSongs[song.id] = song
+    }
 
     /// Synchronous read. Returns the cached tint if extraction has
     /// finished. Returns nil while computation is pending — callers
@@ -57,7 +74,7 @@ final class CoverTintProvider {
     /// cached. Idempotent — safe to call on every body re-eval.
     func prepare(_ songs: [Song]) {
         for song in songs {
-            knownSongs[song.id] = song
+            recordKnownSong(song)
         }
         let pending = songs.filter {
             cache[$0.id] == nil

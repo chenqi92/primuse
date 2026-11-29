@@ -426,6 +426,7 @@ public struct SpokenWordClassificationInputs: Equatable, Sendable {
     /// Apple Music playlist entry that is not in the listener's library. They
     /// stay playable, searchable and in their playlists, but join neither the
     /// music lists nor the spoken-word shelf, as in the source's own app.
+    // crash-pattern: allow song-id-collection-property 仅存在于镜像歌单而不入主曲库的曲目 ID 集合(CollectionOnlySongStore)
     public var collectionOnlySongIDs: Set<String>
     /// Sources whose made-up item paths name no folder
     /// (`SpokenWordBookSourcePaths`). Classification does not read it; it is

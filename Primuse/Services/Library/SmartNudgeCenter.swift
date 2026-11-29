@@ -155,33 +155,12 @@ extension SmartNudgeCenter {
 
         // 这两种提示的歌要在整库的音乐上挑。歌曲模型不在内存里时在曲库目录建的特征表上、主线程外挑(R1),挑好时
         // 这首歌还在放、没有别的提示才提;目录答不了时这一轮不提,不为一条提示去装模型。
-        if kind == .playSimilar || kind == .continueWithRecommendations, !library.isReady {
+        if kind == .playSimilar || kind == .continueWithRecommendations {
             pickFromTheCatalog(kind, for: song, player: player, library: library, now: now)
             return
         }
-        var songs: [Song] = []
-        switch kind {
-        case .playSimilar:
-            let queued = Set(player.queue.map(\.id))
-            songs = MusicDiscoveryEngine.similarSongs(to: song, in: library, limit: 12)
-                .map(\.song)
-                .filter { !queued.contains($0.id) }
-                .prefix(8)
-                .map { $0 }
-            guard !songs.isEmpty else { return }
-        case .continueWithRecommendations:
-            let queued = Set(player.queue.map(\.id))
-            songs = MusicDiscoveryEngine.songRadio(from: song, in: library, limit: 30, now: now)
-                .map(\.song)
-                .filter { !queued.contains($0.id) }
-                .prefix(20)
-                .map { $0 }
-            guard !songs.isEmpty else { return }
-        default:
-            break
-        }
 
-        show(SmartNudge(kind: kind, songID: song.id, songTitle: song.title, songs: songs), now: now)
+        show(SmartNudge(kind: kind, songID: song.id, songTitle: song.title, songs: []), now: now)
     }
 
     private func pickFromTheCatalog(

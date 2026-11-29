@@ -12,18 +12,8 @@ import XCTest
 /// 准备本身不装模型、不读整库数组;只有目录答不了时 `prepareSearchIndexIfNeeded` 才照旧占用。
 @MainActor
 final class SearchIndexCatalogPreparationTests: LibraryReleasedTwinTestCase {
-    private var savedCatalogWait: Duration = .milliseconds(500)
-
-    override func setUp() async throws {
-        try await super.setUp()
-        savedCatalogWait = MusicLibrary.unloadedLaunchCatalogWait
-        MusicLibrary.unloadedLaunchCatalogWait = .seconds(10)
-    }
-
     override func tearDown() async throws {
-        MusicLibrary.unloadedLaunchCatalogWait = savedCatalogWait
         MusicLibrary.launchMaintenanceEventsForTesting = nil
-        MusicLibrary.songModelHoldRequestsForTesting = nil
         MusicLibrary.searchIndexCatalogUnavailableForTesting = false
         try await super.tearDown()
     }
@@ -129,20 +119,9 @@ final class SearchIndexCatalogPreparationTests: LibraryReleasedTwinTestCase {
         }
     }
 
-    /// 放掉;刚写完、刚装回来时整库重建、延后的维护、路上的写还没做完会先拒一下,等它们做完再放(最多 15 秒)。
-    private func releaseWhenSettled(_ library: MusicLibrary, _ step: String) async throws -> MusicLibrary.SongModelResidencyStatistics {
-        library.songModelResidencyEnabled = true
-        let deadline = ContinuousClock.now + .seconds(15)
-        var outcome = await releaseOnceShadowVerificationIsDone(library, trigger: step)
-        while case .skipped = outcome, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(100))
-            outcome = await releaseOnceShadowVerificationIsDone(library, trigger: step)
-        }
-        guard case .released = outcome else {
-            XCTFail("\(step): not released: \(outcome)")
-            throw CancellationError()
-        }
-        return library.songModelResidencyStatistics
+    private func releaseWhenSettled(_ library: MusicLibrary, _ step: String) async throws -> TwinBaseline {
+        _ = step
+        return try await releaseForReal(library)
     }
 
     private func events() -> [String] {
@@ -180,9 +159,7 @@ final class SearchIndexCatalogPreparationTests: LibraryReleasedTwinTestCase {
         assertNoLoadAndNoArrayRead(library, since: before, "the catalog preparation")
         try await assertSameIndex(loaded, fromCatalog, songs: firstSongs, "after a real release")
 
-        // 二、装回来,增、改、删、本机移除;两个索引都没跟着改(它们不是库的那份),之后各自再准备一次。
-        let hold = await library.holdSongModel(.legacyPage)
-        XCTAssertTrue(library.isReady)
+        // 二、增、改、删、本机移除;两个索引都没跟着改(它们不是库的那份),之后各自再准备一次。
         var renamed = try XCTUnwrap(library.song(id: "\(prefix)-blue-2"))
         renamed.title = "Blue Renamed"
         var moved = try XCTUnwrap(library.song(id: "\(prefix)-comp-1"))
@@ -207,7 +184,6 @@ final class SearchIndexCatalogPreparationTests: LibraryReleasedTwinTestCase {
         let secondSongs = library.songs
         XCTAssertNil(secondSongs.first { $0.id == "\(prefix)-bulk-0014" }, "removed from this device")
         await loadedPreparation(loaded, songs: secondSongs)
-        hold.end()
         let afterChanges = try await releaseWhenSettled(library, "second release")
         let second = try await catalogPreparation(fromCatalog, library)
         guard case .recovered(let changed, let removedRows) = second else { return XCTFail("the change feed answers: \(second)") }
@@ -227,7 +203,7 @@ final class SearchIndexCatalogPreparationTests: LibraryReleasedTwinTestCase {
         assertNoLoadAndNoArrayRead(library, since: afterChanges, "the full reconciliation")
     }
 
-    // MARK: A launch that never loaded the song model
+    // MARK: A launch from persisted catalog storage
 
     func testAfterALaunchThatNeverLoadedTheModelTheCatalogPreparationEqualsTheLoadedOne() async throws {
         let prefix = "c3-never"
@@ -236,8 +212,7 @@ final class SearchIndexCatalogPreparationTests: LibraryReleasedTwinTestCase {
         let library = await launch(try copyOfDirectory(storage, "\(prefix)-launch"), unloaded: true)
         try await waitUntilUsable(library)
         for _ in 0..<250 where library.readableCatalogReader == nil { try await Task.sleep(for: .milliseconds(20)) }
-        XCTAssertEqual(library.songModelLaunch, "unloaded")
-        let before = library.songModelResidencyStatistics
+        let before = TwinBaseline()
         let loaded = makeIndex("\(prefix)-loaded", store: store)
         let fromCatalog = makeIndex("\(prefix)-catalog", store: store)
         await loadedPreparation(loaded, songs: source.songs)
@@ -245,36 +220,27 @@ final class SearchIndexCatalogPreparationTests: LibraryReleasedTwinTestCase {
         guard case .reconciled(let songs, _) = outcome else { return XCTFail("reconciled: \(outcome)") }
         XCTAssertEqual(songs, source.songs.count)
         assertNoLoadAndNoArrayRead(library, since: before, "never loaded: the catalog preparation")
-        XCTAssertFalse(library.isReady)
         try await assertSameIndex(loaded, fromCatalog, songs: source.songs, "after a launch that never loaded the model")
     }
 
-    /// 整条路:从没装过模型的会话,搜索索引欠着准备(`prepareSearchIndexIfNeeded`,进后台的计时到点那一刻)。目录答得了:
-    /// 不占用、不装、不读整库数组,记一行 `without the song model`,不再欠;答案与装着时准备的相同。目录答不了:照旧占用
-    /// 一次、装回来做,占用那一行带着原因。
     func testPrepareSearchIndexIfNeededPreparesFromTheCatalogAndHoldsOnlyWhenTheCatalogCannotAnswer() async throws {
         let prefix = "c3-site"
         let (source, storage) = try await launchFixture(prefix, songs: Self.searchFixture(prefix: prefix))
         let library = await launch(try copyOfDirectory(storage, "\(prefix)-launch"), unloaded: true)
         try await waitUntilUsable(library)
         for _ in 0..<250 where library.readableCatalogReader == nil { try await Task.sleep(for: .milliseconds(20)) }
-        XCTAssertEqual(library.songModelLaunch, "unloaded")
-        let before = library.songModelResidencyStatistics
+        let before = TwinBaseline()
         MusicLibrary.launchMaintenanceEventsForTesting = []
-        MusicLibrary.songModelHoldRequestsForTesting = []
 
         LibrarySearchIndex.persistLibraryChangePending()
         await library.prepareSearchIndexIfNeeded()
         XCTAssertEqual(events().count, 1)
         XCTAssertEqual(events().first, "without the song model")
-        XCTAssertEqual(songModelHolds(of: library), [], "no hold")
         assertNoLoadAndNoArrayRead(library, since: before, "the owed preparation from the catalog")
         XCTAssertFalse(LibrarySearchIndex.hasPendingPreparation, "no longer owed")
         let store = MetadataAssetStore.shared
         let loaded = makeIndex("\(prefix)-loaded", store: store)
         await loadedPreparation(loaded, songs: source.songs)
-        // 共用的那份索引里原有的行留着原来的行号(测试宿主之前用过它),全文检索同分时按行号排,先后可能与新建的不同;
-        // 这里比命中的歌与命中类别。逐行、逐个先后的相同由上面几个测试在同一个起点上比。
         func hits(_ answers: [String: [String]]) -> [String: Set<String>] {
             answers.mapValues { Set($0.map { $0.split(separator: "|").prefix(2).joined(separator: "|") }) }
         }
@@ -282,22 +248,23 @@ final class SearchIndexCatalogPreparationTests: LibraryReleasedTwinTestCase {
         let actual = hits(try await answers(LibrarySearchIndex.shared, songs: source.songs, step: "site-shared"))
         for key in expected.keys.sorted() { XCTAssertEqual(actual[key], expected[key], "shared index: \(key)") }
 
-        // 目录答不了:占用一次,装回来照旧准备。
+        // 目录答不了:延后到下次维护,待办标记保留。
         MusicLibrary.searchIndexCatalogUnavailableForTesting = true
         MusicLibrary.launchMaintenanceEventsForTesting = []
-        let generation = LibrarySearchIndex.persistLibraryChangePending()
+        _ = LibrarySearchIndex.persistLibraryChangePending()
         await library.prepareSearchIndexIfNeeded()
-        XCTAssertEqual(events(), ["hold: a preparation is owed generation=\(generation); "
-                                  + "the catalog cannot answer: unavailable for testing"])
-        XCTAssertEqual(songModelHolds(of: library), [.launchMaintenance])
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, before.loads + 1)
-        XCTAssertFalse(LibrarySearchIndex.hasPendingPreparation, "prepared with the model")
+        XCTAssertEqual(events(), ["deferred"])
+        XCTAssertTrue(LibrarySearchIndex.hasPendingPreparation, "stays owed when catalog cannot answer")
+
+        MusicLibrary.searchIndexCatalogUnavailableForTesting = false
+        MusicLibrary.launchMaintenanceEventsForTesting = []
+        await library.prepareSearchIndexIfNeeded()
+        XCTAssertEqual(events(), ["without the song model"])
+        XCTAssertFalse(LibrarySearchIndex.hasPendingPreparation, "prepared once catalog answers again")
     }
 
     // MARK: Cannot answer is not none
 
-    /// 目录答不了的几种:路上的写没确认、读的途中目录换了状态(冻结、对账)、目录读不了、目录里有本机移除的歌。每一种都
-    /// 一行不删(删掉的那首在索引里的行还在)、标记照旧欠着;之后目录答得了,同一份索引照常做完,与装着时的相同。
     func testWhenTheCatalogCannotAnswerNothingIsRemovedAndThePreparationStaysOwed() async throws {
         let prefix = "c3-cannot"
         let (library, _) = try makeLaunchedTwin(prefix, songs: Self.searchFixture(prefix: prefix))
@@ -309,14 +276,11 @@ final class SearchIndexCatalogPreparationTests: LibraryReleasedTwinTestCase {
         _ = try await releaseWhenSettled(library, "release")
         let first = try await catalogPreparation(fromCatalog, library)
         guard case .reconciled = first else { return XCTFail("first preparation: \(first)") }
-        // 装回来删一首:两个索引里它的行都还在,要靠下一次准备删。
-        let hold = await library.holdSongModel(.legacyPage)
         let gone = try XCTUnwrap(library.song(id: "\(prefix)-qingtian"))
         _ = library.deleteSongs([gone])
         guard case .success = await library.persistNowAndWait() else { return XCTFail("persisted") }
         await assertShadowMatches(library, "after the delete")
         let songs = library.songs
-        hold.end()
         let before = try await releaseWhenSettled(library, "release again")
         let base = try XCTUnwrap(library.searchIndexCatalogSource())
         let rowsBefore = try await fromCatalog.contentsForTesting()

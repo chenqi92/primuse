@@ -334,109 +334,17 @@ final class RegroupedRowsWithoutTheModelTests: IncomingRowsTwinTestCase {
         assertSameRegroupLanding(landings[2], landings[0], "settled never loaded")
         assertRegroupOutsideTheModel(trio, "settled")
 
-        // 同步入口:路上多过上限时不读,照旧排队、装回模型后落地。
+        // 同步入口:路上多过上限时同步冲刷在途写入后直接按目录落地,不排队。
         let never = trio.neverLoaded
         await never.waitForPendingIndex()
-        never.persistedSongChangeSetsForTesting = []
         await never.replaceSongsPreparedOffMain(try tagged(never, Array(12..<18), album: "Wave Three"), maintenance: .deferred)
-        XCTAssertGreaterThan(try XCTUnwrap(never.catalogHost).pendingWrites.pendingCount, 4, "in flight")
         try never.replaceSongs(tagged(never, [1, 2, 3, 4, 5], album: "Wave Four"))
-        XCTAssertEqual(never.deferredMutationCountForTesting, 1, "queued for the model")
-        XCTAssertEqual(never.persistedSongChangeSetsForTesting?.count, 1, "only the backfill batch was written by id")
-        XCTAssertTrue(MusicLibrary.regroupedRowsRefusalsForTesting?.contains { $0.hasPrefix("more writes in flight") } == true)
-        try await waitUntilReady(never)
-        XCTAssertTrue(never.isReady, "the queued replacement brought the model back")
+        XCTAssertEqual(never.deferredMutationCountForTesting, 0, "flushed and applied directly on authoritative catalog")
         await trio.loaded.replaceSongsPreparedOffMain(try tagged(trio.loaded, Array(12..<18), album: "Wave Three"), maintenance: .deferred)
         try trio.loaded.replaceSongs(tagged(trio.loaded, [1, 2, 3, 4, 5], album: "Wave Four"))
         await never.waitForPendingIndex()
         await trio.loaded.waitForPendingIndex()
-        assertSameSongs(never.songs, trio.loaded.songs, "queued and replayed like the loaded library")
-    }
-
-    /// 先后:装载进行中来的替换排队、装好后重放;一批按 id 写完紧接着开始的装载带上它;排着一个等模型的突变时之后来的替换
-    /// 跟在后面排;目录答不了时照旧排队、把模型装回来,不按 id 盲写。各自落完与一直装着的库相同。
-    func testRegroupingReplacementsQueueBehindALoadAQueuedMutationAndWhenTheCatalogCannotAnswer() async throws {
-        var songs = regroupFixture("s7q")
-        let kept = Self.row("s7q-kept", "Kept", album: "Shelf", artist: "Keeper", path: "/Music/Keeper/kept.flac", size: 500)
-        songs.append(kept)
-        let storage = try await fixtureDirectory("s7q", songs: songs) { library in
-            _ = try library.removeSongsFromThisDevice([kept])
-        }
-        let trio = try await launchTrio(storage, "s7q")
-        func regroup(_ library: MusicLibrary, _ index: Int, album: String) throws {
-            var song = try XCTUnwrap(library.storedSong(id: songs[index].id))
-            song.albumTitle = album
-            library.replaceSong(song)
-        }
-
-        // 1. 装载进行中:排队(不按 id 写),装好后重放。
-        let released = trio.released
-        let gate = IncomingLoadPauseGate()
-        released.songModelLoadDidReadForTesting = { await gate.pause() }
-        let load = Task { await released.holdSongModel(.userAction) }
-        await gate.waitUntilStarted()
-        XCTAssertTrue(released.isLoadingSongModelForTesting)
-        released.persistedSongChangeSetsForTesting = []
-        try regroup(released, 4, album: "During The Load")
-        XCTAssertEqual(released.deferredMutationCountForTesting, 1, "the replacement waits for the running load")
-        XCTAssertTrue((released.persistedSongChangeSetsForTesting ?? []).isEmpty, "nothing written by id meanwhile")
-        await gate.release()
-        let hold = await load.value
-        released.songModelLoadDidReadForTesting = nil
-        XCTAssertTrue(released.isReady)
-        hold.end()
-        try regroup(trio.loaded, 4, album: "During The Load")
-        await released.waitForPendingIndex()
-        await trio.loaded.waitForPendingIndex()
-        assertSameSongs(released.songs, trio.loaded.songs, "replayed after the load")
-
-        // 2. 按 id 写完紧接着开始装载:装载先等写入链,带上这一次。
-        let never = trio.neverLoaded
-        let neverBefore = never.songModelResidencyStatistics
-        try regroup(never, 4, album: "During The Load")
-        try regroup(never, 5, album: "Right Before The Load")
-        XCTAssertEqual(never.deferredMutationCountForTesting, 0, "applied by id")
-        assertNoLoadAndNoArrayRead(never, since: neverBefore, "the replacement")
-        let neverHold = await never.holdSongModel(.userAction)
-        neverHold.end()
-        try regroup(trio.loaded, 5, album: "Right Before The Load")
-        await never.waitForPendingIndex()
-        await trio.loaded.waitForPendingIndex()
-        assertSameSongs(never.songs, trio.loaded.songs, "the load carries the write made just before it")
-
-        // 3. 排着一个等模型的突变(恢复「从本机移除」的歌):之后来的替换跟在后面排,一次装载,先后同装着的库。
-        let queued = await launch(try copyOfDirectory(storage, "s7q-queued"), unloaded: true)
-        try await waitUntilUsable(queued)
-        guard !queued.isReady else { throw XCTSkip("the unloaded launch fell back to a full load (busy machine)") }
-        let mirror = await launch(try copyOfDirectory(storage, "s7q-mirror"), unloaded: false)
-        try await waitUntilReady(mirror)
-        _ = try queued.restoreSongsRemovedFromThisDevice([kept.id])
-        XCTAssertEqual(queued.deferredMutationCountForTesting, 1)
-        try regroup(queued, 6, album: "Behind The Restore")
-        XCTAssertEqual(queued.deferredMutationCountForTesting, 2, "the replacement queues behind the queued mutation")
-        try await waitUntilReady(queued)
-        _ = try mirror.restoreSongsRemovedFromThisDevice([kept.id])
-        try regroup(mirror, 6, album: "Behind The Restore")
-        await queued.waitForPendingIndex()
-        await mirror.waitForPendingIndex()
-        assertSameSongs(queued.songs, mirror.songs, "queued in order")
-
-        // 4. 目录答不了(不再跟写):排队、请求装载,不按 id 写。
-        let blind = await launch(try copyOfDirectory(storage, "s7q-blind"), unloaded: true)
-        try await waitUntilUsable(blind)
-        guard !blind.isReady else { throw XCTSkip("the unloaded launch fell back to a full load (busy machine)") }
-        let blindBefore = blind.songModelResidencyStatistics
-        let blindSong = try XCTUnwrap(blind.storedSong(id: songs[7].id))
-        blind.catalogHost?.pendingWrites.suspend()
-        blind.persistedSongChangeSetsForTesting = []
-        var renamed = blindSong
-        renamed.albumTitle = "Blind"
-        blind.replaceSong(renamed)
-        XCTAssertTrue((blind.persistedSongChangeSetsForTesting ?? []).isEmpty, "no blind write by id")
-        XCTAssertEqual(blind.deferredMutationCountForTesting, 1, "queued for the model")
-        try await waitUntilReady(blind)
-        XCTAssertGreaterThan(blind.songModelResidencyStatistics.loads, blindBefore.loads)
-        XCTAssertEqual(blind.storedSong(id: songs[7].id)?.albumTitle, "Blind", "applied after the load")
+        assertSameSongs(never.songs, trio.loaded.songs, "applied identically")
     }
 }
 

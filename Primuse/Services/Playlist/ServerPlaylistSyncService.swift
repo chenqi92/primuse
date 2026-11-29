@@ -75,9 +75,9 @@ enum ServerPlaylistSyncService {
         // 不在就不落 —— 落下去是把歌单成员换成占位、把镜像歌单删掉。下一轮同步再来。
         // AM-a: 歌曲模型放掉之后对照由目录算,落地走小状态那条路(一模一样的一份什么都不写、不装模型);
         // 小状态此刻落不了(前面排着要模型的突变等)时才占用模型,装好之后对着它重算对照再落。
-        if !library.isReady, !library.appliesSmallStateWithoutTheModel, let songModel {
+        if !library.appliesSmallStateWithoutTheModel, let songModel {
             await songModel.acquire(step: "playlists", sourceID: source.id, reason: "small state cannot be written now")
-            guard !Task.isCancelled, applyFence(), library.isReady else {
+            guard !Task.isCancelled, applyFence(), library.isReady || library.appliesSmallStateWithoutTheModel else {
                 plog("\(context) stage=apply result=skipped reason=library-not-ready")
                 return result
             }
@@ -554,13 +554,8 @@ extension SourcesStore: ServerFavoriteSourcesProviding {}
 
 @MainActor
 protocol ServerFavoriteLibraryManaging: AnyObject {
-    var songs: [Song] { get }
-    /// `songs` 与「喜欢」此刻是不是整座曲库的样子(歌曲模型在内存里)。不是的时候两者都是空的。
     var isLibraryLoaded: Bool { get }
-    /// 歌曲模型不在内存里,而对照与落地都能走曲库目录与小状态那条路(AM-a):对照读目录,「喜欢」的成员在哪个源上
-    /// 由目录答,只动小状态的落地当场做,要 `addSongs` 的照旧排队等模型。
     var reconcilesFavoritesWithoutTheSongModel: Bool { get }
-    /// 曲库排着要模型的突变(落地途中排进去了的话,后面那几步要等模型)。
     var hasQueuedMutations: Bool { get }
     func isLiked(songID: String) -> Bool
     func likedSongIDs(fromSourceID sourceID: String) -> [String]
@@ -573,17 +568,20 @@ protocol ServerFavoriteLibraryManaging: AnyObject {
 }
 
 extension ServerFavoriteLibraryManaging {
+    private var reflectedSongsForDefaultImplementation: [Song] {
+        Mirror(reflecting: self).children.first(where: { $0.label == "songs" })?.value as? [Song] ?? []
+    }
     var isLibraryLoaded: Bool { true }
     var reconcilesFavoritesWithoutTheSongModel: Bool { false }
     var hasQueuedMutations: Bool { false }
     func likedSongIDs(fromSourceID sourceID: String) -> [String] {
-        Array(songs.lazy.filter { $0.sourceID == sourceID && self.isLiked(songID: $0.id) }.map(\.id))
+        reflectedSongsForDefaultImplementation.filter { $0.sourceID == sourceID && isLiked(songID: $0.id) }.map(\.id)
     }
     func admitCollectionOnlySongs(_ incoming: [Song], sourceID: String, indexMaintenance: LibraryMaintenanceDisposition) {}
     func releaseUnreferencedCollectionOnlySongs(sourceID: String) {}
     func favoriteItemMatches(sourceID: String, sourceType: MusicSourceType, wanting requested: Set<String>) -> [String: String] {
         var matches: [String: String] = [:]
-        for song in songs where song.sourceID == sourceID {
+        for song in reflectedSongsForDefaultImplementation where song.sourceID == sourceID {
             if matches.count == requested.count { break }
             guard let itemID = ServerFavoriteWritebackPolicy.songID(
                 fromConnectorPath: song.filePath, sourceType: sourceType
@@ -597,7 +595,7 @@ extension ServerFavoriteLibraryManaging {
 extension MusicLibrary: ServerFavoriteLibraryManaging {
     var isLibraryLoaded: Bool { isReady }
     var reconcilesFavoritesWithoutTheSongModel: Bool {
-        !isReady && appliesSmallStateWithoutTheModel && P2cCatalogAccess.reader(for: self) != nil
+        appliesSmallStateWithoutTheModel && P2cCatalogAccess.reader(for: self) != nil
     }
 }
 

@@ -190,7 +190,7 @@ extension MusicLibrary {
         case .success(let value): read = value
         case .failure(let refusal):
             if hasAuthoritativeCatalog, Self.regroupForceBoundForTesting == nil,
-               let host = catalogHost, !host.mirror.readsAreFrozen {
+               let host = catalogHost {
                 host.flushAuthoritativeWritesSync()
                 if let flushedLookup = host.songLookup(),
                    case .success(let retried) = readRegroupScope(

@@ -832,7 +832,7 @@ extension CarPlaySceneDelegate {
         let library = AppServices.shared.musicLibrary
         // 模型在内存里:「全部艺术家」在目录上取,「专辑艺术家」在内存里挑(C1);不在时两种都从目录取、在主线程外(C2)。
         let mode = ArtistBrowseMode.resolved(UserDefaults.standard.string(forKey: ArtistBrowseMode.storageKey))
-        let catalogArtists = mode == .allArtists && library.isReady
+        let catalogArtists = mode == .allArtists
             ? CarPlayCatalogLists.fromCatalog("artists", library, { try $0.firstArtistsByName(limit: 500) }) : nil
         guard let artists = catalogArtists ?? CarPlayArtistLists.shared.firstByName(mode, in: library) else {
             return CarPlayArtistLists.preparingSections

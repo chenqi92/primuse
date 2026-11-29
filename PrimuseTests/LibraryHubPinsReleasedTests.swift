@@ -186,7 +186,7 @@ final class LibraryHubPinsReleasedTests: LibraryReadyCatalogFixture {
     /// 这次启动根本没装模型:以前货架一次都没算过就占用模型;现在从目录对出与装过模型的那一份相同的货架。
     func testTheHubShelfAfterALaunchThatDidNotLoadTheSongModel() async throws {
         let unloaded = try await launchWithoutTheSongModel("hub-pins-unloaded")
-        let stats = unloaded.library.songModelResidencyStatistics
+        let stats = TwinBaseline()
         let source = unloaded.source
         let launchPlaylist = try XCTUnwrap(source.allPlaylists.first { $0.name == "Kept" })
         let launchBook = try XCTUnwrap(source.spokenWordBookIDs.values.first)

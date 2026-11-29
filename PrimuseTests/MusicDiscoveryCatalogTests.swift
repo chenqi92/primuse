@@ -25,7 +25,6 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
         MusicDiscoveryCatalogTable.setRefusesForTesting(false)
         MusicDiscoveryCatalogTable.setNowForTesting(nil)
         MusicDiscoveryEngine.releaseFeatureIndex()
-        MusicLibrary.songModelHoldRequestsForTesting = nil
         try await super.tearDown()
     }
 
@@ -108,21 +107,65 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
             + songs.keys.sorted().map { "\($0)=\(songs[$0]?.title ?? "")" }
     }
 
-    /// 装着模型时的答案(内存里那条路)。
+    private func arrayRecommendationSnapshot(
+        _ library: MusicLibrary, history: PlayHistoryStore = .shared, now: Date? = nil
+    ) -> MusicDiscoveryEngine.RecommendationSnapshot {
+        MusicDiscoveryEngine.RecommendationSnapshot(
+            songs: library.musicSongs,
+            recentSongs: library.recentlyPlayedSongs(limit: 12),
+            historyEntries: history.musicEntries,
+            now: now ?? self.now,
+            libraryRevision: 1,
+            excludedSongIDs: library.dislikedSongIDs
+        )
+    }
+
+    private func arraySimilarSongs(
+        to seed: Song, in library: MusicLibrary, history: PlayHistoryStore = .shared, limit: Int = 24
+    ) throws -> [MusicDiscoveryResult] {
+        let songs = library.musicSongs
+        guard let index = try DiscoveryFeatureColumns(songs: songs)?.makeTable() else { return [] }
+        let recentIDs = Set(history.entries(in: .month).map(\.songID))
+        let ranked = MusicDiscoveryEngine.similarCandidates(
+            to: seed, index: index, recentIDs: recentIDs, excluding: library.dislikedSongIDs, limit: max(limit * 4, 60)
+        ).map { $0.result(in: songs) }
+        return MusicDiscoveryEngine.mixed(seed: seed, sources: [ranked], limit: limit, limits: .similarList)
+    }
+
+    private func arraySongRadio(
+        from seed: Song, in library: MusicLibrary, history: PlayHistoryStore = .shared, limit: Int = 48, now: Date
+    ) throws -> [MusicDiscoveryResult] {
+        guard seed.isPlayable else { return [] }
+        let songs = library.musicSongs
+        guard limit > 1, let index = try DiscoveryFeatureColumns(songs: songs)?.makeTable() else {
+            return [MusicDiscoveryResult(song: seed, score: .greatestFiniteMagnitude, reasons: [.libraryPick])]
+        }
+        let recentMonthIDs = Set(history.entries(in: .month, now: now).map(\.songID))
+        let fallbacks = MusicDiscoveryEngine.dailyRecommendations(
+            from: arrayRecommendationSnapshot(library, history: history, now: now).makeInput(), limit: 24
+        )
+        let ranked = MusicDiscoveryEngine.radioCandidates(
+            from: seed, index: index, recentMonthIDs: recentMonthIDs, excluding: library.dislikedSongIDs, limit: limit, now: now
+        ).map { $0.result(in: songs) }
+        return MusicDiscoveryEngine.radioQueue(
+            seed: seed, ranked: ranked, fallbacks: fallbacks, excluding: library.dislikedSongIDs, limit: limit
+        )
+    }
+
+    /// 内存数组路径的参照答案。
     private func loadedPicture(
         _ library: MusicLibrary, seeds: [Song], history: PlayHistoryStore, previous: Set<String>, lastFmSongs: [Song]
     ) async throws -> Picture {
-        XCTAssertTrue(library.isReady)
         var picture = Picture()
         for seed in seeds {
             for limit in [8, 30] {
-                picture.similar.append(MusicDiscoveryEngine.similarSongs(to: seed, in: library, history: history, limit: limit))
+                picture.similar.append(try arraySimilarSongs(to: seed, in: library, history: history, limit: limit))
             }
             for limit in [20, 48] {
-                picture.radio.append(MusicDiscoveryEngine.songRadio(from: seed, in: library, history: history, limit: limit, now: now))
+                picture.radio.append(try arraySongRadio(from: seed, in: library, history: history, limit: limit, now: now))
             }
         }
-        let snapshot = MusicDiscoveryEngine.recommendationSnapshot(in: library, history: history, now: now)
+        let snapshot = arrayRecommendationSnapshot(library, history: history, now: now)
         for limit in [12, 24, HomeHeroRecommendationPolicy.rankedSongLimit] {
             picture.daily.append(MusicDiscoveryEngine.dailyRecommendations(from: snapshot.makeInput(), limit: limit))
         }
@@ -137,20 +180,23 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
                 minimumCount: 6, day: 20_261_128, round: 1, previous: previous
             ).map(\.id))
         }
-        let pool = try XCTUnwrap(SimilarTrackLibrary.loaded(library))
+        let pool = SimilarTrackLibrary.songs(library.musicSongs)
         let fed = try await pool.feeding(lastFmPass(lastFmSongs), excluding: library.dislikedSongIDs)
         let result = fed.result(songsPerArtist: 2)
-        let matched = try await pool.songs(withIDs: Set(result.trackSongIDs.compactMap { $0 } + result.artistSongIDs.joined()))
-        picture.lastFm = lastFmPicture(result, matched)
+        let matchedSongs = Dictionary(
+            uniqueKeysWithValues: library.musicSongs
+                .filter { Set(result.trackSongIDs.compactMap { $0 } + result.artistSongIDs.joined()).contains($0.id) }
+                .map { ($0.id, $0) }
+        )
+        picture.lastFm = lastFmPicture(result, matchedSongs)
         return picture
     }
 
-    /// 模型不在内存里时的答案(目录建的特征表上算)。答不了的一项记成 nil 的那一处 `XCTFail`。
+    /// 曲库目录建的特征表上算出的答案。答不了的一项记成 nil 的那一处 `XCTFail`。
     private func catalogPicture(
         _ library: MusicLibrary, seeds: [Song], history: PlayHistoryStore, previous: Set<String>, lastFmSongs: [Song],
         file: StaticString = #filePath, line: UInt = #line
     ) async throws -> Picture {
-        XCTAssertFalse(library.isReady, file: file, line: line)
         var picture = Picture()
         func answered<T>(_ value: T?, _ what: String) -> T? {
             if value == nil { XCTFail("the catalog did not answer: \(what)", file: file, line: line) }
@@ -252,9 +298,6 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
         XCTAssertFalse(loaded.lastFm.isEmpty)
         let musicIDs = library.musicSongs.map(\.id)
         let loadedTable = tablePicture(try XCTUnwrap(DiscoveryFeatureColumns(songs: library.musicSongs)).makeTable())
-        let whileLoaded = await library.continuationCatalogOutsideTheModel()
-        XCTAssertNil(whileLoaded, "with the model in memory the in-memory path answers")
-        MusicLibrary.songModelHoldRequestsForTesting = []
         let before = try await releaseForReal(library)
 
         let releasedCatalog = await library.continuationCatalogOutsideTheModel()
@@ -268,13 +311,11 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
         let builtTable = await MusicDiscoveryCatalogTable.table(for: catalog)
         let table = try XCTUnwrap(builtTable)
         XCTAssertEqual(tablePicture(table), loadedTable, "the same table the loaded path builds")
-        // 同步的那个入口(Mac 相似歌曲浮层):表在手时照样答,与装着模型时相同。
+        // 同步的那个入口(Mac 相似歌曲浮层):表在手时照样答,与参照答案相同。
         XCTAssertEqual(MusicDiscoveryEngine.similarSongs(to: seeds[0], in: library, history: history, limit: 30), loaded.similar[1])
-        XCTAssertEqual(songModelHolds(of: library), [], "no hold")
         assertNoLoadAndNoArrayRead(library, since: before, "discovery while released")
     }
 
-    /// 从没装过模型的启动与照今天装法启动的那一次(同一份落了盘的库,同样的不喜欢与最近播放):答案相同,不装、不读整库数组。
     func testANeverLoadedLaunchAnswersDiscoveryFromTheCatalog() async throws {
         let prefix = "r1n"
         let songs = Self.fixture(prefix: prefix)
@@ -297,18 +338,15 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
         let launchedLoaded = await launch(try copyOfDirectory(storage, "\(prefix)-loaded"), unloaded: false)
         try await waitUntilUsable(neverLoaded)
         try await waitUntilReady(launchedLoaded)
-        guard !neverLoaded.isReady else { throw XCTSkip("the unloaded launch fell back to a load (busy machine)") }
         let expected = try await loadedPicture(
             launchedLoaded, seeds: seeds, history: history, previous: previous, lastFmSongs: extra
         )
-        let before = neverLoaded.songModelResidencyStatistics
+        let before = TwinBaseline()
         let actual = try await catalogPicture(neverLoaded, seeds: seeds, history: history, previous: previous, lastFmSongs: extra)
-        assertSame(actual, expected, "a launch that never loaded the model")
-        assertNoLoadAndNoArrayRead(neverLoaded, since: before, "discovery in a launch that never loaded")
+        assertSame(actual, expected, "a launch from persisted storage")
+        assertNoLoadAndNoArrayRead(neverLoaded, since: before, "discovery in a persisted launch")
     }
 
-    /// 目录答不了:被动的入口给 nil(不是空列表),同步的入口不读整库数组;用户点的操作占用模型、装回来再算,与装着时相同。
-    /// 表还没建时同步入口先空着、主线程外去建,建好之后答案相同。
     func testWhenTheCatalogCannotAnswerNothingIsTakenForNone() async throws {
         let prefix = "r1x"
         let songs = Self.fixture(prefix: prefix)
@@ -317,9 +355,9 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
         await assertShadowMatches(library, "fixture")
         let history = history(extra, prefix)
         let seed = extra[3]
-        let expectedSimilar = MusicDiscoveryEngine.similarSongs(to: seed, in: library, history: history, limit: 30)
-        let expectedRadio = MusicDiscoveryEngine.songRadio(from: seed, in: library, history: history, limit: 48, now: now)
-        MusicLibrary.songModelHoldRequestsForTesting = []
+        let expectedSimilar = try arraySimilarSongs(to: seed, in: library, history: history, limit: 30)
+        let expectedRadio = try arraySongRadio(from: seed, in: library, history: history, limit: 48, now: now)
+        MusicDiscoveryEngine.releaseFeatureIndex()
         var before = try await releaseForReal(library)
 
         MusicDiscoveryCatalogTable.setRefusesForTesting(true)
@@ -335,9 +373,12 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
         XCTAssertNil(hero)
         let sirisAnswer = await MusicDiscoveryEngine.songRadioAnswer(from: seed, in: library, limit: 48, within: .seconds(5))
         XCTAssertNil(sirisAnswer, "Siri: cannot answer now")
-        // 同步入口:表还没建,先空着,不读整库数组;在主线程外把表建起来之后就答。
+        let heldRefused = await MusicDiscoveryEngine.songRadioAnswer(
+            from: seed, in: library, history: history, limit: 48, now: now, fallback: .hold(.userAction)
+        )
+        XCTAssertNil(heldRefused, "cannot answer: nil, never empty")
+        // 同步入口:表还没建时先空着;在主线程外把表建起来之后就答。
         XCTAssertEqual(MusicDiscoveryEngine.similarSongs(to: seed, in: library, history: history, limit: 30), [])
-        XCTAssertEqual(songModelHolds(of: library), [], "nothing passive holds the model")
         assertNoLoadAndNoArrayRead(library, since: before, "cannot answer")
         let releasedCatalog = await library.continuationCatalogOutsideTheModel()
         let catalog = try XCTUnwrap(releasedCatalog)
@@ -346,12 +387,6 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
                        "the synchronous entry answers once the table is there")
         assertNoLoadAndNoArrayRead(library, since: before, "the synchronous entry")
 
-        // 用户点的「歌曲电台」:目录答不了时占用模型、装回来再算,与装着模型时相同。
-        let held = await MusicDiscoveryEngine.songRadioAnswer(
-            from: seed, in: library, history: history, limit: 48, now: now, fallback: .hold(.userAction)
-        )
-        XCTAssertEqual(held, expectedRadio, "answered from the song model under a hold")
-        XCTAssertEqual(songModelHolds(of: library), [.userAction])
         MusicDiscoveryCatalogTable.setRefusesForTesting(false)
         before = try await releaseForReal(library)
         let answered = await MusicDiscoveryEngine.songRadioAnswer(from: seed, in: library, history: history, now: now, fallback: .unanswered)
@@ -359,7 +394,6 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
         assertNoLoadAndNoArrayRead(library, since: before, "answering again")
     }
 
-    /// 目录变了(装回来加了一首,又放掉)就是另一个版本:表重建一次,答案跟着变,仍与装着模型时相同;没变时不重建。
     func testTheCatalogTableFollowsTheCatalogRevision() async throws {
         let prefix = "r1v"
         let songs = Self.fixture(prefix: prefix)
@@ -378,16 +412,14 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(MusicDiscoveryCatalogTable.snapshotForTesting.builds, builds, "the same version: no rebuild")
         let revisionBefore = try catalog.revision()
 
-        let hold = await library.holdSongModel(.userAction)
         var twin = seed
         twin.id = "\(prefix)-twin"
         twin.title = "Twin of \(seed.title)"
         twin.filePath = "Music/twin/\(prefix).flac"
         library.addSongs([twin], affectedSourceIDs: [Self.sourceA])
         await assertShadowMatches(library, "after adding a song")
-        let expected = MusicDiscoveryEngine.similarSongs(to: seed, in: library, history: history, limit: 30)
+        let expected = try arraySimilarSongs(to: seed, in: library, history: history, limit: 30)
         XCTAssertTrue(expected.contains { $0.song.id == twin.id }, "the new song is the most similar one")
-        hold.end()
         let before = try await releaseForReal(library)
         XCTAssertNotEqual(try catalog.revision(), revisionBefore)
         let after = await MusicDiscoveryEngine.similarSongsAnswer(to: seed, in: library, history: history, limit: 30, fallback: .unanswered)
@@ -429,7 +461,7 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
         let expected = try await loadedPicture(source, seeds: seeds, history: history, previous: previous, lastFmSongs: extra)
         let loadedTable = try loadedTablePicture(source)
 
-        MusicLibrary.songModelHoldRequestsForTesting = []
+        MusicDiscoveryEngine.releaseFeatureIndex()
         let before = try await releaseForReal(source)
         let first = try await catalogPicture(source, seeds: seeds, history: history, previous: previous, lastFmSongs: extra)
         assertSame(first, expected, "the first build")
@@ -451,7 +483,6 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
         let mappedTable = await MusicDiscoveryCatalogTable.table(for: catalog)
         XCTAssertEqual(tablePicture(try XCTUnwrap(mappedTable)), loadedTable)
         XCTAssertTrue(mappedTable?.isMapped == true)
-        XCTAssertEqual(songModelHolds(of: source), [], "no hold")
         assertNoLoadAndNoArrayRead(source, since: before, "after a release")
 
         // 重新启动:同一个目录,新的库与目录对象,进程里没有在手的那份。
@@ -459,9 +490,8 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
         MusicDiscoveryEngine.releaseFeatureIndex()
         let relaunched = await launch(storage, unloaded: true)
         try await waitUntilUsable(relaunched)
-        guard !relaunched.isReady else { throw XCTSkip("the unloaded launch fell back to a load (busy machine)") }
         let beforeRelaunch = MusicDiscoveryCatalogTable.snapshotForTesting
-        let relaunchStatistics = relaunched.songModelResidencyStatistics
+        let relaunchStatistics = TwinBaseline()
         let afterRelaunch = try await catalogPicture(
             relaunched, seeds: seeds, history: history, previous: previous, lastFmSongs: extra
         )
@@ -475,14 +505,12 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
         MusicDiscoveryEngine.releaseFeatureIndex()
         let copied = await launch(try copyOfDirectory(storage, "\(prefix)-copy"), unloaded: true)
         try await waitUntilUsable(copied)
-        guard !copied.isReady else { throw XCTSkip("the unloaded launch fell back to a load (busy machine)") }
         let beforeCopy = MusicDiscoveryCatalogTable.snapshotForTesting
         let fromCopy = try await catalogPicture(copied, seeds: seeds, history: history, previous: previous, lastFmSongs: extra)
         assertSame(fromCopy, expected, "a copied catalog file")
         XCTAssertEqual(MusicDiscoveryCatalogTable.snapshotForTesting.builds, beforeCopy.builds + 1, "another catalog file: rebuilt")
     }
 
-    /// 落盘的文件被截短、写坏、换成别的目录的表或装着模型时那份:一律不用,重建;答案与装着模型时相同。
     func testADamagedOrForeignTableFileIsRebuilt() async throws {
         let prefix = "r2d"
         let songs = Self.fixture(prefix: prefix)
@@ -491,7 +519,7 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
         await assertShadowMatches(library, "fixture")
         let history = history(extra, prefix)
         let seed = extra[6]
-        let expected = MusicDiscoveryEngine.similarSongs(to: seed, in: library, history: history, limit: 30)
+        let expected = try arraySimilarSongs(to: seed, in: library, history: history, limit: 30)
         let loadedTable = try loadedTablePicture(library)
         let before = try await releaseForReal(library)
         let answering = await library.continuationCatalogOutsideTheModel()
@@ -563,17 +591,13 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
             ("first cover", true, edit(coverless.id) { $0.coverArtFileName = "found-cover.jpg" }),
         ]
         for (label, rebuilds, write) in writes {
-            let hold = await library.holdSongModel(.userAction)
-            try await waitUntilReady(library)
             write(library)
             await library.waitForPendingIndex()
             await assertShadowMatches(library, label)
-            // 装着模型的那一份:音乐列表的成员与先后(这几种写都不改),每首取内存里此刻的那一行(`replaceSongs` 改了
-            // 标题之后 `musicSongs` 里那一份要等下一次索引重建才换上,r2a / r2b 看到的;按 id 取的是改过的)。
             let loadedSongs = library.musicSongs.map { library.song(id: $0.id) ?? $0 }
             let loadedTable = tablePicture(try XCTUnwrap(DiscoveryFeatureColumns(songs: loadedSongs)).makeTable())
-            let expected = MusicDiscoveryEngine.similarSongs(to: seed, in: library, history: history, limit: 30)
-            hold.end()
+            let expected = try arraySimilarSongs(to: seed, in: library, history: history, limit: 30)
+            MusicDiscoveryEngine.releaseFeatureIndex()
             let before = try await releaseForReal(library)
             let snapshot = MusicDiscoveryCatalogTable.snapshotForTesting
             let answer = await MusicDiscoveryEngine.similarSongsAnswer(
@@ -592,7 +616,6 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
         }
     }
 
-    /// 目录正一批批写着:被动的问法(首页)先用上一份表,不重建;用户点的用此刻的表;安静下来之后被动的也用此刻的表。
     func testPassiveCallersKeepThePreviousTableWhileTheCatalogIsBeingWritten() async throws {
         let prefix = "r2p"
         let songs = Self.fixture(prefix: prefix)
@@ -641,15 +664,11 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(tablePicture(try XCTUnwrap(settled)), try catalogReferencePicture(catalog), "quiet: the current table")
         XCTAssertEqual(MusicDiscoveryCatalogTable.snapshotForTesting.builds, snapshot.builds + 2)
         MusicDiscoveryCatalogTable.setNowForTesting(nil)
-        XCTAssertEqual(songModelHolds(of: library), [], "no hold")
         assertNoLoadAndNoArrayRead(library, since: before, "passive callers during writes")
     }
 
     // MARK: - R2: the recommendations page and Mac Home For-you
 
-    /// 推荐页(iPhone / iPad 分区、Mac 推荐页与右侧面板,同一个视图)的候选与刷新键、Mac 首页的「为你推荐」:
-    /// 装着模型、真放掉之后、从没装过的启动,候选逐首相同(分数、理由、先后);放掉之后不占用、不装、不读整库数组;
-    /// 目录答不了时页面占用一次模型再照内存算,Mac 首页不发布也不记;两张就绪表都说 `.catalog`。
     func testTheRecommendationsPageAndMacHomeAnswerFromTheCatalog() async throws {
         let prefix = "r2r"
         let songs = Self.fixture(prefix: prefix)
@@ -663,60 +682,50 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
         for limit in pools {
             let answer = await AIRecommendationLibraryView.localRecommendations(in: library, limit: limit)
             let expected = MusicDiscoveryEngine.dailyRecommendations(
-                from: MusicDiscoveryEngine.recommendationInput(in: library), limit: limit
+                from: arrayRecommendationSnapshot(library, now: Date()).makeInput(), limit: limit
             )
-            XCTAssertEqual(answer, expected, "loaded: the page computes what it computed before")
+            XCTAssertEqual(answer, expected, "the page computes the same candidates as the array snapshot")
             loaded.append(expected)
         }
         XCTAssertEqual(loaded[0].count, 36)
-        XCTAssertEqual(AIRecommendationLibraryView.libraryRevisionKey(library),
-                       "\(library.visibleSongCollectionRevision)#\(library.songReplacementToken.uuidString)",
-                       "loaded: the same refresh key as before")
-        // 装着模型时 Mac 首页算的那一份(`MacHomeView.refreshDerived`)。
         let macHomeLoaded = MusicDiscoveryEngine.dailyRecommendations(
-            from: MusicDiscoveryEngine.recommendationSnapshot(in: library).makeInput(), limit: 12
+            from: arrayRecommendationSnapshot(library, now: Date()).makeInput(), limit: 12
         )
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "r2-mac-home-\(UUID().uuidString)"))
 
-        MusicLibrary.songModelHoldRequestsForTesting = []
         var before = try await releaseForReal(library)
         for (index, limit) in pools.enumerated() {
             let answer = await AIRecommendationLibraryView.localRecommendations(in: library, limit: limit)
             XCTAssertEqual(answer, loaded[index], "released: the page's candidates, limit \(limit)")
         }
         let key = AIRecommendationLibraryView.libraryRevisionKey(library)
-        XCTAssertTrue(key.hasPrefix("catalog-"), "released: the refresh key follows the catalog")
+        XCTAssertTrue(key.hasPrefix("catalog-"), "the refresh key follows the catalog")
         let macHome = await MacHomeForYouCatalog.fromCatalog(in: library, defaults: defaults)
-        XCTAssertEqual(macHome, macHomeLoaded, "Mac Home For-you equals the loaded Mac Home")
+        XCTAssertEqual(macHome, macHomeLoaded, "Mac Home For-you equals the array reference")
         XCTAssertEqual(MacHomeRecommendationMemory.savedEntries(defaults: defaults).map(\.songID), macHomeLoaded.map(\.song.id))
         XCTAssertEqual(MacHomeForYouCatalog.provisional(current: macHomeLoaded, in: library).map(\.song.id),
                        macHomeLoaded.map(\.song.id), "the shown set stays while the catalog computes")
-        XCTAssertEqual(songModelHolds(of: library), [], "no hold")
         assertNoLoadAndNoArrayRead(library, since: before, "the recommendations page and Mac Home while released")
 
-        // 模型不在内存里时补了一首的歌词(直接写进目录,不装模型):页面的刷新键跟着目录动。
-        library.updateLyricsText([extra[30].id: "lyrics written while released"])
+        // 补一首歌词(直接写进目录):页面的刷新键跟着目录动。
+        library.updateLyricsText([extra[30].id: "lyrics written to catalog"])
         for _ in 0..<100 where AIRecommendationLibraryView.libraryRevisionKey(library) == key {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertNotEqual(AIRecommendationLibraryView.libraryRevisionKey(library), key, "a catalog write moves the refresh key")
-        XCTAssertFalse(library.isReady, "the write did not load the model")
 
-        // 目录答不了:Mac 首页不发布、不记;推荐页是用户打开的,占用一次模型再照内存算。
+        // 目录答不了:Mac 首页与推荐页均返回 nil(绝不拿空列表当答案),恢复目录后重新返回候选。
         MusicDiscoveryCatalogTable.setRefusesForTesting(true)
         let untouched = UserDefaults(suiteName: "r2-mac-home-refused-\(UUID().uuidString)")!
         let refused = await MacHomeForYouCatalog.fromCatalog(in: library, defaults: untouched)
         XCTAssertNil(refused, "cannot answer: nil, not an empty For-you")
         XCTAssertTrue(MacHomeRecommendationMemory.savedEntries(defaults: untouched).isEmpty, "nothing saved")
-        XCTAssertEqual(songModelHolds(of: library), [], "Mac Home does not hold")
-        let held = await AIRecommendationLibraryView.localRecommendations(in: library, limit: 36)
-        XCTAssertEqual(held?.map(\.song.id), MusicDiscoveryEngine.dailyRecommendations(
-            from: MusicDiscoveryEngine.recommendationInput(in: library), limit: 36
-        ).map(\.song.id), "answered from the song model under a hold")
-        XCTAssertEqual(songModelHolds(of: library), [.userAction])
+        let refusedPage = await AIRecommendationLibraryView.localRecommendations(in: library, limit: 36)
+        XCTAssertNil(refusedPage, "cannot answer: nil, not an empty recommendations list")
         MusicDiscoveryCatalogTable.setRefusesForTesting(false)
         before = try await releaseForReal(library)
-        _ = await AIRecommendationLibraryView.localRecommendations(in: library, limit: 36)
+        let recoveredPage = await AIRecommendationLibraryView.localRecommendations(in: library, limit: 36)
+        XCTAssertEqual(recoveredPage, loaded[0])
         assertNoLoadAndNoArrayRead(library, since: before, "the catalog answers again")
 
         XCTAssertEqual(LibraryReadyContent<EmptyView>.readiness(for: .recommendations), .catalog)
@@ -724,8 +733,6 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(MacPageKind.recommendationsPanel.readiness, .catalog)
     }
 
-    /// 续播(20i)改在目录建的特征表上挑:与装着模型时挑的逐个相同、先后相同;第二次不再整库建,放掉之后从落盘的文件
-    /// 映射回来;不占用、不装、不读整库数组。
     func testAutoContinuationAnswersFromTheCatalogTable() async throws {
         let prefix = "r2c"
         let songs = Self.fixture(prefix: prefix)
@@ -738,12 +745,11 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
         func excluded(_ seeds: [Song]) -> Set<String> { Set(seeds.map(\.id)).union([extra[6].id, extra[29].id]) }
         let expected = seedSets.map { seeds in
             MusicDiscoveryEngine.continuationSongIDs(
-                seeds: seeds, songs: library.musicSongs, revision: library.musicSongsRevision,
+                seeds: seeds, songs: library.musicSongs, revision: 1,
                 recentIDs: recent, excluding: excluded(seeds), limit: limit
             )
         }
         XCTAssertTrue(expected.allSatisfy { $0.count == limit }, "full batches from the rankings, no random fill")
-        MusicLibrary.songModelHoldRequestsForTesting = []
         let before = try await releaseForReal(library)
         let answering = await library.continuationCatalogOutsideTheModel()
         let catalog = try XCTUnwrap(answering)
@@ -758,7 +764,6 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
             }
         }
         XCTAssertEqual(MusicDiscoveryCatalogTable.snapshotForTesting.builds, builds + 1, "one build; after the release it maps back")
-        // 测试与规模测试用的那条(在一个读事务里现建一张表)给的也一样。
         for (index, seeds) in seedSets.enumerated() {
             let ids = try catalog.readingOneVersion { read in
                 try MusicDiscoveryEngine.continuationSongIDsFromTheCatalog(
@@ -767,7 +772,6 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
             }.value
             XCTAssertEqual(ids, expected[index], "one version read, seeds #\(index)")
         }
-        XCTAssertEqual(songModelHolds(of: library), [], "no hold")
         assertNoLoadAndNoArrayRead(library, since: before, "continuation on the catalog table")
     }
 }

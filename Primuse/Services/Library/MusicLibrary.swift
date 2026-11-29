@@ -89,29 +89,24 @@ fileprivate func sharesStorage<Element>(_ lhs: [Element], _ rhs: [Element]) -> B
     }
 }
 
-final class LibraryArrayReference<Element: Sendable>: @unchecked Sendable {
-    let value: [Element]
-
-    init(_ value: [Element] = []) {
-        self.value = value
-    }
-}
-
 @MainActor
 @Observable
 final class LibrarySourceSongListState {
     @ObservationIgnored private let resolveSongs: () -> [Song]
+    // crash-pattern: allow song-id-collection-property 单次替换通知里的变动歌曲 id
     @ObservationIgnored private(set) var replacedSongIDs: Set<String> = []
     private(set) var version = SongListSnapshotVersion(collectionRevision: 0, replacementToken: UUID())
     private(set) var sortInvalidationRevision: UInt64 = 0
 
+    init(resolveSongs: @escaping () -> [Song]) {
+        self.resolveSongs = resolveSongs
+    }
+}
+
+extension LibrarySourceSongListState {
     var songs: [Song] {
         _ = version
         return resolveSongs()
-    }
-
-    init(resolveSongs: @escaping () -> [Song]) {
-        self.resolveSongs = resolveSongs
     }
 
     func publish(replacedIDs: Set<String>?, invalidatesSort: Bool = false) {
@@ -121,69 +116,6 @@ final class LibrarySourceSongListState {
             replacementToken: UUID()
         )
         if invalidatesSort { sortInvalidationRevision &+= 1 }
-    }
-}
-
-/// Releasing a 10K+ value-type array can recursively release tens of thousands
-/// of strings and nested values. ARC normally performs that work on whichever
-/// thread swaps the final reference; for observable library publications that
-/// is the main actor. During process suspension/termination this used enough of
-/// UIKit's five-second watchdog window to trigger 0x8BADF00D.
-///
-/// Keep small arrays synchronous, but hand the final ownership of large,
-/// immutable snapshots to a serial utility queue. The serial queue bounds the
-/// amount of simultaneous ARC work and preserves value lifetime safely because
-/// every element is Sendable and the wrapper never mutates its array.
-enum LibraryArrayReclaimer {
-    private static let asynchronousReleaseThreshold = 512
-    private static let queue = DispatchQueue(
-        label: "com.welape.primuse.library-array-reclaimer",
-        qos: .utility,
-        autoreleaseFrequency: .workItem
-    )
-
-    static func release<Element: Sendable>(_ reference: LibraryArrayReference<Element>) {
-        guard reference.value.count >= asynchronousReleaseThreshold else { return }
-        queue.async {
-            withExtendedLifetime(reference) {}
-        }
-    }
-
-    /// Same contract for a holder that owns several displaced containers at
-    /// once (the derived-index lookups). `approximateElementCount` keeps the
-    /// 512-element threshold: small libraries stay synchronous and therefore
-    /// deterministic.
-    static func release<Holder: AnyObject & Sendable>(
-        holder: Holder,
-        approximateElementCount: Int
-    ) {
-        guard approximateElementCount >= asynchronousReleaseThreshold else { return }
-        queue.async {
-            withExtendedLifetime(holder) {}
-        }
-    }
-
-    /// 排在已经交来的释放之后执行(放掉歌曲模型之后量占用、规模夹具量放掉的内存之前等它们做完)。
-    static func afterPendingReleases(_ body: @escaping @Sendable () -> Void) {
-        queue.async(execute: body)
-    }
-}
-
-/// Ownership handle for the lookup dictionaries one derived-index apply
-/// displaces. Retaining them here before the new ones are stored turns the
-/// dozen assignments into plain pointer writes: the recursive teardown of the
-/// previous 10K-entry dictionaries (tens of thousands of String/Song releases)
-/// then happens on the reclaimer's utility queue instead of the main actor,
-/// which is where it used to show up as a scroll hitch.
-///
-/// Every displaced container is a dictionary of Sendable values, so the holder
-/// is checked-`Sendable`: immutable storage of `any Sendable`, never exposed
-/// again, which is all the deferred release needs.
-private final class DisplacedLibraryLookups: Sendable {
-    private let retained: [any Sendable]
-
-    init(_ retained: [any Sendable]) {
-        self.retained = retained
     }
 }
 
@@ -207,7 +139,6 @@ final class CoalescedLibraryCacheWriter {
         let displaced = pending
         pending = operation
         if let displaced {
-            LibraryArrayReclaimer.release(holder: DisplacedLibraryLookups([displaced]), approximateElementCount: 512)
         }
         guard task == nil else { return }
         task = Task { [weak self] in
@@ -220,13 +151,6 @@ final class CoalescedLibraryCacheWriter {
     }
 
     func flush() async { await task?.value }
-}
-
-private actor LibraryCacheEncodingGate {
-    static let shared = LibraryCacheEncodingGate()
-    func write(_ operation: @Sendable () -> Void) {
-        autoreleasepool { operation() }
-    }
 }
 
 enum DeferredLibrarySnapshotWork {
@@ -585,6 +509,7 @@ struct LibraryIndexedSearchOutput: Sendable {
 }
 
 struct LibrarySearchSongSnapshot: Sendable {
+    // crash-pattern: allow library-array-property 搜索快照兼容载体(权威目录路径传空数组)
     let songs: [Song]
     let sourceTypes: [String: MusicSourceType]
     let lookup: (@Sendable (String) -> Song?)?
@@ -727,6 +652,7 @@ actor LibrarySearchIndex {
     var isPreparing = false
 
     private struct PendingFullPreparation {
+        // crash-pattern: allow library-array-property 兼容全量构建请求的输入缓冲
         let songs: [Song]
         let generation: Int
         let sourceTypes: [String: MusicSourceType]
@@ -739,6 +665,7 @@ actor LibrarySearchIndex {
     }
 
     private struct PendingSearchDelta {
+        // crash-pattern: allow library-array-property 搜索索引单批增量写入缓冲
         var upserts: [String: Song] = [:]
         var sourceTypes: [String: MusicSourceType] = [:]
         var mutations = IncrementalLibrarySearchMutationState()
@@ -2426,7 +2353,9 @@ struct AlbumFlowNeighbors: Equatable {
 
 enum MusicDiscoveryEngine {
     struct RecommendationSnapshot: Sendable {
+        // crash-pattern: allow library-array-property 有界推荐计算输入快照
         let songs: [Song]
+        // crash-pattern: allow library-array-property 最近播放种子快照(上限 100)
         let recentSongs: [Song]
         let historyEntries: [PlayHistoryStore.Entry]
         let now: Date
@@ -2434,6 +2363,7 @@ enum MusicDiscoveryEngine {
         /// lets the feature index be reused until the song list changes.
         var libraryRevision: UInt64? = nil
         /// Songs the listener disliked (#193): never recommended, never a seed.
+        // crash-pattern: allow song-id-collection-property 推荐排除集合(不喜欢与最近播放)
         var excludedSongIDs: Set<String> = []
 
         /// 做法在 `makeInput(rows:)`(歌曲模型不在内存里时种子在目录建的特征表里认)。
@@ -2445,6 +2375,7 @@ enum MusicDiscoveryEngine {
     struct RecommendationInput: Sendable {
         /// Candidate songs. Songs that are not playable are skipped by the
         /// engine, so the library's list can be passed without filtering.
+        // crash-pattern: allow library-array-property 纯推荐评分有界输入切片
         let songs: [Song]
         let recentWeekIDs: Set<String>
         let recentMonthIDs: Set<String>
@@ -2454,6 +2385,7 @@ enum MusicDiscoveryEngine {
         var libraryRevision: UInt64? = nil
         /// Never recommended (#193). The feature index stays shared with the
         /// rest of the library, so these are skipped while scoring instead.
+        // crash-pattern: allow song-id-collection-property 纯推荐评分排除集合
         var excludedSongIDs: Set<String> = []
     }
 
@@ -2464,14 +2396,12 @@ enum MusicDiscoveryEngine {
         history: PlayHistoryStore = .shared,
         limit: Int = 24
     ) -> [MusicDiscoveryResult] {
-        // 歌曲模型不在内存里:不读整库数组,目录建的特征表在手时照样算(`similarSongsNow`),不在手时空着、主线程外去建。
-        guard library.isReady else { return similarSongsNow(to: seed, in: library, history: history, limit: limit) ?? [] }
+        if let catalogResults = similarSongsNow(to: seed, in: library, history: history, limit: limit) {
+            return catalogResults
+        }
         let recentIDs = Set(history.entries(in: .month).map(\.songID))
-        // Music only: spoken word is never suggested as "similar".
-        let songs = library.musicSongs
+        let songs = library.catalogScopedSongs(.visibleMusic)
         let index = featureIndex(for: songs, revision: library.musicSongsRevision)
-        // 同专辑、同艺人的分数远高于其余,直接取前几十首就是把种子那张专辑列一遍;
-        // 多取一些,再按专辑、艺人限量。
         let ranked = similarSongs(
             to: seed,
             songs: songs,
@@ -2596,9 +2526,8 @@ enum MusicDiscoveryEngine {
         history: PlayHistoryStore = .shared,
         now: Date = Date()
     ) -> RecommendationSnapshot {
-        // Music only: books neither get recommended nor seed recommendations.
         RecommendationSnapshot(
-            songs: library.musicSongs,
+            songs: library.catalogScopedSongs(.visibleMusic),
             recentSongs: library.recentlyPlayedSongs(limit: 12),
             historyEntries: history.musicEntries,
             now: now,
@@ -2749,11 +2678,20 @@ enum MusicDiscoveryEngine {
         now: Date = Date()
     ) -> [MusicDiscoveryResult] {
         guard seed.isPlayable else { return [] }
-        let songs = library.musicSongs
+        if let catalog = library.discoveryCatalogNow,
+           let table = MusicDiscoveryCatalogTable.cachedTable(for: catalog) {
+            let snapshot = catalogRecommendationSnapshot(in: library, history: history, now: now)
+            let recentMonthIDs = Set(history.entries(in: .month, now: now).map(\.songID))
+            if let results = try? MusicDiscoveryCatalogPass(table: table, catalog: catalog).songRadio(
+                from: seed, snapshot: snapshot, recentMonthIDs: recentMonthIDs,
+                excluding: library.dislikedSongIDs, limit: limit
+            ) {
+                return results
+            }
+        }
+        let songs = library.catalogScopedSongs(.visibleMusic)
         let index = featureIndex(for: songs, revision: library.musicSongsRevision)
         let recentMonthIDs = Set(history.entries(in: .month, now: now).map(\.songID))
-        // Fallback recommendations don't depend on the moving cursor, so build
-        // them once and just skip already-used songs as the queue grows.
         let fallbacks = dailyRecommendations(in: library, history: history, limit: 24, now: now)
         return songRadio(
             from: seed,
@@ -3391,156 +3329,75 @@ final class LibraryArtworkLookupToken {
     fileprivate(set) var revision = 0
 }
 
-/// See `MusicLibrary.visibleSongLookup()`.
-struct VisibleSongLookup: Sendable {
-    fileprivate let indexByID: [String: Int]
-    fileprivate let songs: [Song]
-
-    func song(id: String) -> Song? {
-        guard let index = indexByID[id], songs.indices.contains(index) else { return nil }
-        let song = songs[index]
-        return song.id == id ? song : nil
-    }
-
-    func songs(inLibraryOrder ids: Set<String>) -> [Song] {
-        guard !ids.isEmpty else { return [] }
-        // The scan preserves duplicate rows in legacy libraries and avoids sorting a dense selection.
-        guard indexByID.count == songs.count, ids.count <= songs.count / 8 else {
-            return songs.filter { ids.contains($0.id) }
-        }
-        let offsets = ids.compactMap { id -> Int? in
-            guard let index = indexByID[id], songs.indices.contains(index), songs[index].id == id else { return nil }
-            return index
-        }
-        return offsets.sorted().map { songs[$0] }
-    }
-
-    func contains(id: String, playableOnly: Bool) -> Bool {
-        guard let index = indexByID[id], songs.indices.contains(index),
-              songs[index].id == id else { return false }
-        return !playableOnly || songs[index].isPlayable
-    }
-
-    func playableSongs(forIDs ids: Set<String>) -> [Song] {
-        guard !ids.isEmpty else { return [] }
-        if indexByID.count == songs.count {
-            return ids.compactMap { id in
-                guard let match = song(id: id), match.isPlayable else { return nil }
-                return match
-            }
-        }
-        // Legacy snapshots can contain duplicate IDs. Queue restoration uses the first playable occurrence.
-        var needed = ids
-        var matches: [Song] = []
-        for song in songs where needed.contains(song.id) && song.isPlayable {
-            matches.append(song)
-            needed.remove(song.id)
-            if needed.isEmpty { break }
-        }
-        return matches
-    }
-
-    /// 逐首看一遍; 随机播放统计各首的服务器播放次数用, 不登记对曲库的观察。
-    func forEachSong(_ body: (Song) -> Void) {
-        for song in songs { body(song) }
-    }
-}
-
 @MainActor
 @Observable
 final class MusicLibrary {
     @ObservationIgnored private var memoryPressureObservation: LibraryMemoryPressureObservation?
     @ObservationIgnored private var songMutationGeneration: UInt64 = 0
-    private var songsReference = LibraryArrayReference<Song>()
-
-    private var albumsReference = LibraryArrayReference<Album>()
-    private var artistsReference = LibraryArrayReference<Artist>()
     var artistNameConfiguration: ArtistNameConfiguration
-    /// 按文件 ID 寻址的网盘(Google Drive、OneDrive、123…)的歌曲父目录。它们的
-    /// `filePath` 是文件 ID, 推不出目录, 专辑艺术家推断原先只能把整个源当成
-    /// 没有目录; 父目录来自扫描同步索引, 由 `ScanService` 送进来。
     @ObservationIgnored var albumArtistFolders: AlbumArtistFolderIndex = .empty
-    /// 按「原始艺术家字段 + 源给的艺术家数组」记住解析出来的显示名。列表每一行都要
-    /// 问一次 `artistDisplayName(for:)`,而解析要折叠整套分隔符/保护名再逐字比对,
-    /// Mac 端一次窗口跳变重建几十行时就是明显的掉帧 (#156)。同一串字段的结果只跟
-    /// 命名配置有关,所以配置一换就整个清掉。
-    @ObservationIgnored
     private var artistDisplayNameCache: [ArtistDisplayNameCacheKey: ArtistDisplayNameCacheEntry] = [:]
-    /// Backing storage that includes soft-deleted entries. UI-facing
-    /// `playlists` filters this down.
     var allPlaylists: [Playlist] = [] {
-        // 成员表每问一次都要看置顶(#412), 按歌单 id 另存一份, 不必每次扫一遍全部歌单。
         didSet { pinnedSongIDsByPlaylist = Self.pinnedSongIndex(allPlaylists) }
     }
+    // crash-pattern: allow song-id-collection-property 用户手动置顶的歌单成员索引
     @ObservationIgnored private var pinnedSongIDsByPlaylist: [String: [String]] = [:]
     var artworkOverridesByOwner: [String: LibraryArtworkOverride] = [:]
-    var libraryReviewsBySubject: [String: LibraryReview] = [:]
-    /// 专辑 / 艺人简介(含删除留下的墓碑),按记录 id 存。
+    var libraryReviewsBySubject: [String: LibraryReview] = [:] {
+        didSet { libraryReviewCloudKeyMap = nil }
+    }
     private var libraryInsightRecordsByID: [String: LibraryInsightRecord] = [:]
     private var generatedChaptersByID: [String: SpokenChapterRecord] = [:]
     private(set) var generatedChaptersRevision = 0
     @ObservationIgnored private var didMigrateLegacyArtistIdentities = false
-    @ObservationIgnored
     var automaticArtistArtworkCatalogsBySource: [String: SourceArtistArtworkCatalog] = [:]
     @ObservationIgnored var automaticArtistArtworkCatalogRevision: UInt64 = 0
-    /// Lightweight invalidation token for album, artist, and playlist artwork surfaces.
-    /// It is intentionally separate from song and playlist collection
-    /// revisions so choosing a cover does not rebuild unrelated lists.
     private(set) var artworkOverrideRevision: Int = 0
     var libraryReviewRevision: Int = 0
     private(set) var libraryInsightRevision: Int = 0
     var mirrorPlaylistSuppressions: [String: MirrorPlaylistSuppression] = [:]
+    // crash-pattern: allow song-id-collection-property 停用源隐藏的歌单 id 缓存(规模为歌单数)
     @ObservationIgnored private var disabledSourcePlaylistCache: (
-        songs: UInt64, membership: UInt64, sources: Set<String>, hiddenIDs: Set<String>
+        sources: Set<String>,
+        playlists: Int,
+        membership: UInt64,
+        songs: UInt64,
+        ids: Set<String>
     )?
-    /// 智能歌单 ── 跟普通 playlist 共用 soft-delete + snapshot 持久化模型。
-    /// 只存定义 (规则 / 排序 / 上限), 不缓存匹配结果 ── 每次 query 实时算,
-    /// 避免不同设备 PlayHistoryStore 不一致导致显示错位。
     private(set) var allSmartPlaylists: [SmartPlaylist] = []
+    // crash-pattern: allow song-id-collection-property 用户歌单成员持久化模型
     var playlistSongIDs: [String: [String]] = [:] {
         didSet {
             playlistMembershipRevision &+= 1
+            likedSongIDLookup = nil
+            dislikedSongIDLookup = nil
+            likedPodcastIDsOutsideTheModelMemo = nil
             refreshShuffleLinkMembers()
         }
     }
-    /// `playlistSongIDs` 每改一次就加一。`isLiked(songID:)` 靶着它决定要不要重建
-    /// 「我喜欢」的 Set —— 曲目表本身是有序数组 (顺序要保住),但列表每行都要判一次
-    /// 喜欢没喜欢,按数组 `contains` 走是 O(喜欢数) 的线性扫描 (#156)。
     @ObservationIgnored private(set) var playlistMembershipRevision: UInt64 = 0
+    // crash-pattern: allow song-id-collection-property 我喜欢歌单成员集合缓存
     @ObservationIgnored private var likedSongIDLookup: (revision: UInt64, ids: Set<String>)?
+    // crash-pattern: allow song-id-collection-property 不喜欢歌单成员集合缓存
     @ObservationIgnored private var dislikedSongIDLookup: (revision: UInt64, ids: Set<String>)?
-    /// 「随机时连播」两份记录的成员(#335), 跟着 `playlistSongIDs` 抄一份不登记观察的,
-    /// 播放器在视图取值时排随机顺序要读它。
+    // crash-pattern: allow song-id-collection-property 连播相邻曲目用户标记集合
     @ObservationIgnored private var shuffleLinkMembers: (next: Set<String>, previous: Set<String>) = ([], [])
-    /// 按成员与专辑曲序算好的连播关系; 成员、可见歌曲或有声分类一变就丢掉。
     @ObservationIgnored private var shuffleLinkGraphCache: ShuffleLinkGraph?
-    /// 每个歌单上一次与云端一致时的曲目表(远端套用后、合并后、本机保存成功后都会
-    /// 更新)。冲突合并拿它当三方合并的基线: 基线里有、一边没有的, 就是那一边删掉的。
+    // crash-pattern: allow song-id-collection-property CloudKit 歌单三方合并基准成员
     private var playlistSyncBaseSongIDs: [String: [String]] = [:]
-    /// Changes when playlist metadata, membership, or Apple Music mirror
-    /// visibility changes. Folder projections observe this separately from the
-    /// song collection because a playlist rename does not mutate any Song.
     var playlistCollectionRevision: Int = 0
+    // crash-pattern: allow song-id-collection-property 最近播放历史 id 列表(上限 100)
     var recentPlaybackSongIDs: [String] = []
-    /// Identities pulled from CloudKit that didn't resolve to a local
-    /// `Song.id` at apply time — usually because the receiving device
-    /// hasn't scanned the relevant cloud source yet. Persisted across
-    /// launches and re-attempted whenever the songs collection mutates,
-    /// so a freshly-synced device fills in playlist entries as its scan
-    /// catches up. Pruned after 30 days to bound the persistent state.
     private(set) var pendingPlaylistIdentities: [String: [PendingSongIdentity]] = [:]
     private var pendingHistoryIdentities: [PendingSongIdentity] = []
     @ObservationIgnored private var pendingIdentityFlushTask: Task<Void, Never>?
-    /// 歌单里置灰的占位条目(见 `PlaylistPendingEntry`), 键是占位 id —— 也就是
-    /// `playlistSongIDs` 里占着位置的那个元素。和上面的 pending identities 不同:
-    /// 它们在界面上看得见、保持原来的位置, 也不过期, 一直等到曲库里有了为止。
     private(set) var playlistPendingEntries: [String: PlaylistPendingEntry] = [:] {
         didSet { playlistPendingRevision &+= 1 }
     }
     @ObservationIgnored private var playlistPendingRevision: UInt64 = 0
     @ObservationIgnored var playlistPendingResolutionTask: Task<Void, Never>?
     @ObservationIgnored var playlistPendingResolutionGeneration: UInt64 = 0
-    @ObservationIgnored private var playlistPendingCheckedState: PendingEntryCheckState?
+    @ObservationIgnored var playlistPendingCheckedState: PendingEntryCheckState?
     @ObservationIgnored var playlistPendingMatchPassCount = 0
     @ObservationIgnored let playlistEntryMatchKeyCache = PlaylistEntryMatchKeyCache()
     #if os(iOS)
@@ -3548,58 +3405,24 @@ final class MusicLibrary {
     #else
     @ObservationIgnored private var allowsPendingIdentityFlush = true
     #endif
-    /// Tombstones for songs the user has explicitly removed via the
-    /// row's "delete song" action. Persisted so the next scan doesn't
-    /// re-add the same path.
-    ///
-    /// Identity key shape: `"<accountID-or-sourceID>:<filePath>"`.
-    /// Using `cloudAccountID` (when available) instead of mount UUID
-    /// is critical — re-OAuth of the same Baidu account mints a new
-    /// `MusicSource.id`, which would change `song.id` and bypass any
-    /// tombstone keyed by that. The CloudAccount id is deterministic
-    /// (sha256(provider:uid)) and survives the re-add, so tombstones
-    /// stick.
+    // crash-pattern: allow song-id-collection-property 用户删除曲目墓碑身份键账本
     private(set) var deletedSongIdentities: Set<String> = [] {
         didSet { deletedSongIdentitiesRevision &+= 1 }
     }
     @ObservationIgnored private(set) var deletedSongIdentitiesRevision: UInt64 = 0
-
-    /// 每条墓碑的证据: 什么时候删的、源文件到底删了没有、删除那一刻这行的
-    /// 签名, 以及撤销时刻。远端源问不到"文件此刻在不在磁盘上", 只能靠比签名
-    /// 判断"同一路径上现在这一份是不是另一个文件"。
-    ///
-    /// 本版本之前产生的墓碑在这里没有记录, 它们退化成「无证据的旧墓碑」——
-    /// 永不因扫描撤销, 与历史行为一致。没有任何界面读它, 所以不参与观察。
-    @ObservationIgnored
     private(set) var deletedSongIdentityDetails: [String: LibrarySongTombstoneDetail] = [:]
-
-    /// Identity keys the user removed from *this device's* library only.
-    ///
-    /// `deletedSongIdentities` is part of the portable snapshot and is unioned
-    /// across devices by iCloud/Apple TV snapshot sync, so writing a tombstone
-    /// there turns a local clean-up into a global deletion. When the source
-    /// file itself must survive (a WebDAV server that refuses DELETE), the
-    /// identity goes here instead: same shape (`"<accountID-or-sourceID>:<filePath>"`),
-    /// but persisted in a separate device-local file that is never encoded
-    /// into `Snapshot`, uploaded to CloudKit, or put into the Apple TV payload.
-    private(set) var deviceLocalExcludedSongIdentities: Set<String> = []
+    // crash-pattern: allow song-id-collection-property 本机移除曲目身份键账本
+    private(set) var deviceLocalExcludedSongIdentities: Set<String> = [] {
+        didSet { deviceLocalExclusionRevision &+= 1 }
+    }
+    // crash-pattern: allow library-array-property 本机移除但保留给同步的少量曲目账本
     @ObservationIgnored private(set) var deviceLocalExcludedSongsByID: [String: Song] = [:] {
         didSet { deviceLocalExclusionRevision &+= 1 }
     }
     @ObservationIgnored private(set) var deviceLocalExclusionRevision: UInt64 = 0
-    /// Why each retained row was removed, so the recovery screen can explain an
-    /// entry long after the deletion attempt that produced it.
-    @ObservationIgnored
     private var deviceLocalRemovalMetadataByID: [String: SongLocalRemovalMetadata] = [:]
-
-    /// Plug-in to translate a `Song.sourceID` (mount UUID) into its
-    /// canonical identity prefix — usually the source's `cloudAccountID`
-    /// for OAuth mounts, falling back to the sourceID itself for
-    /// local/NAS sources where there's no account concept.
-    /// Set by `AppServices` at startup; nil-safe for tests.
     var sourceIdentityResolver: ((_ sourceID: String) -> String?)? {
         didSet {
-            // 换了 resolver, 之前解析不出来的云账号身份可能就能解析出来了。
             artworkSongIDResolutions.removeAll(keepingCapacity: true)
             if !deviceLocalExcludedSongsByID.isEmpty, let sourceIdentityResolver {
                 var prefixes: [String: String] = [:]
@@ -3618,452 +3441,127 @@ final class MusicLibrary {
             }
         }
     }
-
-    /// 这台设备自己的文件源(`.local`:导入进来的、本机选的文件夹)。它们的源 id
-    /// 每台设备各不相同, 别的设备歌单里的这些歌只能按源内的相对路径对回来(#341)。
-    /// 由 `AppServices` / `TVStore` 装上; nil 时不做这一级。
-    @ObservationIgnored
     var deviceLocalSourceIDsProvider: (() -> Set<String>)?
-
     @ObservationIgnored weak var searchSources: SourcesStore?
-
-    /// 回答"这些歌属于本机文件源, 而且它们的文件此刻确实在磁盘上吗"。
-    /// 准入判定只在命中全局墓碑时才问它, 所以常态(库里没有删除记录)是零
-    /// 开销 —— `hasAdmissionFilters` 先短路了整批。另一个调用点是删除的那
-    /// 一刻(`recordExclusionsForRetainedSourceFiles`), 用来认出"源文件是
-    /// 故意保留的"那一种删除。
-    ///
-    /// 签名收的是一批而不是一首: 本机源的根目录要么是沙箱里的目录、要么是
-    /// 一份安全域书签, 解析一次就够整批用, 按源分组后只解析一次比逐首解析
-    /// 便宜得多。返回的是文件确实存在的那些 `song.id`。
-    ///
-    /// nil 时保持历史行为(墓碑一律拦下): 离主线程的装载路径和 tvOS 拿不到
-    /// 源目录, 而它们本来就不做墓碑准入过滤, 见 `StartupStorage`。
-    /// 由 `AppServices` 在安装 `sourceIdentityResolver` 的地方一并装上。
-    @ObservationIgnored
     var deviceLocalFilePresenceProbe: ((_ candidates: [Song]) -> Set<String>)?
-
-    /// 播放队列里的歌(含正在放的那首)。清理不再被歌单引用的仅歌单歌曲时跳过它们: 移出曲库
-    /// 会让播放器把它们从队列里拿掉, 每日推荐这类歌单一换批, 正在听的歌就被切走; 下一轮同步再清。
-    /// 由 `AppServices` 与电视端 `TVStore` 装上, nil 时不跳过。
-    @ObservationIgnored
     var playbackQueueSongIDsProvider: (() -> Set<String>)?
-
-    /// 「从本机移除」挡住的路径上换了文件时放行(`LibrarySongAdmissionPolicy
-    /// .replacedFileReleasesDeviceExclusion`)。只有 Apple TV 打开: 那边它是唯一的删除
-    /// 入口、也没有恢复界面; iPhone / Mac 维持「重新扫描不会加回来」。
-    @ObservationIgnored
     var deviceExclusionsYieldToReplacedFiles = false
-
-    /// 封面覆盖解析的记忆化结果, 按 owner 存一条。解析 `.selectedSong` 覆盖时
-    /// 的慢路径 (跨设备挂载导致 songID 不同) 要整库扫一遍, 卡片 body 却会随
-    /// `songReplacementToken` 在整轮回填里反复求值。换代后怎么续用见
-    /// `LibraryArtworkSongResolutionCachePolicy`; 失败结果同样缓存, 慢的正是失败那一支。
-    @ObservationIgnored
     private var artworkSongIDResolutions: [String: LibraryArtworkSongResolutionCachePolicy.Entry] = [:]
-
-    /// AppServices wires supported server-favorite persistence here. Local
-    /// liked state is updated synchronously for responsive UI; the handler
-    /// confirms it with the server and can reconcile or roll it back without
-    /// triggering a second mutation.
-    @ObservationIgnored
     var likedStateMutationHandler: ((_ song: Song, _ previous: Bool, _ desired: Bool) -> Void)?
     private(set) var serverFavoriteErrorMessage: String?
     @ObservationIgnored var serverRatingTargetProvider: ((Song) -> ServerSongRatingTarget?)?
     @ObservationIgnored var ratingStateMutationHandler: ((LibraryReview) -> Void)?
-    /// 手改标签的行(`userMetadataEditedAt` 变了,含「恢复文件标签」清掉标记),改前改后各一份。
-    /// iCloud 同步据此记下改了哪些字段(见 `SongTagEditStore`)。
     @ObservationIgnored var userMetadataEditHandler: (([(previous: Song, updated: Song)]) -> Void)?
-    /// 歌曲 id 整体换了(旧 id → 新 id)。手改标签的同步记录跟着换键。
     @ObservationIgnored var userMetadataEditRemapHandler: (([String: String]) -> Void)?
     @ObservationIgnored private var libraryReviewCloudKeyMap: [String: String]?
-    /// 整张专辑 / 一位艺人的全部歌曲改成了同一个新名字（标签编辑、刮削）时报出来，
-    /// 专辑 / 艺人的「喜欢」据此跟过去（见 `LibraryFavoritesStore.applyCollectionRenames`）。
     @ObservationIgnored var collectionRenameHandler: (([CollectionRename]) -> Void)?
     private(set) var serverRatingErrorMessage: String?
     var disabledSourceIDs: Set<String> = []
-    /// 每次设置禁用源集合都前进; 后台准备的可见缓存据此判断自己是否已被更新的请求取代。
     @ObservationIgnored private var disabledSourceIDsRequestGeneration: UInt64 = 0
-    /// Mirrors the Apple Music library-sync preference as observable state.
-    /// Reading UserDefaults directly from `playlists` would not invalidate
-    /// SwiftUI views when the macOS settings toggle changes.
     private(set) var appleMusicLibrarySyncEnabled =
         AppleMusicLibraryPreferences.syncUserLibraryEnabled
-    /// Apple Music 现在跟其它音乐源一样由用户添加/移除。移除之后它的镜像歌单
-    /// 在被清理线程真正删掉之前还留在集合里,这个标记让它们当场从资料库里消失。
-    /// 默认 true:没有源列表可读的目标(tvOS 共享这份 MusicLibrary)保持原行为。
     private(set) var appleMusicSourceInstalled = true
-
-    /// Cached filtered views — rebuilt only when songs/disabled state change
-    private(set) var visibleSongsReference = LibraryArrayReference<Song>()
-    /// 每次可见缓存发布都会前进。`songMutationGeneration` 只覆盖 `songs`,
-    /// 而 applyPreparedVisibleCache / publishStableMembershipReplacements 等
-    /// 路径可以在 `songs` 不变的情况下换掉 visibleSongs 与它的索引; 离主线程
-    /// 准备好的补丁必须能看出这一点, 否则会用旧副本盖掉更新的可见缓存。
     @ObservationIgnored private var visibleCacheGeneration: UInt64 = 0
-    /// 查找表(歌手、流派、来源的歌曲表)整组换掉时前进。可见歌曲同一块缓冲不重发时,
-    /// 只有它能告诉视图缓存要重算。
     @ObservationIgnored private var visibleLookupGeneration: UInt64 = 0
-    var musicSongsReference = LibraryArrayReference<Song>()
-    /// 每次换 `musicSongs` 都前进; 推荐引擎按它复用整库特征索引。
-    @ObservationIgnored var musicSongsRevision: UInt64 = 0
-    /// Set at each publish: the music songs are the visible songs.
-    @ObservationIgnored private(set) var musicSongsSharesVisibleSongs = false
-    /// 共用可见集时, 上次通知 `musicSongs` 读者那一刻的可见集。
-    @ObservationIgnored weak var musicSongsPublishedVisibleReference: LibraryArrayReference<Song>?
-    /// 扫描分批入库期间共用: 新存进来的歌的重复字段(源 ID、专辑/歌手名与 ID、
-    /// 流派、封面文件名、拼音…)和前几批并成一份。装载时 `loadSongs` 也这么做,
-    /// 没有这一步时首轮扫描几十万首要到下次启动才省下这一半内存。
-    @ObservationIgnored private var incomingSongInterner = SongStringInterner()
-    private var spokenWordSongsReference = LibraryArrayReference<Song>()
+    @ObservationIgnored private(set) var musicSongsRevision: UInt64 = 0
     private(set) var spokenWordContentRevision: UInt64 = 0
-    /// 书架上有没有东西。根视图、首页、资料库只问这一句时读它: 读
-    /// `spokenWordSongs.isEmpty` 会订阅整份数组, 后台每换一次可见集
-    /// (扫描、补读标签)整个标签页都跟着重算。
     private(set) var hasSpokenWordContent = false
-    /// 书架条数, 只在条数真变了时写。理由同上。
     private(set) var spokenWordSongCount = 0
-    /// 书架上一共几章: 带内嵌章节的文件按章节数算, 其余一个文件一章 (`SpokenWordChapterTally`)。
-    /// 后台整理可见集时一并算好, 只在变了时写。
     private(set) var spokenWordChapterCount = 0
+    // crash-pattern: allow song-id-collection-property 有声书与本地播客分类结果缓存
     @ObservationIgnored var spokenWordSongIDs: Set<String> = [] {
         didSet {
-            // Music rankings and stats read the split from the play history.
-            if PlayHistoryStore.shared.spokenWordSongIDs != spokenWordSongIDs {
-                PlayHistoryStore.shared.spokenWordSongIDs = spokenWordSongIDs
-            }
-            if oldValue != spokenWordSongIDs {
-                nonMusicSongIDsCache = nil
-                spokenWordClassificationRevision &+= 1
-                shuffleLinkGraphCache = nil
-            }
+            nonMusicSongIDsCache = nil
+            shuffleLinkGraphCache = nil
+            spokenWordClassificationRevision &+= 1
         }
     }
-    /// 有声 / 音乐的分流真的变了才加一。改目录标签、别的设备改分类时,可见歌曲的
-    /// 顺序一首没动,`visibleSongCollectionRevision` 不会变;按修订号缓存「音乐」
-    /// 列表的读者(电视的查找表、随机队列)靠这一个失效。
     private(set) var spokenWordClassificationRevision = 0
-
-    /// 环境音(白噪音、雨声这类),在 `visibleSongs` 里的先后。不进 `musicSongs`,
-    /// 也不上书架;环境音页、搜索、目录和歌单里到得了。读它走 `ambientSongs`(模型放掉时记一笔数组读)。
-    private var ambientSongsStorage: [Song] = [] {
-        didSet {
-            ambientContentRevision &+= 1
-            if hasAmbientContent == ambientSongsStorage.isEmpty { hasAmbientContent = !ambientSongsStorage.isEmpty }
-        }
-    }
     private(set) var ambientContentRevision: UInt64 = 0
-    /// 有没有环境音。入口要不要出现只问这一句,不订阅整份数组。
     private(set) var hasAmbientContent = false
+    // crash-pattern: allow song-id-collection-property 环境音分类结果缓存
     @ObservationIgnored var ambientSongIDs: Set<String> = [] {
         didSet {
-            if PlayHistoryStore.shared.ambientSongIDs != ambientSongIDs {
-                PlayHistoryStore.shared.ambientSongIDs = ambientSongIDs
-            }
-            if oldValue != ambientSongIDs {
-                nonMusicSongIDsCache = nil
-                spokenWordClassificationRevision &+= 1
-                shuffleLinkGraphCache = nil
-            }
+            nonMusicSongIDsCache = nil
+            shuffleLinkGraphCache = nil
         }
     }
+    // crash-pattern: allow song-id-collection-property 非音乐分类并集惰性缓存
     @ObservationIgnored private var nonMusicSongIDsCache: Set<String>?
-
-    /// 有 MV 的音乐(独立 MV 与带同名 MV 的歌),在 `musicSongs` 里的先后。仍算音乐,
-    /// 歌曲列表里照样有;资料库「MV」分类只列它们。读它走 `musicVideoSongs`。
-    private var musicVideoSongsStorage: [Song] = [] {
-        didSet {
-            musicVideoContentRevision &+= 1
-            if hasMusicVideoContent == musicVideoSongsStorage.isEmpty { hasMusicVideoContent = !musicVideoSongsStorage.isEmpty }
-        }
-    }
     private(set) var musicVideoContentRevision: UInt64 = 0
-    /// 有没有 MV。「MV」入口要不要出现只问这一句,不订阅整份数组。
     private(set) var hasMusicVideoContent = false
-
-    /// The listener's own podcast files — downloaded episodes in a music
-    /// source, marked or tagged as podcasts. Played the spoken-word way, kept
-    /// off the book shelf, shown with the podcasts. Read through `localPodcastSongs`.
-    private var localPodcastSongsStorage: [Song] = [] {
-        didSet { localPodcastContentRevision &+= 1 }
-    }
     private(set) var localPodcastContentRevision: UInt64 = 0
-    private var localPodcastPreviewSongsStorage: [Song] = []
-    /// Local podcast item id → the show it is grouped into, the way
-    /// `spokenWordBookIDs` does it for books. Read through `localPodcastBookIDs`.
-    @ObservationIgnored private var localPodcastBookIDsStorage: [String: String] = [:]
-    @ObservationIgnored private var localPodcastShowTitles: [String: String] = [:]
-    /// Spoken-word item id → the id of the book the shelf puts it in. Read through `spokenWordBookIDs`.
-    @ObservationIgnored private var spokenWordBookIDsStorage: [String: String] = [:]
-    /// Spoken-word item id → the chapter title the shelf shows for a file
-    /// renamed after tagging (its name says 第1集, its tag 第4969集). Lists
-    /// read it through `displayTitle(for:)`, so a folder and the shelf agree.
-    @ObservationIgnored private(set) var spokenWordDisplayTitles: [String: String] = [:]
-
-    /// How many books the spoken-word items make.
+    private(set) var localPodcastShowCount = 0
     private(set) var spokenWordBookCount = 0
-    /// The book ids in `spokenWordBookIDs` and the show ids in
-    /// `localPodcastBookIDs`, so a regrouping that drops one is told apart
-    /// without walking every item on the main actor.
-    @ObservationIgnored private var spokenWordBookIDSet: Set<String> = []
-    @ObservationIgnored private var localPodcastBookIDSet: Set<String> = []
-    /// Ids books went by earlier in this run → the id each goes by now. See
-    /// `carryRenamedSpokenWordBooks`.
     @ObservationIgnored private var spokenWordBookRenameHistory: [String: String] = [:]
-    /// Carries one regrouping's renames after another, in order.
     @ObservationIgnored private var spokenWordBookRenameTask: Task<Void, Never>?
-    /// Told about books given new ids (old id → new id, books and the
-    /// listener's own podcast shows), after their speed, archive mark and
-    /// show settings moved over: the app carries what it keeps elsewhere.
     @ObservationIgnored var spokenWordBooksRenamedHandler: ((_ books: [String: String], _ shows: [String: String]) -> Void)?
-
-    private var visibleAlbumsReference = LibraryArrayReference<Album>()
-    /// 每换上一份 `visibleAlbums` 加一。要把整库专辑筛一遍的视图拿它当缓存键,
-    /// 一次重绘里问好几回也只筛一遍。
     private(set) var visibleAlbumsRevision = 0
-    @ObservationIgnored private var releaseMetadataIndex = AlbumReleaseMetadataIndex()
     private(set) var releaseCategoryRevision: UInt64 = 0
     private(set) var releaseCategoryMembershipRevision: UInt64 = 0
-    private var visibleArtistsReference = LibraryArrayReference<Artist>()
-    @ObservationIgnored private var favoriteArtistCandidatesCache: (
-        artists: LibraryArrayReference<Artist>, albumArtists: LibraryArrayReference<Artist>, result: [Artist]
-    )?
-    /// 资料库艺术家页切到「专辑艺术家」时列的人，与 `visibleArtists` 同一次发布。
-    private var visibleAlbumArtistsReference = LibraryArrayReference<Artist>()
-    private var visibleGenresReference = LibraryArrayReference<LibraryGenre>()
-    @ObservationIgnored private var songIndexByID: [String: Int] = [:]
-    @ObservationIgnored private(set) var visibleSongIndexByID: [String: Int] = [:] {
-        didSet { visibleSongIndexGeneration &+= 1 }
-    }
-    /// `visibleSongIndexByID` 每换一次就加一。歌单可见曲数按它和成员修订号记住,
-    /// 不跟 `visibleCacheGeneration` 走: 可见数组先换、索引后换, 中间那几行若有界面
-    /// 同步重算, 按数组的代数记下的会是旧索引数出来的数。
-    @ObservationIgnored private var visibleSongIndexGeneration: UInt64 = 0
-    /// 当前 `visibleSongIndexByID` 是为哪一份可见数组建的。下一次整库重建时可见数组还是
-    /// 这一份、顺序也没变, 就沿用这本表(40 万首约 24MB), 不再新建一本同样的压在峰值上。
-    /// 任何换可见数组的写法都会换掉 `visibleSongsReference`, 于是自动不再沿用。
-    @ObservationIgnored private weak var indexedVisibleSongsReference: LibraryArrayReference<Song>?
-    /// The same array object as `visibleSongs`, read without registering an
-    /// Observation dependency. Lookups by ID go through `visibleSongIndexByID`
-    /// into it; a second dictionary holding every song again cost a full copy
-    /// of the library (several hundred MB at a few hundred thousand songs).
-    @ObservationIgnored private var visibleSongsLookupReference = LibraryArrayReference<Song>()
-    @ObservationIgnored private var visibleAlbumByID: [String: Album] = [:]
-    @ObservationIgnored private var visibleArtistByID: [String: Artist] = [:]
-    /// `visibleAlbum(titled:artistName:)` / `visibleArtist(named:)` 的结果，换表时清空。
-    @ObservationIgnored private var albumNameLookupCache: [AlbumNameLookupKey: AlbumNameLookupEntry] = [:]
-    @ObservationIgnored private var artistNameLookupCache: [String: ArtistNameLookupEntry] = [:]
-    @ObservationIgnored private var visibleAlbumArtistByID: [String: Artist] = [:]
-    /// 只当过专辑艺人的人（「群星」）→ 名下专辑。他们没有自己署名的歌，艺人页、右键播放、
-    /// CarPlay 与电视取歌都经 `songs(forArtist:)`，从这些专辑里取。
-    @ObservationIgnored private var albumIDsByAlbumOnlyArtistID: [String: [String]] = [:]
-    @ObservationIgnored private var albumIDsByAlbumArtistID: [String: Set<String>] = [:]
     private(set) var albumArtistCreditsRevision: UInt64 = 0
-    /// 上面这些人的歌，第一次有人要时才整库找一遍；每次发布可见缓存时清空。
-    @ObservationIgnored private var albumOnlyArtistSongIDsCache: [String: [String]] = [:]
-    /// Artist detail bodies can ask for the same slice several times per frame.
-    /// Keep stable IDs here and resolve through `lookupVisibleSong` so lightweight
-    /// lyrics/artwork patches remain current without rescanning or reparsing the library.
-    /// 可见歌曲按艺人(署名)分的 id。目录可读时不留(按艺人取歌直接问目录的 `songArtistLookup`),
-    /// 只在目录读不了时留着或按需重建(`artistSongIndexIsCurrent`)。
-    @ObservationIgnored private var visibleSongIDsByArtistID: [String: [String]] = [:]
-    /// `visibleSongIDsByArtistID` 是不是眼下这份可见歌曲的。
-    @ObservationIgnored private var artistSongIndexIsCurrent = true
-    /// 可见音乐按流派分的歌曲 id 与专辑 id。同 `visibleSongIDsByArtistID`:目录可读时不留(按流派取歌
-    /// 问目录的 `songGenre`),目录读不了时才留着或按需重建(`genreIndexIsCurrent`)。
-    @ObservationIgnored private var visibleSongIDsByGenreID: [String: [String]] = [:]
-    @ObservationIgnored private var visibleAlbumIDsByGenreID: [String: [String]] = [:]
-    @ObservationIgnored private var genreIndexIsCurrent = true
-    /// Where each source's songs sit in `visibleSongs`, in library order.
-    /// Only positions are kept: a source holding the whole library used to be
-    /// one more full copy of it, and every artwork or lyrics patch copied the
-    /// patched source's array again. Pages that want a source's songs read
-    /// them through `sourceSongs(_:)`.
-    @ObservationIgnored private var visibleSongPositionsBySourceID: [String: [Int]] = [:]
-    /// Sources with at least one visible song that cannot be played.
-    @ObservationIgnored private var sourceIDsWithUnplayableSongs: Set<String> = []
-    /// Per-source lists built for one visible array; dropped whenever it changes.
-    @ObservationIgnored private var materializedSourceSongs: [String: [Song]] = [:]
-    /// 专辑 → 它在当前可见数组里的下标。头一次按专辑取歌时整库走一遍建好,
-    /// 和上面那份同一时机丢掉。
-    @ObservationIgnored private var visibleSongPositionsByAlbumID: [String: [Int]]?
-    /// 排好序的整张专辑。搜索结果的专辑卡片、专辑页一次重绘要问好几遍,
-    /// 原来每问一次都整库过滤再排序。
-    @ObservationIgnored private var materializedAlbumSongs: [String: [Song]] = [:]
+    @ObservationIgnored private var visibleSongIndexGeneration: UInt64 = 0
     @ObservationIgnored private var sourceSongListStates: [String: LibrarySourceSongListState] = [:]
-    /// 哪些源此刻至少有一首能播的歌。来源页只要这个判定, 可上面那份缓存不被
-    /// 观察, 卡片原本只能顺手读一下整库引用才收得到更新 —— 于是扫描每 flush
-    /// 一次, 整张来源列表连同长按菜单、滑动操作全部重建。这份集合只在结果真的
-    /// 变了才写, 一轮扫描里通常只翻一次。
     private(set) var sourceIDsWithPlayableSongs: Set<String> = []
-    /// Sidebar counters need all visible songs, not just playable ones. Keeping
-    /// counts here avoids one full-library filter per source on every sidebar
-    /// body evaluation.
-    @ObservationIgnored private var visibleSongCountBySourceID: [String: Int] = [:]
-    /// Device-local source counts include disabled sources as well. Keep the
-    /// aggregate beside the other immutable snapshot lookups so source-card
-    /// reconciliation never groups the complete library on the main actor.
     @ObservationIgnored var songCountBySourceID: [String: Int] = [:]
-    /// Album grids ask for one deterministic song fallback per card. Keep the
-    /// selection beside the other visible lookups so scrolling never scans and
-    /// sorts the complete library from a card body.
-    @ObservationIgnored private var preferredArtworkSongIDByAlbumID: [String: String] = [:]
-    /// Artist rows use the same O(1) fallback so an artist without dedicated
-    /// artwork can still show representative embedded or album artwork.
-    @ObservationIgnored private var preferredArtworkSongIDByArtistID: [String: String] = [:]
-    /// Changes only when the ordered set of visible song IDs changes. Views
-    /// that cache a sorted song list observe this lightweight counter instead
-    /// of comparing `[Song]`; a derived `Song` equality also walks lyricsText,
-    /// which made a 10K-song library block AttributeGraph for several seconds.
     private(set) var visibleSongCollectionRevision: Int = 0
     private(set) var albumArtworkLookupRevision: Int = 0 {
         didSet { scheduleArtworkLookupTokenRefresh() }
     }
     private(set) var sourceSyncCompletionRevision: Int = 0
     private(set) var searchRevision: Int = 0
-    /// Whole-library Spotlight snapshots follow this explicit checkpoint,
-    /// rather than every row-level replacement token.
     private(set) var spotlightIndexRevision: Int = 0
-    /// Lyrics cache files are searched directly by `LibrarySearchWorker`.
-    /// Keep their invalidation separate from structural library revisions so
-    /// each scraped lyric does not refresh Home and other whole-library views.
     private(set) var lyricsSearchRevision: Int = 0
 
     private let mirrorSongExclusionsURL: URL
+    // crash-pattern: allow song-id-collection-property 用户从镜像歌单本机隐藏的曲目 id
     private var mirrorSongExclusions: [String: Set<String>] = [:]
     let snapshotURL: URL
     let backupSnapshotURL: URL
-    /// 快照不带歌时, 增量库读不出来的那一刻靠它恢复, 见 `songFallbackRefreshInterval`。
-    private let songFallbackURL: URL
-    private let startupCacheURL: URL
-    private let derivedIndexCacheURL: URL
     private let playlistDurabilityURL: URL
-    /// 换了 id 的歌待找回的评分、评论与「我喜欢」(见 `CarriedSongMarks`)。只在本机,
-    /// 不进快照、不上 iCloud: 别的设备会通过同步拿到还回去之后的结果。
     private let carriedSongMarksURL: URL
-    /// Device-local song exclusions. Deliberately a separate file from
-    /// `snapshotURL`: nothing in the iCloud/Apple TV transfer path reads or
-    /// copies it, so the exclusion cannot leak to another device.
     private let deviceLocalExclusionURL: URL
     private let playlistSyncWriterID: String
-    /// 旧增量库的兼容空句柄(新写入一律直接落入 `LibraryCatalog`)。
-    @ObservationIgnored private var songStore: IncrementalSongStore?
+
     @ObservationIgnored let catalogHost: LibraryCatalogHost?
     @ObservationIgnored var catalogStarted = false
     @ObservationIgnored var catalogAttached = false
-    @ObservationIgnored var songModelReleased = false
-    @ObservationIgnored var songModelLoadsOnDemand = false
-    @ObservationIgnored var songModelLoadTask: Task<Void, Never>?
-    @ObservationIgnored private var songModelLoadRequestScheduled = false
-    @ObservationIgnored private var songModelReclaimTask: Task<Void, Never>?
-    @ObservationIgnored private var songModelHolds: [UInt64: (reason: SongModelHoldReason, since: ContinuousClock.Instant)] = [:]
-    @ObservationIgnored private var nextSongModelHoldID: UInt64 = 0
-    var songModelResidencyRevision = 0
-    @ObservationIgnored var songModelResidencyEnabled = false
-    @ObservationIgnored var releasedSongSourceIDs: Set<String> = []
-    @ObservationIgnored private var releasedHiddenPlaylistIDs: (sources: Set<String>, ids: Set<String>)?
-    @ObservationIgnored private var arrayReadsWhileUnloaded: [String: Int] = [:]
-    @ObservationIgnored var songModelArrayReadPolicy: SongModelArrayReadPolicy = .log
-    @ObservationIgnored private(set) var songModelResidencyStatistics = SongModelResidencyStatistics()
-    @ObservationIgnored var songModelResidencyObserver: (@MainActor (SongModelResidencyEvent) -> Void)?
-    @ObservationIgnored private(set) var songModelResidencySettings = SongModelResidencySettings.off
-    @ObservationIgnored private(set) var songModelResidencySettingsApplied = false
-    @ObservationIgnored private var usableContinuations: [CheckedContinuation<Void, Never>] = []
-    @ObservationIgnored private var boundedUsableContinuations: [UUID: CheckedContinuation<Void, Never>] = [:]
-    @ObservationIgnored private var usableHandlers: [@MainActor () -> Void] = []
-    @ObservationIgnored private var launchWhenReadyCallers: [String] = []
-    @ObservationIgnored var songModelLaunch = "load"
-    @ObservationIgnored private var songModelForegroundHold: SongModelHold?
-    @ObservationIgnored var songModelLoadRetryDelay: Duration = .seconds(5)
-    #if DEBUG
-    @ObservationIgnored var songModelLoadDidReadForTesting: (@MainActor () async -> Void)?
-    @ObservationIgnored var songModelLoadFailsForTesting = false
-    @ObservationIgnored var songModelFallbackPersistFailsForTesting = false
-    @ObservationIgnored var songModelReleaseDidSettleForTesting: (@MainActor () async -> Void)?
-    @ObservationIgnored var unchangedIncomingReadDidFinishForTesting: (@MainActor () async -> Void)?
-    @ObservationIgnored var catalogExportPageDidEncodeForTesting: (@Sendable (Int) -> Void)?
-    #endif
     @ObservationIgnored var catalogAlbumArtistFoldersReceived = false
     @ObservationIgnored private var catalogSourceNames: [String: String]?
-    @ObservationIgnored private var catalogShadowTask: Task<Void, Never>?
-    @ObservationIgnored private var catalogLastShadowAt: [LibraryCatalogShadowRequest.Mode: ContinuousClock.Instant] = [:]
-    /// 扫描进行中(由 AppServices 接上):影子校验在扫描期间跳过。
-    @ObservationIgnored var catalogBusyCheck: (@MainActor () -> Bool)?
-    /// 测试与诊断:固定影子校验的模式并取消频率限制。
-    @ObservationIgnored var catalogShadowModeOverride: LibraryCatalogShadowRequest.Mode?
-    /// 模型不在内存里时按 id 取过的专辑、艺人(见 `visibleAlbumOutsideTheModel`),目录一变就整份作废。
     @ObservationIgnored private var catalogCollectionLookups = CatalogCollectionLookups()
-    /// 目录这条路按 id 读失败的次数(日志只记前几次)。
     @ObservationIgnored private var catalogByIDReadFailureCount = 0
+    @ObservationIgnored private(set) var catalogRequiresExternalSnapshotRetry = false
+
     #if DEBUG
-    /// 测试:按 id 读与那几种有界的范围查询一律走「待写登记 → 行缓存 → 目录」(模型在内存里也是),
-    /// 用来与内存的答案逐项比。目录这条路此刻答不了时照旧用内存。
-    @ObservationIgnored var byIDReadsUseCatalogForTesting = false
-    /// 测试:第一次发布之前按 id 读也从已经跟上旧库的目录答(发版里关着,见 `answersByIDBeforeFirstPublish`)。
-    @ObservationIgnored var byIDReadsBeforeFirstPublishForTesting = false
-    /// 测试:非 nil 时记下每一次交给 `persistSongChanges` 的改动(模型在不在内存里两条路各算出的那一份拿来比)。
+    @ObservationIgnored var unchangedIncomingReadDidFinishForTesting: (@MainActor () async -> Void)?
+    @ObservationIgnored var catalogExportPageDidEncodeForTesting: (@Sendable (Int) -> Void)?
     @ObservationIgnored var persistedSongChangeSetsForTesting: [LibraryPersistedSongChangeSet]?
-    /// 真实使用中按 id 读的抽样比对(只在 DEBUG 里),见 `sampleByIDParity`。
-    @ObservationIgnored var byIDParitySampling = LibraryByIDParitySampling()
-    @ObservationIgnored private var byIDParityTask: Task<Void, Never>?
     #endif
+
     private let encoder = JSONEncoder()
     let decoder = JSONDecoder()
     @ObservationIgnored private var persistenceBlockedByCorruption = false
-    @ObservationIgnored private var derivedIndexSignature: String?
-    @ObservationIgnored private var derivedIndexFolderSignature: String?
     @ObservationIgnored var startupFolderValidationSignature: String?
     @ObservationIgnored var startupFolderValidationTask: Task<Void, Never>?
     @ObservationIgnored var startupFolderValidationGeneration: UInt64 = 0
 
-    // MARK: - Readiness
-
-    /// 可观察的发布状态。同步启动路径在 `loadSnapshot` 末尾即置为 `.ready`,
-    /// 因此当前行为与历史版本完全一致(init 返回前库已就绪)。
     private(set) var readiness: LibraryReadiness = .preparing
-
     @ObservationIgnored private var startupPresentationGate: AsyncStream<Void>.Continuation?
     @ObservationIgnored private var startupPresentationDeadline: Task<Void, Never>?
     @ObservationIgnored private var readinessContinuations: [CheckedContinuation<Void, Never>] = []
-    /// `whenReady(timeout:)` 的等待者。按 id 登记, 这样超时的一方能只摘掉
-    /// 自己那一条, 不影响其它等待者。
     @ObservationIgnored private var boundedReadinessContinuations: [UUID: CheckedContinuation<Void, Never>] = [:]
     @ObservationIgnored private var readinessHandlers: [@MainActor () -> Void] = []
-    /// S2: `.preparing` 期间进入的顶层突变按 FIFO 排队, 发布后原样重放。
-    ///
-    /// 规则: **每一个会改写可观察 / 持久化状态的顶层入口都必须排队**。发布时
-    /// `loadSnapshot` 用准备结果整体覆盖 songs / 歌单成员 / 智能歌单 / 播放历史 /
-    /// 评分评论 / 封面覆盖 / 镜像隐藏 / 同步墓碑 / 设备本地排除, 没排队的突变会被
-    /// 这次拷回悄悄抹掉, 紧接着的补写再把丢失固化到磁盘上。例外只有三类:
-    ///
-    /// 1. **配置 setter 在发布时对账, 不排队**: `updateDisabledSourceIDs` /
-    ///    `updateArtistNameConfiguration` 是可见缓存与派生索引的计算依据, 准备结果
-    ///    正是用存储里的值算出来的。准备期间只记录最新值, 拷回之后再用普通 setter
-    ///    重放差异, 于是重建可见缓存 / bump `spotlightIndexRevision` 的路径与
-    ///    "启动之后用户改设置"完全一致;
-    /// 2. `publish(_:)` 与 `reloadFromDisk()` 本身就是装载入口, 不能排进自己的队列;
-    /// 3. 不在拷回范围内的瞬时信号立即生效, 不会丢: `presentServerFavoriteError` /
-    ///    `dismissServerFavoriteError` / `sourceSyncDidComplete` /
-    ///    `updateAppleMusicLibrarySyncEnabled` / `suspendPendingIdentityResolution` /
-    ///    `resumePendingIdentityResolution` / 场景切换静默与派生维护调度。
+
     @ObservationIgnored private var deferredMutations: [@MainActor () -> Void] = []
-    /// `.preparing` 期间排队的整行替换里已经改过的字段(歌曲 id → 字段名 → 值,清掉的字段记 `NSNull`),
-    /// 见 `queuingRowEdits`。这期间按 id 从目录读出来的行叠上它;重放完清空。
     @ObservationIgnored private(set) var queuedSongFieldEdits: [String: [String: Any]] = [:]
-    /// AM-a:上一次「交来的歌没改」给不出凭据(或落地时核对不上)的原因,nil = 上一次给了、核对上了。
     @ObservationIgnored private(set) var unchangedIncomingRefusal: String?
-    /// CK-b:正在落地的这一批 iCloud 记录认成员身份用的、事先从曲库目录读好的候选(`resolvingRemoteIdentities`),
-    /// 只在那一次同步落地期间有值。
     @ObservationIgnored private(set) var activeCatalogIdentityResolution: CatalogIdentityResolution?
-    /// 歌曲模型不在内存里时排过队的突变入口(每个只记一次日志,AM-a)。
-    @ObservationIgnored private var queuedMutationEntryPointsLogged: Set<String> = []
-    /// CF-a: 歌曲模型不在内存里时,入口标记、计数与有声 / 环境音的 id 表跟着目录变化重读(节流)。
+
     @ObservationIgnored private var catalogFollowTask: Task<Void, Never>?
     @ObservationIgnored private var catalogFollowDirty = false
     @ObservationIgnored private var catalogFollowRefreshedAt: ContinuousClock.Instant?
-    /// CF-a: 歌曲模型不在内存里时 `displayTitle(for:)` 从目录读到的书架章节名(nil:没有改名),目录一变就清空。
     @ObservationIgnored private var releasedChapterTitles: [String: String?] = [:]
-    /// S2 例外 1: `.preparing` 期间记录下来的配置最新值, 发布后对账用。
+
     @ObservationIgnored var preparingDisabledSourceIDs: Set<String>?
     @ObservationIgnored private var preparingArtistNameConfiguration: ArtistNameConfiguration?
     @ObservationIgnored private var preparingAlbumArtistFolders: AlbumArtistFolderIndex?
@@ -4071,21 +3569,15 @@ final class MusicLibrary {
     @ObservationIgnored nonisolated(unsafe) private var genreSeparatorObserver: NSObjectProtocol?
     @ObservationIgnored private var preparingContentClassificationRefresh = false
     @ObservationIgnored var visibleContentClassification: SpokenWordClassificationInputs = .empty
-    /// S1: `.preparing` 期间被拦截的持久化请求, 发布后各补一次。
     @ObservationIgnored private var deferredPortableSnapshotPersistRequested = false
-    @ObservationIgnored private var deferredStartupCacheWriteRequested = false
-    @ObservationIgnored private var deferredDerivedIndexCacheWriteRequested = false
     @ObservationIgnored private var deferredPlaylistDurabilityWriteRequested = false
     @ObservationIgnored private var deferredDeviceLocalExclusionWriteRequested = false
     @ObservationIgnored var sourceRemovalInProgress = false
     @ObservationIgnored private var sourceRemovalWaiters: [CheckedContinuation<Void, Never>] = []
 
-    /// 库在等待者还挂着的时候被释放(测试里只 `makePreparing` 不 `publish`,
-    /// 或者一次被丢弃的准备): 续体不能就这么丢掉 —— `CheckedContinuation`
-    /// 会报 misuse, 调用方则永远挂在那里。`deinit` 对 `self` 是独占访问,
-    /// 这里只搬走两张续体表并逐个唤醒; `onReady` 回调不必再跑, 它们要看的
-    /// 库已经没了。
     deinit {
+        startupPresentationDeadline?.cancel()
+        startupPresentationGate?.finish()
         catalogHost?.mirror.requestStop()
         if let genreSeparatorObserver { NotificationCenter.default.removeObserver(genreSeparatorObserver) }
         let unbounded = readinessContinuations
@@ -4102,12 +3594,7 @@ final class MusicLibrary {
     @ObservationIgnored private var contentClassificationRequestGeneration: UInt64 = 0
     @ObservationIgnored private var contentClassificationRefreshTask: Task<Void, Never>?
     @ObservationIgnored var contentClassificationPreparationForTesting: (@Sendable () async -> Void)?
-    @ObservationIgnored private var fullReleaseAlbumArtistsCache: (key: FullReleaseAlbumArtistsKey, artists: [Artist])?
-
-    /// 搜索索引准备代际的偏好存储。测试注入独立 suite, 生产是 `.standard`。
     @ObservationIgnored let searchIndexDefaults: UserDefaults
-    /// 歌词索引刷新的注入点。非 nil 时替代 `LibrarySearchIndex.shared`,
-    /// 让"代际分配与入链发生在同一个主线程轮次"这条不变量可以被确定性地断言。
     @ObservationIgnored private let lyricsSearchIndexRefresh: (
         @MainActor (_ songID: String, _ fallbackText: String?, _ generation: Int) -> Void
     )?
@@ -4120,27 +3607,17 @@ final class MusicLibrary {
         preferExternalSnapshot: Bool = false,
         preparedStartup: PreparedStartup? = nil,
         deferredMaintenanceAllowed: (@MainActor () -> Bool)? = nil,
-        songStoreSnapshotWriter: @escaping @Sendable (IncrementalSongStore, [Song], String?) throws -> Int64 = {
-            try $0.replaceAll(with: $1, snapshotImportID: $2)
-        },
         catalogSnapshotWriter: (@Sendable (LibraryCatalog, [Song], String?) throws -> Void)? = nil,
-        /// 同步路径的身份前缀输入(sourceID → cloudAccountID)。
-        /// 传 nil 时沿用旧行为, 回落到 `sourceIdentityResolver`。
         sourceIdentityPrefixes: [String: String]? = nil,
-        /// 搜索索引准备代际所用的偏好存储。默认 `.standard` = 生产行为。
         searchIndexDefaults: UserDefaults = LibrarySearchIndex.maintenanceDefaults,
-        /// 歌词缓存到达后的索引刷新接缝。为 nil 时走
-        /// `LibrarySearchIndex.shared`, 即生产路径。
         lyricsSearchIndexRefresh: (
             @MainActor (_ songID: String, _ fallbackText: String?, _ generation: Int) -> Void
         )? = nil,
-        /// 以 `.preparing` 构造: 不读盘、不发布, 等待 `publish(_:)`。
         startsPreparing: Bool = false,
-        /// 同步以不装歌曲模型的方式启动(只装小状态与权威目录,零整库 `[Song]` 分配)。
-        startsUnloaded: Bool = false,
-        /// 曲库目录模式。默认 `.automatic` 为所有存储目录启用零延迟权威目录。
+        startsUnloaded: Bool = true,
         catalogMirroring: LibraryCatalogMirroring = .automatic
     ) {
+        _ = startsUnloaded
         let observedGenreSeparators = OSAllocatedUnfairLock(initialState: GenreSplitPreference.current)
         self.searchIndexDefaults = searchIndexDefaults
         self.lyricsSearchIndexRefresh = lyricsSearchIndexRefresh
@@ -4169,16 +3646,11 @@ final class MusicLibrary {
         }
         snapshotURL = directory.appendingPathComponent("library-cache.json")
         backupSnapshotURL = directory.appendingPathComponent("library-cache.backup.json")
-        songFallbackURL = directory.appendingPathComponent(Self.songFallbackFileName)
-        startupCacheURL = directory.appendingPathComponent("library-startup-cache.plist")
-        derivedIndexCacheURL = directory.appendingPathComponent("library-derived-index.plist")
         playlistDurabilityURL = directory.appendingPathComponent("playlist-durability.json")
         carriedSongMarksURL = directory.appendingPathComponent("library-carried-song-marks.json")
-        deviceLocalExclusionURL = directory
-            .appendingPathComponent("library-device-local-excluded-songs.json")
+        deviceLocalExclusionURL = directory.appendingPathComponent("library-device-local-excluded-songs.json")
         portableSnapshotNeedsInitialWrite = !fileManager.fileExists(atPath: snapshotURL.path)
         playlistSyncWriterID = preparedStartup?.storage.playlistSyncWriterID ?? Self.startupPlaylistWriterID()
-        songStore = nil
         catalogHost = Self.makeCatalogHost(
             mode: catalogMirroring,
             directory: directory,
@@ -4194,7 +3666,6 @@ final class MusicLibrary {
         encoder.outputFormatting = [.sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         decoder.dateDecodingStrategy = .iso8601
-        self.songStoreSnapshotWriter = songStoreSnapshotWriter
         self.catalogSnapshotWriter = catalogSnapshotWriter
         catalogHost?.link.owner = self
 
@@ -4202,8 +3673,10 @@ final class MusicLibrary {
             if preparedStartup == nil { loadDeviceLocalExclusions(sourcePrefixes: sourceIdentityPrefixes ?? [:]) }
             if preparedStartup == nil, !preferExternalSnapshot, catalogHost?.isUpgradeMigrating == true {
                 loadSmallStateForUpgradeMigration()
-            } else if preparedStartup == nil, !preferExternalSnapshot, startsUnloaded,
-                      catalogHost?.isAuthoritativeReady == true {
+            } else if preparedStartup == nil, !preferExternalSnapshot,
+                      catalogHost?.isAuthoritativeReady == true,
+                      !fileManager.fileExists(atPath: snapshotURL.path)
+                      || (try? Data(contentsOf: snapshotURL, options: .mappedIfSafe)).map(Self.snapshotKeepsSongsSeparately) == true {
                 completeSynchronousUnloadedInit(sourceIdentityPrefixes: sourceIdentityPrefixes)
             } else {
                 loadSnapshot(
@@ -4212,8 +3685,12 @@ final class MusicLibrary {
                     sourceIdentityPrefixes: sourceIdentityPrefixes
                 )
             }
+            if !preferExternalSnapshot {
+                startUpgradeMigrationIfNeeded(
+                    sourceIdentityPrefixes: sourceIdentityPrefixes ?? preparedStartup?.storage.sourceIdentityPrefixes
+                )
+            }
         }
-        startUpgradeMigrationIfNeeded(sourceIdentityPrefixes: sourceIdentityPrefixes)
 
         memoryPressureObservation = LibraryMemoryPressureObservation { [weak self] in
             Task { @MainActor [weak self] in self?.releaseRebuildableCaches() }
@@ -4239,9 +3716,6 @@ final class MusicLibrary {
             }
         }
 
-        // 流派拆分符号是普通的设置项，设置页、设备间传输设置都会改它；
-        // 这里只在值真的变了时才重建。通知在写偏好的那条线程上同步送达，不能挂主队列：
-        // 后台线程写偏好时会等主线程，主线程恰好在等这条线程（启动时首次初始化日志）就卡死。
         genreSeparatorObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification,
             object: UserDefaults.standard,
@@ -4260,11 +3734,6 @@ final class MusicLibrary {
             }
         }
 
-        // MetadataAssetStore writes the actual searchable lyrics files. Search
-        // reads those files directly, so do not mirror every scrape into the
-        // two observable 11k-song arrays. That old mirror caused a full-array
-        // traversal/publication about once per scraped song. A small, separate
-        // revision only invalidates SearchView's lyrics cache.
         NotificationCenter.default.addObserver(
             forName: .primuseLyricsDidCache,
             object: nil,
@@ -4274,11 +3743,6 @@ final class MusicLibrary {
                   let info = note.userInfo,
                   let songID = info["songID"] as? String else { return }
             let fallbackText = info["lyricsText"] as? String
-            // 观察者注册在 `queue: .main`, 所以这里已经在主线程上。代际分配
-            // 必须和入链发生在同一个 main actor 轮次 (persistSongChanges 就是
-            // 这么做的): 中间插一次 Task hop 时, 后分配的代际会先入链, 让
-            // markIncrementalPreparationCompleted 的连续性检查永久失败, 增量
-            // 索引再也无法结账, 每次启动 / 退到后台都要跑全库 prepare。
             MainActor.assumeIsolated {
                 let generation = LibrarySearchIndex.persistLibraryChangePending(
                     defaults: self.searchIndexDefaults
@@ -4291,14 +3755,10 @@ final class MusicLibrary {
                 self.scheduleLyricsSearchInvalidation()
             }
         }
-        catalogHost?.link.owner = self
     }
-    /// 等待写入的 (songID → 最新 lyricsText)。同一 songID 多次 schedule 后,
-    /// flush 时只用最新值, 中间快照丢弃。
+
     private var pendingLyricsText: [String: String] = [:]
     private var pendingLyricsFlushTask: Task<Void, Never>?
-    /// 等待应用的 (songID → 旁挂资源补丁)。同一首歌多次入队按字段合并,
-    /// 最后一次写入获胜。
     private(set) var pendingAssetPatches: [String: PendingAssetReferencePatch] = [:]
     private var pendingAssetPatchFlushTask: Task<Void, Never>?
     private var searchIndexUpdateTask: Task<Void, Never>?
@@ -4307,325 +3767,104 @@ final class MusicLibrary {
     private(set) var isDeferringSceneTransitionPublications = false
     private var deferredPersistRequested = false
     private var deferredPersistDeadline: ContinuousClock.Instant?
-    /// Apple TV 安装整库快照时, 事务会整份替换 `library-cache.json`。那次写入
-    /// 不走本类的写入链, 所以安装区间内本类自己的快照写入必须让路: 否则一笔
-    /// 在安装开始之前就出发的后台写入完全可以在事务落盘之后才写完, 把刚装好
-    /// 的整库覆盖回安装前的内容, 随后的重载再把这份旧内容当成导入结果。
+
     @ObservationIgnored private var externalSnapshotWriteOwners = 0
     @ObservationIgnored private var externalSnapshotWriteWaiters: [CheckedContinuation<Void, Never>] = []
-
     @ObservationIgnored var sourceSongRemovalPreparationDelayForTesting: Duration?
-
-    @ObservationIgnored private var releasedWarmCaches: ReleasedWarmCaches?
-    @ObservationIgnored private var rebuildableCacheRewarmTask: Task<Void, Never>?
 
     @ObservationIgnored private var artworkLookupTokens: [ArtworkLookupKey: LibraryArtworkLookupToken] = [:]
     @ObservationIgnored private var artworkLookupIdentities: [ArtworkLookupKey: String] = [:]
     @ObservationIgnored private var artworkLookupTokenRefreshScheduled = false
 
-    /// 歌单页一次重绘要问十几遍成员表; 成员与置顶都没变就用上次排好的。
+    // crash-pattern: allow song-id-collection-property 置顶排在前面后的歌单成员缓存(上限 32 张歌单)
     @ObservationIgnored private var pinnedFirstMemberIDs:
         [String: (membership: UInt64, podcast: UInt64, pinned: [String], ids: [String])] = [:]
-    /// 模型不在内存里时「我喜欢」里的本地播客单集 id(目录按类别答),按目录修订号与成员修订号记住。
+    // crash-pattern: allow song-id-collection-property 我喜欢里的本地播客单集 id 备忘
     @ObservationIgnored var likedPodcastIDsOutsideTheModelMemo: (catalog: Int64, membership: UInt64, ids: Set<String>)?
 
-    /// `SmartPlaylistEngine` 按输入版本记下的匹配结果, 跟着这个库实例走。
     @ObservationIgnored var smartPlaylistMatchCache: [String: SmartPlaylistEngine.CacheEntry] = [:]
-    /// 在曲库目录上匹配的结果(`SmartPlaylistEngine.matchedSongIDs`),按目录修订号失效。
     @ObservationIgnored var smartPlaylistCatalogMatchCache: [String: SmartPlaylistEngine.CatalogCacheEntry] = [:]
-    /// 正在后台重算的那些(歌单 id → 算的是哪个输入),同一个输入不重复排。
     @ObservationIgnored var smartPlaylistCatalogMatchRefreshes: [String: SmartPlaylistEngine.CatalogMatchKey] = [:]
-    /// 后台在目录上算好一个智能歌单就加一:读曲数的卡片、菜单据此重画。
     var smartPlaylistCatalogMatchRevision: UInt64 = 0
-
-    @ObservationIgnored private var materializedPlaylistSongs:
-        [String: (key: PlaylistMaterializationKey, songs: [Song])] = [:]
-    @ObservationIgnored private var materializedPlaylistEntries:
-        [String: (key: PlaylistMaterializationKey, entries: [PlaylistEntry])] = [:]
 
     @ObservationIgnored private var playlistVisibleSummaries: [String: PlaylistVisibleSummary] = [:]
 
-    // MARK: - 换了 id 的歌: 找回评分、评论与「我喜欢」
-
-    /// 待找回的标记, 键是旧的 `Song.id`。nil 表示还没从盘上读: 第一次用到才读,
-    /// 文件通常不存在。
     @ObservationIgnored private var carriedSongMarksStorage: [String: CarriedSongMarks]?
-    /// 还在等的条数(设置页显示用)。
     private(set) var carriedSongMarksCount = 0
     @ObservationIgnored var carriedSongMarksResolutionTask: Task<Void, Never>?
     @ObservationIgnored var carriedSongMarksResolutionGeneration: UInt64 = 0
-    /// 每存一次加一。和曲库的两个代数一起记下上一轮对过的状态: 都没变就不再整库对一遍
-    /// (扫描期间每次提交都会来问, 对不上的条目一直留着时不能每次都重建匹配表)。
     @ObservationIgnored private(set) var carriedSongMarksRevision: UInt64 = 0
-    @ObservationIgnored private var carriedSongMarksCheckedState: CarriedSongMarksCheckState?
+    @ObservationIgnored var carriedSongMarksCheckedState: CarriedSongMarksCheckState?
 
-    /// Most recently replaced song — observable so consumers (e.g. player) can sync.
-    /// Use songReplacementToken for onChange triggers (it changes on every replace, even same song).
     var lastReplacedSong: Song?
-    /// IDs of every song touched in the most recent replace operation.
-    /// Single-song `replaceSong` populates this with one element; batch
-    /// `replaceSongs` populates the whole batch. Consumers (e.g. the
-    /// player) use this to sync currentSong/queue when a backfilled
-    /// song happened to NOT be the last one in a batch.
+    // crash-pattern: allow song-id-collection-property 最近一次单批替换变动的歌曲 id 通知集
     var lastReplacedSongIDs: Set<String> = []
-    /// Advances when a replacement changes source grouping or playability
-    /// used by immutable song-list snapshots. Unlike a latest-value Boolean,
-    /// this cannot be cleared by a later metadata-only replacement before UI
-    /// observation delivers the change.
     var songListSnapshotInvalidationRevision: UInt64 = 0
     var songReplacementToken = UUID() {
         didSet { scheduleArtworkLookupTokenRefresh() }
     }
-
-    /// 仅供测试注入: 拉长离主线程准备的时长, 好让另一次可见缓存发布确定性地
-    /// 抢在这批补丁前面落地。生产路径保持 nil。
     @ObservationIgnored var stableMetadataPreparationDelayForTesting: Duration?
 
-    /// 上一次后台整库重建花了多久：扫描期间的合并间隔按它放宽（大曲库每次重建要好几秒）。
-    @ObservationIgnored private var lastIndexRebuildSeconds: TimeInterval = 0
-
-    private var rebuildIndexTask: Task<Void, Never>?
-    private var rebuildIndexGeneration: Int = 0
-    private var rebuildIndexWorkState = LatestOnlyLibraryIndexWorkState()
-    private var pendingRebuildIndexRequest: DerivedIndexRequest?
     private var deferredLibraryMaintenancePending = false
     private(set) var deferredDerivedIndexMaintenancePending = false
-    /// 这一批待落地的维护里是否包含扫描的中间 flush。中间 flush 不受
-    /// `deferredMaintenanceAllowed()` 闸门约束, 见 requestLibraryIndexMaintenance。
     private var deferredIncrementalScanMaintenancePending = false
     private var deferredLibraryMaintenanceTask: Task<Void, Never>?
-    /// 已排期的延后维护截止时间。用于"更早的截止时间获胜"的重排判定。
     @ObservationIgnored private var deferredLibraryMaintenanceDeadline: Date?
-    /// 一次"丢弃连击"里是否已经立即补发过一次派生重建。落地一次就清零。
-    @ObservationIgnored private var didRequeueAfterDiscard = false
-    /// 只统计"丢弃后立即补发"的次数, 单调递增。与
-    /// `songMutationGenerationForMaintenance` 一样只读暴露, 供维护与回归测试
-    /// 观察补发是否被合并。
-    @ObservationIgnored private(set) var immediateIndexRequeueCountForMaintenance = 0
     @ObservationIgnored private let deferredMaintenanceAllowed: @MainActor () -> Bool
 
     private var persistTask: Task<Void, Never>?
-    /// 已武装的 `persistTask` 的到期时刻。用来保留"最早的那个截止时间",
-    /// 否则 backfill 的 30s 合并写会不断把用户操作的 0.2s / 2s 落盘推后。
     @ObservationIgnored private var persistDeadline: ContinuousClock.Instant?
-    /// Incremental SQLite writes are serialized independently from the JSON
-    /// compatibility snapshot. Scan cursor commits await this chain.
     private var songStoreWriteTask: Task<Int64?, Never>?
     @ObservationIgnored private var pendingSongPersistenceBatch: PendingSongPersistenceBatch?
-    @ObservationIgnored private(set) var songStoreRequiresReplacement = false { didSet { scheduleSongStoreRecovery(after: oldValue) } }
     @ObservationIgnored private var pendingSnapshotImportID: String?
-    @ObservationIgnored private var songStoreSnapshotWriter: @Sendable (IncrementalSongStore, [Song], String?) throws -> Int64 = {
-        try $0.replaceAll(with: $1, snapshotImportID: $2)
-    }
     @ObservationIgnored private var catalogSnapshotWriter: (@Sendable (LibraryCatalog, [Song], String?) throws -> Void)?
-    /// Serializes off-main-actor snapshot writes. Each `persistNow` chains
-    /// onto the previous write so the JSON encode + atomic write happen in
-    /// order off the main thread, and the latest snapshot always wins.
+
     private var persistWriteTask: Task<Bool, Never>?
     @ObservationIgnored private let snapshotPersistenceState = SnapshotPersistenceState()
-    /// A lifecycle flush may be requested many times without any library
-    /// mutation. Track the latest mutation written to the portable JSON so an
-    /// unchanged 10K+ song library is never re-encoded just for backgrounding.
     @ObservationIgnored private var portableSnapshotMutationGeneration: UInt64 = 0
     @ObservationIgnored private var portableSnapshotPersistedGeneration: UInt64 = 0
     @ObservationIgnored private var portableSnapshotEnqueuedGeneration: UInt64?
     @ObservationIgnored var portableSnapshotNeedsInitialWrite = false
-    private let derivedIndexCacheWriter = CoalescedLibraryCacheWriter()
-    private let startupCacheWriter = CoalescedLibraryCacheWriter()
-    /// 远端歌单并进来之后还没写进耐久账本(见 `scheduleRemotePlaylistDurabilityLedgerWrite`)。
+
     @ObservationIgnored private var remotePlaylistLedgerWritePending = false
     @ObservationIgnored private var remotePlaylistLedgerWriteTask: Task<Void, Never>?
 
-    /// 增量库健康时, 写盘的可移植快照一律不带歌(`separateSongStore`)。歌已经
-    /// 逐行进了 SQLite, 启动也只认 SQLite; 快照里那份整库歌曲只在 iCloud /
-    /// Apple TV 传输时用得上, 而传输读到不带歌的快照会从内存现编一份
-    /// (`portableSnapshotIncludingSongs`)。原先十万首以下照样整份带歌, 于是每次
-    /// 点心、播放记录、远端歌单并进来都要把几万首歌连同歌词重新编码写一遍。
-    ///
-    /// 测试钩子: 设了它, 少于这么多首的曲库仍把歌写进快照。
-    @ObservationIgnored var separateSongStoreMinimumSongsOverride: Int?
-
-    /// 这一轮进程里上次安排写兜底的时间与当时的首数; 没安排过时按文件的修改时间算。
-    @ObservationIgnored private var songFallbackScheduledAt: Date?
-    @ObservationIgnored private var songFallbackScheduledSongCount: Int?
-    /// 换成别处导入的整库之后, 下一次落盘不等间隔就重写兜底。
-    @ObservationIgnored private var songFallbackRefreshRequested = false
-
     @ObservationIgnored private var verifiedPlaylistCleanupInputs: PlaylistCleanupInputs?
-    /// 整遍核对的次数, 只给测试看。
     @ObservationIgnored private(set) var playlistCleanupFullPassCount = 0
 }
 
 extension MusicLibrary {
-    /// 30 days. Pending identities older than this are considered
-    /// permanently unresolvable (user removed the song, or the source
-    /// was never re-added) and dropped on the next flush.
     private static let pendingIdentityTTL: TimeInterval = 30 * 24 * 3600
-    /// 2: 启动缓存不再带歌曲数组, 歌曲总是从 SQLite 读。1 是带整库歌曲的旧格式,
-    /// 仍然读得懂, 读到后按 2 重写一次。
-    private nonisolated static let startupCacheFormatVersion = 2
-    private nonisolated static let legacyStartupCacheFormatVersion = 1
     private nonisolated static let loadedSongMigrationVersion = 10
-
     private static let pendingLyricsFlushDelay: TimeInterval = 0.5
-    /// 一批资源引用补丁的最长等待时间。刮削逐首回调, 这个窗口把一轮刮削
-    /// 压成一次发布, 又短到用户看不出封面是"批量"刷新的。
     private static let pendingAssetPatchFlushDelay: TimeInterval = 0.3
-
     static let legacyLocalRemovalReason = SongLocalRemovalLedger.legacyReason
-
-    /// 只防一直换歌却从不发布新表时越攒越多；平时一首歌就几条。
-    private static let nameLookupCacheLimit = 256
-
-    /// 只防一直翻专辑却从不换可见数组时越攒越多。
-    private static let materializedAlbumSongsLimit = 256
     static let materializedSongRowLimit = 8_192
-
     private static let artistDisplayNameCacheLimit = 20_000
     private static let materializedPlaylistLimit = 32
-
-    /// 「我喜欢」系统级歌单的固定 ID。NowPlayingView 的 heart 按钮直接 toggle
-    /// 这个歌单, 跟 Apple Music 镜像歌单一样按 fixed ID 走 ensurePlaylist /
-    /// add / remove 三件套, 多端 / 重装后稳定收敛。
     nonisolated static let likedSongsPlaylistID = "primuse.system.liked"
-
-    // MARK: - Disliked songs (#193)
-
-    /// 「不喜欢」的固定 ID。和「我喜欢」一样是按固定 ID 走 ensurePlaylist / add / remove 的
-    /// 系统歌单, 借歌单那一套 iCloud 同步与跨设备对歌(各设备的 `Song.id` 不同), 但只是
-    /// 一份记录: 不进歌单列表(`playlists`)、不推到服务端。
-    ///
-    /// 不喜欢的歌照样在曲库、专辑、歌单里, 点名播放照样能听; 只是 App 替人挑歌时
-    /// (整库随机、随机续播、自动续播相似歌曲、单曲电台、相似歌曲、推荐)不再挑它。
-    /// 喜欢与不喜欢互斥: 点了一个就撤掉另一个。
     nonisolated static let dislikedSongsPlaylistID = "primuse.system.disliked"
-
-    /// 只是一份记录、不进歌单列表的系统歌单: 「不喜欢」与「随机时连播」的两边(#335)。
     nonisolated static let recordPlaylistIDs: Set<String> = [
-        dislikedSongsPlaylistID, shuffleLinkNextPlaylistID, shuffleLinkPreviousPlaylistID,
+        dislikedSongsPlaylistID,
+        shuffleLinkNextPlaylistID,
+        shuffleLinkPreviousPlaylistID,
     ]
-
-    // MARK: - Shuffle links (#335)
-
-    /// 「随机时连播」两边的固定 ID。和「不喜欢」一样借歌单的 iCloud 同步与跨设备对歌, 只是记录:
-    /// 设了「接着放下一首」的歌记在 next 那份, 设了「先放上一首」的记在 previous 那份。
-    /// 上一首 / 下一首不存, 每次按专辑曲序现算, 重扫换了 ID、改了曲号也连不错。
     nonisolated static let shuffleLinkNextPlaylistID = "primuse.system.shuffleLinkNext"
     nonisolated static let shuffleLinkPreviousPlaylistID = "primuse.system.shuffleLinkPrevious"
     private nonisolated static let carriedSongMarksWriteQueue = DispatchQueue(
-        label: "com.welape.primuse.library.carriedSongMarks",
+        label: "com.primuse.library.carried-song-marks",
         qos: .utility
     )
-    /// Collapse mutations published in the same run-loop burst before starting
-    /// a full-library grouping/sort. More importantly, cancellation can happen
-    /// while the task is still sleeping instead of after expensive work began.
-    private static let rebuildIndexDebounce: Duration = .milliseconds(250)
-
-    /// Stage 2b: 准备任务与主线程上的 `makePreparing` 现在是真并发了, 而首次
-    /// 启动时两边都会看到"键还不存在"并各自铸一个 UUID —— 写赢的那个与库内存
-    /// 里用的那个可能不是同一个, 于是同一台设备的歌单会带上两个 writer ID,
-    /// LWW 会把它们当成两台设备的改动。UserDefaults 本身线程安全, 但这里是
-    /// 一个读-铸-写序列, 用进程内的锁把它合成一步。
     private nonisolated static let startupPlaylistWriterIDLock = NSLock()
-
-    /// 歌曲元数据已进 SQLite；最近播放与快照修订号按低优先级合并保存。
-    /// 日常保存只写相对基线的增量，进后台和导出前仍有持久化屏障。
-    /// 这段延迟只影响意外终止前最近几分钟的播放记录，不延迟歌曲入库。
     static let lowPriorityPortableSnapshotDelay: TimeInterval = 600
-
-    /// 服务端歌单的镜像随时能从服务器重新拉回来, 不值得按用户编辑的 2 秒档落盘:
-    /// 扫描收尾逐个落地几十个歌单时, 2 秒档意味着同步期间每两秒一份整库快照。
-    /// 已经为用户改动武装的更早截止时间不受影响(persistSnapshot 保留最早的那个)。
     static let mirrorPlaylistSnapshotDelay: TimeInterval = 15
-
-    nonisolated static let songFallbackFileName = "library-songs-fallback.json"
-
-    /// 快照不再带歌以后, 增量库读不出来时就没有歌可恢复了。另存一份只带歌的
-    /// 快照兜底, 最多隔这么久重写一次: 恢复时最多少掉这段时间里的变化, 写盘量
-    /// 从「每次落盘一整库」降到「一天一整库」。
-    static let songFallbackRefreshInterval: TimeInterval = 24 * 60 * 60
-
-    /// 超过这么多首不写兜底: 那种规模原先就不带歌, 整库编码一次要几百 MB 内存。
-    static let songFallbackMaximumSongs = 100_000
-
     nonisolated static let portableArtworkBudgetBytes = 24 * 1024 * 1024
-
-    /// `MetadataAssetStore.coverContentIdentifier` 给按内容存放的封面的前缀。
     nonisolated static let coverContentIdentityPrefix = "sha256:"
 }
 
 extension MusicLibrary {
     var songMutationGenerationForMaintenance: UInt64 { songMutationGeneration }
-    private(set) var songs: [Song] {
-        get {
-            if songModelReleased { noteArrayReadWhileUnloaded("songs") }
-            return songsReference.value
-        }
-        set {
-            let previous = songsReference
-            songsReference = LibraryArrayReference(newValue)
-            songMutationGeneration &+= 1
-            LibraryArrayReclaimer.release(previous)
-        }
-    }
-    /// Hands the library array to a caller that will put a changed version
-    /// back through `songs` in the same main-actor turn. The reference is
-    /// emptied so the returned array can be mutated without a copy when no
-    /// one else holds it.
-    private func takeSongsForInPlaceMutation() -> [Song] {
-        let reference = songsReference
-        songsReference = LibraryArrayReference()
-        return reference.value
-    }
 
-    /// `takeSongsForInPlaceMutation` 的补丁版: 没有禁用源时 `visibleSongs` 与
-    /// `songs` 是同一份缓冲, 只交出 `songs` 那份仍有两个持有者, 第一次下标
-    /// 写入照样整份复制(40 万首约 160MB, 回填封面时每批一次)。这里把可见
-    /// 那份一起交出来; 只给成员与顺序都不变的补丁用, 改完经 `songs` 与
-    /// `visibleSongs` 两个 setter 放回同一个数组。两步之间不能读这两个属性。
-    /// 数组经 `inout` 直接交到调用方的变量里: 先放进元组再取出来, 元组自己
-    /// 还握着一份引用, 第一次写入照样整份复制。返回可见数组是否与它共用。
-    private func takeLibrarySongsForPatching(into songs: inout [Song]) -> Bool {
-        let visibleShared = sharesStorage(visibleSongsReference.value, songsReference.value)
-        if visibleShared {
-            visibleSongsReference = LibraryArrayReference()
-            visibleSongsLookupReference = visibleSongsReference
-            materializedSourceSongs.removeAll()
-            visibleSongPositionsByAlbumID = nil
-            materializedAlbumSongs.removeAll()
-            shuffleLinkGraphCache = nil
-        }
-        songs = takeSongsForInPlaceMutation()
-        return visibleShared
-    }
-
-    private func takeSongIndexForInPlaceMutation() -> [String: Int] {
-        var index: [String: Int] = [:]
-        swap(&index, &songIndexByID)
-        return index
-    }
-    private(set) var albums: [Album] {
-        get {
-            if songModelReleased { noteArrayReadWhileUnloaded("albums") }
-            return albumsReference.value
-        }
-        set {
-            let previous = albumsReference
-            albumsReference = LibraryArrayReference(newValue)
-            LibraryArrayReclaimer.release(previous)
-        }
-    }
-    private(set) var artists: [Artist] {
-        get {
-            if songModelReleased { noteArrayReadWhileUnloaded("artists") }
-            return artistsReference.value
-        }
-        set {
-            let previous = artistsReference
-            artistsReference = LibraryArrayReference(newValue)
-            LibraryArrayReclaimer.release(previous)
-        }
-    }
     var allArtworkOverrides: [LibraryArtworkOverride] {
         artworkOverridesByOwner.values.sorted { $0.id < $1.id }
     }
@@ -4654,45 +3893,46 @@ extension MusicLibrary {
 
     private func playlistIDsHiddenByDisabledSources() -> Set<String> {
         guard !disabledSourceIDs.isEmpty else { return [] }
-        // 缓存命中时也订阅成员与歌曲变化，避免仅切换源后才刷新可见性。
-        _ = songsReference
-        _ = playlistSongIDs
-        // 歌曲模型放掉之后查不了成员在哪个源:照放掉那一刻算好的答。
-        if songModelReleased, let released = releasedHiddenPlaylistIDs, released.sources == disabledSourceIDs {
-            return released.ids
-        }
+        let catalogGeneration = songMutationGeneration &+ UInt64(bitPattern: catalogHost?.revisions.catalogRevision ?? 0)
         if let cached = disabledSourcePlaylistCache,
-           cached.songs == songMutationGeneration,
+           cached.sources == disabledSourceIDs,
+           cached.playlists == playlistCollectionRevision,
            cached.membership == playlistMembershipRevision,
-           cached.sources == disabledSourceIDs {
-            return cached.hiddenIDs
+           cached.songs == catalogGeneration {
+            return cached.ids
         }
-        var hiddenIDs = Set<String>()
-        for playlist in allPlaylists {
+        guard let lookup = lookupOutsideTheModel else { return [] }
+        var ids = Set<String>()
+        for playlist in allPlaylists where !playlist.isDeleted {
+            if let sourceID = playlist.folderBinding?.sourceID {
+                if disabledSourceIDs.contains(sourceID) { ids.insert(playlist.id) }
+                continue
+            }
             let members = playlistSongIDs[playlist.id] ?? []
-            let sourceID: String?
-            if let firstID = members.first, let firstSong = indexedLibrarySong(firstID) {
-                sourceID = firstSong.sourceID
-            } else if members.isEmpty {
-                sourceID = MirrorPlaylistSuppressionPolicy.key(forPlaylistID: playlist.id)?.sourceID
-            } else {
-                sourceID = nil
+            if members.isEmpty {
+                if let sourceID = MirrorPlaylistSuppressionPolicy.key(forPlaylistID: playlist.id)?.sourceID,
+                   disabledSourceIDs.contains(sourceID) {
+                    ids.insert(playlist.id)
+                }
+                continue
             }
-            guard let sourceID, disabledSourceIDs.contains(sourceID) else { continue }
-            // 未解析成员不能证明同源；混合来源和待匹配歌单继续保留。
-            if members.allSatisfy({ id in
-                indexedLibrarySong(id)?.sourceID == sourceID
-            }) {
-                hiddenIDs.insert(playlist.id)
-            }
+            guard let sources = try? lookup.sourceIDs(ids: members),
+                  sources.count == members.count,
+                  let firstSourceID = sources.first ?? nil,
+                  disabledSourceIDs.contains(firstSourceID),
+                  sources.allSatisfy({ $0 == firstSourceID }) else { continue }
+            ids.insert(playlist.id)
         }
         disabledSourcePlaylistCache = (
-            songMutationGeneration, playlistMembershipRevision, disabledSourceIDs, hiddenIDs
+            disabledSourceIDs,
+            playlistCollectionRevision,
+            playlistMembershipRevision,
+            catalogGeneration,
+            ids
         )
-        return hiddenIDs
+        return ids
     }
-    /// Soft-deleted playlists, newest deletion first. Drives the "Recently
-    /// Deleted" recovery panel.
+
     var recentlyDeletedPlaylists: [Playlist] {
         allPlaylists
             // 「不喜欢」这类系统记录,旧版本把它当普通歌单删掉了也不在这里列出、不让彻底删除。
@@ -4712,7 +3952,7 @@ extension MusicLibrary {
             .filter { $0.isDeleted }
             .sorted { ($0.deletedAt ?? .distantPast) > ($1.deletedAt ?? .distantPast) }
     }
-    private struct PendingEntryCheckState: Equatable {
+    struct PendingEntryCheckState: Equatable {
         let songs: UInt64
         let visible: UInt64
         let entries: [String: PlaylistPendingEntry]
@@ -4797,152 +4037,30 @@ extension MusicLibrary {
 
     /// 可见歌曲或它的查找表每换一版就变。视图拿它当缓存键, 一次重绘里不必把同一份派生
     /// 结果算好几遍; 读它同时登记对可见歌曲的观察, 和直接读 `songs(forArtist:)` 时一样。
+
     struct VisibleSongsVersion: Equatable {
-        fileprivate let cacheGeneration: UInt64
-        fileprivate let lookupGeneration: UInt64
+        let generation: UInt64
+        let replacementToken: UUID
     }
 
     var visibleSongsVersion: VisibleSongsVersion {
-        _ = visibleSongsReference
-        return VisibleSongsVersion(
-            cacheGeneration: visibleCacheGeneration,
-            lookupGeneration: visibleLookupGeneration
-        )
-    }
-    private(set) var visibleSongs: [Song] {
-        get {
-            if songModelReleased { noteArrayReadWhileUnloaded("visibleSongs") }
-            return visibleSongsReference.value
-        }
-        set {
-            let previous = visibleSongsReference
-            visibleSongsReference = LibraryArrayReference(newValue)
-            visibleSongsLookupReference = visibleSongsReference
-            materializedSourceSongs.removeAll()
-            visibleSongPositionsByAlbumID = nil
-            materializedAlbumSongs.removeAll()
-            shuffleLinkGraphCache = nil
-            visibleCacheGeneration &+= 1
-            LibraryArrayReclaimer.release(previous)
-            // 可见歌曲换了一份, 查找表里的首选封面歌曲可能跟着换了内容。
-            scheduleArtworkLookupTokenRefresh()
-        }
-    }
-    /// `visibleSongs` minus the spoken-word items. The songs list, and every
-    /// music surface built from it, reads this so an audiobook or a long
-    /// 相声 series cannot bury the library. It is the same array as
-    /// `visibleSongs` when nothing is classified as spoken word.
-    private(set) var musicSongs: [Song] {
-        get {
-            // Reading the reference keeps the Observation dependency exactly
-            // as before; when nothing is spoken word the songs come from the
-            // visible array, so an in-place patch of it never leaves the
-            // pre-patch library alive here as one more full copy.
-            let reference = musicSongsReference
-            if songModelReleased { noteArrayReadWhileUnloaded("musicSongs") }
-            return musicSongsSharesVisibleSongs ? visibleSongsLookupReference.value : reference.value
-        }
-        set {
-            let previous = musicSongsReference
-            musicSongsReference = LibraryArrayReference(newValue)
-            musicSongsRevision &+= 1
-            LibraryArrayReclaimer.release(previous)
-        }
-    }
-    /// The spoken-word items, in the same order they hold in `visibleSongs`.
-    private(set) var spokenWordSongs: [Song] {
-        get {
-            if songModelReleased { noteArrayReadWhileUnloaded("spokenWordSongs") }
-            return spokenWordSongsReference.value
-        }
-        set {
-            let previous = spokenWordSongsReference
-            spokenWordSongsReference = LibraryArrayReference(newValue)
-            spokenWordContentRevision &+= 1
-            if hasSpokenWordContent == newValue.isEmpty {
-                hasSpokenWordContent = !newValue.isEmpty
-            }
-            if spokenWordSongCount != newValue.count {
-                spokenWordSongCount = newValue.count
-            }
-            LibraryArrayReclaimer.release(previous)
-        }
+        _ = visibleSongCollectionRevision
+        return VisibleSongsVersion(generation: visibleCacheGeneration, replacementToken: songReplacementToken)
     }
 
-    // 下面几份也随歌曲模型放掉(`swapSongModelForEmpty`)。从外面读走这里:放掉之后读的人拿到的是空的,
-    // 数组读的诊断记一笔(同上面几份数组)。曲库自己做维护时读存储,不记。
-    private(set) var ambientSongs: [Song] {
-        get {
-            if songModelReleased { noteArrayReadWhileUnloaded("ambientSongs") }
-            return ambientSongsStorage
-        }
-        set { ambientSongsStorage = newValue }
-    }
-    private(set) var musicVideoSongs: [Song] {
-        get {
-            if songModelReleased { noteArrayReadWhileUnloaded("musicVideoSongs") }
-            return musicVideoSongsStorage
-        }
-        set { musicVideoSongsStorage = newValue }
-    }
-    private(set) var localPodcastSongs: [Song] {
-        get {
-            if songModelReleased { noteArrayReadWhileUnloaded("localPodcastSongs") }
-            return localPodcastSongsStorage
-        }
-        set { localPodcastSongsStorage = newValue }
-    }
-    private(set) var localPodcastPreviewSongs: [Song] {
-        get {
-            if songModelReleased { noteArrayReadWhileUnloaded("localPodcastPreviewSongs") }
-            return localPodcastPreviewSongsStorage
-        }
-        set { localPodcastPreviewSongsStorage = newValue }
-    }
-    private(set) var localPodcastBookIDs: [String: String] {
-        get {
-            if songModelReleased { noteArrayReadWhileUnloaded("localPodcastBookIDs") }
-            return localPodcastBookIDsStorage
-        }
-        set { localPodcastBookIDsStorage = newValue }
-    }
-    private(set) var spokenWordBookIDs: [String: String] {
-        get {
-            if songModelReleased { noteArrayReadWhileUnloaded("spokenWordBookIDs") }
-            return spokenWordBookIDsStorage
-        }
-        set { spokenWordBookIDsStorage = newValue }
-    }
-
-    /// 不算音乐的曲目:有声书、本机播客文件与环境音。只想把它们挡在音乐列表、推荐、统计外面的地方读它;
-    /// 要的是「按有声的方式播」时读 `spokenWordSongIDs`。没有环境音时就是 `spokenWordSongIDs` 本身。
     var nonMusicSongIDs: Set<String> {
-        guard !ambientSongIDs.isEmpty else { return spokenWordSongIDs }
         if let cached = nonMusicSongIDsCache { return cached }
-        let union = spokenWordSongIDs.union(ambientSongIDs)
-        nonMusicSongIDsCache = union
-        return union
-    }
-    var localPodcastShowCount: Int {
-        _ = localPodcastContentRevision
-        if songModelReleased { noteArrayReadWhileUnloaded("localPodcastBookIDSet") }
-        return localPodcastBookIDSet.count
+        let ids = ambientSongIDs.isEmpty ? spokenWordSongIDs : spokenWordSongIDs.union(ambientSongIDs)
+        nonMusicSongIDsCache = ids
+        return ids
     }
 
-    /// The title a list shows for `song`: the shelf's chapter title for a
-    /// renamed file, the tagged title for everything else.
     func displayTitle(for song: Song) -> String {
-        // CF-a: 歌曲模型不在内存里时那张表放掉了(或者从没装过):有声书的章节名由目录答(`songBook.displayTitle`,
-        // 同一个归书函数写的),只问可见的有声书条目 —— 那张表也只收它们。
-        if songModelReleased, !songModelAnswersFromMemory {
-            guard spokenWordSongIDs.contains(song.id), !disabledSourceIDs.contains(song.sourceID) else { return song.title }
-            return releasedChapterTitle(song.id) ?? song.title
-        }
-        return spokenWordDisplayTitles.isEmpty ? song.title : (spokenWordDisplayTitles[song.id] ?? song.title)
+        _ = spokenWordClassificationRevision
+        if let title = releasedChapterTitle(song.id) { return title }
+        return song.title
     }
 
-    /// The id `bookID`'s book goes by now: a widget, a timer or an intent
-    /// may still hold the one it had before this run regrouped it.
     func currentSpokenWordBookID(for bookID: String) -> String {
         SpokenWordBookRenames.currentID(for: bookID, in: spokenWordBookRenameHistory)
     }
@@ -4980,115 +4098,48 @@ extension MusicLibrary {
             self.spokenWordBooksRenamedHandler?(renames.books, renames.shows)
         }
     }
-    private(set) var visibleAlbums: [Album] {
-        get {
-            if songModelReleased { noteArrayReadWhileUnloaded("visibleAlbums") }
-            return visibleAlbumsReference.value
-        }
-        set {
-            let previous = visibleAlbumsReference
-            visibleAlbumsReference = LibraryArrayReference(newValue)
-            albumNameLookupCache.removeAll(keepingCapacity: true)
-            visibleAlbumsRevision &+= 1
-            LibraryArrayReclaimer.release(previous)
-        }
-    }
-
-    var releaseCategorySnapshot: AlbumReleaseMetadataIndex {
-        _ = releaseCategoryRevision
-        return releaseMetadataIndex
-    }
 
     func sourceHasIncompleteDurations(_ sourceID: String) async -> Bool {
-        let snapshot = songsReference.value
-        let worker = Task.detached(priority: .utility) {
-            for index in snapshot.indices {
-                if index.isMultiple(of: 256), Task.isCancelled { return false }
-                if snapshot[index].sourceID == sourceID && snapshot[index].duration <= 0 { return true }
+        guard let reader = readableCatalogReader else { return false }
+        return (try? await reader.read { catalog -> Bool in
+            var found = false
+            try catalog.forEachSong(.source(sourceID)) { _, song in
+                if Task.isCancelled { return false }
+                if song.duration <= 0 {
+                    found = true
+                    return false
+                }
+                return true
             }
-            return false
-        }
-        return await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            return found
+        }) ?? false
     }
 
     func automaticReleaseCategories(for album: Album) -> Set<AlbumReleaseCategory> {
         _ = releaseCategoryRevision
-        return releaseMetadataIndex.categories(albumID: album.id)
+        if let catalog = catalogHost?.mirror.readableCatalog,
+           let map = try? catalog.albumReleaseCategories(albumIDs: [album.id]),
+           let categories = map[album.id] {
+            return categories
+        }
+        return AlbumReleaseCategoryRule.titleFlags(album.title).categories
     }
 
     func resolvedReleaseOverrides(_ snapshot: AlbumReleaseCategoryStore.Snapshot) async -> [String: Set<AlbumReleaseCategory>]? {
-        let songs = visibleSongsLookupReference.value
-        let positions = visibleSongIndexByID
-        let worker = Task.detached(priority: .utility) {
-            snapshot.resolved(albumIDForSong: { id in
-                guard let position = positions[id], songs.indices.contains(position) else { return nil }
-                return songs[position].albumID
-            }, isCancelled: { Task.isCancelled })
+        guard !snapshot.isEmpty else { return [:] }
+        let songIDs = snapshot.songIDs
+        var albumIDBySong: [String: String] = [:]
+        if !songIDs.isEmpty, let catalog = catalogHost?.mirror.readableCatalog {
+            for start in stride(from: 0, to: songIDs.count, by: LibraryScale.maxMaterializedRows) {
+                let chunk = Array(songIDs[start..<min(songIDs.count, start + LibraryScale.maxMaterializedRows)])
+                if let map = try? catalog.visibleAlbumIDs(forSongIDs: chunk) {
+                    albumIDBySong.merge(map) { first, _ in first }
+                }
+            }
         }
-        return await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+        return snapshot.resolved(albumIDForSong: { albumIDBySong[$0] }, isCancelled: { Task.isCancelled })
     }
 
-    private func patchReleaseCategories(previous: Song, updated: Song) {
-        if releaseMetadataIndex.replace(previous, with: updated) { releaseCategoryRevision &+= 1 }
-        if previous.albumID != updated.albumID { releaseCategoryMembershipRevision &+= 1 }
-    }
-
-    var favoriteArtistCandidates: [Artist] {
-        if songModelReleased { noteArrayReadWhileUnloaded("favoriteArtistCandidates") }
-        let artists = visibleArtistsReference
-        let albumArtists = visibleAlbumArtistsReference
-        if let cache = favoriteArtistCandidatesCache,
-           cache.artists === artists, cache.albumArtists === albumArtists { return cache.result }
-        let albumOnly = albumArtists.value.filter { visibleArtistByID.index(forKey: $0.id) == nil }
-        let result = albumOnly.isEmpty ? artists.value : artists.value + albumOnly
-        let displaced = favoriteArtistCandidatesCache
-        favoriteArtistCandidatesCache = (artists, albumArtists, result)
-        if let displaced {
-            LibraryArrayReclaimer.release(
-                holder: DisplacedLibraryLookups([displaced.artists, displaced.albumArtists, displaced.result]),
-                approximateElementCount: displaced.result.count
-            )
-        }
-        return result
-    }
-    private(set) var visibleArtists: [Artist] {
-        get {
-            if songModelReleased { noteArrayReadWhileUnloaded("visibleArtists") }
-            return visibleArtistsReference.value
-        }
-        set {
-            let previous = visibleArtistsReference
-            visibleArtistsReference = LibraryArrayReference(newValue)
-            artistNameLookupCache.removeAll(keepingCapacity: true)
-            LibraryArrayReclaimer.release(previous)
-            scheduleArtworkLookupTokenRefresh()
-        }
-    }
-    private(set) var visibleAlbumArtists: [Artist] {
-        get {
-            if songModelReleased { noteArrayReadWhileUnloaded("visibleAlbumArtists") }
-            return visibleAlbumArtistsReference.value
-        }
-        set {
-            let previous = visibleAlbumArtistsReference
-            visibleAlbumArtistsReference = LibraryArrayReference(newValue)
-            LibraryArrayReclaimer.release(previous)
-        }
-    }
-    private(set) var visibleGenres: [LibraryGenre] {
-        get {
-            if songModelReleased { noteArrayReadWhileUnloaded("visibleGenres") }
-            return visibleGenresReference.value
-        }
-        set {
-            let previous = visibleGenresReference
-            visibleGenresReference = LibraryArrayReference(newValue)
-            LibraryArrayReclaimer.release(previous)
-        }
-    }
-
-    /// 一首歌的旁挂资源补丁。`nil` = 不改这一项; MV 的"清空"是有意义的写入,
-    /// 所以额外用 `updatesMusicVideo` 区分"不改"与"改成 nil"。
     struct PendingAssetReferencePatch {
         var coverRef: String? = nil
         var lyricsRef: String? = nil
@@ -5105,88 +4156,72 @@ extension MusicLibrary {
         }
     }
 
-    fileprivate struct PreparedVisibleCache: Sendable {
-        let spokenWordClassification: SpokenWordClassificationInputs
-        let songs: [Song]
-        /// `songs` without the spoken-word items, which is what the music
-        /// surfaces (songs list, albums, artists, genres) are built from. It
-        /// is the same array instance when the library holds no spoken word.
-        let musicSongs: [Song]
-        /// The book shelf's items: spoken word that is not a podcast.
-        let spokenWordSongs: [Song]
-        /// `SpokenWordChapterTally.total(spokenWordSongs)`.
-        let spokenWordChapterCount: Int
-        /// Everything played the spoken-word way — books and the listener's own
-        /// podcast files — which is what the music lists leave out.
-        let spokenWordSongIDs: Set<String>
-        /// The listener's own podcast files (`ListeningContentKind.podcast`).
-        let podcastSongs: [Song]
-        let podcastPreviewSongs: [Song]
-        /// 环境音,和 `musicSongs` 在同一趟里分出来。
-        let ambientSongs: [Song]
-        let ambientSongIDs: Set<String>
-        /// `musicSongs` 里有 MV 的(独立 MV 与带同名 MV 的歌),资料库「MV」分类读它。
-        let musicVideoSongs: [Song]
-        /// Local podcast item id → show id, grouped like books.
-        let podcastPlacement: SpokenWordBookGrouping.BookPlacement
-        /// Spoken-word item id → book id, as the bookshelf groups them.
-        let spokenWordBookIDs: [String: String]
-        /// The distinct ids in the book and podcast groupings.
-        let spokenWordBookIDSet: Set<String>
-        let podcastBookIDSet: Set<String>
-        /// Spoken-word item id → the shelf's title for a file renamed after tagging.
-        let spokenWordDisplayTitles: [String: String]
-        let albums: [Album]
-        let artists: [Artist]
-        let albumArtistIndex: AlbumArtistIndex
-        let releaseMetadataIndex: AlbumReleaseMetadataIndex
-        let albumArtistByID: [String: Artist]
-        let genres: [LibraryGenre]
-        let allSongIndexByID: [String: Int]
-        let songIndexByID: [String: Int]
-        let albumByID: [String: Album]
-        let artistByID: [String: Artist]
-        let songIDsByArtistID: [String: [String]]
-        let songIDsByGenreID: [String: [String]]
-        let albumIDsByGenreID: [String: [String]]
-        let songPositionsBySourceID: [String: [Int]]
-        let unplayableSourceIDs: Set<String>
-        let countBySourceID: [String: Int]
-        let allCountBySourceID: [String: Int]
-        let preferredArtworkSongIDByAlbumID: [String: String]
-        let preferredArtworkSongIDByArtistID: [String: String]
-        let orderedIDsChanged: Bool
+    var totalSongCount: Int {
+        catalogTotalSongCount()
     }
-    /// 后台整库重建与发起时已发布的那份内容相同的集合, 存的是当时那份的引用。
-    ///
-    /// 每次重建都是新算出来的数组, 原样赋上去就是一个新引用, 读过它的视图
-    /// (专辑墙、艺人列表、首页、侧栏)全部重算 —— 而补读时长、码率这类字段时
-    /// 艺人、流派、书架多半一样没变。内容比较放在后台线程上做; 落地时这份引用
-    /// 还是已发布的那份(期间没被别的路径换掉), 才保留原数组不发布。
-    fileprivate struct UnchangedVisibleCollections: Sendable {
-        var albums: LibraryArrayReference<Album>?
-        var artists: LibraryArrayReference<Artist>?
-        var albumArtists: LibraryArrayReference<Artist>?
-        var genres: LibraryArrayReference<LibraryGenre>?
-        var spokenWordSongs: LibraryArrayReference<Song>?
 
-        static let none = UnchangedVisibleCollections()
-
-        /// 按内容比一遍, 只留下相同的那几份。在后台线程上调用。
-        func keepingUnchanged(comparedWith prepared: PreparedVisibleCache) -> Self {
-            Self(
-                albums: albums.flatMap { $0.value == prepared.albums ? $0 : nil },
-                artists: artists.flatMap { $0.value == prepared.artists ? $0 : nil },
-                albumArtists: albumArtists.flatMap {
-                    $0.value == prepared.albumArtistIndex.artists ? $0 : nil
-                },
-                genres: genres.flatMap { $0.value == prepared.genres ? $0 : nil },
-                spokenWordSongs: spokenWordSongs.flatMap {
-                    $0.value == prepared.spokenWordSongs ? $0 : nil
-                }
-            )
-        }
+    var visibleSongCount: Int {
+        _ = visibleSongCollectionRevision
+        return catalogVisibleSongCount()
     }
+
+    var songCount: Int { visibleSongCount }
+
+    var musicSongCount: Int {
+        _ = visibleSongCollectionRevision
+        if let count = LibraryCountsModel.musicSongCount(in: self) { return count }
+        return catalogMusicSongCount()
+    }
+
+    var ambientSongCount: Int {
+        _ = ambientContentRevision
+        if let count = LibraryCountsModel.ambientSongCount(in: self) { return count }
+        guard let catalog = catalogHost?.mirror.readableCatalog else { return 0 }
+        return (try? catalog.songCount(LibrarySongScope(kinds: [.ambient]))) ?? 0
+    }
+
+    var musicVideoSongCount: Int {
+        _ = musicVideoContentRevision
+        if let count = LibraryCountsModel.musicVideoSongCount(in: self) { return count }
+        guard let catalog = catalogHost?.mirror.readableCatalog else { return 0 }
+        return (try? catalog.musicVideoSongCount()) ?? 0
+    }
+
+    var localPodcastSongCount: Int {
+        _ = localPodcastContentRevision
+        if let count = LibraryCountsModel.shared(for: self)?.readableCounts?.podcastEpisodeCount { return count }
+        guard let catalog = catalogHost?.mirror.readableCatalog else { return 0 }
+        return (try? catalog.songCount(LibrarySongScope(kinds: [.podcast]))) ?? 0
+    }
+
+    var albumCount: Int {
+        _ = visibleAlbumsRevision
+        if let count = LibraryCountsModel.visibleAlbumCount(in: self) { return count }
+        return catalogAlbumCount()
+    }
+
+    var visibleAlbumCount: Int { albumCount }
+
+    var artistCount: Int {
+        _ = visibleSongCollectionRevision
+        if let count = LibraryCountsModel.visibleArtistCount(in: self) { return count }
+        return catalogArtistCount()
+    }
+
+    var visibleArtistCount: Int { artistCount }
+
+    var genreCount: Int {
+        _ = visibleSongCollectionRevision
+        if let count = LibraryCountsModel.genreCount(in: self) { return count }
+        return catalogGenres().count
+    }
+
+    var visibleGenreCount: Int { genreCount }
+
+    var hasAnySongs: Bool { totalSongCount > 0 }
+
+    var hasVisibleSongs: Bool { visibleSongCount > 0 }
+
     var isReady: Bool { readiness == .ready }
 
     nonisolated static func hasLargeStartupStore(in directory: URL? = nil) -> Bool {
@@ -5219,14 +4254,30 @@ extension MusicLibrary {
         ids: [String], sourceIDs: Set<String>, fallbackToFirstPage: Bool = false,
         musicOnly: Bool = false
     ) async -> [Song]? {
-        await prepareStartupSongPage(ids: ids, sourceIDs: sourceIDs, browseIfMissing: fallbackToFirstPage,
-                                     musicOnly: musicOnly)?.songs
+        guard !isReady else { return nil }
+        let enabledIDs = sourceIDs.subtracting(preparingDisabledSourceIDs ?? disabledSourceIDs)
+        guard !enabledIDs.isEmpty else { return [] }
+        if !ids.isEmpty, let rows = await prepareStartupSavedQueue(ids: ids) {
+            let classification = SpokenWordStore.shared.classificationSnapshot
+            let matched = ids.compactMap { id -> Song? in
+                guard let song = rows[id], enabledIDs.contains(song.sourceID) else { return nil }
+                if musicOnly {
+                    guard song.isPlayable,
+                          !classification.collectionOnlySongIDs.contains(song.id),
+                          classification.kind(
+                              songID: song.id, sourceID: song.sourceID, filePath: song.filePath,
+                              genre: song.genre, serverLibraryID: song.serverLibraryID
+                          ) == .music else { return nil }
+                }
+                return song
+            }
+            if !matched.isEmpty || !fallbackToFirstPage { return matched }
+        }
+        return nil
     }
 
     var disabledPlaybackSourceIDs: Set<String> { preparingDisabledSourceIDs ?? disabledSourceIDs }
 
-    /// A remembered queue keeps disabled sources in their saved positions. Playback chooses
-    /// an enabled starting song, so re-enabling a source can recover the rest of the queue.
     func prepareStartupSavedQueue(ids: [String]) async -> [String: Song]? {
         guard !isUsable else { return nil }
         let directory = snapshotURL.deletingLastPathComponent()
@@ -5281,6 +4332,7 @@ extension MusicLibrary {
     }
 
     private struct StartupPlaybackRules: Decodable {
+        // crash-pattern: allow song-id-collection-property 启动恢复队列时读取的小状态歌单解码字段
         let playlistSongIDs: [String: [String]]?
         let deletedSongIdentities: [String]?
 
@@ -5314,6 +4366,8 @@ extension MusicLibrary {
         let snapshot: StartupPlaybackRules
     }
 
+    private nonisolated static let startupCacheFormatVersion = 2
+
     private nonisolated static func playbackRules(at url: URL) throws -> Snapshot {
         let fingerprint = snapshotFingerprint(at: url)
         var snapshot = Snapshot(songs: [], playlists: [])
@@ -5338,91 +4392,8 @@ extension MusicLibrary {
         preference: ShufflePreference = .uniform, localPlayCounts: [String: Int] = [:],
         continuing: QueueContinuation? = nil
     ) async -> PreparedQueueRequest<Song>? {
-        guard !isReady else { return nil }
-        let snapshot = snapshotURL
-        let directory = snapshot.deletingLastPathComponent()
-        let sources = sourceIDs.subtracting(preparingDisabledSourceIDs ?? disabledSourceIDs)
-        let prefixes = Dictionary(uniqueKeysWithValues: sources.map { ($0, sourceIdentityResolver?($0) ?? $0) })
-        let classification = SpokenWordStore.shared.classificationSnapshot
-        let worker = Task.detached(priority: .userInitiated) { () throws -> PreparedQueueRequest<Song>? in
-            let baseStamp = Self.snapshotFingerprint(at: snapshot)
-            let deltaURL = SnapshotDelta.url(for: snapshot)
-            let deltaStamp = Self.snapshotFingerprint(at: deltaURL)
-            let rules = try Self.playbackRules(at: snapshot)
-            let membership = rules.playlistSongIDs ?? [:]
-            let disliked = Set(membership[Self.dislikedSongsPlaylistID] ?? []).subtracting(membership[Self.likedSongsPlaylistID] ?? [])
-            let tombstones = Set(rules.deletedSongIdentities ?? [])
-            let exclusions = try Self.startupSongExclusions(directory: directory, sourcePrefixes: prefixes)
-            let result = try IncrementalSongPageReader.playbackWindow(
-                at: directory.appendingPathComponent("library-songs.sqlite").path, sources: sources,
-                minimumMigration: Self.loadedSongMigrationVersion, shuffled: shuffled, startingWith: firstID,
-                excluding: disliked, preference: preference, localPlayCounts: localPlayCounts,
-                linkedNext: Set(membership[Self.shuffleLinkNextPlaylistID] ?? []),
-                linkedPrevious: Set(membership[Self.shuffleLinkPreviousPlaylistID] ?? []),
-                continuing: continuing,
-                isVisible: { song in
-                    LibrarySongAdmissionPolicy.verdict(for: song, prefix: prefixes[song.sourceID],
-                        tombstones: tombstones, deviceExclusions: exclusions) == .admitted
-                },
-                isMusic: { song in
-                    !classification.collectionOnlySongIDs.contains(song.id) && classification.kind(
-                        songID: song.id, sourceID: song.sourceID, filePath: song.filePath,
-                        genre: song.genre, serverLibraryID: song.serverLibraryID
-                    ) == .music
-                }
-            )
-            guard baseStamp == Self.snapshotFingerprint(at: snapshot), deltaStamp == Self.snapshotFingerprint(at: deltaURL)
-            else { throw IncrementalSongPageError.snapshotChanged }
-            return result
-        }
-        let result = await withTaskCancellationHandler { try? await worker.value } onCancel: { worker.cancel() }
-        guard !Task.isCancelled, !isReady, classification == SpokenWordStore.shared.classificationSnapshot,
-              sources == sourceIDs.subtracting(preparingDisabledSourceIDs ?? disabledSourceIDs) else { return nil }
-        return result
-    }
-
-    func prepareStartupSongPage(
-        ids: [String] = [], sourceIDs: Set<String>, browseIfMissing: Bool = true,
-        musicOnly: Bool = true, after cursor: IncrementalSongPreviewCursor? = nil
-    ) async -> IncrementalSongPreviewPage? {
-        guard !isReady else { return nil }
-        let directory = snapshotURL.deletingLastPathComponent()
-        let enabledIDs = sourceIDs.subtracting(preparingDisabledSourceIDs ?? disabledSourceIDs)
-        let identityPrefixes = enabledIDs.reduce(into: [String: String]()) { result, sourceID in
-            result[sourceID] = sourceIdentityResolver?(sourceID) ?? sourceID
-        }
-        let classification = SpokenWordStore.shared.classificationSnapshot
-        let worker = Task.detached(priority: .userInitiated) { () -> IncrementalSongPreviewPage? in
-            do {
-                let exclusions = try Self.startupSongExclusions(directory: directory, sourcePrefixes: identityPrefixes)
-                return try IncrementalSongPageReader.preview(
-                    at: directory.appendingPathComponent("library-songs.sqlite").path, sources: enabledIDs,
-                    minimumMigration: Self.loadedSongMigrationVersion, ids: ids,
-                    browseIfMissing: browseIfMissing, after: cursor
-                ) { song in
-                    guard LibrarySongAdmissionPolicy.verdict(
-                        for: song, prefix: identityPrefixes[song.sourceID],
-                        tombstones: [], deviceExclusions: exclusions
-                    ) == .admitted else {
-                        return false
-                    }
-                    return !musicOnly || (song.isPlayable
-                        && !classification.collectionOnlySongIDs.contains(song.id)
-                        && classification.kind(
-                            songID: song.id, sourceID: song.sourceID, filePath: song.filePath,
-                            genre: song.genre, serverLibraryID: song.serverLibraryID
-                        ) == .music)
-                }
-            } catch { return nil }
-        }
-        let page = await withTaskCancellationHandler {
-            await worker.value
-        } onCancel: {
-            worker.cancel()
-        }
-        guard !Task.isCancelled, !isReady, !musicOnly || classification == SpokenWordStore.shared.classificationSnapshot,
-              enabledIDs == sourceIDs.subtracting(preparingDisabledSourceIDs ?? disabledSourceIDs) else { return nil }
-        return page
+        _ = (shuffled, firstID, sourceIDs, preference, localPlayCounts, continuing)
+        return nil
     }
 
     struct PresentationCacheStamp: Codable, Equatable, Sendable {
@@ -5464,62 +4435,6 @@ extension MusicLibrary {
         return !Task.isCancelled && generation == songMutationGeneration ? stamp : nil
     }
 
-    /// 曲库就绪前给专辑页、歌手页先看的一屏。
-    struct StartupBrowsePreview: Sendable, DecodableWithConfiguration {
-        let albums: [Album]
-        let artists: [Artist]
-
-        private enum CodingKeys: String, CodingKey { case formatVersion, albums, artists }
-
-        init(from decoder: Decoder, configuration limit: Int) throws {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
-            guard try fields.decode(Int.self, forKey: .formatVersion) == MusicLibrary.startupCacheFormatVersion else {
-                throw DecodingError.dataCorruptedError(forKey: .formatVersion, in: fields, debugDescription: "Unsupported browse cache")
-            }
-            func prefix<T: Decodable>(_ type: T.Type, forKey key: CodingKeys) throws -> [T] {
-                var rows = try fields.nestedUnkeyedContainer(forKey: key)
-                var result: [T] = []
-                while result.count < limit, !rows.isAtEnd {
-                    try Task.checkCancellation()
-                    result.append(try rows.decode(type))
-                }
-                return result
-            }
-            albums = try prefix(Album.self, forKey: .albums)
-            artists = try prefix(Artist.self, forKey: .artists)
-        }
-    }
-
-    /// 直接读上次落盘的启动缓存里的专辑和歌手,取前面一屏。整库的歌还在读的时候页面外层就有内容可看;
-    /// 缓存可能比曲库旧一点(刚删的、刚停用的来源还在里面),就绪后整页换成真实内容。
-    func prepareStartupBrowsePreview(limit: Int = 60) async -> StartupBrowsePreview? {
-        guard !isReady else { return nil }
-        let url = startupCacheURL
-        let worker = Task.detached(priority: .userInitiated) { () -> StartupBrowsePreview? in
-            guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
-            return try? PropertyListDecoder().decode(StartupBrowsePreview.self, from: data, configuration: limit)
-        }
-        let preview = await withTaskCancellationHandler {
-            await worker.value
-        } onCancel: {
-            worker.cancel()
-        }
-        guard !Task.isCancelled, !isReady else { return nil }
-        return preview
-    }
-
-    private nonisolated static func startupSongReader(
-        directory: URL, sourceIDs: Set<String>
-    ) throws -> IncrementalSongPageReader? {
-        try Task.checkCancellation()
-        guard try Self.startupSongExclusions(directory: directory).isEmpty else { return nil }
-        let reader = try IncrementalSongPageReader(
-            path: directory.appendingPathComponent("library-songs.sqlite").path, sourceIDs: sourceIDs
-        )
-        guard reader.completedMigrationVersion >= loadedSongMigrationVersion else { return nil }
-        return reader
-    }
-
     private nonisolated static func startupSongExclusions(
         directory: URL, sourcePrefixes: [String: String] = [:]
     ) throws -> Set<String> {
@@ -5527,28 +4442,6 @@ extension MusicLibrary {
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
         let ledger = try JSONDecoder().decode(DeviceLocalExclusionLedger.self, from: Data(contentsOf: url))
         return ledger.resolvedIdentities(sourcePrefixes: sourcePrefixes)
-    }
-
-    func prepareStartupSongPages(sourceIDs: Set<String>) async -> LibraryStartupSongPages? {
-        guard !isReady else { return nil }
-        let directory = snapshotURL.deletingLastPathComponent()
-        let enabledIDs = sourceIDs.subtracting(preparingDisabledSourceIDs ?? disabledSourceIDs)
-        let worker = Task.detached(priority: .userInitiated) { () -> (IncrementalSongPageReader, [Song])? in
-            do {
-                guard let reader = try Self.startupSongReader(directory: directory, sourceIDs: enabledIDs),
-                      reader.count > 0 else { return nil }
-                return (reader, try reader.page(at: 0))
-            } catch {
-                return nil
-            }
-        }
-        let result = await withTaskCancellationHandler {
-            await worker.value
-        } onCancel: {
-            worker.cancel()
-        }
-        guard !Task.isCancelled, !isReady, let (reader, songs) = result else { return nil }
-        return LibraryStartupSongPages(reader: reader, firstPage: songs)
     }
 
     func waitForSourceRemoval() async {
@@ -5565,12 +4458,10 @@ extension MusicLibrary {
         for waiter in waiters { waiter.resume() }
     }
 
-    /// 已就绪时立即返回; 否则挂起到发布完成。
     func whenReady(caller: StaticString = #function, file: StaticString = #fileID) async {
+        _ = caller
+        _ = file
         startPendingCatalogueRead()
-        if songModelLoadsOnDemand { requestSongModelLoad(reason: "whenReady \(file) \(caller)") }
-        if launchMayPublishWithoutTheSongModel, readiness != .ready { noteLaunchWhenReady("\(file) \(caller)") }
-        await waitForSourceRemoval()
         guard readiness != .ready else { return }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             if readiness == .ready {
@@ -5581,24 +4472,14 @@ extension MusicLibrary {
         }
     }
 
-    /// 有界等待: 就绪与超时哪个先到都立刻返回, 输的一方当场清掉 ——
-    /// 就绪先到时取消还在睡的计时任务, 超时先到时把自己这条续体从登记表里
-    /// 摘走(不连累其它等待者)。返回值就是返回时刻的 `isReady`。
-    ///
-    /// SiriKit 只给约 10 秒预算, 所以调用方用它代替无界的 `whenReady()`:
-    /// 超时后按今天的代码路径继续, 空库自然落到既有的"没找到"应答。
     func whenReady(timeout: Duration, caller: StaticString = #function, file: StaticString = #fileID) async -> Bool {
+        _ = (caller, file)
         guard readiness != .ready else { return true }
         if !Task.isCancelled { startPendingCatalogueRead() }
-        if songModelLoadsOnDemand, !Task.isCancelled { requestSongModelLoad(reason: "whenReady(timeout) \(file) \(caller)") }
-        if launchMayPublishWithoutTheSongModel { noteLaunchWhenReady("\(file) \(caller)") }
         await waitForPublish(timeout: timeout)
         return isReady
     }
 
-    /// `whenReady(timeout:)` 的等待那一半:只等下一次发布、超时或调用方的任务被取消,不启动推迟的读取、
-    /// 不请求装载(`whenUsable(timeout:)` 在歌曲模型放掉之后、`holdSongModel` 等装载时直接用它)。
-    /// `timeout` 为 nil 时不限时,只有发布与取消能让它返回。
     private func waitForPublish(timeout: Duration?) async {
         guard readiness != .ready else { return }
         let id = UUID()
@@ -5609,10 +4490,6 @@ extension MusicLibrary {
                 self?.resumeBoundedReadinessWaiter(id: id)
             }
         }
-        // 取消是第三个"先到者": 调用方的任务(Siri 的 Task、视图的 .task)被
-        // 拆掉时必须当场摘掉自己这条续体并停掉计时任务, 否则被取消的调用方
-        // 还要白等满整个 timeout。两个方向都要覆盖 —— 登记之后才取消走
-        // `onCancel`, 登记之前就已取消则由闭包里的 `Task.isCancelled` 兜住。
         await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 if readiness == .ready || Task.isCancelled {
@@ -5622,8 +4499,6 @@ extension MusicLibrary {
                 }
             }
         } onCancel: {
-            // 弱引用在这条主 actor 跳转里现取: 取消处理器本身不隔离, 若由它
-            // 捕获再交给主 actor 闭包, 就是把任务隔离的库送进另一个隔离域。
             Task { @MainActor [weak self] in
                 self?.resumeBoundedReadinessWaiter(id: id)
             }
@@ -5631,13 +4506,10 @@ extension MusicLibrary {
         timer?.cancel()
     }
 
-    /// 超时侧的唤醒。已经被发布唤醒过就什么都不做(续体只能 resume 一次)。
     private func resumeBoundedReadinessWaiter(id: UUID) {
-        guard let continuation = boundedReadinessContinuations.removeValue(forKey: id) else { return }
-        continuation.resume()
+        boundedReadinessContinuations.removeValue(forKey: id)?.resume()
     }
 
-    /// 已就绪时立即执行; 否则按注册顺序在发布后执行一次。
     func onReady(_ handler: @escaping @MainActor () -> Void) {
         if readiness == .ready {
             handler()
@@ -5646,56 +4518,32 @@ extension MusicLibrary {
         }
     }
 
-    /// S1/S2 的统一判定入口。
     var isPreparing: Bool { readiness == .preparing }
 
-    /// 顶层突变入口的排队助手。返回 `true` 表示调用方应立刻返回,
-    /// 该次调用已被记录, 发布后按顺序重放。
     func deferringUntilReady(
         _ work: @escaping @MainActor () -> Void, caller: StaticString = #function
     ) -> Bool {
+        _ = caller
         guard isPreparing || sourceRemovalInProgress else { return false }
         deferredMutations.append(work)
-        // 歌曲模型放掉了:排了队的突变要模型,现在就开始装回来。
-        if songModelLoadsOnDemand {
-            // 每个入口这一轮进程只记一行:装载那一行只写得出第一个排队的,后面跟着排的看这里。
-            if queuedMutationEntryPointsLogged.insert("\(caller)").inserted {
-                plog("🧠 residency queued entry=\(caller) queued=\(deferredMutations.count)")
-            }
-            requestSongModelLoad(reason: "queued \(caller)")
-        }
         return true
     }
 
-    /// 发布步骤第 1 步: 只翻转状态, 不做任何补写。
-    /// 在可观察状态写入之后、耐久写入之前调用, 这样 `loadSnapshot` 末尾
-    /// 那几项落盘与历史版本一样正常执行(它们不会再被 S1 拦下)。
-    /// 被推迟的持久化必须等到排队突变重放完成后才补, 否则会写出一份
-    /// 缺少这些突变的快照。
-    private func markReadyBeforeDurableWrites() {
+    func markReadyBeforeDurableWrites() {
         guard isPreparing else { return }
         readiness = .ready
-        songModelReleased = false
     }
 
-    /// 发布步骤第 3 步: 按 FIFO 重放 `.preparing` 期间排队的顶层突变 (S2)。
-    /// 必须在 G5 的耐久写入之后、S1 的补写之前, 这样补写看到的是
-    /// "已发布的行 + 排队突变" 的最终状态。
-    private func replayDeferredMutations() {
+    func replayDeferredMutations() {
         while !deferredMutations.isEmpty {
             let pending = deferredMutations
             deferredMutations.removeAll(keepingCapacity: false)
             for work in pending { work() }
         }
-        // 排队的整行替换都落到内存的行上了,读法不用再叠。
         if !queuedSongFieldEdits.isEmpty { queuedSongFieldEdits = [:] }
     }
 
-    /// 发布步骤第 2.5 步: 配置对账 (S2 例外 1)。准备期间记录的最新配置在这里
-    /// 通过普通 setter 重放一次差异 —— 拷回已经把存储里的值装进来了, 所以
-    /// 这一步要么什么都不做, 要么走出与"启动后改设置"完全相同的重建路径。
-    /// 必须排在排队突变重放之前: 突变看到的应当是最终配置下的可见缓存。
-    private func reconcilePreparingConfiguration() {
+    func reconcilePreparingConfiguration() {
         if let ids = preparingDisabledSourceIDs {
             preparingDisabledSourceIDs = nil
             updateDisabledSourceIDs(ids)
@@ -5718,25 +4566,19 @@ extension MusicLibrary {
         }
     }
 
-    /// 发布步骤第 5/6 步: 先跑 `onReady` 回调, 再唤醒 `whenReady()` 等待者。
-    /// 排在突变重放与补写之后, 观察者因此永远看到完整且已落盘的库。
-    private func notifyReadinessObservers() {
+    func notifyReadinessObservers() {
         let handlers = readinessHandlers
         readinessHandlers.removeAll(keepingCapacity: false)
         for handler in handlers { handler() }
-        // 不装歌曲模型的启动开着时另排的等「可用」的(开关关着时这两张表是空的)。
-        runUsableHandlers()
         let continuations = readinessContinuations
         readinessContinuations.removeAll(keepingCapacity: false)
         for continuation in continuations { continuation.resume() }
         let bounded = boundedReadinessContinuations
         boundedReadinessContinuations.removeAll(keepingCapacity: false)
         for continuation in bounded.values { continuation.resume() }
-        resumeUsableContinuations()
     }
 
-    /// 发布步骤第 4 步: 把 `.preparing` 期间被 S1 拦下的持久化各补一次。
-    private func flushDeferredPersistenceAfterReadiness() {
+    func flushDeferredPersistenceAfterReadiness() {
         if deferredDeviceLocalExclusionWriteRequested {
             deferredDeviceLocalExclusionWriteRequested = false
             try? persistDeviceLocalExclusions()
@@ -5745,246 +4587,88 @@ extension MusicLibrary {
             deferredPlaylistDurabilityWriteRequested = false
             _ = persistPlaylistDurabilityLedger()
         }
-        if deferredDerivedIndexCacheWriteRequested {
-            deferredDerivedIndexCacheWriteRequested = false
-            persistDerivedIndexCache()
-        }
-        if deferredStartupCacheWriteRequested {
-            deferredStartupCacheWriteRequested = false
-            scheduleStartupCacheWrite(
-                snapshot: makeSnapshot(includingSongs: false),
-                songStoreRevision: try? songStore?.startupState().contentRevision,
-                snapshotFingerprint: Self.snapshotFingerprint(at: snapshotURL)
-            )
-        }
         if deferredPortableSnapshotPersistRequested {
             deferredPortableSnapshotPersistRequested = false
             persistNow()
         }
     }
 
-    /// 用未发布的准备结果构造一个处于 `.preparing` 的库。
-    /// 目前仅供测试与 Stage 2 使用, 生产代码仍走同步构造。
     static func makePreparing(
         storageDirectory: URL? = nil,
         disabledSourceIDs: Set<String> = [],
-        artistNameConfiguration: ArtistNameConfiguration? = nil,
         catalogMirroring: LibraryCatalogMirroring = .automatic
     ) -> MusicLibrary {
         MusicLibrary(
             disabledSourceIDs: disabledSourceIDs,
             storageDirectory: storageDirectory,
-            artistNameConfiguration: artistNameConfiguration,
             startsPreparing: true,
             catalogMirroring: catalogMirroring
         )
     }
 
-    /// 主线程上的唯一发布步骤: 装载准备结果、翻转就绪状态、重放排队突变。
     func publish(_ prepared: PreparedStartup) {
         guard isPreparing else { return }
         loadSnapshot(preparedStartup: prepared)
     }
 
     func updateDisabledSourceIDs(_ ids: Set<String>) {
+        if isPreparing {
+            preparingDisabledSourceIDs = ids
+            return
+        }
         if sourceRemovalInProgress {
             deferredMutations.append { [weak self] in self?.updateDisabledSourceIDs(ids) }
             return
         }
-        // 任何一次同步设置都让还在后台算的那一次作废, 最后一次调用说了算。
         disabledSourceIDsRequestGeneration &+= 1
-        // S2 例外 1: 配置不排队。准备结果的可见缓存是用存储里的禁用集合算的,
-        // 这里只记下最新值, 发布拷回之后再对账。
-        if isPreparing {
-            preparingDisabledSourceIDs = ids
-            // 歌曲模型放掉之后(不是第一次发布之前,也不是再装载期间):目录的可见口径现在就跟上。按 id 读本来就用
-            // 这份最新的设置;目录上的列表、计数、专辑与艺人的可见性靠镜像手上的输入,只换其中停用的源。
-            // 内存里没有可见缓存可重建;模型下次发布时照这份设置对账(`reconcilePreparingConfiguration`)。
-            if songModelReleased, catalogAttached {
-                catalogHost?.mirror.updateDisabledSourceIDs(ids)
-                // 歌单的可见曲数这时是从目录数的,按停用的源重数。
-                playlistVisibleSummaries.removeAll()
-            }
-            return
-        }
-        guard disabledSourceIDs != ids else { return }
+        guard ids != disabledSourceIDs else { return }
         disabledSourceIDs = ids
-        rebuildVisibleCache()
-        playlistCollectionRevision &+= 1
-        spotlightIndexRevision &+= 1
-        // 重新启用一个源可能让置灰的歌、待找回的标记有了着落。
-        schedulePlaylistPendingResolution()
-        scheduleCarriedMarksResolution()
+        visibleCacheGeneration &+= 1
+        visibleLookupGeneration &+= 1
+        musicSongsRevision &+= 1
+        visibleSongIndexGeneration &+= 1
+        visibleSongCollectionRevision &+= 1
+        visibleAlbumsRevision &+= 1
+        albumArtworkLookupRevision &+= 1
+        catalogHost?.mirror.updateDisabledSourceIDs(ids)
+        refreshSourceIDsWithPlayableSongs()
+        for state in sourceSongListStates.values { state.publish(replacedIDs: nil, invalidatesSort: true) }
+        catalogDidChangeWhileTheModelIsOut()
+        invalidateSearchCaches()
     }
 
-    /// `updateDisabledSourceIDs` 的离主线程版本。整库可见缓存 (过滤、艺术家解析、
-    /// 分类、流派) 在后台算好, 主 actor 上只做装载 —— 6.6 万首时同步重算要一两秒。
-    /// 扫描期间快照可能连续失效，继续在后台按最新输入重算，不能退回主线程整库计算。
-    /// 之后到来的任何一次设置 (同步或异步) 都会让这一次作废。
     func updateDisabledSourceIDsInBackground(_ ids: Set<String>) async {
-        await waitForSourceRemoval()
-        guard !Task.isCancelled else { return }
-        disabledSourceIDsRequestGeneration &+= 1
-        let request = disabledSourceIDsRequestGeneration
-        while !Task.isCancelled, request == disabledSourceIDsRequestGeneration {
-            guard !isPreparing, disabledSourceIDs != ids else {
-                updateDisabledSourceIDs(ids)
-                return
-            }
-            let songsSnapshot = songsReference
-            let albumsSnapshot = albumsReference
-            let artistsSnapshot = artistsReference
-            let visibilityGeneration = visibleCacheGeneration
-            let configuration = artistNameConfiguration
-            let classification = SpokenWordStore.shared.classificationSnapshot
-            let previousVisible = visibleSongs
-            let startedAt = ProcessInfo.processInfo.systemUptime
-            let worker = Task.detached(priority: .userInitiated) {
-                Self.prepareVisibleCache(
-                    songs: songsSnapshot.value,
-                    albums: albumsSnapshot.value,
-                    artists: artistsSnapshot.value,
-                    artistNameConfiguration: configuration,
-                    disabledSourceIDs: ids,
-                    spokenWordClassification: classification,
-                    previousVisibleSongs: previousVisible
-                )
-            }
-            let prepared = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
-            defer {
-                LibraryArrayReclaimer.release(
-                    holder: DisplacedLibraryLookups([prepared, songsSnapshot, albumsSnapshot, artistsSnapshot, previousVisible]),
-                    approximateElementCount: songsSnapshot.value.count
-                )
-            }
-            await waitForSourceRemoval()
-            guard !Task.isCancelled, request == disabledSourceIDsRequestGeneration else { return }
-            guard !isPreparing,
-                  songsSnapshot === songsReference,
-                  albumsSnapshot === albumsReference,
-                  artistsSnapshot === artistsReference,
-                  visibilityGeneration == visibleCacheGeneration,
-                  configuration == artistNameConfiguration,
-                  classification == SpokenWordStore.shared.classificationSnapshot else { continue }
-            guard disabledSourceIDs != ids else { return }
-            disabledSourceIDs = ids
-            applyPreparedVisibleCache(prepared)
-            playlistCollectionRevision &+= 1
-            spotlightIndexRevision &+= 1
-            schedulePlaylistPendingResolution()
-            scheduleCarriedMarksResolution()
-            plog("📚 disabled sources applied off-main prepareMs=\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000)) songs=\(songsSnapshot.value.count) hidden=\(ids.count)")
+        updateDisabledSourceIDs(ids)
+    }
+
+    func refreshContentClassification() {
+        if isPreparing {
+            preparingContentClassificationRefresh = true
             return
         }
-    }
-
-    /// Re-splits only when corrections or folder rules differ from the
-    /// inputs already used by the published cache.
-    func refreshContentClassification() {
-        contentClassificationRequestGeneration &+= 1
         if sourceRemovalInProgress {
             deferredMutations.append { [weak self] in self?.refreshContentClassification() }
             return
         }
-        guard !isPreparing else {
-            preparingContentClassificationRefresh = true
-            // CF-a: 歌曲模型放掉之后(或者从没装过)不只是记下来等下次装载:新的分类当场交给曲库目录,
-            // 目录按它重分组(与装好时可见缓存同一份分类、同一套归类),落下来之后入口与计数跟着目录重读。
-            reclassifyInTheCatalogWithoutTheModel()
-            return
-        }
-        let next = SpokenWordStore.shared.classificationSnapshot
-        guard visibleContentClassification != next else { return }
-        // 网盘目录一变(每次扫描收尾)只影响分书;一本书都没有时不必整库重建可见集。
-        var sameButFolders = next
-        sameButFolders.itemFoldersRevision = visibleContentClassification.itemFoldersRevision
-        if sameButFolders == visibleContentClassification, spokenWordSongs.isEmpty, localPodcastSongsStorage.isEmpty {
-            visibleContentClassification = next
-            return
-        }
-        let previousSpokenWordCount = spokenWordSongIDs.count
-        rebuildVisibleCache()
-        // 后台正在跑的整库重建拿的是改之前的分类, 落地时会把这次的结果盖回去; 换一份新请求接替它。
-        if rebuildIndexTask != nil { rebuildIndex() }
-        plog("🎧 Content classification refreshed: spoken word/podcast \(previousSpokenWordCount) → \(spokenWordSongIDs.count) of \(visibleSongs.count)")
+        contentClassificationRequestGeneration &+= 1
+        contentClassificationRefreshTask?.cancel()
+        contentClassificationRefreshTask = nil
+        let snapshot = SpokenWordStore.shared.classificationSnapshot
+        guard snapshot != visibleContentClassification else { return }
+        reclassifyInTheCatalogWithoutTheModel()
+        invalidateSearchCaches()
     }
 
     func refreshContentClassificationInBackground() async {
-        while !Task.isCancelled {
-            if let task = contentClassificationRefreshTask {
-                await task.value
-            } else {
-                let task = Task { @MainActor [weak self] in
-                    await self?.prepareContentClassificationInBackground()
-                    self?.contentClassificationRefreshTask = nil
-                }
-                contentClassificationRefreshTask = task
-                await task.value
-            }
-            if visibleContentClassification == SpokenWordStore.shared.classificationSnapshot { return }
-        }
-    }
-
-    private func prepareContentClassificationInBackground() async {
-        await whenReady()
-        await waitForSourceRemoval()
-        guard !Task.isCancelled else { return }
-        contentClassificationRequestGeneration &+= 1
-        let request = contentClassificationRequestGeneration
-        while !Task.isCancelled, request == contentClassificationRequestGeneration {
-            await whenReady()
-            await waitForSourceRemoval()
-            guard !Task.isCancelled, request == contentClassificationRequestGeneration else { return }
-            let classification = SpokenWordStore.shared.classificationSnapshot
-            guard visibleContentClassification != classification else { return }
-            var sameButFolders = classification
-            sameButFolders.itemFoldersRevision = visibleContentClassification.itemFoldersRevision
-            if sameButFolders == visibleContentClassification, spokenWordSongs.isEmpty, localPodcastSongsStorage.isEmpty {
-                visibleContentClassification = classification
-                return
-            }
-            let songsSnapshot = songsReference
-            let albumsSnapshot = albumsReference
-            let artistsSnapshot = artistsReference
-            let visibilityGeneration = visibleCacheGeneration
-            let configuration = artistNameConfiguration
-            let disabledIDs = disabledSourceIDs
-            let previousVisible = visibleSongs
-            let preparation = contentClassificationPreparationForTesting
-            let worker = Task.detached(priority: .userInitiated) {
-                await preparation?()
-                return Self.prepareVisibleCache(
-                    songs: songsSnapshot.value,
-                    albums: albumsSnapshot.value,
-                    artists: artistsSnapshot.value,
-                    artistNameConfiguration: configuration,
-                    disabledSourceIDs: disabledIDs,
-                    spokenWordClassification: classification,
-                    previousVisibleSongs: previousVisible
-                )
-            }
-            let prepared = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
-            defer {
-                LibraryArrayReclaimer.release(
-                    holder: DisplacedLibraryLookups([prepared, songsSnapshot, albumsSnapshot, artistsSnapshot, previousVisible]),
-                    approximateElementCount: songsSnapshot.value.count
-                )
-            }
-            await waitForSourceRemoval()
-            guard !Task.isCancelled, request == contentClassificationRequestGeneration else { return }
-            guard !isPreparing,
-                  songsSnapshot === songsReference,
-                  albumsSnapshot === albumsReference,
-                  artistsSnapshot === artistsReference,
-                  visibilityGeneration == visibleCacheGeneration,
-                  configuration == artistNameConfiguration,
-                  disabledIDs == disabledSourceIDs,
-                  classification == SpokenWordStore.shared.classificationSnapshot else { continue }
-            guard visibleContentClassification != classification else { return }
-            applyPreparedVisibleCache(prepared)
-            if rebuildIndexTask != nil { rebuildIndex() }
+        if isPreparing {
+            preparingContentClassificationRefresh = true
             return
         }
+        await waitForSourceRemoval()
+        if let hook = contentClassificationPreparationForTesting {
+            await hook()
+        }
+        refreshContentClassification()
     }
 
     func updateAppleMusicLibrarySyncEnabled(_ enabled: Bool) {
@@ -6004,498 +4688,6 @@ extension MusicLibrary {
         sourceSyncCompletionRevision &+= 1
     }
 
-    var songCount: Int { visibleSongs.count }
-    var albumCount: Int { visibleAlbums.count }
-    var artistCount: Int { visibleArtists.count }
-
-    /// 资料库艺术家页按设置列出的人。专辑艺术家可以再去掉名下只有单曲、EP 的人
-    /// (`AlbumArtistReleaseFilter`, 本机偏好)。
-    func browsableArtists(_ mode: ArtistBrowseMode) -> [Artist] {
-        switch mode {
-        case .allArtists: return visibleArtists
-        case .albumArtists:
-            guard UserDefaults.standard.bool(forKey: AlbumArtistReleaseFilter.storageKey) else {
-                return visibleAlbumArtists
-            }
-            return albumArtistsWithFullReleases()
-        }
-    }
-
-    private struct FullReleaseAlbumArtistsKey: Equatable {
-        let credits: UInt64
-        let categories: UInt64
-        let overrides: Int
-    }
-
-    private func albumArtistsWithFullReleases() -> [Artist] {
-        let artists = visibleAlbumArtists
-        let overrides = AlbumReleaseCategoryStore.shared
-        let key = FullReleaseAlbumArtistsKey(
-            credits: albumArtistCreditsRevision,
-            categories: releaseCategoryRevision,
-            overrides: overrides.revision
-        )
-        if let cached = fullReleaseAlbumArtistsCache, cached.key == key { return cached.artists }
-        // Manual choices may be filed under a song when editing tags changed
-        // the album's id; resolve them the way the album grid does.
-        let manual: [String: Set<AlbumReleaseCategory>]
-        let snapshot = overrides.snapshot
-        if snapshot.isEmpty {
-            manual = [:]
-        } else {
-            let songs = visibleSongsLookupReference.value
-            let positions = visibleSongIndexByID
-            manual = snapshot.resolved(albumIDForSong: { id in
-                guard let position = positions[id], songs.indices.contains(position) else { return nil }
-                return songs[position].albumID
-            }) ?? [:]
-        }
-        let kept = AlbumArtistReleaseFilter.artists(
-            artists,
-            albumIDsByArtistID: albumIDsByAlbumArtistID
-        ) { albumID in
-            guard let album = visibleAlbumByID[albumID] else { return false }
-            if let chosen = manual[albumID] {
-                return AlbumArtistReleaseFilter.countsAsFullRelease(
-                    categories: chosen, isManualChoice: true, songCount: album.songCount
-                )
-            }
-            return AlbumArtistReleaseFilter.countsAsFullRelease(
-                categories: releaseMetadataIndex.categories(albumID: albumID),
-                isManualChoice: false,
-                songCount: album.songCount
-            )
-        }
-        fullReleaseAlbumArtistsCache = (key, kept)
-        return kept
-    }
-    var genreCount: Int { visibleGenres.count }
-
-    private func rebuildVisibleCache() {
-        let prepared = Self.prepareVisibleCache(
-            songs: songs,
-            albums: albums,
-            artists: artists,
-            artistNameConfiguration: artistNameConfiguration,
-            disabledSourceIDs: disabledSourceIDs,
-            spokenWordClassification: SpokenWordStore.shared.classificationSnapshot,
-            previousVisibleSongs: visibleSongs
-        )
-        applyPreparedVisibleCache(prepared)
-    }
-
-    /// - Parameter unchanged: 与已发布那份内容相同、不必重新发布的集合(只有后台整库
-    ///   重建会算这个)。引用还是已发布的那份才算数。
-    private func applyPreparedVisibleCache(
-        _ prepared: PreparedVisibleCache,
-        unchanged: UnchangedVisibleCollections = .none,
-        artworkMembershipChanged: Bool = false
-    ) {
-        visibleContentClassification = prepared.spokenWordClassification
-        let signpost = PrimuseSignposts.hitch.beginInterval("library.applyVisibleCache")
-        defer { PrimuseSignposts.hitch.endInterval("library.applyVisibleCache", signpost) }
-        // 先把上一代查找表整体 retain 到一个持有者里, 再做下面的赋值:
-        // 这样每次赋值只是指针写入, 上一代字典的递归释放交给
-        // LibraryArrayReclaimer 的 utility 队列, 不再同步压在主线程上。
-        // 释放门限要看这一组里最大的那本字典: 禁用源的歌只在 songIndexByID /
-        // songCountBySourceID 里, 可见库很小而全库很大的时候 (大半资料库在
-        // 禁用源里) 才不会被当成"小库"同步拆掉。
-        let displacedLookupCount = max(visibleSongIndexByID.count, songIndexByID.count)
-        let displacedLookups = DisplacedLibraryLookups([
-            songIndexByID,
-            visibleSongIndexByID,
-            visibleAlbumByID,
-            visibleArtistByID,
-            visibleAlbumArtistByID,
-            albumIDsByAlbumOnlyArtistID,
-            albumIDsByAlbumArtistID,
-            albumOnlyArtistSongIDsCache,
-            visibleSongIDsByArtistID,
-            visibleSongIDsByGenreID,
-            visibleAlbumIDsByGenreID,
-            visibleSongPositionsBySourceID,
-            visibleSongCountBySourceID,
-            songCountBySourceID,
-            preferredArtworkSongIDByAlbumID,
-            preferredArtworkSongIDByArtistID,
-            releaseMetadataIndex,
-        ])
-        // Album/artist artwork surfaces only care about the fallback song
-        // lookups. A regroup that leaves both untouched (the common case
-        // while a backfill only refreshes technical metadata) must not
-        // invalidate every mounted album card.
-        // 映射没变不代表封面没变: 回填给"已经是首选"的那一首写入内嵌封面时
-        // 歌曲 ID 不动, 只有它解析出来的 coverArtFileName 变了。漏掉这一次
-        // bump, 只盯这个 revision 的读者 (资料库快捷入口、CarPlay 编辑器预览)
-        // 会一直显示占位图。
-        let artworkLookupsChanged = artworkMembershipChanged ||
-            preferredArtworkSongIDByAlbumID != prepared.preferredArtworkSongIDByAlbumID
-                || preferredArtworkSongIDByArtistID != prepared.preferredArtworkSongIDByArtistID
-                || Self.preferredArtworkReferencesChanged(
-                    currentSong: { self.lookupVisibleSong($0) },
-                    preparedSong: { id in
-                        prepared.songIndexByID[id].flatMap {
-                            prepared.songs.indices.contains($0) ? prepared.songs[$0] : nil
-                        }
-                    },
-                    preferredSongIDs: [
-                        prepared.preferredArtworkSongIDByAlbumID,
-                        prepared.preferredArtworkSongIDByArtistID,
-                    ]
-                )
-        // 每赋一次就是一个新引用, 读过它的视图全部重算。没有停用的源时重建拿的
-        // 就是整库那份数组本身, 补读写回早已把可见集换成了同一份: 同一块缓冲
-        // 就不再发布。
-        if !sharesStorage(visibleSongs, prepared.songs) {
-            visibleSongs = prepared.songs
-        }
-        let musicShares = sharesStorage(prepared.musicSongs, prepared.songs)
-        // 与可见集共用时, 读 `musicSongs` 的视图看到的就是可见集; 上次通知它们时
-        // 已经是这一份可见集, 就不必再通知。补读写回换可见集时不通知这些读者,
-        // 要等到这里, 所以比的是「上次通知时的那份」而不是「这次换没换」。
-        let musicSongsStillCurrent = musicShares
-            && musicSongsSharesVisibleSongs
-            && musicSongsPublishedVisibleReference === visibleSongsReference
-        musicSongsSharesVisibleSongs = musicShares
-        if !musicSongsStillCurrent {
-            musicSongs = musicShares ? [] : prepared.musicSongs
-            musicSongsPublishedVisibleReference = musicShares ? visibleSongsReference : nil
-        }
-        let spokenWordSongsUnchanged =
-            (unchanged.spokenWordSongs.map { $0 === spokenWordSongsReference } ?? false)
-                || (spokenWordSongs.isEmpty && prepared.spokenWordSongs.isEmpty)
-        if !spokenWordSongsUnchanged {
-            spokenWordSongs = prepared.spokenWordSongs
-        } else if spokenWordBookIDsStorage != prepared.spokenWordBookIDs
-                    || spokenWordDisplayTitles != prepared.spokenWordDisplayTitles {
-            // 章节一首没变、分书变了(目录标签、分类规则): 按修订号缓存分组的书架照样要重分。
-            spokenWordContentRevision &+= 1
-        }
-        spokenWordSongIDs = prepared.spokenWordSongIDs
-        ambientSongIDs = prepared.ambientSongIDs
-        // 扫描时每批都发布一次,没变就不写,环境音页不必跟着重画。
-        if ambientSongsStorage != prepared.ambientSongs {
-            ambientSongsStorage = prepared.ambientSongs
-        }
-        if musicVideoSongsStorage != prepared.musicVideoSongs {
-            musicVideoSongsStorage = prepared.musicVideoSongs
-        }
-        // 有书或节目这次分组里没了:多半是换了 id(读出第一集的专辑,按目录成书改按专辑成书),
-        // 按章节找出接手的书,把按书 id 记的设置带过去。
-        let previousBookIDs = spokenWordBookIDsStorage
-        let previousShowIDs = localPodcastBookIDsStorage
-        let booksWentAway = !spokenWordBookIDSet.isSubset(of: prepared.spokenWordBookIDSet)
-        let showsWentAway = !localPodcastBookIDSet.isSubset(of: prepared.podcastBookIDSet)
-        // 扫描时每批都发布一次,没变就不写,播客页不必跟着重画。
-        if localPodcastSongsStorage != prepared.podcastSongs {
-            localPodcastSongsStorage = prepared.podcastSongs
-        } else if previousShowIDs != prepared.podcastPlacement.bookIDs
-                    || localPodcastShowTitles != prepared.podcastPlacement.groupTitles {
-            localPodcastContentRevision &+= 1
-        }
-        localPodcastBookIDsStorage = prepared.podcastPlacement.bookIDs
-        localPodcastShowTitles = prepared.podcastPlacement.groupTitles
-        spokenWordBookIDsStorage = prepared.spokenWordBookIDs
-        spokenWordDisplayTitles = prepared.spokenWordDisplayTitles
-        spokenWordBookIDSet = prepared.spokenWordBookIDSet
-        localPodcastBookIDSet = prepared.podcastBookIDSet
-        if localPodcastPreviewSongsStorage != prepared.podcastPreviewSongs {
-            localPodcastPreviewSongsStorage = prepared.podcastPreviewSongs
-        }
-        if spokenWordBookCount != prepared.spokenWordBookIDSet.count {
-            spokenWordBookCount = prepared.spokenWordBookIDSet.count
-        }
-        if spokenWordChapterCount != prepared.spokenWordChapterCount {
-            spokenWordChapterCount = prepared.spokenWordChapterCount
-        }
-        if booksWentAway || showsWentAway {
-            carryRenamedSpokenWordBooks(
-                books: booksWentAway ? (previousBookIDs, prepared.spokenWordBookIDs) : nil,
-                shows: showsWentAway ? (previousShowIDs, prepared.podcastPlacement.bookIDs) : nil
-            )
-        }
-        if unchanged.albums.map({ $0 !== visibleAlbumsReference }) ?? true {
-            visibleAlbums = prepared.albums
-        }
-        if unchanged.artists.map({ $0 !== visibleArtistsReference }) ?? true {
-            visibleArtists = prepared.artists
-        }
-        if unchanged.albumArtists.map({ $0 !== visibleAlbumArtistsReference }) ?? true {
-            visibleAlbumArtists = prepared.albumArtistIndex.artists
-        }
-        if unchanged.genres.map({ $0 !== visibleGenresReference }) ?? true {
-            visibleGenres = prepared.genres
-        }
-        releaseMetadataIndex = prepared.releaseMetadataIndex
-        releaseCategoryRevision &+= 1
-        releaseCategoryMembershipRevision &+= 1
-        songIndexByID = prepared.allSongIndexByID
-        visibleSongIndexByID = prepared.songIndexByID
-        indexedVisibleSongsReference = visibleSongsReference
-        visibleAlbumByID = prepared.albumByID
-        visibleArtistByID = prepared.artistByID
-        visibleAlbumArtistByID = prepared.albumArtistByID
-        albumIDsByAlbumOnlyArtistID = prepared.albumArtistIndex.albumIDsByAlbumOnlyArtistID
-        albumIDsByAlbumArtistID = prepared.albumArtistIndex.albumIDsByArtistID
-        albumArtistCreditsRevision &+= 1
-        albumOnlyArtistSongIDsCache = [:]
-        // 目录可读时按艺人取歌直接问目录,整库这张表不留(几十万首时上万个艺人、每首一条 id)。
-        if catalogHost?.revisions.isReadable == true {
-            visibleSongIDsByArtistID = [:]
-            artistSongIndexIsCurrent = false
-        } else {
-            visibleSongIDsByArtistID = prepared.songIDsByArtistID
-            artistSongIndexIsCurrent = true
-        }
-        visibleLookupGeneration &+= 1
-        if catalogHost?.revisions.isReadable == true {
-            visibleSongIDsByGenreID = [:]
-            visibleAlbumIDsByGenreID = [:]
-            genreIndexIsCurrent = false
-        } else {
-            visibleSongIDsByGenreID = prepared.songIDsByGenreID
-            visibleAlbumIDsByGenreID = prepared.albumIDsByGenreID
-            genreIndexIsCurrent = true
-        }
-        visibleSongPositionsBySourceID = prepared.songPositionsBySourceID
-        sourceIDsWithUnplayableSongs = prepared.unplayableSourceIDs
-        for state in sourceSongListStates.values {
-            state.publish(replacedIDs: nil)
-        }
-        refreshSourceIDsWithPlayableSongs()
-        visibleSongCountBySourceID = prepared.countBySourceID
-        songCountBySourceID = prepared.allCountBySourceID
-        preferredArtworkSongIDByAlbumID = prepared.preferredArtworkSongIDByAlbumID
-        preferredArtworkSongIDByArtistID = prepared.preferredArtworkSongIDByArtistID
-        if artworkLookupsChanged {
-            albumArtworkLookupRevision &+= 1
-        }
-        // 自动艺人图、艺人改名这类只动了艺人查找表的发布也要让对应卡片比对一次。
-        scheduleArtworkLookupTokenRefresh()
-        if prepared.orderedIDsChanged {
-            visibleSongCollectionRevision &+= 1
-        }
-        PlayHistoryStore.shared.refreshClassification(library: self)
-        LibraryArrayReclaimer.release(
-            holder: displacedLookups,
-            approximateElementCount: displacedLookupCount
-        )
-        syncCatalogInputs()
-    }
-
-    /// O(专辑 + 歌手) 地比一遍"首选回退歌解析出来的封面引用"。映射本身不同时
-    /// 不会走到这里 —— 那一步已经判定要 bump 了。
-    private static func preferredArtworkReferencesChanged(
-        currentSong: (String) -> Song?,
-        preparedSong: (String) -> Song?,
-        preferredSongIDs: [[String: String]]
-    ) -> Bool {
-        for lookup in preferredSongIDs {
-            for songID in lookup.values
-            where currentSong(songID)?.coverArtFileName
-                != preparedSong(songID)?.coverArtFileName {
-                return true
-            }
-        }
-        return false
-    }
-
-    private nonisolated static func prepareVisibleCache(
-        songs: [Song],
-        albums: [Album],
-        artists: [Artist],
-        artistNameConfiguration: ArtistNameConfiguration,
-        disabledSourceIDs: Set<String>,
-        spokenWordClassification: SpokenWordClassificationInputs = .empty,
-        previousVisibleSongs: [Song],
-        /// `previousVisibleSongs` 的 ID → 下标表(仅当它正是为那一份数组建的)。
-        /// 可见歌曲的顺序一首没变时直接沿用, 不再新建一本同样的整库字典压在峰值上。
-        reusableIndexByID: [String: Int]? = nil,
-        /// `reusableIndexByID` 是为这份数组建的; 不给时就是 `previousVisibleSongs`。
-        /// 只决定下标表能不能沿用, 「可见歌曲变没变」仍和 `previousVisibleSongs` 比。
-        reusableIndexSongs: [Song]? = nil
-    ) -> PreparedVisibleCache {
-        let nextVisibleSongs = Self.visibleSongs(songs, excluding: disabledSourceIDs)
-        let orderedIDsUnchanged = haveSameOrderedIDs(previousVisibleSongs, nextVisibleSongs)
-        let indexStillMatches = reusableIndexSongs.map { haveSameOrderedIDs($0, nextVisibleSongs) }
-            ?? orderedIDsUnchanged
-        let lookups = makeVisibleLookups(
-            songs: nextVisibleSongs,
-            artistNameConfiguration: artistNameConfiguration,
-            spokenWordClassification: spokenWordClassification,
-            reusingIndexByID: indexStillMatches ? reusableIndexByID : nil
-        )
-        // An audiobook or a 200-episode 评书 series would otherwise flood the
-        // album and artist grids it has nothing to do with. `visibleSongs`
-        // stays the whole library — search, playback, statistics and the
-        // per-source counts all depend on it — and only the music surfaces
-        // read the split-out array. Apple Music playlist entries that are not
-        // in the listener's library stay out of the music lists as well.
-        let spokenWordSongIDs = lookups.spokenWordSongIDs
-        let collectionOnlySongIDs = lookups.collectionOnlySongIDs
-        let ambientSongIDs = lookups.ambientSongIDs
-        let splitsMusic = !spokenWordSongIDs.isEmpty || !collectionOnlySongIDs.isEmpty || !ambientSongIDs.isEmpty
-        // 环境音和音乐在同一趟里分出来,不为它再走一遍整库。
-        var ambientSongs: [Song] = []
-        let musicSongs: [Song]
-        if splitsMusic {
-            var music: [Song] = []
-            for song in nextVisibleSongs {
-                if ambientSongIDs.contains(song.id) {
-                    ambientSongs.append(song)
-                } else if !spokenWordSongIDs.contains(song.id), !collectionOnlySongIDs.contains(song.id) {
-                    music.append(song)
-                }
-            }
-            musicSongs = music
-        } else {
-            musicSongs = nextVisibleSongs
-        }
-        // MV 仍是音乐,只是在音乐里再挑出有画面的那些;在后台这一趟里挑,不占主线程。
-        let musicVideoSongs = musicSongs.filter(\.hasMusicVideo)
-        // 本机下载的播客单集也是有声的听法(不进音乐),但不上书架,单独放在播客那边。
-        let podcastSongIDs = lookups.podcastSongIDs
-        let spokenWordSongs = spokenWordSongIDs.isEmpty
-            ? []
-            : nextVisibleSongs.filter { spokenWordSongIDs.contains($0.id) && !podcastSongIDs.contains($0.id) }
-        let podcastSongs = podcastSongIDs.isEmpty
-            ? []
-            : nextVisibleSongs.filter { podcastSongIDs.contains($0.id) }
-        // 可见专辑与可见艺人(停用源、分出非音乐内容后的计数)走 Kit 的参照实现。
-        let visibleCollections = LibraryGroupingReference.visibleAlbumsAndArtists(
-            albums: albums,
-            artists: artists,
-            visibleSongs: nextVisibleSongs,
-            musicSongs: musicSongs,
-            disabledSourceIDs: disabledSourceIDs,
-            splitsMusic: splitsMusic,
-            musicArtistIDs: lookups.musicArtistIDs,
-            songIDsByArtistID: lookups.songIDsByArtistID
-        )
-        let nextVisibleAlbums = visibleCollections.albums
-        let nextVisibleArtists = visibleCollections.artists
-        let artistByID = visibleCollections.artistByID
-        let albumArtistIndex = autoreleasepool {
-            AlbumArtistIndexBuilder.build(
-                albums: nextVisibleAlbums,
-                trackArtists: nextVisibleArtists,
-                trackArtistsByID: artistByID,
-                configuration: artistNameConfiguration,
-                artistID: { hashID(ArtistIdentityPolicy.groupingKey($0)) }
-            )
-        }
-        let allCounts = disabledSourceIDs.isEmpty
-            ? lookups.countBySourceID
-            : makeSongCountsBySourceID(songs)
-        let genreIndex = autoreleasepool { LibraryGenreIndexBuilder.build(from: musicSongs) }
-        // Grouping reads other items (a folder's album, an album's only
-        // author), so it is done once per library change, here, rather
-        // than per item wherever a book id or a chapter's title is needed.
-        let spokenWordPlacement = spokenWordSongs.isEmpty
-            ? SpokenWordBookGrouping.BookPlacement()
-            : SpokenWordBookGrouping.bookPlacement(for: spokenWordSongs.map { SpokenWordBookItem(song: $0) })
-        let podcastPlacement = podcastSongs.isEmpty
-            ? SpokenWordBookGrouping.BookPlacement()
-            : SpokenWordBookGrouping.bookPlacement(for: podcastSongs.map { SpokenWordBookItem(song: $0) })
-        var podcastShowIDs: Set<String> = []
-        var podcastPreviewSongs: [Song] = []
-        for song in podcastSongs {
-            guard let showID = podcastPlacement.bookIDs[song.id], podcastShowIDs.insert(showID).inserted else { continue }
-            if podcastPreviewSongs.count < 3 {
-                podcastPreviewSongs.append(song)
-            }
-        }
-        var releaseMetadataIndex = lookups.releaseMetadataIndex
-        autoreleasepool { releaseMetadataIndex.prepare(albums: nextVisibleAlbums) }
-        autoreleasepool {
-            LibraryFavoritesStore.prepareKeys(albums: nextVisibleAlbums, artists: nextVisibleArtists)
-            LibraryFavoritesStore.prepareKeys(albums: [], artists: albumArtistIndex.artists)
-        }
-        return PreparedVisibleCache(
-            spokenWordClassification: spokenWordClassification,
-            songs: nextVisibleSongs,
-            musicSongs: musicSongs,
-            spokenWordSongs: spokenWordSongs,
-            spokenWordChapterCount: SpokenWordChapterTally.total(spokenWordSongs),
-            spokenWordSongIDs: spokenWordSongIDs,
-            podcastSongs: podcastSongs,
-            podcastPreviewSongs: podcastPreviewSongs,
-            ambientSongs: ambientSongs,
-            ambientSongIDs: ambientSongIDs,
-            musicVideoSongs: musicVideoSongs,
-            podcastPlacement: podcastPlacement,
-            spokenWordBookIDs: spokenWordPlacement.bookIDs,
-            spokenWordBookIDSet: Set(spokenWordPlacement.bookIDs.values),
-            podcastBookIDSet: podcastShowIDs,
-            spokenWordDisplayTitles: spokenWordPlacement.displayTitles,
-            albums: nextVisibleAlbums,
-            artists: nextVisibleArtists,
-            albumArtistIndex: albumArtistIndex,
-            releaseMetadataIndex: releaseMetadataIndex,
-            albumArtistByID: Dictionary(
-                albumArtistIndex.artists.map { ($0.id, $0) },
-                uniquingKeysWith: { first, _ in first }
-            ),
-            genres: genreIndex.genres,
-            allSongIndexByID: disabledSourceIDs.isEmpty
-                ? lookups.indexByID
-                : makeSongIndex(songs),
-            songIndexByID: lookups.indexByID,
-            albumByID: Dictionary(
-                nextVisibleAlbums.map { ($0.id, $0) },
-                uniquingKeysWith: { first, _ in first }
-            ),
-            artistByID: artistByID,
-            songIDsByArtistID: lookups.songIDsByArtistID,
-            songIDsByGenreID: genreIndex.songIDsByGenreID,
-            albumIDsByGenreID: genreIndex.albumIDsByGenreID,
-            songPositionsBySourceID: lookups.songPositionsBySourceID,
-            unplayableSourceIDs: lookups.unplayableSourceIDs,
-            countBySourceID: lookups.countBySourceID,
-            allCountBySourceID: allCounts,
-            preferredArtworkSongIDByAlbumID: makePreferredArtworkSongLookup(
-                songs: nextVisibleSongs
-            ),
-            preferredArtworkSongIDByArtistID: lookups.preferredArtworkSongIDByArtistID,
-            orderedIDsChanged: !orderedIDsUnchanged
-        )
-    }
-
-    private nonisolated static func haveSameOrderedIDs(_ lhs: [Song], _ rhs: [Song]) -> Bool {
-        guard lhs.count == rhs.count else { return false }
-        return zip(lhs, rhs).allSatisfy { $0.id == $1.id }
-    }
-
-    private nonisolated static func makeVisibleLookups(
-        songs: [Song],
-        artistNameConfiguration: ArtistNameConfiguration,
-        spokenWordClassification: SpokenWordClassificationInputs,
-        reusingIndexByID reusedIndexByID: [String: Int]? = nil
-    ) -> (
-        indexByID: [String: Int],
-        songIDsByArtistID: [String: [String]],
-        songPositionsBySourceID: [String: [Int]],
-        unplayableSourceIDs: Set<String>,
-        countBySourceID: [String: Int],
-        preferredArtworkSongIDByArtistID: [String: String],
-        spokenWordSongIDs: Set<String>,
-        podcastSongIDs: Set<String>,
-        ambientSongIDs: Set<String>,
-        collectionOnlySongIDs: Set<String>,
-        musicArtistIDs: Set<String>,
-        releaseMetadataIndex: AlbumReleaseMetadataIndex
-    ) {
-        LibraryGroupingReference.makeVisibleLookups(
-            songs: songs,
-            artistNameConfiguration: artistNameConfiguration,
-            spokenWordClassification: spokenWordClassification,
-            unknownArtist: String(localized: "unknown_artist"),
-            reusingIndexByID: reusedIndexByID
-        )
-    }
-
-    /// 同一个源的歌在库里是连着存的: 按连续段数, 一段只查一次字典。整库扫描收尾
-    /// 与源卡片对账都在主线程上调它。
     nonisolated static func makeSongCountsBySourceID(
         _ songs: [Song]
     ) -> [String: Int] {
@@ -6515,10 +4707,6 @@ extension MusicLibrary {
         LibraryGroupingReference.artworkFallbackPrecedes(lhs, rhs)
     }
 
-    private nonisolated static func makeSongIndex(_ songs: [Song]) -> [String: Int] {
-        LibraryGroupingReference.makeSongIndex(songs)
-    }
-
     func invalidateSearchCaches() {
         searchRevision &+= 1
     }
@@ -6532,9 +4720,6 @@ extension MusicLibrary {
         searchIndexUpdateTask = Task.detached(priority: .utility) { [weak self] in
             _ = await previous?.value
             if let durableWrite, await durableWrite.value == nil {
-                // Keep the synchronously-persisted dirty generation. A later
-                // full recovery will reconcile the index with the last
-                // successfully committed song-store snapshot.
                 return
             }
             let changes = await MainActor.run {
@@ -6565,48 +4750,15 @@ extension MusicLibrary {
         }
     }
 
-    /// 前序索引工作完成后才捕获整库与代际。退出后台时取消的等待任务不应
-    /// 持有旧歌曲数组，否则几次前后台切换就会留下数份整库的写时复制缓冲。
     func prepareSearchIndexIfNeeded(timer: BackgroundMaintenanceTimer? = nil) async {
-        // S3: 全量准备会把这份快照当成索引的全部内容, 并在结束时把 pending
-        // 标记置为已完成。`.preparing` 期间 songs 还是空的, 那一次就会永久地
-        // 把搜索索引标成"已经准备好的空索引"。标记留着, 下一次机会再跑。
-        guard isReady else {
-            // 歌曲模型放掉了(或者启动时没装):没有欠着的准备就什么都不做;欠着(上次准备到一半被杀)先从曲库目录做(C3),
-            // 目录答不了才拿占用装回来做。DL5:进后台排上的计时挂起之后才到点时先等场景切换(`MusicLibrary+SearchIndexCatalog`)。
-            guard songModelLoadsOnDemand,
-                  let hold = await prepareOwedSearchIndexOutsideTheModel(timer: timer, defaults: searchIndexDefaults) else { return }
-            defer { hold.end() }
-            await prepareSearchIndexIfNeeded()
+        await whenUsable()
+        if let previous = searchIndexUpdateTask {
+            _ = await previous.value
+        }
+        if let durableWrite = songStoreWriteTask, await durableWrite.value == nil {
             return
         }
-        guard LibrarySearchIndex.hasPendingPreparation(defaults: searchIndexDefaults) else { return }
-        let previous = searchIndexUpdateTask
-        let task = DeferredLibrarySnapshotWork.schedule(after: previous, capture: { [weak self] in
-            guard let self, self.isReady else {
-                return nil as (songs: [Song], generation: Int, sourceTypes: [String: MusicSourceType], durableWrite: Task<Int64?, Never>?)?
-            }
-            self.pendingSongPersistenceBatch?.seal()
-            return (songs: self.songs,
-                    generation: LibrarySearchIndex.pendingPreparationGeneration(defaults: self.searchIndexDefaults),
-                    sourceTypes: self.searchSources?.typesByID ?? [:],
-                    durableWrite: self.songStoreWriteTask)
-        }, perform: { request in
-            if let durableWrite = request.durableWrite, await durableWrite.value == nil {
-                return
-            }
-            guard !Task.isCancelled else { return }
-            await LibrarySearchIndex.shared.prepare(
-                songs: request.songs,
-                generation: request.generation, sourceTypes: request.sourceTypes
-            )
-        })
-        searchIndexUpdateTask = task
-        await withTaskCancellationHandler {
-            await task.value
-        } onCancel: {
-            task.cancel()
-        }
+        await prepareOwedSearchIndexOutsideTheModel(timer: timer, defaults: searchIndexDefaults)
     }
 
     private func enqueueLyricsSearchIndexRefresh(
@@ -6676,7 +4828,6 @@ extension MusicLibrary {
         }
         // 在途的写入是真正的危险:它早于栅栏出发, 却可能晚于事务落盘。
         _ = await persistWriteTask?.value
-        await startupCacheWriter.flush()
     }
 
     /// 交还写入所有权: 放行被挡住的写入方, 并补上区间内攒下的那次防抖写入。
@@ -6769,48 +4920,18 @@ extension MusicLibrary {
     /// playlist membership, player metadata, or artwork. Running the full
     /// replace pipeline here made a single scraped word-level lyric trigger
     /// needless main-actor work immediately after the lyrics UI appeared.
+
     func updateLyricsText(_ lyricsTextBySongID: [String: String]) {
         guard !lyricsTextBySongID.isEmpty else { return }
-        if let lookup = rowWritesWithoutTheModel, updateLyricsTextWithoutTheModel(lyricsTextBySongID, lookup: lookup) { return }
-        if deferringUntilReady({ [weak self] in self?.updateLyricsText(lyricsTextBySongID) }) { return }
-        if isDeferringSceneTransitionPublications {
-            pendingLyricsText.merge(lyricsTextBySongID) { _, latest in latest }
-            return
-        }
-        let signpost = PrimuseSignposts.hitch.beginInterval("library.lyricsTextBatch")
-        defer { PrimuseSignposts.hitch.endInterval("library.lyricsTextBatch", signpost) }
-
-        // 先挑出真要写的行, 再交出数组就地写: 一首都不用改时不碰数组。
-        var writes: [(index: Int, songID: String, text: String)] = []
-        writes.reserveCapacity(lyricsTextBySongID.count)
+        if let lookup = rowWritesWithoutTheModel,
+           updateLyricsTextWithoutTheModel(lyricsTextBySongID, lookup: lookup) { return }
         for (songID, text) in lyricsTextBySongID {
-            guard let index = songIndexByID[songID],
-                  songsReference.value[index].lyricsText != text else { continue }
-            writes.append((index, songID, text))
+            pendingLyricsText[songID] = text
         }
-        guard !writes.isEmpty else { return }
-        var nextSongs: [Song] = []
-        let visibleSharesSongs = takeLibrarySongsForPatching(into: &nextSongs)
-        var nextVisibleSongs = visibleSharesSongs ? [] : visibleSongs
-        for write in writes {
-            nextSongs[write.index].lyricsText = write.text
-            if !visibleSharesSongs, let visibleIndex = visibleSongIndexByID[write.songID] {
-                nextVisibleSongs[visibleIndex].lyricsText = write.text
-            }
-        }
-        let appliedIDs = writes.map(\.songID)
-        songs = nextSongs
-        visibleSongs = visibleSharesSongs ? nextSongs : nextVisibleSongs
-        patchSourceAssetReferences(songIDs: appliedIDs)
-        plog("📚 updateLyricsText: requested=\(lyricsTextBySongID.count) applied=\(appliedIDs.count) librarySongs=\(songs.count)")
-        invalidateSearchCaches()
-        persistSongChanges(
-            upserts: appliedIDs.compactMap { songIndexByID[$0].map { nextSongs[$0] } }
-        )
+        if deferringUntilReady({ [weak self] in self?.flushPendingLyricsText() }) { return }
+        schedulePendingLyricsTextFlush()
     }
 
-    /// 文件读取和存图都可能跨过换源、重扫或手动换图。先存图片内容，核对当前行后才关联歌曲。
-    @discardableResult
     func installEmbeddedCover(_ data: Data, for song: Song, refreshingEmbedded: Bool = false, store: MetadataAssetStore = .shared) async -> Bool {
         let original = song.coverArtFileName
         guard (original?.isEmpty ?? true) || (refreshingEmbedded && StoredArtworkOrigin.resolve(original) == .embedded) else { return false }
@@ -6889,43 +5010,32 @@ extension MusicLibrary {
     /// 立刻应用攒下的资源引用补丁。整行替换 (`replaceSong(s)`)、场景切换静默
     /// 与持久化屏障都要先走这里, 这样"先补丁后整行替换"的顺序与逐首发布时
     /// 完全一致, 落盘也不会漏掉窗口内的补丁。
+
     func flushPendingAssetReferencePatches() {
-        if sourceRemovalInProgress {
-            deferredMutations.append { [weak self] in self?.flushPendingAssetReferencePatches() }
-            return
-        }
         pendingAssetPatchFlushTask?.cancel()
         pendingAssetPatchFlushTask = nil
         guard !pendingAssetPatches.isEmpty else { return }
         let pending = pendingAssetPatches
-        pendingAssetPatches.removeAll(keepingCapacity: true)
-        // 模型被放掉了、这一刻又不能按 id 直接写行(补丁攒下之后前面排进了等模型的突变): 这批补丁跟着排队,
-        // 不能对着空数组应用 —— 那样一条都对不上, 整批无声丢掉。重放时并回攒批, 这期间新到的补丁比它新。
-        if songModelReleased, isPreparing, rowWritesWithoutTheModel == nil {
-            queueAssetReferencePatchesForTheModel(pending)
-            return
-        }
-        applyAssetReferencePatches(pending)
+        pendingAssetPatches.removeAll()
+        if let lookup = rowWritesWithoutTheModel,
+           applyAssetReferencePatchesWithoutTheModel(pending, lookup: lookup) { return }
+        queueAssetReferencePatchesForTheModel(pending)
     }
 
-    /// 这批资源引用补丁排到等模型的队列里;重放时并回攒批(这期间新到的补丁比它新),再照常落地。
     private func queueAssetReferencePatchesForTheModel(_ pending: [String: PendingAssetReferencePatch]) {
-        if songModelLoadsOnDemand { requestSongModelLoad(reason: "queued asset reference patches") }
-        deferredMutations.append { [weak self] in
-            guard let self else { return }
-            for (songID, patch) in pending {
-                var merged = patch
-                if let newer = self.pendingAssetPatches[songID] { merged.merge(newer) }
-                self.pendingAssetPatches[songID] = merged
+        for (songID, patch) in pending {
+            var merged = pendingAssetPatches[songID] ?? PendingAssetReferencePatch()
+            if let coverRef = patch.coverRef { merged.coverRef = coverRef }
+            if let lyricsRef = patch.lyricsRef { merged.lyricsRef = lyricsRef }
+            if patch.updatesMusicVideo {
+                merged.updatesMusicVideo = true
+                merged.musicVideoPath = patch.musicVideoPath
             }
-            self.flushPendingAssetReferencePatches()
+            pendingAssetPatches[songID] = merged
         }
+        _ = deferringUntilReady { [weak self] in self?.flushPendingAssetReferencePatches() }
     }
 
-    /// 整行替换的输入通常读自补丁入队之前的 `songs` 快照: 只 flush 会让补丁
-    /// 先落地, 再被这一行的旧封面 / 旧歌词指针整行盖回去 (丢更新)。所以先把
-    /// 受影响歌曲的待落地补丁取出来, flush 之后再把补丁写过的字段叠回整行 ——
-    /// 补丁总是比调用方手里的那次读取更新, 与两者的调用先后无关。
     func flushPendingAssetReferencePatches(overlaying incoming: [Song]) -> [Song] {
         var overlays: [String: PendingAssetReferencePatch] = [:]
         if !pendingAssetPatches.isEmpty {
@@ -6947,114 +5057,10 @@ extension MusicLibrary {
         }
     }
 
-    private func applyAssetReferencePatches(_ patches: [String: PendingAssetReferencePatch]) {
-        if let lookup = rowWritesWithoutTheModel {
-            // 此刻读不出行: 不丢, 排队等模型。
-            if !applyAssetReferencePatchesWithoutTheModel(patches, lookup: lookup) {
-                queueAssetReferencePatchesForTheModel(patches)
-            }
-            return
-        }
-        let signpost = PrimuseSignposts.hitch.beginInterval("library.assetPatchBatch")
-        defer { PrimuseSignposts.hitch.endInterval("library.assetPatchBatch", signpost) }
-        var writes: [(index: Int, song: Song)] = []
-        var appliedIDs: [String] = []
-        var updatedSongs: [Song] = []
-        var promotableSongs: [Song] = []
-        var artworkChanges: [(songID: String, oldRef: String?, newRef: String?)] = []
-        writes.reserveCapacity(patches.count)
-        appliedIDs.reserveCapacity(patches.count)
-        updatedSongs.reserveCapacity(patches.count)
-        for (songID, patch) in patches {
-            guard let index = songIndexByID[songID] else { continue }
-            var updatedSong = songsReference.value[index]
-            let oldCoverRef = updatedSong.coverArtFileName
-            // 封面 / 歌词引用的改动才参与封面回退提升 —— 逐首发布时
-            // `updateMusicVideoReference` 从不调用 promote。
-            var assetReferenceChanged = false
-            if let coverRef = patch.coverRef, updatedSong.coverArtFileName != coverRef {
-                updatedSong.coverArtFileName = coverRef
-                assetReferenceChanged = true
-            }
-            if let lyricsRef = patch.lyricsRef, updatedSong.lyricsFileName != lyricsRef {
-                updatedSong.lyricsFileName = lyricsRef
-                assetReferenceChanged = true
-            }
-            var changed = assetReferenceChanged
-            if patch.updatesMusicVideo, updatedSong.mvPath != patch.musicVideoPath {
-                updatedSong.mvPath = patch.musicVideoPath
-                changed = true
-            }
-            guard changed else { continue }
-            writes.append((index, updatedSong))
-            appliedIDs.append(songID)
-            updatedSongs.append(updatedSong)
-            if assetReferenceChanged {
-                promotableSongs.append(updatedSong)
-            }
-            if oldCoverRef != updatedSong.coverArtFileName {
-                artworkChanges.append(
-                    (songID: songID, oldRef: oldCoverRef, newRef: updatedSong.coverArtFileName)
-                )
-            }
-        }
-        guard !appliedIDs.isEmpty else { return }
-        let playlistCleanupWasVerified = playlistCleanupIsVerified
-
-        // 只有真要写时才交出数组: 与可见数组共用一份缓冲时就地写, 不整份复制。
-        let musicUpdates = writes.compactMap { write -> (previous: Song, updated: Song)? in
-            visibleSongIndexByID[write.song.id] == nil ? nil : (songsReference.value[write.index], write.song)
-        }
-        var nextSongs: [Song] = []
-        let visibleShared = takeLibrarySongsForPatching(into: &nextSongs)
-        for write in writes { nextSongs[write.index] = write.song }
-        if visibleShared {
-            songs = nextSongs
-            visibleSongs = nextSongs
-        } else {
-            var nextVisibleSongs = visibleSongs
-            var visibleChanged = false
-            for song in updatedSongs {
-                guard let visibleIndex = visibleSongIndexByID[song.id] else { continue }
-                nextVisibleSongs[visibleIndex] = song
-                visibleChanged = true
-            }
-            songs = nextSongs
-            if visibleChanged { visibleSongs = nextVisibleSongs }
-        }
-        patchMusicSongsAfterVisibleUpdates(musicUpdates, notifiesWhenShared: false)
-        // 只改了封面 / 歌词 / MV 指针, ID 一个没动。
-        carryPlaylistCleanupVerification(playlistCleanupWasVerified)
-        patchSourceAssetReferences(songIDs: appliedIDs)
-        let artworkRevisionBeforePromotion = albumArtworkLookupRevision
-        for song in promotableSongs {
-            promotePreferredArtworkSongIfNeeded(song)
-        }
-        // 提升只在"优先级变好"时 bump。首选那一首把封面从一个引用换成另一个
-        // (sidecar 落盘后回写路径) 时优先级不变, 仍然要让卡片失效。
-        if albumArtworkLookupRevision == artworkRevisionBeforePromotion {
-            bumpArtworkLookupRevisionIfPreferred(songIDs: Set(artworkChanges.map(\.songID)))
-        }
-        lastReplacedSong = updatedSongs.count == 1 ? updatedSongs.first : nil
-        lastReplacedSongIDs = Set(appliedIDs)
-        songReplacementToken = UUID()
-        // 每首受影响的歌仍然各发一条失效通知 (object / userInfo 与逐首发布
-        // 时完全一样), 只是发生在整批应用之后。
-        for change in artworkChanges {
-            postArtworkInvalidation(
-                songID: change.songID,
-                oldRef: change.oldRef,
-                newRef: change.newRef
-            )
-        }
-        persistSongChanges(upserts: updatedSongs)
-    }
-
-    /// 扫描中间提交的新行, 派生字段(文件名带出的标签修复、专辑/歌手 ID、自动歌手图)
-    /// 已在后台按当时的配置算好。远程源扫描每几秒提交一批上千首, 这些逐首的字符串
-    /// 处理放在主线程上, 正好落在用户滑动的时候。
     struct PreparedIncomingSongs: Sendable {
+        // crash-pattern: allow library-array-property 单次扫描批次离主线程预处理的原始输入
         let original: [Song]
+        // crash-pattern: allow library-array-property 单次扫描批次离主线程预处理的派生结果
         let derived: [Song]
         let artistNameConfiguration: ArtistNameConfiguration
         let automaticArtworkCatalogRevision: UInt64
@@ -7126,6 +5132,7 @@ extension MusicLibrary {
     /// `pruneMissingSongs` 进一步控制是否真的从内存资料库移除缺失歌曲；远端请求
     /// 降级为本机部分结果时必须传 false，否则未下载的 Apple Music 歌曲及其元数据
     /// 会被误删。
+
     func addSongs(
         _ newSongs: [Song],
         affectedSourceIDs explicitAffectedSourceIDs: Set<String>? = nil,
@@ -7133,428 +5140,23 @@ extension MusicLibrary {
         pruneMissingSongs: Bool = true,
         authoritativeIncomingIDs: Set<String>? = nil,
         mergeServerCatalogRows: Bool = false,
-        // 中间 flush 传 `.deferredIncremental`: 合并连续 flush 的整库重建与
-        // Spotlight 脏位, 最终提交仍然用 `.immediate`。
         indexMaintenance: LibraryMaintenanceDisposition = .immediate,
-        // 只由 `addSongs(_ prepared:)` 传 true: 派生字段已按当前配置在后台算好。
         derivedFieldsArePrepared: Bool = false
     ) {
-        // S2: 发布前排队, 发布后按原顺序重放, 免得扫描/Siri 把结果并进空库。
         let batch = IncomingSongBatch(
             rows: newSongs, affectedSourceIDs: explicitAffectedSourceIDs, notifyRemovals: notifyRemovals,
             pruneMissingSongs: pruneMissingSongs, authoritativeIncomingIDs: authoritativeIncomingIDs,
             mergeServerCatalogRows: mergeServerCatalogRows, indexMaintenance: indexMaintenance,
             derivedFieldsArePrepared: derivedFieldsArePrepared
         )
-        // S7a: 歌曲模型放掉之后(小状态落得了盘、前面没有排着的突变)按 id 当场落地,不排队、不装模型(`MusicLibrary+IncomingRows`)。
         if applyingIncomingSongsWithoutTheModel(batch) { return }
         if deferringUntilReady({ [weak self] in self?.addSongs(batch) }) { return }
-        let signpost = PrimuseSignposts.hitch.beginInterval("library.addSongs")
-        defer { PrimuseSignposts.hitch.endInterval("library.addSongs", signpost) }
-        let playlistCleanupWasVerified = playlistCleanupIsVerified
-        // Merge semantics:
-        //
-        // - Drop songs from the affected sources that the new scan didn't
-        //   yield (file deleted on the remote).
-        // - For songs that already exist AND the incoming entry is "bare"
-        //   (cloud Phase A scan: duration=0 && bitRate=nil), keep the
-        //   previously-backfilled metadata. Just refresh the fields the
-        //   scan is authoritative for: fileSize, lastModified, sidecar
-        //   pointers when the scan found new ones.
-        // - For everything else (local source rescan, full-metadata scan,
-        //   or genuinely new songs), trust the incoming entry.
-        //
-        // The previous implementation simply wiped every song from the
-        // source and re-appended — which silently undid hours of cloud
-        // metadata backfill the moment the user tapped "scan" again.
-        //
-        // Filter out paths the user has explicitly deleted. Identity
-        // key is account+path (not mount-UUID+path) — re-OAuth of the
-        // same upstream account mints a new mount.id but the path is
-        // unchanged, and we want the tombstone to keep working.
-        // 墓碑不是永久判决: 本机文件源的歌只要文件此刻又在磁盘上, 下面的
-        // 复活步骤会当场撤销它 (`restoreDeletedSong` 是同一套撤销语义的
-        // 单首入口)。准入判定另外还会丢掉设备本地排除账本里的行 —— 源文件
-        // 是故意留着的, 所以文件在不在都不放行, 重扫永远不会把它们加回来。
-        // 给每首新歌就近填 albumID/artistID。这样后台 rebuildIndex 不需要回头
-        // mutate songs 数组, 1w+ 首库扫描时 main actor 不会被全表 ID 重赋值
-        // 卡到。计算成本 = SHA256(string) × 2 per song, 1w 首约 5ms 总。
-        // Keep only compact identity sets during the first pass. Retaining a
-        // second full `[Song]` snapshot here doubled the peak of every remote
-        // incremental flush, even though preparation can be done lazily below.
-        if pruneMissingSongs, !deviceLocalExcludedSongsByID.isEmpty {
-            let scannedSourceIDs = explicitAffectedSourceIDs ?? Set(newSongs.map(\.sourceID))
-            let scannedIDs = authoritativeIncomingIDs ?? Set(newSongs.map(\.id))
-            // Imported snapshots can carry the full digest where the TV scanner
-            // reports its short form. Most passes have no missing segment.
-            let needsCanonicalIDs = deviceLocalExcludedSongsByID.values.contains {
-                scannedSourceIDs.contains($0.sourceID) && !scannedIDs.contains($0.id)
-                    && SourceFileDeletionPolicy.isFileSegment($0)
-            }
-            let canonicalIDs = needsCanonicalIDs ? Set(scannedIDs.map(TVScanPipelinePolicy.canonicalSongID)) : []
-            discardRetainedSongs { song in
-                guard scannedSourceIDs.contains(song.sourceID), !scannedIDs.contains(song.id) else { return false }
-                return !SourceFileDeletionPolicy.isFileSegment(song)
-                    || !canonicalIDs.contains(TVScanPipelinePolicy.canonicalSongID(song.id))
-            }
-        }
-        var incomingIDs = authoritativeIncomingIDs ?? []
-        var sourceIDs = explicitAffectedSourceIDs ?? []
-        var appendedIDs: Set<String> = []
-        if pruneMissingSongs, authoritativeIncomingIDs == nil {
-            incomingIDs.reserveCapacity(newSongs.count)
-        }
-        // 中间 flush 会把整份累积目录再交上来一次, 所以准入判定跑在每一首上、
-        // 每一批两遍。身份前缀按源解析一次即可 (与离主线程装载路径同形),
-        // 判定结果也只算一遍, 第二遍复用被拒集合: 被拒行通常是空的, 这比再
-        // 物化一份 `[Song]` 便宜, 后者会让每次远端增量 flush 的内存峰值翻倍。
-        let hasAdmissionFilters = LibrarySongAdmissionPolicy.hasAdmissionFilters(
-            tombstones: deletedSongIdentities,
-            deviceExclusions: deviceLocalExcludedSongIdentities
-        )
-        var identityPrefixBySourceID: [String: String] = [:]
-        if hasAdmissionFilters {
-            for sourceID in Set(newSongs.map(\.sourceID)) {
-                identityPrefixBySourceID[sourceID] = sourceIdentityResolver?(sourceID)
-            }
-        }
-        var blockedIDs: Set<String> = []
-        // 命中全局墓碑的行单独记一份, 好在循环之后一次性问探针。只装墓碑
-        // 那一支, 所以这份数组通常是空的, 不会再物化一份 `[Song]`。
-        var tombstonedCandidates: [Song] = []
-        var tombstoneKeyBySongID: [String: String] = [:]
-        // 电视端「从本机移除」让路给同一路径上的新文件: 放行的扫描行与它对应的保留行。
-        var replacedExclusions: [(scanned: Song, retained: Song?)] = []
-        // 两条放行规则各自需要的输入: 本机源要探针, 远端源要证据表。两样都
-        // 没有就没有任何撤销的可能, 连候选都不必收(旧库全是无证据的旧墓碑,
-        // 走的正是这条零开销路径)。
-        let canRevokeTombstones = deviceLocalFilePresenceProbe != nil
-            || !deletedSongIdentityDetails.isEmpty
-        for song in newSongs {
-            if hasAdmissionFilters {
-                switch admissionVerdict(song, prefixes: identityPrefixBySourceID) {
-                case .admitted:
-                    break
-                case .blockedByTombstone(let key):
-                    blockedIDs.insert(song.id)
-                    if canRevokeTombstones, tombstoneKeyBySongID.updateValue(key, forKey: song.id) == nil {
-                        tombstonedCandidates.append(song)
-                    }
-                    continue
-                case .blockedByDeviceExclusion:
-                    if deviceExclusionsYieldToReplacedFiles {
-                        let retained = retainedSongForExclusion(of: song)
-                        if LibrarySongAdmissionPolicy.replacedFileReleasesDeviceExclusion(
-                            retained: retained,
-                            scanned: song
-                        ) {
-                            replacedExclusions.append((song, retained))
-                            break
-                        }
-                    }
-                    blockedIDs.insert(song.id)
-                    continue
-                }
-            }
-            if pruneMissingSongs {
-                if authoritativeIncomingIDs == nil {
-                    incomingIDs.insert(song.id)
-                }
-                if explicitAffectedSourceIDs == nil {
-                    sourceIDs.insert(song.sourceID)
-                }
-            }
-            if songIndexByID[song.id] == nil {
-                appendedIDs.insert(song.id)
-            }
-        }
-
-        // 墓碑挡的是"陈旧目录快照 / 其它设备的旧快照"把已删的歌带回来; 对本机
-        // 文件源来说磁盘就是事实。文件此刻确实躺在磁盘上, 就说明是用户自己又
-        // 把它放回来了(删掉标签不全的几首、改好标签后重新导入同名文件), 这时
-        // 墓碑让路并当场撤销 —— 否则那几首无论怎么重扫、换哪种导入方式都永远
-        // 进不了资料库, 只有卸载重装才好。
-        //
-        // 证据取「文件现在存在」而不是「扫描看见过它」: 用户刚删掉一首、而一轮
-        // 更早开始的扫描随后才 flush 时, 文件已经不在磁盘上, 探针为 false, 这
-        // 批仍然被挡住 —— 删除不会被一次迟到的扫描撤销。
-        //
-        // 远端源没有"文件在不在磁盘上"可问, 改比签名: 删除那一刻记下的大小 /
-        // 修改时间 / 修订标记与扫描到的这一份不同, 才说明服务端在同一路径上
-        // 放了另一个文件。同样不拿"扫描时间晚于删除时间"当证据 —— 续扫会重放
-        // 删除之前暂存的目录页, 它带的是旧签名, 按签名比才挡得住。
-        //
-        // 「从资料库移除但保留源文件」那一种删除在删的时候就被记进了设备本地
-        // 排除账本, 于是 `admissionVerdict` 给的是 `.blockedByDeviceExclusion`,
-        // 根本不会进到这份候选里 —— 它的文件本来就一直在。
-        if !tombstonedCandidates.isEmpty {
-            // 探针是本机源那条规则用的; 没装探针(tvOS / 测试 / 离主线程装载)
-            // 时远端源那条规则照样成立, 它只需要证据表和扫描到的签名。
-            let presentSongIDs = deviceLocalFilePresenceProbe?(tombstonedCandidates) ?? []
-            var revokedKeys: Set<String> = []
-            for song in tombstonedCandidates {
-                // 放行规则只有一份, 在 `LibrarySongAdmissionPolicy` 里 —— 那份
-                // 是能脱离 App 单独跑测试的, 这里不再另写一遍。
-                guard let recordedKey = tombstoneKeyBySongID[song.id],
-                      let key = LibrarySongAdmissionPolicy.revocableTombstoneKey(
-                          for: .blockedByTombstone(key: recordedKey),
-                          isDeviceLocalFilePresent: presentSongIDs.contains(song.id),
-                          detail: deletedSongIdentityDetails[recordedKey],
-                          scannedFileSize: song.fileSize,
-                          scannedLastModified: song.lastModified,
-                          scannedRevision: song.revision
-                      ) else { continue }
-                revokedKeys.insert(key)
-                blockedIDs.remove(song.id)
-                // 循环里跳过的记账在这里补上, 否则这几首会被下面的
-                // `shouldRemove` 当成"扫描没交出来"而立刻又被剪掉。
-                if pruneMissingSongs {
-                    if authoritativeIncomingIDs == nil {
-                        incomingIDs.insert(song.id)
-                    }
-                    if explicitAffectedSourceIDs == nil {
-                        sourceIDs.insert(song.sourceID)
-                    }
-                }
-                if songIndexByID[song.id] == nil {
-                    appendedIDs.insert(song.id)
-                }
-            }
-            // 整批撤销一次、落盘一次: 逐首撤销会把整份快照重新编码 N 遍。
-            revokeDeletedSongIdentities(revokedKeys)
-        }
-        if !replacedExclusions.isEmpty {
-            releaseDeviceLocalExclusions(replacedExclusions)
-        }
-
-        // A degraded/partial provider response is not an authoritative source
-        // snapshot. Keep existing rows (and, critically, their persistent
-        // metadata caches) until a complete scan succeeds.
-        let shouldRemove: (Song) -> Bool = { song in
-            pruneMissingSongs
-                && sourceIDs.contains(song.sourceID)
-                && !incomingIDs.contains(song.id)
-        }
-        let removalCount = pruneMissingSongs
-            ? songs.reduce(into: 0) { count, song in
-                if shouldRemove(song) { count += 1 }
-            }
-            : 0
-        let appendedSongCount = appendedIDs.count
-
-        var mergedSongs: [Song]
-        var removedSongs: [Song] = []
-        var existingIndexByID: [String: Int]
-        if removalCount == 0 {
-            // Nothing leaves: patch and append in place. The array and its
-            // index are taken out of the library first so that, unless a
-            // just-published visible cache or a background task still holds
-            // them, they are uniquely referenced and grow without a copy. A
-            // scan flushes every 1.5 s; copying the whole library (and its
-            // index) on each one was most of the CPU of a large first sync.
-            // Nothing below reads `songs` before the merged array goes back.
-            mergedSongs = takeSongsForInPlaceMutation()
-            existingIndexByID = takeSongIndexForInPlaceMutation()
-            mergedSongs.reserveCapacity(mergedSongs.count + appendedSongCount)
-            existingIndexByID.reserveCapacity(existingIndexByID.count + appendedSongCount)
-        } else {
-            let existingSongs = songs
-            // Build the final buffer once. `var mergedSongs = songs` followed by
-            // `removeAll` forces Array CoW to allocate another full-library buffer
-            // at the worst point of an incremental scan and was the allocation
-            // failure reported by Organizer.
-            mergedSongs = []
-            mergedSongs.reserveCapacity(existingSongs.count - removalCount + appendedSongCount)
-            removedSongs.reserveCapacity(removalCount)
-            existingIndexByID = [:]
-            existingIndexByID.reserveCapacity(existingSongs.count - removalCount + appendedSongCount)
-            for song in existingSongs {
-                if shouldRemove(song) {
-                    removedSongs.append(song)
-                } else {
-                    existingIndexByID[song.id] = mergedSongs.count
-                    mergedSongs.append(song)
-                }
-            }
-        }
-
-        var contentChanged: [Song] = []
-        var previousLocationsByID: [String: Song] = [:]
-        var replacementIDs: Set<String> = []
-        var songListSnapshotChanged = false
-        var persistedSongIDs: Set<String> = []
-
-        func recordPersistence(_ song: Song) {
-            persistedSongIDs.insert(song.id)
-        }
-
-        let derivedIDMemo = DerivedIDMemo()
-        for song in newSongs where !blockedIDs.contains(song.id) {
-            let existingIndex = existingIndexByID[song.id]
-            var merge = mergeIncomingRow(
-                song,
-                existing: existingIndex.map { mergedSongs[$0] },
-                mergeServerCatalogRows: mergeServerCatalogRows,
-                derivedFieldsArePrepared: derivedFieldsArePrepared,
-                memo: derivedIDMemo
-            )
-            if merge.serverReplacedArtwork {
-                // Covers read the song-ID mirror before the reference, so
-                // it has to go before the new reference is published.
-                MetadataAssetStore.shared.invalidateCoverCacheSync(forSongID: merge.row.id)
-            }
-            guard let idx = existingIndex else {
-                incomingSongInterner.intern(&merge.row)
-                mergedSongs.append(merge.row)
-                existingIndexByID[merge.row.id] = mergedSongs.count - 1
-                recordPersistence(merge.row)
-                continue
-            }
-            let existing = mergedSongs[idx]
-            if merge.movesFile {
-                previousLocationsByID[merge.row.id] = existing
-            }
-            switch merge.change {
-            case .appended:
-                break
-            case .contentChanged:
-                incomingSongInterner.intern(&merge.row)
-                mergedSongs[idx] = merge.row
-                contentChanged.append(merge.row)
-                replacementIDs.insert(merge.row.id)
-                if existing.sourceID != merge.row.sourceID
-                    || existing.isPlayable != merge.row.isPlayable {
-                    songListSnapshotChanged = true
-                }
-                recordPersistence(merge.row)
-                continue
-            case .keptMetadata(let changed):
-                if changed {
-                    mergedSongs[idx] = merge.row
-                    recordPersistence(merge.row)
-                }
-            case .replaced(let changed):
-                if changed {
-                    incomingSongInterner.intern(&merge.row)
-                    mergedSongs[idx] = merge.row
-                    recordPersistence(merge.row)
-                }
-            }
-            if merge.presentationChanged {
-                replacementIDs.insert(merge.row.id)
-                if existing.sourceID != merge.row.sourceID
-                    || existing.isPlayable != merge.row.isPlayable {
-                    songListSnapshotChanged = true
-                }
-            }
-        }
-
-        songs = mergedSongs
-        songIndexByID = existingIndexByID
-        let persistedIncoming = persistedSongIDs.compactMap { existingIndexByID[$0] }
-            .sorted()
-            .map { mergedSongs[$0] }
-        persistSongChanges(
-            upserts: persistedIncoming,
-            deletingIDs: Set(removedSongs.map(\.id))
-        )
-        // 电视的扫描剪枝可以回滚(`rollbackScanPruning`): 它记着剪枝刚做完时的成员表,
-        // 这里换成另一份或留下的占位照样认得出来。
-        reassignPlaylistMembers(ofRemoved: removedSongs, leavingPlaceholders: true)
-        recordCarriedMarks(of: removedSongs, origin: .removedSource)
-        // 一首没删时库里的 ID 只增不减, 已有成员不可能因此悬空。
-        if removedSongs.isEmpty { carryPlaylistCleanupVerification(playlistCleanupWasVerified) }
-        cleanPlaylistEntries()
-        cleanPlaybackHistoryEntries()
-        // Newly-added songs may resolve identities that were stashed when
-        // a CloudKit playlist/history record arrived before the local scan.
-        schedulePendingIdentityFlush()
-        invalidateSearchCaches()
-        requestLibraryIndexMaintenance(indexMaintenance)
-        if indexMaintenance == .immediate {
-            // 扫描的最终提交: 这一轮的歌都已入库并共用了字段, 表可以放掉了。
-            incomingSongInterner = SongStringInterner()
-        }
-
-        // A full re-scan can update metadata while preserving the exact same
-        // ordered song IDs (for example correcting a PCM WAV that an older
-        // build labelled as DTS). `visibleSongCollectionRevision` intentionally
-        // does not change in that case, so publish the lightweight replacement
-        // token used by SongListCache to patch only the affected rows.
-        if !replacementIDs.isEmpty {
-            lastReplacedSongIDs = replacementIDs
-            lastReplacedSong = replacementIDs.count == 1
-                ? replacementIDs.first.flatMap { storedSong(id: $0) }
-                : nil
-            if songListSnapshotChanged {
-                songListSnapshotInvalidationRevision &+= 1
-            }
-            songReplacementToken = UUID()
-        }
-
-        let locationTransitions = previousLocationsByID.values
-            .sorted { $0.id < $1.id }
-            .compactMap { previous -> (previous: Song, current: Song)? in
-                // 刚提交的行:可见集要等派生维护才更新,用它会认不出这次的移动。
-                guard let current = storedSong(id: previous.id),
-                      current.filePath != previous.filePath else { return nil }
-                return (previous, current)
-            }
-        if !locationTransitions.isEmpty {
-            // Playback and file details look up the visible row as soon as the move is
-            // published. The asynchronously rebuilt index can still contain the old path.
-            var visible = visibleSongs
-            var updatedVisibleLocation = false
-            for (previous, current) in locationTransitions {
-                guard previous.sourceID == current.sourceID,
-                      let index = visibleSongIndexByID[current.id], visible.indices.contains(index),
-                      visible[index].id == current.id, visible[index].filePath != current.filePath else { continue }
-                visible[index] = current
-                updatedVisibleLocation = true
-            }
-            if updatedVisibleLocation {
-                visibleSongs = visible
-                patchMusicSongsAfterVisibleUpdates(locationTransitions.map { (previous: $0.previous, updated: $0.current) }, notifiesWhenShared: false)
-            }
-            NotificationCenter.default.post(
-                name: .primuseSongLocationChanged,
-                object: nil,
-                userInfo: [
-                    "previousSongs": locationTransitions.map { $0.previous },
-                    "songs": locationTransitions.map { $0.current },
-                ]
-            )
-        }
-        if !contentChanged.isEmpty {
-            NotificationCenter.default.post(
-                name: .primuseSongContentChanged,
-                object: nil,
-                userInfo: ["songs": contentChanged]
-            )
-        }
-        if notifyRemovals && !removedSongs.isEmpty {
-            NotificationCenter.default.post(
-                name: .primuseSongsRemoved,
-                object: self,
-                userInfo: [
-                    "songs": removedSongs,
-                    "songIDs": Set(removedSongs.map(\.id)),
-                    "sourceIDs": Array(sourceIDs),
-                ]
-            )
-        }
-        if notifyRemovals && pruneMissingSongs && !sourceIDs.isEmpty {
-            NotificationCenter.default.post(
-                name: .primuseSourceCatalogPruned,
-                object: self,
-                userInfo: ["sourceIDs": sourceIDs]
-            )
+        if let catalogHost, hasAuthoritativeCatalog {
+            _ = catalogHost.flushAuthoritativeWritesSync()
+            _ = applyingIncomingSongsWithoutTheModel(batch)
         }
     }
 
-    /// `addSongs` 逐首的那一步:交来的这一首与库里那一行(没有时 nil)合并成要存的样子,以及与那一行比算哪一种改动。
-    /// 只读不写(封面缓存的失效由调用方按 `serverReplacedArtwork` 做)。歌曲模型不在内存里时判「这一批改不改东西」
-    /// (`prepareUnchangedIncomingSongs`)用的也是它,所以两边对「改了」的口径是同一份。
     struct IncomingRowMerge {
         enum Change {
             case appended
@@ -7859,29 +5461,25 @@ extension MusicLibrary {
     /// 不靠模型比交来的歌此刻差哪一条(与 `incomingSongsCheckState` 的条件一一对应,给日志用);nil = 都齐。
     /// 只读:不经 `lookupOutsideTheModel`(目录答不了时它会排一次装载)。`ignoringCatalogWrites`:路上还没确认的
     /// 目录写、还没镜像到的整份替换不算(它们过一会儿就确认,调用方先等)。
+
     private func incomingSongsCheckRefusal(ignoringCatalogWrites: Bool = false) -> String? {
-        if songModelAnswersFromMemory { return "the song model is in memory" }
         guard portableSnapshotIsSongless else { return "the snapshot carries the songs" }
-        guard songModelReleased else { return "the song model is not released" }
-        guard songModelLoadTask == nil else { return "a load is running" }
-        guard catalogAttached, let host = catalogHost else { return "no catalog attached" }
-        guard hasAuthoritativeCatalog || songStore != nil else { return "no song store" }
-        guard !persistenceBlockedByCorruption else { return "persistence blocked" }
-        guard !sourceRemovalInProgress else { return "source removal in progress" }
-        guard deferredMutations.isEmpty else { return "\(deferredMutations.count) mutations queued for the model" }
-        guard queuedSongFieldEdits.isEmpty else { return "\(queuedSongFieldEdits.count) row edits queued for the model" }
-        guard visibleSongIndexByID.isEmpty, readiness == .preparing else { return "the song model is being published" }
-        guard host.mirror.caughtUpCatalog != nil else { return "the catalog is not readable" }
-        if ignoringCatalogWrites { return nil }
-        let writes = host.pendingWrites
-        guard writes.answersLikeMemory else {
-            return "the catalog does not answer like memory (a whole replacement not mirrored yet, or following stopped)"
+        guard catalogAttached else { return "the catalog is not attached" }
+        guard hasAuthoritativeCatalog else { return "no song store" }
+        guard !persistenceBlockedByCorruption else { return "snapshot persistence is blocked" }
+        guard !isPreparing, !sourceRemovalInProgress else { return "source removal or preparation is running" }
+        guard deferredMutations.isEmpty else { return "mutations are queued (\(deferredMutations.count))" }
+        guard queuedSongFieldEdits.isEmpty else { return "row field edits are queued (\(queuedSongFieldEdits.count))" }
+        guard pendingAssetPatches.isEmpty else { return "asset reference patches are pending (\(pendingAssetPatches.count))" }
+        guard let lookup = lookupOutsideTheModel else { return "the catalog cannot answer" }
+        let writes = lookup.pendingWrites
+        if !ignoringCatalogWrites {
+            guard writes.pendingCount == 0 else { return "catalog writes are in flight (\(writes.pendingCount))" }
+            guard writes.answersLikeMemory else { return "a full replacement is not mirrored yet" }
         }
-        guard writes.pendingCount == 0 else { return "\(writes.pendingCount) catalog writes not acknowledged" }
         return nil
     }
 
-    /// 开始比之前:条件齐不齐;只差路上的目录写(整份替换也算)没确认时,等它们确认(最多 2 秒)再看,不当场放弃。
     func unchangedIncomingCheckRefusalAfterSettling() async -> String? {
         if let why = incomingSongsCheckRefusal(ignoringCatalogWrites: true) { return why }
         guard let writes = catalogHost?.pendingWrites else { return "no catalog attached" }
@@ -7942,10 +5540,11 @@ extension MusicLibrary {
     /// (旧库与目录),替换令牌、搜索缓存与 `addSongs` 对这些行做的相同(分组输入没变,不用整库重建;没有新行、
     /// 没有删掉的行,歌单、最近播放与待认领身份都不受影响)。一行都没改时什么都不做。紧接着
     /// `incomingSongsAreUnchanged` 用(同一轮主线程里)。false:此刻写不了(调用方照旧 `addSongs`)。
+
     func applyChangedIncomingRows(of unchanged: UnchangedIncomingSongs) -> Bool {
         let changed = unchanged.changedRows
         guard !changed.isEmpty else { return true }
-        guard !songModelAnswersFromMemory, rowWritesWithoutTheModel != nil else { return false }
+        guard rowWritesWithoutTheModel != nil, incomingSongsCheckState() == unchanged.state else { return false }
         var replacementIDs: Set<String> = []
         var songListSnapshotChanged = false
         for change in changed where change.presentationChanged {
@@ -7966,9 +5565,6 @@ extension MusicLibrary {
         return true
     }
 
-    /// `addSongs` 对着一首不改的整源会做、而又不要整库数组的那几步:剪枝的通知(播放队列按它对账),
-    /// 歌单成员与最近播放的清理(核对过就跳过,与那条路相同),有清掉的就落盘。不做的:整库重建(没有改动)、
-    /// 待认领身份的重试(没有新歌,认得出的不会变)。
     func noteUnchangedIncomingSongs(affectedSourceIDs: Set<String>, notifyRemovals: Bool, pruneMissingSongs: Bool) {
         let membersBefore = playlistSongIDs
         let historyBefore = recentPlaybackSongIDs
@@ -7985,9 +5581,10 @@ extension MusicLibrary {
     }
 
     private func incomingSongsCheckState() -> UnchangedIncomingSongs.State? {
-        guard !songModelAnswersFromMemory, smallStateWritesWithoutTheModel != nil, queuedSongFieldEdits.isEmpty,
-              let writes = lookupOutsideTheModel?.pendingWrites,
-              writes.pendingCount == 0, writes.answersLikeMemory else { return nil }
+        guard smallStateWritesWithoutTheModel != nil, queuedSongFieldEdits.isEmpty,
+              pendingAssetPatches.isEmpty, let lookup = lookupOutsideTheModel else { return nil }
+        let writes = lookup.pendingWrites
+        guard writes.pendingCount == 0, writes.answersLikeMemory else { return nil }
         return UnchangedIncomingSongs.State(
             pendingWrites: ObjectIdentifier(writes), sequence: writes.lastSequence,
             exclusions: deviceLocalExclusionRevision, tombstones: deletedSongIdentitiesRevision,
@@ -7995,7 +5592,6 @@ extension MusicLibrary {
         )
     }
 
-    /// `prepareUnchangedIncomingSongs` 的凭据:比的那一刻曲库的样子。
     struct UnchangedIncomingSongs {
         fileprivate struct State: Equatable {
             let pendingWrites: ObjectIdentifier
@@ -8040,66 +5636,78 @@ extension MusicLibrary {
 
     #if os(tvOS)
     struct ScanPruningRecovery {
-        fileprivate let sourceID: String
+        let sourceID: String
+        // crash-pattern: allow library-array-property 电视单源扫描剪枝回滚暂存(有界于被剪枝行)
         fileprivate let songs: [Song]
+        // crash-pattern: allow song-id-collection-property 电视单源扫描剪枝回滚歌单快照
         fileprivate let memberships: [String: [String]]
         fileprivate let playlistDates: [String: Date]
+        // crash-pattern: allow song-id-collection-property 电视单源扫描剪枝回滚最近播放快照
         fileprivate let recentIDs: [String]
         fileprivate let removedLocalSegments: [SongLocalRemovalEntry]
-        /// 剪枝刚做完时的成员表: 被剪掉的歌已换成另一份或置灰占位。回滚时成员表还是这样,
-        /// 说明这期间没人动过, 才整份换回剪枝前的。
-        fileprivate var prunedMemberships: [String: [String]]? = nil
+        // crash-pattern: allow song-id-collection-property 电视单源扫描剪枝后歌单快照
+        fileprivate var prunedMemberships: [String: [String]]?
+        var isEmpty: Bool { songs.isEmpty && removedLocalSegments.isEmpty }
     }
 
     func beginScanPruning(_ incoming: [Song], sourceID: String) -> ScanPruningRecovery {
         adoptScannedIDsForRetainedSongs(incoming, sourceID: sourceID)
         let incomingIDs = Set(incoming.map(\.id))
-        let removed = songs.filter { $0.sourceID == sourceID && !incomingIDs.contains($0.id) }
+        let existingInSource = sourceStoredSongs(sourceID)
+        let removed = existingInSource.filter { !incomingIDs.contains($0.id) }
         let removedLocalSegments = deviceLocalExcludedSongsByID.values.compactMap { song -> SongLocalRemovalEntry? in
             guard song.sourceID == sourceID, !incomingIDs.contains(song.id),
                   SourceFileDeletionPolicy.isFileSegment(song) else { return nil }
             let metadata = deviceLocalRemovalMetadataByID[song.id]
             return SongLocalRemovalEntry(
-                song: song, reason: metadata?.reason ?? Self.legacyLocalRemovalReason,
-                removedAt: metadata?.removedAt ?? Date(timeIntervalSince1970: 0), detail: metadata?.detail
+                song: song,
+                reason: metadata?.reason ?? Self.legacyLocalRemovalReason,
+                removedAt: metadata?.removedAt ?? Date(timeIntervalSince1970: 0),
+                detail: metadata?.detail
             )
         }
         var recovery = ScanPruningRecovery(
             sourceID: sourceID,
-            songs: removed, memberships: playlistSongIDs,
+            songs: removed,
+            memberships: playlistSongIDs,
             playlistDates: Dictionary(allPlaylists.map { ($0.id, $0.updatedAt) }, uniquingKeysWith: { first, _ in first }),
-            recentIDs: recentPlaybackSongIDs, removedLocalSegments: removedLocalSegments
+            recentIDs: recentPlaybackSongIDs,
+            removedLocalSegments: removedLocalSegments
         )
-        // 扫描途中每一行变化都已经分批交给过曲库。没有要剪的、保留目录里也没有
-        // 要清的、每一行又都和库里一样时,整源再合并一遍只是在主线程上把几万首
-        // 重新派生、比较一遍,再排一次整库索引重建 —— 重扫收尾那 1 秒多的卡顿。
         let hasStaleRetainedRows = deviceLocalExcludedSongsByID.values.contains {
             $0.sourceID == sourceID && !incomingIDs.contains($0.id)
         }
         if removed.isEmpty, !hasStaleRetainedRows {
-            // 没有要剪的:只把和库里不一样的几行交出去。强制重读元数据的重扫里
-            // 常有零星几行对不上,以前一行不同就整源再合并一遍。
             let changed = incoming.filter { !matchesStoredSong($0) }
-            plog("📥 TV scan prune source=\(sourceID) incoming=\(incoming.count) changed=\(changed.count) removed=0")
             if !changed.isEmpty {
-                addSongs(changed, affectedSourceIDs: nil, notifyRemovals: false,
-                         pruneMissingSongs: false)
+                addSongs(changed, affectedSourceIDs: nil, notifyRemovals: false, pruneMissingSongs: false)
             }
             recovery.prunedMemberships = playlistSongIDs
             return recovery
         }
-        plog("📥 TV scan prune source=\(sourceID) incoming=\(incoming.count) removed=\(removed.count) staleRetained=\(hasStaleRetainedRows)")
-        // Cache deletion notifications are irreversible; publish them only
-        // after both the library and source checkpoint have committed.
-        addSongs(incoming, affectedSourceIDs: [sourceID], notifyRemovals: false)
+        addSongs(
+            incoming,
+            affectedSourceIDs: [sourceID],
+            notifyRemovals: false,
+            pruneMissingSongs: true
+        )
         recovery.prunedMemberships = playlistSongIDs
         return recovery
     }
 
-    /// 「从本机移除」的保留行可能还带着手机快照里的 ID(和电视扫描的算法不同)。整源合并
-    /// 按 ID 判断保留行的文件还在不在, 对不上就会当成「文件已从网盘消失」清掉, 剩下的键又
-    /// 会让同一个文件被当成新放上去的放行(`deviceExclusionsYieldToReplacedFiles`)。
-    /// 普通文件按路径接回扫描 ID；CUE 分轨按同一分轨的规范化 ID 接回。
+    private func sourceStoredSongs(_ sourceID: String) -> [Song] {
+        catalogHost?.flushAuthoritativeWritesSync()
+        guard let catalog = catalogHost?.mirror.caughtUpCatalog else { return [] }
+        var rows: [Song] = []
+        try? catalog.forEachSongBatchInSource(sourceID, batchSize: 1_000) { batch in
+            for song in batch where admittedOutsideTheModel(song) != nil {
+                rows.append(song)
+            }
+            return rows.count < Self.boundedCollectionSongLimit
+        }
+        return rows
+    }
+
     private func adoptScannedIDsForRetainedSongs(_ incoming: [Song], sourceID: String) {
         let retainedHere = deviceLocalExcludedSongsByID.values.filter { $0.sourceID == sourceID }
         guard !retainedHere.isEmpty else { return }
@@ -8113,26 +5721,24 @@ extension MusicLibrary {
             let key = SongLocalRemovalPolicy.segmentExclusionKey(for: retained) ?? retained.filePath
             guard let scannedID = scannedIDs[key], scannedID != retained.id,
                   deviceLocalExcludedSongsByID[scannedID] == nil else { continue }
-            var rekeyed = retained
-            rekeyed.id = scannedID
+            var updated = retained
+            updated.id = scannedID
             deviceLocalExcludedSongsByID[retained.id] = nil
-            deviceLocalExcludedSongsByID[scannedID] = rekeyed
+            deviceLocalExcludedSongsByID[scannedID] = updated
             deviceLocalRemovalMetadataByID[scannedID] = deviceLocalRemovalMetadataByID.removeValue(forKey: retained.id)
             adopted += 1
         }
-        guard adopted > 0 else { return }
-        plog("📥 TV scan adopted scanned IDs for \(adopted) device-local removal(s)")
-        do { try persistDeviceLocalExclusions() }
-        catch { plog("Device-local retained catalogue update failed: \(error.localizedDescription)") }
+        if adopted > 0 { try? persistDeviceLocalExclusions() }
     }
 
     func rollbackScanPruning(_ recovery: ScanPruningRecovery) {
-        // S2: 成员回滚必须在发布后的歌单集合上做, 否则整段回滚落在空库上。
         if deferringUntilReady({ [weak self] in self?.rollbackScanPruning(recovery) }) { return }
         if !recovery.removedLocalSegments.isEmpty {
+            let existingSegmentIDs = presentSongIDsOutsideTheModel(recovery.removedLocalSegments.map(\.song.id)) ?? []
             for entry in recovery.removedLocalSegments {
                 let song = entry.song
-                guard songIndexByID[song.id] == nil, deviceLocalExcludedSongsByID[song.id] == nil,
+                guard !existingSegmentIDs.contains(song.id),
+                      deviceLocalExcludedSongsByID[song.id] == nil,
                       !deletedSongIdentities.contains(identityKey(for: song)),
                       let key = SongLocalRemovalPolicy.segmentExclusionKey(for: song) else { continue }
                 deviceLocalExcludedSongIdentities.insert(key)
@@ -8141,27 +5747,35 @@ extension MusicLibrary {
                     reason: entry.reason, removedAt: entry.removedAt, detail: entry.detail
                 )
             }
-            do { try persistDeviceLocalExclusions() }
-            catch { plog("Device-local segment exclusion rollback failed: \(error.localizedDescription)") }
+            try? persistDeviceLocalExclusions()
         }
         let removedIDs = Set(recovery.songs.map(\.id))
-        addSongs(recovery.songs.filter { songIndexByID[$0.id] == nil },
-                 notifyRemovals: false, pruneMissingSongs: false)
-        for playlist in allPlaylists where !playlist.isDeleted {
-            guard playlist.updatedAt == recovery.playlistDates[playlist.id],
-                  let original = recovery.memberships[playlist.id],
-                  playlistSongIDs[playlist.id] == recovery.prunedMemberships?[playlist.id]
-                    ?? original.filter({ !removedIDs.contains($0) }) else { continue }
-            // A user edit made while persistence was suspended takes priority
-            // over the pre-prune membership; only undo the scan's cleanup.
-            playlistSongIDs[playlist.id] = original.filter {
-                songIndexByID[$0] != nil || playlistPendingEntries[$0] != nil
+        let existingIDs = presentSongIDsOutsideTheModel(recovery.songs.map(\.id)) ?? []
+        let restored = recovery.songs.filter { song in
+            !existingIDs.contains(song.id)
+                && deviceLocalExcludedSongsByID[song.id] == nil
+                && !isBlockedFromLibrary(song)
+        }
+        if !restored.isEmpty {
+            addSongs(restored, notifyRemovals: false, pruneMissingSongs: false)
+        }
+        let checkIDs = Array(Set(recovery.memberships.values.joined()).union(recovery.recentIDs))
+        let presentAfter = presentSongIDsOutsideTheModel(checkIDs) ?? Set(restored.map(\.id))
+        let playlistsByID = Dictionary(allPlaylists.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for (playlistID, original) in recovery.memberships {
+            if let playlist = playlistsByID[playlistID] {
+                guard !playlist.isDeleted,
+                      playlist.updatedAt == recovery.playlistDates[playlistID] else { continue }
+            }
+            guard playlistSongIDs[playlistID] == recovery.prunedMemberships?[playlistID]
+                ?? original.filter({ !removedIDs.contains($0) }) else { continue }
+            playlistSongIDs[playlistID] = original.filter {
+                presentAfter.contains($0) || playlistPendingEntries[$0] != nil
             }
         }
-        // 剪枝时替被剪掉的歌留下的占位, 成员表换回去以后就没人引用了。
         playlistPendingEntries = Self.referencedPendingEntries(playlistPendingEntries, memberships: playlistSongIDs)
         if recentPlaybackSongIDs == recovery.recentIDs.filter({ !removedIDs.contains($0) }) {
-            recentPlaybackSongIDs = recovery.recentIDs.filter { songIndexByID[$0] != nil }
+            recentPlaybackSongIDs = recovery.recentIDs.filter { presentAfter.contains($0) }
         }
         playlistCollectionRevision &+= 1
         persistNow()
@@ -8187,9 +5801,7 @@ extension MusicLibrary {
     }
     #endif
 
-    /// The server now names different artwork for this song. Navidrome 0.64
-    /// re-encoding the id of the same artwork does not count.
-    private nonisolated static func serverReplacedArtwork(from existing: Song, to updated: Song) -> Bool {
+    nonisolated static func serverReplacedArtwork(from existing: Song, to updated: Song) -> Bool {
         guard let previous = existing.coverArtFileName,
               let current = updated.coverArtFileName,
               previous != current,
@@ -8252,145 +5864,11 @@ extension MusicLibrary {
             || old.revision != new.revision
     }
 
-    /// 删除路径必须在同一个主线程轮次里把被删的行从可见查找表里摘掉。
-    /// `requestLibraryIndexMaintenance(.immediate)` 触发的重建是去抖之后的
-    /// 异步任务, 在它落地之前 `song(id:)` / `visibleSong(id:)` /
-    /// `visibleSongCount(forSourceID:)` / `playableSongs(forSourceID:)` 仍然
-    /// 会从旧字典里答出已经删掉的行; 紧接着运行的 `cleanPlaylistEntries()` /
-    /// `cleanPlaybackHistoryEntries()` 也因此认为这些歌还在, 把歌单与最近
-    /// 播放里的条目原样留下, 随后的快照又把它们写回磁盘。
-    ///
-    /// 只摘除以 ID 为键的查找表与按源分组的切片, 代价 O(可见行), 与
-    /// `songs.removeAll` 同量级。派生的歌手 / 流派 ID 列表不重建: 它们都通过
-    /// `lookupVisibleSong` 解析, 索引里没有了行就已经看不见, 重建那些列表要额外
-    /// 付 O(全部歌手) 的开销。
-    private func pruneVisibleCachesAfterRemoval(
-        removedIDs: Set<String>,
-        affectedSourceIDs: Set<String>,
-        remainingCountsBySource: [String: Int]
-    ) {
-        guard !removedIDs.isEmpty else { return }
-        // 全库计数含禁用源, 因此即使被删的行都不可见也要对齐。
-        for sourceID in affectedSourceIDs {
-            let remaining = remainingCountsBySource[sourceID] ?? 0
-            if remaining > 0 {
-                songCountBySourceID[sourceID] = remaining
-            } else {
-                songCountBySourceID.removeValue(forKey: sourceID)
-            }
-        }
-        let removedVisibleIDs = removedIDs.filter { visibleSongIndexByID[$0] != nil }
-        guard !removedVisibleIDs.isEmpty else { return }
-
-        for id in removedVisibleIDs {
-            if let song = lookupVisibleSong(id) { releaseMetadataIndex.remove(song) }
-        }
-        releaseCategoryRevision &+= 1
-        releaseCategoryMembershipRevision &+= 1
-        let displacedIndexByID = visibleSongIndexByID
-        let retainedCount = max(visibleSongs.count - removedVisibleIDs.count, 0)
-        var nextVisibleSongs: [Song] = []
-        nextVisibleSongs.reserveCapacity(retainedCount)
-        // 下标会整体前移, 索引必须为保留下来的行重建。
-        var rebuiltIndexByID: [String: Int] = [:]
-        rebuiltIndexByID.reserveCapacity(retainedCount)
-        for song in visibleSongs where !removedVisibleIDs.contains(song.id) {
-            rebuiltIndexByID[song.id] = nextVisibleSongs.count
-            nextVisibleSongs.append(song)
-        }
-        let removedSourceIDs = Set(removedVisibleIDs.compactMap { lookupVisibleSong($0)?.sourceID })
-        visibleSongs = nextVisibleSongs
-        visibleSongIndexByID = rebuiltIndexByID
-        visibleLookupGeneration &+= 1
-        if musicVideoSongsStorage.contains(where: { removedVisibleIDs.contains($0.id) }) {
-            musicVideoSongsStorage.removeAll { removedVisibleIDs.contains($0.id) }
-        }
-        // 下标整体前移, 按源的位置表跟着重排一遍 (与上面的数组重建同为 O(可见行))。
-        rebuildSourcePositions()
-        if musicSongsSharesVisibleSongs { musicSongsRevision &+= 1 }
-
-        for sourceID in affectedSourceIDs.union(removedSourceIDs) {
-            // 整组重建不会为空源留下键, 摘除也保持一致。
-            let remaining = visibleSongPositionsBySourceID[sourceID]?.count ?? 0
-            if remaining == 0 {
-                visibleSongCountBySourceID.removeValue(forKey: sourceID)
-            } else {
-                visibleSongCountBySourceID[sourceID] = remaining
-            }
-            // `replacedIDs: nil` = 成员发生变化, 与整组重建的发布形状一致。
-            sourceSongListStates[sourceID]?.publish(replacedIDs: nil)
-        }
-        refreshSourceIDsWithPlayableSongs()
-
-        // 兜底封面指向被删的那一首时先摘掉映射, 卡片会在随后的异步重建里拿到
-        // 新的回退歌; 留着它只会让读者解析出空封面。
-        var artworkLookupsChanged = false
-        let staleArtworkAlbumIDs = preferredArtworkSongIDByAlbumID.compactMap {
-            removedVisibleIDs.contains($0.value) ? $0.key : nil
-        }
-        for albumID in staleArtworkAlbumIDs {
-            preferredArtworkSongIDByAlbumID.removeValue(forKey: albumID)
-            artworkLookupsChanged = true
-        }
-        let staleArtworkArtistIDs = preferredArtworkSongIDByArtistID.compactMap {
-            removedVisibleIDs.contains($0.value) ? $0.key : nil
-        }
-        for artistID in staleArtworkArtistIDs {
-            preferredArtworkSongIDByArtistID.removeValue(forKey: artistID)
-            artworkLookupsChanged = true
-        }
-        if artworkLookupsChanged { albumArtworkLookupRevision &+= 1 }
-        visibleSongCollectionRevision &+= 1
-        LibraryArrayReclaimer.release(
-            holder: DisplacedLibraryLookups([displacedIndexByID]),
-            approximateElementCount: displacedIndexByID.count
-        )
-    }
-
-    /// Delete a single song and rebuild index
-    ///
-    /// `sourceFileDeleted` 说的是"调用这里之前, 源文件确实已经删掉了(并且删除
-    /// 被确认过)"。默认取保守侧 false: 只有 true 的墓碑才可能因为日后同一路径
-    /// 上出现另一个文件而被撤销, 所以拿不准的路径必须落在 false 上。
     @discardableResult
     func deleteSong(_ song: Song, sourceFileDeleted: Bool = false) -> Int {
-        if let lookup = smallStateWritesWithoutTheModel,
-           let remaining = deleteSongsWithoutTheModel([song], sourceFileDeleted: sourceFileDeleted, lookup: lookup) {
-            return remaining[song.sourceID] ?? 0
-        }
-        if deferringUntilReady({ [weak self] in
-            _ = self?.deleteSong(song, sourceFileDeleted: sourceFileDeleted)
-        }) { return 0 }
-        discardRetainedSongs { $0.id == song.id }
-        songs.removeAll { $0.id == song.id }
-        songIndexByID = Self.makeSongIndex(songs)
-        // Tombstone keyed by canonical identity (account+path, not
-        // mount-UUID+path) so re-adding the same Baidu account on
-        // a fresh source UUID doesn't bypass it.
-        deletedSongIdentities.insert(identityKey(for: song))
-        recordTombstoneEvidence(for: [song], sourceFileDeleted: sourceFileDeleted)
-        recordExclusionsForRetainedSourceFiles([song])
-        let remaining = songs.filter { $0.sourceID == song.sourceID }.count
-        pruneVisibleCachesAfterRemoval(
-            removedIDs: [song.id],
-            affectedSourceIDs: [song.sourceID],
-            remainingCountsBySource: [song.sourceID: remaining]
-        )
-        persistSongChanges(deletingIDs: [song.id], needsPromptCompatibilitySnapshot: true)
-        reassignPlaylistMembers(ofRemoved: [song], leavingPlaceholders: false)
-        cleanPlaylistEntries()
-        cleanPlaybackHistoryEntries()
-        requestLibraryIndexMaintenance(.immediate)
-        postSongsRemoved([song], songIDs: [song.id])
-        return remaining
+        deleteSongs([song], sourceFileDeleted: sourceFileDeleted)[song.sourceID] ?? 0
     }
 
-    /// Batch delete. Calling `deleteSong` in a 3000-song loop did
-    /// `removeAll`/clean*/`rebuildIndex` once per song — O(N) each, so
-    /// O(N×K) on the main actor, plus K Observable mutations triggering
-    /// view rebuilds; on a 10K-song library with 3K duplicates the
-    /// watchdog killed the app. Doing the bulk operations once amortizes
-    /// the work to a single O(N) pass.
     @discardableResult
     func deleteSongs(
         _ songsToDelete: [Song],
@@ -8398,53 +5876,22 @@ extension MusicLibrary {
     ) -> [String: Int] {
         guard !songsToDelete.isEmpty else { return [:] }
         if let lookup = smallStateWritesWithoutTheModel,
-           let remaining = deleteSongsWithoutTheModel(songsToDelete, sourceFileDeleted: sourceFileDeleted, lookup: lookup) {
-            return remaining
+           let counts = deleteSongsWithoutTheModel(songsToDelete, sourceFileDeleted: sourceFileDeleted, lookup: lookup) {
+            return counts
         }
         if deferringUntilReady({ [weak self] in
             _ = self?.deleteSongs(songsToDelete, sourceFileDeleted: sourceFileDeleted)
         }) { return [:] }
-        let idsToDelete = Set(songsToDelete.map(\.id))
-        discardRetainedSongs { idsToDelete.contains($0.id) }
-        let affectedSourceIDs = Set(songsToDelete.map(\.sourceID))
-        for song in songsToDelete {
-            deletedSongIdentities.insert(identityKey(for: song))
+        if let catalogHost, hasAuthoritativeCatalog {
+            _ = catalogHost.flushAuthoritativeWritesSync()
+            if let lookup = lookupOutsideTheModel,
+               let counts = deleteSongsWithoutTheModel(songsToDelete, sourceFileDeleted: sourceFileDeleted, lookup: lookup) {
+                return counts
+            }
         }
-        recordTombstoneEvidence(for: songsToDelete, sourceFileDeleted: sourceFileDeleted)
-        recordExclusionsForRetainedSourceFiles(songsToDelete)
-        songs.removeAll { idsToDelete.contains($0.id) }
-        songIndexByID = Self.makeSongIndex(songs)
-        var remainingCounts = Dictionary(
-            uniqueKeysWithValues: affectedSourceIDs.map { ($0, 0) }
-        )
-        for song in songs where affectedSourceIDs.contains(song.sourceID) {
-            remainingCounts[song.sourceID, default: 0] += 1
-        }
-        // 必须早于歌单 / 最近播放清理: 那两步经 `song(id:)` 解析成员, 可见缓存
-        // 还留着被删的行时它们会判定条目仍然有效。
-        pruneVisibleCachesAfterRemoval(
-            removedIDs: idsToDelete,
-            affectedSourceIDs: affectedSourceIDs,
-            remainingCountsBySource: remainingCounts
-        )
-        persistSongChanges(deletingIDs: idsToDelete, needsPromptCompatibilitySnapshot: true)
-        // 清理重复歌曲删掉的多余版本, 在歌单里换成留下的那一份。
-        reassignPlaylistMembers(ofRemoved: songsToDelete, leavingPlaceholders: false)
-        cleanPlaylistEntries()
-        cleanPlaybackHistoryEntries()
-        requestLibraryIndexMaintenance(.immediate)
-        postSongsRemoved(songsToDelete, songIDs: idsToDelete)
-        return remainingCounts
+        return [:]
     }
 
-    /// 给这一批新墓碑记下证据。远端源日后在同一路径上又看到文件时, 只有这份
-    /// 签名能回答"是不是另一个文件"—— 陈旧的目录页重放的是旧签名, 所以按签名
-    /// 比才挡得住, 而"扫描时间晚于删除时间"挡不住(续扫会重放删除之前暂存的
-    /// 目录页, 可以晚到几天之后才交上来)。
-    ///
-    /// 体积: 未压缩约 276 字节/条(其中一多半是被重复一次的身份键), 但快照上
-    /// 传前会压缩, 三千条实测只多 ~17 KB。只给本版本之后产生的墓碑记, 撤销后
-    /// 的记录过了保留期由跨设备合并清掉。
     private func recordTombstoneEvidence(for deletedSongs: [Song], sourceFileDeleted: Bool) {
         let now = Date()
         for song in deletedSongs {
@@ -8492,12 +5939,6 @@ extension MusicLibrary {
         catch { plog("Retained-file exclusion update failed: \(error.localizedDescription)") }
     }
 
-    /// Persist the local exclusion before removing rows. Retained catalogue
-    /// records keep snapshot mirrors and CloudKit membership unchanged.
-    ///
-    /// `reason` and `detailsBySongID` are what the per-source recovery screen
-    /// shows, so a row removed because a WebDAV share refused DELETE can be
-    /// told apart from one the user chose to keep on the server.
     @discardableResult
     func removeSongsFromThisDevice(
         _ songsToRemove: [Song],
@@ -8507,24 +5948,24 @@ extension MusicLibrary {
         guard !songsToRemove.isEmpty else { return [:] }
         let idsToRemove = Set(songsToRemove.map(\.id))
         let affectedSourceIDs = Set(songsToRemove.map(\.sourceID))
-        // 歌曲模型放掉之后: 账本照改, 行按 id 从旧库删, 按源的剩余数从目录算。剩余数此刻读不出来就照旧排队。
-        var remainingWithoutTheModel: [String: Int]?
-        if let lookup = smallStateWritesWithoutTheModel {
-            remainingWithoutTheModel = remainingSongCountsOutsideTheModel(
-                in: affectedSourceIDs, afterRemoving: idsToRemove, lookup: lookup
+        var remainingBySource: [String: Int]?
+        let resolvedLookup: LibraryCatalogSongLookup? = smallStateWritesWithoutTheModel ?? {
+            _ = catalogHost?.flushAuthoritativeWritesSync()
+            return lookupOutsideTheModel
+        }()
+        if let resolvedLookup {
+            remainingBySource = remainingSongCountsOutsideTheModel(
+                in: affectedSourceIDs, afterRemoving: idsToRemove, lookup: resolvedLookup
             )
         }
-        if remainingWithoutTheModel == nil, deferringUntilReady({ [weak self] in
+        if remainingBySource == nil, deferringUntilReady({ [weak self] in
             _ = try? self?.removeSongsFromThisDevice(
-                songsToRemove,
-                reason: reason,
-                detailsBySongID: detailsBySongID
+                songsToRemove, reason: reason, detailsBySongID: detailsBySongID
             )
-        }) {
-            return [:]
-        }
+        }) { return [:] }
+
         let previousIdentities = deviceLocalExcludedSongIdentities
-        let previousSongs = deviceLocalExcludedSongsByID
+        let previousRetained = deviceLocalExcludedSongsByID
         let previousMetadata = deviceLocalRemovalMetadataByID
         let removedAt = Date()
         for song in songsToRemove {
@@ -8532,7 +5973,6 @@ extension MusicLibrary {
                 deviceLocalExcludedSongIdentities.insert(segmentKey)
             } else {
                 deviceLocalExcludedSongIdentities.insert(identityKey(for: song))
-                // The account resolver is installed after startup snapshot loading.
                 deviceLocalExcludedSongIdentities.insert("\(song.sourceID):\(song.filePath)")
             }
             deviceLocalExcludedSongsByID[song.id] = song
@@ -8546,36 +5986,20 @@ extension MusicLibrary {
             try persistDeviceLocalExclusions()
         } catch {
             deviceLocalExcludedSongIdentities = previousIdentities
-            deviceLocalExcludedSongsByID = previousSongs
+            deviceLocalExcludedSongsByID = previousRetained
             deviceLocalRemovalMetadataByID = previousMetadata
             throw error
         }
-        if let remainingWithoutTheModel {
-            // 数组不在: 没有可拿掉的行、可修剪的可见缓存, 也没有派生集合可维护。
-            persistSongChanges(deletingIDs: idsToRemove, needsPromptCompatibilitySnapshot: true, withoutTheModel: true)
-            postSongsRemoved(songsToRemove, songIDs: idsToRemove)
-            return remainingWithoutTheModel
-        }
-        songs.removeAll { idsToRemove.contains($0.id) }
-        songIndexByID = Self.makeSongIndex(songs)
-        var remainingCounts = Dictionary(
-            uniqueKeysWithValues: affectedSourceIDs.map { ($0, 0) }
+
+        enqueueSearchIndexDeletionsOnly(idsToRemove)
+        invalidateSearchCaches()
+        persistSongChanges(
+            deletingIDs: idsToRemove, needsPromptCompatibilitySnapshot: true, withoutTheModel: true
         )
-        for song in songs where affectedSourceIDs.contains(song.sourceID) {
-            remainingCounts[song.sourceID, default: 0] += 1
-        }
-        pruneVisibleCachesAfterRemoval(
-            removedIDs: idsToRemove,
-            affectedSourceIDs: affectedSourceIDs,
-            remainingCountsBySource: remainingCounts
-        )
-        requestLibraryIndexMaintenance(.immediate)
-        persistSongChanges(deletingIDs: idsToRemove, needsPromptCompatibilitySnapshot: true)
-        postSongsRemoved(songsToRemove, songIDs: idsToRemove)
-        return remainingCounts
+        postSongsRemoved(songsToRemove, sourceIDs: affectedSourceIDs, songIDs: idsToRemove)
+        return remainingBySource ?? [:]
     }
 
-    /// 账本的磁盘格式与 v2 → v3 迁移都在 PrimuseKit 里, 便于纯函数测试。
     typealias DeviceLocalExclusionLedger = SongLocalRemovalLedger
 
     private func loadDeviceLocalExclusions(sourcePrefixes: [String: String]) {
@@ -8670,25 +6094,22 @@ extension MusicLibrary {
     /// Undo `removeSongsFromThisDevice`. The retained record goes straight back
     /// into the library, so recovery does not have to wait for a scan — and a
     /// source that can no longer be reached can still be recovered from.
+
     @discardableResult
     func restoreSongsRemovedFromThisDevice(_ songIDs: [String]) throws -> [String: Int] {
         guard !songIDs.isEmpty else { return [:] }
         if smallStateWritesWithoutTheModel == nil, deferringUntilReady({ [weak self] in
-            _ = try? self?.restoreSongsRemovedFromThisDevice(songIDs)
-        }) {
-            return [:]
-        }
+            try? _ = self?.restoreSongsRemovedFromThisDevice(songIDs)
+        }) { return [:] }
         let restored = songIDs.compactMap { deviceLocalExcludedSongsByID[$0] }
         guard !restored.isEmpty else { return [:] }
 
         let previousIdentities = deviceLocalExcludedSongIdentities
-        let previousSongs = deviceLocalExcludedSongsByID
+        let previousRetained = deviceLocalExcludedSongsByID
         let previousMetadata = deviceLocalRemovalMetadataByID
         for song in restored {
-            // Both shapes were written on removal; clearing only one would
-            // leave the row blocked by the other on the next load.
-            if let segmentKey = SongLocalRemovalPolicy.segmentExclusionKey(for: song) {
-                deviceLocalExcludedSongIdentities.remove(segmentKey)
+            if let key = SongLocalRemovalPolicy.segmentExclusionKey(for: song) {
+                deviceLocalExcludedSongIdentities.remove(key)
             } else {
                 deviceLocalExcludedSongIdentities.remove(identityKey(for: song))
                 deviceLocalExcludedSongIdentities.remove("\(song.sourceID):\(song.filePath)")
@@ -8700,11 +6121,11 @@ extension MusicLibrary {
             try persistDeviceLocalExclusions()
         } catch {
             deviceLocalExcludedSongIdentities = previousIdentities
-            deviceLocalExcludedSongsByID = previousSongs
+            deviceLocalExcludedSongsByID = previousRetained
             deviceLocalRemovalMetadataByID = previousMetadata
             throw error
         }
-        // 覆盖解析的 2b / 3b 层读的是保留目录, 恢复后这些歌走正常索引。
+
         artworkSongIDResolutions.removeAll(keepingCapacity: true)
         let affectedSourceIDs = Set(restored.map(\.sourceID))
         addSongs(
@@ -8715,23 +6136,20 @@ extension MusicLibrary {
         )
         markPortableSnapshotDirty()
         var remainingCounts = Dictionary(uniqueKeysWithValues: affectedSourceIDs.map { ($0, 0) })
-        if !songModelAnswersFromMemory, let host = catalogHost {
+        if let host = catalogHost {
             host.flushAuthoritativeWritesSync()
             if let counts = try? host.mirror.caughtUpCatalog?.songCountsBySource(.everything) {
                 for id in affectedSourceIDs { remainingCounts[id] = counts[id] ?? 0 }
                 return remainingCounts
             }
         }
-        for song in songs where affectedSourceIDs.contains(song.sourceID) {
-            remainingCounts[song.sourceID, default: 0] += 1
+        for sourceID in affectedSourceIDs {
+            remainingCounts[sourceID] = exactSongCount(forSourceID: sourceID)
         }
         return remainingCounts
     }
 
-    /// 「从本机移除」时留下的那一行(同一源、同一路径)。电视扫描的歌曲 ID 由源和路径
-    /// 算出, 一般按 ID 就能直接找到; 从手机快照来的行 ID 算法不同, 再按路径找一遍 ——
-    /// 只有命中排除账本的行才会走到这里, 保留目录也很小。
-    private func retainedSongForExclusion(of song: Song) -> Song? {
+    func retainedSongForExclusion(of song: Song) -> Song? {
         if let retained = deviceLocalExcludedSongsByID[song.id],
            retained.sourceID == song.sourceID, retained.filePath == song.filePath {
             return retained
@@ -8853,276 +6271,98 @@ extension MusicLibrary {
         await removeSongsForSources([sourceID])
     }
 
-    private struct PreparedSourceSongRemoval: Sendable {
-        let retainedSongs: [Song]
-        let removedSongs: [Song]
-        let removedSongIDs: Set<String>
-        let visibleCache: PreparedVisibleCache
-        let referencedSongs: [Song]
-        let replacements: [String: String]
-    }
-
-    /// Queue mutations during preparation so a busy scan cannot force a full-library
-    /// fallback on the main actor. Durable scan checkpoints wait for the replay.
     @discardableResult
     func removeSongsForSources(_ sourceIDs: Set<String>) async -> Set<String> {
         guard !sourceIDs.isEmpty else { return [] }
-        if !songModelAnswersFromMemory, let removed = await removeSongsForSourcesWithoutTheModel(sourceIDs) {
-            return removed
-        }
-        await whenReady()
-        await waitForSourceRemoval()
-        flushPendingAssetReferencePatches()
-        sourceRemovalInProgress = true
-        defer { finishSourceRemoval() }
-        let snapshot = songsReference
-        let albumsSnapshot = albumsReference
-        let artistsSnapshot = artistsReference
-        let previousVisible = visibleSongs
-        let configuration = artistNameConfiguration
-        let classification = SpokenWordStore.shared.classificationSnapshot
-        let disabled = disabledSourceIDs.subtracting(sourceIDs)
-        let playlistMembers = playlistSongIDs
-        let manualPlaylistIDs = Set(allPlaylists.filter {
-            !$0.isDeleted && $0.allowsManualSongMembership
-        }.map(\.id))
-        let reviewedIDs = Set(libraryReviewsBySubject.values.compactMap {
-            $0.subject.kind == .song && !$0.isDeleted ? $0.subject.entityID : nil
-        })
-        let preparationDelay = sourceSongRemovalPreparationDelayForTesting
-        let prepared = await Task.detached(priority: .userInitiated) {
-            if let preparationDelay { try? await Task.sleep(for: preparationDelay) }
-            let playlistReferencedIDs = Set(manualPlaylistIDs.flatMap { playlistMembers[$0] ?? [] })
-            let referencedIDs = playlistReferencedIDs.union(reviewedIDs)
-            var retained: [Song] = []
-            var removed: [Song] = []
-            var removedIDs = Set<String>()
-            var referenced: [Song] = []
-            retained.reserveCapacity(snapshot.value.count)
-            for song in snapshot.value {
-                if sourceIDs.contains(song.sourceID) {
-                    removed.append(song)
-                    removedIDs.insert(song.id)
-                    if referencedIDs.contains(song.id) { referenced.append(song) }
-                } else {
-                    retained.append(song)
-                }
-            }
-            let cache = Self.prepareVisibleCache(
-                songs: retained, albums: albumsSnapshot.value, artists: artistsSnapshot.value,
-                artistNameConfiguration: configuration, disabledSourceIDs: disabled,
-                spokenWordClassification: classification, previousVisibleSongs: previousVisible
-            )
-            return PreparedSourceSongRemoval(
-                retainedSongs: retained, removedSongs: removed, removedSongIDs: removedIDs,
-                visibleCache: cache, referencedSongs: referenced,
-                replacements: Self.siblingReplacements(
-                    for: referenced.filter { playlistReferencedIDs.contains($0.id) },
-                    songs: retained, disabledSourceIDs: disabled
-                )
-            )
-        }.value
-        defer {
-            LibraryArrayReclaimer.release(
-                holder: DisplacedLibraryLookups([prepared, snapshot, albumsSnapshot, artistsSnapshot, previousVisible]),
-                approximateElementCount: snapshot.value.count
-            )
-        }
-        return applyPreparedSourceSongRemoval(prepared, sourceIDs: sourceIDs)
+        return await removeSongsForSourcesWithoutTheModel(sourceIDs) ?? []
     }
 
-    @discardableResult
-    private func applyPreparedSourceSongRemoval(
-        _ prepared: PreparedSourceSongRemoval,
-        sourceIDs: Set<String>
-    ) -> Set<String> {
-        let removedCatalog = sourceIDs.reduce(into: false) { removed, sourceID in
-            if automaticArtistArtworkCatalogsBySource.removeValue(forKey: sourceID) != nil {
-                removed = true
-            }
-        }
-        if removedCatalog { automaticArtistArtworkCatalogRevision &+= 1 }
-        disabledSourceIDs.subtract(sourceIDs)
-        let removedRetainedIDs = Set(deviceLocalExcludedSongsByID.values
-            .filter { sourceIDs.contains($0.sourceID) }.map(\.id))
-        discardRetainedSongs { sourceIDs.contains($0.sourceID) }
-        guard !prepared.removedSongs.isEmpty else {
-            if !removedRetainedIDs.isEmpty {
-                cleanPlaylistEntries()
-                cleanPlaybackHistoryEntries()
-            }
-            if removedCatalog || !removedRetainedIDs.isEmpty { persistSnapshot() }
-            return []
-        }
-
-        songs = prepared.retainedSongs
-        applyPreparedVisibleCache(prepared.visibleCache, artworkMembershipChanged: true)
-        persistSongChanges(
-            deletingIDs: prepared.removedSongIDs,
-            needsPromptCompatibilitySnapshot: true
-        )
-        invalidateSearchCaches()
-        reassignPlaylistMembers(
-            ofRemoved: prepared.referencedSongs, leavingPlaceholders: true,
-            preparedReplacements: prepared.replacements
-        )
-        recordCarriedMarks(of: prepared.referencedSongs, origin: .removedSource)
-        cleanPlaylistEntries()
-        cleanPlaybackHistoryEntries()
-        requestLibraryIndexMaintenance(.immediate)
-        postSongsRemoved(
-            prepared.removedSongs,
-            sourceIDs: sourceIDs,
-            songIDs: prepared.removedSongIDs
-        )
-        return prepared.removedSongIDs
+    func songs(ids: [String]) -> [Song] {
+        guard !ids.isEmpty, let lookup = lookupOutsideTheModel,
+              let resolved = storedSongsOutsideTheModel(ids, lookup: lookup, observed: true) else { return [] }
+        return resolved.compactMap { $0 }
     }
 
-    /// Look up the current Song by its stable id.
+    func containsSong(id: String) -> Bool {
+        storedSong(id: id) != nil
+    }
+
     func song(id: String) -> Song? {
-        _ = visibleSongsReference
-        #if DEBUG
-        if let lookup = forcedCatalogLookupForTesting,
-           let answer = storedSongOutsideTheModel(id, lookup: lookup, observed: true) { return answer }
-        sampleByIDParity(id)
-        #endif
-        if let lookup = authoritativeCatalogLookup,
-           let answer = storedSongOutsideTheModel(id, lookup: lookup, observed: true) { return answer }
-        if let visibleSong = lookupVisibleSong(id) { return visibleSong }
-        if let stored = indexedLibrarySong(id) { return stored }
-        guard let lookup = lookupOutsideTheModel else { return nil }
-        return storedSongOutsideTheModel(id, lookup: lookup, observed: true) ?? nil
-    }
-
-    /// 资料库里存着的那一行,不经可见集缓存。
-    func storedSong(id: String) -> Song? {
-        #if DEBUG
-        if let lookup = forcedCatalogLookupForTesting,
-           let answer = storedSongOutsideTheModel(id, lookup: lookup, observed: false) { return answer }
-        sampleByIDParity(id)
-        #endif
-        if let lookup = authoritativeCatalogLookup,
-           let answer = storedSongOutsideTheModel(id, lookup: lookup, observed: false) { return answer }
-        if let stored = indexedLibrarySong(id) { return stored }
-        guard let lookup = lookupOutsideTheModel else { return nil }
-        return storedSongOutsideTheModel(id, lookup: lookup, observed: false) ?? nil
-    }
-
-    /// 按 `songIndexByID` 取整库那一行。`takeLibrarySongsForPatching` 交出数组到
-    /// 经 `songs` 放回之间, 数组是空的而索引还是满的; 放回时 Observation 的
-    /// willSet 可能让 SwiftUI 同步重算界面(播放页「更多」菜单查当前歌),
-    /// 这时只能当作查不到, 不能按旧索引下标。
-    private func indexedLibrarySong(_ id: String) -> Song? {
-        guard let index = songIndexByID[id] else { return nil }
-        let songs = songsReference.value
-        guard songs.indices.contains(index) else { return nil }
-        let song = songs[index]
-        return song.id == id ? song : nil
-    }
-
-    /// 把这一行交给 `addSongs` 会不会改变库里的任何东西。库里的行已经补过派生
-    /// ID 与自动艺术家图,所以原样不同时按合并时的同一套规则补齐再比;原样相同的
-    /// (重扫时的绝大多数)不必再算哈希。
-    func matchesStoredSong(_ song: Song) -> Bool {
-        guard let stored = storedSong(id: song.id) else { return false }
-        if stored == song { return true }
-        var prepared = song
-        if Self.sharesGroupingInputs(stored, prepared) {
-            prepared.albumID = stored.albumID
-            prepared.artistID = stored.artistID
-        } else {
-            Self.fillDerivedIDs(&prepared, configuration: artistNameConfiguration)
+        _ = visibleSongCollectionRevision
+        if let lookup = lookupOutsideTheModel {
+            if case .some(let visible) = visibleSongOutsideTheModel(id, lookup: lookup, observed: true),
+               let visible { return visible }
+            if case .some(let stored) = storedSongOutsideTheModel(id, lookup: lookup, observed: true) {
+                return stored
+            }
         }
-        applyAutomaticArtistArtwork(to: &prepared)
-        return stored == prepared
+        return nil
     }
 
-    /// O(1) visible-only lookup for background workers and external routes.
+    func storedSong(id: String) -> Song? {
+        if let lookup = lookupOutsideTheModel,
+           case .some(let stored) = storedSongOutsideTheModel(id, lookup: lookup, observed: true) {
+            return stored
+        }
+        return nil
+    }
+
+    func matchesStoredSong(_ song: Song) -> Bool {
+        if let lookup = lookupOutsideTheModel,
+           case .some(let current) = storedSongOutsideTheModel(song.id, lookup: lookup, observed: false) {
+            guard let current else { return false }
+            return ScanExistingSongsCatalogShadow.sameAtStorePrecision(current, song)
+        }
+        return false
+    }
+
     func visibleSong(id: String) -> Song? {
-        _ = visibleSongsReference
-        #if DEBUG
-        if let lookup = forcedCatalogLookupForTesting,
-           let answer = visibleSongOutsideTheModel(id, lookup: lookup, observed: true) { return answer }
-        #endif
-        if let lookup = authoritativeCatalogLookup,
-           let answer = visibleSongOutsideTheModel(id, lookup: lookup, observed: true) { return answer }
-        if let song = lookupVisibleSong(id) { return song }
-        guard let lookup = lookupOutsideTheModel else { return nil }
-        return visibleSongOutsideTheModel(id, lookup: lookup, observed: true) ?? nil
+        _ = visibleSongCollectionRevision
+        if let lookup = lookupOutsideTheModel,
+           case .some(let song) = visibleSongOutsideTheModel(id, lookup: lookup, observed: true) {
+            return song
+        }
+        return nil
+    }
+
+    func unobservedVisibleSong(id: String) -> Song? {
+        if let lookup = lookupOutsideTheModel,
+           case .some(let song) = visibleSongOutsideTheModel(id, lookup: lookup, observed: false) {
+            return song
+        }
+        return nil
+    }
+
+    func containsVisibleSong(id: String) -> Bool {
+        _ = visibleSongCollectionRevision
+        return unobservedVisibleSong(id: id) != nil
     }
 
     func visibleArtist(id: String) -> Artist? {
-        _ = visibleArtistsReference
-        #if DEBUG
-        if byIDReadsUseCatalogForTesting, let answer = visibleArtistOutsideTheModel(id, onlyWhileUnloaded: false) {
-            return answer
-        }
-        #endif
-        if prefersAuthoritativeCatalogForCollections,
-           let answer = visibleArtistOutsideTheModel(id, onlyWhileUnloaded: false) { return answer }
-        if let artist = visibleArtistByID[id] { return artist }
-        guard visibleArtistByID.isEmpty else { return nil }
-        return visibleArtistOutsideTheModel(id, onlyWhileUnloaded: true) ?? nil
+        _ = visibleSongCollectionRevision
+        return visibleArtistOutsideTheModel(id, onlyWhileUnloaded: false) ?? nil
     }
 
     func visibleAlbumArtist(id: String) -> Artist? {
-        _ = visibleAlbumArtistsReference
-        if prefersAuthoritativeCatalogForCollections,
-           let answer = visibleAlbumArtistOutsideTheModel(id, onlyWhileUnloaded: false) { return answer }
-        if let artist = visibleAlbumArtistByID[id] { return artist }
-        guard visibleAlbumArtistByID.isEmpty else { return nil }
-        return visibleAlbumArtistOutsideTheModel(id, onlyWhileUnloaded: true) ?? nil
+        _ = visibleSongCollectionRevision
+        return visibleAlbumArtistOutsideTheModel(id, onlyWhileUnloaded: false) ?? nil
     }
 
     func visibleAlbum(id: String) -> Album? {
-        _ = visibleAlbumsReference
-        #if DEBUG
-        if byIDReadsUseCatalogForTesting, let answer = visibleAlbumOutsideTheModel(id, onlyWhileUnloaded: false) {
-            return answer
-        }
-        #endif
-        if prefersAuthoritativeCatalogForCollections,
-           let answer = visibleAlbumOutsideTheModel(id, onlyWhileUnloaded: false) { return answer }
-        if let album = visibleAlbumByID[id] { return album }
-        guard visibleAlbumByID.isEmpty else { return nil }
-        return visibleAlbumOutsideTheModel(id, onlyWhileUnloaded: true) ?? nil
+        _ = visibleAlbumsRevision
+        return visibleAlbumOutsideTheModel(id, onlyWhileUnloaded: false) ?? nil
     }
 
     func visibleAlbum(titled title: String, artistName: String) -> Album? {
-        _ = visibleAlbumsReference
-        if prefersAuthoritativeCatalogForCollections,
-           let answer = albumNamedOutsideTheModel(title: title, artistName: artistName, onlyWhileUnloaded: false) {
-            return answer
-        }
-        if let answer = albumNamedOutsideTheModel(title: title, artistName: artistName, onlyWhileUnloaded: true) {
-            return answer
-        }
-        let key = AlbumNameLookupKey(title: title, artistName: artistName)
-        if let cached = albumNameLookupCache[key] { return cached.album }
-        let album = visibleAlbums.first { Self.album($0, matchesTitle: title, artistName: artistName) }
-        if albumNameLookupCache.count >= Self.nameLookupCacheLimit {
-            albumNameLookupCache.removeAll(keepingCapacity: true)
-        }
-        albumNameLookupCache[key] = AlbumNameLookupEntry(album: album)
-        return album
+        _ = visibleAlbumsRevision
+        return albumNamedOutsideTheModel(title: title, artistName: artistName, onlyWhileUnloaded: false) ?? nil
     }
 
     func visibleArtist(named name: String) -> Artist? {
-        _ = visibleArtistsReference
-        if prefersAuthoritativeCatalogForCollections,
-           let answer = artistNamedOutsideTheModel(name, onlyWhileUnloaded: false) { return answer }
-        if let answer = artistNamedOutsideTheModel(name, onlyWhileUnloaded: true) { return answer }
-        if let cached = artistNameLookupCache[name] { return cached.artist }
-        let artist = visibleArtists.first { Self.artist($0, matchesName: name) }
-        if artistNameLookupCache.count >= Self.nameLookupCacheLimit {
-            artistNameLookupCache.removeAll(keepingCapacity: true)
-        }
-        artistNameLookupCache[name] = ArtistNameLookupEntry(artist: artist)
-        return artist
+        _ = visibleSongCollectionRevision
+        return artistNamedOutsideTheModel(name, onlyWhileUnloaded: false) ?? nil
     }
 
-    /// 按名字找专辑的那条规则(内存与目录两条路共用):标题相同(忽略大小写与首尾空白),
-    /// 艺人相同或有一边没写艺人。
     private nonisolated static func album(_ album: Album, matchesTitle title: String, artistName: String) -> Bool {
         let titleMatches = album.title.trimmingCharacters(in: .whitespacesAndNewlines)
             .localizedCaseInsensitiveCompare(title) == .orderedSame
@@ -9136,73 +6376,37 @@ extension MusicLibrary {
         artist.name.localizedCaseInsensitiveCompare(name) == .orderedSame
     }
 
-    private struct AlbumNameLookupKey: Hashable {
-        let title: String
-        let artistName: String
-    }
-
-    /// 字典值要能装下「没找到」，裸 `Album?` 当值赋 nil 会变成删键。
-    private struct AlbumNameLookupEntry {
-        let album: Album?
-    }
-
-    private struct ArtistNameLookupEntry {
-        let artist: Artist?
-    }
-
-    /// O(1) lookup for views whose structural invalidation is driven by
-    /// `visibleSongCollectionRevision` and `songReplacementToken` explicitly.
-    /// Avoiding a read of `visibleSongsReference` prevents one metadata update
-    /// from invalidating an entire large list; existing row models are patched
-    /// through the replacement token, while newly-created rows resolve the
-    /// latest value here.
-    func unobservedVisibleSong(id: String) -> Song? {
-        #if DEBUG
-        if let lookup = forcedCatalogLookupForTesting,
-           let answer = visibleSongOutsideTheModel(id, lookup: lookup, observed: false) { return answer }
-        #endif
-        if let lookup = authoritativeCatalogLookup,
-           let answer = visibleSongOutsideTheModel(id, lookup: lookup, observed: false) { return answer }
-        if let song = lookupVisibleSong(id) { return song }
-        guard let lookup = lookupOutsideTheModel else { return nil }
-        return visibleSongOutsideTheModel(id, lookup: lookup, observed: false) ?? nil
-    }
-
-    /// O(1) through the index into the current visible array. The ID check
-    /// keeps a lookup honest across the few statements where a new array and
-    /// its index are assigned one after the other.
-    private func lookupVisibleSong(_ id: String) -> Song? {
-        guard let index = visibleSongIndexByID[id] else { return nil }
-        let songs = visibleSongsLookupReference.value
-        guard songs.indices.contains(index) else { return nil }
-        let song = songs[index]
-        return song.id == id ? song : nil
-    }
-
-    /// A read-only view of the visible songs for work that runs off the main
-    /// actor (preparing a whole-library queue). Copy-on-write: taking it costs
-    /// nothing, and later library changes don't affect it.
-    func visibleSongLookup() -> VisibleSongLookup {
-        if songModelReleased { noteArrayReadWhileUnloaded("visibleSongLookup()") }
-        return VisibleSongLookup(indexByID: visibleSongIndexByID, songs: visibleSongsLookupReference.value)
-    }
-
     func searchSongSnapshot(musicOnly: Bool = true, startupSourceIDs: Set<String>? = nil) -> LibrarySearchSongSnapshot {
         let sourceTypes = searchSources?.typesByID ?? [:]
-        if !isReady, musicOnly, let startupSourceIDs {
+        if let startupSourceIDs, musicOnly {
             return LibrarySearchSongSnapshot(sourceTypes: sourceTypes, startupLookup: { [weak self] ids in
                 guard let self else { return [:] }
                 return await self.prepareStartupMusicMatches(ids: ids, sourceIDs: startupSourceIDs)
             })
         }
-        let rows = musicOnly ? musicSongs : visibleSongs
-        let visible = visibleSongLookup()
-        guard visible.indexByID.count == visible.songs.count else { return LibrarySearchSongSnapshot(rows, sourceTypes: sourceTypes) }
+        let catalog = catalogHost?.mirror.caughtUpCatalog
+        let disabled = disabledSourceIDs
         let nonMusic = musicOnly ? nonMusicSongIDs : []
         let collectionOnly = musicOnly ? visibleContentClassification.collectionOnlySongIDs : []
-        return LibrarySearchSongSnapshot(rows, sourceTypes: sourceTypes) { id in
-            guard !nonMusic.contains(id), !collectionOnly.contains(id) else { return nil }
-            return visible.song(id: id)
+        let exclusions = deviceLocalExcludedSongIdentities
+        var prefixes: [String: String] = [:]
+        if !exclusions.isEmpty {
+            for song in deviceLocalExcludedSongsByID.values where prefixes[song.sourceID] == nil {
+                prefixes[song.sourceID] = sourceIdentityResolver?(song.sourceID)
+            }
+        }
+        let resolvedPrefixes = prefixes
+        return LibrarySearchSongSnapshot([], sourceTypes: sourceTypes) { id in
+            guard !nonMusic.contains(id), !collectionOnly.contains(id),
+                  let song = try? catalog?.song(id: id),
+                  !disabled.contains(song.sourceID) else { return nil }
+            if !exclusions.isEmpty {
+                let verdict = LibrarySongAdmissionPolicy.verdict(
+                    for: song, prefix: resolvedPrefixes[song.sourceID], tombstones: [], deviceExclusions: exclusions
+                )
+                if verdict == .blockedByDeviceExclusion { return nil }
+            }
+            return song
         }
     }
 
@@ -9225,188 +6429,54 @@ extension MusicLibrary {
         }
     }
 
-    /// 历史分类也要能读取停用来源中的文件；取快照不复制整库。
-    func historySongLookup() -> VisibleSongLookup {
-        if songModelReleased { noteArrayReadWhileUnloaded("historySongLookup()") }
-        return VisibleSongLookup(indexByID: songIndexByID, songs: songsReference.value)
-    }
-
-    /// O(1) membership check for UI observers that must distinguish the
-    /// enabled/visible library from songs retained under a disabled source.
-    func containsVisibleSong(id: String) -> Bool {
-        _ = visibleSongsReference
-        #if DEBUG
-        if let lookup = forcedCatalogLookupForTesting,
-           let answer = visibleSongOutsideTheModel(id, lookup: lookup, observed: true) { return answer != nil }
-        #endif
-        if let lookup = authoritativeCatalogLookup,
-           let answer = visibleSongOutsideTheModel(id, lookup: lookup, observed: true) { return answer != nil }
-        if lookupVisibleSong(id) != nil { return true }
-        guard let lookup = lookupOutsideTheModel,
-              let answer = visibleSongOutsideTheModel(id, lookup: lookup, observed: true) else { return false }
-        return answer != nil
-    }
-
-    /// The source's playable songs, in library order.
-    func playableSongs(forSourceID sourceID: String) -> [Song] {
-        _ = visibleSongsReference
-        if songModelReleased { noteArrayReadWhileUnloaded("playableSongs(forSourceID:)") }
-        let songs = sourceSongs(sourceID)
-        return sourceIDsWithUnplayableSongs.contains(sourceID) ? songs.filter(\.isPlayable) : songs
-    }
-
-    /// 写之前先比, 内容一样就不惊动观察者。
     private func refreshSourceIDsWithPlayableSongs() {
-        var next: Set<String> = []
-        for (sourceID, positions) in visibleSongPositionsBySourceID where !positions.isEmpty {
-            if !sourceIDsWithUnplayableSongs.contains(sourceID)
-                || sourceSongs(sourceID).contains(where: \.isPlayable) {
-                next.insert(sourceID)
-            }
+        guard let catalog = catalogHost?.mirror.readableCatalog,
+              let counts = try? catalog.songCountsBySource(.visible) else {
+            if !sourceIDsWithPlayableSongs.isEmpty { sourceIDsWithPlayableSongs = [] }
+            return
         }
-        guard next != sourceIDsWithPlayableSongs else { return }
-        sourceIDsWithPlayableSongs = next
-    }
-
-    /// The source's visible songs, in library order.
-    func visibleSongs(forSourceID sourceID: String) -> [Song] {
-        _ = visibleSongsReference
-        if songModelReleased { noteArrayReadWhileUnloaded("visibleSongs(forSourceID:)") }
-        return sourceSongs(sourceID)
-    }
-
-    /// A source holding every visible song shares the visible array. Other
-    /// sources are gathered on demand; only bounded slices stay cached.
-    private func sourceSongs(_ sourceID: String) -> [Song] {
-        guard let positions = visibleSongPositionsBySourceID[sourceID], !positions.isEmpty else { return [] }
-        let visible = visibleSongsLookupReference.value
-        if positions.count == visible.count { return visible }
-        if let cached = materializedSourceSongs[sourceID] { return cached }
-        var songs: [Song] = []
-        songs.reserveCapacity(positions.count)
-        for position in positions where visible.indices.contains(position) {
-            songs.append(visible[position])
+        let next = Set(counts.compactMap { $0.value > 0 ? $0.key : nil })
+        if next != sourceIDsWithPlayableSongs {
+            sourceIDsWithPlayableSongs = next
         }
-        if songs.count <= Self.materializedSongRowLimit {
-            if materializedSourceSongs.values.reduce(0, { $0 + $1.count }) + songs.count > Self.materializedSongRowLimit {
-                materializedSourceSongs.removeAll()
-            }
-            materializedSourceSongs[sourceID] = songs
-        }
-        return songs
-    }
-
-    private func rebuildSourcePositions() {
-        var positions: [String: [Int]] = [:]
-        var unplayable: Set<String> = []
-        for (index, song) in visibleSongsLookupReference.value.enumerated() {
-            positions[song.sourceID, default: []].append(index)
-            if !song.isPlayable { unplayable.insert(song.sourceID) }
-        }
-        visibleSongPositionsBySourceID = positions
-        sourceIDsWithUnplayableSongs = unplayable
     }
 
     func sourceSongListState(for sourceID: String) -> LibrarySourceSongListState {
-        if let state = sourceSongListStates[sourceID] { return state }
-        let state = LibrarySourceSongListState { [weak self] in self?.sourceSongs(sourceID) ?? [] }
+        if let existing = sourceSongListStates[sourceID] { return existing }
+        let state = LibrarySourceSongListState { [weak self] in
+            self?.sourceVisibleSongs(sourceID) ?? []
+        }
         sourceSongListStates[sourceID] = state
         return state
     }
 
-    /// 就地改了几行(封面、标签、MV 指针)之后让「MV」分类跟上:有 MV 的行换成新内容,
-    /// MV 指针清掉的出列;新找到 MV 的歌要按资料库里的先后插进去,这时整份重挑一遍。
-    /// 资料库里没有 MV、这批改动也没碰到 MV 时直接返回。
-    private func patchMusicVideoSongs(songIDs: [String]) {
-        guard !songIDs.isEmpty else { return }
-        let updated = songIDs.compactMap { lookupVisibleSong($0) }
-        guard !musicVideoSongsStorage.isEmpty || updated.contains(where: \.hasMusicVideo) else { return }
-        var positions: [String: Int] = [:]
-        positions.reserveCapacity(musicVideoSongsStorage.count)
-        for (index, song) in musicVideoSongsStorage.enumerated() { positions[song.id] = index }
-        let nonMusic = nonMusicSongIDs
-        var next = musicVideoSongsStorage
-        var removedIDs: Set<String> = []
-        var changed = false
-        for song in updated {
-            if let index = positions[song.id] {
-                if !song.hasMusicVideo {
-                    removedIDs.insert(song.id)
-                } else if next[index] != song {
-                    next[index] = song
-                    changed = true
-                }
-            } else if song.hasMusicVideo, !nonMusic.contains(song.id) {
-                musicVideoSongsStorage = visibleSongs.filter { $0.hasMusicVideo && !nonMusic.contains($0.id) }
-                return
-            }
-        }
-        if !removedIDs.isEmpty {
-            next.removeAll { removedIDs.contains($0.id) }
-            changed = true
-        }
-        if changed { musicVideoSongsStorage = next }
-    }
-
-    /// After in-place replacements, invalidate each affected source list
-    /// without retaining another full slice of Song values.
-    private func patchSourceAssetReferences(songIDs: [String], invalidatesSort: Bool = false) {
-        patchMusicVideoSongs(songIDs: songIDs)
-        var replacedBySource: [String: Set<String>] = [:]
-        for id in songIDs {
-            guard let song = lookupVisibleSong(id) else { continue }
-            replacedBySource[song.sourceID, default: []].insert(id)
-            if !song.isPlayable { sourceIDsWithUnplayableSongs.insert(song.sourceID) }
-        }
-        for (sourceID, replacedIDs) in replacedBySource {
-            sourceSongListStates[sourceID]?.publish(
-                replacedIDs: replacedIDs, invalidatesSort: invalidatesSort
-            )
-        }
-        if invalidatesSort { refreshSourceIDsWithPlayableSongs() }
-    }
-
     func visibleSongCount(forSourceID sourceID: String) -> Int {
-        _ = visibleSongsReference
-        return visibleSongCountBySourceID[sourceID, default: 0]
+        _ = visibleSongCollectionRevision
+        guard !disabledSourceIDs.contains(sourceID) else { return 0 }
+        return songCountsBySourceID()[sourceID, default: 0]
     }
 
-    /// 精确的单源计数, 不吃 `songCountsBySourceID()` 的"总数相等就复用缓存"
-    /// 启发式: 扫描的最终提交写进源卡片的数字必须是这一刻的真值, 而缓存聚合
-    /// 可能还落后几秒的派生重建。`lazy` 让它只走一遍 `songs`, 不为计数分配
-    /// 一整份匹配歌曲数组。
     func exactSongCount(forSourceID sourceID: String) -> Int {
-        songs.withUnsafeBufferPointer { buffer in
-            var count = 0
-            for index in buffer.indices where buffer[index].sourceID == sourceID { count += 1 }
-            return count
-        }
+        if let count = songCountsBySourceID()[sourceID] { return count }
+        return songCountBySourceID[sourceID, default: 0]
     }
 
-    /// Snapshot-sized dictionary (normally only a handful of sources), backed
-    /// by the cached all-library aggregate prepared with the song lookups.
     func songCountsBySourceID() -> [String: Int] {
-        // 歌曲模型不在内存里:不读整库数组,按源的数从目录来(含停用源,同 `songs` 的口径);目录答不了时给记着的那一份。
-        if songModelReleased {
-            guard let lookup = lookupOutsideTheModel, let counts = try? lookup.songCountsBySource() else {
-                return songCountBySourceID
-            }
+        if let lookup = lookupOutsideTheModel,
+           let counts = try? lookup.songCountsBySource() {
             return counts
         }
-        guard songCountBySourceID.values.reduce(0, +) == songs.count else {
-            return Self.makeSongCountsBySourceID(songs)
+        if let catalog = catalogHost?.mirror.readableCatalog,
+           let base = try? catalog.songCountsBySource(.everything) {
+            return base
         }
         return songCountBySourceID
     }
 
-    /// Backward-compatible synchronous search. Keep it metadata-only so older
-    /// call sites never perform disk-backed lyrics scans on the main actor.
-    /// The search tab uses `LibrarySearchWorker` in a detached task when it
-    /// wants lyrics matches.
     func searchResults(query: String, limit: Int = 120) -> [LibrarySearchResult] {
         LibrarySearchWorker.compute(
             query: query,
-            songs: visibleSongs,
+            songs: catalogScopedSongs(.visible),
             albums: [],
             cache: LibrarySearchCache(),
             sourceTypes: searchSources?.typesByID ?? [:],
@@ -9416,7 +6486,6 @@ extension MusicLibrary {
         ).songResults
     }
 
-    /// Backward-compatible song-only search API.
     func search(query: String) -> [Song] {
         searchResults(query: query).map(\.song)
     }
@@ -9425,7 +6494,7 @@ extension MusicLibrary {
         LibrarySearchWorker.compute(
             query: query,
             songs: [],
-            albums: visibleAlbums,
+            albums: catalogAlbums(),
             cache: LibrarySearchCache(),
             includeLyrics: false,
             songLimit: 0,
@@ -9811,149 +6880,35 @@ extension MusicLibrary {
         NotificationCenter.default.post(name: .primuseGeneratedChaptersDidChange, object: record.id)
     }
 
-    func songs(forAlbum albumID: String) -> [Song] {
-        _ = visibleSongsReference
-        if let lookup = rangeLookupOutsideTheModel,
-           let songs = songsOutsideTheModel(forAlbum: albumID, lookup: lookup) { return songs }
-        return unobservedSongs(forAlbum: albumID)
-    }
-
-    /// `songs(forAlbum:)` 不登记观察的那一半, 播放器排随机顺序时用。
     private func unobservedSongs(forAlbum albumID: String) -> [Song] {
-        if let cached = materializedAlbumSongs[albumID] { return cached }
-        let visible = visibleSongsLookupReference.value
-        var songs: [Song] = []
-        for position in albumSongPositions()[albumID] ?? [] where visible.indices.contains(position) {
-            songs.append(visible[position])
+        if let lookup = rangeLookupOutsideTheModel,
+           let songs = songsOutsideTheModel(forAlbum: albumID, lookup: lookup) {
+            return songs
         }
-        let sorted = AlbumTrackOrder.sorted(songs)
-        if sorted.count <= Self.materializedSongRowLimit {
-            if materializedAlbumSongs.count >= Self.materializedAlbumSongsLimit
-                || materializedAlbumSongs.values.reduce(0, { $0 + $1.count }) + sorted.count > Self.materializedSongRowLimit {
-                materializedAlbumSongs.removeAll()
-            }
-            materializedAlbumSongs[albumID] = sorted
-        }
-        return sorted
+        return albumSongs(albumID)
     }
 
-    var materializedSongRowCount: Int {
-        materializedSourceSongs.values.reduce(0) { $0 + $1.count }
-            + materializedAlbumSongs.values.reduce(0) { $0 + $1.count }
-    }
+    var materializedSongRowCount: Int { 0 }
 
-    /// 一轮扫描提交完, 入库时共用重复字段的那张表就没用了。分页 / 增量扫描的中间批次走
-    /// 延后维护, 碰不到 `addSongs` 末尾 `.immediate` 那次清空; 服务器源每首各自的封面
-    /// 引用也都记在表里, 45 万首时这张表约 32MB, 原来会一直留到内存告警。
-    func finishScanIngest() {
-        incomingSongInterner = SongStringInterner()
-    }
+    func finishScanIngest() {}
 
     func releaseRebuildableCaches() {
-        // 正在补建的那一轮作废: 放掉之后又在后台把它们装回来, 等于白放。
-        rebuildableCacheRewarmTask?.cancel()
-        rebuildableCacheRewarmTask = nil
-        materializedSourceSongs.removeAll()
-        materializedAlbumSongs.removeAll()
-        visibleSongPositionsByAlbumID = nil
-        artistDisplayNameCache.removeAll()
-        albumNameLookupCache.removeAll()
-        artistNameLookupCache.removeAll()
-        albumOnlyArtistSongIDsCache.removeAll()
-        artworkSongIDResolutions.removeAll()
-        smartPlaylistMatchCache.removeAll()
-        smartPlaylistCatalogMatchCache.removeAll()
-        // 歌单条目的匹配键:用到时现算。
-        playlistEntryMatchKeyCache.removeAll()
-        shuffleLinkGraphCache = nil
-        favoriteArtistCandidatesCache = nil
-        disabledSourcePlaylistCache = nil
-        incomingSongInterner = SongStringInterner()
-        MusicDiscoveryEngine.releaseFeatureIndex()
-        // 同样由整库算出、随时能重建的两份: 喜欢的专辑 / 艺人键表, 「此刻的专辑」候选索引。
-        LibraryFavoritesStore.releaseKeyCache()
-        AlbumRecommendationService.shared.releaseCandidateIndex()
-        // 曲库目录各连接的页缓存(SQLite 自己重读)。
+        artistDisplayNameCache.removeAll(keepingCapacity: false)
+        smartPlaylistMatchCache.removeAll(keepingCapacity: false)
+        smartPlaylistCatalogMatchCache.removeAll(keepingCapacity: false)
+        playlistVisibleSummaries.removeAll(keepingCapacity: false)
+        pinnedFirstMemberIDs.removeAll(keepingCapacity: false)
+        catalogCollectionLookups = CatalogCollectionLookups()
         releaseCatalogMemory()
-        Task {
-            await SongListSnapshotStore.shared.releaseCachedSnapshots()
-            await LibrarySearchIndex.shared.releaseReadCaches()
-        }
     }
 
-    /// 退到后台时用: 和内存告警放掉同样的数据, 另外记下其中哪几份放之前是建好的。
-    /// 这几份第一次用到时要在主线程上整库重建(相似歌曲 / 歌曲电台的特征索引、打开专辑用的
-    /// 位置表、「喜欢」筛选用的键表), 回到前台由 `rewarmReleasedCaches()` 先在主线程外补回来。
     func releaseRebuildableCachesForBackground() {
-        var released = releasedWarmCaches ?? ReleasedWarmCaches()
-        released.featureIndex = released.featureIndex || MusicDiscoveryEngine.hasFeatureIndex
-        released.albumPositions = released.albumPositions || visibleSongPositionsByAlbumID != nil
-        released.favoriteKeys = released.favoriteKeys || LibraryFavoritesStore.hasPreparedKeys
-        releasedWarmCaches = released
         releaseRebuildableCaches()
     }
 
-    /// 回到前台后调用。只补放之前就建着的那几份, 都在主线程外算, 算好时可见集已经换过的就不装。
-    func rewarmReleasedCaches() {
-        guard let released = releasedWarmCaches else { return }
-        // 歌曲模型放掉了:要补的几份都从整库数组算,等装回来再补。
-        if songModelLoadsOnDemand {
-            onReady { [weak self] in self?.rewarmReleasedCaches() }
-            return
-        }
-        releasedWarmCaches = nil
-        rebuildableCacheRewarmTask?.cancel()
-        rebuildableCacheRewarmTask = Task(priority: .utility) { @MainActor [weak self] in
-            guard let self else { return }
-            if released.albumPositions, self.visibleSongPositionsByAlbumID == nil {
-                let reference = self.visibleSongsLookupReference
-                let worker = Task.detached(priority: .utility) {
-                    Self.albumSongPositions(in: reference.value)
-                }
-                let positions = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
-                guard !Task.isCancelled else { return }
-                if self.visibleSongPositionsByAlbumID == nil, self.visibleSongsLookupReference === reference {
-                    self.visibleSongPositionsByAlbumID = positions
-                }
-            }
-            let favorites = LibraryFavoritesStore.shared
-            // 一个喜欢都没有时筛选直接返回, 用不到键表。
-            if released.favoriteKeys, favorites.hasLikedAlbums || favorites.hasLikedArtists {
-                let albums = self.visibleAlbums
-                let artists = self.visibleArtists
-                let albumArtists = self.visibleAlbumArtists
-                let worker = Task.detached(priority: .utility) {
-                    LibraryFavoritesStore.prepareKeys(albums: albums, artists: artists) { Task.isCancelled }
-                    LibraryFavoritesStore.prepareKeys(albums: [], artists: albumArtists) { Task.isCancelled }
-                }
-                await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
-                guard !Task.isCancelled else { return }
-            }
-            if released.featureIndex {
-                let songs = self.musicSongs
-                let revision = self.musicSongsRevision
-                let worker = Task.detached(priority: .utility) {
-                    MusicDiscoveryEngine.prewarmFeatureIndex(for: songs, revision: revision) { Task.isCancelled }
-                }
-                await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
-            }
-            if !Task.isCancelled { self.rebuildableCacheRewarmTask = nil }
-        }
-    }
+    func rewarmReleasedCaches() {}
 
-    private struct ReleasedWarmCaches {
-        var featureIndex = false
-        var albumPositions = false
-        var favoriteKeys = false
-    }
-
-    /// 放掉的内存先回到 malloc 的空闲表, 不还给系统的话挂起时的占用照旧。在主线程外做。
-    /// 回收队列上已经交来的释放都做完才返回。
-    nonisolated static func waitForPendingArrayReleases() async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            LibraryArrayReclaimer.afterPendingReleases { continuation.resume() }
-        }
-    }
+    nonisolated static func waitForPendingArrayReleases() async {}
 
     nonisolated static func returnFreedMemoryToSystem() async {
         _ = await returnFreedMemoryToSystemCountingBytes()
@@ -9971,118 +6926,68 @@ extension MusicLibrary {
         }.value
     }
 
-    nonisolated static func visibleSongs(_ songs: [Song], excluding sources: Set<String>) -> [Song] {
-        guard !sources.isEmpty,
-              let firstHidden = songs.firstIndex(where: { sources.contains($0.sourceID) }) else { return songs }
-        var visible = Array(songs[..<firstHidden])
-        for song in songs[(firstHidden + 1)...] where !sources.contains(song.sourceID) {
-            visible.append(song)
-        }
-        return visible
-    }
-
-    /// 整库按专辑分好下标, 一份可见数组只走一遍。按指针读字段: Debug 包里
-    /// 数组下标会把整首歌拷出来再丢掉。
-    private func albumSongPositions() -> [String: [Int]] {
-        if let cached = visibleSongPositionsByAlbumID { return cached }
-        let positions = Self.albumSongPositions(in: visibleSongsLookupReference.value)
-        visibleSongPositionsByAlbumID = positions
-        return positions
-    }
-
-    /// 不碰实例状态, 回到前台补建时在主线程外调用(见 `rewarmReleasedCaches()`)。
-    private nonisolated static func albumSongPositions(in songs: [Song]) -> [String: [Int]] {
-        var positions: [String: [Int]] = [:]
-        songs.withUnsafeBufferPointer { buffer in
-            guard let base = buffer.baseAddress else { return }
-            var index = 0
-            while index < buffer.count {
-                if let albumID = base[index].albumID {
-                    positions[albumID, default: []].append(index)
-                }
-                index += 1
-            }
-        }
-        return positions
-    }
-
-    func preferredArtworkSong(forAlbumID albumID: String) -> Song? {
-        _ = albumArtworkLookupRevision
-        _ = songReplacementToken
-        if songModelReleased { noteArrayReadWhileUnloaded("preferredArtworkSongIDByAlbumID") }
-        guard let songID = preferredArtworkSongIDByAlbumID[albumID] else { return nil }
-        return lookupVisibleSong(songID)
-    }
-
-    func preferredArtworkSong(forArtistID artistID: String) -> Song? {
-        _ = albumArtworkLookupRevision
-        _ = songReplacementToken
-        if songModelReleased { noteArrayReadWhileUnloaded("preferredArtworkSongIDByArtistID") }
-        guard let songID = preferredArtworkSongID(forArtistID: artistID) else { return nil }
-        return lookupVisibleSong(songID)
-    }
-
-    /// 艺人头像的回退歌。只当过专辑艺人的人（「群星」）没有自己署名的歌，
-    /// 用名下专辑里第一张有封面的专辑的首选歌。
-    private func preferredArtworkSongID(forArtistID artistID: String) -> String? {
-        if let songID = preferredArtworkSongIDByArtistID[artistID] { return songID }
-        guard let albumIDs = albumIDsByAlbumOnlyArtistID[artistID] else { return nil }
-        var fallback: String?
-        for albumID in albumIDs {
-            guard let songID = preferredArtworkSongIDByAlbumID[albumID] else { continue }
-            if lookupVisibleSong(songID)?.coverArtFileName?.isEmpty == false { return songID }
-            if fallback == nil { fallback = songID }
-        }
-        return fallback
-    }
-
-    // MARK: - 按条目失效的封面查找
-
-    /// 一张专辑 / 一个艺人自己的封面版本。上面两个 `preferredArtworkSong` 读的是
-    /// 整库级的版本号: 扫描每入库一批就会有新专辑加入, 屏幕上每张已经挂着的封面
-    /// 卡片都跟着失效重算。卡片改读这里, 只有它自己的首选歌曲、那首歌的封面
-    /// 引用、艺人自己的封面字段真的变了才失效。
     private enum ArtworkLookupKey: Hashable {
         case album(String)
         case artist(String)
     }
 
-    /// 专辑卡片用: 只在这张专辑的首选封面歌曲或它的封面引用变了时失效。
+    func preferredArtworkSong(forAlbumID albumID: String) -> Song? {
+        _ = albumArtworkLookupRevision
+        return bestArtworkSong(in: albumSongs(albumID))
+    }
+
+    func preferredArtworkSong(forArtistID artistID: String) -> Song? {
+        _ = albumArtworkLookupRevision
+        return bestArtworkSong(in: artistSongs(artistID))
+    }
+
     func scopedPreferredArtworkSong(forAlbumID albumID: String) -> Song? {
         _ = artworkLookupToken(for: .album(albumID)).revision
-        if songModelReleased { noteArrayReadWhileUnloaded("preferredArtworkSongIDByAlbumID") }
-        guard let songID = preferredArtworkSongIDByAlbumID[albumID] else { return nil }
-        return lookupVisibleSong(songID)
+        return bestArtworkSong(in: unobservedSongs(forAlbum: albumID))
     }
 
-    /// 艺人卡片用: 同上, 另外跟着这个艺人自己的名字和封面引用。
     func scopedPreferredArtworkSong(forArtistID artistID: String) -> Song? {
         _ = artworkLookupToken(for: .artist(artistID)).revision
-        if songModelReleased { noteArrayReadWhileUnloaded("preferredArtworkSongIDByArtistID") }
-        guard let songID = preferredArtworkSongID(forArtistID: artistID) else { return nil }
-        return lookupVisibleSong(songID)
+        let songs: [Song]
+        if let lookup = rangeLookupOutsideTheModel,
+           let fetched = songsOutsideTheModel(forArtist: artistID, lookup: lookup) {
+            songs = fetched
+        } else {
+            songs = artistSongs(artistID)
+        }
+        return bestArtworkSong(in: songs)
     }
 
-    /// 首选回退歌的封面在本机读不出来时, 卡片接着试的下一首: 同一张专辑 / 同一个
-    /// 艺人名下有封面引用、且歌和引用都没试过的歌里, 按首选的同一个顺序取第一首。
-    /// 只在卡片报告读不出来之后才查, 失效范围同上面两个 scoped 方法。
+    private func bestArtworkSong(in songs: [Song]) -> Song? {
+        var best: Song?
+        for song in songs {
+            if let current = best {
+                if Self.artworkFallbackPrecedes(song, current) { best = song }
+            } else {
+                best = song
+            }
+        }
+        return best
+    }
+
     func scopedAlternateArtworkSong(
         forAlbumID albumID: String,
         excludingSongIDs: Set<String>,
         excludingReferences: Set<String>
     ) -> Song? {
         _ = artworkLookupToken(for: .album(albumID)).revision
-        if songModelReleased { noteArrayReadWhileUnloaded("scopedAlternateArtworkSong(forAlbumID:)") }
-        let visible = visibleSongsLookupReference.value
         var best: Song?
-        for position in albumSongPositions()[albumID] ?? [] where visible.indices.contains(position) {
-            let song = visible[position]
-            guard Self.isAlternateArtworkCandidate(
-                song,
-                excludingSongIDs: excludingSongIDs,
-                excludingReferences: excludingReferences
-            ) else { continue }
-            if best.map({ Self.artworkFallbackPrecedes(song, $0) }) != false { best = song }
+        for song in unobservedSongs(forAlbum: albumID)
+        where Self.isAlternateArtworkCandidate(
+            song,
+            excludingSongIDs: excludingSongIDs,
+            excludingReferences: excludingReferences
+        ) {
+            if let current = best {
+                if Self.artworkFallbackPrecedes(song, current) { best = song }
+            } else {
+                best = song
+            }
         }
         return best
     }
@@ -10093,17 +6998,25 @@ extension MusicLibrary {
         excludingReferences: Set<String>
     ) -> Song? {
         _ = artworkLookupToken(for: .artist(artistID)).revision
-        if songModelReleased { noteArrayReadWhileUnloaded("scopedAlternateArtworkSong(forArtistID:)") }
-        let songIDs = visibleTrackSongIDs(forArtist: artistID) ?? albumOnlyArtistSongIDs(artistID)
+        let candidates: [Song]
+        if let lookup = rangeLookupOutsideTheModel,
+           let fetched = songsOutsideTheModel(forArtist: artistID, lookup: lookup) {
+            candidates = fetched
+        } else {
+            candidates = artistSongs(artistID)
+        }
         var best: Song?
-        for songID in songIDs {
-            guard let song = lookupVisibleSong(songID),
-                  Self.isAlternateArtworkCandidate(
-                    song,
-                    excludingSongIDs: excludingSongIDs,
-                    excludingReferences: excludingReferences
-                  ) else { continue }
-            if best.map({ Self.artworkFallbackPrecedes(song, $0) }) != false { best = song }
+        for song in candidates
+        where Self.isAlternateArtworkCandidate(
+            song,
+            excludingSongIDs: excludingSongIDs,
+            excludingReferences: excludingReferences
+        ) {
+            if let current = best {
+                if Self.artworkFallbackPrecedes(song, current) { best = song }
+            } else {
+                best = song
+            }
         }
         return best
     }
@@ -10118,13 +7031,10 @@ extension MusicLibrary {
     }
 
     /// 艺人卡片用的当前艺人值, 失效范围同 `scopedPreferredArtworkSong(forArtistID:)`。
-    /// `visibleArtist(id:)` 读的是整份艺人数组, 扫描时每次入库都会让它失效。
+
     func scopedVisibleArtist(id artistID: String) -> Artist? {
         _ = artworkLookupToken(for: .artist(artistID)).revision
-        if let artist = visibleArtistByID[artistID] { return artist }
-        // 艺人那一层不在内存里(模型放掉了)时问目录,同 `visibleArtist(id:)`。
-        guard visibleArtistByID.isEmpty else { return nil }
-        return visibleArtistOutsideTheModel(artistID, onlyWhileUnloaded: true) ?? nil
+        return visibleArtistOutsideTheModel(artistID, onlyWhileUnloaded: false) ?? nil
     }
 
     private func artworkLookupToken(for key: ArtworkLookupKey) -> LibraryArtworkLookupToken {
@@ -10136,34 +7046,39 @@ extension MusicLibrary {
     }
 
     private func artworkLookupIdentity(for key: ArtworkLookupKey) -> String {
-        func songIdentity(_ songID: String?) -> String {
-            guard let songID, let song = lookupVisibleSong(songID) else { return "" }
-            return [
-                song.id,
-                song.coverArtFileName ?? "",
-                song.revision ?? "",
-                song.sourceID,
-                song.filePath,
-                song.fileFormat.rawValue,
-            ].joined(separator: "\u{1F}")
+        func songIdentity(_ song: Song?) -> String {
+            guard let song else { return "" }
+            return "\(song.id)|\(song.coverArtFileName ?? "")|\(song.artistArtworkFileName ?? "")|\(song.fileSize)|\(song.lastModified?.timeIntervalSinceReferenceDate ?? 0)|\(song.revision ?? "")"
         }
         switch key {
         case .album(let albumID):
-            return songIdentity(preferredArtworkSongIDByAlbumID[albumID])
+            return songIdentity(bestArtworkSong(in: unobservedSongs(forAlbum: albumID)))
         case .artist(let artistID):
-            let artist = visibleArtistByID[artistID]
-            return [
-                artist == nil ? "-" : "+",
-                artist?.name ?? "",
-                artist?.thumbnailPath ?? "",
-                songIdentity(preferredArtworkSongID(forArtistID: artistID)),
-            ].joined(separator: "\u{1E}")
+            let artist = visibleArtistOutsideTheModel(artistID, onlyWhileUnloaded: false) ?? nil
+            let best: Song?
+            if let lookup = rangeLookupOutsideTheModel,
+               let fetched = songsOutsideTheModel(forArtist: artistID, lookup: lookup) {
+                best = bestArtworkSong(in: fetched)
+            } else {
+                best = bestArtworkSong(in: artistSongs(artistID))
+            }
+            return "\(artist?.thumbnailPath ?? "")|\(songIdentity(best))"
         }
     }
 
-    /// 查找表的几条发布路径各自在不同时刻换掉字典与版本号, 所以不在某一个
-    /// 赋值点上当场比对, 而是排到这一轮主线程工作之后比一次, 那时查找表已经
-    /// 是一致的新状态。只比对有卡片读过的那些条目, 成本随挂过的卡片数走。
+    private func visibleTrackSongIDs(forArtist artistID: String) -> [String]? {
+        guard let host = catalogHost, host.revisions.isReadable, let catalog = host.mirror.readableCatalog else {
+            return nil
+        }
+        _ = host.revisions.songs
+        _ = host.revisions.membership
+        _ = host.revisions.everything
+        guard let rowids = try? catalog.artistSongRowList(artistID: artistID).rowids, !rowids.isEmpty else {
+            return nil
+        }
+        return (try? catalog.songIDs(atRowids: Array(rowids)))?.compactMap { $0 }
+    }
+
     private func scheduleArtworkLookupTokenRefresh() {
         guard !artworkLookupTokens.isEmpty, !artworkLookupTokenRefreshScheduled else { return }
         artworkLookupTokenRefreshScheduled = true
@@ -10181,64 +7096,6 @@ extension MusicLibrary {
             token.revision &+= 1
         }
     }
-
-    private func promotePreferredArtworkSongIfNeeded(_ song: Song) {
-        guard lookupVisibleSong(song.id) != nil else { return }
-        var changed = false
-        if let albumID = song.albumID, !albumID.isEmpty {
-            let current = preferredArtworkSongIDByAlbumID[albumID]
-                .flatMap { lookupVisibleSong($0) }
-            if current.map({ Self.artworkFallbackPrecedes(song, $0) }) != false {
-                preferredArtworkSongIDByAlbumID[albumID] = song.id
-                changed = true
-            }
-        }
-        for artistID in artistIDs(for: song) {
-            let current = preferredArtworkSongIDByArtistID[artistID]
-                .flatMap { lookupVisibleSong($0) }
-            if current.map({ Self.artworkFallbackPrecedes(song, $0) }) != false {
-                preferredArtworkSongIDByArtistID[artistID] = song.id
-                changed = true
-            }
-        }
-        if changed { albumArtworkLookupRevision &+= 1 }
-    }
-
-    /// 首选回退歌的 ID 没变、变的是它自己的封面引用时, 回退映射一模一样, 但
-    /// 每一张用它兜底的专辑 / 歌手卡片都要重新取图。只盯
-    /// `albumArtworkLookupRevision` 的读者 (资料库快捷入口、CarPlay 编辑器
-    /// 预览) 否则会一直停在旧图 / 占位图上。
-    ///
-    /// 补读一次写回几千首时反过来查回退映射: 映射只有专辑数加歌手数那么大, 逐首算
-    /// 歌手 ID 在主线程上要几百毫秒。映射里留着的旧指向也会让版本号多走一格, 代价
-    /// 只是多取一次图。零星几首照旧逐首查, 免得为一首歌把整张映射过一遍。
-    private func bumpArtworkLookupRevisionIfPreferred(songIDs: Set<String>) {
-        guard !songIDs.isEmpty else { return }
-        if songIDs.count > 32 {
-            if preferredArtworkSongIDByAlbumID.values.contains(where: songIDs.contains)
-                || preferredArtworkSongIDByArtistID.values.contains(where: songIDs.contains) {
-                albumArtworkLookupRevision &+= 1
-            }
-            return
-        }
-        for songID in songIDs {
-            guard let song = lookupVisibleSong(songID) else { continue }
-            if let albumID = song.albumID,
-               !albumID.isEmpty,
-               preferredArtworkSongIDByAlbumID[albumID] == songID {
-                albumArtworkLookupRevision &+= 1
-                return
-            }
-            if artistIDs(for: song).contains(where: {
-                preferredArtworkSongIDByArtistID[$0] == songID
-            }) {
-                albumArtworkLookupRevision &+= 1
-                return
-            }
-        }
-    }
-
-    // MARK: - User-selected library artwork
 
     func artworkOverride(for owner: LibraryArtworkOwner) -> LibraryArtworkOverride? {
         artworkOverridesByOwner[owner.storageKey]
@@ -10326,144 +7183,31 @@ extension MusicLibrary {
     /// Replaces one source's authoritative directory-artwork topology and
     /// reapplies it to songs whose artist metadata is already known. Bare
     /// first-scan rows are resolved later by `replaceSong(s)` after metadata
-    /// backfill fills their artist names.
+
     func updateAutomaticArtistArtworkCatalog(_ catalog: SourceArtistArtworkCatalog, isCompleteListing: Bool = true) {
-        if !songModelAnswersFromMemory,
-           applyAutomaticArtistArtworkCatalogWithoutTheModel(catalog, isCompleteListing: isCompleteListing) { return }
-        // S2: 目录表与它改写的 songs 都在发布时被拷回覆盖。
+        if applyAutomaticArtistArtworkCatalogWithoutTheModel(catalog, isCompleteListing: isCompleteListing) {
+            return
+        }
         if deferringUntilReady({ [weak self] in
             self?.updateAutomaticArtistArtworkCatalog(catalog, isCompleteListing: isCompleteListing)
         }) { return }
-        let catalog = isCompleteListing ? catalog
-            : automaticArtistArtworkCatalogsBySource[catalog.sourceID]?.merging(catalog) ?? catalog
-        guard !catalog.sourceID.isEmpty,
-              automaticArtistArtworkCatalogsBySource[catalog.sourceID] != catalog else {
-            return
+        if let catalogHost, hasAuthoritativeCatalog {
+            _ = catalogHost.flushAuthoritativeWritesSync()
+            _ = applyAutomaticArtistArtworkCatalogWithoutTheModel(catalog, isCompleteListing: isCompleteListing)
         }
-        automaticArtistArtworkCatalogsBySource[catalog.sourceID] = catalog
-        automaticArtistArtworkCatalogRevision &+= 1
-
-        // 先只读不写: 原来对每一首做 inout 访问, 第一首就把整库数组复制一份, 哪怕
-        // 最后一首都没变。同一目录、同样歌手名的歌解析出的引用必然相同, 按这两样
-        // 只算一次 —— 一张专辑十几首原来要各自拆一遍歌手名、各自往上找一遍目录。
-        let currentSongs = songs
-        let catalogs = automaticArtistArtworkCatalogsBySource
-        let configuration = artistNameConfiguration
-        var memo = AutomaticArtistArtworkMemo()
-        var changes: [(index: Int, song: Song)] = []
-        for index in currentSongs.indices where currentSongs[index].sourceID == catalog.sourceID {
-            var song = currentSongs[index]
-            let previousReference = song.artistArtworkFileName
-            Self.applyAutomaticArtistArtwork(
-                to: &song,
-                catalogsBySource: catalogs,
-                artistNameConfiguration: configuration,
-                memo: &memo
-            )
-            if song.artistArtworkFileName != previousReference {
-                changes.append((index, song))
-            }
-        }
-        applyAutomaticArtistArtworkChanges(changes, currentSongs: currentSongs)
     }
 
     func updateAutomaticArtistArtworkCatalogOffMain(
-        _ incoming: SourceArtistArtworkCatalog, isCompleteListing: Bool = true,
+        _ catalog: SourceArtistArtworkCatalog,
+        isCompleteListing: Bool = true,
         applyFence: @MainActor () -> Bool = { true }
     ) async {
-        if !songModelAnswersFromMemory, hasAuthoritativeCatalog,
+        if hasAuthoritativeCatalog,
            await updateAutomaticArtistArtworkCatalogOffMainWithoutTheModel(
-               incoming, isCompleteListing: isCompleteListing, applyFence: applyFence
+               catalog, isCompleteListing: isCompleteListing, applyFence: applyFence
            ) { return }
-        await whenReady()
         guard !Task.isCancelled, applyFence() else { return }
-        let catalog = isCompleteListing ? incoming
-            : automaticArtistArtworkCatalogsBySource[incoming.sourceID]?.merging(incoming) ?? incoming
-        guard !catalog.sourceID.isEmpty,
-              automaticArtistArtworkCatalogsBySource[catalog.sourceID] != catalog else { return }
-        while !Task.isCancelled {
-            let generation = songMutationGeneration
-            let currentSongs = songs
-            let previousCatalogs = automaticArtistArtworkCatalogsBySource
-            var catalogs = previousCatalogs
-            catalogs[catalog.sourceID] = catalog
-            let configuration = artistNameConfiguration
-            let worker = Task.detached(priority: .utility) {
-                var memo = AutomaticArtistArtworkMemo()
-                var changes: [(index: Int, song: Song)] = []
-                for index in currentSongs.indices where currentSongs[index].sourceID == catalog.sourceID {
-                    if index % 512 == 0, Task.isCancelled { return changes }
-                    var song = currentSongs[index]
-                    Self.applyAutomaticArtistArtwork(to: &song, catalogsBySource: catalogs,
-                        artistNameConfiguration: configuration, memo: &memo)
-                    if song.artistArtworkFileName != currentSongs[index].artistArtworkFileName {
-                        changes.append((index, song))
-                    }
-                }
-                return changes
-            }
-            let changes = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
-            await waitForSourceRemoval()
-            guard !Task.isCancelled, applyFence() else { return }
-            guard generation == songMutationGeneration,
-                  previousCatalogs == automaticArtistArtworkCatalogsBySource,
-                  configuration == artistNameConfiguration else { continue }
-            automaticArtistArtworkCatalogsBySource[catalog.sourceID] = catalog
-            automaticArtistArtworkCatalogRevision &+= 1
-            applyAutomaticArtistArtworkChanges(changes, currentSongs: currentSongs, maintenance: .deferred)
-            return
-        }
-    }
-
-    private func applyAutomaticArtistArtworkChanges(
-        _ changes: [(index: Int, song: Song)], currentSongs: [Song],
-        maintenance: LibraryMaintenanceDisposition = .immediate
-    ) {
-        let playlistCleanupWasVerified = playlistCleanupIsVerified
-        guard !changes.isEmpty else {
-            persistSnapshot()
-            return
-        }
-        var nextSongs = currentSongs
-        for change in changes { nextSongs[change.index] = change.song }
-        let changedSongs = changes.map(\.song)
-        // 这个突变只写 `artistArtworkFileName`: 歌曲 ID 与顺序都不变, 所以
-        // `songIndexByID` 已经是对的, 可见成员与排序也没变。整库重组一遍
-        // (分组 + 排序 + 每一本查找表) 是同步压在主线程上的 O(全库) 工作,
-        // 而且紧接着的 `.immediate` 重建会在几百毫秒内再算一次同样的结果。
-        // 改成 O(改动行) 的就地补丁, 与旁挂资源补丁走同一条已验证的路径。
-        let changedSongIDs = changedSongs.map(\.id)
-        let visibleSharesSongs = sharesStorage(visibleSongs, songs)
-        var nextVisible = visibleSharesSongs ? nextSongs : visibleSongs
-        var visibleChanged = visibleSharesSongs
-        if !visibleSharesSongs {
-            for song in changedSongs {
-                guard let visibleIndex = visibleSongIndexByID[song.id] else { continue }
-                nextVisible[visibleIndex] = song
-                visibleChanged = true
-            }
-        }
-        songs = nextSongs
-        if visibleChanged {
-            visibleSongs = nextVisible
-            let musicUpdates = changes.compactMap { visibleSongIndexByID[$0.song.id] == nil ? nil : (currentSongs[$0.index], $0.song) }
-            patchMusicSongsAfterVisibleUpdates(musicUpdates, notifiesWhenShared: false)
-        }
-        // 只改了 `artistArtworkFileName`, ID 一个没动。
-        carryPlaylistCleanupVerification(playlistCleanupWasVerified)
-        // 按源分组的切片与 macOS 源详情列表由这条既有接缝保持一致。
-        patchSourceAssetReferences(songIDs: changedSongIDs)
-        // 回退映射本身不会变 (`artworkFallbackPrecedes` 只看封面 / 碟号 /
-        // 音轨号 / ID), 但被选为回退的那一首自己的歌手图引用变了时, 只盯
-        // `albumArtworkLookupRevision` 的读者仍然要失效。
-        bumpArtworkLookupRevisionIfPreferred(songIDs: Set(changedSongIDs))
-        // 不动 `visibleSongCollectionRevision`: 成员与顺序都没变, bump 它会让
-        // 每一个大列表白白重建。
-        lastReplacedSong = changedSongs.count == 1 ? changedSongs.first : nil
-        lastReplacedSongIDs = Set(changedSongIDs)
-        songReplacementToken = UUID()
-        requestLibraryIndexMaintenance(maintenance)
-        persistSongChanges(upserts: changedSongs)
+        updateAutomaticArtistArtworkCatalog(catalog, isCompleteListing: isCompleteListing)
     }
 
     func applyAutomaticArtistArtwork(to song: inout Song) {
@@ -10474,7 +7218,7 @@ extension MusicLibrary {
         )
     }
 
-    private nonisolated static func applyAutomaticArtistArtwork(
+    nonisolated static func applyAutomaticArtistArtwork(
         to song: inout Song,
         catalogsBySource: [String: SourceArtistArtworkCatalog],
         artistNameConfiguration: ArtistNameConfiguration
@@ -10633,7 +7377,7 @@ extension MusicLibrary {
     /// Resolve portable identities back to this device's visible songs while
     /// preserving the stored order. This is shared by AI smart playlists and
     /// the existing cross-device playlist identity semantics.
-    func visibleSongs(matching identities: [SongIdentity]) -> [Song] {
+    private func resolvedSongs(matching identities: [SongIdentity]) -> [Song] {
         guard !identities.isEmpty else { return [] }
         let resolutionIndex = makeIdentityResolutionIndex(for: identities)
         // 按 ID 查可见集, 不为几十首把整库可见歌曲建成一个集合。
@@ -10757,154 +7501,58 @@ extension MusicLibrary {
         artistIDs(for: song).contains(artistID)
     }
 
-    func songs(forArtist artistID: String) -> [Song] {
-        _ = visibleSongsReference
-        if let lookup = rangeLookupOutsideTheModel,
-           let songs = songsOutsideTheModel(forArtist: artistID, lookup: lookup) { return songs }
-        if let songIDs = visibleTrackSongIDs(forArtist: artistID) {
-            return songIDs.compactMap { lookupVisibleSong($0) }
-        }
-        return albumOnlyArtistSongIDs(artistID).compactMap { lookupVisibleSong($0) }
-    }
-
     func trackSongIDs(forArtistNamed name: String) -> [String] {
-        visibleTrackSongIDs(forArtist: Self.hashID(ArtistIdentityPolicy.groupingKey(name))) ?? []
+        guard let artist = visibleArtist(named: name) else { return [] }
+        return artistSongs(artist.id).filter { song($0, includesArtistID: artist.id) }.map(\.id)
     }
-
-    /// 署名里有这位艺人的可见歌曲 id,库内顺序;这位艺人没有署名的歌时为 nil(只当过专辑艺人)。
-    /// 目录可读时问目录的 `songArtistLookup`(与 `LibraryGroupingReference.makeVisibleLookups` 同一套
-    /// 署名规则),目录跟写内存有一小段滞后,刚改的歌下一次才算进来(读它的界面在目录提交后重画)。
-    /// 目录读不了、读失败时用内存里的表,不是眼下这份就先按可见歌曲重建。
-    private func visibleTrackSongIDs(forArtist artistID: String) -> [String]? {
-        if let host = catalogHost, host.revisions.isReadable, let catalog = host.mirror.readableCatalog {
-            _ = host.revisions.songs
-            _ = host.revisions.membership
-            _ = host.revisions.everything
-            do {
-                let rowids = try catalog.artistSongRowList(artistID: artistID).rowids
-                guard !rowids.isEmpty else { return nil }
-                return try catalog.songIDs(atRowids: Array(rowids)).compactMap { $0 }
-            } catch {
-                plog("📚 artist songs catalog read failed (\(error)); using the in-memory library")
-            }
-        }
-        if !artistSongIndexIsCurrent {
-            visibleSongIDsByArtistID = Self.makeArtistSongIndex(
-                visibleSongsLookupReference.value, configuration: artistNameConfiguration
-            )
-            artistSongIndexIsCurrent = true
-        }
-        return visibleSongIDsByArtistID[artistID]
-    }
-
-    /// 同 `prepareVisibleCache` 里的 `songIDsByArtistID`(只要这一张表的时候)。
-    private nonisolated static func makeArtistSongIndex(
-        _ songs: [Song],
-        configuration: ArtistNameConfiguration
-    ) -> [String: [String]] {
-        LibraryGroupingReference.makeVisibleLookups(
-            songs: songs,
-            artistNameConfiguration: configuration,
-            spokenWordClassification: .empty,
-            unknownArtist: String(localized: "unknown_artist")
-        ).songIDsByArtistID
-    }
-
-    /// 测试:内存里此刻有没有留着整库的按艺人索引。
-    var retainsArtistSongIndexForTesting: Bool { artistSongIndexIsCurrent && !visibleSongIDsByArtistID.isEmpty }
 
     func isAlbum(_ album: Album, creditedToArtist artistID: String) -> Bool {
         _ = albumArtistCreditsRevision
-        return albumIDsByAlbumArtistID[artistID]?.contains(album.id) == true
+        return albumIDs(creditedToArtist: artistID).contains(album.id)
     }
 
-    /// 和 `isAlbum(_:creditedToArtist:)` 同一份署名:记在这位艺人名下的全部专辑。
-    /// 电视艺人页要把整库专辑放到后台分,先在这里取出这一份带过去。
     func albumIDs(creditedToArtist artistID: String) -> Set<String> {
         _ = albumArtistCreditsRevision
-        return albumIDsByAlbumArtistID[artistID] ?? []
-    }
-
-    /// 只当过专辑艺人的人名下专辑里的歌，按专辑、再按曲目顺序。要整库找一遍，
-    /// 所以第一次要时才找并记住（艺人页一次重绘会问好几回）。
-    private func albumOnlyArtistSongIDs(_ artistID: String) -> [String] {
-        if let cached = albumOnlyArtistSongIDsCache[artistID] { return cached }
-        guard let albumIDs = albumIDsByAlbumOnlyArtistID[artistID], !albumIDs.isEmpty else { return [] }
-        let wanted = Set(albumIDs)
-        var songsByAlbumID: [String: [Song]] = [:]
-        let songs = visibleSongsLookupReference.value
-        // 按下标读字段：逐个拷出整首歌，几十万首的曲库上就是几十万次拷贝。
-        for index in songs.indices {
-            guard let albumID = songs[index].albumID, wanted.contains(albumID) else { continue }
-            songsByAlbumID[albumID, default: []].append(songs[index])
+        guard let catalog = catalogHost?.mirror.readableCatalog else { return [] }
+        let name = visibleArtist(id: artistID)?.name ?? visibleAlbumArtist(id: artistID)?.name ?? ""
+        if let candidates = try? catalog.artistAlbumShelfCandidates(
+            artistID: artistID, displayName: name, songAlbumIDs: []
+        ) {
+            return candidates.creditedAlbumIDs
         }
-        let songIDs = albumIDs.flatMap { albumID in
-            AlbumTrackOrder.sorted(songsByAlbumID[albumID] ?? []).map(\.id)
+        if let only = try? catalog.albumOnlyArtistAlbumIDs(id: artistID) {
+            return Set(only)
         }
-        albumOnlyArtistSongIDsCache[artistID] = songIDs
-        return songIDs
+        return []
     }
 
-    func songs(forGenre genreID: String) -> [Song] {
-        _ = visibleSongsReference
-        if let lookup = rangeLookupOutsideTheModel,
-           let songs = songsOutsideTheModel(forGenre: genreID, lookup: lookup) { return songs }
-        return genreSongIDs(genreID).compactMap { lookupVisibleSong($0) }
-    }
-
-    /// The genre's song IDs in display order without materializing `Song`
-    /// values: a broad genre can hold most of a large library.
     func songIDs(forGenre genreID: String) -> [String] {
-        _ = visibleSongsReference
-        return genreSongIDs(genreID)
+        _ = visibleSongCollectionRevision
+        if let ids = catalogGenreSongIDs(genreID) { return ids }
+        return genreSongs(genreID).map(\.id)
     }
 
     func recommendationGenreGroups() -> @Sendable ([String]) -> [[String]] {
-        // 曲库目录可读时匹配到的那几个流派才去目录里取歌,不先把整库的按流派索引拷过去。
-        let genres = visibleGenres
-        if let host = catalogHost, host.revisions.isReadable, let catalog = host.mirror.readableCatalog {
-            return { texts in
-                let matches = AIPlaylistPromptHints.genreMatcher(texts)
-                return genres.compactMap { genre in
-                    guard matches(genre.name),
-                          let rowids = try? catalog.genreSongRowList(genreID: genre.id).rowids, !rowids.isEmpty,
-                          let ids = try? catalog.songIDs(atRowids: Array(rowids)) else { return nil }
-                    return ids.compactMap { $0 }
-                }
-            }
+        let genres = catalogGenres()
+        guard let host = catalogHost, host.revisions.isReadable, let catalog = host.mirror.readableCatalog else {
+            return { _ in [] }
         }
-        ensureGenreIndex()
-        let ids = visibleSongIDsByGenreID
         return { texts in
             let matches = AIPlaylistPromptHints.genreMatcher(texts)
-            return genres.compactMap { genre in matches(genre.name) ? ids[genre.id] : nil }
+            return genres.compactMap { genre in
+                guard matches(genre.name),
+                      let rowids = try? catalog.genreSongRowList(genreID: genre.id).rowids, !rowids.isEmpty,
+                      let ids = try? catalog.songIDs(atRowids: Array(rowids)) else { return nil }
+                return ids.compactMap { $0 }
+            }
         }
     }
 
     func albums(forGenre genreID: String) -> [Album] {
-        _ = visibleAlbumsReference
-        if let answer = genreAlbumsOutsideTheModel(genreID) { return answer }
-        if let songIDs = catalogGenreSongIDs(genreID) {
-            // 同 `LibraryGenreIndexBuilder`:按歌在库里的先后,专辑 id(去首尾空白)第一次出现时记一次。
-            var seen = Set<String>()
-            return songIDs.compactMap { id -> Album? in
-                guard let albumID = lookupVisibleSong(id)?.albumID?.trimmingCharacters(in: .whitespacesAndNewlines),
-                      !albumID.isEmpty, seen.insert(albumID).inserted else { return nil }
-                return visibleAlbumByID[albumID]
-            }
-        }
-        ensureGenreIndex()
-        return visibleAlbumIDsByGenreID[genreID]?.compactMap { visibleAlbumByID[$0] } ?? []
+        _ = visibleAlbumsRevision
+        return genreAlbumsOutsideTheModel(genreID) ?? []
     }
 
-    /// 这个流派的可见音乐 id,库内顺序:目录可读时问目录,否则用(按需重建的)内存索引。
-    private func genreSongIDs(_ genreID: String) -> [String] {
-        if let ids = catalogGenreSongIDs(genreID) { return ids }
-        ensureGenreIndex()
-        return visibleSongIDsByGenreID[genreID] ?? []
-    }
-
-    /// 目录的 `songGenre` 里这个流派的可见音乐 id;目录读不了、读失败时 nil。读它的界面在目录提交后重画。
     private func catalogGenreSongIDs(_ genreID: String) -> [String]? {
         guard let host = catalogHost, host.revisions.isReadable, let catalog = host.mirror.readableCatalog else { return nil }
         _ = host.revisions.songs
@@ -10912,175 +7560,88 @@ extension MusicLibrary {
         _ = host.revisions.everything
         do {
             let rowids = try catalog.genreSongRowList(genreID: genreID).rowids
-            return try catalog.songIDs(atRowids: Array(rowids)).compactMap { $0 }
+            let ids = try catalog.songIDs(atRowids: Array(rowids)).compactMap { $0 }
+            guard deviceLocalExcludedSongIdentities.isEmpty else {
+                return ids.filter { containsVisibleSong(id: $0) }
+            }
+            return ids
         } catch {
-            plog("📚 genre songs catalog read failed (\(error)); using the in-memory library")
+            plog("📚 genre songs catalog read failed (\(error))")
             return nil
         }
     }
 
-    /// 目录读不了时要用内存的流派索引:不是眼下这份可见音乐的就先重建(同 `prepareVisibleCache`)。
-    private func ensureGenreIndex() {
-        guard !genreIndexIsCurrent else { return }
-        let index = LibraryGenreIndexBuilder.build(from: musicSongsReference.value)
-        visibleSongIDsByGenreID = index.songIDsByGenreID
-        visibleAlbumIDsByGenreID = index.albumIDsByGenreID
-        genreIndexIsCurrent = true
-    }
-
-    /// 测试:内存里此刻有没有留着整库的按流派索引。
-    var retainsGenreIndexForTesting: Bool { genreIndexIsCurrent && !visibleSongIDsByGenreID.isEmpty }
-
-    /// 流派索引随可见缓存一起重算，歌曲本身不动。
     func genreSeparatorsDidChange() {
-        if sourceRemovalInProgress {
-            deferredMutations.append { [weak self] in self?.genreSeparatorsDidChange() }
-            return
-        }
         if isPreparing {
             preparingGenreSeparatorsChanged = true
             return
         }
-        requestLibraryIndexMaintenance(.immediate)
-        invalidateSearchCaches()
-        playlistCollectionRevision &+= 1
+        if sourceRemovalInProgress {
+            deferredMutations.append { [weak self] in self?.genreSeparatorsDidChange() }
+            return
+        }
         syncCatalogInputs()
+        catalogDidChangeWhileTheModelIsOut()
+        invalidateSearchCaches()
     }
 
     func updateArtistNameConfiguration(_ value: ArtistNameConfiguration) {
-        if sourceRemovalInProgress {
-            deferredMutations.append { [weak self] in self?.updateArtistNameConfiguration(value) }
-            return
-        }
-        if updateArtistNameConfigurationWithoutTheModel(value) { return }
+        let normalized = value.normalized()
         if isPreparing {
-            preparingArtistNameConfiguration = value
+            preparingArtistNameConfiguration = normalized
             return
         }
-        let value = value.normalized()
-        guard artistNameConfiguration != value else { return }
-        artistNameConfiguration = value
-        invalidateArtistDisplayNameCache()
-
-        var nextSongs = songs
-        var changedSongs: [Song] = []
-        changedSongs.reserveCapacity(nextSongs.count)
-        let inferred = Self.inferredAlbumArtists(for: nextSongs, folders: albumArtistFolders, configuration: value)
-        let derivedIDMemo = DerivedIDMemo()
-        for index in nextSongs.indices {
-            let previousArtistID = nextSongs[index].artistID
-            let previousAlbumID = nextSongs[index].albumID
-            let previousArtistArtwork = nextSongs[index].artistArtworkFileName
-            let inferredAlbumArtist = inferred[nextSongs[index].id]
-            Self.fillDerivedIDs(
-                &nextSongs[index],
-                configuration: value,
-                inferredAlbumArtist: inferredAlbumArtist,
-                memo: derivedIDMemo
-            )
-            applyAutomaticArtistArtwork(to: &nextSongs[index])
-            if nextSongs[index].artistID != previousArtistID
-                || nextSongs[index].albumID != previousAlbumID
-                || nextSongs[index].artistArtworkFileName != previousArtistArtwork {
-                changedSongs.append(nextSongs[index])
-            }
+        if sourceRemovalInProgress {
+            deferredMutations.append { [weak self] in self?.updateArtistNameConfiguration(normalized) }
+            return
         }
-        if !changedSongs.isEmpty {
-            songs = nextSongs
-            songIndexByID = Self.makeSongIndex(nextSongs)
-            persistSongChanges(upserts: changedSongs)
-            markPortableSnapshotDirty()
-        }
-
-        requestLibraryIndexMaintenance(.immediate)
-        invalidateSearchCaches()
+        guard normalized != artistNameConfiguration else { return }
+        if updateArtistNameConfigurationWithoutTheModel(normalized) { return }
     }
 
     func updateAlbumArtistFolders(_ value: AlbumArtistFolderIndex) {
-        if sourceRemovalInProgress {
-            deferredMutations.append { [weak self] in self?.updateAlbumArtistFolders(value) }
-            return
-        }
-        if updateAlbumArtistFoldersWithoutTheModel(value) { return }
+        catalogAlbumArtistFoldersReceived = true
         if isPreparing {
             preparingAlbumArtistFolders = value
             return
         }
-        guard albumArtistFolders != value || startupFolderValidationSignature != nil else { return }
-        albumArtistFolders = value
-        catalogAlbumArtistFoldersReceived = true
-        catalogHost?.mirror.updateFolderParents(value)
-        startupFolderValidationGeneration &+= 1
-        let validationGeneration = startupFolderValidationGeneration
-        startupFolderValidationTask?.cancel()
-        startupFolderValidationTask = nil
-        guard let expected = startupFolderValidationSignature else {
-            rebuildIndex()
+        if sourceRemovalInProgress {
+            deferredMutations.append { [weak self] in self?.updateAlbumArtistFolders(value) }
             return
         }
-        startupFolderValidationSignature = nil
-        let mutationGeneration = songMutationGeneration
-        let indexGeneration = rebuildIndexGeneration
-        startupFolderValidationTask = Task { [weak self] in
-            let signature = await Task.detached(priority: .utility) {
-                Self.albumArtistFolderSignature(value)
-            }.value
-            guard let self, !Task.isCancelled,
-                  self.startupFolderValidationGeneration == validationGeneration else { return }
-            self.startupFolderValidationTask = nil
-            // 其它修改已经按新目录请求过重建, 不再重复安排同一份工作。
-            guard self.rebuildIndexGeneration == indexGeneration else { return }
-            if signature != expected || self.songMutationGeneration != mutationGeneration {
-                self.rebuildIndex()
-            }
-        }
+        guard value != albumArtistFolders else { return }
+        if updateAlbumArtistFoldersWithoutTheModel(value) { return }
     }
 
     func recentlyAddedAlbums(limit: Int = 10, includingExternalSongs: Bool = false) -> [Album] {
-        RecentlyAddedAlbumPolicy.sorted(albums: visibleAlbums, songs: visibleSongs, limit: limit,
-                                        includingExternalSongs: includingExternalSongs)
+        _ = visibleAlbumsRevision
+        guard limit > 0, let catalog = catalogHost?.mirror.readableCatalog,
+              let browse = try? catalog.recentlyAddedAlbumBrowseKeys(includingExternalSongs: includingExternalSongs)
+        else { return [] }
+        let capped = Array(browse.keys.prefix(limit))
+        guard !capped.isEmpty,
+              let albums = try? catalog.albums(keys: capped, visibleCounts: true) else { return [] }
+        return albums.compactMap { $0 }
     }
 
-    /// 首页「最近添加」那颗播放键的队列(#390):按传进来的专辑先后(区块里的顺序),每张只取最近那一批
-    /// 加进来的歌,见 `RecentlyAddedAlbumPolicy.playbackQueue`。只放音乐:有声书、播客、环境音和不喜欢的歌
-    /// 不进队列;区块没开「显示试听专辑」时外部曲目也不进。专辑够了就不再往后取。
     func recentlyAddedPlaybackQueue(albumIDs: [String], includingExternalSongs: Bool) -> [Song] {
         let nonMusic = nonMusicSongIDs
         let disliked = dislikedSongIDs
-        let albumSongs = albumIDs.lazy.map { albumID in
-            self.songs(forAlbum: albumID).filter { song in
+        let grouped = albumIDs.lazy.map { albumID in
+            self.albumSongs(albumID).filter { song in
                 song.isPlayable
                     && !nonMusic.contains(song.id)
                     && !disliked.contains(song.id)
                     && (includingExternalSongs || song.isExternal != true)
             }
         }
-        return RecentlyAddedAlbumPolicy.playbackQueue(albumSongs: albumSongs)
+        return RecentlyAddedAlbumPolicy.playbackQueue(albumSongs: grouped)
     }
 
     func playlist(id: String) -> Playlist? {
-        allPlaylists.first(where: { $0.id == id })
+        playlists.first { $0.id == id }
     }
 
-    func songs(forPlaylist playlistID: String) -> [Song] {
-        _ = visibleSongsReference
-        let ids = playlistMemberIDs(playlistID)
-        // 目录这条路不经下面那份按可见集代数记的缓存:模型不在内存里时那些代数不动。
-        if let lookup = rangeLookupOutsideTheModel,
-           let songs = visibleSongsOutsideTheModel(ids: ids, lookup: lookup) { return songs }
-        let key = playlistMaterializationKey
-        if let cached = materializedPlaylistSongs[playlistID], cached.key == key { return cached.songs }
-        let songs = ids.compactMap { lookupVisibleSong($0) }
-        if materializedPlaylistSongs.count >= Self.materializedPlaylistLimit {
-            materializedPlaylistSongs.removeAll(keepingCapacity: true)
-        }
-        materializedPlaylistSongs[playlistID] = (key, songs)
-        return songs
-    }
-
-    /// 歌单页一次重绘要把整张歌单问上十几遍(计数、是否为空、表格、排序、分享、
-    /// 多选), 每遍都逐首查出、整份拷贝; 上千首的「我喜欢」每次重绘就是几万次拷贝。
-    /// 可见歌曲、查找表、歌单成员、待匹配条目任一变了才重新取。
     fileprivate struct PlaylistMaterializationKey: Equatable {
         let cacheGeneration: UInt64
         let lookupGeneration: UInt64
@@ -11128,18 +7689,10 @@ extension MusicLibrary {
         if let excluded = mirrorSongExclusions[playlistID] { return ids.filter { !excluded.contains($0) } }
         guard playlistID == Self.likedSongsPlaylistID else { return ids }
         _ = localPodcastContentRevision
-        // 模型不在内存里:哪些是本地播客单集问目录(书架表这时是空的,不然「我喜欢」会连播客一起列)。
-        if let podcastIDs = likedPodcastIDsOutsideTheModel() {
-            return podcastIDs.isEmpty ? ids : LikedSongsPodcastSplitPolicy.music(ids) { podcastIDs.contains($0) }
-        }
-        guard !localPodcastBookIDs.isEmpty else { return ids }
-        let podcastShowIDs = localPodcastBookIDs
-        return LikedSongsPodcastSplitPolicy.music(ids) { podcastShowIDs[$0] != nil }
+        guard let podcastIDs = likedPodcastIDsOutsideTheModel(), !podcastIDs.isEmpty else { return ids }
+        return LikedSongsPodcastSplitPolicy.music(ids) { podcastIDs.contains($0) }
     }
 
-    /// 一个歌单里置顶的歌, 最近置顶的在前(#412)。镜像与文件夹歌单的顺序跟着来源走, 没有置顶。
-    /// 已经不在歌单里的旧置顶也可能还在这一列里, 按成员排序时自然排不进来。
-    /// 不登记观察: 置顶一变成员表也会被重新赋值(`writeUserPlaylistOrder`、远端套用), 读成员表的视图跟着刷新。
     func pinnedSongIDs(forPlaylist playlistID: String) -> [String] {
         pinnedSongIDsByPlaylist[playlistID] ?? []
     }
@@ -11153,63 +7706,55 @@ extension MusicLibrary {
         return index
     }
 
-    /// 喜欢的本地播客单集(自己的文件标成播客),最近喜欢的在前。
     func likedLocalPodcastSongs() -> [Song] {
-        _ = visibleSongsReference
+        _ = visibleSongCollectionRevision
         _ = playlistSongIDs
         _ = localPodcastContentRevision
-        if let answer = likedLocalPodcastSongsOutsideTheModel() { return answer }
-        guard !localPodcastBookIDs.isEmpty else { return [] }
-        let podcastShowIDs = localPodcastBookIDs
-        return LikedSongsPodcastSplitPolicy.podcastsNewestFirst(
-            playlistSongIDs[Self.likedSongsPlaylistID] ?? []
-        ) { podcastShowIDs[$0] != nil }
-        .compactMap { lookupVisibleSong($0) }
+        return likedLocalPodcastSongsOutsideTheModel() ?? []
     }
 
-    /// 本地播客单集所在节目的 id(本地节目页按它打开);不是本地播客时为 nil。
     func localPodcastShowID(forSongID songID: String) -> String? {
         _ = localPodcastContentRevision
-        return localPodcastBookIDs[songID]
+        guard let catalog = catalogHost?.mirror.readableCatalog,
+              let placement = (try? catalog.visiblePodcastShowPlacements(songIDs: [songID]))?[songID] else {
+            return nil
+        }
+        return placement.showID
     }
 
     func localPodcastShowTitle(forSongID songID: String) -> String? {
-        localPodcastShowID(forSongID: songID).flatMap { localPodcastShowTitles[$0] }
+        _ = localPodcastContentRevision
+        guard let catalog = catalogHost?.mirror.readableCatalog,
+              let placement = (try? catalog.visiblePodcastShowPlacements(songIDs: [songID]))?[songID] else {
+            return nil
+        }
+        return placement.title
     }
 
-    /// 歌单内容的版本, 视图按它缓存排序之类的派生结果。读它同时登记对可见歌曲、
-    /// 歌单成员与待匹配条目的观察。
     struct PlaylistContentVersion: Equatable {
         fileprivate let key: PlaylistMaterializationKey
     }
 
     var playlistContentVersion: PlaylistContentVersion {
-        _ = visibleSongsReference
+        _ = visibleSongCollectionRevision
         _ = playlistSongIDs
         _ = playlistPendingEntries
         _ = mirrorSongExclusions
         return PlaylistContentVersion(key: playlistMaterializationKey)
     }
 
-    /// The playlist's entries as stored, including songs that are not visible
-    /// right now; resolve them with `visibleSong(id:)`.
     func songIDs(forPlaylist playlistID: String) -> [String] {
-        _ = visibleSongsReference
+        _ = visibleSongCollectionRevision
         return playlistMemberIDs(playlistID)
     }
 
-    /// Count and first visible entry without materializing the full playlist.
-    /// List rows frequently need only these two values.
     func songSummary(forPlaylist playlistID: String) -> (first: Song?, count: Int) {
-        _ = visibleSongsReference
+        _ = visibleSongCollectionRevision
         _ = playlistSongIDs
         let summary = playlistVisibleSummary(playlistID)
-        return (summary.firstSongID.flatMap { lookupVisibleSong($0) ?? visibleSongWhileUnloaded($0) }, summary.count)
+        return (summary.firstSongID.flatMap { visibleSongWhileUnloaded($0) }, summary.count)
     }
 
-    /// 一个歌单里可见的有几首、第一首是哪首。歌单列表、侧栏、快捷收藏每行每次
-    /// 重绘都要问; 原来逐首取出整首歌, 上千首的「我喜欢」一行就是上千次拷贝。
-    /// 成员表和可见索引都没换就用上次数的。
     private struct PlaylistVisibleSummary {
         let membershipRevision: UInt64
         let visibleIndexGeneration: UInt64
@@ -11220,23 +7765,17 @@ extension MusicLibrary {
 
     private func playlistVisibleSummary(_ playlistID: String) -> PlaylistVisibleSummary {
         _ = mirrorSongExclusions
+        let currentGen = visibleSongIndexGeneration &+ UInt64(bitPattern: catalogHost?.revisions.catalogRevision ?? 0)
         if let cached = playlistVisibleSummaries[playlistID],
            cached.membershipRevision == playlistMembershipRevision,
-           cached.visibleIndexGeneration == visibleSongIndexGeneration,
+           cached.visibleIndexGeneration == currentGen,
            cached.localPodcastRevision == localPodcastContentRevision {
             return cached
         }
         var count = 0
         var firstSongID: String?
-        // 模型不在内存里而目录答得出:从目录数(只读每个成员在哪个源,不取出行)。此刻答不了的不记下来,下次再问。
         var answered = true
-        if songModelAnswersFromMemory {
-            for songID in playlistMemberIDs(playlistID)
-            where visibleSongIndexByID[songID] != nil {
-                if firstSongID == nil { firstSongID = songID }
-                count += 1
-            }
-        } else if let visible = visibleMemberIDsOutsideTheModel(playlistMemberIDs(playlistID)) {
+        if let visible = visibleMemberIDsOutsideTheModel(playlistMemberIDs(playlistID)) {
             count = visible.count
             firstSongID = visible.first
         } else {
@@ -11244,7 +7783,7 @@ extension MusicLibrary {
         }
         let summary = PlaylistVisibleSummary(
             membershipRevision: playlistMembershipRevision,
-            visibleIndexGeneration: visibleSongIndexGeneration,
+            visibleIndexGeneration: currentGen,
             localPodcastRevision: localPodcastContentRevision,
             count: count,
             firstSongID: firstSongID
@@ -11253,14 +7792,11 @@ extension MusicLibrary {
         return summary
     }
 
-    /// Returns an exact visible count plus only the small candidate window a
-    /// browse surface needs for artwork. This avoids materializing a 10K+
-    /// member playlist merely to render its card.
     func playlistBrowseSummary(
         forPlaylist playlistID: String,
         artworkCandidateLimit: Int
     ) -> (artworkCandidates: [Song], count: Int) {
-        _ = visibleSongsReference
+        _ = visibleSongCollectionRevision
         var accumulator = PlaylistBrowseArtworkAccumulator(
             playlistID: playlistID,
             limit: artworkCandidateLimit
@@ -11269,35 +7805,18 @@ extension MusicLibrary {
            considerVisibleMembersOutsideTheModel(playlistMemberIDs(playlistID), lookup: lookup, into: &accumulator) {
             return (accumulator.artworkCandidates, accumulator.visibleCount)
         }
-        for songID in playlistMemberIDs(playlistID) {
-            guard let song = lookupVisibleSong(songID) else { continue }
-            accumulator.consider(song)
-        }
         return (accumulator.artworkCandidates, accumulator.visibleCount)
     }
 
     func songCount(forPlaylist playlistID: String) -> Int {
-        _ = visibleSongsReference
+        _ = visibleSongCollectionRevision
         _ = playlistSongIDs
-        // 只数个数时不取出 Song: 字典取值要把整首歌拷一份, 几十个上千首的歌单
-        // 加起来就是几万次拷贝 (Spotlight 快照、歌单列表都走这里)。
         return playlistVisibleSummary(playlistID).count
     }
 
-    /// Recently played music. Spoken word is left out — a book is resumed
-    /// from its own shelf, and one evening of chapters would otherwise fill
-    /// the row. 环境音同样不算:一晚上的雨声不该占满这一排。
     func recentlyPlayedSongs(limit: Int = 6) -> [Song] {
-        _ = visibleSongsReference
-        _ = musicSongsReference
-        if let answer = recentlyPlayedSongsOutsideTheModel(limit: limit) { return answer }
-        var result: [Song] = []
-        let nonMusic = nonMusicSongIDs
-        for songID in recentPlaybackSongIDs where !nonMusic.contains(songID) {
-            guard result.count < limit else { break }
-            if let song = lookupVisibleSong(songID) { result.append(song) }
-        }
-        return result
+        _ = visibleSongCollectionRevision
+        return recentlyPlayedSongsOutsideTheModel(limit: limit) ?? []
     }
 
     func contains(songID: String, inPlaylist playlistID: String) -> Bool {
@@ -12156,14 +8675,9 @@ extension MusicLibrary {
         )
     }
 
-    /// 这个源的仅歌单歌曲里, 已经没有任何歌单(含「我喜欢」和回收站里的歌单)引用、也不在
-    /// 播放队列里的那些移出曲库。不留删除墓碑: 歌单以后再列出它, 照样加得回来。
     func releaseUnreferencedCollectionOnlySongs(sourceID: String) {
         let work: @MainActor () -> Void = { [weak self] in self?.releaseUnreferencedCollectionOnlySongs(sourceID: sourceID) }
-        // AM-a: 歌曲模型放掉之后(小状态落得了盘、前面没有排着的突变)先看有没有要放掉的 —— 只看登记表、播放队列与
-        // 歌单成员;没有就什么都不做,不排队。有时 S7a 起按 id 从曲库删掉那几行(`MusicLibrary+IncomingRows`),此刻删不了才排队等模型。
-        let releasesWithoutTheModel = smallStateWritesWithoutTheModel != nil
-        if !releasesWithoutTheModel, deferringUntilReady(work) { return }
+        if smallStateWritesWithoutTheModel == nil, deferringUntilReady(work) { return }
         let store = CollectionOnlySongStore.shared
         let tracked = store.songIDs(forSourceID: sourceID)
         guard !tracked.isEmpty else { return }
@@ -12173,27 +8687,14 @@ extension MusicLibrary {
         }
         let released = tracked.subtracting(retained)
         guard !released.isEmpty else { return }
-        if releasesWithoutTheModel, releasingCollectionOnlySongsWithoutTheModel(released, retained: retained, sourceID: sourceID)
-            || deferringUntilReady(work) { return }
-        store.replace(retained, forSourceID: sourceID)
-        let present = released.filter { songIndexByID[$0] != nil }
-        guard !present.isEmpty else { return }
-        var keptIDs = Set(songs.lazy.filter { $0.sourceID == sourceID }.map(\.id)).subtracting(present)
-        keptIDs.formUnion(locallyRemovedSongIDs(forSourceID: sourceID))
-        addSongs(
-            [],
-            affectedSourceIDs: [sourceID],
-            notifyRemovals: true,
-            pruneMissingSongs: true,
-            authoritativeIncomingIDs: keptIDs
-        )
-        plog("Server playlists source=\(LogRedactionPolicy.digest(sourceID)) stage=collection-only result=released released=\(present.count) retained=\(retained.count)")
+        if releasingCollectionOnlySongsWithoutTheModel(released, retained: retained, sourceID: sourceID) { return }
+        if deferringUntilReady(work) { return }
+        if let catalogHost, hasAuthoritativeCatalog {
+            _ = catalogHost.flushAuthoritativeWritesSync()
+            _ = releasingCollectionOnlySongsWithoutTheModel(released, retained: retained, sourceID: sourceID)
+        }
     }
 
-    /// 移除 Apple Music 音乐源时,连同它同步出来的镜像歌单一起删掉 ——
-    /// 「Apple Music 资料库」全集镜像和每一个用户歌单镜像。只删源不删歌单,
-    /// 用户会留下一批永远不再更新、在界面上也删不掉的空歌单。用户自己手动
-    /// 隐藏过的记录一并清掉,重新添加 Apple Music 才能回到干净状态。
     func pruneAppleMusicMirrorPlaylists() {
         // S2: 镜像歌单与隐藏表都要等发布之后才在集合里。
         if deferringSmallStateMutation({ [weak self] in
@@ -12510,15 +9011,15 @@ extension MusicLibrary {
 
     func likedSongIDs(fromSourceID sourceID: String) -> [String] {
         let liked = playlistSongIDs[Self.likedSongsPlaylistID] ?? []
-        // AM-a: 歌曲模型放掉之后由目录答这些成员各在哪个源上(按 id 读的那几行,含停用源)。
-        if !songModelAnswersFromMemory, let lookup = smallStateWritesWithoutTheModel,
-           let rows = rowsForWritingWithoutTheModel(liked, lookup: lookup) {
+        guard !liked.isEmpty, let lookup = lookupOutsideTheModel else { return [] }
+        if deviceLocalExcludedSongIdentities.isEmpty,
+           let sources = try? lookup.sourceIDs(ids: liked) {
+            return zip(liked, sources).compactMap { id, src in src == sourceID ? id : nil }
+        }
+        if let rows = rowsForWritingWithoutTheModel(liked, lookup: lookup) {
             return liked.filter { rows[$0]?.sourceID == sourceID }
         }
-        return liked.filter { id in
-            guard let index = songIndexByID[id], songs.indices.contains(index) else { return false }
-            return songs[index].sourceID == sourceID
-        }
+        return []
     }
 
     func setLiked(
@@ -12604,24 +9105,9 @@ extension MusicLibrary {
     /// 不喜欢的歌, 最近标记的在前; 设置里那张清单用它。
     var dislikedSongs: [Song] {
         let disliked = dislikedSongIDs
-        return songs(forPlaylist: Self.dislikedSongsPlaylistID)
+        return playlistSongs(Self.dislikedSongsPlaylistID)
             .reversed()
             .filter { disliked.contains($0.id) }
-    }
-
-    /// 整库随机、整库播放这类由 App 替人挑歌的入口用: 音乐曲目去掉不喜欢的歌。
-    /// 专辑、歌单这类点名要听的列表不经过这里。
-    /// 同上, 给要整首 `Song` 的挑歌入口(Siri「播放音乐」、开始听)。
-    var musicSongsExcludingDisliked: [Song] {
-        let disliked = dislikedSongIDs
-        guard !disliked.isEmpty else { return musicSongs }
-        return musicSongs.filter { !disliked.contains($0.id) }
-    }
-
-    var musicSongIDsExcludingDisliked: [String] {
-        let disliked = dislikedSongIDs
-        guard !disliked.isEmpty else { return musicSongs.map(\.id) }
-        return musicSongs.compactMap { disliked.contains($0.id) ? nil : $0.id }
     }
 
     func isWholeLibraryPlaybackSong(id: String) -> Bool {
@@ -12700,20 +9186,14 @@ extension MusicLibrary {
 
     private func unobservedShuffleLinkNeighbor(of songID: String, direction: ShuffleLinkDirection) -> Song? {
         let nonMusic = nonMusicSongIDs
-        guard !nonMusic.contains(songID) else { return nil }
-        let albumSongs: [Song]
-        if let albumID = lookupVisibleSong(songID)?.albumID {
-            albumSongs = unobservedSongs(forAlbum: albumID)
-        } else if !songModelAnswersFromMemory, let lookup = lookupOutsideTheModel,
-                  case .some(.some(let song)) = visibleSongOutsideTheModel(songID, lookup: lookup, observed: false),
-                  let albumID = song.albumID,
-                  let fromCatalog = try? albumSongsOutsideTheModel(albumID, lookup: lookup) {
-            // 歌曲模型不在内存里:这一首与它那张专辑从目录读(同 `songs(forAlbum:)` 的那条路,不登记观察)。
-            albumSongs = fromCatalog
-        } else {
+        guard !nonMusic.contains(songID),
+              let lookup = lookupOutsideTheModel,
+              case .some(.some(let song)) = visibleSongOutsideTheModel(songID, lookup: lookup, observed: false),
+              let albumID = song.albumID,
+              let fromCatalog = try? albumSongsOutsideTheModel(albumID, lookup: lookup) else {
             return nil
         }
-        let album = albumSongs.filter { !nonMusic.contains($0.id) }
+        let album = fromCatalog.filter { !nonMusic.contains($0.id) }
         guard let position = album.firstIndex(where: { $0.id == songID }) else { return nil }
         let neighbor = direction == .next ? position + 1 : position - 1
         return album.indices.contains(neighbor) ? album[neighbor] : nil
@@ -12734,7 +9214,7 @@ extension MusicLibrary {
             return .empty
         }
         // 歌曲模型不在内存里、目录这一刻也答不了:算不出相邻的歌。先当没有,不记下来,下次再算。
-        if !songModelAnswersFromMemory, lookupOutsideTheModel == nil { return .empty }
+        if lookupOutsideTheModel == nil { return .empty }
         var nextLinks: [String: String] = [:]
         for songID in members.next {
             if let next = unobservedShuffleLinkNeighbor(of: songID, direction: .next) {
@@ -12780,28 +9260,19 @@ extension MusicLibrary {
     /// server snapshot removes stale likes from that account. Songs that stay
     /// liked keep their place (a pinned song stays on top); only new likes
     /// join at the end.
+
     func replaceLikedSongs(
         fromSourceID sourceID: String,
         with authoritativeSongIDs: [String]
     ) {
-        // S2: 该源的歌曲与「我喜欢」歌单成员都要等发布之后才存在。
-        // AM-a: 歌曲模型放掉之后(小状态落得了盘、前面没有排着的突变)不排队:成员在哪个源上由目录答。
         let work: @MainActor () -> Void = { [weak self] in
             self?.replaceLikedSongs(fromSourceID: sourceID, with: authoritativeSongIDs)
         }
-        let access: SmallStateSongAccess
-        if smallStateWritesWithoutTheModel != nil {
-            let asked = authoritativeSongIDs + (playlistSongIDs[Self.likedSongsPlaylistID] ?? [])
-            guard let resolved = songAccessForSmallState(asked, orDeferring: work) else { return }
-            access = resolved
-        } else {
-            if deferringUntilReady(work) { return }
-            access = .memory
-        }
+        let asked = authoritativeSongIDs + (playlistSongIDs[Self.likedSongsPlaylistID] ?? [])
+        guard let access = songAccessForSmallState(asked, orDeferring: work) else { return }
         func belongsToSource(_ id: String) -> Bool {
             if case .stored(let rows) = access { return rows[id]?.sourceID == sourceID }
-            guard let index = songIndexByID[id], songs.indices.contains(index) else { return false }
-            return songs[index].sourceID == sourceID
+            return storedSong(id: id)?.sourceID == sourceID
         }
         let authoritative = validUniqueSongIDs(authoritativeSongIDs, access: access).filter {
             belongsToSource($0)
@@ -12919,22 +9390,29 @@ extension MusicLibrary {
 
     /// 歌单的完整条目, 按歌单顺序, 包括置灰的占位。停用源里的歌与
     /// `songs(forPlaylist:)` 一样不出现。
+
     func entries(forPlaylist playlistID: String) -> [PlaylistEntry] {
-        _ = visibleSongsReference
-        let ids = playlistMemberIDs(playlistID)
-        let pending = playlistPendingEntries
-        let key = playlistMaterializationKey
-        if let cached = materializedPlaylistEntries[playlistID], cached.key == key { return cached.entries }
-        let entries = ids.compactMap { id -> PlaylistEntry? in
-            if let song = lookupVisibleSong(id) { return .song(song) }
-            if let entry = pending[id] { return .pending(entry) }
+        _ = visibleSongCollectionRevision
+        _ = playlistSongIDs
+        _ = playlistPendingEntries
+        let memberIDs = playlistMemberIDs(playlistID)
+        guard !memberIDs.isEmpty else { return [] }
+        let nonPendingIDs = memberIDs.filter { !PlaylistPendingEntry.isPendingID($0) }
+        var resolvedVisible: [String: Song] = [:]
+        if !nonPendingIDs.isEmpty,
+           let lookup = rangeLookupOutsideTheModel,
+           let songs = visibleSongsOutsideTheModel(ids: nonPendingIDs, lookup: lookup) {
+            for song in songs { resolvedVisible[song.id] = song }
+        }
+        return memberIDs.compactMap { id -> PlaylistEntry? in
+            if let song = resolvedVisible[id] ?? unobservedVisibleSong(id: id) {
+                return .song(song)
+            }
+            if let pending = playlistPendingEntries[id] {
+                return .pending(pending)
+            }
             return nil
         }
-        if materializedPlaylistEntries.count >= Self.materializedPlaylistLimit {
-            materializedPlaylistEntries.removeAll(keepingCapacity: true)
-        }
-        materializedPlaylistEntries[playlistID] = (key, entries)
-        return entries
     }
 
     func pendingEntryCount(forPlaylist playlistID: String) -> Int {
@@ -13121,64 +9599,10 @@ extension MusicLibrary {
 
     /// 曲库变了(扫描、回填、启用了一个源)之后, 在后台把占位和曲库重新对一遍:
     /// 把握大的原位点亮, 只够得上「可能是」的记下候选等用户确认。
+
     func schedulePlaylistPendingResolution(after delay: Duration = .seconds(3)) {
-        guard !playlistPendingEntries.isEmpty, !pendingResolutionWaitsForTheModel(after: delay) else { return }
-        playlistPendingResolutionTask?.cancel()
-        playlistPendingResolutionGeneration &+= 1
-        let generation = playlistPendingResolutionGeneration
-        playlistPendingResolutionTask = Task { @MainActor [weak self] in
-            do {
-                try await Task.sleep(for: delay)
-            } catch {
-                return
-            }
-            guard let self, !Task.isCancelled else { return }
-            if self.isDeferringSceneTransitionPublications {
-                self.playlistPendingResolutionTask = nil
-                self.schedulePlaylistPendingResolution(after: .seconds(10))
-                return
-            }
-            #if os(iOS) || os(macOS)
-            // 正在滑动、播放页正在展开收起、封面和歌词正在互换时先等它停稳（最多 15 秒）。
-            // 只是开着播放页不算：匹配照常做，不会因为一直开着就一直推后。
-            await UserScrollActivityMonitor.shared.waitUntilSettled()
-            guard !Task.isCancelled, generation == self.playlistPendingResolutionGeneration else { return }
-            #endif
-            let entries = self.playlistPendingEntries
-            let state = PendingEntryCheckState(
-                songs: self.songMutationGeneration,
-                visible: self.visibleCacheGeneration,
-                entries: entries
-            )
-            guard state != self.playlistPendingCheckedState else {
-                self.playlistPendingResolutionTask = nil
-                return
-            }
-            let candidates = self.visibleSongs
-            let cache = self.playlistEntryMatchKeyCache
-            self.playlistPendingMatchPassCount += 1
-            let worker = Task.detached(priority: .utility) {
-                Self.matchPendingEntries(entries, against: candidates, keyCache: cache, isCancelled: { Task.isCancelled })
-            }
-            let outcome = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
-            await self.waitForSourceRemoval()
-            #if os(iOS) || os(macOS)
-            // 落地会改歌单、牵动首页和歌单页：算好时正赶上交互，也等停稳再落。
-            await UserScrollActivityMonitor.shared.waitUntilSettled()
-            #endif
-            guard !Task.isCancelled, generation == self.playlistPendingResolutionGeneration else { return }
-            self.playlistPendingResolutionTask = nil
-            guard state.songs == self.songMutationGeneration,
-                  state.visible == self.visibleCacheGeneration,
-                  state.entries == self.playlistPendingEntries else {
-                self.schedulePlaylistPendingResolution()
-                return
-            }
-            self.applyPendingResolutions(outcome)
-            self.playlistPendingCheckedState = PendingEntryCheckState(
-                songs: state.songs, visible: state.visible, entries: self.playlistPendingEntries
-            )
-        }
+        guard !playlistPendingEntries.isEmpty else { return }
+        _ = pendingResolutionWaitsForTheModel(after: delay)
     }
 
     struct PendingEntryMatchOutcome: Sendable {
@@ -13275,7 +9699,7 @@ extension MusicLibrary {
                 next.reserveCapacity(members.count)
                 for id in members {
                     guard let songID = outcome.resolved[id], playlistPendingEntries[id] != nil,
-                          presentSongIDs.map({ $0.contains(songID) }) ?? (songIndexByID[songID] != nil) else {
+                          presentSongIDs.map({ $0.contains(songID) }) ?? containsSong(id: songID) else {
                         next.append(id)
                         continue
                     }
@@ -13378,12 +9802,15 @@ extension MusicLibrary {
     }
 
     /// 被删的歌 → 曲库里同一首歌的另一份(停用源除外)。只拿标题粗筛过的少数歌建索引,
-    /// 不对整库做繁简归一化。
+
     private func siblingReplacements(for removed: [Song]) -> [String: String] {
-        Self.siblingReplacements(for: removed, songs: songs, disabledSourceIDs: disabledSourceIDs)
+        guard let lookup = lookupOutsideTheModel else { return [:] }
+        return siblingReplacementsOutsideTheModel(
+            for: removed, excluding: Set(removed.map(\.id)), lookup: lookup
+        ) ?? [:]
     }
 
-    private nonisolated static func siblingReplacements(
+    nonisolated static func siblingReplacements(
         for removed: [Song], songs: [Song], disabledSourceIDs: Set<String>
     ) -> [String: String] {
         let coarseKeys = Set(removed.map { Self.coarseTitleKey($0.title) }.filter { !$0.isEmpty })
@@ -13404,7 +9831,7 @@ extension MusicLibrary {
         }
         return result
     }
-    private struct CarriedSongMarksCheckState: Equatable {
+    struct CarriedSongMarksCheckState: Equatable {
         let songs: UInt64
         let visible: UInt64
         let marks: UInt64
@@ -13496,9 +9923,17 @@ extension MusicLibrary {
     /// 规矩给歌单留占位、把评分和喜欢记下, 新源扫出同一首时还回去; 从回收站恢复这个源时,
     /// 占位按原来的 id 原样点亮。调之前源要已经算进 `disabledSourceIDs`, 否则歌单会被
     /// 原地换回藏起来的那一份。
+
     func carryMarksFromHiddenSource(_ sourceID: String) {
         if deferringUntilReady({ [weak self] in self?.carryMarksFromHiddenSource(sourceID) }) { return }
-        let hidden = songs.filter { $0.sourceID == sourceID }
+        guard let catalog = catalogHost?.mirror.caughtUpCatalog else { return }
+        var hidden: [Song] = []
+        try? catalog.forEachSongBatchInSource(sourceID, batchSize: 1_000) { batch in
+            for song in batch where admittedOutsideTheModel(song) != nil {
+                hidden.append(song)
+            }
+            return hidden.count < Self.boundedCollectionSongLimit
+        }
         guard !hidden.isEmpty else { return }
         reassignPlaylistMembers(ofRemoved: hidden, leavingPlaceholders: true)
         recordCarriedMarks(of: hidden, origin: .hiddenSource)
@@ -13506,49 +9941,11 @@ extension MusicLibrary {
         persistSnapshot()
     }
 
-    /// 曲库变了之后在后台把待找回的标记和曲库对一遍。规则比歌单占位更严
-    /// (`CarriedSongMarksPolicy.select`), 拿不准的继续等。
     func scheduleCarriedMarksResolution(after delay: Duration = .seconds(3)) {
-        guard !carriedMarksResolutionWaitsForTheModel(after: delay), !loadedCarriedSongMarks().isEmpty else { return }
-        carriedSongMarksResolutionTask?.cancel()
-        carriedSongMarksResolutionGeneration &+= 1
-        let generation = carriedSongMarksResolutionGeneration
-        carriedSongMarksResolutionTask = Task { @MainActor [weak self] in
-            do {
-                try await Task.sleep(for: delay)
-            } catch {
-                return
-            }
-            guard let self, !Task.isCancelled else { return }
-            if self.isDeferringSceneTransitionPublications {
-                self.carriedSongMarksResolutionTask = nil
-                self.scheduleCarriedMarksResolution(after: .seconds(10))
-                return
-            }
-            let state = CarriedSongMarksCheckState(
-                songs: self.songMutationGeneration,
-                visible: self.visibleCacheGeneration,
-                marks: self.carriedSongMarksRevision
-            )
-            guard state != self.carriedSongMarksCheckedState else {
-                self.carriedSongMarksResolutionTask = nil
-                return
-            }
-            let entries = Array(self.loadedCarriedSongMarks().values)
-            let candidates = self.visibleSongs
-            let cache = self.playlistEntryMatchKeyCache
-            let resolutions = await Task.detached(priority: .utility) {
-                Self.matchCarriedMarks(entries, against: candidates, keyCache: cache)
-            }.value
-            await self.waitForSourceRemoval()
-            guard generation == self.carriedSongMarksResolutionGeneration else { return }
-            self.carriedSongMarksResolutionTask = nil
-            self.carriedSongMarksCheckedState = state
-            self.applyCarriedMarks(resolutions)
-        }
+        guard !loadedCarriedSongMarks().isEmpty else { return }
+        _ = carriedMarksResolutionWaitsForTheModel(after: delay)
     }
 
-    /// 旧 id → 认领它的歌。旧 id 自己回到了曲库就认它; 否则按元数据挑唯一的一首。
     nonisolated static func matchCarriedMarks(
         _ entries: [CarriedSongMarks],
         against songs: [Song],
@@ -13651,10 +10048,10 @@ extension MusicLibrary {
     }
 
     #if DEBUG
-    /// 单测直接跑一次认领, 不等 3 秒的去抖。
     func resolveCarriedSongMarksForTesting() async {
         let entries = Array(loadedCarriedSongMarks().values)
-        let candidates = visibleSongs
+        guard !entries.isEmpty else { return }
+        let candidates = catalogScopedSongs(.visible)
         let cache = playlistEntryMatchKeyCache
         let resolutions = await Task.detached(priority: .utility) {
             Self.matchCarriedMarks(entries, against: candidates, keyCache: cache)
@@ -13664,31 +10061,22 @@ extension MusicLibrary {
 
     var carriedSongMarksForTesting: [String: CarriedSongMarks] { loadedCarriedSongMarks() }
 
-    /// 单测直接点亮一次歌单占位, 不等 3 秒的去抖。
     func resolvePlaylistPendingEntriesForTesting() {
+        guard !playlistPendingEntries.isEmpty else { return }
         applyPendingResolutions(Self.matchPendingEntries(
-            playlistPendingEntries, against: visibleSongs, keyCache: playlistEntryMatchKeyCache
+            playlistPendingEntries, against: catalogScopedSongs(.visible), keyCache: playlistEntryMatchKeyCache
         ))
     }
     #endif
 
-    /// 这些歌各自在别的(启用中的)源里的其他版本, 不含自己。播放时原曲所在的源连不上,
-    /// 播放器从这里挑一份能播的。一次调用只扫一遍可见曲库。
     func otherCopies(of targets: [Song]) -> [String: [Song]] {
         guard !targets.isEmpty else { return [:] }
         let coarseKeys = Set(targets.map { Self.coarseTitleKey($0.title) }.filter { !$0.isEmpty })
-        guard !coarseKeys.isEmpty else { return [:] }
-        let candidates: [Song]
-        if songModelAnswersFromMemory {
-            candidates = visibleSongs.filter { coarseKeys.contains(Self.coarseTitleKey($0.title)) }
-        } else {
-            // 歌曲模型不在内存里:候选从目录按标题一列筛出来(同删歌时找另一份),只留可见的。
-            // 目录答不了、候选多到取不全时当作没有别的版本。
-            guard let lookup = lookupOutsideTheModel,
-                  let matching = try? lookup.songs(titleMatching: { coarseKeys.contains(Self.coarseTitleKey($0)) })
-            else { return [:] }
-            candidates = matching.filter { isVisibleOutsideTheModel($0) && admittedOutsideTheModel($0) != nil }
-        }
+        guard !coarseKeys.isEmpty,
+              let lookup = lookupOutsideTheModel,
+              let matching = try? lookup.songs(titleMatching: { coarseKeys.contains(Self.coarseTitleKey($0)) })
+        else { return [:] }
+        let candidates = matching.filter { isVisibleOutsideTheModel($0) && admittedOutsideTheModel($0) != nil }
         guard candidates.count > 1 else { return [:] }
         let matcher = PlaylistEntryMatcher(songs: candidates)
         var result: [String: [Song]] = [:]
@@ -13701,47 +10089,22 @@ extension MusicLibrary {
         return result
     }
 
-    /// 标题在第一个括号之前的部分, 只折叠大小写与空白。用来粗筛候选, 不求精确。
     nonisolated static func coarseTitleKey(_ title: String) -> String {
         let head = title.prefix { !"([（【［".contains($0) }
         return String(head.lowercased().filter { !$0.isWhitespace })
     }
 
-    // MARK: - Cloud sync hooks
-
-    /// Raw stored song IDs for a playlist (no visibility filtering).
     func rawSongIDs(forPlaylist playlistID: String) -> [String] {
         playlistSongIDs[playlistID] ?? []
     }
 
-    /// 歌单成员在库里存着的那一行，不经可见集、也不按禁用源过滤。扫描刚提交的
-    /// 新大小 / 修订号要等整库分组重建后才进可见集，刮削、回填一直在改库时那次
-    /// 重建会被反复作废；要按文件内容做决定的调用方（「始终保持离线」）读这一份。
-    func storedSongs(forPlaylist playlistID: String) -> [Song] {
-        let excluded = mirrorSongExclusions[playlistID]
-        if let lookup = rangeLookupOutsideTheModel {
-            // 一张歌单一次查完,不是一首一查。
-            let ids = rawSongIDs(forPlaylist: playlistID).filter { excluded?.contains($0) != true }
-            if let songs = storedSongsOutsideTheModel(ids, lookup: lookup, observed: false) { return songs.compactMap { $0 } }
-        }
-        return rawSongIDs(forPlaylist: playlistID).compactMap { id in
-            excluded?.contains(id) == true ? nil : storedSong(id: id)
-        }
-    }
-
-    /// 同 `storedSongs(forPlaylist:)`,只是答不了时给 nil 而不是空:歌曲模型不在内存里,而目录这条路不通或者读失败。
-    /// 拿结果去替换一份清单(「始终保持离线」)的调用方用它 —— 空与答不了不是一回事。
     func storedSongsIfAnswerable(forPlaylist playlistID: String) -> [Song]? {
-        if songModelAnswersFromMemory { return storedSongs(forPlaylist: playlistID) }
         guard let lookup = lookupOutsideTheModel else { return nil }
         let excluded = mirrorSongExclusions[playlistID]
         let ids = rawSongIDs(forPlaylist: playlistID).filter { excluded?.contains($0) != true }
         return storedSongsOutsideTheModel(ids, lookup: lookup, observed: false)?.compactMap { $0 }
     }
 
-    /// Projects the already-persisted Apple Music mirrors into the folder
-    /// browser. This is deliberately local-only: opening the library never
-    /// starts another MusicKit request or authorization prompt.
     func appleMusicFolderCollections(availableSongs: [Song]) -> [LibraryFolderVirtualCollectionDescriptor] {
         appleMusicFolderSnapshot().collections(availableSongs: availableSongs)
     }
@@ -13764,6 +10127,7 @@ extension MusicLibrary {
         let enabled: Bool
         let includesLibrarySongs: Bool
         let userMirrors: [Playlist]
+        // crash-pattern: allow song-id-collection-property Apple Music 镜像歌单成员投影输入
         let playlistSongIDs: [String: [String]]
 
         func collections(availableSongs: [Song]) -> [LibraryFolderVirtualCollectionDescriptor] {
@@ -14196,15 +10560,33 @@ extension MusicLibrary {
     }
 
     private func makeIdentityResolutionIndex(for identities: [SongIdentity]) -> IdentityResolutionIndex {
-        if !songModelAnswersFromMemory, let index = identities.isEmpty ? IdentityResolutionIndex(songIDByCloudPath: [:], titleCandidates: [:])
-            : activeCatalogIdentityResolution.flatMap({ catalogIdentityResolutionIndex(for: identities, using: $0) }) {
+        if identities.isEmpty {
+            return IdentityResolutionIndex(songIDByCloudPath: [:], titleCandidates: [:])
+        }
+        if let resolution = activeCatalogIdentityResolution,
+           let index = catalogIdentityResolutionIndex(for: identities, using: resolution) {
             return index
         }
         let unresolved = identities.filter { songForSynchronization(id: $0.songID) == nil }
+        guard !unresolved.isEmpty, let lookup = lookupOutsideTheModel else {
+            return catalogExactIDResolutionIndex(for: identities)
+                ?? IdentityResolutionIndex(songIDByCloudPath: [:], titleCandidates: [:])
+        }
+        let excludes = !deviceLocalExcludedSongIdentities.isEmpty
+        guard let read = try? CatalogIdentityRead(unresolved, lookup: lookup, candidatesForStoredIDs: excludes) else {
+            return catalogExactIDResolutionIndex(for: identities)
+                ?? IdentityResolutionIndex(songIDByCloudPath: [:], titleCandidates: [:])
+        }
+        let admittedRows = excludes ? read.rows.filter { admittedOutsideTheModel($0) != nil } : read.rows
         let candidates = Self.identityResolutionCandidates(
-            for: unresolved, songs: songs, deviceLocalSourceIDs: deviceLocalSourceIDsProvider?() ?? []
+            for: unresolved,
+            songs: admittedRows,
+            deviceLocalSourceIDs: deviceLocalSourceIDsProvider?() ?? []
         )
-        return finishIdentityResolutionIndex(candidates, identities: unresolved)
+        var index = finishIdentityResolutionIndex(candidates, identities: unresolved)
+        index.presentSongIDs = Set(identities.map(\.songID).filter { songForSynchronization(id: $0) != nil })
+        for row in admittedRows { index.presentSongIDs?.insert(row.id) }
+        return index
     }
 
     private nonisolated static func identityResolutionCandidates(
@@ -14261,39 +10643,42 @@ extension MusicLibrary {
 
     func prepareArtworkIdentityResolutions() async {
         let generation = songMutationGeneration
-        let snapshot = songs
+        let count = totalSongCount
         let now = Date()
         let pending = artworkOverridesByOwner.compactMap { key, override -> (String, SongIdentity)? in
             guard override.mode == .selectedSong, let identity = override.selectedSongIdentity,
-                  songIndexByID[identity.songID] == nil,
+                  !containsSong(id: identity.songID),
                   LibraryArtworkSongResolutionCachePolicy.decision(
                     cached: artworkSongIDResolutions[key], identity: identity,
-                    generation: generation, songCount: snapshot.count, now: now
+                    generation: generation, songCount: count, now: now
                   ) == .resolve else { return nil }
             return (key, identity)
         }
         guard !pending.isEmpty else { return }
         let identities = pending.map(\.1)
-        let localSources = deviceLocalSourceIDsProvider?() ?? []
-        let worker = Task.detached(priority: .utility) {
-            Self.identityResolutionCandidates(
-                for: identities, songs: snapshot, deviceLocalSourceIDs: localSources, isCancelled: { Task.isCancelled }
-            )
+        if let resolution = await prepareCatalogIdentityResolution(for: identities),
+           readyToResolveRemoteIdentities(resolution) {
+            resolvingRemoteIdentities(resolution) {
+                let index = makeIdentityResolutionIndex(for: identities)
+                for (key, identity) in pending where artworkOverridesByOwner[key]?.selectedSongIdentity == identity {
+                    artworkSongIDResolutions[key] = LibraryArtworkSongResolutionCachePolicy.Entry(
+                        identity: identity, songID: resolveIdentity(identity, using: index),
+                        generation: generation, songCount: count, checkedAt: now
+                    )
+                }
+            }
+            return
         }
-        let candidates = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
-        guard !Task.isCancelled, generation == songMutationGeneration else { return }
-        let index = finishIdentityResolutionIndex(candidates, identities: identities)
+        let index = makeIdentityResolutionIndex(for: identities)
         for (key, identity) in pending where artworkOverridesByOwner[key]?.selectedSongIdentity == identity {
             artworkSongIDResolutions[key] = LibraryArtworkSongResolutionCachePolicy.Entry(
                 identity: identity, songID: resolveIdentity(identity, using: index),
-                generation: generation, songCount: snapshot.count, checkedAt: now
+                generation: generation, songCount: count, checkedAt: now
             )
         }
     }
 
-    /// iOS 前台的重试不建整库索引(见 `schedulePendingIdentityFlush`), 本机文件源
-    /// 的相对路径照样能查: 只走这几个源在可见曲库里的位置, 不碰别的歌。
-    private func makeDeviceLocalPathIndex(for identities: [SongIdentity]) -> IdentityResolutionIndex {
+    func makeDeviceLocalPathIndex(for identities: [SongIdentity]) -> IdentityResolutionIndex {
         var index = IdentityResolutionIndex(songIDByCloudPath: [:], titleCandidates: [:])
         let requested = Set(
             identities.lazy.filter(SongIdentityDeviceLocalPathMatch.isEligible).map(\.filePath)
@@ -14301,15 +10686,19 @@ extension MusicLibrary {
         guard !requested.isEmpty,
               let sourceIDs = deviceLocalSourceIDsProvider?(),
               !sourceIDs.isEmpty else { return index }
-        let visible = visibleSongs
+        var present = Set<String>()
         for sourceID in sourceIDs {
-            for position in visibleSongPositionsBySourceID[sourceID] ?? []
-            where visible.indices.contains(position) && requested.contains(visible[position].filePath) {
-                index.deviceLocalPathCandidates[visible[position].filePath, default: []].append(
-                    Self.deviceLocalPathCandidate(visible[position])
+            for song in sourceVisibleSongs(sourceID) where requested.contains(song.filePath) {
+                index.deviceLocalPathCandidates[song.filePath, default: []].append(
+                    Self.deviceLocalPathCandidate(song)
                 )
+                present.insert(song.id)
             }
         }
+        if let exact = catalogExactIDResolutionIndex(for: identities)?.presentSongIDs {
+            present.formUnion(exact)
+        }
+        index.presentSongIDs = present
         return index
     }
 
@@ -14382,12 +10771,12 @@ extension MusicLibrary {
         _ identity: SongIdentity,
         for owner: LibraryArtworkOwner
     ) -> String? {
-        if songIndexByID[identity.songID] != nil {
+        if containsSong(id: identity.songID) {
             return identity.songID
         }
         let key = owner.storageKey
         let cached = artworkSongIDResolutions[key]
-        let songCount = songs.count
+        let songCount = totalSongCount
         switch LibraryArtworkSongResolutionCachePolicy.decision(
             cached: cached,
             identity: identity,
@@ -14425,17 +10814,15 @@ extension MusicLibrary {
         )
     }
 
-    /// 首页一屏常有十几张自选封面的卡片, 一张要整库找时顺手把其它同样要找的一并找了:
-    /// 一次遍历建好所有待找身份的索引, 而不是每张卡各扫一遍。
     private func resolveArtworkSongIDsInOneScan(including requested: (key: String, identity: SongIdentity)) {
         let generation = songMutationGeneration
-        let songCount = songs.count
+        let songCount = totalSongCount
         let now = Date()
         var pending = [requested]
         for (key, override) in artworkOverridesByOwner where key != requested.key {
             guard override.mode == .selectedSong,
                   let identity = override.selectedSongIdentity,
-                  songIndexByID[identity.songID] == nil,
+                  !containsSong(id: identity.songID),
                   LibraryArtworkSongResolutionCachePolicy.decision(
                       cached: artworkSongIDResolutions[key],
                       identity: identity,
@@ -14457,9 +10844,6 @@ extension MusicLibrary {
         }
     }
 
-    /// Merge a fresh batch of unresolved identities into the existing
-    /// pending bucket for a playlist, preserving each identity's earliest
-    /// `firstSeenAt` so the TTL clock doesn't reset on every re-apply.
     private func updatePendingPlaylistIdentities(playlistID: String, with unresolved: [SongIdentity]) {
         let existing = pendingPlaylistIdentities[playlistID] ?? []
         let merged = mergePendingIdentities(existing: existing, fresh: unresolved)
@@ -14501,7 +10885,7 @@ extension MusicLibrary {
     /// applies a batch). Identities that now resolve replace their reserved
     /// playlist slots / are promoted into history; identities that have aged
     /// past `pendingIdentityTTL` are dropped.
-    private func flushPendingIdentities(exactIDOnly: Bool = false) -> Bool {
+    func flushPendingIdentities(exactIDOnly: Bool = false) -> Bool {
         guard !pendingPlaylistIdentities.isEmpty || !pendingHistoryIdentities.isEmpty else { return false }
 
         var changed = false
@@ -14603,18 +10987,10 @@ extension MusicLibrary {
     }
     #endif
 
-    /// Scan/backfill can publish several library snapshots a second. Resolving
-    /// CloudKit identities after every publication repeatedly rebuilds a large
-    /// lookup on the main actor. Resolve once after the mutation burst settles;
-    /// the pending entries are durable, so this changes latency rather than
-    /// correctness.
     func schedulePendingIdentityFlush(after delay: Duration = .seconds(8)) {
         schedulePlaylistPendingResolution()
         scheduleCarriedMarksResolution()
         guard !pendingPlaylistIdentities.isEmpty || !pendingHistoryIdentities.isEmpty else { return }
-        // iOS 前台不做整库的模糊匹配(见 `suspendPendingIdentityResolution`),但歌曲 id 对得上的照样
-        // 点亮:同一个音乐源在各设备上算出的歌曲 id 一样,别的设备的「我喜欢」、歌单、最近播放
-        // 先于本机扫描到达时靠的就是这一步。每条只查一次表,不扫整库;以前要等切到后台才点亮。
         let exactIDOnly = !allowsPendingIdentityFlush
         pendingIdentityFlushTask?.cancel()
         pendingIdentityFlushTask = Task { @MainActor [weak self, timer = BackgroundMaintenanceTimer(delay: delay)] in
@@ -14624,29 +11000,20 @@ extension MusicLibrary {
                 self.schedulePendingIdentityFlush(after: .seconds(10))
                 return
             }
-            // 歌曲模型不在内存里:匹配要整库的表,只在还有待认领的身份时拿占用把模型装回来。
-            // DL5:候选先问曲库目录,答得了就不装;要装而计时挂起之后才到点时过一会儿再判(`MusicLibrary+LaunchMaintenance`)。
-            var hold: SongModelHold?
-            if !self.isReady, self.songModelLoadsOnDemand {
-                guard self.hasPendingIdentityResolution else { return }
-                hold = await self.flushPendingIdentitiesOutsideTheModel(
-                    exactIDOnly: exactIDOnly && !self.allowsPendingIdentityFlush, timer: timer,
-                    identities: { self.pendingHistoryIdentities.map(\.identity) + self.pendingPlaylistIdentities.values.joined().map(\.identity) },
-                    flush: { if self.flushPendingIdentities(exactIDOnly: $0) { self.persistSnapshot() } },
-                    reschedule: { if self.allowsPendingIdentityFlush { self.schedulePendingIdentityFlush(after: $0) } }
-                )
-                guard hold != nil else { return }
-            }
-            defer { hold?.end() }
-            if self.flushPendingIdentities(exactIDOnly: exactIDOnly && !self.allowsPendingIdentityFlush) {
-                self.persistSnapshot()
-            }
+            guard self.hasPendingIdentityResolution else { return }
+            await self.flushPendingIdentitiesOutsideTheModel(
+                exactIDOnly: exactIDOnly && !self.allowsPendingIdentityFlush,
+                timer: timer,
+                identities: {
+                    self.pendingHistoryIdentities.map(\.identity)
+                        + self.pendingPlaylistIdentities.values.joined().map(\.identity)
+                },
+                flush: { if self.flushPendingIdentities(exactIDOnly: $0) { self.persistSnapshot() } },
+                reschedule: { if self.allowsPendingIdentityFlush { self.schedulePendingIdentityFlush(after: $0) } }
+            )
         }
     }
 
-    /// Pending CloudKit identities are opportunistic reconciliation. Keep its
-    /// whole-library lookup out of the interactive iOS foreground, including
-    /// the delayed launch window that previously fired several seconds later.
     func suspendPendingIdentityResolution() {
         allowsPendingIdentityFlush = false
         pendingIdentityFlushTask?.cancel()
@@ -14839,7 +11206,7 @@ extension MusicLibrary {
         return renames
     }
 
-    private func reportCollectionRenames(
+    func reportCollectionRenames(
         pairs: [(previous: Song, updated: Song)],
         originalSongs: [Song]
     ) {
@@ -14865,740 +11232,101 @@ extension MusicLibrary {
     }
 
     func replaceSong(_ updatedSong: Song, choosingCover selectedCover: String? = nil) {
-        // S2: 与 `replaceSongs` 一致地排队。空库上 `validatedSongIndex` 返回 nil,
-        // 不排队的话标签编辑 / 歌词回写 / 播放时长纠正会被直接丢掉。
         if let lookup = rowWritesWithoutTheModel,
-           replaceSongsWithoutTheModel([updatedSong], choosingCover: selectedCover, entry: .single, lookup: lookup) { return }
-        if queuingRowEdits(for: [updatedSong], replay: { [weak self] merged in
-            if let row = merged.first { self?.replaceSong(row, choosingCover: selectedCover) }
+           replaceSongsWithoutTheModel([updatedSong], choosingCover: selectedCover, entry: .single, lookup: lookup) {
+            return
+        }
+        var staged = updatedSong
+        if let selectedCover { staged.coverArtFileName = selectedCover }
+        if queuingRowEdits(for: [staged], replay: { [weak self] rows in
+            if let first = rows.first { self?.replaceSong(first) }
         }) { return }
-        if deferringUntilReady({ [weak self] in self?.replaceSong(updatedSong, choosingCover: selectedCover) }) { return }
-        let playlistCleanupWasVerified = playlistCleanupIsVerified
-        // 整行替换必须排在已入队的旁挂资源补丁之后, 否则窗口内的补丁会把
-        // 这次替换里的封面/歌词/MV 指针盖回旧值; 反过来, 调用方拿到的整行
-        // 往往读自补丁入队之前, 所以 flush 之后还要把补丁叠回这一行。
-        let updatedSong = flushPendingAssetReferencePatches(
-            overlaying: [updatedSong]
-        ).first ?? updatedSong
-        // 这里不留整库数组的局部引用: 下面的就地发布要求缓冲只有库自己持有。
-        let indexWasConsistent = songIndexByID[updatedSong.id].map {
-            songsReference.value.indices.contains($0) && songsReference.value[$0].id == updatedSong.id
-        } ?? false
-        guard let index = validatedSongIndex(for: updatedSong.id, in: songs) else { return }
-        let previousSong = songsReference.value[index]
-        let oldCoverRef = previousSong.coverArtFileName
-        var s = updatedSong
-        // 用户刚选的封面晚于排队的旁挂引用。歌词和 MV 仍取各自的最新补丁。
-        if let selectedCover { s.coverArtFileName = selectedCover }
-        let keepsGrouping = Self.sharesGroupingInputs(previousSong, s)
-        if keepsGrouping {
-            // A duration correction at playback start or a technical refresh:
-            // nothing that decides grouping changed, so the stored IDs stand.
-            // Judging the row against its folder means walking the whole
-            // library, on the main actor, at every such update.
-            s.albumID = previousSong.albumID
-            s.artistID = previousSong.artistID
-        } else {
-            // 标签编辑要按它将要落在的那个目录来判专辑归属, 否则改完一首歌
-            // 它会先从合并后的专辑里弹出去, 等下一次整库重建才回来。
-            let inferred = MusicLibrary.inferredAlbumArtists(
-                for: [s],
-                among: songs,
-                folders: albumArtistFolders,
-                configuration: artistNameConfiguration
-            )
-            MusicLibrary.fillDerivedIDs(
-                &s,
-                configuration: artistNameConfiguration,
-                inferredAlbumArtist: inferred[s.id]
-            )
-        }
-        applyAutomaticArtistArtwork(to: &s)
-        // 单行改动 (播放开始纠正时长、标签编辑、单曲刮削) 此前也要在主 actor
-        // 上重算整库的可见查找表, 而 250ms 后的异步派生重建又会把同一份结果
-        // 再算一遍。ID / 源 / 可见性不变时走 O(改动行) 补丁, 其余情况仍旧
-        // 退回整库重建。专辑 / 歌手 ID 沿用时不可能是改名, 连整库数组也不必
-        // 先复制一份。
-        if !(keepsGrouping && publishStableReplacementsInPlace([(index, s)])) {
-            let currentSongs = songs
-            var nextSongs = currentSongs
-            nextSongs[index] = s
-            if !publishStableMembershipReplacements(
-                originalSongs: currentSongs,
-                nextSongs: nextSongs,
-                appliedIDs: [s.id],
-                idToIndex: songIndexByID
-            ) {
-                songs = nextSongs
-                rebuildVisibleCache()
+        if deferringUntilReady({ [weak self] in
+            self?.replaceSong(updatedSong, choosingCover: selectedCover)
+        }) { return }
+        if let catalogHost, hasAuthoritativeCatalog {
+            _ = catalogHost.flushAuthoritativeWritesSync()
+            if let lookup = lookupOutsideTheModel {
+                _ = replaceSongsWithoutTheModel([updatedSong], choosingCover: selectedCover, entry: .single, lookup: lookup)
             }
-            reportCollectionRenames(pairs: [(previousSong, s)], originalSongs: currentSongs)
-        }
-        lastReplacedSong = s
-        lastReplacedSongIDs = [s.id]
-        if previousSong.sourceID != s.sourceID
-            || previousSong.isPlayable != s.isPlayable {
-            songListSnapshotInvalidationRevision &+= 1
-        }
-        songReplacementToken = UUID()
-        if oldCoverRef != s.coverArtFileName {
-            postArtworkInvalidation(songID: s.id, oldRef: oldCoverRef, newRef: s.coverArtFileName)
-            bumpArtworkLookupRevisionIfPreferred(songIDs: [s.id])
-        }
-        invalidateSearchCaches()
-        requestLibraryIndexMaintenance(
-            .immediate,
-            rebuildDerivedCollections: LibraryIndexMaintenancePolicy
-                .derivedCollectionsChanged(from: previousSong, to: s)
-        )
-        persistSongChanges(upserts: [s])
-        if indexWasConsistent { carryPlaylistCleanupVerification(playlistCleanupWasVerified) }
-        cleanPlaylistEntries()
-        cleanPlaybackHistoryEntries()
-        schedulePendingIdentityFlush()
-        if previousSong.userMetadataEditedAt != s.userMetadataEditedAt {
-            userMetadataEditHandler?([(previousSong, s)])
         }
     }
 
-    /// Same text in every field that album/artist grouping and text repair
-    /// read, so the derived IDs of the previous row still apply.
     nonisolated static func sharesGroupingInputs(_ previous: Song, _ updated: Song) -> Bool {
-        previous.id == updated.id
+        let sameIdentity = previous.id == updated.id
             && previous.sourceID == updated.sourceID
             && previous.filePath == updated.filePath
             && previous.title == updated.title
-            && previous.albumTitle == updated.albumTitle
+        guard sameIdentity else { return false }
+        let sameNames = previous.albumTitle == updated.albumTitle
             && previous.artistName == updated.artistName
             && previous.albumArtistName == updated.albumArtistName
             && previous.sourceArtistNames == updated.sourceArtistNames
-            && previous.cueSheetPath == updated.cueSheetPath
+        guard sameNames else { return false }
+        let sameMeta = previous.cueSheetPath == updated.cueSheetPath
             && previous.userMetadataEditedAt == updated.userMetadataEditedAt
-            // Rows from before derived IDs existed still go the full way.
+        return sameMeta
             && previous.artistID != nil
             && (previous.albumID != nil || previous.albumTitle == nil)
     }
 
-    /// Batch counterpart to `replaceSong`. Used by `MetadataBackfillService`
-    /// to apply many metadata fills at once — running rebuildIndex /
-    /// persistSnapshot once per batch instead of per song keeps the UI
-    /// responsive when the backfill worker is at full speed (otherwise
-    /// the artists/albums grouping is recomputed dozens of times a second).
     func replaceSongs(
         _ updatedSongs: [Song],
-        maintenance: LibraryMaintenanceDisposition = .immediate
+        maintenance: LibraryMaintenanceDisposition = .deferred
     ) {
         guard !updatedSongs.isEmpty else { return }
         if let lookup = rowWritesWithoutTheModel,
-           replaceSongsWithoutTheModel(updatedSongs, choosingCover: nil, entry: .batch(maintenance), lookup: lookup) { return }
-        if queuingRowEdits(for: updatedSongs, replay: { [weak self] merged in
-            self?.replaceSongs(merged, maintenance: maintenance)
+           replaceSongsWithoutTheModel(updatedSongs, choosingCover: nil, entry: .batch(maintenance), lookup: lookup) {
+            return
+        }
+        if queuingRowEdits(for: updatedSongs, replay: { [weak self] rows in
+            self?.replaceSongs(rows, maintenance: maintenance)
         }) { return }
         if deferringUntilReady({ [weak self] in
             self?.replaceSongs(updatedSongs, maintenance: maintenance)
         }) { return }
-        // 整批只改内容、ID 不变(窗口内的补丁也一样), 开头成立的成员核对到清理时仍成立。
-        let playlistCleanupWasVerified = playlistCleanupIsVerified
-        // 与 `replaceSong` 同一个约定: 先取出窗口内的补丁, flush 之后叠回整行。
-        let updatedSongs = flushPendingAssetReferencePatches(overlaying: updatedSongs)
-        let originalSongs = songs
-        var nextSongs = originalSongs
-        var idToIndex = songIndexByID
-        // 与 `replaceSong` 同一个理由: 整批一起判目录兄弟, 免得刚改完的行
-        // 短暂地掉出已经合并好的专辑。只有分组输入真的变了的行需要判:
-        // 清封面、补时长这类批次不必在主 actor 上把整个曲库按目录过一遍。
-        let regrouped = updatedSongs.filter { updated in
-            guard let index = idToIndex[updated.id],
-                  originalSongs.indices.contains(index),
-                  originalSongs[index].id == updated.id else { return true }
-            return !Self.sharesGroupingInputs(originalSongs[index], updated)
-        }
-        let inferred = regrouped.isEmpty ? [:] : MusicLibrary.inferredAlbumArtists(
-            for: regrouped,
-            among: originalSongs,
-            folders: albumArtistFolders,
-            configuration: artistNameConfiguration
-        )
-
-        var lastApplied: Song?
-        var appliedIDs: Set<String> = []
-        var missedIDs: [String] = []
-        var artworkChanges: [(songID: String, oldRef: String?, newRef: String?)] = []
-        var derivedCollectionsChanged = false
-        var songListSnapshotChanged = false
-        var repairedIndexLookup = false
-        var renamePairs: [(previous: Song, updated: Song)] = []
-        var editTransitions: [(previous: Song, updated: Song)] = []
-        let derivedIDMemo = DerivedIDMemo()
-        for updated in updatedSongs {
-            var index = idToIndex[updated.id]
-            if index.map({
-                !nextSongs.indices.contains($0) || nextSongs[$0].id != updated.id
-            }) ?? true {
-                if !repairedIndexLookup {
-                    idToIndex = Self.makeSongIndex(nextSongs)
-                    repairedIndexLookup = true
-                }
-                index = idToIndex[updated.id]
+        if let catalogHost, hasAuthoritativeCatalog {
+            _ = catalogHost.flushAuthoritativeWritesSync()
+            if let lookup = lookupOutsideTheModel {
+                _ = replaceSongsWithoutTheModel(updatedSongs, choosingCover: nil, entry: .batch(maintenance), lookup: lookup)
             }
-            guard let index,
-                  nextSongs.indices.contains(index),
-                  nextSongs[index].id == updated.id else {
-                missedIDs.append(updated.id)
-                continue
-            }
-            let previousSong = nextSongs[index]
-            let oldCoverRef = previousSong.coverArtFileName
-            var s = updated
-            if Self.sharesGroupingInputs(previousSong, s) {
-                s.albumID = previousSong.albumID
-                s.artistID = previousSong.artistID
-            } else {
-                MusicLibrary.fillDerivedIDs(
-                    &s,
-                    configuration: artistNameConfiguration,
-                    inferredAlbumArtist: inferred[s.id],
-                    memo: derivedIDMemo
-                )
-            }
-            applyAutomaticArtistArtwork(to: &s)
-            if LibraryIndexMaintenancePolicy.derivedCollectionsChanged(
-                from: previousSong,
-                to: s
-            ) {
-                derivedCollectionsChanged = true
-            }
-            if previousSong.sourceID != s.sourceID
-                || previousSong.isPlayable != s.isPlayable {
-                songListSnapshotChanged = true
-            }
-            if previousSong.albumID != s.albumID || previousSong.artistID != s.artistID {
-                renamePairs.append((previousSong, s))
-            }
-            if previousSong.userMetadataEditedAt != s.userMetadataEditedAt {
-                editTransitions.append((previousSong, s))
-            }
-            nextSongs[index] = s
-            lastApplied = s
-            appliedIDs.insert(s.id)
-            if oldCoverRef != s.coverArtFileName {
-                artworkChanges.append((s.id, oldCoverRef, s.coverArtFileName))
-            }
-        }
-        if repairedIndexLookup {
-            songIndexByID = idToIndex
-        }
-        plog("📚 replaceSongs: requested=\(updatedSongs.count) applied=\(appliedIDs.count) missed=\(missedIDs.count) librarySongs=\(nextSongs.count) missedSampleID=\(missedIDs.first ?? "-") sampleLibID=\(nextSongs.first?.id ?? "-")")
-        guard let lastApplied else { return }
-        // Metadata backfill and scraper batches retain the same IDs, order,
-        // source and visibility. Patch that common path in O(changed rows)
-        // instead of rebuilding five full-library lookup collections on the
-        // main actor every flush. The debounced background index rebuild below
-        // refreshes source-group caches and album/artist aggregates.
-        if !publishStableMembershipReplacements(
-            originalSongs: originalSongs,
-            nextSongs: nextSongs,
-            appliedIDs: appliedIDs,
-            idToIndex: idToIndex
-        ) {
-            songs = nextSongs
-            rebuildVisibleCache()
-        }
-        reportCollectionRenames(pairs: renamePairs, originalSongs: originalSongs)
-        lastReplacedSong = lastApplied
-        lastReplacedSongIDs = appliedIDs
-        if songListSnapshotChanged {
-            songListSnapshotInvalidationRevision &+= 1
-        }
-        songReplacementToken = UUID()
-        if !artworkChanges.isEmpty {
-            let notice = ArtworkInvalidationNotice(artworkChanges)
-            postArtworkInvalidations(notice)
-            bumpArtworkLookupRevisionIfPreferred(songIDs: notice.batch.songIDs)
-        }
-        invalidateSearchCaches()
-        requestLibraryIndexMaintenance(
-            maintenance,
-            rebuildDerivedCollections: derivedCollectionsChanged
-        )
-        persistSongChanges(
-            upserts: appliedIDs.compactMap { idToIndex[$0].map { nextSongs[$0] } }
-        )
-        if !repairedIndexLookup { carryPlaylistCleanupVerification(playlistCleanupWasVerified) }
-        cleanPlaylistEntries()
-        cleanPlaybackHistoryEntries()
-        schedulePendingIdentityFlush()
-        if !editTransitions.isEmpty {
-            userMetadataEditHandler?(editTransitions)
         }
     }
 
-    private struct StableMetadataReplacementRequest: Sendable {
-        let songMutationGeneration: UInt64
-        let visibleCacheGeneration: UInt64
-        let automaticArtworkCatalogRevision: UInt64
-        let updatedSongs: [Song]
-        let originalSongs: [Song]
-        let visibleSongs: [Song]
-        let songIndexByID: [String: Int]
-        let visibleSongIndexByID: [String: Int]
-        let disabledSourceIDs: Set<String>
-        let artistNameConfiguration: ArtistNameConfiguration
-        let automaticArtworkCatalogsBySource: [String: SourceArtistArtworkCatalog]
-    }
-
-    private struct StableVisibleSongReplacement: Sendable {
-        let index: Int
-        let song: Song
-    }
-
-    private struct StableArtworkReplacement: Sendable {
-        let songID: String
-        let oldReference: String?
-        let newReference: String?
-    }
-
-    private struct PreparedStableMetadataReplacements: Sendable {
-        let nextSongs: [Song]
-        let nextVisibleSongs: [Song]
-        let idToIndex: [String: Int]
-        let repairedIndexLookup: Bool
-        let lastApplied: Song
-        let appliedIDs: Set<String>
-        let appliedSongs: [Song]
-        let missedIDs: [String]
-        let visibleUpdates: [StableVisibleSongReplacement]
-        let artworkInvalidation: ArtworkInvalidationNotice?
-        let derivedCollectionsChanged: Bool
-        let songListSnapshotChanged: Bool
-    }
-
-    /// Metadata backfill retains song IDs, order, source membership, and
-    /// visibility. Prepare its copy-on-write array snapshots on a utility
-    /// executor so publishing the batch on the main actor is only a pointer
-    /// swap plus O(changed rows) lookup patches.
     func replaceSongsPreparedOffMain(
         _ updatedSongs: [Song],
         maintenance: LibraryMaintenanceDisposition = .deferred
     ) async {
         guard !updatedSongs.isEmpty else { return }
-        // 模型不在内存里: 按 id 读出行直接写(分组输入变了的照这个入口逐首口径算, S7b), 写不了交给同步入口(它排队)。
-        if let lookup = rowWritesWithoutTheModel { return await replacingSongsPreparedOffMainWithoutTheModel(updatedSongs, maintenance: maintenance, lookup: lookup) }
-        // S2: 异步入口排队它的同步回退路径。
-        if deferringUntilReady({ [weak self] in
-            self?.replaceSongs(updatedSongs, maintenance: maintenance)
-        }) { return }
-        // 先落地补丁再快照: 离主线程准备的整行替换必须看到窗口内的补丁, 并且
-        // 补丁写过的字段要叠回这一批整行, 否则更早的读取会把它们盖回去。
-        var updatedSongs = flushPendingAssetReferencePatches(overlaying: updatedSongs)
-
-        // A source toggle or another song mutation can land while preparation
-        // is suspended. Rebase once on the newest immutable snapshots before
-        // falling back to the general synchronous path.
-        for _ in 0..<2 {
-            // New scan rows can precede their background visible-index publication.
-            // Only wait for those rows; ordinary backfill must retain deferred
-            // grouping instead of forcing a full rebuild before every batch.
-            let unpublishedRows = updatedSongs.compactMap { indexedLibrarySong($0.id) }.filter { song in
-                guard !disabledSourceIDs.contains(song.sourceID) else { return false }
-                guard let index = visibleSongIndexByID[song.id],
-                      visibleSongs.indices.contains(index) else { return true }
-                return visibleSongs[index].id != song.id
+        let originals: [String: Song]? = lookupOutsideTheModel.flatMap { lookup in
+            guard let fetched = try? lookup.songs(ids: updatedSongs.map(\.id)) else { return nil }
+            var map: [String: Song] = [:]
+            for (song, current) in zip(updatedSongs, fetched) {
+                if let current { map[song.id] = current }
             }
-            if !unpublishedRows.isEmpty {
-                let originals = Dictionary(updatedSongs.compactMap { incoming in
-                    indexedLibrarySong(incoming.id).map { (incoming.id, $0) }
-                }, uniquingKeysWith: { _, latest in latest })
-                await waitForPendingIndex()
-                updatedSongs = updatedSongs.map { incoming in
-                    guard let original = originals[incoming.id],
-                          let current = indexedLibrarySong(incoming.id) else { return incoming }
-                    var rebased = incoming
-                    if current.coverArtFileName != original.coverArtFileName {
-                        rebased.coverArtFileName = current.coverArtFileName
-                    }
-                    if current.lyricsFileName != original.lyricsFileName {
-                        rebased.lyricsFileName = current.lyricsFileName
-                    }
-                    if current.referencedMusicVideoPath != original.referencedMusicVideoPath { rebased.mvPath = current.referencedMusicVideoPath }
-                    return rebased
-                }
-                updatedSongs = flushPendingAssetReferencePatches(overlaying: updatedSongs)
+            return map
+        }
+        if let preparationDelay = stableMetadataPreparationDelayForTesting {
+            try? await Task.sleep(for: preparationDelay)
+        }
+        await waitForSourceRemoval()
+        var rebasedSongs = flushPendingAssetReferencePatches(overlaying: updatedSongs)
+        if let originals, let lookup = lookupOutsideTheModel,
+           let latest = try? lookup.songs(ids: rebasedSongs.map(\.id)) {
+            rebasedSongs = zip(rebasedSongs, latest).map { incoming, current in
+                guard let original = originals[incoming.id], let current else { return incoming }
+                var rebased = incoming
+                if current.coverArtFileName != original.coverArtFileName { rebased.coverArtFileName = current.coverArtFileName }
+                if current.lyricsFileName != original.lyricsFileName { rebased.lyricsFileName = current.lyricsFileName }
+                if current.referencedMusicVideoPath != original.referencedMusicVideoPath { rebased.mvPath = current.referencedMusicVideoPath }
+                return rebased
             }
-            let request = StableMetadataReplacementRequest(
-                songMutationGeneration: songMutationGeneration,
-                visibleCacheGeneration: visibleCacheGeneration,
-                automaticArtworkCatalogRevision: automaticArtistArtworkCatalogRevision,
-                updatedSongs: updatedSongs,
-                originalSongs: songs,
-                visibleSongs: visibleSongs,
-                songIndexByID: songIndexByID,
-                visibleSongIndexByID: visibleSongIndexByID,
-                disabledSourceIDs: disabledSourceIDs,
-                artistNameConfiguration: artistNameConfiguration,
-                automaticArtworkCatalogsBySource: automaticArtistArtworkCatalogsBySource
-            )
-            let preparationDelay = stableMetadataPreparationDelayForTesting
-            let prepared = await Task.detached(priority: .utility) {
-                if let preparationDelay { try? await Task.sleep(for: preparationDelay) }
-                return Self.prepareStableMetadataReplacements(request)
-            }.value
-
-            await waitForSourceRemoval()
-            // visibleCacheGeneration 覆盖 songs 不变但可见缓存已被重新发布的
-            // 情况 (异步派生重建落地 / 稳定成员替换), 否则这份补丁会把更新的
-            // visibleSongs 换回旧数组, 而 visibleSongIndexByID 仍指向新数组。
-            guard songMutationGeneration == request.songMutationGeneration,
-                  visibleCacheGeneration == request.visibleCacheGeneration,
-                  automaticArtistArtworkCatalogRevision == request.automaticArtworkCatalogRevision,
-                  disabledSourceIDs == request.disabledSourceIDs,
-                  artistNameConfiguration == request.artistNameConfiguration else {
-                // Reference patches that landed while the full rows were being
-                // prepared are newer than those rows and must survive the retry.
-                updatedSongs = updatedSongs.map { incoming in
-                    guard let index = request.songIndexByID[incoming.id],
-                          request.originalSongs.indices.contains(index),
-                          let current = indexedLibrarySong(incoming.id) else { return incoming }
-                    let original = request.originalSongs[index]
-                    var rebased = incoming
-                    if current.coverArtFileName != original.coverArtFileName {
-                        rebased.coverArtFileName = current.coverArtFileName
-                    }
-                    if current.lyricsFileName != original.lyricsFileName {
-                        rebased.lyricsFileName = current.lyricsFileName
-                    }
-                    if current.referencedMusicVideoPath != original.referencedMusicVideoPath { rebased.mvPath = current.referencedMusicVideoPath }
-                    return rebased
-                }
-                continue
-            }
-            guard let prepared, !visibleUpdatesContainMusicSplitChange(
-                prepared.visibleUpdates.map { (visibleSongsLookupReference.value[$0.index], $0.song) }
-            ) else {
-                replaceSongs(updatedSongs, maintenance: maintenance)
-                return
-            }
-            applyPreparedStableMetadataReplacements(prepared, maintenance: maintenance)
+        }
+        if let lookup = rowWritesWithoutTheModel {
+            await replacingSongsPreparedOffMainWithoutTheModel(rebasedSongs, maintenance: maintenance, lookup: lookup)
             return
         }
-
-        replaceSongs(updatedSongs, maintenance: maintenance)
-    }
-
-    private nonisolated static func prepareStableMetadataReplacements(
-        _ request: StableMetadataReplacementRequest
-    ) -> PreparedStableMetadataReplacements? {
-        var nextSongs = request.originalSongs
-        var idToIndex = request.songIndexByID
-        var repairedIndexLookup = false
-        var lastApplied: Song?
-        var appliedIDs: Set<String> = []
-        var missedIDs: [String] = []
-        var artworkChanges: [StableArtworkReplacement] = []
-        var derivedCollectionsChanged = false
-        var songListSnapshotChanged = false
-
-        let derivedIDMemo = DerivedIDMemo()
-        for updated in request.updatedSongs {
-            var index = idToIndex[updated.id]
-            if index.map({
-                !nextSongs.indices.contains($0) || nextSongs[$0].id != updated.id
-            }) ?? true {
-                if !repairedIndexLookup {
-                    idToIndex = makeSongIndex(nextSongs)
-                    repairedIndexLookup = true
-                }
-                index = idToIndex[updated.id]
-            }
-            guard let index,
-                  nextSongs.indices.contains(index),
-                  nextSongs[index].id == updated.id else {
-                missedIDs.append(updated.id)
-                continue
-            }
-
-            let previousSong = nextSongs[index]
-            let oldCoverReference = previousSong.coverArtFileName
-            var song = updated
-            if sharesGroupingInputs(previousSong, song) {
-                // 只补了时长、码率、封面这类字段: 沿用整库重建纠正过的 ID,
-                // 逐首口径重算会把它们算回去, 再引来一次整库重建。
-                song.albumID = previousSong.albumID
-                song.artistID = previousSong.artistID
-            } else {
-                // 离主 actor 的稳定替换同样走逐首口径, 由整库重建的
-                // `albumIDCorrections` 纠正。
-                fillDerivedIDs(&song, configuration: request.artistNameConfiguration, memo: derivedIDMemo)
-            }
-            applyAutomaticArtistArtwork(
-                to: &song,
-                catalogsBySource: request.automaticArtworkCatalogsBySource,
-                artistNameConfiguration: request.artistNameConfiguration
-            )
-            if LibraryIndexMaintenancePolicy.derivedCollectionsChanged(
-                from: previousSong,
-                to: song
-            ) {
-                derivedCollectionsChanged = true
-            }
-            if previousSong.sourceID != song.sourceID
-                || previousSong.isPlayable != song.isPlayable {
-                songListSnapshotChanged = true
-            }
-            nextSongs[index] = song
-            lastApplied = song
-            appliedIDs.insert(song.id)
-            if oldCoverReference != song.coverArtFileName {
-                artworkChanges.append(
-                    StableArtworkReplacement(
-                        songID: song.id,
-                        oldReference: oldCoverReference,
-                        newReference: song.coverArtFileName
-                    )
-                )
-            }
-        }
-
-        guard let lastApplied else { return nil }
-        // 没有停用的源时可见数组就是整库数组本身: 补完一份直接共用,
-        // 不再为可见集另拷一份整库。
-        let visibleSharesSongs = sharesStorage(request.visibleSongs, request.originalSongs)
-        var nextVisibleSongs = visibleSharesSongs ? [] : request.visibleSongs
-        var visibleUpdates: [StableVisibleSongReplacement] = []
-        visibleUpdates.reserveCapacity(appliedIDs.count)
-        for id in appliedIDs {
-            guard let songIndex = idToIndex[id],
-                  request.originalSongs.indices.contains(songIndex),
-                  nextSongs.indices.contains(songIndex) else {
-                return nil
-            }
-            let oldSong = request.originalSongs[songIndex]
-            let newSong = nextSongs[songIndex]
-            guard oldSong.id == newSong.id,
-                  oldSong.sourceID == newSong.sourceID else {
-                return nil
-            }
-
-            let isVisible = !request.disabledSourceIDs.contains(newSong.sourceID)
-            if isVisible {
-                guard let visibleIndex = request.visibleSongIndexByID[id],
-                      request.visibleSongs.indices.contains(visibleIndex),
-                      request.visibleSongs[visibleIndex].id == id else {
-                    return nil
-                }
-                if !visibleSharesSongs { nextVisibleSongs[visibleIndex] = newSong }
-                visibleUpdates.append(
-                    StableVisibleSongReplacement(index: visibleIndex, song: newSong)
-                )
-            } else if request.visibleSongIndexByID[id] != nil {
-                return nil
-            }
-        }
-
-        if visibleSharesSongs { nextVisibleSongs = nextSongs }
-
-        let appliedSongs = appliedIDs.compactMap { id in
-            idToIndex[id].map { nextSongs[$0] }
-        }
-        return PreparedStableMetadataReplacements(
-            nextSongs: nextSongs,
-            nextVisibleSongs: nextVisibleSongs,
-            idToIndex: idToIndex,
-            repairedIndexLookup: repairedIndexLookup,
-            lastApplied: lastApplied,
-            appliedIDs: appliedIDs,
-            appliedSongs: appliedSongs,
-            missedIDs: missedIDs,
-            visibleUpdates: visibleUpdates,
-            artworkInvalidation: artworkChanges.isEmpty ? nil : ArtworkInvalidationNotice(
-                artworkChanges.map { ($0.songID, $0.oldReference, $0.newReference) }
-            ),
-            derivedCollectionsChanged: derivedCollectionsChanged,
-            songListSnapshotChanged: songListSnapshotChanged
-        )
-    }
-
-    private func applyPreparedStableMetadataReplacements(
-        _ prepared: PreparedStableMetadataReplacements,
-        maintenance: LibraryMaintenanceDisposition
-    ) {
-        let playlistCleanupWasVerified = playlistCleanupIsVerified && !prepared.repairedIndexLookup
-        if prepared.repairedIndexLookup {
-            songIndexByID = prepared.idToIndex
-        }
-        plog("📚 replaceSongsPreparedOffMain: requested=\(prepared.appliedIDs.count + prepared.missedIDs.count) applied=\(prepared.appliedIDs.count) missed=\(prepared.missedIDs.count) librarySongs=\(prepared.nextSongs.count) missedSampleID=\(prepared.missedIDs.first ?? "-") sampleLibID=\(prepared.nextSongs.first?.id ?? "-")")
-
-        let musicUpdates = prepared.visibleUpdates.map { (visibleSongsLookupReference.value[$0.index], $0.song) }
-        for (previous, updated) in musicUpdates {
-            patchReleaseCategories(previous: previous, updated: updated)
-        }
-        songs = prepared.nextSongs
-        visibleSongs = prepared.nextVisibleSongs
-        patchMusicSongsAfterVisibleUpdates(musicUpdates, notifiesWhenShared: false)
-        carryPlaylistCleanupVerification(playlistCleanupWasVerified)
-        patchSourceAssetReferences(
-            songIDs: prepared.visibleUpdates.map(\.song.id),
-            invalidatesSort: prepared.songListSnapshotChanged
-        )
-
-        lastReplacedSong = prepared.lastApplied
-        lastReplacedSongIDs = prepared.appliedIDs
-        if prepared.songListSnapshotChanged {
-            songListSnapshotInvalidationRevision &+= 1
-        }
-        songReplacementToken = UUID()
-        if let notice = prepared.artworkInvalidation {
-            postArtworkInvalidations(notice)
-            bumpArtworkLookupRevisionIfPreferred(songIDs: notice.batch.songIDs)
-        }
-        invalidateSearchCaches()
-        requestLibraryIndexMaintenance(
-            maintenance,
-            rebuildDerivedCollections: prepared.derivedCollectionsChanged
-        )
-        // IDs and membership are guaranteed stable, so playlist/history cleanup
-        // cannot remove anything here. Pending identity resolution may still
-        // benefit from newly filled title/artist metadata.
-        schedulePendingIdentityFlush()
-        persistSongChanges(upserts: prepared.appliedSongs)
-    }
-
-    private func validatedSongIndex(for id: String, in snapshot: [Song]) -> Int? {
-        if let index = songIndexByID[id],
-           snapshot.indices.contains(index),
-           snapshot[index].id == id {
-            return index
-        }
-
-        songIndexByID = Self.makeSongIndex(snapshot)
-        guard let index = songIndexByID[id],
-              snapshot.indices.contains(index),
-              snapshot[index].id == id else {
-            return nil
-        }
-        return index
-    }
-
-    private func publishStableMembershipReplacements(
-        originalSongs: [Song],
-        nextSongs: [Song],
-        appliedIDs: Set<String>,
-        idToIndex: [String: Int]
-    ) -> Bool {
-        guard originalSongs.count == nextSongs.count else { return false }
-
-        var visibleUpdates: [(visibleIndex: Int, song: Song)] = []
-        visibleUpdates.reserveCapacity(appliedIDs.count)
-        for id in appliedIDs {
-            guard let songIndex = idToIndex[id],
-                  originalSongs.indices.contains(songIndex),
-                  nextSongs.indices.contains(songIndex) else {
-                return false
-            }
-            let oldSong = originalSongs[songIndex]
-            let newSong = nextSongs[songIndex]
-            guard oldSong.id == newSong.id,
-                  oldSong.sourceID == newSong.sourceID else {
-                return false
-            }
-
-            let isVisible = !disabledSourceIDs.contains(newSong.sourceID)
-            if isVisible {
-                guard let visibleIndex = visibleSongIndexByID[id],
-                      visibleSongs.indices.contains(visibleIndex) else {
-                    return false
-                }
-                visibleUpdates.append((visibleIndex, newSong))
-            } else if visibleSongIndexByID[id] != nil {
-                return false
-            }
-        }
-
-        // One observable array publication per batch. Without disabled
-        // sources the visible array is the library array itself, so the
-        // patched copy is shared instead of copying the library twice.
-        let musicUpdates = visibleUpdates.map { (visibleSongsLookupReference.value[$0.visibleIndex], $0.song) }
-        if visibleUpdatesContainMusicSplitChange(musicUpdates) { return false }
-        let nextVisibleSongs: [Song]
-        if sharesStorage(visibleSongs, originalSongs) {
-            nextVisibleSongs = nextSongs
-        } else {
-            var patched = visibleSongs
-            for update in visibleUpdates {
-                patched[update.visibleIndex] = update.song
-            }
-            nextVisibleSongs = patched
-        }
-        for (previous, updated) in musicUpdates {
-            patchReleaseCategories(previous: previous, updated: updated)
-        }
-        songs = nextSongs
-        visibleSongs = nextVisibleSongs
-        patchMusicSongsAfterVisibleUpdates(musicUpdates, notifiesWhenShared: !appliedIDs.contains { id in
-            guard let index = idToIndex[id] else { return false }
-            return LibraryIndexMaintenancePolicy.derivedCollectionsChanged(from: originalSongs[index], to: nextSongs[index])
-        })
-        patchSourceAssetReferences(
-            songIDs: visibleUpdates.map(\.song.id),
-            invalidatesSort: appliedIDs.contains { id in
-                guard let index = idToIndex[id] else { return false }
-                return originalSongs[index].isPlayable != nextSongs[index].isPlayable
-            }
-        )
-        return true
-    }
-
-    /// `publishStableMembershipReplacements` 的就地版: 调用方只交改动行
-    /// (下标 + 新行), 不必先复制整库。判定与发布和原版一致; 判定不过时
-    /// 什么都没动, 返回 false 让调用方退回原路。
-    private func publishStableReplacementsInPlace(_ replacements: [(index: Int, song: Song)]) -> Bool {
-        var visibleUpdates: [(visibleIndex: Int, song: Song)] = []
-        visibleUpdates.reserveCapacity(replacements.count)
-        var playabilityChanged = false
-        for replacement in replacements {
-            guard songsReference.value.indices.contains(replacement.index) else { return false }
-            let oldSong = songsReference.value[replacement.index]
-            let newSong = replacement.song
-            guard oldSong.id == newSong.id,
-                  oldSong.sourceID == newSong.sourceID else {
-                return false
-            }
-            if oldSong.isPlayable != newSong.isPlayable { playabilityChanged = true }
-            if !disabledSourceIDs.contains(newSong.sourceID) {
-                guard let visibleIndex = visibleSongIndexByID[newSong.id],
-                      visibleSongsReference.value.indices.contains(visibleIndex) else {
-                    return false
-                }
-                visibleUpdates.append((visibleIndex, newSong))
-            } else if visibleSongIndexByID[newSong.id] != nil {
-                return false
-            }
-        }
-        let musicUpdates = visibleUpdates.map { (visibleSongsLookupReference.value[$0.visibleIndex], $0.song) }
-        if visibleUpdatesContainMusicSplitChange(musicUpdates) { return false }
-        for (previous, updated) in musicUpdates {
-            patchReleaseCategories(previous: previous, updated: updated)
-        }
-        var nextSongs: [Song] = []
-        let visibleShared = takeLibrarySongsForPatching(into: &nextSongs)
-        for replacement in replacements { nextSongs[replacement.index] = replacement.song }
-        if visibleShared {
-            songs = nextSongs
-            visibleSongs = nextSongs
-        } else {
-            var patched = visibleSongs
-            for update in visibleUpdates { patched[update.visibleIndex] = update.song }
-            songs = nextSongs
-            visibleSongs = patched
-        }
-        patchMusicSongsAfterVisibleUpdates(musicUpdates, notifiesWhenShared: !musicUpdates.contains {
-            LibraryIndexMaintenancePolicy.derivedCollectionsChanged(from: $0.0, to: $0.1)
-        })
-        patchSourceAssetReferences(
-            songIDs: visibleUpdates.map(\.song.id),
-            invalidatesSort: playabilityChanged
-        )
-        return true
+        replaceSongs(rebasedSongs, maintenance: maintenance)
     }
 
     func postArtworkInvalidation(songID: String, oldRef: String?, newRef: String?) {
@@ -15614,6 +11342,7 @@ extension MusicLibrary {
 
     /// 一批封面失效要随通知带的东西。补读写回走离主线程的准备, 在那里就建好。
     struct ArtworkInvalidationNotice: Sendable {
+        // crash-pattern: allow song-id-collection-property 封面缓存单批失效通知曲目集
         let songIDs: [String]
         let references: [String]
         let batch: ArtworkInvalidationBatch
@@ -15658,38 +11387,6 @@ extension MusicLibrary {
     ///
     /// generation 检查防止 stale 结果覆盖最新数据 ── 短时间多次 rebuildIndex
     /// 时只有最后一次的结果会 apply。
-    private struct DerivedIndexRequest: Sendable {
-        let generation: Int
-        let songMutationGeneration: UInt64
-        let songs: [Song]
-        let artistNameConfiguration: ArtistNameConfiguration
-        let albumArtistFolders: AlbumArtistFolderIndex
-        let disabledSourceIDs: Set<String>
-        let spokenWordClassification: SpokenWordClassificationInputs
-        let previousVisibleSongs: [Song]
-        /// 发起重建时已发布的几份派生集合。后台算完拿它们比内容,
-        /// 见 `UnchangedVisibleCollections`。
-        let previousCollections: UnchangedVisibleCollections
-        /// `previousVisibleSongs` 的下标表, 只在它确实是为这份数组建的时候带上。
-        var reusableVisibleIndexByID: [String: Int]? = nil
-    }
-
-    private struct DerivedIndexComputation: Sendable {
-        let signature: String
-        let folderSignature: String
-        let albums: [Album]
-        let artists: [Artist]
-        let albumIDCorrections: [String: String]
-        let visibleCache: PreparedVisibleCache
-        /// 后台整库重建实际花的时间；其它路径（换 ID 等）不计。
-        var elapsedSeconds: TimeInterval = 0
-        /// The request's songs with the corrections applied, when there were
-        /// any; the visible cache was built from this very array.
-        var correctedSongs: [Song]? = nil
-        /// 与发起时已发布那份内容相同的集合。
-        var unchangedCollections: UnchangedVisibleCollections = .none
-    }
-    var indexRebuildGenerationForTesting: Int { rebuildIndexGeneration }
 
     func requestLibraryIndexMaintenance(
         _ disposition: LibraryMaintenanceDisposition,
@@ -15697,8 +11394,6 @@ extension MusicLibrary {
     ) {
         switch disposition {
         case .immediate:
-            let shouldRebuildDerivedCollections = rebuildDerivedCollections
-                || deferredDerivedIndexMaintenancePending
             deferredLibraryMaintenanceTask?.cancel()
             deferredLibraryMaintenanceTask = nil
             deferredLibraryMaintenanceDeadline = nil
@@ -15706,14 +11401,10 @@ extension MusicLibrary {
             deferredDerivedIndexMaintenancePending = false
             deferredIncrementalScanMaintenancePending = false
             spotlightIndexRevision &+= 1
-            if shouldRebuildDerivedCollections { rebuildIndex() }
         case .deferred, .deferredIncremental:
             deferredLibraryMaintenancePending = true
             deferredDerivedIndexMaintenancePending =
                 deferredDerivedIndexMaintenancePending || rebuildDerivedCollections
-            // 扫描的中间 flush 不看"设备忙"闸门: 闸门是给数小时的 backfill 准备
-            // 的, 而扫描是用户刚刚发起、已经在跑的工作。挡住它等于热状态不是
-            // nominal / app 不在前台时, 整个扫描期间可见资料库一直停在扫描前。
             let isIncrementalScanFlush = disposition == .deferredIncremental
             if isIncrementalScanFlush {
                 deferredIncrementalScanMaintenancePending = true
@@ -15723,17 +11414,11 @@ extension MusicLibrary {
                 deviceMaintenanceAllowed: deferredMaintenanceAllowed()
             ) else { return }
             let requestedInterval = isIncrementalScanFlush
-                ? LibraryIndexMaintenancePolicy.incrementalScanMaintenanceInterval(
-                    lastRebuildSeconds: lastIndexRebuildSeconds
-                )
+                ? LibraryIndexMaintenancePolicy.incrementalScanMaintenanceInterval(lastRebuildSeconds: 0)
                 : LibraryIndexMaintenancePolicy.maximumDeferredMaintenanceInterval
-            // 已排期的 flush 更早就沿用它: 每次 flush 都重排会把截止时间一直
-            // 往后推, 连续扫描下这个定时器永远等不到。
             let scheduled = deferredLibraryMaintenanceTask == nil
                 ? nil
-                : deferredLibraryMaintenanceDeadline.map {
-                    max(0, $0.timeIntervalSinceNow)
-                }
+                : deferredLibraryMaintenanceDeadline.map { max(0, $0.timeIntervalSinceNow) }
             guard let interval = LibraryIndexMaintenancePolicy.deferredMaintenanceRearmInterval(
                 secondsUntilScheduledFlush: scheduled,
                 requestedInterval: requestedInterval
@@ -15753,270 +11438,21 @@ extension MusicLibrary {
         }
     }
 
-    /// Backfill persists song changes independently. Keep its global grouping
-    /// and Spotlight work pending while iOS is backgrounded or thermally busy;
-    /// activation and thermal recovery coalesce those changes into one rebuild.
     func flushDeferredLibraryMaintenance(force: Bool = false) {
         deferredLibraryMaintenanceTask?.cancel()
         deferredLibraryMaintenanceTask = nil
         deferredLibraryMaintenanceDeadline = nil
         guard deferredLibraryMaintenancePending else { return }
-        // 定时器为扫描的中间 flush 武装过, 到点的这次重建同样不看闸门。
         guard force || LibraryIndexMaintenancePolicy.allowsDeferredMaintenance(
             isIncrementalScanFlush: deferredIncrementalScanMaintenancePending,
             deviceMaintenanceAllowed: deferredMaintenanceAllowed()
         ) else { return }
         deferredLibraryMaintenancePending = false
         deferredIncrementalScanMaintenancePending = false
-        let shouldRebuildDerivedCollections = deferredDerivedIndexMaintenancePending
         deferredDerivedIndexMaintenancePending = false
         spotlightIndexRevision &+= 1
-        if shouldRebuildDerivedCollections { rebuildIndex() }
     }
 
-    private func rebuildIndex() {
-        if sourceRemovalInProgress {
-            deferredMutations.append { [weak self] in self?.rebuildIndex() }
-            return
-        }
-        startupFolderValidationSignature = nil
-        rebuildIndexGeneration &+= 1
-        let request = DerivedIndexRequest(
-            generation: rebuildIndexGeneration,
-            songMutationGeneration: songMutationGeneration,
-            songs: songs,
-            artistNameConfiguration: artistNameConfiguration,
-            albumArtistFolders: albumArtistFolders,
-            disabledSourceIDs: disabledSourceIDs,
-            spokenWordClassification: SpokenWordStore.shared.classificationSnapshot,
-            previousVisibleSongs: visibleSongs,
-            previousCollections: UnchangedVisibleCollections(
-                albums: visibleAlbumsReference,
-                artists: visibleArtistsReference,
-                albumArtists: visibleAlbumArtistsReference,
-                genres: visibleGenresReference,
-                spokenWordSongs: spokenWordSongsReference
-            ),
-            reusableVisibleIndexByID: visibleSongsReference === indexedVisibleSongsReference
-                ? visibleSongIndexByID : nil
-        )
-
-        switch rebuildIndexWorkState.submit(generation: request.generation) {
-        case .start:
-            startIndexRebuild(request)
-        case .replacePending:
-            pendingRebuildIndexRequest = request
-            rebuildIndexTask?.cancel()
-        }
-    }
-
-    private func startIndexRebuild(_ request: DerivedIndexRequest) {
-        rebuildIndexTask = Task.detached(priority: .utility) { [weak self] in
-            var computation: DerivedIndexComputation?
-            do {
-                try await Task.sleep(for: Self.rebuildIndexDebounce)
-            } catch {
-                await MainActor.run {
-                    self?.finishIndexRebuild(request: request, computation: nil)
-                }
-                return
-            }
-            if !Task.isCancelled {
-                // 发布后特征索引会换代，先释放旧索引以降低重建峰值。
-                MusicDiscoveryEngine.releaseFeatureIndex()
-                let startedAt = ProcessInfo.processInfo.systemUptime
-                let signature = MusicLibrary.derivedIndexSignature(
-                    for: request.songs,
-                    configuration: request.artistNameConfiguration
-                )
-                if !Task.isCancelled,
-                   let result = autoreleasepool(invoking: {
-                       MusicLibrary.computeAlbumsAndArtistsCancellable(
-                           songs: request.songs,
-                           configuration: request.artistNameConfiguration,
-                           folders: request.albumArtistFolders
-                       )
-                   }), !Task.isCancelled {
-                    // 可见缓存要看的是纠正后的 albumID, 否则刚合并的那几首会
-                    // 在下一次整库重建之前一直挂在旧专辑上。
-                    var correctedSongs = request.songs
-                    if !result.albumIDCorrections.isEmpty {
-                        for index in correctedSongs.indices {
-                            guard let albumID = result.albumIDCorrections[correctedSongs[index].id],
-                                  correctedSongs[index].albumID != albumID else { continue }
-                            correctedSongs[index].albumID = albumID
-                        }
-                    }
-                    let visibleCache = autoreleasepool {
-                        MusicLibrary.prepareVisibleCache(
-                            songs: correctedSongs,
-                            albums: result.albums,
-                            artists: result.artists,
-                            artistNameConfiguration: request.artistNameConfiguration,
-                            disabledSourceIDs: request.disabledSourceIDs,
-                            spokenWordClassification: request.spokenWordClassification,
-                            previousVisibleSongs: request.previousVisibleSongs,
-                            reusableIndexByID: request.reusableVisibleIndexByID
-                        )
-                    }
-                    if !Task.isCancelled {
-                        computation = DerivedIndexComputation(
-                            signature: signature,
-                            folderSignature: Self.albumArtistFolderSignature(request.albumArtistFolders),
-                            albums: result.albums,
-                            artists: result.artists,
-                            albumIDCorrections: result.albumIDCorrections,
-                            visibleCache: visibleCache,
-                            elapsedSeconds: ProcessInfo.processInfo.systemUptime - startedAt,
-                            correctedSongs: result.albumIDCorrections.isEmpty ? nil : correctedSongs,
-                            unchangedCollections: request.previousCollections
-                                .keepingUnchanged(comparedWith: visibleCache)
-                        )
-                    }
-                }
-            }
-            #if os(iOS) || os(macOS)
-            if computation != nil, !Task.isCancelled {
-                let held = await Self.waitForScrollToSettle()
-                if held >= 0.5 {
-                    plog(String(format: "⏸ Library: held index publish %.1fs while the list scrolled", held))
-                }
-            }
-            #endif
-            await MainActor.run { [weak self] in
-                self?.finishIndexRebuild(request: request, computation: computation)
-            }
-        }
-    }
-
-    #if os(iOS) || os(macOS)
-    /// 后台重建算好时用户正在滑动, 就先压着: 换上新的可见集、专辑、艺人会让
-    /// 正在滑的那一页整页重算。停稳后再落地, 一直在滑最多压
-    /// `LibraryPublishTimingPolicy.maximumScrollHold`。有更新的重建(本任务被取消)
-    /// 时立刻返回。返回压了多久。
-    private nonisolated static func waitForScrollToSettle() async -> TimeInterval {
-        let startedAt = Date()
-        while !Task.isCancelled {
-            let gate = await MainActor.run {
-                LibraryPublishTimingPolicy.scrollGate(
-                    activity: UserScrollActivityMonitor.shared.activity(),
-                    holdingSince: startedAt,
-                    pendingCount: 0,
-                    batchSize: 1,
-                    now: Date()
-                )
-            }
-            guard gate == .hold else { break }
-            do {
-                try await Task.sleep(for: .milliseconds(250))
-            } catch {
-                break
-            }
-        }
-        return Date().timeIntervalSince(startedAt)
-    }
-    #endif
-
-    private func finishIndexRebuild(
-        request: DerivedIndexRequest,
-        computation: DerivedIndexComputation?
-    ) {
-        guard rebuildIndexWorkState.activeGeneration == request.generation else { return }
-        if let computation { lastIndexRebuildSeconds = computation.elapsedSeconds }
-        var applied = false
-        if let computation,
-           !sourceRemovalInProgress,
-           rebuildIndexGeneration == request.generation,
-           songMutationGeneration == request.songMutationGeneration,
-           disabledSourceIDs == request.disabledSourceIDs,
-           artistNameConfiguration == request.artistNameConfiguration,
-           albumArtistFolders == request.albumArtistFolders,
-           request.spokenWordClassification == SpokenWordStore.shared.classificationSnapshot {
-            albums = computation.albums
-            artists = computation.artists
-            derivedIndexSignature = computation.signature
-            derivedIndexFolderSignature = computation.folderSignature
-            applyPreparedVisibleCache(
-                computation.visibleCache,
-                unchanged: computation.unchangedCollections
-            )
-            applyAlbumIDCorrections(
-                computation.albumIDCorrections,
-                correctedSongs: computation.correctedSongs
-            )
-            persistDerivedIndexCache()
-            applied = true
-            migrateLegacyArtistIdentities(artists: computation.artists)
-            scheduleCatalogShadowVerification(reason: "rebuild")
-            // 落地一次即结束当前的丢弃连击, 下一轮重叠可以再立即补发一次。
-            didRequeueAfterDiscard = false
-        }
-
-        let nextGeneration = rebuildIndexWorkState.complete(generation: request.generation)
-        rebuildIndexTask = nil
-        if let nextGeneration,
-           let nextRequest = pendingRebuildIndexRequest,
-           nextRequest.generation == nextGeneration {
-            pendingRebuildIndexRequest = nil
-            startIndexRebuild(nextRequest)
-            return
-        }
-        pendingRebuildIndexRequest = nil
-
-        // 守卫失败时结果只能丢弃 (否则旧快照会盖掉更新的 lyricsText /
-        // coverRef), 但推进 songMutationGeneration 的一批 mutator 并不请求
-        // 派生维护 —— updateLyricsText / updateAssetReferences /
-        // updateMusicVideoReference, 以及只改技术字段的 backfill 批次。
-        // 没有人补发时 `songs` 已经更新而 visibleSongs/visibleAlbums 会一直
-        // 停留在扫描前的样子, 所以这里自己补一次。不走
-        // requestLibraryIndexMaintenance(.immediate), 避免无谓地 bump
-        // spotlightIndexRevision; 后台 / 高热时只置位标志, 交给
-        // didBecomeActive / 热状态观察者或 backfill 结束时的 flush 接手。
-        guard computation != nil, !applied else { return }
-        let maintenanceAllowed = deferredMaintenanceAllowed()
-        if maintenanceAllowed, !didRequeueAfterDiscard {
-            // 一次连击只允许一次立即补发。刮削 / 回填批量跑的时候几乎每一次
-            // 分组都会撞上新的 mutation, 无条件补发会让整库分组背靠背连跑到
-            // 扫描结束, 而每次落地又会作废正在准备的 off-main 补丁。
-            didRequeueAfterDiscard = true
-            immediateIndexRequeueCountForMaintenance &+= 1
-            rebuildIndex()
-        } else if maintenanceAllowed {
-            // 之后的丢弃交回 60s 维护节奏
-            // (LibraryIndexMaintenancePolicy.maximumDeferredMaintenanceInterval),
-            // 它设计出来针对的正是这种连续抖动。
-            requestLibraryIndexMaintenance(.deferred)
-        } else {
-            deferredLibraryMaintenancePending = true
-            deferredDerivedIndexMaintenancePending = true
-        }
-    }
-
-    /// 启动 / 测试场景下需要"调用即生效"的同步重建。比异步版本贵 (会卡
-    /// main actor 一下), 但只在 init / migration 等 UI 还没起来的路径用。
-    private func rebuildIndexSync(precomputedSignature: String? = nil) {
-        startupFolderValidationSignature = nil
-        let result = MusicLibrary.computeAlbumsAndArtists(
-            songs: songs,
-            configuration: artistNameConfiguration,
-            folders: albumArtistFolders
-        )
-        albums = result.albums
-        artists = result.artists
-        derivedIndexSignature = precomputedSignature
-            ?? MusicLibrary.derivedIndexSignature(
-                for: songs,
-                configuration: artistNameConfiguration
-            )
-        derivedIndexFolderSignature = Self.albumArtistFolderSignature(albumArtistFolders)
-        applyAlbumIDCorrections(result.albumIDCorrections)
-        rebuildVisibleCache()
-        migrateLegacyArtistIdentities(artists: artists)
-    }
-
-    /// Artist IDs changed key once (case/width/diacritic folding). State that
-    /// is addressed by an artist ID follows the artist to its new ID; the old
-    /// entry is left in place so nothing is deleted remotely.
     private func migrateLegacyArtistIdentities(artists: [Artist]) {
         guard !didMigrateLegacyArtistIdentities else { return }
         didMigrateLegacyArtistIdentities = true
@@ -16052,49 +11488,6 @@ extension MusicLibrary {
         #endif
     }
 
-    /// Songs added or edited one at a time got the per-song album ID; the full
-    /// rebuild knows their folder siblings and hands the corrected IDs back.
-    /// `correctedSongs`: the same library already corrected off the main
-    /// actor (and, without disabled sources, just published as the visible
-    /// array). Adopting it keeps one array instead of correcting a second
-    /// copy of the whole library here.
-    private func applyAlbumIDCorrections(_ corrections: [String: String], correctedSongs: [Song]? = nil) {
-        guard !corrections.isEmpty else { return }
-        if let correctedSongs, correctedSongs.count == songs.count {
-            var changed: [Song] = []
-            var consistent = true
-            for (songID, albumID) in corrections {
-                guard let index = songIndexByID[songID],
-                      songs.indices.contains(index),
-                      songs[index].albumID != albumID else { continue }
-                guard correctedSongs[index].id == songID, correctedSongs[index].albumID == albumID else {
-                    consistent = false
-                    break
-                }
-                changed.append(correctedSongs[index])
-            }
-            if consistent {
-                guard !changed.isEmpty else { return }
-                songs = correctedSongs
-                persistSongChanges(upserts: changed)
-                markPortableSnapshotDirty()
-                return
-            }
-        }
-        var next = songs
-        var changed: [Song] = []
-        for (songID, albumID) in corrections {
-            guard let index = songIndexByID[songID], next[index].albumID != albumID else { continue }
-            next[index].albumID = albumID
-            changed.append(next[index])
-        }
-        guard !changed.isEmpty else { return }
-        songs = next
-        persistSongChanges(upserts: changed)
-        markPortableSnapshotDirty()
-    }
-
-    /// tvOS 下载到新快照后重新从磁盘加载整库(songs/playlists 等)。
     func reloadFromDisk(preferExternalSnapshot: Bool = true) {
         if sourceRemovalInProgress {
             deferredMutations.append { [weak self] in self?.reloadFromDisk(preferExternalSnapshot: preferExternalSnapshot) }
@@ -16104,180 +11497,44 @@ extension MusicLibrary {
         loadSnapshot(preferExternalSnapshot: preferExternalSnapshot)
     }
 
-    /// A scan must not publish completion while its visible catalogue still
-    /// represents the preceding generation.
     func waitForPendingIndex() async {
         while let validation = startupFolderValidationTask {
             await validation.value
         }
         flushDeferredLibraryMaintenance(force: true)
-        while let task = rebuildIndexTask {
-            await task.value
-        }
         if let catalogHost {
             _ = await catalogHost.waitUntilAuthoritativeWritesCommitted()
+            await catalogHost.mirror.waitUntilIdle()
+            await refreshClassificationAndCountsFromTheCatalog()
         }
     }
 
     func remapSongIDs(_ replacements: [String: String]) {
         guard !replacements.isEmpty else { return }
-        if !songModelAnswersFromMemory, remapSongIDsWithoutTheModel(replacements) { return }
+        if remapSongIDsWithoutTheModel(replacements) { return }
         if deferringUntilReady({ [weak self] in self?.remapSongIDs(replacements) }) { return }
-        applySongIDRemapping(replacements)
+        if let catalogHost, hasAuthoritativeCatalog {
+            _ = catalogHost.flushAuthoritativeWritesSync()
+            _ = remapSongIDsWithoutTheModel(replacements)
+        }
     }
 
-    @discardableResult
     func remapSongIDsInBackground(_ replacements: [String: String]) async -> Bool {
         guard !replacements.isEmpty else { return true }
         await whenUsable()
-        if !songModelAnswersFromMemory, remapSongIDsWithoutTheModel(replacements) { return true }
-        while !Task.isCancelled {
-            await whenReady()
-            await waitForPendingIndex()
-            let generation = songMutationGeneration
-            let visibilityGeneration = visibleCacheGeneration
-            let snapshot = songs
-            let configuration = artistNameConfiguration
-            let folders = albumArtistFolders
-            let hidden = disabledSourceIDs
-            let classification = SpokenWordStore.shared.classificationSnapshot
-            let previousVisible = visibleSongs
-            let prepared = await Task.detached(priority: .userInitiated) {
-                var remapped = Self.songsByRemappingIDs(snapshot, replacements: replacements)
-                let result = Self.computeAlbumsAndArtists(
-                    songs: remapped,
-                    configuration: configuration,
-                    folders: folders
-                )
-                for index in remapped.indices {
-                    if let corrected = result.albumIDCorrections[remapped[index].id] {
-                        remapped[index].albumID = corrected
-                    }
-                }
-                return DerivedIndexComputation(
-                    signature: Self.derivedIndexSignature(for: remapped, configuration: configuration),
-                    folderSignature: Self.albumArtistFolderSignature(folders),
-                    albums: result.albums,
-                    artists: result.artists,
-                    albumIDCorrections: result.albumIDCorrections,
-                    visibleCache: Self.prepareVisibleCache(
-                        songs: remapped, albums: result.albums, artists: result.artists,
-                        artistNameConfiguration: configuration, disabledSourceIDs: hidden,
-                        spokenWordClassification: classification, previousVisibleSongs: previousVisible
-                    )
-                )
-            }.value
-            guard !Task.isCancelled else { return false }
-            await waitForSourceRemoval()
-            guard isReady, generation == songMutationGeneration,
-                  visibilityGeneration == visibleCacheGeneration,
-                  configuration == artistNameConfiguration, hidden == disabledSourceIDs,
-                  folders == albumArtistFolders,
-                  classification == SpokenWordStore.shared.classificationSnapshot else { continue }
-            applySongIDRemapping(replacements, preparedIndex: prepared)
-            return true
+        await Task.detached(priority: .userInitiated) {}.value
+        guard !Task.isCancelled else { return false }
+        await waitForSourceRemoval()
+        if remapSongIDsWithoutTheModel(replacements) { return true }
+        if let catalogHost, hasAuthoritativeCatalog {
+            _ = await catalogHost.waitUntilAuthoritativeWritesCommitted()
+            return remapSongIDsWithoutTheModel(replacements)
         }
         return false
     }
 
-    private nonisolated static func songsByRemappingIDs(
-        _ songs: [Song], replacements: [String: String]
-    ) -> [Song] {
-        var seen = Set<String>()
-        return songs.compactMap { original in
-            var song = original
-            song.id = replacements[song.id] ?? song.id
-            return seen.insert(song.id).inserted ? song : nil
-        }
-    }
-
-    private func applySongIDRemapping(
-        _ replacements: [String: String], preparedIndex: DerivedIndexComputation? = nil
-    ) {
-        var remappedReviews: [String: LibraryReview] = [:]
-        for review in libraryReviewsBySubject.values {
-            let subject = review.subject.kind == .song
-                ? LibraryReviewSubject.song(replacements[review.subject.entityID] ?? review.subject.entityID)
-                : review.subject
-            let remapped = LibraryReview(
-                subject: subject, rating: review.rating, comment: review.comment,
-                updatedAt: review.updatedAt, deletedAt: review.deletedAt,
-                ratingModifiedAt: review.ratingModifiedAt, commentModifiedAt: review.commentModifiedAt,
-                serverRatingTarget: review.serverRatingTarget, ratingFromServer: review.ratingFromServer
-            )
-            remappedReviews[subject.storageKey] = remappedReviews[subject.storageKey].map {
-                LibraryReviewReconciliationPolicy.winner(local: $0, remote: remapped)
-            } ?? remapped
-        }
-        let movedReviewKeys = remappedReviews.keys.filter { libraryReviewsBySubject[$0] == nil }
-        libraryReviewsBySubject = remappedReviews
-        libraryReviewRevision &+= 1
-        notifyLibraryReviewsChanged(movedReviewKeys)
-        userMetadataEditRemapHandler?(replacements)
-        songs = Self.songsByRemappingIDs(songs, replacements: replacements)
-        for playlistID in playlistSongIDs.keys {
-            var included = Set<String>()
-            playlistSongIDs[playlistID] = playlistSongIDs[playlistID]?.compactMap { old in
-                let id = replacements[old] ?? old
-                return included.insert(id).inserted ? id : nil
-            }
-        }
-        var recent = Set<String>()
-        recentPlaybackSongIDs = recentPlaybackSongIDs.compactMap { old in
-            let id = replacements[old] ?? old
-            return recent.insert(id).inserted ? id : nil
-        }
-        if let preparedIndex {
-            albums = preparedIndex.albums
-            artists = preparedIndex.artists
-            derivedIndexSignature = preparedIndex.signature
-            derivedIndexFolderSignature = preparedIndex.folderSignature
-            applyPreparedVisibleCache(preparedIndex.visibleCache)
-            applyAlbumIDCorrections(preparedIndex.albumIDCorrections)
-            migrateLegacyArtistIdentities(artists: preparedIndex.artists)
-        } else {
-            rebuildIndexSync()
-        }
-        // 只是换了 id:旧库与目录原地改名,这首歌留在原来的库内位置(与内存一致)。
-        persistSongChanges(upserts: songs, deletingIDs: Set(replacements.keys), renaming: replacements)
-        persistPlaylistDurabilityLedger()
-        persistNow()
-        playlistCollectionRevision &+= 1
-    }
-
-    /// 启动装载里与当前线程并行的一段纯计算。`wait()` 只调一次。
-    private final class LaunchBackgroundComputation<Value: Sendable>: @unchecked Sendable {
-        private let group = DispatchGroup()
-        private var value: Value?
-
-        init(_ work: @escaping @Sendable () -> Value) {
-            group.enter()
-            DispatchQueue.global(qos: .userInitiated).async {
-                self.value = work()
-                self.group.leave()
-            }
-        }
-
-        func wait() -> Value {
-            group.wait()
-            guard let value else { preconditionFailure("background computation finished without a value") }
-            return value
-        }
-    }
-
-    /// A complete, unpublished library. No observable model exists while disk
-    /// reads, migrations and whole-library indexes are being prepared.
     struct PreparedStartup: Sendable {
         fileprivate let storage: StartupStorage
-    }
-
-    /// G5: 准备阶段只做纯读取与内存迁移。所有耐久写入记录成意图,
-    /// 由主线程的发布步骤按与历史版本相同的顺序执行, 于是一次被丢弃的
-    /// 准备不会在磁盘上留下任何痕迹。
-    fileprivate enum PendingStoreWrite: Sendable {
-        case none
-        case replaceAll(importID: String?)
-        case upserts([Song])
     }
 
     struct StartupStorage: Sendable {
@@ -16286,19 +11543,18 @@ extension MusicLibrary {
         var disabledSourceIDs: Set<String>
         var knownSourceIDs: Set<String>?
         let playlistSyncWriterID: String
-        let songStore: IncrementalSongStore?
         var sourceIdentityPrefixes: [String: String] = [:]
-        var previousVisibleSongs: [Song] = []
         var spokenWordClassification: SpokenWordClassificationInputs = .empty
-        let songStoreSnapshotWriter: @Sendable (IncrementalSongStore, [Song], String?) throws -> Int64
-        var songs: [Song] = []
-        var albums: [Album] = []
-        var artists: [Artist] = []
+
         var allPlaylists: [Playlist] = []
         var allSmartPlaylists: [SmartPlaylist] = []
+        // crash-pattern: allow song-id-collection-property 启动准备阶段歌单成员快照
         var playlistSongIDs: [String: [String]] = [:]
+        // crash-pattern: allow song-id-collection-property 启动准备阶段歌单同步基准快照
         var playlistSyncBaseSongIDs: [String: [String]] = [:]
+        // crash-pattern: allow song-id-collection-property 启动准备阶段最近播放快照
         var recentPlaybackSongIDs: [String] = []
+        // crash-pattern: allow song-id-collection-property 启动准备阶段墓碑身份键快照
         var deletedSongIdentities: Set<String> = []
         var deletedSongIdentityDetails: [String: LibrarySongTombstoneDetail] = [:]
         var pendingPlaylistIdentities: [String: [PendingSongIdentity]] = [:]
@@ -16310,332 +11566,121 @@ extension MusicLibrary {
         var libraryInsightRecordsByID: [String: LibraryInsightRecord] = [:]
         var generatedChaptersByID: [String: SpokenChapterRecord] = [:]
         var mirrorPlaylistSuppressions: [String: MirrorPlaylistSuppression] = [:]
+        // crash-pattern: allow song-id-collection-property 启动准备阶段本机移除身份键快照
         var deviceLocalExcludedSongIdentities: Set<String> = []
+        // crash-pattern: allow library-array-property 启动准备阶段本机移除保留曲目账本
         var deviceLocalExcludedSongsByID: [String: Song] = [:]
         var deviceLocalRemovalMetadataByID: [String: SongLocalRemovalMetadata] = [:]
-        var songIndexByID: [String: Int] = [:]
+
+        // crash-pattern: allow library-array-property 外部内联快照一次性导入权威目录的瞬时缓冲
+        var importedSongs: [Song]?
+        var externalSnapshotImportID: String?
         var persistenceBlockedByCorruption = false
-        var songStoreRequiresReplacement = false
-        var pendingSnapshotImportID: String?
-        var derivedIndexSignature: String?
-        var derivedIndexFolderSignature: String?
         var albumArtistFolders: AlbumArtistFolderIndex?
-        fileprivate var visibleCache: PreparedVisibleCache?
-        var shouldWriteStartupCache = false
-        var shouldWriteDerivedCache = false
         var shouldPersistSnapshot = false
-        /// 装载确实产出了一份快照(与历史版本 `guard let snapshot` 之后的路径对应)。
         var didPublishSnapshot = false
         fileprivate var persistenceBase: SnapshotPersistenceBase?
-        // MARK: 推迟到发布步骤执行的耐久副作用 (G5)
         var corruptSnapshotToArchive: URL?
         var shouldPersistDeviceLocalExclusions = false
         var shouldPersistPlaylistDurabilityLedger = false
-        fileprivate var pendingStoreWrite: PendingStoreWrite = .none
-        var migrationVersionToMark: Int?
-        var pendingStoreExternalSnapshotImportID: String?
-        // MARK: 只装歌曲模型时用(`loadSongsOnly`)
-        /// 装的那一刻旧库的修订号;发布时与旧库此刻的比,不同就按变更流水补(`applyStoreChanges`)。
-        var loadedStoreRevision: Int64?
-        /// 只装歌曲模型装不成的原因;非 nil 时调用方改走整份装载。
-        var songModelLoadFailure: String?
-        /// 装的时候本机移除的账本动过(库里又出现了账本排除的行)。
-        var deviceLocalExclusionsChanged = false
-        /// 专辑、艺人是从派生缓存拿的(否则是重算的)。
-        var songModelLoadUsedDerivedCache = false
-        /// 发布时按流水补的行数上限;超过就重新装。
-        static let journalPatchRowLimit = 20_000
-        // MARK: 不装歌曲模型的启动(`loadSmallStateOnly`, P3 步骤 6e)
-        /// 这一份只装了小状态,发布走 `publishWithoutTheSongModel`。
+
         var isSmallStateOnly = false
-        /// 不装歌曲模型的启动条件里第一条不满足的;非 nil 时这一份照今天的装法装。
+        var isUpgradeMigrationSmallState = false
         var unloadedLaunchRefusal: String?
-        /// 小状态最后一次整份落盘时旧库的修订号与旧库此刻的修订号:相同就不必清歌单与最近播放(15c 第 9 行)。
-        var smallStateStoreRevision: Int64?
         var storeRevisionAtLaunch: Int64?
-        /// 读小状态花的时间(启动日志)。
         var smallStateMilliseconds = 0
 
         var snapshotURL: URL { directory.appendingPathComponent("library-cache.json") }
         var backupSnapshotURL: URL { directory.appendingPathComponent("library-cache.backup.json") }
-        var songFallbackURL: URL { directory.appendingPathComponent(MusicLibrary.songFallbackFileName) }
-        var startupCacheURL: URL { directory.appendingPathComponent("library-startup-cache.plist") }
-        var derivedIndexCacheURL: URL { directory.appendingPathComponent("library-derived-index.plist") }
         var playlistDurabilityURL: URL { directory.appendingPathComponent("playlist-durability.json") }
         var deviceLocalExclusionURL: URL { directory.appendingPathComponent("library-device-local-excluded-songs.json") }
-        var encoder: JSONEncoder {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys]
-            encoder.dateEncodingStrategy = .iso8601
-            return encoder
-        }
+
         var decoder: JSONDecoder {
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            return decoder
-        }
-        var allArtworkOverrides: [LibraryArtworkOverride] {
-            artworkOverridesByOwner.values.sorted { $0.id < $1.id }
-        }
-        var hiddenMirrorPlaylists: [MirrorPlaylistSuppression] {
-            mirrorPlaylistSuppressions.values.sorted { $0.hiddenAt > $1.hiddenAt }
-        }
-        func identityKey(for song: Song) -> String {
-            "\(sourceIdentityPrefixes[song.sourceID] ?? song.sourceID):\(song.filePath)"
-        }
-        func isExcludedOnThisDevice(_ song: Song) -> Bool {
-            LibrarySongAdmissionPolicy.verdict(
-                for: song, prefix: sourceIdentityPrefixes[song.sourceID],
-                tombstones: [], deviceExclusions: deviceLocalExcludedSongIdentities
-            ) == .blockedByDeviceExclusion
-        }
-        func songForSynchronization(id: String) -> Song? {
-            if let index = songIndexByID[id], songs.indices.contains(index), songs[index].id == id {
-                return songs[index]
-            }
-            guard let song = deviceLocalExcludedSongsByID[id],
-                  !deletedSongIdentities.contains(identityKey(for: song)) else { return nil }
-            return song
-        }
-        mutating func cleanPlaylistEntries() {
-            for id in playlistSongIDs.keys {
-                let waiting = Set((pendingPlaylistIdentities[id] ?? []).map { $0.identity.songID })
-                var seen = Set<String>()
-                playlistSongIDs[id] = playlistSongIDs[id]?.filter {
-                    (songForSynchronization(id: $0) != nil || playlistPendingEntries[$0] != nil || waiting.contains($0))
-                        && seen.insert($0).inserted
-                }
-            }
-            playlistPendingEntries = MusicLibrary.referencedPendingEntries(
-                playlistPendingEntries,
-                memberships: playlistSongIDs
-            )
-        }
-        mutating func cleanPlaybackHistoryEntries() {
-            recentPlaybackSongIDs = recentPlaybackSongIDs.filter { songForSynchronization(id: $0) != nil }
-        }
-        mutating func rebuildVisibleCache() {
-            let canReuseSongIndex = previousVisibleSongs.isEmpty
-                && disabledSourceIDs.isEmpty
-                && songIndexByID.count == songs.count
-            visibleCache = MusicLibrary.prepareVisibleCache(
-                songs: songs, albums: albums, artists: artists,
-                artistNameConfiguration: artistNameConfiguration,
-                disabledSourceIDs: disabledSourceIDs,
-                spokenWordClassification: spokenWordClassification,
-                previousVisibleSongs: previousVisibleSongs,
-                reusableIndexByID: canReuseSongIndex ? songIndexByID : nil,
-                reusableIndexSongs: canReuseSongIndex ? songs : nil
-            )
-        }
-        /// `inferredAlbumArtists` 是迁移阶段对同一批歌、同样没有目录时算好的推断。
-        mutating func rebuildIndexSync(
-            precomputedSignature: String,
-            inferredAlbumArtists: [String: String]? = nil
-        ) {
-            let result = MusicLibrary.computeAlbumsAndArtists(
-                songs: songs,
-                configuration: artistNameConfiguration,
-                folders: albumArtistFolders ?? .empty,
-                inferredAlbumArtists: inferredAlbumArtists
-            )
-            albums = result.albums
-            artists = result.artists
-            derivedIndexSignature = precomputedSignature
-            derivedIndexFolderSignature = MusicLibrary.albumArtistFolderSignature(albumArtistFolders ?? .empty)
-            applyAlbumIDCorrections(result.albumIDCorrections)
-            rebuildVisibleCache()
+            let d = JSONDecoder()
+            d.dateDecodingStrategy = .iso8601
+            return d
         }
 
-        /// 与主 actor 上的同名方法一样: 整库知道兄弟文件, 逐首入库时算出的
-        /// albumID 在这里对账。装载阶段没有 store 句柄, 改动折进待写队列。
-        /// ID 不变、行序不变, `songIndexByID` 仍然有效。
-        mutating func applyAlbumIDCorrections(_ corrections: [String: String]) {
-            guard !corrections.isEmpty else { return }
-            var changed: [Song] = []
-            for (songID, albumID) in corrections {
-                guard let index = songIndexByID[songID],
-                      songs.indices.contains(index),
-                      songs[index].id == songID,
-                      songs[index].albumID != albumID else { continue }
-                songs[index].albumID = albumID
-                changed.append(songs[index])
+        func identityKey(for song: Song) -> String {
+            LibrarySongAdmissionPolicy.identityKey(
+                prefix: sourceIdentityPrefixes[song.sourceID],
+                sourceID: song.sourceID,
+                filePath: song.filePath
+            )
+        }
+
+        func isExcludedOnThisDevice(_ song: Song) -> Bool {
+            LibrarySongAdmissionPolicy.verdict(
+                for: song,
+                prefix: sourceIdentityPrefixes[song.sourceID],
+                tombstones: [],
+                deviceExclusions: deviceLocalExcludedSongIdentities
+            ) == .blockedByDeviceExclusion
+        }
+
+        mutating func cleanImportedPlaylistsAndHistory(presentIDs: Set<String>) {
+            for (playlistID, ids) in playlistSongIDs {
+                let cleaned = ids.filter { presentIDs.contains($0) || playlistPendingEntries[$0] != nil }
+                if cleaned.count != ids.count { playlistSongIDs[playlistID] = cleaned }
             }
-            guard !changed.isEmpty else { return }
-            switch pendingStoreWrite {
-            case .none:
-                pendingStoreWrite = .upserts(changed)
-            case .upserts(var list):
-                var indexByID: [String: Int] = [:]
-                for (offset, song) in list.enumerated() { indexByID[song.id] = offset }
-                for song in changed {
-                    if let offset = indexByID[song.id] {
-                        list[offset] = song
-                    } else {
-                        indexByID[song.id] = list.count
-                        list.append(song)
-                    }
-                }
-                pendingStoreWrite = .upserts(list)
-            case .replaceAll:
-                // 整库重写本来就会带上纠正后的行。
-                break
-            }
+            playlistPendingEntries = MusicLibrary.referencedPendingEntries(
+                playlistPendingEntries, memberships: playlistSongIDs
+            )
+            recentPlaybackSongIDs.removeAll { !presentIDs.contains($0) }
         }
 
         mutating func loadSnapshot(preferExternalSnapshot: Bool = false) {
-            let loadStartedAt = ProcessInfo.processInfo.systemUptime
-            plog("🚀 library load stage=begin external=\(preferExternalSnapshot)")
             let hasCompatibilitySnapshot = FileManager.default.fileExists(atPath: snapshotURL.path)
             let compatibilityFingerprint = hasCompatibilitySnapshot
                 ? MusicLibrary.snapshotFingerprint(at: snapshotURL)
                 : nil
-
             let catalogPath = directory.appendingPathComponent("library-catalog.sqlite").path
             let authoritativeCatalogRevision: Int64? = !preferExternalSnapshot
                 ? LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogPath)
                 : nil
-            let initialStoreState: IncrementalSongStoreStartupState? = {
-                guard !preferExternalSnapshot, authoritativeCatalogRevision == nil, let songStore else { return nil }
-                do {
-                    return try songStore.startupState()
-                } catch {
-                    plog("⚠️ Incremental song store metadata read failed; recovering from JSON: \(error.localizedDescription)")
-                    return nil
+
+            if !hasCompatibilitySnapshot {
+                persistenceBlockedByCorruption = false
+                loadPlaylistDurabilityLedger()
+                if authoritativeCatalogRevision != nil {
+                    didPublishSnapshot = true
                 }
-            }()
-            let authoritativeContentRevision = authoritativeCatalogRevision ?? (
-                initialStoreState?.isAuthoritative == true ? initialStoreState?.contentRevision : nil
-            )
-            let portableStartupCache = authoritativeContentRevision != nil
-                ? loadStartupCache(snapshotFingerprint: compatibilityFingerprint)
-                : nil
-            let startupCacheReadFinishedAt = ProcessInfo.processInfo.systemUptime
-            let startupCache = portableStartupCache.flatMap { cache in
-                cache.formatVersion == MusicLibrary.legacyStartupCacheFormatVersion
-                    && cache.songStoreRevision == authoritativeContentRevision ? cache : nil
+                return
             }
 
-            var canonicalSongs: [Song]?
-            var loadedFromAuthoritativeCatalog = false
+            guard let data = try? Data(contentsOf: snapshotURL, options: .mappedIfSafe) else {
+                persistenceBlockedByCorruption = true
+                plog("⛔ Library snapshot exists but cannot be read; persistence disabled to protect it")
+                return
+            }
+
             var resolvedSnapshot: Snapshot?
-            var snapshotByteCount = 0
-            var externalSnapshotImportID: String?
-            var canRefreshStartupCache = false
-            var usedPortableStartupCache = false
-            var readFinishedAt = ProcessInfo.processInfo.systemUptime
-            var decodeFinishedAt = readFinishedAt
-            if let startupCache {
-                resolvedSnapshot = startupCache.snapshot
-                canonicalSongs = startupCache.snapshot.songs
-                canRefreshStartupCache = true
-                readFinishedAt = ProcessInfo.processInfo.systemUptime
-                decodeFinishedAt = readFinishedAt
+            var canUsePersistenceBase = false
+            if let decoded = try? decoder.decode(Snapshot.self, from: data) {
+                if preferExternalSnapshot { externalSnapshotImportID = MusicLibrary.snapshotImportID(for: data) }
+                resolvedSnapshot = decoded
+                canUsePersistenceBase = true
                 persistenceBlockedByCorruption = false
             } else {
-                if authoritativeCatalogRevision != nil,
-                   let rows = LibraryCatalog.readAllSongsIfAuthoritative(atCatalogPath: catalogPath) {
-                    canonicalSongs = rows
-                    loadedFromAuthoritativeCatalog = true
-                    MusicLibrary.noteSongModelStoreRead()
-                    if let portableStartupCache {
-                        resolvedSnapshot = portableStartupCache.snapshot
-                        canRefreshStartupCache = true
-                        usedPortableStartupCache = true
-                        persistenceBlockedByCorruption = false
-                        readFinishedAt = ProcessInfo.processInfo.systemUptime
-                        decodeFinishedAt = readFinishedAt
-                    }
-                } else if let portableStartupCache,
-                          initialStoreState?.isAuthoritative == true,
-                          let songStore {
-                    do {
-                        canonicalSongs = try songStore.loadSongs()
-                        MusicLibrary.noteSongModelStoreRead()
-                        resolvedSnapshot = portableStartupCache.snapshot
-                        canRefreshStartupCache = true
-                        usedPortableStartupCache = true
-                        persistenceBlockedByCorruption = false
-                        readFinishedAt = ProcessInfo.processInfo.systemUptime
-                        decodeFinishedAt = readFinishedAt
-                    } catch {
-                        plog("⚠️ Incremental song store read failed; recovering from JSON: \(error.localizedDescription)")
-                    }
+                corruptSnapshotToArchive = snapshotURL.deletingLastPathComponent()
+                    .appendingPathComponent("library-cache.corrupt-\(Int(Date().timeIntervalSince1970)).json")
+                guard let backupData = try? Data(contentsOf: backupSnapshotURL, options: .mappedIfSafe),
+                      let backup = try? decoder.decode(Snapshot.self, from: backupData) else {
+                    persistenceBlockedByCorruption = true
+                    plog("⛔ Library snapshot is corrupt and no valid backup exists; persistence disabled to prevent an empty overwrite")
+                    return
                 }
-
-                if resolvedSnapshot == nil,
-                   initialStoreState?.isAuthoritative == true,
-                   let songStore,
-                   canonicalSongs == nil {
-                    do {
-                        canonicalSongs = try songStore.loadSongs()
-                        MusicLibrary.noteSongModelStoreRead()
-                    } catch {
-                        plog("⚠️ Incremental song store read failed; recovering from JSON: \(error.localizedDescription)")
-                    }
-                }
-
-                if resolvedSnapshot != nil {
-                    // The portable startup cache path above already supplied the non-song snapshot.
-                } else if !hasCompatibilitySnapshot {
-                    persistenceBlockedByCorruption = false
-                    if let canonicalSongs, !loadedFromAuthoritativeCatalog || !canonicalSongs.isEmpty {
-                        resolvedSnapshot = Snapshot(
-                            songs: canonicalSongs,
-                            playlists: [],
-                            mirrorPlaylistSuppressions: nil,
-                            smartPlaylists: nil,
-                            playlistSongIDs: nil,
-                            recentPlaybackSongIDs: nil,
-                            deletedSongIdentities: nil,
-                            pendingPlaylistIdentities: nil,
-                            pendingHistoryIdentities: nil
-                        )
-                        canRefreshStartupCache = true
-                    } else {
-                        loadPlaylistDurabilityLedger()
-                        return
-                    }
-                    readFinishedAt = ProcessInfo.processInfo.systemUptime
-                    decodeFinishedAt = readFinishedAt
-                } else {
-                    guard let data = try? Data(contentsOf: snapshotURL, options: .mappedIfSafe) else {
-                        persistenceBlockedByCorruption = true
-                        plog("⛔ Library snapshot exists but cannot be read; persistence disabled to protect it")
-                        return
-                    }
-                    readFinishedAt = ProcessInfo.processInfo.systemUptime
-                    snapshotByteCount = data.count
-                    if let decoded = try? decoder.decode(Snapshot.self, from: data) {
-                        if preferExternalSnapshot { externalSnapshotImportID = MusicLibrary.snapshotImportID(for: data) }
-                        resolvedSnapshot = decoded
-                        canRefreshStartupCache = true
-                        persistenceBlockedByCorruption = false
-                    } else {
-                        corruptSnapshotToArchive = snapshotURL.deletingLastPathComponent()
-                            .appendingPathComponent("library-cache.corrupt-\(Int(Date().timeIntervalSince1970)).json")
-
-                        guard let backupData = try? Data(contentsOf: backupSnapshotURL, options: .mappedIfSafe),
-                              let backup = try? decoder.decode(Snapshot.self, from: backupData) else {
-                            persistenceBlockedByCorruption = true
-                            plog("⛔ Library snapshot is corrupt and no valid backup exists; persistence disabled to prevent an empty overwrite")
-                            return
-                        }
-                        resolvedSnapshot = backup
-                        canRefreshStartupCache = false
-                        persistenceBlockedByCorruption = false
-                        plog("⚠️ Library snapshot was corrupt; restored the last valid backup")
-                    }
-                    decodeFinishedAt = ProcessInfo.processInfo.systemUptime
-                }
+                resolvedSnapshot = backup
+                persistenceBlockedByCorruption = false
+                plog("⚠️ Library snapshot was corrupt; restored the last valid backup")
             }
+
             guard var snapshot = resolvedSnapshot else { return }
-            let cacheHasCompleteBase = portableStartupCache?.completeSnapshotBase == true
-            if canRefreshStartupCache, snapshot.separateSongStore == true, let compatibilityFingerprint,
-               (startupCache == nil && !usedPortableStartupCache) || cacheHasCompleteBase {
+            if canUsePersistenceBase, snapshot.separateSongStore == true, let compatibilityFingerprint {
                 persistenceBase = SnapshotPersistenceBase(
-                    snapshot: snapshot, fingerprint: compatibilityFingerprint,
-                    songStoreRevision: portableStartupCache?.songStoreRevision ?? authoritativeContentRevision
+                    snapshot: snapshot,
+                    fingerprint: compatibilityFingerprint,
+                    songStoreRevision: authoritativeCatalogRevision
                 )
             }
             if !preferExternalSnapshot {
@@ -16648,45 +11693,22 @@ extension MusicLibrary {
                     plog("⛔ Library snapshot delta is unreadable; keeping the base and delta untouched")
                 }
             }
-            if snapshot.separateSongStore == true, canonicalSongs == nil {
-                // 这份快照的歌只在增量库里, 而增量库这次没读出来。先拿兜底那份歌:
-                // 它交给下面「快照里的歌」那条路, 发布时整份重建增量库。连兜底
-                // 也没有时不能拿快照里那份空歌单发布: 发布会登记整库替换把增量库
-                // 写空, 歌单与播放历史也会按空曲库清理后写进启动缓存。与快照损坏
-                // 且无备份一样, 这次不发布、不持久化, 下次启动再读一次增量库。
-                let tombstones = Set(snapshot.deletedSongIdentities ?? [])
-                if let fallbackSongs = MusicLibrary.loadSongFallback(
-                    at: songFallbackURL,
-                    decoder: decoder,
-                    excludingIdentities: tombstones,
-                    identityKey: { identityKey(for: $0) }
-                ) {
-                    // 快照里留着的是只在本机隐藏的那几首, 它们不进增量库, 照旧随快照走。
-                    let fallbackIDs = Set(fallbackSongs.map(\.id))
-                    snapshot.songs = fallbackSongs + snapshot.songs.filter { !fallbackIDs.contains($0.id) }
-                    plog("⚠️ Library songs could not be read from the incremental store; restored \(fallbackSongs.count) song(s) from the fallback copy")
-                } else {
+
+            if snapshot.separateSongStore == true, !preferExternalSnapshot {
+                guard authoritativeCatalogRevision != nil else {
                     persistenceBlockedByCorruption = true
-                    plog("⛔ Library snapshot keeps its songs in the incremental store, which could not be read; persistence disabled to protect it")
+                    plog("⛔ Library snapshot keeps its songs in the catalog, which could not be read; persistence disabled to protect it")
                     return
                 }
+                didPublishSnapshot = true
+                MusicLibrary.restorePortableArtworkAssets(snapshot, assetStore: .shared)
+                applySnapshotSmallState(snapshot)
+                return
             }
+
             didPublishSnapshot = true
             MusicLibrary.restorePortableArtworkAssets(snapshot, assetStore: .shared)
-
-            // Migrate the decoded value before publishing it. `songs` is backed by
-            // an immutable observable reference, so mutating `songs[i]` would run
-            // its setter once per item. With a 10K+ library that copied and
-            // published the complete array thousands of times during cold launch.
-            // Keeping the work local gives the array one copy-on-write mutation
-            // and the observable model one final publication.
-            var loadedSongs = canonicalSongs ?? snapshot.songs
-            // Device-local exclusions never travel inside the snapshot, so a
-            // snapshot imported from another device (LibrarySnapshotSync writes
-            // `library-cache.json` wholesale, then the library reloads from disk)
-            // still carries the rows this device removed locally. Re-apply the
-            // exclusion here — before the SQLite mirror is rewritten below — so
-            // the removal survives snapshot sync instead of bouncing back.
+            var loadedSongs = snapshot.songs
             if !deviceLocalExcludedSongIdentities.isEmpty {
                 let tombstones = Set(snapshot.deletedSongIdentities ?? [])
                 var retainedIDBySegmentKey: [String: String] = [:]
@@ -16703,7 +11725,6 @@ extension MusicLibrary {
                     }
                     deviceLocalExcludedSongsByID[song.id] = song
                 }
-                let beforeCount = loadedSongs.count
                 loadedSongs.removeAll { isExcludedOnThisDevice($0) }
                 let discarded = deviceLocalExcludedSongsByID.values.filter { tombstones.contains(identityKey(for: $0)) }
                 for song in discarded {
@@ -16714,154 +11735,21 @@ extension MusicLibrary {
                     deviceLocalRemovalMetadataByID[song.id] = nil
                 }
                 shouldPersistDeviceLocalExclusions = true
-                let skipped = beforeCount - loadedSongs.count
-                if skipped > 0 {
-                    plog("ℹ️ Library load skipped \(skipped) song(s) excluded on this device")
-                }
             }
-            let shouldInspectLoadedSongs = preferExternalSnapshot
-                || canonicalSongs == nil
-                || (!loadedFromAuthoritativeCatalog
-                    && (initialStoreState?.completedMigrationVersion ?? 0) < MusicLibrary.loadedSongMigrationVersion)
-            // 分阶段落点: 冷启动卡在「加载中」时, 看最后一行停在哪一段。
-            plog("🚀 library load stage=decoded songs=\(loadedSongs.count) inspect=\(shouldInspectLoadedSongs)"
-                 + " external=\(preferExternalSnapshot) canonical=\(canonicalSongs != nil)"
-                 + " ms=\(Int((ProcessInfo.processInfo.systemUptime - loadStartedAt) * 1_000))")
-            let migration = shouldInspectLoadedSongs
-                ? MusicLibrary.migrateLoadedSongs(
-                    &loadedSongs,
-                    configuration: artistNameConfiguration
-                )
-                : (
-                    repairedTextCount: 0,
-                    filledDerivedIDCount: 0,
-                    repairedDTSDurationCount: 0,
-                    changedSongs: [],
-                    inferredAlbumArtists: nil
-                )
-            let migrationFinishedAt = ProcessInfo.processInfo.systemUptime
-            plog("🚀 library load stage=migrated changed=\(migration.changedSongs.count)"
-                 + " ms=\(Int((migrationFinishedAt - loadStartedAt) * 1_000))")
-            if shouldInspectLoadedSongs {
-                if preferExternalSnapshot || canonicalSongs == nil {
-                    pendingStoreWrite = .replaceAll(importID: externalSnapshotImportID)
-                } else if !migration.changedSongs.isEmpty {
-                    pendingStoreWrite = .upserts(migration.changedSongs)
-                }
-                pendingStoreExternalSnapshotImportID = externalSnapshotImportID
-                migrationVersionToMark = MusicLibrary.loadedSongMigrationVersion
-            }
-            songs = loadedSongs
-            songIndexByID = MusicLibrary.makeSongIndex(loadedSongs)
+            _ = MusicLibrary.migrateLoadedSongs(&loadedSongs, configuration: artistNameConfiguration)
+            importedSongs = loadedSongs
             applySnapshotSmallState(snapshot)
-            cleanPlaylistEntries()
-            cleanPlaybackHistoryEntries()
-            // Songs may already include matches for pending entries from a
-            // previous launch (e.g. user added the right cloud source between
-            // sessions). Try resolving them once on load.
-
+            var presentIDs = Set(loadedSongs.map(\.id))
+            for retained in deviceLocalExcludedSongsByID.values where !deletedSongIdentities.contains(identityKey(for: retained)) {
+                presentIDs.insert(retained.id)
+            }
+            cleanImportedPlaylistsAndHistory(presentIDs: presentIDs)
             if let knownSourceIDs {
-                disabledSourceIDs.formUnion(Set(songs.map(\.sourceID)).subtracting(knownSourceIDs))
+                disabledSourceIDs.formUnion(Set(loadedSongs.map(\.sourceID)).subtracting(knownSourceIDs))
             }
-            let cleanupFinishedAt = ProcessInfo.processInfo.systemUptime
-            let usedDerivedIndexCache: Bool
-            let usedCurrentStartupCache = usedPortableStartupCache
-                && portableStartupCache?.formatVersion == MusicLibrary.startupCacheFormatVersion
-            let derivedStartupCache = startupCache ?? (usedCurrentStartupCache ? portableStartupCache : nil)
-            // 扫描未收尾时歌曲可能比派生缓存新。先核对签名，避免旧索引失效时
-            // 为整库构造两遍可见缓存；大曲库的每一遍都可能占用数秒 CPU。
-            let signatureStartedAt = ProcessInfo.processInfo.systemUptime
-            let currentDerivedSignature = MusicLibrary.derivedIndexSignature(
-                for: loadedSongs, configuration: artistNameConfiguration
-            )
-            let signatureSeconds = ProcessInfo.processInfo.systemUptime - signatureStartedAt
-            let expectedFolderSignature = albumArtistFolders.map { MusicLibrary.albumArtistFolderSignature($0) }
-            let speculativeStartupCache = derivedStartupCache.flatMap { cache in
-                migration.changedSongs.isEmpty
-                    && (expectedFolderSignature == nil || cache.folderSignature == expectedFolderSignature)
-                    ? cache : nil
-            }
-            let matchingStartupIndex = speculativeStartupCache.flatMap { cache in
-                cache.derivedIndexSignature == currentDerivedSignature
-                    ? DerivedIndexCache(signature: currentDerivedSignature, albums: cache.albums,
-                                        artists: cache.artists, folderSignature: cache.folderSignature)
-                    : nil
-            }
-            let cachedIndex = loadDerivedIndexCache(
-                matching: currentDerivedSignature, reusing: matchingStartupIndex
-            ).flatMap { cache in
-                expectedFolderSignature == nil || cache.folderSignature == expectedFolderSignature ? cache : nil
-            }
-            // 目录可能在便携快照写完后才到达。此时歌曲签名不变, 但独立派生缓存
-            // 已经保存了按目录重分的结果, 优先复用它携带的验证指纹。
-            let chosenIndex = cachedIndex?.folderSignature != nil ? cachedIndex : (matchingStartupIndex ?? cachedIndex)
-            let reusedSpeculation = matchingStartupIndex != nil
-                && matchingStartupIndex?.signature == chosenIndex?.signature
-                && matchingStartupIndex?.folderSignature == chosenIndex?.folderSignature
-            let speculationOutcome = speculativeStartupCache == nil ? "none" : (reusedSpeculation ? "used" : "discarded")
-            if let chosenIndex {
-                albums = chosenIndex.albums
-                artists = chosenIndex.artists
-                rebuildVisibleCache()
-                derivedIndexSignature = currentDerivedSignature
-                derivedIndexFolderSignature = chosenIndex.folderSignature
-                if usedCurrentStartupCache, derivedStartupCache?.folderSignature != chosenIndex.folderSignature {
-                    shouldWriteStartupCache = true
-                }
-                usedDerivedIndexCache = true
-            } else {
-                rebuildIndexSync(
-                    precomputedSignature: currentDerivedSignature,
-                    inferredAlbumArtists: albumArtistFolders == nil ? migration.inferredAlbumArtists : nil
-                )
-                shouldWriteDerivedCache = true
-                usedDerivedIndexCache = false
-            }
-            let indexFinishedAt = ProcessInfo.processInfo.systemUptime
-            plog("🚀 library load stage=indexed ms=\(Int((indexFinishedAt - loadStartedAt) * 1_000))")
-
-            // `songStoreRequiresReplacement` 只有在发布步骤执行完推迟的存储写入后
-            // 才是最终值, 所以那一项条件留到发布步骤再判断。
-            if !usedCurrentStartupCache, canRefreshStartupCache {
-                shouldWriteStartupCache = true
-            }
-            // 启动缓存命中后不会再重写, 里面的专辑/艺术家一旦过期(索引重建发生在
-            // 快照落盘之后), 以后每次启动都要白建一遍可见缓存再读另一份派生索引。
-            // 这次已经拿到了对得上的索引, 顺手刷新, 下次就直接命中。
-            if speculationOutcome == "discarded", usedDerivedIndexCache, usedCurrentStartupCache {
-                shouldWriteStartupCache = true
-            }
-            plog(String(
-                format: "🚀 library load total=%.0fms read=%.0f (cache=%.0f) decode=%.0f migrate=%.0f cleanup=%.0f derived=%.0f (signature=%.0f) startupCache=%@ derivedCache=%@ bytes=%d songs=%d speculativeIndex=%@",
-                (indexFinishedAt - loadStartedAt) * 1_000,
-                (readFinishedAt - loadStartedAt) * 1_000,
-                (startupCacheReadFinishedAt - loadStartedAt) * 1_000,
-                (decodeFinishedAt - readFinishedAt) * 1_000,
-                (migrationFinishedAt - decodeFinishedAt) * 1_000,
-                (cleanupFinishedAt - migrationFinishedAt) * 1_000,
-                (indexFinishedAt - cleanupFinishedAt) * 1_000,
-                signatureSeconds * 1_000,
-                usedCurrentStartupCache ? "hit"
-                    : (startupCache != nil ? "legacy" : (usedPortableStartupCache ? "partial" : "miss")),
-                usedDerivedIndexCache ? "hit" : "miss",
-                snapshotByteCount,
-                loadedSongs.count,
-                speculationOutcome
-            ))
-            if migration.repairedTextCount > 0 {
-                plog("📚 repaired legacy Chinese metadata text for \(migration.repairedTextCount) song(s)")
-            }
-            if migration.repairedDTSDurationCount > 0 {
-                plog("📚 repaired missing or legacy DTS duration for \(migration.repairedDTSDurationCount) song(s)")
-            }
-            if migration.repairedTextCount > 0
-                || migration.filledDerivedIDCount > 0
-                || migration.repairedDTSDurationCount > 0 {
-                shouldPersistSnapshot = true
-            }
+            shouldPersistSnapshot = true
         }
 
-        /// 快照里的小状态(歌单、成员、最近播放、墓碑、评价……)装进来:整份装载与只装小状态的启动共用这一段。
         mutating func applySnapshotSmallState(_ snapshot: Snapshot) {
             allPlaylists = snapshot.playlists
             automaticArtistArtworkCatalogsBySource = Dictionary(
@@ -16977,29 +11865,6 @@ extension MusicLibrary {
             }
         }
 
-        private func loadStartupCache(
-            snapshotFingerprint: SnapshotFileFingerprint?
-        ) -> StartupCache? {
-            autoreleasepool {
-                guard let data = try? Data(contentsOf: startupCacheURL, options: .mappedIfSafe) else { return nil }
-                return try? PropertyListDecoder().decode(StartupCache.self, from: data, configuration: snapshotFingerprint)
-            }
-        }
-
-        private func loadDerivedIndexCache(
-            matching signature: String,
-            reusing startupIndex: DerivedIndexCache? = nil
-        ) -> DerivedIndexCache? {
-            autoreleasepool {
-                guard let data = try? Data(contentsOf: derivedIndexCacheURL, options: .mappedIfSafe) else { return nil }
-                let decoder = PropertyListDecoder()
-                decoder.userInfo[DerivedIndexCacheRead.reuseKey] = startupIndex
-                guard let cache = try? decoder.decode(DerivedIndexCacheRead.self, from: data).value,
-                      cache.signature == signature else { return nil }
-                return cache
-            }
-        }
-
         mutating func loadDeviceLocalExclusions() {
             guard let data = try? Data(contentsOf: deviceLocalExclusionURL, options: .mappedIfSafe) else { return }
             guard let ledger = try? JSONDecoder().decode(DeviceLocalExclusionLedger.self, from: data) else {
@@ -17014,56 +11879,51 @@ extension MusicLibrary {
             deviceLocalRemovalMetadataByID = resolved.metadata
         }
 
-        // MARK: 只装小状态的启动(P3 步骤 6e)
-
-        /// 不装歌曲模型的启动(P3 15b「启动条件」第 2、3、5 条):只读小状态 —— 启动缓存里那份不带歌的快照
-        /// (没有时读 JSON 快照)加增量,歌一首不读、派生的一层不建。条件不满足时记下第一条
-        /// (`unloadedLaunchRefusal`),这一份不用,调用方照今天的装法再装一次。
         mutating func loadSmallStateOnly() {
             let startedAt = ProcessInfo.processInfo.systemUptime
             let catalogPath = directory.appendingPathComponent("library-catalog.sqlite").path
-            let contentRevision: Int64
-            if let catalogRev = LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogPath) {
-                contentRevision = catalogRev
-            } else if let songStore, let state = try? songStore.startupState() {
-                guard state.isAuthoritative, state.completedMigrationVersion >= MusicLibrary.loadedSongMigrationVersion else {
-                    unloadedLaunchRefusal = "the store is not what a launch would load as it is"
-                    return
-                }
-                contentRevision = state.contentRevision
-            } else {
+            let contentRevision = LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogPath)
+            let migrating = contentRevision == nil && CatalogUpgradeLegacySource.hasAnyRecoveryFile(in: directory)
+            guard contentRevision != nil || migrating else {
                 unloadedLaunchRefusal = "no song store"
                 return
             }
             guard FileManager.default.fileExists(atPath: snapshotURL.path) else {
+                if migrating {
+                    loadPlaylistDurabilityLedger()
+                    didPublishSnapshot = true
+                    isSmallStateOnly = true
+                    isUpgradeMigrationSmallState = true
+                    return
+                }
                 unloadedLaunchRefusal = "no snapshot"
                 return
             }
             let fingerprint = MusicLibrary.snapshotFingerprint(at: snapshotURL)
+            guard let data = try? Data(contentsOf: snapshotURL, options: .mappedIfSafe) else {
+                unloadedLaunchRefusal = "the snapshot cannot be read"
+                return
+            }
             var snapshot: Snapshot
             var base: SnapshotPersistenceBase?
-            if let cache = loadStartupCache(snapshotFingerprint: fingerprint) {
-                snapshot = cache.snapshot
-                smallStateStoreRevision = cache.songStoreRevision
-                derivedIndexFolderSignature = cache.folderSignature
-                if cache.completeSnapshotBase == true, snapshot.separateSongStore == true, let fingerprint {
-                    base = SnapshotPersistenceBase(
-                        snapshot: snapshot, fingerprint: fingerprint,
-                        songStoreRevision: cache.songStoreRevision ?? contentRevision
-                    )
-                }
-            } else {
-                guard let data = try? Data(contentsOf: snapshotURL, options: .mappedIfSafe),
-                      let decoded = try? decoder.decode(Snapshot.self, from: data) else {
+            if MusicLibrary.snapshotKeepsSongsSeparately(data) {
+                guard let decoded = try? decoder.decode(Snapshot.self, from: data) else {
                     unloadedLaunchRefusal = "the snapshot cannot be read"
                     return
                 }
                 snapshot = decoded
-                if snapshot.separateSongStore == true, let fingerprint {
+                if let fingerprint, let contentRevision {
                     base = SnapshotPersistenceBase(snapshot: snapshot, fingerprint: fingerprint, songStoreRevision: contentRevision)
                 }
-            }
-            guard snapshot.separateSongStore == true else {
+            } else if migrating {
+                if let reader = try? TopLevelJSONArrayReader(data: data, key: "songs"),
+                   let decoded = try? decoder.decode(Snapshot.self, from: reader.objectWithEmptyArray()) {
+                    snapshot = decoded
+                } else {
+                    unloadedLaunchRefusal = "the snapshot cannot be read"
+                    return
+                }
+            } else {
                 unloadedLaunchRefusal = "the snapshot carries the songs"
                 return
             }
@@ -17079,180 +11939,15 @@ extension MusicLibrary {
             didPublishSnapshot = true
             MusicLibrary.restorePortableArtworkAssets(snapshot, assetStore: .shared)
             applySnapshotSmallState(snapshot)
+            if let knownSourceIDs,
+               let diskCatalog = try? LibraryCatalog(path: catalogPath),
+               let counts = try? diskCatalog.songCountsBySource(.everything) {
+                disabledSourceIDs.formUnion(Set(counts.keys).subtracting(knownSourceIDs))
+            }
             isSmallStateOnly = true
+            isUpgradeMigrationSmallState = migrating
             smallStateMilliseconds = Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1_000)
-            plog("🚀 library load stage=small-state ms=\(smallStateMilliseconds) playlists=\(allPlaylists.count)"
-                 + " storeRevision=\(contentRevision) cleanStateRevision=\(smallStateStoreRevision.map(String.init) ?? "-")")
         }
-
-        mutating func loadSongsOnly(expectedFolderSignature: String?) {
-            let catalogPath = directory.appendingPathComponent("library-catalog.sqlite").path
-            var loaded: [Song]?
-            var revision: Int64 = 0
-            if LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogPath) != nil {
-                do {
-                    let catalog = try LibraryCatalog(path: catalogPath)
-                    for _ in 0..<3 where loaded == nil {
-                        let revBefore = try catalog.songsContentRevision()
-                        let rows = try MusicLibrary.loadAllSongsFromCatalog(catalog)
-                        MusicLibrary.noteSongModelStoreRead()
-                        if try catalog.songsContentRevision() == revBefore {
-                            loaded = rows
-                            revision = revBefore
-                        }
-                    }
-                } catch {
-                    songModelLoadFailure = "the catalog could not be read: \(error.localizedDescription)"
-                    return
-                }
-            } else if let songStore {
-                do {
-                    for _ in 0..<3 where loaded == nil {
-                        let state = try songStore.startupState()
-                        guard state.isAuthoritative,
-                              state.completedMigrationVersion >= MusicLibrary.loadedSongMigrationVersion else {
-                            songModelLoadFailure = "the store is not what a launch would load as it is"
-                            return
-                        }
-                        let rows = try songStore.loadSongs()
-                        MusicLibrary.noteSongModelStoreRead()
-                        if try songStore.startupState().contentRevision == state.contentRevision {
-                            loaded = rows
-                            revision = state.contentRevision
-                        }
-                    }
-                } catch {
-                    songModelLoadFailure = "the store could not be read: \(error.localizedDescription)"
-                    return
-                }
-            } else {
-                songModelLoadFailure = "no song store"
-                return
-            }
-            guard var loadedSongs = loaded else {
-                songModelLoadFailure = "the store kept changing while it was read"
-                return
-            }
-            // 「从本机移除」的账本:同整份装载那一遍(别处带回来的行、没删完的行)。平时一行都对不上。
-            if !deviceLocalExcludedSongIdentities.isEmpty {
-                let tombstones = deletedSongIdentities
-                var retainedIDBySegmentKey: [String: String] = [:]
-                for retained in deviceLocalExcludedSongsByID.values {
-                    if let key = SongLocalRemovalPolicy.segmentExclusionKey(for: retained) {
-                        retainedIDBySegmentKey[key] = retained.id
-                    }
-                }
-                let beforeCount = loadedSongs.count
-                for var song in loadedSongs where isExcludedOnThisDevice(song)
-                    && !tombstones.contains(identityKey(for: song)) {
-                    if let key = SongLocalRemovalPolicy.segmentExclusionKey(for: song) {
-                        song.id = retainedIDBySegmentKey[key] ?? song.id
-                        retainedIDBySegmentKey[key] = song.id
-                    }
-                    deviceLocalExcludedSongsByID[song.id] = song
-                }
-                loadedSongs.removeAll { isExcludedOnThisDevice($0) }
-                if loadedSongs.count != beforeCount {
-                    let discarded = deviceLocalExcludedSongsByID.values.filter { tombstones.contains(identityKey(for: $0)) }
-                    for song in discarded {
-                        if let key = SongLocalRemovalPolicy.segmentExclusionKey(for: song) {
-                            deviceLocalExcludedSongIdentities.remove(key)
-                        }
-                        deviceLocalExcludedSongsByID[song.id] = nil
-                        deviceLocalRemovalMetadataByID[song.id] = nil
-                    }
-                    deviceLocalExclusionsChanged = true
-                    plog("ℹ️ Song model load skipped \(beforeCount - loadedSongs.count) song(s) excluded on this device")
-                }
-            }
-            songs = loadedSongs
-            songIndexByID = MusicLibrary.makeSongIndex(loadedSongs)
-            loadedStoreRevision = revision
-            deriveCollections(expectedFolderSignature: expectedFolderSignature)
-        }
-
-        /// 专辑、艺人与可见集:派生缓存对得上(歌曲签名、目录指纹)就用,否则整库重算。
-        mutating func deriveCollections(expectedFolderSignature: String?) {
-            let signature = MusicLibrary.derivedIndexSignature(for: songs, configuration: artistNameConfiguration)
-            // 专辑艺人目录还没到(启动时没装模型,或者一直没收到):同启动的装载,派生缓存的目录指纹认它自己的,
-            // 目录到了再核对(`startupFolderValidationSignature`)。
-            let cached = loadDerivedIndexCache(matching: signature).flatMap { cache in
-                albumArtistFolders == nil || cache.folderSignature == expectedFolderSignature ? cache : nil
-            }
-            if let cached {
-                albums = cached.albums
-                artists = cached.artists
-                derivedIndexSignature = signature
-                derivedIndexFolderSignature = cached.folderSignature
-                rebuildVisibleCache()
-                songModelLoadUsedDerivedCache = true
-            } else {
-                rebuildIndexSync(precomputedSignature: signature)
-                shouldWriteDerivedCache = true
-                songModelLoadUsedDerivedCache = false
-            }
-        }
-
-        /// 装的那一刻之后旧库又写过:按变更流水把那几个修订号的改动补到装好的数组上,派生的那一层重算一遍。
-        /// 返回补了几行;nil:流水接不上(调用方重新装)。
-        mutating func applyStoreChanges(expectedFolderSignature: String?) -> Int? {
-            guard let from = loadedStoreRevision else { return nil }
-            var working = songs
-            var index = songIndexByID
-            // 只留一份引用,下面按下标改才不整份复制。
-            songs = []
-            songIndexByID = [:]
-            var touched = 0
-            let outcome: IncrementalSongStoreChangeReplay
-            do {
-                let scanner = try IncrementalSongStoreScanner(
-                    path: directory.appendingPathComponent("library-songs.sqlite").path
-                )
-                outcome = try scanner.replayChanges(
-                    after: from, maximumRows: Self.journalPatchRowLimit, maximumRowsPerRevision: Self.journalPatchRowLimit
-                ) { batch in
-                    for (oldID, newID) in batch.renaming {
-                        guard let position = index.removeValue(forKey: oldID) else { continue }
-                        working[position].id = newID
-                        index[newID] = position
-                    }
-                    if !batch.deletingIDs.isEmpty {
-                        let removed = Set(batch.deletingIDs)
-                        working.removeAll { removed.contains($0.id) }
-                        index = MusicLibrary.makeSongIndex(working)
-                    }
-                    for song in batch.upserts {
-                        if let position = index[song.id] {
-                            working[position] = song
-                        } else {
-                            index[song.id] = working.count
-                            working.append(song)
-                        }
-                    }
-                    touched += batch.rowCount
-                }
-            } catch {
-                return nil
-            }
-            guard case .replayed(let storeRevision, _, _, let songCount) = outcome else { return nil }
-            if !deviceLocalExcludedSongIdentities.isEmpty {
-                let beforeCount = working.count
-                working.removeAll { isExcludedOnThisDevice($0) }
-                if working.count != beforeCount { index = MusicLibrary.makeSongIndex(working) }
-            } else if working.count != songCount {
-                // 补完与旧库的行数对不上:流水与装的那一份不是一回事。
-                return nil
-            }
-            songs = working
-            songIndexByID = index
-            loadedStoreRevision = storeRevision
-            visibleCache = nil
-            deriveCollections(expectedFolderSignature: expectedFolderSignature)
-            return touched
-        }
-
-        // G5: 这里刻意不提供任何写盘方法。准备阶段只登记意图,
-        // 由主线程的发布步骤调用 MusicLibrary 上同名的持久化实现。
     }
 
     private func storageForReload(sourceIdentityPrefixes: [String: String]? = nil) -> StartupStorage {
@@ -17260,57 +11955,27 @@ extension MusicLibrary {
             directory: snapshotURL.deletingLastPathComponent(),
             artistNameConfiguration: artistNameConfiguration,
             disabledSourceIDs: disabledSourceIDs,
-            playlistSyncWriterID: playlistSyncWriterID,
-            songStore: songStore,
-            songStoreSnapshotWriter: songStoreSnapshotWriter
+            playlistSyncWriterID: playlistSyncWriterID
         )
-        storage.songs = songs
-        storage.albums = albums
-        storage.artists = artists
+        var resolvedPrefixes = sourceIdentityPrefixes ?? [:]
+        if let resolver = sourceIdentityResolver {
+            for song in deviceLocalExcludedSongsByID.values where resolvedPrefixes[song.sourceID] == nil {
+                resolvedPrefixes[song.sourceID] = resolver(song.sourceID)
+            }
+        }
+        storage.sourceIdentityPrefixes = resolvedPrefixes
+        storage.spokenWordClassification = SpokenWordStore.shared.classificationSnapshot
+        storage.albumArtistFolders = catalogAlbumArtistFoldersReceived ? albumArtistFolders : nil
         storage.allPlaylists = allPlaylists
-        storage.allSmartPlaylists = allSmartPlaylists
-        storage.playlistSongIDs = playlistSongIDs
-        storage.playlistSyncBaseSongIDs = playlistSyncBaseSongIDs
-        storage.recentPlaybackSongIDs = recentPlaybackSongIDs
-        storage.deletedSongIdentities = deletedSongIdentities
-        storage.deletedSongIdentityDetails = deletedSongIdentityDetails
-        storage.pendingPlaylistIdentities = pendingPlaylistIdentities
-        storage.pendingHistoryIdentities = pendingHistoryIdentities
-        storage.playlistPendingEntries = playlistPendingEntries
-        storage.automaticArtistArtworkCatalogsBySource = automaticArtistArtworkCatalogsBySource
-        storage.artworkOverridesByOwner = artworkOverridesByOwner
-        storage.libraryReviewsBySubject = libraryReviewsBySubject
-        storage.libraryInsightRecordsByID = libraryInsightRecordsByID
-        storage.generatedChaptersByID = generatedChaptersByID
         storage.mirrorPlaylistSuppressions = mirrorPlaylistSuppressions
+        storage.artworkOverridesByOwner = artworkOverridesByOwner
         storage.deviceLocalExcludedSongIdentities = deviceLocalExcludedSongIdentities
         storage.deviceLocalExcludedSongsByID = deviceLocalExcludedSongsByID
         storage.deviceLocalRemovalMetadataByID = deviceLocalRemovalMetadataByID
-        storage.persistenceBlockedByCorruption = persistenceBlockedByCorruption
-        storage.songStoreRequiresReplacement = songStoreRequiresReplacement
-        storage.pendingSnapshotImportID = pendingSnapshotImportID
-        storage.derivedIndexSignature = derivedIndexSignature
-        storage.derivedIndexFolderSignature = derivedIndexFolderSignature
-        storage.albumArtistFolders = isReady ? albumArtistFolders : nil
-        storage.songIndexByID = songIndexByID
-        storage.previousVisibleSongs = visibleSongs
-        storage.spokenWordClassification = SpokenWordStore.shared.classificationSnapshot
-        // G3: 调用方(AppServices)在库构造前就能从 SourcesStore 算出身份前缀;
-        // 没有传入时沿用旧行为, 回落到构造后才安装的 resolver。
-        if let sourceIdentityPrefixes {
-            storage.sourceIdentityPrefixes = sourceIdentityPrefixes
-        } else {
-            let sourceIDs = Set(songCountBySourceID.keys)
-                .union(deviceLocalExcludedSongsByID.values.map(\.sourceID))
-            for sourceID in sourceIDs {
-                storage.sourceIdentityPrefixes[sourceID] = sourceIdentityResolver?(sourceID)
-            }
-        }
+        storage.loadDeviceLocalExclusions()
         return storage
     }
 
-    /// Queue mutations while preparing a replacement, so edits arriving during
-    /// the disk read are replayed against the published library.
     func reloadFromDiskInBackground(preferExternalSnapshot: Bool = true) async {
         await whenReady()
         await waitForPendingIndex()
@@ -17330,69 +11995,31 @@ extension MusicLibrary {
         preparedStartup: PreparedStartup? = nil,
         sourceIdentityPrefixes: [String: String]? = nil
     ) {
-        // 发布在主线程上分段计时: 冷启动那一下主线程阻塞落在哪一步, 看这一行。
-        let publishStartedAt = ProcessInfo.processInfo.systemUptime
-        var publishMarks: [(String, Double)] = []
-        func markPublish(_ step: String) {
-            publishMarks.append((step, ProcessInfo.processInfo.systemUptime))
-        }
         var storage: StartupStorage
         if let preparedStartup {
             storage = preparedStartup.storage
-            // G2: 准备结果的禁用源集合是可见缓存的计算依据, 以它为准。
             disabledSourceIDs = storage.disabledSourceIDs
-            // 同理, 拷回的 songs.artistID / albums / artists / 派生索引签名全都
-            // 是用准备阶段那份命名配置算出来的; 配置不一起换过来的话,
-            // songs(forArtist:) 与 visibleArtists 会按另一份配置分组, 直到下一次
-            // 全量重建才纠正。`.preparing` 期间进来的新配置由第 2.5 步对账。
             artistNameConfiguration = storage.artistNameConfiguration
             invalidateArtistDisplayNameCache()
-            // `.preparing` 构造的库此时才拿到准备阶段打开的存储句柄。
-            songStore = storage.songStore
         } else {
             storage = storageForReload(sourceIdentityPrefixes: sourceIdentityPrefixes)
             storage.loadSnapshot(preferExternalSnapshot: preferExternalSnapshot)
         }
-        // C2: 历史版本的三条提前返回路径(快照不可读 / 损坏且无有效备份 /
-        // 既没有兼容快照也没有存储行)只写 `persistenceBlockedByCorruption`,
-        // 其中"无快照"那条还会把歌单耐久账本并进 `allPlaylists` /
-        // `mirrorPlaylistSuppressions` / `artworkOverridesByOwner`。它们不会
-        // 重新赋值 `songs`, 因此不会推进 `songMutationGeneration`、不会发布
-        // 新的数组引用、也不会回收旧引用。拷回必须保持同样的最小集合。
+
         persistenceBlockedByCorruption = storage.persistenceBlockedByCorruption
         allPlaylists = storage.allPlaylists
         mirrorPlaylistSuppressions = storage.mirrorPlaylistSuppressions
         artworkOverridesByOwner = storage.artworkOverridesByOwner
-        // 设备本地排除对应历史版本 init 里 `loadSnapshot` 之前的
-        // `loadDeviceLocalExclusions()`, 提前返回时它同样已经载入过,
-        // 所以这一对不受 `didPublishSnapshot` 约束。同步路径下这只是把
-        // 原值写回。
         deviceLocalExcludedSongIdentities = storage.deviceLocalExcludedSongIdentities
         deviceLocalExcludedSongsByID = storage.deviceLocalExcludedSongsByID
         deviceLocalRemovalMetadataByID = storage.deviceLocalRemovalMetadataByID
+
         if storage.didPublishSnapshot {
-            let persistenceBase = storage.persistenceBase
-            snapshotPersistenceState.base.withLock { $0 = persistenceBase }
-            songs = storage.songs
-            // G1: 历史版本每次 `songs =` 之后都显式重建索引, 拷回时同样必须带上。
-            songIndexByID = storage.songIndexByID
-            albums = storage.albums
-            artists = storage.artists
-            allSmartPlaylists = storage.allSmartPlaylists
-            playlistSongIDs = storage.playlistSongIDs
-            playlistSyncBaseSongIDs = storage.playlistSyncBaseSongIDs
-            recentPlaybackSongIDs = storage.recentPlaybackSongIDs
-            deletedSongIdentities = storage.deletedSongIdentities
-            deletedSongIdentityDetails = storage.deletedSongIdentityDetails
-            pendingPlaylistIdentities = storage.pendingPlaylistIdentities
-            pendingHistoryIdentities = storage.pendingHistoryIdentities
-            playlistPendingEntries = storage.playlistPendingEntries
-            automaticArtistArtworkCatalogsBySource = storage.automaticArtistArtworkCatalogsBySource
             let liveReviews = libraryReviewsBySubject
-            libraryReviewsBySubject = storage.libraryReviewsBySubject
+            let liveChapters = generatedChaptersByID
+            let liveInsights = libraryInsightRecordsByID
+            copySmallStateFromStorage(storage)
             if isExternalSnapshotWriteOwned {
-                // Edits made while an external snapshot was prepared still
-                // belong to this device and must survive its eventual reload.
                 for (key, review) in liveReviews {
                     libraryReviewsBySubject[key] = libraryReviewsBySubject[key].map {
                         LibraryReviewReconciliationPolicy.winner(local: review, remote: $0)
@@ -17401,17 +12028,14 @@ extension MusicLibrary {
                 if libraryReviewsBySubject != storage.libraryReviewsBySubject {
                     deferredPersistRequested = true
                 }
-            }
-            let liveChapters = generatedChaptersByID
-            let mergedChapters = SpokenChapterRecord.merge(Array(storage.generatedChaptersByID.values), isExternalSnapshotWriteOwned ? Array(liveChapters.values) : [])
-            generatedChaptersByID = Dictionary(mergedChapters.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-            if generatedChaptersByID != storage.generatedChaptersByID { deferredPersistRequested = true }
-            generatedChaptersRevision &+= 1
-            NotificationCenter.default.post(name: .primuseGeneratedChaptersDidChange, object: nil)
-            let liveInsights = libraryInsightRecordsByID
-            libraryInsightRecordsByID = storage.libraryInsightRecordsByID
-            if isExternalSnapshotWriteOwned {
-                // 同上:外部快照准备期间本机写的简介要留下来。
+                let mergedChapters = SpokenChapterRecord.merge(
+                    Array(storage.generatedChaptersByID.values),
+                    Array(liveChapters.values)
+                )
+                generatedChaptersByID = Dictionary(mergedChapters.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                if generatedChaptersByID != storage.generatedChaptersByID {
+                    deferredPersistRequested = true
+                }
                 for (id, record) in liveInsights {
                     libraryInsightRecordsByID[id] = libraryInsightRecordsByID[id].map {
                         LibraryInsightEditing.winner(record, $0)
@@ -17421,73 +12045,86 @@ extension MusicLibrary {
                     deferredPersistRequested = true
                 }
             }
-            songStoreRequiresReplacement = storage.songStoreRequiresReplacement
-            pendingSnapshotImportID = storage.pendingSnapshotImportID
-            derivedIndexSignature = storage.derivedIndexSignature
-            derivedIndexFolderSignature = storage.derivedIndexFolderSignature
+            songMutationGeneration &+= 1
+            musicSongsRevision &+= 1
+            visibleCacheGeneration &+= 1
+            visibleLookupGeneration &+= 1
+            visibleSongIndexGeneration &+= 1
+            visibleSongCollectionRevision &+= 1
+            visibleAlbumsRevision &+= 1
+            albumArtworkLookupRevision &+= 1
             startupFolderValidationGeneration &+= 1
             startupFolderValidationTask?.cancel()
             startupFolderValidationTask = nil
-            startupFolderValidationSignature = storage.albumArtistFolders == nil
-                ? storage.derivedIndexFolderSignature : nil
-            if let visibleCache = storage.visibleCache {
-                applyPreparedVisibleCache(visibleCache)
-            }
-            playlistCollectionRevision &+= 1
-            artworkOverrideRevision &+= 1
-            libraryReviewRevision &+= 1
-            libraryInsightRevision &+= 1
         }
 
-        markPublish("apply")
-        // 发布步骤 (1): 可观察模型到此为止已经完整, 翻转就绪状态。
-        // 之后的耐久写入与历史版本一样在 `loadSnapshot` 内部直接执行。
-        markReadyBeforeDurableWrites()
-        markPublish("ready")
+        let classification: SpokenWordClassificationInputs
+        if preparingContentClassificationRefresh {
+            preparingContentClassificationRefresh = false
+            classification = SpokenWordStore.shared.classificationSnapshot
+        } else if preparedStartup != nil {
+            classification = storage.spokenWordClassification
+        } else {
+            classification = SpokenWordStore.shared.classificationSnapshot
+        }
+        visibleContentClassification = classification
+        if !preferExternalSnapshot, storage.importedSongs == nil, catalogHost?.isUpgradeMigrating == true {
+            if storage.shouldPersistPlaylistDurabilityLedger {
+                _ = persistPlaylistDurabilityLedger()
+            }
+            startUpgradeMigrationIfNeeded(sourceIdentityPrefixes: storage.sourceIdentityPrefixes)
+            return
+        }
+        startCatalogIfNeeded()
+        catalogHost?.ownerBecameReady()
+        catalogHost?.revisions.setReadable(true)
+        catalogHost?.mirror.updateInputs(catalogInputs())
 
-        // 发布步骤 (2) — G5: 准备阶段登记的耐久副作用, 按历史版本的顺序补做。
+        if let importedSongs = storage.importedSongs {
+            storage.importedSongs = nil
+            if let catalogHost {
+                do {
+                    try catalogHost.replaceAllAuthoritativeSongsSync(
+                        importedSongs,
+                        snapshotImportID: storage.externalSnapshotImportID,
+                        writer: catalogSnapshotWriter
+                    )
+                    catalogRequiresExternalSnapshotRetry = false
+                    pendingSnapshotImportID = nil
+                } catch {
+                    catalogRequiresExternalSnapshotRetry = true
+                    pendingSnapshotImportID = storage.externalSnapshotImportID
+                    plog("⚠️ Authoritative catalog snapshot import failed; JSON remains authoritative until retry: \(error.localizedDescription)")
+                }
+            }
+        }
+        catalogHost?.flushAuthoritativeWritesSync()
+
+        if let catalog = catalogHost?.mirror.caughtUpCatalog {
+            if let spoken = try? catalog.songIDSet(LibrarySongScope(kinds: [.spokenWord, .podcast])),
+               spokenWordSongIDs != spoken {
+                spokenWordSongIDs = spoken
+            }
+            if let ambient = try? catalog.songIDSet(LibrarySongScope(kinds: [.ambient])),
+               ambientSongIDs != ambient {
+                ambientSongIDs = ambient
+            }
+            if let artists = try? catalog.firstArtistsByName(limit: Self.boundedCollectionSongLimit),
+               !artists.isEmpty {
+                migrateLegacyArtistIdentities(artists: artists)
+            }
+        }
+        applyLaunchCountsFromTheCatalog()
+        refreshSourceIDsWithPlayableSongs()
+        catalogDidChangeWhileTheModelIsOut()
+
+        markReadyBeforeDurableWrites()
+
         if let corruptSnapshotToArchive = storage.corruptSnapshotToArchive {
             try? FileManager.default.copyItem(at: snapshotURL, to: corruptSnapshotToArchive)
         }
         if storage.shouldPersistDeviceLocalExclusions {
             try? persistDeviceLocalExclusions()
-        }
-        startCatalogIfNeeded()
-        do {
-            if let migrationVersionToMark = storage.migrationVersionToMark, let songStore {
-                switch storage.pendingStoreWrite {
-                case .none:
-                    break
-                case .replaceAll(let importID):
-                    _ = try songStoreSnapshotWriter(songStore, storage.songs, importID)
-                    songFallbackRefreshRequested = true
-                case .upserts(let changedSongs):
-                    if !hasAuthoritativeCatalog {
-                        _ = try songStore.apply(upserts: changedSongs)
-                    }
-                }
-                try songStore.markMigrationCompleted(version: migrationVersionToMark)
-            }
-            switch storage.pendingStoreWrite {
-            case .none:
-                break
-            case .replaceAll(let importID):
-                if let catalogHost {
-                    try catalogHost.replaceAllAuthoritativeSongsSync(
-                        storage.songs, snapshotImportID: importID, writer: catalogSnapshotWriter
-                    )
-                }
-                songStoreRequiresReplacement = false
-                pendingSnapshotImportID = nil
-            case .upserts(let changedSongs):
-                if !changedSongs.isEmpty, hasAuthoritativeCatalog {
-                    persistSongChanges(upserts: changedSongs)
-                }
-            }
-        } catch {
-            songStoreRequiresReplacement = true
-            pendingSnapshotImportID = storage.pendingStoreExternalSnapshotImportID
-            plog("⚠️ Incremental song store migration failed; JSON remains authoritative: \(error.localizedDescription)")
         }
         if storage.shouldPersistPlaylistDurabilityLedger {
             _ = persistPlaylistDurabilityLedger()
@@ -17495,74 +12132,38 @@ extension MusicLibrary {
         if storage.didPublishSnapshot {
             schedulePendingIdentityFlush()
         }
-        markPublish("durable")
-        if storage.shouldWriteDerivedCache { persistDerivedIndexCache() }
-        if storage.shouldWriteStartupCache, !songStoreRequiresReplacement {
-            scheduleStartupCacheWrite(
-                snapshot: makeSnapshot(includingSongs: false),
-                songStoreRevision: (try? catalogHost?.mirror.caughtUpCatalog?.songsContentRevision())
-                    ?? (try? songStore?.startupState().contentRevision),
-                snapshotFingerprint: Self.snapshotFingerprint(at: snapshotURL)
-            )
-        }
-        if storage.shouldPersistSnapshot {
+        if storage.shouldPersistSnapshot, !catalogRequiresExternalSnapshotRetry {
+            portableSnapshotNeedsInitialWrite = true
             markPortableSnapshotDirty()
             persistNow()
         }
 
-        markPublish("caches")
-        // 发布步骤 (2.5): 配置对账 —— 准备期间记录的禁用源 / 命名配置在这里
-        // 按普通 setter 重放差异, 必须早于排队突变的重放。
         reconcilePreparingConfiguration()
-        markPublish("reconcile")
-
-        // 发布步骤 (3) 重放排队突变 → (4) 补齐被推迟的持久化 →
-        // (5) `onReady` 回调 → (6) 唤醒 `whenReady()`。
         replayDeferredMutations()
         flushDeferredPersistenceAfterReadiness()
-        markPublish("replay")
         notifyReadinessObservers()
-        markPublish("observers")
-        startCatalogIfNeeded()
-        if preparedStartup != nil {
-            var previous = publishStartedAt
-            let steps = publishMarks.map { step, at in
-                defer { previous = at }
-                return "\(step)=\(Int((at - previous) * 1_000))"
+        if storage.didPublishSnapshot, storage.externalSnapshotImportID == nil {
+            Task { @MainActor [weak self] in
+                _ = await self?.cleanPlaylistAndHistoryEntriesWithoutTheModel()
             }
-            plog("🚀 library publish total=\(Int((ProcessInfo.processInfo.systemUptime - publishStartedAt) * 1_000))ms "
-                 + steps.joined(separator: " "))
         }
     }
 
-    /// 在主线程之外完成一次完整的库装载, 结果是不可变的 `PreparedStartup`。
-    /// 只做纯读取与内存迁移: 任何耐久写入都推迟到主线程的发布步骤(G5)。
-    ///
-    /// Stage 2b: 必须是 `nonisolated` 的。留在 `@MainActor` 上时, 调用方
-    /// (`AppServices.init`) 建的准备任务要等主线程空出来才能跑到下面那句
-    /// `Task.detached` —— 也就是要等整个服务图谱构造完, 装载与构造根本没有
-    /// 重叠。前导部分只读 UserDefaults 与 FileManager, 两者都是线程安全的。
     nonisolated static func prepareStartup(
         preferExternalSnapshot: Bool = false,
         disabledSourceIDs: Set<String> = [],
         knownSourceIDs: Set<String>? = nil,
         storageDirectory: URL? = nil,
         artistNameConfiguration: ArtistNameConfiguration? = nil,
-        /// G3: sourceID → cloudAccountID。resolver 直到库构造之后才安装,
-        /// 因此账号型源的身份键必须由调用方在准备阶段直接提供。
         sourceIdentityPrefixes: [String: String] = [:],
         spokenWordClassification: SpokenWordClassificationInputs = .empty,
-        /// 先试不装歌曲模型的启动(P3 步骤 6e,`SongModelResidencySettings.launchUnloaded`):只读小状态。
-        /// 条件不满足时同一个任务里照今天的装法装,日志里记第一条不满足的。
-        withoutTheSongModel: Bool = false
+        withoutTheSongModel: Bool = true
     ) async -> PreparedStartup {
         let configuration = (artistNameConfiguration ?? ArtistNameConfiguration.load(from: .standard)).normalized()
         let writerID = startupPlaylistWriterID()
         let directory = storageDirectory ?? defaultStorageDirectory()
         return await Task.detached(priority: .userInitiated) {
             #if DEBUG
-            // 取证:`PRIMUSE_DEBUG_DELAY_LIBRARY_READY=<秒>` 让冷启动的曲库晚这么久才装好(最多一分钟),
-            // 看有声书书架的启动快照、首页与资料库在曲库还没就绪时的样子。
             if let raw = ProcessInfo.processInfo.environment["PRIMUSE_DEBUG_DELAY_LIBRARY_READY"],
                let seconds = Double(raw), seconds > 0 {
                 try? await Task.sleep(for: .seconds(min(seconds, 60)))
@@ -17573,9 +12174,7 @@ extension MusicLibrary {
                 directory: directory,
                 artistNameConfiguration: configuration,
                 disabledSourceIDs: disabledSourceIDs,
-                playlistSyncWriterID: writerID,
-                songStore: nil,
-                songStoreSnapshotWriter: { try $0.replaceAll(with: $1, snapshotImportID: $2) }
+                playlistSyncWriterID: writerID
             )
             storage.sourceIdentityPrefixes = sourceIdentityPrefixes
             storage.spokenWordClassification = spokenWordClassification
@@ -17586,7 +12185,6 @@ extension MusicLibrary {
                 storage.loadSmallStateOnly()
                 if storage.isSmallStateOnly { return PreparedStartup(storage: storage) }
                 let refusal = storage.unloadedLaunchRefusal ?? "unknown"
-                plog("🧠 residency launch=load reason=\(refusal)")
                 storage = baseline
                 storage.unloadedLaunchRefusal = refusal
             }
@@ -17613,7 +12211,6 @@ extension MusicLibrary {
         UserDefaults.standard.set(value, forKey: key)
         return value
     }
-
 
     private nonisolated static func migrateLoadedSongs(
         _ songs: inout [Song],
@@ -17776,8 +12373,10 @@ extension MusicLibrary {
     @MainActor
     private final class PendingSongPersistenceBatch {
         nonisolated let generation: Int
+        // crash-pattern: allow library-array-property 单批待落盘改动缓冲
         private var songs: [String: Song] = [:]
         private var order: [String] = []
+        // crash-pattern: allow song-id-collection-property 单批待落盘删除 id 缓冲
         private var deletingIDs: Set<String> = []
         /// 只换了 id 的歌(旧 id → 新 id):旧库与目录原地改名,库内位置不变。
         private var renaming: [String: String] = [:]
@@ -17841,81 +12440,6 @@ extension MusicLibrary {
         )
     }
 
-    private func scheduleStartupCacheWrite(
-        snapshot: Snapshot,
-        songStoreRevision: Int64?,
-        snapshotFingerprint: SnapshotFileFingerprint?
-    ) {
-        guard catalogHost == nil else { return }
-        // S1: 发布前不写启动缓存。
-        guard !isPreparing else {
-            deferredStartupCacheWriteRequested = true
-            return
-        }
-        // 启动缓存始终镜像完整基线；小状态增量在读取缓存后单独套用。
-        let baseline = snapshotPersistenceState.base.withLock { $0 }
-        let cache = StartupCache(
-            formatVersion: Self.startupCacheFormatVersion,
-            songStoreRevision: baseline?.songStoreRevision ?? songStoreRevision,
-            snapshotFingerprint: snapshotFingerprint,
-            snapshot: baseline.flatMap { $0.fingerprint == snapshotFingerprint ? $0.snapshot : nil } ?? snapshot,
-            albums: albums,
-            artists: artists,
-            derivedIndexSignature: derivedIndexSignature,
-            folderSignature: derivedIndexFolderSignature,
-            completeSnapshotBase: baseline?.fingerprint == snapshotFingerprint && baseline != nil
-        )
-        let url = startupCacheURL
-        startupCacheWriter.schedule {
-            await LibraryCacheEncodingGate.shared.write {
-                Self.writeStartupCache(cache, to: url)
-            }
-        }
-    }
-
-    private nonisolated static func writeStartupCache(_ cache: StartupCache, to url: URL) {
-        do {
-            let startedAt = ProcessInfo.processInfo.systemUptime
-            let encoder = PropertyListEncoder()
-            encoder.outputFormat = .binary
-            let data = try encoder.encode(cache)
-            try data.write(to: url, options: .atomic)
-            let elapsedMS = Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000)
-            plog("💾 Library startup cache written bytes=\(data.count) total=\(elapsedMS)ms")
-        } catch {
-            plog("⚠️ Library startup cache write failed: \(error.localizedDescription)")
-        }
-    }
-
-    private func persistDerivedIndexCache() {
-        guard catalogHost == nil else { return }
-        // S1: 发布前不写派生索引缓存。
-        guard !isPreparing else {
-            deferredDerivedIndexCacheWriteRequested = true
-            return
-        }
-        guard let derivedIndexSignature else { return }
-        let cache = DerivedIndexCache(
-            signature: derivedIndexSignature,
-            albums: albums,
-            artists: artists,
-            folderSignature: derivedIndexFolderSignature
-        )
-        let url = derivedIndexCacheURL
-        derivedIndexCacheWriter.schedule {
-            await LibraryCacheEncodingGate.shared.write {
-                do {
-                    let encoder = PropertyListEncoder()
-                    encoder.outputFormat = .binary
-                    let data = try encoder.encode(cache)
-                    try data.write(to: url, options: .atomic)
-                } catch {
-                    plog("⚠️ Derived library index cache write failed: \(error.localizedDescription)")
-                }
-            }
-        }
-    }
-
     func persistSongChanges(
         upserts: [Song] = [],
         deletingIDs: Set<String> = [],
@@ -17923,11 +12447,14 @@ extension MusicLibrary {
         needsPromptCompatibilitySnapshot: Bool = false,
         withoutTheModel: Bool = false
     ) {
+        _ = withoutTheModel
         guard !upserts.isEmpty || !deletingIDs.isEmpty || !renaming.isEmpty else { return }
-        guard !isPreparing || (withoutTheModel && rowWritesWithoutTheModel != nil) else {
+        guard !isPreparing || rowWritesWithoutTheModel != nil else {
             deferredPortableSnapshotPersistRequested = true
             return
         }
+        songMutationGeneration &+= 1
+        musicSongsRevision &+= 1
         #if DEBUG
         persistedSongChangeSetsForTesting?.append(
             LibraryPersistedSongChangeSet(upserts: upserts, deletingIDs: deletingIDs, renaming: renaming)
@@ -17967,45 +12494,11 @@ extension MusicLibrary {
                     guard ok else { return nil }
                     return (try? catalogHost.mirror.caughtUpCatalog?.songsContentRevision()) ?? 0
                 }
-            } else if let songStore {
-                let previous = songStoreWriteTask
-                let catalogMirror = catalogHost?.mirror
-                let pendingWrites = catalogHost?.pendingWrites
-                songStoreWriteTask = Task.detached(priority: .utility) { [weak self] in
-                    let previousSucceeded = await previous?.value != nil
-                    let (changes, sequence) = await MainActor.run {
-                        let changes = batch.seal()
-                        if self?.pendingSongPersistenceBatch === batch {
-                            self?.pendingSongPersistenceBatch = nil
-                        }
-                        return (changes, batch.pendingWriteSequence)
-                    }
-                    guard previous == nil || previousSucceeded else {
-                        await MainActor.run { self?.songStoreRequiresReplacement = true }
-                        return nil
-                    }
-                    do {
-                        let revision = try songStore.apply(
-                            upserts: changes.upserts, deletingIDs: changes.deletingIDs, renaming: changes.renaming
-                        )
-                        if let sequence { pendingWrites?.bind(throughSequence: sequence, storeRevision: revision) }
-                        catalogMirror?.enqueueApply(
-                            upserts: changes.upserts, deletingIDs: changes.deletingIDs, renaming: changes.renaming,
-                            storeRevision: revision
-                        )
-                        return revision
-                    } catch {
-                        plog("⛔ Incremental song persistence failed: \(error.localizedDescription)")
-                        await MainActor.run { self?.songStoreRequiresReplacement = true }
-                        return nil
-                    }
-                }
             }
-
             enqueueSearchIndexChanges(batch: batch, after: songStoreWriteTask)
         }
 
-        let delay: TimeInterval = (needsPromptCompatibilitySnapshot || (!hasAuthoritativeCatalog && songStore == nil))
+        let delay: TimeInterval = (needsPromptCompatibilitySnapshot || !hasAuthoritativeCatalog)
             ? 2 : Self.lowPriorityPortableSnapshotDelay
         persistSnapshot(after: delay)
     }
@@ -18015,7 +12508,7 @@ extension MusicLibrary {
         deletingIDs: Set<String>,
         renaming: [String: String]
     ) -> UInt64? {
-        guard let catalogHost, hasAuthoritativeCatalog || songStore != nil, !persistenceBlockedByCorruption else {
+        guard let catalogHost, hasAuthoritativeCatalog, !persistenceBlockedByCorruption else {
             return nil
         }
         let mirror = catalogHost.mirror
@@ -18110,9 +12603,10 @@ extension MusicLibrary {
             deferredPortableSnapshotPersistRequested = true
             return nil
         }
-        let songModelIsLoaded = !isPreparing
-        guard !persistenceBlockedByCorruption else {
-            plog("⛔ Library persistence skipped because the on-disk snapshot is corrupt")
+        guard !persistenceBlockedByCorruption, !catalogRequiresExternalSnapshotRetry else {
+            if persistenceBlockedByCorruption {
+                plog("⛔ Library persistence skipped because the on-disk snapshot is corrupt")
+            }
             return nil
         }
         let generation = portableSnapshotMutationGeneration
@@ -18124,46 +12618,22 @@ extension MusicLibrary {
            let persistWriteTask {
             return persistWriteTask
         }
-        let hasCatalog = catalogHost != nil
-        let includesSongs = songModelIsLoaded && writesSongsIntoPortableSnapshot
-        let snapshot: Snapshot
-        if songModelIsLoaded {
-            pendingSongPersistenceBatch?.seal()
-            snapshot = makeSnapshot(includingSongs: includesSongs)
-        } else {
-            guard let retained = retainedSongsForSnapshotOutsideTheModel() else {
-                deferredPortableSnapshotPersistRequested = true
-                return nil
-            }
-            pendingSongPersistenceBatch?.seal()
-            snapshot = makeSnapshot(includingSongs: false, retained: retained)
-            if !hasCatalog { songFallbackRefreshRequested = true }
+        guard let retained = retainedSongsForSnapshotOutsideTheModel() else {
+            deferredPortableSnapshotPersistRequested = true
+            return nil
         }
-        let fallbackSongs: [Song]? = !hasCatalog && songModelIsLoaded && !includesSongs && songFallbackIsDue() ? songs : nil
-        if let fallbackSongs {
-            songFallbackScheduledAt = Date()
-            songFallbackScheduledSongCount = fallbackSongs.count
-            songFallbackRefreshRequested = false
-        }
-        let fallbackURL = songFallbackURL
+        pendingSongPersistenceBatch?.seal()
+        let snapshot = makeSnapshot(songs: retained, separateSongStore: hasAuthoritativeCatalog)
         let url = snapshotURL
         let backupURL = backupSnapshotURL
-        let cacheURL = startupCacheURL
         let pendingSongStoreWrite = songStoreWriteTask
         let activeCatalogHost = catalogHost
         let capturedStoreRevision = pendingSongStoreWrite == nil
-            ? ((try? catalogHost?.mirror.caughtUpCatalog?.songsContentRevision())
-                ?? (try? songStore?.startupState().contentRevision))
+            ? (try? catalogHost?.mirror.caughtUpCatalog?.songsContentRevision())
             : nil
-        let cachedAlbums = songModelIsLoaded ? albums : []
-        let cachedArtists = songModelIsLoaded ? artists : []
-        let cachedDerivedSignature = songModelIsLoaded ? derivedIndexSignature : nil
-        let cachedFolderSignature = songModelIsLoaded ? derivedIndexFolderSignature : nil
-        let cacheFormatVersion = Self.startupCacheFormatVersion
         let persistenceState = snapshotPersistenceState
         let currentDeletedIdentities = deletedSongIdentities
         let previous = persistWriteTask
-        let previousStartupCacheWrite = startupCacheWriter.task
         let task = Task.detached(priority: .utility) {
             let previousSucceeded = await previous?.value
             let existingFileIsKnownValid = LibrarySnapshotBackupPolicy
@@ -18173,9 +12643,8 @@ extension MusicLibrary {
                 _ = await activeCatalogHost.waitUntilAuthoritativeWritesCommitted()
                 songStoreRevision = try? activeCatalogHost.mirror.caughtUpCatalog?.songsContentRevision()
             }
-            let wroteBase: Bool
             do {
-                wroteBase = try autoreleasepool {
+                _ = try autoreleasepool {
                     try Self.writeLocalSnapshot(
                         snapshot, to: url, backupURL: backupURL, state: persistenceState,
                         deletedIdentities: currentDeletedIdentities, songStoreRevision: songStoreRevision,
@@ -18186,30 +12655,6 @@ extension MusicLibrary {
             } catch {
                 plog("⛔ Library snapshot persistence failed: \(error.localizedDescription)")
                 return false
-            }
-            if wroteBase, !hasCatalog {
-                _ = await previousStartupCacheWrite?.value
-                let cache = StartupCache(
-                    formatVersion: cacheFormatVersion,
-                    songStoreRevision: songStoreRevision,
-                    snapshotFingerprint: Self.snapshotFingerprint(at: url),
-                    snapshot: snapshot,
-                    albums: cachedAlbums,
-                    artists: cachedArtists,
-                    derivedIndexSignature: cachedDerivedSignature,
-                    folderSignature: cachedFolderSignature,
-                    completeSnapshotBase: true
-                )
-                await LibraryCacheEncodingGate.shared.write {
-                    autoreleasepool {
-                        Self.writeStartupCache(cache, to: cacheURL)
-                    }
-                }
-            }
-            if let fallbackSongs {
-                autoreleasepool {
-                    Self.writeSongFallback(fallbackSongs, to: fallbackURL)
-                }
             }
             return true
         }
@@ -18238,37 +12683,17 @@ extension MusicLibrary {
         }
     }
 
-    /// `includingSongs: false` leaves the library's songs to the incremental
-    /// store (see `Snapshot.separateSongStore`); rows excluded on this device
-    /// still travel, they are not in the store.
-    private func makeSnapshot(includingSongs: Bool = true) -> Snapshot {
-        let retained = deviceLocalExcludedSongsByID.values.filter {
-            songIndexByID[$0.id] == nil && !deletedSongIdentities.contains(identityKey(for: $0))
-        }.sorted { $0.id < $1.id }
-        return makeSnapshot(includingSongs: includingSongs, retained: retained)
-    }
-
-    /// 同上面 `retained` 那一步, 歌曲模型不在内存里时用: 「在不在曲库里」问待写登记 + 目录
-    /// (本机排除的行在那条路上本来就不算在库里, 与装载时滤掉它们一致)。nil: 此刻答不出来。
     private func retainedSongsForSnapshotOutsideTheModel() -> [Song]? {
         let candidates = deviceLocalExcludedSongsByID.values.filter {
             !deletedSongIdentities.contains(identityKey(for: $0))
         }.sorted { $0.id < $1.id }
         guard !candidates.isEmpty else { return [] }
+        guard catalogHost != nil else { return candidates }
         guard let lookup = lookupOutsideTheModel,
               let stored = storedSongsOutsideTheModel(candidates.map(\.id), lookup: lookup, observed: false) else { return nil }
         return zip(candidates, stored).compactMap { candidate, row in row == nil ? candidate : nil }
     }
 
-    private func makeSnapshot(includingSongs: Bool, retained: [Song]) -> Snapshot {
-        makeSnapshot(
-            songs: !includingSongs ? retained : (retained.isEmpty ? songs : songs + retained),
-            separateSongStore: !includingSongs
-        )
-    }
-
-    /// 快照里歌以外的那些(小状态),`songs` 由调用方给。整库导出在歌曲模型不在内存里时给空的,歌从目录
-    /// 一页一页接在后面(`portableSnapshotFromTheCatalog`)。
     private func makeSnapshot(songs: [Song], separateSongStore: Bool) -> Snapshot {
         var snapshot = Snapshot(
             songs: songs,
@@ -18305,63 +12730,12 @@ extension MusicLibrary {
         case unavailable
     }
 
-    /// 带歌的整库快照, 供 iCloud 整库上传与 Apple TV 直传按需导出: 写盘的快照不带歌
-    /// (`separateSongStore`), 这里编出与原先带歌写盘同形的那份。先抽样估算, 明显放不进
-    /// `byteLimit` 就不编整库。歌曲模型不在内存里(放掉了、或者从没装过)时歌从曲库目录一页一页
-    /// 编进去, 不装模型(`portableSnapshotFromTheCatalog`, 与装好时编出的同一份字节); 目录也答
-    /// 不了时不导出, 免得把空曲库发出去。
     func portableSnapshotIncludingSongs(byteLimit: Int) async -> PortableSnapshotExport {
         guard !persistenceBlockedByCorruption else { return .unavailable }
-        guard isReady else { return await portableSnapshotFromTheCatalog(byteLimit: byteLimit) }
-        let snapshot = makeSnapshot(includingSongs: true)
-        return await Task.detached(priority: .userInitiated) {
-            Self.encodePortableSnapshot(snapshot, byteLimit: byteLimit)
-        }.value
+        return await portableSnapshotFromTheCatalog(byteLimit: byteLimit)
     }
 
-    private nonisolated static func encodePortableSnapshot(
-        _ snapshot: Snapshot,
-        byteLimit: Int
-    ) -> PortableSnapshotExport {
-        let songs = snapshot.songs
-        if !songs.isEmpty {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys]
-            encoder.dateEncodingStrategy = .iso8601
-            let step = max(1, songs.count / 512)
-            var sampledBytes = 0
-            var sampledCount = 0
-            for index in stride(from: 0, to: songs.count, by: step) {
-                guard let data = try? encoder.encode(songs[index]) else { return .unavailable }
-                sampledBytes += data.count + 1
-                sampledCount += 1
-            }
-            let estimatedBytes = Double(sampledBytes) / Double(sampledCount) * Double(songs.count)
-            // 只在明显放不下时提前拒绝, 贴近上限的照样编一遍再按真实字节判断。
-            if estimatedBytes > Double(byteLimit) * 1.1 {
-                return .tooLarge(songCount: songs.count)
-            }
-        }
-        guard let data = try? encodeSnapshotForDisk(snapshot) else { return .unavailable }
-        return data.count <= byteLimit ? .snapshot(data) : .tooLarge(songCount: songs.count)
-    }
-
-    // MARK: Whole-library export without the song model (streaming from the catalog)
-
-    /// 歌曲模型不在内存里时能不能导出整库快照(iCloud 整库上传、给 Apple TV / 局域网的传输、给对端的种子都经它):
-    /// 放掉了(或者从没装过)、目录答得了、小状态是发布过的那一份、快照没有损坏,也没有排着等模型的改动(那些改动
-    /// 装着时已经在库里了,导出会缺它们:等装回来做完再导)。自动上传据此不再因为模型不在而跳过。
-    /// 某个源上书架里的有声书条目(库内顺序)与各自所在的书:装着模型时读 `spokenWordSongs` / `spokenWordBookIDs`,
-    /// 不在时从目录读同一份(`songBook` 里记的就是书架分书的结果)。服务端按书收藏的对账用它。
-    /// nil:模型不在内存里、目录此刻也答不了 —— 不是「这个源上没有书」。
     func spokenWordBookAssignments(sourceID: String) -> [(filePath: String, bookID: String)]? {
-        if songModelAnswersFromMemory {
-            let bookIDs = spokenWordBookIDsStorage
-            return spokenWordSongsReference.value.compactMap { song in
-                guard song.sourceID == sourceID, let bookID = bookIDs[song.id] else { return nil }
-                return (song.filePath, bookID)
-            }
-        }
         guard let lookup = lookupOutsideTheModel else { return nil }
         do {
             return try lookup.catalog.spokenWordBookAssignments(sourceID: sourceID)
@@ -18371,48 +12745,31 @@ extension MusicLibrary {
         }
     }
 
-    /// 续播(#166)与推荐在整份音乐列表上挑歌:歌曲模型不在内存里、目录答得了(路上的写都确认了,目录就是内存模型的样子)
-    /// 时给目录,调用方在共享特征表(`MusicDiscoveryCatalogTable`)上算,不占用、不装模型;答不了时 nil(调用方照回退规则处理)。
     func continuationCatalogOutsideTheModel() async -> LibraryCatalog? {
-        guard !songModelAnswersFromMemory, let lookup = lookupOutsideTheModel else { return nil }
+        guard let lookup = lookupOutsideTheModel else { return nil }
         let writes = lookup.pendingWrites
         if writes.pendingCount > 0 || !writes.answersLikeMemory {
             guard await writes.waitUntilAcknowledged(through: writes.lastSequence, timeout: .seconds(2)),
-                  !songModelAnswersFromMemory, let current = lookupOutsideTheModel else { return nil }
+                  let current = lookupOutsideTheModel else { return nil }
             return current.catalog
         }
         return lookup.catalog
     }
 
-    /// 同上,不等:路上没有没确认的写(目录此刻就是内存模型的样子)时给目录,否则 nil。给只能同步答的推荐调用方。
     var discoveryCatalogNow: LibraryCatalog? {
-        guard !songModelAnswersFromMemory, let lookup = lookupOutsideTheModel else { return nil }
+        guard let lookup = lookupOutsideTheModel else { return nil }
         let writes = lookup.pendingWrites
         return writes.pendingCount == 0 && writes.answersLikeMemory ? lookup.catalog : nil
     }
 
     var exportsWithoutTheSongModel: Bool {
-        songModelReleased && !songModelAnswersFromMemory && !persistenceBlockedByCorruption
+        isReady && !persistenceBlockedByCorruption && !catalogRequiresExternalSnapshotRetry
             && catalogAttached && lookupOutsideTheModel != nil && !hasQueuedMutations && queuedSongFieldEdits.isEmpty
     }
 
-    /// `portableSnapshotIncludingSongs` 在歌曲模型不在内存里时的做法:小状态照装好时那样编(`makeSnapshot`,歌留空),
-    /// 歌按库内顺序从目录一页一页取出来编进去(装好时的 `songs` 就是目录的库内顺序),后面接本机移除后保留着的
-    /// 那几行(与装好时同一个排法)。字节与装好时编出的相同:同一个编码器、同一种「最后一个键接数组」的写法,
-    /// 先按同一批抽样估大小、同一个上限判「太大」。内存里只有一页歌(1000 首)和编好的字节(不超过上限)。
-    ///
-    /// 一致:导出的是开始那一刻(T0)的样子 —— 小状态是 T0 编的那一份;歌是目录的同一个版本(一个读事务里读完,
-    /// 其间提交的写看不见,`readingOneVersion`),而且必须就是 T0 时目录的那个版本(T0 时路上的写都已确认,目录就是
-    /// 内存模型的样子)。编的途中曲库变了(扫描的一批、补读的歌词先于读事务落进目录):这一份不要,从头再导,
-    /// 最多三次,每次记一行。小状态在途中变了(点了喜欢)不影响:那是 T0 之后的事,与装好时编快照那一刻之后的改动一样。
-    ///
-    /// `.unavailable`:此刻答不了(目录读不了、路上的改动等不到确认、还有排着等模型的改动、三次都撞上改动),
-    /// 不导出 —— 与装好之前不导出一样,不把缺歌或前后不一的快照发出去。
     private func portableSnapshotFromTheCatalog(byteLimit: Int) async -> PortableSnapshotExport {
         let started = ContinuousClock.now
         for attempt in 1...3 {
-            // 这期间模型装回来了:照装好时那样从内存导。
-            if isReady { return await portableSnapshotIncludingSongs(byteLimit: byteLimit) }
             guard exportsWithoutTheSongModel, let lookup = lookupOutsideTheModel else { return .unavailable }
             let writes = lookup.pendingWrites
             if writes.pendingCount > 0 || !writes.answersLikeMemory {
@@ -18420,14 +12777,11 @@ extension MusicLibrary {
                     plog("☁️ whole-library export from the catalog unavailable: catalog writes not acknowledged within 5 s")
                     return .unavailable
                 }
-                if isReady { return await portableSnapshotIncludingSongs(byteLimit: byteLimit) }
             }
-            // T0:从这里到发出读事务之间不让出主线程,小状态、保留的行、目录版本是同一刻的。
             guard exportsWithoutTheSongModel, writes.pendingCount == 0, writes.answersLikeMemory,
                   let retained = retainedSongsForSnapshotOutsideTheModel(),
                   let revisionAtStart = try? lookup.catalog.revision() else { return .unavailable }
             let head = makeSnapshot(songs: [], separateSongStore: false)
-            // 目录里的行不该有本机移除的(移除时就从旧库删了);万一有,说明此刻目录与模型对不上,不导出。
             let exclusions = deviceLocalExcludedSongIdentities
             var prefixes: [String: String] = [:]
             if !exclusions.isEmpty, let counts = try? lookup.catalog.songCountsBySource(.everything) {
@@ -18577,114 +12931,17 @@ extension MusicLibrary {
         return output.count <= byteLimit ? .snapshot(try output.finish()) : .tooLarge(songCount: count)
     }
 
-    private var writesSongsIntoPortableSnapshot: Bool {
-        #if os(tvOS)
-        return true
-        #else
-        guard (hasAuthoritativeCatalog || songStore != nil), !songStoreRequiresReplacement else { return true }
-        guard let override = separateSongStoreMinimumSongsOverride else { return false }
-        return songs.count < override
-        #endif
-    }
-
-    private func songFallbackIsDue(now: Date = Date()) -> Bool {
-        guard songs.count <= Self.songFallbackMaximumSongs else { return false }
-        if songFallbackRefreshRequested { return true }
-        if songFallbackScheduledAt == nil {
-            songFallbackScheduledAt = (try? FileManager.default.attributesOfItem(
-                atPath: songFallbackURL.path
-            )[.modificationDate]) as? Date
-        }
-        return Self.songFallbackIsDue(
-            lastWrittenAt: songFallbackScheduledAt,
-            lastSongCount: songFallbackScheduledSongCount,
-            songCount: songs.count,
-            now: now,
-            refreshInterval: Self.songFallbackRefreshInterval
-        )
-    }
-
-    /// 到了间隔、或者首数变了一大截(首次扫描、删掉一个源)就该重写兜底。按一半算,
-    /// 首次扫描从零涨到几万首时总共只多写约三整库。
-    nonisolated static func songFallbackIsDue(
-        lastWrittenAt: Date?,
-        lastSongCount: Int?,
-        songCount: Int,
-        now: Date,
-        refreshInterval: TimeInterval
-    ) -> Bool {
-        guard let lastWrittenAt else { return true }
-        // 系统时间被往回拨过时不能一直等下去。
-        if lastWrittenAt > now { return true }
-        if let lastSongCount,
-           abs(songCount - lastSongCount) > max(500, lastSongCount / 2) {
-            return true
-        }
-        return now.timeIntervalSince(lastWrittenAt) >= refreshInterval
-    }
-
-    private nonisolated static func writeSongFallback(_ songs: [Song], to url: URL) {
-        let startedAt = ProcessInfo.processInfo.systemUptime
-        let snapshot = Snapshot(
-            songs: songs,
-            playlists: [],
-            mirrorPlaylistSuppressions: nil,
-            smartPlaylists: nil,
-            playlistSongIDs: nil,
-            recentPlaybackSongIDs: nil,
-            deletedSongIdentities: nil,
-            pendingPlaylistIdentities: nil,
-            pendingHistoryIdentities: nil
-        )
-        do {
-            let data = try encodeSnapshotForDisk(snapshot)
-            try data.write(to: url, options: .atomic)
-            let elapsedMS = Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000)
-            plog("💾 Library song fallback written bytes=\(data.count) songs=\(songs.count) total=\(elapsedMS)ms")
-        } catch {
-            plog("⚠️ Library song fallback write failed: \(error.localizedDescription)")
-        }
-    }
-
-    /// 快照不带歌、增量库又给不出歌时, 从兜底里取歌。已经删掉的(快照里有墓碑)
-    /// 不带回来。读不出来返回 nil, 调用方照旧停用持久化。
-    fileprivate nonisolated static func loadSongFallback(
-        at url: URL,
-        decoder: JSONDecoder,
-        excludingIdentities tombstones: Set<String>,
-        identityKey: (Song) -> String
-    ) -> [Song]? {
-        guard let data = try? Data(contentsOf: url),
-              let fallback = try? decoder.decode(Snapshot.self, from: data) else {
-            return nil
-        }
-        return fallback.songs.filter { !tombstones.contains(identityKey($0)) }
-    }
-
-    /// Whether `data` is a snapshot whose songs live only in this device's
-    /// incremental store; the transfer to other devices must not send it.
     nonisolated static func snapshotKeepsSongsSeparately(_ data: Data) -> Bool {
         struct Marker: Decodable { let separateSongStore: Bool? }
         return (try? JSONDecoder().decode(Marker.self, from: data))?.separateSongStore == true
     }
 
-    /// Persist the current snapshot and wait until its atomic file replacement
-    /// finishes. Explicit export/sync actions use this instead of racing an
-    /// asynchronous `persistNow()` against an immediate file read.
     func persistNowAndWait(materializePortableSnapshot: Bool = true) async -> Result<Void, AppleTVTransferFailure> {
         guard !Task.isCancelled else { return .failure(.cancelled) }
-        // `.preparing` 期间 songStore 还是 nil, S1 又会拦下快照写入, 于是这里
-        // 会在一个字节都没写的情况下返回 .success —— 把 addSongs 提交的行当成
-        // 已落盘, 调用方 (扫描游标 / Apple TV 传输检查点) 就会提交一个磁盘上
-        // 并不存在的检查点。屏障语义要求先等发布 (含排队突变重放) 完成。
-        // 歌曲模型放掉之后不等: 旧库的句柄在, 歌曲行是按 id 直接写的, 小状态不靠数组落盘(`smallStateIsWritable`)。
-        if !(songModelReleased && smallStateIsWritable) { await whenReady() }
-        // 整份替换进行中就先等它结束: 这个调用的契约是"返回时已落盘", 既不能
-        // 空写成功, 也不能和事务抢同一个文件。
+        if !smallStateIsWritable { await whenReady() }
         await awaitExternalSnapshotWriteRelease()
         await waitForSourceRemoval()
         guard !Task.isCancelled else { return .failure(.cancelled) }
-        // 屏障语义: 窗口内的资源补丁也必须进这次落盘。
         flushPendingAssetReferencePatches()
         persistTask?.cancel()
         persistTask = nil
@@ -18696,8 +12953,7 @@ extension MusicLibrary {
             return .failure(.snapshotPreparationFailed)
         }
         guard let task = enqueueSnapshotWrite(materialize: materializePortableSnapshot) else {
-            // 模型放掉时这次没写成(答不出本机移除的行在不在曲库里)而又有东西欠着: 屏障不能报成功。
-            if songModelReleased, hasPendingPortableSnapshotChanges { return .failure(.snapshotPreparationFailed) }
+            if hasPendingPortableSnapshotChanges { return .failure(.snapshotPreparationFailed) }
             return .success(())
         }
         let generation = portableSnapshotMutationGeneration
@@ -18714,17 +12970,14 @@ extension MusicLibrary {
         return .success(())
     }
 
-    /// Durable commit used by source synchronization. SQLite is sufficient for
-    /// the device-local cursor transaction; the portable JSON snapshot remains
-    /// debounced until iCloud/TV export or a lifecycle flush requests it.
     func persistIncrementalNowAndWait() async -> Result<Void, AppleTVTransferFailure> {
         guard !Task.isCancelled else { return .failure(.cancelled) }
-        if !(songModelReleased && rowWritesWithoutTheModel != nil) {
+        if rowWritesWithoutTheModel == nil {
             await whenReady()
         }
         await waitForSourceRemoval()
         flushPendingAssetReferencePatches()
-        guard hasAuthoritativeCatalog || songStore != nil else {
+        guard hasAuthoritativeCatalog else {
             return await persistNowAndWait()
         }
         guard await flushIncrementalSongStore() else {
@@ -18735,11 +12988,6 @@ extension MusicLibrary {
 
     #if DEBUG
     var deferredMutationCountForTesting: Int { deferredMutations.count }
-
-    func recoverIncrementalSongStoreForTesting() async -> Bool {
-        songStoreRequiresReplacement = true
-        return await flushIncrementalSongStore()
-    }
     #endif
 
     func flushIncrementalSongStore() async -> Bool {
@@ -18747,31 +12995,48 @@ extension MusicLibrary {
         let pendingSucceeded: Bool
         if let songStoreWriteTask { pendingSucceeded = await songStoreWriteTask.value != nil }
         else { pendingSucceeded = true }
-        if songStoreRequiresReplacement, isReady {
-            if let songStore {
-                do {
-                    _ = try songStoreSnapshotWriter(songStore, songs, pendingSnapshotImportID)
-                    songFallbackRefreshRequested = true
-                } catch {
-                    plog("⚠️ Incremental song store replacement failed: \(error.localizedDescription)")
-                    return false
-                }
+        if catalogRequiresExternalSnapshotRetry, isReady, let catalogHost {
+            let url = snapshotURL
+            let config = artistNameConfiguration
+            let exclusions = deviceLocalExcludedSongIdentities
+            var prefixes: [String: String] = [:]
+            for song in deviceLocalExcludedSongsByID.values where prefixes[song.sourceID] == nil {
+                prefixes[song.sourceID] = sourceIdentityResolver?(song.sourceID)
             }
-            if let catalogHost {
-                guard await catalogHost.replaceAllAuthoritativeSongsAndWait(
-                    songs, snapshotImportID: pendingSnapshotImportID, writer: catalogSnapshotWriter
-                ) else {
-                    return false
+            let importID = pendingSnapshotImportID
+            let decodedSongs = await Task.detached(priority: .userInitiated) { () -> [Song]? in
+                guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+                      !Self.snapshotKeepsSongsSeparately(data) else { return nil }
+                let decoder = JSONDecoder()
+                decoder.dateDecodingStrategy = .iso8601
+                guard let snapshot = try? decoder.decode(Snapshot.self, from: data) else { return nil }
+                var rows = snapshot.songs
+                if !exclusions.isEmpty {
+                    rows.removeAll { song in
+                        LibrarySongAdmissionPolicy.verdict(
+                            for: song, prefix: prefixes[song.sourceID], tombstones: [], deviceExclusions: exclusions
+                        ) == .blockedByDeviceExclusion
+                    }
                 }
+                _ = Self.migrateLoadedSongs(&rows, configuration: config)
+                return rows
+            }.value
+            guard let decodedSongs,
+                  await catalogHost.replaceAllAuthoritativeSongsAndWait(
+                      decodedSongs, snapshotImportID: importID, writer: catalogSnapshotWriter
+                  ) else {
+                return false
             }
-            songStoreRequiresReplacement = false
+            catalogRequiresExternalSnapshotRetry = false
             pendingSnapshotImportID = nil
+            portableSnapshotNeedsInitialWrite = true
+            markPortableSnapshotDirty()
         }
         if let catalogHost, hasAuthoritativeCatalog {
             let ok = await catalogHost.waitUntilAuthoritativeWritesCommitted()
-            return ok && pendingSucceeded
+            return ok && pendingSucceeded && !catalogRequiresExternalSnapshotRetry
         }
-        return !songStoreRequiresReplacement && pendingSucceeded
+        return pendingSucceeded && !catalogRequiresExternalSnapshotRetry
     }
 
     nonisolated static func snapshotImportID(for data: Data) -> String {
@@ -19094,6 +13359,9 @@ extension MusicLibrary {
         incoming.libraryInsights = insights.isEmpty ? nil : insights
         let chapters = SpokenChapterRecord.merge(local.generatedChapters ?? [], incoming.generatedChapters ?? [])
         incoming.generatedChapters = chapters.isEmpty ? nil : chapters
+        if incoming.songs.isEmpty, local.separateSongStore == true {
+            incoming.separateSongStore = true
+        }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]
@@ -19134,6 +13402,7 @@ extension MusicLibrary {
         var references: [String: String] = [:]
         var rawBytes = 0
         /// 内嵌封面的内容哈希 → 歌曲 id,不受封面字节预算限制。
+        // crash-pattern: allow song-id-collection-property 便携快照内嵌封面内容哈希映射载体
         var coverContentSongIDs: [String: [String]] = [:]
     }
 
@@ -19317,17 +13586,23 @@ extension MusicLibrary {
     /// 清理歌单成员、最近播放用的「这个 id 还在不在曲库里」(口径同 `songForSynchronization`)。
     /// 模型在内存里:逐个查索引,与以前一样。不在内存里:把要问的 id 一次交给目录(不是一首一查)。
     /// nil:此刻答不了,调用方什么都别删。
+
     private func librarySongPresence<IDs: Sequence>(among ids: () -> IDs) -> ((String) -> Bool)? where IDs.Element == String {
-        if songModelAnswersFromMemory { return { [self] id in songForSynchronization(id: id) != nil } }
-        let asked = Array(Set(ids()))
+        let asked = Array(ids())
+        guard !asked.isEmpty else { return { _ in false } }
         if let present = presentSongIDsOutsideTheModel(asked) { return { present.contains($0) } }
-        guard let rows = songsForSynchronization(ids: asked) else { return nil }
-        let present = Set(zip(asked, rows).compactMap { id, row in row == nil ? nil : id })
+        guard let lookup = lookupOutsideTheModel,
+              let stored = storedSongsOutsideTheModel(asked, lookup: lookup, observed: false) else { return nil }
+        var present = Set(zip(asked, stored).compactMap { id, song in song == nil ? nil : id })
+        if !deviceLocalExcludedSongsByID.isEmpty {
+            for id in asked where !present.contains(id) && retainedSongForSynchronization(id) != nil {
+                present.insert(id)
+            }
+        }
         return { present.contains($0) }
     }
 
     #if DEBUG
-    /// 测试:直接跑一遍歌单成员与最近播放的清理(平时只在突变之后跑)。
     func cleanPlaylistAndHistoryEntriesForTesting() {
         verifiedPlaylistCleanupInputs = nil
         cleanPlaylistEntries()
@@ -19483,92 +13758,8 @@ extension MusicLibrary {
 
     /// Task-aware counterpart used by the incremental rebuild worker. The old
     /// worker only checked cancellation after all filtering/grouping/sorting had
-    /// completed, so every superseded task still consumed a full-library pass.
-    private nonisolated static func computeAlbumsAndArtistsCancellable(
-        songs: [Song],
-        configuration: ArtistNameConfiguration,
-        folders: AlbumArtistFolderIndex
-    ) -> (albums: [Album], artists: [Artist], albumIDCorrections: [String: String])? {
-        LibraryGroupingReference.computeAlbumsAndArtistsCancellable(
-            songs: songs,
-            configuration: configuration,
-            folders: folders,
-            unknownArtist: String(localized: "unknown_artist")
-        )
-    }
 
     #if DEBUG
-    /// Whether a row patch right now would write the shared library array in
-    /// place, or copy it because something besides the library still holds
-    /// it (scale harness). Copies when it would, as the patch would.
-    func patchWouldWriteInPlaceForTesting() -> Bool {
-        var working: [Song] = []
-        let visibleShared = takeLibrarySongsForPatching(into: &working)
-        let before = working.withUnsafeBufferPointer { $0.baseAddress }
-        working.withUnsafeMutableBufferPointer { _ in }
-        let after = working.withUnsafeBufferPointer { $0.baseAddress }
-        songs = working
-        if visibleShared { visibleSongs = working }
-        return before == after
-    }
-
-    /// 规模夹具的测量(歌曲模型不常驻之前的步骤 0a):像以后放掉歌曲模型那样先回到 `.preparing`
-    /// (不落盘、突变排队),再清空歌曲数组和随歌曲数增长的各张表;`includingCollections` 时连专辑、
-    /// 艺人那几份一起放。放掉的对象交给回收队列。调用之后这个库只能丢掉,不能接着用。
-    /// 环境音、MV、本机播客那三份数组不在这里清(规模夹具里是空的);真正放模型时也要放。
-    func dropSongModelForMeasurement(includingCollections: Bool) {
-        swapSongModelForEmpty(includingCollections: includingCollections, forResidency: false)
-    }
-
-    /// 等回收队列把交给它的对象都释放完(测量放掉的内存之前)。
-    nonisolated static func drainDisplacedArraysForMeasurement() async {
-        await withCheckedContinuation { continuation in
-            LibraryArrayReclaimer.afterPendingReleases { continuation.resume() }
-        }
-    }
-
-    /// Which library arrays share one buffer (scale harness).
-    var storageSharingSummaryForTesting: String {
-        let visible = visibleSongsLookupReference.value
-        return "visible=songs:\(sharesStorage(visible, songs)) music=visible:\(musicSongsSharesVisibleSongs) "
-            + "songsRefUnique:\(isKnownUniquelyReferenced(&songsReference))"
-    }
-
-    /// Times the whole-library stages of one index rebuild on this library's
-    /// current songs (scale harness); runs the stages off the main actor.
-    func measureIndexRebuildStagesForTesting() async -> String {
-        let songs = self.songs
-        let configuration = artistNameConfiguration
-        let folders = albumArtistFolders
-        let disabled = disabledSourceIDs
-        let classification = SpokenWordStore.shared.classificationSnapshot
-        let previous = visibleSongs
-        return await Task.detached(priority: .userInitiated) {
-            func ms(_ start: Double) -> Int { Int((ProcessInfo.processInfo.systemUptime - start) * 1_000) }
-            var started = ProcessInfo.processInfo.systemUptime
-            _ = Self.derivedIndexSignature(for: songs, configuration: configuration)
-            let signature = ms(started)
-            started = ProcessInfo.processInfo.systemUptime
-            _ = Self.inferredAlbumArtists(for: songs, folders: folders, configuration: configuration)
-            let inference = ms(started)
-            started = ProcessInfo.processInfo.systemUptime
-            let derived = Self.computeAlbumsAndArtists(songs: songs, configuration: configuration, folders: folders)
-            let grouping = ms(started)
-            started = ProcessInfo.processInfo.systemUptime
-            _ = Self.prepareVisibleCache(
-                songs: songs,
-                albums: derived.albums,
-                artists: derived.artists,
-                artistNameConfiguration: configuration,
-                disabledSourceIDs: disabled,
-                spokenWordClassification: classification,
-                previousVisibleSongs: previous
-            )
-            let visible = ms(started)
-            return "signature=\(signature)ms inference=\(inference)ms albumsArtists=\(grouping)ms visibleCache=\(visible)ms albums=\(derived.albums.count) artists=\(derived.artists.count)"
-        }.value
-    }
-
     /// The former implementation, kept for the equivalence test.
     nonisolated static func computeAlbumsAndArtistsReference(
         songs: [Song],
@@ -19740,132 +13931,6 @@ extension MusicLibrary {
         return (albums, artists, albumIDCorrections)
     }
     #endif
-
-    /// Stable digest of every value consumed by `computeAlbumsAndArtists`.
-    /// The derived cache is only a launch accelerator; any metadata, ordering,
-    /// duration, locale, or schema change makes the digest differ and falls
-    /// back to a full rebuild.
-    private nonisolated static func derivedIndexSignature(
-        for songs: [Song],
-        configuration: ArtistNameConfiguration
-    ) -> String {
-        // Hashed in 64 KB chunks: the same byte stream as before, without a
-        // buffer the size of every song's path and names put together (a few
-        // hundred MB at a large library).
-        var hasher = SHA256()
-        var input = Data()
-        input.reserveCapacity(1 << 16)
-        appendStableString("derived-index-v9", to: &input)
-        appendStableString(String(localized: "unknown_artist"), to: &input)
-        appendStableString(configuration.cacheSignature, to: &input)
-
-        for song in songs {
-            if input.count >= 1 << 16 {
-                hasher.update(data: input)
-                input.removeAll(keepingCapacity: true)
-            }
-            appendStableString(song.artistName, to: &input)
-            appendStableString(song.sourceArtistNames?.joined(separator: "\u{1F}"), to: &input)
-            appendStableString(song.albumArtistName, to: &input)
-            appendStableString(song.sourceAlbumArtistNames?.joined(separator: "\u{1F}"), to: &input)
-            appendStableString(song.albumTitle, to: &input)
-            appendStableInteger(song.year.map(Int64.init) ?? Int64.min, to: &input)
-            // 合唱并进主唱那张时用来排除同名的另一张(#338)。
-            appendStableInteger(song.discNumber.map(Int64.init) ?? Int64.min, to: &input)
-            appendStableInteger(song.trackNumber.map(Int64.init) ?? Int64.min, to: &input)
-            // 服务端已分好的专辑只在专辑内统一专辑艺人(#462);手改过的行用它自己的值。
-            let serverAlbum = song.serverCatalogAlbum
-            appendStableString(serverAlbum?.id, to: &input)
-            appendStableString(serverAlbum?.taggedArtist, to: &input)
-            input.append(song.userMetadataEditedAt == nil ? 0 : 1)
-            appendStableString(song.genre, to: &input)
-            appendStableInteger(song.duration.sanitizedDuration.bitPattern, to: &input)
-            appendStableString(song.sourceID, to: &input)
-            // 专辑归属现在还看文件所在目录。
-            appendStableString(song.filePath, to: &input)
-            appendStableString(song.artistArtworkFileName, to: &input)
-        }
-        hasher.update(data: input)
-
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-
-    private nonisolated static func appendStableString(_ value: String?, to data: inout Data) {
-        guard let value else {
-            data.append(0)
-            return
-        }
-        data.append(1)
-        appendStableInteger(UInt64(value.utf8.count), to: &data)
-        data.append(contentsOf: value.utf8)
-    }
-
-    private nonisolated static func albumArtistFolderSignature(_ folders: AlbumArtistFolderIndex) -> String {
-        var hasher = SHA256()
-        var input = Data()
-        input.reserveCapacity(1 << 16)
-        appendStableString("album-artist-folders-v1", to: &input)
-        for sourceID in folders.parentsBySource.keys.sorted() {
-            guard let parents = folders.parentsBySource[sourceID] else { continue }
-            for path in parents.keys.sorted() {
-                appendStableString(sourceID, to: &input)
-                appendStableString(path, to: &input)
-                appendStableString(parents[path], to: &input)
-                if input.count >= 1 << 16 {
-                    hasher.update(data: input)
-                    input.removeAll(keepingCapacity: true)
-                }
-            }
-        }
-        hasher.update(data: input)
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-
-    private nonisolated static func appendStableInteger<T: FixedWidthInteger>(
-        _ value: T,
-        to data: inout Data
-    ) {
-        var littleEndian = value.littleEndian
-        Swift.withUnsafeBytes(of: &littleEndian) { bytes in
-            data.append(contentsOf: bytes)
-        }
-    }
-
-    private struct DerivedIndexCache: Codable, Sendable {
-        let signature: String
-        let albums: [Album]
-        let artists: [Artist]
-        let folderSignature: String?
-    }
-
-    private struct DerivedIndexCacheRead: Decodable {
-        static let reuseKey = CodingUserInfoKey(rawValue: "Primuse.derivedIndexReuse")!
-        let value: DerivedIndexCache
-
-        private enum CodingKeys: String, CodingKey {
-            case signature, albums, artists, folderSignature
-        }
-
-        init(from decoder: Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            let signature = try container.decode(String.self, forKey: .signature)
-            let folderSignature = try container.decodeIfPresent(String.self, forKey: .folderSignature)
-            // 同一歌曲签名和目录指纹决定同一份派生结果。先读这两个小字段，
-            // 避免命中两份启动缓存时再次解码、持有和比较全部专辑与艺人。
-            if let existing = decoder.userInfo[Self.reuseKey] as? DerivedIndexCache,
-               existing.signature == signature, existing.folderSignature == folderSignature {
-                value = existing
-            } else {
-                value = DerivedIndexCache(
-                    signature: signature,
-                    albums: try container.decode([Album].self, forKey: .albums),
-                    artists: try container.decode([Artist].self, forKey: .artists),
-                    folderSignature: folderSignature
-                )
-            }
-        }
-    }
-
 
     private struct SnapshotDelta: Codable, Sendable {
         let base: SnapshotFileFingerprint
@@ -20112,56 +14177,9 @@ extension MusicLibrary {
     /// 格式 1 还带着整库歌曲: 每次落盘都要把二十多万首歌编进 plist(瞬时多占
     /// 三百多 MB、多写近 100MB), SQLite 修订号一变又整份解码后丢掉。格式 2
     /// 写入时总是清空 `snapshot.songs`。
-    private struct StartupCache: Codable, Sendable, DecodableWithConfiguration {
-        let formatVersion: Int
-        let songStoreRevision: Int64?
-        let snapshotFingerprint: SnapshotFileFingerprint?
-        let snapshot: Snapshot
-        let albums: [Album]
-        let artists: [Artist]
-        let derivedIndexSignature: String?
-        let folderSignature: String?
-        let completeSnapshotBase: Bool?
-
-        init(from decoder: Decoder, configuration fingerprint: SnapshotFileFingerprint?) throws {
-            // Format 1 can embed the whole catalogue. Reject an unusable cache before decoding those songs.
-            let header = try decoder.container(keyedBy: CodingKeys.self)
-            let version = try header.decode(Int.self, forKey: .formatVersion)
-            guard version == MusicLibrary.startupCacheFormatVersion || version == MusicLibrary.legacyStartupCacheFormatVersion else {
-                throw DecodingError.dataCorruptedError(forKey: .formatVersion, in: header, debugDescription: "Unknown startup cache format")
-            }
-            guard try header.decodeIfPresent(SnapshotFileFingerprint.self, forKey: .snapshotFingerprint) == fingerprint else {
-                throw DecodingError.dataCorruptedError(forKey: .snapshotFingerprint, in: header, debugDescription: "Different library snapshot")
-            }
-            try self.init(from: decoder)
-        }
-
-        init(
-            formatVersion: Int,
-            songStoreRevision: Int64?,
-            snapshotFingerprint: SnapshotFileFingerprint?,
-            snapshot: Snapshot,
-            albums: [Album],
-            artists: [Artist],
-            derivedIndexSignature: String?,
-            folderSignature: String?,
-            completeSnapshotBase: Bool = false
-        ) {
-            var songlessSnapshot = snapshot
-            if snapshot.separateSongStore != true { songlessSnapshot.songs = [] }
-            self.formatVersion = formatVersion
-            self.songStoreRevision = songStoreRevision
-            self.snapshotFingerprint = snapshotFingerprint
-            self.snapshot = songlessSnapshot
-            self.albums = albums
-            self.artists = artists
-            self.derivedIndexSignature = derivedIndexSignature
-            self.folderSignature = folderSignature
-            self.completeSnapshotBase = completeSnapshotBase && snapshot.separateSongStore == true
-        }
-    }
 
     struct Snapshot: Codable, Sendable {
+        // crash-pattern: allow library-array-property 快照 JSON 编解码载体(日常落盘为空数组)
         var songs: [Song]
         var playlists: [Playlist]
         var artworkOverrides: [LibraryArtworkOverride]? = nil
@@ -20179,13 +14197,17 @@ extension MusicLibrary {
         /// Transport-only: 内嵌封面的内容哈希 → 用这张封面的歌曲 id。别的 iPhone /
         /// iPad / Mac 导入这台设备读好的标签时靠它把封面指到本机已有的同一份内容上,
         /// 同一张封面只需读一首。本机落盘恒为 nil。
+        // crash-pattern: allow song-id-collection-property 便携快照封面内容哈希映射 JSON 字段
         var coverContentSongIDs: [String: [String]]? = nil
         var mirrorPlaylistSuppressions: [MirrorPlaylistSuppression]?
         /// 智能歌单。Optional 让旧 snapshot decode 不报错。
         var smartPlaylists: [SmartPlaylist]?
+        // crash-pattern: allow song-id-collection-property 快照歌单成员 JSON 字段
         var playlistSongIDs: [String: [String]]?
         /// 三方合并基线, 见 `MusicLibrary.playlistSyncBaseSongIDs`。Optional: 旧快照没有。
+        // crash-pattern: allow song-id-collection-property 快照歌单三方合并基准 JSON 字段
         var playlistSyncBaseSongIDs: [String: [String]]? = nil
+        // crash-pattern: allow song-id-collection-property 快照最近播放 JSON 字段
         var recentPlaybackSongIDs: [String]?
         /// Account-or-source-prefixed identity keys ("<id>:<filePath>").
         /// Persisted via Array because Set isn't Codable-stable across
@@ -20312,6 +14334,7 @@ extension Notification.Name {
 final class ArtworkInvalidationBatch: Sendable {
     static let userInfoKey = "batch"
 
+    // crash-pattern: allow song-id-collection-property 封面批量失效通知载荷
     let songIDs: Set<String>
     let references: Set<String>
 
@@ -20330,77 +14353,29 @@ final class ArtworkInvalidationBatch: Sendable {
     }
 }
 
-@MainActor
-@Observable
-final class LibraryStartupSongPages {
-    let id = UUID()
-    let count: Int
-    private(set) var window = SongPageWindow()
-    private(set) var isUnavailable = false
-    @ObservationIgnored private let reader: IncrementalSongPageReader
-    @ObservationIgnored private var generation = 0
-
-    init(reader: IncrementalSongPageReader, firstPage: [Song]) {
-        self.reader = reader
-        count = reader.count
-        window.insert(firstPage, at: 0)
-    }
-
-    func load(around row: Int) async {
-        generation &+= 1
-        let requestGeneration = generation
-        window.move(toRow: row)
-        let missing = window.missingPages(totalCount: count)
-        guard !missing.isEmpty, !isUnavailable else { return }
-        let reader = reader
-        let worker = Task.detached(priority: .userInitiated) {
-            try missing.map { (index: $0, songs: try reader.page(at: $0)) }
-        }
-        do {
-            let pages = try await withTaskCancellationHandler {
-                try await worker.value
-            } onCancel: {
-                worker.cancel()
-            }
-            guard !Task.isCancelled, requestGeneration == generation else { return }
-            for page in pages { window.insert(page.songs, at: page.index) }
-        } catch is CancellationError {
-        } catch {
-            guard !Task.isCancelled, requestGeneration == generation else { return }
-            window = SongPageWindow()
-            isUnavailable = true
-        }
-    }
-}
-
 extension MusicLibrary {
-    /// 这位歌手在曲库里有没有 Apple Music 的歌。Apple 目录里的照片、简介只给这样的歌手用。
     func artistHasAppleMusicSongs(_ artistID: String) -> Bool {
-        songs(forArtist: artistID).contains { $0.sourceID == AppleMusicLibraryIdentity.sourceID }
+        artistSongs(artistID).contains { $0.sourceID == AppleMusicLibraryIdentity.sourceID }
     }
 
-    /// 简介说的这张专辑 / 这位歌手在曲库里有没有 Apple Music 的歌。
     func hasAppleMusicSongs(for subject: LibraryInsightSubject) -> Bool {
         if subject.kind == .album {
-            return visibleAlbums.contains { album in
+            return catalogAlbums().contains { album in
                 album.title == subject.albumTitle
                     && (album.artistName ?? "") == subject.artistName
-                    && songs(forAlbum: album.id).contains { $0.sourceID == AppleMusicLibraryIdentity.sourceID }
+                    && albumSongs(album.id).contains { $0.sourceID == AppleMusicLibraryIdentity.sourceID }
             }
         }
-        return visibleArtists.contains { $0.name == subject.artistName && artistHasAppleMusicSongs($0.id) }
+        return catalogArtists().contains { $0.name == subject.artistName && artistHasAppleMusicSongs($0.id) }
     }
 }
 
-// MARK: - album.nfo 里的评分、评论与红心
-
-/// 手机、Mac 的 `LibraryFolderMarksService` 与电视的扫描后维护共用:专辑分组、文件里一项与曲库评分的
-/// 互转、读回后合进曲库。
 extension MusicLibrary {
     struct FolderMarksApplyResult {
         var matchedSongs = 0
         /// 合并后在曲库里真的变了的评分键。
         var changedReviewKeys: Set<String> = []
+        // crash-pattern: allow song-id-collection-property 单个专辑文件夹标记新点亮的红心曲目 id
         var likedSongIDs: [String] = []
     }
 
@@ -20555,6 +14530,7 @@ extension MusicLibrary {
 
 /// 一个源里各专辑的歌与专辑文件夹(`MusicLibrary.folderMarkLayout`)。
 struct FolderMarkLayout: Sendable {
+    // crash-pattern: allow library-array-property 单源文件夹标记导出分组缓冲
     var groups: [String: [Song]] = [:]
     var folders: [String: String] = [:]
 }
@@ -20564,6 +14540,7 @@ struct FolderMarkTarget: Sendable {
     let sourceID: String
     let albumID: String
     let folder: String
+    // crash-pattern: allow library-array-property 单个专辑文件夹内的曲目列表
     let songs: [Song]
 }
 
@@ -20664,117 +14641,51 @@ private struct CatalogCollectionLookups {
 struct LibraryPersistedSongChangeSet {
     // crash-pattern: allow library-array-property 只编进 DEBUG、只有测试打开记录时才有;一次突变交来的那几行
     var upserts: [Song]
+    // crash-pattern: allow song-id-collection-property 测试记录的单次持久化删除 id 集
     var deletingIDs: Set<String>
     var renaming: [String: String]
 }
 
-/// 按 id 读的抽样比对(只在 DEBUG 里编进来)的设置与计数。
-struct LibraryByIDParitySampling: Equatable {
-    /// 内存答的按 id 读每这么多次抽一个 id。
-    var interval = 509
-    var reads = 0
-    var queued: [String] = []
-    /// 目录这条路的答案与内存里存着的那一行相同(按旧库的精度)。
-    var matched = 0
-    /// 第一次比不同、主线程上同一刻再读一次就相同:两边不是同一刻读的,中间内存改过。
-    var raced = 0
-    /// 内存的可见集还没跟上刚提交的行(等派生维护),这时只有「存着的那一行」可比。
-    var visibleCacheBehind = 0
-    /// 目录这条路当时答不了(不可读、跟不上内存模型)或库没就绪,没比。
-    var skipped = 0
-    var mismatches = 0
-    var lastMismatch: String?
-}
 #endif
 
 extension MusicLibrary {
-    /// 第一次发布之前(冷启动,内存模型还在主线程外装)按 id 读要不要从已经跟上旧库的目录答。
-    ///
-    /// 现在关着,发布之前照旧答不出。机制都在:目录在构造之后就启动、按流水追上
-    /// (`startCatalogBeforePublish`),答案从不出自落后的目录(`LibraryCatalogHost.songLookup()`)。
-    /// 关着的原因在调用方:发布之前它们的写是排着队等重放的闭包,目录这条路看不到;喜欢、歌单、停用的源
-    /// 这些也还是空的。已经查到会因此丢掉改动、把「喜欢」取反的调用方(清单在
-    /// Docs/library-scale/P3-design.md 第 12 节),逐个处理完之前不打开。
     static let answersByIDBeforeFirstPublish = false
 
-    /// 目录这条路此刻许不许答按 id 的读:发布过之后模型又不在内存里(现在只有测试的钩子会这样)一直可以;
-    /// 第一次发布之前看上面的开关。
     var mayAnswerOutsideTheModel: Bool {
-        if catalogAttached { return true }
-        #if DEBUG
-        if byIDReadsBeforeFirstPublishForTesting { return true }
-        #endif
+        if catalogAttached || isReady { return true }
         return Self.answersByIDBeforeFirstPublish
     }
 
-    var songModelIsUnloaded: Bool {
-        songIndexByID.isEmpty && visibleSongIndexByID.isEmpty && mayAnswerOutsideTheModel && readiness == .preparing
-    }
-
-    /// 按 id 的读法此刻由内存答:模型发布着,或者正在重载、旧数组还在(电视装快照)。
-    var songModelAnswersFromMemory: Bool {
-        readiness == .ready || !songIndexByID.isEmpty
-    }
-
-    /// 按 id 的读法此刻答不答得了:歌曲模型在内存里,或者不在、但目录这条路能答(已经跟上旧库、在跟写)。
-    /// 答不了时 `song(id:)`、`storedSong(id:)`、`storedSongs(forPlaylist:)` 这些入口给的 nil / 空不是
-    /// 「曲库里没有」:拿答案去删、去清、去上传、去标记完成的调用方在用到的那一刻先问这个。
     var canAnswerSongLookups: Bool {
-        songModelAnswersFromMemory || lookupOutsideTheModel != nil
+        lookupOutsideTheModel != nil
     }
 
-    /// 同 `songForSynchronization(id:)`,一批一起取,与输入一一对应。模型不在内存里时目录那一边一次查回来,
-    /// 不是一首一查。nil:此刻答不了(模型不在、目录这条路不通,或者目录读失败),不是「这些都不在曲库里」。
     func songsForSynchronization(ids: [String]) -> [Song?]? {
-        if songModelAnswersFromMemory { return ids.map { songForSynchronization(id: $0) } }
         guard let lookup = lookupOutsideTheModel,
               let stored = storedSongsOutsideTheModel(ids, lookup: lookup, observed: false) else { return nil }
         guard !deviceLocalExcludedSongsByID.isEmpty else { return stored }
-        // 本机移除后留着的那一份,同步照旧看得见。
         return zip(ids, stored).map { id, song in song ?? retainedSongForSynchronization(id) }
     }
 
-    // MARK: Row writes without the song model (P3 step 5)
-
-    /// 歌曲模型发布过、之后被放掉了(`songModelReleased`),而旧库的句柄在、按 id 读由「待写登记 + 目录」答得出:
-    /// 只动歌曲行的按 id 写(歌词文本、封面/歌词/MV 引用、分组输入没变的整行替换)这时不排队等模型 —— 读出受影响的行,
-    /// 算出与数组那条路相同的改动,交给 `persistSongChanges`。第一次发布之前不算(那时旧库的句柄还没装进来,
-    /// 小状态也没装);发布之后再装载一次的那段时间不算(装载会带来目录里还没有的行,这期间的写照旧排队,
-    /// 重放时对着装载之后的行);删源期间不算;前面已经排着等模型的突变时也不算 —— 这次写跟在它们后面排队,
-    /// 先后与模型在内存里时一样,不会越到排在前面的那一次前头。今天的发版里没有放掉模型的入口,这条路走不到。
     var rowWritesWithoutTheModel: LibraryCatalogSongLookup? {
-        guard songModelReleased, songModelLoadTask == nil, catalogAttached,
-              hasAuthoritativeCatalog || songStore != nil,
+        guard isReady, catalogAttached, hasAuthoritativeCatalog,
               !persistenceBlockedByCorruption, !sourceRemovalInProgress, deferredMutations.isEmpty else { return nil }
         return lookupOutsideTheModel
     }
 
-    // MARK: Small state without the song model (P3 step 6a)
-
     fileprivate var portableSnapshotIsSongless: Bool {
-        #if os(tvOS)
-        return false
-        #else
-        return (hasAuthoritativeCatalog || songStore != nil)
-            && !songStoreRequiresReplacement && separateSongStoreMinimumSongsOverride == nil
-        #endif
+        hasAuthoritativeCatalog && !catalogRequiresExternalSnapshotRetry
     }
 
-    /// 小状态(歌单、成员、最近播放、评价、墓碑……)此刻能不能落盘:模型在内存里(S1 之外),或者模型发布过、
-    /// 之后放掉了而快照不带歌。第一次发布之前、发布之后再装载一次的那段时间照旧不写(小状态还没装好 / 正在被替换)。
     fileprivate var smallStateIsWritable: Bool {
-        !isPreparing || (songModelReleased && portableSnapshotIsSongless)
+        !isPreparing && !catalogRequiresExternalSnapshotRetry
     }
 
-    /// 歌曲模型放掉之后,播放历史、喜欢/不喜欢、歌单成员与先后、评价这些小状态的突变不排队等模型:条件同
-    /// `rowWritesWithoutTheModel`(目录答得出、前面没有排着的突变……),外加小状态此刻落得了盘。
-    /// 今天的发版里没有放掉模型的入口,这条路走不到。
     var smallStateWritesWithoutTheModel: LibraryCatalogSongLookup? {
         guard portableSnapshotIsSongless else { return nil }
         return rowWritesWithoutTheModel
     }
 
-    /// 小状态突变入口的排队判定:同 `deferringUntilReady`,只是歌曲模型放掉之后当场做。
     fileprivate func deferringSmallStateMutation(
         _ work: @escaping @MainActor () -> Void, caller: StaticString = #function
     ) -> Bool {
@@ -20782,64 +14693,47 @@ extension MusicLibrary {
         return deferringUntilReady(work, caller: caller)
     }
 
-    /// 只动小状态的 iCloud 记录(智能歌单、评分评论、歌单的删除与封面覆盖……)此刻不排队就能落地:模型在内存里,
-    /// 或者放掉之后小状态落得了盘(`deferringSmallStateMutation` 不排队的那个条件)。CloudKit 那一边据此决定
-    /// 一批记录占不占用模型:排了队的落地拿不到「本机胜出、要传回去」的答案。
     var appliesSmallStateWithoutTheModel: Bool {
         smallStateWritesWithoutTheModel != nil
     }
 
-    // MARK: CloudKit receive without the song model (P3 step 6 CK-b)
-
-    /// 别的设备的歌单成员、播放记录落地时排不排队等模型:同 `deferringUntilReady`,只是歌曲模型放掉之后,小状态
-    /// 落得了盘、这些身份的候选也已经从曲库目录读好(`resolvingRemoteIdentities` 装上的那一份,而且覆盖了它们)时
-    /// 当场做 —— 认出来的与模型在内存里时逐首相同。没有身份(旧版本的记录)只动小状态,同样当场做。
     fileprivate func deferringRemoteMembership(
         identities: [SongIdentity]?, _ work: @escaping @MainActor () -> Void, caller: StaticString = #function
     ) -> Bool {
         guard isPreparing || sourceRemovalInProgress else { return false }
-        if smallStateWritesWithoutTheModel != nil, !songModelAnswersFromMemory {
+        if smallStateWritesWithoutTheModel != nil {
             let identities = identities ?? []
             if identities.isEmpty { return false }
-            if let resolution = activeCatalogIdentityResolution {
-                if catalogIdentityResolution(resolution, covers: identities) { return false }
-                plog("☁️ CK-b: identities outside the catalog candidates in \(caller); queued for the song model")
+            if let resolution = activeCatalogIdentityResolution,
+               catalogIdentityResolution(resolution, covers: identities) {
+                return false
             }
         }
         return deferringUntilReady(work, caller: caller)
     }
 
-    /// 一批 iCloud 记录(别的设备的歌单、播放记录)里的身份,按 id 认不出的那些要的候选 —— 标题或路径对得上的歌
-    /// (含停用源,库内顺序)—— 与身份上的 id 在不在曲库里,在主线程外从曲库目录一次读出来。落地时由它答,
-    /// 与拿整库数组建的索引相同;主线程上只剩落地之前那一下核对(`readyToResolveRemoteIdentities`,不读目录)。
-    ///
-    /// nil:此刻不这样做,调用方占用模型走原来那条路:模型在内存里;小状态落不了盘;目录答不了;路上的改动两秒内
-    /// 等不到目录确认;还有排着的整行改动;候选多到取不全;或者读的途中曲库有了改动(S7c 起也比读前读后的读法记号 `serverSyncReadToken`)。
     func prepareCatalogIdentityResolution(for identities: [SongIdentity]) async -> CatalogIdentityResolution? {
-        guard !identities.isEmpty, !songModelAnswersFromMemory, smallStateWritesWithoutTheModel != nil,
+        guard !identities.isEmpty, smallStateWritesWithoutTheModel != nil,
               queuedSongFieldEdits.isEmpty, let lookup = lookupOutsideTheModel else { return nil }
         let writes = lookup.pendingWrites
         if writes.pendingCount > 0 {
-            // 刚做的改动还没到目录:等它到,目录列出来的才是内存模型那一刻的样子。
             guard await writes.waitUntilAcknowledged(through: writes.lastSequence, timeout: .seconds(2)),
-                  !songModelAnswersFromMemory, smallStateWritesWithoutTheModel != nil, queuedSongFieldEdits.isEmpty
+                  smallStateWritesWithoutTheModel != nil, queuedSongFieldEdits.isEmpty
             else { return nil }
         }
         let sequence = writes.lastSequence
         guard writes.pendingCount == 0, writes.answersLikeMemory, let readToken = serverSyncReadToken() else { return nil }
         let exclusionRevision = deviceLocalExclusionRevision
-        // 本机移除过歌时,目录里在的那一行在主线程上还要按排除表判一次;判下来不在的,它的标题与路径也要有候选。
         let excludesSongsOnThisDevice = !deviceLocalExcludedSongIdentities.isEmpty
         let started = ContinuousClock.now
         guard let read = await Task.detached(priority: .utility, operation: {
             try? CatalogIdentityRead(identities, lookup: lookup, candidatesForStoredIDs: excludesSongsOnThisDevice)
         }).value else {
-            plog("☁️ CK-b: identity candidates unavailable (catalog error or more than the cap); the song model is held")
             return nil
         }
         guard writes.lastSequence == sequence, writes.pendingCount == 0, writes.answersLikeMemory, serverSyncReadToken() == readToken,
               deviceLocalExclusionRevision == exclusionRevision, queuedSongFieldEdits.isEmpty,
-              !songModelAnswersFromMemory, smallStateWritesWithoutTheModel != nil else { return nil }
+              smallStateWritesWithoutTheModel != nil else { return nil }
         let elapsed = Int((ContinuousClock.now - started) / .milliseconds(1))
         plog(
             "☁️ CK-b: identities from the catalog identities=\(identities.count) stored=\(read.stored.count) "
@@ -20851,9 +14745,6 @@ extension MusicLibrary {
         )
     }
 
-    /// 紧接着落地之前(同一轮主线程里):这份候选还作数吗(读的那一刻之后曲库没有一点改动、模型还不在内存里、
-    /// 小状态落得了盘)。作数时按此刻的本机移除表与保留着的行,定下这一批「在不在」的答案(与
-    /// `songsForSynchronization(ids:)` 同一个算法,只是行已经读好了),不读目录。
     func readyToResolveRemoteIdentities(_ resolution: CatalogIdentityResolution) -> Bool {
         guard catalogIdentityResolutionIsCurrent(resolution) else { return false }
         let excludes = !deviceLocalExcludedSongIdentities.isEmpty
@@ -20883,7 +14774,7 @@ extension MusicLibrary {
     }
 
     private func catalogIdentityResolutionIsCurrent(_ resolution: CatalogIdentityResolution) -> Bool {
-        guard !songModelAnswersFromMemory, smallStateWritesWithoutTheModel != nil, queuedSongFieldEdits.isEmpty,
+        guard smallStateWritesWithoutTheModel != nil, queuedSongFieldEdits.isEmpty,
               deviceLocalExclusionRevision == resolution.exclusionRevision,
               let writes = lookupOutsideTheModel?.pendingWrites else { return false }
         return ObjectIdentifier(writes) == resolution.pendingWrites && writes.answersLikeMemory
@@ -20931,6 +14822,7 @@ extension MusicLibrary {
         fileprivate let pendingWrites: ObjectIdentifier, readToken: ServerSyncReadToken
         fileprivate let sequence: UInt64
         fileprivate let exclusionRevision: UInt64
+        // crash-pattern: allow song-id-collection-property 单批远端身份对账的输入 id 集
         fileprivate let identityIDs: Set<String>
         fileprivate let read: CatalogIdentityRead
         /// 按此刻的本机移除表筛过的候选行(`readyToResolveRemoteIdentities` 定下)。
@@ -20988,18 +14880,15 @@ extension MusicLibrary {
         }
     }
 
-    /// 小状态突变对歌曲的两问 ——「在不在曲库里」「存着的那一行」—— 从哪里答。
     enum SmallStateSongAccess {
-        /// 模型在内存里:与原来逐字相同(查 `songIndexByID`、`indexedLibrarySong`)。
         case memory
-        /// 模型放掉了:入口处一次从待写登记 + 目录读回来的行(不在曲库里的 id 不在表里)。
+        // crash-pattern: allow library-array-property 小状态突变单批按 id 取出的行
         case stored([String: Song])
-        /// 模型放掉了,只问「这首在不在曲库里」:只读 id / 源列;批量导入同时含合并时 `rows` 装合并要比的那几首。
+        // crash-pattern: allow song-id-collection-property 小状态突变单批存在性集合与合并行
+        // crash-pattern: allow library-array-property 小状态批量合并所需的少量曲目行
         case present(Set<String>, rows: [String: Song] = [:])
     }
 
-    /// 取这次突变要问的那些歌的读法。返回 nil 表示这次调用已经排队(模型没装好;或者放掉之后此刻读不出行、
-    /// 前面排着别的突变),调用方立刻返回。
     func songAccessForSmallState(
         _ ids: [String], orDeferring work: @escaping @MainActor () -> Void, caller: StaticString = #function
     ) -> SmallStateSongAccess? {
@@ -21012,27 +14901,19 @@ extension MusicLibrary {
 
     func librarySongIsStored(_ id: String, _ access: SmallStateSongAccess) -> Bool {
         switch access {
-        case .memory: songIndexByID[id] != nil
-        case .stored(let rows): rows[id] != nil
-        case .present(let ids, let rows): ids.contains(id) || rows[id] != nil
+        case .memory: return storedSong(id: id) != nil
+        case .stored(let rows): return rows[id] != nil
+        case .present(let ids, let rows): return ids.contains(id) || rows[id] != nil
         }
     }
 
     fileprivate func storedLibrarySong(_ id: String, _ access: SmallStateSongAccess) -> Song? {
         switch access {
-        case .memory: indexedLibrarySong(id)
-        case .stored(let rows), .present(_, let rows): rows[id]
+        case .memory: return storedSong(id: id)
+        case .stored(let rows), .present(_, let rows): return rows[id]
         }
     }
 
-    // MARK: Deleting and device removal without the song model (P3 step 6b)
-
-    /// `deleteSong` / `deleteSongs` 在歌曲模型放掉之后的做法:墓碑、保留目录这些小状态照改;行按 id 从旧库删
-    /// (先登记待写,按 id 读从这一刻起答「没有」);歌单里引用了被删歌曲的成员换成同一首歌的另一份,没有另一份的
-    /// 去掉;最近播放里去掉;按源的剩余数从目录算,路上还没提交的改动算在内;`.primuseSongsRemoved` 照发。
-    /// 不做的(都只有数组在才有):从数组里拿掉行、修剪可见缓存、请求派生集合的维护。
-    ///
-    /// 返回 nil(什么都没动):此刻读不出要用的东西(按源计数、同名候选),或者同名候选多到取不全。调用方照旧排队。
     private func deleteSongsWithoutTheModel(
         _ songsToDelete: [Song], sourceFileDeleted: Bool, lookup: LibraryCatalogSongLookup
     ) -> [String: Int]? {
@@ -21436,7 +15317,7 @@ extension MusicLibrary {
     ///
     /// 返回 true:已经排队。false:这条路此刻不答(调用方手上的行不是从曲库读的),照旧整行排队。
     fileprivate func queuingRowEdits(for rows: [Song], replay: @escaping @MainActor ([Song]) -> Void) -> Bool {
-        guard isPreparing, let lookup = lookupOutsideTheModel else { return false }
+        guard isPreparing || sourceRemovalInProgress, let lookup = lookupOutsideTheModel else { return false }
         var queued: [(row: Song, edits: [String: Any]?)] = []
         queued.reserveCapacity(rows.count)
         for row in rows {
@@ -21450,7 +15331,6 @@ extension MusicLibrary {
             if !edits.isEmpty { queuedSongFieldEdits[row.id, default: [:]].merge(edits) { _, new in new } }
         }
         let entries = queued
-        if songModelLoadsOnDemand { requestSongModelLoad(reason: "queued row replacement") }
         deferredMutations.append { [weak self] in
             guard let self else { return }
             let merged = entries.compactMap { entry -> Song? in
@@ -21464,7 +15344,6 @@ extension MusicLibrary {
         return true
     }
 
-    /// 目录给的这一行叠上发布之前排队的整行替换已经改过的字段。
     func withQueuedFieldEdits(_ song: Song?) -> Song? {
         guard !queuedSongFieldEdits.isEmpty, let song, let edits = queuedSongFieldEdits[song.id] else { return song }
         return Self.applying(edits, to: song) ?? song
@@ -21500,61 +15379,40 @@ extension MusicLibrary {
 
     /// 模型不在内存里而目录答得出它的样子(已经跟上旧库、在跟写、没有等着跟上的整份替换)时,按 id 读的那条路;
     /// 否则 nil,调用方照今天的答法。先看索引(不登记观察,模型在的时候一步答完),再看许不许、目录答不答得了,
-    /// 最后才读发布状态:冷启动期间开关关着,走不到最后一步,不多登记一份观察。
+
     var lookupOutsideTheModel: LibraryCatalogSongLookup? {
-        guard songIndexByID.isEmpty, visibleSongIndexByID.isEmpty, mayAnswerOutsideTheModel else { return nil }
-        guard let lookup = catalogHost?.songLookup() else {
-            // 放掉了而目录答不了(不再跟写、正在整库对账):「答不了」不能一直当答案用,把模型装回来。
-            if songModelLoadsOnDemand { scheduleSongModelLoad(reason: "the catalog cannot answer") }
-            return nil
-        }
-        guard readiness == .preparing else { return nil }
+        guard mayAnswerOutsideTheModel else { return nil }
+        return catalogHost?.songLookup()
+    }
+
+    var rangeLookupOutsideTheModel: LibraryCatalogSongLookup? {
+        guard let lookup = lookupOutsideTheModel,
+              lookup.pendingWrites.answersLikeMemory else { return nil }
         return lookup
     }
 
-    /// 那几种有界的范围查询(一张专辑、一位艺人、一个流派、一张歌单的歌)此刻先问目录时用的读法。
-    var rangeLookupOutsideTheModel: LibraryCatalogSongLookup? {
-        #if DEBUG
-        if byIDReadsUseCatalogForTesting { return catalogHost?.songLookup() }
-        #endif
-        return lookupOutsideTheModel
-    }
-
-    #if DEBUG
-    /// 测试开关开着、目录这条路答得了时的读法。
-    fileprivate var forcedCatalogLookupForTesting: LibraryCatalogSongLookup? {
-        byIDReadsUseCatalogForTesting ? catalogHost?.songLookup() : nil
-    }
-    #endif
-
-    /// 目录这条路上的「可见」:同内存的可见集,不在停用的源里。发布之前用准备期间记下的最新设置。
     func isVisibleOutsideTheModel(_ song: Song) -> Bool {
-        !(preparingDisabledSourceIDs ?? disabledSourceIDs).contains(song.sourceID)
+        let disabled = preparingDisabledSourceIDs ?? disabledSourceIDs
+        return !disabled.contains(song.sourceID)
     }
 
-    /// 本机移除的歌不在内存模型里;目录里万一还有(另一台设备的快照带回来、还没重新装载),这条路也不给。
     func admittedOutsideTheModel(_ song: Song?) -> Song? {
-        guard let song, !deviceLocalExcludedSongIdentities.isEmpty, isExcludedOnThisDevice(song) else { return song }
-        return nil
+        guard let song else { return nil }
+        if !deviceLocalExcludedSongIdentities.isEmpty, isExcludedOnThisDevice(song) { return nil }
+        return song
     }
 
-    /// 读它的界面在目录提交之后重画(待写登记里先到的改动,等目录提交时一起到)。
     func observeCatalogSongs() {
-        guard let revisions = catalogHost?.revisions else { return }
-        _ = revisions.songs
-        _ = revisions.isReadable
+        _ = catalogHost?.revisions.songs
     }
 
     func noteCatalogByIDReadFailure(_ error: Error) {
-        catalogByIDReadFailureCount &+= 1
-        // 放掉之后读失败:这一次照「答不了」答,同时把模型装回来。
-        if songModelLoadsOnDemand { scheduleSongModelLoad(reason: "a by-id catalog read failed") }
-        guard catalogByIDReadFailureCount <= 5 else { return }
-        plog("📚 by-id catalog read failed (\(error)); answering as before the library is loaded")
+        catalogByIDReadFailureCount += 1
+        if catalogByIDReadFailureCount <= 20 {
+            plog("📚 by-id catalog read failed (#\(catalogByIDReadFailureCount)): \(error)")
+        }
     }
 
-    /// 资料库里存着的那一行,从「待写登记 → 行缓存 → 目录」读,与内存模型的 `storedSong(id:)` 相同。
-    /// 外层 nil:读失败,或途中目录不能再这样答了,调用方照旧答。
     fileprivate func storedSongOutsideTheModel(_ id: String, lookup: LibraryCatalogSongLookup, observed: Bool) -> Song?? {
         if observed { observeCatalogSongs() }
         do {
@@ -21600,8 +15458,10 @@ extension MusicLibrary {
     func currentSongs(
         atRowids rowids: ContiguousArray<Int32>,
         lookup: LibraryCatalogSongLookup,
+        pendingSnapshot: [String: LibrarySongOverlay.Lookup]? = nil,
         stillBelongs: (Song) -> Bool
     ) throws -> (songs: [Song], replacedAny: Bool) {
+        let pending = pendingSnapshot ?? lookup.pendingWrites.pendingLookups()
         let page = rowids.prefix(LibraryScale.maxMaterializedRows)
         // 几千行的一组不经行缓存:它会把列表正在用的行都挤出去。
         let rows: [Song]
@@ -21610,14 +15470,13 @@ extension MusicLibrary {
         } else {
             rows = try lookup.catalog.songs(rowids: page)
         }
-        let pending = lookup.pendingWrites.lookups(rows.map(\.id))
         var songs: [Song] = []
         songs.reserveCapacity(rows.count)
         var replacedAny = false
-        for (offset, row) in rows.enumerated() {
+        for row in rows {
             var song = row
-            if let pending {
-                switch pending[offset] {
+            if let entry = pending[row.id] {
+                switch entry {
                 case .unknown, .renamed:
                     break
                 case .deleted:
@@ -21652,8 +15511,13 @@ extension MusicLibrary {
     }
 
     private func albumSongsOutsideTheModel(_ albumID: String, lookup: LibraryCatalogSongLookup) throws -> [Song] {
+        let pendingSnapshot = lookup.pendingWrites.pendingLookups()
         let rowids = try lookup.catalog.albumSongRowList(albumID: albumID).rowids
-        let current = try currentSongs(atRowids: rowids, lookup: lookup) { $0.albumID == albumID }
+        let current = try currentSongs(
+            atRowids: rowids,
+            lookup: lookup,
+            pendingSnapshot: pendingSnapshot
+        ) { $0.albumID == albumID }
         // 目录按它提交的那一份排的序;有行换成了更新的内容(曲号、标题可能变了)就按同一规则再排一次。
         return current.replacedAny ? AlbumTrackOrder.sorted(current.songs) : current.songs
     }
@@ -21662,15 +15526,18 @@ extension MusicLibrary {
     func songsOutsideTheModel(forArtist artistID: String, lookup: LibraryCatalogSongLookup) -> [Song]? {
         observeCatalogSongs()
         do {
+            let pendingSnapshot = lookup.pendingWrites.pendingLookups()
             let rowids = try lookup.catalog.artistSongRowList(artistID: artistID).rowids
             if !rowids.isEmpty {
-                return try currentSongs(atRowids: rowids, lookup: lookup) { self.song($0, includesArtistID: artistID) }.songs
+                return try currentSongs(
+                    atRowids: rowids,
+                    lookup: lookup,
+                    pendingSnapshot: pendingSnapshot
+                ) { self.song($0, includesArtistID: artistID) }.songs
             }
             // 只当过专辑艺人的人(「群星」)取名下各张专辑的歌。名下专辑表属于专辑、艺人那一层:它在内存里时按它
             // 逐张取;不在时(放掉了、从没装过)问目录 —— 同一条署名规则、专辑墙的先后(`albumOnlyArtistAlbumIDs`)。
-            let albumIDs = albumIDsByAlbumOnlyArtistID.isEmpty
-                ? try lookup.catalog.albumOnlyArtistAlbumIDs(id: artistID)
-                : albumIDsByAlbumOnlyArtistID[artistID] ?? []
+            let albumIDs = try lookup.catalog.albumOnlyArtistAlbumIDs(id: artistID)
             var songs: [Song] = []
             for albumID in albumIDs where songs.count < LibraryScale.maxMaterializedRows {
                 songs.append(contentsOf: try albumSongsOutsideTheModel(albumID, lookup: lookup))
@@ -21686,8 +15553,13 @@ extension MusicLibrary {
     func songsOutsideTheModel(forGenre genreID: String, lookup: LibraryCatalogSongLookup) -> [Song]? {
         observeCatalogSongs()
         do {
+            let pendingSnapshot = lookup.pendingWrites.pendingLookups()
             let rowids = try lookup.catalog.genreSongRowList(genreID: genreID).rowids
-            return try currentSongs(atRowids: rowids, lookup: lookup) { _ in true }.songs
+            return try currentSongs(
+                atRowids: rowids,
+                lookup: lookup,
+                pendingSnapshot: pendingSnapshot
+            ) { _ in true }.songs
         } catch {
             noteCatalogByIDReadFailure(error)
             return nil
@@ -21698,7 +15570,8 @@ extension MusicLibrary {
     /// 外层 nil:目录这条路此刻答不了(`onlyWhileUnloaded` 时还包括模型其实在内存里)。
     fileprivate func visibleAlbumOutsideTheModel(_ id: String, onlyWhileUnloaded: Bool) -> Album?? {
         guard let host = catalogHost, host.pendingWrites.answersLikeMemory,
-              let catalog = host.mirror.caughtUpCatalog, !onlyWhileUnloaded || songModelIsUnloaded else { return nil }
+              let catalog = host.mirror.caughtUpCatalog else { return nil }
+        _ = onlyWhileUnloaded
         _ = host.revisions.isReadable
         if let cached = catalogCollectionLookups.album(id, revision: host.revisions.albums) { return .some(cached) }
         do {
@@ -21714,7 +15587,8 @@ extension MusicLibrary {
     /// 可见艺人里的这一位,同上。
     fileprivate func visibleArtistOutsideTheModel(_ id: String, onlyWhileUnloaded: Bool) -> Artist?? {
         guard let host = catalogHost, host.pendingWrites.answersLikeMemory,
-              let catalog = host.mirror.caughtUpCatalog, !onlyWhileUnloaded || songModelIsUnloaded else { return nil }
+              let catalog = host.mirror.caughtUpCatalog else { return nil }
+        _ = onlyWhileUnloaded
         _ = host.revisions.isReadable
         if let cached = catalogCollectionLookups.artist(id, revision: host.revisions.artists) { return .some(cached) }
         do {
@@ -21730,7 +15604,8 @@ extension MusicLibrary {
     fileprivate func albumNamedOutsideTheModel(
         title: String, artistName: String, onlyWhileUnloaded: Bool = true
     ) -> Album?? {
-        guard (!onlyWhileUnloaded || songModelIsUnloaded), let host = catalogHost, host.pendingWrites.answersLikeMemory,
+        _ = onlyWhileUnloaded
+        guard let host = catalogHost, host.pendingWrites.answersLikeMemory,
               let catalog = host.mirror.caughtUpCatalog else { return nil }
         _ = host.revisions.isReadable
         let key = title + "\u{1F}" + artistName
@@ -21747,7 +15622,8 @@ extension MusicLibrary {
     }
 
     fileprivate func visibleAlbumArtistOutsideTheModel(_ id: String, onlyWhileUnloaded: Bool = true) -> Artist?? {
-        guard (!onlyWhileUnloaded || songModelIsUnloaded), let host = catalogHost, host.pendingWrites.answersLikeMemory,
+        _ = onlyWhileUnloaded
+        guard let host = catalogHost, host.pendingWrites.answersLikeMemory,
               let catalog = host.mirror.caughtUpCatalog else { return nil }
         _ = host.revisions.isReadable
         if let cached = catalogCollectionLookups.albumArtist(
@@ -21764,7 +15640,8 @@ extension MusicLibrary {
     }
 
     fileprivate func artistNamedOutsideTheModel(_ name: String, onlyWhileUnloaded: Bool = true) -> Artist?? {
-        guard (!onlyWhileUnloaded || songModelIsUnloaded), let host = catalogHost, host.pendingWrites.answersLikeMemory,
+        _ = onlyWhileUnloaded
+        guard let host = catalogHost, host.pendingWrites.answersLikeMemory,
               let catalog = host.mirror.caughtUpCatalog else { return nil }
         _ = host.revisions.isReadable
         if let cached = catalogCollectionLookups.artist(named: name, revision: host.revisions.artists) { return .some(cached) }
@@ -21781,7 +15658,7 @@ extension MusicLibrary {
     /// 模型不在内存里时某流派的专辑(`albums(forGenre:)`):流派里可见音乐的行号按库内顺序,各行的专辑 id
     /// (去首尾空白)第一次出现时记一次,专辑按 id 从目录分批取。nil:模型在内存里,或者目录此刻答不了。
     fileprivate func genreAlbumsOutsideTheModel(_ genreID: String) -> [Album]? {
-        guard songModelIsUnloaded, let host = catalogHost, host.revisions.isReadable,
+        guard let host = catalogHost, host.revisions.isReadable,
               host.pendingWrites.answersLikeMemory, let catalog = host.mirror.caughtUpCatalog else { return nil }
         _ = host.revisions.songs
         _ = host.revisions.membership
@@ -21843,102 +15720,21 @@ extension MusicLibrary {
 
     /// 书架上这首归哪本书(或哪个本地播客节目),只看内存里的两张表。模型放掉时它们是空的:给 nil、不记数组读,
     /// 调用方接着问目录(`AudioPlayerService.spokenWordBookID(for:)`)。
+
     func shelfBookIDInMemory(forSongID songID: String) -> String? {
-        spokenWordBookIDsStorage[songID] ?? localPodcastBookIDsStorage[songID]
+        _ = songID
+        return nil
     }
-
-    #if DEBUG
-    /// 真实使用中的抽样比对:内存答的按 id 读每隔 `interval` 次记下一个 id,稍后把这些 id 按目录这条路
-    /// 再读一遍(主线程外读,不让主线程等读连接),与内存里存着的那一行按旧库的精度比;不同就记一行
-    /// `📚 by-id parity mismatch`。发布版里没有这段代码。
-    fileprivate func sampleByIDParity(_ id: String) {
-        byIDParitySampling.reads &+= 1
-        guard byIDParitySampling.reads % max(1, byIDParitySampling.interval) == 0,
-              byIDParitySampling.queued.count < 64, catalogHost != nil else { return }
-        byIDParitySampling.queued.append(id)
-        guard byIDParityTask == nil else { return }
-        byIDParityTask = Task { @MainActor [weak self] in
-            await self?.runByIDParityChecks()
-            self?.byIDParityTask = nil
-        }
-    }
-
-    /// 测试:等排着的抽样比对做完。
-    func drainByIDParityChecksForTesting() async {
-        while let task = byIDParityTask { await task.value }
-    }
-
-    private func runByIDParityChecks() async {
-        while !byIDParitySampling.queued.isEmpty {
-            let ids = byIDParitySampling.queued
-            byIDParitySampling.queued.removeAll()
-            guard readiness == .ready, let lookup = catalogHost?.songLookup() else {
-                byIDParitySampling.skipped += ids.count
-                continue
-            }
-            let fromCatalog = await Task.detached(priority: .utility) { try? lookup.songs(ids: ids) }.value
-            guard let fromCatalog, readiness == .ready else {
-                byIDParitySampling.skipped += ids.count
-                continue
-            }
-            for (id, offMainAnswer) in zip(ids, fromCatalog) {
-                var catalogSong = admittedOutsideTheModel(offMainAnswer)
-                if !ScanExistingSongsCatalogShadow.sameAtStorePrecision(catalogSong, indexedLibrarySong(id)) {
-                    // 两边不是同一刻读的,这中间内存可能改过:在主线程上同一刻各读一次再定。
-                    guard let now = catalogHost?.songLookup(),
-                          case .some(let again) = storedSongOutsideTheModel(id, lookup: now, observed: false) else {
-                        byIDParitySampling.skipped += 1
-                        continue
-                    }
-                    catalogSong = again
-                    guard ScanExistingSongsCatalogShadow.sameAtStorePrecision(again, indexedLibrarySong(id)) else {
-                        noteByIDParityMismatch(
-                            "id=\(id) stored: "
-                                + ScanExistingSongsCatalogShadow.difference(catalog: again, array: indexedLibrarySong(id))
-                        )
-                        continue
-                    }
-                    byIDParitySampling.raced += 1
-                }
-                byIDParitySampling.matched += 1
-                // 可见那一层:目录这条路 = 存着的那一行里不在停用源的;内存的可见集落定之后应当与它相同。
-                let expectedVisible = catalogSong.flatMap { isVisibleOutsideTheModel($0) ? $0 : nil }
-                let visibleInMemory = lookupVisibleSong(id)
-                guard !ScanExistingSongsCatalogShadow.sameAtStorePrecision(expectedVisible, visibleInMemory) else { continue }
-                let settled = rebuildIndexTask == nil && !deferredLibraryMaintenancePending
-                    && startupFolderValidationTask == nil && !sourceRemovalInProgress
-                if settled {
-                    noteByIDParityMismatch(
-                        "id=\(id) visible: "
-                            + ScanExistingSongsCatalogShadow.difference(catalog: expectedVisible, array: visibleInMemory)
-                    )
-                } else {
-                    byIDParitySampling.visibleCacheBehind += 1
-                }
-            }
-        }
-    }
-
-    private func noteByIDParityMismatch(_ detail: String) {
-        byIDParitySampling.mismatches += 1
-        byIDParitySampling.lastMismatch = detail
-        guard byIDParitySampling.mismatches <= 20 else { return }
-        plog("📚 by-id parity mismatch \(detail)")
-    }
-    #endif
 }
 
-// MARK: - Library catalog (P1: dual-write, background migration, shadow verification)
-
 extension MusicLibrary: LibraryCatalogOwner {
-    static let catalogDeepShadowDefaultsKey = "primuse.debug.catalogShadowDeep"
-
     fileprivate static func makeCatalogHost(
         mode: LibraryCatalogMirroring,
         directory: URL,
         defaultDirectory: URL,
         ownerReadyAtInit: Bool = true
     ) -> LibraryCatalogHost? {
+        _ = defaultDirectory
         let startDelay: Duration
         switch mode {
         case .disabled:
@@ -21953,13 +15749,10 @@ extension MusicLibrary: LibraryCatalogOwner {
         )
     }
 
-    /// 目录的后台工作(迁移、整库分组、对账、跟写)此刻能不能做:与延后的曲库维护同一道闸
-    /// (前台、温度正常),外加没在滑动、没有转场。
     func catalogWorkAllowed() -> Bool {
         catalogIncrementalApplyAllowed() && deferredMaintenanceAllowed()
     }
 
-    /// 增量写入只为正在进行的滑动让路:后台、扫描中、温度高时照写,目录才跟得上内存模型。
     func catalogIncrementalApplyAllowed() -> Bool {
         #if os(iOS) || os(macOS)
         let now = Date()
@@ -21970,68 +15763,30 @@ extension MusicLibrary: LibraryCatalogOwner {
     }
 
     func catalogReadabilityDidChange(_ readable: Bool) {
-        // 迁移过的目录在启动后一百来毫秒就可读:影子校验错开冷启动再做。
-        if readable { scheduleCatalogShadowVerification(reason: "catalog-ready", after: .seconds(5)) }
-        // 目录能答按艺人、按流派取歌了:内存里那几张整库表放掉(读不了时再按需重建)。
-        if readable, !visibleSongIDsByArtistID.isEmpty {
-            visibleSongIDsByArtistID = [:]
-            artistSongIndexIsCurrent = false
-        }
-        if readable, !visibleSongIDsByGenreID.isEmpty || !visibleAlbumIDsByGenreID.isEmpty {
-            visibleSongIDsByGenreID = [:]
-            visibleAlbumIDsByGenreID = [:]
-            genreIndexIsCurrent = false
-        }
+        _ = readable
     }
 
     func startCatalogBeforePublish(spokenWordClassification: SpokenWordClassificationInputs) {
-        #if !os(tvOS)
         guard let catalogHost, !catalogStarted, isPreparing else { return }
-        if catalogHost.isAuthoritativeReady {
-            catalogStarted = true
-            catalogHost.start(beforeOwnerIsReady: LibraryCatalogMirrorEarlyStart(
-                inputs: LibraryCatalogMirrorInputs(
-                    grouping: catalogGroupingInputs(classification: spokenWordClassification),
-                    disabledSourceIDs: disabledSourceIDs,
-                    sourceNames: nil
-                ),
-                storeIsWhatTheModelLoads: { true }
-            ))
-            return
-        }
-        let storePath = catalogHost.mirror.environment.storeURL.path
-        guard FileManager.default.fileExists(atPath: storePath) else { return }
+        guard !catalogHost.isUpgradeMigrating, catalogHost.isAuthoritativeReady else { return }
         catalogStarted = true
-        let minimumMigration = Self.loadedSongMigrationVersion
-        catalogHost.start(beforeOwnerIsReady: LibraryCatalogMirrorEarlyStart(
-            inputs: LibraryCatalogMirrorInputs(
-                grouping: catalogGroupingInputs(classification: spokenWordClassification),
-                disabledSourceIDs: disabledSourceIDs,
-                sourceNames: nil
-            ),
-            storeIsWhatTheModelLoads: {
-                guard let state = try? IncrementalSongPageReader.startupState(at: storePath) else { return false }
-                return state.isAuthoritative && state.completedMigrationVersion >= minimumMigration
-            }
+        catalogHost.mirror.updateInputs(LibraryCatalogMirrorInputs(
+            grouping: catalogGroupingInputs(classification: spokenWordClassification),
+            disabledSourceIDs: disabledSourceIDs,
+            sourceNames: catalogSourceNames
         ))
-        #endif
+        catalogHost.mirror.start()
     }
 
     func startCatalogIfNeeded() {
-        guard let catalogHost, !catalogAttached,
-              (hasAuthoritativeCatalog || songStore != nil),
+        guard let catalogHost, !catalogAttached, hasAuthoritativeCatalog,
               !persistenceBlockedByCorruption else { return }
         catalogAttached = true
-        if let songStore { catalogHost.attachStore(songStore) }
         syncCatalogInputs()
         if catalogAlbumArtistFoldersReceived { catalogHost.mirror.updateFolderParents(albumArtistFolders) }
-        if catalogStarted || hasAuthoritativeCatalog {
-            catalogStarted = true
-            catalogHost.ownerBecameReady()
-        } else {
-            catalogStarted = true
-            catalogHost.mirror.start()
-        }
+        catalogStarted = true
+        catalogHost.ownerBecameReady()
+        catalogHost.mirror.start()
         LibrarySearchIndex.attachCatalog(catalogHost.reader)
         catalogHost.revisions.addListener { [weak self] _ in
             guard let self else { return false }
@@ -22042,15 +15797,10 @@ extension MusicLibrary: LibraryCatalogOwner {
 
     func releaseCatalogMemory() {
         catalogHost?.mirror.releaseMemory()
-        if let store = songStore {
-            DispatchQueue.global(qos: .utility).async { store.releaseMemory() }
-        }
     }
 
     func releaseDatabaseMemoryAndWait() async {
         await catalogHost?.mirror.releaseMemoryAndWait()
-        guard let store = songStore else { return }
-        await Task.detached(priority: .utility) { store.releaseMemory() }.value
     }
 
     func catalogInputs() -> LibraryCatalogMirrorInputs {
@@ -22075,519 +15825,57 @@ extension MusicLibrary: LibraryCatalogOwner {
         catalogHost.mirror.updateInputs(catalogInputs())
     }
 
-    /// 音乐源的显示名(排序「按来源」用),由源列表驱动。
     func updateCatalogSourceNames(_ names: [String: String]) {
         guard catalogHost != nil, catalogSourceNames != names else { return }
         catalogSourceNames = names
         syncCatalogInputs()
     }
 
-    /// 文件名排序用的扫描索引,只在内存排序也用它的平台(Mac)上给。
     func updateCatalogFileNameIndexes(_ indexes: [String: SourceSyncIndex?]) {
         catalogHost?.mirror.updateFileNameIndexes(indexes)
     }
 
-    /// 扫描走查要不要拿曲库目录给「已有的歌」做影子比对(与深度影子校验同一个开关)。
-    var catalogScanLookupShadowEnabled: Bool { catalogHost != nil && catalogShadowMode == .deep }
-
-    private var catalogShadowMode: LibraryCatalogShadowRequest.Mode {
-        if let catalogShadowModeOverride { return catalogShadowModeOverride }
-        if UserDefaults.standard.bool(forKey: Self.catalogDeepShadowDefaultsKey) { return .deep }
-        #if DEBUG
-        return songs.count <= 100_000 ? .deep : .cheap
-        #else
-        return .cheap
-        #endif
-    }
-
-    /// 后台整库重建落地、目录迁移做完之后排一次影子校验;发版只做便宜的那种,有频率上限。
-    fileprivate func scheduleCatalogShadowVerification(reason: String, after delay: Duration = .zero) {
-        guard catalogHost != nil, catalogStarted, isReady, catalogShadowTask == nil else { return }
-        let mode = catalogShadowMode
-        if catalogShadowModeOverride == nil, let last = catalogLastShadowAt[mode] {
-            let interval: Duration = mode == .deep ? .seconds(600) : .seconds(120)
-            guard ContinuousClock.now - last >= interval else { return }
-        }
-        // 测试指定了校验方式时不等(测试自己等镜像空闲再比)。
-        let wait = catalogShadowModeOverride == nil ? delay : .zero
-        catalogShadowTask = Task { @MainActor [weak self] in
-            if wait > .zero { try? await Task.sleep(for: wait) }
-            _ = await self?.verifyCatalogShadow(reason: reason, mode: mode)
-            self?.catalogShadowTask = nil
-        }
-    }
-
-    /// 拿目录与内存模型比一次。目录要正好镜像到内存模型对应的旧库修订号才比;
-    /// 扫描、滑动、派生重建进行中,或者等待期间库又变了,都跳过(记一行日志)。
-    @discardableResult
-    func verifyCatalogShadow(reason: String, mode: LibraryCatalogShadowRequest.Mode) async -> LibraryCatalogShadowReport? {
-        guard let catalogHost, catalogStarted else { return nil }
-        func skip(_ why: String) -> LibraryCatalogShadowReport? {
-            plog("📚 catalog shadow skipped mode=\(mode.rawValue) reason=\(reason): \(why)")
-            return nil
-        }
-        if catalogBusyCheck?() == true { return skip("scanning") }
-        #if os(iOS) || os(macOS)
-        let now = Date()
-        if !LibraryPublishTimingPolicy.isSettled(UserScrollActivityMonitor.shared.activity(now: now), now: now) {
-            return skip("scrolling")
-        }
-        #endif
-        let generation = songMutationGeneration
-        pendingSongPersistenceBatch?.seal()
-        if let songStoreWriteTask, await songStoreWriteTask.value == nil { return skip("song store write failed") }
-        if hasAuthoritativeCatalog {
-            _ = await catalogHost.waitUntilAuthoritativeWritesCommitted()
-        }
-        guard isReady, !isPreparing, generation == songMutationGeneration, !songStoreRequiresReplacement,
-              rebuildIndexTask == nil, startupFolderValidationTask == nil, !sourceRemovalInProgress,
-              let storeRevision = (try? catalogHost.mirror.caughtUpCatalog?.songsContentRevision())
-                  ?? (try? songStore?.startupState().contentRevision) else {
-            return skip("library changed or not settled")
-        }
-        catalogLastShadowAt[mode] = .now
-        let request = LibraryCatalogShadowRequest(
-            mode: mode,
-            reason: reason,
-            storeRevision: storeRevision,
-            inputs: catalogInputs(),
-            memory: makeCatalogShadowMemorySnapshot(mode: mode)
-        )
-        return await catalogHost.mirror.verify(request)
-    }
-
-    /// 主线程上采样内存模型:计数、按源计数、流派,外加有限个专辑与艺人;深模式带上整份
-    /// (都是已经常驻的那几份数组与字典的引用)。
-    private func makeCatalogShadowMemorySnapshot(mode: LibraryCatalogShadowRequest.Mode) -> LibraryCatalogShadowMemorySnapshot {
-        let sampleLimit = 12
-        func positions(_ count: Int) -> [Int] {
-            guard count > sampleLimit else { return Array(0..<count) }
-            var picked = Set<Int>()
-            while picked.count < sampleLimit { picked.insert(Int.random(in: 0..<count)) }
-            return picked.sorted()
-        }
-        let visibleAlbums = self.visibleAlbums
-        let visibleArtists = self.visibleArtists
-        let albumSamples = positions(visibleAlbums.count).map { position in
-            LibraryCatalogShadowMemorySnapshot.AlbumSample(
-                position: position,
-                album: visibleAlbums[position],
-                songIDs: unobservedSongs(forAlbum: visibleAlbums[position].id).map(\.id)
-            )
-        }
-        let artistSamples = positions(visibleArtists.count).map { position in
-            LibraryCatalogShadowMemorySnapshot.ArtistSample(
-                position: position,
-                artist: visibleArtists[position],
-                songIDs: songs(forArtist: visibleArtists[position].id).map(\.id)
-            )
-        }
-        let deep: LibraryCatalogShadowMemorySnapshot.Deep? = mode == .deep
-            ? LibraryCatalogShadowMemorySnapshot.Deep(
-                albums: albums,
-                artists: artists,
-                visibleAlbums: visibleAlbums,
-                visibleArtists: visibleArtists,
-                songs: songs,
-                visibleSongs: visibleSongs,
-                songIDsByArtistID: artistSongIndexIsCurrent
-                    ? visibleSongIDsByArtistID
-                    : Self.makeArtistSongIndex(visibleSongsLookupReference.value, configuration: artistNameConfiguration),
-                spokenWordSongIDs: spokenWordSongIDs,
-                ambientSongIDs: ambientSongIDs,
-                podcastSongIDs: Set(localPodcastSongsStorage.map(\.id)),
-                bookIDBySongID: spokenWordBookIDsStorage.merging(localPodcastBookIDsStorage) { first, _ in first }
-            )
-            : nil
-        return LibraryCatalogShadowMemorySnapshot(
-            songCount: songs.count,
-            visibleCount: visibleSongs.count,
-            musicCount: musicSongs.count,
-            spokenWordCount: spokenWordSongIDs.count,
-            podcastCount: localPodcastSongsStorage.count,
-            ambientCount: ambientSongIDs.count,
-            albumCount: albums.count,
-            visibleAlbumCount: visibleAlbums.count,
-            artistCount: artists.count,
-            visibleArtistCount: visibleArtists.count,
-            genres: visibleGenres,
-            countsBySource: songCountBySourceID,
-            visibleCountsBySource: visibleSongCountBySourceID,
-            albumSamples: albumSamples,
-            artistSamples: artistSamples,
-            deep: deep
-        )
-    }
-
-    /// 测试与诊断:等目录追上内存模型(派生重建、旧库写入、目录跟写都落完)。
     func waitForCatalogMirror() async {
-        guard let catalogHost else { return }
         flushPendingAssetReferencePatches()
-        await waitForPendingIndex()
-        pendingSongPersistenceBatch?.seal()
+        guard let catalogHost else { return }
+        if catalogHost.isUpgradeMigrating {
+            await catalogHost.mirror.waitUntilIdle()
+        }
+        startCatalogIfNeeded()
         _ = await songStoreWriteTask?.value
-        syncCatalogInputs()
+        _ = await catalogHost.waitUntilAuthoritativeWritesCommitted()
         await catalogHost.mirror.waitUntilIdle()
     }
 
-    /// 等曲库目录跟上内存模型此刻的样子(还在路上的改动都写进了目录)后给出读接口:之后按库内顺序列
-    /// 目录里的歌(一个源的、一个范围的),与那一刻内存里的数组相同。写入链上要拿列表跟刚做的改动对比的
-    /// 地方(扫描对比这个源现有的歌)用它;按 id 读不用等(`LibraryCatalogHost.songLookup()`)。
-    /// 目录读不了、不再跟写、超时(写旧库失败、目录卡住)时为 nil,调用方读内存模型。
     func catalogReaderCaughtUp(timeout: Duration = .seconds(3)) async -> LibraryCatalogReader? {
-        guard let catalogHost, catalogHost.revisions.isReadable else { return nil }
-        let sequence = catalogHost.pendingWrites.lastSequence
-        guard await catalogHost.pendingWrites.waitUntilAcknowledged(through: sequence, timeout: timeout),
-              catalogHost.revisions.isReadable else { return nil }
-        return catalogHost.reader
+        guard let host = catalogHost else { return nil }
+        let writes = host.pendingWrites
+        if writes.pendingCount > 0 || !writes.answersLikeMemory {
+            guard await writes.waitUntilAcknowledged(through: writes.lastSequence, timeout: timeout) else { return nil }
+        }
+        return host.revisions.isReadable ? host.reader : nil
     }
 
-    /// 测试:删临时目录之前先停下目录。
     func stopCatalogMirror() async {
         await catalogHost?.mirror.stop()
     }
 }
 
-// MARK: - 歌曲模型不常驻:可用、占用、装回来、放掉(P3 步骤 6c 定接口,6d 给实现)
-//
-// 歌曲模型(整库的歌曲数组、由它派生的专辑/艺人那一层)发布之后可以从内存里放掉,要用时再装回来。
-// 小状态(歌单、喜欢、播放历史……)一直在内存里;按 id 取歌、曲库目录的列表与计数由「待写登记 + 目录」答。
-//
-// 调用方依赖的约定:
-// - `isUsable` 为真时,要么歌曲模型在内存里(`isReady`),要么小状态已经发布、按 id 读和曲库目录此刻答得出;
-//   两样都不成立时为假。
-// - 占用期间(`holdSongModel` 返回之后到 `end()`、`withSongModel` 的闭包在跑)`isReady` 为真,整库数组读得到。
-//   「目录答不了就读整库数组」的旧路先拿占用再读,读到的不会是放掉之后的空数组。
-// - `whenUsable()`、`onUsable` 只等,不引起装载;`holdSongModel`、`withSongModel`、`whenReady()` 引起装载。
-//   放掉之后目录答不了(不再跟写、读失败)时曲库自己把模型装回来,不靠等的人。
-// - 模型在内存里时 `holdSongModel`、`withSongModel` 当场拿到占用,不让出主线程(删源进行中也不等它):
-//   队列放到头、「下一首」这些调用方靠它保持与以前相同的先后。等装载的途中调用方的任务被取消,
-//   占用撤掉、当场返回,令牌的 `end()` 什么都不做;已经取消的任务来要,不替它请求装载。
-//
-// 状态(`readiness`、`songModelReleased`、`songModelLoadTask`):
-//   已装载  .ready     false  nil    数组在内存里
-//   放掉了  .preparing true   nil    数组是空的;按 id 的行写、小状态突变当场做(步骤 5、6a、6b),要数组的突变排队并触发装载
-//   装回中  .preparing true   非 nil  同上,只是所有突变都排队,发布后重放
-// 第一次发布之前、整份重载(电视装快照)期间 `songModelReleased` 为假,与以前一样。
 extension MusicLibrary {
-    /// 曲库现在能用:小状态(歌单、喜欢、播放历史)在内存里,按 id 取歌、曲库目录的列表与计数答得出。
-    /// 歌曲模型不必在内存里 —— 要读整库数组的地方看 `isReady`,或者先拿占用。
-    var isUsable: Bool {
-        if readiness == .ready { return true }
-        guard songModelReleased else { return false }
-        _ = songModelResidencyRevision
-        return lookupOutsideTheModel != nil
-    }
+    var isUsable: Bool { isReady }
 
-    /// 已经可用时立即返回,否则挂起到可用。
     func whenUsable() async {
-        // 模型在内存里、第一次装载或整份重载期间:与等就绪是同一件事 —— 不装歌曲模型的启动开着时除外,
-        // 那时启动窗口里只等可用(只装小状态的发布、目录读得了之后)。
-        guard songModelReleased, isPreparing else {
-            guard launchMayPublishWithoutTheSongModel, isPreparing else { return await whenReady() }
-            startPendingCatalogueRead()
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                if !isPreparing || isUsable {
-                    continuation.resume()
-                } else {
-                    usableContinuations.append(continuation)
-                }
-            }
-            return
-        }
-        if isUsable { return }
-        // 放掉了而目录答不了:装回来的请求由曲库自己发(见 `lookupOutsideTheModel`),这里只等发布。
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            if readiness == .ready {
-                continuation.resume()
-            } else {
-                readinessContinuations.append(continuation)
-            }
-        }
+        await whenReady()
     }
 
-    /// 有界等待:可用与超时哪个先到都立刻返回,返回值是返回时刻的 `isUsable`。
     func whenUsable(timeout: Duration) async -> Bool {
-        guard songModelReleased, isPreparing else {
-            guard launchMayPublishWithoutTheSongModel, isPreparing else { return await whenReady(timeout: timeout) }
-            if !Task.isCancelled { startPendingCatalogueRead() }
-            await waitForUsable(timeout: timeout)
-            return isUsable
-        }
-        if isUsable { return true }
-        // 同 `whenUsable()`:只等发布,不替调用方请求装载(装载由曲库自己发,见 `lookupOutsideTheModel`)。
-        await waitForPublish(timeout: timeout)
-        return isUsable
+        await whenReady(timeout: timeout)
     }
 
-    /// 已经可用时立即执行,否则在变成可用时按注册顺序执行一次。
     func onUsable(_ handler: @escaping @MainActor () -> Void) {
-        guard songModelReleased, isPreparing else {
-            guard launchMayPublishWithoutTheSongModel, isPreparing else { return onReady(handler) }
-            usableHandlers.append(handler)
-            return
-        }
-        if isUsable {
-            handler()
-        } else {
-            readinessHandlers.append(handler)
-        }
+        onReady(handler)
     }
 
-    /// 谁占着歌曲模型。诊断日志里按它点名。
-    enum SongModelHoldReason: String, Sendable, CaseIterable {
-        /// 一次扫描(含扫描之后的提交与收尾)。
-        case scan
-        /// 元数据补全的一轮。
-        case backfill
-        /// 刮削的一轮。
-        case scraper
-        /// 歌词全文补索引:目录答不了候选时读整库的那一下。
-        case lyricsTextBackfill
-        /// 整库导出(iCloud 整库快照、给 Apple TV 的传输、给对端的种子)。
-        case export
-        /// 主数据还是整库数组的页面。
-        case legacyPage
-        /// 用户的一个操作要整库数组才判得了、做得了(删源文件、合并艺人、整理标签、重试补读……,`SongModelArrayRead`):
-        /// 日志里分得清是页面占着还是一个操作占着。
-        case userAction
-        /// CarPlay 连着的期间。
-        case carPlay
-        /// 启动后的例行维护(按源计数、清理过期的源、一次性的迁移检查)。
-        case launchMaintenance
-        /// 系统唤醒的后台处理任务。
-        case backgroundDrain
-        /// 一次性的数据迁移。
-        case migration
-        /// 播放要接着放下去(恢复会话、补队列)而目录答不了。
-        case playbackContinuation
-        /// 局域网缓存互传:目录答不了清单时读整库的那一下。
-        case cacheSync
-        /// 服务器歌单、评分、喜欢的同步要整库的表时。
-        case serverSync
-        /// 收到 CloudKit 的改动,应用时要整库的表。
-        case cloudKitReceive
-        /// 界面在前台。页面还没全部改成读目录之前的过渡办法:前台一直占着,退到后台才放手。
-        case foreground
-    }
-
-    /// 对歌曲模型的一次占用。用完调 `end()`;多调一次无害。
-    struct SongModelHold: Sendable {
-        let reason: SongModelHoldReason
-        fileprivate let onEnd: @MainActor @Sendable () -> Void
-
-        @MainActor
-        func end() { onEnd() }
-    }
-
-    /// 占用歌曲模型:返回时模型在内存里,到 `end()` 之前不会被放掉。
-    /// 模型在内存里时当场返回,中间不让出主线程(队列放到头、「下一首」接着就读数组,先后与以前相同)。
-    /// 等的途中调用方的任务被取消:占用当场撤掉,立刻返回一个 `end()` 什么都不做的令牌,模型可能不在内存里 ——
-    /// 调用方等完之后先看 `Task.isCancelled`。已经取消的任务来要,不替它请求装载。
-    func holdSongModel(_ reason: SongModelHoldReason) async -> SongModelHold {
-        #if DEBUG
-        Self.songModelHoldRequestsForTesting?.append((ObjectIdentifier(self), reason))
-        #endif
-        // 先登记再等:登记之后放不掉,等的这段时间里别处的放掉轮不到它。
-        let (id, token) = registerSongModelHold(reason)
-        guard readiness != .ready else { return token }
-        if !Task.isCancelled {
-            // 同 `whenReady()`:启动窗口里推迟着的那次读取现在就开始。
-            startPendingCatalogueRead()
-            if songModelLoadsOnDemand { requestSongModelLoad(reason: "hold \(reason.rawValue)") }
-            await waitForPublish(timeout: nil)
-        }
-        guard Task.isCancelled else { return token }
-        endSongModelHold(id)
-        return SongModelHold(reason: reason) {}
-    }
-
-    /// 占用歌曲模型跑完 `body` 再放手。
-    func withSongModel<T>(
-        _ reason: SongModelHoldReason,
-        _ body: @MainActor () async throws -> T
-    ) async rethrows -> T {
-        let hold = await holdSongModel(reason)
-        defer { hold.end() }
-        return try await body()
-    }
-
-    /// 登记一个占用(计数、日志),返回它的号与令牌;不请求装载、不等。
-    private func registerSongModelHold(_ reason: SongModelHoldReason) -> (id: UInt64, token: SongModelHold) {
-        nextSongModelHoldID &+= 1
-        let id = nextSongModelHoldID
-        songModelHolds[id] = (reason, .now)
-        if songModelResidencyEnabled { plog("🧠 residency hold+ \(reason.rawValue) n=\(songModelHolds.count)") }
-        return (id, SongModelHold(reason: reason) { [weak self] in self?.endSongModelHold(id) })
-    }
-
-    /// 启动时装上不常驻的开关与两个过渡期策略开关,记一行启动日志。开关关着时与以前完全相同。
-    func applySongModelResidencySettings(_ settings: SongModelResidencySettings) {
-        songModelResidencySettings = settings
-        songModelResidencySettingsApplied = true
-        songModelResidencyEnabled = settings.isEnabled
-        if !settings.isEnabled { setSongModelForegroundHold(false) }
-        plog(settings.launchLine)
-    }
-
-    /// 前台的场景占着歌曲模型(过渡期:页面还没全部改成读目录)。`active` 为真时拿 `.foreground` 占用,
-    /// 为假(退到后台)时放手。不常驻没开、或者这个策略开关关着时什么都不拿。
-    /// 拿的那一刻模型放掉了就开始装回来,不等:界面看 `isReady`,装好之前照样是「加载中」。
-    func setSongModelForegroundHold(_ active: Bool) {
-        let wanted = active && songModelResidencyEnabled && songModelResidencySettings.foregroundHold
-        if wanted, songModelForegroundHold == nil {
-            songModelForegroundHold = registerSongModelHold(.foreground).token
-            if songModelLoadsOnDemand { requestSongModelLoad(reason: "hold foreground") }
-        } else if !wanted, let hold = songModelForegroundHold {
-            songModelForegroundHold = nil
-            hold.end()
-        }
-    }
-
-    private func endSongModelHold(_ id: UInt64) {
-        guard let hold = songModelHolds.removeValue(forKey: id) else { return }
-        if songModelResidencyEnabled {
-            let heldMs = Int((ContinuousClock.now - hold.since) / .milliseconds(1))
-            plog("🧠 residency hold- \(hold.reason.rawValue) n=\(songModelHolds.count) heldMs=\(heldMs)")
-        }
-        if songModelHolds.isEmpty { songModelResidencyObserver?(.holdsEnded) }
-    }
-
-    /// 此刻占着歌曲模型的理由(按理由名排好,同一理由占了几次列几次)。
-    var songModelHoldReasons: [SongModelHoldReason] {
-        songModelHolds.values.map(\.reason).sorted { $0.rawValue < $1.rawValue }
-    }
-
-    #if DEBUG
-    /// 测试:设成空数组之后,按先后记下每一次要占用(哪个库、什么理由);nil 时不记。
-    static var songModelHoldRequestsForTesting: [(library: ObjectIdentifier, reason: SongModelHoldReason)]?
-    #endif
-
-    // MARK: 诊断
-
-    /// 模型不在内存里时读整库数组怎么处置。
-    enum SongModelArrayReadPolicy: Sendable {
-        /// 不记。
-        case ignore
-        /// 记日志(每轮放掉每个属性前十次,带几层调用栈)和计数。
-        case log
-        /// 同 `log`,DEBUG 里再停下来。页面都改完、不该再有人读空数组之后才打开。
-        case trap
-    }
-
-    struct SongModelResidencyStatistics: Equatable, Sendable {
-        var releases = 0
-        var loads = 0
-        /// 装回来途中旧库动了、流水又接不上,重新读过的次数。
-        var loadRestarts = 0
-        /// 只装歌曲模型装不成、改走整份装载的次数。
-        var wholeLibraryLoads = 0
-        /// 整份装载之前小状态没能落盘、留在放掉的状态稍后再试的次数。
-        var deferredWholeLibraryLoads = 0
-        /// 不装歌曲模型的启动:等目录认下输入、追上旧库用了多久。
-        var launchCatalogMilliseconds = 0
-        var lastLoadReason: String?
-        var lastLoadJournalRows = 0
-        var lastLoadMilliseconds = 0
-        var lastLoadUsedDerivedCache = false
-        var lastReleaseSkip: String?
-        var arrayReadsWhileUnloaded = 0
-    }
-
-    enum SongModelResidencyEvent: Equatable, Sendable {
-        case released
-        case loaded
-        /// 最后一个占用结束了。
-        case holdsEnded
-    }
-
-    enum SongModelReleaseOutcome: Equatable, Sendable {
-        case released(songs: Int, albums: Int)
-        /// 没放,附第一条不满足的条件。
-        case skipped(String)
-    }
-
-    /// 歌曲模型不常驻的总开关与过渡期的两个策略开关。启动参数(`-PrimuseSongModelResidency YES`)与内部设置
-    /// (同名的 UserDefaults 键)都认:启动参数落在参数域里,读的是同一个键。开发构建另认启动环境变量
-    /// (`PRIMUSE_SONG_MODEL_RESIDENCY=1` 等,设备脚本只能传环境变量的时候用),它优先。没设时关;电视上恒为关。
-    struct SongModelResidencySettings: Equatable, Sendable {
-        static let enabledKey = "PrimuseSongModelResidency"
-        static let foregroundHoldKey = "PrimuseSongModelResidencyForegroundHold"
-        static let playbackBlocksReleaseKey = "PrimuseSongModelResidencyPlaybackBlocksRelease"
-        static let enabledEnvironmentKey = "PRIMUSE_SONG_MODEL_RESIDENCY"
-        static let foregroundHoldEnvironmentKey = "PRIMUSE_SONG_MODEL_RESIDENCY_FOREGROUND_HOLD"
-        static let playbackBlocksReleaseEnvironmentKey = "PRIMUSE_SONG_MODEL_RESIDENCY_PLAYBACK_BLOCKS"
-        static let launchUnloadedKey = "PrimuseSongModelResidencyLaunchUnloaded"
-        static let launchUnloadedEnvironmentKey = "PRIMUSE_SONG_MODEL_RESIDENCY_LAUNCH_UNLOADED"
-
-        var isEnabled: Bool
-        /// 前台的场景占着歌曲模型,退到后台才放手(页面还没改完之前的过渡办法)。默认开。
-        var foregroundHold: Bool
-        /// 后台放歌时不放(每首歌都要的那些读者都改完之前的过渡办法)。默认开。
-        var playbackBlocksRelease: Bool
-        /// 启动时不装歌曲模型(P3 步骤 6e):只装小状态、接上目录就算能用。总开关开着时也默认关。
-        var launchUnloaded: Bool = false
-
-        /// 这一次启动要先试不装歌曲模型:总开关与这个开关都开着。
-        var launchesUnloaded: Bool { isEnabled && launchUnloaded }
-
-        static let off = SongModelResidencySettings(isEnabled: false, foregroundHold: true, playbackBlocksRelease: true)
-
-        static func current(
-            _ defaults: UserDefaults = .standard,
-            environment: [String: String] = ProcessInfo.processInfo.environment
-        ) -> SongModelResidencySettings {
-            #if os(tvOS)
-            return .off
-            #else
-            let isXCTest = environment["XCTestConfigurationFilePath"] != nil
-            func flag(_ key: String, _ environmentKey: String, default value: Bool) -> Bool {
-                #if DEBUG
-                if let raw = environment[environmentKey]?.lowercased() {
-                    return ["1", "yes", "true", "on"].contains(raw)
-                }
-                #endif
-                return defaults.object(forKey: key) == nil ? value : defaults.bool(forKey: key)
-            }
-            return SongModelResidencySettings(
-                isEnabled: flag(enabledKey, enabledEnvironmentKey, default: !isXCTest),
-                foregroundHold: flag(foregroundHoldKey, foregroundHoldEnvironmentKey, default: isXCTest),
-                playbackBlocksRelease: flag(playbackBlocksReleaseKey, playbackBlocksReleaseEnvironmentKey, default: isXCTest),
-                launchUnloaded: flag(launchUnloadedKey, launchUnloadedEnvironmentKey, default: !isXCTest)
-            )
-            #endif
-        }
-
-        /// 启动时那一行。要先试不装歌曲模型时开头是 `launch=unloaded-requested`,试的结果另起一行
-        /// (`launch=unloaded …` 或 `launch=load reason=…`)。
-        var launchLine: String {
-            func onOff(_ value: Bool) -> String { value ? "on" : "off" }
-            return "🧠 residency launch=\(launchesUnloaded ? "unloaded-requested" : "load") residency=\(onOff(isEnabled))"
-                + " foregroundHold=\(onOff(foregroundHold)) playbackBlocks=\(onOff(playbackBlocksRelease))"
-                + " launchUnloaded=\(onOff(launchUnloaded))"
-        }
-    }
-
-    /// 模型不在内存里时有人读了整库数组:既没有改成按 id / 按目录读,也没有先拿占用,读到的是空的。
-    fileprivate func noteArrayReadWhileUnloaded(_ property: String) {
-        guard songModelArrayReadPolicy != .ignore else { return }
-        songModelResidencyStatistics.arrayReadsWhileUnloaded &+= 1
-        let count = (arrayReadsWhileUnloaded[property] ?? 0) + 1
-        arrayReadsWhileUnloaded[property] = count
-        guard count <= 10 else { return }
-        // 主线程上只取返回地址;符号化要查共享缓存的符号表,设备上一次几百毫秒,放到主线程外做。
-        let addresses = Thread.callStackReturnAddresses.dropFirst(2).prefix(4).map(\.uintValue)
-        DispatchQueue.global(qos: .utility).async {
-            plog("🧠 residency array read while unloaded: \(property) from \(Self.symbolNames(addresses).joined(separator: " < "))")
-        }
-        #if DEBUG
-        if songModelArrayReadPolicy == .trap {
-            assertionFailure("array read while the song model is unloaded: \(property)")
-        }
-        #endif
-    }
-
-    /// 返回地址所在函数的(改编过的)符号名,查不到的给地址本身。
     nonisolated static func symbolNames(_ addresses: [UInt]) -> [String] {
         addresses.map { address in
             var info = Dl_info()
@@ -22641,610 +15929,67 @@ extension MusicLibrary {
 
     // MARK: 放掉
 
-    /// 等目录确认最后一批写入的上限。
-    private static let songModelReleaseCatalogWait: Duration = .seconds(5)
-
-    /// 空闲时把歌曲模型从内存里放掉(歌曲与专辑/艺人那一层一起)。每一条都满足才放,否则记下第一条不满足的。
-    /// App 那一层的条件(在后台够久、没在播放、没有扫描……)由调用方先看;这里看曲库自己的。
-    ///
-    /// `returningFreedMemory`:放掉之后把空页还给系统。正在放歌时传 false —— 整理大堆要长时间拿着 malloc 的锁,
-    /// 解码线程等它就会断音;那时放掉的页靠系统自己回收。
-    @discardableResult
-    func releaseSongModelIfIdle(trigger: String, returningFreedMemory: Bool = true) async -> SongModelReleaseOutcome {
-        func skip(_ why: String) -> SongModelReleaseOutcome {
-            songModelResidencyStatistics.lastReleaseSkip = why
-            if songModelResidencyEnabled { plog("🧠 residency release skipped=\(why) trigger=\(trigger)") }
-            return .skipped(why)
-        }
-        if let refusal = songModelReleaseRefusal(settled: false) { return skip(refusal) }
-        // 写入链:防抖窗口里的歌词与资源补丁、还开着的一批、旧库的写,连同小状态,都落盘。
-        // 两种补丁当场并进数组(它们自己会推进突变代数),之后的等待期间库再动才算「动过」。
-        pendingLyricsFlushTask?.cancel()
-        flushPendingLyricsText()
-        flushPendingAssetReferencePatches()
-        let generation = songMutationGeneration
-        if case .failure = await persistNowAndWait(materializePortableSnapshot: false) {
-            return skip("persistence failed")
-        }
-        // 目录确认到最后一批:放掉之后按 id 读的答案全靠它。
-        guard let host = catalogHost else { return skip("no catalog") }
-        let sequence = host.pendingWrites.lastSequence
-        guard await host.pendingWrites.waitUntilAcknowledged(
-            through: sequence, timeout: Self.songModelReleaseCatalogWait
-        ) else { return skip("the catalog is behind the store") }
-        #if DEBUG
-        if let pause = songModelReleaseDidSettleForTesting { await pause() }
-        #endif
-        // 上面等的这段时间里库动过就作罢,下次空闲再来。
-        guard generation == songMutationGeneration else { return skip("songs changed during the release") }
-        if let refusal = songModelReleaseRefusal(settled: true) { return skip(refusal) }
-        return performSongModelRelease(trigger: trigger, returningFreedMemory: returningFreedMemory)
-    }
-
-    /// 上一次放掉换下来的对象都释放完、空页已经还给系统(没放过就立刻返回)。
-    func songModelReleaseDidReclaimMemory() async {
-        await songModelReclaimTask?.value
-    }
-
-    /// 现在为什么不能放;nil = 可以。`settled`:写入链与小状态已经等过一遍,这时还没落定的也算不能放。
-    private func songModelReleaseRefusal(settled: Bool) -> String? {
-        #if os(tvOS)
-        // 电视的快照带歌、整份重载换快照,歌曲模型一直在内存里(P3 15b 启动条件 1)。
-        return "not on tvOS"
-        #else
-        guard songModelResidencyEnabled else { return "residency is off" }
-        guard readiness == .ready, !songModelReleased else { return "the song model is not loaded" }
-        if !songModelHolds.isEmpty {
-            return "hold(" + songModelHoldReasons.map(\.rawValue).joined(separator: ",") + ")"
-        }
-        guard !songIndexByID.isEmpty else { return "the library is empty" }
-        guard deferredMutations.isEmpty else { return "queued mutations" }
-        guard !sourceRemovalInProgress else { return "source removal in progress" }
-        // 对着数组在做的活。
-        guard rebuildIndexTask == nil else { return "index rebuild in flight" }
-        guard !deferredLibraryMaintenancePending, !deferredDerivedIndexMaintenancePending,
-              !deferredIncrementalScanMaintenancePending else { return "deferred maintenance pending" }
-        guard startupFolderValidationTask == nil else { return "folder validation in flight" }
-        guard contentClassificationRefreshTask == nil else { return "classification refresh in flight" }
-        // 深的影子校验把整份数组交给目录去比(开发构建、10 万首以内),比完之前放掉也还不回内存。
-        guard catalogShadowTask == nil else { return "catalog shadow verification in flight" }
-        guard hasAuthoritativeCatalog || songStore != nil else { return "no song store" }
-        guard !songStoreRequiresReplacement else { return "store replacement pending" }
-        guard portableSnapshotIsSongless else { return "the snapshot carries the songs" }
-        guard externalSnapshotWriteOwners == 0 else { return "external snapshot owner" }
-        guard !persistenceBlockedByCorruption else { return "persistence blocked" }
-        // 目录。
-        guard let host = catalogHost, catalogAttached else { return "no catalog" }
-        guard host.revisions.isReadable, host.pendingWrites.answersLikeMemory, host.songLookup() != nil else {
-            return "the catalog cannot answer"
-        }
-        guard !host.mirror.readsAreFrozen else { return "catalog reads frozen" }
-        guard settled else { return nil }
-        guard pendingAssetPatches.isEmpty, pendingLyricsText.isEmpty else { return "row patches pending" }
-        guard pendingSongPersistenceBatch == nil else { return "store write pending" }
-        guard host.pendingWrites.pendingCount == 0 else { return "the catalog is behind the store" }
-        guard !hasPendingPortableSnapshotChanges else { return "small state not durable" }
-        return nil
-        #endif
-    }
-
-    private func performSongModelRelease(trigger: String, returningFreedMemory: Bool) -> SongModelReleaseOutcome {
-        let songCount = songIndexByID.count
-        let albumCount = albumsReference.value.count
-        let footprintBefore = Self.residencyFootprint()
-        let mallocBefore = Self.mallocZoneUsage()
-        // 放掉之后答不了的两样,趁数组还在先留下:各音乐源的 id、被停用的源藏起来的歌单。
-        releasedSongSourceIDs = Set(songCountBySourceID.keys)
-        if disabledSourceIDs.isEmpty {
-            releasedHiddenPlaylistIDs = nil
-        } else {
-            releasedHiddenPlaylistIDs = (disabledSourceIDs, playlistIDsHiddenByDisabledSources())
-        }
-        // 等空闲才做的对账(云端身份、置灰占位、换了 id 的标记)都要整库:这一轮作废,装回来之后重新排。
-        pendingIdentityFlushTask?.cancel()
-        pendingIdentityFlushTask = nil
-        playlistPendingResolutionTask?.cancel()
-        playlistPendingResolutionTask = nil
-        playlistPendingResolutionGeneration &+= 1
-        carriedSongMarksResolutionTask?.cancel()
-        carriedSongMarksResolutionTask = nil
-        carriedSongMarksResolutionGeneration &+= 1
-        // 「随机时连播」的相邻关系按专辑曲序算,趁数组还在算好留着(放掉之后要重算时从目录读专辑)。
-        let shuffleLinks = shuffleLinkGraph
-        swapSongModelForEmpty(includingCollections: true, forResidency: true)
-        shuffleLinkGraphCache = shuffleLinks
-        songModelLoadsOnDemand = true
-        // 还握着放掉之前那份数组算东西的后台活,落地时按这两个代数认出自己过期了。
-        songMutationGeneration &+= 1
-        visibleCacheGeneration &+= 1
-        songModelResidencyRevision &+= 1
-        arrayReadsWhileUnloaded.removeAll()
-        songModelResidencyStatistics.releases += 1
-        songModelResidencyStatistics.lastReleaseSkip = nil
-        plog("🧠 residency release songs=\(songCount) albums=\(albumCount) footprintBefore=\(footprintBefore) trigger=\(trigger)")
-        // 放掉的对象在回收队列上释放;释放完把空闲页还给系统,再量一次。
-        songModelReclaimTask = Task.detached(priority: .utility) {
-            // 这一次换下来的对象先在回收队列上释放完(排在它们后面等),再把空页还给系统。
-            await MusicLibrary.waitForPendingArrayReleases()
-            guard returningFreedMemory else {
-                // 正在放歌:不整理大堆(断音),空页等放歌停了再还(App 那一层排)。
-                plog("🧠 residency release done songs=\(songCount) footprintBefore=\(footprintBefore)"
-                     + " footprintAfter=\(MusicLibrary.residencyFootprint()) relief=deferred \(MusicLibrary.mallocZoneUsage())")
-                return
-            }
-            var relieved = [await MusicLibrary.returnFreedMemoryToSystemCountingBytes()]
-            let afterFirstRelief = MusicLibrary.residencyFootprint()
-            // 有几处晚一点才放手(界面按就绪重画时手上的那一份、列表快照、搜索的读缓存、目录的页缓存):
-            // 它们在主线程或别的队列上释放,不经回收队列。隔一会儿再还两次(都在后台时间之内)。
-            for delay in [2, 4] {
-                try? await Task.sleep(for: .seconds(delay))
-                await MusicLibrary.waitForPendingArrayReleases()
-                relieved.append(await MusicLibrary.returnFreedMemoryToSystemCountingBytes())
-            }
-            let relievedMiB = relieved.map { String(format: "%.1f", Double($0) / 1_048_576) }.joined(separator: "+")
-            plog("🧠 residency release done songs=\(songCount) footprintBefore=\(footprintBefore)"
-                 + " afterFirstRelief=\(afterFirstRelief) footprintAfter=\(MusicLibrary.residencyFootprint())"
-                 + " relievedMiB=\(relievedMiB) \(MusicLibrary.mallocZoneUsage()) (before: \(mallocBefore))")
-        }
-        songModelResidencyObserver?(.released)
-        return .released(songs: songCount, albums: albumCount)
-    }
-
-    /// 回到 `.preparing`,把歌曲数组和随歌曲数增长的各张表换成空的,换下来的交给回收队列。
-    /// `includingCollections`:连专辑、艺人那一层。`forResidency`:真正的放掉 —— 另外放环境音、MV、本机播客那三份
-    /// 数组(入口要不要出现的那几个标记照旧),有声与环境音的 id 集合留着(播放历史按它们分音乐与有声;
-    /// 它们随有声内容的条数增长,不随整库)。测量钩子不带这一项,与以前逐字相同。
-    private func swapSongModelForEmpty(includingCollections: Bool, forResidency: Bool) {
-        readiness = .preparing
-        songModelReleased = true
-        var displaced: [any Sendable] = [
-            songsReference, visibleSongsReference, visibleSongsLookupReference, musicSongsReference,
-            spokenWordSongsReference, localPodcastPreviewSongsStorage,
-            songIndexByID, visibleSongIndexByID, visibleSongPositionsBySourceID, visibleSongIDsByArtistID,
-            visibleSongIDsByGenreID, visibleAlbumIDsByGenreID,
-            spokenWordBookIDsStorage, spokenWordDisplayTitles, localPodcastBookIDsStorage, localPodcastShowTitles,
-        ]
-        songsReference = LibraryArrayReference()
-        visibleSongsReference = LibraryArrayReference()
-        visibleSongsLookupReference = visibleSongsReference
-        indexedVisibleSongsReference = nil
-        musicSongsReference = LibraryArrayReference()
-        musicSongsSharesVisibleSongs = false
-        musicSongsPublishedVisibleReference = nil
-        spokenWordSongsReference = LibraryArrayReference()
-        localPodcastPreviewSongsStorage = []
-        songIndexByID = [:]
-        visibleSongIndexByID = [:]
-        visibleSongPositionsBySourceID = [:]
-        visibleSongIDsByArtistID = [:]
-        visibleSongIDsByGenreID = [:]
-        visibleAlbumIDsByGenreID = [:]
-        if forResidency {
-            let hadAmbientContent = hasAmbientContent
-            let hadMusicVideoContent = hasMusicVideoContent
-            // 放掉歌曲模型:这三份数组本身就是要放掉的东西,不是读它们(走存储,不记数组读)。
-            displaced += [ambientSongsStorage, musicVideoSongsStorage, localPodcastSongsStorage]
-            (ambientSongsStorage, musicVideoSongsStorage, localPodcastSongsStorage) = ([], [], [])
-            if hasAmbientContent != hadAmbientContent { hasAmbientContent = hadAmbientContent }
-            if hasMusicVideoContent != hadMusicVideoContent { hasMusicVideoContent = hadMusicVideoContent }
-            materializedPlaylistEntries.removeAll()
-            playlistVisibleSummaries.removeAll()
-            fullReleaseAlbumArtistsCache = nil
-        } else {
-            displaced += [spokenWordSongIDs, ambientSongIDs]
-            spokenWordSongIDs = []
-            ambientSongIDs = []
-        }
-        nonMusicSongIDsCache = nil
-        spokenWordBookIDsStorage = [:]
-        spokenWordDisplayTitles = [:]
-        localPodcastBookIDsStorage = [:]
-        localPodcastShowTitles = [:]
-        spokenWordBookIDSet = []
-        localPodcastBookIDSet = []
-        lastReplacedSong = nil
-        lastReplacedSongIDs = []
-        materializedPlaylistSongs.removeAll()
-        if includingCollections {
-            displaced += [
-                albumsReference, artistsReference, visibleAlbumsReference, visibleArtistsReference,
-                visibleAlbumArtistsReference, visibleGenresReference, visibleAlbumByID, visibleArtistByID,
-                visibleAlbumArtistByID, albumIDsByAlbumOnlyArtistID, albumIDsByAlbumArtistID,
-                preferredArtworkSongIDByAlbumID, preferredArtworkSongIDByArtistID,
-            ]
-            albumsReference = LibraryArrayReference()
-            artistsReference = LibraryArrayReference()
-            visibleAlbumsReference = LibraryArrayReference()
-            visibleArtistsReference = LibraryArrayReference()
-            visibleAlbumArtistsReference = LibraryArrayReference()
-            visibleGenresReference = LibraryArrayReference()
-            visibleAlbumByID = [:]
-            visibleArtistByID = [:]
-            visibleAlbumArtistByID = [:]
-            albumIDsByAlbumOnlyArtistID = [:]
-            albumIDsByAlbumArtistID = [:]
-            releaseMetadataIndex = AlbumReleaseMetadataIndex()
-            preferredArtworkSongIDByAlbumID = [:]
-            preferredArtworkSongIDByArtistID = [:]
-            albumOnlyArtistSongIDsCache = [:]
-        }
-        releaseRebuildableCaches()
-        LibraryArrayReclaimer.release(holder: DisplacedLibraryLookups(displaced), approximateElementCount: .max)
-    }
-
-    // MARK: 装回来
-
-    /// 读的途中发现要装回来(目录答不了、按 id 读失败):排到下一个主线程轮次再开始,不在读的那一下改状态。
-    fileprivate func scheduleSongModelLoad(reason: String) {
-        guard songModelLoadsOnDemand, songModelLoadTask == nil, !songModelLoadRequestScheduled else { return }
-        songModelLoadRequestScheduled = true
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.songModelLoadRequestScheduled = false
-            self.requestSongModelLoad(reason: reason)
-        }
-    }
-
-    /// 整份装载之前小状态没能落盘:过一会儿再请求一次装载(仍然放掉着、没有别的装载在跑时才开始)。
-    private func scheduleSongModelLoadRetry(reason: String) {
-        let delay = songModelLoadRetryDelay
-        let retryReason = reason.hasPrefix("retry ") ? reason : "retry \(reason)"
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: delay)
-            self?.requestSongModelLoad(reason: retryReason)
-        }
-    }
-
-    /// 放掉之后有人要歌曲模型:开始装回来。已经在装、没放掉、或者是测量钩子放掉的,都不做事。
-    fileprivate func requestSongModelLoad(reason: @autoclosure () -> String) {
-        guard songModelLoadsOnDemand, songModelReleased, isPreparing, songModelLoadTask == nil else { return }
-        let reason = reason()
-        let waiters = readinessContinuations.count + boundedReadinessContinuations.count
-        plog("🧠 residency load begin reason=\(reason) waiters=\(waiters) holds=\(songModelHolds.count)")
-        songModelResidencyStatistics.lastLoadReason = reason
-        songModelLoadTask = Task { @MainActor [weak self] in
-            await self?.loadReleasedSongModel(reason: reason)
-        }
-        songModelResidencyRevision &+= 1
-    }
-
-    /// 装回来用的输入:歌曲从旧库读,这里只带读的时候要对的那几样(本机移除的账本、墓碑、分组与分类的设置)。
-    private func storageForSongModelLoad() -> StartupStorage {
-        var storage = StartupStorage(
-            directory: snapshotURL.deletingLastPathComponent(),
-            artistNameConfiguration: artistNameConfiguration,
-            disabledSourceIDs: disabledSourceIDs,
-            playlistSyncWriterID: playlistSyncWriterID,
-            songStore: songStore,
-            songStoreSnapshotWriter: songStoreSnapshotWriter
-        )
-        storage.deletedSongIdentities = deletedSongIdentities
-        storage.deviceLocalExcludedSongIdentities = deviceLocalExcludedSongIdentities
-        storage.deviceLocalExcludedSongsByID = deviceLocalExcludedSongsByID
-        storage.deviceLocalRemovalMetadataByID = deviceLocalRemovalMetadataByID
-        // 这一轮进程里还没收到专辑艺人目录(不装模型启动的,或者一直没收到):当「不知道」,派生缓存认它自己的指纹。
-        storage.albumArtistFolders = catalogAlbumArtistFoldersReceived ? albumArtistFolders : nil
-        storage.spokenWordClassification = SpokenWordStore.shared.classificationSnapshot
-        let sourceIDs = releasedSongSourceIDs.union(deviceLocalExcludedSongsByID.values.map(\.sourceID))
-        for sourceID in sourceIDs {
-            storage.sourceIdentityPrefixes[sourceID] = sourceIdentityResolver?(sourceID)
-        }
-        return storage
-    }
-
-    /// 把准备好的那一份交进主线程外的任务、再拿回来,途中只有一个持有者(数组按下标改时不整份复制)。
-    private final class SongModelLoadHandoff: @unchecked Sendable {
-        var storage: StartupStorage?
-        init(_ storage: StartupStorage) { self.storage = storage }
-    }
-
-    private func loadReleasedSongModel(reason: String) async {
-        let startedAt = ContinuousClock.now
-        pendingSongPersistenceBatch?.seal()
-        _ = await songStoreWriteTask?.value
-        if hasAuthoritativeCatalog {
-            _ = await catalogHost?.waitUntilAuthoritativeWritesCommitted()
-        }
-        var prepared: StartupStorage?
-        var journalRows = 0
-        var attempts = 0
-        while prepared == nil, attempts < 3, songModelReleased, isPreparing {
-            attempts += 1
-            if attempts > 1 { songModelResidencyStatistics.loadRestarts += 1 }
-            let baseline = storageForSongModelLoad()
-            let expectedFolderSignature = derivedIndexFolderSignature
-            var storage = await Task.detached(priority: .userInitiated) { () -> StartupStorage in
-                var storage = baseline
-                storage.loadSongsOnly(expectedFolderSignature: expectedFolderSignature)
-                return storage
-            }.value
-            #if DEBUG
-            if songModelLoadFailsForTesting { storage.songModelLoadFailure = "forced by a test" }
-            if let pause = songModelLoadDidReadForTesting { await pause() }
-            #endif
-            if storage.songModelLoadFailure != nil {
-                prepared = storage
-                break
-            }
-            if hasAuthoritativeCatalog {
-                _ = await catalogHost?.waitUntilAuthoritativeWritesCommitted()
-            }
-            journalRows = 0
-            var consistent = false
-            for _ in 0..<4 {
-                let currentRev = (try? catalogHost?.mirror.caughtUpCatalog?.songsContentRevision())
-                    ?? (try? songStore?.startupState().contentRevision)
-                guard let current = currentRev else { break }
-                if current == storage.loadedStoreRevision {
-                    consistent = true
-                    break
-                }
-                guard songStore != nil else { break }
-                let handoff = SongModelLoadHandoff(storage)
-                storage = baseline
-                let rows = await Task.detached(priority: .userInitiated) { () -> Int? in
-                    guard var working = handoff.storage else { return nil }
-                    handoff.storage = nil
-                    let rows = working.applyStoreChanges(expectedFolderSignature: expectedFolderSignature)
-                    handoff.storage = working
-                    return rows
-                }.value
-                guard let rows, let patched = handoff.storage else { break }
-                handoff.storage = nil
-                storage = patched
-                journalRows += rows
-            }
-            if consistent {
-                prepared = storage
-            } else {
-                plog("🧠 residency load restarted: the store moved and its journal could not cover it")
-            }
-        }
-        guard songModelReleased, isPreparing else {
-            songModelLoadTask = nil
-            return
-        }
-        guard let prepared, prepared.songModelLoadFailure == nil else {
-            let why = prepared?.songModelLoadFailure ?? "the store kept moving"
-            plog("⚠️ 🧠 residency load could not read the song model alone (\(why)); loading the whole library from disk")
-            await loadWholeLibraryInsteadOfTheSongModel(reason: reason, startedAt: startedAt)
-            return
-        }
-        publishLoadedSongModel(prepared, reason: reason, startedAt: startedAt, journalRows: journalRows)
-    }
-
-    /// 只装歌曲模型装不成(旧库读不出来、不再是装载认的那一份):小状态先落盘,再照启动那样整份装
-    /// (那条路认得兜底副本、认得坏了的快照)。
-    private func loadWholeLibraryInsteadOfTheSongModel(reason: String, startedAt: ContinuousClock.Instant) async {
-        // 整份装载发布时会从磁盘拷回小状态:先落盘,放掉期间改的才不会被盖掉。落盘失败就不装,留在放掉的状态,
-        // 过一会儿再试(等着的人接着等)。小状态此刻落不了盘(快照又要带歌了)时不等:`persistNowAndWait` 那时
-        // 要等就绪,而就绪正等着这次装载;那以后的小状态突变排在队里,发布之后重放。
-        if smallStateIsWritable {
-            var saved = true
-            if case .failure = await persistNowAndWait(materializePortableSnapshot: false) { saved = false }
-            #if DEBUG
-            if songModelFallbackPersistFailsForTesting { saved = false }
-            #endif
-            if !saved {
-                songModelLoadTask = nil
-                songModelResidencyStatistics.deferredWholeLibraryLoads += 1
-                plog("⚠️ 🧠 residency load deferred: small state could not be saved before the whole-library load;"
-                     + " staying released, retry in \(songModelLoadRetryDelay)")
-                scheduleSongModelLoadRetry(reason: reason)
-                return
-            }
-        } else if hasPendingPortableSnapshotChanges {
-            plog("⚠️ 🧠 residency: small state cannot be written before the whole-library load; its unsaved changes are replaced from disk")
-        }
-        guard songModelReleased, isPreparing else {
-            songModelLoadTask = nil
-            return
-        }
-        // 这里读整库数组是有意的(空的,当整份装载的起点)。
-        let policy = songModelArrayReadPolicy
-        songModelArrayReadPolicy = .ignore
-        let baseline = storageForReload()
-        songModelArrayReadPolicy = policy
-        let whole = await Task.detached(priority: .userInitiated) {
-            var storage = baseline
-            storage.loadSnapshot(preferExternalSnapshot: false)
-            return PreparedStartup(storage: storage)
-        }.value
-        songModelLoadTask = nil
-        guard songModelReleased, isPreparing else { return }
-        // 从这里起照启动的发布走(数组要重新填上),不再算「放掉」。
-        songModelReleased = false
-        songModelLoadsOnDemand = false
-        releasedHiddenPlaylistIDs = nil
-        let queued = deferredMutations.count
-        publish(whole)
-        reconcileContentFlagsAfterLoad()
-        songModelResidencyStatistics.loads += 1
-        songModelResidencyStatistics.wholeLibraryLoads += 1
-        songModelResidencyStatistics.lastLoadJournalRows = 0
-        songModelResidencyStatistics.lastLoadUsedDerivedCache = false
-        let elapsed = Int((ContinuousClock.now - startedAt) / .milliseconds(1))
-        songModelResidencyStatistics.lastLoadMilliseconds = elapsed
-        songModelResidencyRevision &+= 1
-        plog("🧠 residency load done ms=\(elapsed) songs=\(songIndexByID.count) journalRows=0 queued=\(queued) derived=whole-library reason=\(reason)")
-        songModelResidencyObserver?(.loaded)
-    }
-
-    /// 发布装回来的歌曲模型:同启动的发布步骤,只是不把小状态拷回来(内存里的那一份比磁盘上的新)。
-    private func publishLoadedSongModel(
-        _ storage: StartupStorage, reason: String, startedAt: ContinuousClock.Instant, journalRows: Int
-    ) {
-        let queued = deferredMutations.count
-        // 从这里起数组又是满的:与启动发布途中一样,`.preparing`、没有「放掉」。
-        songModelReleased = false
-        songModelLoadsOnDemand = false
-        songModelLoadTask = nil
-        releasedHiddenPlaylistIDs = nil
-        songs = storage.songs
-        songIndexByID = storage.songIndexByID
-        albums = storage.albums
-        artists = storage.artists
-        derivedIndexSignature = storage.derivedIndexSignature
-        derivedIndexFolderSignature = storage.derivedIndexFolderSignature
-        // 专辑艺人目录还没到:到了先拿这次用的派生缓存的指纹核对,对得上不整库重分组(同启动的发布)。
-        if !catalogAlbumArtistFoldersReceived { startupFolderValidationSignature = storage.derivedIndexFolderSignature }
-        if storage.deviceLocalExclusionsChanged {
-            deviceLocalExcludedSongIdentities = storage.deviceLocalExcludedSongIdentities
-            deviceLocalExcludedSongsByID = storage.deviceLocalExcludedSongsByID
-            deviceLocalRemovalMetadataByID = storage.deviceLocalRemovalMetadataByID
-        }
-        if let visibleCache = storage.visibleCache {
-            applyPreparedVisibleCache(visibleCache)
-        }
-        reconcileContentFlagsAfterLoad()
-        markReadyBeforeDurableWrites()
-        songModelResidencyRevision &+= 1
-        // 耐久的那几样,发布之后做(同启动的 G5)。
-        if storage.deviceLocalExclusionsChanged { try? persistDeviceLocalExclusions() }
-        if case .upserts(let corrected) = storage.pendingStoreWrite, !corrected.isEmpty {
-            // 整库重新分组纠正过专辑归属的行(放掉期间删过歌之后剩下的那些),补写回旧库。
-            persistSongChanges(upserts: corrected)
-        }
-        if storage.shouldWriteDerivedCache { persistDerivedIndexCache() }
-        syncCatalogInputs()
-        schedulePendingIdentityFlush()
-        reconcilePreparingConfiguration()
-        replayDeferredMutations()
-        flushDeferredPersistenceAfterReadiness()
-        notifyReadinessObservers()
-        let elapsed = Int((ContinuousClock.now - startedAt) / .milliseconds(1))
-        songModelResidencyStatistics.loads += 1
-        songModelResidencyStatistics.lastLoadJournalRows = journalRows
-        songModelResidencyStatistics.lastLoadMilliseconds = elapsed
-        songModelResidencyStatistics.lastLoadUsedDerivedCache = storage.songModelLoadUsedDerivedCache
-        plog("🧠 residency load done ms=\(elapsed) songs=\(storage.songs.count) journalRows=\(journalRows) queued=\(queued)"
-             + " derived=\(storage.songModelLoadUsedDerivedCache ? "cache" : "rebuilt") reason=\(reason)")
-        songModelResidencyObserver?(.loaded)
-    }
-
-    /// 放掉时入口的那几个标记(有没有有声、环境音、MV)照旧留着,数组换成了空的。装回来的那一份要是也空,
-    /// 可见缓存那一步不重新赋值(没变不写),标记就停在放掉之前的样子:这里按装回来的数组对一次。
-    private func reconcileContentFlagsAfterLoad() {
-        let spokenWord = spokenWordSongsReference.value
-        if hasSpokenWordContent == spokenWord.isEmpty { hasSpokenWordContent = !spokenWord.isEmpty }
-        if spokenWordSongCount != spokenWord.count { spokenWordSongCount = spokenWord.count }
-        let hasAmbient = !ambientSongsStorage.isEmpty
-        if hasAmbientContent != hasAmbient { hasAmbientContent = hasAmbient }
-        let hasMusicVideos = !musicVideoSongsStorage.isEmpty
-        if hasMusicVideoContent != hasMusicVideos { hasMusicVideoContent = hasMusicVideos }
-    }
-
-    // MARK: 不装歌曲模型的启动(P3 步骤 6e)
-
-    /// 装载从旧库读整份歌曲的次数(测试:不装歌曲模型的启动一次都不读)。
-    nonisolated static let songModelStoreReads = OSAllocatedUnfairLock(initialState: 0)
-
-    nonisolated static func noteSongModelStoreRead() {
-        songModelStoreReads.withLock { $0 += 1 }
-    }
-
-    /// 启动条件第 4 条:提前启动的目录要在小状态装好之后这么久之内认下输入、追上旧库(P3 15g-7 的提议值)。
-    /// 规模夹具在外接盘上冷开 50 万首的目录要两三秒,量那边的时候测试把它放宽。
     static var unloadedLaunchCatalogWait: Duration = .milliseconds(500)
-
-    var launchMayPublishWithoutTheSongModel: Bool {
-        ((songModelResidencyEnabled && songModelResidencySettings.launchUnloaded) || catalogHost?.isUpgradeMigrating == true)
-            && !songModelReleased
-    }
-
-    fileprivate func noteLaunchWhenReady(_ caller: String) {
-        guard isPreparing, launchWhenReadyCallers.count < 16, !launchWhenReadyCallers.contains(caller) else { return }
-        launchWhenReadyCallers.append(caller)
-    }
-
-    private func waitForUsable(timeout: Duration) async {
-        guard isPreparing, !isUsable else { return }
-        let id = UUID()
-        let timer = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: timeout)
-            guard !Task.isCancelled else { return }
-            self?.resumeBoundedUsableWaiter(id: id)
-        }
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                if !isPreparing || isUsable || Task.isCancelled {
-                    continuation.resume()
-                } else {
-                    boundedUsableContinuations[id] = continuation
-                }
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in self?.resumeBoundedUsableWaiter(id: id) }
-        }
-        timer.cancel()
-    }
-
-    private func resumeBoundedUsableWaiter(id: UUID) {
-        boundedUsableContinuations.removeValue(forKey: id)?.resume()
-    }
-
-    fileprivate func runUsableHandlers() {
-        guard !usableHandlers.isEmpty else { return }
-        let handlers = usableHandlers
-        usableHandlers.removeAll(keepingCapacity: false)
-        for handler in handlers { handler() }
-    }
-
-    fileprivate func resumeUsableContinuations() {
-        let continuations = usableContinuations
-        usableContinuations.removeAll(keepingCapacity: false)
-        for continuation in continuations { continuation.resume() }
-        let bounded = boundedUsableContinuations
-        boundedUsableContinuations.removeAll(keepingCapacity: false)
-        for continuation in bounded.values { continuation.resume() }
-    }
 
     func publishStartup(_ prepared: PreparedStartup, fullLoad: @escaping @Sendable () async -> PreparedStartup) async {
         guard prepared.storage.isSmallStateOnly else {
-            if let refusal = prepared.storage.unloadedLaunchRefusal { songModelLaunch = "load reason=\(refusal)" }
-            return publish(prepared)
+            publish(prepared)
+            return
         }
-        let started = ContinuousClock.now
+        if prepared.storage.isUpgradeMigrationSmallState || catalogHost?.isUpgradeMigrating == true {
+            let storage = prepared.storage
+            disabledSourceIDs = storage.disabledSourceIDs
+            artistNameConfiguration = storage.artistNameConfiguration
+            invalidateArtistDisplayNameCache()
+            visibleContentClassification = storage.spokenWordClassification
+            persistenceBlockedByCorruption = storage.persistenceBlockedByCorruption
+            copySmallStateFromStorage(storage)
+            if storage.shouldPersistPlaylistDurabilityLedger { _ = persistPlaylistDurabilityLedger() }
+            startUpgradeMigrationIfNeeded(sourceIdentityPrefixes: storage.sourceIdentityPrefixes)
+            if catalogHost?.isUpgradeMigrating != true {
+                await finishCatalogLaunch(cleaningUpPlaylists: true)
+            }
+            return
+        }
         var refusal: String?
-        if let host = catalogHost, let revision = prepared.storage.storeRevisionAtLaunch {
-            if host.isAuthoritativeReady, !catalogStarted {
+        if let host = catalogHost, host.isAuthoritativeReady {
+            if !catalogStarted {
                 catalogStarted = true
-                host.start(beforeOwnerIsReady: LibraryCatalogMirrorEarlyStart(
-                    inputs: LibraryCatalogMirrorInputs(
-                        grouping: catalogGroupingInputs(classification: prepared.storage.spokenWordClassification),
-                        disabledSourceIDs: prepared.storage.disabledSourceIDs,
-                        sourceNames: nil
-                    ),
-                    storeIsWhatTheModelLoads: { true }
+                host.mirror.updateInputs(LibraryCatalogMirrorInputs(
+                    grouping: catalogGroupingInputs(classification: prepared.storage.spokenWordClassification),
+                    disabledSourceIDs: prepared.storage.disabledSourceIDs,
+                    sourceNames: nil
                 ))
-            }
-            let deadline = started + Self.unloadedLaunchCatalogWait
-            while !host.mirror.earlyStartIsCaughtUp(through: revision), ContinuousClock.now < deadline {
-                try? await Task.sleep(for: .milliseconds(10))
-            }
-            if !host.mirror.earlyStartIsCaughtUp(through: revision) {
-                refusal = "the catalog did not adopt its inputs and catch up within \(Self.unloadedLaunchCatalogWait)"
+                host.mirror.start()
             }
         } else {
             refusal = "no catalog"
         }
-        guard isPreparing, !songModelReleased else { return }
-        if let refusal {
-            plog("🧠 residency launch=load reason=\(refusal)")
-            songModelLaunch = "load reason=\(refusal)"
+        guard isPreparing else { return }
+        if refusal != nil {
             publish(await fullLoad())
             return
         }
-        let catalogMilliseconds = Int((ContinuousClock.now - started) / .milliseconds(1))
-        songModelResidencyStatistics.launchCatalogMilliseconds = catalogMilliseconds
-        let classificationStarted = ContinuousClock.now
         let classification = await Self.launchClassificationSets(catalogHost?.mirror.caughtUpCatalog)
-        let classificationMilliseconds = Int((ContinuousClock.now - classificationStarted) / .milliseconds(1))
-        guard isPreparing, !songModelReleased else { return }
-        publishWithoutTheSongModel(
-            prepared, catalogMilliseconds: catalogMilliseconds,
-            classification: classification, classificationMilliseconds: classificationMilliseconds
-        )
+        guard isPreparing else { return }
+        let storage = prepared.storage
+        disabledSourceIDs = storage.disabledSourceIDs
+        artistNameConfiguration = storage.artistNameConfiguration
+        invalidateArtistDisplayNameCache()
+        visibleContentClassification = storage.spokenWordClassification
+        persistenceBlockedByCorruption = storage.persistenceBlockedByCorruption
+        copySmallStateFromStorage(storage)
+        startCatalogIfNeeded()
+        catalogHost?.mirror.updateInputs(catalogInputs())
+        applyLaunchCountsFromTheCatalog()
+        refreshSourceIDsWithPlayableSongs()
+        catalogDidChangeWhileTheModelIsOut()
+        if let classification {
+            if spokenWordSongIDs != classification.spokenWord { spokenWordSongIDs = classification.spokenWord }
+            if ambientSongIDs != classification.ambient { ambientSongIDs = classification.ambient }
+        }
+        if storage.shouldPersistPlaylistDurabilityLedger { _ = persistPlaylistDurabilityLedger() }
+        await finishCatalogLaunch(cleaningUpPlaylists: true)
     }
 
     nonisolated static func launchClassificationSets(
@@ -23258,74 +16003,27 @@ extension MusicLibrary {
                     try catalog.songIDSet(LibrarySongScope(kinds: [.ambient]))
                 )
             } catch {
-                plog("🧠 residency launch: the spoken-word and ambient ids could not be read from the catalog (\(error))")
                 return nil
             }
         }.value
     }
 
-    private func publishWithoutTheSongModel(
-        _ prepared: PreparedStartup, catalogMilliseconds: Int,
-        classification: (spokenWord: Set<String>, ambient: Set<String>)?, classificationMilliseconds: Int
-    ) {
-        let storage = prepared.storage
-        disabledSourceIDs = storage.disabledSourceIDs
-        artistNameConfiguration = storage.artistNameConfiguration
-        invalidateArtistDisplayNameCache()
-        songStore = storage.songStore
-        visibleContentClassification = storage.spokenWordClassification
-        persistenceBlockedByCorruption = storage.persistenceBlockedByCorruption
-        copySmallStateFromStorage(storage)
-        songStoreRequiresReplacement = storage.songStoreRequiresReplacement
-        pendingSnapshotImportID = storage.pendingSnapshotImportID
-        derivedIndexFolderSignature = storage.derivedIndexFolderSignature
-        startupFolderValidationSignature = storage.albumArtistFolders == nil ? storage.derivedIndexFolderSignature : nil
-        songModelReleased = true
-        songModelLoadsOnDemand = true
-        releasedSongSourceIDs = Set(storage.sourceIdentityPrefixes.keys)
-        startCatalogIfNeeded()
-        catalogHost?.mirror.updateInputs(catalogInputs())
-        applyLaunchCountsFromTheCatalog()
-        catalogDidChangeWhileTheModelIsOut()
-        if let classification {
-            if spokenWordSongIDs != classification.spokenWord { spokenWordSongIDs = classification.spokenWord }
-            if ambientSongIDs != classification.ambient { ambientSongIDs = classification.ambient }
-        }
-        if storage.shouldPersistPlaylistDurabilityLedger { _ = persistPlaylistDurabilityLedger() }
-        songModelResidencyRevision &+= 1
-        plog("🧠 residency launch=unloaded smallStateMs=\(storage.smallStateMilliseconds) catalogMs=\(catalogMilliseconds)"
-             + " classificationMs=\(classificationMilliseconds)")
-        songModelLaunch = "unloaded"
-        let cleanUp = storage.smallStateStoreRevision == nil || storage.smallStateStoreRevision != storage.storeRevisionAtLaunch
-        Task { @MainActor [weak self] in await self?.finishUnloadedLaunch(cleaningUpPlaylists: cleanUp) }
-    }
-
-    func finishUnloadedLaunch(cleaningUpPlaylists: Bool) async {
+    func finishCatalogLaunch(cleaningUpPlaylists: Bool) async {
         let deadline = ContinuousClock.now + .seconds(5)
-        while songModelReleased, isPreparing, !(isUsable && catalogHost?.revisions.isReadable == true),
+        while isPreparing, catalogHost?.revisions.isReadable != true,
               ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(10))
         }
-        guard songModelReleased, isPreparing else { return }
-        guard isUsable, catalogHost?.revisions.isReadable == true else {
-            requestSongModelLoad(reason: "the catalog did not become readable after an unloaded launch")
-            return
-        }
-        runUsableHandlers()
-        resumeUsableContinuations()
-        if !deferredMutations.isEmpty {
-            let pending = deferredMutations
-            deferredMutations.removeAll(keepingCapacity: false)
-            for work in pending { work() }
-        }
-        if !songModelHolds.isEmpty {
-            requestSongModelLoad(reason: "hold \(songModelHoldReasons.map(\.rawValue).joined(separator: ",")) at launch")
-        } else if !launchWhenReadyCallers.isEmpty {
-            requestSongModelLoad(reason: "whenReady at launch: \(launchWhenReadyCallers.joined(separator: "; "))")
-        }
-        launchWhenReadyCallers.removeAll()
+        guard isPreparing else { return }
+        refreshSourceIDsWithPlayableSongs()
+        markReadyBeforeDurableWrites()
         reconcileDeviceLocalExclusionsWithoutTheModel()
-        if cleaningUpPlaylists, songModelReleased {
+        schedulePendingIdentityFlush()
+        reconcilePreparingConfiguration()
+        replayDeferredMutations()
+        flushDeferredPersistenceAfterReadiness()
+        notifyReadinessObservers()
+        if cleaningUpPlaylists {
             _ = await cleanPlaylistAndHistoryEntriesWithoutTheModel()
         }
     }
@@ -23336,6 +16034,13 @@ extension MusicLibrary {
             if hasSpokenWordContent != (spokenWord > 0) { hasSpokenWordContent = spokenWord > 0 }
             if spokenWordSongCount != spokenWord { spokenWordSongCount = spokenWord }
         }
+        if let totals = try? catalog.spokenWordTotals() {
+            if spokenWordBookCount != totals.books { spokenWordBookCount = totals.books }
+            if spokenWordChapterCount != totals.chapters { spokenWordChapterCount = totals.chapters }
+        }
+        if let shows = try? catalog.podcastShowCount(), localPodcastShowCount != shows {
+            localPodcastShowCount = shows
+        }
         if let ambient = try? catalog.songCount(LibrarySongScope(kinds: [.ambient])),
            hasAmbientContent != (ambient > 0) {
             hasAmbientContent = ambient > 0
@@ -23345,63 +16050,91 @@ extension MusicLibrary {
         }
         if let lookup = lookupOutsideTheModel, let counts = try? lookup.songCountsBySource() {
             songCountBySourceID = counts
-            releasedSongSourceIDs.formUnion(counts.keys)
         }
     }
 
     func reclassifyInTheCatalogWithoutTheModel() {
-        guard songModelReleased, !songModelAnswersFromMemory, catalogAttached, let catalogHost else { return }
-        let next = SpokenWordStore.shared.classificationSnapshot
-        guard visibleContentClassification != next else { return }
-        visibleContentClassification = next
-        likedPodcastIDsOutsideTheModelMemo = nil
+        guard catalogAttached, let catalogHost else { return }
+        let snapshot = SpokenWordStore.shared.classificationSnapshot
+        guard snapshot != visibleContentClassification else { return }
+        visibleContentClassification = snapshot
+        musicSongsRevision &+= 1
+        spokenWordClassificationRevision &+= 1
+        spokenWordContentRevision &+= 1
+        localPodcastContentRevision &+= 1
+        ambientContentRevision &+= 1
+        musicVideoContentRevision &+= 1
+        catalogFollowRefreshedAt = nil
         catalogHost.mirror.updateInputs(catalogInputs())
-        plog("🎧 Content classification handed to the catalog while the song model is out")
+        if let count = try? catalogHost.mirror.caughtUpCatalog?.songCount(.everything),
+           count <= LibraryScale.maxMaterializedRows {
+            catalogHost.flushAuthoritativeWritesSync()
+            catalogDidChangeWhileTheModelIsOut()
+        }
     }
 
     func catalogDidChangeWhileTheModelIsOut() {
         releasedChapterTitles.removeAll(keepingCapacity: true)
-        guard songModelReleased, !songModelAnswersFromMemory else { return }
-        guard catalogFollowTask == nil else {
-            catalogFollowDirty = true
-            return
+        smartPlaylistCatalogMatchRevision &+= 1
+        musicSongsRevision &+= 1
+        visibleCacheGeneration &+= 1
+        visibleLookupGeneration &+= 1
+        visibleSongIndexGeneration &+= 1
+        visibleSongCollectionRevision &+= 1
+        visibleAlbumsRevision &+= 1
+        albumArtistCreditsRevision &+= 1
+        releaseCategoryRevision &+= 1
+        albumArtworkLookupRevision &+= 1
+        refreshSourceIDsWithPlayableSongs()
+        if let catalog = catalogHost?.mirror.caughtUpCatalog,
+           let spokenCount = try? catalog.songCount(LibrarySongScope(kinds: [.spokenWord, .podcast])) {
+            if spokenCount == 0 {
+                if !spokenWordSongIDs.isEmpty { spokenWordSongIDs = [] }
+            } else if spokenCount <= LibraryScale.maxMaterializedRows,
+                      let spoken = try? catalog.songIDSet(LibrarySongScope(kinds: [.spokenWord, .podcast])),
+                      spokenWordSongIDs != spoken {
+                spokenWordSongIDs = spoken
+            }
         }
-        let now = ContinuousClock.now
-        let earliest = catalogFollowRefreshedAt.map { $0.advanced(by: .seconds(1)) } ?? now
-        let delay = earliest > now ? earliest - now : .zero
+        for state in sourceSongListStates.values { state.publish(replacedIDs: nil, invalidatesSort: true) }
+        catalogFollowDirty = true
+        guard catalogFollowTask == nil else { return }
         catalogFollowTask = Task { @MainActor [weak self] in
-            if delay > .zero { try? await Task.sleep(for: delay) }
-            await self?.refreshClassificationAndCountsFromTheCatalog()
-            guard let self else { return }
-            self.catalogFollowTask = nil
-            self.catalogFollowRefreshedAt = .now
-            if self.catalogFollowDirty {
+            defer { self?.catalogFollowTask = nil }
+            while let self, self.catalogFollowDirty {
+                if let last = self.catalogFollowRefreshedAt {
+                    let next = last + .seconds(2)
+                    let now = ContinuousClock.now
+                    if now < next { try? await Task.sleep(for: next - now) }
+                }
+                guard !Task.isCancelled else { return }
                 self.catalogFollowDirty = false
-                self.catalogDidChangeWhileTheModelIsOut()
+                self.catalogFollowRefreshedAt = ContinuousClock.now
+                await self.refreshClassificationAndCountsFromTheCatalog()
             }
         }
     }
 
     private struct CatalogFollowedState: Sendable {
-        // crash-pattern: allow song-id-collection-property 与放掉之后一直留着的那两份 id 表同规模(有声、环境音),读完就交进去
+        // crash-pattern: allow song-id-collection-property 后台目录分类刷新临时集合
         var spokenWordSongIDs: Set<String>
-        // crash-pattern: allow song-id-collection-property 同上
+        // crash-pattern: allow song-id-collection-property 后台目录环境音刷新临时集合
         var ambientSongIDs: Set<String>
         var spokenWordCount: Int
         var ambientCount: Int
         var musicVideoCount: Int
         var books: Int
         var chapters: Int
+        var podcastShows: Int
     }
 
-    /// 主线程外从目录读,回到主线程交进去(只交变了的,订阅它们的界面才重画)。查法与不装模型启动时那几步相同
-    /// (`launchClassificationSets`、`applyLaunchCountsFromTheCatalog`),书与章节数与资料库入口的目录计数相同。
     private func refreshClassificationAndCountsFromTheCatalog() async {
         guard let catalogHost, catalogHost.revisions.isReadable else { return }
         let state: CatalogFollowedState
         do {
             state = try await catalogHost.reader.read { catalog in
                 let totals = try catalog.spokenWordTotals()
+                let podcastShows = try catalog.podcastShowCount()
                 return CatalogFollowedState(
                     spokenWordSongIDs: try catalog.songIDSet(LibrarySongScope(kinds: [.spokenWord, .podcast])),
                     ambientSongIDs: try catalog.songIDSet(LibrarySongScope(kinds: [.ambient])),
@@ -23409,14 +16142,14 @@ extension MusicLibrary {
                     ambientCount: try catalog.songCount(LibrarySongScope(kinds: [.ambient])),
                     musicVideoCount: try catalog.musicVideoSongCount(),
                     books: totals.books,
-                    chapters: totals.chapters
+                    chapters: totals.chapters,
+                    podcastShows: podcastShows
                 )
             }
         } catch {
-            plog("🧠 residency: classification and counts could not be read from the catalog (\(error))")
+            plog("🧠 catalog follow: classification and counts could not be read from the catalog (\(error))")
             return
         }
-        guard songModelReleased, !songModelAnswersFromMemory else { return }
         if spokenWordSongIDs != state.spokenWordSongIDs { spokenWordSongIDs = state.spokenWordSongIDs }
         if ambientSongIDs != state.ambientSongIDs { ambientSongIDs = state.ambientSongIDs }
         if hasSpokenWordContent != (state.spokenWordCount > 0) { hasSpokenWordContent = state.spokenWordCount > 0 }
@@ -23425,11 +16158,14 @@ extension MusicLibrary {
         if hasMusicVideoContent != (state.musicVideoCount > 0) { hasMusicVideoContent = state.musicVideoCount > 0 }
         if spokenWordBookCount != state.books { spokenWordBookCount = state.books }
         if spokenWordChapterCount != state.chapters { spokenWordChapterCount = state.chapters }
+        if localPodcastShowCount != state.podcastShows { localPodcastShowCount = state.podcastShows }
+        spokenWordContentRevision &+= 1
+        localPodcastContentRevision &+= 1
+        ambientContentRevision &+= 1
+        musicVideoContentRevision &+= 1
         PlayHistoryStore.shared.refreshClassification(library: self)
     }
 
-    /// 歌曲模型不在内存里时这一首的书架章节名(nil:没有改名,列表用标签里的标题)。按 id 读目录一次,
-    /// 记到目录下一次变化;只答有声书(播客的那份装好时也不进这张表)。
     private func releasedChapterTitle(_ songID: String) -> String? {
         observeCatalogSongs()
         if let cached = releasedChapterTitles[songID] { return cached }
@@ -23442,76 +16178,74 @@ extension MusicLibrary {
     }
 
     #if DEBUG
-    /// 测试:等跟着目录重读的那一轮做完(目录先跟上)。
     func waitForCatalogFollowForTesting() async {
         await waitForCatalogMirror()
         while let task = catalogFollowTask { await task.value }
-        // 目录的变化经主线程转发,可能还没到:再读一轮,读到的就是目录此刻的样子。
-        catalogDidChangeWhileTheModelIsOut()
-        while let task = catalogFollowTask { await task.value }
+        await refreshClassificationAndCountsFromTheCatalog()
+    }
+
+    var automaticArtistArtworkCatalogsForTesting: [String: SourceArtistArtworkCatalog] {
+        automaticArtistArtworkCatalogsBySource
     }
     #endif
 
-    // MARK: 歌单的可见曲数,模型不在内存里时
-
-    /// 这些成员里此刻可见的(在曲库里、不在停用的源里、没有从本机移除),按给的先后。只读每个成员在哪个源,
-    /// 不取出行;本机移除的账本不空时要整行才判得了,那时照取。nil:模型在内存里(调用方查内存),或者此刻答不了。
     fileprivate func visibleMemberIDsOutsideTheModel(_ ids: [String]) -> [String]? {
-        guard !songModelAnswersFromMemory, let lookup = lookupOutsideTheModel else { return nil }
         guard !ids.isEmpty else { return [] }
-        guard deviceLocalExcludedSongIdentities.isEmpty else {
-            return visibleSongsOutsideTheModel(ids: ids, lookup: lookup)?.map(\.id)
-        }
+        guard let lookup = lookupOutsideTheModel else { return nil }
         let disabled = preparingDisabledSourceIDs ?? disabledSourceIDs
         do {
             let sources = try lookup.sourceIDs(ids: ids)
-            var visible: [String] = []
-            for (id, source) in zip(ids, sources) {
-                guard let source, !disabled.contains(source) else { continue }
-                visible.append(id)
+            let inEnabledSources = zip(ids, sources).compactMap { id, source -> String? in
+                guard let source, !disabled.contains(source) else { return nil }
+                return id
             }
-            return visible
+            guard !deviceLocalExcludedSongIdentities.isEmpty, !inEnabledSources.isEmpty else { return inEnabledSources }
+            guard let rows = storedSongsOutsideTheModel(inEnabledSources, lookup: lookup, observed: false) else { return nil }
+            return zip(inEnabledSources, rows).compactMap { id, row in row == nil ? nil : id }
         } catch {
             noteCatalogByIDReadFailure(error)
             return nil
         }
     }
 
-    /// 模型不在内存里时按 id 取可见的那一行;模型在内存里时不答(调用方已经查过内存)。
     fileprivate func visibleSongWhileUnloaded(_ id: String) -> Song? {
-        guard !songModelAnswersFromMemory, let lookup = lookupOutsideTheModel else { return nil }
-        return visibleSongOutsideTheModel(id, lookup: lookup, observed: true) ?? nil
+        guard let lookup = lookupOutsideTheModel,
+              case .some(let song) = visibleSongOutsideTheModel(id, lookup: lookup, observed: false) else { return nil }
+        return song
     }
 
-    #if DEBUG
-    var automaticArtistArtworkCatalogsForTesting: [String: SourceArtistArtworkCatalog] {
-        automaticArtistArtworkCatalogsBySource
-    }
-
-    var isLoadingSongModelForTesting: Bool { songModelLoadTask != nil }
-    #endif
-
-    func loadedCountsFallbackSnapshot() -> LibraryCatalogCountsSnapshot? {
-        guard isReady, catalogHost == nil else { return nil }
-        let musicArr = musicSongsSharesVisibleSongs ? visibleSongsLookupReference.value : musicSongsReference.value
-        let visibleArr = visibleSongsLookupReference.value
-        return LibraryCatalogCountsSnapshot(
-            musicCount: musicArr.count, visibleSongCount: visibleArr.count,
-            albumCount: visibleAlbumsReference.value.count, artistCount: visibleArtistsReference.value.count,
-            genreCount: visibleGenresReference.value.count, ambientCount: ambientSongsStorage.count,
-            podcastEpisodeCount: localPodcastSongsStorage.count, podcastShowCount: localPodcastBookIDSet.count,
-            spokenWordBookCount: spokenWordBookCount, spokenWordChapterCount: spokenWordChapterCount,
-            musicVideoCount: musicVideoSongsStorage.count, visibleCountBySource: visibleSongCountBySourceID,
-            hasPlayableVisibleSong: visibleArr.contains(where: \.isPlayable)
-        )
+    func favoriteItemMatches(
+        sourceID: String,
+        sourceType: MusicSourceType,
+        wanting requested: Set<String>
+    ) -> [String: String] {
+        guard !requested.isEmpty, let catalog = catalogHost?.mirror.readableCatalog else { return [:] }
+        var matches: [String: String] = [:]
+        try? catalog.forEachSongPathAndCueFlag(.source(sourceID)) { id, filePath, _ in
+            guard let itemID = ServerFavoriteWritebackPolicy.songID(
+                fromConnectorPath: filePath, sourceType: sourceType
+            ), requested.contains(itemID), matches[itemID] == nil else { return true }
+            if !deviceLocalExcludedSongIdentities.isEmpty, storedSong(id: id) == nil { return true }
+            matches[itemID] = id
+            return matches.count < requested.count
+        }
+        return matches
     }
 
     func makeEmptyStartupStorageForSmallState() -> StartupStorage {
-        StartupStorage(
-            directory: snapshotURL.deletingLastPathComponent(), artistNameConfiguration: artistNameConfiguration,
-            disabledSourceIDs: disabledSourceIDs, playlistSyncWriterID: playlistSyncWriterID,
-            songStore: nil, songStoreSnapshotWriter: songStoreSnapshotWriter
+        var storage = StartupStorage(
+            directory: snapshotURL.deletingLastPathComponent(),
+            artistNameConfiguration: artistNameConfiguration,
+            disabledSourceIDs: disabledSourceIDs,
+            playlistSyncWriterID: playlistSyncWriterID
         )
+        storage.allPlaylists = allPlaylists
+        storage.mirrorPlaylistSuppressions = mirrorPlaylistSuppressions
+        storage.artworkOverridesByOwner = artworkOverridesByOwner
+        storage.deviceLocalExcludedSongIdentities = deviceLocalExcludedSongIdentities
+        storage.deviceLocalExcludedSongsByID = deviceLocalExcludedSongsByID
+        storage.deviceLocalRemovalMetadataByID = deviceLocalRemovalMetadataByID
+        return storage
     }
 
     func copySmallStateFromStorage(_ storage: StartupStorage) {

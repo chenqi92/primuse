@@ -310,8 +310,7 @@ struct SearchCollectionDetailView: View {
                 songLocation.locate(initialLocation.songID)
             }
         }
-        // 行的来源跟着模型在不在内存里换(放掉了从目录按页取,装回来照原来按 id 取)。
-        .task(id: SearchCollectionRowsKey(ids: songIDs, released: !library.isReady)) {
+        .task(id: SearchCollectionRowsKey(ids: songIDs, released: library.catalogHost?.revisions.isReadable == true)) {
             await pagedRows.refresh(ids: songIDs, library: library)
         }
         .songLocationReader(songLocation, revision: songIDs)

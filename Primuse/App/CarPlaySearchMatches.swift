@@ -16,20 +16,16 @@ enum CarPlaySearchMatches {
         matching normalized: String, in library: MusicLibrary, index: LibrarySearchIndex = .shared
     ) async -> [Song] {
         let metadataRevisionKey = "\(library.visibleSongCollectionRevision):\(library.searchRevision)"
+        guard let reader = library.readableCatalogReader else { return [] }
         let snapshot: LibrarySearchSongSnapshot
-        if library.isReady {
-            snapshot = library.searchSongSnapshot(musicOnly: false)
-        } else {
-            guard let reader = library.readableCatalogReader else { return [] }
-            do {
-                snapshot = try await LibrarySearchCatalogSnapshot.make(
-                    reader: reader, query: normalized, matchKinds: LibrarySearchMatchKind.all, wantsAlbums: false,
-                    songLimit: songLimit, sourceTypes: library.searchSources?.typesByID ?? [:], scope: .visible
-                )
-            } catch {
-                plog("🚗 CarPlay search from the catalog failed: \(error)")
-                return []
-            }
+        do {
+            snapshot = try await LibrarySearchCatalogSnapshot.make(
+                reader: reader, query: normalized, matchKinds: LibrarySearchMatchKind.all, wantsAlbums: false,
+                songLimit: songLimit, sourceTypes: library.searchSources?.typesByID ?? [:], scope: .visible
+            )
+        } catch {
+            plog("🚗 CarPlay search from the catalog failed: \(error)")
+            return []
         }
         if let indexed = await index.search(
             query: normalized,
@@ -41,8 +37,7 @@ enum CarPlaySearchMatches {
         ) {
             return indexed.output.songResults.map(\.song)
         }
-        // 索引不可用时逐首搜要整份歌:只在模型在内存里时做。
-        guard library.isReady else { return [] }
+        guard !snapshot.songs.isEmpty else { return [] }
         return await Task.detached(priority: .userInitiated) {
             LibrarySearchWorker.compute(
                 query: normalized,

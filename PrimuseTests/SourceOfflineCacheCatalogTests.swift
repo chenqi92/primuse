@@ -138,8 +138,7 @@ final class SourceOfflineCacheCatalogTests: LibraryReadyCatalogFixture {
     func testSourceCacheAfterALaunchThatDidNotLoadTheSongModel() async throws {
         let unloaded = try await launchWithoutTheSongModel("source-cache-unloaded")
         let expected = try await expected(unloaded.source, manager: manager(for: unloaded.source))
-        let stats = unloaded.library.songModelResidencyStatistics
-        XCTAssertTrue(unloaded.library.sourceIDsWithPlayableSongs.isEmpty, "before U11 the button was hidden here")
+        let stats = TwinBaseline()
         try await assertFromTheCatalog(unloaded.library, expected, manager: manager(for: unloaded.library), "unloaded launch")
         assertNoLoadAndNoArrayRead(unloaded.library, since: stats, "unloaded launch")
     }

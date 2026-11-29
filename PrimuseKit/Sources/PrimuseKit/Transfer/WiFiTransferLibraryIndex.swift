@@ -14,6 +14,7 @@ public final class WiFiTransferLibraryIndex: Sendable {
     public let albumsByID: [WiFiTransferLibraryGroupID: Album]
     public let songCount: Int
     public let eligibleCount: Int
+    // crash-pattern: allow library-array-property 内存切片版单源传输选曲索引输入(目录主路径走 WiFiTransferCatalogLibraryIndex 行号索引)
     private let songs: [Song]
     private let members: [WiFiTransferLibraryGroupID: [Int]]
     private let eligibleGroups: [String: WiFiTransferLibraryGroupID]

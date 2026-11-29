@@ -8,7 +8,7 @@ import PrimuseKit
 @MainActor
 enum SmartPlaylistPreviewRevision {
     static func librarySongs(_ library: MusicLibrary) -> UInt64 {
-        guard !library.isReady, let revisions = library.catalogHost?.revisions else {
+        guard let revisions = library.catalogHost?.revisions else {
             return library.songMutationGenerationForMaintenance
         }
         var hasher = Hasher()

@@ -77,7 +77,7 @@ extension FavoriteCollectionResolver {
     /// 歌曲模型不在内存里时,收藏的专辑、艺人还没从曲库目录对出来,或者收藏的书还在第一次问:
     /// 收藏页先显示加载,不说「还没有收藏」。
     static func isWaitingForTheCatalog(_ pins: [QuickAccessPinReference], library: MusicLibrary) -> Bool {
-        guard !library.isReady, library.isUsable else { return false }
+        guard library.isUsable, library.catalogHost != nil else { return false }
         return !FavoriteCollectionStore.shared.answersAlbumsAndArtists(library: library)
             || FavoriteBookCatalog.shared.isReading(pins.lazy.filter { $0.kind == .book }.map(\.itemID))
     }

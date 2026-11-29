@@ -726,8 +726,8 @@ public enum LibraryGroupingReference {
     public static func visibleAlbumsAndArtists(
         albums: [Album],
         artists: [Artist],
-        visibleSongs nextVisibleSongs: [Song],
-        musicSongs: [Song],
+        visibleCandidates: [Song],
+        musicCandidates: [Song],
         disabledSourceIDs: Set<String>,
         splitsMusic: Bool,
         musicArtistIDs: Set<String>,
@@ -739,11 +739,11 @@ public enum LibraryGroupingReference {
             nextVisibleAlbums = albums
             candidateVisibleArtists = artists
         } else {
-            let visibleAlbumIDs = Set(musicSongs.compactMap(\.albumID))
+            let visibleAlbumIDs = Set(musicCandidates.compactMap(\.albumID))
             // An album can span sources. Its summary must use the same visible
             // tracks as songs(forAlbum:), including after a source is disabled.
             var totals: [String: (count: Int, duration: TimeInterval)] = [:]
-            for song in nextVisibleSongs {
+            for song in visibleCandidates {
                 guard let albumID = song.albumID, visibleAlbumIDs.contains(albumID) else { continue }
                 var total = totals[albumID] ?? (0, 0)
                 total.count += 1

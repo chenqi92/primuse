@@ -315,25 +315,9 @@ extension HomeDiscoveryModel {
             return cachedIDs.compactMap { songsByID[$0] ?? boundLibrary?.unobservedVisibleSong(id: $0) }
         }
         guard let index, let library = boundLibrary else { return [] }
-        // 歌曲模型不在内存里(U3c):不在主线程上逐首读目录,交给后台按段挑,挑好重画;这一刻先画文件夹图标。
-        guard library.isReady else {
-            catalogCovers.request(nodeID, in: index, library: library, model: self)
-            return []
-        }
-        // 没预挑过的文件夹（不在根目录前几个、也没钉住）在这里补：挑满四张就停。
-        let resolvedSongs = index.firstSongIDs(in: nodeID, limit: 4) { songID in
-            library.unobservedVisibleSong(id: songID)?.coverArtFileName != nil
-        }.compactMap { library.unobservedVisibleSong(id: $0) }
-        if folderCoverSongIDs.count >= Self.maximumCachedCoverFolders {
-            trimCoverCacheToPinnedNodes()
-        }
-        let ids = resolvedSongs.map(\.id)
-        folderCoverSongIDs[nodeID] = ids
-        for song in resolvedSongs {
-            songsByID[song.id] = song
-            coverSongIDSet.insert(song.id)
-        }
-        return resolvedSongs
+        // U3c:不在主线程上逐首读目录,交给后台按段挑,挑好重画;这一刻先画文件夹图标。
+        catalogCovers.request(nodeID, in: index, library: library, model: self)
+        return []
     }
 
     /// 后台从曲库目录挑好的封面(`HomeFolderCatalogCoverQueue`);索引换过了的不收,已经有的不覆盖。
@@ -713,7 +697,7 @@ struct HomeDiscoveryObserver: View {
                 }
                 guard !Task.isCancelled else { return nil }
                 let prewarmed = HomeFolderCoverPrewarm.covers(
-                    for: index, lookup: nil, catalog: coverCatalog, pins: pins
+                    for: index, catalog: coverCatalog, pins: pins
                 ) { Task.isCancelled }
                 return (index, prewarmed)
             } catch is CancellationError {
@@ -764,7 +748,7 @@ struct HomeDiscoveryObserver: View {
         let coverCatalog = library.catalogHost?.mirror.readableCatalog
         let pins = HomeFolderCoverPrewarm.Pins.current()
         let task = Task.detached(priority: .utility) {
-            HomeFolderCoverPrewarm.covers(for: cachedIndex, lookup: nil, catalog: coverCatalog, pins: pins) { Task.isCancelled }
+            HomeFolderCoverPrewarm.covers(for: cachedIndex, catalog: coverCatalog, pins: pins) { Task.isCancelled }
         }
         let prewarmed = await withTaskCancellationHandler {
             await task.value

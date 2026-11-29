@@ -69,7 +69,7 @@ final class LibraryCatalogRevisions {
     private(set) var books: UInt64 = 0
     /// 导入、分组重建、对账、换配置。
     private(set) var everything: UInt64 = 0
-    /// 目录现在能不能读(P2 的页面据此决定走目录还是等)。
+    /// 目录现在能不能读。
     private(set) var isReadable = false
 
     @ObservationIgnored private(set) var catalogRevision: Int64 = 0
@@ -78,7 +78,9 @@ final class LibraryCatalogRevisions {
     @ObservationIgnored private var listeners: [UUID: @MainActor (LibraryCatalogChange) -> Bool] = [:]
 
     init() {}
+}
 
+extension LibraryCatalogRevisions {
     /// 某个源范围的令牌:这个源(或不知道源的变化)动过就变。
     func token(forSourceID sourceID: String) -> UInt64 {
         _ = membership
@@ -128,7 +130,7 @@ final class LibraryCatalogRevisions {
     }
 }
 
-/// 把镜像线程上的事件转给读接口(行缓存同步失效)与主线程(合并后一次发布)。
+/// 把目录工作队列上的事件转给读接口(行缓存同步失效)与主线程(合并后一次发布)。
 final class LibraryCatalogEventRelay: @unchecked Sendable {
     private let lock = NSLock()
     private var pending: [LibraryCatalogChange] = []
@@ -136,12 +138,6 @@ final class LibraryCatalogEventRelay: @unchecked Sendable {
     private var drainScheduled = false
     private let rowCache: LibraryRowCache
     private let pendingWrites: LibraryPendingSongWrites?
-    /// 旧库:目录确认镜像到某个修订号后告诉它,它下一次写时把这之前的变更流水剪掉。持有方发布之后才有;
-    /// 在那之前确认过的修订号记在 `lastMirroredRevision` 里,接上时补一次。
-    private var store: IncrementalSongStore?
-    private var lastMirroredRevision: Int64?
-    /// 目录在持有方发布之前就启动了、还没发布:这期间目录的变化不往可观察的修订号上报(读者那边与目录
-    /// 没启动时一样安静),行缓存照常失效。发布时目录变得可读,那一下本来就按「什么都可能变了」通知一次。
     private var holdsChanges = false
     private weak var revisions: LibraryCatalogRevisions?
     private let onReadable: @MainActor @Sendable (Bool) -> Void
@@ -167,27 +163,10 @@ final class LibraryCatalogEventRelay: @unchecked Sendable {
         lock.withLock { holdsChanges = false }
     }
 
-    func attachStore(_ store: IncrementalSongStore) {
-        let mirrored = lock.withLock { () -> Int64? in
-            self.store = store
-            return lastMirroredRevision
-        }
-        if let mirrored { store.noteCatalogMirrored(revision: mirrored) }
-    }
-
     func handle(_ event: LibraryCatalogMirrorEvent) {
         let change: LibraryCatalogChange?
         var readable: Bool?
         switch event {
-        case .mirrored(let storeRevision):
-            // 在工作线程上同步确认:目录下一次写之前,已经提交的那些批从覆盖层里拿掉。
-            pendingWrites?.catalogMirrored(storeRevision: storeRevision)
-            let store = lock.withLock { () -> IncrementalSongStore? in
-                lastMirroredRevision = max(lastMirroredRevision ?? storeRevision, storeRevision)
-                return self.store
-            }
-            store?.noteCatalogMirrored(revision: storeRevision)
-            return
         case .stoppedFollowing:
             pendingWrites?.suspend()
             return

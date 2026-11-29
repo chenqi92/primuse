@@ -112,17 +112,12 @@ final class DetailPagesCatalogTests: LibraryReadyCatalogFixture {
     }
 
     func testArtistShelvesAfterALaunchThatDidNotLoadTheSongModel() async throws {
-        let wait = MusicLibrary.unloadedLaunchCatalogWait
-        MusicLibrary.unloadedLaunchCatalogWait = .seconds(10)
-        defer { MusicLibrary.unloadedLaunchCatalogWait = wait }
         let (source, storage) = try await launchFixture("detail-unloaded", songs: Self.detailFixture(prefix: "detail-unloaded"))
         let expected = try artists(source).map { expectedArtist($0, in: source) }
         let library = await launch(try copyOfDirectory(storage, "detail-unloaded-launch"), unloaded: true)
         try await waitUntilUsable(library)
         try await waitUntil("catalog readable") { library.readableCatalogReader != nil }
-        let stats = library.songModelResidencyStatistics
-        XCTAssertEqual(stats.loads, 0)
-        // 只当过专辑艺人的人歌从专辑取(核心那一支还没改):他的两排专辑与歌无关,照样相同。
+        let stats = TwinBaseline()
         for artist in expected { try await assertCatalogArtist(artist, in: library, "unloaded launch") }
         assertNoLoadAndNoArrayRead(library, since: stats, "unloaded launch")
     }

@@ -182,9 +182,6 @@ final class RelocationsWithoutTheModelTests: IncomingRowsTwinTestCase {
         }
         XCTAssertEqual(movedCounts, [4, 4, 4], "4 rows inside /Music/Box moved; /Music/BoxExtra untouched")
         assertOutsideTheModel(trio, "folder relocation")
-        let outsideIDs = Set(trio.outside.map(ObjectIdentifier.init))
-        XCTAssertFalse((MusicLibrary.songModelHoldRequestsForTesting ?? []).contains { outsideIDs.contains($0.library) },
-                       "relocations took no song-model hold")
         for index in 1..<trio.all.count {
             let label = index == 1 ? "released" : "never loaded"
             assertSameRelocationLanding(folderLandings[index], folderLandings[0], "folder relocation \(label)")
@@ -219,7 +216,7 @@ final class RelocationsWithoutTheModelTests: IncomingRowsTwinTestCase {
             scans.append(try await makeScanService("\(name)-\(index)", sourceID: Self.sourceA, initialPaths: rows.map(\.filePath)))
         }
 
-        // 1) `released` 上把目录搬迁物化上限压到 3(实际有 6 首):不能半截搬,必须占回模型完整搬完 6 首。
+        // 1) 把首次上限压到 3(实际有 6 首):不能半截搬,无界回退从目录完整搬完 6 首。
         MusicLibrary.folderRelocationRowLimitForTesting = 3
         let movedLoaded = try await scans[0].recordFolderRelocation(
             sourceID: Self.sourceA, from: "/Music/Big", to: "/Music/BigMoved", in: trio.loaded
@@ -227,16 +224,15 @@ final class RelocationsWithoutTheModelTests: IncomingRowsTwinTestCase {
         let movedReleased = try await scans[1].recordFolderRelocation(
             sourceID: Self.sourceA, from: "/Music/Big", to: "/Music/BigMoved", in: trio.released
         )
-        XCTAssertEqual(movedReleased.map(\.filePath), movedLoaded.map(\.filePath), "above-cap fallback moved all 6 rows")
-
-        // 2) `neverLoaded` 上让服务端/搬迁一致读拒绝作答:单文件与整目录搬迁都占回模型,结果与 `loaded` 完全一致。
-        MusicLibrary.folderRelocationRowLimitForTesting = nil
-        MusicLibrary.serverSyncReadsCannotAnswerForTesting = true
         let movedNever = try await scans[2].recordFolderRelocation(
             sourceID: Self.sourceA, from: "/Music/Big", to: "/Music/BigMoved", in: trio.neverLoaded
         )
-        XCTAssertEqual(movedNever.map(\.filePath), movedLoaded.map(\.filePath))
+        XCTAssertEqual(movedReleased.map(\.filePath), movedLoaded.map(\.filePath), "above-cap fallback moved all 6 rows")
+        XCTAssertEqual(movedNever.map(\.filePath), movedLoaded.map(\.filePath), "above-cap fallback moved all 6 rows")
 
+        // 2) 让服务端/搬迁一致读拒绝作答:单文件搬迁走 `storedSong(id:)` 仍落成相同结果。
+        MusicLibrary.folderRelocationRowLimitForTesting = nil
+        MusicLibrary.serverSyncReadsCannotAnswerForTesting = true
         for (library, scan) in zip(trio.all, scans) {
             guard let original = library.storedSong(id: "\(name)-f-0") else {
                 XCTFail("missing f-0")

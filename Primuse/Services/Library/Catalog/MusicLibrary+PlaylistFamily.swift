@@ -31,7 +31,7 @@ extension MusicLibrary {
     /// 本来就收路径对得上的行(`identityCandidates`)。几个本机文件源上有同一个相对路径时,数组那一边按源的集合顺序排(集合顺序本身
     /// 每次进程不定),这里按库内顺序。nil:模型在内存里、没装上候选、候选盖不住这些身份 —— 调用方照旧读可见数组。
     func catalogExactIDResolutionIndex(for identities: [SongIdentity]) -> IdentityResolutionIndex? {
-        guard !songModelAnswersFromMemory, let resolution = activeCatalogIdentityResolution,
+        guard let resolution = activeCatalogIdentityResolution,
               catalogIdentityResolution(resolution, covers: identities) else { return nil }
         var index = IdentityResolutionIndex(songIDByCloudPath: [:], titleCandidates: [:])
         index.presentSongIDs = resolution.presentIDs
@@ -113,26 +113,19 @@ extension MusicLibrary {
         _ songIDs: [String], orDeferring work: @escaping @MainActor () -> Void
     ) -> SmallStateSongAccess? {
         let caller: StaticString = "replacePlaylistSongs(playlistID:songIDs:)"
-        guard smallStateWritesWithoutTheModel != nil, !songModelAnswersFromMemory else {
-            return deferringUntilReady(work, caller: caller) ? nil : .memory
+        guard smallStateWritesWithoutTheModel != nil else {
+            return deferringUntilReady(work, caller: caller) ? nil : .present([])
         }
         guard likedPodcastIDsOutsideTheModel() != nil else {
-            return deferringUntilReady(work, caller: caller) ? nil : .memory
+            return deferringUntilReady(work, caller: caller) ? nil : .present([])
         }
         let current = playlistSongIDs[Self.likedSongsPlaylistID] ?? []
         return songPresenceForSmallState(songIDs + current, orDeferring: work, caller: caller)
     }
 
-    /// 「我喜欢」整份替换时判「这首是不是本地播客单集」的办法;nil:没有本地播客单集(替换照交来的原样)。
-    /// 内存那一份与以前相同(书架表);目录那一份是现在的成员里目录与在途覆盖层算作播客的那些。万一此刻又答不了,
-    /// 每个没交来的现在的成员都当成单集接着留着:宁可多留,不撤喜欢。
     func likedReplacementPodcastTest(_ access: SmallStateSongAccess) -> ((String) -> Bool)? {
         switch access {
-        case .memory:
-            guard !localPodcastBookIDs.isEmpty else { return nil }
-            let podcastShowIDs = localPodcastBookIDs
-            return { podcastShowIDs[$0] != nil }
-        case .stored, .present:
+        case .memory, .stored, .present:
             guard let podcastIDs = likedPodcastIDsOutsideTheModel() else { return { _ in true } }
             guard !podcastIDs.isEmpty else { return nil }
             return { podcastIDs.contains($0) }
@@ -255,7 +248,7 @@ extension MusicLibrary {
     /// 占位、带走的标记此刻能不能不靠模型去配:模型不在内存里,小状态落得了盘,前面没有排着的突变(有的话落地会越到它们前头,
     /// 交给装好之后那一次)。
     var matchesPlaceholdersWithoutTheModel: Bool {
-        !songModelAnswersFromMemory && smallStateWritesWithoutTheModel != nil
+        smallStateWritesWithoutTheModel != nil
     }
 
     /// 上一次不靠模型配完的那一刻:读法记号、停用的源、占位(或带走的标记的修订号)。都没变时不再读目录 —— 同模型在内存里时
@@ -285,14 +278,13 @@ extension MusicLibrary {
     /// `schedulePlaylistPendingResolution` 的入口判定:曲库在 `.preparing`(第一次发布之前、或者歌曲模型不在内存里)时返回 true,
     /// 调用方照旧返回 —— 模型放掉之后小状态落得了盘时先在这里排上一次从目录找候选的配对。模型在内存里:false,走原来那条路。
     func pendingResolutionWaitsForTheModel(after delay: Duration) -> Bool {
-        guard readiness == .preparing else { return false }
-        if matchesPlaceholdersWithoutTheModel { schedulePlaylistPendingResolutionWithoutTheModel(after: delay) }
+        if matchesPlaceholdersWithoutTheModel {
+            schedulePlaylistPendingResolutionWithoutTheModel(after: delay)
+        }
         return true
     }
 
-    /// 同 `pendingResolutionWaitsForTheModel`,给带走的标记(`scheduleCarriedMarksResolution`)。
     func carriedMarksResolutionWaitsForTheModel(after delay: Duration) -> Bool {
-        guard readiness == .preparing else { return false }
         if matchesPlaceholdersWithoutTheModel, !loadedCarriedSongMarks().isEmpty {
             scheduleCarriedMarksResolutionWithoutTheModel(after: delay)
         }

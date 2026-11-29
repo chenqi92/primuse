@@ -19,7 +19,7 @@ enum ReleaseCategoryBackfillProbe {
             var statistics = malloc_statistics_t()
             malloc_zone_statistics(nil, &statistics)
             return Sample(
-                footprint: MusicLibrary.residencyFootprintBytes() ?? 0,
+                footprint: LibraryTestMemoryMeasurement.physFootprintBytes() ?? 0,
                 mallocInUse: UInt64(statistics.size_in_use), mallocAllocated: UInt64(statistics.size_allocated)
             )
         }

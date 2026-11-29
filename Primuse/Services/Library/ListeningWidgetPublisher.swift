@@ -77,7 +77,7 @@ final class ListeningWidgetPublisher {
             // 不读数组本身);不在时盯曲库目录的修订号。
             _ = library.isReady
             _ = library.localPodcastContentRevision
-            if !library.isReady, let revisions = library.catalogHost?.revisions {
+            if let revisions = library.catalogHost?.revisions {
                 _ = revisions.isReadable
                 _ = revisions.membership
                 _ = revisions.books

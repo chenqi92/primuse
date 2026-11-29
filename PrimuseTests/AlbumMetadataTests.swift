@@ -295,13 +295,6 @@ final class AlbumMetadataTests: XCTestCase {
         disabled.sourceID = "disabled-source"
         try store.replaceAll(with: [song("startup", title: "Startup Sentinel"), chapter, disabled])
         try store.markMigrationCompleted(version: 10)
-        let cachedAlbum = Album(id: "preview", title: "Copper Atlas", songCount: 1, sourceID: "source")
-        let albumRows = try PropertyListSerialization.propertyList(
-            from: PropertyListEncoder().encode([cachedAlbum]), format: nil
-        )
-        try PropertyListSerialization.data(fromPropertyList: ["formatVersion": 2, "albums": albumRows, "artists": []],
-                                           format: .binary, options: 0)
-            .write(to: directory.appendingPathComponent("library-startup-cache.plist"))
         let library = MusicLibrary.makePreparing(storageDirectory: directory)
         let sources = SourcesStore(storageDirectoryURL: directory)
         sources.add(MusicSource(id: "source", name: "Startup Source", type: .local))
@@ -326,7 +319,6 @@ final class AlbumMetadataTests: XCTestCase {
                 XCTAssertEqual(text.contains("StartupSentinel"), section == .songs, text)
                 XCTAssertFalse(text.contains("HiddenChapter"), text)
                 XCTAssertFalse(text.contains("DisabledSentinel"), text)
-                XCTAssertEqual(text.localizedCaseInsensitiveContains("CopperAtlas"), section == .albums, text)
                 XCTAssertTrue(text.contains("准备资料库"), text)
                 XCTAssertTrue(text.contains(section == .songs ? "歌曲" : section == .albums ? "专辑" : "资料库"), text)
                 if section == nil {
@@ -438,6 +430,8 @@ final class AlbumMetadataTests: XCTestCase {
                 XCTAssertEqual(defaults.string(forKey: "primuse.navigation.libraryPage.v1"), "section:\(navigationOverride.rawValue)")
             }
             library.publish(await MusicLibrary.prepareStartup(storageDirectory: directory))
+            await library.whenUsable()
+            await library.waitForCatalogMirror()
             XCTAssertTrue(library.isReady)
             try await waitForLibraryPush(in: window)
             let text = try recognizedText(window, name: "startup-restored-\(navigationOverride?.rawValue ?? "album")")

@@ -53,6 +53,7 @@ public struct ListeningProfile: Sendable {
     public let losslessPlays: Int
     public let hiResPlays: Int
     /// Played over and over lately.
+    // crash-pattern: allow song-id-collection-property 近期高频复听曲目列表,上限 ListeningProfile.rotationLimit(300 首)
     public let rotationSongIDs: [String]
     public let familySongs: [ListeningGenreFamily: Int]
     public let familyPlays: [ListeningGenreFamily: Int]

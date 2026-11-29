@@ -222,8 +222,10 @@ public struct SpokenWordLocalRecords: Equatable, Sendable {
     /// When each archived book was archived, by book id.
     public var archivedAt: [String: Date]
     /// Songs whose kind correction (spoken word in `overrides`) is a podcast.
+    // crash-pattern: allow song-id-collection-property 用户手动覆盖归类为播客的条目 ID(同步上限 SpokenWordSyncPolicy.maximumOverrides = 5,000)
     public var podcastSongIDs: Set<String>
     /// 修正记录(`overrides` 里写成音乐的)其实是环境音的歌曲与目录标签。
+    // crash-pattern: allow song-id-collection-property 用户手动覆盖归类为环境音的条目 ID(同步上限 SpokenWordSyncPolicy.maximumOverrides = 5,000)
     public var ambientSongIDs: Set<String>
     public var ledger: SpokenWordSyncLedger
 

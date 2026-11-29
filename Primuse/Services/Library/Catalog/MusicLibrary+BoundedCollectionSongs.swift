@@ -13,6 +13,10 @@ extension MusicLibrary {
         return resolved
     }
 
+    func boundedSongs(forAlbum albumID: String) -> [Song] {
+        albumSongs(albumID)
+    }
+
     /// 一位艺人的可见歌曲(库内顺序;仅专辑艺人取名下各专辑歌曲,有上限)。
     func artistSongs(_ artistID: String) -> [Song] {
         guard let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel,
@@ -20,11 +24,19 @@ extension MusicLibrary {
         return resolved
     }
 
+    func boundedSongs(forArtist artistID: String) -> [Song] {
+        artistSongs(artistID)
+    }
+
     /// 一个流派的可见音乐(库内顺序,有上限)。
     func genreSongs(_ genreID: String) -> [Song] {
         guard let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel,
               let resolved = songsOutsideTheModel(forGenre: genreID, lookup: lookup) else { return [] }
         return resolved
+    }
+
+    func boundedSongs(forGenre genreID: String) -> [Song] {
+        genreSongs(genreID)
     }
 
     /// 一张歌单的可见成员歌曲(按歌单成员顺序)。
@@ -44,20 +56,29 @@ extension MusicLibrary {
         return ids.compactMap { storedSong(id: $0) }
     }
 
+    func storedSongs(forPlaylist playlistID: String) -> [Song] {
+        playlistStoredSongs(playlistID)
+    }
+
     /// 指定范围的曲目切片(库内顺序,受 `limit` 与 `LibraryScale.maxMaterializedRows` 双重约束)。
     func catalogScopedSongs(_ scope: LibrarySongScope, limit: Int = LibraryScale.maxMaterializedRows) -> [Song] {
         observeCatalogSongs()
         let capped = max(0, min(limit, LibraryScale.maxMaterializedRows))
         guard capped > 0, let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return [] }
         do {
+            let pendingSnapshot = lookup.pendingWrites.pendingLookups()
             let list = try lookup.catalog.rowList(scope)
             let slice = ContiguousArray(list.rowids.prefix(capped))
             if !scope.includesDisabledSources {
-                return try currentSongs(atRowids: slice, lookup: lookup) { _ in true }.songs
+                return try currentSongs(
+                    atRowids: slice,
+                    lookup: lookup,
+                    pendingSnapshot: pendingSnapshot
+                ) { _ in true }.songs
             }
             let rows = try lookup.catalog.songs(rowids: slice)
             return rows.compactMap { row in
-                switch lookup.pendingWrites.lookup(row.id) {
+                switch pendingSnapshot[row.id] ?? .unknown {
                 case .deleted: return nil
                 case .present(let newer): return admittedOutsideTheModel(newer)
                 case .unknown, .renamed: return admittedOutsideTheModel(row)
@@ -84,6 +105,10 @@ extension MusicLibrary {
         )
     }
 
+    func playableSongs(forSourceID sourceID: String) -> [Song] {
+        sourcePlayableSongs(sourceID)
+    }
+
     func catalogSpokenWordSongs(limit: Int = LibraryScale.maxMaterializedRows) -> [Song] {
         catalogScopedSongs(LibrarySongScope(kinds: [.spokenWord]), limit: limit)
     }
@@ -96,13 +121,48 @@ extension MusicLibrary {
         catalogScopedSongs(LibrarySongScope(kinds: [.podcast]), limit: limit)
     }
 
+    var localPodcastPreviewSongs: [Song] {
+        catalogLocalPodcastSongs(limit: 4)
+    }
+
+    var localPodcastBookIDs: [String: String] {
+        guard let host = catalogHost, let catalog = host.mirror.caughtUpCatalog else { return [:] }
+        _ = host.revisions.books
+        _ = host.revisions.isReadable
+        guard let ids = try? catalog.firstSongIDs(LibrarySongScope(kinds: [.podcast]), limit: LibraryScale.maxMaterializedRows),
+              let placements = try? catalog.visiblePodcastShowPlacements(songIDs: ids) else { return [:] }
+        return placements.mapValues(\.showID)
+    }
+
+    var spokenWordBookIDs: [String: String] {
+        guard let host = catalogHost, let catalog = host.mirror.caughtUpCatalog else { return [:] }
+        _ = host.revisions.books
+        _ = host.revisions.isReadable
+        guard let ids = try? catalog.firstSongIDs(LibrarySongScope(kinds: [.spokenWord]), limit: LibraryScale.maxMaterializedRows) else {
+            return [:]
+        }
+        var result: [String: String] = [:]
+        result.reserveCapacity(ids.count)
+        for id in ids {
+            if let placement = try? catalog.bookPlacement(songID: id), placement.kind == .spokenWord {
+                result[id] = placement.bookID
+            }
+        }
+        return result
+    }
+
     func catalogMusicVideoSongs(limit: Int = LibraryScale.maxMaterializedRows) -> [Song] {
         observeCatalogSongs()
         let capped = max(0, min(limit, LibraryScale.maxMaterializedRows))
         guard capped > 0, let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return [] }
         do {
+            let pendingSnapshot = lookup.pendingWrites.pendingLookups()
             let rowids = ContiguousArray(try lookup.catalog.musicVideoRowList().rowids.prefix(capped))
-            return try currentSongs(atRowids: rowids, lookup: lookup) { $0.hasMusicVideo }.songs
+            return try currentSongs(
+                atRowids: rowids,
+                lookup: lookup,
+                pendingSnapshot: pendingSnapshot
+            ) { $0.hasMusicVideo }.songs
         } catch {
             noteCatalogByIDReadFailure(error)
             return []
@@ -138,14 +198,14 @@ extension MusicLibrary {
     }
 
     /// 有界可见专辑艺人切片(默认上限 5,000)。
-    func catalogAlbumArtists(limit: Int = LibraryScale.maxMaterializedRows) -> [Artist] {
+    func catalogAlbumArtists(limit: Int = LibraryScale.maxMaterializedRows, keeping: Set<String>? = nil) -> [Artist] {
         let capped = max(0, min(limit, LibraryScale.maxMaterializedRows))
         guard capped > 0, let host = catalogHost, let catalog = host.mirror.caughtUpCatalog else { return [] }
         _ = host.revisions.albums
         _ = host.revisions.artists
         _ = host.revisions.isReadable
         do {
-            let browse = try catalog.albumArtistBrowse(order: .library, keeping: nil)
+            let browse = try catalog.albumArtistBrowse(order: .library, keeping: keeping)
             let slice = browse.keys.prefix(capped)
             let byKey = try catalog.albumArtists(keys: slice, in: browse)
             return slice.compactMap { byKey[$0] }
@@ -155,12 +215,50 @@ extension MusicLibrary {
         }
     }
 
+    func browsableArtists(_ mode: ArtistBrowseMode) -> [Artist] {
+        switch mode {
+        case .allArtists:
+            return catalogArtists()
+        case .albumArtists:
+            guard UserDefaults.standard.bool(forKey: AlbumArtistReleaseFilter.storageKey),
+                  let host = catalogHost, let catalog = host.mirror.caughtUpCatalog else {
+                return catalogAlbumArtists()
+            }
+            #if !os(tvOS)
+            if host.releaseCategoriesComplete,
+               let ids = try? FullReleaseAlbumArtistMemo.shared.artistIDs(
+                   catalog: catalog, choices: FullReleaseAlbumArtistMemo.Choices(.shared)
+               ) {
+                return catalogAlbumArtists(keeping: ids)
+            }
+            #endif
+            return catalogAlbumArtists()
+        }
+    }
+
+    var favoriteArtistCandidates: [Artist] {
+        let artists = catalogArtists()
+        let seen = Set(artists.map(\.id))
+        let albumOnly = catalogAlbumArtists().filter { !seen.contains($0.id) }
+        return albumOnly.isEmpty ? artists : artists + albumOnly
+    }
+
     /// 可见流派列表(流派本身是几十到几百个聚合项,天然有界)。
     func catalogGenres() -> [LibraryGenre] {
         guard let host = catalogHost, let catalog = host.mirror.caughtUpCatalog else { return [] }
         _ = host.revisions.genres
         _ = host.revisions.isReadable
-        return (try? catalog.genres()) ?? []
+        guard let genres = try? catalog.genres() else { return [] }
+        let representatives = (try? catalog.genreRepresentativeSongIDs()) ?? [:]
+        return genres.map { genre in
+            LibraryGenre(
+                id: genre.id,
+                name: genre.name,
+                songCount: genre.songCount,
+                albumCount: genre.albumCount,
+                representativeSongIDs: representatives[genre.id] ?? []
+            )
+        }
     }
 
     func catalogMusicSongCount() -> Int {
@@ -171,9 +269,14 @@ extension MusicLibrary {
     }
 
     func catalogVisibleSongCount() -> Int {
-        if let count = LibraryCountsModel.visibleSongCount(in: self) { return count }
-        guard let catalog = catalogHost?.mirror.caughtUpCatalog else { return 0 }
         observeCatalogSongs()
+        let bySource = songCountsBySourceID()
+        if !bySource.isEmpty || hasAuthoritativeCatalog {
+            return bySource.reduce(into: 0) { sum, entry in
+                if !disabledSourceIDs.contains(entry.key) { sum += entry.value }
+            }
+        }
+        guard let catalog = catalogHost?.mirror.caughtUpCatalog else { return 0 }
         return (try? catalog.songCount(.visible)) ?? 0
     }
 

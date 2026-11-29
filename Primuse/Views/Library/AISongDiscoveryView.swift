@@ -74,7 +74,7 @@ struct AISongDiscoveryView: View {
         }
         .task(id: GenreChoicesKey(
             songs: library.visibleSongCollectionRevision, isReady: library.isReady,
-            catalog: library.isReady ? nil : library.catalogHost?.revisions.songs
+            catalog: library.catalogHost?.revisions.songs
         )) {
             await loadGenreChoices()
         }

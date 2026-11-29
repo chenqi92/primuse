@@ -488,7 +488,6 @@ final class FolderPlaylistTests: XCTestCase {
         let library = MusicLibrary(
             storageDirectory: root.appendingPathComponent("library"), catalogMirroring: .enabled(startDelay: .zero)
         )
-        library.catalogShadowModeOverride = .deep
         let store = SourcesStore(storageDirectoryURL: root.appendingPathComponent("sources"))
         store.add(source)
         let scan = ScanService(

@@ -315,15 +315,12 @@ final class ReleaseCategoryPagesCatalogTests: LibraryReadyCatalogFixture {
             try stored.simulateReleaseCategoryUpgradeForTesting()
         }
         // 滑动挡住整库的活:补算停在第一批之前。
-        let wait = MusicLibrary.unloadedLaunchCatalogWait
-        MusicLibrary.unloadedLaunchCatalogWait = .seconds(10)
-        defer { MusicLibrary.unloadedLaunchCatalogWait = wait }
         UserScrollActivityMonitor.shared.recordInteraction(lasting: 8)
         let library = await launch(try copyOfDirectory(storage, "\(prefix)-launch"), unloaded: true)
         try await waitUntilUsable(library)
         try await waitUntil("catalog readable") { library.readableCatalogReader != nil }
         let host = try XCTUnwrap(library.catalogHost)
-        let stats = library.songModelResidencyStatistics
+        let stats = TwinBaseline()
         XCTAssertFalse(host.releaseCategoriesComplete, "the backfill waits for the interaction to end")
         XCTAssertTrue(AlbumGridCatalogKey.catalogAnswers(nil, library: library), "unfiltered albums still read the catalog")
         XCTAssertFalse(AlbumGridCatalogKey.catalogAnswers(.singleEP, library: library), "filtered by category: the in-memory path")
@@ -369,9 +366,6 @@ final class ReleaseCategoryPagesCatalogTests: LibraryReadyCatalogFixture {
             XCTAssertTrue(try stored.releaseCategoriesAreComplete(), "still marked complete")
             XCTAssertNotEqual(try XCTUnwrap(try stored.albumReleaseCategories()), expected, "the rows are wrong now")
         }
-        let wait = MusicLibrary.unloadedLaunchCatalogWait
-        MusicLibrary.unloadedLaunchCatalogWait = .seconds(10)
-        defer { MusicLibrary.unloadedLaunchCatalogWait = wait }
         let library = await launch(try copyOfDirectory(storage, "\(prefix)-launch"), unloaded: true)
         try await waitUntilUsable(library)
         try await waitUntil("catalog readable") { library.readableCatalogReader != nil }

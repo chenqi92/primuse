@@ -246,10 +246,10 @@ enum SpokenWordCollection: Hashable, Sendable {
         }
     }
 
-    /// 同 `songs(in:)`,只是歌曲模型不在内存里(放掉了,或启动装载中)时答 nil,不读那份空数组:空数组不是「没有书」。
+    /// 书架分组统一经 `SpokenWordCatalogShelf` 流式读取目录,不走有上限的内存切片(无目录宿主时除外)。
     @MainActor
     func songsIfLoaded(in library: MusicLibrary) -> [Song]? {
-        library.isReady ? songs(in: library) : nil
+        library.catalogHost == nil && library.isReady ? songs(in: library) : nil
     }
 
     @MainActor

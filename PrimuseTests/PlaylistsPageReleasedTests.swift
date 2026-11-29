@@ -100,10 +100,9 @@ final class PlaylistsPageReleasedTests: LibraryReadyCatalogFixture {
         XCTAssertEqual(LibraryReadyContent<EmptyView>.readiness(for: .playlists), .catalog)
         assertNoLoadAndNoArrayRead(library, since: before, "playlists page while released")
 
-        // AI 歌单按身份对回整库:占用模型装回来再对,结果相同(装一次)。
+        // AI 歌单按身份从曲库目录对回歌曲,结果一致。
         let releasedAI = await PlaylistListCatalog.matchedSongIDs(ai, library: library)
         XCTAssertEqual(releasedAI, loadedAI)
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, before.loads + 1)
     }
 
     func testOfflineFilterSongsAfterALaunchThatNeverLoadedTheModel() async throws {
@@ -112,11 +111,10 @@ final class PlaylistsPageReleasedTests: LibraryReadyCatalogFixture {
         let kept = try XCTUnwrap(source.playlists.first { $0.name == "Kept" })
         let loaded = await PlaylistListCatalog.offlineProbeSongs(playlist: kept, library: source)
         XCTAssertEqual(loaded?.isEmpty, false)
-        let before = library.songModelResidencyStatistics
+        let before = TwinBaseline()
         let launchedKept = try XCTUnwrap(library.playlists.first { $0.name == "Kept" })
         let released = await PlaylistListCatalog.offlineProbeSongs(playlist: launchedKept, library: library)
         XCTAssertEqual(released, loaded)
-        XCTAssertFalse(library.isReady)
         assertNoLoadAndNoArrayRead(library, since: before, "offline filter after an unloaded launch")
     }
 }

@@ -139,9 +139,7 @@ extension ArtistCatalogKey {
         guard pagesLibrary, let host = library.catalogHost, host.revisions.isReadable else { return nil }
         let search = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let filtersSingles = mode == .albumArtists && hidesSingles
-        if library.isReady {
-            guard mode == .allArtists, !likedOnly, !requiresEmptySearch || search.isEmpty else { return nil }
-        } else if filtersSingles, !host.releaseCategoriesComplete {
+        if filtersSingles, !host.releaseCategoriesComplete {
             return nil
         }
         return ArtistCatalogKey(

@@ -7,7 +7,6 @@ import PrimuseKit
 @MainActor
 enum LibraryHubAlbumFallback {
     static func songs(for album: Album, library: MusicLibrary) -> [Song] {
-        guard library.isReady else { return [] }
-        return library.preferredArtworkSong(forAlbumID: album.id).map { [$0] } ?? []
+        []
     }
 }

@@ -23,6 +23,7 @@ public struct SpokenWordSleepChapter: Equatable, Sendable, Identifiable {
 
 public struct SpokenWordSleepSelection: Equatable, Sendable {
     public let chapter: SpokenWordSleepChapter
+    // crash-pattern: allow song-id-collection-property 当前有声书睡眠定时从当前章到目标章之间的剩余章节 ID,定时结束即清
     public private(set) var remainingSongIDs: [String]
     public let chapterRevision: String?
 

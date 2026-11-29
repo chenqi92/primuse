@@ -26,7 +26,7 @@ final class ArtistSongsCache {
 
     @MainActor
     static func key(artistID: String, library: MusicLibrary) -> Key {
-        let revisions = library.isReady ? nil : library.catalogHost?.revisions
+        let revisions = library.catalogHost?.revisions
         return Key(version: library.visibleSongsVersion, artistID: artistID,
                    catalog: revisions.map { [$0.songs, $0.membership, $0.everything] })
     }

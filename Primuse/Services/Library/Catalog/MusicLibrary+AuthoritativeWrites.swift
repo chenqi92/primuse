@@ -1,7 +1,7 @@
 import Foundation
 import PrimuseKit
 
-// MARK: - Authoritative catalog state, upgrade lifecycle, and unloaded mutations
+// MARK: - Authoritative catalog state, upgrade lifecycle, and catalog-backed mutations
 
 extension MusicLibrary {
     /// 目录此刻是否已是唯一权威歌曲真相且可读。
@@ -9,19 +9,16 @@ extension MusicLibrary {
         catalogHost?.isAuthoritativeReady == true
     }
 
-    /// 同步门面查询优先使用的权威目录读法(待写覆盖层 → 行缓存 → 目录)。
+    /// 同步门面查询使用的权威目录读法(待写覆盖层 → 行缓存 → 目录)。
     /// 首次发布前除非已放行(`mayAnswerOutsideTheModel`),仍返回 nil 以维持准备期契约。
     var authoritativeCatalogLookup: LibraryCatalogSongLookup? {
         guard hasAuthoritativeCatalog, mayAnswerOutsideTheModel || !isPreparing else { return nil }
         return catalogHost?.songLookup()
     }
 
-    /// 衍生集合(专辑、艺人)同步门面查询能否优先走权威目录:
-    /// 模型未装载时一律走目录;模型已装载时仅在覆盖层无在途歌曲写入时优先走目录。
+    /// 衍生集合(专辑、艺人)同步门面查询能否直接走权威目录。
     var prefersAuthoritativeCatalogForCollections: Bool {
-        guard hasAuthoritativeCatalog, mayAnswerOutsideTheModel || !isPreparing,
-              let host = catalogHost else { return false }
-        return songModelIsUnloaded || host.pendingWrites.pendingCount == 0
+        hasAuthoritativeCatalog && (mayAnswerOutsideTheModel || !isPreparing)
     }
 
     nonisolated static func loadAllSongsFromCatalog(_ catalog: LibraryCatalog) throws -> [Song] {
@@ -49,7 +46,7 @@ extension MusicLibrary {
         let exclusions = deviceLocalExcludedSongIdentities
         var prefixes = sourceIdentityPrefixes ?? [:]
         if let resolver = sourceIdentityResolver {
-            let knownSourceIDs = releasedSongSourceIDs
+            let knownSourceIDs = Set(songCountsBySourceID().keys)
                 .union(locallyRemovedSourceIDs)
                 .union(deviceLocalExcludedSongsByID.values.map(\.sourceID))
             for sourceID in knownSourceIDs where prefixes[sourceID] == nil {
@@ -74,8 +71,7 @@ extension MusicLibrary {
         host.beginUpgradeMigrationIfNeeded(inputs: inputs, excludingSong: excludingSong)
     }
 
-    /// 同步构造(`MusicLibrary(storageDirectory:)`)遇到首次升级迁移时:只装载小状态与歌单账本,
-    /// 不把旧库里的整份歌曲读进内存,保持在 `.preparing` 直到后台迁移完成。
+    /// 同步构造(`MusicLibrary(storageDirectory:)`)加载小状态与歌单账本(不分配整库 `[Song]`)。
     func loadSmallStateForUpgradeMigration() {
         let fm = FileManager.default
         let hasSnapshot = fm.fileExists(atPath: snapshotURL.path)
@@ -101,16 +97,13 @@ extension MusicLibrary {
         applySmallStateOnMain(snapshot)
     }
 
-    /// 以不装歌曲模型的方式同步完成权威目录启动(无整库 `[Song]` 分配)。
+    /// 同步完成权威目录启动(无整库 `[Song]` 分配),并立即进入 `.ready`。
     func completeSynchronousUnloadedInit(sourceIdentityPrefixes: [String: String]?) {
         loadSmallStateForUpgradeMigration()
         let classification = SpokenWordStore.shared.classificationSnapshot
         visibleContentClassification = classification
-        songModelResidencyEnabled = true
-        songModelReleased = true
-        songModelLoadsOnDemand = true
-        releasedSongSourceIDs = Set((sourceIdentityPrefixes ?? [:]).keys)
         startCatalogIfNeeded()
+        catalogHost?.ownerBecameReady()
         catalogHost?.revisions.setReadable(true)
         catalogHost?.mirror.updateInputs(catalogInputs())
         if let catalog = catalogHost?.mirror.caughtUpCatalog {
@@ -124,23 +117,21 @@ extension MusicLibrary {
             }
         }
         applyLaunchCountsFromTheCatalog()
+        markReadyBeforeDurableWrites()
         catalogDidChangeWhileTheModelIsOut()
-        songModelResidencyRevision &+= 1
-        songModelLaunch = "unloaded"
         reconcileDeviceLocalExclusionsWithoutTheModel()
+        schedulePendingIdentityFlush()
+        reconcilePreparingConfiguration()
+        replayDeferredMutations()
+        flushDeferredPersistenceAfterReadiness()
+        notifyReadinessObservers()
         Task { @MainActor [weak self] in
-            guard let self, self.songModelReleased else { return }
-            _ = await self.cleanPlaylistAndHistoryEntriesWithoutTheModel()
+            _ = await self?.cleanPlaylistAndHistoryEntriesWithoutTheModel()
         }
     }
 
     func catalogUpgradeDidFinish(needsSonglessSnapshotRewrite: Bool) {
         guard let host = catalogHost else { return }
-        #if os(tvOS)
-        Task { @MainActor [weak self] in
-            await self?.reloadFromCatalogAfterUpgradeOnTV(needsSonglessRewrite: needsSonglessSnapshotRewrite)
-        }
-        #else
         guard isPreparing else {
             if needsSonglessSnapshotRewrite {
                 portableSnapshotNeedsInitialWrite = true
@@ -149,20 +140,15 @@ extension MusicLibrary {
             }
             return
         }
-        songModelReleased = true
-        songModelLoadsOnDemand = true
         startCatalogIfNeeded()
         host.ownerBecameReady()
         host.revisions.setReadable(true)
         host.mirror.updateInputs(catalogInputs())
         applyLaunchCountsFromTheCatalog()
         catalogDidChangeWhileTheModelIsOut()
-        songModelResidencyRevision &+= 1
-        songModelLaunch = "unloaded"
         Task { @MainActor [weak self] in
             guard let self else { return }
-            if let classification = await Self.launchClassificationSets(host.mirror.caughtUpCatalog),
-               self.songModelReleased {
+            if let classification = await Self.launchClassificationSets(host.mirror.caughtUpCatalog) {
                 if self.spokenWordSongIDs != classification.spokenWord {
                     self.spokenWordSongIDs = classification.spokenWord
                 }
@@ -186,31 +172,16 @@ extension MusicLibrary {
                 self.markPortableSnapshotDirty()
                 self.persistNow()
             }
-            await self.finishUnloadedLaunch(cleaningUpPlaylists: true)
-        }
-        #endif
-    }
-
-    #if os(tvOS)
-    private func reloadFromCatalogAfterUpgradeOnTV(needsSonglessRewrite: Bool) async {
-        let directory = snapshotURL.deletingLastPathComponent()
-        let prepared = await Self.prepareStartup(
-            disabledSourceIDs: disabledSourceIDs,
-            storageDirectory: directory,
-            artistNameConfiguration: artistNameConfiguration,
-            spokenWordClassification: SpokenWordStore.shared.classificationSnapshot
-        )
-        publish(prepared)
-        if needsSonglessRewrite {
-            markPortableSnapshotDirty()
-            persistNow()
+            await self.finishCatalogLaunch(cleaningUpPlaylists: true)
         }
     }
-    #endif
 
-    private func decodeSmallStateSnapshot(from data: Data) throws -> Snapshot {
+    func decodeSmallStateSnapshot(from data: Data) throws -> Snapshot {
         if Self.snapshotKeepsSongsSeparately(data) {
             return try decoder.decode(Snapshot.self, from: data)
+        }
+        if let reader = try? TopLevelJSONArrayReader(data: data, key: "songs") {
+            return try decoder.decode(Snapshot.self, from: reader.objectWithEmptyArray())
         }
         var decoded = try decoder.decode(Snapshot.self, from: data)
         decoded.removeAllSongsKeepingSmallState()
@@ -274,11 +245,10 @@ extension MusicLibrary {
         }
     }
 
-    // MARK: - Family 4: remapSongIDs without the song model
+    // MARK: - Family 4: remapSongIDs via catalog
 
     func remapSongIDsWithoutTheModel(_ replacements: [String: String]) -> Bool {
-        guard !songModelAnswersFromMemory,
-              let lookup = smallStateWritesWithoutTheModel,
+        guard let lookup = smallStateWritesWithoutTheModel,
               let host = catalogHost else { return false }
         let filtered = replacements.filter { $0.key != $0.value }
         guard !filtered.isEmpty else { return true }
@@ -303,23 +273,27 @@ extension MusicLibrary {
             return false
         }
 
-        // 与 `songsByRemappingIDs` 同一套库内先后去重规则:
-        // 目标 id 已存在且自己不被改走,或两个旧 id 映到同一个新 id 时,库内位置靠前的保留,靠后的删掉。
-        var occupiedTargets = Set(
-            filtered.values.filter { target in existingRowids[target] != nil && filtered[target] == nil }
-        )
-        let sortedOldIDs = filtered.keys
-            .filter { existingRowids[$0] != nil }
-            .sorted { (existingRowids[$0] ?? .max) < (existingRowids[$1] ?? .max) }
-
+        let sortedTouchedIDs = existingRowids.keys.sorted {
+            (existingRowids[$0] ?? .max) < (existingRowids[$1] ?? .max)
+        }
+        var seenFinalIDs = Set<String>()
         var cleanRenames: [String: String] = [:]
         var collidedOldIDs = Set<String>()
-        for oldID in sortedOldIDs {
-            guard let newID = filtered[oldID] else { continue }
-            if occupiedTargets.insert(newID).inserted {
-                cleanRenames[oldID] = newID
+        var collidedWinnerUpserts: [Song] = []
+        for id in sortedTouchedIDs {
+            let targetID = filtered[id] ?? id
+            if seenFinalIDs.insert(targetID).inserted {
+                guard targetID != id else { continue }
+                if existingRowids[targetID] != nil {
+                    guard var winner = try? lookup.song(id: id) else { return false }
+                    winner.id = targetID
+                    collidedWinnerUpserts.append(winner)
+                    collidedOldIDs.insert(id)
+                } else {
+                    cleanRenames[id] = targetID
+                }
             } else {
-                collidedOldIDs.insert(oldID)
+                collidedOldIDs.insert(id)
             }
         }
 
@@ -357,9 +331,9 @@ extension MusicLibrary {
             return recent.insert(id).inserted ? id : nil
         }
 
-        if !cleanRenames.isEmpty || !collidedOldIDs.isEmpty {
+        if !cleanRenames.isEmpty || !collidedOldIDs.isEmpty || !collidedWinnerUpserts.isEmpty {
             persistSongChanges(
-                upserts: [],
+                upserts: collidedWinnerUpserts,
                 deletingIDs: collidedOldIDs,
                 renaming: cleanRenames,
                 withoutTheModel: true
@@ -372,14 +346,13 @@ extension MusicLibrary {
         return true
     }
 
-    // MARK: - Family 7: Automatic artist artwork catalog without the song model
+    // MARK: - Family 7: Automatic artist artwork catalog via catalog
 
     func applyAutomaticArtistArtworkCatalogWithoutTheModel(
         _ incoming: SourceArtistArtworkCatalog,
         isCompleteListing: Bool
     ) -> Bool {
-        guard !songModelAnswersFromMemory,
-              let lookup = smallStateWritesWithoutTheModel,
+        guard let lookup = smallStateWritesWithoutTheModel,
               let host = catalogHost else { return false }
         let merged = isCompleteListing ? incoming
             : automaticArtistArtworkCatalogsBySource[incoming.sourceID]?.merging(incoming) ?? incoming
@@ -427,15 +400,14 @@ extension MusicLibrary {
     ) async -> Bool {
         await whenUsable()
         guard !Task.isCancelled, applyFence() else { return true }
-        guard !songModelAnswersFromMemory, hasAuthoritativeCatalog else { return false }
+        guard hasAuthoritativeCatalog else { return false }
         let merged = isCompleteListing ? incoming
             : automaticArtistArtworkCatalogsBySource[incoming.sourceID]?.merging(incoming) ?? incoming
         guard !merged.sourceID.isEmpty,
               automaticArtistArtworkCatalogsBySource[merged.sourceID] != merged else { return true }
 
         while !Task.isCancelled {
-            guard !songModelAnswersFromMemory,
-                  let token = await settledServerSyncRead(),
+            guard let token = await settledServerSyncRead(),
                   let lookup = smallStateWritesWithoutTheModel else { return false }
             let previousCatalogs = automaticArtistArtworkCatalogsBySource
             var catalogs = previousCatalogs
@@ -481,8 +453,7 @@ extension MusicLibrary {
             await waitForSourceRemoval()
             guard !Task.isCancelled, applyFence() else { return true }
             guard let changedSongs = computed else { return false }
-            guard !songModelAnswersFromMemory,
-                  serverSyncReadToken() == token,
+            guard serverSyncReadToken() == token,
                   previousCatalogs == automaticArtistArtworkCatalogsBySource,
                   configuration == artistNameConfiguration else { continue }
 
@@ -513,13 +484,13 @@ extension MusicLibrary {
         persistSongChanges(upserts: changedSongs, withoutTheModel: true)
     }
 
-    // MARK: - Family 8: Source removal without the song model
+    // MARK: - Family 8: Source removal via catalog
 
     func removeSongsForSourcesWithoutTheModel(_ sourceIDs: Set<String>) async -> Set<String>? {
         await whenUsable()
-        guard !songModelAnswersFromMemory, hasAuthoritativeCatalog, let host = catalogHost else { return nil }
+        guard hasAuthoritativeCatalog, let host = catalogHost else { return nil }
         await waitForSourceRemoval()
-        guard !songModelAnswersFromMemory, hasAuthoritativeCatalog else { return nil }
+        guard hasAuthoritativeCatalog else { return nil }
         flushPendingAssetReferencePatches()
         _ = await host.waitUntilAuthoritativeWritesCommitted()
 
@@ -552,7 +523,6 @@ extension MusicLibrary {
         }
         if removedArtworkCatalog { automaticArtistArtworkCatalogRevision &+= 1 }
         disabledSourceIDs.subtract(sourceIDs)
-        releasedSongSourceIDs.subtract(sourceIDs)
         for sourceID in sourceIDs { songCountBySourceID.removeValue(forKey: sourceID) }
         if !disabledSourceIDs.isEmpty {
             host.mirror.updateDisabledSourceIDs(disabledSourceIDs)
@@ -614,11 +584,10 @@ extension MusicLibrary {
         return removal.removedSongIDs
     }
 
-    // MARK: - Family 9: Artist name configuration & album artist folders without the model
+    // MARK: - Family 9: Artist name configuration & album artist folders via catalog
 
     func updateArtistNameConfigurationWithoutTheModel(_ rawValue: ArtistNameConfiguration) -> Bool {
-        guard songModelReleased, songModelLoadTask == nil, catalogAttached,
-              let host = catalogHost else { return false }
+        guard !isPreparing, catalogAttached, let host = catalogHost else { return false }
         let value = rawValue.normalized()
         guard artistNameConfiguration != value else { return true }
         artistNameConfiguration = value
@@ -664,7 +633,7 @@ extension MusicLibrary {
     }
 
     func updateAlbumArtistFoldersWithoutTheModel(_ value: AlbumArtistFolderIndex) -> Bool {
-        guard songModelReleased, songModelLoadTask == nil, catalogAttached else { return false }
+        guard !isPreparing, catalogAttached else { return false }
         guard albumArtistFolders != value || startupFolderValidationSignature != nil else { return true }
         albumArtistFolders = value
         catalogAlbumArtistFoldersReceived = true

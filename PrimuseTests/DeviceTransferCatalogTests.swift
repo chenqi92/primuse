@@ -161,10 +161,16 @@ final class DeviceTransferCatalogTests: LibraryReadyCatalogFixture {
         defer { revisions.setReadable(true) }
         let unreadable = await TransferLibraryLoad.input(library: library, sources: sources(), selected: selected)
         XCTAssertNil(unreadable, "cannot answer: the tree keeps what it has")
+        let unreadableLyrics = await WiFiTransferReceivedSongs.songIDs(
+            withLyricsStems: lyricStems(), sourceID: Self.sourceA, library: library
+        )
+        XCTAssertNil(unreadableLyrics, "cannot answer while catalog unreadable")
         assertNoLoadAndNoArrayRead(library, since: before, "released, catalog unreadable, tree")
-        let held = await WiFiTransferReceivedSongs.songIDs(withLyricsStems: lyricStems(), sourceID: Self.sourceA, library: library)
-        XCTAssertEqual(held, expected.lyricsA, "the model was brought back and gave the same songs")
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, before.loads + 1)
+        revisions.setReadable(true)
+        let recovered = await WiFiTransferReceivedSongs.songIDs(
+            withLyricsStems: lyricStems(), sourceID: Self.sourceA, library: library
+        )
+        XCTAssertEqual(recovered, expected.lyricsA)
     }
 
     func testDeviceTransferAfterALaunchThatDidNotLoadTheSongModel() async throws {
@@ -172,7 +178,7 @@ final class DeviceTransferCatalogTests: LibraryReadyCatalogFixture {
         let prefix = "transfer-unloaded"
         let selected: Set<String> = ["\(prefix)-blue-2", "\(prefix)-mv-apple", "\(prefix)-pod-1"]
         let expected = try await expected(unloaded.source, selected: selected)
-        let stats = unloaded.library.songModelResidencyStatistics
+        let stats = TwinBaseline()
         try await assertFromTheCatalog(unloaded.library, expected, selected: selected, "unloaded launch")
         assertNoLoadAndNoArrayRead(unloaded.library, since: stats, "unloaded launch")
     }

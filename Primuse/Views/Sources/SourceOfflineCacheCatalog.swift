@@ -80,9 +80,8 @@ final class SourceCachePlayableSources {
 extension SourceCachePlayableSources {
     static let shared = SourceCachePlayableSources()
 
-    /// 模型不在内存里而曲库可用:这时从目录答。启动发布之前(不可用)照旧读那份集合(那时它还是空的,与原来一样)。
     static func readsTheCatalog(_ library: MusicLibrary) -> Bool {
-        !library.isReady && library.isUsable
+        library.isUsable && library.catalogHost != nil
     }
 
     func hasPlayableSongs(_ sourceID: String, library: MusicLibrary) -> Bool {

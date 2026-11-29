@@ -46,12 +46,11 @@ extension ReleaseCategoryCatalog {
         }
     }
 
-    /// 详情页、分类菜单读这一句:模型在内存里(或还在第一次装)时同 `LibraryReleaseCategoryIndex`,一字不差;
-    /// 不在时从目录算,还没算出来时先给默认的「专辑」。
+    /// 详情页、分类菜单读这一句:从曲库目录算,还没算出来时先给默认的「专辑」。
     static func categories(
         for album: Album, in library: MusicLibrary, store: AlbumReleaseCategoryStore = .shared
     ) -> Set<AlbumReleaseCategory> {
-        guard !library.isReady, library.isUsable else {
+        guard library.isUsable, library.catalogHost != nil else {
             return LibraryReleaseCategoryIndex.shared.categories(for: album, in: library, store: store)
         }
         return shared.categories(for: album, in: library, store: store) ?? [.album]

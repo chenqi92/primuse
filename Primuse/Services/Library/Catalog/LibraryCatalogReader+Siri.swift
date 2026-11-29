@@ -20,16 +20,12 @@ extension LibraryCatalogReader {
     }
 }
 
-/// Siri 解析要的歌。目录可读时只取候选(交给 `SiriMediaSearchResolver` 各入口与交整库的结果相同),
-/// 目录读不了、读失败时照旧给内存里的整库数组。
+/// Siri 解析要的歌。在曲库目录上流式只取候选。
 @MainActor
 enum SiriLibrarySongs {
     enum Scope {
-        /// 音乐(`musicSongs`)。
         case music
-        /// 全部可见内容(`visibleSongs`)。
         case visible
-        /// 有声书(`spokenWordSongs`:有声内容里不含本机下载的播客单集)。
         case spokenWord
     }
 
@@ -39,105 +35,87 @@ enum SiriLibrarySongs {
         in scope: Scope,
         library: MusicLibrary
     ) async -> [Song] {
-        if let host = library.catalogHost, host.revisions.isReadable {
-            let catalogScope: LibrarySongScope
-            switch scope {
-            case .music: catalogScope = .visibleMusic
-            case .visible: catalogScope = .visible
-            case .spokenWord: catalogScope = LibrarySongScope(kinds: [.spokenWord])
-            }
-            do {
-                return try await host.reader.siriCandidateSongs(
-                    query: query, resolvedItemIDs: identifiers, scope: catalogScope
-                )
-            } catch {
-                plog("🎙️ Siri catalog candidates failed (\(error)); using the in-memory library")
-            }
-        }
+        guard let host = library.catalogHost, host.revisions.isReadable else { return [] }
+        let catalogScope: LibrarySongScope
         switch scope {
-        // crash-pattern: allow legacy-library-api 目录读不了时的后备,同原来交整库
-        case .music: return library.musicSongs
-        // crash-pattern: allow legacy-library-api 目录读不了时的后备,同原来交整库
-        case .visible: return library.visibleSongs
-        // crash-pattern: allow legacy-library-api 目录读不了时的后备,同原来交整库
-        case .spokenWord: return library.spokenWordSongs
+        case .music: catalogScope = .visibleMusic
+        case .visible: catalogScope = .visible
+        case .spokenWord: catalogScope = LibrarySongScope(kinds: [.spokenWord])
+        }
+        do {
+            return try await host.reader.siriCandidateSongs(
+                query: query, resolvedItemIDs: identifiers, scope: catalogScope
+            )
+        } catch {
+            plog("🎙️ Siri catalog candidates failed: \(error)")
+            return []
         }
     }
 }
 
-/// Siri 按名字找专辑、艺人、流派时比对的名字清单(iPhone 与电视共用)。目录可读时在目录上分批建
-/// (专辑、艺人按可见列表的先后,流派按可见歌曲逐首走同一套拆法),不取整库数组;目录读不了、读失败
-/// 时照旧用内存里的列表。
+/// Siri 按名字找专辑、艺人、流派时比对的名字清单(iPhone 与电视共用),在曲库目录上分批构建。
 @MainActor
 enum SiriLibraryNamedItems {
     static func albums(artistName: String?, library: MusicLibrary) async -> [SiriNamedMediaItem] {
         let requestedArtist = artistName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let host = library.catalogHost, host.revisions.isReadable {
-            do {
-                return try await host.reader.read { catalog in
-                    let keys = try catalog.albumKeys(visibleOnly: true).keys
-                    var items: [SiriNamedMediaItem] = []
-                    var start = 0
-                    while start < keys.count {
-                        let end = min(keys.count, start + LibraryScale.maxMaterializedRows)
-                        for album in try catalog.albums(keys: keys[start..<end], visibleCounts: true) {
-                            if let item = albumItem(album, requestedArtist: requestedArtist) { items.append(item) }
-                        }
-                        start = end
+        guard let host = library.catalogHost, host.revisions.isReadable else { return [] }
+        do {
+            return try await host.reader.read { catalog in
+                let keys = try catalog.albumKeys(visibleOnly: true).keys
+                var items: [SiriNamedMediaItem] = []
+                var start = 0
+                while start < keys.count {
+                    let end = min(keys.count, start + LibraryScale.maxMaterializedRows)
+                    for album in try catalog.albums(keys: keys[start..<end], visibleCounts: true) {
+                        if let item = albumItem(album, requestedArtist: requestedArtist) { items.append(item) }
                     }
-                    return items
+                    start = end
                 }
-            } catch {
-                plog("🎙️ Siri album names catalog read failed (\(error)); using the in-memory library")
+                return items
             }
+        } catch {
+            plog("🎙️ Siri album names catalog read failed: \(error)")
+            return []
         }
-        // crash-pattern: allow legacy-library-api 目录读不了时的后备,同原来交整库
-        return library.visibleAlbums.compactMap { albumItem($0, requestedArtist: requestedArtist) }
     }
 
     static func artists(library: MusicLibrary) async -> [SiriNamedMediaItem] {
-        if let host = library.catalogHost, host.revisions.isReadable {
-            do {
-                return try await host.reader.read { catalog in
-                    let keys = try catalog.artistKeys(visibleOnly: true).keys
-                    var items: [SiriNamedMediaItem] = []
-                    var start = 0
-                    while start < keys.count {
-                        let end = min(keys.count, start + LibraryScale.maxMaterializedRows)
-                        for artist in try catalog.artists(keys: keys[start..<end], visibleCounts: true) {
-                            items.append(SiriNamedMediaItem(id: artist.id, name: artist.name))
-                        }
-                        start = end
+        guard let host = library.catalogHost, host.revisions.isReadable else { return [] }
+        do {
+            return try await host.reader.read { catalog in
+                let keys = try catalog.artistKeys(visibleOnly: true).keys
+                var items: [SiriNamedMediaItem] = []
+                var start = 0
+                while start < keys.count {
+                    let end = min(keys.count, start + LibraryScale.maxMaterializedRows)
+                    for artist in try catalog.artists(keys: keys[start..<end], visibleCounts: true) {
+                        items.append(SiriNamedMediaItem(id: artist.id, name: artist.name))
                     }
-                    return items
+                    start = end
                 }
-            } catch {
-                plog("🎙️ Siri artist names catalog read failed (\(error)); using the in-memory library")
+                return items
             }
+        } catch {
+            plog("🎙️ Siri artist names catalog read failed: \(error)")
+            return []
         }
-        // crash-pattern: allow legacy-library-api 目录读不了时的后备,同原来交整库
-        return library.visibleArtists.map { SiriNamedMediaItem(id: $0.id, name: $0.name) }
     }
 
     static func genres(library: MusicLibrary) async -> [SiriNamedMediaItem] {
-        if let host = library.catalogHost, host.revisions.isReadable {
-            do {
-                return try await host.reader.read { catalog in
-                    var collector = GenreCollector()
-                    try catalog.forEachSong(.visible) { _, song in
-                        collector.add(song)
-                        return true
-                    }
-                    return collector.items
+        guard let host = library.catalogHost, host.revisions.isReadable else { return [] }
+        do {
+            return try await host.reader.read { catalog in
+                var collector = GenreCollector()
+                try catalog.forEachSong(.visible) { _, song in
+                    collector.add(song)
+                    return true
                 }
-            } catch {
-                plog("🎙️ Siri genre names catalog read failed (\(error)); using the in-memory library")
+                return collector.items
             }
+        } catch {
+            plog("🎙️ Siri genre names catalog read failed: \(error)")
+            return []
         }
-        var collector = GenreCollector()
-        // crash-pattern: allow legacy-library-api 目录读不了时的后备,同原来交整库
-        for song in library.visibleSongs { collector.add(song) }
-        return collector.items
     }
 
     nonisolated private static func albumItem(_ album: Album, requestedArtist: String?) -> SiriNamedMediaItem? {
@@ -154,14 +132,12 @@ enum SiriLibraryNamedItems {
         return SiriNamedMediaItem(id: album.id, name: displayName, aliases: [album.title])
     }
 
-    /// 可见歌曲里出现过的流派名(按浏览时的拆法,不分大小写去重),按名字排。
     private struct GenreCollector {
         private var seenRaw = Set<String>()
         private var seen = Set<String>()
         private var collected: [SiriNamedMediaItem] = []
 
         mutating func add(_ song: Song) {
-            // ID3 格式的歌另按斜杠惯例拆：同一串流派写法按两种拆法各看一次。
             guard let raw = song.genre,
                   seenRaw.insert(GenreSlashConvention.applies(to: song.fileFormat) ? "\u{1}" + raw : raw).inserted
             else { return }
@@ -175,4 +151,3 @@ enum SiriLibraryNamedItems {
         }
     }
 }
-

@@ -86,7 +86,6 @@ struct SmartPlaylistDetailView: View {
     private var matched: [Song] {
         _ = catalogMatchRevision
         guard let smart, let token = matchToken else { return [] }
-        if case .catalog = token {} else if !library.isReady { return matchedCache.songs }
         switch token {
         case .uncached:
             let songs = SmartPlaylistEngine.match(smart, in: library, history: PlayHistoryStore.shared)
@@ -101,10 +100,10 @@ struct SmartPlaylistDetailView: View {
         }
     }
 
-    /// 目录上的那份(或模型不在内存里时内存匹配的那份)一次都还没取到:列表转圈, 不说「没有匹配的歌」。
+    /// 目录上的那份一次都还没取到:列表转圈, 不说「没有匹配的歌」。
     private var isLoadingCatalogMatch: Bool {
         _ = catalogMatchRevision
-        guard case .catalog? = matchToken else { return needsTheSongModel && !library.isReady && !matchedCache.hasLoaded }
+        guard case .catalog? = matchToken else { return false }
         return !matchedCache.hasLoaded
     }
 

@@ -23,13 +23,8 @@ public struct ScanCheckpoint: Codable, Equatable, Sendable {
     public var phase: ScanCheckpointPhase
     public var intent: ScanCheckpointIntent
     public var directories: [String]
-    /// Rows this scan has produced that are not yet in the library. A file or
-    /// NAS walk publishes its rows as it goes and the library persists them on
-    /// its own schedule, so carrying the whole accumulated catalogue here would
-    /// re-encode every song on every checkpoint write — and on a large library
-    /// that grows the write interval until the checkpoint is barely written at
-    /// all. Keeping only the tail keeps checkpoints small and frequent.
-    /// Dedicated NAS walks still store their complete snapshot here.
+    /// Rows this scan has produced that are not yet in the library (tail buffer; dedicated NAS walks store their snapshot here).
+    // crash-pattern: allow library-array-property 单个扫描源尚未提交进目录的尾部批次缓冲,扫描提交后即清
     public var songs: [Song]
     /// Rows walked so far, kept separately now that `songs` may hold only the
     /// tail. Nil in checkpoints written by older builds.

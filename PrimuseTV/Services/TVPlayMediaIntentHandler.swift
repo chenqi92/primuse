@@ -101,9 +101,7 @@ final class TVPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling, INSea
                 )
                 code = accepted ? .success : .failure
             case .wholeLibrary(let shuffled):
-                // 「播放音乐」:可播放的音乐(不含不喜欢的),同下面内存路径的那一份;目录读失败时照旧从内存取。
-                let ids = await store.playableMusicIDsFromCatalog()
-                    ?? store.library.musicSongsExcludingDisliked.compactMap { $0.isPlayable ? $0.id : nil }
+                let ids = await store.playableMusicIDsFromCatalog() ?? []
                 if ids.isEmpty {
                     code = .failureUnknownMediaType
                 } else {

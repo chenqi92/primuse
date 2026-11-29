@@ -279,25 +279,13 @@ final class LibraryCatalogHost {
         return LibraryCatalogSongLookup(catalog: catalog, pendingWrites: pendingWrites, rowCache: reader.rowCache)
     }
 
-    /// 持有方还在装内存模型时启动目录(`LibraryCatalogMirror.start(beforeOwnerIsReady:)`):发布之前
-    /// `readableCatalog`、`revisions` 都与目录没启动时一样,只有 `songLookup()` 在目录追上旧库之后答得出。
-    func start(beforeOwnerIsReady early: LibraryCatalogMirrorEarlyStart) {
-        relay.holdChangesUntilOwnerIsReady()
-        mirror.start(beforeOwnerIsReady: early)
-    }
-
-    /// 提前启动的目录:持有方发布了(正式输入已经交给 `mirror.updateInputs`)。
+    /// 持有方已发布正式输入。
     func ownerBecameReady() {
         relay.ownerBecameReady()
         mirror.ownerBecameReady()
         if mirror.isAuthoritativeReady {
             revisions.setReadable(true)
         }
-    }
-
-    /// 持有方发布、旧库的句柄有了:目录确认镜像到的修订号从此告诉旧库(剪变更流水)。
-    func attachStore(_ store: IncrementalSongStore) {
-        relay.attachStore(store)
     }
 
     /// 一个绑在这个目录上的歌曲列表模型。

@@ -191,7 +191,7 @@ extension AudioPlayerService {
         }
         guard !orderedInput.isEmpty else { return .nothing }
 
-        if library.launchMayPublishWithoutTheSongModel, !library.isUsable {
+        if !library.isUsable {
             _ = await library.whenUsable(timeout: Self.queueRequestHoldTimeout)
         }
         if let fromCatalog = await prepareQueueMutationFromCatalog(
@@ -255,7 +255,7 @@ extension AudioPlayerService {
         guard let library else { return .nothing }
         queueRequestToken &+= 1
         let token = queueRequestToken
-        if library.launchMayPublishWithoutTheSongModel, !library.isUsable {
+        if !library.isUsable {
             _ = await library.whenUsable(timeout: Self.queueRequestHoldTimeout)
             guard queueRequestToken == token else { return .superseded }
         }

@@ -382,12 +382,10 @@ enum SiriTextMatching {
 }
 
 public struct SiriMediaSearchResolution: Sendable {
-    /// Queue used if the system invokes the handler without first resolving a
-    /// concrete media item. Song searches intentionally start with only the
-    /// best match; album and artist searches keep the whole matching group.
+    /// Queue used if the system invokes the handler without first resolving a concrete media item.
+    // crash-pattern: allow library-array-property 单次 Siri 点播解析产出的待播队列(由目录流式筛出的匹配组或单曲候选),请求处理完即弃
     public let queue: [Song]
-
-    /// Ranked songs that Siri can use to resolve or disambiguate a song name.
+    // crash-pattern: allow library-array-property 单次 Siri 消歧候选列表(歌名与流派至多前 8 首,或选定专辑/艺人的曲目),请求处理完即弃
     public let candidates: [Song]
 
     /// True when the leading candidates are equally plausible and Siri should

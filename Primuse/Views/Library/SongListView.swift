@@ -1372,8 +1372,6 @@ struct SongListView: View {
                 if follows { ensureSortedSnapshotIfNeeded() }
             }
             .onChange(of: folderCatalogKey, initial: true) { _, key in applyFolderCatalog(key) }
-            // 目录版式由目录排时模型装回来了:文件夹要的内存快照现在排(排好之前目录接着给)。
-            .onChange(of: library.isReady) { _, ready in if ready, folderCache.servesFromCatalog { ensureSortedSnapshotIfNeeded() } }
             // Keep $sortOrder's State location stable across navigation-bar hosts.
             // A closure-backed Binding invalidates folder menus repeatedly on iOS 18.
             .onChange(of: sortOrder) { previous, requested in
@@ -1999,15 +1997,8 @@ struct SongListView: View {
     /// 行按页从目录物化(U9b,`LibraryFolderBrowserCache.setCatalog`)。模型在内存里时只在刚装回来、文件夹要的内存快照
     /// 还没排好的那一会儿接着用目录:不把页面先换成转圈(那会把推入的文件夹页弹回去)。
     private var folderLayoutFromCatalog: Bool {
-        guard showsFolderBrowser, library.catalogHost?.revisions.isReadable == true,
-              LibraryFolderBrowserCache.catalogServes(followsListSort: folderFollowsListSort, order: sortOrder.libraryOrder)
-        else { return false }
-        #if os(macOS)
-        let foldersNeedSnapshot = true
-        #else
-        let foldersNeedSnapshot = folderFollowsListSort
-        #endif
-        return !library.isReady || (folderCache.servesFromCatalog && foldersNeedSnapshot && listCache.isEmpty)
+        showsFolderBrowser && library.catalogHost?.revisions.isReadable == true
+            && LibraryFolderBrowserCache.catalogServes(followsListSort: folderFollowsListSort, order: sortOrder.libraryOrder)
     }
 
     /// 目录版式由目录排时还得占用模型的两处:目录排不出的文件夹(要整首歌而太大,或读失败,`catalogNeedsModel`),
@@ -2147,7 +2138,9 @@ struct SongListView: View {
     private var minimalHeader: SongListMinimalHeader {
         let isPreparing = isPreparingList
         // 模型不在内存里时整页的歌数按目录建的文件夹索引给(同一范围),不读整库数组。
-        let preparingTotal: Int? = usesCatalogList ? catalogList.baseCount : library.isReady ? songs.count : folderCache.index?.songCount
+        let preparingTotal: Int? = usesCatalogList
+            ? catalogList.baseCount
+            : (folderLayoutFromCatalog || !library.isReady) ? folderCache.index?.songCount : songs.count
         let preparingCount = effectiveSongFilter == .all
             ? preparingTotal.map { LibraryCountText.formattedSongs($0) } ?? " "
             : " "
@@ -2293,7 +2286,7 @@ struct SongListView: View {
         let count = showsCatalogList
             ? catalogList.count
             : showsFolderBrowser && listCache.isEmpty
-                ? (library.isReady ? songs.count : folderCache.index?.songCount ?? 0)
+                ? ((folderLayoutFromCatalog || !library.isReady) ? folderCache.index?.songCount ?? 0 : songs.count)
                 : filteredProjection.rows.count
         return LibraryCountText.formattedSongs(count)
     }
@@ -3886,8 +3879,7 @@ struct SongListView: View {
     }
 
     private func scheduleDownloadedFilterRefresh(delay: Duration? = nil) {
-        // 目录版式由目录排、模型不在内存里:没有整库数组可探测(读到的是空的),不探测(U9b)。
-        if !library.isReady, folderLayoutFromCatalog { return }
+        if folderLayoutFromCatalog { return }
         downloadedFilterGeneration &+= 1
         let generation = downloadedFilterGeneration
         let songsSnapshot = songs
@@ -3969,13 +3961,12 @@ struct SongListView: View {
         // 目录版式的多选在模型不在内存里时占用模型(`folderLayoutNeedsTheSongModel`);装回来之前先只给已选的那些,
         // 不读空的整库数组(同目录列表的多选 id 取好之前)。
         return showsFolderBrowser
-            ? (listCache.isEmpty ? (library.isReady ? songs.map(\.id) : Array(selection.selectedIDs)) : listCache.orderedSongIDs)
+            ? (listCache.isEmpty ? ((folderLayoutFromCatalog || !library.isReady) ? Array(selection.selectedIDs) : songs.map(\.id)) : listCache.orderedSongIDs)
             : filteredSongIDs
     }
 
     private var requiresSortedSnapshot: Bool {
-        // 目录列表、模型不在内存里时按目录建的目录版式(曲目顺序)不需要内存里的整库快照。
-        if usesCatalogList || (folderLayoutFromCatalog && !library.isReady) { return false }
+        if usesCatalogList || folderLayoutFromCatalog { return false }
         #if os(macOS)
         return true
         #else
@@ -4138,8 +4129,8 @@ struct SongListView: View {
 
         folderIndexGeneration &+= 1
         let generation = folderIndexGeneration
-        let released = !library.isReady
-        let songsSnapshot = released ? [] : songs
+        let usesCatalogFolderIndex = library.catalogHost != nil
+        let songsSnapshot = usesCatalogFolderIndex ? [] : songs
         let configuredDescriptors = configuredFolderSourceDescriptors
         var providerHierarchyInputs: [String: ProviderFolderHierarchyInput] = [:]
         for descriptor in configuredDescriptors {
@@ -4212,8 +4203,7 @@ struct SongListView: View {
                 }
             }.value
             guard !Task.isCancelled else { return }
-            // 6c U6b:模型不在内存里时 Apple Music 虚拟集合那个源的歌从目录取(`LibraryFolderCatalogSongs`);答不出来不发布。
-            guard let collectionSongs = released ? await LibraryFolderCatalogSongs.appleMusicSongs(
+            guard let collectionSongs = usesCatalogFolderIndex ? await LibraryFolderCatalogSongs.appleMusicSongs(
                 collectionSnapshot, scope: LibrarySongScope(kinds: catalogScope.kinds, sourceID: catalogScope.sourceID),
                 reader: catalogReader
             ) : songsSnapshot else { return }
@@ -4261,8 +4251,8 @@ struct SongListView: View {
             let prepared: LibraryFolderIndex
             if let catalogPrepared {
                 prepared = catalogPrepared
-            } else if released {
-                return // 模型不在内存里时没有整库数组可建:不发布,等下一次。
+            } else if usesCatalogFolderIndex {
+                return
             } else {
                 prepared = await folderIndexStore.index(
                     version: version,
@@ -4285,11 +4275,10 @@ struct SongListView: View {
             if let reuseKey {
                 Self.releaseOffMain(LibraryFolderIndexReuseCache.shared.store(prepared, for: reuseKey))
             }
-            if selection.isActive, !selection.isEmpty, library.isReady {
-                selection.prune(to: listCache.isEmpty ? Set(songs.lazy.map(\.id)) : Set(listCache.orderedSongIDs))
-            } else if selection.isActive, !selection.isEmpty, let catalogReader {
-                // 模型不在内存里:按曲库目录里这一页范围内还在的歌修剪(U9a);答不了就不修剪。
+            if selection.isActive, !selection.isEmpty, let catalogReader {
                 SongSelectionCatalogPrune.prune(selection, scope: catalogScope.songScope, reader: catalogReader)
+            } else if selection.isActive, !selection.isEmpty, !usesCatalogFolderIndex, library.isReady {
+                selection.prune(to: listCache.isEmpty ? Set(songs.lazy.map(\.id)) : Set(listCache.orderedSongIDs))
             }
         }
     }
@@ -4363,9 +4352,7 @@ struct SongListView: View {
         pruneRowModels: Bool,
         isExplicitSort: Bool = false
     ) {
-        // 目录版式由目录排、模型不在内存里:没有整库数组可排(读到的是空的,排出一份空快照会让多选、计数当成没有歌);
-        // 文件夹的歌由文件夹缓存在目录上照新的排序排(U9b)。
-        if !library.isReady, folderLayoutFromCatalog { return }
+        if folderLayoutFromCatalog { return }
         if !isExplicitSort, let explicitGeneration = sortProgress.generation {
             sortFeedbackTask?.cancel()
             sortFeedbackTask = nil

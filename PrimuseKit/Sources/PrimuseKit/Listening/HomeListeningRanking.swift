@@ -162,10 +162,9 @@ public struct HomeListeningRank: Identifiable, Equatable, Sendable {
     public let id: String
     public let title: String
     public let subtitle: String
+    // crash-pattern: allow song-id-collection-property 首页听歌榜单个上榜条目在统计窗口内实际播放过的曲目 ID
     public let songIDs: [String]
-    /// 这一项里的不同歌曲。同一首歌在几个音乐源里各有一份（或者源删了重建、ID 变了）算一首，
-    /// 见 `ListeningSongIdentity`：每组是同一首歌的几份，听得多的在前；组按播放次数从多到少。
-    /// 歌曲榜每一项正好一组。
+    /// 这一项里的不同歌曲(同一首歌多源合并为一组,听得多的在前;歌曲榜每项正好一组)。
     public let songGroups: [[String]]
     /// 这一组里听得最多的那首，封面取它的。`songIDs` 按 ID 排序，第一首只是
     /// 字典序靠前，拿来当艺人或专辑的门面没有道理。

@@ -26,7 +26,7 @@ final class PlaylistFamilyScaleTests: XCTestCase {
 
     private static func megabytes(_ bytes: UInt64) -> String { String(format: "%.1f", Double(bytes) / 1_048_576) }
 
-    private static func footprint() -> UInt64 { MusicLibrary.residencyFootprintBytes() ?? 0 }
+    private static func footprint() -> UInt64 { LibraryTestMemoryMeasurement.physFootprintBytes() ?? 0 }
 
     private static func milliseconds(since start: ContinuousClock.Instant) -> Int {
         Int((ContinuousClock.now - start) / .milliseconds(1))
@@ -63,7 +63,7 @@ final class PlaylistFamilyScaleTests: XCTestCase {
         let sampler = PeakSampler(before)
         let sampling = Task.detached(priority: .high) {
             while !Task.isCancelled {
-                sampler.note(MusicLibrary.residencyFootprintBytes() ?? 0)
+                sampler.note(LibraryTestMemoryMeasurement.physFootprintBytes() ?? 0)
                 try? await Task.sleep(for: .milliseconds(5))
             }
         }
@@ -127,21 +127,12 @@ final class PlaylistFamilyScaleTests: XCTestCase {
         await library.waitForPendingIndex()
 
         if released {
-            library.applySongModelResidencySettings(.init(isEnabled: true, foregroundHold: false, playbackBlocksRelease: true))
-            var outcome = await library.releaseSongModelIfIdle(trigger: "s7c scale")
-            for _ in 0..<120 where outcome == .skipped("catalog shadow verification in flight") {
-                try await Task.sleep(for: .seconds(1))
-                outcome = await library.releaseSongModelIfIdle(trigger: "s7c scale")
-            }
-            guard case .released = outcome else { return XCTFail("not released: \(outcome)") }
-            await library.songModelReleaseDidReclaimMemory()
-            await MusicLibrary.drainDisplacedArraysForMeasurement()
-            for _ in 0..<250 where !library.appliesSmallStateWithoutTheModel { try await Task.sleep(for: .milliseconds(20)) }
+            await library.releaseDatabaseMemoryAndWait()
+            host.reader.rowCache.removeAll()
             XCTAssertTrue(library.appliesSmallStateWithoutTheModel)
         }
         await MusicLibrary.returnFreedMemoryToSystem()
         try await Task.sleep(for: .seconds(1))
-        let statisticsBefore = library.songModelResidencyStatistics
 
         // 1. iCloud 冲突时的合并。
         var remote = try XCTUnwrap(library.allPlaylists.first { $0.id == shared.id })
@@ -212,11 +203,7 @@ final class PlaylistFamilyScaleTests: XCTestCase {
                     + "stillPending=\(stillPending) footprint=\(matchRun.footprint)")
 
         if released {
-            XCTAssertFalse(library.isReady, "released: still out")
             XCTAssertEqual(library.deferredMutationCountForTesting, 0, "released: nothing queued")
-            XCTAssertEqual(library.songModelResidencyStatistics.loads, statisticsBefore.loads, "released: no load")
-            XCTAssertEqual(library.songModelResidencyStatistics.arrayReadsWhileUnloaded, statisticsBefore.arrayReadsWhileUnloaded,
-                           "released: no array read")
         }
         await library.stopCatalogMirror()
     }

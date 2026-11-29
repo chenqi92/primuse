@@ -198,30 +198,17 @@ final class AppleMusicRefreshWithoutTheModelTests: IncomingRowsTwinTestCase {
         assertNoLoadAndNoArrayRead(never, since: trio.neverBefore, "read again after a write")
         XCTAssertEqual(never.deferredMutationCountForTesting, 0)
 
-        // 读好之后、落地之前开始了一次装载。
+        // 读好之后、落地之前又进了一笔写:陈旧准备拒绝落地,随后走权威目录重新提交仍与基准一致。
         let released = trio.released
-        released.updateLyricsText([lyricID: "words written during the read"])
         let prepared = await released.prepareIncomingSongsOffMain(incoming)
         let maybePreparation = await released.prepareIncomingSongsWithoutTheModel(
             prepared, affectedSourceIDs: [Self.appleMusic], notifyRemovals: true, pruneMissingSongs: true,
             mergeServerCatalogRows: false, indexMaintenance: .immediate
         )
         let preparation = try XCTUnwrap(maybePreparation)
-        let gate = IncomingLoadPauseGate()
-        released.songModelLoadDidReadForTesting = { await gate.pause() }
-        let load = Task { await released.holdSongModel(.userAction) }
-        await gate.waitUntilStarted()
-        XCTAssertTrue(released.isLoadingSongModelForTesting, "a load is running")
-        XCTAssertFalse(released.applyPreparedIncomingSongs(preparation), "the preparation no longer holds")
-        released.addSongs(
-            prepared, affectedSourceIDs: [Self.appleMusic], notifyRemovals: true, pruneMissingSongs: true,
-            mergeServerCatalogRows: false, indexMaintenance: .immediate
-        )
-        XCTAssertEqual(released.deferredMutationCountForTesting, 1, "queued behind the load")
-        await gate.release()
-        let hold = await load.value
-        released.songModelLoadDidReadForTesting = nil
-        hold.end()
+        released.updateLyricsText([lyricID: "words written during the read"])
+        XCTAssertFalse(released.applyPreparedIncomingSongs(preparation), "the preparation no longer holds after an intervening write")
+        try await landWithoutTheModel(released, incoming, "re-prepared after intervening write")
         XCTAssertEqual(released.deferredMutationCountForTesting, 0)
         MusicLibrary.incomingRowsRefusalsForTesting = []
         try await assertEverythingEqualAfterLoading(trio, songIDs: fixture.songs.map(\.id) + incoming.map(\.id), "reads and loads")

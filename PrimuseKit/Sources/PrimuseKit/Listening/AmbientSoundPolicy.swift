@@ -70,6 +70,7 @@ public struct AmbientSoundGroup: Identifiable, Equatable, Sendable {
     /// 专辑名或目录名;nil 是认不出专辑也认不出目录的那几条。
     public let title: String?
     /// 组里的声音,按碟号、曲号、标题排好。
+    // crash-pattern: allow song-id-collection-property 环境音页单个专辑或文件夹分组内的环境音曲目 ID
     public let songIDs: [String]
 
     public init(id: String, title: String?, songIDs: [String]) {

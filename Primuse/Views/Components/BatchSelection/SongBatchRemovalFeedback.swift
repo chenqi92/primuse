@@ -131,12 +131,9 @@ extension SourceFileDeletionPolicy.WholeFileWarning {
         }
     }
 
-    /// 曲库里与这些分轨同一文件的歌(确认框里说「有 N 首用这个文件」)。歌曲模型在内存里时同原来从整库数组找;
-    /// 放掉了时按文件问曲库目录(每个文件一次按路径的查询),不拿空数组把数说少。目录也答不了时只算选中的。
+    /// 曲库里与这些分轨同一文件的歌(确认框里说「有 N 首用这个文件」):按文件问曲库目录;目录答不了时只算选中的。
     @MainActor
     static func tracksSharingFiles(of songs: [Song], in library: MusicLibrary) -> [Song] {
-        // crash-pattern: allow legacy-library-api 模型在内存里时同原来;放掉了改问目录
-        if library.isReady { return library.songs }
         guard let catalog = library.catalogHost?.mirror.readableCatalog else { return songs }
         var seen = Set<SourceFileDeletionPolicy.FileKey>()
         var tracks: [Song] = []

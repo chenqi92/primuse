@@ -54,14 +54,6 @@ final class AutomaticUploadStageTimingHarnessTests: XCTestCase {
         try loadedExport.write(to: keptURL, options: .atomic)
         let writeMs = Self.ms(since: started)
         Self.report("📏 dl7 export loaded bytes=\(loadedExport.count) ms=\(loadedMs) keep(write)ms=\(writeMs)")
-        library.applySongModelResidencySettings(.init(isEnabled: true, foregroundHold: false, playbackBlocksRelease: true))
-        var outcome = await library.releaseSongModelIfIdle(trigger: "dl7 harness")
-        for _ in 0..<120 where outcome == .skipped("catalog shadow verification in flight") {
-            try await Task.sleep(for: .seconds(1))
-            outcome = await library.releaseSongModelIfIdle(trigger: "dl7 harness")
-        }
-        guard case .released = outcome else { return XCTFail("not released: \(outcome)") }
-        await library.songModelReleaseDidReclaimMemory()
         await library.releaseDatabaseMemoryAndWait()
         host.reader.rowCache.removeAll()
         started = ContinuousClock.now
@@ -150,7 +142,6 @@ final class AutomaticUploadStageTimingHarnessTests: XCTestCase {
             store.discard()
             Self.report(line)
         }
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0, "no load after the release")
     }
 
     /// 同一份导出只留前 `songs` 首(小状态不动)。
@@ -199,7 +190,6 @@ final class AutomaticUploadStageTimingHarnessTests: XCTestCase {
     }
 
     private func settle() async throws -> Reading {
-        await MusicLibrary.drainDisplacedArraysForMeasurement()
         try await Task.sleep(for: .milliseconds(500))
         await MusicLibrary.returnFreedMemoryToSystem()
         try await Task.sleep(for: .seconds(1))
@@ -209,7 +199,7 @@ final class AutomaticUploadStageTimingHarnessTests: XCTestCase {
     nonisolated private static func reading() -> Reading {
         var statistics = malloc_statistics_t()
         malloc_zone_statistics(nil, &statistics)
-        return Reading(footprint: MusicLibrary.residencyFootprintBytes() ?? 0, malloc: UInt64(statistics.size_in_use))
+        return Reading(footprint: LibraryTestMemoryMeasurement.physFootprintBytes() ?? 0, malloc: UInt64(statistics.size_in_use))
     }
 
     private static func fingerprint(_ data: Data) -> String {

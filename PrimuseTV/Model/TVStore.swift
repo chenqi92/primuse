@@ -414,12 +414,11 @@ final class TVCatalogRows<Source>: @unchecked Sendable {
 struct TVSongMapper: TVLibraryMapper {
     let artistNames: ArtistNameConfiguration
     let sourceTypes: [String: MusicSourceType]
-    /// 改过名的有声章节按书架上的章节标题显示(见 `MusicLibrary.displayTitle(for:)`)。
-    var displayTitles: [String: String] = [:]
+    var displayTitleLookup: (@Sendable (String) -> String?)? = nil
 
     func map(_ s: Song) -> TVSong {
         TVSong(id: s.id, albumID: s.albumID ?? "", coverRef: s.coverArtFileName,
-               title: displayTitles[s.id] ?? s.title,
+               title: displayTitleLookup?(s.id) ?? s.title,
                artist: s.displayArtistName(configuration: artistNames) ?? PMString("ext.tv.unknownArtist"),
                duration: s.duration,
                format: s.codecFormat.displayName, bitrate: s.bitRate ?? 0,
@@ -1960,7 +1959,7 @@ extension TVStore {
 
     var songMapper: TVSongMapper {
         TVSongMapper(artistNames: library.artistNameConfiguration, sourceTypes: sourceTypeByID,
-                     displayTitles: library.spokenWordDisplayTitles)
+                     displayTitleLookup: spokenWordDisplayTitleLookup)
     }
     var albumMapper: TVAlbumMapper { TVAlbumMapper(palettes: artworkPalettes) }
     var normalPlaylists: [TVPlaylist] {
@@ -6369,6 +6368,7 @@ extension TVStore {
         serverSpokenWordStateSongID = nil
         pendingServerSpokenWordResume = nil
         let isSpokenWord = library.spokenWordSongIDs.contains(song.id)
+            || (library.catalogHost?.mirror.readableCatalog.flatMap { try? $0.bookPlacement(songID: song.id) } != nil)
         currentItemIsSpokenWord = isSpokenWord
         spokenWordPositionArmed = false
         pendingSpokenWordResume = nil

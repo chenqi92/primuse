@@ -14,22 +14,20 @@ struct ReleaseDatePage: View {
 
     var body: some View {
         Group {
-            if library.isReady {
-                ReleaseDateLibraryView()
-            } else if let key = catalogKey {
+            if let key = catalogKey {
                 // 「在找」按眼前这份列表的条件算:新条件的列表取好之前先留着上一份,不拿没筛的列表当找的结果。
                 ReleaseDateCatalogPage(
                     model: catalogList.model, isFinding: catalogList.key.map { !$0.find.isEmpty } ?? false,
                     findText: $findText, collapsedDecades: $collapsedDecades
                 )
                 .task(id: key) { updateCatalogList(key) }
+            } else if library.catalogHost == nil, library.isReady {
+                ReleaseDateLibraryView()
             } else {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        // 模型装回来就换成内存那一份;目录列表不再跟着目录变。
-        .onChange(of: library.isReady) { _, ready in if ready { catalogList.reset() } }
     }
 
     /// 目录此刻给得出这一页;读失败的那组条件改走占用(见 `body`)。

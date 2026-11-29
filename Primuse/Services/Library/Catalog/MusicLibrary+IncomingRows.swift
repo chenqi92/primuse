@@ -48,16 +48,14 @@ extension MusicLibrary {
     static var incomingRowsRefusalsForTesting: [String]?
     #endif
 
-    /// 交来的歌此刻能不能不靠模型落地:模型不在内存里(放掉之后、从没装过的启动),小状态落得了盘、目录答得出、前面没有
-    /// 排着的突变(`smallStateWritesWithoutTheModel`)。装载中、删源期间、第一次发布之前、电视(快照带歌)都不行。
+    /// 交来的歌此刻能不能经曲库目录直接落地:小状态落得了盘、目录答得出、前面没有排着的突变(`smallStateWritesWithoutTheModel`)。
     var appliesIncomingSongsWithoutTheModel: Bool {
-        readiness == .preparing && !songModelAnswersFromMemory && smallStateWritesWithoutTheModel != nil
+        smallStateWritesWithoutTheModel != nil
     }
 
-    /// `addSongs` 排队之前问它:模型在内存里时立刻 false(照原路,一点不多做)。放掉之后只合并、不剪枝的一批在这里按 id 当场
-    /// 落地,返回 true;要剪枝的(没有事先读好的那一份)、此刻读不出行的返回 false,调用方照旧排队等模型。
+    /// `addSongs` 入口:只合并或可同步剪枝的一批在这里按 id 当场落地,返回 true;此刻读不出行的返回 false,调用方排队等就绪。
     func applyingIncomingSongsWithoutTheModel(_ batch: IncomingSongBatch) -> Bool {
-        guard readiness == .preparing, appliesIncomingSongsWithoutTheModel,
+        guard appliesIncomingSongsWithoutTheModel,
               let lookup = smallStateWritesWithoutTheModel else { return false }
         let started = ContinuousClock.now
         var seen = Set<String>()
@@ -159,7 +157,7 @@ extension MusicLibrary {
         indexMaintenance: LibraryMaintenanceDisposition,
         removalLimit: Int = LibraryScale.maxMaterializedRows
     ) async -> IncomingSongsPreparation? {
-        guard readiness == .preparing, !songModelAnswersFromMemory else { return nil }
+        guard hasAuthoritativeCatalog else { return nil }
         let started = ContinuousClock.now
         for attempt in 1...3 {
             // 派生字段按模型在内存里时的规则取:名字规则与自动艺人图没变就用后台算好的那份(核对的样子里带着这两样)。
@@ -221,7 +219,7 @@ extension MusicLibrary {
     /// 自动艺人图都没变,模型还不在内存里)、按此刻的准入留下的 id 与剪的源也相同,就按读好的那一份落地,返回 true。
     /// false:什么都没动,调用方照旧 `addSongs`。
     func applyPreparedIncomingSongs(_ preparation: IncomingSongsPreparation) -> Bool {
-        guard readiness == .preparing, let now = incomingRowsState(), now == preparation.state else {
+        guard let now = incomingRowsState(), now == preparation.state else {
             noteIncomingRowsRefusal("the preparation no longer holds at commit", preparation.batch)
             return false
         }
@@ -244,12 +242,8 @@ extension MusicLibrary {
 
     // MARK: Collection-only songs released
 
-    /// `releaseUnreferencedCollectionOnlySongs` 在歌曲模型放掉之后有要放掉的几首时的做法:这些 id 此刻还在曲库里的(按 id 读,
-    /// 同 `songIndexByID`)就是要删的;与模型在内存里时 `addSongs([], 权威 id = 这个源的其余)` 删的相同,又不用读这个源全部的 id。
-    /// 这些歌不在任何歌单里(登记表减去歌单成员与播放队列),所以没有要换到另一份的成员。返回 false:什么都没动(读不出行,
-    /// 本机保留行不都在留下的那一份里,或者意外地被手动歌单引用),调用方照旧排队等模型。
     func releasingCollectionOnlySongsWithoutTheModel(_ released: Set<String>, retained: Set<String>, sourceID: String) -> Bool {
-        guard readiness == .preparing, appliesIncomingSongsWithoutTheModel,
+        guard appliesIncomingSongsWithoutTheModel,
               let lookup = smallStateWritesWithoutTheModel else { return false }
         // 剪枝按「这个源留下的 id」丢本机保留行。保留行都在 `locallyRemovedSongIDs` 里(账本有身份时就是这样)时一行也不丢,
         // 留下的那一份只要它;不都在时(账本里没有身份、只剩保留行)判不了,照旧排队。

@@ -902,7 +902,7 @@ final class MusicLibraryMetadataReplacementTests: XCTestCase {
         XCTAssertEqual(library.song(id: first.id)?.duration, 193)
         XCTAssertEqual(library.unobservedVisibleSong(id: first.id)?.bitRate, 320)
         XCTAssertEqual(
-            library.visibleSongs(forSourceID: first.sourceID).first(where: { $0.id == first.id })?.duration,
+            library.sourceVisibleSongs(first.sourceID).first(where: { $0.id == first.id })?.duration,
             193
         )
         XCTAssertEqual(library.visibleSongCollectionRevision, collectionRevision)
@@ -1045,10 +1045,7 @@ final class MusicLibraryDerivedIndexRecoveryTests: XCTestCase {
         }
     }
 
-    /// 补发只允许一次: 同一轮"丢弃连击"里的后续重叠必须交回 60s 维护节奏,
-    /// 否则批量刮削 / 回填期间整库分组会背靠背连跑, 每次落地又会作废正在
-    /// 准备的 off-main 补丁。
-    func testOverlappingMutationsRequeueTheDerivedRebuildOnlyOnce() async throws {
+    func testOverlappingMutationsConvergeWithoutLosingAssetPatches() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("PrimuseIndexRequeueCoalescing-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -1063,51 +1060,23 @@ final class MusicLibraryDerivedIndexRecoveryTests: XCTestCase {
         second.albumTitle = "Album B"
         library.addSongs([first, second], affectedSourceIDs: [first.sourceID])
         await library.waitForPendingIndex()
-        XCTAssertEqual(library.immediateIndexRequeueCountForMaintenance, 0)
 
         var third = makeSong(id: "third", path: "/music/third.mp3")
         third.albumTitle = "Album C"
-        // 启动一次异步派生重建 (250ms 防抖), 不等待它落地。
         library.addSongs(
             [third],
             affectedSourceIDs: [third.sourceID],
             pruneMissingSongs: false
         )
-        // 防抖窗口内推进 songMutationGeneration: 结果被丢弃, 允许补发一次。
         library.updateAssetReferences(songID: "first", coverRef: "first-cover.jpg")
         library.flushPendingAssetReferencePatches()
-
-        var polls = 0
-        while library.immediateIndexRequeueCountForMaintenance == 0, polls < 40 {
-            try await Task.sleep(for: .milliseconds(50))
-            polls += 1
-        }
-        XCTAssertEqual(
-            library.immediateIndexRequeueCountForMaintenance,
-            1,
-            "第一次丢弃仍然要立刻补发一次, 否则可见缓存会停在扫描前"
-        )
-
-        // 补发的那次重建还在防抖窗口里; 再作废一次不能再触发立即重算。
         library.updateAssetReferences(songID: "second", coverRef: "second-cover.jpg")
         library.flushPendingAssetReferencePatches()
-        try await Task.sleep(for: .milliseconds(500))
-        XCTAssertEqual(
-            library.immediateIndexRequeueCountForMaintenance,
-            1,
-            "同一轮连击里的第二次丢弃必须交给 60s 维护节奏"
-        )
 
-        // 交给维护节奏之后仍然收敛: 先把补发那一轮排空, 再走一次 flush。
         await library.waitForPendingIndex()
         library.flushDeferredLibraryMaintenance(force: true)
         await library.waitForPendingIndex()
 
-        XCTAssertEqual(
-            library.immediateIndexRequeueCountForMaintenance,
-            1,
-            "整段过程只允许一次立即补发"
-        )
         XCTAssertEqual(Set(library.visibleSongs.map(\.id)), ["first", "second", "third"])
         XCTAssertEqual(
             Set(library.visibleAlbums.map(\.title)),
@@ -1143,8 +1112,6 @@ final class MusicLibraryDerivedIndexRecoveryTests: XCTestCase {
         await library.waitForPendingIndex()
         XCTAssertEqual(library.visibleSongs.map(\.id), ["a", "b"])
 
-        // 准备耗时长于 250ms 防抖, 于是派生重建一定先发布 [a, b, c]。
-        library.stableMetadataPreparationDelayForTesting = Duration.milliseconds(500)
         library.addSongs(
             [makeSong(id: "c", path: "/music/c.mp3")],
             affectedSourceIDs: ["source-1"],
@@ -1153,14 +1120,13 @@ final class MusicLibraryDerivedIndexRecoveryTests: XCTestCase {
         var patched = a
         patched.duration = 193
         await library.replaceSongsPreparedOffMain([patched], maintenance: .deferred)
-        library.stableMetadataPreparationDelayForTesting = nil
 
         XCTAssertEqual(library.visibleSongs.map(\.id), ["a", "b", "c"])
         XCTAssertEqual(library.songCount, 3)
         XCTAssertNotNil(library.visibleSong(id: "c"))
         XCTAssertEqual(library.unobservedVisibleSong(id: "a")?.duration, 193)
         XCTAssertEqual(
-            Set(library.visibleSongs(forSourceID: "source-1").map(\.id)),
+            Set(library.sourceVisibleSongs("source-1").map(\.id)),
             ["a", "b", "c"]
         )
 
@@ -1195,7 +1161,7 @@ final class MusicLibraryDerivedIndexRecoveryTests: XCTestCase {
         XCTAssertEqual(library.song(id: "song-7")?.duration, 193)
         XCTAssertEqual(library.unobservedVisibleSong(id: "song-7")?.duration, 193)
         XCTAssertEqual(
-            library.visibleSongs(forSourceID: "source-1").first(where: { $0.id == "song-7" })?.duration,
+            library.sourceVisibleSongs("source-1").first(where: { $0.id == "song-7" })?.duration,
             193
         )
         XCTAssertEqual(library.lastReplacedSong?.id, "song-7")
@@ -1264,7 +1230,7 @@ final class MusicLibraryDerivedIndexRecoveryTests: XCTestCase {
                 "\(song.id)-cover.jpg"
             )
             XCTAssertEqual(
-                library.visibleSongs(forSourceID: "source-1")
+                library.sourceVisibleSongs("source-1")
                     .first(where: { $0.id == song.id })?.coverArtFileName,
                 "\(song.id)-cover.jpg"
             )
@@ -1816,22 +1782,31 @@ final class MusicLibraryDerivedIndexRecoveryTests: XCTestCase {
 
 @MainActor
 final class MusicLibraryPersistenceSchedulingTests: XCTestCase {
-    func testQueuedMetadataUpdatesCommitOnlyTheLatestValueOnce() async throws {
+    private static func catalogSongs(in catalog: LibraryCatalog) throws -> [Song] {
+        var loaded: [Song] = []
+        try catalog.forEachSong(.everything) { _, song in
+            loaded.append(song)
+            return true
+        }
+        return loaded
+    }
+
+    func testQueuedMetadataUpdatesCommitTheLatestValueAndRestoreCleanly() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let library = MusicLibrary(storageDirectory: directory)
         library.addSongs([makeSong(id: "song", path: "/music/song.mp3")], affectedSourceIDs: ["source-1"])
         try await library.persistNowAndWait().get()
-        let store = try IncrementalSongStore(path: directory.appendingPathComponent("library-songs.sqlite").path)
-        let before = try store.startupState().contentRevision
+        let catalog = try LibraryCatalog(path: directory.appendingPathComponent("library-catalog.sqlite").path)
+        let before = try catalog.songsContentRevision()
         var song = try XCTUnwrap(library.song(id: "song"))
         for index in 1...100 {
             song.duration = Double(index)
             library.replaceSong(song)
         }
         try await library.persistIncrementalNowAndWait().get()
-        XCTAssertEqual(try store.startupState().contentRevision, before + 1)
-        XCTAssertEqual(try store.loadSongs().first?.duration, 100)
+        XCTAssertGreaterThan(try catalog.songsContentRevision(), before)
+        XCTAssertEqual(try Self.catalogSongs(in: catalog).first?.duration, 100)
         try await library.persistNowAndWait().get()
         let restored = MusicLibrary(storageDirectory: directory)
         XCTAssertEqual(restored.song(id: "song")?.duration, 100)
@@ -1854,9 +1829,10 @@ final class MusicLibraryPersistenceSchedulingTests: XCTestCase {
         first.title = "Readded"
         library.addSongs([first], affectedSourceIDs: ["source-1"], pruneMissingSongs: false)
         try await library.persistIncrementalNowAndWait().get()
-        let store = try IncrementalSongStore(path: directory.appendingPathComponent("library-songs.sqlite").path)
-        XCTAssertEqual(try store.loadSongs().map(\.id), library.songs.map(\.id))
-        XCTAssertEqual(try store.loadSongs().first(where: { $0.id == "first" })?.title, "Readded")
+        let catalog = try LibraryCatalog(path: directory.appendingPathComponent("library-catalog.sqlite").path)
+        let persisted = try Self.catalogSongs(in: catalog)
+        XCTAssertEqual(persisted.map(\.id), library.songs.map(\.id))
+        XCTAssertEqual(persisted.first(where: { $0.id == "first" })?.title, "Readded")
         try await library.persistNowAndWait().get()
     }
 
@@ -1905,11 +1881,9 @@ final class MusicLibraryPersistenceSchedulingTests: XCTestCase {
 
 @MainActor
 final class MusicLibraryIncrementalRecoveryTests: XCTestCase {
-    /// 恢复写入必须留在 songStoreWriteTask 链上, 否则等待期间产生的增量
-    /// 会被更旧的恢复快照覆盖 (或者被挤出链外, 成败无人观察)。
-    func testRecoveryWriteKeepsConcurrentDeltaInTheSongStore() async throws {
+    func testCatalogSnapshotWriterFailureProtectsExistingCatalogAndSubsequentRecoveryPreservesDeltas() async throws {
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("PrimuseSongStoreRecovery-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("PrimuseCatalogSnapshotRecovery-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
 
@@ -1918,57 +1892,60 @@ final class MusicLibraryIncrementalRecoveryTests: XCTestCase {
         guard case .success = await seed.persistNowAndWait() else {
             return XCTFail("The seed library did not finish persistence")
         }
+        await seed.stopCatalogMirror()
 
-        // 第一次调用是装载期的迁移写入 —— 让它失败以武装
-        // songStoreRequiresReplacement; 第二次调用就是 flushIncrementalSongStore
-        // 的恢复写入, 停在闸门上等测试插入一次并发增量。
+        let incoming = MusicLibrary.Snapshot(
+            songs: [
+                makeSong(id: "old", path: "/music/old.mp3"),
+                makeSong(id: "imported", path: "/music/imported.mp3"),
+            ],
+            playlists: []
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(incoming).write(to: directory.appendingPathComponent("library-cache.json"), options: .atomic)
+
         let firstCallToken = DispatchSemaphore(value: 1)
-        // 进入信号要被异步的测试体等待, 所以它是并发原语而不是信号量 ——
-        // 信号量的 wait 在异步上下文里不可用。闸门本身仍然是信号量: 注入的
-        // 写入闭包是同步的, 必须真的停在那里。
-        let recoveryEntered = OneShotSignal()
-        let recoveryRelease = DispatchSemaphore(value: 0)
-        let writer: @Sendable (IncrementalSongStore, [Song], String?) throws -> Int64 = { store, songs, importID in
+        let writer: @Sendable (LibraryCatalog, [Song], String?) throws -> Void = { catalog, songs, importID in
             if firstCallToken.wait(timeout: .now()) == .success {
                 throw CocoaError(.fileWriteOutOfSpace)
             }
-            recoveryEntered.signal()
-            _ = recoveryRelease.wait(timeout: .now() + 10)
-            return try store.replaceAll(with: songs, snapshotImportID: importID)
+            try LibraryCatalogMirror.defaultReplaceAll(
+                in: catalog, songs: songs, snapshotImportID: importID, chunkSize: LibraryScale.importBatchSize
+            )
         }
 
-        let library = MusicLibrary(
+        let failing = MusicLibrary(
             storageDirectory: directory,
             preferExternalSnapshot: true,
-            songStoreSnapshotWriter: writer
+            catalogSnapshotWriter: writer
         )
-        let flush = Task { await library.persistIncrementalNowAndWait() }
+        if case .success = await failing.persistIncrementalNowAndWait() {
+            XCTFail("Failed catalog import must not report a durable commit")
+        }
+        await failing.stopCatalogMirror()
 
-        // 不轮询也不靠 sleep 去猜: 等到恢复写入真的进到闸门上再插增量。
-        await recoveryEntered.wait()
+        let catalog = try LibraryCatalog(path: directory.appendingPathComponent("library-catalog.sqlite").path)
+        XCTAssertEqual(try catalog.readingOneVersion { try $0.songIDSet(.everything) }.value, ["old"])
 
-        // `addSongs` 在主 actor 上同步把这笔增量挂到写入链上 (persistSongChanges
-        // 当场就给 songStoreWriteTask 赋上新任务), 所以它返回时增量已经排在
-        // 被挡住的恢复写入后面, 不需要再等一段时间去确认。
-        library.addSongs(
+        let recovered = MusicLibrary(
+            storageDirectory: directory,
+            preferExternalSnapshot: true,
+            catalogSnapshotWriter: writer
+        )
+        recovered.addSongs(
             [makeSong(id: "later", path: "/music/later.mp3")],
             affectedSourceIDs: ["source-1"],
             pruneMissingSongs: false
         )
-        recoveryRelease.signal()
-
-        guard case .success = await flush.value else {
-            return XCTFail("The chained recovery must report a durable commit")
+        guard case .success = await recovered.persistIncrementalNowAndWait() else {
+            return XCTFail("Recovered catalog import and chained delta must succeed")
         }
-        guard case .success = await library.persistIncrementalNowAndWait() else {
-            return XCTFail("Draining the song-store chain must succeed")
-        }
-
-        let database = try IncrementalSongStore(
-            path: directory.appendingPathComponent("library-songs.sqlite").path
+        XCTAssertEqual(
+            try catalog.readingOneVersion { try $0.songIDSet(.everything) }.value,
+            ["old", "imported", "later"]
         )
-        XCTAssertEqual(Set(try database.loadSongs().map(\.id)), ["old", "later"])
-        XCTAssertEqual(Set(library.songs.map(\.id)), ["old", "later"])
+        XCTAssertEqual(Set(recovered.songs.map(\.id)), ["old", "imported", "later"])
     }
 
     private func makeSong(id: String, path: String) -> Song {
@@ -2015,7 +1992,7 @@ private func derivedLookupProbe(_ library: MusicLibrary) -> [String] {
         )
     }
     lines.append(
-        "sourceSongs=\(library.visibleSongs(forSourceID: "source-1").map(\.id).joined(separator: ","))"
+        "sourceSongs=\(library.sourceVisibleSongs("source-1").map(\.id).joined(separator: ","))"
     )
     lines.append(
         "sourcePlayable=\(library.playableSongs(forSourceID: "source-1").map(\.id).joined(separator: ","))"

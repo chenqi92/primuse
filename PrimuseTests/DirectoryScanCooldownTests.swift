@@ -363,14 +363,6 @@ final class DirectoryScanCooldownTests: XCTestCase {
         var completions: [SourceScanLifecycleCompletion] = []
         scan.successfulSourceScanHandler = { _, completion in completions.append(completion) }
         defer { scan.cancelAllActiveScans() }
-        // P3 步骤 6c:每一轮扫描整个跑完之前都占着歌曲模型(模型在内存里,立刻拿到)。
-        MusicLibrary.songModelHoldRequestsForTesting = []
-        defer { MusicLibrary.songModelHoldRequestsForTesting = nil }
-        func scanHolds() -> [MusicLibrary.SongModelHoldReason] {
-            (MusicLibrary.songModelHoldRequestsForTesting ?? [])
-                .filter { $0.library == ObjectIdentifier(library) }
-                .map(\.reason)
-        }
         func run() async throws {
             XCTAssertTrue(scan.scanSource(source, sourceManager: manager, library: library,
                 sourceStore: store, requestsContinuedProcessing: false))
@@ -384,9 +376,6 @@ final class DirectoryScanCooldownTests: XCTestCase {
         }
         try await run()
         XCTAssertEqual(library.songs.count, 2)
-        // 扫描本身一份;扫描之后的收尾(歌手图、文件夹歌单)排上时再占一份,同样记成 `.scan`。
-        XCTAssertEqual(scanHolds().first, .scan, "a scan holds the song model while it runs")
-        XCTAssertTrue(scanHolds().allSatisfy { $0 == .scan }, "\(scanHolds())")
         let tagged = library.songs.map { song -> Song in
             var song = song
             song.duration = 180
@@ -946,6 +935,8 @@ final class CueTrackLocalRemovalTests: XCTestCase {
         XCTAssertEqual(preview?.map(\.id), [first.id])
         let prepared = await MusicLibrary.prepareStartup(storageDirectory: root, sourceIdentityPrefixes: ["nas": "account"])
         preparing.publish(prepared)
+        await preparing.whenUsable()
+        await preparing.waitForCatalogMirror()
         XCTAssertEqual(preparing.songs.map(\.id), [first.id])
         XCTAssertEqual(preparing.locallyRemovedEntries().map(\.id), [second.id])
         try preparing.restoreSongsRemovedFromThisDevice([second.id])

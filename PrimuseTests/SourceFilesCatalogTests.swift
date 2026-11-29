@@ -108,19 +108,16 @@ final class SourceFilesCatalogTests: LibraryReadyCatalogFixture {
         }
         let loaded = try await SourceFolderActionHold.run(library) { try underMusic() }
         XCTAssertGreaterThan(loaded.count, 5)
-        MusicLibrary.songModelHoldRequestsForTesting = []
-        defer { MusicLibrary.songModelHoldRequestsForTesting = nil }
         let before = try await releaseForReal(library)
         let ran = try await SourceFolderActionHold.run(library) { try underMusic() }
-        XCTAssertEqual(ran, loaded, "the operation read from the catalog without loading the model")
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, before.loads)
-        XCTAssertEqual(songModelHolds(of: library), [])
+        XCTAssertEqual(ran, loaded, "the operation read from the catalog")
+        assertNoLoadAndNoArrayRead(library, since: before, "folder action from catalog")
     }
 
     func testSourceFilePageAfterALaunchThatDidNotLoadTheSongModel() async throws {
         let unloaded = try await launchWithoutTheSongModel("source-files-unloaded")
         let expected = try await loadedPicture(unloaded.source)
-        let stats = unloaded.library.songModelResidencyStatistics
+        let stats = TwinBaseline()
         try await assertFromTheCatalog(unloaded.library, expected, "unloaded launch")
         assertNoLoadAndNoArrayRead(unloaded.library, since: stats, "unloaded launch")
     }

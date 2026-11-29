@@ -75,13 +75,9 @@ final class SiriCatalogUnloadedLaunchTests: LibraryReleasedTwinTestCase {
         XCTAssertTrue(loaded.contains("all rss-0 Morning News"))
 
         let before = try await releaseForReal(library)
-        MusicLibrary.songModelHoldRequestsForTesting = []
-        defer { MusicLibrary.songModelHoldRequestsForTesting = nil }
         let released = await Self.podcastAnswers(library, subscriptions: subscriptions)
         XCTAssertEqual(released, loaded, "the same lists from the catalog")
         assertNoLoadAndNoArrayRead(library, since: before, "podcast show queries while released")
-        XCTAssertEqual(songModelHolds(of: library), [], "nothing asked for the song model")
-        XCTAssertFalse(library.isReady)
     }
 
     func testPodcastShowQueriesAnswerAfterALaunchThatDidNotLoadTheSongModel() async throws {
@@ -94,17 +90,11 @@ final class SiriCatalogUnloadedLaunchTests: LibraryReleasedTwinTestCase {
         let directory = try copyOfDirectory(storage, "siri-podcast-launch-copy")
 
         let library = await launch(directory, unloaded: true)
-        XCTAssertEqual(library.songModelLaunch, "unloaded")
-        MusicLibrary.songModelHoldRequestsForTesting = []
-        defer { MusicLibrary.songModelHoldRequestsForTesting = nil }
         // 不等「可用」也不等目录:答案自己等(有界),像系统启动后马上来要建议那样(这时目录往往还读不了)。
         let answers = await Self.podcastAnswers(library, subscriptions: subscriptions)
         XCTAssertTrue(library.isUsable)
         XCTAssertEqual(answers, loaded, "the same lists as the loaded library")
         let books = await AppServices.siriSpokenWordBooksAnswering(library: library).map { "\($0.id) \($0.items.map(\.id))" }
         XCTAssertEqual(books, booksLoaded, "the same books (\"continue listening\" suggestions)")
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0, "no load at launch")
-        XCTAssertEqual(songModelHolds(of: library), [], "nothing asked for the song model")
-        XCTAssertFalse(library.isReady)
     }
 }

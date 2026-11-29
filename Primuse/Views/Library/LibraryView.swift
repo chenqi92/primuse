@@ -783,7 +783,7 @@ struct LibraryView: View {
     /// 入口此刻按真的数画(6c 单元 4 U3):模型在内存里,或者模型放掉了而曲库目录的计数读到了。
     /// 第一次发布之前(还没装过)照旧画启动时存下的那份。
     private var hubIsLive: Bool {
-        library.isReady || (library.isUsable && catalogHubCounts != nil)
+        (library.isUsable && catalogHubCounts != nil) || (library.catalogHost == nil && library.isReady)
     }
 
     /// 模型放掉时入口上各分类的数,从曲库目录的计数来;答不了的为 nil(显示存下的数或「—」)。
@@ -1268,20 +1268,19 @@ struct LibraryView: View {
             }
         }
         .task(id: HubRefreshKey(scope: hubScope, ready: library.isReady, live: hubIsLive, revision: previewRevision)) {
-            if library.isReady {
+            if !hubIsLive {
+                await restoreHubPreview()
+            }
+            if hubIsLive, !Task.isCancelled, let tiles = await LibraryHubReleased.tileSongs(library: library),
+               !Task.isCancelled {
+                releasedTileSongs = tiles
+            }
+            if hubIsLive, !Task.isCancelled {
                 await refreshArtworkPreviews(for: previewRevision)
                 if !Task.isCancelled, artworkPreviewSelection.revision == previewRevision {
                     startupPreview = nil
                     startupCoverSongs = [:]
                 }
-            } else {
-                // 封面照旧用存下的那份;模型放掉了时 MV、有声书、环境音入口的小封面从曲库目录读(6c)。
-                await restoreHubPreview()
-                if hubIsLive, !Task.isCancelled, let tiles = await LibraryHubReleased.tileSongs(library: library),
-                   !Task.isCancelled {
-                    releasedTileSongs = tiles
-                }
-                if hubIsLive, !Task.isCancelled { await refreshArtworkPreviews(for: previewRevision) }
             }
         }
         .serverCatalogPullToRefresh(alsoRefresh: {
@@ -2162,8 +2161,8 @@ struct LibraryView: View {
 
     private func categoryCountText(_ section: LibrarySection) -> String {
         func count(_ live: @autoclosure () -> Int, unitKey: String.LocalizationValue) -> String {
-            if library.isReady { return countText(live(), unitKey: unitKey) }
             if hubIsLive, let released = releasedCount(section) { return countText(released, unitKey: unitKey) }
+            if library.catalogHost == nil, library.isReady { return countText(live(), unitKey: unitKey) }
             guard let cached = currentStartupPreview?.counts[section.rawValue] else { return "—" }
             return countText(cached, unitKey: unitKey)
         }
@@ -2184,12 +2183,10 @@ struct LibraryView: View {
         case .spokenWord:
             // 有声书按书和章节计,不是「几首歌曲」。带内嵌章节的文件按章节数算,其余一个文件一章。
             let totals: (books: Int, chapters: Int)
-            // 书与章节的数放掉模型时照旧留着(19a)。
-            if library.isReady {
-                totals = (library.spokenWordBookCount, library.spokenWordChapterCount)
-            } else if hubIsLive, let counts = catalogHubCounts {
-                // 6c U3b: 放掉之后(连从没装过模型的启动)从曲库目录数本数、章数。
+            if hubIsLive, let counts = catalogHubCounts {
                 totals = (counts.spokenWordBooks, counts.spokenWordChapters)
+            } else if library.catalogHost == nil, library.isReady {
+                totals = (library.spokenWordBookCount, library.spokenWordChapterCount)
             } else if let cached = currentStartupPreview, let books = cached.counts[section.rawValue] {
                 totals = (books, cached.chapters)
             } else { return "—" }
@@ -2208,9 +2205,7 @@ struct LibraryView: View {
         case .radio:
             return countText(radioStationsStore.stations.count, unitKey: "radio_stations_count")
         case .podcasts:
-            // 本机播客的节目数放掉模型时是空的:从曲库目录数(6c)。
-            let localShows = library.isReady ? library.localPodcastShowCount
-                : catalogHubCounts?.podcastShows ?? library.localPodcastShowCount
+            let localShows = catalogHubCounts?.podcastShows ?? library.localPodcastShowCount
             return countText(PodcastStore.shared.shows.count + localShows, unitKey: "podcast_shows_count")
         case .ambient:
             return count(ambientCount, unitKey: "ambient_sounds_count")

@@ -32,15 +32,7 @@ final class LibraryExportMemoryHarnessTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(200))
         }
         XCTAssertTrue(host.revisions.isReadable && host.mirror.releaseCategoriesComplete, "the catalog settled")
-        let songCount = library.songs.count
-        library.applySongModelResidencySettings(.init(isEnabled: true, foregroundHold: false, playbackBlocksRelease: true))
-        var outcome = await library.releaseSongModelIfIdle(trigger: "dl3 export harness")
-        for _ in 0..<120 where outcome == .skipped("catalog shadow verification in flight") {
-            try await Task.sleep(for: .seconds(1))
-            outcome = await library.releaseSongModelIfIdle(trigger: "dl3 export harness")
-        }
-        guard case .released = outcome else { return XCTFail("not released: \(outcome)") }
-        await library.songModelReleaseDidReclaimMemory()
+        let songCount = (try? host.mirror.caughtUpCatalog?.songCount(.everything)) ?? 0
         await library.releaseDatabaseMemoryAndWait()
         host.reader.rowCache.removeAll()
         _ = try await settle()
@@ -79,7 +71,6 @@ final class LibraryExportMemoryHarnessTests: XCTestCase {
             Self.report(line)
         }
         XCTAssertEqual(fingerprints["file-backed (DL3)"], fingerprints["in memory (before DL3)"], "the same bytes")
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0, "no load")
         await library.stopCatalogMirror()
     }
 
@@ -157,21 +148,12 @@ final class LibraryExportMemoryHarnessTests: XCTestCase {
             }
         }
 
-        // 装着模型:导出来自内存里的歌。
         do {
             guard case .snapshot(let loadedExport) = await library.portableSnapshotIncludingSongs(byteLimit: 2 << 30) else {
                 return XCTFail("the loaded export")
             }
             try await runLegs("loaded", loadedExport)
         }
-        library.applySongModelResidencySettings(.init(isEnabled: true, foregroundHold: false, playbackBlocksRelease: true))
-        var outcome = await library.releaseSongModelIfIdle(trigger: "dl4 preparation harness")
-        for _ in 0..<120 where outcome == .skipped("catalog shadow verification in flight") {
-            try await Task.sleep(for: .seconds(1))
-            outcome = await library.releaseSongModelIfIdle(trigger: "dl4 preparation harness")
-        }
-        guard case .released = outcome else { return XCTFail("not released: \(outcome)") }
-        await library.songModelReleaseDidReclaimMemory()
         await library.releaseDatabaseMemoryAndWait()
         host.reader.rowCache.removeAll()
         guard case .snapshot(let releasedExport) = await library.portableSnapshotIncludingSongs(byteLimit: 2 << 30) else {
@@ -193,7 +175,6 @@ final class LibraryExportMemoryHarnessTests: XCTestCase {
             try await findTheResidue(releasedExport)
             try await measureTheReceivingSide(releasedExport)
         }
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0, "no load after the release")
         await library.stopCatalogMirror()
     }
 
@@ -440,7 +421,6 @@ final class LibraryExportMemoryHarnessTests: XCTestCase {
     }
 
     private func settle() async throws -> Reading {
-        await MusicLibrary.drainDisplacedArraysForMeasurement()
         try await Task.sleep(for: .milliseconds(500))
         await MusicLibrary.returnFreedMemoryToSystem()
         try await Task.sleep(for: .seconds(1))
@@ -450,7 +430,7 @@ final class LibraryExportMemoryHarnessTests: XCTestCase {
     nonisolated private static func reading() -> Reading {
         var statistics = malloc_statistics_t()
         malloc_zone_statistics(nil, &statistics)
-        return Reading(footprint: MusicLibrary.residencyFootprintBytes() ?? 0, malloc: UInt64(statistics.size_in_use))
+        return Reading(footprint: LibraryTestMemoryMeasurement.physFootprintBytes() ?? 0, malloc: UInt64(statistics.size_in_use))
     }
 
     private static func fingerprint(_ data: Data) -> Data {

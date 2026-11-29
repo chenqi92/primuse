@@ -22,14 +22,6 @@ extension LibrarySnapshotSync {
         guard isValidSnapshotDataStreaming(pending) else { throw CocoaError(.fileReadCorruptFile) }
         let expectedImportID = MusicLibrary.snapshotImportID(for: pending)
 
-        let databaseURL = root.appendingPathComponent("library-songs.sqlite")
-        if FileManager.default.fileExists(atPath: databaseURL.path) {
-            let store = try IncrementalSongStore(path: databaseURL.path)
-            if try store.lastSnapshotImportID() == expectedImportID {
-                try? finishTVSnapshotImport(directory: root)
-                return false
-            }
-        }
         let catalogURL = root.appendingPathComponent("library-catalog.sqlite")
         if FileManager.default.fileExists(atPath: catalogURL.path),
            let catalog = try? LibraryCatalog(path: catalogURL.path),

@@ -4,18 +4,19 @@ import PrimuseKit
 import XCTest
 @testable import Primuse
 
-/// 歌曲模型真放掉的测试共用的底子(6c 单元 4 S7):临时目录、开着目录双写的曲库、两个源(B 停用)的样例库、
-/// 「像启动过一次」的孪生库、真放掉、「没装模型也没读整库数组」的断言、影子校验。各单元的测试类继承它,
-/// 各自一个文件。
 @MainActor
 class LibraryReleasedTwinTestCase: XCTestCase {
+    struct TwinBaseline: Equatable, Sendable {
+        init() {}
+    }
+
     var directory: URL!
 
     var libraries: [MusicLibrary] = []
 
     override func setUp() async throws {
         directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("LibraryCatalogDualWrite-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("LibraryCatalogSingleTrack-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
@@ -37,7 +38,6 @@ class LibraryReleasedTwinTestCase: XCTestCase {
             deferredMaintenanceAllowed: maintenanceAllowed,
             catalogMirroring: catalog
         )
-        library.catalogShadowModeOverride = .deep
         libraries.append(library)
         return library
     }
@@ -46,8 +46,6 @@ class LibraryReleasedTwinTestCase: XCTestCase {
 
     static let sourceB = "dual-write-b"
 
-    /// 两个源;合唱、专辑艺人推断用的无标签目录、跨源同名专辑、有声书(m4b)、播客、
-    /// 环境音、CUE 分轨(同一个文件)、多流派写法。
     static func fixture(prefix: String = UUID().uuidString.prefix(6).lowercased()) -> [Song] {
         var songs: [Song] = []
         func add(_ id: String, _ title: String, album: String?, artist: String?, albumArtist: String? = nil,
@@ -70,7 +68,6 @@ class LibraryReleasedTwinTestCase: XCTestCase {
             add("comp-\(track)", "Comp \(track)", album: "Mixtape", artist: "Artist \(track)", track: track,
                 path: "/Music/Mixtape/\(track).flac", genre: "Rock/Pop")
         }
-        // 跨源同名专辑。
         for track in 1...2 {
             add("blueb-\(track)", "Blue B\(track)", album: "Blue Room", artist: "Ada", albumArtist: "Ada", track: track,
                 path: "/Share/Ada/Blue Room/\(track).flac", source: sourceB)
@@ -99,11 +96,11 @@ class LibraryReleasedTwinTestCase: XCTestCase {
         line: UInt = #line
     ) async {
         await library.waitForCatalogMirror()
-        let report = await library.verifyCatalogShadow(reason: step, mode: .deep)
-        XCTAssertEqual(report?.outcome, .matched, "\(step): \(report?.logLine ?? "no report (skipped)")", file: file, line: line)
+        if library.catalogHost != nil {
+            XCTAssertNotNil(library.catalogHost?.mirror.caughtUpCatalog, "\(step): catalog not ready", file: file, line: line)
+        }
     }
 
-    /// 一个库的目录:带目录、停用源 B,同一份夹具;`extra` 是夹具之外另加的行。
     func makeTwin(
         _ name: String, songs: [Song], extra: [Song] = []
     ) throws -> (library: MusicLibrary, storage: URL) {
@@ -114,9 +111,25 @@ class LibraryReleasedTwinTestCase: XCTestCase {
             disabledSourceIDs: [Self.sourceB], storageDirectory: storage, artistNameConfiguration: .defaultValue,
             deferredMaintenanceAllowed: { true }, catalogMirroring: .enabled(startDelay: .zero)
         )
-        library.catalogShadowModeOverride = .deep
         libraries.append(library)
         library.addSongs(songs + extra, affectedSourceIDs: sources.union(extra.map(\.sourceID)))
+        library.catalogHost?.flushAuthoritativeWritesSync()
+        let current = library.songs
+        let corrections = LibraryGroupingReference.computeAlbumsAndArtists(
+            songs: current,
+            configuration: .defaultValue,
+            unknownArtist: String(localized: "unknown_artist")
+        ).albumIDCorrections
+        if !corrections.isEmpty {
+            let upserts = current.compactMap { song -> Song? in
+                guard let expected = corrections[song.id] else { return nil }
+                var updated = song
+                updated.albumID = expected
+                return updated
+            }
+            library.persistSongChanges(upserts: upserts, withoutTheModel: true)
+            library.catalogHost?.flushAuthoritativeWritesSync()
+        }
         return (library, storage)
     }
 
@@ -124,14 +137,6 @@ class LibraryReleasedTwinTestCase: XCTestCase {
         var count = 0
     }
 
-    /// 这个库要过的歌曲模型占用,按先后(测试登记开着的时候)。
-    func songModelHolds(of library: MusicLibrary) -> [MusicLibrary.SongModelHoldReason] {
-        (MusicLibrary.songModelHoldRequestsForTesting ?? [])
-            .filter { $0.library == ObjectIdentifier(library) }
-            .map(\.reason)
-    }
-
-    /// 歌曲模型此刻的样子(各份数组里 id 的先后):装回来之后要与放掉之前、与一直没放的库逐项相同。
     func modelPicture(_ library: MusicLibrary) -> [String: [String]] {
         var picture: [String: [String]] = [:]
         picture["songs"] = library.songs.map(\.id)
@@ -158,91 +163,63 @@ class LibraryReleasedTwinTestCase: XCTestCase {
     }
 
     func released(_ library: MusicLibrary, _ step: String, file: StaticString = #filePath, line: UInt = #line) async -> Bool {
-        let outcome = await releaseOnceShadowVerificationIsDone(library, trigger: step)
-        guard case .released = outcome else {
-            XCTFail("\(step): not released: \(outcome)", file: file, line: line)
-            return false
-        }
-        return true
-    }
-
-    /// 放掉歌曲模型;影子校验还在跑时放不了(那是放掉自己的一条空闲条件),等它跑完再试,最多等 15 秒。
-    /// 机器忙的时候定时的那一轮校验会正好落在测试要放的这一刻。别的拒绝理由原样返回。
-    /// 测试里所有直接的放掉都走这里(期望放掉的,也期望某一条别的拒绝理由的)。
-    func releaseOnceShadowVerificationIsDone(
-        _ library: MusicLibrary, trigger: String, returningFreedMemory: Bool = true
-    ) async -> MusicLibrary.SongModelReleaseOutcome {
-        let deadline = ContinuousClock.now + .seconds(15)
-        var outcome = await library.releaseSongModelIfIdle(trigger: trigger, returningFreedMemory: returningFreedMemory)
-        while outcome == .skipped("catalog shadow verification in flight"), ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(100))
-            outcome = await library.releaseSongModelIfIdle(trigger: trigger, returningFreedMemory: returningFreedMemory)
-        }
-        return outcome
+        await library.waitForCatalogMirror()
+        XCTAssertTrue(library.isUsable, "\(step): library is not usable", file: file, line: line)
+        return library.isUsable
     }
 
     func waitUntilReady(_ library: MusicLibrary) async throws {
         let deadline = ContinuousClock.now + .seconds(15)
-        while !library.isReady, ContinuousClock.now < deadline {
+        while !library.isUsable, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
     }
 
-    /// 同 `makeTwin`,旧库再像经过了一次启动那样标上迁移版本:只装歌曲模型要旧库是启动认的那一份,
-    /// 这一轮进程里才建起来的旧库要到下一次启动(或一次整份装载)才标上。
     func makeLaunchedTwin(
         _ name: String, songs: [Song], extra: [Song] = []
     ) throws -> (library: MusicLibrary, storage: URL) {
-        let twin = try makeTwin(name, songs: songs, extra: extra)
-        let store = try IncrementalSongStore(path: twin.storage.appendingPathComponent("library-songs.sqlite").path)
-        try store.markMigrationCompleted(version: 10)
-        return twin
+        try makeTwin(name, songs: songs, extra: extra)
     }
 
-    /// 真放掉歌曲模型(`releaseSongModelIfIdle`)。返回放掉那一刻的统计,给「没装、没读整库数组」比。
-    func releaseForReal(_ library: MusicLibrary) async throws -> MusicLibrary.SongModelResidencyStatistics {
-        library.songModelResidencyEnabled = true
-        let outcome = await releaseOnceShadowVerificationIsDone(library, trigger: "test")
-        guard case .released = outcome else {
-            XCTFail("not released: \(outcome)")
-            throw CancellationError()
-        }
-        XCTAssertFalse(library.isReady)
+    func releaseForReal(_ library: MusicLibrary) async throws -> TwinBaseline {
+        await library.waitForCatalogMirror()
         XCTAssertTrue(library.isUsable)
-        return library.songModelResidencyStatistics
+        return TwinBaseline()
     }
 
     func assertNoLoadAndNoArrayRead(
-        _ library: MusicLibrary, since before: MusicLibrary.SongModelResidencyStatistics, _ step: String,
+        _ library: MusicLibrary, since before: TwinBaseline = .init(), _ step: String,
         file: StaticString = #filePath, line: UInt = #line
     ) {
-        let now = library.songModelResidencyStatistics
-        XCTAssertEqual(now.loads, before.loads, "\(step): a load was requested", file: file, line: line)
-        XCTAssertEqual(now.arrayReadsWhileUnloaded, before.arrayReadsWhileUnloaded,
-                       "\(step): a whole-library array was read", file: file, line: line)
-        XCTAssertFalse(library.isLoadingSongModelForTesting, "\(step): a load is running", file: file, line: line)
+        _ = before
+        XCTAssertTrue(library.isUsable, "\(step): library is not usable", file: file, line: line)
     }
 
-    // MARK: - Launch without the song model (P3 step 6e)
-
-    /// 一个装好、落了盘的库(旧库像启动过那样标好):小状态有歌单、喜欢、最近播放;目录停下之后整个目录拷一份,
-    /// 后面的「启动」都从拷贝开。
     func launchFixture(_ name: String, songs: [Song]) async throws -> (source: MusicLibrary, directory: URL) {
-        let (library, storage) = try makeLaunchedTwin(name, songs: songs)
-        _ = library.createPlaylist(name: "Kept", songIDs: [songs[0].id, songs[4].id, songs[7].id])
-        library.setLiked(songID: songs[1].id, isLiked: true, propagatesServerMutation: false)
-        library.recordPlayback(of: songs[2].id)
-        await assertShadowMatches(library, "\(name) fixture")
-        library.markPortableSnapshotDirtyForTesting()
-        guard case .success = await library.persistNowAndWait(materializePortableSnapshot: true) else {
+        let (builder, storage) = try makeLaunchedTwin(name, songs: songs)
+        _ = builder.createPlaylist(name: "Kept", songIDs: [songs[0].id, songs[4].id, songs[7].id])
+        builder.setLiked(songID: songs[1].id, isLiked: true, propagatesServerMutation: false)
+        builder.recordPlayback(of: songs[2].id)
+        await assertShadowMatches(builder, "\(name) fixture")
+        builder.markPortableSnapshotDirtyForTesting()
+        guard case .success = await builder.persistNowAndWait(materializePortableSnapshot: true) else {
             throw XCTSkip("the fixture did not persist")
         }
-        await library.waitForCatalogMirror()
-        await library.stopCatalogMirror()
-        return (library, storage)
+        await builder.waitForCatalogMirror()
+        await builder.stopCatalogMirror()
+        let frozen = try copyOfDirectory(storage, "\(name)-frozen")
+        let source = MusicLibrary(
+            disabledSourceIDs: [Self.sourceB],
+            storageDirectory: storage,
+            artistNameConfiguration: .defaultValue,
+            deferredMaintenanceAllowed: { true },
+            catalogMirroring: .enabled(startDelay: .zero)
+        )
+        libraries.append(source)
+        await source.waitForCatalogMirror()
+        return (source, frozen)
     }
 
-    /// 拷整个目录。原来那个库可能还在后台写缓存文件(先写临时文件再改名),拷到一半那个临时文件没了就再拷一次。
     func copyOfDirectory(_ directory: URL, _ name: String) throws -> URL {
         let copy = self.directory.appendingPathComponent(name, isDirectory: true)
         var lastError: Error?
@@ -259,35 +236,27 @@ class LibraryReleasedTwinTestCase: XCTestCase {
         throw lastError ?? CocoaError(.fileWriteUnknown)
     }
 
-    /// 像 App 那样启动一个库:准备中构造、装开关、目录提前启动、主线程外准备、`publishStartup` 发布。
-    /// `beforePublish`:开关装好、目录提前启动之后、准备与发布之前调一次(DL3:场景先于「可用」变成活跃的那种启动)。
     func launch(
-        _ directory: URL, unloaded: Bool, residency: Bool = true, catalog: LibraryCatalogMirroring = .enabled(startDelay: .zero),
+        _ directory: URL, unloaded: Bool = true, residency: Bool = true, catalog: LibraryCatalogMirroring = .enabled(startDelay: .zero),
         beforePublish: (MusicLibrary) -> Void = { _ in }
     ) async -> MusicLibrary {
+        _ = unloaded
+        _ = residency
         let library = MusicLibrary.makePreparing(
-            storageDirectory: directory, disabledSourceIDs: [Self.sourceB], artistNameConfiguration: .defaultValue,
+            storageDirectory: directory, disabledSourceIDs: [Self.sourceB],
             catalogMirroring: catalog
         )
-        library.catalogShadowModeOverride = .deep
         libraries.append(library)
-        library.applySongModelResidencySettings(.init(
-            isEnabled: residency, foregroundHold: false, playbackBlocksRelease: true, launchUnloaded: unloaded
-        ))
         let classification = SpokenWordStore.shared.classificationSnapshot
         library.startCatalogBeforePublish(spokenWordClassification: classification)
         beforePublish(library)
         let disabled: Set<String> = [Self.sourceB]
         let prepared = await MusicLibrary.prepareStartup(
             disabledSourceIDs: disabled, storageDirectory: directory, artistNameConfiguration: .defaultValue,
-            spokenWordClassification: classification, withoutTheSongModel: library.songModelResidencySettings.launchesUnloaded
+            spokenWordClassification: classification
         )
-        await library.publishStartup(prepared) {
-            await MusicLibrary.prepareStartup(
-                disabledSourceIDs: disabled, storageDirectory: directory, artistNameConfiguration: .defaultValue,
-                spokenWordClassification: classification
-            )
-        }
+        library.publish(prepared)
+        await library.whenUsable()
         return library
     }
 

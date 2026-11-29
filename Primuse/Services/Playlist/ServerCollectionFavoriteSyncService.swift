@@ -394,8 +394,6 @@ final class ServerCollectionFavoriteSyncService {
             plog("💗 server collection favorites: the catalog lookup failed: \(error)")
             return nil
         }
-        // 读的这一会儿模型装回来了:目录那一半答不了,交给调用方(它会看到模型在内存里,走内存那条路)。
-        guard !library.isReady else { return nil }
         var answers: [String: Song?] = [:]
         for entry in entries {
             let ids = (entry.kind == .album ? candidates.albums : candidates.artists)[entry.id] ?? []

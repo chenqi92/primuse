@@ -25,7 +25,7 @@ struct LibraryCatalogSongIdentity: Sendable, Hashable {
 /// 形状 3:资料库页、侧栏、首页要的各类计数,一次读完。
 struct LibraryCatalogCounts: Sendable, Equatable {
     var songs = 0
-    var visibleSongs = 0
+    var visibleSongCount = 0
     var music = 0
     var playableMusic = 0
     var spokenWord = 0
@@ -195,7 +195,7 @@ final class LibraryCatalogReader: Sendable {
         try await read { catalog in
             var counts = LibraryCatalogCounts()
             counts.songs = try catalog.songCount(.everything)
-            counts.visibleSongs = try catalog.songCount(.visible)
+            counts.visibleSongCount = try catalog.songCount(.visible)
             counts.music = try catalog.songCount(.visibleMusic)
             counts.playableMusic = try catalog.songCount(LibrarySongScope(kinds: [.music], playableOnly: true))
             counts.spokenWord = try catalog.songCount(LibrarySongScope(kinds: [.spokenWord, .podcast]))

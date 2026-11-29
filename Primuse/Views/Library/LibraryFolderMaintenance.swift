@@ -31,7 +31,10 @@ extension LibraryFolderMaintenanceModel {
     }
 
     func rereadTags(songIDs: [String], sourceID: String, backfill: MetadataBackfillService, library: MusicLibrary) {
-        guard library.isReady else { return rereadTagsFromCatalog(songIDs: songIDs, sourceID: sourceID, backfill: backfill, library: library) }
+        if library.catalogHost != nil {
+            rereadTagsFromCatalog(songIDs: songIDs, sourceID: sourceID, backfill: backfill, library: library)
+            return
+        }
         let readable = songIDs.filter { backfill.canRereadTags(songID: $0, expectedSourceID: sourceID) }
         guard rereadTask == nil, !readable.isEmpty else { return }
         isRereading = true
@@ -46,14 +49,13 @@ extension LibraryFolderMaintenanceModel {
         }
     }
 
-    /// 只看前几首判断能不能读。模型在内存里照原来当场问(`asksLoaded`,即 `canRereadTags(songID:expectedSourceID:)`);
-    /// 放掉了时先答「不能」(菜单里先不出现这一项),在后台取好歌、照 `readable`(`canRereadTags(for:)`)判断好再答 ——
+    /// 只看前几首判断能不能读:在后台取好歌、照 `readable`(`canRereadTags(for:)`)判断好再答 ——
     /// 不在菜单每次求值时逐首读目录。
     func canReread(
         _ ids: ArraySlice<String>, sourceID: String, library: MusicLibrary,
         asksLoaded: (String) -> Bool, readable: @escaping @MainActor (Song) -> Bool
     ) -> Bool {
-        if library.isReady { return ids.contains(where: asksLoaded) }
+        if library.catalogHost == nil, library.isReady { return ids.contains(where: asksLoaded) }
         let asked = Array(ids)
         if let rereadProbe, rereadProbe.ids == asked, rereadProbe.sourceID == sourceID { return rereadProbe.answer }
         if probingIDs != asked + [sourceID] {

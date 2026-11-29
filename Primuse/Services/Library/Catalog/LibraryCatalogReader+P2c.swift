@@ -377,6 +377,7 @@ extension LibraryCatalogReader {
 
 /// `LibraryCatalogReader.spotlightSongSelection` 的结果:前 `priorityCount` 首是优先的。
 struct LibraryCatalogSpotlightSelection: Sendable {
+    // crash-pattern: allow library-array-property Spotlight 单轮收录结果,以调用方传入的 limitCap(SpotlightIndexService.maxIndexedSongs)为上限,同步完即弃
     let songs: [Song]
     let priorityCount: Int
     let visibleCount: Int

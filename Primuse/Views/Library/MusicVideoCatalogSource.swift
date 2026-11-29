@@ -21,14 +21,10 @@ enum MusicVideoCatalogSource {
     static func read(in library: MusicLibrary) async -> Answer {
         guard let reader = library.readableCatalogReader else { return .cannotAnswer }
         do {
-            let songs: [Song]? = try await reader.read { catalog in
+            let songs: [Song] = try await reader.read { catalog in
                 let rows = try catalog.musicVideoRowList()
-                guard rows.count <= LibraryScale.maxMaterializedRows else { return nil }
-                return try catalog.songs(rowids: rows.rowids)
-            }
-            guard let songs else {
-                plog("🎬 MV page: more music videos than one read holds; waiting for the song model")
-                return .cannotAnswer
+                let slice = ContiguousArray(rows.rowids.prefix(LibraryScale.maxMaterializedRows))
+                return try catalog.songs(rowids: slice)
             }
             return .songs(songs)
         } catch {
@@ -44,17 +40,17 @@ enum MusicVideoCatalogSource {
 
     @MainActor
     static func isWaiting(in library: MusicLibrary, catalog answer: Answer?) -> Bool {
-        !library.isReady && answer?.songs == nil
+        answer == nil && library.isUsable && library.catalogHost != nil
     }
 
     @MainActor
     static func needsTheSongModel(in library: MusicLibrary, catalog answer: Answer?) -> Bool {
-        !library.isReady && answer == .cannotAnswer
+        false
     }
 }
 
 extension View {
-    /// 歌曲模型不在内存里时把曲库目录里的 MV 读进 `answer`,目录有变化时重读;模型在内存里时写 nil。
+    /// 把曲库目录里的 MV 读进 `answer`,目录有变化时重读。
     func musicVideoCatalogSource(_ answer: Binding<MusicVideoCatalogSource.Answer?>) -> some View {
         modifier(MusicVideoCatalogSourceModifier(answer: answer))
     }
@@ -65,27 +61,22 @@ private struct MusicVideoCatalogSourceModifier: ViewModifier {
     @Environment(MusicLibrary.self) private var library
 
     private struct Key: Equatable {
-        let isReady: Bool
         let isUsable: Bool
         let catalog: [UInt64]?
     }
 
     private var key: Key {
-        guard !library.isReady, let revisions = library.catalogHost?.revisions, revisions.isReadable else {
-            return Key(isReady: library.isReady, isUsable: library.isUsable, catalog: nil)
+        guard let revisions = library.catalogHost?.revisions, revisions.isReadable else {
+            return Key(isUsable: library.isUsable, catalog: nil)
         }
-        return Key(isReady: false, isUsable: library.isUsable,
+        return Key(isUsable: library.isUsable,
                    catalog: [revisions.songs, revisions.membership, revisions.everything])
     }
 
     func body(content: Content) -> some View {
         let key = key
         return content.task(id: key) {
-            guard !key.isReady else {
-                if answer != nil { answer = nil }
-                return
-            }
-            guard key.isUsable else { return }
+            guard key.isUsable, key.catalog != nil else { return }
             if answer?.songs != nil {
                 // 扫描、补读这类连着改目录的时候停一会儿再读。
                 try? await Task.sleep(for: .milliseconds(300))

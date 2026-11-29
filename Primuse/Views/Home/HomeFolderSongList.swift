@@ -45,13 +45,12 @@ extension HomeFolderSongList {
     static func key(
         nodeID: LibraryFolderNodeID?, order: HomeFolderSongOrder, model: HomeDiscoveryModel, library: MusicLibrary
     ) -> Key {
-        let released = !library.isReady
-        return Key(
+        Key(
             nodeID: nodeID,
             order: order,
             index: model.index.map(ObjectIdentifier.init),
-            revision: released ? nil : model.revision,
-            catalogToken: released ? nodeID.flatMap { library.catalogHost?.revisions.token(forSourceID: $0.sourceID) } : nil
+            revision: nil,
+            catalogToken: nodeID.flatMap { library.catalogHost?.revisions.token(forSourceID: $0.sourceID) }
         )
     }
 
@@ -65,17 +64,15 @@ extension HomeFolderSongList {
         nodeID != nil && pendingNodeID == nodeID && self.nodeID != nodeID
     }
 
-    /// 第 `position` 行(从 0 起)那首。模型不在内存里时取按页物化的那一份:这一页还没到时是 nil(这一行先不画,
-    /// 已排期取那一页,到了重画);模型在内存里时照旧按 id 从内存取(`observed`:只让窗口里的行跟着替换重画,Mac 用)。
+    /// 第 `position` 行(从 0 起)那首:取按页物化的那一份,这一页还没到时是 nil。
     func song(at position: Int, id: String, library: MusicLibrary, observed: Bool = false) -> Song? {
         if let rows {
-            if let song = rows.item(at: position), song.id == id { return song }
-            guard library.isReady else { return nil }
+            return rows.item(at: position).flatMap { $0.id == id ? $0 : nil }
         }
         return observed ? library.visibleSong(id: id) : library.unobservedVisibleSong(id: id)
     }
 
-    /// 排这个文件夹的歌并发布。答不了(目录读不了又等不到模型,或任务取消)时保留原样。
+    /// 排这个文件夹的歌并发布。答不了(目录读不了或任务取消)时保留原样。
     func refresh(_ key: Key, model: HomeDiscoveryModel, library: MusicLibrary) async {
         guard let nodeID = key.nodeID, let index = model.index else {
             publish(key, nodeID: key.nodeID, ids: [], rows: nil)
@@ -85,8 +82,7 @@ extension HomeFolderSongList {
             // 同一个文件夹、同一种顺序,只是这个源在目录里有改动:攒一攒再排(扫描、补全时一秒能写好几次)。
             do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
         }
-        // 只在模型不在内存里时转圈(读目录、或要等模型装回来);在内存里排很快,照原来不转。
-        if self.nodeID != nodeID, !library.isReady { pendingNodeID = nodeID }
+        if self.nodeID != nodeID { pendingNodeID = nodeID }
         guard let answer = await HomeFolderSongs.ordered(
             in: nodeID, scope: .displayed, index: index, order: key.order,
             spokenWordSongIDs: model.spokenWordSongIDs, library: library, wait: .page

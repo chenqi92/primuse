@@ -18,9 +18,6 @@ enum LibraryHubPins {
         store: FavoriteCollectionStore = .shared
     ) -> [LibraryPinReference]? {
         let references = store.references(library: library)
-        if library.isReady {
-            return references.filter { exists($0, library: library, playlists: playlists, folderIndex: folderIndex) == true }
-        }
         guard library.isUsable, store.answersAlbumsAndArtists(library: library) else { return nil }
         var shown: [LibraryPinReference] = []
         for pin in references {
@@ -30,24 +27,23 @@ enum LibraryHubPins {
         return shown
     }
 
-    /// 这一项此刻在不在资料库里;nil:模型不在内存里而此刻答不了。
+    /// 这一项此刻在不在资料库里;nil:目录此刻答不了。
     static func exists(
         _ pin: LibraryPinReference, library: MusicLibrary, playlists: [Playlist], folderIndex: LibraryFolderIndex?
     ) -> Bool? {
         switch pin.kind {
         case .album, .artist:
-            // 模型不在内存里时按 id 的读由目录答;目录此刻答不了(落后、正在整份替换)时按 id 读到的 nil 不是「不在」。
-            guard library.isReady || library.catalogHost?.songLookup() != nil else { return nil }
+            guard library.catalogHost?.songLookup() != nil || library.catalogHost == nil else { return nil }
             return pin.kind == .album
                 ? library.visibleAlbum(id: pin.itemID) != nil
                 : library.favoriteArtist(id: pin.itemID) != nil
         case .playlist:
             return pin.itemID == MusicLibrary.likedSongsPlaylistID || playlists.contains { $0.id == pin.itemID }
         case .folder:
-            guard let folderIndex else { return library.isReady ? false : nil }
+            guard let folderIndex else { return library.catalogHost == nil ? false : nil }
             return pin.folderNodeID.flatMap { folderIndex.node(withID: $0) } != nil
         case .book:
-            if library.isReady { return library.spokenWordBookIDs.values.contains(pin.itemID) }
+            if library.catalogHost == nil { return library.spokenWordBookIDs.values.contains(pin.itemID) }
             return FavoriteBookCatalog.shared.contains(id: pin.itemID, library: library)
         }
     }

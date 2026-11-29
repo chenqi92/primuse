@@ -125,7 +125,7 @@ final class ArtistCatalogPagesTests: LibraryReadyCatalogFixture {
 
     func testArtistPagesAfterALaunchThatDidNotLoadTheSongModel() async throws {
         let unloaded = try await launchWithoutTheSongModel("artist-unloaded")
-        let stats = unloaded.library.songModelResidencyStatistics
+        let stats = TwinBaseline()
         let expected = try expected(unloaded.source, name: "unloaded")
         try await assertCatalogPages(unloaded.library, expected, "unloaded launch")
         assertNoLoadAndNoArrayRead(unloaded.library, since: stats, "unloaded launch")

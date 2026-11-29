@@ -77,14 +77,11 @@ final class CatalogAuthoritativeWriteTests: XCTestCase {
 
         let library = track(MusicLibrary(
             storageDirectory: dir,
-            artistNameConfiguration: .defaultValue,
-            startsUnloaded: true
+            artistNameConfiguration: .defaultValue
         ))
 
         XCTAssertEqual(library.upgradeMigrationState, .ready)
         XCTAssertTrue(library.isUsable)
-        XCTAssertFalse(library.isReady)
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
         XCTAssertFalse(fm.fileExists(atPath: dir.appendingPathComponent("library-songs.sqlite").path))
 
         // Family 1: addSongs (non-pruning + synchronous pruneMissingSongs: true)
@@ -109,7 +106,6 @@ final class CatalogAuthoritativeWriteTests: XCTestCase {
         library.addSongs([a2, a3], affectedSourceIDs: ["source-a"], notifyRemovals: true, pruneMissingSongs: true)
         XCTAssertNil(library.song(id: "a-1"))
         XCTAssertEqual(library.songIDs(forPlaylist: playlist.id), ["b-twin", "a-2"])
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
 
         // Family 2: replaceSong + regrouping replaceSongs
         var editedA2 = try XCTUnwrap(library.storedSong(id: "a-2"))
@@ -124,14 +120,12 @@ final class CatalogAuthoritativeWriteTests: XCTestCase {
         regroupedA3.artistName = "Ada"
         library.replaceSongs([regroupedA3])
         XCTAssertEqual(library.visibleSong(id: "a-3")?.albumTitle, "Afterglow")
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
 
         // Family 3: deleteSongs
         let deletedCounts = library.deleteSongs([regroupedA3])
         XCTAssertEqual(deletedCounts["source-a"], 1)
         XCTAssertNil(library.song(id: "a-3"))
         XCTAssertNil(library.visibleSong(id: "a-3"))
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
 
         // Family 4: remapSongIDs
         library.setLiked(songID: "a-2", isLiked: true, propagatesServerMutation: false)
@@ -140,19 +134,16 @@ final class CatalogAuthoritativeWriteTests: XCTestCase {
         XCTAssertEqual(library.song(id: "a-2-renamed")?.albumTitle, "Afterglow")
         XCTAssertTrue(library.isLiked(songID: "a-2-renamed"))
         XCTAssertEqual(library.songIDs(forPlaylist: playlist.id), ["b-twin", "a-2-renamed"])
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
 
         // Family 5: updateLyricsText
         library.updateLyricsText(["a-2-renamed": "[00:01.00] First line"])
         XCTAssertEqual(library.song(id: "a-2-renamed")?.lyricsText, "[00:01.00] First line")
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
 
         // Family 6: updateAssetReferences
         library.updateAssetReferences(songID: "a-2-renamed", coverRef: "cover-v2.jpg", lyricsRef: "lyric-v2.lrc")
         library.flushPendingAssetReferencePatches()
         XCTAssertEqual(library.song(id: "a-2-renamed")?.coverArtFileName, "cover-v2.jpg")
         XCTAssertEqual(library.song(id: "a-2-renamed")?.lyricsFileName, "lyric-v2.lrc")
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
 
         // Family 7: updateAutomaticArtistArtworkCatalogOffMain
         func syncItem(_ path: String, parent: String, directory: Bool = false, songIDs: [String] = []) -> SourceSyncIndexedItem {
@@ -175,7 +166,6 @@ final class CatalogAuthoritativeWriteTests: XCTestCase {
         )
         await library.updateAutomaticArtistArtworkCatalogOffMain(artworkCatalog)
         XCTAssertNotNil(library.song(id: "a-2-renamed")?.artistArtworkFileName)
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
 
         // Family 8: removeSongsForSource
         final class RemovedSink: @unchecked Sendable {
@@ -198,7 +188,6 @@ final class CatalogAuthoritativeWriteTests: XCTestCase {
         XCTAssertNil(library.song(id: "b-twin"))
         XCTAssertNil(library.song(id: "b-extra"))
         XCTAssertEqual(removedSink.last, ["b-twin", "b-extra"])
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
 
         // Family 9: updateArtistNameConfiguration & updateAlbumArtistFolders
         let duo = Self.makeSong(
@@ -213,7 +202,6 @@ final class CatalogAuthoritativeWriteTests: XCTestCase {
         await library.waitForCatalogMirror()
         XCTAssertNotNil(library.visibleArtist(named: "Kai"))
         XCTAssertNotNil(library.visibleArtist(named: "Rin"))
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
 
         // Assert zero retired files created on disk
         _ = await library.persistNowAndWait(materializePortableSnapshot: true)
@@ -231,14 +219,12 @@ final class CatalogAuthoritativeWriteTests: XCTestCase {
         }
         await library.stopCatalogMirror()
 
-        // Reopen in unloaded mode and verify full durable persistence in library-catalog.sqlite
+        // Reopen and verify full durable persistence in library-catalog.sqlite
         let reopened = track(MusicLibrary(
             storageDirectory: dir,
-            artistNameConfiguration: splitConfig,
-            startsUnloaded: true
+            artistNameConfiguration: splitConfig
         ))
         XCTAssertTrue(reopened.isUsable)
-        XCTAssertFalse(reopened.isReady)
         XCTAssertEqual(reopened.song(id: "a-2-renamed")?.lyricsText, "[00:01.00] First line")
         XCTAssertEqual(reopened.song(id: "a-2-renamed")?.coverArtFileName, "cover-v2.jpg")
         XCTAssertNotNil(reopened.song(id: "a-2-renamed")?.artistArtworkFileName)
@@ -338,8 +324,6 @@ final class CatalogAuthoritativeWriteTests: XCTestCase {
         await resumed.waitForCatalogMirror()
         XCTAssertEqual(resumed.upgradeMigrationState, .ready)
         XCTAssertTrue(resumed.isUsable)
-        XCTAssertFalse(resumed.isReady)
-        XCTAssertEqual(resumed.songModelResidencyStatistics.loads, 0)
         XCTAssertEqual(resumed.catalogHost?.mirror.statistics.lastImportStartedAt, 1_000)
         XCTAssertEqual(resumed.song(id: songs[4_499].id)?.title, "Track 4499")
 
@@ -359,8 +343,7 @@ final class CatalogAuthoritativeWriteTests: XCTestCase {
         CatalogUpgradeLaunchSession.overrideIDForTesting = "upgrade-session-2"
         let nextLaunch = track(MusicLibrary(
             storageDirectory: legacyDir,
-            artistNameConfiguration: .defaultValue,
-            startsUnloaded: true
+            artistNameConfiguration: .defaultValue
         ))
         XCTAssertEqual(nextLaunch.upgradeMigrationState, .ready)
         await nextLaunch.waitForCatalogMirror()
@@ -437,7 +420,6 @@ final class CatalogAuthoritativeWriteTests: XCTestCase {
         }
         XCTAssertTrue(MusicLibrary.snapshotKeepsSongsSeparately(try Data(contentsOf: snapshotURL)))
         XCTAssertEqual(library.upgradeMigrationState, .ready)
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
 
         let countsModel = try XCTUnwrap(LibraryCountsModel.shared(for: library))
         await countsModel.refreshNow()

@@ -30,8 +30,7 @@ final class CatalogViewsAndAppShellCleanupTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let library = MusicLibrary(
             storageDirectory: dir,
-            artistNameConfiguration: .defaultValue,
-            startsUnloaded: true
+            artistNameConfiguration: .defaultValue
         )
         libraries.append(library)
         return library
@@ -106,7 +105,6 @@ final class CatalogViewsAndAppShellCleanupTests: XCTestCase {
 
     func testCatalogSurfaceCountsSearchSupportAndBoundedCollectionsWithoutSongModel() async throws {
         let library = try makeCatalogOnlyLibrary(named: "surface-counts")
-        XCTAssertFalse(library.isReady)
         XCTAssertTrue(library.isUsable)
 
         let s1 = Self.makeSong(
@@ -176,7 +174,7 @@ final class CatalogViewsAndAppShellCleanupTests: XCTestCase {
                 .songs(in: library).map(\.id),
             ["s-2", "s-3"]
         )
-        XCTAssertFalse(library.isReady)
+        XCTAssertTrue(library.isReady)
     }
 
     func testSidecarDeletionAndCarPlayProjectionUseCatalogOnly() async throws {
@@ -244,7 +242,7 @@ final class CatalogViewsAndAppShellCleanupTests: XCTestCase {
         XCTAssertTrue(projected.recent.map(\.id).contains("ded-1"))
         #endif
 
-        XCTAssertFalse(library.isReady)
+        XCTAssertTrue(library.isReady)
     }
 }
 #endif

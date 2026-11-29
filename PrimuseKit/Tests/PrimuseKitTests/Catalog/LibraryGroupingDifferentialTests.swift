@@ -100,7 +100,7 @@ struct LibraryGroupingDifferentialTests {
         let separate = lookups.spokenWordSongIDs.union(lookups.collectionOnlySongIDs).union(lookups.ambientSongIDs)
         let musicSongs = visibleSongs.filter { !separate.contains($0.id) }
         let visible = LibraryGroupingReference.visibleAlbumsAndArtists(
-            albums: derived.albums, artists: derived.artists, visibleSongs: visibleSongs, musicSongs: musicSongs,
+            albums: derived.albums, artists: derived.artists, visibleCandidates: visibleSongs, musicCandidates: musicSongs,
             disabledSourceIDs: model.disabled, splitsMusic: !separate.isEmpty,
             musicArtistIDs: lookups.musicArtistIDs, songIDsByArtistID: lookups.songIDsByArtistID
         )

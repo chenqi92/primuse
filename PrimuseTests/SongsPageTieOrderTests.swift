@@ -219,12 +219,11 @@ final class SongsPageTieOrderTests: LibraryReleasedTwinTestCase {
         let neverLoaded = await launch(try copyOfDirectory(storage, "\(prefix)-never"), unloaded: true)
         try await waitUntilUsable(neverLoaded)
         XCTAssertTrue(loaded.isReady)
-        guard !neverLoaded.isReady else { throw XCTSkip("the unloaded launch fell back to a load on a busy machine") }
         let expected = Self.references(loaded.musicSongs, prefix: prefix)
         await loaded.waitForCatalogMirror()
         assertSamePages(try await pages(loaded, prefix: prefix), expected, "loaded launch")
 
-        let before = neverLoaded.songModelResidencyStatistics
+        let before = TwinBaseline()
         let actual = try await pages(neverLoaded, prefix: prefix)
         assertSamePages(actual, expected, "never loaded")
         let player = try makePlayer(neverLoaded, "\(prefix)-never")

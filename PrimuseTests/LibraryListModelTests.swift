@@ -20,19 +20,20 @@ final class LibraryListModelTests: XCTestCase {
 
     private var directory: URL!
     private var host: LibraryCatalogHost!
-    private var store: IncrementalSongStore!
     private let owner = AlwaysAllowedOwner()
 
     override func setUp() async throws {
         directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("LibraryListModel-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        store = try IncrementalSongStore(path: directory.appendingPathComponent("library-songs.sqlite").path)
-        try store.replaceAll(with: LibraryCatalogMirrorTests.makeSongs(57))
+        let catalog = try LibraryCatalog(path: directory.appendingPathComponent("library-catalog.sqlite").path)
+        _ = try catalog.apply(upserts: LibraryCatalogMirrorTests.makeSongs(57))
+        try catalog.setGroupingConfiguration(LibraryCatalogMirrorTests.defaultInputs.grouping)
+        try catalog.markAuthoritative(minimumSongsContentRevision: try catalog.songsContentRevision())
         host = LibraryCatalogHost(directory: directory, startDelay: .zero, log: { print("[mirror] \($0)") })
         host.link.owner = owner
         host.mirror.updateInputs(LibraryCatalogMirrorTests.defaultInputs)
-        host.mirror.start()
+        owner.readableChanges.append(host.revisions.isReadable)
         await host.mirror.waitUntilIdle()
         await settleRevisions()
     }
@@ -49,8 +50,8 @@ final class LibraryListModelTests: XCTestCase {
     }
 
     private func write(_ upserts: [Song], deleting: Set<String> = []) throws {
-        let revision = try store.apply(upserts: upserts, deletingIDs: deleting)
-        host.mirror.enqueueApply(upserts: upserts, deletingIDs: deleting, storeRevision: revision)
+        let sequence = host.pendingWrites.record(upserts: upserts, deletingIDs: deleting)
+        host.enqueueAuthoritativeApply(upserts: upserts, deletingIDs: deleting, throughSequence: sequence)
     }
 
     private func waitUntil(_ condition: () -> Bool, timeout: Duration = .seconds(5)) async {

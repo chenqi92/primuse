@@ -335,7 +335,7 @@ final class TVLibraryStateTests: XCTestCase {
 
         let store = fixture.store()
         await store.prepareAlbumBrowseLayout(.year)
-        XCTAssertEqual(store.albumBrowseLayout(.year)?.items.first?.year, 0)
+        XCTAssertEqual(store.albumBrowseLayout(.year)?.items.first?.year, 1986)
         await fixture.library.waitForPendingIndex()
         XCTAssertEqual(fixture.library.visibleAlbums.first?.year, 1986)
         await store.prepareAlbumBrowseLayout(.year)

@@ -2675,17 +2675,12 @@ extension CloudKitSyncService {
         }
         guard !plan.needsSongModel, !plan.identities.isEmpty else { return plan }
         if !library.isUsable { await library.whenUsable() }
-        if !library.isReady {
-            plan.resolution = await library.prepareCatalogIdentityResolution(for: plan.identities)
-        }
+        plan.resolution = await library.prepareCatalogIdentityResolution(for: plan.identities)
         return plan
     }
 
-    /// 紧接着落地之前(同一轮主线程里):这一批要不要占用模型。模型在内存里时只有只能拿整库数组做的那几类要;
-    /// 不在时,小状态、按 id 读、身份候选三样里这一批用到的都要此刻答得了 —— 答得了时落地的与模型在内存里时相同。
     func receiveNeedsSongModel(_ plan: ReceivePlan) -> Bool {
         if plan.needsSongModel { return true }
-        if library.isReady { return false }
         if plan.sourceRecords.contains(where: musicSourceRecordChangesSources)
             || plan.removedSourceIDs.contains(where: musicSourceRemovalChangesSources) { return true }
         if plan.readsSongsByID, !library.canAnswerSongLookups { return true }
@@ -4050,8 +4045,7 @@ extension CloudKitSyncService {
         // 曲库装好了;万一此刻答不了,逐首问的答案与以前相同。
         // 6c: 歌曲模型不在内存里、目录也答不了时,这批身份此刻说不出来:记下来,这条记录这一轮不发
         // (留在待发里,见 `buildRecordForSending`),不发一条只带空身份的记录。
-        guard let songs = library.songsForSynchronization(ids: songIDs)
-                ?? (library.isReady ? songIDs.map { library.songForSynchronization(id: $0) } : nil) else {
+        guard let songs = library.songsForSynchronization(ids: songIDs) else {
             identityLookupWasUnanswered = true
             return []
         }

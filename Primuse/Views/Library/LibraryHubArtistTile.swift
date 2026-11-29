@@ -21,7 +21,7 @@ enum LibraryHubArtistTile {
         _ library: MusicLibrary, modeRawValue: String, hidingSingleOnly: Bool
     ) -> (albumArtists: Bool, fullReleaseChoices: FullReleaseAlbumArtistMemo.Choices?) {
         let albumArtists = ArtistBrowseMode.resolved(modeRawValue) == .albumArtists
-        guard !library.isReady, albumArtists, hidingSingleOnly,
+        guard albumArtists, hidingSingleOnly,
               library.catalogHost?.releaseCategoriesComplete == true else { return (albumArtists, nil) }
         return (albumArtists, FullReleaseAlbumArtistMemo.Choices(.shared))
     }

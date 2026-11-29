@@ -29,7 +29,7 @@ final class IncomingRowsScaleTests: XCTestCase {
 
     private static func megabytes(_ bytes: UInt64) -> String { String(format: "%.1f", Double(bytes) / 1_048_576) }
 
-    private static func footprint() -> UInt64 { MusicLibrary.residencyFootprintBytes() ?? 0 }
+    private static func footprint() -> UInt64 { LibraryTestMemoryMeasurement.physFootprintBytes() ?? 0 }
 
     private static func distribution(_ samples: [Double]) -> String {
         guard !samples.isEmpty else { return "n=0" }
@@ -98,33 +98,22 @@ final class IncomingRowsScaleTests: XCTestCase {
         await library.waitForCatalogMirror()
         let host = try XCTUnwrap(library.catalogHost)
         for _ in 0..<3_000 where !host.mirror.releaseCategoriesComplete { try await Task.sleep(for: .milliseconds(20)) }
-        let startingSongs = library.songs.count
+        let startingSongs = (try? host.mirror.caughtUpCatalog?.songCount(.everything)) ?? 0
         if released {
-            library.applySongModelResidencySettings(.init(isEnabled: true, foregroundHold: false, playbackBlocksRelease: true))
-            var outcome = await library.releaseSongModelIfIdle(trigger: "s7a scale")
-            for _ in 0..<120 where outcome == .skipped("catalog shadow verification in flight") {
-                try await Task.sleep(for: .seconds(1))
-                outcome = await library.releaseSongModelIfIdle(trigger: "s7a scale")
-            }
-            guard case .released = outcome else { return XCTFail("not released: \(outcome)") }
-            await library.songModelReleaseDidReclaimMemory()
+            await library.releaseDatabaseMemoryAndWait()
+            host.reader.rowCache.removeAll()
         }
-        // 歌单成员与最近播放的整遍核对单独量一次(模型不在时按 id 问目录;核对过之后各次提交就跳过它),第一次提交的时间
-        // 才看得出别的开销。
         let cleanupStarted = ContinuousClock.now
         library.cleanPlaylistAndHistoryEntriesForTesting()
         let cleanupMs = Self.milliseconds(since: cleanupStarted)
-        // 放掉的数组由回收队列在后台释放:等它放完再量,不然「之前」里还算着装着的模型,第一次提交也会碰上它的释放。
-        await MusicLibrary.drainDisplacedArraysForMeasurement()
         try await Task.sleep(for: .milliseconds(500))
         await MusicLibrary.returnFreedMemoryToSystem()
         try await Task.sleep(for: .seconds(1))
-        let statisticsBefore = library.songModelResidencyStatistics
         let before = Self.footprint()
         let sampler = PeakSampler(before)
         let sampling = Task.detached(priority: .high) {
             while !Task.isCancelled {
-                sampler.note(MusicLibrary.residencyFootprintBytes() ?? 0)
+                sampler.note(LibraryTestMemoryMeasurement.physFootprintBytes() ?? 0)
                 try? await Task.sleep(for: .milliseconds(5))
             }
         }
@@ -153,11 +142,7 @@ final class IncomingRowsScaleTests: XCTestCase {
         let counts = library.songCountsBySourceID()
         XCTAssertEqual(counts[Self.scanSource], Self.flushCount * Self.flushSize, "\(leg): every scanned song landed")
         if released {
-            XCTAssertFalse(library.isReady, "released: still out")
             XCTAssertEqual(library.deferredMutationCountForTesting, 0, "released: nothing queued")
-            XCTAssertEqual(library.songModelResidencyStatistics.loads, statisticsBefore.loads, "released: no load")
-            XCTAssertEqual(library.songModelResidencyStatistics.arrayReadsWhileUnloaded, statisticsBefore.arrayReadsWhileUnloaded,
-                           "released: no array read")
         }
         let slowest = mainActorMs.indices.max { mainActorMs[$0] < mainActorMs[$1] } ?? 0
         Self.report("📏 S7a scale scan leg=\(leg) library=\(startingSongs) flushes=\(Self.flushCount)x\(Self.flushSize) "
@@ -171,7 +156,7 @@ final class IncomingRowsScaleTests: XCTestCase {
         let pruneSampler = PeakSampler(Self.footprint())
         let pruneSampling = Task.detached(priority: .high) {
             while !Task.isCancelled {
-                pruneSampler.note(MusicLibrary.residencyFootprintBytes() ?? 0)
+                pruneSampler.note(LibraryTestMemoryMeasurement.physFootprintBytes() ?? 0)
                 try? await Task.sleep(for: .milliseconds(5))
             }
         }
@@ -202,9 +187,6 @@ final class IncomingRowsScaleTests: XCTestCase {
         pruneSampling.cancel()
         pruneSampler.note(Self.footprint())
         XCTAssertEqual(library.songCountsBySourceID()[Self.scanSource], Self.flushCount * Self.flushSize - 1_000, "\(leg): pruned")
-        if released {
-            XCTAssertEqual(library.songModelResidencyStatistics.loads, statisticsBefore.loads, "released prune: no load")
-        }
         Self.report("📏 S7a scale prune leg=\(leg) kept=\(keptRows.count) removed=1000 prepareOffMain=\(Int(prepareMs))ms "
                     + "applyOnMain=\(Int(applyMs))ms wallUntilCaughtUp=\(Int(pruneWallMs))ms "
                     + "footprint=\(Self.megabytes(pruneBefore))→\(Self.megabytes(pruneSampler.peak))MB")

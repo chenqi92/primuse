@@ -228,12 +228,11 @@ final class SongsPageFolderReleasedTests: LibraryReadyCatalogFixture {
         let leaf = try XCTUnwrap(memory.nodeID(containingSongID: "\(name)-blue-1"))
         let root = try XCTUnwrap(memory.sourceNode(for: Self.sourceA)?.id)
         let loaded = loadedPicture(source, index: memory, nodes: [leaf, root])
-        let before = library.songModelResidencyStatistics
+        let before = TwinBaseline()
         let released = try await catalogPicture(library, index: try await catalogIndex(library), nodes: [leaf, root])
         for key in loaded.keys.sorted() {
             XCTAssertEqual(released[key], loaded[key], key)
         }
-        XCTAssertFalse(library.isReady)
         assertNoLoadAndNoArrayRead(library, since: before, "songs page folders after an unloaded launch")
     }
 

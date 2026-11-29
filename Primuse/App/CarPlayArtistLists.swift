@@ -67,10 +67,7 @@ extension CarPlayArtistLists {
 
     /// A–Z 列表:按名字(`localizedCaseInsensitiveCompare`,同名保持列表的先后)的前 500 位。nil:此刻答不出。
     func firstByName(_ mode: ArtistBrowseMode, in library: MusicLibrary) -> [Artist]? {
-        guard !library.isReady else {
-            return CarPlayListSelection.firstSorted(library.browsableArtists(mode), limit: Self.limit, by: Self.byName)
-        }
-        return catalogAnswer(.byName, mode: mode, favorites: nil, library: library)
+        catalogAnswer(.byName, mode: mode, favorites: nil, library: library)
     }
 
     /// 喜欢的艺术家:按喜欢的先后(同 `likedArtists(in:)`)的前 500 位。nil:此刻答不出。
@@ -78,10 +75,7 @@ extension CarPlayArtistLists {
         _ mode: ArtistBrowseMode = CarPlayArtistLists.currentMode, in library: MusicLibrary,
         favorites: LibraryFavoritesStore = .shared
     ) -> [Artist]? {
-        guard !library.isReady else {
-            return Array(favorites.likedArtists(in: library.browsableArtists(mode)).prefix(Self.limit))
-        }
-        return catalogAnswer(.liked, mode: mode, favorites: favorites, library: library)
+        catalogAnswer(.liked, mode: mode, favorites: favorites, library: library)
     }
 
     /// 答不出时车机上的那一行(不能点):「正在准备资料库」。空列表会显示「没有内容」,而答不出不是没有。
@@ -188,7 +182,7 @@ extension CarPlayArtistLists {
             Task { @MainActor [weak self, weak library] in
                 guard let self else { return }
                 if self.watchGeneration == generation { self.watchedHost = nil }
-                guard let library, !library.isReady else { return }
+                guard library != nil else { return }
                 self.revision &+= 1
             }
         }

@@ -13,20 +13,12 @@ enum DebugAutoplayLookup {
     }
 
     static func song(titleContaining needle: String, library: MusicLibrary) async -> Song? {
-        // crash-pattern: allow legacy-library-api 调试自动播放;模型在内存里时与以前相同
-        if library.isReady { return library.songs.first { $0.title.lowercased().contains(needle) } }
-        return await firstSong(in: library) { $0.title.lowercased().contains(needle) }
+        await firstSong(in: library) { $0.title.lowercased().contains(needle) }
     }
 
     /// 整张专辑按曲序(`PRIMUSE_AUTOPLAY_QUEUE=album`),同以前的排法。
     static func albumQueue(albumTitle: String, library: MusicLibrary) async -> [Song] {
-        let songs: [Song]
-        if library.isReady {
-            // crash-pattern: allow legacy-library-api 调试自动播放;模型在内存里时与以前相同
-            songs = library.songs.filter { $0.albumTitle == albumTitle }
-        } else {
-            songs = await allSongs(in: library) { $0.albumTitle == albumTitle }
-        }
+        let songs = await allSongs(in: library) { $0.albumTitle == albumTitle }
         return songs.sorted { ($0.trackNumber ?? 0, $0.title) < ($1.trackNumber ?? 0, $1.title) }
     }
 

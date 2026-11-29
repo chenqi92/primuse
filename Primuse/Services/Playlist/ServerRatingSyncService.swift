@@ -398,42 +398,7 @@ final class ServerRatingSyncService {
     }
 
     func resume(sourceID: String? = nil) {
-        guard library.readiness == .ready, !library.isExternalSnapshotWriteOwned else {
-            // S7e:歌曲模型不在内存里时照同一个先后从小状态与曲库目录续(`resumeWithoutTheSongModel`),不占用;答不了时
-            // 与以前一样这一次什么都不做,等下一次续传(镜像刷新那一轮会为它占用)。
-            resumeWithoutTheSongModelInBackground(sourceID: sourceID)
-            return
-        }
-        // Acknowledgement can precede the debounced library snapshot. Keep
-        // both pending and confirmed local edits recoverable after a restart.
-        library.restoreLocallyAuthoredServerRatings(entries.values.compactMap { entry in
-            guard sourceID == nil || entry.target.sourceID == sourceID,
-                  currentSource(for: entry) != nil, hasItem(for: entry) else { return nil }
-            return entry.review
-        })
-        if !migratedExistingRatings {
-            // The initial upgrade moves this installation's existing positive
-            // ratings once. Bound/imported reviews and empty ratings are not writes.
-            migratedExistingRatings = true
-            var migratedTargets = Set<ServerSongRatingTarget>()
-            let previouslyBoundTargets = Set(library.allLibraryReviews.compactMap(\.serverRatingTarget))
-            for review in library.allLibraryReviews where review.subject.kind == .song
-                && review.serverRatingTarget == nil && review.rating != nil && !review.isDeleted {
-                guard let song = library.songForSynchronization(id: review.subject.entityID),
-                      let target = target(for: song),
-                      library.bindServerRating(target, to: review.subject) != nil else { continue }
-                if !previouslyBoundTargets.contains(target) { migratedTargets.insert(target) }
-            }
-            for target in migratedTargets {
-                guard let review = library.review(forServerRatingTarget: target) else { continue }
-                enqueue(review, startImmediately: false)
-            }
-            persist()
-        }
-        let sourceIDs = Set(entries.values.filter {
-            $0.pending && !$0.blockedByConflict && (sourceID == nil || $0.target.sourceID == sourceID)
-        }.map(\.target.sourceID))
-        for id in sourceIDs { start(sourceID: id) }
+        resumeWithoutTheSongModelInBackground(sourceID: sourceID)
     }
 
     func waitForPendingMutations(sourceID: String) async {
@@ -657,10 +622,7 @@ extension ServerRatingSyncService {
     /// 它们的评价都已经在曲库里时什么都不改、不读目录(DL3);要补回的评价、一次性的迁移、要上传的评分都不再为它装
     /// 模型(S7e)。只有目录此刻答不了、小状态此刻落不了盘时才占用,占用之后照旧 `resume`。
     func resumeInMirrorRound(sourceID: String, acquireSongModel: @MainActor (String) async -> Void) async {
-        guard library.readiness != .ready, hasWorkToResume(sourceID: sourceID) else {
-            resume(sourceID: sourceID)
-            return
-        }
+        guard hasWorkToResume(sourceID: sourceID) else { return }
         // 启动、回前台排着的那一份先做完,这一份也排进去:同一份 outbox 不并着改。
         let previous = resumeWithoutTheModelTask
         let run = Task { @MainActor [weak self] () -> ResumeWithoutTheModel in
@@ -673,44 +635,28 @@ extension ServerRatingSyncService {
             return
         case .needsTheSongModel(let reason):
             await acquireSongModel(reason)
-            resume(sourceID: sourceID)
+            _ = await resumeWithoutTheSongModel(sourceID: sourceID)
         }
     }
 
-    /// 启动、回前台排着的那一份续传(模型不在内存里时)做完为止;测试与诊断用。
+    /// 启动、回前台排着的那一份续传做完为止;测试与诊断用。
     func waitForResumeWithoutTheSongModel() async {
         await resumeWithoutTheModelTask?.value
     }
 
-    /// `resume(sourceID:)` 在模型不在内存里时从同步入口进来(启动收尾、回前台、源改了线路、上传停下等装好):排一份
-    /// `resumeWithoutTheSongModel`,接在前一份后面。答不了时与以前一样这一次不做(没有占用可用);途中模型装回来了就照旧
-    /// `resume`。
     private func resumeWithoutTheSongModelInBackground(sourceID: String?) {
-        guard library.readiness != .ready, !library.isExternalSnapshotWriteOwned, library.isUsable else { return }
+        guard !library.isExternalSnapshotWriteOwned, library.isUsable else { return }
         let previous = resumeWithoutTheModelTask
         resumeWithoutTheModelTask = Task { @MainActor [weak self] in
             await previous?.value
             guard let self else { return }
             if case .needsTheSongModel(let reason) = await self.resumeWithoutTheSongModel(sourceID: sourceID) {
-                if self.library.readiness == .ready {
-                    self.resume(sourceID: sourceID)
-                } else {
-                    plog("⭐️ server ratings resume waits for the song model: \(reason)")
-                }
+                plog("⭐️ server ratings resume deferred: \(reason)")
             }
         }
     }
 
-    /// `resume(sourceID:)` 的三步,同一个先后,模型不在内存里时(S7e):
-    /// 1. 把条目里比曲库新的评价补回(只动小状态):先只比小状态(`restoresAnyLocallyAuthoredServerRating`),什么都补不进
-    ///    就不读目录;要补的,每条「这首 / 这张专辑还在不在」从目录答(`serverRatingItemPresence`,答「不在」只在一致的版本上),
-    ///    交给 `restoreLocallyAuthoredServerRatings` 的是与装着时同样的那几条(同一个筛法、同一张表的 `values` 先后)。
-    /// 2. 一次性的迁移:本机原有的、没绑服务端条目的正评分,按 id 一批批从目录取歌(`songsForSynchronization(ids:)`,
-    ///    待写登记 → 目录,同 `songForSynchronization`),算出条目再绑上、排进上传;取歌要么全答得出、要么一条都不动。
-    /// 3. 有要上传的源开始上传(上传逐条核对也不等模型,见 `currentForDrain`)。
-    /// 答不了(曲库还不可用、小状态落不了盘、目录答不了、读的时候条目一直在变)时什么都不动,给出原因。
     private func resumeWithoutTheSongModel(sourceID: String?) async -> ResumeWithoutTheModel {
-        guard library.readiness != .ready else { return .needsTheSongModel("the song model is back") }
         guard !library.isExternalSnapshotWriteOwned else { return .done }
         guard library.isUsable else { return .needsTheSongModel("the library is not usable yet") }
         func currentEntries() -> [Entry] {
@@ -724,7 +670,6 @@ extension ServerRatingSyncService {
             guard let presence = await itemPresence(of: current) else {
                 return .needsTheSongModel("a rated item is not answered from the catalog")
             }
-            guard library.readiness != .ready else { return .needsTheSongModel("the song model is back") }
             guard library.appliesSmallStateWithoutTheModel, currentEntries().map(\.id) == current.map(\.id) else {
                 if attempt < 3 { continue }
                 return .needsTheSongModel("the outbox kept changing during the catalog read")
@@ -790,7 +735,6 @@ extension ServerRatingSyncService {
     /// 上传逐条核对用的 `isCurrent(entry)`:模型在内存里照旧;不在时小状态那一半(条目还是这一条、曲库里的评价还是这个
     /// 时钟与值)照旧判,「这首 / 这张专辑还在不在」从目录答。nil:答不了 —— 调用方不了结、不上传,停下等下一次。
     private func currentForDrain(_ entry: Entry) async -> Bool? {
-        if library.readiness == .ready { return isCurrent(entry) }
         func smallStateHolds() -> Bool {
             guard entries[entry.target]?.id == entry.id,
                   let review = library.review(forServerRatingTarget: entry.target),
@@ -800,8 +744,6 @@ extension ServerRatingSyncService {
         guard library.isUsable else { return nil }
         guard smallStateHolds() else { return false }
         guard let present = await itemPresence(of: [entry])?.first else { return nil }
-        // 读目录时等过:模型装回来了就照装着时判;小状态那一半再问一次。
-        if library.readiness == .ready { return isCurrent(entry) }
         guard smallStateHolds() else { return false }
         return present
     }

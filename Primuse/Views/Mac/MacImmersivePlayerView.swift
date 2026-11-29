@@ -2213,12 +2213,12 @@ private struct MacImmersiveLibraryCountObserver: View {
             .onChange(of: libraryCountToken) { _, _ in onCountChange() }
     }
 
-    /// 曲库首数变了就变。P2:目录可读时跟目录的成员修订号(有增删才前进),否则照旧读内存里的首数。
+    /// 曲库首数变了就变:目录可读时跟目录的成员修订号,否则用曲库总首数。
     private var libraryCountToken: String {
         if let host = library.catalogHost, host.revisions.isReadable {
             return "catalog-\(host.revisions.membership)"
         }
-        return "memory-\(library.songs.count)"
+        return "count-\(library.totalSongCount)"
     }
 }
 

@@ -123,17 +123,12 @@ final class ReleaseDatePageCatalogTests: LibraryReadyCatalogFixture {
     }
 
     func testReleaseDatesAfterALaunchThatDidNotLoadTheSongModel() async throws {
-        let wait = MusicLibrary.unloadedLaunchCatalogWait
-        MusicLibrary.unloadedLaunchCatalogWait = .seconds(10)
-        defer { MusicLibrary.unloadedLaunchCatalogWait = wait }
         let name = "release-dates-unloaded"
         let (source, storage) = try await launchFixture(name, songs: Self.releaseFixture(prefix: name))
         let library = await launch(try copyOfDirectory(storage, "\(name)-launch"), unloaded: true)
-        XCTAssertEqual(library.songModelLaunch, "unloaded")
         try await waitUntilUsable(library)
         try await waitUntil("\(name): catalog readable") { library.readableCatalogReader != nil }
-        let stats = library.songModelResidencyStatistics
-        XCTAssertEqual(stats.loads, 0)
+        let stats = TwinBaseline()
         try await assertPages(library, expected(source), "unloaded launch")
         assertNoLoadAndNoArrayRead(library, since: stats, "unloaded launch")
     }

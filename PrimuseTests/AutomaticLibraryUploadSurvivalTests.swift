@@ -27,10 +27,10 @@ final class AutomaticLibraryUploadSurvivalTests: AutomaticLibraryUploadTestCase 
         XCTAssertEqual(sync.exports, 1)
         XCTAssertTrue(FileManager.default.fileExists(atPath: sync.base.keptExportURL.path))
 
-        // Play a song (moves recentPlaybackSongIDs in library-cache.json) + checkpoint SQLite WAL ( simulates relaunch).
+        // Play a song (moves recentPlaybackSongIDs in library-cache.json) + checkpoint SQLite WAL (simulates relaunch).
         library.recordPlayback(of: songs[0].id)
         guard case .success = await library.persistNowAndWait() else { return XCTFail("persist playback") }
-        try checkpointSongStoreWAL(in: storage)
+        try checkpointCatalogWAL(in: storage)
         XCTAssertTrue(sync.base.hasMatchingKeptStage(), "kept export survives playing a song and WAL checkpoint")
 
         // 2. Advance preparation 2 pages into pass 1, then give back time.
@@ -415,8 +415,8 @@ final class AutomaticLibraryUploadSurvivalTests: AutomaticLibraryUploadTestCase 
         XCTAssertFalse(sync.base.hasPendingAutomaticUpload(), "REDIRECT pointer alone does not trigger another 49 MB upload")
     }
 
-    private func checkpointSongStoreWAL(in storage: URL) throws {
-        let path = storage.appendingPathComponent("library-songs.sqlite").path
+    private func checkpointCatalogWAL(in storage: URL) throws {
+        let path = storage.appendingPathComponent("library-catalog.sqlite").path
         var db: OpaquePointer?
         guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
             sqlite3_close(db)

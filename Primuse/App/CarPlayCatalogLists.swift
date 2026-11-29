@@ -84,40 +84,23 @@ extension CarPlayCatalogLists {
 
     // MARK: Lists
 
-    /// 专辑 A–Z:按标题(`localizedCaseInsensitiveCompare`)的前 500 张。模型在内存里时与以前相同(目录读得了先问目录,
-    /// 否则在内存里挑);不在时只问目录。nil:此刻答不出。
+    /// 专辑 A–Z:按标题(`localizedCaseInsensitiveCompare`)的前 500 张。nil:此刻答不出。
     func albumsByTitle(in library: MusicLibrary) -> [Album]? {
-        guard !library.isReady else {
-            return Self.fromCatalog("albums", library) { try $0.firstAlbumsByTitle(limit: Self.limit) }
-                // crash-pattern: allow legacy-library-api 模型在内存里、目录读不了时同原来,只挑前 500 张
-                ?? CarPlayListSelection.firstSorted(library.visibleAlbums, limit: Self.limit) {
-                    $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
-                }
-        }
-        return albums(.albumsByTitle, in: library, revisions: { [$0.albums, $0.everything] }) { reader in
+        albums(.albumsByTitle, in: library, revisions: { [$0.albums, $0.everything] }) { reader in
             .albums(try await reader.read { try $0.firstAlbumsByTitle(limit: Self.limit) })
         }
     }
 
     /// 歌曲 A–Z:可见音乐按标题的前 500 首。规则同 `albumsByTitle(in:)`。
     func songsByTitle(in library: MusicLibrary) -> [Song]? {
-        guard !library.isReady else {
-            return Self.fromCatalog("songs", library) { try $0.firstSongsByTitle(limit: Self.limit) }
-                // crash-pattern: allow legacy-library-api 模型在内存里、目录读不了时同原来,只挑前 500 首
-                ?? CarPlayListSelection.firstSorted(library.musicSongs, limit: Self.limit) {
-                    $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
-                }
-        }
-        return songs(.songsByTitle, in: library, revisions: { [$0.songs, $0.membership, $0.everything] }) { reader in
+        songs(.songsByTitle, in: library, revisions: { [$0.songs, $0.membership, $0.everything] }) { reader in
             .songs(try await reader.read { try $0.firstSongsByTitle(limit: Self.limit) })
         }
     }
 
-    /// 喜欢的专辑:最近喜欢的在前(同 `likedAlbums(in:)`)的前 500 张;不在内存里时用收藏页同一个目录查询
+    /// 喜欢的专辑:最近喜欢的在前(同 `likedAlbums(in:)`)的前 500 张,用收藏页同一个目录查询
     /// (`likedAlbums(likedOrder:unknownArtistName:)`,同一个键、同一个先后)。
     func likedAlbums(in library: MusicLibrary, favorites: LibraryFavoritesStore = .shared) -> [Album]? {
-        // crash-pattern: allow legacy-library-api 模型在内存里时同原来;不在时从目录取
-        guard !library.isReady else { return Array(favorites.likedAlbums(in: library.visibleAlbums).prefix(Self.limit)) }
         let order = FavoriteCatalogLikes.likedOrder(favorites, .album)
         let unknown = String(localized: "unknown_artist")
         let liked = UInt64(truncatingIfNeeded: favorites.revision)
@@ -127,21 +110,17 @@ extension CarPlayCatalogLists {
         }
     }
 
-    /// 环境音:可见的环境音按库内顺序(同 `ambientSongs`)的前 `limit` 段。
+    /// 环境音:可见的环境音按库内顺序的前 `limit` 段。
     func ambient(limit: Int, in library: MusicLibrary) -> [Song]? {
-        // crash-pattern: allow legacy-library-api 模型在内存里时同原来;不在时从目录取前 limit 段
-        guard !library.isReady else { return Array(library.ambientSongs.prefix(max(0, limit))) }
-        return songs(.ambient(limit: limit), in: library, revisions: { [$0.songs, $0.membership, $0.everything] }) { reader in
+        songs(.ambient(limit: limit), in: library, revisions: { [$0.songs, $0.membership, $0.everything] }) { reader in
             .songs(try await reader.read { catalog in
                 try Self.firstSongs(LibrarySongScope(kinds: [.ambient]), limit: limit, in: catalog)
             })
         }
     }
 
-    /// 有声书架(或本机播客)的歌:这一类的可见歌,库内顺序,同 `spokenWordSongs` / `localPodcastSongs`
-    /// (`SpokenWordCatalogShelf.scope`)。分书、进度照旧由车机在主线程上按这份歌算,与内存里时同一段代码。
+    /// 有声书架(或本机播客)的歌:这一类的可见歌,库内顺序(`SpokenWordCatalogShelf.scope`)。
     func shelfSongs(_ collection: SpokenWordCollection, in library: MusicLibrary) -> [Song]? {
-        guard !library.isReady else { return collection.songs(in: library) }
         let scope = SpokenWordCatalogShelf.scope(collection)
         return songs(.spokenWord(collection), in: library,
                      revisions: { [$0.books, $0.songs, $0.membership, $0.everything] }) { reader in
@@ -152,11 +131,9 @@ extension CarPlayCatalogLists {
         }
     }
 
-    /// 打开的文件夹这一层的歌(`CarPlayFolderLibrary.songs(in:scope: .direct)`,碟号、曲号、标题排好)。
-    /// 不在内存里时 id 从索引(目录版的分区读目录)取、歌按 id 分段从目录取,在主线程外排。
+    /// 打开的文件夹这一层的歌(碟号、曲号、标题排好),id 从目录索引取、歌按 id 分段从目录取,在主线程外排。
     func folderSongs(_ nodeID: LibraryFolderNodeID, in library: MusicLibrary,
                      folders: CarPlayFolderLibrary = .shared) -> [Song]? {
-        guard !library.isReady else { return folders.songs(in: nodeID, scope: .direct) }
         guard let index = folders.index else { return nil }
         let indexRevision = UInt64(truncatingIfNeeded: folders.revision)
         return songs(.folderSongs(nodeID), in: library,
@@ -262,7 +239,7 @@ extension CarPlayCatalogLists {
             Task { @MainActor [weak self, weak library] in
                 guard let self else { return }
                 if self.watchGeneration == generation { self.watchedHost = nil }
-                guard let library, !library.isReady else { return }
+                guard library != nil else { return }
                 self.revision &+= 1
             }
         }

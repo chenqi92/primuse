@@ -28,16 +28,14 @@ enum HomeFolderCoverPrewarm {
         static let none = Covers(songsByID: [:], covers: [:], pinnedNodeIDs: [])
     }
 
-    /// 模型在内存里用 `lookup`;不在时用 `catalog`。目录答不了(没有可读的目录、读失败)时一张都不预挑:
+    /// 从曲库目录预挑封面;目录答不了(没有可读的目录、读失败)时一张都不预挑:
     /// 卡片显示时在后台补(`HomeDiscoveryModel.coverSongs(for:)`),不在主线程上逐首读。
     static func covers(
         for index: LibraryFolderIndex,
-        lookup: VisibleSongLookup?,
         catalog: LibraryCatalog?,
         pins: Pins,
         isCancelled: () -> Bool
     ) -> Covers {
-        if let lookup { return fromMemory(index, lookup: lookup, pins: pins, isCancelled: isCancelled) }
         guard let catalog else { return .none }
         return fromCatalog(index, catalog: catalog, pins: pins, isCancelled: isCancelled) ?? .none
     }
@@ -56,30 +54,7 @@ enum HomeFolderCoverPrewarm {
         return candidateNodeIDs
     }
 
-    /// 模型在内存里:按可见歌的查表判断有没有封面。
-    static func fromMemory(
-        _ index: LibraryFolderIndex, lookup: VisibleSongLookup, pins: Pins, isCancelled: () -> Bool
-    ) -> Covers {
-        let candidateNodeIDs = candidates(in: index, pins: pins)
-        var songsByID: [String: Song] = [:]
-        var covers: [LibraryFolderNodeID: [String]] = [:]
-        for nodeID in candidateNodeIDs {
-            if isCancelled() { break }
-            let ids = index.firstSongIDs(
-                in: nodeID,
-                limit: 4,
-                where: { lookup.song(id: $0)?.coverArtFileName != nil },
-                isCancelled: isCancelled
-            )
-            for songID in ids where songsByID[songID] == nil {
-                songsByID[songID] = lookup.song(id: songID)
-            }
-            covers[nodeID] = ids
-        }
-        return Covers(songsByID: songsByID, covers: covers, pinnedNodeIDs: candidateNodeIDs)
-    }
-
-    /// 模型不在内存里:同一组文件夹按段问目录。nil:目录读失败(答不了,不当没有封面)。
+    /// 同一组文件夹按段问目录。nil:目录读失败(答不了,不当没有封面)。
     static func fromCatalog(
         _ index: LibraryFolderIndex, catalog: LibraryCatalog, pins: Pins, isCancelled: () -> Bool
     ) -> Covers? {

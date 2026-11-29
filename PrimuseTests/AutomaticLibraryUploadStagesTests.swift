@@ -387,8 +387,7 @@ final class AutomaticLibraryUploadStagesTests: AutomaticLibraryUploadTestCase {
         let copy = try copyOfDirectory(sourceDirectory, "dl7n-copy")
         let neverLoaded = await launch(copy, unloaded: true)
         try await waitUntilUsable(neverLoaded)
-        XCTAssertFalse(neverLoaded.isReady)
-        let neverBefore = neverLoaded.songModelResidencyStatistics
+        let neverBefore = try await releaseForReal(neverLoaded)
         let neverSync = CountingSync(directory: copy, library: neverLoaded)
         useFreshBookkeeping()
         clock.reset()
@@ -401,7 +400,6 @@ final class AutomaticLibraryUploadStagesTests: AutomaticLibraryUploadTestCase {
         XCTAssertEqual(try Self.comparable(try XCTUnwrap(cloud.uploadedPayloads.last)), try Self.comparable(launchedPayload),
                        "never loaded: the same library as the launch that loaded")
         assertNoLoadAndNoArrayRead(neverLoaded, since: neverBefore, "never-loaded staged upload")
-        XCTAssertEqual(neverLoaded.songModelResidencyStatistics.loads, 0)
     }
 
     /// 曲库目录答不了(导出 `.unavailable`):什么都不传、什么都不留,按导出的间隔再试。

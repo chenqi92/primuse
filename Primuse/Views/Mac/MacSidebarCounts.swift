@@ -49,34 +49,23 @@ extension MacSidebarCounts {
         sourceIDs: [String]
     ) -> MacSidebarCounts {
         let catalog = LibraryHubCatalogCountsModel.shared(for: library)?.readableCounts
-        let arraysAnswer = library.isReady
         var counts = MacSidebarCounts()
-        // crash-pattern: allow legacy-library-api 目录还没答时、模型在内存里才数数组,同原来侧栏的后备
-        counts.music = catalog?.music ?? (arraysAnswer ? library.musicSongs.count : nil)
-        // crash-pattern: allow legacy-library-api 同上
-        counts.ambient = catalog?.ambient ?? (arraysAnswer ? library.ambientSongs.count : nil)
-        // crash-pattern: allow legacy-library-api 同上
-        counts.musicVideos = catalog?.musicVideos ?? (arraysAnswer ? library.musicVideoSongs.count : nil)
-        // crash-pattern: allow legacy-library-api 同上
-        counts.albums = catalog?.albums ?? (arraysAnswer ? library.visibleAlbums.count : nil)
-        // crash-pattern: allow legacy-library-api 同上
-        counts.genres = catalog?.genres ?? (arraysAnswer ? library.visibleGenres.count : nil)
+        counts.music = catalog?.music
+        counts.ambient = catalog?.ambient
+        counts.musicVideos = catalog?.musicVideos
+        counts.albums = catalog?.albums
+        counts.genres = catalog?.genres
         counts.artistListKey = artistMode == .allArtists
             ? artistMode.rawValue
             : "\(artistMode.rawValue)-\(hidesSingleOnlyAlbumArtists)"
         if artistMode == .allArtists, let catalog {
             counts.artists = catalog.artists
-        } else if artistMode == .albumArtists, !arraysAnswer {
-            // U4b:模型不在内存里时「专辑艺术家」的人数从目录数;去掉只有单曲的人(RC-b)按目录里的发行类别筛,没算齐时答不出。
+        } else if artistMode == .albumArtists {
             counts.artists = AlbumArtistCatalogCount.current(in: library, hidingSingleOnly: hidesSingleOnlyAlbumArtists)
-        } else {
-            counts.artists = arraysAnswer ? library.browsableArtists(artistMode).count : nil
         }
         for sourceID in sourceIDs {
             if let catalog {
                 counts.bySource[sourceID] = catalog.visibleBySource[sourceID] ?? 0
-            } else if arraysAnswer {
-                counts.bySource[sourceID] = library.visibleSongCount(forSourceID: sourceID)
             }
         }
         return counts

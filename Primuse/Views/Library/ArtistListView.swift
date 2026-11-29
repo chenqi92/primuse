@@ -697,8 +697,7 @@ struct ArtistListView: View {
                         ArtistDetailView(artist: artist)
                             .pmAppearFade()
                             .id(artist.id)
-                    } else if !library.isReady && !showsCatalogArtistList {
-                        // 模型不在内存里、目录那一份还没到:先显示加载,不说没有艺人。
+                    } else if !showsCatalogArtistList && (!library.isReady || macCatalogKey != nil || library.catalogHost != nil) {
                         ProgressView()
                     } else if showsEmptyBrowseList || (showsCatalogArtistList && catalogArtistList?.count == 0) {
                         emptyBrowseList

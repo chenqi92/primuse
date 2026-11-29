@@ -55,15 +55,6 @@ struct ShuffleWeighting: Sendable {
         ).map { elements[$0] }
     }
 
-    /// 整库这类只有 ID 的请求, 在后台按快照里的歌排。
-    func shuffled(ids: [String], lookup: VisibleSongLookup) -> [String] {
-        shuffled(ids, song: { lookup.song(id: $0) })
-    }
-
-    func shuffled<G: RandomNumberGenerator>(ids: [String], lookup: VisibleSongLookup, using generator: inout G) -> [String] {
-        shuffled(ids, song: { lookup.song(id: $0) }, using: &generator)
-    }
-
     /// 找不到的歌、没播放过的歌的权重。
     var defaultWeight: Double {
         WeightedShufflePolicy.weight(of: nil, preference: preference, counts: counts)

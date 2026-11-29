@@ -17,7 +17,7 @@ extension AIRecommendationLibraryView {
 
     @MainActor
     static func waitForCatalogOpeningIfNeeded(_ library: MusicLibrary, timeout: Duration = .seconds(3)) async {
-        if library.launchMayPublishWithoutTheSongModel, !library.isUsable {
+        if !library.isUsable {
             _ = await library.whenUsable(timeout: timeout)
         }
         guard let host = library.catalogHost else { return }

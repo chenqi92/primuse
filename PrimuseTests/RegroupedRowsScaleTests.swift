@@ -27,7 +27,7 @@ final class RegroupedRowsScaleTests: XCTestCase {
 
     private static func megabytes(_ bytes: UInt64) -> String { String(format: "%.1f", Double(bytes) / 1_048_576) }
 
-    private static func footprint() -> UInt64 { MusicLibrary.residencyFootprintBytes() ?? 0 }
+    private static func footprint() -> UInt64 { LibraryTestMemoryMeasurement.physFootprintBytes() ?? 0 }
 
     private static func distribution(_ samples: [Double]) -> String {
         guard !samples.isEmpty else { return "n=0" }
@@ -95,24 +95,15 @@ final class RegroupedRowsScaleTests: XCTestCase {
             return ids.count < Self.songCount
         }
         if released {
-            library.applySongModelResidencySettings(.init(isEnabled: true, foregroundHold: false, playbackBlocksRelease: true))
-            var outcome = await library.releaseSongModelIfIdle(trigger: "s7b scale")
-            for _ in 0..<120 where outcome == .skipped("catalog shadow verification in flight") {
-                try await Task.sleep(for: .seconds(1))
-                outcome = await library.releaseSongModelIfIdle(trigger: "s7b scale")
-            }
-            guard case .released = outcome else { return XCTFail("not released: \(outcome)") }
-            await library.songModelReleaseDidReclaimMemory()
+            await library.releaseDatabaseMemoryAndWait()
+            host.reader.rowCache.removeAll()
         }
-        // 歌单成员与最近播放的整遍核对(模型不在时按 id 问在不在,没有本机移除的歌时只读 id)单独量一次。
         let cleanupStarted = ContinuousClock.now
         library.cleanPlaylistAndHistoryEntriesForTesting()
         let cleanupMs = Self.milliseconds(since: cleanupStarted)
-        await MusicLibrary.drainDisplacedArraysForMeasurement()
         try await Task.sleep(for: .milliseconds(500))
         await MusicLibrary.returnFreedMemoryToSystem()
         try await Task.sleep(for: .seconds(1))
-        // 再量一次(放掉之后的回收、目录的影子校验都过去了),再单独量「这些成员在不在」那一问(只读 id 的那条路)。
         let settledCleanupStarted = ContinuousClock.now
         library.cleanPlaylistAndHistoryEntriesForTesting()
         let settledCleanupMs = Self.milliseconds(since: settledCleanupStarted)
@@ -122,12 +113,11 @@ final class RegroupedRowsScaleTests: XCTestCase {
         let presenceMs = Self.milliseconds(since: presenceStarted)
         MusicLibrary.regroupedRowsRefusalsForTesting = []
         defer { MusicLibrary.regroupedRowsRefusalsForTesting = nil }
-        let statisticsBefore = library.songModelResidencyStatistics
         let before = Self.footprint()
         let sampler = PeakSampler(before)
         let sampling = Task.detached(priority: .high) {
             while !Task.isCancelled {
-                sampler.note(MusicLibrary.residencyFootprintBytes() ?? 0)
+                sampler.note(LibraryTestMemoryMeasurement.physFootprintBytes() ?? 0)
                 try? await Task.sleep(for: .milliseconds(5))
             }
         }
@@ -157,11 +147,7 @@ final class RegroupedRowsScaleTests: XCTestCase {
         let lastID = try XCTUnwrap(ids.last)
         XCTAssertTrue(library.storedSong(id: lastID)?.albumTitle?.hasSuffix(" (Remaster)") == true, "\(leg): the last batch landed")
         if released {
-            XCTAssertFalse(library.isReady, "released: still out")
             XCTAssertEqual(library.deferredMutationCountForTesting, 0, "released: nothing queued")
-            XCTAssertEqual(library.songModelResidencyStatistics.loads, statisticsBefore.loads, "released: no load")
-            XCTAssertEqual(library.songModelResidencyStatistics.arrayReadsWhileUnloaded, statisticsBefore.arrayReadsWhileUnloaded,
-                           "released: no array read")
             XCTAssertEqual(MusicLibrary.regroupedRowsRefusalsForTesting ?? [], [], "released: nothing refused")
         }
         Self.report("📏 S7b scale backfill leg=\(leg) library=\(startingSongs) songs=\(ids.count) batches=\(batchMs.count + settledMs.count)x\(Self.batchSize) "
@@ -180,7 +166,6 @@ final class RegroupedRowsScaleTests: XCTestCase {
         await library.waitForCatalogMirror()
         _ = await host.pendingWrites.waitUntilAcknowledged(through: host.pendingWrites.lastSequence, timeout: .seconds(300))
         if released {
-            XCTAssertEqual(library.songModelResidencyStatistics.loads, statisticsBefore.loads, "released sync batch: no load")
             XCTAssertEqual(MusicLibrary.regroupedRowsRefusalsForTesting ?? [], [], "released sync batch: nothing refused")
         }
         Self.report("📏 S7b scale sync batch leg=\(leg) songs=\(syncRows.count) mainActor=\(Int(syncMs))ms "

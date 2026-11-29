@@ -1389,8 +1389,8 @@ final class AppServices {
                     favorites: .shared
                 )
             },
-            // 按名字找专辑 / 艺人读的是整库的专辑、艺人表:歌曲模型在内存里才答得出。不在时问曲库目录(DL3)。
-            libraryCanAnswer: { [weak library] in library?.isReady ?? false },
+            // 按名字找专辑 / 艺人统一经曲库目录回答(DL3)。
+            libraryCanAnswer: { false },
             catalogSongProvider: ServerCollectionFavoriteSyncService.catalogSongProvider(library: library)
         )
         let bookFavoriteSync = ServerBookFavoriteSyncService(
@@ -1898,9 +1898,6 @@ final class AppServices {
         )
         // 曲库目录:源的显示名(排序「按来源」),以及扫描期间不做影子校验。
         library.updateCatalogSourceNames(Self.catalogSourceNames(store.sources))
-        library.catalogBusyCheck = { [weak scanService] in
-            !(scanService?.scanningSourceIDs.isEmpty ?? true)
-        }
         library.updateAppleMusicSourceInstalled(
             AppleMusicSourcePolicy.isInstalled(activeSourceIDs: Set(store.sources.map(\.id)))
         )

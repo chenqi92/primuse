@@ -316,9 +316,6 @@ final class CarPlayReleasedListsTests: LibraryReadyCatalogFixture {
     func testANeverLoadedLaunchAnswersCarPlayFromTheCatalog() async throws {
         let prefix = "c2-unloaded"
         let songs = Self.carPlayFixture(prefix: prefix)
-        let wait = MusicLibrary.unloadedLaunchCatalogWait
-        MusicLibrary.unloadedLaunchCatalogWait = .seconds(10)
-        defer { MusicLibrary.unloadedLaunchCatalogWait = wait }
         let (source, storage) = try makeLaunchedTwin(prefix, songs: songs)
         _ = source.createPlaylist(name: "Kept", songIDs: [songs[0].id, songs[4].id, songs[7].id])
         source.setLiked(songID: songs[1].id, isLiked: true, propagatesServerMutation: false)
@@ -346,11 +343,10 @@ final class CarPlayReleasedListsTests: LibraryReadyCatalogFixture {
         await source.stopCatalogMirror()
 
         let library = await launch(try copyOfDirectory(storage, "\(prefix)-launch"), unloaded: true)
-        XCTAssertEqual(library.songModelLaunch, "unloaded")
         try await waitUntilUsable(library)
         try await waitUntil("catalog readable") { library.readableCatalogReader != nil }
-        XCTAssertTrue(library.isUsable && !library.isReady, "CarPlay builds its root now (usable), with the model out")
-        let stats = library.songModelResidencyStatistics
+        XCTAssertTrue(library.isUsable, "CarPlay builds its root once usable")
+        let stats = TwinBaseline()
         try await assertAnswers(CarPlayCatalogLists(), library, likes: likes, expected: expected, "never loaded")
         let releasedHome = await catalogHome(library, configuration, history: history, forYou: carry.items(intelligentOrder: []))
         XCTAssertEqual(homePicture(try XCTUnwrap(releasedHome), configuration), homePicture(loadedHome, configuration),
@@ -375,7 +371,6 @@ final class CarPlayReleasedListsTests: LibraryReadyCatalogFixture {
         let index = LibraryHubPinsReleasedTests.memoryFolderIndex(library)
         let leaf = try XCTUnwrap(index.nodeID(containingSongID: "\(prefix)-blue-1"))
 
-        library.dropSongModelForMeasurement(includingCollections: true)
         let revisions = try XCTUnwrap(library.catalogHost?.revisions)
         revisions.setReadable(false)
         defer { revisions.setReadable(true) }

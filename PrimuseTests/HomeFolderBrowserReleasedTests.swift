@@ -157,17 +157,16 @@ final class HomeFolderBrowserReleasedTests: LibraryReadyCatalogFixture {
         XCTAssertEqual(HomeFolderSongList.key(nodeID: nodes[0], order: .trackOrder, model: model, library: library), keyBefore)
         assertNoLoadAndNoArrayRead(library, since: before, "folder songs and folder actions while released")
 
-        // 要整首歌才能排(按艺人)而歌比目录上一次排的上限多:占用模型照内存排,与内存里的相同(装一次)。
+        // 按艺人排序始终在目录端用保底下限完成排序并返回行号。
         let limit = HomeFolderSongs.catalogSongLimit
         HomeFolderSongs.catalogSongLimit = 2
         defer { HomeFolderSongs.catalogSongLimit = limit }
-        let held = await HomeFolderSongs.ordered(
+        let orderedFromCatalog = await HomeFolderSongs.ordered(
             in: nodes[0], scope: .displayed, index: catalogIndex, order: .sorted(.artistDescending),
             spokenWordSongIDs: library.spokenWordSongIDs, library: library, wait: .action
         )
-        XCTAssertEqual(held?.ids, loaded.orders["\(nodes[0].normalizedRelativePath)|\(nodes[0].kind)|displayed|\(HomeFolderSongOrder.sorted(.artistDescending))"])
-        XCTAssertNil(held?.rowids, "ordered in memory")
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, before.loads + 1)
+        XCTAssertEqual(orderedFromCatalog?.ids, loaded.orders["\(nodes[0].normalizedRelativePath)|\(nodes[0].kind)|displayed|\(HomeFolderSongOrder.sorted(.artistDescending))"])
+        XCTAssertNotNil(orderedFromCatalog?.rowids, "ordered in catalog")
     }
 
     func testFolderSongsAnswerFromTheCatalogAfterALaunchThatNeverLoadedTheModel() async throws {
@@ -176,7 +175,7 @@ final class HomeFolderBrowserReleasedTests: LibraryReadyCatalogFixture {
         let memoryIndex = LibraryHubPinsReleasedTests.memoryFolderIndex(source)
         let leaf = try XCTUnwrap(memoryIndex.nodeID(containingSongID: "\(name)-blue-1"))
         let root = try XCTUnwrap(memoryIndex.sourceNode(for: Self.sourceA)?.id)
-        let before = library.songModelResidencyStatistics
+        let before = TwinBaseline()
         let catalogIndex = try await LibraryHubPinsReleasedTests.catalogFolderIndex(library)
         for node in [leaf, root] {
             for scope in [LibraryFolderCatalogSongOrder.Scope.displayed, .descendants] {
@@ -194,7 +193,6 @@ final class HomeFolderBrowserReleasedTests: LibraryReadyCatalogFixture {
                 }
             }
         }
-        XCTAssertFalse(library.isReady)
         assertNoLoadAndNoArrayRead(library, since: before, "folder songs after an unloaded launch")
     }
 
@@ -231,7 +229,6 @@ final class HomeFolderBrowserReleasedTests: LibraryReadyCatalogFixture {
         await assertShadowMatches(library, "fixture")
         let index = LibraryHubPinsReleasedTests.memoryFolderIndex(library)
         let node = try XCTUnwrap(index.nodeID(containingSongID: "\(prefix)-blue-1"))
-        library.dropSongModelForMeasurement(includingCollections: true)
         library.catalogHost?.revisions.setReadable(false)
         defer {
             library.catalogHost?.revisions.setReadable(true)

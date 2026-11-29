@@ -128,47 +128,46 @@ extension LibraryCountsModel {
 
 extension LibraryCountsModel {
     static func musicSongCount(in library: MusicLibrary) -> Int? {
-        shared(for: library)?.readableCounts?.musicCount ?? library.loadedCountsFallbackSnapshot()?.musicCount
+        shared(for: library)?.readableCounts?.musicCount
     }
 
     static func visibleSongCount(in library: MusicLibrary) -> Int? {
-        shared(for: library)?.readableCounts?.visibleSongCount ?? library.loadedCountsFallbackSnapshot()?.visibleSongCount
+        shared(for: library)?.readableCounts?.visibleSongCount
     }
 
     static func visibleAlbumCount(in library: MusicLibrary) -> Int? {
-        shared(for: library)?.readableCounts?.albumCount ?? library.loadedCountsFallbackSnapshot()?.albumCount
+        shared(for: library)?.readableCounts?.albumCount
     }
 
     static func visibleArtistCount(in library: MusicLibrary) -> Int? {
-        shared(for: library)?.readableCounts?.artistCount ?? library.loadedCountsFallbackSnapshot()?.artistCount
+        shared(for: library)?.readableCounts?.artistCount
     }
 
     static func hasPlayableVisibleSong(in library: MusicLibrary) -> Bool? {
         shared(for: library)?.readableCounts?.hasPlayableVisibleSong
-            ?? library.loadedCountsFallbackSnapshot()?.hasPlayableVisibleSong
+            ?? (try? library.catalogHost?.mirror.caughtUpCatalog?.containsSongs(LibrarySongScope(playableOnly: true)))
     }
 
     static func hasLocalPodcastEpisodes(in library: MusicLibrary) -> Bool {
         if let snapshot = shared(for: library)?.readableCounts {
             return snapshot.podcastEpisodeCount > 0
         }
-        return (library.loadedCountsFallbackSnapshot()?.podcastEpisodeCount ?? 0) > 0
+        return (try? library.catalogHost?.mirror.caughtUpCatalog?.containsSongs(LibrarySongScope(kinds: [.podcast]))) ?? false
     }
 
     static func genreCount(in library: MusicLibrary) -> Int? {
-        shared(for: library)?.readableCounts?.genreCount ?? library.loadedCountsFallbackSnapshot()?.genreCount
+        shared(for: library)?.readableCounts?.genreCount
     }
 
     static func ambientSongCount(in library: MusicLibrary) -> Int? {
-        shared(for: library)?.readableCounts?.ambientCount ?? library.loadedCountsFallbackSnapshot()?.ambientCount
+        shared(for: library)?.readableCounts?.ambientCount
     }
 
     static func spokenWordBookCount(in library: MusicLibrary) -> Int? {
         shared(for: library)?.readableCounts?.spokenWordBookCount
-            ?? library.loadedCountsFallbackSnapshot()?.spokenWordBookCount
     }
 
     static func musicVideoSongCount(in library: MusicLibrary) -> Int? {
-        shared(for: library)?.readableCounts?.musicVideoCount ?? library.loadedCountsFallbackSnapshot()?.musicVideoCount
+        shared(for: library)?.readableCounts?.musicVideoCount
     }
 }

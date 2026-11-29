@@ -62,144 +62,6 @@ final class LibraryStartupPreparationTests: XCTestCase {
         XCTAssertFalse(library.isReady)
     }
 
-    func testPlayAllAndShuffleResolveMusicWhileTheLibraryStaysUnpublished() async throws {
-        let directory = try Self.makeStorageDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let store = try IncrementalSongStore(path: directory.appendingPathComponent("library-songs.sqlite").path)
-        var songs = (0..<460).map { Self.makeSong(id: "music-\($0)", sourceID: $0 == 21 ? "disabled" : "music") }
-        songs[200].filePath = "/Books/book.m4b"
-        songs[202].filePath = ""
-        songs[202].duration = 0
-        songs[6].albumID = "linked-album"
-        songs[7].albumID = "linked-album"
-        songs[6].trackNumber = 1
-        songs[7].trackNumber = 2
-        songs[7].serverPlayCount = 80
-        try store.replaceAll(with: songs)
-        try store.markMigrationCompleted(version: 10)
-        let rules: [String: Any] = [
-            "playlistSongIDs": [MusicLibrary.likedSongsPlaylistID: ["music-3"],
-                                MusicLibrary.dislikedSongsPlaylistID: ["music-2", "music-3"],
-                                MusicLibrary.shuffleLinkNextPlaylistID: ["music-6"]],
-            "deletedSongIdentities": ["music:\(songs[201].filePath)"]
-        ]
-        try JSONSerialization.data(withJSONObject: rules).write(to: directory.appendingPathComponent("library-cache.json"))
-        try JSONEncoder().encode(SongLocalRemovalLedger(identities: ["music:\(songs[203].filePath)"]))
-            .write(to: directory.appendingPathComponent("library-device-local-excluded-songs.json"))
-        let library = MusicLibrary.makePreparing(storageDirectory: directory, disabledSourceIDs: ["disabled"])
-        let expected = songs.enumerated().filter { ![2, 21, 200, 201, 202, 203].contains($0.offset) }.map(\.element.id)
-        for preference: ShufflePreference? in [nil, .uniform, .frequentArtists] {
-            let ordered = preference == nil
-            let prepared = await library.prepareStartupPlayback(shuffled: !ordered, startingWith: ordered ? nil : "music-6",
-                sourceIDs: ["music", "disabled"], preference: preference ?? .uniform, localPlayCounts: ["music-7": 10])
-            let first = try XCTUnwrap(prepared)
-            XCTAssertEqual(first.items.count, IncrementalSongPageReader.pageSize)
-            if !ordered { XCTAssertEqual(first.items.prefix(2).map(\.id), ["music-6", "music-7"]) }
-            let tail = try XCTUnwrap(first.continuation)
-            let file = QueueContinuationStore(url: directory.appendingPathComponent("continuation.json"))
-            file.save(tail)
-            let saved = try XCTUnwrap(file.load())
-            XCTAssertEqual(saved.musicSourceIDs, ["music"])
-            let next = await library.prepareStartupPlayback(shuffled: false, sourceIDs: ["music"], continuing: saved)
-            let remainder = try XCTUnwrap(next)
-            XCTAssertNil(remainder.continuation)
-            let result = (first.items + remainder.items).map(\.id)
-            if ordered { XCTAssertEqual(result, expected) }
-            XCTAssertEqual(result.count, expected.count)
-            XCTAssertEqual(Set(result), Set(expected))
-            XCTAssertFalse(library.isReady)
-            XCTAssertTrue(library.songs.isEmpty)
-        }
-    }
-
-    func testStartupBrowseReadsOnlyTheRequestedAlbumAndArtistRows() async throws {
-        let directory = try Self.makeStorageDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let cacheURL = directory.appendingPathComponent("library-startup-cache.plist")
-        let album: [String: Any] = ["id": "album", "title": "Album", "songCount": 1, "totalDuration": 180.0]
-        let artist: [String: Any] = ["id": "artist", "name": "Artist", "albumCount": 1, "songCount": 1]
-        var cache: [String: Any] = [
-            "formatVersion": 2,
-            "snapshot": ["songs": [], "playlists": []],
-            "albums": [album, "malformed later row"] as [Any],
-            "artists": [artist, "malformed later row"] as [Any]
-        ]
-        func writeCache() throws {
-            try PropertyListSerialization.data(fromPropertyList: cache, format: .binary, options: 0).write(to: cacheURL)
-        }
-        try writeCache()
-        let library = MusicLibrary.makePreparing(storageDirectory: directory)
-        let first = await library.prepareStartupBrowsePreview(limit: 1)
-        XCTAssertEqual(first?.albums.map(\.id), ["album"])
-        XCTAssertEqual(first?.artists.map(\.id), ["artist"])
-        let invalidPage = await library.prepareStartupBrowsePreview(limit: 2)
-        XCTAssertNil(invalidPage)
-        cache["formatVersion"] = 1
-        try writeCache()
-        let legacyPreview = await library.prepareStartupBrowsePreview(limit: 1)
-        XCTAssertNil(legacyPreview)
-        XCTAssertFalse(library.isReady)
-    }
-
-    func testStartupPagesBrowseEnabledSourcesBeforeFullReadiness() async throws {
-        let directory = try Self.makeStorageDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let store = try IncrementalSongStore(path: directory.appendingPathComponent("library-songs.sqlite").path)
-        let songs = (0..<1_203).map {
-            Self.makeSong(id: "\($0)", sourceID: $0.isMultiple(of: 2) ? "enabled" : "disabled")
-        }
-        try store.replaceAll(with: songs)
-        try store.markMigrationCompleted(version: 10)
-        let revision = try store.startupState().contentRevision
-        let library = MusicLibrary.makePreparing(storageDirectory: directory, disabledSourceIDs: ["disabled"])
-        let result = await library.prepareStartupSongPages(sourceIDs: ["enabled", "disabled"])
-        let pages = try XCTUnwrap(result)
-        XCTAssertFalse(library.isReady)
-        XCTAssertTrue(library.songs.isEmpty)
-        XCTAssertEqual(pages.count, 602)
-        XCTAssertEqual(pages.window.song(at: 0)?.id, "0")
-        await pages.load(around: 400)
-        XCTAssertEqual(pages.window.song(at: 400)?.id, "800")
-        XCTAssertLessThanOrEqual(pages.window.cachedSongCount, 600)
-        XCTAssertEqual(try store.startupState().contentRevision, revision)
-
-        let selected = await library.prepareStartupSongs(ids: ["1202", "1", "missing", "800"], sourceIDs: ["enabled", "disabled"])
-        XCTAssertEqual(selected?.map(\.id), ["1202", "800"])
-        let removedSource = await library.prepareStartupSongs(ids: ["1202"], sourceIDs: [])
-        XCTAssertEqual(removedSource, [])
-        XCTAssertFalse(library.isReady)
-        XCTAssertTrue(library.songs.isEmpty)
-        XCTAssertEqual(try store.startupState().contentRevision, revision)
-
-        try store.apply(upserts: [], deletingIDs: ["800"])
-        await pages.load(around: 0)
-        XCTAssertTrue(pages.isUnavailable)
-        XCTAssertEqual(pages.window.cachedSongCount, 0)
-    }
-
-    func testStartupPagingWaitsForMigrationsAndLocalExclusionReconciliation() async throws {
-        let directory = try Self.makeStorageDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let store = try IncrementalSongStore(path: directory.appendingPathComponent("library-songs.sqlite").path)
-        let song = Self.makeSong(id: "one", sourceID: "source")
-        try store.replaceAll(with: [song])
-        let persistedSongs = try store.loadSongs()
-        let library = MusicLibrary.makePreparing(storageDirectory: directory)
-        let old = await library.prepareStartupSongPages(sourceIDs: ["source"])
-        XCTAssertNil(old)
-        let oldSelection = await library.prepareStartupSongs(ids: [song.id], sourceIDs: ["source"])
-        XCTAssertNil(oldSelection)
-        try store.markMigrationCompleted(version: 10)
-        let ledger = SongLocalRemovalLedger(identities: ["source:\(song.filePath)"])
-        try JSONEncoder().encode(ledger).write(to: directory.appendingPathComponent("library-device-local-excluded-songs.json"))
-        let excluded = await library.prepareStartupSongPages(sourceIDs: ["source"])
-        XCTAssertNil(excluded)
-        let excludedSelection = await library.prepareStartupSongs(ids: [song.id], sourceIDs: ["source"])
-        XCTAssertEqual(excludedSelection, [])
-        XCTAssertFalse(library.isReady)
-        XCTAssertEqual(try store.loadSongs(), persistedSongs)
-    }
-
     func testStartupPreviewFiltersBothExclusionIdentitiesWithoutBlockingOtherSources() async throws {
         let directory = try Self.makeStorageDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -225,54 +87,9 @@ final class LibraryStartupPreparationTests: XCTestCase {
             ids: songs.map(\.id), sourceIDs: ["cloud", "nas", "disabled"]
         )
         XCTAssertEqual(preview?.map(\.id), ["visible"])
-        let fallback = await library.prepareStartupSongs(
-            ids: ["account-hidden", "source-hidden"], sourceIDs: ["cloud", "nas"], fallbackToFirstPage: true
-        )
-        XCTAssertEqual(fallback?.map(\.id), ["visible"])
         XCTAssertFalse(library.isReady)
         XCTAssertEqual(try Data(contentsOf: ledgerURL), ledgerData)
         XCTAssertEqual(try store.startupState().contentRevision, revision)
-    }
-
-    func testStartupMusicPreviewContinuesPastAnInitialBookPage() async throws {
-        let directory = try Self.makeStorageDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let store = try IncrementalSongStore(path: directory.appendingPathComponent("library-songs.sqlite").path)
-        let books = (0..<240).map {
-            Self.makeSong(id: "startup-book-\($0)", sourceID: "mixed", filePath: "/Books/\($0).m4b")
-        }
-        let music = Self.makeSong(id: "startup-music", sourceID: "mixed", filePath: "/Music/Evening.flac")
-        try store.replaceAll(with: books + [music])
-        try store.markMigrationCompleted(version: 10)
-        let library = MusicLibrary.makePreparing(storageDirectory: directory)
-        let preview = await library.prepareStartupSongs(
-            ids: [books[0].id], sourceIDs: ["mixed"], fallbackToFirstPage: true, musicOnly: true
-        )
-        XCTAssertEqual(preview?.map(\.id), [music.id])
-        XCTAssertTrue(library.songs.isEmpty)
-        XCTAssertFalse(library.isReady)
-    }
-
-    func testStartupPreviewDoesNotScanAnEntireBookOnlyLibraryOrIgnoreAnUnreadableLedger() async throws {
-        let directory = try Self.makeStorageDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let store = try IncrementalSongStore(path: directory.appendingPathComponent("library-songs.sqlite").path)
-        let books = (0..<1_601).map {
-            Self.makeSong(id: "bounded-book-\($0)", sourceID: "mixed", filePath: "/Books/\($0).m4b")
-        }
-        let distantMusic = Self.makeSong(id: "distant-music", sourceID: "mixed")
-        try store.replaceAll(with: books + [distantMusic])
-        try store.markMigrationCompleted(version: 10)
-        let library = MusicLibrary.makePreparing(storageDirectory: directory)
-        let bounded = await library.prepareStartupSongs(
-            ids: [], sourceIDs: ["mixed"], fallbackToFirstPage: true, musicOnly: true
-        )
-        XCTAssertEqual(bounded, [])
-        let selected = await library.prepareStartupSongs(ids: [distantMusic.id], sourceIDs: ["mixed"], musicOnly: true)
-        XCTAssertEqual(selected?.map(\.id), [distantMusic.id])
-        try Data("invalid".utf8).write(to: directory.appendingPathComponent("library-device-local-excluded-songs.json"))
-        let unreadable = await library.prepareStartupSongs(ids: [distantMusic.id], sourceIDs: ["mixed"])
-        XCTAssertNil(unreadable)
     }
 
     // MARK: - Fixtures
@@ -322,7 +139,10 @@ final class LibraryStartupPreparationTests: XCTestCase {
         guard case .success = await library.persistNowAndWait() else {
             throw XCTSkip("The isolated library did not finish persistence")
         }
-        return library.songs.map(\.id)
+        await library.waitForCatalogMirror()
+        let ids = library.songs.map(\.id)
+        await library.stopCatalogMirror()
+        return ids
     }
 
     private static func copyDirectory(_ source: URL) throws -> URL {
@@ -428,8 +248,10 @@ final class LibraryStartupPreparationTests: XCTestCase {
         XCTAssertEqual(library.localPodcastSongs.map(\.id), [episode.id])
         XCTAssertEqual(library.musicSongs.map(\.id), [music.id])
         XCTAssertEqual(library.spokenWordSongIDs, [book.id, episode.id])
-        XCTAssertNotNil(library.localPodcastBookIDs[episode.id])
-        XCTAssertNil(library.spokenWordBookIDs[episode.id])
+        await library.waitForCatalogMirror()
+        let catalog = try XCTUnwrap(library.catalogHost?.mirror.caughtUpCatalog)
+        XCTAssertEqual(try catalog.bookPlacement(songID: episode.id)?.kind, .podcast)
+        XCTAssertEqual(try catalog.bookPlacement(songID: book.id)?.kind, .spokenWord)
     }
 
     func testClassificationChangeWhilePreparingSurvivesPublication() async throws {
@@ -491,49 +313,10 @@ final class LibraryStartupPreparationTests: XCTestCase {
 
     // MARK: - T1 parity
 
-    func testPreparedStartupMatchesTheSynchronousLoadForAStartupCacheHit() async throws {
+    func testPreparedStartupMatchesTheSynchronousLoad() async throws {
         let fixture = try Self.makeStorageDirectory()
         defer { try? FileManager.default.removeItem(at: fixture) }
         try await Self.populate(fixture)
-        XCTAssertTrue(
-            FileManager.default.fileExists(
-                atPath: fixture.appendingPathComponent("library-startup-cache.plist").path
-            ),
-            "the fixture should contain a startup cache"
-        )
-        try await openBothWays(fixture)
-    }
-
-    func testLegacyCacheWithAnUnmatchedFingerprintCannotReplaceAuthoritativeSongs() async throws {
-        let directory = try Self.makeStorageDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let expected = try await Self.populate(directory)
-        let url = directory.appendingPathComponent("library-startup-cache.plist")
-        let data = try Data(contentsOf: url)
-        var cache = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
-        var snapshot = try XCTUnwrap(cache["snapshot"] as? [String: Any])
-        let ghost = Self.makeSong(id: "old-library-only", sourceID: "source-a")
-        let encoded = try PropertyListEncoder().encode([ghost])
-        snapshot["songs"] = try PropertyListSerialization.propertyList(from: encoded, format: nil)
-        cache["snapshot"] = snapshot
-        cache["formatVersion"] = 1
-        XCTAssertNotNil(cache.removeValue(forKey: "snapshotFingerprint"))
-        try PropertyListSerialization.data(fromPropertyList: cache, format: .binary, options: 0).write(to: url)
-
-        let library = MusicLibrary.makePreparing(storageDirectory: directory)
-        library.publish(await MusicLibrary.prepareStartup(storageDirectory: directory))
-        XCTAssertTrue(library.isReady)
-        XCTAssertEqual(library.songs.map(\.id), expected)
-        XCTAssertFalse(library.songs.contains { $0.id == ghost.id })
-    }
-
-    func testPreparedStartupMatchesTheSynchronousLoadWithoutAStartupCache() async throws {
-        let fixture = try Self.makeStorageDirectory()
-        defer { try? FileManager.default.removeItem(at: fixture) }
-        try await Self.populate(fixture)
-        try? FileManager.default.removeItem(
-            at: fixture.appendingPathComponent("library-startup-cache.plist")
-        )
         try await openBothWays(fixture)
     }
 
@@ -598,7 +381,6 @@ final class LibraryStartupPreparationTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let snapshotURL = directory.appendingPathComponent("library-cache.json")
-        let startupCacheURL = directory.appendingPathComponent("library-startup-cache.plist")
 
         let library = MusicLibrary.makePreparing(storageDirectory: directory)
         library.persistNow()
@@ -609,10 +391,6 @@ final class LibraryStartupPreparationTests: XCTestCase {
             FileManager.default.fileExists(atPath: snapshotURL.path),
             "library-cache.json must not be written while preparing"
         )
-        XCTAssertFalse(
-            FileManager.default.fileExists(atPath: startupCacheURL.path),
-            "library-startup-cache.plist must not be written while preparing"
-        )
 
         let preparation = await MusicLibrary.prepareStartup(storageDirectory: directory)
         library.publish(preparation)
@@ -622,7 +400,6 @@ final class LibraryStartupPreparationTests: XCTestCase {
         }
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: snapshotURL.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: startupCacheURL.path))
         XCTAssertEqual(library.songs.map(\.id), ["queued"])
     }
 
@@ -691,64 +468,6 @@ final class LibraryStartupPreparationTests: XCTestCase {
         )
         XCTAssertTrue(library.songs.isEmpty)
         XCTAssertTrue(library.isReady)
-    }
-
-    // MARK: - T5 discarded preparation
-
-    func testDiscardedPreparationLeavesTheStoreAndCachesUntouched() async throws {
-        let fixture = try Self.makeStorageDirectory()
-        defer { try? FileManager.default.removeItem(at: fixture) }
-        try await Self.populate(fixture)
-
-        // 只保留可移植 JSON、歌曲兜底与设备本地账本: 新目录里的 SQLite 迁移版本落后 (0)。
-        let target = try Self.makeStorageDirectory()
-        defer { try? FileManager.default.removeItem(at: target) }
-        for name in [
-            "library-cache.json",
-            MusicLibrary.songFallbackFileName,
-            "library-device-local-excluded-songs.json",
-        ] {
-            let source = fixture.appendingPathComponent(name)
-            guard FileManager.default.fileExists(atPath: source.path) else { continue }
-            try FileManager.default.copyItem(at: source, to: target.appendingPathComponent(name))
-        }
-
-        let storePath = target.appendingPathComponent("library-songs.sqlite").path
-        let preparation = await MusicLibrary.prepareStartup(storageDirectory: target)
-
-        // 未发布: 迁移版本、SQLite 行、派生缓存都不能被改动。
-        let inspector = try IncrementalSongStore(path: storePath)
-        XCTAssertEqual(
-            try inspector.startupState().completedMigrationVersion,
-            0,
-            "a discarded preparation must not mark the store migration complete"
-        )
-        XCTAssertTrue(
-            try inspector.loadSongs().isEmpty,
-            "a discarded preparation must not write rows into the store"
-        )
-        XCTAssertFalse(
-            FileManager.default.fileExists(
-                atPath: target.appendingPathComponent("library-startup-cache.plist").path
-            ),
-            "a discarded preparation must not write the startup cache"
-        )
-        XCTAssertFalse(
-            FileManager.default.fileExists(
-                atPath: target.appendingPathComponent("library-derived-index.plist").path
-            ),
-            "a discarded preparation must not write the derived index cache"
-        )
-
-        // 发布之后, 同样的耐久写入必须真的发生。
-        let library = MusicLibrary.makePreparing(storageDirectory: target)
-        library.publish(preparation)
-        XCTAssertFalse(library.songs.isEmpty)
-        XCTAssertEqual(
-            try IncrementalSongStore(path: storePath).startupState().completedMigrationVersion,
-            10,
-            "publication must run the deferred store migration"
-        )
     }
 
     // MARK: - T6 S2 完整性: 所有顶层突变入口
@@ -1005,12 +724,13 @@ final class LibraryStartupPreparationTests: XCTestCase {
         XCTAssertTrue(recorder.succeeded, "发布之后屏障必须真的写完快照再返回 .success")
         XCTAssertTrue(FileManager.default.fileExists(atPath: snapshotURL.path))
         XCTAssertEqual(library.songs.map(\.id), ["queued"])
-        // 歌落在增量库里, 写盘的快照不带歌。
-        let storePath = directory.appendingPathComponent("library-songs.sqlite").path
+        await library.waitForCatalogMirror()
+        let catalogPath = directory.appendingPathComponent("library-catalog.sqlite").path
+        let catalog = try LibraryCatalog(path: catalogPath)
         XCTAssertEqual(
-            try IncrementalSongStore(path: storePath).loadSongs().map(\.id),
+            try catalog.songs(ids: ["queued"]).map(\.id),
             ["queued"],
-            "屏障返回成功时, 排队突变提交的行必须已经在磁盘上"
+            "屏障返回成功时, 排队突变提交的行必须已经在目录磁盘上"
         )
     }
 }

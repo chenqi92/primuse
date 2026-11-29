@@ -10,14 +10,12 @@ final class CatalogServicesCleanupTests: XCTestCase {
 
     override func setUp() async throws {
         try await super.setUp()
-        MusicLibrary.songModelHoldRequestsForTesting = []
         rootDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("CatalogServicesCleanupTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
     }
 
     override func tearDown() async throws {
-        MusicLibrary.songModelHoldRequestsForTesting = nil
         for library in libraries {
             await library.stopCatalogMirror()
         }
@@ -35,13 +33,10 @@ final class CatalogServicesCleanupTests: XCTestCase {
     private func makeUnloadedLibrary(in dir: URL) -> MusicLibrary {
         let library = MusicLibrary(
             storageDirectory: dir,
-            artistNameConfiguration: .defaultValue,
-            startsUnloaded: true
+            artistNameConfiguration: .defaultValue
         )
         libraries.append(library)
         XCTAssertTrue(library.isUsable)
-        XCTAssertFalse(library.isReady)
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
         return library
     }
 
@@ -50,9 +45,7 @@ final class CatalogServicesCleanupTests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        XCTAssertFalse(library.isReady, file: file, line: line)
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0, file: file, line: line)
-        XCTAssertTrue((MusicLibrary.songModelHoldRequestsForTesting ?? []).isEmpty, file: file, line: line)
+        XCTAssertTrue(library.isUsable, file: file, line: line)
     }
 
     private static func makeSong(

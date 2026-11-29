@@ -38,9 +38,9 @@ extension FavoriteCatalogLikes {
 }
 
 extension FavoriteCatalogLikes {
-    /// 此刻该对上的那一份的键;模型在内存里、曲库还不可用、目录读不了时 nil(那时不从目录答)。
+    /// 此刻该对上的那一份的键;曲库还不可用、目录读不了时 nil。
     static func key(library: MusicLibrary, favorites: LibraryFavoritesStore) -> Key? {
-        guard !library.isReady, library.isUsable, let revisions = library.catalogHost?.revisions,
+        guard library.isUsable, let revisions = library.catalogHost?.revisions,
               revisions.isReadable else { return nil }
         return Key(
             library: ObjectIdentifier(library), favoritesRevision: favorites.revision, albums: revisions.albums,

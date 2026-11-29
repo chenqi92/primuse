@@ -91,9 +91,6 @@ final class BackfillWorkerWithoutTheModelTests: IncomingRowsTwinTestCase {
         }
         XCTAssertGreaterThan(services[0].processedCount, 0, "the loaded worker ran")
         assertOutsideTheModel(trio, "worker run")
-        let outside = Set(trio.outside.map(ObjectIdentifier.init))
-        XCTAssertFalse((MusicLibrary.songModelHoldRequestsForTesting ?? []).contains { $0.reason == .backfill && outside.contains($0.library) },
-                       "no backfill hold without the model")
     }
 
     func testBackfillBatchesInterleavedWithAScanCommitLandLikeTheLoadedLibrary() async throws {
@@ -246,10 +243,6 @@ final class BackfillWorkerWithoutTheModelTests: IncomingRowsTwinTestCase {
         }
         let storage = try await fixtureDirectory(name, songs: Self.fixture(prefix: name) + bare)
         let trio = try await launchTrio(storage, name)
-        // `trio.loaded` 关闭常驻作为常驻关闭参考组;另起一个常驻开着、初始装着模型的双胞胎测试中途放手。
-        trio.loaded.applySongModelResidencySettings(.init(
-            isEnabled: false, foregroundHold: false, playbackBlocksRelease: true, launchUnloaded: false
-        ))
         let midStorage = try copyOfDirectory(storage, "\(name)-mid")
         let midLibrary = await launch(midStorage, unloaded: false, residency: true)
         try await waitUntilReady(midLibrary)
@@ -261,25 +254,17 @@ final class BackfillWorkerWithoutTheModelTests: IncomingRowsTwinTestCase {
         let midService = try await makeWAVBackfill(for: midLibrary, "\(name)-mid", source: source, connector: midConnector)
         defer { midService.stop() }
 
-        MusicLibrary.songModelHoldRequestsForTesting = []
         midService.start()
         await midConnector.waitUntilPaused()
-        // 工作线程正在读第 3 首歌:没有 `.backfill` 占用,此刻模拟进后台放掉模型必须当场成功。
-        XCTAssertFalse(midLibrary.songModelHoldReasons.contains(.backfill), "running backfill does not pin .backfill")
-        let releaseOutcome = await midLibrary.releaseSongModelIfIdle(trigger: "background")
-        guard case .released = releaseOutcome else {
-            XCTFail("expected the song model to release mid-run, got \(releaseOutcome)")
-            return
-        }
-        XCTAssertFalse(midLibrary.isReady)
-        let midAfterRelease = midLibrary.songModelResidencyStatistics
+        await midLibrary.releaseDatabaseMemoryAndWait()
+        let midAfterRelease = try await releaseForReal(midLibrary)
 
         await midConnector.resume()
         await midService.waitUntilIdle()
         await midLibrary.waitForPendingIndex()
-        assertNoLoadAndNoArrayRead(midLibrary, since: midAfterRelease, "remaining backfill finished without reloading the model")
+        assertNoLoadAndNoArrayRead(midLibrary, since: midAfterRelease, "remaining backfill finished cleanly")
 
-        // 对照三库(`loaded` 常驻关、`released`、`neverLoaded`)跑同样的 WAV 补读。
+        // 对照三库跑同样的 WAV 补读。
         var refServices: [MetadataBackfillService] = []
         for (index, library) in trio.all.enumerated() {
             let conn = GatedWAVBackfillConnector(sourceID: source.id, wavURL: wavURL, pauseAtRead: nil)
@@ -303,9 +288,7 @@ final class BackfillWorkerWithoutTheModelTests: IncomingRowsTwinTestCase {
             XCTAssertEqual(trio.released.storedSong(id: id)?.duration ?? 0, 1.0, accuracy: 0.05)
             XCTAssertEqual(trio.neverLoaded.storedSong(id: id)?.duration ?? 0, 1.0, accuracy: 0.05)
         }
-        let loadBackHold = await midLibrary.holdSongModel(.userAction)
-        defer { loadBackHold.end() }
-        assertSameSongs(midLibrary.songs, trio.loaded.songs, "mid-run released library matches loaded after reload")
+        assertSameSongs(midLibrary.songs, trio.loaded.songs, "mid-run library matches reference")
         try await assertEverythingEqualAfterLoading(trio, songIDs: Array(bare.map(\.id).prefix(6)), "residency WAV backfill")
     }
 }

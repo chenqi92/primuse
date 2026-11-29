@@ -98,11 +98,11 @@ enum SpokenWordCatalogShelf {
         }.value
     }
 
-    /// 曲库目录此刻的归书修订号:歌曲模型不在内存里、曲库可用、目录读得了时才有;否则 nil。
+    /// 曲库目录此刻的归书修订号:曲库可用、目录读得了时才有;否则 nil。
     /// 视图读它时跟着目录变(`LibraryCatalogRevisions` 是可观察的)。
     @MainActor
     static func catalogBooksRevision(in library: MusicLibrary) -> UInt64? {
-        guard !library.isReady, library.isUsable, let revisions = library.catalogHost?.revisions,
+        guard library.isUsable, let revisions = library.catalogHost?.revisions,
               revisions.isReadable else { return nil }
         return revisions.books
     }
@@ -212,7 +212,7 @@ private struct SpokenWordCatalogShelfCountsModifier: ViewModifier {
     }
 
     private var key: Key {
-        let needed = !library.isReady && library.hasSpokenWordContent && library.spokenWordBookCount == 0
+        let needed = library.isUsable && library.hasSpokenWordContent && library.spokenWordBookCount == 0
         return Key(needed: needed, catalogBooks: needed ? SpokenWordCatalogShelf.catalogBooksRevision(in: library) : nil)
     }
 
