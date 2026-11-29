@@ -67,6 +67,10 @@ public final class LibraryCatalog: @unchecked Sendable {
         static let frozenAt = "frozenView.at"
         /// 专辑的发行类别算齐了没有(`ReleaseCategoryState`)。
         static let releaseCategories = "releaseCategories"
+        static let songsContentRevision = "songs.contentRevision"
+        static let authoritative = "catalog.authoritative"
+        static let migratedInSession = "catalog.migratedInSession"
+        static let legacyFilesCleaned = "catalog.legacyFilesCleaned"
     }
 
     /// 专辑的发行类别(`album.releaseTitleFlags` + `albumSourceStat.releaseFlags`)此刻的状态。新写的专辑行
@@ -245,6 +249,27 @@ public final class LibraryCatalog: @unchecked Sendable {
         let next = previous &+ 1
         try setMeta(MetaKey.revision, String(next), in: db)
         try noteDiscoveryRevision(previous: previous, next: next, relevant: discoveryRelevant, in: db)
+        return next
+    }
+
+    static func songsContentRevision(in db: Database) throws -> Int64 {
+        try metaValue(MetaKey.songsContentRevision, in: db).flatMap(Int64.init) ?? 0
+    }
+
+    @discardableResult
+    static func bumpSongsContentRevision(in db: Database) throws -> Int64 {
+        let next = (try songsContentRevision(in: db)) &+ 1
+        try setMeta(MetaKey.songsContentRevision, String(next), in: db)
+        return next
+    }
+
+    @discardableResult
+    static func seedSongsContentRevision(_ minimum: Int64, in db: Database) throws -> Int64 {
+        let current = try songsContentRevision(in: db)
+        let next = max(current, minimum)
+        if next > current {
+            try setMeta(MetaKey.songsContentRevision, String(next), in: db)
+        }
         return next
     }
 

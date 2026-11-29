@@ -212,3 +212,29 @@ public final class LibraryPendingSongWrites: @unchecked Sendable {
         }
     }
 }
+
+extension LibraryPendingSongWrites {
+    /// 目录直接权威模式:不经 `IncrementalSongStore` 修订号,直接确认序号不超过 `sequence` 的全部批次;
+    /// 已绑定的标记若全部清完则清除整份替换屏障,并唤醒已满足的 `waitUntilAcknowledged` 等待方。
+    public func acknowledge(throughSequence sequence: UInt64) {
+        let ready = lock.withLock { () -> [CheckedContinuation<Bool, Never>] in
+            guard !state.suspended else { return [] }
+            state.overlay.acknowledge(through: sequence)
+            let acknowledged = state.overlay.acknowledgedSequence
+            state.marks.removeAll { $0.sequence <= acknowledged || $0.sequence <= sequence }
+            if state.marks.isEmpty {
+                state.replacementRevision = nil
+            }
+            return takeReadyWaiters()
+        }
+        ready.forEach { $0.resume(returning: true) }
+    }
+
+    /// 整份替换或重建目录完成后恢复登记与作答;当前未暂停时不动已在路上的条目。
+    public func resumeFollowing() {
+        lock.withLock {
+            guard state.suspended else { return }
+            state = State()
+        }
+    }
+}

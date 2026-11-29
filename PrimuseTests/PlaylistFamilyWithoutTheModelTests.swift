@@ -572,17 +572,18 @@ final class PlaylistFamilyWithoutTheModelTests: IncomingRowsTwinTestCase {
         let ids = songs.map(\.id)
         func mixID(_ library: MusicLibrary) -> String { library.allPlaylists.first { $0.name == "Mix" }?.id ?? "" }
 
-        // 前面排着一次要模型的突变(恢复本机移除的歌之类不在这里;用一次剪枝的整源提交,它要预读才能不排队)。
+        // 剪枝的整源提交与随后的歌单合并导入都直接在目录上当场完成,不排队、不装模型,结果与装着模型的库一致。
         let never = trio.neverLoaded
         never.addSongs(songs.filter { $0.sourceID == Self.sourceA }, affectedSourceIDs: [Self.sourceA])
-        XCTAssertEqual(never.deferredMutationCountForTesting, 1, "a pruning batch without a preparation queues")
+        XCTAssertEqual(never.deferredMutationCountForTesting, 0, "a pruning batch applies directly on the authoritative catalog")
         never.mergeImportedPlaylist([.song(songs[3].id), .song(songs[0].id)], intoPlaylist: mixID(never))
-        XCTAssertEqual(never.deferredMutationCountForTesting, 2, "the import queues behind it")
+        XCTAssertEqual(never.deferredMutationCountForTesting, 0, "the import applies directly after it")
         trio.loaded.addSongs(songs.filter { $0.sourceID == Self.sourceA }, affectedSourceIDs: [Self.sourceA])
         trio.loaded.mergeImportedPlaylist([.song(songs[3].id), .song(songs[0].id)], intoPlaylist: mixID(trio.loaded))
-        try await waitUntilReady(never)
-        await never.waitForPendingIndex()
-        XCTAssertEqual(playlistPicture(never, songIDs: ids), playlistPicture(trio.loaded, songIDs: ids), "replayed in order after the load")
+        await never.waitForCatalogMirror()
+        await trio.loaded.waitForPendingIndex()
+        XCTAssertEqual(never.songModelResidencyStatistics.loads, 0)
+        XCTAssertEqual(playlistPicture(never, songIDs: ids), playlistPicture(trio.loaded, songIDs: ids), "applied in order without loading")
 
         // 装载进行中:导入排队,装好之后重放。
         let released = trio.released

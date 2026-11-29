@@ -26,7 +26,7 @@ legacy-library-api	Primuse/Services/Discovery/SimilarTracksService.swift	1
 legacy-library-api	Primuse/Services/Intents/PrimuseListeningAppIntents.swift	6
 legacy-library-api	Primuse/Services/Intents/PrimuseSongAppIntents.swift	2
 legacy-library-api	Primuse/Services/Library/AlbumRecommendationService.swift	6
-legacy-library-api	Primuse/Services/Library/Catalog/LibraryCatalogReader+P2b.swift	7
+legacy-library-api	Primuse/Services/Library/Catalog/LibraryCatalogReader+P2b.swift	2
 legacy-library-api	Primuse/Services/Library/Catalog/LibraryCatalogReader+P2d.swift	2
 legacy-library-api	Primuse/Services/Library/Catalog/LibraryCatalogReader.swift	2
 legacy-library-api	Primuse/Services/Library/Catalog/LibraryCatalogShadowVerifier.swift	9
@@ -76,7 +76,7 @@ legacy-library-api	Primuse/Views/Library/ArtistListView.swift	2
 legacy-library-api	Primuse/Views/Library/FavoriteCollectionView.swift	6
 legacy-library-api	Primuse/Views/Library/LibraryDetailEvidence.swift	6
 legacy-library-api	Primuse/Views/Library/LibraryOrganizationViews.swift	5
-legacy-library-api	Primuse/Views/Library/LibraryView+Catalog.swift	3
+legacy-library-api	Primuse/Views/Library/LibraryView+Catalog.swift	2
 legacy-library-api	Primuse/Views/Library/LibraryView.swift	13
 legacy-library-api	Primuse/Views/Library/PlaylistDetailView.swift	2
 legacy-library-api	Primuse/Views/Library/PlaylistListView.swift	4

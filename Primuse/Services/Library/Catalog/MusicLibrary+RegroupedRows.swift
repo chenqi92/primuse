@@ -173,6 +173,14 @@ extension MusicLibrary {
         return true
     }
 
+    private static var regroupForceBoundForTesting: Int? {
+        #if DEBUG
+        return regroupInFlightBoundForTesting
+        #else
+        return nil
+        #endif
+    }
+
     /// 读、算(还没写);答不了时记下为什么,nil。
     private func preparingRegroupedReplacements(
         _ songs: [Song], selectedCover: String?, entry: RowReplacementEntry, lookup: LibraryCatalogSongLookup
@@ -181,6 +189,17 @@ extension MusicLibrary {
         switch readRegroupScope(songs, wantsArtistCounts: !entry.isPreparedOffMain, lookup: lookup) {
         case .success(let value): read = value
         case .failure(let refusal):
+            if hasAuthoritativeCatalog, Self.regroupForceBoundForTesting == nil,
+               let host = catalogHost, !host.mirror.readsAreFrozen {
+                host.flushAuthoritativeWritesSync()
+                if let flushedLookup = host.songLookup(),
+                   case .success(let retried) = readRegroupScope(
+                       songs, wantsArtistCounts: !entry.isPreparedOffMain, lookup: flushedLookup, unlimitedScope: true
+                   ) {
+                    read = retried
+                    break
+                }
+            }
             _ = refuseRegroup(refusal.reason, songs)
             return nil
         }
@@ -234,7 +253,7 @@ extension MusicLibrary {
     /// 主线程上一轮之内读完:先取待写登记的一份(之后这一轮里不会再登记新写),再在目录的一个版本里读;登记里的行
     /// 盖过目录里的(登记里的就是最新的,目录可能已经写到也可能还没有)。
     private func readRegroupScope(
-        _ updatedSongs: [Song], wantsArtistCounts: Bool, lookup: LibraryCatalogSongLookup
+        _ updatedSongs: [Song], wantsArtistCounts: Bool, lookup: LibraryCatalogSongLookup, unlimitedScope: Bool = false
     ) -> Result<RegroupedRowsRead, RegroupRefusal> {
         guard let host = catalogHost, lookup.pendingWrites.answersLikeMemory, !host.mirror.readsAreFrozen,
               let catalog = host.mirror.caughtUpCatalog, !catalog.isFrozenView else {
@@ -251,7 +270,7 @@ extension MusicLibrary {
         var seen = Set<String>()
         let batchIDs = updatedSongs.map(\.id).filter { seen.insert($0).inserted }
         let askedIDs = batchIDs + overlay.keys.filter { !seen.contains($0) }
-        guard askedIDs.count <= LibraryScale.maxMaterializedRows else {
+        guard unlimitedScope || askedIDs.count <= LibraryScale.maxMaterializedRows else {
             return .failure(RegroupRefusal(reason: "more rows than the cap (\(askedIDs.count))"))
         }
         // 新标题按修过文字之后的也读上(`fillDerivedIDs` 先修文字再分组,行落在修过的标题里)。
@@ -277,11 +296,20 @@ extension MusicLibrary {
             var counts: [String: Int]
             var relocatedDirectories: [LibraryCatalogFileLocation: String?]
         }
+        let scopeCap = unlimitedScope ? Int.max : LibraryScale.maxMaterializedRows
         let outcome: VersionOutcome
         do {
             outcome = try catalog.readingOneVersion { read -> VersionOutcome in
                 // 交来的行要整首(改之前的样子);路上的行只要位置(还在不在同一个源、同一个路径,行号与目录)。
-                let byID = try read.regroupRows(ids: batchIDs.filter { overlay[$0] == nil })
+                let nonOverlayIDs = batchIDs.filter { overlay[$0] == nil }
+                var byID: [String: LibraryCatalogRegroupRow] = [:]
+                var chunkStart = 0
+                while chunkStart < nonOverlayIDs.count {
+                    let end = min(nonOverlayIDs.count, chunkStart + LibraryScale.maxMaterializedRows)
+                    let chunk = try read.regroupRows(ids: Array(nonOverlayIDs[chunkStart..<end]))
+                    byID.merge(chunk) { first, _ in first }
+                    chunkStart = end
+                }
                 let positions = try read.regroupPositions(ids: askedIDs)
                 var currentByID: [String: Song] = [:]
                 var titles = newTitles
@@ -325,7 +353,7 @@ extension MusicLibrary {
                         return .refused("writes in flight in a relocated source")
                     }
                 }
-                guard let titled = try read.regroupRows(albumTitles: titles) else {
+                guard let titled = try read.regroupRows(albumTitles: titles, limit: scopeCap) else {
                     return .refused("more rows in the album titles than the cap")
                 }
                 var sources = Set(updatedSongs.map(\.sourceID))

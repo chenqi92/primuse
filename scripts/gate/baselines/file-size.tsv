@@ -29,7 +29,7 @@ Primuse/Services/Cloud/CloudKitSyncService.swift	4924
 Primuse/Services/Cloud/LibrarySnapshotSync.swift	2747
 Primuse/Services/DLNA/DLNARendererService.swift	3544
 Primuse/Services/FullscreenPlayerEffectSettings.swift	2101
-Primuse/Services/Library/Catalog/LibraryCatalogMirror.swift	1397
+Primuse/Services/Library/Catalog/LibraryCatalogMirror.swift	1395
 Primuse/Services/Library/LocalImportService.swift	1383
 Primuse/Services/Library/MetadataBackfillService.swift	9073
 Primuse/Services/Library/MusicLibrary.swift	21321

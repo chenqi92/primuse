@@ -281,51 +281,43 @@ struct PlaybackSurfaceCatalogCounts: Sendable, Equatable {
 
 #if !os(tvOS)
 // 电视端不用这几个入口计数(TVStore 自己经 `TVCatalogLookups` 问目录)。
-/// 只问「有没有歌」「几首」的视图读的计数:和资料库入口共用 `LibraryHubCatalogCountsModel`
-/// 那一份(同一次计数,同样的节流),不再各自重数。目录不能读、还没读到时为 nil,调用方照旧读内存模型。
+/// 只问「有没有歌」「几首」的视图读的计数:和资料库入口共用统一的 `LibraryCountsModel`
+/// (同一次计数,同样的节流),不再各自重数。目录不能读、还没读到时为 nil。
 @MainActor
 enum PlaybackSurfaceCountsModel {
     /// 目录可读且已经读到时的计数;否则 nil。登记对目录可读状态与计数的观察。
     static func counts(for library: MusicLibrary) -> PlaybackSurfaceCatalogCounts? {
-        guard let hub = LibraryHubCatalogCountsModel.shared(for: library)?.readableCounts else { return nil }
+        guard let snapshot = LibraryCountsModel.shared(for: library)?.readableCounts else { return nil }
         return PlaybackSurfaceCatalogCounts(
-            visibleSongs: hub.visibleSongs,
-            music: hub.music,
-            hasPlayableVisibleSong: hub.hasPlayableVisibleSong,
-            albums: hub.albums,
-            artists: hub.artists
+            visibleSongs: snapshot.visibleSongCount,
+            music: snapshot.musicCount,
+            hasPlayableVisibleSong: snapshot.hasPlayableVisibleSong,
+            albums: snapshot.albumCount,
+            artists: snapshot.artistCount
         )
     }
 }
 
-/// 视图里只问「几首」「有没有」的地方用:目录可读且已经读到计数时读目录,否则歌曲模型在内存里时读内存模型
-/// (P2 过渡)。两样都答不了(模型放掉了、目录的计数还没读到)时是 nil —— 不知道,不是 0:调用方不据此
-/// 显示空状态(6c 单元 4 S2)。在视图里读会登记对目录可读状态、计数与就绪的观察。
+/// 视图里只问「几首」「有没有」的地方用:委托给 `LibraryCountsModel`,两样都答不了时返回 nil(不知道,不是 0)。
 extension PlaybackSurfaceCountsModel {
-    /// `musicSongs.count`
     static func musicSongCount(in library: MusicLibrary) -> Int? {
-        counts(for: library)?.music ?? (library.isReady ? library.musicSongs.count : nil)
+        LibraryCountsModel.musicSongCount(in: library)
     }
 
-    /// `visibleSongs.count`
     static func visibleSongCount(in library: MusicLibrary) -> Int? {
-        counts(for: library)?.visibleSongs ?? (library.isReady ? library.visibleSongs.count : nil)
+        LibraryCountsModel.visibleSongCount(in: library)
     }
 
-    /// `visibleAlbums.count`
     static func visibleAlbumCount(in library: MusicLibrary) -> Int? {
-        counts(for: library)?.albums ?? (library.isReady ? library.visibleAlbums.count : nil)
+        LibraryCountsModel.visibleAlbumCount(in: library)
     }
 
-    /// `visibleArtists.count`
     static func visibleArtistCount(in library: MusicLibrary) -> Int? {
-        counts(for: library)?.artists ?? (library.isReady ? library.visibleArtists.count : nil)
+        LibraryCountsModel.visibleArtistCount(in: library)
     }
 
-    /// `visibleSongs.contains(where: \.isPlayable)`
     static func hasPlayableVisibleSong(in library: MusicLibrary) -> Bool? {
-        counts(for: library)?.hasPlayableVisibleSong
-            ?? (library.isReady ? library.visibleSongs.contains(where: \.isPlayable) : nil)
+        LibraryCountsModel.hasPlayableVisibleSong(in: library)
     }
 }
 #endif

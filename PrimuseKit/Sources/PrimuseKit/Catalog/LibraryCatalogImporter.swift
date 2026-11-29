@@ -46,6 +46,7 @@ public enum LibraryCatalogImporter {
         into catalog: LibraryCatalog,
         batchSize: Int = LibraryScale.importBatchSize,
         maximumBatches: Int? = nil,
+        repairSong: (@Sendable (inout Song) -> Void)? = nil,
         progress: ((LibraryCatalogImportProgress) -> Void)? = nil,
         isCancelled: () -> Bool = { false }
     ) throws -> LibraryCatalogImportProgress {
@@ -67,7 +68,13 @@ public enum LibraryCatalogImporter {
         var imported = 0
         let alreadyComplete: Bool = try catalog.pool.write { db in
             let state = try LibraryCatalog.metaValue(Key.importState, in: db)
-            if state == "complete" { return true }
+            if state == "complete" {
+                try LibraryCatalog.seedSongsContentRevision(
+                    max(storeState.contentRevision, total > 0 ? 1 : 0),
+                    in: db
+                )
+                return true
+            }
             let storedRevision = try LibraryCatalog.metaValue(Key.importStoreRevision, in: db).flatMap(Int64.init)
             if state == "running", storedRevision == storeState.contentRevision {
                 if let orderKey = try LibraryCatalog.metaValue(Key.importCursorOrderKey, in: db).flatMap(Int64.init),
@@ -101,7 +108,7 @@ public enum LibraryCatalogImporter {
             // 读旧库、解码与逐行派生不碰目录的写事务:下一批在另一个线程上算,与这一批落库重叠。
             // 落库仍按批、按 `orderKey` 顺序在写事务里做,游标与这批同一事务提交。
             let producer = ImportBatchProducer(store: store, catalog: catalog, configuration: configuration,
-                                               memo: memo, batchSize: batchSize)
+                                               memo: memo, batchSize: batchSize, repairSong: repairSong)
             var batches = 0
             var pending: ImportBatchProducer.Pending? = producer.start(after: cursor)
             defer { pending?.discard() }
@@ -161,9 +168,99 @@ public enum LibraryCatalogImporter {
             try LibraryCatalog.setMeta(Key.groupingRebuildPhase, "authority\u{1}\(configuration.fingerprint)", in: db)
             try LibraryCatalog.setMeta(Key.groupingRebuildCursor, "", in: db)
             try LibraryCatalog.bumpRevision(in: db)
+            try LibraryCatalog.seedSongsContentRevision(
+                max(storeState.contentRevision, imported > 0 ? 1 : 0),
+                in: db
+            )
             try db.execute(sql: "PRAGMA cache_size = -\(LibraryScale.connectionCacheKiB)")
         }
         let result = LibraryCatalogImportProgress(imported: imported, total: total, isComplete: true)
+        progress?(result)
+        return result
+    }
+
+    public static func importInlineJSONSongs(
+        from snapshotURL: URL,
+        into catalog: LibraryCatalog,
+        batchSize: Int = LibraryScale.importBatchSize,
+        excludingSong: (@Sendable (Song) -> Bool)? = nil,
+        repairSong: (@Sendable (inout Song) -> Void)? = nil,
+        progress: ((LibraryCatalogImportProgress) -> Void)? = nil,
+        isCancelled: () -> Bool = { false }
+    ) throws -> LibraryCatalogImportProgress {
+        if isCancelled() { throw LibraryCatalogError.cancelled }
+        let effectiveBatchSize = max(1, batchSize)
+        let data = try Data(contentsOf: snapshotURL, options: .mappedIfSafe)
+        let reader = try TopLevelJSONArrayReader(data: data, key: "songs")
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+
+        typealias Key = LibraryCatalog.MetaKey
+        try catalog.pool.write { db in
+            try LibraryCatalog.clearSongs(in: db)
+            try LibraryCatalog.setMeta(Key.importState, "running", in: db)
+            try LibraryCatalog.removeMeta(Key.importStoreRevision, in: db)
+            try LibraryCatalog.removeMeta(Key.importCursorOrderKey, in: db)
+            try LibraryCatalog.removeMeta(Key.importCursorID, in: db)
+            try LibraryCatalog.setMeta(Key.importedCount, "0", in: db)
+        }
+        try catalog.beginBulkLoad()
+        var completed = false
+        defer {
+            if !completed {
+                catalog.bulkLoadRefs.forgetFolders()
+                catalog.bulkLoadRefs.forgetAlbums()
+                try? catalog.pool.write { db in
+                    try db.execute(sql: "PRAGMA cache_size = -\(LibraryScale.connectionCacheKiB)")
+                }
+            }
+        }
+
+        var pages = reader.pages(maximumCount: effectiveBatchSize)
+        var imported = 0
+        while true {
+            if isCancelled() { throw LibraryCatalogError.cancelled }
+            let batch: [Song]? = try autoreleasepool {
+                guard let pageData = try pages.next() else { return nil }
+                var decoded = try decoder.decode([Song].self, from: pageData)
+                var writeIndex = 0
+                for readIndex in decoded.indices {
+                    var song = decoded[readIndex].withoutAppliedPlaybackRange
+                    if excludingSong?(song) == true { continue }
+                    repairSong?(&song)
+                    decoded[writeIndex] = song.withoutAppliedPlaybackRange
+                    writeIndex += 1
+                }
+                if writeIndex < decoded.count {
+                    decoded.removeSubrange(writeIndex..<decoded.count)
+                }
+                return decoded
+            }
+            guard let batch else { break }
+            if isCancelled() { throw LibraryCatalogError.cancelled }
+            if !batch.isEmpty {
+                try catalog.bulkInsert(batch)
+                imported += batch.count
+                try catalog.pool.write { db in
+                    try LibraryCatalog.setMeta(Key.importedCount, String(imported), in: db)
+                }
+            }
+            progress?(LibraryCatalogImportProgress(
+                imported: imported,
+                total: max(imported, pages.elementCount),
+                isComplete: false
+            ))
+        }
+
+        if isCancelled() { throw LibraryCatalogError.cancelled }
+        try catalog.finishBulkLoad()
+        try catalog.pool.write { db in
+            try LibraryCatalog.setMeta(Key.importedCount, String(imported), in: db)
+            try LibraryCatalog.setMeta(Key.importState, "complete", in: db)
+            try LibraryCatalog.seedSongsContentRevision(imported > 0 ? 1 : 0, in: db)
+        }
+        completed = true
+        let result = LibraryCatalogImportProgress(imported: imported, total: imported, isComplete: true)
         progress?(result)
         return result
     }
@@ -206,6 +303,9 @@ extension LibraryCatalog {
             try Self.setMeta(MetaKey.groupingRebuildPhase, "authority\u{1}\(groupingConfiguration.fingerprint)", in: db)
             try Self.setMeta(MetaKey.groupingRebuildCursor, "", in: db)
             try Self.bumpRevision(in: db)
+            if try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM song)") == true {
+                try Self.bumpSongsContentRevision(in: db)
+            }
             try db.execute(sql: "PRAGMA cache_size = -\(LibraryScale.connectionCacheKiB)")
         }
         bulkLoadRefs.forgetFolders()
@@ -314,6 +414,7 @@ extension LibraryCatalog {
     #endif
 
     static func clearSongs(in db: Database) throws {
+        let hadSongs = try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM song)") ?? false
         try db.execute(sql: """
             DELETE FROM song;
             DELETE FROM songStat;
@@ -327,6 +428,9 @@ extension LibraryCatalog {
             UPDATE likedSong SET songRowid = NULL;
             UPDATE dislikedSong SET songRowid = NULL;
             """)
+        if hadSongs {
+            try bumpSongsContentRevision(in: db)
+        }
     }
 }
 
@@ -347,6 +451,7 @@ struct ImportBatchProducer: @unchecked Sendable {
     let configuration: LibraryGroupingConfiguration
     let memo: GroupingMaintenance.RowValueMemo
     let batchSize: Int
+    let repairSong: (@Sendable (inout Song) -> Void)?
 
     final class Pending: @unchecked Sendable {
         private let group = DispatchGroup()
@@ -394,8 +499,14 @@ struct ImportBatchProducer: @unchecked Sendable {
             }
         }
         guard !records.isEmpty else { return nil }
-        let songs = try LibraryCatalogImportProfile.measure("decodeJSON") {
+        var songs = try LibraryCatalogImportProfile.measure("decodeJSON") {
             try IncrementalSongStore.decodeSongs(records.map(\.payload)).map(\.withoutAppliedPlaybackRange)
+        }
+        if let repairSong {
+            for index in songs.indices {
+                repairSong(&songs[index])
+                songs[index] = songs[index].withoutAppliedPlaybackRange
+            }
         }
         let known = try catalog.pool.read { try SongWriteContext.sourceTraits(in: $0) }
         var traits: [String: LibraryCatalogDerivedFields.SourceTraits] = [:]

@@ -104,11 +104,13 @@ extension LibraryCatalog {
                 try Self.setMeta(Self.mirrorMetaPrefix + key, value, in: db)
             }
             // 推荐特征表只在可见音乐的成员、先后或它读的那几项变了时重建(R2):增、删、改名一律算,改了的行比一比。
-            let revision = inserted.isEmpty && updated.isEmpty && deleted.isEmpty
+            let hasSongRowChanges = !inserted.isEmpty || !updated.isEmpty || !deleted.isEmpty || !renamedIDs.isEmpty
+            let revision = !hasSongRowChanges
                 ? try Self.revision(in: db)
                 : try Self.bumpRevision(in: db, discoveryRelevant: !inserted.isEmpty || !deleted.isEmpty
                     || !renamedIDs.isEmpty || context.discoveryInputsChanged)
-            if !inserted.isEmpty || !updated.isEmpty || !deleted.isEmpty {
+            if hasSongRowChanges {
+                try Self.bumpSongsContentRevision(in: db)
                 try Self.trimChangeFeed(in: db)
             }
             var work = grouping.work

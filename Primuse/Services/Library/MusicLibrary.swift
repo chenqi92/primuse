@@ -3455,11 +3455,11 @@ final class MusicLibrary {
 
     private var albumsReference = LibraryArrayReference<Album>()
     private var artistsReference = LibraryArrayReference<Artist>()
-    private(set) var artistNameConfiguration: ArtistNameConfiguration
+    var artistNameConfiguration: ArtistNameConfiguration
     /// 按文件 ID 寻址的网盘(Google Drive、OneDrive、123…)的歌曲父目录。它们的
     /// `filePath` 是文件 ID, 推不出目录, 专辑艺术家推断原先只能把整个源当成
     /// 没有目录; 父目录来自扫描同步索引, 由 `ScanService` 送进来。
-    @ObservationIgnored private(set) var albumArtistFolders: AlbumArtistFolderIndex = .empty
+    @ObservationIgnored var albumArtistFolders: AlbumArtistFolderIndex = .empty
     /// 按「原始艺术家字段 + 源给的艺术家数组」记住解析出来的显示名。列表每一行都要
     /// 问一次 `artistDisplayName(for:)`,而解析要折叠整套分隔符/保护名再逐字比对,
     /// Mac 端一次窗口跳变重建几十行时就是明显的掉帧 (#156)。同一串字段的结果只跟
@@ -3468,28 +3468,28 @@ final class MusicLibrary {
     private var artistDisplayNameCache: [ArtistDisplayNameCacheKey: ArtistDisplayNameCacheEntry] = [:]
     /// Backing storage that includes soft-deleted entries. UI-facing
     /// `playlists` filters this down.
-    private(set) var allPlaylists: [Playlist] = [] {
+    var allPlaylists: [Playlist] = [] {
         // 成员表每问一次都要看置顶(#412), 按歌单 id 另存一份, 不必每次扫一遍全部歌单。
         didSet { pinnedSongIDsByPlaylist = Self.pinnedSongIndex(allPlaylists) }
     }
     @ObservationIgnored private var pinnedSongIDsByPlaylist: [String: [String]] = [:]
-    private var artworkOverridesByOwner: [String: LibraryArtworkOverride] = [:]
-    private var libraryReviewsBySubject: [String: LibraryReview] = [:]
+    var artworkOverridesByOwner: [String: LibraryArtworkOverride] = [:]
+    var libraryReviewsBySubject: [String: LibraryReview] = [:]
     /// 专辑 / 艺人简介(含删除留下的墓碑),按记录 id 存。
     private var libraryInsightRecordsByID: [String: LibraryInsightRecord] = [:]
     private var generatedChaptersByID: [String: SpokenChapterRecord] = [:]
     private(set) var generatedChaptersRevision = 0
     @ObservationIgnored private var didMigrateLegacyArtistIdentities = false
     @ObservationIgnored
-    private(set) var automaticArtistArtworkCatalogsBySource: [String: SourceArtistArtworkCatalog] = [:]
-    @ObservationIgnored private(set) var automaticArtistArtworkCatalogRevision: UInt64 = 0
+    var automaticArtistArtworkCatalogsBySource: [String: SourceArtistArtworkCatalog] = [:]
+    @ObservationIgnored var automaticArtistArtworkCatalogRevision: UInt64 = 0
     /// Lightweight invalidation token for album, artist, and playlist artwork surfaces.
     /// It is intentionally separate from song and playlist collection
     /// revisions so choosing a cover does not rebuild unrelated lists.
     private(set) var artworkOverrideRevision: Int = 0
-    private(set) var libraryReviewRevision: Int = 0
+    var libraryReviewRevision: Int = 0
     private(set) var libraryInsightRevision: Int = 0
-    private var mirrorPlaylistSuppressions: [String: MirrorPlaylistSuppression] = [:]
+    var mirrorPlaylistSuppressions: [String: MirrorPlaylistSuppression] = [:]
     @ObservationIgnored private var disabledSourcePlaylistCache: (
         songs: UInt64, membership: UInt64, sources: Set<String>, hiddenIDs: Set<String>
     )?
@@ -3497,7 +3497,7 @@ final class MusicLibrary {
     /// 只存定义 (规则 / 排序 / 上限), 不缓存匹配结果 ── 每次 query 实时算,
     /// 避免不同设备 PlayHistoryStore 不一致导致显示错位。
     private(set) var allSmartPlaylists: [SmartPlaylist] = []
-    private(set) var playlistSongIDs: [String: [String]] = [:] {
+    var playlistSongIDs: [String: [String]] = [:] {
         didSet {
             playlistMembershipRevision &+= 1
             refreshShuffleLinkMembers()
@@ -3520,8 +3520,8 @@ final class MusicLibrary {
     /// Changes when playlist metadata, membership, or Apple Music mirror
     /// visibility changes. Folder projections observe this separately from the
     /// song collection because a playlist rename does not mutate any Song.
-    private(set) var playlistCollectionRevision: Int = 0
-    private var recentPlaybackSongIDs: [String] = []
+    var playlistCollectionRevision: Int = 0
+    var recentPlaybackSongIDs: [String] = []
     /// Identities pulled from CloudKit that didn't resolve to a local
     /// `Song.id` at apply time — usually because the receiving device
     /// hasn't scanned the relevant cloud source yet. Persisted across
@@ -3681,7 +3681,7 @@ final class MusicLibrary {
     /// 专辑 / 艺人的「喜欢」据此跟过去（见 `LibraryFavoritesStore.applyCollectionRenames`）。
     @ObservationIgnored var collectionRenameHandler: (([CollectionRename]) -> Void)?
     private(set) var serverRatingErrorMessage: String?
-    private(set) var disabledSourceIDs: Set<String> = []
+    var disabledSourceIDs: Set<String> = []
     /// 每次设置禁用源集合都前进; 后台准备的可见缓存据此判断自己是否已被更新的请求取代。
     @ObservationIgnored private var disabledSourceIDsRequestGeneration: UInt64 = 0
     /// Mirrors the Apple Music library-sync preference as observable state.
@@ -3726,7 +3726,7 @@ final class MusicLibrary {
     /// 书架上一共几章: 带内嵌章节的文件按章节数算, 其余一个文件一章 (`SpokenWordChapterTally`)。
     /// 后台整理可见集时一并算好, 只在变了时写。
     private(set) var spokenWordChapterCount = 0
-    @ObservationIgnored private(set) var spokenWordSongIDs: Set<String> = [] {
+    @ObservationIgnored var spokenWordSongIDs: Set<String> = [] {
         didSet {
             // Music rankings and stats read the split from the play history.
             if PlayHistoryStore.shared.spokenWordSongIDs != spokenWordSongIDs {
@@ -3755,7 +3755,7 @@ final class MusicLibrary {
     private(set) var ambientContentRevision: UInt64 = 0
     /// 有没有环境音。入口要不要出现只问这一句,不订阅整份数组。
     private(set) var hasAmbientContent = false
-    @ObservationIgnored private(set) var ambientSongIDs: Set<String> = [] {
+    @ObservationIgnored var ambientSongIDs: Set<String> = [] {
         didSet {
             if PlayHistoryStore.shared.ambientSongIDs != ambientSongIDs {
                 PlayHistoryStore.shared.ambientSongIDs = ambientSongIDs
@@ -3903,7 +3903,7 @@ final class MusicLibrary {
     /// Device-local source counts include disabled sources as well. Keep the
     /// aggregate beside the other immutable snapshot lookups so source-card
     /// reconciliation never groups the complete library on the main actor.
-    @ObservationIgnored private var songCountBySourceID: [String: Int] = [:]
+    @ObservationIgnored var songCountBySourceID: [String: Int] = [:]
     /// Album grids ask for one deterministic song fallback per card. Keep the
     /// selection beside the other visible lookups so scrolling never scans and
     /// sorts the complete library from a card body.
@@ -3931,8 +3931,8 @@ final class MusicLibrary {
 
     private let mirrorSongExclusionsURL: URL
     private var mirrorSongExclusions: [String: Set<String>] = [:]
-    private let snapshotURL: URL
-    private let backupSnapshotURL: URL
+    let snapshotURL: URL
+    let backupSnapshotURL: URL
     /// 快照不带歌时, 增量库读不出来的那一刻靠它恢复, 见 `songFallbackRefreshInterval`。
     private let songFallbackURL: URL
     private let startupCacheURL: URL
@@ -3946,85 +3946,44 @@ final class MusicLibrary {
     /// copies it, so the exclusion cannot leak to another device.
     private let deviceLocalExclusionURL: URL
     private let playlistSyncWriterID: String
-    /// Canonical device-local song rows. JSON is retained as an interoperable
-    /// iCloud/Apple TV snapshot, but routine scan/backfill writes go here.
-    /// `var` 而非 `let`: `.preparing` 构造的库在 `publish(_:)` 时装入
-    /// 准备阶段已打开的存储句柄。同步路径下 init 后不再变化。
+    /// 旧增量库的兼容空句柄(新写入一律直接落入 `LibraryCatalog`)。
     @ObservationIgnored private var songStore: IncrementalSongStore?
-    /// 曲库目录(`library-catalog.sqlite`)。P1:跟着 `library-songs.sqlite` 双写、后台迁移与
-    /// 影子校验,内存模型仍是真相;P2 的页面经 `catalogHost.reader` / `LibraryListModel` 读它。
-    /// nil:这个库不带目录(测试注入的临时目录默认不带)。
     @ObservationIgnored let catalogHost: LibraryCatalogHost?
-    /// 目录的后台镜像已经启动(冷启动时在构造之后立刻启动,见 `startCatalogBeforePublish`;否则在第一次发布时)。
-    @ObservationIgnored private var catalogStarted = false
-    /// 第一次发布已经把正式的输入、旧库的句柄交给目录,列表读者从此能读它。
-    @ObservationIgnored private var catalogAttached = false
-    /// 歌曲模型发布之后又从内存里放掉了。今天只有测量用的测试钩子(`dropSongModelForMeasurement`)这样做,
-    /// 以后「放掉」的入口也置它;重新发布时清掉。它把「放掉」与「发布之后再装载一次」
-    /// (`reloadFromDiskInBackground`:同样回到 `.preparing`,旧数组还在,或者本来就是空库)区分开 ——
-    /// 不等模型、按 id 直接写行的那条路只在前一种状态下走(`rowWritesWithoutTheModel`)。
-    @ObservationIgnored private var songModelReleased = false
-    /// 放掉之后要用到歌曲模型时自己装回来。真正的放掉(`releaseSongModelIfIdle`)置它;测量钩子不置 ——
-    /// 钩子放掉的库停在那个状态,不自己装载。发布时清掉。
-    @ObservationIgnored private var songModelLoadsOnDemand = false
-    /// 放掉之后正在装回来的那一次。在途期间按 id 的行写、小状态突变照旧排队,发布后重放。
-    @ObservationIgnored private var songModelLoadTask: Task<Void, Never>?
-    /// 装回来的请求已经排到下一个主线程轮次(读的途中发现目录答不了时不当场改状态)。
+    @ObservationIgnored var catalogStarted = false
+    @ObservationIgnored var catalogAttached = false
+    @ObservationIgnored var songModelReleased = false
+    @ObservationIgnored var songModelLoadsOnDemand = false
+    @ObservationIgnored var songModelLoadTask: Task<Void, Never>?
     @ObservationIgnored private var songModelLoadRequestScheduled = false
-    /// 上一次放掉之后把换下来的对象释放完、把空页还给系统的那一步(进后台的收尾等它做完再让进程挂起)。
     @ObservationIgnored private var songModelReclaimTask: Task<Void, Never>?
-    /// 歌曲模型的占用:令牌号 → 理由与起始时刻。有占用就不放。
     @ObservationIgnored private var songModelHolds: [UInt64: (reason: SongModelHoldReason, since: ContinuousClock.Instant)] = [:]
     @ObservationIgnored private var nextSongModelHoldID: UInt64 = 0
-    /// 「可用」的输入里不被观察的那几样(放掉、开始装回、目录答不了)每变一次加一,`isUsable` 的读者据此重算。
-    private var songModelResidencyRevision = 0
-    /// 歌曲模型不常驻的总开关(启动参数 / 内部设置,由 App 装上)。关着时不放、不记占用的日志。
+    var songModelResidencyRevision = 0
     @ObservationIgnored var songModelResidencyEnabled = false
-    /// 放掉那一刻各音乐源的 id:装回来时给「从本机移除」的身份前缀用(放掉期间不会多出新的源)。
-    @ObservationIgnored private var releasedSongSourceIDs: Set<String> = []
-    /// 放掉那一刻被停用的源藏起来的歌单(那张表要查成员在哪个源,放掉之后查不了),放掉期间照这一份答。
+    @ObservationIgnored var releasedSongSourceIDs: Set<String> = []
     @ObservationIgnored private var releasedHiddenPlaylistIDs: (sources: Set<String>, ids: Set<String>)?
-    /// 模型不在内存里时读了整库数组的次数,按属性名(每轮放掉每个属性只记前十行日志)。
     @ObservationIgnored private var arrayReadsWhileUnloaded: [String: Int] = [:]
-    /// 模型不在内存里时读整库数组怎么处置。
     @ObservationIgnored var songModelArrayReadPolicy: SongModelArrayReadPolicy = .log
-    /// 放掉、装回的次数与上一次的结果(诊断与测试)。
     @ObservationIgnored private(set) var songModelResidencyStatistics = SongModelResidencyStatistics()
-    /// 放掉了、装回来了、占用都结束了:App 那一层据此安排下一次空闲时的放掉。
     @ObservationIgnored var songModelResidencyObserver: (@MainActor (SongModelResidencyEvent) -> Void)?
-    /// 启动时读到的不常驻开关与过渡期的策略开关(`applySongModelResidencySettings`)。
     @ObservationIgnored private(set) var songModelResidencySettings = SongModelResidencySettings.off
-    /// 开关已经装上(App 在构造库之后立刻装;场景那一层不再装第二遍)。
     @ObservationIgnored private(set) var songModelResidencySettingsApplied = false
-    /// 不装歌曲模型的启动开着时,启动窗口里等「可用」的(`whenUsable`、`onUsable`):只装小状态的发布、目录读得了
-    /// 之后放行,不等歌曲模型。开关关着时它们照旧排在等就绪的那几张表里。
     @ObservationIgnored private var usableContinuations: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored private var boundedUsableContinuations: [UUID: CheckedContinuation<Void, Never>] = [:]
     @ObservationIgnored private var usableHandlers: [@MainActor () -> Void] = []
-    /// 不装歌曲模型的启动开着时,启动窗口里调了 `whenReady()` 的地方(只装小状态发布时它们要模型,日志里点名)。
     @ObservationIgnored private var launchWhenReadyCallers: [String] = []
-    /// 这一次启动怎么发布的:`load`(今天的装法)、`unloaded`,或者 `load reason=<第一条不满足的启动条件>`。
-    @ObservationIgnored private(set) var songModelLaunch = "load"
-    /// 前台的场景拿着的那一个占用(`setSongModelForegroundHold`)。
+    @ObservationIgnored var songModelLaunch = "load"
     @ObservationIgnored private var songModelForegroundHold: SongModelHold?
-    /// 整份装载之前小状态落不了盘时,隔多久再试一次装载。
     @ObservationIgnored var songModelLoadRetryDelay: Duration = .seconds(5)
     #if DEBUG
-    /// 测试:装回来读完旧库、发布之前停一下(这时改旧库,发布要按变更流水补上)。
     @ObservationIgnored var songModelLoadDidReadForTesting: (@MainActor () async -> Void)?
-    /// 测试:当作只装歌曲模型装不成,改走整份装载。
     @ObservationIgnored var songModelLoadFailsForTesting = false
-    /// 测试:当作整份装载之前小状态没能落盘。
     @ObservationIgnored var songModelFallbackPersistFailsForTesting = false
-    /// 测试:放掉之前各项都落定之后、最后一次核对之前停一下。
     @ObservationIgnored var songModelReleaseDidSettleForTesting: (@MainActor () async -> Void)?
-    /// 测试:「交来的歌没改」从目录读完、核对状态之前停一下(这时别处的写落下来,要从头再比)。
     @ObservationIgnored var unchangedIncomingReadDidFinishForTesting: (@MainActor () async -> Void)?
-    /// 测试:整库快照从目录导出时在导出的线程上调:读事务开始之前以 0 调一次,之后每编完一页(读事务里)以页号调一次。
     @ObservationIgnored var catalogExportPageDidEncodeForTesting: (@Sendable (Int) -> Void)?
     #endif
-    /// 这一轮进程里扫描索引已经给过专辑艺人目录(之前目录里留着上一轮的,不先清掉)。
-    @ObservationIgnored private var catalogAlbumArtistFoldersReceived = false
+    @ObservationIgnored var catalogAlbumArtistFoldersReceived = false
     @ObservationIgnored private var catalogSourceNames: [String: String]?
     @ObservationIgnored private var catalogShadowTask: Task<Void, Never>?
     @ObservationIgnored private var catalogLastShadowAt: [LibraryCatalogShadowRequest.Mode: ContinuousClock.Instant] = [:]
@@ -4049,13 +4008,13 @@ final class MusicLibrary {
     @ObservationIgnored private var byIDParityTask: Task<Void, Never>?
     #endif
     private let encoder = JSONEncoder()
-    private let decoder = JSONDecoder()
+    let decoder = JSONDecoder()
     @ObservationIgnored private var persistenceBlockedByCorruption = false
     @ObservationIgnored private var derivedIndexSignature: String?
     @ObservationIgnored private var derivedIndexFolderSignature: String?
-    @ObservationIgnored private var startupFolderValidationSignature: String?
-    @ObservationIgnored private var startupFolderValidationTask: Task<Void, Never>?
-    @ObservationIgnored private var startupFolderValidationGeneration: UInt64 = 0
+    @ObservationIgnored var startupFolderValidationSignature: String?
+    @ObservationIgnored var startupFolderValidationTask: Task<Void, Never>?
+    @ObservationIgnored var startupFolderValidationGeneration: UInt64 = 0
 
     // MARK: - Readiness
 
@@ -4105,20 +4064,20 @@ final class MusicLibrary {
     /// CF-a: 歌曲模型不在内存里时 `displayTitle(for:)` 从目录读到的书架章节名(nil:没有改名),目录一变就清空。
     @ObservationIgnored private var releasedChapterTitles: [String: String?] = [:]
     /// S2 例外 1: `.preparing` 期间记录下来的配置最新值, 发布后对账用。
-    @ObservationIgnored private(set) var preparingDisabledSourceIDs: Set<String>?
+    @ObservationIgnored var preparingDisabledSourceIDs: Set<String>?
     @ObservationIgnored private var preparingArtistNameConfiguration: ArtistNameConfiguration?
     @ObservationIgnored private var preparingAlbumArtistFolders: AlbumArtistFolderIndex?
     @ObservationIgnored private var preparingGenreSeparatorsChanged = false
     @ObservationIgnored nonisolated(unsafe) private var genreSeparatorObserver: NSObjectProtocol?
     @ObservationIgnored private var preparingContentClassificationRefresh = false
-    @ObservationIgnored private(set) var visibleContentClassification: SpokenWordClassificationInputs = .empty
+    @ObservationIgnored var visibleContentClassification: SpokenWordClassificationInputs = .empty
     /// S1: `.preparing` 期间被拦截的持久化请求, 发布后各补一次。
     @ObservationIgnored private var deferredPortableSnapshotPersistRequested = false
     @ObservationIgnored private var deferredStartupCacheWriteRequested = false
     @ObservationIgnored private var deferredDerivedIndexCacheWriteRequested = false
     @ObservationIgnored private var deferredPlaylistDurabilityWriteRequested = false
     @ObservationIgnored private var deferredDeviceLocalExclusionWriteRequested = false
-    @ObservationIgnored private var sourceRemovalInProgress = false
+    @ObservationIgnored var sourceRemovalInProgress = false
     @ObservationIgnored private var sourceRemovalWaiters: [CheckedContinuation<Void, Never>] = []
 
     /// 库在等待者还挂着的时候被释放(测试里只 `makePreparing` 不 `publish`,
@@ -4176,7 +4135,9 @@ final class MusicLibrary {
         )? = nil,
         /// 以 `.preparing` 构造: 不读盘、不发布, 等待 `publish(_:)`。
         startsPreparing: Bool = false,
-        /// 曲库目录双写。默认只在 App 自己的存储目录上开。
+        /// 同步以不装歌曲模型的方式启动(只装小状态与权威目录,零整库 `[Song]` 分配)。
+        startsUnloaded: Bool = false,
+        /// 曲库目录模式。默认 `.automatic` 为所有存储目录启用零延迟权威目录。
         catalogMirroring: LibraryCatalogMirroring = .automatic
     ) {
         let observedGenreSeparators = OSAllocatedUnfairLock(initialState: GenreSplitPreference.current)
@@ -4216,27 +4177,13 @@ final class MusicLibrary {
             .appendingPathComponent("library-device-local-excluded-songs.json")
         portableSnapshotNeedsInitialWrite = !fileManager.fileExists(atPath: snapshotURL.path)
         playlistSyncWriterID = preparedStartup?.storage.playlistSyncWriterID ?? Self.startupPlaylistWriterID()
-        if let preparedStartup {
-            songStore = preparedStartup.storage.songStore
-        } else if startsPreparing {
-            // 准备阶段的库不持有存储句柄, `publish(_:)` 会装入准备结果的实例,
-            // 避免同一个 SQLite 文件出现两个连接池。
-            songStore = nil
-        } else {
-            do {
-                songStore = try IncrementalSongStore(path: directory.appendingPathComponent("library-songs.sqlite").path)
-            } catch {
-                songStore = nil
-                plog("⚠️ Incremental song store unavailable; using JSON fallback: \(error.localizedDescription)")
-            }
-        }
+        songStore = nil
         catalogHost = Self.makeCatalogHost(
             mode: catalogMirroring,
             directory: directory,
-            defaultDirectory: Self.defaultStorageDirectory(fileManager: fileManager)
+            defaultDirectory: Self.defaultStorageDirectory(fileManager: fileManager),
+            ownerReadyAtInit: !startsPreparing
         )
-        // G2: 准备结果自带禁用源集合, 且可见缓存就是用它算出来的。
-        // 以准备结果为准, 避免已发布的可见缓存与禁用集合互相矛盾。
         assert(
             preparedStartup == nil || preparedStartup?.storage.disabledSourceIDs == disabledSourceIDs
                 || disabledSourceIDs.isEmpty,
@@ -4246,20 +4193,25 @@ final class MusicLibrary {
         encoder.outputFormatting = [.sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         decoder.dateDecodingStrategy = .iso8601
-
         self.songStoreSnapshotWriter = songStoreSnapshotWriter
-        // `startsPreparing` 且没有准备结果时停在 `.preparing`:
-        // 不读盘、不发布、不落盘, 等待 `publish(_:)`。
+        catalogHost?.link.owner = self
+
         if !startsPreparing || preparedStartup != nil {
-            // Must precede `loadSnapshot`: the loader filters the decoded rows
-            // through this set so an imported snapshot cannot resurrect them.
             if preparedStartup == nil { loadDeviceLocalExclusions(sourcePrefixes: sourceIdentityPrefixes ?? [:]) }
-            loadSnapshot(
-                preferExternalSnapshot: preferExternalSnapshot,
-                preparedStartup: preparedStartup,
-                sourceIdentityPrefixes: sourceIdentityPrefixes
-            )
+            if preparedStartup == nil, !preferExternalSnapshot, catalogHost?.isUpgradeMigrating == true {
+                loadSmallStateForUpgradeMigration()
+            } else if preparedStartup == nil, !preferExternalSnapshot, startsUnloaded,
+                      catalogHost?.isAuthoritativeReady == true {
+                completeSynchronousUnloadedInit(sourceIdentityPrefixes: sourceIdentityPrefixes)
+            } else {
+                loadSnapshot(
+                    preferExternalSnapshot: preferExternalSnapshot,
+                    preparedStartup: preparedStartup,
+                    sourceIdentityPrefixes: sourceIdentityPrefixes
+                )
+            }
         }
+        startUpgradeMigrationIfNeeded(sourceIdentityPrefixes: sourceIdentityPrefixes)
 
         memoryPressureObservation = LibraryMemoryPressureObservation { [weak self] in
             Task { @MainActor [weak self] in self?.releaseRebuildableCaches() }
@@ -4474,7 +4426,7 @@ final class MusicLibrary {
     @ObservationIgnored private var portableSnapshotMutationGeneration: UInt64 = 0
     @ObservationIgnored private var portableSnapshotPersistedGeneration: UInt64 = 0
     @ObservationIgnored private var portableSnapshotEnqueuedGeneration: UInt64?
-    @ObservationIgnored private var portableSnapshotNeedsInitialWrite = false
+    @ObservationIgnored var portableSnapshotNeedsInitialWrite = false
     private let derivedIndexCacheWriter = CoalescedLibraryCacheWriter()
     private let startupCacheWriter = CoalescedLibraryCacheWriter()
     /// 远端歌单并进来之后还没写进耐久账本(见 `scheduleRemotePlaylistDurabilityLedgerWrite`)。
@@ -5275,9 +5227,20 @@ extension MusicLibrary {
     func prepareStartupSavedQueue(ids: [String]) async -> [String: Song]? {
         guard !isUsable else { return nil }
         let directory = snapshotURL.deletingLastPathComponent()
+        let caughtUpCatalog = catalogHost?.mirror.caughtUpCatalog
         let worker = Task.detached(priority: .userInitiated) { () throws -> [Song] in
-            try IncrementalSongPageReader.savedQueueSongs(at: directory.appendingPathComponent("library-songs.sqlite").path,
-                ids: ids, minimumMigration: Self.loadedSongMigrationVersion)
+            if let caughtUpCatalog {
+                return try caughtUpCatalog.songs(ids: ids).compactMap { $0 }
+            }
+            let catalogPath = directory.appendingPathComponent("library-catalog.sqlite").path
+            if LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogPath) != nil,
+               let diskCatalog = try? LibraryCatalog(path: catalogPath) {
+                return try diskCatalog.songs(ids: ids).compactMap { $0 }
+            }
+            return try IncrementalSongPageReader.savedQueueSongs(
+                at: directory.appendingPathComponent("library-songs.sqlite").path,
+                ids: ids, minimumMigration: 0
+            )
         }
         let rows = await withTaskCancellationHandler { try? await worker.value } onCancel: { worker.cancel() }
         guard let rows, !Task.isCancelled, !isUsable else { return nil }
@@ -5473,7 +5436,19 @@ extension MusicLibrary {
         let generation = songMutationGeneration
         if isReady, let write = songStoreWriteTask, await write.value == nil { return nil }
         let stamp = await Task.detached(priority: .userInitiated) { () -> PresentationCacheStamp? in
-            let database = snapshot.deletingLastPathComponent().appendingPathComponent("library-songs.sqlite")
+            let dir = snapshot.deletingLastPathComponent()
+            let catalogURL = dir.appendingPathComponent("library-catalog.sqlite")
+            if let catalogRev = LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogURL.path),
+               let fileNumber = Self.snapshotFingerprint(at: catalogURL)?.fileNumber {
+                return PresentationCacheStamp(
+                    songRevision: catalogRev, databaseFileNumber: fileNumber,
+                    snapshot: Self.snapshotFingerprint(at: snapshot),
+                    delta: Self.snapshotFingerprint(at: SnapshotDelta.url(for: snapshot)),
+                    exclusions: Self.snapshotFingerprint(at: exclusions),
+                    playlists: Self.snapshotFingerprint(at: playlists)
+                )
+            }
+            let database = dir.appendingPathComponent("library-songs.sqlite")
             guard let state = try? IncrementalSongPageReader.startupState(at: database.path), state.isAuthoritative,
                   let fileNumber = Self.snapshotFingerprint(at: database)?.fileNumber,
                   state.completedMigrationVersion >= Self.loadedSongMigrationVersion else { return nil }
@@ -5579,7 +5554,7 @@ extension MusicLibrary {
         }
     }
 
-    private func finishSourceRemoval() {
+    func finishSourceRemoval() {
         sourceRemovalInProgress = false
         replayDeferredMutations()
         let waiters = sourceRemovalWaiters
@@ -5669,7 +5644,7 @@ extension MusicLibrary {
     }
 
     /// S1/S2 的统一判定入口。
-    private var isPreparing: Bool { readiness == .preparing }
+    var isPreparing: Bool { readiness == .preparing }
 
     /// 顶层突变入口的排队助手。返回 `true` 表示调用方应立刻返回,
     /// 该次调用已被记录, 发布后按顺序重放。
@@ -6568,8 +6543,21 @@ extension MusicLibrary {
             }
             await LibrarySearchIndex.shared.applyChanges(
                 upserts: changes.upserts,
-                deletingIDs: changes.deletingIDs.subtracting(changes.upserts.map(\.id)),
+                deletingIDs: changes.deletingIDs.union(changes.renaming.keys).subtracting(changes.upserts.map(\.id)),
                 generation: batch.generation, sourceTypes: sourceTypes
+            )
+        }
+    }
+
+    func enqueueSearchIndexDeletionsOnly(_ deletingIDs: Set<String>) {
+        guard !deletingIDs.isEmpty else { return }
+        let generation = LibrarySearchIndex.persistLibraryChangePending(defaults: searchIndexDefaults)
+        let previous = searchIndexUpdateTask
+        let sourceTypes = searchSources?.typesByID ?? [:]
+        searchIndexUpdateTask = Task.detached(priority: .utility) {
+            _ = await previous?.value
+            await LibrarySearchIndex.shared.applyChanges(
+                upserts: [], deletingIDs: deletingIDs, generation: generation, sourceTypes: sourceTypes
             )
         }
     }
@@ -7460,6 +7448,13 @@ extension MusicLibrary {
 
         songs = mergedSongs
         songIndexByID = existingIndexByID
+        let persistedIncoming = persistedSongIDs.compactMap { existingIndexByID[$0] }
+            .sorted()
+            .map { mergedSongs[$0] }
+        persistSongChanges(
+            upserts: persistedIncoming,
+            deletingIDs: Set(removedSongs.map(\.id))
+        )
         // 电视的扫描剪枝可以回滚(`rollbackScanPruning`): 它记着剪枝刚做完时的成员表,
         // 这里换成另一份或留下的占位照样认得出来。
         reassignPlaylistMembers(ofRemoved: removedSongs, leavingPlaceholders: true)
@@ -7477,15 +7472,6 @@ extension MusicLibrary {
             // 扫描的最终提交: 这一轮的歌都已入库并共用了字段, 表可以放掉了。
             incomingSongInterner = SongStringInterner()
         }
-        // 按库里的先后交给存储:新行按传入顺序排在末尾,集合的遍历顺序每次启动都不同,
-        // 直接用会让重新打开后这一批新歌的先后被打乱。
-        let persistedIncoming = persistedSongIDs.compactMap { existingIndexByID[$0] }
-            .sorted()
-            .map { mergedSongs[$0] }
-        persistSongChanges(
-            upserts: persistedIncoming,
-            deletingIDs: Set(removedSongs.map(\.id))
-        )
 
         // A full re-scan can update metadata while preserving the exact same
         // ordered song IDs (for example correcting a PCM WAV that an older
@@ -7876,7 +7862,7 @@ extension MusicLibrary {
         guard songModelReleased else { return "the song model is not released" }
         guard songModelLoadTask == nil else { return "a load is running" }
         guard catalogAttached, let host = catalogHost else { return "no catalog attached" }
-        guard songStore != nil else { return "no song store" }
+        guard hasAuthoritativeCatalog || songStore != nil else { return "no song store" }
         guard !persistenceBlockedByCorruption else { return "persistence blocked" }
         guard !sourceRemovalInProgress else { return "source removal in progress" }
         guard deferredMutations.isEmpty else { return "\(deferredMutations.count) mutations queued for the model" }
@@ -8387,11 +8373,11 @@ extension MusicLibrary {
             affectedSourceIDs: [song.sourceID],
             remainingCountsBySource: [song.sourceID: remaining]
         )
+        persistSongChanges(deletingIDs: [song.id], needsPromptCompatibilitySnapshot: true)
         reassignPlaylistMembers(ofRemoved: [song], leavingPlaceholders: false)
         cleanPlaylistEntries()
         cleanPlaybackHistoryEntries()
         requestLibraryIndexMaintenance(.immediate)
-        persistSongChanges(deletingIDs: [song.id], needsPromptCompatibilitySnapshot: true)
         postSongsRemoved([song], songIDs: [song.id])
         return remaining
     }
@@ -8438,12 +8424,12 @@ extension MusicLibrary {
             affectedSourceIDs: affectedSourceIDs,
             remainingCountsBySource: remainingCounts
         )
+        persistSongChanges(deletingIDs: idsToDelete, needsPromptCompatibilitySnapshot: true)
         // 清理重复歌曲删掉的多余版本, 在歌单里换成留下的那一份。
         reassignPlaylistMembers(ofRemoved: songsToDelete, leavingPlaceholders: false)
         cleanPlaylistEntries()
         cleanPlaybackHistoryEntries()
         requestLibraryIndexMaintenance(.immediate)
-        persistSongChanges(deletingIDs: idsToDelete, needsPromptCompatibilitySnapshot: true)
         postSongsRemoved(songsToDelete, songIDs: idsToDelete)
         return remainingCounts
     }
@@ -8603,7 +8589,7 @@ extension MusicLibrary {
         deviceLocalRemovalMetadataByID = resolved.metadata
     }
 
-    private func persistDeviceLocalExclusions() throws {
+    func persistDeviceLocalExclusions() throws {
         // S1: 发布前不写设备本地排除账本。(歌曲模型放掉之后照常写: 账本有自己的文件, 不靠数组。)
         guard smallStateIsWritable else {
             deferredDeviceLocalExclusionWriteRequested = true
@@ -8684,7 +8670,7 @@ extension MusicLibrary {
     @discardableResult
     func restoreSongsRemovedFromThisDevice(_ songIDs: [String]) throws -> [String: Int] {
         guard !songIDs.isEmpty else { return [:] }
-        if deferringUntilReady({ [weak self] in
+        if smallStateWritesWithoutTheModel == nil, deferringUntilReady({ [weak self] in
             _ = try? self?.restoreSongsRemovedFromThisDevice(songIDs)
         }) {
             return [:]
@@ -8725,9 +8711,14 @@ extension MusicLibrary {
             pruneMissingSongs: false
         )
         markPortableSnapshotDirty()
-        var remainingCounts = Dictionary(
-            uniqueKeysWithValues: affectedSourceIDs.map { ($0, 0) }
-        )
+        var remainingCounts = Dictionary(uniqueKeysWithValues: affectedSourceIDs.map { ($0, 0) })
+        if !songModelAnswersFromMemory, let host = catalogHost {
+            host.flushAuthoritativeWritesSync()
+            if let counts = try? host.mirror.caughtUpCatalog?.songCountsBySource(.everything) {
+                for id in affectedSourceIDs { remainingCounts[id] = counts[id] ?? 0 }
+                return remainingCounts
+            }
+        }
         for song in songs where affectedSourceIDs.contains(song.sourceID) {
             remainingCounts[song.sourceID, default: 0] += 1
         }
@@ -8834,7 +8825,7 @@ extension MusicLibrary {
         persistSnapshot()
     }
 
-    private func postSongsRemoved(
+    func postSongsRemoved(
         _ songs: [Song],
         sourceIDs: Set<String>? = nil,
         songIDs: Set<String>? = nil
@@ -8873,6 +8864,9 @@ extension MusicLibrary {
     @discardableResult
     func removeSongsForSources(_ sourceIDs: Set<String>) async -> Set<String> {
         guard !sourceIDs.isEmpty else { return [] }
+        if !songModelAnswersFromMemory, let removed = await removeSongsForSourcesWithoutTheModel(sourceIDs) {
+            return removed
+        }
         await whenReady()
         await waitForSourceRemoval()
         flushPendingAssetReferencePatches()
@@ -8960,6 +8954,10 @@ extension MusicLibrary {
 
         songs = prepared.retainedSongs
         applyPreparedVisibleCache(prepared.visibleCache, artworkMembershipChanged: true)
+        persistSongChanges(
+            deletingIDs: prepared.removedSongIDs,
+            needsPromptCompatibilitySnapshot: true
+        )
         invalidateSearchCaches()
         reassignPlaylistMembers(
             ofRemoved: prepared.referencedSongs, leavingPlaceholders: true,
@@ -8969,10 +8967,6 @@ extension MusicLibrary {
         cleanPlaylistEntries()
         cleanPlaybackHistoryEntries()
         requestLibraryIndexMaintenance(.immediate)
-        persistSongChanges(
-            deletingIDs: prepared.removedSongIDs,
-            needsPromptCompatibilitySnapshot: true
-        )
         postSongsRemoved(
             prepared.removedSongs,
             sourceIDs: sourceIDs,
@@ -8981,36 +8975,31 @@ extension MusicLibrary {
         return prepared.removedSongIDs
     }
 
-    /// Look up the current Song by its stable id. Used by row views to
-    /// re-read after backfill mutates the library in place — passing the
-    /// row a snapshot freezes the spinner forever even after duration is
-    /// filled, because SwiftUI doesn't always re-build NavigationDestination
-    /// views from their parent's latest state.
+    /// Look up the current Song by its stable id.
     func song(id: String) -> Song? {
-        // Backfill asks this several times per result. Enabled songs are in the
-        // visible cache; disabled songs retain an all-library index. Both paths
-        // stay O(1) instead of falling back to a 10K-item scan.
         _ = visibleSongsReference
         #if DEBUG
         if let lookup = forcedCatalogLookupForTesting,
            let answer = storedSongOutsideTheModel(id, lookup: lookup, observed: true) { return answer }
         sampleByIDParity(id)
         #endif
+        if let lookup = authoritativeCatalogLookup,
+           let answer = storedSongOutsideTheModel(id, lookup: lookup, observed: true) { return answer }
         if let visibleSong = lookupVisibleSong(id) { return visibleSong }
         if let stored = indexedLibrarySong(id) { return stored }
-        // 模型不在内存里(还没发布)而曲库目录答得出它的样子时,由「待写登记 → 行缓存 → 目录」来答。
         guard let lookup = lookupOutsideTheModel else { return nil }
         return storedSongOutsideTheModel(id, lookup: lookup, observed: true) ?? nil
     }
 
-    /// 资料库里存着的那一行,不经可见集缓存。可见集延后发布,判断「扫描交来的
-    /// 这一行是否和库里一样」必须比对这一份,否则会把刚提交的改动当成没变。
+    /// 资料库里存着的那一行,不经可见集缓存。
     func storedSong(id: String) -> Song? {
         #if DEBUG
         if let lookup = forcedCatalogLookupForTesting,
            let answer = storedSongOutsideTheModel(id, lookup: lookup, observed: false) { return answer }
         sampleByIDParity(id)
         #endif
+        if let lookup = authoritativeCatalogLookup,
+           let answer = storedSongOutsideTheModel(id, lookup: lookup, observed: false) { return answer }
         if let stored = indexedLibrarySong(id) { return stored }
         guard let lookup = lookupOutsideTheModel else { return nil }
         return storedSongOutsideTheModel(id, lookup: lookup, observed: false) ?? nil
@@ -9046,20 +9035,19 @@ extension MusicLibrary {
     }
 
     /// O(1) visible-only lookup for background workers and external routes.
-    /// Unlike `song(id:)`, this deliberately excludes disabled sources.
     func visibleSong(id: String) -> Song? {
         _ = visibleSongsReference
         #if DEBUG
         if let lookup = forcedCatalogLookupForTesting,
            let answer = visibleSongOutsideTheModel(id, lookup: lookup, observed: true) { return answer }
         #endif
+        if let lookup = authoritativeCatalogLookup,
+           let answer = visibleSongOutsideTheModel(id, lookup: lookup, observed: true) { return answer }
         if let song = lookupVisibleSong(id) { return song }
         guard let lookup = lookupOutsideTheModel else { return nil }
         return visibleSongOutsideTheModel(id, lookup: lookup, observed: true) ?? nil
     }
 
-    /// O(1) artist lookup for artwork cells. Reading the reference preserves
-    /// Observation invalidation when a scan rebuilds automatic artwork.
     func visibleArtist(id: String) -> Artist? {
         _ = visibleArtistsReference
         #if DEBUG
@@ -9067,23 +9055,22 @@ extension MusicLibrary {
             return answer
         }
         #endif
+        if prefersAuthoritativeCatalogForCollections,
+           let answer = visibleArtistOutsideTheModel(id, onlyWhileUnloaded: false) { return answer }
         if let artist = visibleArtistByID[id] { return artist }
-        // 艺人那一层也不在内存里时才问目录(它在的时候「没有」就是没有)。
         guard visibleArtistByID.isEmpty else { return nil }
         return visibleArtistOutsideTheModel(id, onlyWhileUnloaded: true) ?? nil
     }
 
-    /// 「专辑艺术家」列表里的那一项；只当过专辑艺人的人（「群星」）只在这里有。
     func visibleAlbumArtist(id: String) -> Artist? {
         _ = visibleAlbumArtistsReference
+        if prefersAuthoritativeCatalogForCollections,
+           let answer = visibleAlbumArtistOutsideTheModel(id, onlyWhileUnloaded: false) { return answer }
         if let artist = visibleAlbumArtistByID[id] { return artist }
-        // 专辑艺人那一层不在内存里(模型放掉了)时问目录,同 `visibleArtist(id:)`。
         guard visibleAlbumArtistByID.isEmpty else { return nil }
-        return visibleAlbumArtistOutsideTheModel(id) ?? nil
+        return visibleAlbumArtistOutsideTheModel(id, onlyWhileUnloaded: true) ?? nil
     }
 
-    /// O(1) album lookup. 快捷收藏这类"按 id 取回少量条目"的视图不该对整个
-    /// 专辑数组做线性扫描 —— 一万张专辑时每渲染一次就是几万次比较。
     func visibleAlbum(id: String) -> Album? {
         _ = visibleAlbumsReference
         #if DEBUG
@@ -9091,18 +9078,22 @@ extension MusicLibrary {
             return answer
         }
         #endif
+        if prefersAuthoritativeCatalogForCollections,
+           let answer = visibleAlbumOutsideTheModel(id, onlyWhileUnloaded: false) { return answer }
         if let album = visibleAlbumByID[id] { return album }
         guard visibleAlbumByID.isEmpty else { return nil }
         return visibleAlbumOutsideTheModel(id, onlyWhileUnloaded: true) ?? nil
     }
 
-    /// 按名字找专辑：标题相同(忽略大小写与首尾空白)，艺人相同或有一边没写艺人。
-    /// 曲库外的歌(Apple Music 目录歌)按 id 一定找不到，每问一次都要把整库专辑比
-    /// 一遍；播放页一次重绘问五六遍，展开、收起时连着重绘就是几十毫秒。结果记到
-    /// 下一次发布专辑表为止。传进来的两个名字由调用方先去掉首尾空白。
     func visibleAlbum(titled title: String, artistName: String) -> Album? {
         _ = visibleAlbumsReference
-        if let answer = albumNamedOutsideTheModel(title: title, artistName: artistName) { return answer }
+        if prefersAuthoritativeCatalogForCollections,
+           let answer = albumNamedOutsideTheModel(title: title, artistName: artistName, onlyWhileUnloaded: false) {
+            return answer
+        }
+        if let answer = albumNamedOutsideTheModel(title: title, artistName: artistName, onlyWhileUnloaded: true) {
+            return answer
+        }
         let key = AlbumNameLookupKey(title: title, artistName: artistName)
         if let cached = albumNameLookupCache[key] { return cached.album }
         let album = visibleAlbums.first { Self.album($0, matchesTitle: title, artistName: artistName) }
@@ -9113,10 +9104,11 @@ extension MusicLibrary {
         return album
     }
 
-    /// 按名字找艺人(忽略大小写)，同上，记到下一次发布艺人表为止。
     func visibleArtist(named name: String) -> Artist? {
         _ = visibleArtistsReference
-        if let answer = artistNamedOutsideTheModel(name) { return answer }
+        if prefersAuthoritativeCatalogForCollections,
+           let answer = artistNamedOutsideTheModel(name, onlyWhileUnloaded: false) { return answer }
+        if let answer = artistNamedOutsideTheModel(name, onlyWhileUnloaded: true) { return answer }
         if let cached = artistNameLookupCache[name] { return cached.artist }
         let artist = visibleArtists.first { Self.artist($0, matchesName: name) }
         if artistNameLookupCache.count >= Self.nameLookupCacheLimit {
@@ -9166,6 +9158,8 @@ extension MusicLibrary {
         if let lookup = forcedCatalogLookupForTesting,
            let answer = visibleSongOutsideTheModel(id, lookup: lookup, observed: false) { return answer }
         #endif
+        if let lookup = authoritativeCatalogLookup,
+           let answer = visibleSongOutsideTheModel(id, lookup: lookup, observed: false) { return answer }
         if let song = lookupVisibleSong(id) { return song }
         guard let lookup = lookupOutsideTheModel else { return nil }
         return visibleSongOutsideTheModel(id, lookup: lookup, observed: false) ?? nil
@@ -9242,6 +9236,8 @@ extension MusicLibrary {
         if let lookup = forcedCatalogLookupForTesting,
            let answer = visibleSongOutsideTheModel(id, lookup: lookup, observed: true) { return answer != nil }
         #endif
+        if let lookup = authoritativeCatalogLookup,
+           let answer = visibleSongOutsideTheModel(id, lookup: lookup, observed: true) { return answer != nil }
         if lookupVisibleSong(id) != nil { return true }
         guard let lookup = lookupOutsideTheModel,
               let answer = visibleSongOutsideTheModel(id, lookup: lookup, observed: true) else { return false }
@@ -9663,7 +9659,7 @@ extension MusicLibrary {
 
     // MARK: - 评分评论的 iCloud 同步
 
-    private func notifyLibraryReviewsChanged(_ keys: [String]) {
+    func notifyLibraryReviewsChanged(_ keys: [String]) {
         guard !keys.isEmpty else { return }
         NotificationCenter.default.post(
             name: .primuseLibraryReviewsDidChange,
@@ -10329,6 +10325,8 @@ extension MusicLibrary {
     /// first-scan rows are resolved later by `replaceSong(s)` after metadata
     /// backfill fills their artist names.
     func updateAutomaticArtistArtworkCatalog(_ catalog: SourceArtistArtworkCatalog, isCompleteListing: Bool = true) {
+        if !songModelAnswersFromMemory,
+           applyAutomaticArtistArtworkCatalogWithoutTheModel(catalog, isCompleteListing: isCompleteListing) { return }
         // S2: 目录表与它改写的 songs 都在发布时被拷回覆盖。
         if deferringUntilReady({ [weak self] in
             self?.updateAutomaticArtistArtworkCatalog(catalog, isCompleteListing: isCompleteListing)
@@ -10370,6 +10368,10 @@ extension MusicLibrary {
         _ incoming: SourceArtistArtworkCatalog, isCompleteListing: Bool = true,
         applyFence: @MainActor () -> Bool = { true }
     ) async {
+        if !songModelAnswersFromMemory, hasAuthoritativeCatalog,
+           await updateAutomaticArtistArtworkCatalogOffMainWithoutTheModel(
+               incoming, isCompleteListing: isCompleteListing, applyFence: applyFence
+           ) { return }
         await whenReady()
         guard !Task.isCancelled, applyFence() else { return }
         let catalog = isCompleteListing ? incoming
@@ -10495,7 +10497,7 @@ extension MusicLibrary {
         fileprivate var references: [Key: String?] = [:]
     }
 
-    private nonisolated static func applyAutomaticArtistArtwork(
+    nonisolated static func applyAutomaticArtistArtwork(
         to song: inout Song,
         catalogsBySource: [String: SourceArtistArtworkCatalog],
         artistNameConfiguration: ArtistNameConfiguration,
@@ -10729,7 +10731,7 @@ extension MusicLibrary {
         return value
     }
 
-    private func invalidateArtistDisplayNameCache() {
+    func invalidateArtistDisplayNameCache() {
         artistDisplayNameCache.removeAll(keepingCapacity: true)
     }
 
@@ -10947,8 +10949,7 @@ extension MusicLibrary {
             deferredMutations.append { [weak self] in self?.updateArtistNameConfiguration(value) }
             return
         }
-        // S2 例外 1: 配置不排队。准备结果的 artistID / albums / artists 都是用
-        // 存储里的命名配置算出来的, 这里只记下最新值, 发布拷回之后再对账。
+        if updateArtistNameConfigurationWithoutTheModel(value) { return }
         if isPreparing {
             preparingArtistNameConfiguration = value
             return
@@ -10992,15 +10993,12 @@ extension MusicLibrary {
         invalidateSearchCaches()
     }
 
-    /// 目录只影响专辑归属: 整库派生重建会按新目录重算专辑艺术家, 纠正并落盘
-    /// 每首歌的 albumID, 所以这里只换掉目录再触发一次重建。准备期间照配置的
-    /// 例外处理, 发布后对账。启动缓存自带分组时验证过的目录指纹, 相同目录
-    /// 直接接入; 目录确实变化或旧缓存没有指纹时才补一次重建。
     func updateAlbumArtistFolders(_ value: AlbumArtistFolderIndex) {
         if sourceRemovalInProgress {
             deferredMutations.append { [weak self] in self?.updateAlbumArtistFolders(value) }
             return
         }
+        if updateAlbumArtistFoldersWithoutTheModel(value) { return }
         if isPreparing {
             preparingAlbumArtistFolders = value
             return
@@ -14950,13 +14948,11 @@ extension MusicLibrary {
             rebuildDerivedCollections: LibraryIndexMaintenancePolicy
                 .derivedCollectionsChanged(from: previousSong, to: s)
         )
+        persistSongChanges(upserts: [s])
         if indexWasConsistent { carryPlaylistCleanupVerification(playlistCleanupWasVerified) }
         cleanPlaylistEntries()
         cleanPlaybackHistoryEntries()
-        // Backfill may have just filled in title/artist/duration that lets
-        // a stale pending identity finally match.
         schedulePendingIdentityFlush()
-        persistSongChanges(upserts: [s])
         if previousSong.userMetadataEditedAt != s.userMetadataEditedAt {
             userMetadataEditHandler?([(previousSong, s)])
         }
@@ -15122,15 +15118,13 @@ extension MusicLibrary {
             maintenance,
             rebuildDerivedCollections: derivedCollectionsChanged
         )
-        if !repairedIndexLookup { carryPlaylistCleanupVerification(playlistCleanupWasVerified) }
-        cleanPlaylistEntries()
-        cleanPlaybackHistoryEntries()
-        // Batch backfill may have surfaced enough metadata for a chunk of
-        // pending identities to resolve at once.
-        schedulePendingIdentityFlush()
         persistSongChanges(
             upserts: appliedIDs.compactMap { idToIndex[$0].map { nextSongs[$0] } }
         )
+        if !repairedIndexLookup { carryPlaylistCleanupVerification(playlistCleanupWasVerified) }
+        cleanPlaylistEntries()
+        cleanPlaybackHistoryEntries()
+        schedulePendingIdentityFlush()
         if !editTransitions.isEmpty {
             userMetadataEditHandler?(editTransitions)
         }
@@ -16121,8 +16115,7 @@ extension MusicLibrary {
 
     func remapSongIDs(_ replacements: [String: String]) {
         guard !replacements.isEmpty else { return }
-        // S2: 换 ID 要作用在发布后的 songs / 歌单成员 / 播放历史上, 空库上做
-        // 等于什么都没做, 而随后的拷回还会把旧 ID 原样带回来。
+        if !songModelAnswersFromMemory, remapSongIDsWithoutTheModel(replacements) { return }
         if deferringUntilReady({ [weak self] in self?.remapSongIDs(replacements) }) { return }
         applySongIDRemapping(replacements)
     }
@@ -16130,6 +16123,8 @@ extension MusicLibrary {
     @discardableResult
     func remapSongIDsInBackground(_ replacements: [String: String]) async -> Bool {
         guard !replacements.isEmpty else { return true }
+        await whenUsable()
+        if !songModelAnswersFromMemory, remapSongIDsWithoutTheModel(replacements) { return true }
         while !Task.isCancelled {
             await whenReady()
             await waitForPendingIndex()
@@ -16279,7 +16274,7 @@ extension MusicLibrary {
         case upserts([Song])
     }
 
-    fileprivate struct StartupStorage: Sendable {
+    struct StartupStorage: Sendable {
         let directory: URL
         let artistNameConfiguration: ArtistNameConfiguration
         var disabledSourceIDs: Set<String>
@@ -16319,18 +16314,18 @@ extension MusicLibrary {
         var derivedIndexSignature: String?
         var derivedIndexFolderSignature: String?
         var albumArtistFolders: AlbumArtistFolderIndex?
-        var visibleCache: PreparedVisibleCache?
+        fileprivate var visibleCache: PreparedVisibleCache?
         var shouldWriteStartupCache = false
         var shouldWriteDerivedCache = false
         var shouldPersistSnapshot = false
         /// 装载确实产出了一份快照(与历史版本 `guard let snapshot` 之后的路径对应)。
         var didPublishSnapshot = false
-        var persistenceBase: SnapshotPersistenceBase?
+        fileprivate var persistenceBase: SnapshotPersistenceBase?
         // MARK: 推迟到发布步骤执行的耐久副作用 (G5)
         var corruptSnapshotToArchive: URL?
         var shouldPersistDeviceLocalExclusions = false
         var shouldPersistPlaylistDurabilityLedger = false
-        var pendingStoreWrite: PendingStoreWrite = .none
+        fileprivate var pendingStoreWrite: PendingStoreWrite = .none
         var migrationVersionToMark: Int?
         var pendingStoreExternalSnapshotImportID: String?
         // MARK: 只装歌曲模型时用(`loadSongsOnly`)
@@ -16490,8 +16485,12 @@ extension MusicLibrary {
                 ? MusicLibrary.snapshotFingerprint(at: snapshotURL)
                 : nil
 
+            let catalogPath = directory.appendingPathComponent("library-catalog.sqlite").path
+            let authoritativeCatalogRevision: Int64? = !preferExternalSnapshot
+                ? LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogPath)
+                : nil
             let initialStoreState: IncrementalSongStoreStartupState? = {
-                guard !preferExternalSnapshot, let songStore else { return nil }
+                guard !preferExternalSnapshot, authoritativeCatalogRevision == nil, let songStore else { return nil }
                 do {
                     return try songStore.startupState()
                 } catch {
@@ -16499,19 +16498,20 @@ extension MusicLibrary {
                     return nil
                 }
             }()
-            let portableStartupCache = initialStoreState?.isAuthoritative == true
-                ? loadStartupCache(
-                    snapshotFingerprint: compatibilityFingerprint
-                )
+            let authoritativeContentRevision = authoritativeCatalogRevision ?? (
+                initialStoreState?.isAuthoritative == true ? initialStoreState?.contentRevision : nil
+            )
+            let portableStartupCache = authoritativeContentRevision != nil
+                ? loadStartupCache(snapshotFingerprint: compatibilityFingerprint)
                 : nil
             let startupCacheReadFinishedAt = ProcessInfo.processInfo.systemUptime
-            // 只有旧格式带歌曲; 修订号对得上才能直接用里面的歌。
             let startupCache = portableStartupCache.flatMap { cache in
                 cache.formatVersion == MusicLibrary.legacyStartupCacheFormatVersion
-                    && cache.songStoreRevision == initialStoreState?.contentRevision ? cache : nil
+                    && cache.songStoreRevision == authoritativeContentRevision ? cache : nil
             }
 
             var canonicalSongs: [Song]?
+            var loadedFromAuthoritativeCatalog = false
             var resolvedSnapshot: Snapshot?
             var snapshotByteCount = 0
             var externalSnapshotImportID: String?
@@ -16527,15 +16527,23 @@ extension MusicLibrary {
                 decodeFinishedAt = readFinishedAt
                 persistenceBlockedByCorruption = false
             } else {
-                // Ordinary metadata batches commit to SQLite immediately while the
-                // portable JSON snapshot is intentionally coalesced. The cached
-                // snapshot still exactly mirrors that JSON (playlists, tombstones,
-                // etc.), so reuse it and replace only its stale song array from the
-                // authoritative store. This avoids decoding a multi-megabyte JSON
-                // document on every launch during a long-running backfill.
-                if let portableStartupCache,
-                   initialStoreState?.isAuthoritative == true,
-                   let songStore {
+                if authoritativeCatalogRevision != nil,
+                   let catalog = try? LibraryCatalog(path: catalogPath),
+                   let rows = try? MusicLibrary.loadAllSongsFromCatalog(catalog) {
+                    canonicalSongs = rows
+                    loadedFromAuthoritativeCatalog = true
+                    MusicLibrary.noteSongModelStoreRead()
+                    if let portableStartupCache {
+                        resolvedSnapshot = portableStartupCache.snapshot
+                        canRefreshStartupCache = true
+                        usedPortableStartupCache = true
+                        persistenceBlockedByCorruption = false
+                        readFinishedAt = ProcessInfo.processInfo.systemUptime
+                        decodeFinishedAt = readFinishedAt
+                    }
+                } else if let portableStartupCache,
+                          initialStoreState?.isAuthoritative == true,
+                          let songStore {
                     do {
                         canonicalSongs = try songStore.loadSongs()
                         MusicLibrary.noteSongModelStoreRead()
@@ -16563,11 +16571,10 @@ extension MusicLibrary {
                 }
 
                 if resolvedSnapshot != nil {
-                    // The portable startup cache path above already supplied the
-                    // non-song snapshot and canonical SQLite rows.
+                    // The portable startup cache path above already supplied the non-song snapshot.
                 } else if !hasCompatibilitySnapshot {
                     persistenceBlockedByCorruption = false
-                    if let canonicalSongs {
+                    if let canonicalSongs, !loadedFromAuthoritativeCatalog || !canonicalSongs.isEmpty {
                         resolvedSnapshot = Snapshot(
                             songs: canonicalSongs,
                             playlists: [],
@@ -16623,7 +16630,7 @@ extension MusicLibrary {
                (startupCache == nil && !usedPortableStartupCache) || cacheHasCompleteBase {
                 persistenceBase = SnapshotPersistenceBase(
                     snapshot: snapshot, fingerprint: compatibilityFingerprint,
-                    songStoreRevision: portableStartupCache?.songStoreRevision ?? initialStoreState?.contentRevision
+                    songStoreRevision: portableStartupCache?.songStoreRevision ?? authoritativeContentRevision
                 )
             }
             if !preferExternalSnapshot {
@@ -16709,7 +16716,8 @@ extension MusicLibrary {
             }
             let shouldInspectLoadedSongs = preferExternalSnapshot
                 || canonicalSongs == nil
-                || (initialStoreState?.completedMigrationVersion ?? 0) < MusicLibrary.loadedSongMigrationVersion
+                || (!loadedFromAuthoritativeCatalog
+                    && (initialStoreState?.completedMigrationVersion ?? 0) < MusicLibrary.loadedSongMigrationVersion)
             // 分阶段落点: 冷启动卡在「加载中」时, 看最后一行停在哪一段。
             plog("🚀 library load stage=decoded songs=\(loadedSongs.count) inspect=\(shouldInspectLoadedSongs)"
                  + " external=\(preferExternalSnapshot) canonical=\(canonicalSongs != nil)"
@@ -16729,10 +16737,7 @@ extension MusicLibrary {
             let migrationFinishedAt = ProcessInfo.processInfo.systemUptime
             plog("🚀 library load stage=migrated changed=\(migration.changedSongs.count)"
                  + " ms=\(Int((migrationFinishedAt - loadStartedAt) * 1_000))")
-            if shouldInspectLoadedSongs, songStore != nil {
-                // G5: 记录意图, 发布步骤按历史顺序执行(先写库, 再标记迁移版本),
-                // 失败时的 `songStoreRequiresReplacement` / `pendingSnapshotImportID`
-                // 处理与历史版本完全一致。
+            if shouldInspectLoadedSongs {
                 if preferExternalSnapshot || canonicalSongs == nil {
                     pendingStoreWrite = .replaceAll(importID: externalSnapshotImportID)
                 } else if !migration.changedSongs.isEmpty {
@@ -17011,12 +17016,18 @@ extension MusicLibrary {
         /// (`unloadedLaunchRefusal`),这一份不用,调用方照今天的装法再装一次。
         mutating func loadSmallStateOnly() {
             let startedAt = ProcessInfo.processInfo.systemUptime
-            guard let songStore, let state = try? songStore.startupState() else {
+            let catalogPath = directory.appendingPathComponent("library-catalog.sqlite").path
+            let contentRevision: Int64
+            if let catalogRev = LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogPath) {
+                contentRevision = catalogRev
+            } else if let songStore, let state = try? songStore.startupState() {
+                guard state.isAuthoritative, state.completedMigrationVersion >= MusicLibrary.loadedSongMigrationVersion else {
+                    unloadedLaunchRefusal = "the store is not what a launch would load as it is"
+                    return
+                }
+                contentRevision = state.contentRevision
+            } else {
                 unloadedLaunchRefusal = "no song store"
-                return
-            }
-            guard state.isAuthoritative, state.completedMigrationVersion >= MusicLibrary.loadedSongMigrationVersion else {
-                unloadedLaunchRefusal = "the store is not what a launch would load as it is"
                 return
             }
             guard FileManager.default.fileExists(atPath: snapshotURL.path) else {
@@ -17027,15 +17038,13 @@ extension MusicLibrary {
             var snapshot: Snapshot
             var base: SnapshotPersistenceBase?
             if let cache = loadStartupCache(snapshotFingerprint: fingerprint) {
-                // 同整份装载:启动缓存里的快照就是 JSON 那一份(指纹对得上才解得出来)。
                 snapshot = cache.snapshot
                 smallStateStoreRevision = cache.songStoreRevision
-                // 派生缓存的目录指纹:装模型时据此认派生缓存,目录(专辑艺人文件夹)到了时据此核对而不是整库重分。
                 derivedIndexFolderSignature = cache.folderSignature
                 if cache.completeSnapshotBase == true, snapshot.separateSongStore == true, let fingerprint {
                     base = SnapshotPersistenceBase(
                         snapshot: snapshot, fingerprint: fingerprint,
-                        songStoreRevision: cache.songStoreRevision ?? state.contentRevision
+                        songStoreRevision: cache.songStoreRevision ?? contentRevision
                     )
                 }
             } else {
@@ -17046,7 +17055,7 @@ extension MusicLibrary {
                 }
                 snapshot = decoded
                 if snapshot.separateSongStore == true, let fingerprint {
-                    base = SnapshotPersistenceBase(snapshot: snapshot, fingerprint: fingerprint, songStoreRevision: state.contentRevision)
+                    base = SnapshotPersistenceBase(snapshot: snapshot, fingerprint: fingerprint, songStoreRevision: contentRevision)
                 }
             }
             guard snapshot.separateSongStore == true else {
@@ -17059,9 +17068,8 @@ extension MusicLibrary {
                 unloadedLaunchRefusal = "the snapshot delta cannot be read"
                 return
             }
-            // 从这里起才改这一份:条件都满足了。
             persistenceBase = base
-            storeRevisionAtLaunch = state.contentRevision
+            storeRevisionAtLaunch = contentRevision
             persistenceBlockedByCorruption = false
             didPublishSnapshot = true
             MusicLibrary.restorePortableArtworkAssets(snapshot, assetStore: .shared)
@@ -17069,38 +17077,51 @@ extension MusicLibrary {
             isSmallStateOnly = true
             smallStateMilliseconds = Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1_000)
             plog("🚀 library load stage=small-state ms=\(smallStateMilliseconds) playlists=\(allPlaylists.count)"
-                 + " storeRevision=\(state.contentRevision) cleanStateRevision=\(smallStateStoreRevision.map(String.init) ?? "-")")
+                 + " storeRevision=\(contentRevision) cleanStateRevision=\(smallStateStoreRevision.map(String.init) ?? "-")")
         }
 
-        // MARK: 只装歌曲模型(放掉之后装回来, P3 步骤 6d)
-
-        /// 只把歌曲和由歌曲派生的那一层装回来;小状态一样不读 —— 内存里的那一份比磁盘上的新。
-        /// 装不成时记下原因(`songModelLoadFailure`),调用方改走整份装载。
         mutating func loadSongsOnly(expectedFolderSignature: String?) {
-            guard let songStore else {
-                songModelLoadFailure = "no song store"
-                return
-            }
+            let catalogPath = directory.appendingPathComponent("library-catalog.sqlite").path
             var loaded: [Song]?
             var revision: Int64 = 0
-            do {
-                // `loadSongs()` 在一个读事务里读完;前后各看一次修订号,读的这段时间旧库写过就再读。
-                for _ in 0..<3 where loaded == nil {
-                    let state = try songStore.startupState()
-                    guard state.isAuthoritative,
-                          state.completedMigrationVersion >= MusicLibrary.loadedSongMigrationVersion else {
-                        songModelLoadFailure = "the store is not what a launch would load as it is"
-                        return
+            if LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogPath) != nil {
+                do {
+                    let catalog = try LibraryCatalog(path: catalogPath)
+                    for _ in 0..<3 where loaded == nil {
+                        let revBefore = try catalog.songsContentRevision()
+                        let rows = try MusicLibrary.loadAllSongsFromCatalog(catalog)
+                        MusicLibrary.noteSongModelStoreRead()
+                        if try catalog.songsContentRevision() == revBefore {
+                            loaded = rows
+                            revision = revBefore
+                        }
                     }
-                    let rows = try songStore.loadSongs()
-                    MusicLibrary.noteSongModelStoreRead()
-                    if try songStore.startupState().contentRevision == state.contentRevision {
-                        loaded = rows
-                        revision = state.contentRevision
-                    }
+                } catch {
+                    songModelLoadFailure = "the catalog could not be read: \(error.localizedDescription)"
+                    return
                 }
-            } catch {
-                songModelLoadFailure = "the store could not be read: \(error.localizedDescription)"
+            } else if let songStore {
+                do {
+                    for _ in 0..<3 where loaded == nil {
+                        let state = try songStore.startupState()
+                        guard state.isAuthoritative,
+                              state.completedMigrationVersion >= MusicLibrary.loadedSongMigrationVersion else {
+                            songModelLoadFailure = "the store is not what a launch would load as it is"
+                            return
+                        }
+                        let rows = try songStore.loadSongs()
+                        MusicLibrary.noteSongModelStoreRead()
+                        if try songStore.startupState().contentRevision == state.contentRevision {
+                            loaded = rows
+                            revision = state.contentRevision
+                        }
+                    }
+                } catch {
+                    songModelLoadFailure = "the store could not be read: \(error.localizedDescription)"
+                    return
+                }
+            } else {
+                songModelLoadFailure = "no song store"
                 return
             }
             guard var loadedSongs = loaded else {
@@ -17426,7 +17447,18 @@ extension MusicLibrary {
         if storage.shouldPersistDeviceLocalExclusions {
             try? persistDeviceLocalExclusions()
         }
-        if let migrationVersionToMark = storage.migrationVersionToMark, let songStore {
+        if let catalogHost, hasAuthoritativeCatalog {
+            switch storage.pendingStoreWrite {
+            case .none:
+                break
+            case .replaceAll:
+                catalogHost.replaceAllAuthoritativeSongs(storage.songs)
+                songStoreRequiresReplacement = false
+                pendingSnapshotImportID = nil
+            case .upserts(let changedSongs):
+                if !changedSongs.isEmpty { persistSongChanges(upserts: changedSongs) }
+            }
+        } else if let migrationVersionToMark = storage.migrationVersionToMark, let songStore {
             do {
                 switch storage.pendingStoreWrite {
                 case .none:
@@ -17439,7 +17471,6 @@ extension MusicLibrary {
                     catalogHost?.mirror.enqueueReplaceAll(storeRevision: revision)
                     songStoreRequiresReplacement = false
                     pendingSnapshotImportID = nil
-                    // 整库换过了(别处导入的快照、或从兜底恢复), 兜底也跟着换。
                     songFallbackRefreshRequested = true
                 case .upserts(let changedSongs):
                     let sequence = recordPendingCatalogWrites(upserts: changedSongs, deletingIDs: [], renaming: [:])
@@ -17458,9 +17489,6 @@ extension MusicLibrary {
             _ = persistPlaylistDurabilityLedger()
         }
         if storage.didPublishSnapshot {
-            // Songs may already include matches for pending entries from a
-            // previous launch (e.g. user added the right cloud source between
-            // sessions). Try resolving them once on load.
             schedulePendingIdentityFlush()
         }
         markPublish("durable")
@@ -17468,7 +17496,8 @@ extension MusicLibrary {
         if storage.shouldWriteStartupCache, !songStoreRequiresReplacement {
             scheduleStartupCacheWrite(
                 snapshot: makeSnapshot(includingSongs: false),
-                songStoreRevision: try? songStore?.startupState().contentRevision,
+                songStoreRevision: (try? catalogHost?.mirror.caughtUpCatalog?.songsContentRevision())
+                    ?? (try? songStore?.startupState().contentRevision),
                 snapshotFingerprint: Self.snapshotFingerprint(at: snapshotURL)
             )
         }
@@ -17536,19 +17565,12 @@ extension MusicLibrary {
             }
             #endif
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let songStore: IncrementalSongStore?
-            do {
-                songStore = try IncrementalSongStore(path: directory.appendingPathComponent("library-songs.sqlite").path)
-            } catch {
-                songStore = nil
-                plog("⚠️ Incremental song store unavailable; using JSON fallback: \(error.localizedDescription)")
-            }
             var storage = StartupStorage(
                 directory: directory,
                 artistNameConfiguration: configuration,
                 disabledSourceIDs: disabledSourceIDs,
                 playlistSyncWriterID: writerID,
-                songStore: songStore,
+                songStore: nil,
                 songStoreSnapshotWriter: { try $0.replaceAll(with: $1, snapshotImportID: $2) }
             )
             storage.sourceIdentityPrefixes = sourceIdentityPrefixes
@@ -17785,7 +17807,7 @@ extension MusicLibrary {
             }
             // Bound a backlog while the preceding transaction is busy. There
             // is no timer: the writer seals and commits as soon as it can run.
-            if songs.count + deletingIDs.count >= 512 { seal() }
+            if songs.count + deletingIDs.count + renaming.count >= 512 { seal() }
         }
 
         @discardableResult
@@ -17801,7 +17823,7 @@ extension MusicLibrary {
         }
     }
 
-    private nonisolated static func snapshotFingerprint(at url: URL) -> SnapshotFileFingerprint? {
+    nonisolated static func snapshotFingerprint(at url: URL) -> SnapshotFileFingerprint? {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
               let size = (attributes[.size] as? NSNumber)?.int64Value,
               let modifiedAt = attributes[.modificationDate] as? Date else {
@@ -17820,6 +17842,7 @@ extension MusicLibrary {
         songStoreRevision: Int64?,
         snapshotFingerprint: SnapshotFileFingerprint?
     ) {
+        guard catalogHost == nil else { return }
         // S1: 发布前不写启动缓存。
         guard !isPreparing else {
             deferredStartupCacheWriteRequested = true
@@ -17856,13 +17879,12 @@ extension MusicLibrary {
             let elapsedMS = Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000)
             plog("💾 Library startup cache written bytes=\(data.count) total=\(elapsedMS)ms")
         } catch {
-            // The cache is an accelerator only. Keep the durable SQLite/JSON
-            // state untouched and simply rebuild on the next launch.
             plog("⚠️ Library startup cache write failed: \(error.localizedDescription)")
         }
     }
 
     private func persistDerivedIndexCache() {
+        guard catalogHost == nil else { return }
         // S1: 发布前不写派生索引缓存。
         guard !isPreparing else {
             deferredDerivedIndexCacheWriteRequested = true
@@ -17897,13 +17919,7 @@ extension MusicLibrary {
         needsPromptCompatibilitySnapshot: Bool = false,
         withoutTheModel: Bool = false
     ) {
-        guard !upserts.isEmpty || !deletingIDs.isEmpty else { return }
-        // S1: 发布前不落盘。产生这些改动的顶层突变本身已被排队(S2),
-        // 重放时会带着正确的参数再次走到这里。
-        // 例外(P3 第 5 步): 模型发布过、此刻不在内存里, 而调用方声明这次改动是按 id 从目录读出行算出来的
-        // (`withoutTheModel`, 只有那几个 `…WithoutTheModel` 入口这样调): 歌曲行照常写旧库、登记待写、
-        // 排给目录。对着数组算改动的路径在这个状态下照旧被拦(数组是空的, 算出来的不能写)。随后的便携快照
-        // (小状态、兜底歌曲副本、启动缓存都是对着数组写的)仍被 S1 拦下, 记成待补。
+        guard !upserts.isEmpty || !deletingIDs.isEmpty || !renaming.isEmpty else { return }
         guard !isPreparing || (withoutTheModel && rowWritesWithoutTheModel != nil) else {
             deferredPortableSnapshotPersistRequested = true
             return
@@ -17916,9 +17932,11 @@ extension MusicLibrary {
         let pendingWriteSequence = recordPendingCatalogWrites(
             upserts: upserts, deletingIDs: deletingIDs, renaming: renaming
         )
-        // Persist the dirty generation before the song-store transaction can
-        // start. A process exit can therefore leave extra recovery work, but
-        // can never commit new songs while leaving the old index marked clean.
+        if let catalogHost, hasAuthoritativeCatalog {
+            catalogHost.enqueueAuthoritativeApply(
+                upserts: upserts, deletingIDs: deletingIDs, renaming: renaming, throughSequence: pendingWriteSequence
+            )
+        }
         if let batch = pendingSongPersistenceBatch, !batch.isSealed {
             batch.pendingWriteSequence = pendingWriteSequence ?? batch.pendingWriteSequence
             batch.merge(upserts: upserts, deletingIDs: deletingIDs, renaming: renaming)
@@ -17932,7 +17950,20 @@ extension MusicLibrary {
             pendingSongPersistenceBatch = batch
             if needsPromptCompatibilitySnapshot { batch.seal() }
 
-            if let songStore {
+            if let catalogHost, hasAuthoritativeCatalog {
+                let previous = songStoreWriteTask
+                songStoreWriteTask = Task.detached(priority: .utility) { [weak self] () -> Int64? in
+                    _ = await previous?.value
+                    let seq = await MainActor.run { () -> UInt64? in
+                        _ = batch.seal()
+                        if self?.pendingSongPersistenceBatch === batch { self?.pendingSongPersistenceBatch = nil }
+                        return batch.pendingWriteSequence
+                    }
+                    let ok = await catalogHost.waitUntilAuthoritativeWritesCommitted(throughSequence: seq)
+                    guard ok else { return nil }
+                    return (try? catalogHost.mirror.caughtUpCatalog?.songsContentRevision()) ?? 0
+                }
+            } else if let songStore {
                 let previous = songStoreWriteTask
                 let catalogMirror = catalogHost?.mirror
                 let pendingWrites = catalogHost?.pendingWrites
@@ -17945,14 +17976,6 @@ extension MusicLibrary {
                         }
                         return (changes, batch.pendingWriteSequence)
                     }
-                    // A failed earlier delta may have left unknown rows stale, so
-                    // this delta must not commit a cursor over that gap. Hand the
-                    // gap to `flushIncrementalSongStore()` instead of freezing a
-                    // full `[Song]` copy per queued write: the chain is serial, so
-                    // an eager capture keeps one complete library buffer alive for
-                    // every queued delta, and recovering from a snapshot taken at
-                    // enqueue time would also roll back everything that landed
-                    // between the failure and the recovery.
                     guard previous == nil || previousSucceeded else {
                         await MainActor.run { self?.songStoreRequiresReplacement = true }
                         return nil
@@ -17961,9 +17984,7 @@ extension MusicLibrary {
                         let revision = try songStore.apply(
                             upserts: changes.upserts, deletingIDs: changes.deletingIDs, renaming: changes.renaming
                         )
-                        // 先绑定再排队:目录镜像到这个修订号时这一批才从覆盖层里拿掉。
                         if let sequence { pendingWrites?.bind(throughSequence: sequence, storeRevision: revision) }
-                        // 目录按同样的顺序跟写(排队即返回,不等目录)。
                         catalogMirror?.enqueueApply(
                             upserts: changes.upserts, deletingIDs: changes.deletingIDs, renaming: changes.renaming,
                             storeRevision: revision
@@ -17980,30 +18001,21 @@ extension MusicLibrary {
             enqueueSearchIndexChanges(batch: batch, after: songStoreWriteTask)
         }
 
-        // The SQLite transaction is the durable local commit. Keep producing
-        // the existing portable JSON for iCloud/TV, but coalesce ordinary
-        // metadata batches instead of encoding a multi-thousand-song array
-        // every two seconds. Destructive/user-visible mutations stay prompt.
-        let delay: TimeInterval
-        if needsPromptCompatibilitySnapshot || songStore == nil {
-            delay = 2
-        } else {
-            delay = Self.lowPriorityPortableSnapshotDelay
-        }
+        let delay: TimeInterval = (needsPromptCompatibilitySnapshot || (!hasAuthoritativeCatalog && songStore == nil))
+            ? 2 : Self.lowPriorityPortableSnapshotDelay
         persistSnapshot(after: delay)
     }
 
-    /// 内存模型的这批改动登记进目录的覆盖层(目录跟上之前按 id 读目录先看这里),返回序号。
-    /// 只在改动会写进旧库、目录跟着旧库写的时候登记。
     private func recordPendingCatalogWrites(
         upserts: [Song],
         deletingIDs: Set<String>,
         renaming: [String: String]
     ) -> UInt64? {
-        guard let catalogHost, songStore != nil, !persistenceBlockedByCorruption else { return nil }
+        guard let catalogHost, hasAuthoritativeCatalog || songStore != nil, !persistenceBlockedByCorruption else {
+            return nil
+        }
         let mirror = catalogHost.mirror
         return catalogHost.pendingWrites.record(upserts: upserts, deletingIDs: deletingIDs, renaming: renaming) { id in
-            // 问的是目录里此刻有没有这一行,与列表读者看不看得到它无关。
             (try? mirror.caughtUpCatalog?.song(id: id)) != nil
         }
     }
@@ -18012,7 +18024,7 @@ extension MusicLibrary {
         MirrorPlaylistIdentity.isMirrorPlaylist(playlistID) ? mirrorPlaylistSnapshotDelay : 2
     }
 
-    private func persistSnapshot(
+    func persistSnapshot(
         after delay: TimeInterval = 2,
         marksMutation: Bool = true,
         trigger: StaticString = #function
@@ -18080,7 +18092,7 @@ extension MusicLibrary {
             || portableSnapshotEnqueuedGeneration != nil
     }
 
-    private func markPortableSnapshotDirty() {
+    func markPortableSnapshotDirty() {
         // S1: 发布前不推进可移植快照的写入代际。(歌曲模型放掉之后小状态照常落盘, 见 `smallStateIsWritable`。)
         guard smallStateIsWritable else {
             deferredPortableSnapshotPersistRequested = true
@@ -18090,9 +18102,6 @@ extension MusicLibrary {
     }
 
     private func enqueueSnapshotWrite(materialize: Bool = false) -> Task<Bool, Never>? {
-        // S1: 发布前不落盘。歌曲模型发布过、之后放掉了, 而快照本来就不带歌时照常写(`smallStateIsWritable`):
-        // 这份快照里要数组的只有三处 —— 本机移除的行在不在曲库里(改问目录)、启动缓存里的专辑/艺人
-        // (这次不带, 下次装模型时走独立的派生缓存或重建)、每天一份的兜底歌曲副本(这次不写, 记下等模型回来)。
         guard smallStateIsWritable else {
             deferredPortableSnapshotPersistRequested = true
             return nil
@@ -18111,23 +18120,22 @@ extension MusicLibrary {
            let persistWriteTask {
             return persistWriteTask
         }
+        let hasCatalog = catalogHost != nil
         let includesSongs = songModelIsLoaded && writesSongsIntoPortableSnapshot
         let snapshot: Snapshot
         if songModelIsLoaded {
             pendingSongPersistenceBatch?.seal()
             snapshot = makeSnapshot(includingSongs: includesSongs)
         } else {
-            // 答不出本机移除的那些行此刻在不在曲库里: 这次不写, 记成待补(随快照走的行不能凭猜)。
             guard let retained = retainedSongsForSnapshotOutsideTheModel() else {
                 deferredPortableSnapshotPersistRequested = true
                 return nil
             }
             pendingSongPersistenceBatch?.seal()
             snapshot = makeSnapshot(includingSongs: false, retained: retained)
-            // 兜底副本是整份歌曲, 数组不在时不写(更不能拿空数组去盖掉已有的那份); 模型回来后的下一次写补上。
-            songFallbackRefreshRequested = true
+            if !hasCatalog { songFallbackRefreshRequested = true }
         }
-        let fallbackSongs: [Song]? = songModelIsLoaded && !includesSongs && songFallbackIsDue() ? songs : nil
+        let fallbackSongs: [Song]? = !hasCatalog && songModelIsLoaded && !includesSongs && songFallbackIsDue() ? songs : nil
         if let fallbackSongs {
             songFallbackScheduledAt = Date()
             songFallbackScheduledSongCount = fallbackSongs.count
@@ -18138,10 +18146,11 @@ extension MusicLibrary {
         let backupURL = backupSnapshotURL
         let cacheURL = startupCacheURL
         let pendingSongStoreWrite = songStoreWriteTask
+        let activeCatalogHost = catalogHost
         let capturedStoreRevision = pendingSongStoreWrite == nil
-            ? (try? songStore?.startupState().contentRevision)
+            ? ((try? catalogHost?.mirror.caughtUpCatalog?.songsContentRevision())
+                ?? (try? songStore?.startupState().contentRevision))
             : nil
-        // 模型不在时启动缓存只带快照那一半: 专辑/艺人留空、签名留空, 装载时对不上签名就不会采用它们。
         let cachedAlbums = songModelIsLoaded ? albums : []
         let cachedArtists = songModelIsLoaded ? artists : []
         let cachedDerivedSignature = songModelIsLoaded ? derivedIndexSignature : nil
@@ -18152,14 +18161,14 @@ extension MusicLibrary {
         let previous = persistWriteTask
         let previousStartupCacheWrite = startupCacheWriter.task
         let task = Task.detached(priority: .utility) {
-            // Chain after any in-flight write so the atomic file is updated in
-            // call order and we never run two encodes against the same path.
-            // 前一笔的结果同时说明"磁盘上那份字节是它写的、而且有效", 备份提升
-            // 就不必再解码一次整份快照。
             let previousSucceeded = await previous?.value
             let existingFileIsKnownValid = LibrarySnapshotBackupPolicy
                 .existingFileIsKnownValid(previousChainedWriteSucceeded: previousSucceeded)
-            let songStoreRevision = await pendingSongStoreWrite?.value ?? capturedStoreRevision
+            var songStoreRevision = await pendingSongStoreWrite?.value ?? capturedStoreRevision
+            if songStoreRevision == nil, let activeCatalogHost {
+                _ = await activeCatalogHost.waitUntilAuthoritativeWritesCommitted()
+                songStoreRevision = try? activeCatalogHost.mirror.caughtUpCatalog?.songsContentRevision()
+            }
             let wroteBase: Bool
             do {
                 wroteBase = try autoreleasepool {
@@ -18174,7 +18183,7 @@ extension MusicLibrary {
                 plog("⛔ Library snapshot persistence failed: \(error.localizedDescription)")
                 return false
             }
-            if wroteBase {
+            if wroteBase, !hasCatalog {
                 _ = await previousStartupCacheWrite?.value
                 let cache = StartupCache(
                     formatVersion: cacheFormatVersion,
@@ -18568,7 +18577,7 @@ extension MusicLibrary {
         #if os(tvOS)
         return true
         #else
-        guard songStore != nil, !songStoreRequiresReplacement else { return true }
+        guard (hasAuthoritativeCatalog || songStore != nil), !songStoreRequiresReplacement else { return true }
         guard let override = separateSongStoreMinimumSongsOverride else { return false }
         return songs.count < override
         #endif
@@ -18706,13 +18715,12 @@ extension MusicLibrary {
     /// debounced until iCloud/TV export or a lifecycle flush requests it.
     func persistIncrementalNowAndWait() async -> Result<Void, AppleTVTransferFailure> {
         guard !Task.isCancelled else { return .failure(.cancelled) }
-        // 同 `persistNowAndWait`: 存储句柄要等发布才装入, 分支判断也必须在
-        // 发布之后做, 否则增量提交会退回 JSON 路径并同样空写成功。
-        await whenReady()
+        if !(songModelReleased && rowWritesWithoutTheModel != nil) {
+            await whenReady()
+        }
         await waitForSourceRemoval()
         flushPendingAssetReferencePatches()
-        guard songStore != nil else {
-            // Older/unsupported environments retain the proven JSON path.
+        guard hasAuthoritativeCatalog || songStore != nil else {
             return await persistNowAndWait()
         }
         guard await flushIncrementalSongStore() else {
@@ -18722,10 +18730,8 @@ extension MusicLibrary {
     }
 
     #if DEBUG
-    /// 测试:此刻排着队等重放的突变有多少个(发布之前、删源期间的调用)。
     var deferredMutationCountForTesting: Int { deferredMutations.count }
 
-    /// 测试:当作旧库要整份恢复,直接走恢复写入(平时由 `persistNowAndWait` 等到就绪之后才走到)。
     func recoverIncrementalSongStoreForTesting() async -> Bool {
         songStoreRequiresReplacement = true
         return await flushIncrementalSongStore()
@@ -18737,57 +18743,17 @@ extension MusicLibrary {
         let pendingSucceeded: Bool
         if let songStoreWriteTask { pendingSucceeded = await songStoreWriteTask.value != nil }
         else { pendingSucceeded = true }
-        guard songStoreRequiresReplacement || !pendingSucceeded else { return true }
-        guard let songStore else { return false }
-        // 曲库这次没装载成功时内存里的歌不完整, 绝不能拿它整库替换增量库。
-        guard !persistenceBlockedByCorruption else {
-            plog("⛔ Incremental song recovery skipped: library did not load")
-            return false
-        }
-
-        // 歌曲模型不在内存里时 `songs` 是空的(上面等过一次写入,状态可能已经变了):拿它整份替换旧库就是把库清空。
-        guard isReady else {
-            plog("⛔ Incremental song recovery skipped: the song model is not loaded")
-            return false
-        }
-        let recoverySnapshot = songs
-        let writer = songStoreSnapshotWriter
-        let importID = pendingSnapshotImportID
-        let pendingWrites = catalogHost?.pendingWrites
-        let replacedThrough = pendingWrites?.lastSequence
-        // 恢复写入必须留在 songStoreWriteTask 这条串行链上, 并且在 await 之前
-        // 就成为链头: 等待期间 persistSongChanges 产生的增量才会排在恢复之后,
-        // 既不会被更旧的恢复快照覆盖, 也不会因为 await 之后重新赋值链头而被
-        // 挤出链外 (它们的成败也就再没人观察得到)。
-        let previous = songStoreWriteTask
-        let catalogMirror = catalogHost?.mirror
-        let recoveryTask = Task<Int64?, Never>.detached(priority: .utility) {
-            _ = await previous?.value
-            do {
-                let revision = try writer(songStore, recoverySnapshot, importID)
-                if let replacedThrough {
-                    pendingWrites?.bindReplacement(throughSequence: replacedThrough, storeRevision: revision)
-                }
-                catalogMirror?.enqueueReplaceAll(storeRevision: revision)
-                return revision
-            } catch {
-                plog("⛔ Incremental song recovery failed: \(error.localizedDescription)")
-                return nil
+        if let catalogHost, hasAuthoritativeCatalog {
+            let ok = await catalogHost.waitUntilAuthoritativeWritesCommitted()
+            if songStoreRequiresReplacement, isReady {
+                catalogHost.replaceAllAuthoritativeSongs(songs)
+                _ = await catalogHost.waitUntilAuthoritativeWritesCommitted()
+                songStoreRequiresReplacement = false
+                pendingSnapshotImportID = nil
             }
+            return ok && pendingSucceeded
         }
-        songStoreWriteTask = recoveryTask
-        guard await recoveryTask.value != nil else {
-            plog("⛔ Incremental song persistence failed before library commit")
-            return false
-        }
-        // 不再回写 songStoreWriteTask: 等待期间 chain 上来的增量才是真正的链头。
-        // reloadFromDisk 可能在等待期间重新武装一次更新的替换, 所以只清除本次
-        // 处理的那一个 importID。
-        if pendingSnapshotImportID == importID {
-            songStoreRequiresReplacement = false
-            pendingSnapshotImportID = nil
-        }
-        return true
+        return !songStoreRequiresReplacement && pendingSucceeded
     }
 
     nonisolated static func snapshotImportID(for data: Data) -> String {
@@ -19178,7 +19144,7 @@ extension MusicLibrary {
         restorePortableArtworkAssets(snapshot, assetStore: assetStore)
     }
 
-    private nonisolated static func restorePortableArtworkAssets(
+    nonisolated static func restorePortableArtworkAssets(
         _ snapshot: Snapshot,
         assetStore: MetadataAssetStore
     ) {
@@ -19372,7 +19338,7 @@ extension MusicLibrary {
     }
 
     @discardableResult
-    private func persistPlaylistDurabilityLedger() -> Bool {
+    func persistPlaylistDurabilityLedger() -> Bool {
         // S1: 发布前不写歌单耐久账本。返回 true 让调用方的回滚分支
         // 不被误触发, 写入在发布步骤补做。
         guard smallStateIsWritable else {
@@ -20084,7 +20050,7 @@ extension MusicLibrary {
         return true
     }
 
-    private nonisolated static func applyingSnapshotDelta(
+    nonisolated static func applyingSnapshotDelta(
         to snapshot: Snapshot, at url: URL, fingerprint: SnapshotFileFingerprint?, playbackRulesOnly: Bool = false
     ) throws -> Snapshot {
         let deltaURL = SnapshotDelta.url(for: url)
@@ -20113,7 +20079,7 @@ extension MusicLibrary {
         return "\(value.fileSize):\(value.modificationTimeNanoseconds):\(value.fileNumber ?? 0)"
     }
 
-    fileprivate struct SnapshotFileFingerprint: Codable, Equatable, Sendable {
+    struct SnapshotFileFingerprint: Codable, Equatable, Sendable {
         let fileSize: Int64
         let modificationTimeNanoseconds: Int64
         let fileNumber: UInt64?
@@ -20715,7 +20681,7 @@ extension MusicLibrary {
 
     /// 目录这条路此刻许不许答按 id 的读:发布过之后模型又不在内存里(现在只有测试的钩子会这样)一直可以;
     /// 第一次发布之前看上面的开关。
-    private var mayAnswerOutsideTheModel: Bool {
+    var mayAnswerOutsideTheModel: Bool {
         if catalogAttached { return true }
         #if DEBUG
         if byIDReadsBeforeFirstPublishForTesting { return true }
@@ -20723,8 +20689,7 @@ extension MusicLibrary {
         return Self.answersByIDBeforeFirstPublish
     }
 
-    /// 歌曲模型此刻不在内存里:还没发布,按 id 的索引是空的。重载期间(电视装快照)旧数组还在,不算。
-    private var songModelIsUnloaded: Bool {
+    var songModelIsUnloaded: Bool {
         songIndexByID.isEmpty && visibleSongIndexByID.isEmpty && mayAnswerOutsideTheModel && readiness == .preparing
     }
 
@@ -20760,19 +20725,20 @@ extension MusicLibrary {
     /// 重放时对着装载之后的行);删源期间不算;前面已经排着等模型的突变时也不算 —— 这次写跟在它们后面排队,
     /// 先后与模型在内存里时一样,不会越到排在前面的那一次前头。今天的发版里没有放掉模型的入口,这条路走不到。
     var rowWritesWithoutTheModel: LibraryCatalogSongLookup? {
-        guard songModelReleased, songModelLoadTask == nil, catalogAttached, songStore != nil,
+        guard songModelReleased, songModelLoadTask == nil, catalogAttached,
+              hasAuthoritativeCatalog || songStore != nil,
               !persistenceBlockedByCorruption, !sourceRemovalInProgress, deferredMutations.isEmpty else { return nil }
         return lookupOutsideTheModel
     }
 
     // MARK: Small state without the song model (P3 step 6a)
 
-    /// 便携快照此刻不带歌(歌在旧库里)。只有这时小状态才能不靠数组落盘;电视的快照带歌,恒为 false。
     fileprivate var portableSnapshotIsSongless: Bool {
         #if os(tvOS)
         return false
         #else
-        return songStore != nil && !songStoreRequiresReplacement && separateSongStoreMinimumSongsOverride == nil
+        return (hasAuthoritativeCatalog || songStore != nil)
+            && !songStoreRequiresReplacement && separateSongStoreMinimumSongsOverride == nil
         #endif
     }
 
@@ -21119,7 +21085,7 @@ extension MusicLibrary {
         let disabled = preparingDisabledSourceIDs ?? disabledSourceIDs
         do {
             guard let matching = try lookup.songs(titleMatching: { coarseKeys.contains(Self.coarseTitleKey($0)) }) else {
-                return nil
+                return siblingReplacementsFromFlushedCatalog(for: removed, excluding: removedIDs, lookup: lookup)
             }
             let candidates = matching.filter {
                 !removedIDs.contains($0.id) && !disabled.contains($0.sourceID) && admittedOutsideTheModel($0) != nil
@@ -21134,6 +21100,9 @@ extension MusicLibrary {
             }
             return result
         } catch {
+            if let fallback = siblingReplacementsFromFlushedCatalog(for: removed, excluding: removedIDs, lookup: lookup) {
+                return fallback
+            }
             noteCatalogByIDReadFailure(error)
             return nil
         }
@@ -21740,10 +21709,10 @@ extension MusicLibrary {
         }
     }
 
-    /// 模型不在内存里时按名字找专辑(`visibleAlbum(titled:artistName:)`):目录按排序键圈出候选,按专辑墙的先后
-    /// 用同一条规则比,取第一张。外层 nil:模型在内存里,或者目录此刻答不了。
-    fileprivate func albumNamedOutsideTheModel(title: String, artistName: String) -> Album?? {
-        guard songModelIsUnloaded, let host = catalogHost, host.pendingWrites.answersLikeMemory,
+    fileprivate func albumNamedOutsideTheModel(
+        title: String, artistName: String, onlyWhileUnloaded: Bool = true
+    ) -> Album?? {
+        guard (!onlyWhileUnloaded || songModelIsUnloaded), let host = catalogHost, host.pendingWrites.answersLikeMemory,
               let catalog = host.mirror.caughtUpCatalog else { return nil }
         _ = host.revisions.isReadable
         let key = title + "\u{1F}" + artistName
@@ -21759,10 +21728,8 @@ extension MusicLibrary {
         }
     }
 
-    /// 「专辑艺术家」里的这一位(`visibleAlbumArtist(id:)`),模型不在内存里时从目录按同一条署名规则算。
-    /// 外层 nil:模型在内存里,或者目录此刻答不了。
-    fileprivate func visibleAlbumArtistOutsideTheModel(_ id: String) -> Artist?? {
-        guard songModelIsUnloaded, let host = catalogHost, host.pendingWrites.answersLikeMemory,
+    fileprivate func visibleAlbumArtistOutsideTheModel(_ id: String, onlyWhileUnloaded: Bool = true) -> Artist?? {
+        guard (!onlyWhileUnloaded || songModelIsUnloaded), let host = catalogHost, host.pendingWrites.answersLikeMemory,
               let catalog = host.mirror.caughtUpCatalog else { return nil }
         _ = host.revisions.isReadable
         if let cached = catalogCollectionLookups.albumArtist(
@@ -21778,9 +21745,8 @@ extension MusicLibrary {
         }
     }
 
-    /// 同上,按名字找艺人(`visibleArtist(named:)`)。
-    fileprivate func artistNamedOutsideTheModel(_ name: String) -> Artist?? {
-        guard songModelIsUnloaded, let host = catalogHost, host.pendingWrites.answersLikeMemory,
+    fileprivate func artistNamedOutsideTheModel(_ name: String, onlyWhileUnloaded: Bool = true) -> Artist?? {
+        guard (!onlyWhileUnloaded || songModelIsUnloaded), let host = catalogHost, host.pendingWrites.answersLikeMemory,
               let catalog = host.mirror.caughtUpCatalog else { return nil }
         _ = host.revisions.isReadable
         if let cached = catalogCollectionLookups.artist(named: name, revision: host.revisions.artists) { return .some(cached) }
@@ -21952,7 +21918,8 @@ extension MusicLibrary: LibraryCatalogOwner {
     fileprivate static func makeCatalogHost(
         mode: LibraryCatalogMirroring,
         directory: URL,
-        defaultDirectory: URL
+        defaultDirectory: URL,
+        ownerReadyAtInit: Bool = true
     ) -> LibraryCatalogHost? {
         let startDelay: Duration
         switch mode {
@@ -21961,10 +21928,11 @@ extension MusicLibrary: LibraryCatalogOwner {
         case .enabled(let delay):
             startDelay = delay
         case .automatic:
-            guard directory.standardizedFileURL.path == defaultDirectory.standardizedFileURL.path else { return nil }
-            startDelay = LibraryCatalogMirroring.defaultStartDelay
+            startDelay = .zero
         }
-        return LibraryCatalogHost(directory: directory, startDelay: startDelay, log: { plog($0) })
+        return LibraryCatalogHost(
+            directory: directory, startDelay: startDelay, ownerReadyAtInit: ownerReadyAtInit, log: { plog($0) }
+        )
     }
 
     /// 目录的后台工作(迁移、整库分组、对账、跟写)此刻能不能做:与延后的曲库维护同一道闸
@@ -21998,19 +21966,22 @@ extension MusicLibrary: LibraryCatalogOwner {
         }
     }
 
-    /// 冷启动(`.preparing` 构造,内存模型在主线程外装)时由 App 在构造之后立刻调用:曲库目录不等发布,现在就
-    /// 打开、按旧库的变更流水追上(P3 第 2 步)。发布之前它不给列表读者读、不做整库的活
-    /// (`LibraryCatalogHost.start(beforeOwnerIsReady:)`);发布时 `startCatalogIfNeeded()` 交上正式的输入。
-    ///
-    /// - Parameter spokenWordClassification: 这一次装载用的有声内容分类(与交给 `prepareStartup` 的是同一份),
-    ///   用来预估分组输入;与目录里存着的不一致时目录不动,等发布。
     func startCatalogBeforePublish(spokenWordClassification: SpokenWordClassificationInputs) {
-        #if os(tvOS)
-        // 电视的启动可能先装别处来的整份快照(旧库整份替换),目录照旧等发布。
-        #else
+        #if !os(tvOS)
         guard let catalogHost, !catalogStarted, isPreparing else { return }
+        if catalogHost.isAuthoritativeReady {
+            catalogStarted = true
+            catalogHost.start(beforeOwnerIsReady: LibraryCatalogMirrorEarlyStart(
+                inputs: LibraryCatalogMirrorInputs(
+                    grouping: catalogGroupingInputs(classification: spokenWordClassification),
+                    disabledSourceIDs: disabledSourceIDs,
+                    sourceNames: nil
+                ),
+                storeIsWhatTheModelLoads: { true }
+            ))
+            return
+        }
         let storePath = catalogHost.mirror.environment.storeURL.path
-        // 还没有旧库(全新安装,或者只有 JSON 快照):没有可追的,照旧等发布。
         guard FileManager.default.fileExists(atPath: storePath) else { return }
         catalogStarted = true
         let minimumMigration = Self.loadedSongMigrationVersion
@@ -22028,25 +21999,22 @@ extension MusicLibrary: LibraryCatalogOwner {
         #endif
     }
 
-    /// 曲库就绪后:目录还没启动的启动(打开、迁移都在后台);冷启动时已经提前启动了的,交上正式的输入、
-    /// 旧库的句柄,放给列表读者。重载(电视装快照)时不重复。
-    fileprivate func startCatalogIfNeeded() {
-        // 旧库这一次用不了(打不开,或者快照坏了、不落盘)时不接:提前启动了的目录留在「持有方还没发布」的状态,
-        // 列表读者读不到它(与没启动一样),之后哪一次发布旧库能用了再接上。
-        guard let catalogHost, !catalogAttached, let songStore, !persistenceBlockedByCorruption else { return }
+    func startCatalogIfNeeded() {
+        guard let catalogHost, !catalogAttached,
+              (hasAuthoritativeCatalog || songStore != nil),
+              !persistenceBlockedByCorruption else { return }
         catalogAttached = true
-        catalogHost.attachStore(songStore)
+        if let songStore { catalogHost.attachStore(songStore) }
         syncCatalogInputs()
         if catalogAlbumArtistFoldersReceived { catalogHost.mirror.updateFolderParents(albumArtistFolders) }
-        if catalogStarted {
+        if catalogStarted || hasAuthoritativeCatalog {
+            catalogStarted = true
             catalogHost.ownerBecameReady()
         } else {
             catalogStarted = true
             catalogHost.mirror.start()
         }
-        // 搜索库被杀后待做的整库对账,改按目录变更流水只补改过的歌(目录读不了时它自己退回整库对账)。
         LibrarySearchIndex.attachCatalog(catalogHost.reader)
-        // CF-a: 歌曲模型不在内存里时,入口与计数跟着目录走。
         catalogHost.revisions.addListener { [weak self] _ in
             guard let self else { return false }
             self.catalogDidChangeWhileTheModelIsOut()
@@ -22054,25 +22022,20 @@ extension MusicLibrary: LibraryCatalogOwner {
         }
     }
 
-    /// 曲库目录各连接的页缓存、列表缓存都能重读:进后台、收到内存警告时放掉(PLAN §4.1)。
-    /// 行缓存不动(有上限,在屏的列表正用着)。
     func releaseCatalogMemory() {
         catalogHost?.mirror.releaseMemory()
-        // 旧库那个连接的页缓存也放(以前没有放它的地方,设备上后台时一直留着约 2.75 MiB)。
         if let store = songStore {
             DispatchQueue.global(qos: .utility).async { store.releaseMemory() }
         }
     }
 
-    /// 同 `releaseCatalogMemory`,做完才返回:后台放掉歌曲模型、醒着等空页还完之后,挂起之前再放一次 ——
-    /// 这段时间里读过目录的(放掉之后界面按状态重画、计数刷新)又把页缓存读满了一个连接(设备上约 4.2 MiB)。
     func releaseDatabaseMemoryAndWait() async {
         await catalogHost?.mirror.releaseMemoryAndWait()
         guard let store = songStore else { return }
         await Task.detached(priority: .utility) { store.releaseMemory() }.value
     }
 
-    fileprivate func catalogInputs() -> LibraryCatalogMirrorInputs {
+    func catalogInputs() -> LibraryCatalogMirrorInputs {
         LibraryCatalogMirrorInputs(
             grouping: catalogGroupingInputs(classification: visibleContentClassification),
             disabledSourceIDs: disabledSourceIDs,
@@ -22080,7 +22043,7 @@ extension MusicLibrary: LibraryCatalogOwner {
         )
     }
 
-    private func catalogGroupingInputs(classification: SpokenWordClassificationInputs) -> LibraryGroupingConfiguration {
+    func catalogGroupingInputs(classification: SpokenWordClassificationInputs) -> LibraryGroupingConfiguration {
         LibraryGroupingConfiguration(
             artistNames: artistNameConfiguration,
             unknownArtist: String(localized: "unknown_artist"),
@@ -22089,8 +22052,7 @@ extension MusicLibrary: LibraryCatalogOwner {
         )
     }
 
-    /// 内存模型用的分组输入、停用源、源名字交给目录(目录自己去重,没变不写)。
-    fileprivate func syncCatalogInputs() {
+    func syncCatalogInputs() {
         guard let catalogHost, !isPreparing else { return }
         catalogHost.mirror.updateInputs(catalogInputs())
     }
@@ -22156,9 +22118,13 @@ extension MusicLibrary: LibraryCatalogOwner {
         let generation = songMutationGeneration
         pendingSongPersistenceBatch?.seal()
         if let songStoreWriteTask, await songStoreWriteTask.value == nil { return skip("song store write failed") }
+        if hasAuthoritativeCatalog {
+            _ = await catalogHost.waitUntilAuthoritativeWritesCommitted()
+        }
         guard isReady, !isPreparing, generation == songMutationGeneration, !songStoreRequiresReplacement,
               rebuildIndexTask == nil, startupFolderValidationTask == nil, !sourceRemovalInProgress,
-              let storeRevision = try? songStore?.startupState().contentRevision else {
+              let storeRevision = (try? catalogHost.mirror.caughtUpCatalog?.songsContentRevision())
+                  ?? (try? songStore?.startupState().contentRevision) else {
             return skip("library changed or not settled")
         }
         catalogLastShadowAt[mode] = .now
@@ -22556,7 +22522,7 @@ extension MusicLibrary {
             #if os(tvOS)
             return .off
             #else
-            // 启动参数给的是字符串(YES / NO / 1 / 0),`bool(forKey:)` 认它;没设时取默认值。
+            let isXCTest = environment["XCTestConfigurationFilePath"] != nil
             func flag(_ key: String, _ environmentKey: String, default value: Bool) -> Bool {
                 #if DEBUG
                 if let raw = environment[environmentKey]?.lowercased() {
@@ -22566,10 +22532,10 @@ extension MusicLibrary {
                 return defaults.object(forKey: key) == nil ? value : defaults.bool(forKey: key)
             }
             return SongModelResidencySettings(
-                isEnabled: flag(enabledKey, enabledEnvironmentKey, default: false),
-                foregroundHold: flag(foregroundHoldKey, foregroundHoldEnvironmentKey, default: true),
-                playbackBlocksRelease: flag(playbackBlocksReleaseKey, playbackBlocksReleaseEnvironmentKey, default: true),
-                launchUnloaded: flag(launchUnloadedKey, launchUnloadedEnvironmentKey, default: false)
+                isEnabled: flag(enabledKey, enabledEnvironmentKey, default: !isXCTest),
+                foregroundHold: flag(foregroundHoldKey, foregroundHoldEnvironmentKey, default: isXCTest),
+                playbackBlocksRelease: flag(playbackBlocksReleaseKey, playbackBlocksReleaseEnvironmentKey, default: isXCTest),
+                launchUnloaded: flag(launchUnloadedKey, launchUnloadedEnvironmentKey, default: !isXCTest)
             )
             #endif
         }
@@ -22724,9 +22690,7 @@ extension MusicLibrary {
         guard contentClassificationRefreshTask == nil else { return "classification refresh in flight" }
         // 深的影子校验把整份数组交给目录去比(开发构建、10 万首以内),比完之前放掉也还不回内存。
         guard catalogShadowTask == nil else { return "catalog shadow verification in flight" }
-        // 旧库与快照。
-        guard songStore != nil else { return "no song store" }
-        // 旧库要整份重写时快照也带歌,先点它的名。
+        guard hasAuthoritativeCatalog || songStore != nil else { return "no song store" }
         guard !songStoreRequiresReplacement else { return "store replacement pending" }
         guard portableSnapshotIsSongless else { return "the snapshot carries the songs" }
         guard externalSnapshotWriteOwners == 0 else { return "external snapshot owner" }
@@ -22958,9 +22922,11 @@ extension MusicLibrary {
 
     private func loadReleasedSongModel(reason: String) async {
         let startedAt = ContinuousClock.now
-        // 开始之前已经在写入链上的行先落到旧库(从这一刻起新的写都排队);没赶上的由发布时的流水补。
         pendingSongPersistenceBatch?.seal()
         _ = await songStoreWriteTask?.value
+        if hasAuthoritativeCatalog {
+            _ = await catalogHost?.waitUntilAuthoritativeWritesCommitted()
+        }
         var prepared: StartupStorage?
         var journalRows = 0
         var attempts = 0
@@ -22982,15 +22948,20 @@ extension MusicLibrary {
                 prepared = storage
                 break
             }
-            // 读的那一刻之后旧库又写过(开始之前就在路上的写):按流水补到同一个修订号再发布。
+            if hasAuthoritativeCatalog {
+                _ = await catalogHost?.waitUntilAuthoritativeWritesCommitted()
+            }
             journalRows = 0
             var consistent = false
             for _ in 0..<4 {
-                guard let current = try? songStore?.startupState().contentRevision else { break }
+                let currentRev = (try? catalogHost?.mirror.caughtUpCatalog?.songsContentRevision())
+                    ?? (try? songStore?.startupState().contentRevision)
+                guard let current = currentRev else { break }
                 if current == storage.loadedStoreRevision {
                     consistent = true
                     break
                 }
+                guard songStore != nil else { break }
                 let handoff = SongModelLoadHandoff(storage)
                 storage = baseline
                 let rows = await Task.detached(priority: .userInitiated) { () -> Int? in
@@ -23011,7 +22982,6 @@ extension MusicLibrary {
                 plog("🧠 residency load restarted: the store moved and its journal could not cover it")
             }
         }
-        // 这期间别的装载(整份重载)先发布了:这一份不要了。
         guard songModelReleased, isPreparing else {
             songModelLoadTask = nil
             return
@@ -23159,9 +23129,9 @@ extension MusicLibrary {
     /// 规模夹具在外接盘上冷开 50 万首的目录要两三秒,量那边的时候测试把它放宽。
     static var unloadedLaunchCatalogWait: Duration = .milliseconds(500)
 
-    /// 不装歌曲模型的启动开着,而且还在第一次发布之前(启动窗口):等可用的另排,`whenReady()` 记下是谁。
     var launchMayPublishWithoutTheSongModel: Bool {
-        songModelResidencyEnabled && songModelResidencySettings.launchUnloaded && !songModelReleased
+        ((songModelResidencyEnabled && songModelResidencySettings.launchUnloaded) || catalogHost?.isUpgradeMigrating == true)
+            && !songModelReleased
     }
 
     fileprivate func noteLaunchWhenReady(_ caller: String) {
@@ -23169,7 +23139,6 @@ extension MusicLibrary {
         launchWhenReadyCallers.append(caller)
     }
 
-    /// `whenUsable(timeout:)` 在启动窗口里的等待(不装歌曲模型的启动开着时):可用、超时、取消哪个先到都返回。
     private func waitForUsable(timeout: Duration) async {
         guard isPreparing, !isUsable else { return }
         let id = UUID()
@@ -23212,9 +23181,6 @@ extension MusicLibrary {
         for continuation in bounded.values { continuation.resume() }
     }
 
-    /// 启动的发布(App 的启动任务调用)。只装了小状态的那一份(`prepareStartup(withoutTheSongModel: true)`)先等
-    /// 提前启动的目录认下输入、追上旧库(启动条件第 4 条,至多 `unloadedLaunchCatalogWait`):等到了就不装歌曲模型
-    /// 发布,等不到就照今天的装法再装一次(`fullLoad`)再发布,日志里记原因。整份装载的那一份照旧 `publish`。
     func publishStartup(_ prepared: PreparedStartup, fullLoad: @escaping @Sendable () async -> PreparedStartup) async {
         guard prepared.storage.isSmallStateOnly else {
             if let refusal = prepared.storage.unloadedLaunchRefusal { songModelLaunch = "load reason=\(refusal)" }
@@ -23223,6 +23189,17 @@ extension MusicLibrary {
         let started = ContinuousClock.now
         var refusal: String?
         if let host = catalogHost, let revision = prepared.storage.storeRevisionAtLaunch {
+            if host.isAuthoritativeReady, !catalogStarted {
+                catalogStarted = true
+                host.start(beforeOwnerIsReady: LibraryCatalogMirrorEarlyStart(
+                    inputs: LibraryCatalogMirrorInputs(
+                        grouping: catalogGroupingInputs(classification: prepared.storage.spokenWordClassification),
+                        disabledSourceIDs: prepared.storage.disabledSourceIDs,
+                        sourceNames: nil
+                    ),
+                    storeIsWhatTheModelLoads: { true }
+                ))
+            }
             let deadline = started + Self.unloadedLaunchCatalogWait
             while !host.mirror.earlyStartIsCaughtUp(through: revision), ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(10))
@@ -23242,7 +23219,6 @@ extension MusicLibrary {
         }
         let catalogMilliseconds = Int((ContinuousClock.now - started) / .milliseconds(1))
         songModelResidencyStatistics.launchCatalogMilliseconds = catalogMilliseconds
-        // 有声与环境音的 id 表在主线程外先读好(有声书多的库要读的 id 也多),发布那一步只是交进去。
         let classificationStarted = ContinuousClock.now
         let classification = await Self.launchClassificationSets(catalogHost?.mirror.caughtUpCatalog)
         let classificationMilliseconds = Int((ContinuousClock.now - classificationStarted) / .milliseconds(1))
@@ -23253,9 +23229,7 @@ extension MusicLibrary {
         )
     }
 
-    /// 不装歌曲模型的启动:可见歌曲里有声(含本机播客)与环境音的 id,同装模型时可见缓存那一步按分类算出的两份
-    /// (目录的类别列按同一份分类输入写)。只读一列,在主线程外。读不出时 nil(两份留空,记一行)。
-    private nonisolated static func launchClassificationSets(
+    nonisolated static func launchClassificationSets(
         _ catalog: LibraryCatalog?
     ) async -> (spokenWord: Set<String>, ambient: Set<String>)? {
         guard let catalog else { return nil }
@@ -23272,9 +23246,6 @@ extension MusicLibrary {
         }.value
     }
 
-    /// 只装了小状态的发布:小状态拷进来、接上目录,停在「可用、没装」(`.preparing`、放掉了、要用时自己装回来)。
-    /// 等就绪的、`onReady` 的都不放行;等可用的在目录读得了之后放行。启动窗口里排了队的突变过一遍(只动小状态和
-    /// 行的当场做,要模型的重新排队并开始装)。之后做 17f 的两步:本机移除的账本、歌单与最近播放的清理。
     private func publishWithoutTheSongModel(
         _ prepared: PreparedStartup, catalogMilliseconds: Int,
         classification: (spokenWord: Set<String>, ambient: Set<String>)?, classificationMilliseconds: Int
@@ -23284,55 +23255,20 @@ extension MusicLibrary {
         artistNameConfiguration = storage.artistNameConfiguration
         invalidateArtistDisplayNameCache()
         songStore = storage.songStore
-        // 目录的分组输入里的分类:与提前启动时预估的那一份相同,接上时目录不重分组。
         visibleContentClassification = storage.spokenWordClassification
         persistenceBlockedByCorruption = storage.persistenceBlockedByCorruption
-        allPlaylists = storage.allPlaylists
-        mirrorPlaylistSuppressions = storage.mirrorPlaylistSuppressions
-        artworkOverridesByOwner = storage.artworkOverridesByOwner
-        deviceLocalExcludedSongIdentities = storage.deviceLocalExcludedSongIdentities
-        deviceLocalExcludedSongsByID = storage.deviceLocalExcludedSongsByID
-        deviceLocalRemovalMetadataByID = storage.deviceLocalRemovalMetadataByID
-        let persistenceBase = storage.persistenceBase
-        snapshotPersistenceState.base.withLock { $0 = persistenceBase }
-        allSmartPlaylists = storage.allSmartPlaylists
-        playlistSongIDs = storage.playlistSongIDs
-        playlistSyncBaseSongIDs = storage.playlistSyncBaseSongIDs
-        recentPlaybackSongIDs = storage.recentPlaybackSongIDs
-        deletedSongIdentities = storage.deletedSongIdentities
-        deletedSongIdentityDetails = storage.deletedSongIdentityDetails
-        pendingPlaylistIdentities = storage.pendingPlaylistIdentities
-        pendingHistoryIdentities = storage.pendingHistoryIdentities
-        playlistPendingEntries = storage.playlistPendingEntries
-        automaticArtistArtworkCatalogsBySource = storage.automaticArtistArtworkCatalogsBySource
-        libraryReviewsBySubject = storage.libraryReviewsBySubject
-        generatedChaptersByID = storage.generatedChaptersByID
-        generatedChaptersRevision &+= 1
-        NotificationCenter.default.post(name: .primuseGeneratedChaptersDidChange, object: nil)
-        libraryInsightRecordsByID = storage.libraryInsightRecordsByID
+        copySmallStateFromStorage(storage)
         songStoreRequiresReplacement = storage.songStoreRequiresReplacement
         pendingSnapshotImportID = storage.pendingSnapshotImportID
         derivedIndexFolderSignature = storage.derivedIndexFolderSignature
-        // 同整份发布:专辑艺人目录还没到时,到了先核对指纹,对得上就不整库重分组。
         startupFolderValidationSignature = storage.albumArtistFolders == nil ? storage.derivedIndexFolderSignature : nil
-        playlistCollectionRevision &+= 1
-        artworkOverrideRevision &+= 1
-        libraryReviewRevision &+= 1
-        libraryInsightRevision &+= 1
-        // 「可用、没装」:与放掉之后同一个状态,要用时自己装回来。
         songModelReleased = true
         songModelLoadsOnDemand = true
         releasedSongSourceIDs = Set(storage.sourceIdentityPrefixes.keys)
         startCatalogIfNeeded()
-        // 准备中 `syncCatalogInputs` 不交输入;这里交一次正式的(与预估的相同时目录什么都不做)。
         catalogHost?.mirror.updateInputs(catalogInputs())
-        // 接上之后目录马上读得了(追上了旧库、持有方已发布):入口的标记、书架条数、按源的曲数这时就从目录数好,
-        // 界面第一次看它们时已经是对的。
         applyLaunchCountsFromTheCatalog()
-        // 有声书几本几章(要按书数)在主线程外从目录读一次;之后目录每变一次跟着重读(CF-a)。
         catalogDidChangeWhileTheModelIsOut()
-        // 有声与环境音的 id 表(`nonMusicSongIDs`、播放历史的分类)也在放行等可用的之前补上(上面主线程外从目录读好的):
-        // 放掉之后它们本来就留着,这里补的是不装模型启动时那一段,不让哪个读者看到空的、把书和环境音当成音乐。
         if let classification {
             if spokenWordSongIDs != classification.spokenWord { spokenWordSongIDs = classification.spokenWord }
             if ambientSongIDs != classification.ambient { ambientSongIDs = classification.ambient }
@@ -23346,9 +23282,7 @@ extension MusicLibrary {
         Task { @MainActor [weak self] in await self?.finishUnloadedLaunch(cleaningUpPlaylists: cleanUp) }
     }
 
-    /// 只装小状态发布之后:目录在主线程上读得了,才算「可用」—— 那时放行等可用的,
-    /// 过一遍启动窗口里排了队的突变,再做 17f 的两步。启动窗口里已经要了模型的(占用、`whenReady()`)这时开始装。
-    private func finishUnloadedLaunch(cleaningUpPlaylists: Bool) async {
+    func finishUnloadedLaunch(cleaningUpPlaylists: Bool) async {
         let deadline = ContinuousClock.now + .seconds(5)
         while songModelReleased, isPreparing, !(isUsable && catalogHost?.revisions.isReadable == true),
               ContinuousClock.now < deadline {
@@ -23356,19 +23290,16 @@ extension MusicLibrary {
         }
         guard songModelReleased, isPreparing else { return }
         guard isUsable, catalogHost?.revisions.isReadable == true else {
-            // 目录接上了却读不了:等可用的由装模型的那次发布放行。
             requestSongModelLoad(reason: "the catalog did not become readable after an unloaded launch")
             return
         }
         runUsableHandlers()
         resumeUsableContinuations()
-        // 启动窗口里排了队的突变:只动小状态和行的现在当场做;要模型的重新排队(顺序不乱:前面有排着的,后面的都排)。
         if !deferredMutations.isEmpty {
             let pending = deferredMutations
             deferredMutations.removeAll(keepingCapacity: false)
             for work in pending { work() }
         }
-        // 启动窗口里已经有人要模型了:现在开始装。
         if !songModelHolds.isEmpty {
             requestSongModelLoad(reason: "hold \(songModelHoldReasons.map(\.rawValue).joined(separator: ",")) at launch")
         } else if !launchWhenReadyCallers.isEmpty {
@@ -23381,8 +23312,7 @@ extension MusicLibrary {
         }
     }
 
-    /// 入口的几个标记、书架条数、按源的曲数,不装歌曲模型时从目录数(装模型的发布时数组那一边会再算一遍)。
-    private func applyLaunchCountsFromTheCatalog() {
+    func applyLaunchCountsFromTheCatalog() {
         guard let catalog = catalogHost?.mirror.readableCatalog else { return }
         if let spokenWord = try? catalog.songCount(LibrarySongScope(kinds: [.spokenWord])) {
             if hasSpokenWordContent != (spokenWord > 0) { hasSpokenWordContent = spokenWord > 0 }
@@ -23401,13 +23331,6 @@ extension MusicLibrary {
         }
     }
 
-    // MARK: Classification, counts and chapter titles while the song model is out (CF-a)
-
-    /// 改了内容分类(标为音乐、把书或节目换一类、目录标签)而歌曲模型不在内存里:新的分类交给曲库目录,
-    /// 目录按它重分组(与装好时可见缓存用的是同一份分类输入、同一套归类,影子校验比的就是这两边);
-    /// 重分组落下来是一次「全都可能变了」的目录变化,入口、计数与有声 / 环境音的 id 表随之从目录重读
-    /// (`catalogDidChangeWhileTheModelIsOut`)。没有装模型:用户点了就看得到,不必等别的什么把模型装回来。
-    /// 那个「下次装好再刷一遍」的标记照旧留着:装好时可见缓存按当时的分类算,那一遍会发现没有变化。
     func reclassifyInTheCatalogWithoutTheModel() {
         guard songModelReleased, !songModelAnswersFromMemory, catalogAttached, let catalogHost else { return }
         let next = SpokenWordStore.shared.classificationSnapshot
@@ -23418,10 +23341,7 @@ extension MusicLibrary {
         plog("🎧 Content classification handed to the catalog while the song model is out")
     }
 
-    /// 目录变了。歌曲模型不在内存里时(放掉之后、从没装过的启动)入口的标记与计数、有声 / 环境音的 id 表没有
-    /// 可见缓存跟着变,改从目录重读:空闲时立刻读,连续变化时最多每秒一次,停下之后补读一次(同资料库入口的计数)。
-    /// 模型在内存里时它们跟可见缓存走,这里什么都不做。
-    fileprivate func catalogDidChangeWhileTheModelIsOut() {
+    func catalogDidChangeWhileTheModelIsOut() {
         releasedChapterTitles.removeAll(keepingCapacity: true)
         guard songModelReleased, !songModelAnswersFromMemory else { return }
         guard catalogFollowTask == nil else {
@@ -23546,12 +23466,77 @@ extension MusicLibrary {
     }
 
     #if DEBUG
-    /// 测试:自动艺人图的各源目录(放掉歌曲模型前后要原样在)。
     var automaticArtistArtworkCatalogsForTesting: [String: SourceArtistArtworkCatalog] {
         automaticArtistArtworkCatalogsBySource
     }
 
-    /// 测试:放掉之后正在装回来。
     var isLoadingSongModelForTesting: Bool { songModelLoadTask != nil }
     #endif
+
+    func loadedCountsFallbackSnapshot() -> LibraryCatalogCountsSnapshot? {
+        guard isReady, catalogHost == nil else { return nil }
+        let musicArr = musicSongsSharesVisibleSongs ? visibleSongsLookupReference.value : musicSongsReference.value
+        let visibleArr = visibleSongsLookupReference.value
+        return LibraryCatalogCountsSnapshot(
+            musicCount: musicArr.count, visibleSongCount: visibleArr.count,
+            albumCount: visibleAlbumsReference.value.count, artistCount: visibleArtistsReference.value.count,
+            genreCount: visibleGenresReference.value.count, ambientCount: ambientSongsStorage.count,
+            podcastEpisodeCount: localPodcastSongsStorage.count, podcastShowCount: localPodcastBookIDSet.count,
+            spokenWordBookCount: spokenWordBookCount, spokenWordChapterCount: spokenWordChapterCount,
+            musicVideoCount: musicVideoSongsStorage.count, visibleCountBySource: visibleSongCountBySourceID,
+            hasPlayableVisibleSong: visibleArr.contains(where: \.isPlayable)
+        )
+    }
+
+    func makeEmptyStartupStorageForSmallState() -> StartupStorage {
+        StartupStorage(
+            directory: snapshotURL.deletingLastPathComponent(), artistNameConfiguration: artistNameConfiguration,
+            disabledSourceIDs: disabledSourceIDs, playlistSyncWriterID: playlistSyncWriterID,
+            songStore: nil, songStoreSnapshotWriter: songStoreSnapshotWriter
+        )
+    }
+
+    func copySmallStateFromStorage(_ storage: StartupStorage) {
+        allPlaylists = storage.allPlaylists
+        mirrorPlaylistSuppressions = storage.mirrorPlaylistSuppressions
+        artworkOverridesByOwner = storage.artworkOverridesByOwner
+        deviceLocalExcludedSongIdentities = storage.deviceLocalExcludedSongIdentities
+        deviceLocalExcludedSongsByID = storage.deviceLocalExcludedSongsByID
+        deviceLocalRemovalMetadataByID = storage.deviceLocalRemovalMetadataByID
+        let base = storage.persistenceBase
+        snapshotPersistenceState.base.withLock { $0 = base }
+        allSmartPlaylists = storage.allSmartPlaylists
+        playlistSongIDs = storage.playlistSongIDs
+        playlistSyncBaseSongIDs = storage.playlistSyncBaseSongIDs
+        recentPlaybackSongIDs = storage.recentPlaybackSongIDs
+        deletedSongIdentities = storage.deletedSongIdentities
+        deletedSongIdentityDetails = storage.deletedSongIdentityDetails
+        pendingPlaylistIdentities = storage.pendingPlaylistIdentities
+        pendingHistoryIdentities = storage.pendingHistoryIdentities
+        playlistPendingEntries = storage.playlistPendingEntries
+        automaticArtistArtworkCatalogsBySource = storage.automaticArtistArtworkCatalogsBySource
+        libraryReviewsBySubject = storage.libraryReviewsBySubject
+        generatedChaptersByID = storage.generatedChaptersByID
+        generatedChaptersRevision &+= 1
+        NotificationCenter.default.post(name: .primuseGeneratedChaptersDidChange, object: nil)
+        libraryInsightRecordsByID = storage.libraryInsightRecordsByID
+        playlistCollectionRevision &+= 1
+        artworkOverrideRevision &+= 1
+        libraryReviewRevision &+= 1
+        libraryInsightRevision &+= 1
+    }
+
+    func takePreparingArtistNameConfiguration() -> ArtistNameConfiguration? {
+        defer { preparingArtistNameConfiguration = nil }
+        return preparingArtistNameConfiguration
+    }
+
+    func takePreparingAlbumArtistFolders() -> AlbumArtistFolderIndex? {
+        defer { preparingAlbumArtistFolders = nil }
+        return preparingAlbumArtistFolders
+    }
+}
+
+extension MusicLibrary.Snapshot {
+    mutating func removeAllSongsKeepingSmallState() { songs = [] }
 }

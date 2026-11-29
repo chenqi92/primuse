@@ -1,0 +1,474 @@
+import Foundation
+import PrimuseKit
+import XCTest
+@testable import Primuse
+
+@MainActor
+final class CatalogAuthoritativeWriteTests: XCTestCase {
+    private var rootDirectory: URL!
+    private var libraries: [MusicLibrary] = []
+
+    override func setUp() async throws {
+        try await super.setUp()
+        rootDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CatalogAuthoritativeWriteTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() async throws {
+        LibraryCatalogHost.importBatchHookForTesting = nil
+        LibraryCatalogHost.importBatchSizeForTesting = nil
+        CatalogUpgradeLaunchSession.overrideIDForTesting = nil
+        for library in libraries {
+            await library.stopCatalogMirror()
+        }
+        libraries.removeAll()
+        try? FileManager.default.removeItem(at: rootDirectory)
+        try await super.tearDown()
+    }
+
+    private func makeSubdirectory(_ name: String) throws -> URL {
+        let dir = rootDirectory.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func track(_ library: MusicLibrary) -> MusicLibrary {
+        libraries.append(library)
+        return library
+    }
+
+    private static func makeSong(
+        id: String,
+        title: String,
+        album: String? = " Horizon ",
+        artist: String? = "Ada",
+        albumArtist: String? = "Ada",
+        track: Int? = 1,
+        path: String,
+        source: String = "source-a",
+        genre: String? = "Pop",
+        format: AudioFormat = .flac
+    ) -> Song {
+        var song = Song(
+            id: id,
+            title: title,
+            albumTitle: album?.trimmingCharacters(in: .whitespaces),
+            artistName: artist,
+            albumArtistName: albumArtist,
+            trackNumber: track,
+            discNumber: 1,
+            duration: 210,
+            fileFormat: format,
+            filePath: path,
+            sourceID: source,
+            genre: genre,
+            year: 2024
+        )
+        song.dateAdded = Date(timeIntervalSince1970: 1_710_000_000)
+        return song
+    }
+
+    // MARK: - 1. Direct authoritative writes across all 9 mutation families
+
+    func testAllNineMutationFamiliesWriteDirectlyToAuthoritativeCatalogWithoutLegacySongStore() async throws {
+        let dir = try makeSubdirectory("direct-families")
+        let fm = FileManager.default
+
+        let library = track(MusicLibrary(
+            storageDirectory: dir,
+            artistNameConfiguration: .defaultValue,
+            startsUnloaded: true
+        ))
+
+        XCTAssertEqual(library.upgradeMigrationState, .ready)
+        XCTAssertTrue(library.isUsable)
+        XCTAssertFalse(library.isReady)
+        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
+        XCTAssertFalse(fm.fileExists(atPath: dir.appendingPathComponent("library-songs.sqlite").path))
+
+        // Family 1: addSongs (non-pruning + synchronous pruneMissingSongs: true)
+        let a1 = Self.makeSong(id: "a-1", title: "Twin Star", album: "Skyline", artist: "Ada", track: 1,
+                               path: "/Music/Ada/Skyline/01.flac", source: "source-a")
+        let a2 = Self.makeSong(id: "a-2", title: "Night Walk", album: "Skyline", artist: "Ada", track: 2,
+                               path: "/Music/Ada/Skyline/02.flac", source: "source-a")
+        let a3 = Self.makeSong(id: "a-3", title: "Disposable", album: "Skyline", artist: "Ada", track: 3,
+                               path: "/Music/Ada/Skyline/03.flac", source: "source-a")
+        let bTwin = Self.makeSong(id: "b-twin", title: "Twin Star", album: "Skyline", artist: "Ada", track: 1,
+                                  path: "/Mirror/Ada/Skyline/01.flac", source: "source-b")
+        let bExtra = Self.makeSong(id: "b-extra", title: " Cloud Echo ", album: "Mirror Sky", artist: "Ben",
+                                   albumArtist: "Ben", track: 1, path: "/Mirror/Ben/01.flac", source: "source-b")
+
+        library.addSongs([a1, a2, a3, bTwin, bExtra], affectedSourceIDs: ["source-a", "source-b"], pruneMissingSongs: false)
+        // Immediate read-after-write via pendingWrites overlay before async drain:
+        XCTAssertEqual(library.song(id: "a-1")?.title, "Twin Star")
+        XCTAssertEqual(library.visibleSong(id: "b-extra")?.artistName, "Ben")
+
+        let playlist = library.createPlaylist(name: "Favorites", songIDs: ["a-1", "a-2"])
+        // Synchronous pruning addSongs on source-a drops a-1 (replaced in playlist by sibling b-twin):
+        library.addSongs([a2, a3], affectedSourceIDs: ["source-a"], notifyRemovals: true, pruneMissingSongs: true)
+        XCTAssertNil(library.song(id: "a-1"))
+        XCTAssertEqual(library.songIDs(forPlaylist: playlist.id), ["b-twin", "a-2"])
+        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
+
+        // Family 2: replaceSong + regrouping replaceSongs
+        var editedA2 = try XCTUnwrap(library.storedSong(id: "a-2"))
+        editedA2.duration = 245
+        editedA2.albumTitle = "Afterglow"
+        library.replaceSong(editedA2)
+        XCTAssertEqual(library.song(id: "a-2")?.duration, 245)
+        XCTAssertEqual(library.song(id: "a-2")?.albumTitle, "Afterglow")
+
+        var regroupedA3 = try XCTUnwrap(library.storedSong(id: "a-3"))
+        regroupedA3.albumTitle = "Afterglow"
+        regroupedA3.artistName = "Ada"
+        library.replaceSongs([regroupedA3])
+        XCTAssertEqual(library.visibleSong(id: "a-3")?.albumTitle, "Afterglow")
+        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
+
+        // Family 3: deleteSongs
+        let deletedCounts = library.deleteSongs([regroupedA3])
+        XCTAssertEqual(deletedCounts["source-a"], 1)
+        XCTAssertNil(library.song(id: "a-3"))
+        XCTAssertNil(library.visibleSong(id: "a-3"))
+        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
+
+        // Family 4: remapSongIDs
+        library.setLiked(songID: "a-2", isLiked: true, propagatesServerMutation: false)
+        library.remapSongIDs(["a-2": "a-2-renamed"])
+        XCTAssertNil(library.song(id: "a-2"))
+        XCTAssertEqual(library.song(id: "a-2-renamed")?.albumTitle, "Afterglow")
+        XCTAssertTrue(library.isLiked(songID: "a-2-renamed"))
+        XCTAssertEqual(library.songIDs(forPlaylist: playlist.id), ["b-twin", "a-2-renamed"])
+        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
+
+        // Family 5: updateLyricsText
+        library.updateLyricsText(["a-2-renamed": "[00:01.00] First line"])
+        XCTAssertEqual(library.song(id: "a-2-renamed")?.lyricsText, "[00:01.00] First line")
+        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
+
+        // Family 6: updateAssetReferences
+        library.updateAssetReferences(songID: "a-2-renamed", coverRef: "cover-v2.jpg", lyricsRef: "lyric-v2.lrc")
+        library.flushPendingAssetReferencePatches()
+        XCTAssertEqual(library.song(id: "a-2-renamed")?.coverArtFileName, "cover-v2.jpg")
+        XCTAssertEqual(library.song(id: "a-2-renamed")?.lyricsFileName, "lyric-v2.lrc")
+        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
+
+        // Family 7: updateAutomaticArtistArtworkCatalogOffMain
+        func syncItem(_ path: String, parent: String, directory: Bool = false, songIDs: [String] = []) -> SourceSyncIndexedItem {
+            SourceSyncIndexedItem(
+                stableKey: path, path: path, displayName: (path as NSString).lastPathComponent,
+                parentPath: parent, isDirectory: directory, songIDs: songIDs,
+                size: 128, modifiedDate: nil, revision: "rev-1"
+            )
+        }
+        let artworkItems = [
+            syncItem("/Music", parent: "/", directory: true),
+            syncItem("/Music/Ada", parent: "/Music", directory: true),
+            syncItem("/Music/Ada/Skyline", parent: "/Music/Ada", directory: true),
+            syncItem("/Music/Ada/Ada.jpg", parent: "/Music/Ada"),
+            syncItem("/Music/Ada/Skyline/02.flac", parent: "/Music/Ada/Skyline", songIDs: ["a-2-renamed"]),
+        ]
+        let artworkCatalog = SourceArtistArtworkCatalog(
+            sourceID: "source-a",
+            index: Dictionary(uniqueKeysWithValues: artworkItems.map { ($0.stableKey, $0) })
+        )
+        await library.updateAutomaticArtistArtworkCatalogOffMain(artworkCatalog)
+        XCTAssertNotNil(library.song(id: "a-2-renamed")?.artistArtworkFileName)
+        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
+
+        // Family 8: removeSongsForSource
+        final class RemovedSink: @unchecked Sendable {
+            private let lock = NSLock()
+            private var batches: [Set<String>] = []
+            func record(_ ids: Set<String>) { lock.withLock { batches.append(ids) } }
+            var last: Set<String>? { lock.withLock { batches.last } }
+        }
+        let removedSink = RemovedSink()
+        let observer = NotificationCenter.default.addObserver(
+            forName: .primuseSongsRemoved, object: library, queue: nil
+        ) { note in
+            if let ids = note.userInfo?["songIDs"] as? Set<String> {
+                removedSink.record(ids)
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        await library.removeSongsForSource("source-b")
+        XCTAssertNil(library.song(id: "b-twin"))
+        XCTAssertNil(library.song(id: "b-extra"))
+        XCTAssertEqual(removedSink.last, ["b-twin", "b-extra"])
+        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
+
+        // Family 9: updateArtistNameConfiguration & updateAlbumArtistFolders
+        let duo = Self.makeSong(
+            id: "a-duo", title: "Harmony", album: "Duet", artist: "Kai & Rin", albumArtist: nil,
+            track: 1, path: "/Music/Duet/01.flac", source: "source-a"
+        )
+        library.addSongs([duo], affectedSourceIDs: ["source-a"], pruneMissingSongs: false)
+        var splitConfig = ArtistNameConfiguration.defaultValue
+        splitConfig.separators.append("&")
+        library.updateArtistNameConfiguration(splitConfig)
+        library.updateAlbumArtistFolders(.empty)
+        await library.waitForCatalogMirror()
+        XCTAssertNotNil(library.visibleArtist(named: "Kai"))
+        XCTAssertNotNil(library.visibleArtist(named: "Rin"))
+        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
+
+        // Assert zero retired files created on disk
+        _ = await library.persistNowAndWait(materializePortableSnapshot: true)
+        await library.waitForCatalogMirror()
+        for retired in [
+            "library-songs.sqlite",
+            "library-startup-cache.plist",
+            "library-derived-index.plist",
+            "library-songs-fallback.json",
+        ] {
+            XCTAssertFalse(
+                fm.fileExists(atPath: dir.appendingPathComponent(retired).path),
+                "retired file \(retired) should never be created"
+            )
+        }
+        await library.stopCatalogMirror()
+
+        // Reopen in unloaded mode and verify full durable persistence in library-catalog.sqlite
+        let reopened = track(MusicLibrary(
+            storageDirectory: dir,
+            artistNameConfiguration: splitConfig,
+            startsUnloaded: true
+        ))
+        XCTAssertTrue(reopened.isUsable)
+        XCTAssertFalse(reopened.isReady)
+        XCTAssertEqual(reopened.song(id: "a-2-renamed")?.lyricsText, "[00:01.00] First line")
+        XCTAssertEqual(reopened.song(id: "a-2-renamed")?.coverArtFileName, "cover-v2.jpg")
+        XCTAssertNotNil(reopened.song(id: "a-2-renamed")?.artistArtworkFileName)
+        XCTAssertTrue(reopened.isLiked(songID: "a-2-renamed"))
+        XCTAssertNil(reopened.song(id: "b-twin"))
+        XCTAssertNotNil(reopened.visibleArtist(named: "Kai"))
+        XCTAssertNotNil(reopened.visibleArtist(named: "Rin"))
+    }
+
+    // MARK: - 2. Resumable upgrade migration, revision preservation & next-launch cleanup
+
+    func testResumableUpgradeMigrationPreservesContentRevisionSavedQueueAndCleansRetiredFilesOnNextLaunch() async throws {
+        XCTAssertFalse(
+            CatalogUpgradeMigrationState.migrating(imported: 500, total: 4_500, phase: .importingSongs).showsProgressUI
+        )
+        XCTAssertTrue(
+            CatalogUpgradeMigrationState.migrating(imported: 500, total: 20_000, phase: .importingSongs).showsProgressUI
+        )
+
+        let legacyDir = try makeSubdirectory("legacy-upgrade")
+        let fm = FileManager.default
+        let storeURL = legacyDir.appendingPathComponent("library-songs.sqlite")
+
+        let totalSongs = 4_500
+        let songs: [Song] = (0..<totalSongs).map { index in
+            Self.makeSong(
+                id: String(format: "leg-%04d", index),
+                title: "Track \(index)",
+                album: "Album \(index / 15)",
+                artist: "Artist \(index % 25)",
+                albumArtist: "Artist \(index % 25)",
+                track: (index % 15) + 1,
+                path: "/Legacy/Album-\(index / 15)/\(index).flac",
+                source: index.isMultiple(of: 5) ? "source-b" : "source-a"
+            )
+        }
+
+        // Populate legacy IncrementalSongStore with 4,500 songs and advance songs-content-revision to 17.
+        do {
+            let store = try IncrementalSongStore(path: storeURL.path)
+            _ = try store.replaceAll(with: songs, snapshotImportID: nil)
+            for step in 1...16 {
+                var edited = songs[0]
+                edited.lyricsText = "legacy-rev-\(step)"
+                _ = try store.apply(upserts: [edited])
+            }
+            try store.markMigrationCompleted(version: 10)
+            let state = try store.startupState()
+            XCTAssertEqual(state.contentRevision, 17)
+        }
+
+        // Write songless library-cache.json + retired files to verify next-launch cleanup.
+        var snapshot = MusicLibrary.Snapshot(songs: [], playlists: [Playlist(id: "p-1", name: "Legacy List")])
+        snapshot.separateSongStore = true
+        snapshot.playlistSongIDs = ["p-1": [songs[0].id, songs[4_499].id]]
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(snapshot).write(to: legacyDir.appendingPathComponent("library-cache.json"), options: .atomic)
+        for retired in ["library-startup-cache.plist", "library-derived-index.plist", "library-songs-fallback.json"] {
+            try Data("retired".utf8).write(to: legacyDir.appendingPathComponent(retired))
+        }
+
+        // Launch 1 (session 1): interrupt after first batch of 1,000 rows.
+        CatalogUpgradeLaunchSession.overrideIDForTesting = "upgrade-session-1"
+        LibraryCatalogHost.importBatchSizeForTesting = 1_000
+        LibraryCatalogHost.importBatchHookForTesting = { progress in
+            progress.imported < 1_000
+        }
+
+        let interrupted = track(MusicLibrary(storageDirectory: legacyDir, artistNameConfiguration: .defaultValue))
+        XCTAssertTrue(interrupted.upgradeMigrationState.isMigrating)
+        XCTAssertFalse(interrupted.isUsable)
+
+        // Saved queue resolution works seamlessly from library-songs.sqlite while migrating!
+        let savedQueue = await interrupted.prepareStartupSavedQueue(ids: [songs[0].id, songs[4_499].id])
+        XCTAssertEqual(savedQueue?[songs[0].id]?.title, "Track 0")
+        XCTAssertEqual(savedQueue?[songs[4_499].id]?.title, "Track 4499")
+
+        await interrupted.catalogHost?.mirror.waitUntilIdle()
+        await interrupted.stopCatalogMirror()
+        XCTAssertNil(
+            LibraryCatalog.authoritativeSongsContentRevision(
+                atCatalogPath: legacyDir.appendingPathComponent("library-catalog.sqlite").path
+            ),
+            "interrupted migration must not mark catalog authoritative prematurely"
+        )
+
+        // Launch 2 (still session 1): resume from cursor (1,000) and finish without restarting from 0.
+        LibraryCatalogHost.importBatchHookForTesting = nil
+        let resumed = track(MusicLibrary(storageDirectory: legacyDir, artistNameConfiguration: .defaultValue))
+        if case .migrating(let importedAtResume, let totalAtResume, _) = resumed.upgradeMigrationState {
+            XCTAssertEqual(importedAtResume, 1_000)
+            XCTAssertEqual(totalAtResume, totalSongs)
+        }
+
+        await resumed.whenUsable()
+        await resumed.waitForCatalogMirror()
+        XCTAssertEqual(resumed.upgradeMigrationState, .ready)
+        XCTAssertTrue(resumed.isUsable)
+        XCTAssertFalse(resumed.isReady)
+        XCTAssertEqual(resumed.songModelResidencyStatistics.loads, 0)
+        XCTAssertEqual(resumed.catalogHost?.mirror.statistics.lastImportStartedAt, 1_000)
+        XCTAssertEqual(resumed.song(id: songs[4_499].id)?.title, "Track 4499")
+
+        // Verify LibrarySnapshotSync revision continuity: 17 right after upgrade, 18 after 1 mutation.
+        let sync = LibrarySnapshotSync(storageDirectoryURL: legacyDir)
+        XCTAssertEqual(sync.currentSongStoreRevision(), 17)
+
+        resumed.updateLyricsText([songs[0].id: "post-upgrade lyric"])
+        await resumed.waitForCatalogMirror()
+        XCTAssertEqual(sync.currentSongStoreRevision(), 18)
+
+        // During the migrating session itself, library-songs.sqlite is still retained on disk.
+        XCTAssertTrue(fm.fileExists(atPath: storeURL.path))
+        await resumed.stopCatalogMirror()
+
+        // Next launch (session 2): catalog opens authoritative immediately and deletes all retired files!
+        CatalogUpgradeLaunchSession.overrideIDForTesting = "upgrade-session-2"
+        let nextLaunch = track(MusicLibrary(
+            storageDirectory: legacyDir,
+            artistNameConfiguration: .defaultValue,
+            startsUnloaded: true
+        ))
+        XCTAssertEqual(nextLaunch.upgradeMigrationState, .ready)
+        await nextLaunch.waitForCatalogMirror()
+
+        for retired in [
+            "library-songs.sqlite",
+            "library-songs.sqlite-wal",
+            "library-songs.sqlite-shm",
+            "library-startup-cache.plist",
+            "library-derived-index.plist",
+            "library-songs-fallback.json",
+        ] {
+            XCTAssertFalse(
+                fm.fileExists(atPath: legacyDir.appendingPathComponent(retired).path),
+                "retired file \(retired) must be deleted on the next launch"
+            )
+        }
+
+        XCTAssertEqual(sync.currentSongStoreRevision(), 18)
+        XCTAssertEqual(nextLaunch.song(id: songs[0].id)?.lyricsText, "post-upgrade lyric")
+        XCTAssertEqual(nextLaunch.song(id: songs[4_499].id)?.title, "Track 4499")
+        let countsModel = try XCTUnwrap(LibraryCountsModel.shared(for: nextLaunch))
+        await countsModel.refreshNow()
+        XCTAssertEqual(LibraryCountsModel.visibleSongCount(in: nextLaunch), totalSongs)
+    }
+
+    // MARK: - 3. Inline JSON upgrade + unified LibraryCountsModel across source toggles
+
+    func testInlineSnapshotUpgradeAndLibraryCountsModelAccuracy() async throws {
+        let dir = try makeSubdirectory("inline-and-counts")
+        var mvSong = Self.makeSong(
+            id: "inline-mv", title: "Visual Song", album: "Cinema", artist: "Director",
+            albumArtist: "Director", track: 1, path: "/Media/Cinema/01.flac", source: "source-a"
+        )
+        mvSong.mvPath = "/Media/Cinema/01.mp4"
+
+        let inlineSongs: [Song] = [
+            Self.makeSong(id: "inline-m1", title: "Pop One", album: "Alpha", artist: "Alice", albumArtist: "Alice",
+                          track: 1, path: "/Music/Alice/01.flac", source: "source-a", genre: "Pop"),
+            Self.makeSong(id: "inline-m2", title: "Rock Two", album: "Beta", artist: "Bob", albumArtist: "Bob",
+                          track: 1, path: "/Music/Bob/01.flac", source: "source-b", genre: "Rock"),
+            mvSong,
+            Self.makeSong(id: "inline-amb", title: "Ocean Rain", album: "Calm", artist: "Nature", albumArtist: "Nature",
+                          track: 1, path: "/Ambient/rain.flac", source: "source-a", genre: "White Noise"),
+            Self.makeSong(id: "inline-pod", title: "Daily Ep 1", album: "Daily Talk", artist: "Host", albumArtist: "Host",
+                          track: 1, path: "/Podcasts/Daily/01.mp3", source: "source-b", genre: "Podcast", format: .mp3),
+            Self.makeSong(id: "inline-book", title: "Chapter One", album: "SciFi Novel", artist: "Reader",
+                          albumArtist: "Reader", track: 1, path: "/Books/SciFi/01.m4b", source: "source-a",
+                          genre: "Audiobook", format: .m4a),
+        ]
+
+        let inlineSnapshot = MusicLibrary.Snapshot(
+            songs: inlineSongs,
+            playlists: [Playlist(id: "pl-inline", name: "Inline Playlist")]
+        )
+        let snapshotURL = dir.appendingPathComponent("library-cache.json")
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(inlineSnapshot).write(to: snapshotURL, options: .atomic)
+        XCTAssertFalse(MusicLibrary.snapshotKeepsSongsSeparately(try Data(contentsOf: snapshotURL)))
+
+        CatalogUpgradeLaunchSession.overrideIDForTesting = "inline-session-1"
+        let library = track(MusicLibrary(storageDirectory: dir, artistNameConfiguration: .defaultValue))
+        await library.whenUsable()
+        await library.waitForCatalogMirror()
+
+        // Wait for the background songless rewrite of library-cache.json to finish.
+        for _ in 0..<100 {
+            if let data = try? Data(contentsOf: snapshotURL),
+               MusicLibrary.snapshotKeepsSongsSeparately(data) {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(MusicLibrary.snapshotKeepsSongsSeparately(try Data(contentsOf: snapshotURL)))
+        XCTAssertEqual(library.upgradeMigrationState, .ready)
+        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
+
+        let countsModel = try XCTUnwrap(LibraryCountsModel.shared(for: library))
+        await countsModel.refreshNow()
+
+        XCTAssertEqual(LibraryCountsModel.visibleSongCount(in: library), 6)
+        XCTAssertEqual(LibraryCountsModel.musicSongCount(in: library), 3)
+        XCTAssertEqual(LibraryCountsModel.ambientSongCount(in: library), 1)
+        XCTAssertTrue(LibraryCountsModel.hasLocalPodcastEpisodes(in: library))
+        XCTAssertEqual(LibraryCountsModel.spokenWordBookCount(in: library), 1)
+        XCTAssertEqual(LibraryCountsModel.musicVideoSongCount(in: library), 1)
+        XCTAssertEqual(LibraryCountsModel.hasPlayableVisibleSong(in: library), true)
+        XCTAssertEqual(countsModel.readableCounts?.visibleCountBySource["source-a"], 4)
+        XCTAssertEqual(countsModel.readableCounts?.visibleCountBySource["source-b"], 2)
+
+        // Disable source-b -> podcast and Rock Two hide immediately in catalog counts.
+        library.updateDisabledSourceIDs(["source-b"])
+        await library.waitForCatalogMirror()
+        await countsModel.refreshNow()
+
+        XCTAssertEqual(LibraryCountsModel.visibleSongCount(in: library), 4)
+        XCTAssertEqual(LibraryCountsModel.musicSongCount(in: library), 2)
+        XCTAssertFalse(LibraryCountsModel.hasLocalPodcastEpisodes(in: library))
+        XCTAssertNil(library.visibleSong(id: "inline-m2"))
+        XCTAssertNotNil(library.song(id: "inline-m2"))
+
+        // Re-enable source-b -> counts restore!
+        library.updateDisabledSourceIDs([])
+        await library.waitForCatalogMirror()
+        await countsModel.refreshNow()
+        XCTAssertEqual(LibraryCountsModel.visibleSongCount(in: library), 6)
+        XCTAssertEqual(LibraryCountsModel.musicSongCount(in: library), 3)
+        XCTAssertTrue(LibraryCountsModel.hasLocalPodcastEpisodes(in: library))
+    }
+}

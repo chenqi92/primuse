@@ -59,22 +59,38 @@ extension MusicLibrary {
     func applyingIncomingSongsWithoutTheModel(_ batch: IncomingSongBatch) -> Bool {
         guard readiness == .preparing, appliesIncomingSongsWithoutTheModel,
               let lookup = smallStateWritesWithoutTheModel else { return false }
-        guard !batch.pruneMissingSongs else {
-            noteIncomingRowsRefusal("a pruning batch needs a preparation read off the main actor", batch)
-            return false
-        }
         let started = ContinuousClock.now
         var seen = Set<String>()
         let ids = batch.rows.map(\.id).filter { seen.insert($0).inserted }
+        let admission = incomingAdmission(batch)
         let base: IncomingRowsBase
         do {
-            base = try IncomingRowsBase(byID: ids, lookup: lookup)
+            if batch.pruneMissingSongs {
+                guard hasAuthoritativeCatalog, let host = catalogHost else {
+                    noteIncomingRowsRefusal("a pruning batch needs a preparation read off the main actor", batch)
+                    return false
+                }
+                host.flushAuthoritativeWritesSync()
+                guard host.pendingWrites.pendingCount == 0, host.pendingWrites.answersLikeMemory,
+                      !host.mirror.readsAreFrozen, let catalog = host.mirror.caughtUpCatalog,
+                      !catalog.isFrozenView else {
+                    noteIncomingRowsRefusal("a pruning batch needs a settled catalog", batch)
+                    return false
+                }
+                base = try IncomingRowsBase(
+                    oneVersionOf: catalog, ids: ids, pruning: admission.sourceIDs,
+                    keeping: admission.incomingIDs, members: manualPlaylistMemberIDs(),
+                    removalLimit: .max, siblingLimit: .max
+                )
+            } else {
+                base = try IncomingRowsBase(byID: ids, lookup: lookup)
+            }
         } catch {
             noteCatalogByIDReadFailure(error)
             noteIncomingRowsRefusal("the catalog cannot answer by id", batch)
             return false
         }
-        return applyIncomingRows(batch, admission: incomingAdmission(batch), base: base, started: started)
+        return applyIncomingRows(batch, admission: admission, base: base, started: started)
     }
 
     // MARK: Preparation for a batch that prunes
@@ -662,7 +678,8 @@ extension MusicLibrary.IncomingRowsBase {
     /// 成员)里时,按它们标题的粗键读另一份的候选。要删的多过 `removalLimit`、候选多过物化上限时抛 `unavailable`
     /// (答不全就不剪)。在主线程外调。
     init(oneVersionOf catalog: LibraryCatalog, ids: [String], pruning sourceIDs: Set<String>, keeping kept: Set<String>,
-         members: Set<String>, removalLimit: Int = LibraryScale.maxMaterializedRows) throws {
+         members: Set<String>, removalLimit: Int = LibraryScale.maxMaterializedRows,
+         siblingLimit: Int = LibraryScale.maxMaterializedRows) throws {
         let read = try catalog.readingOneVersion { version -> MusicLibrary.IncomingRowsBase in
             var base = MusicLibrary.IncomingRowsBase()
             let batchSize = LibraryScale.maxMaterializedRows / 2
@@ -702,7 +719,7 @@ extension MusicLibrary.IncomingRowsBase {
             }
             let subjects = referenced.map { PlaylistEntryMatcher.subject(of: $0) }
             guard let candidates = try version.siblingCandidates(
-                for: subjects, coarseTitleKey: MusicLibrary.coarseTitleKey, excludingIDs: Set(removedIDs)
+                for: subjects, coarseTitleKey: MusicLibrary.coarseTitleKey, excludingIDs: Set(removedIDs), limit: siblingLimit
             ) else {
                 throw LibraryCatalogReaderError.unavailable
             }

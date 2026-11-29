@@ -3,12 +3,12 @@ import PrimuseKit
 
 /// `MusicLibrary` 要不要带曲库目录。
 enum LibraryCatalogMirroring: Sendable, Equatable {
-    /// App 自己的存储目录带,测试注入的临时目录不带。
+    /// 默认带权威曲库目录(零启动延迟)。
     case automatic
     case enabled(startDelay: Duration)
     case disabled
 
-    static let defaultStartDelay: Duration = .seconds(3)
+    static let defaultStartDelay: Duration = .zero
 }
 
 /// 专辑页按发行类别筛(目录那一路):列表查询带上它,取完专辑浏览的键再与 `albumKeys(catalog:)` 求交。手动选的
@@ -33,7 +33,7 @@ struct LibraryFullReleaseArtistFilter: Hashable, Sendable {
     }
 }
 
-/// 目录的持有方(`MusicLibrary`):后台工作此刻能不能做、目录可读状态变了。
+/// 目录的持有方(`MusicLibrary`):后台工作此刻能不能做、目录可读状态变了、首次升级迁移完成了。
 @MainActor
 protocol LibraryCatalogOwner: AnyObject {
     /// 整库的活(迁移、对账、整库重建)此刻能不能做。
@@ -41,6 +41,11 @@ protocol LibraryCatalogOwner: AnyObject {
     /// 增量写入此刻要不要为用户的滑动让一让(只看滑动)。
     func catalogIncrementalApplyAllowed() -> Bool
     func catalogReadabilityDidChange(_ readable: Bool)
+    func catalogUpgradeDidFinish(needsSonglessSnapshotRewrite: Bool)
+}
+
+extension LibraryCatalogOwner {
+    func catalogUpgradeDidFinish(needsSonglessSnapshotRewrite: Bool) {}
 }
 
 /// 镜像在后台线程上经它问主线程。持有方释放后一律回答「不能做」。
@@ -74,30 +79,50 @@ final class LibraryCatalogOwnerLink {
         }
         #endif
     }
+
+    func upgradeDidFinish(needsSonglessRewrite: Bool) {
+        owner?.catalogUpgradeDidFinish(needsSonglessSnapshotRewrite: needsSonglessRewrite)
+    }
 }
 
-/// 一个 `MusicLibrary` 的目录全套:后台镜像、读接口、可观察修订号。
+/// 一个 `MusicLibrary` 的目录全套:后台镜像、读接口、可观察修订号、升级迁移状态。
 @MainActor
 final class LibraryCatalogHost {
+    let directory: URL
     let mirror: LibraryCatalogMirror
     let reader: LibraryCatalogReader
     let revisions: LibraryCatalogRevisions
     let link: LibraryCatalogOwnerLink
-    /// 内存模型写进旧库、目录还没跟上的改动(按 id 读目录时先看这里)。
+    let migrationTracker: CatalogUpgradeMigrationTracker
+    /// 内存层刚发出、目录工作队列还没确认提交的改动(按 id 读目录时先看这里)。
     let pendingWrites: LibraryPendingSongWrites
     private let relay: LibraryCatalogEventRelay
+    private var pendingBootstrapPlan: CatalogAuthoritativeBootstrapPlan?
     #if DEBUG
     /// 测试、量时间:启动时按旧库的变更流水追的行数上限(0:一律整库对账,量没有流水时的开销)。
     static var journalCatchUpMaximumRowsForTesting: Int?
+    /// 测试:逐批导入进度回调,返回 false 时模拟进程被杀中断迁移。
+    static var importBatchHookForTesting: (@Sendable (LibraryCatalogImportProgress) -> Bool)?
+    /// 测试:覆盖首次升级导入的批大小。
+    static var importBatchSizeForTesting: Int?
     #endif
 
-    init(directory: URL, startDelay: Duration, log: @escaping @Sendable (String) -> Void) {
+    init(
+        directory: URL,
+        startDelay: Duration,
+        ownerReadyAtInit: Bool = true,
+        log: @escaping @Sendable (String) -> Void
+    ) {
+        self.directory = directory
         let link = LibraryCatalogOwnerLink()
         let revisions = LibraryCatalogRevisions()
         let rowCache = LibraryRowCache()
         let pendingWrites = LibraryPendingSongWrites()
         let relay = LibraryCatalogEventRelay(rowCache: rowCache, revisions: revisions, pendingWrites: pendingWrites) { readable in
             link.readabilityDidChange(readable)
+        }
+        if !ownerReadyAtInit {
+            relay.holdChangesUntilOwnerIsReady()
         }
         var environment = LibraryCatalogMirrorEnvironment(
             catalogURL: directory.appendingPathComponent("library-catalog.sqlite"),
@@ -110,14 +135,103 @@ final class LibraryCatalogHost {
         environment.incrementalApplyGate = { await link.incrementalApplyAllowed() }
         #if DEBUG
         if let rows = Self.journalCatchUpMaximumRowsForTesting { environment.journalCatchUpMaximumRows = rows }
+        if let hook = Self.importBatchHookForTesting { environment.importBatchHook = hook }
+        if let batchSize = Self.importBatchSizeForTesting { environment.importBatchSize = batchSize }
         #endif
-        let mirror = LibraryCatalogMirror(environment: environment) { relay.handle($0) }
+        let mirror = LibraryCatalogMirror(environment: environment, pendingWrites: pendingWrites) { relay.handle($0) }
         self.mirror = mirror
         self.reader = LibraryCatalogReader(catalog: { [weak mirror] in mirror?.readableCatalog }, rowCache: rowCache)
         self.revisions = revisions
         self.link = link
         self.pendingWrites = pendingWrites
         self.relay = relay
+
+        let plan = CatalogAuthoritativeBootstrapPlan.openAndClassify(directory: directory, log: log)
+        switch plan {
+        case .authoritativeReady(let catalog, let checkRetiredCleanup):
+            mirror.configureAuthoritativeReady(catalog: catalog, ownerReady: ownerReadyAtInit, pendingWrites: pendingWrites)
+            if ownerReadyAtInit { revisions.setReadable(true) }
+            self.migrationTracker = CatalogUpgradeMigrationTracker(initialState: .ready)
+            if checkRetiredCleanup {
+                let sessionID = CatalogUpgradeLaunchSession.currentID
+                mirror.workQueue.async {
+                    CatalogAuthoritativeBootstrapPlan.cleanupRetiredLegacyFilesIfNeeded(
+                        directory: directory, catalog: catalog, sessionID: sessionID, log: log
+                    )
+                }
+            }
+        case .needsCatchUpAndPromote(let catalog, _, let imported, let total),
+             .needsFullImport(let catalog, _, let imported, let total):
+            mirror.prepareForUpgradeMigration(catalog: catalog, ownerReady: ownerReadyAtInit, pendingWrites: pendingWrites)
+            self.migrationTracker = CatalogUpgradeMigrationTracker(
+                initialState: .migrating(imported: imported, total: total, phase: .importingSongs)
+            )
+            self.pendingBootstrapPlan = plan
+        case .failed(let message):
+            mirror.poison()
+            pendingWrites.suspend()
+            self.migrationTracker = CatalogUpgradeMigrationTracker(initialState: .failed(message))
+        }
+    }
+
+    var upgradeMigrationState: CatalogUpgradeMigrationState { migrationTracker.state }
+    var isAuthoritativeReady: Bool { mirror.isAuthoritativeReady }
+    var isUpgradeMigrating: Bool { migrationTracker.state.isMigrating }
+
+    func beginUpgradeMigrationIfNeeded(
+        inputs: LibraryCatalogMirrorInputs,
+        excludingSong: (@Sendable (Song) -> Bool)?
+    ) {
+        guard let plan = pendingBootstrapPlan else { return }
+        pendingBootstrapPlan = nil
+        let tracker = migrationTracker
+        let ownerLink = link
+        switch plan {
+        case .needsCatchUpAndPromote(let catalog, let legacy, _, _):
+            mirror.startUpgradeMigration(
+                catalog: catalog, legacy: legacy, isCatchUpOnly: true,
+                initialInputs: inputs, excludingSong: excludingSong,
+                pendingWrites: pendingWrites, tracker: tracker,
+                onCompleted: { needsRewrite in ownerLink.upgradeDidFinish(needsSonglessRewrite: needsRewrite) }
+            )
+        case .needsFullImport(let catalog, let legacy, _, _):
+            mirror.startUpgradeMigration(
+                catalog: catalog, legacy: legacy, isCatchUpOnly: false,
+                initialInputs: inputs, excludingSong: excludingSong,
+                pendingWrites: pendingWrites, tracker: tracker,
+                onCompleted: { needsRewrite in ownerLink.upgradeDidFinish(needsSonglessRewrite: needsRewrite) }
+            )
+        case .authoritativeReady, .failed:
+            break
+        }
+    }
+
+    func enqueueAuthoritativeApply(
+        upserts: [Song],
+        deletingIDs: Set<String> = [],
+        renaming: [String: String] = [:],
+        throughSequence: UInt64?
+    ) {
+        mirror.enqueueAuthoritativeApply(
+            upserts: upserts, deletingIDs: deletingIDs, renaming: renaming,
+            throughSequence: throughSequence, pendingWrites: pendingWrites
+        )
+    }
+
+    func flushAuthoritativeWritesSync() {
+        mirror.flushAuthoritativeWritesSync(pendingWrites: pendingWrites)
+    }
+
+    func waitUntilAuthoritativeWritesCommitted(throughSequence: UInt64? = nil) async -> Bool {
+        await mirror.waitUntilAuthoritativeWritesCommitted(throughSequence: throughSequence, pendingWrites: pendingWrites)
+    }
+
+    func replaceAllAuthoritativeSongs(_ songs: [Song]) {
+        mirror.replaceAllAuthoritativeSongs(songs, pendingWrites: pendingWrites)
+    }
+
+    func removeSongsInSources(_ sourceIDs: Set<String>, referencingIDs: Set<String>) async throws -> LibraryCatalogSourceRemovalResult {
+        try await mirror.removeSongsInSources(sourceIDs, referencingIDs: referencingIDs, pendingWrites: pendingWrites)
     }
 
     /// 专辑的发行类别能从目录答:目录可读、发行类别已经算齐(从 v3 升上来、后台还没补完时为 false,这时专辑页的
@@ -160,6 +274,9 @@ final class LibraryCatalogHost {
     func ownerBecameReady() {
         relay.ownerBecameReady()
         mirror.ownerBecameReady()
+        if mirror.isAuthoritativeReady {
+            revisions.setReadable(true)
+        }
     }
 
     /// 持有方发布、旧库的句柄有了:目录确认镜像到的修订号从此告诉旧库(剪变更流水)。

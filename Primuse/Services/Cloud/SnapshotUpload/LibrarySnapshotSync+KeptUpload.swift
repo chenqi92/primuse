@@ -149,11 +149,15 @@ extension LibrarySnapshotSync {
         return database
     }
 
+    var catalogURL: URL { directory.appendingPathComponent("library-catalog.sqlite") }
     var songStoreURL: URL { directory.appendingPathComponent("library-songs.sqlite") }
 
-    /// 歌曲库此刻的内容修订号(`IncrementalSongStore` 在每个改过行的写事务里自增 `songs-content-revision`)。
-    /// 没有增量库、还没成为权威库、或者旧版没写过修订号(`0`)时为 nil。
+    /// 歌曲库此刻的内容修订号:优先取权威 `LibraryCatalog` 的 `songsContentRevision`,
+    /// 尚未升级完成时回退到旧 `library-songs.sqlite` 的 `songs-content-revision`。
     func currentSongStoreRevision() -> Int64? {
+        if let catalogRevision = LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogURL.path) {
+            return catalogRevision
+        }
         guard FileManager.default.fileExists(atPath: songStoreURL.path),
               let state = try? IncrementalSongPageReader.startupState(at: songStoreURL.path),
               state.isAuthoritative, state.contentRevision > 0 else { return nil }
@@ -222,12 +226,32 @@ extension LibrarySnapshotSync {
         libraryCacheURL: URL, hasRetainedSongs: Bool
     ) -> [Song]? {
         guard !ids.isEmpty else { return [] }
-        guard let state = try? IncrementalSongPageReader.startupState(at: songStoreURL.path),
-              state.isAuthoritative, state.contentRevision == expectedRevision,
-              let fromStore = try? IncrementalSongPageReader.savedQueueSongs(
-                  at: songStoreURL.path, ids: Array(ids), minimumMigration: 0
-              ) else {
-            return nil
+        let catalogPath = songStoreURL.deletingLastPathComponent().appendingPathComponent("library-catalog.sqlite").path
+        let fromStore: [Song]
+        if LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogPath) == expectedRevision,
+           let catalog = try? LibraryCatalog(path: catalogPath) {
+            let asked = Array(ids)
+            var fetched: [Song] = []
+            var start = 0
+            while start < asked.count {
+                let end = min(asked.count, start + LibraryScale.maxMaterializedRows)
+                guard let batch = try? catalog.songs(ids: Array(asked[start..<end])) else { return nil }
+                fetched.append(contentsOf: batch.compactMap { $0 })
+                start = end
+            }
+            guard LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogPath) == expectedRevision else {
+                return nil
+            }
+            fromStore = fetched
+        } else {
+            guard let state = try? IncrementalSongPageReader.startupState(at: songStoreURL.path),
+                  state.isAuthoritative, state.contentRevision == expectedRevision,
+                  let legacySongs = try? IncrementalSongPageReader.savedQueueSongs(
+                      at: songStoreURL.path, ids: Array(ids), minimumMigration: 0
+                  ) else {
+                return nil
+            }
+            fromStore = legacySongs
         }
         guard hasRetainedSongs else { return fromStore }
         guard let raw = try? MusicLibrary.persistedSnapshotData(at: libraryCacheURL),

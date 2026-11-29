@@ -30,20 +30,20 @@ struct LibraryHubCatalogCounts: Sendable, Equatable {
     var hasPlayableVisibleSong = false
 }
 
-/// 每个目录一份的计数模型(资料库入口、Mac 侧栏、播放相关入口共用):目录可读时读一次,
-/// 目录有变化时节流重读(主线程外):空闲时立刻读,连续变化时最多每秒一次,变化停下后再补读一次,
-/// 扫描期间计数也一直在走。目录不可读、还没读到或读失败时 `readableCounts` 为 nil,调用方照旧读内存模型。
+/// 每个目录一份的计数模型(资料库入口、Mac 侧栏、播放相关入口共用):直接委托给统一的 `LibraryCountsModel`,
+/// 共享同一次节流查询与可观察快照。
 @MainActor
 @Observable
 final class LibraryHubCatalogCountsModel {
-    private(set) var counts: LibraryHubCatalogCounts?
+    private let backing: LibraryCountsModel
 
-    @ObservationIgnored private weak var host: LibraryCatalogHost?
-    @ObservationIgnored private var task: Task<Void, Never>?
-    @ObservationIgnored private var lastRefreshAt: ContinuousClock.Instant?
-    /// 读的时候目录又变了:读完再补一次。
-    @ObservationIgnored private var dirty = false
-    static let minimumRefreshInterval: Duration = .seconds(1)
+    private init(backing: LibraryCountsModel) {
+        self.backing = backing
+    }
+}
+
+extension LibraryHubCatalogCountsModel {
+    static let minimumRefreshInterval: Duration = LibraryCountsModel.minimumRefreshInterval
 
     private static var models: [ObjectIdentifier: LibraryHubCatalogCountsModel] = [:]
 
@@ -51,85 +51,43 @@ final class LibraryHubCatalogCountsModel {
     static func shared(for library: MusicLibrary) -> LibraryHubCatalogCountsModel? {
         guard let host = library.catalogHost else { return nil }
         let key = ObjectIdentifier(host)
-        if let model = models[key], model.host === host { return model }
-        models = models.filter { $0.value.host != nil }
-        let model = LibraryHubCatalogCountsModel(host: host)
+        if let model = models[key], model.backing.host === host { return model }
+        models = models.filter { $0.value.backing.host != nil }
+        let model = LibraryHubCatalogCountsModel(backing: LibraryCountsModel.shared(for: host))
         models[key] = model
         return model
     }
 
+    var counts: LibraryHubCatalogCounts? {
+        backing.counts.map(Self.mapCounts)
+    }
+
     /// 目录可读时的计数(读 `isReadable` 与 `counts`,两者变了视图都会重画)。
     var readableCounts: LibraryHubCatalogCounts? {
-        guard let host, host.revisions.isReadable else { return nil }
-        return counts
+        backing.readableCounts.map(Self.mapCounts)
     }
 
-    private init(host: LibraryCatalogHost) {
-        self.host = host
-        host.revisions.addListener { [weak self] _ in
-            guard let self else { return false }
-            self.catalogDidChange()
-            return true
-        }
-        scheduleRefresh(after: .zero)
-    }
-
-    /// 扫描、补全期间目录连续在变:最多每秒重数一次,且不会因为一直在变而一直不数。
-    private func catalogDidChange() {
-        guard task == nil else {
-            dirty = true
-            return
-        }
-        let now = ContinuousClock.now
-        let earliest = lastRefreshAt.map { $0.advanced(by: Self.minimumRefreshInterval) } ?? now
-        scheduleRefresh(after: earliest > now ? earliest - now : .zero)
-    }
-
-    private func scheduleRefresh(after delay: Duration) {
-        task = Task { [weak self] in
-            if delay > .zero { try? await Task.sleep(for: delay) }
-            await self?.refresh()
-            guard let self else { return }
-            self.task = nil
-            self.lastRefreshAt = .now
-            if self.dirty {
-                self.dirty = false
-                self.catalogDidChange()
-            }
-        }
-    }
-
-    private func refresh() async {
-        guard let host, host.revisions.isReadable else { return }
-        do {
-            let next = try await host.reader.read { catalog -> LibraryHubCatalogCounts in
-                var counts = LibraryHubCatalogCounts()
-                counts.music = try catalog.songCount(.visibleMusic)
-                counts.visibleSongs = try catalog.songCount(.visible)
-                counts.albums = try catalog.albumKeys(visibleOnly: true).count
-                counts.artists = try catalog.artistKeys(visibleOnly: true).count
-                counts.genres = try catalog.genres().count
-                counts.ambient = try catalog.songCount(LibrarySongScope(kinds: [.ambient]))
-                counts.podcast = try catalog.songCount(LibrarySongScope(kinds: [.podcast]))
-                counts.podcastShows = try catalog.podcastShowCount()
-                (counts.spokenWordBooks, counts.spokenWordChapters) = try catalog.spokenWordTotals()
-                counts.musicVideos = try catalog.musicVideoSongCount()
-                counts.visibleBySource = try catalog.songCountsBySource(.visible)
-                counts.hasPlayableVisibleSong = try catalog.containsSongs(LibrarySongScope(playableOnly: true))
-                return counts
-            }
-            if counts != next { counts = next }
-        } catch {
-            plog("📚 catalog hub counts failed: \(error)")
-        }
-    }
-}
-
-extension LibraryHubCatalogCountsModel {
-    /// 有没有本机的播客单集:目录可读时数目录,否则问内存模型(`localPodcastSongs`)。
+    /// 有没有本机的播客单集:目录可读时数目录,否则问内存兜底。
     static func hasLocalPodcastEpisodes(in library: MusicLibrary) -> Bool {
-        if let counts = shared(for: library)?.readableCounts { return counts.podcast > 0 }
-        return !library.localPodcastSongs.isEmpty
+        LibraryCountsModel.hasLocalPodcastEpisodes(in: library)
+    }
+
+    private static func mapCounts(_ snapshot: LibraryCatalogCountsSnapshot) -> LibraryHubCatalogCounts {
+        var counts = LibraryHubCatalogCounts()
+        counts.music = snapshot.musicCount
+        counts.visibleSongs = snapshot.visibleSongCount
+        counts.albums = snapshot.albumCount
+        counts.artists = snapshot.artistCount
+        counts.genres = snapshot.genreCount
+        counts.ambient = snapshot.ambientCount
+        counts.podcast = snapshot.podcastEpisodeCount
+        counts.podcastShows = snapshot.podcastShowCount
+        counts.spokenWordBooks = snapshot.spokenWordBookCount
+        counts.spokenWordChapters = snapshot.spokenWordChapterCount
+        counts.musicVideos = snapshot.musicVideoCount
+        counts.visibleBySource = snapshot.visibleCountBySource
+        counts.hasPlayableVisibleSong = snapshot.hasPlayableVisibleSong
+        return counts
     }
 }
 

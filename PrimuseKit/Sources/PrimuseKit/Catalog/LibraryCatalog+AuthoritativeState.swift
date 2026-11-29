@@ -1,0 +1,293 @@
+import Foundation
+import GRDB
+
+public struct LibraryCatalogSourceRemovalResult: Sendable {
+    // crash-pattern: allow song-id-collection-property 删源操作收集被移除源的歌曲 ID,仅通知与清理一次用完即弃
+    public let removedSongIDs: Set<String>
+    // crash-pattern: allow library-array-property 仅含被手动歌单或评价引用的已移除歌曲(有界)
+    public let referencedSongs: [Song]
+    public let summary: LibraryCatalogChangeSummary
+
+    public init(removedSongIDs: Set<String>, referencedSongs: [Song], summary: LibraryCatalogChangeSummary) {
+        self.removedSongIDs = removedSongIDs
+        self.referencedSongs = referencedSongs
+        self.summary = summary
+    }
+}
+
+extension LibraryCatalog {
+    /// 单调递增的歌曲行内容修订号(`catalogMeta["songs.contentRevision"]`),替代旧库 `songs-content-revision`。
+    /// 仅在歌曲行实际插入、修改、删除、改名、批量导入或清空时递增;空操作写入、启停源、播放次数与离线状态不递增。
+    public func songsContentRevision() throws -> Int64 {
+        try reader.read { db in try Self.songsContentRevision(in: db) }
+    }
+
+    /// 快照同步的轻量只读读取:仅当磁盘文件存在、`catalog.authoritative == "1"` 且 `songs.contentRevision > 0` 时返回修订号;
+    /// 用只读 `DatabaseQueue` 打开,不创建也不迁移缺失文件。
+    public static func authoritativeSongsContentRevision(atCatalogPath path: String) -> Int64? {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
+              !isDirectory.boolValue else {
+            return nil
+        }
+        var configuration = Configuration()
+        configuration.readonly = true
+        configuration.label = "Primuse catalog authoritative revision"
+        configuration.busyMode = .timeout(1)
+        guard let queue = try? DatabaseQueue(path: path, configuration: configuration) else {
+            return nil
+        }
+        return try? queue.read { db -> Int64? in
+            let rows = try Row.fetchAll(
+                db,
+                sql: "SELECT key, value FROM catalogMeta WHERE key IN (?, ?)",
+                arguments: [MetaKey.authoritative, MetaKey.songsContentRevision]
+            )
+            var authoritative = false
+            var revision: Int64 = 0
+            for row in rows {
+                let key: String = row[0]
+                let value: String = row[1]
+                if key == MetaKey.authoritative {
+                    authoritative = (value == "1")
+                } else if key == MetaKey.songsContentRevision {
+                    revision = Int64(value) ?? 0
+                }
+            }
+            guard authoritative, revision > 0 else { return nil }
+            return revision
+        }
+    }
+
+    /// 在写事务内保证 `songs.contentRevision >= minimum`。
+    public func seedSongsContentRevision(_ minimum: Int64) throws {
+        try pool.write { db in
+            _ = try Self.seedSongsContentRevision(minimum, in: db)
+        }
+    }
+
+    /// `catalogMeta["catalog.authoritative"] == "1"` 时为 true。
+    public func isAuthoritative() throws -> Bool {
+        try pool.read { db in
+            try Self.metaValue(MetaKey.authoritative, in: db) == "1"
+        }
+    }
+
+    /// 将目录标为歌曲真相来源(`catalog.authoritative = "1"`),可选记录完成升级迁移的会话 ID,
+    /// 并将 `songs.contentRevision` 保底推进到 `minimumSongsContentRevision`。
+    public func markAuthoritative(
+        migratedInSession sessionID: String? = nil,
+        minimumSongsContentRevision: Int64 = 0
+    ) throws {
+        try pool.write { db in
+            try Self.setMeta(MetaKey.authoritative, "1", in: db)
+            if try Self.metaValue(MetaKey.importState, in: db) != "complete" {
+                try Self.setMeta(MetaKey.importState, "complete", in: db)
+            }
+            if let sessionID {
+                try Self.setMeta(MetaKey.migratedInSession, sessionID, in: db)
+            }
+            _ = try Self.seedSongsContentRevision(minimumSongsContentRevision, in: db)
+        }
+    }
+
+    /// 仅当目录已权威、旧文件尚未清理,且升级迁移发生在先前会话(`migratedInSession != currentSessionID`)时返回 true。
+    public func shouldCleanRetiredLegacyFiles(currentSessionID: String) throws -> Bool {
+        try pool.read { db in
+            guard try Self.metaValue(MetaKey.authoritative, in: db) == "1" else { return false }
+            guard try Self.metaValue(MetaKey.legacyFilesCleaned, in: db) != "1" else { return false }
+            guard let migratedSession = try Self.metaValue(MetaKey.migratedInSession, in: db),
+                  !migratedSession.isEmpty else { return false }
+            return migratedSession != currentSessionID
+        }
+    }
+
+    /// 记录退休旧存储文件已清理(`catalog.legacyFilesCleaned = "1"`)。
+    public func markRetiredLegacyFilesCleaned() throws {
+        try pool.write { db in
+            try Self.setMeta(MetaKey.legacyFilesCleaned, "1", in: db)
+        }
+    }
+
+    /// 在单个写事务里删除 `sourceIDs` 下的全部歌曲,不整源物化 `Song`:
+    /// 只解码同时命中 `referencingIDs` 的被删歌曲(按 500 条分片),其余按行号维护分组派生、变更流水与修订号,
+    /// 结果与对同一批 ID 调 `apply(deletingIDs:)` 一致。
+    public func removeSongs(
+        inSourceIDs sourceIDs: Set<String>,
+        referencingIDs referencedIDs: Set<String> = []
+    ) throws -> LibraryCatalogSourceRemovalResult {
+        let configuration = groupingConfiguration
+        let measures = measuresWriteWork
+        let (result, work) = try pool.write { db -> (LibraryCatalogSourceRemovalResult, LibraryCatalogWriteWork) in
+            let meter = measures ? CatalogWorkMeter(db) : nil
+            if sourceIDs.isEmpty {
+                let emptySummary = LibraryCatalogChangeSummary(
+                    revision: try Self.revision(in: db),
+                    insertedRowids: [],
+                    updatedRowids: [],
+                    deletedRowids: [],
+                    unchangedCount: 0
+                )
+                var work = LibraryCatalogWriteWork()
+                work.kiloInstructions = meter?.stop() ?? 0
+                return (LibraryCatalogSourceRemovalResult(removedSongIDs: [], referencedSongs: [], summary: emptySummary), work)
+            }
+
+            var sourceKeys: [Int64] = []
+            for chunk in Self.chunks(of: sourceIDs.sorted(), size: 500) {
+                let keys = try Int64.fetchAll(
+                    db,
+                    sql: "SELECT key FROM source WHERE id IN (\(Self.placeholders(chunk.count)))",
+                    arguments: StatementArguments(Array(chunk))
+                )
+                sourceKeys.append(contentsOf: keys)
+            }
+            guard !sourceKeys.isEmpty else {
+                let emptySummary = LibraryCatalogChangeSummary(
+                    revision: try Self.revision(in: db),
+                    insertedRowids: [],
+                    updatedRowids: [],
+                    deletedRowids: [],
+                    unchangedCount: 0
+                )
+                var work = LibraryCatalogWriteWork()
+                work.kiloInstructions = meter?.stop() ?? 0
+                return (LibraryCatalogSourceRemovalResult(removedSongIDs: [], referencedSongs: [], summary: emptySummary), work)
+            }
+
+            var referencedByRowid: [(rowid: Int64, song: Song)] = []
+            if !referencedIDs.isEmpty {
+                let sortedReferencedIDs = referencedIDs.sorted()
+                for keyChunk in Self.chunks(of: sourceKeys, size: 400) {
+                    let keyPlaceholders = Self.placeholders(keyChunk.count)
+                    let keyArguments = StatementArguments(Array(keyChunk))
+                    for idChunk in Self.chunks(of: sortedReferencedIDs, size: 500) {
+                        var arguments = keyArguments
+                        arguments += StatementArguments(Array(idChunk))
+                        let rows = try Row.fetchCursor(
+                            db,
+                            sql: """
+                                SELECT \(LibraryCatalogSongCodec.selectColumns) \(LibraryCatalogSongCodec.selectFrom)
+                                WHERE song.sourceKey IN (\(keyPlaceholders))
+                                  AND song.id IN (\(Self.placeholders(idChunk.count)))
+                                """,
+                            arguments: arguments
+                        )
+                        while let row = try rows.next() {
+                            let rowid: Int64 = row[LibraryCatalogSongCodec.Column.rowid]
+                            referencedByRowid.append((rowid, try LibraryCatalogSongCodec.decode(row)))
+                        }
+                    }
+                }
+                referencedByRowid.sort { $0.rowid < $1.rowid }
+            }
+            let referencedSongs = referencedByRowid.map(\.song)
+
+            var targets: [(rowid: Int64, id: String)] = []
+            for keyChunk in Self.chunks(of: sourceKeys, size: 500) {
+                let rows = try Row.fetchCursor(
+                    db,
+                    sql: "SELECT rowid, id FROM song WHERE sourceKey IN (\(Self.placeholders(keyChunk.count))) ORDER BY rowid",
+                    arguments: StatementArguments(Array(keyChunk))
+                )
+                while let row = try rows.next() {
+                    targets.append((row[0], row[1]))
+                }
+            }
+            if sourceKeys.count > 500 {
+                targets.sort { $0.rowid < $1.rowid }
+            }
+
+            var context = try SongWriteContext(db: db)
+            var grouping = GroupingMaintenance(db: db, configuration: configuration)
+            var deleted = ContiguousArray<Int32>()
+            deleted.reserveCapacity(targets.count)
+            var removedSongIDs = Set<String>()
+            removedSongIDs.reserveCapacity(targets.count)
+
+            for target in targets {
+                removedSongIDs.insert(target.id)
+                try grouping.noteExisting(rowid: target.rowid)
+                try grouping.removeDerivedRows(rowid: target.rowid)
+                try context.deleteSong(rowid: target.rowid, id: target.id)
+                grouping.work.rowsWritten += 1
+                deleted.append(try Self.rowid32(target.rowid))
+            }
+
+            if try Self.metaValue(MetaKey.groupingRebuildPhase, in: db) != nil {
+                if !deleted.isEmpty {
+                    try Self.restartRebuildAfterWrite(in: db)
+                }
+            } else if !deleted.isEmpty {
+                try grouping.flush()
+            }
+
+            let revision: Int64
+            if deleted.isEmpty {
+                revision = try Self.revision(in: db)
+            } else {
+                revision = try Self.bumpRevision(in: db, discoveryRelevant: true)
+                try Self.bumpSongsContentRevision(in: db)
+                try Self.trimChangeFeed(in: db)
+            }
+
+            var work = grouping.work
+            work.kiloInstructions = meter?.stop() ?? 0
+            let summary = LibraryCatalogChangeSummary(
+                revision: revision,
+                insertedRowids: [],
+                updatedRowids: [],
+                deletedRowids: deleted,
+                unchangedCount: 0
+            )
+            return (
+                LibraryCatalogSourceRemovalResult(
+                    removedSongIDs: removedSongIDs,
+                    referencedSongs: referencedSongs,
+                    summary: summary
+                ),
+                work
+            )
+        }
+        recordWriteWork(work)
+        return result
+    }
+
+    /// 按库内顺序(`ORDER BY rowid`)分批遍历 `sourceID` 下的整首 `Song`,每批上限为
+    /// `min(max(1, batchSize), LibraryScale.maxMaterializedRows)`;`body` 返回 false 时提前停下。
+    public func forEachSongBatchInSource(
+        _ sourceID: String,
+        batchSize: Int = 1_000,
+        _ body: ([Song]) throws -> Bool
+    ) throws {
+        let limit = min(max(1, batchSize), LibraryScale.maxMaterializedRows)
+        var lastRowid: Int64 = 0
+        while true {
+            var batch: [Song] = []
+            var nextLastRowid = lastRowid
+            try reader.read { db in
+                guard let sourceKey = try Int64.fetchOne(
+                    db,
+                    sql: "SELECT key FROM source WHERE id = ?",
+                    arguments: [sourceID]
+                ) else { return }
+                let rows = try Row.fetchCursor(
+                    db,
+                    sql: """
+                        SELECT \(LibraryCatalogSongCodec.selectColumns) \(LibraryCatalogSongCodec.selectFrom)
+                        WHERE song.sourceKey = ? AND song.rowid > ? ORDER BY song.rowid LIMIT ?
+                        """,
+                    arguments: [sourceKey, lastRowid, limit]
+                )
+                while let row = try rows.next() {
+                    nextLastRowid = row[LibraryCatalogSongCodec.Column.rowid]
+                    batch.append(try LibraryCatalogSongCodec.decode(row))
+                }
+            }
+            guard !batch.isEmpty else { return }
+            guard try body(batch) else { return }
+            lastRowid = nextLastRowid
+            if batch.count < limit { return }
+        }
+    }
+}
