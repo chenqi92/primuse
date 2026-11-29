@@ -72,7 +72,10 @@ struct AISongDiscoveryView: View {
                 UserDefaults.standard.data(forKey: SongDiscoveryHistory.storageKey)
             )
         }
-        .task(id: library.visibleSongCollectionRevision) {
+        .task(id: GenreChoicesKey(
+            songs: library.visibleSongCollectionRevision, isReady: library.isReady,
+            catalog: library.isReady ? nil : library.catalogHost?.revisions.songs
+        )) {
             await loadGenreChoices()
         }
         .task(id: retryAt) {
@@ -89,9 +92,15 @@ struct AISongDiscoveryView: View {
         }
         .builtInAIConsentSheet($builtInConsent)
         // 离开页面不取消:请求做完照样记进历史,下次打开就能看到。
-        // 口味、风格候选与「库里已有的不推」都要扫整份音乐:歌曲模型不在内存里时这一页自己占用、等它装回来(推荐页本身
-        // 读目录,R2);显示过之后模型被放掉也不换下来,选的风格与结果都留着。
-        .songModelPage(keepsInputOnRelease: true)
+        // 口味、风格候选与「库里已有的不推」都要扫整份音乐:歌曲模型不在内存里时从曲库目录流式读同一份(S7e,
+        // `SongDiscoveryLibraryRows`),这一页不再占用、不等装回来;目录答不了时点「推荐」才为那一次占用。
+    }
+
+    /// 风格候选什么时候重算:曲库的歌变了(模型在内存里时看可见歌曲的修订号,不在时看目录的),或者模型装回、放掉。
+    private struct GenreChoicesKey: Hashable {
+        let songs: Int
+        let isReady: Bool
+        let catalog: UInt64?
     }
 
     // MARK: - Sections
@@ -424,27 +433,31 @@ struct AISongDiscoveryView: View {
         emptyAfterFiltering = false
         copiedAll = false
         let focus = self.focus
-        let songs = library.musicSongs
         let likedIDs = Set(library.songIDs(forPlaylist: MusicLibrary.likedSongsPlaylistID))
         let ignored = Self.ignoredArtistNames + [String(localized: "unknown_artist")]
         let recentlyShown = history.recentlyShown
         let languageCode = Bundle.main.preferredLocalizations.first ?? "en"
         requestTask = Task {
             defer { if !Task.isCancelled { isLoading = false } }
-            let profile = await Task.detached(priority: .userInitiated) {
+            // 整份音乐:模型在内存里是那份数组,不在时是曲库目录(同一组、同一个先后);目录答不了时这一次占用模型。
+            guard let songs = await SongDiscoveryLibraryRows.current(library, holdingWhenTheCatalogCannotAnswer: true) else {
+                // 答不了不是「曲库里没有能参考的」:按暂时用不了提示,可以再点一次。
+                if !Task.isCancelled { failure = .failed(.unavailable) }
+                return
+            }
+            guard !Task.isCancelled else { return }
+            let profile = await Task.detached(priority: .userInitiated) { () -> (SongDiscoveryTaste, [SongDiscoveryPair])? in
                 var accumulator = SongDiscoveryTasteAccumulator(focusGenre: focus, ignoredArtistNames: ignored)
-                for song in songs {
-                    accumulator.add(
-                        title: song.title,
-                        artist: song.artistName,
-                        genre: song.genre,
-                        year: song.year,
-                        isLiked: likedIDs.contains(song.id)
-                    )
+                let complete = songs.forEach { id, title, artist, genre, year in
+                    accumulator.add(title: title, artist: artist, genre: genre, year: year, isLiked: likedIDs.contains(id))
                 }
-                return (accumulator.taste(), accumulator.ownedSamples(limit: 50))
+                return complete ? (accumulator.taste(), accumulator.ownedSamples(limit: 50)) : nil
             }.value
             guard !Task.isCancelled else { return }
+            guard let profile else {
+                failure = .failed(.unavailable)
+                return
+            }
             guard !profile.0.isEmpty else {
                 failure = .noTasteProfile
                 return
@@ -462,12 +475,12 @@ struct AISongDiscoveryView: View {
                 self.failure = failure
                 self.retryAt = retryAt
             case .success(let execution):
-                let filtered = await Task.detached(priority: .userInitiated) {
+                let filtered = await Task.detached(priority: .userInitiated) { () -> [SongDiscoverySuggestion] in
                     var matcher = SongDiscoveryLibraryMatcher(suggestions: execution.suggestions)
                     if !matcher.isEmpty {
-                        for song in songs {
-                            matcher.consider(title: song.title, artist: song.artistName)
-                        }
+                        // 目录读到一半失败:库里有没有说不清,宁可不推(同「库里已有的不推」)。
+                        guard songs.forEach({ _, title, artist, _, _ in matcher.consider(title: title, artist: artist) })
+                        else { return [] }
                     }
                     return matcher.filtered(execution.suggestions)
                 }.value
@@ -490,16 +503,16 @@ struct AISongDiscoveryView: View {
 
     private func loadGenreChoices() async {
         // 模型不在内存里(这一页正盖着加载)时不按空数组重算,选过的风格不被清掉。
-        guard library.isReady else { return }
-        let songs = library.musicSongs
-        let genres = await Task.detached(priority: .utility) {
+        // S7e:不在时从曲库目录读同一份;目录答不了时不重算、不占用,留着上一份。
+        guard let songs = await SongDiscoveryLibraryRows.current(library, holdingWhenTheCatalogCannotAnswer: false) else { return }
+        let genres = await Task.detached(priority: .utility) { () -> [String]? in
             var accumulator = SongDiscoveryTasteAccumulator()
-            for song in songs {
-                accumulator.add(title: "", artist: nil, genre: song.genre, year: nil, isLiked: false)
+            let complete = songs.forEach { _, _, _, genre, _ in
+                accumulator.add(title: "", artist: nil, genre: genre, year: nil, isLiked: false)
             }
-            return accumulator.taste(maxGenres: 10).genres.map(\.name)
+            return complete ? accumulator.taste(maxGenres: 10).genres.map(\.name) : nil
         }.value
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, let genres else { return }
         genreChoices = genres
         // 选过的风格从曲库里消失了就回到「全部风格」。
         if !focusGenre.isEmpty,

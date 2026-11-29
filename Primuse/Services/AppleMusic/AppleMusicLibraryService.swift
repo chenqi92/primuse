@@ -1030,10 +1030,10 @@ extension AppleMusicLibraryService {
         return Self.primuseSongID(forItemID: libraryID ?? id)
     }
 
-    private func reconcileCatalogDislikes() {
+    func reconcileCatalogDislikes() {
         // 曲库没装好时「我喜欢」是空的:对着它判断「这首没被喜欢」,排队的「不喜欢」重放时会把本来喜欢的歌取消掉
-        // (还会同步到服务器),待处理的 id 也跟着从账上销了。等装好之后的那次同步再对。
-        guard library.isReady else { return }
+        // (还会同步到服务器),待处理的 id 也跟着从账上销了。等装好之后的那次同步再对。S7e:放掉之后小状态是装好的、落得了盘时当场对 —— 那一行按 id 从目录答(答不了就是 nil,这一条留着),喜欢不喜欢只看小状态。
+        guard library.isReady || library.appliesSmallStateWithoutTheModel else { return }
         let pending = dislikedCatalogIDs
         var remaining = pending
         for id in pending {

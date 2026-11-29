@@ -944,9 +944,9 @@ final class ServerFavoriteSyncService {
             // 它们排在库尾,按同一规则补在目录结果后面(先到的算数不变)。
             let requested = Set(snapshot.itemIDs)
             do {
-                var matches = try await reader.firstSongIDs(sourceID: sourceID, wanting: requested) { path in
-                    ServerFavoriteWritebackPolicy.songID(fromConnectorPath: path, sourceType: sourceType)
-                }
+                // S7e:模型不在内存里时只在一致的目录版本上对(对不上的会撤掉本机的喜欢);等不到、读的途中变了就这一轮不落地。
+                guard var matches = try await musicLibrary.serverFavoriteMatches(
+                    reader: reader, sourceID: sourceID, wanting: requested, sourceType: sourceType) else { return false }
                 for song in admitted where song.sourceID == sourceID {
                     guard let itemID = ServerFavoriteWritebackPolicy.songID(
                             fromConnectorPath: song.filePath, sourceType: sourceType

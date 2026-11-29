@@ -241,6 +241,14 @@ final class FavoriteCollectionStore {
         membership(library: library).isComplete
     }
 
+    /// 服务端对账带回来的书要排到最前(`applyServerBookChanges` 里的 `moveToFront`)之前:专辑、艺人的成员资格答全了没有。
+    /// 模型在内存里就是全的;不在时等曲库目录对出此刻的那一份(同跟着喜欢挪顺序,S7e)。false:目录答不了,调用方照旧等模型。
+    /// 答全之后调用方在同一轮主线程里落地(中间再等过什么,落地前用 `answersAlbumsAndArtists` 再问一次)。
+    func answersMembershipForReordering(library: MusicLibrary) async -> Bool {
+        if library.isReady { return true }
+        return await catalogLikes.fresh(library: library, favorites: favorites) != nil
+    }
+
     func isCollected(_ pin: QuickAccessPinReference, library: MusicLibrary) -> Bool {
         switch pin.kind {
         case .playlist, .book:

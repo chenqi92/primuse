@@ -4980,8 +4980,8 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
     }
 
     /// 7e:服务端按书收藏的对账从曲库目录读书架上的书(服务端书 id → 书架上的书),与装着模型时读出的相同;
-    /// 镜像刷新那一轮没变时不占用、不装,服务端多收藏了一本(要收进本机、挪收藏顺序)时才占用一次。
-    func testBookFavoritesReconcileFromTheCatalogAndHoldOnlyToCollect() async throws {
+    /// 镜像刷新那一轮没变时不占用、不装;S7e:服务端多收藏了一本(要收进本机、挪收藏顺序)时也不占用,收藏从目录对全再收。
+    func testBookFavoritesReconcileFromTheCatalogWithoutTheModel() async throws {
         var songs = Self.fixture(prefix: "bkf")
         let books: [(server: String, chapters: Int)] = [("tr-101", 3), ("tr-202", 2)]
         for (book, chapterCount) in books {
@@ -5034,9 +5034,9 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
 
         await connector.setFavorites(["tr-101", "tr-202"])
         await service.refresh(source: source, applyFence: { true }, acquireSongModel: acquire)
-        XCTAssertEqual(acquisitions.count, 1, "a book to collect takes the model once")
+        XCTAssertEqual(acquisitions.count, 0, "S7e: a book to collect is placed from the catalog, no hold")
         XCTAssertEqual(collection.collectedBookIDs, Set(loadedBooks.values), "and collects it as the loaded library does")
-        acquisitions.hold?.end()
+        assertNoLoadAndNoArrayRead(library, since: before, "a book to collect")
     }
 
     /// AM-a:服务器歌单镜像在模型放掉之后由目录对照、走小状态落地:同一份快照什么都不写、不排队、不装;

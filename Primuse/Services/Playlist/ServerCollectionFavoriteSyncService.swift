@@ -339,6 +339,23 @@ final class ServerCollectionFavoriteSyncService {
     ) async -> [String: Song?]? {
         guard !entries.isEmpty else { return [:] }
         guard !library.isReady, let reader = library.readableCatalogReader else { return nil }
+        // S7e:「这个源上没有」会被记成 notOnSource、对账时刻越过这条喜欢,只能从一个完整、一致的版本里答(21c):
+        // 先等路上的写确认,读完样子没变才给;变了就从头再读,最多三次。
+        for _ in 1...3 {
+            guard let token = await library.settledServerSyncRead() else { return nil }
+            guard let answers = await catalogSongsOnce(for: entries, sourceID: sourceID, library: library, reader: reader) else {
+                return nil
+            }
+            guard library.serverSyncReadToken() == token else { continue }
+            return answers
+        }
+        return nil
+    }
+
+    /// `catalogSongs` 的一遍读(DL3 的做法,不变)。
+    private static func catalogSongsOnce(
+        for entries: [LibraryFavorite], sourceID: String, library: MusicLibrary, reader: LibraryCatalogReader
+    ) async -> [String: Song?]? {
         let wanted = Set(entries.map(\.id))
         let unknown = String(localized: "unknown_artist")
         let wantsAlbums = entries.contains { $0.kind == .album }
