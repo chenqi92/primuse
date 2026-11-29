@@ -27,7 +27,14 @@ final class PortableArtworkCollector {
     private var attemptedContent = Set<String>()
     private var visitedFiles = PortableCoverFileNameSet()
     private var artworkBudgetExhausted = false
+    /// 任一步因为封面或引用的预算上限跳过过至少一项(DL8:小状态变长变短几百字节时,只要没撞过预算墙且当前用量仍放得下,
+    /// 之前每一页的收留结论就与按新预算重跑一模一样)。
+    private var hitBudgetLimit = false
     private var artists: LibraryGroupingReference.ArtistThumbnailAccumulator
+    /// DL7:true(DL4 的做法)时第二遍每首歌之间、转封面的等待里都看取消,取消就整遍作废。自动上传按检查点整理时
+    /// 设成 false:由整理在页与页之间看,一页之内做完 —— 停在页中间存不下检查点(「试过」的封面会记下却没收进来,
+    /// 接着做就与一口气做完的不一样了)。
+    var stopsWhenCancelled = true
 
     init(assetStore: MetadataAssetStore, maximumRawBytes: Int, maximumEncodedBytes: Int) {
         self.assetStore = assetStore
@@ -37,6 +44,58 @@ final class PortableArtworkCollector {
             configuration: ArtistNameConfiguration.load(from: .standard),
             unknownArtist: String(localized: "unknown_artist")
         )
+    }
+
+    /// 艺人名字怎么拆、未知艺人叫什么(检查点要与接着做时的一样,不一样就从头整理)。
+    var artistConfiguration: ArtistNameConfiguration { artists.configuration }
+    var unknownArtistName: String { artists.unknownArtist }
+    var currentUsedEncodedBytes: Int { usedEncodedBytes }
+    var didHitBudgetLimit: Bool { hitBudgetLimit || artworkBudgetExhausted }
+
+    /// 收到一半时的全部状态(DL7 的检查点;封面字节由检查点写进文件,读回来是映射的)。
+    struct Checkpoint {
+        var usedBytes: Int
+        var usedEncodedBytes: Int
+        var artworkBudgetExhausted: Bool
+        var hitBudgetLimit: Bool
+        var assets: [String: Data]
+        var cachedAssets: [String: Data]
+        var references: [String: String]
+        // crash-pattern: allow song-id-collection-property 与收集器里的同一张表(传输快照里的一个键,上限 60 MiB),检查点原样存取
+        var coverContentSongIDs: [String: [String]]
+        var preparedContent: [String: String]
+        var attemptedContent: Set<String>
+        var visitedFiles: PortableCoverFileNameSet
+        var artists: LibraryGroupingReference.ArtistThumbnailAccumulator.Checkpoint
+    }
+
+    var checkpoint: Checkpoint {
+        Checkpoint(
+            usedBytes: usedBytes, usedEncodedBytes: usedEncodedBytes, artworkBudgetExhausted: artworkBudgetExhausted,
+            hitBudgetLimit: hitBudgetLimit || artworkBudgetExhausted,
+            assets: assets, cachedAssets: cachedAssets, references: references, coverContentSongIDs: coverContentSongIDs,
+            preparedContent: preparedContent, attemptedContent: attemptedContent, visitedFiles: visitedFiles,
+            artists: artists.checkpoint
+        )
+    }
+
+    /// 从检查点接着收:之后每一步的判断与扣预算都与一口气收下来的相同。
+    convenience init(
+        assetStore: MetadataAssetStore, maximumRawBytes: Int, maximumEncodedBytes: Int, restoring checkpoint: Checkpoint
+    ) {
+        self.init(assetStore: assetStore, maximumRawBytes: maximumRawBytes, maximumEncodedBytes: maximumEncodedBytes)
+        usedBytes = checkpoint.usedBytes
+        usedEncodedBytes = checkpoint.usedEncodedBytes
+        artworkBudgetExhausted = checkpoint.artworkBudgetExhausted
+        hitBudgetLimit = checkpoint.hitBudgetLimit || checkpoint.artworkBudgetExhausted
+        assets = checkpoint.assets
+        cachedAssets = checkpoint.cachedAssets
+        references = checkpoint.references
+        coverContentSongIDs = checkpoint.coverContentSongIDs
+        preparedContent = checkpoint.preparedContent
+        attemptedContent = checkpoint.attemptedContent
+        visitedFiles = checkpoint.visitedFiles
+        artists = .init(configuration: artists.configuration, unknownArtist: artists.unknownArtist, restoring: checkpoint.artists)
     }
 
     var collection: MusicLibrary.PortableArtworkCollection {
@@ -73,12 +132,18 @@ final class PortableArtworkCollector {
 
     private func includeCustomCover(_ contentID: String) {
         guard assets[contentID] == nil,
-              let artworkData = autoreleasepool(invoking: { assetStore.customArtworkData(contentID: contentID) }),
-              usedBytes <= maximumRawBytes - artworkData.count else {
+              let artworkData = autoreleasepool(invoking: { assetStore.customArtworkData(contentID: contentID) }) else {
+            return
+        }
+        guard usedBytes <= maximumRawBytes - artworkData.count else {
+            hitBudgetLimit = true
             return
         }
         let encodedBytes = ((artworkData.count + 2) / 3) * 4 + contentID.utf8.count + 6
-        guard encodedBytes <= maximumEncodedBytes - usedEncodedBytes else { return }
+        guard encodedBytes <= maximumEncodedBytes - usedEncodedBytes else {
+            hitBudgetLimit = true
+            return
+        }
         assets[contentID] = artworkData
         usedBytes += artworkData.count
         usedEncodedBytes += encodedBytes
@@ -88,7 +153,7 @@ final class PortableArtworkCollector {
     func includeCachedCovers(of song: Song) async -> Bool {
         // Iterate only retained songs: CloudKit excludes device-local media and
         // must also exclude the ordinary covers belonging solely to that media.
-        if withUnsafeCurrentTask(body: { $0?.isCancelled ?? false }) { return false }
+        if stopsWhenCancelled, withUnsafeCurrentTask(body: { $0?.isCancelled ?? false }) { return false }
         if let albumID = song.albumID, !albumID.isEmpty {
             let name = "album/" + assetStore.expectedCoverFileName(for: "album_\(albumID)")
             await includeCachedCover(named: name, as: name)
@@ -122,11 +187,14 @@ final class PortableArtworkCollector {
     /// 第 3 步:艺人封面,按缓存文件名排序。false:任务取消了。
     func includeArtistCovers() async -> Bool {
         for name in artistCacheNames().sorted() {
-            guard !Task.isCancelled else { return false }
+            guard !isStopped else { return false }
             await includeCachedCover(named: name, as: name)
         }
-        return !Task.isCancelled
+        return !isStopped
     }
+
+    /// 取消算数(`stopsWhenCancelled`)且已经取消了。
+    private var isStopped: Bool { stopsWhenCancelled && Task.isCancelled }
 
     /// 与 `MusicLibrary.portableArtistCacheNames(songs:assetStore:)` 同一套名字:艺人 id,有头像引用时再加 id + 引用。
     private func artistCacheNames() -> Set<String> {
@@ -150,7 +218,10 @@ final class PortableArtworkCollector {
         else { return }
         let sourceID = cacheIdentity.hasPrefix("sha256:") ? cacheIdentity : sourceName + ":" + cacheIdentity
         let referenceBytes = destinationName.utf8.count + 64 + 6
-        guard referenceBytes <= maximumEncodedBytes - usedEncodedBytes else { return }
+        guard referenceBytes <= maximumEncodedBytes - usedEncodedBytes else {
+            hitBudgetLimit = true
+            return
+        }
         if let contentID = preparedContent[sourceID] {
             references[destinationName] = contentID
             usedEncodedBytes += referenceBytes
@@ -158,9 +229,12 @@ final class PortableArtworkCollector {
         }
         // A cover that cannot fit the remaining budget must not be
         // decoded again for every track on the same album.
-        guard !artworkBudgetExhausted,
-              usedBytes < maximumRawBytes,
-              attemptedContent.insert(sourceID).inserted else { return }
+        guard !artworkBudgetExhausted else { return }
+        guard usedBytes < maximumRawBytes else {
+            hitBudgetLimit = true
+            return
+        }
+        guard attemptedContent.insert(sourceID).inserted else { return }
         let startedAt = ContinuousClock.now
         guard let cover = autoreleasepool(invoking: {
             assetStore.preparePortableCover(named: sourceName, contentIdentifier: sourceID)
@@ -170,9 +244,12 @@ final class PortableArtworkCollector {
             // Yield between conversions and leave CPU time for playback.
             do {
                 try await Task.sleep(for: max(.milliseconds(20), startedAt.duration(to: .now)))
-            } catch { return }
+            } catch {
+                // 一页之内不停(见 `stopsWhenCancelled`):取消之后不再让出,这一张照样收下。
+                if stopsWhenCancelled { return }
+            }
         }
-        guard !Task.isCancelled else { return }
+        guard !isStopped else { return }
         let image = cover.data
         let contentID = autoreleasepool {
             SHA256.hash(data: image).map { String(format: "%02x", $0) }.joined()
@@ -182,6 +259,7 @@ final class PortableArtworkCollector {
             guard image.count <= maximumRawBytes - usedBytes,
                   encodedBytes + referenceBytes <= maximumEncodedBytes - usedEncodedBytes else {
                 artworkBudgetExhausted = true
+                hitBudgetLimit = true
                 return
             }
             cachedAssets[contentID] = image
@@ -214,6 +292,37 @@ struct PortableCoverFileNameSet {
     }
 
     var count: Int { keys.count + others.count }
+
+    init() {}
+
+    /// 检查点(DL7):16 字节的名字一条 17 字节(前缀标记 + 两段 8 字节,小端)拼在一起;别的写法照旧是字符串。
+    var encodedKeys: Data {
+        var data = Data(capacity: keys.count * 17)
+        for key in keys {
+            data.append(key.kind)
+            withUnsafeBytes(of: key.high.littleEndian) { data.append(contentsOf: $0) }
+            withUnsafeBytes(of: key.low.littleEndian) { data.append(contentsOf: $0) }
+        }
+        return data
+    }
+
+    var otherNames: [String] { Array(others) }
+
+    /// 从检查点读回;长度不是 17 的整数倍(不是这里写的)时为 nil。
+    init?(encodedKeys data: Data, otherNames: [String]) {
+        guard data.count.isMultiple(of: 17) else { return nil }
+        keys.reserveCapacity(data.count / 17)
+        data.withUnsafeBytes { raw in
+            var offset = 0
+            while offset < raw.count {
+                let high = raw.loadUnaligned(fromByteOffset: offset + 1, as: UInt64.self)
+                let low = raw.loadUnaligned(fromByteOffset: offset + 9, as: UInt64.self)
+                keys.insert(Key(kind: raw[offset], high: UInt64(littleEndian: high), low: UInt64(littleEndian: low)))
+                offset += 17
+            }
+        }
+        others = Set(otherNames)
+    }
 
     private static func key(_ name: String) -> Key? {
         var utf8 = Substring(name).utf8

@@ -212,6 +212,134 @@ final class PortableSnapshotPreparationStreamingTests: LibraryReleasedTwinTestCa
         XCTAssertNil(reference)
     }
 
+    // MARK: - DL7: stopped at any page boundary and resumed
+
+    /// 自动上传按检查点整理(DL7):停在任何一个页与页之间(两遍的每一页之后、收尾之前),换一个新的整理从检查点接着做,
+    /// 交出的字节、歌数、歌词名单、封面字节数都与一口气整理的相同;每一步都停一次(一次只做一页)也相同。检查点对不上
+    /// (换了导出身份、大块文件坏了)时从头整理,结果照样相同。临时文件不留。
+    func testAPreparationStoppedAtAnyPageBoundaryAndResumedGivesTheSameBytes() async throws {
+        let fixture = try await makeFixture()
+        defer { fixture.cleanUp() }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("dl7-resume-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let filesBefore = Self.exportFiles()
+        let filters: [(name: String, sources: [MusicSource]?, excluded: Set<String>)] = [
+            ("LAN", nil, []),
+            ("iCloud opted out", [Self.nas, Self.phone, Self.optedOut], ["dl4-optout"]),
+        ]
+        var runIndex = 0
+        func run(
+            _ input: Data, _ filter: (name: String, sources: [MusicSource]?, excluded: Set<String>), pageSize: Int,
+            limits: MusicLibrary.PortableSnapshotSizeLimits, store: PortableSnapshotPreparationStore,
+            stopAtBoundary: Int?
+        ) async -> (outcome: PortableSnapshotPreparationRun.Outcome?, boundaries: Int, resumed: Bool) {
+            runIndex += 1
+            let boundaries = BoundaryCounter()
+            let resumable = PortableSnapshotPreparationRun.Resumable(
+                store: store,
+                shouldStop: { _, _ in boundaries.next() == stopAtBoundary ? "test stop" : nil },
+                outputURL: root.appendingPathComponent("out-\(runIndex).json")
+            )
+            let result = await PortableSnapshotPreparationRun.prepare(
+                data: input, cloudSources: filter.sources, excludedSourceIDs: filter.excluded, assetStore: fixture.store,
+                maximumArtworkBytes: MusicLibrary.portableArtworkBudgetBytes, limits: limits, pageSize: pageSize,
+                resumable: resumable
+            )
+            return (result?.outcome, boundaries.count, result?.timing.resumedFrom != nil)
+        }
+        func same(_ outcome: PortableSnapshotPreparationRun.Outcome?, _ plain: MusicLibrary.PortableSnapshotTransferData?,
+                  _ label: String) {
+            guard case .finished(let result)? = outcome else { return XCTFail("\(label): not finished: \(String(describing: outcome))") }
+            XCTAssertEqual(result == nil, plain == nil, "nil: \(label)")
+            guard let result, let plain else { return }
+            XCTAssertTrue(result.data == plain.data, "bytes: \(label)")
+            XCTAssertEqual(result.eligibleSongCount, plain.eligibleSongCount, "songs: \(label)")
+            XCTAssertEqual(result.eligibleLyricsFileNames, plain.eligibleLyricsFileNames, "lyrics: \(label)")
+            XCTAssertEqual(result.artworkBytes, plain.artworkBytes, "artwork: \(label)")
+            XCTAssertEqual(result.hasCloudEligibleSources, plain.hasCloudEligibleSources, "sources: \(label)")
+        }
+        let tightLimits = MusicLibrary.PortableSnapshotSizeLimits(
+            encodedBytes: fixture.inputs[0].data.count + 2_500, withoutArtworkBytes: Self.huge
+        )
+        for (inputName, input) in fixture.inputs.prefix(2) {
+            for filter in filters {
+                for (pageSize, limits) in [(1, MusicLibrary.PortableSnapshotSizeLimits()), (3, .init()), (3, tightLimits)] {
+                    let label = "\(inputName) / \(filter.name) pageSize=\(pageSize) encoded=\(limits.encodedBytes)"
+                    let plain = await MusicLibrary.preparePortableSnapshotPageByPage(
+                        input, cloudSources: filter.sources, excludedSourceIDs: filter.excluded, assetStore: fixture.store,
+                        maximumArtworkBytes: MusicLibrary.portableArtworkBudgetBytes, limits: limits, pageSize: pageSize
+                    )
+                    // Straight through with a store: the same result, and the number of boundaries to stop at.
+                    let countingStore = PortableSnapshotPreparationStore(
+                        directory: root.appendingPathComponent(UUID().uuidString), exportIdentity: "count"
+                    )
+                    let straight = await run(input, filter, pageSize: pageSize, limits: limits, store: countingStore, stopAtBoundary: nil)
+                    same(straight.outcome, plain, "\(label) straight")
+                    XCTAssertGreaterThan(straight.boundaries, 3, label)
+                    // Stopped once at each boundary, then resumed by a new preparation.
+                    for boundary in 0..<straight.boundaries {
+                        let store = PortableSnapshotPreparationStore(
+                            directory: root.appendingPathComponent(UUID().uuidString), exportIdentity: "export-a"
+                        )
+                        let first = await run(input, filter, pageSize: pageSize, limits: limits, store: store, stopAtBoundary: boundary)
+                        guard case .stopped(_, let saved)? = first.outcome else {
+                            XCTFail("\(label): did not stop at boundary \(boundary)")
+                            continue
+                        }
+                        XCTAssertTrue(saved, "\(label): the checkpoint at boundary \(boundary) was saved")
+                        let second = await run(input, filter, pageSize: pageSize, limits: limits, store: store, stopAtBoundary: nil)
+                        XCTAssertTrue(second.resumed, "\(label): resumed from boundary \(boundary)")
+                        same(second.outcome, plain, "\(label) stopped at boundary \(boundary)")
+                        store.discard()
+                    }
+                    // One page per preparation: stopped at every boundary in turn.
+                    let chained = PortableSnapshotPreparationStore(
+                        directory: root.appendingPathComponent(UUID().uuidString), exportIdentity: "export-a"
+                    )
+                    var outcome: PortableSnapshotPreparationRun.Outcome?
+                    var runs = 0
+                    repeat {
+                        runs += 1
+                        outcome = await run(input, filter, pageSize: pageSize, limits: limits, store: chained, stopAtBoundary: 1).outcome
+                    } while runs < 500 && { if case .stopped? = outcome { return true } else { return false } }()
+                    same(outcome, plain, "\(label) one page per preparation (\(runs) preparations)")
+                    chained.discard()
+                }
+            }
+        }
+
+        // A checkpoint for another export, or a damaged one, is not used: the preparation starts over with the same result.
+        let input = fixture.inputs[0].data
+        let filter = filters[1]
+        let plain = await MusicLibrary.preparePortableSnapshotPageByPage(
+            input, cloudSources: filter.sources, excludedSourceIDs: filter.excluded, assetStore: fixture.store,
+            maximumArtworkBytes: MusicLibrary.portableArtworkBudgetBytes, limits: .init(), pageSize: 3
+        )
+        let directory = root.appendingPathComponent("mismatch")
+        let stopped = await run(input, filter, pageSize: 3, limits: .init(),
+                                store: .init(directory: directory, exportIdentity: "export-a"), stopAtBoundary: 4)
+        guard case .stopped? = stopped.outcome else { return XCTFail("did not stop") }
+        let other = await run(input, filter, pageSize: 3, limits: .init(),
+                              store: .init(directory: directory, exportIdentity: "export-b"), stopAtBoundary: nil)
+        XCTAssertFalse(other.resumed, "another export's checkpoint is not used")
+        same(other.outcome, plain, "after an identity mismatch")
+        _ = await run(input, filter, pageSize: 3, limits: .init(),
+                      store: .init(directory: directory, exportIdentity: "export-a"), stopAtBoundary: 4)
+        let states = try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasPrefix("state-") }
+        for name in states {
+            let url = directory.appendingPathComponent(name)
+            var bytes = try Data(contentsOf: url)
+            bytes[bytes.count / 2] ^= 0xFF
+            try bytes.write(to: url)
+        }
+        let damaged = await run(input, filter, pageSize: 3, limits: .init(),
+                                store: .init(directory: directory, exportIdentity: "export-a"), stopAtBoundary: nil)
+        XCTAssertFalse(damaged.resumed, "a damaged checkpoint is not used")
+        same(damaged.outcome, plain, "after a damaged checkpoint")
+        XCTAssertEqual(Self.exportFiles().subtracting(filesBefore), [], "no temporary file is left")
+    }
+
     // MARK: - Comparing
 
     /// 以前的写法与一页一页的写法(各个分页大小)比;返回以前那份的结果。
@@ -432,6 +560,22 @@ final class PortableSnapshotPreparationStreamingTests: LibraryReleasedTwinTestCa
             expectedCloudLyricsNames: [keptName, legacyName]
         )
     }
+}
+
+/// 整理每问一次「停不停」数一下(在整理的线程上调)。
+private final class BoundaryCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+
+    /// 这一问是第几问(从 0 起)。
+    func next() -> Int {
+        lock.withLock {
+            defer { value += 1 }
+            return value
+        }
+    }
+
+    var count: Int { lock.withLock { value } }
 }
 
 /// 每解出一页记一笔(在整理的线程上调)。

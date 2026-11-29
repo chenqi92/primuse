@@ -47,8 +47,31 @@ public struct TopLevelJSONArrayReader: Sendable {
         Pages(data: data, arrayRange: arrayRange, maximumCount: max(1, maximumCount))
     }
 
+    /// 从上次停下的那一页之后接着读(DL7:自动上传的整理分几次后台做完,检查点记下 `Pages.position`)。
+    /// 位置不在这个数组里(不是同一份字节)时为 nil,调用方从头来。
+    public func pages(maximumCount: Int, resumingAt position: Pages.Position) -> Pages? {
+        var pages = Pages(data: data, arrayRange: arrayRange, maximumCount: max(1, maximumCount))
+        guard position.elementCount > 0 else {
+            return position.cursor == arrayRange.lowerBound + 1 ? pages : nil
+        }
+        guard position.cursor > arrayRange.lowerBound + 1, position.cursor <= arrayRange.upperBound - 1 else { return nil }
+        pages.resume(at: position)
+        return pages
+    }
+
     /// 一页是 `[` + 连续的若干个元素(原样,含元素之间的分隔)+ `]`,可以直接解码成数组。
     public struct Pages: Sendable {
+        /// 交完某一页之后停在哪:上一页最后一个元素之后的偏移与已经交出的元素个数。
+        public struct Position: Codable, Equatable, Sendable {
+            public let cursor: Int
+            public let elementCount: Int
+
+            public init(cursor: Int, elementCount: Int) {
+                self.cursor = cursor
+                self.elementCount = elementCount
+            }
+        }
+
         let data: Data
         let arrayRange: Range<Int>
         let maximumCount: Int
@@ -64,6 +87,15 @@ public struct TopLevelJSONArrayReader: Sendable {
             self.arrayRange = arrayRange
             self.maximumCount = maximumCount
             cursor = arrayRange.lowerBound + 1
+        }
+
+        /// 此刻停在哪(下一页从这里接着读)。
+        public var position: Position { Position(cursor: cursor, elementCount: elementCount) }
+
+        mutating func resume(at position: Position) {
+            cursor = position.cursor
+            elementCount = position.elementCount
+            started = true
         }
 
         /// 下一页;读完了为 nil。字节对不上时抛错(之前交出的页不作数,调用方整份放弃)。

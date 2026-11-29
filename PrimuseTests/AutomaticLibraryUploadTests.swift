@@ -9,36 +9,7 @@ import XCTest
 /// 被打断或传失败时留着整理好的那份、曲库没变时下一次不再整份导出。CloudKit 换成假的(模拟器上没有私有库),
 /// 记下每条存上去的记录;导出数一数调了几次。
 @MainActor
-final class AutomaticLibraryUploadTests: LibraryReleasedTwinTestCase {
-    private var defaultsSuites: [String] = []
-    private var credentialsChannelBefore: Any?
-    private var cloud: FakeUploadDatabase!
-
-    override func setUp() async throws {
-        try await super.setUp()
-        cloud = FakeUploadDatabase()
-        LibrarySnapshotSync.uploadDatabaseForTesting = cloud
-        useFreshBookkeeping()
-        LibrarySnapshotSync.automaticUploadEventsForTesting = []
-        // 凭据那一步读钥匙串、写另一条记录,与这里要看的无关:关掉那个通道(它关着时那一步直接算成功)。
-        credentialsChannelBefore = UserDefaults.standard.object(forKey: CloudSyncChannel.credentials.defaultsKey)
-        UserDefaults.standard.set(false, forKey: CloudSyncChannel.credentials.defaultsKey)
-    }
-
-    override func tearDown() async throws {
-        LibrarySnapshotSync.uploadDatabaseForTesting = nil
-        LibrarySnapshotSync.automaticUploadDefaultsForTesting = nil
-        LibrarySnapshotSync.automaticUploadEventsForTesting = nil
-        PortableSnapshotPreparationTesting.pageDidDecode = nil
-        for suite in defaultsSuites { UserDefaults.standard.removePersistentDomain(forName: suite) }
-        if let credentialsChannelBefore {
-            UserDefaults.standard.set(credentialsChannelBefore, forKey: CloudSyncChannel.credentials.defaultsKey)
-        } else {
-            UserDefaults.standard.removeObject(forKey: CloudSyncChannel.credentials.defaultsKey)
-        }
-        try await super.tearDown()
-    }
-
+final class AutomaticLibraryUploadTests: AutomaticLibraryUploadTestCase {
     // MARK: - Success, nothing owed, a changed library (every switch off: the shipped path)
 
     /// 模型装着(开关全关时就是这样):传成功之后记下传过的样子、不留东西;曲库没变时下一次什么都不做(一行「没变」);
@@ -94,14 +65,15 @@ final class AutomaticLibraryUploadTests: LibraryReleasedTwinTestCase {
         XCTAssertFalse(failed)
         XCTAssertEqual(events(), ["started: export", "failed: transfer"])
         XCTAssertTrue(sync.base.hasPendingAutomaticUpload(), "a failure never records the upload")
-        let manifest = try XCTUnwrap(sync.base.keptUploadManifest(), "the prepared snapshot is kept")
-        let notBefore = try XCTUnwrap(manifest.retryNotBefore)
+        XCTAssertNotNil(sync.base.keptUploadManifest(), "the prepared snapshot is kept")
+        let notBefore = try XCTUnwrap(
+            LibrarySnapshotSync.automaticUploadDefaultsForTesting?.object(forKey: LibrarySnapshotSync.automaticUploadRetryNotBeforeKey) as? Date
+        )
         XCTAssertEqual(notBefore.timeIntervalSince(now), AutomaticLibraryUploadPolicy.retryInterval, accuracy: 30)
-        XCTAssertFalse(manifest.retryIsOwed)
 
         // Right away: the server said no, so the interval applies (no export either).
         _ = await sync.uploadAutomaticallyIfNeeded(now: now, trigger: "test")
-        XCTAssertEqual(events().last, "skipped: kept payload retry later")
+        XCTAssertEqual(events().last, "skipped: kept stage retry later")
 
         cloud.saveBehaviour = .succeed
         let retried = await sync.uploadAutomaticallyIfNeeded(now: notBefore.addingTimeInterval(1), trigger: "test")
@@ -180,7 +152,8 @@ final class AutomaticLibraryUploadTests: LibraryReleasedTwinTestCase {
         let cancelled = await sync.uploadAutomaticallyIfNeeded(now: later, trigger: "test")
         XCTAssertFalse(cancelled)
         XCTAssertEqual(Array(events().suffix(2)), ["started: export", "cancelled: transfer"])
-        XCTAssertEqual(sync.base.keptUploadManifest()?.retryIsOwed, true, "the kept snapshot is owed at the next opportunity")
+        XCTAssertTrue(sync.base.hasMatchingKeptStage(), "the snapshot prepared in that attempt is kept")
+        XCTAssertTrue(sync.shouldAttemptAutomaticUpload(now: later), "and resumed at the next opportunity")
         XCTAssertEqual(sync.exports, 2)
 
         cloud.saveBehaviour = .succeed
@@ -295,193 +268,5 @@ final class AutomaticLibraryUploadTests: LibraryReleasedTwinTestCase {
         coordinator.sceneWillSettleInBackground(syncEnabled: true, isPlaybackActive: false)
         XCTAssertEqual(fake.begun, 4)
         try await waitUntil("returned after the settle grace") { fake.ended == 4 }
-    }
-
-    // MARK: - Helpers
-
-    /// 自动上传的记账写进一份新的设置(像从没传过)。
-    private func useFreshBookkeeping() {
-        let suite = "dl6-\(UUID().uuidString)"
-        defaultsSuites.append(suite)
-        LibrarySnapshotSync.automaticUploadDefaultsForTesting = UserDefaults(suiteName: suite)
-    }
-
-    private func events() -> [String] {
-        LibrarySnapshotSync.automaticUploadEventsForTesting ?? []
-    }
-
-    /// 源清单(A 可同步;B 停用,也可同步)、落盘的不带歌快照、接上导出的 `LibrarySnapshotSync`。
-    private func prepareSync(for library: MusicLibrary, storage: URL) async throws -> CountingSync {
-        try writeSources(in: storage)
-        await assertShadowMatches(library, "fixture")
-        library.markPortableSnapshotDirtyForTesting()
-        guard case .success = await library.persistNowAndWait() else { throw XCTSkip("the fixture did not persist") }
-        XCTAssertTrue(MusicLibrary.snapshotKeepsSongsSeparately(
-            try Data(contentsOf: storage.appendingPathComponent("library-cache.json"))
-        ), "the upload goes through the export")
-        return CountingSync(directory: storage, library: library)
-    }
-
-    private func writeSources(in storage: URL) throws {
-        let sources = [
-            MusicSource(id: Self.sourceA, name: "A", type: .navidrome),
-            MusicSource(id: Self.sourceB, name: "B", type: .navidrome),
-        ]
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        try encoder.encode(sources).write(to: storage.appendingPathComponent("sources.json"), options: .atomic)
-    }
-
-    /// 这个库此刻导出、为 iCloud 整理出的字节(与上传那条路同一组参数)。
-    private func expectedPayload(of library: MusicLibrary, storage: URL) async throws -> Data {
-        guard case .snapshot(let export) = await library.portableSnapshotIncludingSongs(byteLimit: 64 << 20) else {
-            throw XCTSkip("the library did not export")
-        }
-        let sources = LibrarySnapshotSync(storageDirectoryURL: storage).cloudSnapshotSources()
-        let prepared = await MusicLibrary.preparePortableSnapshotDataIncludingArtworkAssets(export, cloudSources: sources)
-        return try XCTUnwrap(prepared?.data)
-    }
-
-    /// 解出来比:`deletedSongIdentities` 的先后随集合实例(20g),排一下序。
-    private static func comparable(_ payload: Data) throws -> NSDictionary {
-        var object = try XCTUnwrap(try JSONSerialization.jsonObject(with: payload) as? [String: Any])
-        if let identities = object["deletedSongIdentities"] as? [String] { object["deletedSongIdentities"] = identities.sorted() }
-        return object as NSDictionary
-    }
-
-    private func waitUntil(_ what: String, _ condition: @escaping @MainActor () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(15)
-        while !condition() {
-            guard ContinuousClock.now < deadline else { return XCTFail("timed out: \(what)") }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-    }
-}
-
-/// 一个接上导出的 `LibrarySnapshotSync`,数着导出调了几次。
-@MainActor
-private final class CountingSync {
-    let base: LibrarySnapshotSync
-    private let counter = OSAllocatedUnfairLock(initialState: 0)
-    var exports: Int { counter.withLock { $0 } }
-
-    init(directory: URL, library: MusicLibrary) {
-        base = LibrarySnapshotSync(storageDirectoryURL: directory)
-        let counter = counter
-        base.setFullLibrarySnapshotExporter { [weak library] limit in
-            counter.withLock { $0 += 1 }
-            return await library?.portableSnapshotIncludingSongs(byteLimit: limit) ?? .unavailable
-        }
-    }
-
-    func shouldAttemptAutomaticUpload(now: Date) -> Bool { base.shouldAttemptAutomaticUpload(now: now) }
-
-    func uploadAutomaticallyIfNeeded(now: Date = Date(), trigger: String) async -> Bool {
-        await base.uploadAutomaticallyIfNeeded(now: now, trigger: trigger)
-    }
-}
-
-/// 假的私有库:记下存上去的记录和整库快照的字节;可以让存失败、或者停在半路等测试放行。
-private final class FakeUploadDatabase: LibrarySnapshotUploadDatabase, @unchecked Sendable {
-    enum SaveBehaviour {
-        case succeed
-        case fail(Error)
-        case suspend
-    }
-
-    private let lock = NSLock()
-    private var records: [String: CKRecord] = [:]
-    private var _saveBehaviour: SaveBehaviour = .succeed
-    private var _savedRecordNames: [String] = []
-    private var _uploadedPayloads: [Data] = []
-    private var _suspendedSaves = 0
-    private var suspended: CheckedContinuation<Void, Never>?
-
-    var saveBehaviour: SaveBehaviour {
-        get { lock.withLock { _saveBehaviour } }
-        set { lock.withLock { _saveBehaviour = newValue } }
-    }
-    var savedRecordNames: [String] { lock.withLock { _savedRecordNames } }
-    var uploadedPayloads: [Data] { lock.withLock { _uploadedPayloads } }
-    var suspendedSaves: Int { lock.withLock { _suspendedSaves } }
-
-    func resumeSuspendedSave() {
-        let continuation = lock.withLock { () -> CheckedContinuation<Void, Never>? in
-            defer { suspended = nil }
-            return suspended
-        }
-        continuation?.resume()
-    }
-
-    func fetchUploadRecord(_ recordID: CKRecord.ID) async throws -> CKRecord {
-        guard let record = lock.withLock({ records[recordID.recordName] }) else { throw CKError(.unknownItem) }
-        return record
-    }
-
-    func saveUploadRecord(
-        _ record: CKRecord, savePolicy: CKModifyRecordsOperation.RecordSavePolicy
-    ) async throws -> Result<CKRecord, Error>? {
-        if case .suspend = saveBehaviour {
-            await withCheckedContinuation { continuation in
-                lock.withLock {
-                    suspended = continuation
-                    _suspendedSaves += 1
-                }
-            }
-        }
-        if case .fail(let error) = saveBehaviour { return .failure(error) }
-        // 附件的文件只在这次保存期间保证在(暂存的那份传完就删):这里当场读。
-        let payload = (record["libraryGz"] as? Data).flatMap { LibrarySnapshotSync.gunzip($0) }
-            ?? (record["library"] as? CKAsset)?.fileURL.flatMap { try? Data(contentsOf: $0) }
-        lock.withLock {
-            records[record.recordID.recordName] = record
-            _savedRecordNames.append(record.recordID.recordName)
-            if let payload { _uploadedPayloads.append(payload) }
-        }
-        return .success(record)
-    }
-
-    func deleteUploadRecord(_ recordID: CKRecord.ID) async throws {
-        lock.withLock { _ = records.removeValue(forKey: recordID.recordName) }
-    }
-}
-
-/// 协调者的假环境:有没有要传的、上传停在半路等测试放行、取消的理由、要来 / 还回去的后台时间。
-@MainActor
-private final class FakeUploadEnvironment {
-    var owed = true
-    var skipped: [String] = []
-    var cancelReasons: [String] = []
-    var uploadsStarted = 0
-    var begun = 0
-    var ended = 0
-    private var expiry: (@MainActor () -> Void)?
-    private var running: CheckedContinuation<Void, Never>?
-
-    var environment: LifecycleSnapshotUploadCoordinator.Environment {
-        LifecycleSnapshotUploadCoordinator.Environment(
-            isUploadOwed: { [unowned self] in owed },
-            noteSkipped: { [unowned self] trigger in skipped.append(trigger) },
-            upload: { [unowned self] _ in
-                uploadsStarted += 1
-                await withCheckedContinuation { running = $0 }
-            },
-            cancelUpload: { [unowned self] reason in cancelReasons.append(reason) },
-            beginBackgroundTime: { [unowned self] onExpiry in
-                begun += 1
-                expiry = onExpiry
-                return LifecycleSnapshotUploadCoordinator.BackgroundTime { [unowned self] in ended += 1 }
-            },
-            settleGrace: .milliseconds(40)
-        )
-    }
-
-    func finishUpload() {
-        running?.resume()
-        running = nil
-    }
-
-    func expire() {
-        expiry?()
     }
 }

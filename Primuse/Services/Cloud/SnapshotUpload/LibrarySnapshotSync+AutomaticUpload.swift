@@ -1,11 +1,31 @@
 import Foundation
 import PrimuseKit
 
+/// 这一次自动上传在后台时间里还剩多少(DL7)。协调者开始上传时按系统说的剩余后台时间定下截止时刻;前台、macOS、要不到后台
+/// 时间、系统空闲处理任务时不限(nil),与以前一样一路做完。
+struct AutomaticUploadBudget: Sendable {
+    /// 还剩多少毫秒;nil:不限。
+    let leftMilliseconds: @Sendable () -> Int?
+
+    static let unlimited = AutomaticUploadBudget { nil }
+
+    /// 截止时刻 = 现在 + `remaining` − `AutomaticUploadTimeBudget.expiryReserve`。
+    static func until(remaining: TimeInterval, clock: ContinuousClock = ContinuousClock()) -> AutomaticUploadBudget {
+        let deadline = clock.now + .milliseconds(Int((remaining - AutomaticUploadTimeBudget.expiryReserve) * 1_000))
+        return AutomaticUploadBudget { max(0, Int((deadline - clock.now) / .milliseconds(1))) }
+    }
+
+    var description: String {
+        leftMilliseconds().map { "\($0 / 1_000).\(($0 % 1_000) / 100)s" } ?? "unlimited"
+    }
+}
+
 /// 正在做的那次自动整库上传(进程内,`LibrarySnapshotSync.automaticAttempt`)。
 struct AutomaticLibraryUploadAttempt: Sendable {
-    /// 谁发起的(场景切换、读完标签……);nil:此刻没有自动上传在做。
+    /// 谁发起的(场景切换、读完标签、系统空闲任务……);nil:此刻没有自动上传在做。
     var trigger: String?
-    var usesKeptPayload = false
+    /// 从留着的哪一段接着做(DL7);nil:新的导出。
+    var startStage: AutomaticLibraryUploadPolicy.KeptStage?
     var stage: AutomaticLibraryUploadPolicy.Stage?
     /// 回到前台、后台时间到期:为什么取消的(写进结束的那一行)。
     var cancelReason: String?
@@ -13,18 +33,43 @@ struct AutomaticLibraryUploadAttempt: Sendable {
     var songCount = 0
     /// 「传着,不取消」那一行记过了(`.inactive` 与 `.active` 各叫一次取消,只记一行)。
     var continuationNoted = false
+    /// 后台时间还剩多少(DL7)。
+    var budget = AutomaticUploadBudget.unlimited
+    /// 这一次存下了至少一段(导出、检查点前进、快照、交给系统)。
+    var progress = false
+    /// 这一次丢掉了不再匹配的旧段(旧导出、旧检查点、旧快照,DL8)。
+    var discardedKeptWork = false
+    /// 这一次已经整理出完整快照(或本就拿着快照进入传输,DL8)。
+    var reachedSnapshot = false
+    /// 时间不够、主动还回去的理由(结束的那一行用)。
+    var gaveBack: String?
+    /// 本机曲库记录交给了系统的长时操作,这一次不等结果就结束。
+    var handedOver = false
+    /// 显式上传(设置里的「立即同步」、发到 Apple TV)加入了这一次:不看后台时间、不提前结束,用户等着真结果。
+    var joinedByExplicit = false
+    /// 此刻只是在等系统那边的长时操作答(App 醒着也帮不上忙)。
+    var waitingForTheSystem = false
+
+    var usesKeptPayload: Bool { startStage.map { $0.nextStage == .transfer } ?? false }
+
+    /// 结束的那一行里「从哪儿做起」。
+    var from: String {
+        switch startStage {
+        case nil: return "export"
+        case .export?: return "kept export"
+        case .preparation?: return "preparation checkpoint"
+        case .snapshot?: return "kept"
+        case .transferInSystem?: return "transfer in the system"
+        case .deviceRecordSaved?: return "saved device record"
+        }
+    }
 }
 
-// MARK: - Automatic upload: decision, attempt, one line per end (DL6)
+// MARK: - Automatic upload: decision, attempt, one line per end (DL6–DL8)
 
-/// 真机第 7 轮:整库快照导出之后进程 0.6 秒就挂起了,之后既没有「传成功」也没有「传失败」—— 回到前台时 `.inactive` 取消了
-/// 正在整理的那次,取消的那条路不记日志;下一次要等一小时再整份导出。现在:要不要传、传哪一份由
-/// `AutomaticLibraryUploadPolicy` 定(留着的那份、被打断的欠一次、服务器失败按间隔等),每一种结束都记一行
-/// `☁️ automatic library upload …`,只在服务器确认之后记「传过的样子」。
 extension LibrarySnapshotSync {
     #if DEBUG
-    /// 测试:设成空数组之后按先后记下自动上传的每一步(`skipped: …`、`started: kept|export`、`done: …`、
-    /// `cancelled: <段>`、`failed: <段>`、`continues: transfer`);nil 时不记。
+    /// 测试:设成空数组之后按先后记下自动上传的每一步;nil 时不记。
     nonisolated(unsafe) static var automaticUploadEventsForTesting: [String]?
     #endif
 
@@ -36,29 +81,43 @@ extension LibrarySnapshotSync {
         #endif
     }
 
-    /// 决定要用的盘上事实,外加留着的那份的清单。
+    /// 决定要用的盘上事实。
     struct AutomaticUploadFacts {
+        var fingerprint: AutomaticUploadFingerprint?
         var state: AutomaticLibraryUploadPolicy.State
-        var manifest: KeptLibraryUploadManifest?
+        var stages: KeptUploadStages
     }
 
-    func automaticUploadFacts() -> AutomaticUploadFacts {
+    func automaticUploadFacts(forBackgroundGrant: Bool = false) -> AutomaticUploadFacts {
         let defaults = automaticUploadDefaults
         let current = automaticUploadFingerprint()
-        let manifest = keptUploadManifest()
-        let keyMatches = current.map { manifest?.key == keptUploadKey(for: $0) } ?? false
+        let stages = keptUploadStages(fingerprint: current)
+        let infeasibleReason: String?
+        if forBackgroundGrant {
+            switch automaticUploadTimings.backgroundFeasibility(
+                hasKeptExport: stages.export != nil,
+                hasPreparedSnapshot: stages.snapshot != nil
+            ) {
+            case .feasible: infeasibleReason = nil
+            case .infeasible(let reason): infeasibleReason = reason
+            }
+        } else {
+            infeasibleReason = nil
+        }
         return AutomaticUploadFacts(
+            fingerprint: current,
             state: AutomaticLibraryUploadPolicy.State(
-                // 没有本地快照文件时没有可传的(与以前的 `hasPendingAutomaticUpload` 相同)。
                 matchesLastUpload: current == nil || lastUploadedFingerprint() == current,
-                hasMatchingKeptPayload: keyMatches,
-                keptPayloadRetryIsOwed: keyMatches && manifest?.retryIsOwed == true,
-                keptPayloadRetryNotBefore: keyMatches ? manifest?.retryNotBefore : nil,
+                keptStage: stages.newest,
+                retryNotBefore: defaults.object(forKey: Self.automaticUploadRetryNotBeforeKey) as? Date,
                 lastExportStartedAt: defaults.object(forKey: Self.automaticUploadLastAttemptKey) as? Date,
-                exportRetryIsOwed: defaults.bool(forKey: Self.automaticUploadExportRetryOwedKey),
-                readingProgressPending: defaults.bool(forKey: Self.readingProgressPendingKey)
+                attemptsWithoutProgress: automaticUploadAttemptsWithoutProgress,
+                consecutiveRestarts: defaults.integer(forKey: Self.automaticUploadConsecutiveRestartsKey),
+                lastRestartAt: defaults.object(forKey: Self.automaticUploadLastRestartAtKey) as? Date,
+                readingProgressPending: defaults.bool(forKey: Self.readingProgressPendingKey),
+                backgroundInfeasibleReason: infeasibleReason
             ),
-            manifest: manifest
+            stages: stages
         )
     }
 
@@ -66,38 +125,64 @@ extension LibrarySnapshotSync {
         !automaticUploadFacts().state.matchesLastUpload
     }
 
-    /// Automatic lifecycle retries are intentionally rate-limited. A CloudKit
-    /// outage must not make every foreground/background transition rebuild and
-    /// recompress the complete library. Explicit user-triggered uploads still
-    /// call `uploadNowResult()` directly and bypass this cadence.
-    /// DL6:被打断的那一次(回到前台、后台时间到期)欠着、下一个时机就做;曲库没变时传留着的那份,不再整份导出。
-    func shouldAttemptAutomaticUpload(now: Date = Date()) -> Bool {
-        switch AutomaticLibraryUploadPolicy.decide(automaticUploadFacts().state, now: now) {
-        case .uploadKeptPayload, .export: return true
-        case .nothingOwed, .waitForExport, .waitForKeptPayloadRetry: return false
+    /// Automatic lifecycle retries are intentionally rate-limited.
+    /// `forBackgroundGrant`:普通场景退后台(二十几秒一段)时传 true,超大曲库在那里做不完就跳过并记一行原因。
+    func shouldAttemptAutomaticUpload(now: Date = Date(), forBackgroundGrant: Bool = false) -> Bool {
+        let facts = automaticUploadFacts(forBackgroundGrant: forBackgroundGrant)
+        switch AutomaticLibraryUploadPolicy.decide(facts.state, now: now) {
+        case .resume, .export:
+            return true
+        case .infeasibleInBackground(let reason):
+            noteAutomaticUploadInfeasibleOnce(reason: reason, fingerprint: facts.fingerprint, trigger: "background")
+            return false
+        case .nothingOwed, .waitForExport, .waitForRetry:
+            return false
         }
     }
 
-    /// 此刻有一次自动上传在做(还没结束)。再退到后台时为它要后台时间。
+    /// 留着一段对得上的(进后台时不用再等 8 秒,场景收尾跑完就接着做)。
+    func hasMatchingKeptStage() -> Bool {
+        automaticUploadFacts().stages.newest != nil
+    }
+
+    /// 此刻有一次自动上传在做(还没结束)。
     var hasAutomaticUploadInFlight: Bool {
         automaticAttempt.withLock { $0.trigger != nil }
     }
 
-    /// 这台设备刚读完一批标签(一次扫描或一轮补读收尾)。同账号的别的 iPhone / iPad /
-    /// Mac 会拿这份结果省掉自己读文件,所以下一次成功上传之前,自动上传的间隔从一小时
-    /// 缩到十五分钟。
+    /// 此刻有一次自动上传在做、而且要 App 醒着(再退到后台时为它要后台时间)。只在等系统那边长时操作的不算(DL7)。
+    var hasAutomaticUploadNeedingBackgroundTime: Bool {
+        automaticAttempt.withLock { $0.trigger != nil && !$0.waitingForTheSystem }
+    }
+
     func noteLibraryReadingProgress() {
         automaticUploadDefaults.set(true, forKey: Self.readingProgressPendingKey)
     }
 
-    /// 场景收尾什么都不排时记一行为什么(以前这里不说话,真机日志看不出是没变、没到点还是没排上)。
+    /// 场景收尾什么都不排时记一行为什么。
     func noteAutomaticUploadSkipped(trigger: String, now: Date = Date()) {
-        let facts = automaticUploadFacts()
-        noteAutomaticUploadSkipped(AutomaticLibraryUploadPolicy.decide(facts.state, now: now), trigger: trigger, now: now)
+        let facts = automaticUploadFacts(forBackgroundGrant: trigger == "background")
+        noteAutomaticUploadSkipped(
+            AutomaticLibraryUploadPolicy.decide(facts.state, now: now),
+            fingerprint: facts.fingerprint, trigger: trigger, now: now
+        )
+    }
+
+    private func noteAutomaticUploadInfeasibleOnce(
+        reason: String, fingerprint: AutomaticUploadFingerprint?, trigger: String
+    ) {
+        let token = "\(fingerprint?.songStoreRevision ?? -1)|\(reason)"
+        guard automaticUploadDefaults.string(forKey: Self.automaticUploadInfeasibleLoggedKey) != token else { return }
+        automaticUploadDefaults.set(token, forKey: Self.automaticUploadInfeasibleLoggedKey)
+        noteAutomaticUpload(
+            "skipped: not attempted in background — \(reason) trigger=\(trigger)",
+            event: "skipped: background infeasible"
+        )
     }
 
     private func noteAutomaticUploadSkipped(
-        _ decision: AutomaticLibraryUploadPolicy.Decision, trigger: String, now: Date
+        _ decision: AutomaticLibraryUploadPolicy.Decision,
+        fingerprint: AutomaticUploadFingerprint?, trigger: String, now: Date
     ) {
         switch decision {
         case .nothingOwed:
@@ -110,61 +195,63 @@ extension LibrarySnapshotSync {
                     + " trigger=\(trigger)",
                 event: "skipped: export cadence"
             )
-        case .waitForKeptPayloadRetry(let until):
+        case .waitForRetry(let until):
             noteAutomaticUpload(
-                "skipped: the kept snapshot is sent again in \(Self.minutes(until.timeIntervalSince(now))) min"
-                    + " (the last transfer failed) trigger=\(trigger)",
-                event: "skipped: kept payload retry later"
+                "skipped: the kept stage is resumed in \(Self.minutes(until.timeIntervalSince(now))) min"
+                    + " (cooldown after server failure, two attempts without progress, or two restarts) trigger=\(trigger)",
+                event: "skipped: kept stage retry later"
             )
-        case .uploadKeptPayload, .export:
+        case .infeasibleInBackground(let reason):
+            noteAutomaticUploadInfeasibleOnce(reason: reason, fingerprint: fingerprint, trigger: trigger)
+        case .resume, .export:
             break
         }
     }
 
-    /// 自动上传的入口(场景切换、读完标签)。要不要传、传哪一份、结束之后记什么,见类型说明。
+    /// 自动上传的入口(场景切换、读完标签、系统空闲任务、传输在系统那边结束)。
     @discardableResult
-    func uploadAutomaticallyIfNeeded(now: Date = Date(), trigger: String = "lifecycle") async -> Bool {
-        // 先占住「正在做」再看盘上的事实:另一个时机的自动上传正在做(场景切换和读完标签同时到,或者上一次还在传)时
-        // 什么都不动 —— 它可能正拿留着的那份当附件在传 —— 等它做完,结束的那一行由它记。
+    func uploadAutomaticallyIfNeeded(
+        now: Date = Date(), trigger: String = "lifecycle", budget: AutomaticUploadBudget = .unlimited
+    ) async -> Bool {
         let began = automaticAttempt.withLock { attempt -> Bool in
             guard attempt.trigger == nil else { return false }
-            attempt = AutomaticLibraryUploadAttempt(trigger: trigger)
+            attempt = AutomaticLibraryUploadAttempt(trigger: trigger, budget: budget)
             return true
         }
         guard began else {
             noteAutomaticUpload("joined: one is already in progress trigger=\(trigger)", event: "joined")
-            // 等它做完(再退到后台时要来的后台时间撑的就是它);不另起一次。
-            while hasAutomaticUploadInFlight, !Task.isCancelled {
+            while hasAutomaticUploadNeedingBackgroundTime, !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
             }
             return false
         }
-        let facts = automaticUploadFacts()
+        let isFiniteBackgroundGrant = trigger == "background" && budget.leftMilliseconds() != nil
+        let facts = automaticUploadFacts(forBackgroundGrant: isFiniteBackgroundGrant)
         let decision = AutomaticLibraryUploadPolicy.decide(facts.state, now: now)
-        let usesKeptPayload: Bool
+        let discardedStale = discardStaleKeptStages(
+            facts.stages, reason: facts.state.matchesLastUpload ? "the library matches the last upload" : "the library changed"
+        )
+        if discardedStale {
+            automaticAttempt.withLock { $0.discardedKeptWork = true }
+        }
+        let cooldownServed = facts.state.retryNotBefore.map { now >= $0 } ?? false
         let isOwedRetry: Bool
         switch decision {
-        case .uploadKeptPayload(let owed):
-            usesKeptPayload = true
+        case .resume(let stage, let owed):
             isOwedRetry = owed
-            updateKeptManifest { $0.retryIsOwed = false }
+            automaticAttempt.withLock { $0.startStage = stage }
         case .export(let owed):
-            usesKeptPayload = false
             isOwedRetry = owed
-            // 留着的那份是曲库别的样子时的:不用了。
-            if facts.manifest != nil { removeKeptPayload() }
             automaticUploadDefaults.set(now, forKey: Self.automaticUploadLastAttemptKey)
-            automaticUploadDefaults.removeObject(forKey: Self.automaticUploadExportRetryOwedKey)
-        case .nothingOwed, .waitForExport, .waitForKeptPayloadRetry:
-            if case .nothingOwed = decision, facts.manifest != nil { removeKeptPayload() }
+        case .nothingOwed, .waitForExport, .waitForRetry, .infeasibleInBackground:
             automaticAttempt.withLock { $0 = AutomaticLibraryUploadAttempt() }
-            noteAutomaticUploadSkipped(decision, trigger: trigger, now: now)
+            noteAutomaticUploadSkipped(decision, fingerprint: facts.fingerprint, trigger: trigger, now: now)
             return false
         }
-        automaticAttempt.withLock { $0.usesKeptPayload = usesKeptPayload }
-        let payload = usesKeptPayload ? "kept" : "export"
+        let from = automaticAttempt.withLock { $0.from }
         noteAutomaticUpload(
-            "started trigger=\(trigger) payload=\(payload)\(isOwedRetry ? " retry=owed" : "")", event: "started: \(payload)"
+            "started trigger=\(trigger) from=\(from)\(isOwedRetry ? " retry=owed" : "") timeLeft=\(budget.description)",
+            event: "started: \(from)"
         )
         let started = ContinuousClock.now
         let result = await uploadNowResult(owner: .automatic)
@@ -175,68 +262,120 @@ extension LibrarySnapshotSync {
         let end: AutomaticLibraryUploadPolicy.End
         switch result {
         case .success: end = .succeeded
-        case .failure(.cancelled): end = .cancelled(stage: attempt.stage)
-        case .failure: end = .failed(stage: attempt.stage)
+        case .failure(.cancelled) where attempt.handedOver: end = .handedOver
+        case .failure(.cancelled): end = .stopped(stage: attempt.stage, progress: attempt.progress)
+        case .failure:
+            end = .failed(stage: attempt.stage, keepsStages: attempt.stage == .transfer)
         }
-        let manifest = keptUploadManifest()
+        let restarted = (attempt.discardedKeptWork || attempt.startStage == nil)
+            && !attempt.reachedSnapshot && end != .succeeded && end != .handedOver
+        let after = automaticUploadFacts()
         let bookkeeping = AutomaticLibraryUploadPolicy.bookkeeping(
-            after: end, wasOwedRetry: isOwedRetry, hasKeptPayload: manifest != nil,
-            interval: facts.state.interval, now: Date()
+            after: end,
+            attemptsWithoutProgress: facts.state.attemptsWithoutProgress,
+            consecutiveRestarts: facts.state.consecutiveRestarts,
+            lastRestartAt: facts.state.lastRestartAt,
+            restarted: restarted,
+            cooldownServed: cooldownServed,
+            hasKeptStage: after.stages.newest != nil,
+            interval: facts.state.interval,
+            now: now
         )
-        if bookkeeping.exportRetryIsOwed {
-            automaticUploadDefaults.set(true, forKey: Self.automaticUploadExportRetryOwedKey)
-        }
-        if manifest != nil, !bookkeeping.recordsUpload {
-            updateKeptManifest {
-                $0.retryIsOwed = bookkeeping.keptPayloadRetryIsOwed
-                $0.retryNotBefore = bookkeeping.keptPayloadRetryNotBefore
-            }
+        applyAutomaticUploadBookkeeping(bookkeeping)
+        if trigger == "background-processing", attempt.reachedSnapshot || end == .handedOver || end == .succeeded {
+            noteAutomaticUpload(
+                "prepared in idle background processing task stage=\(after.stages.newest?.rawValue ?? "done")",
+                event: "prepared: idle task"
+            )
         }
         noteAutomaticUploadEnd(
-            end, result: result, attempt: attempt, bookkeeping: bookkeeping, interval: facts.state.interval,
+            end, result: result, attempt: attempt, bookkeeping: bookkeeping,
+            restarted: restarted, now: now, interval: facts.state.interval,
             elapsed: ContinuousClock.now - started
         )
         if case .success = result { return true }
         return false
     }
 
-    /// 结束的那一行:做成了(多少首、多少字节、多久)、被打断了(为什么、停在哪一段、下一次什么时候)、没做成(哪一段、原因码)。
+    /// 结束之后的记账写进本机设置(「传过的样子」在服务器确认时已经记了)。
+    func applyAutomaticUploadBookkeeping(_ bookkeeping: AutomaticLibraryUploadPolicy.Bookkeeping) {
+        let defaults = automaticUploadDefaults
+        defaults.removeObject(forKey: Self.automaticUploadExportRetryOwedKey)
+        defaults.set(bookkeeping.attemptsWithoutProgress, forKey: Self.automaticUploadAttemptsWithoutProgressKey)
+        defaults.set(bookkeeping.consecutiveRestarts, forKey: Self.automaticUploadConsecutiveRestartsKey)
+        if let lastRestartAt = bookkeeping.lastRestartAt {
+            defaults.set(lastRestartAt, forKey: Self.automaticUploadLastRestartAtKey)
+        } else {
+            defaults.removeObject(forKey: Self.automaticUploadLastRestartAtKey)
+        }
+        if let notBefore = bookkeeping.retryNotBefore {
+            defaults.set(notBefore, forKey: Self.automaticUploadRetryNotBeforeKey)
+        } else {
+            defaults.removeObject(forKey: Self.automaticUploadRetryNotBeforeKey)
+        }
+        if bookkeeping.discardsKeptStages { removeKeptExportAndPreparation() }
+    }
+
+    /// 连着几次没有进展(DL6 留下的「欠着一次导出」算一次)。
+    var automaticUploadAttemptsWithoutProgress: Int {
+        let defaults = automaticUploadDefaults
+        if defaults.object(forKey: Self.automaticUploadAttemptsWithoutProgressKey) == nil {
+            return defaults.bool(forKey: Self.automaticUploadExportRetryOwedKey) ? 1 : 0
+        }
+        return defaults.integer(forKey: Self.automaticUploadAttemptsWithoutProgressKey)
+    }
+
     private func noteAutomaticUploadEnd(
         _ end: AutomaticLibraryUploadPolicy.End, result: Result<Void, AppleTVTransferFailure>,
         attempt: AutomaticLibraryUploadAttempt, bookkeeping: AutomaticLibraryUploadPolicy.Bookkeeping,
-        interval: TimeInterval, elapsed: Duration
+        restarted: Bool, now: Date, interval: TimeInterval, elapsed: Duration
     ) {
         let trigger = attempt.trigger ?? "?"
-        let payload = attempt.usesKeptPayload ? "kept" : "export"
+        let from = attempt.from
         let ms = Int(elapsed / .milliseconds(1))
         let stage = attempt.stage?.rawValue ?? "waiting"
+        let restartNote = restarted ? "; restart=\(bookkeeping.consecutiveRestarts)" : ""
         let next: String
-        if bookkeeping.keptPayloadRetryIsOwed {
-            next = "retry owed at the next opportunity with the kept snapshot"
-        } else if bookkeeping.exportRetryIsOwed {
+        if let notBefore = bookkeeping.retryNotBefore {
+            let reason = bookkeeping.consecutiveRestarts >= 2 ? " (cooldown after two restarts)" : ""
+            next = "the kept stage is resumed in \(Self.minutes(notBefore.timeIntervalSince(now))) min\(reason)"
+        } else if hasMatchingKeptStage() {
+            next = bookkeeping.attemptsWithoutProgress == 1
+                ? "retry owed at the next opportunity (the kept stage)" : "continues at the next opportunity"
+        } else if bookkeeping.attemptsWithoutProgress == 1 {
             next = "retry owed at the next opportunity (a new export)"
-        } else if let notBefore = bookkeeping.keptPayloadRetryNotBefore {
-            next = "the kept snapshot is sent again in \(Self.minutes(notBefore.timeIntervalSinceNow)) min"
         } else {
             let last = automaticUploadDefaults.object(forKey: Self.automaticUploadLastAttemptKey) as? Date
-            let wait = last.map { $0.addingTimeInterval(interval).timeIntervalSinceNow } ?? 0
+            let wait = last.map { $0.addingTimeInterval(interval).timeIntervalSince(now) } ?? 0
             next = "the next export in \(Self.minutes(max(0, wait))) min"
         }
         switch (end, result) {
         case (.succeeded, _):
             noteAutomaticUpload(
-                "done trigger=\(trigger) payload=\(payload) songs=\(attempt.songCount) bytes=\(attempt.payloadBytes) ms=\(ms)",
-                event: "done: \(payload)"
+                "done trigger=\(trigger) from=\(from) songs=\(attempt.songCount) bytes=\(attempt.payloadBytes) ms=\(ms)",
+                event: "done: \(from)"
             )
-        case (.cancelled, _):
+        case (.handedOver, _):
             noteAutomaticUpload(
-                "cancelled: \(attempt.cancelReason ?? "the system cancelled it") stage=\(stage) trigger=\(trigger)"
-                    + " payload=\(payload) ms=\(ms); \(next)",
+                "gave back background time: the transfer continues in the system (\(attempt.gaveBack ?? "not waiting"))"
+                    + " stage=transfer trigger=\(trigger) from=\(from) ms=\(ms); re-attached at the next launch or return",
+                event: "gave back: transfer"
+            )
+        case (.stopped(_, let progress), _) where attempt.gaveBack != nil:
+            noteAutomaticUpload(
+                "gave back background time: \(attempt.gaveBack ?? "") stage=\(stage) trigger=\(trigger) from=\(from) ms=\(ms);"
+                    + " \(progress ? "progress saved" : "nothing saved")\(restartNote); \(next)",
+                event: "gave back: \(stage)"
+            )
+        case (.stopped(_, let progress), _):
+            noteAutomaticUpload(
+                "cancelled: \(attempt.cancelReason ?? "the system cancelled it") stage=\(stage) trigger=\(trigger) from=\(from)"
+                    + " ms=\(ms); \(progress ? "progress saved" : "nothing saved")\(restartNote); \(next)",
                 event: "cancelled: \(stage)"
             )
         case (.failed, .failure(let failure)):
             noteAutomaticUpload(
-                "failed: \(failure.diagnosticCode) stage=\(stage) trigger=\(trigger) payload=\(payload) ms=\(ms); \(next)",
+                "failed: \(failure.diagnosticCode) stage=\(stage) trigger=\(trigger) from=\(from) ms=\(ms); \(next)",
                 event: "failed: \(stage)"
             )
         case (.failed, .success):
@@ -244,7 +383,6 @@ extension LibrarySnapshotSync {
         }
     }
 
-    /// 进入下一段(只记自动上传的;显式上传不看这个)。进入「传」时记下这份的大小与歌数,结束的那一行用。
     func noteAutomaticUploadStage(
         _ stage: AutomaticLibraryUploadPolicy.Stage, payload: MusicLibrary.PortableSnapshotTransferData? = nil
     ) {
@@ -258,13 +396,10 @@ extension LibrarySnapshotSync {
         }
     }
 
-    /// 回到前台或后台时间到期时这次自动上传要不要取消:导出、整理照原来的做法停下(不让 CPU 活漏进场景切换);
-    /// 已经在传的那次不取消 —— 只剩网络,回到前台照样传完,到期时进程挂起、回来接着等结果。false 时记一行。
     func automaticUploadMayBeCancelled(reason: String) -> Bool {
         let (stage, firstNote) = automaticAttempt.withLock { attempt -> (AutomaticLibraryUploadPolicy.Stage?, Bool) in
             guard attempt.trigger != nil else { return (nil, false) }
             guard attempt.stage == .transfer else {
-                // 先到的理由算数:到期取消之后,回来时的 `.inactive` 再叫一次,不把「到期」改写成「回到前台」。
                 if attempt.cancelReason == nil { attempt.cancelReason = reason }
                 return (attempt.stage, false)
             }

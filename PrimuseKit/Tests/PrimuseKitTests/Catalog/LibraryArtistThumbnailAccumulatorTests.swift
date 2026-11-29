@@ -82,6 +82,27 @@ struct LibraryArtistThumbnailAccumulatorTests {
         }
     }
 
+    @Test("Stopped after any song and restored from its checkpoint, it ends with the same artists (DL7)")
+    func restoredFromACheckpoint() {
+        for songs in [Self.crafted, Array(Self.crafted.reversed())] {
+            let expected = Self.accumulated(songs, .defaultValue)
+            for split in 0...songs.count {
+                var first = LibraryGroupingReference.ArtistThumbnailAccumulator(
+                    configuration: .defaultValue, unknownArtist: Self.unknownArtist
+                )
+                for song in songs[..<split] { first.include(song) }
+                var second = LibraryGroupingReference.ArtistThumbnailAccumulator(
+                    configuration: .defaultValue, unknownArtist: Self.unknownArtist, restoring: first.checkpoint
+                )
+                #expect(second.checkpoint == first.checkpoint)
+                for song in songs[split...] { second.include(song) }
+                var result: [String: String?] = [:]
+                for artist in second.artists { result[artist.id] = artist.thumbnailPath }
+                #expect(result == expected, "split after \(split) songs")
+            }
+        }
+    }
+
     @Test("A generated library of 2,000 songs")
     func generated() {
         var songs: [Song] = []

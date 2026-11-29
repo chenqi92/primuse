@@ -26,7 +26,7 @@ Primuse/Services/Audio/LockScreenMotionArtworkPublisher.swift	1464
 Primuse/Services/Audio/StreamingDownloadDecoder.swift	1315
 Primuse/Services/Cloud/CloudKVSSync.swift	1003
 Primuse/Services/Cloud/CloudKitSyncService.swift	4924
-Primuse/Services/Cloud/LibrarySnapshotSync.swift	2952
+Primuse/Services/Cloud/LibrarySnapshotSync.swift	2747
 Primuse/Services/DLNA/DLNARendererService.swift	3544
 Primuse/Services/FullscreenPlayerEffectSettings.swift	2101
 Primuse/Services/Library/Catalog/LibraryCatalogMirror.swift	1397

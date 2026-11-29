@@ -20,6 +20,29 @@ extension LibraryGroupingReference {
             self.unknownArtist = unknownArtist
         }
 
+        /// 登记到一半时的结论(DL7:自动上传的整理分几次后台做完,中间停下时存进检查点)。两张按名字查 id 的表
+        /// 只是记忆,接着登记时重新算,结果相同。
+        public struct Checkpoint: Equatable, Sendable {
+            public var firstNameByID: [String: String]
+            public var thumbnailByID: [String: String]
+
+            public init(firstNameByID: [String: String], thumbnailByID: [String: String]) {
+                self.firstNameByID = firstNameByID
+                self.thumbnailByID = thumbnailByID
+            }
+        }
+
+        public var checkpoint: Checkpoint {
+            Checkpoint(firstNameByID: firstNameByID, thumbnailByID: thumbnailByID)
+        }
+
+        /// 从检查点接着登记:之后喂进来的歌与一口气登记下来的结果相同。
+        public init(configuration: ArtistNameConfiguration, unknownArtist: String, restoring checkpoint: Checkpoint) {
+            self.init(configuration: configuration, unknownArtist: unknownArtist)
+            firstNameByID = checkpoint.firstNameByID
+            thumbnailByID = checkpoint.thumbnailByID
+        }
+
         /// 登记过的艺人个数。
         public var artistCount: Int { firstNameByID.count }
 

@@ -44,7 +44,7 @@ struct PreparedLibraryUpload: Sendable {
 
 /// 自动上传整理好、还没传成功的那份(盘上,`pending-library-upload/`)。清单最后写:有清单就说明快照写完整了。
 struct KeptLibraryUploadManifest: Codable, Equatable, Sendable {
-    var formatVersion = 1
+    var formatVersion = 2
     var key: LibrarySnapshotSync.KeptUploadKey
     var byteCount: Int
     var eligibleLyricsFileNames: [String]?
@@ -52,10 +52,13 @@ struct KeptLibraryUploadManifest: Codable, Equatable, Sendable {
     var artworkBytes: Int
     var hasCloudEligibleSources: Bool
     var preparedAt: Date
-    /// 被打断过一次,欠着一次马上重传。
-    var retryIsOwed = false
-    /// 服务器答过失败(或者连着两次被打断):这个时刻之前不再传。
-    var retryNotBefore: Date?
+    /// 快照此刻精确对应的曲库样子(含小状态,不含电台)。
+    var stageKey: String?
+    /// 除小状态与电台以外的曲库样子(DL8):小状态变了时看它与 `preparationSummary`,把新鲜的小状态头接回 `payload.json`。
+    var baseStageKey: String?
+    var preparationSummary: PortableSnapshotPreparationRun.FinishSummary?
+    /// 整理一共用了多少毫秒(各次加起来;小曲库一口气整理的为 nil)。
+    var preparationMilliseconds: Int?
 }
 
 extension LibrarySnapshotSync {
@@ -69,6 +72,10 @@ extension LibrarySnapshotSync {
     struct AutomaticUploadFingerprint: Codable, Equatable, Sendable {
         let formatVersion: Int
         let library: FileIdentity
+        /// 增量歌曲库的权威内容修订号(`songs-content-revision`,每次写事务内自增,DL8):
+        /// 歌曲模型不在内存里时按行写进歌曲库的改动不重写 `library-cache.json`,看它就知道有改动欠着传;
+        /// SQLite WAL 合并、重启进程不动它;旧版没有修订号的库为 nil(旧段作废一次)。
+        let songStoreRevision: Int64?
         let cloudSourcesDigest: String?
         let radioStations: FileIdentity?
         let lyricsDirectory: FileIdentity?
@@ -78,13 +85,19 @@ extension LibrarySnapshotSync {
         let artistArtworkDirectory: FileIdentity?
     }
 
-    /// 留着的那份对应的曲库样子:上传指纹之外再加歌曲库文件(主文件与日志)的身份 —— 歌曲模型不在内存里时按行写进
-    /// 歌曲库的改动不重写 `library-cache.json`,只看指纹会把它们当成「没变」。多算的变化(检查点)只会多导出一次,
-    /// 不会把旧的那份当成现在的传上去。
+    /// 留着的快照对应的曲库样子(DL8 起用歌曲库修订号代替主文件与 WAL 文件身份,重启和 WAL 合并都不再作废)。
     struct KeptUploadKey: Codable, Equatable, Sendable {
         let fingerprint: AutomaticUploadFingerprint
-        let songStore: FileIdentity?
-        let songStoreLog: FileIdentity?
+        let songStoreRevision: Int64?
+    }
+
+    /// `library-cache.json`(+ 增量文件)此刻落盘的小状态与随附本机排除歌曲摘要(DL8:`separateSongStore == true` 时文件里没有整库歌,
+    /// 读一次只花几毫秒)。
+    struct PersistedSmallStateSnapshot {
+        let snapshot: MusicLibrary.Snapshot
+        let hasRetainedSongs: Bool
+        let retainedSongsDigest: String
+        let artworkOverridesDigest: String
     }
 
     static let automaticUploadFingerprintKey =
@@ -118,6 +131,76 @@ extension LibrarySnapshotSync {
         return database
     }
 
+    var songStoreURL: URL { directory.appendingPathComponent("library-songs.sqlite") }
+
+    /// 歌曲库此刻的内容修订号(`IncrementalSongStore` 在每个改过行的写事务里自增 `songs-content-revision`)。
+    /// 没有增量库、还没成为权威库、或者旧版没写过修订号(`0`)时为 nil。
+    func currentSongStoreRevision() -> Int64? {
+        guard FileManager.default.fileExists(atPath: songStoreURL.path),
+              let state = try? IncrementalSongPageReader.startupState(at: songStoreURL.path),
+              state.isAuthoritative, state.contentRevision > 0 else { return nil }
+        return state.contentRevision
+    }
+
+    func persistedSmallStateSnapshot() -> PersistedSmallStateSnapshot? {
+        guard let raw = try? MusicLibrary.persistedSnapshotData(at: libraryCacheURL),
+              MusicLibrary.snapshotKeepsSongsSeparately(raw) else { return nil }
+        let decoder = PortableSnapshotPreparationRun.decoder()
+        let encoder = PortableSnapshotPreparationRun.encoder()
+        guard let decoded = try? decoder.decode(MusicLibrary.Snapshot.self, from: raw) else { return nil }
+        let retained = decoded.songs
+        let retainedData = (try? encoder.encode(retained)) ?? Data()
+        var head = decoded
+        head.songs = []
+        head.separateSongStore = nil
+        return PersistedSmallStateSnapshot(
+            snapshot: head,
+            hasRetainedSongs: !retained.isEmpty,
+            retainedSongsDigest: Self.sha256Hex(retainedData),
+            artworkOverridesDigest: PortableSnapshotPreparationRun.artworkOverridesDigest(decoded.artworkOverrides, encoder: encoder)
+        )
+    }
+
+    func makeFreshSmallState(
+        from smallState: PersistedSmallStateSnapshot, expectedRevision: Int64
+    ) -> PortableSnapshotPreparationRun.FreshSmallState {
+        let storeURL = songStoreURL
+        let cacheURL = libraryCacheURL
+        let hasRetained = smallState.hasRetainedSongs
+        return PortableSnapshotPreparationRun.FreshSmallState(
+            headSnapshot: smallState.snapshot,
+            artworkOverridesDigest: smallState.artworkOverridesDigest,
+            lookupSongsByID: { ids in
+                Self.lookupSongsInCurrentExportUniverse(
+                    ids: ids, songStoreURL: storeURL, expectedRevision: expectedRevision,
+                    libraryCacheURL: cacheURL, hasRetainedSongs: hasRetained
+                )
+            }
+        )
+    }
+
+    static func lookupSongsInCurrentExportUniverse(
+        ids: Set<String>, songStoreURL: URL, expectedRevision: Int64,
+        libraryCacheURL: URL, hasRetainedSongs: Bool
+    ) -> [Song]? {
+        guard !ids.isEmpty else { return [] }
+        guard let state = try? IncrementalSongPageReader.startupState(at: songStoreURL.path),
+              state.isAuthoritative, state.contentRevision == expectedRevision,
+              let fromStore = try? IncrementalSongPageReader.savedQueueSongs(
+                  at: songStoreURL.path, ids: Array(ids), minimumMigration: 0
+              ) else {
+            return nil
+        }
+        guard hasRetainedSongs else { return fromStore }
+        guard let raw = try? MusicLibrary.persistedSnapshotData(at: libraryCacheURL),
+              MusicLibrary.snapshotKeepsSongsSeparately(raw),
+              let decoded = try? PortableSnapshotPreparationRun.decoder().decode(MusicLibrary.Snapshot.self, from: raw) else {
+            return nil
+        }
+        let storeIDs = Set(fromStore.map(\.id))
+        return fromStore + decoded.songs.filter { ids.contains($0.id) && !storeIDs.contains($0.id) }
+    }
+
     func automaticUploadFingerprint() -> AutomaticUploadFingerprint? {
         guard let library = Self.fileIdentity(at: libraryCacheURL) else { return nil }
         let cloudSourcesDigest = localSourcesData(including: [])
@@ -125,8 +208,9 @@ extension LibrarySnapshotSync {
             .flatMap { Self.sanitizedSourcesData($0, includeDeviceLocalSources: false) }
             .map(Self.sha256Hex)
         return AutomaticUploadFingerprint(
-            formatVersion: 3,
+            formatVersion: 4,
             library: library,
+            songStoreRevision: currentSongStoreRevision(),
             cloudSourcesDigest: cloudSourcesDigest,
             radioStations: Self.fileIdentity(at: radioStationsURL),
             lyricsDirectory: Self.fileIdentity(
@@ -162,10 +246,16 @@ extension LibrarySnapshotSync {
         automaticUploadDefaults.set(data, forKey: Self.automaticUploadFingerprintKey)
     }
 
-    /// 服务器确认收下了这一份(自动或显式):记下传过的样子,留着的那份与欠着的重试都清掉。
+    /// 服务器确认收下了这一份(自动或显式):记下传过的样子,留着的各段与欠着的重试都清掉。
     func recordConfirmedUpload(_ upload: PreparedLibraryUpload) {
         recordCompletedAutomaticUpload(fingerprint: upload.fingerprint)
-        automaticUploadDefaults.removeObject(forKey: Self.automaticUploadExportRetryOwedKey)
+        let defaults = automaticUploadDefaults
+        defaults.removeObject(forKey: Self.automaticUploadExportRetryOwedKey)
+        defaults.removeObject(forKey: Self.automaticUploadAttemptsWithoutProgressKey)
+        defaults.removeObject(forKey: Self.automaticUploadConsecutiveRestartsKey)
+        defaults.removeObject(forKey: Self.automaticUploadLastRestartAtKey)
+        defaults.removeObject(forKey: Self.automaticUploadRetryNotBeforeKey)
+        defaults.removeObject(forKey: Self.automaticUploadInfeasibleLoggedKey)
         removeKeptPayload()
     }
 
@@ -191,24 +281,14 @@ extension LibrarySnapshotSync {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// 导出、整理;自动上传选了留着的那份时直接用它。整理好的(自动上传)留在盘上,被打断或传失败时下一次不用再导。
-    /// 「答不了」从来不是「空」:导出答不了、整理失败都不交出东西,留着的只会是一份整理成功的完整快照。
+    /// 导出、整理。自动上传按段做(DL7,`automaticPreparedUpload()`:从留着的一段接着做,做完一段留一段);
+    /// 显式上传照旧每次重新导出、整理,不碰留着的。
+    /// 「答不了」从来不是「空」:导出答不了、整理失败都不交出东西,留着的只会是完整的一段。
     func preparedLibraryUpload(owner: SnapshotUploadOwner) async -> Result<PreparedLibraryUpload, AppleTVTransferFailure> {
-        let fingerprint = automaticUploadFingerprint()
-        let key = fingerprint.map { keptUploadKey(for: $0) }
-        let automatic = owner == .automatic && automaticAttempt.withLock { $0.trigger != nil }
-        if automatic, automaticAttempt.withLock({ $0.usesKeptPayload }) {
-            if let key, let kept = keptPayload(matching: key) {
-                noteAutomaticUploadStage(.transfer, payload: kept.snapshot)
-                return .success(kept)
-            }
-            // 留着的那份读不回来(被清掉了、大小不对、曲库刚变):这一次就地重新导出。
-            noteAutomaticUpload("the kept snapshot cannot be used; exporting again", event: "kept payload unusable")
-            removeKeptPayload()
-            automaticAttempt.withLock { $0.usesKeptPayload = false }
-            automaticUploadDefaults.set(Date(), forKey: Self.automaticUploadLastAttemptKey)
+        if owner == .automatic, automaticAttempt.withLock({ $0.trigger != nil }) {
+            return await automaticPreparedUpload()
         }
-        noteAutomaticUploadStage(.export)
+        let fingerprint = automaticUploadFingerprint()
         let rawLibraryData: Data
         switch await libraryDataForTransfer() {
         case .success(let data):
@@ -218,7 +298,6 @@ extension LibrarySnapshotSync {
         }
         // 导出在它自己的任务里跑完,不看取消;这一次已经被取消了就停在这里,不再整理。
         guard !Task.isCancelled else { return .failure(.cancelled) }
-        noteAutomaticUploadStage(.preparation)
         guard let cloudSources = cloudSnapshotSources(),
               let preparedSnapshot = await MusicLibrary
                   .preparePortableSnapshotDataIncludingArtworkAssets(
@@ -230,11 +309,8 @@ extension LibrarySnapshotSync {
             plog("LibrarySnapshotSync: cloud snapshot source filtering failed")
             return .failure(.snapshotPreparationFailed)
         }
-        // 整理好了先留下,再看取消:这一次就停在这里,下一次直接传留着的那份。
-        let keptFileURL = automatic ? keepPreparedPayload(preparedSnapshot, key: key) : nil
         guard !Task.isCancelled else { return .failure(.cancelled) }
-        noteAutomaticUploadStage(.transfer, payload: preparedSnapshot)
-        return .success(PreparedLibraryUpload(snapshot: preparedSnapshot, fingerprint: fingerprint, keptFileURL: keptFileURL))
+        return .success(PreparedLibraryUpload(snapshot: preparedSnapshot, fingerprint: fingerprint, keptFileURL: nil))
     }
 
     /// 被打断而不是失败:取消了,或者系统取消了还没做完的 CloudKit 操作(挂起之后常见)。
@@ -246,46 +322,82 @@ extension LibrarySnapshotSync {
     // MARK: Kept payload on disk
 
     var keptUploadDirectory: URL { directory.appendingPathComponent("pending-library-upload", isDirectory: true) }
-    private var keptPayloadURL: URL { keptUploadDirectory.appendingPathComponent("payload.json") }
+    var keptPayloadURL: URL { keptUploadDirectory.appendingPathComponent("payload.json") }
     private var keptManifestURL: URL { keptUploadDirectory.appendingPathComponent("manifest.json") }
 
     func keptUploadKey(for fingerprint: AutomaticUploadFingerprint) -> KeptUploadKey {
-        let store = directory.appendingPathComponent("library-songs.sqlite")
-        return KeptUploadKey(
-            fingerprint: fingerprint,
-            songStore: Self.fileIdentity(at: store),
-            songStoreLog: Self.fileIdentity(at: URL(fileURLWithPath: store.path + "-wal"))
-        )
+        KeptUploadKey(fingerprint: fingerprint, songStoreRevision: fingerprint.songStoreRevision)
     }
 
     func keptUploadManifest() -> KeptLibraryUploadManifest? {
         guard let data = try? Data(contentsOf: keptManifestURL),
               let manifest = try? JSONDecoder().decode(KeptLibraryUploadManifest.self, from: data),
-              manifest.formatVersion == 1 else { return nil }
+              manifest.formatVersion == 2 else { return nil }
         return manifest
     }
 
-    func updateKeptManifest(_ change: (inout KeptLibraryUploadManifest) -> Void) {
-        guard var manifest = keptUploadManifest() else { return }
-        change(&manifest)
-        guard let data = try? JSONEncoder().encode(manifest) else { return }
-        try? data.write(to: keptManifestURL, options: .atomic)
-    }
-
+    /// 删掉留着的一切(服务器确认之后;显式上传确认了也删 —— 系统那边还在传的旧的那次传不上去:设备记录的 change tag 已经变了)。
     func removeKeptPayload() {
         let fm = FileManager.default
         guard fm.fileExists(atPath: keptUploadDirectory.path) else { return }
         // 清单先删:删到一半时剩下的快照没有清单,不会被当成留着的那份。
         try? fm.removeItem(at: keptManifestURL)
+        try? fm.removeItem(at: keptUploadDirectory.appendingPathComponent("export-manifest.json"))
         try? fm.removeItem(at: keptUploadDirectory)
     }
 
-    /// 留着的那份还对应曲库此刻的样子、文件完整时交出它(映射着读,不进 malloc)。
-    private func keptPayload(matching key: KeptUploadKey) -> PreparedLibraryUpload? {
-        guard let manifest = keptUploadManifest(), manifest.key == key,
+    /// 只删整理好的快照(清单先删);导出、检查点、交给系统的那次不动。
+    func removeKeptSnapshotFiles() {
+        let fm = FileManager.default
+        try? fm.removeItem(at: keptManifestURL)
+        try? fm.removeItem(at: keptPayloadURL)
+    }
+
+    /// 留着的那份还对应曲库此刻的样子、文件完整时交出它(映射着读,不进 malloc);只有小状态变了时当场换前面的小状态头(DL8)。
+    func keptPayload(matching fingerprint: AutomaticUploadFingerprint) -> PreparedLibraryUpload? {
+        let smallState = persistedSmallStateSnapshot()
+        let exportKey = keptExportKey(for: fingerprint, smallState: smallState)
+        let baseKey = baseStageKey(for: fingerprint, exportKey: exportKey)
+        let exactKey = exactStageKey(baseStageKey: baseKey, library: fingerprint.library)
+        guard let manifest = keptUploadManifest(),
               let size = (try? keptPayloadURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
-              size == manifest.byteCount,
-              let data = try? Data(contentsOf: keptPayloadURL, options: .alwaysMapped) else { return nil }
+              size == manifest.byteCount else { return nil }
+        let data: Data
+        if manifest.stageKey == exactKey || (manifest.stageKey == nil && manifest.key == keptUploadKey(for: fingerprint)) {
+            guard let mapped = try? Data(contentsOf: keptPayloadURL, options: .alwaysMapped) else { return nil }
+            data = mapped
+        } else if manifest.baseStageKey == baseKey,
+                  let revision = fingerprint.songStoreRevision,
+                  let smallState,
+                  let summary = manifest.preparationSummary,
+                  let cloudSources = cloudSnapshotSources() {
+            let excluded = Self.deviceSettings(in: directory).optedOutSourceIDs
+            let fresh = makeFreshSmallState(from: smallState, expectedRevision: revision)
+            guard let spliced = PortableSnapshotPreparationRun.spliceFreshSmallStateOntoPreparedPayload(
+                at: keptPayloadURL, summary: summary, artworkBytes: manifest.artworkBytes, freshSmallState: fresh,
+                cloudSources: cloudSources, excludedSourceIDs: excluded,
+                maximumArtworkBytes: MusicLibrary.portableArtworkBudgetBytes
+            ) else { return nil }
+            let refreshedTransfer = MusicLibrary.PortableSnapshotTransferData(
+                data: spliced,
+                eligibleLyricsFileNames: manifest.eligibleLyricsFileNames.map(Set.init),
+                eligibleSongCount: manifest.eligibleSongCount,
+                artworkBytes: manifest.artworkBytes,
+                hasCloudEligibleSources: manifest.hasCloudEligibleSources
+            )
+            guard writeKeptSnapshotManifest(
+                refreshedTransfer, fingerprint: fingerprint, baseStageKey: baseKey,
+                exactStageKey: exactKey, preparationSummary: summary,
+                preparationMilliseconds: manifest.preparationMilliseconds
+            ) else { return nil }
+            noteAutomaticUpload(
+                "stage reused: snapshot (small state changed) bytes=\(spliced.count)",
+                event: "reused: snapshot"
+            )
+            data = spliced
+        } else {
+            return nil
+        }
         let snapshot = MusicLibrary.PortableSnapshotTransferData(
             data: data,
             eligibleLyricsFileNames: manifest.eligibleLyricsFileNames.map(Set.init),
@@ -293,36 +405,62 @@ extension LibrarySnapshotSync {
             artworkBytes: manifest.artworkBytes,
             hasCloudEligibleSources: manifest.hasCloudEligibleSources
         )
-        return PreparedLibraryUpload(snapshot: snapshot, fingerprint: key.fingerprint, keptFileURL: keptPayloadURL)
+        return PreparedLibraryUpload(snapshot: snapshot, fingerprint: fingerprint, keptFileURL: keptPayloadURL)
     }
 
-    /// 把整理好的那份写到盘上留着(它也直接当 CloudKit 附件,不再另写一份暂存)。写不进去时照旧暂存,这一次照传,只是不留。
-    private func keepPreparedPayload(_ prepared: MusicLibrary.PortableSnapshotTransferData, key: KeptUploadKey?) -> URL? {
-        guard let key else { return nil }
-        let fm = FileManager.default
+    /// 整理好的那份的清单(快照已经在 `payload.json` 里):最后写,有它才算留下了。
+    @discardableResult
+    func writeKeptSnapshotManifest(
+        _ prepared: MusicLibrary.PortableSnapshotTransferData, fingerprint: AutomaticUploadFingerprint,
+        baseStageKey: String? = nil, exactStageKey: String? = nil,
+        preparationSummary: PortableSnapshotPreparationRun.FinishSummary? = nil,
+        preparationMilliseconds: Int?
+    ) -> Bool {
+        let computedBase = baseStageKey ?? self.baseStageKey(
+            for: fingerprint, exportKey: keptExportKey(for: fingerprint, smallState: persistedSmallStateSnapshot())
+        )
+        let computedExact = exactStageKey ?? self.exactStageKey(baseStageKey: computedBase, library: fingerprint.library)
+        let manifest = KeptLibraryUploadManifest(
+            key: keptUploadKey(for: fingerprint),
+            byteCount: prepared.data.count,
+            eligibleLyricsFileNames: prepared.eligibleLyricsFileNames.map { $0.sorted() },
+            eligibleSongCount: prepared.eligibleSongCount,
+            artworkBytes: prepared.artworkBytes,
+            hasCloudEligibleSources: prepared.hasCloudEligibleSources,
+            preparedAt: Date(),
+            stageKey: computedExact,
+            baseStageKey: computedBase,
+            preparationSummary: preparationSummary,
+            preparationMilliseconds: preparationMilliseconds
+        )
         do {
-            removeKeptPayload()
-            try fm.createDirectory(at: keptUploadDirectory, withIntermediateDirectories: true)
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            var directoryURL = keptUploadDirectory
-            try? directoryURL.setResourceValues(values)
-            try prepared.data.write(to: keptPayloadURL, options: .atomic)
-            let manifest = KeptLibraryUploadManifest(
-                key: key,
-                byteCount: prepared.data.count,
-                eligibleLyricsFileNames: prepared.eligibleLyricsFileNames.map { $0.sorted() },
-                eligibleSongCount: prepared.eligibleSongCount,
-                artworkBytes: prepared.artworkBytes,
-                hasCloudEligibleSources: prepared.hasCloudEligibleSources,
-                preparedAt: Date()
-            )
             try JSONEncoder().encode(manifest).write(to: keptManifestURL, options: .atomic)
-            return keptPayloadURL
+            return true
         } catch {
             plog("☁️ automatic library upload: the prepared snapshot cannot be kept for a retry — \(error.localizedDescription)")
-            removeKeptPayload()
+            removeKeptSnapshotFiles()
+            return false
+        }
+    }
+
+    /// 把整理好的那份写到盘上留着(小曲库一口气整理完的;它也直接当 CloudKit 附件,不再另写一份暂存)。
+    /// 写不进去时照旧暂存,这一次照传,只是不留。
+    func keepPreparedPayload(
+        _ prepared: MusicLibrary.PortableSnapshotTransferData, fingerprint: AutomaticUploadFingerprint?,
+        preparationSummary: PortableSnapshotPreparationRun.FinishSummary? = nil
+    ) -> URL? {
+        guard let fingerprint else { return nil }
+        do {
+            removeKeptSnapshotFiles()
+            try prepareKeptUploadDirectory()
+            try prepared.data.write(to: keptPayloadURL, options: .atomic)
+        } catch {
+            plog("☁️ automatic library upload: the prepared snapshot cannot be kept for a retry — \(error.localizedDescription)")
+            removeKeptSnapshotFiles()
             return nil
         }
+        return writeKeptSnapshotManifest(
+            prepared, fingerprint: fingerprint, preparationSummary: preparationSummary, preparationMilliseconds: nil
+        ) ? keptPayloadURL : nil
     }
 }

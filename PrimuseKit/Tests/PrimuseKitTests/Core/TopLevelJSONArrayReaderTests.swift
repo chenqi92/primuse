@@ -95,6 +95,37 @@ struct TopLevelJSONArrayReaderTests {
         }
     }
 
+    @Test("Resuming after any page reads the same remaining pages; a position from other bytes is refused (DL7)",
+          arguments: [0, 1, 7, 64])
+    func resumingAtAPosition(count: Int) throws {
+        let envelope = Envelope(songs: items(count), playlists: [["songs": ["x"]]], recent: ["r"])
+        for formatting: JSONEncoder.OutputFormatting in [[.sortedKeys], [.prettyPrinted]] {
+            var buffer = Data("xx".utf8)
+            buffer.append(try encoder(formatting).encode(envelope))
+            let reader = try TopLevelJSONArrayReader(data: buffer[2...], key: "songs")
+            for pageSize in [1, 3] {
+                var straight = reader.pages(maximumCount: pageSize)
+                var pages: [Data] = []
+                var positions = [straight.position]
+                while let page = try straight.next() {
+                    pages.append(page)
+                    positions.append(straight.position)
+                }
+                for (index, position) in positions.enumerated() {
+                    var resumed = try #require(reader.pages(maximumCount: pageSize, resumingAt: position))
+                    #expect(resumed.elementCount == position.elementCount)
+                    var rest: [Data] = []
+                    while let page = try resumed.next() { rest.append(page) }
+                    #expect(rest == Array(pages[index...]), "resumed after \(index) pages, pageSize=\(pageSize)")
+                    #expect(resumed.elementCount == count)
+                }
+            }
+            #expect(reader.pages(maximumCount: 1, resumingAt: .init(cursor: 0, elementCount: 1)) == nil)
+            #expect(reader.pages(maximumCount: 1, resumingAt: .init(cursor: buffer.count + 10, elementCount: 1)) == nil)
+            #expect(reader.pages(maximumCount: 1, resumingAt: .init(cursor: reader.arrayRange.lowerBound + 5, elementCount: 0)) == nil)
+        }
+    }
+
     @Test("A slice of a larger buffer reads the same")
     func dataSlice() throws {
         let envelope = Envelope(songs: items(5), playlists: [], recent: nil)

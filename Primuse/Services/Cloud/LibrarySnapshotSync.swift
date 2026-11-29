@@ -98,7 +98,7 @@ final class LibrarySnapshotSync: Sendable {
         self.storageDirectoryURL = storageDirectoryURL
     }
 
-    private let recordType = "LibrarySnapshot"
+    let recordType = "LibrarySnapshot"
     private let recordName = "library-snapshot"
     private let credRecordType = "CredentialSnapshot"
     private let credRecordName = "credential-snapshot"
@@ -132,14 +132,14 @@ final class LibrarySnapshotSync: Sendable {
         UserDefaults.standard.set(created, forKey: Self.deviceIDKey)
         return created
     }
-    private var deviceRecordID: CKRecord.ID {
+    var deviceRecordID: CKRecord.ID {
         CKRecord.ID(recordName: LibrarySnapshotDeviceManifestPolicy.recordName(forDevice: deviceID))
     }
     private static var deviceDisplayName: String {
         ProcessInfo.processInfo.hostName
     }
 
-    private static func diagnosticDetail(_ error: Error?) -> String {
+    static func diagnosticDetail(_ error: Error?) -> String {
         guard let error else { return PMString("send_to_tv_error_no_detail") }
         let nsError = error as NSError
         return "\(nsError.localizedDescription) [\(nsError.domain) \(nsError.code)]"
@@ -148,13 +148,13 @@ final class LibrarySnapshotSync: Sendable {
     /// A production container rejects any record type or field that was never
     /// deployed from CloudKit Console. Retrying cannot resolve it, so callers
     /// report the missing schema element rather than the raw CloudKit text.
-    private static func schemaFailure(_ error: Error?) -> AppleTVTransferFailure? {
+    static func schemaFailure(_ error: Error?) -> AppleTVTransferFailure? {
         guard let error,
               let gap = CloudSchemaDeploymentPolicy.gap(in: error) else { return nil }
         return .cloudSchemaNotDeployed(gap: gap)
     }
 
-    private enum RecordSaveOutcome {
+    enum RecordSaveOutcome {
         case success
         case conflict(CKRecord)
         case failure(Error?)
@@ -251,7 +251,9 @@ final class LibrarySnapshotSync: Sendable {
     func uploadNowResult(
         owner: SnapshotUploadOwner = .explicit
     ) async -> Result<Void, AppleTVTransferFailure> {
-        await fullUploadSingleFlight.run(owner: owner) { [self] in
+        // DL7:显式上传加入正在做的自动上传时,那次不再看后台时间、不提前结束(用户等着真结果)。
+        if owner == .explicit { automaticAttempt.withLock { if $0.trigger != nil { $0.joinedByExplicit = true } } }
+        return await fullUploadSingleFlight.run(owner: owner) { [self] in
             await withCloudMutationLock {
                 await self.performUploadNowResult(owner: owner)
             }
@@ -286,7 +288,6 @@ final class LibrarySnapshotSync: Sendable {
             return .failure(failure)
         }
         let preparedSnapshot = upload.snapshot
-        let libraryData = preparedSnapshot.data
         let fm = FileManager.default
 
         // 曲库按设备各存一条记录, 单例记录只留源、电台和设备清单, 电视按清单合并。
@@ -297,85 +298,13 @@ final class LibrarySnapshotSync: Sendable {
         let libraryKeys = ["libraryGz", "library", "lyricsGz"]
         let catalogKeys = ["sourcesGz", "sources", "radioStationsGz", "radioStations"]
 
-        // 1. 本机的曲库记录。
-        var libInfo = "library=none"
-        if uploadsLibrary {
-            let deviceRecord: CKRecord
-            do {
-                deviceRecord = try await database.fetchUploadRecord(deviceRecordID)
-            } catch is CancellationError {
-                return .failure(.cancelled)
-            } catch {
-                deviceRecord = CKRecord(recordType: recordType, recordID: deviceRecordID)
-            }
-            guard !Task.isCancelled else { return .failure(.cancelled) }
-            for key in libraryKeys { deviceRecord[key] = nil }
-            // 一条记录的非附件字段合计不能超过 1MB: 曲库先占, 歌词只能用剩下的额度。
-            var deviceBudget = Self.inlineRecordBudget
-            // 整库快照走【内联 gzip Data】而非 CKAsset:实测 tvOS 下 CKAsset 的字节经常
-            // 下载失败,而内联 Data(和凭据同通道)稳定可靠。压缩后超 ~800KB 才回退 CKAsset。
-            guard let libraryAttachment = attachSnapshot(
-                deviceRecord,
-                data: libraryData,
-                gzKey: "libraryGz",
-                assetKey: "library",
-                inlineLimit: deviceBudget,
-                assetFileURL: upload.keptFileURL
-            ) else {
-                guard !Task.isCancelled else { return .failure(.cancelled) }
-                plog("LibrarySnapshotSync: cannot stage library snapshot, keeping cloud record unchanged")
-                return .failure(.snapshotPreparationFailed)
-            }
-            defer {
-                if let stagingURL = libraryAttachment.stagingURL {
-                    try? fm.removeItem(at: stagingURL)
-                }
-            }
-            libInfo = libraryAttachment.info
-            deviceBudget -= libraryAttachment.inlineBytes
-            // 歌词:把本机已抓到的歌词(MetadataAssetStore 里的 .json)随快照传给 TV。
-            if let lyrics = Self.gatherInlineLyricsBlob(
-                allowedFileNames: preparedSnapshot.eligibleLyricsFileNames,
-                inlineLimit: deviceBudget
-            ) {
-                deviceRecord["lyricsGz"] = lyrics.gz as CKRecordValue
-                libInfo += "; lyricsGz=\(lyrics.gz.count)B files=\(lyrics.snapshot.fileCount) skipped=\(lyrics.snapshot.skippedFileCount)"
-            }
-            deviceRecord["modifiedAt"] = Date() as CKRecordValue
-            guard !Task.isCancelled else { return .failure(.cancelled) }
-            var deviceOutcome = await saveChangedRecord(deviceRecord, in: database)
-            if case .conflict(let serverRecord) = deviceOutcome {
-                // 只有本机会写这条记录, 冲突只可能是本机另一次上传: 以这份为准重试一次。
-                for key in libraryKeys + ["modifiedAt"] {
-                    serverRecord[key] = deviceRecord[key]
-                }
-                deviceOutcome = await saveChangedRecord(serverRecord, in: database)
-            }
-            switch deviceOutcome {
-            case .success:
-                break
-            case .conflict:
-                plog("LibrarySnapshotSync: device library upload conflict persisted after retry")
-                return .failure(.cloudConflict)
-            case .failure(let error):
-                plog("LibrarySnapshotSync: device library upload failed — \(error?.localizedDescription ?? "no per-record result")")
-                if Self.isCancellation(error) { return .failure(.cancelled) }
-                if let schemaFailure = Self.schemaFailure(error) {
-                    return .failure(schemaFailure)
-                }
-                return .failure(.cloudUploadFailed(detail: Self.diagnosticDetail(error)))
-            }
-        } else {
-            do {
-                try await database.deleteUploadRecord(deviceRecordID)
-                libInfo = "library=removed-own-record"
-            } catch let error as CKError where error.code == .unknownItem {
-                // 本来就没有。
-            } catch is CancellationError {
-                return .failure(.cancelled)
-            } catch {
-                plog("LibrarySnapshotSync: removing the device library record failed — \(error.localizedDescription)")
-            }
+        // 1. 本机的曲库记录(`saveDeviceLibraryRecord`;自动上传的大附件交给系统的长时操作,DL7)。
+        let libInfo: String
+        switch await saveDeviceLibraryRecord(
+            upload, uploadsLibrary: uploadsLibrary, libraryKeys: libraryKeys, owner: owner, database: database
+        ) {
+        case .success(let info): libInfo = info
+        case .failure(let failure): return .failure(failure)
         }
 
         // 2. 单例记录: 源、电台、设备清单。旧的曲库字段一并清掉(曲库已按设备分开存)。
@@ -739,7 +668,7 @@ final class LibrarySnapshotSync: Sendable {
         )
     }
 
-    private func saveChangedRecord(
+    func saveChangedRecord(
         _ record: CKRecord,
         in database: any LibrarySnapshotUploadDatabase,
         savePolicy: CKModifyRecordsOperation.RecordSavePolicy = .changedKeys
@@ -823,7 +752,7 @@ final class LibrarySnapshotSync: Sendable {
     private static let maxLyricsBlobRawBytes = 16 * 1024 * 1024
     private static let maxLyricsUploadRawBytes = 4 * 1024 * 1024
     private static let maxSingleLyricsFileBytes = 1 * 1024 * 1024
-    private static let maxInlineSnapshotInputBytes = 8 * 1024 * 1024
+    static let maxInlineSnapshotInputBytes = 8 * 1024 * 1024
 
     /// 收集本机 MetadataAssetStore 的歌词文件 → {文件名: base64} 的 JSON。
     private static func gatherLyricsBlob(
@@ -838,7 +767,7 @@ final class LibrarySnapshotSync: Sendable {
         )
     }
 
-    private struct InlineLyricsBlob {
+    struct InlineLyricsBlob {
         let snapshot: LyricsSnapshotEncoder.Result
         let gz: Data
     }
@@ -848,7 +777,7 @@ final class LibrarySnapshotSync: Sendable {
     /// example, base64-heavy translated lyrics), which previously made the
     /// whole lyrics snapshot disappear. Retry with progressively smaller raw
     /// budgets and keep the newest subset chosen by LyricsSnapshotEncoder.
-    private static func gatherInlineLyricsBlob(
+    static func gatherInlineLyricsBlob(
         allowedFileNames: Set<String>? = nil,
         inlineLimit: Int = inlineGzLimit
     ) -> InlineLyricsBlob? {
@@ -1078,7 +1007,7 @@ final class LibrarySnapshotSync: Sendable {
         return url
     }
 
-    private struct SnapshotAttachment {
+    struct SnapshotAttachment {
         let info: String
         let stagingURL: URL?
         /// 真正内联进记录的字节数; 走附件时为 0。用来做整条记录的额度核算。
@@ -1086,11 +1015,11 @@ final class LibrarySnapshotSync: Sendable {
     }
 
     /// 一条 CloudKit 记录非附件字段的合计额度(服务器上限 1MB, 留些余量)。
-    private static let inlineRecordBudget = 900_000
+    static let inlineRecordBudget = 900_000
 
     /// 把已验证的快照内容压缩后内联进 record;过大则回退 CKAsset。CKAsset 必须
     /// 指向本次上传独占的稳定副本，不能引用会被持续原子替换的活文件。
-    private func attachSnapshot(
+    func attachSnapshot(
         _ record: CKRecord,
         data: Data,
         gzKey: String,
