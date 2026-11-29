@@ -352,7 +352,7 @@ extension LibraryCatalogReader {
             guard needed > 0 else {
                 return LibraryCatalogSpotlightSelection(songs: chosen, priorityCount: priorityCount, visibleCount: visibleCount)
             }
-            // 目录按加入时间降序、同一时刻按行号降序给;够数后把同一时刻的都收进来,再按 id 定先后。
+            // 目录按加入时间降序、同一时刻按 id 升序给;够数后把同一时刻的都收进来,再按 id 定先后。
             let rowids = try catalog.songRowList(order: .dateAdded, scope: .visible).rowids
             var newest: [Song] = []
             newest.reserveCapacity(needed)

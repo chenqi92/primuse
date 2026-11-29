@@ -62,7 +62,7 @@ final class SongsPageReleasedTests: LibraryReleasedTwinTestCase {
             ("play count descending", key(.playCountDescending, counted: true), inMemory(.playCountDescending, counted: true)),
             ("play count without counts", key(.playCountDescending, counted: false), inMemory(.playCountDescending)),
             ("find blue", key(.title, find: "blue"), inMemory(.title, find: "blue")),
-            // 键完全相等的行,目录按行号、降序时连行号一起倒(各排序原有的口径,见 Kit 的排序比对);这里用没有并列的排序。
+            // 键完全相等的行两边都按 id 升序(T1);各排序带并列的情形在 `SongsPageTieOrderTests` 里。
             ("find two words", key(.dateAdded, find: "ＡＤＡ  room"), inMemory(.dateAdded, find: "ＡＤＡ  room")),
             ("find on play count", key(.playCountDescending, find: "comp", counted: true),
              inMemory(.playCountDescending, find: "comp", counted: true)),
@@ -116,7 +116,8 @@ final class SongsPageReleasedTests: LibraryReleasedTwinTestCase {
         let songs = ids.compactMap { loadedSongs[$0] }
         XCTAssertEqual(songs.count, ids.count)
         let inMemory = SongListSnapshotBuilder.build(songs: songs, order: .source, sortValues: .empty)
-        // 同一个源里键完全相等的行,目录按行号、内存按 id(各排序原有的口径,另行处理);这里比源的先后与分节。
+        // 同一个源里键完全相等的行两边都按 id 升序(T1):逐个相同;源的先后与分节也一样。
+        XCTAssertEqual(ids, inMemory.orderedSongIDs)
         func sources(_ ids: [String]) -> [String] { ids.compactMap { loadedSongs[$0]?.sourceID } }
         XCTAssertEqual(sources(ids), sources(inMemory.orderedSongIDs))
         XCTAssertEqual(Set(sources(ids)), [Self.sourceA, Self.sourceB])

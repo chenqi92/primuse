@@ -4,6 +4,8 @@ import Testing
 @testable import PrimuseKit
 
 /// 目录的 SQL 排序与 `SongListSnapshotBuilder` 的比较器逐行一致(15 种排序 × 升降、分节索引、汇总)。
+/// 夹具打乱了写入顺序(行号的先后不是 id 的先后),并故意做出各种键完全相等的组:键全等时比较器按 id 升序兜底,
+/// 目录也要给出同一个顺序(T1)。
 @Suite("Library catalog sort parity", .serialized)
 struct LibraryCatalogSortParityTests {
     struct Fixture {
@@ -24,6 +26,26 @@ struct LibraryCatalogSortParityTests {
             if rng.chance(15) { songs[index].dateAdded = Date(timeIntervalSinceReferenceDate: 1_000) }
             if rng.chance(15) { songs[index].duration = 200 }
             if rng.chance(20) { songs[index].albumTitle = rng.pick(["Greatest Hits", "greatest hits", "叶惠美"]) }
+            // 字节不同、`localizedCompare` 判等的艺人名(全角、可忽略的控制字符)与同名艺人一组。
+            if rng.chance(12) { songs[index].artistName = rng.pick(["Beyond", "Ｂｅｙｏｎｄ", "Be\u{1}yond", "beyond"]) }
+            // 同一张专辑的同一碟、同一轨、同一标题;专辑 id 有组合字符的两种写法(Swift 判等)。
+            if rng.chance(10) {
+                songs[index].albumTitle = "Greatest Hits"
+                songs[index].albumID = rng.pick(["gh-\u{E9}", "gh-e\u{301}", "gh-x"])
+                songs[index].discNumber = 1
+                songs[index].trackNumber = 3
+                songs[index].title = rng.pick(["Same", "Same", "same"])
+            }
+            // 不同目录里的同名文件;大小写、补零不同的名字在 `localizedStandardCompare` 下不相等。
+            if rng.chance(10), songs[index].sourceID != AppleMusicLibraryIdentity.sourceID {
+                songs[index].filePath = rng.pick(["Music/A", "Music/B", "x"]) + "/" + rng.pick(["01 Intro.flac", "01 intro.flac", "1 Intro.flac"])
+            }
+            // 大组:同年、同码率、同位深、同服务器播放次数(含缺值)。
+            if rng.chance(25) { songs[index].year = rng.pick([1999, 2001, nil]) }
+            if rng.chance(25) { songs[index].bitRate = rng.pick([320, 1_411, nil]) }
+            if rng.chance(25) { songs[index].bitDepth = rng.pick([16, 24, nil]) }
+            if rng.chance(25) { songs[index].serverPlayCount = rng.pick([0, 3, nil]) }
+            if rng.chance(15) { songs[index].lastModified = rng.pick([Date(timeIntervalSinceReferenceDate: 5_000), nil]) }
         }
         var playCounts: [String: Int] = [:]
         var downloaded: Set<String> = []
@@ -49,9 +71,15 @@ struct LibraryCatalogSortParityTests {
         )
 
         let temporary = try TemporaryCatalog()
-        // 按 id 的先后写入:行号的先后就是 id 的先后,比较器的 id 兜底与目录的行号兜底一致。
+        // 打乱写入顺序:行号的先后不是 id 的先后,键全等的组里两者不同(按 id 写入时目录的行号兜底恰好与 id 兜底一致,
+        // 看不出差别)。分几批写,批与批之间也不按 id。
         songs.sort { $0.id < $1.id }
-        try temporary.catalog.apply(upserts: songs)
+        var order = Array(songs.indices)
+        for index in order.indices.reversed() { order.swapAt(index, rng.int(0...index)) }
+        let shuffled = order.map { songs[$0] }
+        for start in stride(from: 0, to: shuffled.count, by: 97) {
+            try temporary.catalog.apply(upserts: Array(shuffled[start..<min(shuffled.count, start + 97)]))
+        }
         try temporary.catalog.setSourceNames(sourceNames.mapValues { Optional($0) })
         try temporary.catalog.setFileNameIndex(sourceID: "src-webdav", index: webdavIndex)
         try temporary.catalog.setFileNameIndex(sourceID: "src-nas", index: SourceSyncIndex())
@@ -60,89 +88,92 @@ struct LibraryCatalogSortParityTests {
         return Fixture(temporary: temporary, songs: songs, sortValues: sortValues)
     }
 
-    /// 升序与比较器逐行一致(行号先后 = id 先后)。降序是同一组键倒过来、连行号一起倒:与比较器只在
-    /// 键完全相等的组内不同(比较器组内仍按 id 升序)。所以降序这样验:非可选键 = 升序整体倒序;
-    /// 可选键(缺值总在最后)= 有值的部分倒序 + 缺值的部分倒序;专辑组内不随方向变,与比较器逐行一致。
-    static func check(_ fixture: Fixture, seed: UInt64) throws {
+    /// 每种排序、升降两个方向都与比较器逐行一致(键全等的组内都是 id 升序),分节索引与汇总一致。
+    /// `scope` 为一个源时比的是那个源的歌。
+    static func check(_ fixture: Fixture, seed: UInt64, scope: LibrarySongScope = .everything) throws {
         let catalog = fixture.temporary.catalog
-        let scope = LibrarySongScope.everything
         var idByRowid: [Int32: String] = [:]
         let rowids = try catalog.rowids(forIDs: fixture.songs.map(\.id))
         for (song, rowid) in zip(fixture.songs, rowids) { idByRowid[rowid!] = song.id }
-        let songByID = Dictionary(uniqueKeysWithValues: fixture.songs.map { ($0.id, $0) })
+        let songs = scope.sourceID.map { source in fixture.songs.filter { $0.sourceID == source } } ?? fixture.songs
         func firstMismatch(_ actual: [String], _ expected: [String]) -> String {
             let mismatch = zip(actual, expected).enumerated().first { $0.element.0 != $0.element.1 }
             return "count \(actual.count)/\(expected.count) first mismatch at \(mismatch?.offset ?? -1): "
                 + "catalog \(mismatch?.element.0 ?? "-") vs expected \(mismatch?.element.1 ?? "-")"
         }
         for order in LibrarySongSortOrder.allCases {
-            let expected = SongListSnapshotBuilder.build(songs: fixture.songs, order: order, sortValues: fixture.sortValues)
+            let expected = SongListSnapshotBuilder.build(songs: songs, order: order, sortValues: fixture.sortValues)
             let list = try catalog.songRowList(order: order, scope: scope, includeAggregates: true)
             let actual = list.rowids.map { idByRowid[$0]! }
-            let ascendingOrder = order.isAscending ? order : order.reversed
-            let ascending = SongListSnapshotBuilder.build(songs: fixture.songs, order: ascendingOrder, sortValues: fixture.sortValues)
-                .orderedSongIDs
-            let reference: [String]
-            if order.isAscending || order.criterion == .album {
-                reference = expected.orderedSongIDs
-            } else {
-                let missing: (Song) -> Bool
-                switch order.criterion {
-                case .sourceDate: missing = { $0.lastModified == nil }
-                case .serverPlayCount: missing = { $0.serverPlayCount == nil }
-                case .year: missing = { $0.year == nil }
-                case .bitRate: missing = { $0.bitRate == nil }
-                case .bitDepth: missing = { $0.bitDepth == nil }
-                default: missing = { _ in false }
-                }
-                let present = ascending.filter { !missing(songByID[$0]!) }
-                let absent = ascending.filter { missing(songByID[$0]!) }
-                reference = Array(present.reversed()) + Array(absent.reversed())
-                // 与比较器的差别只能在键完全相等的组内:同一组的歌在两边占同一段位置。
-                #expect(Set(actual) == Set(expected.orderedSongIDs), "seed \(seed) order \(order.rawValue)")
-            }
-            if actual != reference {
-                Issue.record("seed \(seed) order \(order.rawValue): \(firstMismatch(actual, reference))")
+            if actual != expected.orderedSongIDs {
+                Issue.record("seed \(seed) order \(order.rawValue): \(firstMismatch(actual, expected.orderedSongIDs))")
             }
             #expect(list.sections == expected.sectionIndexEntries, "seed \(seed) order \(order.rawValue)")
-            #expect(list.aggregates?.count == fixture.songs.count, "seed \(seed)")
+            #expect(list.aggregates?.count == songs.count, "seed \(seed)")
             #expect(list.aggregates?.playableCount == expected.playableCount, "seed \(seed)")
             let duration = list.aggregates?.totalDuration ?? -1
             #expect(abs(duration - expected.totalDuration) <= max(1e-6, expected.totalDuration * 1e-12), "seed \(seed)")
         }
     }
 
-    @Test("Rows with fully equal keys keep rowid order: ascending forward, descending reversed, stable across edits")
-    func rowidTieBreak() throws {
+    @Test("Rows with fully equal keys are ordered by id in both directions, also after a delete and a new insert")
+    func idTieBreak() throws {
         let temporary = try TemporaryCatalog()
         let catalog = temporary.catalog
         // 同名、同艺人、同专辑、同加入时间、同时长;id 故意与写入顺序相反。
-        let songs = (0..<6).map { index in
+        func song(_ index: Int) -> Song {
             Song(id: "z\(9 - index)", title: "Same", albumID: "album", albumTitle: "Album", artistName: "Artist",
                  trackNumber: 1, duration: 200, fileFormat: .flac, filePath: "d\(index)/same.flac", sourceID: "s",
                  dateAdded: Date(timeIntervalSinceReferenceDate: 100))
         }
+        let songs = (0..<6).map(song)
         let summary = try catalog.apply(upserts: songs)
         let inserted = Array(summary.insertedRowids)
         #expect(inserted == inserted.sorted())
-        for order in [LibrarySongSortOrder.title, .artist, .dateAddedOldest, .duration, .fileName, .format, .playCount] {
-            let ascending = try catalog.songRowList(order: order, scope: .everything)
-            #expect(Array(ascending.rowids) == inserted, "\(order.rawValue)")
-            let descending = try catalog.songRowList(order: order.reversed, scope: .everything)
-            #expect(Array(descending.rowids) == inserted.reversed(), "\(order.reversed.rawValue)")
+        let orders: [LibrarySongSortOrder] = [.title, .artist, .album, .dateAddedOldest, .duration, .fileName, .format, .playCount]
+        func ids(_ order: LibrarySongSortOrder) throws -> [String] {
+            try catalog.songIDs(atRowids: Array(catalog.songRowList(order: order, scope: .everything).rowids)).map { $0 ?? "?" }
         }
-        // 改一个与排序无关的字段:行号不变,顺序不变。
+        let byID = songs.map(\.id).sorted()
+        for order in orders {
+            #expect(try ids(order) == byID, "\(order.rawValue)")
+            #expect(try ids(order.reversed) == byID, "\(order.reversed.rawValue)")
+        }
+        // 改一个与排序无关的字段:顺序不变。删掉一首再写回来(行号变到最后):它仍按 id 排在原处。
         var edited = songs[2]
         edited.lyricsFileName = "x.lrc"
         try catalog.apply(upserts: [edited])
-        #expect(Array(try catalog.songRowList(order: .title, scope: .everything).rowids) == inserted)
-        #expect(Array(try catalog.songRowList(order: .titleDescending, scope: .everything).rowids) == inserted.reversed())
+        try catalog.apply(upserts: [], deletingIDs: [songs[4].id])
+        try catalog.apply(upserts: [songs[4]])
+        for order in orders {
+            #expect(try ids(order) == byID, "\(order.rawValue) after edits")
+            #expect(try ids(order.reversed) == byID, "\(order.reversed.rawValue) after edits")
+        }
     }
 
     @Test("All 30 orders match the snapshot builder", arguments: [UInt64(11), 23, 57, 101, 404, 777, 1_234, 9_001])
     func parity(seed: UInt64) throws {
         let fixture = try Self.makeFixture(seed: seed, count: 700)
         try Self.check(fixture, seed: seed)
+        try Self.check(fixture, seed: seed, scope: .source("src-smb"))
+    }
+
+    /// 页内查找在有并列的排序上:留下的行保持比较器的先后(查找不改顺序,顺序来自排好的列表)。
+    @Test("Find keeps the comparator's order on orders with full ties")
+    func findOnTiedOrders() throws {
+        let fixture = try Self.makeFixture(seed: 31, count: 600)
+        let catalog = fixture.temporary.catalog
+        let byID = Dictionary(uniqueKeysWithValues: fixture.songs.map { ($0.id, $0) })
+        for order in [LibrarySongSortOrder.artist, .artistDescending, .format, .yearDescending, .album, .fileName] {
+            let expected = SongListSnapshotBuilder.build(songs: fixture.songs, order: order, sortValues: fixture.sortValues)
+            for text in ["beyond", "Same", "晴天"] {
+                let query = try #require(LibraryFindPolicy.query(text))
+                let found = try catalog.songRowList(catalog.songRowList(order: order, scope: .everything), matching: query)
+                let ids = try catalog.songIDs(atRowids: Array(found.rowids)).map { $0 ?? "?" }
+                let wanted = expected.orderedSongIDs.filter { byID[$0].map { LibraryFindPolicy.matches(query, song: $0) } ?? false }
+                #expect(ids == wanted, "\(order.rawValue) find \(text)")
+            }
+        }
     }
 
     /// 「来源」排序两种排名:按源名对 Mac 的排序值(带源名),按源 id 对 iOS 的排序值(空的,比源 id)。
@@ -161,9 +192,9 @@ struct LibraryCatalogSortParityTests {
             let descending = SongListSnapshotBuilder.build(songs: fixture.songs, order: .sourceDescending, sortValues: sortValues)
             let up = try catalog.songRowList(order: .source, scope: .everything, sourceRanking: ranking)
             let down = try catalog.songRowList(order: .sourceDescending, scope: .everything, sourceRanking: ranking)
-            // 写入按 id 的先后,升序逐行一致;降序是升序整体倒过来(键完全相等的组内连行号一起倒,见 `check`)。
+            // 升降都逐行一致(同一个源里的歌键全等,组内按 id 升序)。
             #expect(up.rowids.map { idByRowid[$0] ?? "?" } == ascending.orderedSongIDs, "\(ranking)")
-            #expect(down.rowids.map { idByRowid[$0] ?? "?" } == Array(ascending.orderedSongIDs.reversed()), "\(ranking)")
+            #expect(down.rowids.map { idByRowid[$0] ?? "?" } == descending.orderedSongIDs, "\(ranking)")
             #expect(up.sections == ascending.sectionIndexEntries, "\(ranking)")
             #expect(down.sections == descending.sectionIndexEntries, "\(ranking)")
             ascendingByRanking[ranking] = ascending.orderedSongIDs
