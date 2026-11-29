@@ -14,9 +14,9 @@ import UIKit
 /// every local change until the last remote file finishes.
 enum BatchTagEditService {
     struct Outcome {
-        /// Library rows as they are now, for the songs that were changed.
+        // crash-pattern: allow library-array-property 仅用户选中的一次批量标签编辑结果行(关闭弹窗或撤销完即释放)
         var applied: [Song] = []
-        /// The same songs before the change, for undo.
+        // crash-pattern: allow library-array-property 仅同一次用户批量编辑的修改前快照(供当场撤销用)
         var originals: [Song] = []
         var failures: [Failure] = []
         /// Per-song notes from the write-back (a field the source cannot

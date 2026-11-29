@@ -35,6 +35,7 @@ final class HomeHeroRecommendationModel {
         let round: Int
         let content: String
         let count: Int
+        // crash-pattern: allow song-id-collection-property persisted hero card recommendation picks (<= 24 songs)
         let songIDs: [String]
         let albumIDs: [String]
         let providerName: String?
@@ -43,6 +44,7 @@ final class HomeHeroRecommendationModel {
     }
 
     let theme: HomeHeroRecommendationTheme
+    // crash-pattern: allow library-array-property active hero card recommendation songs (<= configuration.songCount, <= 24)
     private(set) var songs: [Song] = []
     private(set) var albums: [Album] = []
     private(set) var providerName: String?
@@ -115,28 +117,10 @@ final class HomeHeroRecommendationModel {
         let previousSongs = Set(saved?.songIDs ?? [])
         let previousAlbums = Set(saved?.albumIDs ?? [])
         let theme = self.theme
-        let candidates: [Song]
-        if library.isReady {
-            let snapshot = MusicDiscoveryEngine.recommendationSnapshot(in: library, now: now)
-            let worker = Task.detached(priority: .utility) {
-                let input = snapshot.makeInput()
-                let ranked = MusicDiscoveryEngine.dailyRecommendations(
-                    from: input, limit: HomeHeroRecommendationPolicy.rankedSongLimit, isCancelled: { Task.isCancelled }
-                )
-                return HomeHeroRecommendationPolicy.songCandidates(
-                    ranked: ranked.map(\.song), librarySongs: input.songs, excludedSongIDs: input.excludedSongIDs,
-                    theme: theme, minimumCount: configuration.songCount, day: day, round: round,
-                    previous: previousSongs, isCancelled: { Task.isCancelled }
-                )
-            }
-            candidates = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
-        } else {
-            guard let picked = await MusicDiscoveryEngine.catalogHeroSongCandidates(
-                in: library, rankedLimit: HomeHeroRecommendationPolicy.rankedSongLimit, theme: theme,
-                minimumCount: configuration.songCount, day: day, round: round, previous: previousSongs, now: now
-            ) else { return }
-            candidates = picked
-        }
+        guard let candidates = await MusicDiscoveryEngine.catalogHeroSongCandidates(
+            in: library, rankedLimit: HomeHeroRecommendationPolicy.rankedSongLimit, theme: theme,
+            minimumCount: configuration.songCount, day: day, round: round, previous: previousSongs, now: now
+        ) else { return }
         guard operation == generation, !Task.isCancelled else { return }
         var seenAlbums = Set<String>()
         let availableAlbums = candidates.compactMap { song -> Album? in
@@ -164,7 +148,7 @@ final class HomeHeroRecommendationModel {
             let unit: AIRecommendationUnit = configuration.content == .albums ? .albums : .songs
             let albumCandidates = albumIDs.compactMap { id -> AIRecommendationAlbumCandidate? in
                 guard let album = albumByID[id] else { return nil }
-                let tracks = library.songs(forAlbum: id).filteredPlayable()
+                let tracks = library.albumSongs(id).filteredPlayable()
                 return AIRecommendationAlbumCandidate(
                     albumKey: id, title: album.title, artist: album.artistName ?? "", genre: album.genre,
                     year: album.year, trackCount: tracks.count,

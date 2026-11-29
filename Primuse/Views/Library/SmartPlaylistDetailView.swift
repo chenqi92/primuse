@@ -166,7 +166,6 @@ struct SmartPlaylistDetailView: View {
         #if os(macOS)
         let rows = shownRows(matched)
         return AnyView(macBody(matched, rows: rows)
-            .songModelPage(needsArrays: needsTheSongModel)
             .task(id: matchToken) { await loadCatalogMatch() }
             .onDisappear { songLocation.cancel() }
             .playlistRemovalAlert($pendingRemoval) { _ in
@@ -177,7 +176,6 @@ struct SmartPlaylistDetailView: View {
         #else
         return AnyView(
             legacyBody(matched)
-                .songModelPage(needsArrays: needsTheSongModel)
                 .task(id: matchToken) { await loadCatalogMatch() }
                 .songLocationReader(songLocation, revision: shownRows(matched).map(\.id))
                 .onDisappear { songLocation.cancel() }

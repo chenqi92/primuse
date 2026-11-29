@@ -46,7 +46,6 @@ final class LibraryInsightBatchFill {
     @ObservationIgnored private var context: Context?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var pending: ArraySlice<LibraryInsightBatchItem> = []
-    @ObservationIgnored private var albumSongIDs: [String: [String]] = [:]
     @ObservationIgnored private var skipsBuiltIn = false
     @ObservationIgnored private var spacing: TimeInterval = 0
     @ObservationIgnored private var nextStartAt = Date.distantPast
@@ -118,7 +117,6 @@ extension LibraryInsightBatchFill {
             sourcesStore: sourcesStore
         )
         pending = items[...]
-        albumSongIDs = kind == .album ? Self.songIDsByAlbum(items, library: library) : [:]
         self.skipsBuiltIn = skipsBuiltIn
         let usesBuiltIn = !skipsBuiltIn && intelligence.libraryInsightAsksBuiltIn
         spacing = LibraryInsightBatchPolicy.minimumSpacing(usesBuiltIn: usesBuiltIn)
@@ -167,7 +165,6 @@ extension LibraryInsightBatchFill {
         task?.cancel()
         task = nil
         pending = []
-        albumSongIDs = [:]
         if savedAny { context?.library.persistNow() }
         savedAny = false
         context = nil
@@ -352,30 +349,12 @@ extension LibraryInsightBatchFill {
 
     // MARK: - 收集资料
 
-    /// 整库只走一遍,记下要补的专辑各有哪些歌(`songs(forAlbum:)` 每次都要扫整库)。
-    private static func songIDsByAlbum(
-        _ items: [LibraryInsightBatchItem],
-        library: MusicLibrary
-    ) -> [String: [String]] {
-        let wanted = Set(items.compactMap(\.albumID))
-        guard !wanted.isEmpty else { return [:] }
-        var result: [String: [String]] = [:]
-        let songs = library.visibleSongs
-        // 按下标读字段,不把整首歌逐个拷出来。
-        for index in songs.indices {
-            guard let albumID = songs[index].albumID, wanted.contains(albumID) else { continue }
-            result[albumID, default: []].append(songs[index].id)
-        }
-        return result
-    }
-
     private func songs(for item: LibraryInsightBatchItem, library: MusicLibrary) -> [Song] {
         if let albumID = item.albumID {
-            let songs = (albumSongIDs[albumID] ?? []).compactMap { library.visibleSong(id: $0) }
-            return AlbumTrackOrder.sorted(songs)
+            return library.albumSongs(albumID)
         }
         if let artistID = item.artistID {
-            return library.songs(forArtist: artistID)
+            return library.artistSongs(artistID)
         }
         return []
     }

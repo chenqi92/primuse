@@ -84,6 +84,7 @@ extension SpokenChapterGenerator {
     struct SavedJob: Codable, Identifiable {
         enum Status: String, Codable { case running, paused, waitingForQuota, failed, ready }
         var id: String
+        // crash-pattern: allow song-id-collection-property chapter track IDs belonging to a single audiobook job
         var songIDs: [String]
         var sourceIDs: [String]
         var title: String
@@ -105,6 +106,7 @@ extension SpokenChapterGenerator {
     }
 
     private struct Identity: Encodable {
+        // crash-pattern: allow song-id-collection-property chapter track IDs hashed for a single audiobook job identity
         var songIDs: [String]
         var sourceIDs: [String]
         var namespace: String

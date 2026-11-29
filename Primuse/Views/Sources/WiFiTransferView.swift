@@ -494,24 +494,17 @@ struct WiFiTransferView: View {
                     do {
                         ids = try await reader.songIDs(sourceID: sourceID, filePath: filePath)
                     } catch {
-                        plog("📚 Wi-Fi transfer catalog path lookup failed, using memory: \(error)")
-                        // 模型不在内存里时先装回来再筛(U12);答不了就不动队列,不拿空数组当「没有」。
+                        plog("📚 Wi-Fi transfer catalog path lookup failed: \(error)")
                         ids = await WiFiTransferReceivedSongs.songIDs(sourceID: sourceID, filePath: filePath, library: library) ?? []
                     }
                     if !ids.isEmpty {
                         await player.prepareQueueForRemovingSongs(withIDs: Set(ids))
                     }
                 }
-            } else if !library.isReady {
-                // 目录读不了、模型也不在内存里:装回来再筛(U12),不拿空数组当「没有」。
+            } else {
                 Task {
                     let ids = await WiFiTransferReceivedSongs.songIDs(sourceID: source.id, filePath: "/" + path, library: library)
                     if let ids, !ids.isEmpty { await player.prepareQueueForRemovingSongs(withIDs: Set(ids)) }
-                }
-            } else {
-                let removed = library.songs.filter { $0.sourceID == source.id && $0.filePath == "/" + path }
-                if !removed.isEmpty {
-                    Task { await player.prepareQueueForRemovingSongs(withIDs: Set(removed.map(\.id))) }
                 }
             }
         }

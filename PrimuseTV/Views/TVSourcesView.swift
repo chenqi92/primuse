@@ -1361,10 +1361,10 @@ private struct TVLocalRemovalAlbumHeader {
     let key: String
     let title: String
     let subtitle: String
+    // crash-pattern: allow song-id-collection-property 本机移除记录里单张专辑的歌曲 ID
     let songIDs: [String]
     let isFirst: Bool
 }
-
 private struct TVLocalRemovalSongRow {
     let songID: String
     let ordinal: Int

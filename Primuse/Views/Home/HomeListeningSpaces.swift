@@ -588,7 +588,7 @@ struct HomeAudiobooksSection: View {
 /// 封面右下角一颗播放 / 暂停键,外圈是听到哪儿的进度,不再在封面下面另画一条进度条。
 struct HomeBookCard: View {
     let book: SpokenWordBook
-    let songs: [Song]
+    let songs: [Song] // crash-pattern: allow library-array-property bounded chapters of a single audiobook card
     var showsAuthor = true
     var showsListeningProgress = false
     /// 封面那首;不给就是第一章(书架的启动快照里 `songs` 是空的)。
@@ -1339,7 +1339,7 @@ struct RecentPlaybackSection: View {
     var horizontalInset: CGFloat = 20
     var limit = 12
     var rows = 2
-    var startupSongs: [Song] = []
+    var startupSongs: [Song] = [] // crash-pattern: allow library-array-property bounded up to 30 startup recent songs
     @Environment(MusicLibrary.self) private var library
     @Environment(AudioPlayerService.self) private var player
 

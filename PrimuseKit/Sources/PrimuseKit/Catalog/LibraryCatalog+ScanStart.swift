@@ -41,8 +41,8 @@ extension LibraryCatalogVersionRead {
     }
 
     /// 范围里不在 `kept` 中的歌曲 id(这个版本),按库内顺序;只读 id 一列,不解码整首歌,内存里只留要删的。
-    /// 多过 `limit` 时为 nil:答不全就不剪(调用方照旧等模型)。
-    public func songIDs(_ scope: LibrarySongScope, notIn kept: Set<String>, limit: Int) throws -> [String]? {
+    /// 多过 `limit` 时为 nil:答不全就不剪。默认不设人工上限(`.max`)。
+    public func songIDs(_ scope: LibrarySongScope, notIn kept: Set<String>, limit: Int = .max) throws -> [String]? {
         let (whereSQL, arguments) = try scope.whereClause(in: db)
         var removed: [String] = []
         let cursor = try String.fetchCursor(
@@ -58,6 +58,11 @@ extension LibraryCatalogVersionRead {
 }
 
 extension LibraryCatalog {
+    /// 范围里不在 `kept` 中的歌曲 id,在一个一致读事务里按库内顺序流式挑出。
+    public func songIDs(_ scope: LibrarySongScope, notIn kept: Set<String>, limit: Int = .max) throws -> [String]? {
+        try readingOneVersion { try $0.songIDs(scope, notIn: kept, limit: limit) }.value
+    }
+
     /// 源里一个目录的直接子项(整首歌),按库内顺序;没有这个目录时是空的。走查进到一个目录时先把这一目录的行取来,
     /// 之后按 id 问「开始时的那一行」大多不用再查。一次至多物化上限那么多(更多的不取,问到时按 id 点查)。
     public func scanDirectorySongs(sourceID: String, directory: String) throws -> [Song] {

@@ -21,31 +21,20 @@ final class SourceMetadataCatalogStatus {
 extension SourceMetadataCatalogStatus {
     static let shared = SourceMetadataCatalogStatus()
 
-    /// 页面的待办列表。模型在内存里同原来(`loadStatusDisplayItems`);不在时从目录算;目录答不了时占用模型、装回来先对一次账
-    /// 再按原来的算(同页面强制刷新那一步)。nil:答不了,页面留着上一份。
     func items(_ sourceID: String, backfill: MetadataBackfillService) async -> [MetadataBackfillStatusDisplayItem]? {
-        let library = backfill.library
-        if library.isReady { return record(sourceID, await backfill.loadStatusDisplayItems(forSource: sourceID), answer: nil) }
-        if let answer = await backfill.catalogStatusDisplay(forSource: sourceID) {
-            return record(sourceID, answer.items, answer: answer)
-        }
-        guard !Task.isCancelled, let hold = await SongModelArrayRead.hold(library) else { return nil }
-        defer { hold.end() }
-        await backfill.refreshStatusSnapshotOffMain()
-        return record(sourceID, await backfill.loadStatusDisplayItems(forSource: sourceID), answer: nil)
+        guard let answer = await backfill.catalogStatusDisplay(forSource: sourceID) else { return nil }
+        return record(sourceID, answer.items, answer: answer)
     }
 
-    /// 页面头上那几个数:有目录的答案时用它,否则同原来读服务里对过账的那一份。
     func summary(_ sourceID: String, backfill: MetadataBackfillService) -> MetadataBackfillSourceSummary {
         _ = revision
-        if !backfill.library.isReady, let answer = answers[sourceID] { return answer.summary }
+        if let answer = answers[sourceID] { return answer.summary }
         return backfill.sourceStatusSummary(forSource: sourceID)
     }
 
-    /// 这一行能不能「重读标签」:有目录的答案时查它(那一遍里定好的),否则同原来问服务。
     func canReread(songID: String, expectedSourceID: String, backfill: MetadataBackfillService) -> Bool {
         _ = revision
-        if !backfill.library.isReady, let answer = answers[expectedSourceID] {
+        if let answer = answers[expectedSourceID] {
             return answer.rereadableSongIDs.contains(songID)
         }
         return backfill.canRereadTags(songID: songID, expectedSourceID: expectedSourceID)
@@ -69,8 +58,7 @@ extension SourceMetadataCatalogStatus {
 }
 
 extension View {
-    /// 元数据状态页的外壳(三处打开它的地方共用):模型不在内存里、这个源还没答出来时盖一层加载;页面走了放掉答案。
-    /// 不再替页面占用模型(U12;原来是 `.songModelPage(keepsInputOnRelease: true)`),答不了的那一次在取列表时占用。
+    /// 元数据状态页的外壳(三处打开它的地方共用):这个源还没答出来时盖一层加载;页面走了放掉答案。
     func sourceMetadataStatusPage(sourceID: String) -> some View {
         modifier(SourceMetadataStatusPageModifier(sourceID: sourceID))
     }
@@ -78,13 +66,12 @@ extension View {
 
 private struct SourceMetadataStatusPageModifier: ViewModifier {
     let sourceID: String
-    @Environment(MusicLibrary.self) private var library
     @State private var status = SourceMetadataCatalogStatus.shared
 
     func body(content: Content) -> some View {
         content
             .overlay {
-                if !library.isReady, !status.answered.contains(sourceID) {
+                if !status.answered.contains(sourceID) {
                     ZStack {
                         Rectangle().fill(.background).ignoresSafeArea()
                         ProgressView()

@@ -307,9 +307,11 @@ public struct LatestOnlyLibraryIndexWorkState: Equatable, Sendable {
 /// Read-only catalogue storage with a small overlay for rows changed during a walk.
 /// The initial index stores offsets instead of duplicating every Song value.
 public struct IndexedSongSnapshot: Sendable {
+    // crash-pattern: allow library-array-property test/bounded snapshot backing ScanExistingSongs array initializer
     private let songs: [Song]
     private let offsets: [String: Int]
     private let originalPathOffsets: [String: Int]
+    // crash-pattern: allow library-array-property sparse per-walk changed-row overlay on IndexedSongSnapshot
     private var updates: [String: Song] = [:]
 
     public init(

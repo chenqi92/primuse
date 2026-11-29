@@ -32,9 +32,8 @@ enum TransferLibraryLoad {
     /// 目录变了之后再等多久才重建(扫描时目录一秒变几次;从目录建一个源要整源走一遍)。
     static let catalogQuietPeriod: Duration = .seconds(1)
 
-    /// 模型在内存里时同原来(`visibleSongCollectionRevision` + `songReplacementToken`);不在时跟着这些源在目录里的令牌。
     static func version(_ library: MusicLibrary, sourceIDs: [String]) -> SongListSnapshotVersion {
-        guard !library.isReady, let revisions = library.catalogHost?.revisions else {
+        guard let revisions = library.catalogHost?.revisions else {
             return .init(collectionRevision: library.visibleSongCollectionRevision, replacementToken: library.songReplacementToken)
         }
         var hasher = Hasher()
@@ -47,23 +46,11 @@ enum TransferLibraryLoad {
         version.replacementToken == catalogMarker
     }
 
-    /// 这一次重载要的;nil = 此刻答不了(模型不在内存里、目录也读不了或读失败),树照旧不动。
     static func input(
         library: MusicLibrary, sources: [MusicSource], selected: Set<String>
     ) async -> TransferLibraryLoadInput? {
         let version = version(library, sourceIDs: sources.map(\.id))
-        if !readsTheCatalog(version) {
-            return TransferLibraryLoadInput(
-                sources: sources.map {
-                    .init(id: $0.id, name: $0.name, type: $0.type, count: library.visibleSongCount(forSourceID: $0.id))
-                },
-                selectedSources: Set(selected.compactMap { library.unobservedVisibleSong(id: $0)?.sourceID }),
-                // crash-pattern: allow legacy-library-api 只在模型在内存里时(原来的读法,从选歌树挪过来)
-                songs: .snapshot { library.visibleSongs(forSourceID: $0) },
-                version: version
-            )
-        }
-        guard let reader = library.readableCatalogReader else { return nil }
+        guard readsTheCatalog(version), let reader = library.readableCatalogReader else { return nil }
         do {
             let (counts, selectedSources) = try await reader.read { catalog in
                 (try catalog.songCountsBySource(.visible), try catalog.sourceIDs(ofSongIDs: selected, inScope: .visible))

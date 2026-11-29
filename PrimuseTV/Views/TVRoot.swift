@@ -405,7 +405,7 @@ struct TVRoot: View {
         }
         // 第一次有了资料库里自己下载的播客:默认收着的播客页亮出来一次。这些文件原先在有声页,
         // 归到播客以后页面还收着的话,看起来就是丢了。之后再关掉就照用户的来。
-        .onChange(of: store.library.localPodcastSongs.isEmpty, initial: true) { _, isEmpty in
+        .onChange(of: !store.hasLocalPodcastSongs, initial: true) { _, isEmpty in
             guard !isEmpty else { return }
             let key = "primuse.tv.podcastsRevealedForLocalFiles.v1"
             guard !UserDefaults.standard.bool(forKey: key) else { return }
@@ -551,7 +551,7 @@ struct TVRoot: View {
                 // 焦点回到那一条(日志 `TV search return focus=result`)。查询词可用 TV_SEARCH_QUERY 指定。
                 await waitForDemoContent()
                 let query = ProcessInfo.processInfo.environment["TV_SEARCH_QUERY"]
-                    ?? store.songs.first.map { String($0.title.prefix(3)) } ?? "a"
+                    ?? store.firstVisibleMusicSong().map { String($0.title.prefix(3)) } ?? "a"
                 let hits = await store.searchResults(query).songs
                 guard let hit = hits.dropFirst(2).first ?? hits.first else { break }
                 // 搜索页带着查询词建出来、自己搜完(结果记进 searchMemory),再从那条结果起播。
@@ -588,10 +588,8 @@ struct TVRoot: View {
                     libraryBrowseMemory.artistDetail = artist
                     libraryBrowseMemory.artistDetailSongID = song.id
                 } else {
-                    guard let genre = store.library.visibleGenres.first(where: {
-                              store.library.songs(forGenre: $0.id).count >= 3
-                          }) else { break }
-                    let ids = store.library.songs(forGenre: genre.id).map(\.id)
+                    guard let genre = store.library.catalogGenres().first(where: { $0.songCount >= 3 }) else { break }
+                    let ids = store.library.genreSongs(genre.id).map(\.id)
                     guard let songID = ids.last, let song = store.song(songID), store.play(song, in: ids) else { break }
                     libraryFilter = .genres
                     libraryBrowseMemory.genreID = genre.id
@@ -606,14 +604,13 @@ struct TVRoot: View {
                 // 焦点在那一首(日志 `TV focus restore target=folderSong:… result=ok`)。
                 await waitForDemoContent()
                 let index = await store.makeFolderIndex()
-                let visible = store.songIDSet
                 var trail: [LibraryFolderNodeID] = []
                 var songIDs: [String] = []
                 var level = index.sourceNodes
                 while songIDs.isEmpty, let node = level.first {
                     trail.append(node.id)
                     songIDs = LibraryFolderBrowsePolicy.trackOrderedSongIDs(
-                        in: node.id, scope: .direct, index: index, isVisible: visible.contains
+                        in: node.id, scope: .direct, index: index, isVisible: store.isVisibleMusicSong
                     )
                     level = index.children(of: node.id)
                 }
@@ -631,7 +628,7 @@ struct TVRoot: View {
                 await waitForDemoContent(requireAlbum: true)
                 // 演示曲库里没有有声书:TV_DEBUG_MAKE_BOOK=1 把一张专辑标成有声,当一本书用。
                 if ProcessInfo.processInfo.environment["TV_DEBUG_MAKE_BOOK"] == "1",
-                   store.library.spokenWordSongs.isEmpty,
+                   !store.hasSpokenWordSongs,
                    let album = store.albums.last(where: { store.songIDs(forAlbum: $0.id).count >= 3 }) {
                     SpokenWordStore.shared.setKind(.spokenWord, forSongIDs: store.songIDs(forAlbum: album.id))
                 }
@@ -688,7 +685,7 @@ struct TVRoot: View {
             return
         }
         var tries = 0
-        while (requireAlbum ? store.albums.isEmpty : store.songs.isEmpty) && tries < 25 {
+        while (requireAlbum ? store.visibleAlbumCount == 0 : store.musicSongCount == 0) && tries < 25 {
             try? await Task.sleep(nanoseconds: 200_000_000)
             tries += 1
         }
@@ -787,7 +784,7 @@ struct TVRoot: View {
     private func isTabAvailable(_ item: Tab) -> Bool {
         switch item {
         case .radio: return !store.radioStations.isEmpty
-        case .spokenWord: return !store.library.spokenWordSongs.isEmpty
+        case .spokenWord: return store.hasSpokenWordSongs
         default: return true
         }
     }

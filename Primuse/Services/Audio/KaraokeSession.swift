@@ -230,6 +230,7 @@ final class KaraokeSession {
     @ObservationIgnored private var retiredStems: [KaraokeStemTrack] = []
     @ObservationIgnored private var stemLoadTask: Task<Void, Never>?
     /// Songs whose failed separation this visit already retried on its own.
+    // crash-pattern: allow song-id-collection-property songs visited during the current KaraokeStage session (<= dozens)
     @ObservationIgnored private var autoRetriedSeparationSongIDs: Set<String> = []
     @ObservationIgnored private var lockPolicy = KaraokeStemLockPolicy()
     @ObservationIgnored private var lockPolicyEpoch = -1
@@ -559,47 +560,22 @@ extension KaraokeSession {
             return
         }
         let expectedID = song.id
-        // P2:目录可读时流式地看一遍可见曲库,只留标题对得上的几首再交给同一套挑法;
-        // 读失败或目录不能读时照旧看内存里的整份可见歌曲。
-        if let reader = PlaybackCatalogAccess.reader(for: library) {
-            companionTask = Task { @MainActor [weak self] in
-                let match: Song?
-                do {
-                    match = try await reader.read { catalog in
-                        try KaraokeSession.catalogCompanion(for: target, playsBackingTrack: playsBackingTrack, in: catalog)
-                    }
-                } catch {
-                    guard !Task.isCancelled, let self, self.songID == expectedID else { return }
-                    plog("🎤 Karaoke companion catalog read failed (\(error)); using the in-memory library")
-                    self.findCompanionInMemory(for: song, target: target, playsBackingTrack: playsBackingTrack, library: library)
-                    return
-                }
-                guard !Task.isCancelled, let self, self.songID == expectedID else { return }
-                self.applyCompanion(match, for: song, playsBackingTrack: playsBackingTrack)
-            }
-            return
-        }
-        findCompanionInMemory(for: song, target: target, playsBackingTrack: playsBackingTrack, library: library)
-    }
-
-    private func findCompanionInMemory(
-        for song: Song,
-        target: KaraokeCompanionCandidate,
-        playsBackingTrack: Bool,
-        library: MusicLibrary
-    ) {
-        let songs = library.visibleSongs
-        let expectedID = song.id
         companionTask = Task { @MainActor [weak self] in
-            let matchID = await Task.detached(priority: .utility) { () -> String? in
-                let candidates = songs.map(KaraokeSession.companionCandidate)
-                let match = playsBackingTrack
-                    ? KaraokeCompanionPolicy.original(for: target, in: candidates)
-                    : KaraokeCompanionPolicy.instrumental(for: target, in: candidates)
-                return match?.id
-            }.value
+            let reader: LibraryCatalogReader?
+            if let active = PlaybackCatalogAccess.reader(for: library) {
+                reader = active
+            } else {
+                reader = await library.catalogReaderCaughtUp()
+            }
+            guard let reader else {
+                guard !Task.isCancelled, let self, self.songID == expectedID else { return }
+                self.applyCompanion(nil, for: song, playsBackingTrack: playsBackingTrack)
+                return
+            }
+            let match = try? await reader.read { catalog in
+                try KaraokeSession.catalogCompanion(for: target, playsBackingTrack: playsBackingTrack, in: catalog)
+            }
             guard !Task.isCancelled, let self, self.songID == expectedID else { return }
-            let match = matchID.flatMap { library.song(id: $0) }
             self.applyCompanion(match, for: song, playsBackingTrack: playsBackingTrack)
         }
     }
@@ -1391,7 +1367,9 @@ final class KaraokeSingAlong {
     @ObservationIgnored private var isAligning = false
     @ObservationIgnored private var lastAlignment: ContinuousClock.Instant?
     /// 伴唱自己发起的分离;跳过去不再要的就取消。卡拉OK舞台、为电视分离的不在这里,不会被取消。
+    // crash-pattern: allow song-id-collection-property in-flight stem separation requests started by SingAlong (<= active + 1 prefetched)
     @ObservationIgnored private var requestedSongIDs: Set<String> = []
+    // crash-pattern: allow song-id-collection-property songs whose unreadable stem file was retried once in this session
     @ObservationIgnored private var retriedSongIDs: Set<String> = []
     /// 人声轨文件读不出来的次数:第一次删掉重分,第二次就当这首分离失败。
     @ObservationIgnored private var loadFailures: [String: Int] = [:]

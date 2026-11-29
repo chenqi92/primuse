@@ -36,7 +36,9 @@ actor PeerScanSeedStore {
 
     /// 别的设备快照里这里用得到的两样。其余字段(歌单、封面图片等)解码时跳过。
     private struct PeerSnapshotPayload: Decodable {
+        // crash-pattern: allow library-array-property 单台对端设备快照解码的瞬时局部载荷(最大 64MB,按源拆写落盘后即释放)
         var songs: [Song]?
+        // crash-pattern: allow song-id-collection-property 单台对端设备快照中按封面哈希分组的瞬时局部字典,写盘后即释放
         var coverContentSongIDs: [String: [String]]?
     }
 
@@ -417,11 +419,11 @@ final class PeerScanSeedCoordinator {
             do {
                 hasLocalRows = try await host.reader.containsSongs(sourceID: source.id)
             } catch {
-                plog("📚 peer seeds catalog lookup failed, using memory: \(error)")
-                hasLocalRows = library?.songs.contains { $0.sourceID == source.id } ?? true
+                plog("📚 peer seeds catalog lookup failed: \(error)")
+                hasLocalRows = library?.catalogHasSongs(inSourceID: source.id) ?? true
             }
         } else {
-            hasLocalRows = library?.songs.contains { $0.sourceID == source.id } ?? true
+            hasLocalRows = library?.catalogHasSongs(inSourceID: source.id) ?? true
         }
         if !hasLocalRows, sourcesStore.sourceIDsCreatedOnThisDevice.contains(source.id) {
             if !sourcesStore.sourceIDsCreatedThisRun.contains(source.id) {

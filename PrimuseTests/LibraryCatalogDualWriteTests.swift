@@ -6269,47 +6269,6 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(songModelHolds(of: library), [], "the listen rule asks for no song model")
     }
 
-    /// 场景切换、后台和系统唤醒时起的活儿(P3 步骤 6c 单元 2b):模型在内存里时当场执行,不问有没有活儿,
-    /// 也不占用;放掉之后没有活儿什么也不要(回调等着模型),有活儿才占用一次、请模型装回来,回调仍等发布。
-    func testBackgroundWorkAsksForTheSongModelOnlyWhenThereIsWork() async throws {
-        let library = makeLibrary()
-        library.addSongs(Self.fixture(), affectedSourceIDs: [Self.sourceA, Self.sourceB])
-        await assertShadowMatches(library, "fixture")
-        MusicLibrary.songModelHoldRequestsForTesting = []
-        defer { MusicLibrary.songModelHoldRequestsForTesting = nil }
-        let handled = Tally()
-        let asked = Tally()
-
-        library.onReady(holding: .scan, ifThereIsWork: {
-            asked.count += 1
-            return true
-        }) { handled.count += 1 }
-        library.requestSongModel(for: .backfill, ifThereIsWork: {
-            asked.count += 1
-            return true
-        })
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(handled.count, 1, "loaded: the work starts at once")
-        XCTAssertEqual(asked.count, 0, "loaded: whether there is work is not even asked")
-        XCTAssertEqual(songModelHolds(of: library), [])
-
-        library.dropSongModelForMeasurement(includingCollections: true)
-        library.onReady(holding: .scan, ifThereIsWork: {
-            asked.count += 1
-            return false
-        }) { handled.count += 1 }
-        library.requestSongModel(for: .scraper, ifThereIsWork: { false })
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(asked.count, 1)
-        XCTAssertEqual(handled.count, 1, "released: the work waits for the model")
-        XCTAssertEqual(songModelHolds(of: library), [], "no work: no song model is asked for")
-
-        library.onReady(holding: .backgroundDrain) { handled.count += 1 }
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(songModelHolds(of: library), [.backgroundDrain], "work: one request for the song model")
-        XCTAssertEqual(handled.count, 1, "the work still starts only once the model is back")
-    }
-
     /// Spotlight 收录(P3 步骤 6c 单元 2b):专辑、艺人从目录按键分页取,与内存里的整库数组得出同样的条目与签名
     /// (停用源里的不算)。生产路径在歌曲模型在内存里时用它的数组、不从目录另取一层;放掉之后才从目录分页取,
     /// 答出同一份,不要歌曲模型。歌单的歌数这里不比:放掉之后的歌单计数由残留态单元从目录答(这个检出还没有)。
@@ -6461,30 +6420,6 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(SpotlightIndexService.catalogGroupPagingCountForTesting, pagedBefore + 1, "paged once")
         XCTAssertEqual(try XCTUnwrap(releasedSpotlightRecords), loadedSpotlight)
         assertNoLoadAndNoArrayRead(library, since: before, "sync inputs while released")
-    }
-
-    /// 2b-1 的真放掉测试:场景切换、系统唤醒起的活儿,歌曲模型放掉之后没活儿时什么也不要、回调等着;有活儿就请模型装回来,
-    /// 装回来时回调照常执行(连同先前等着的),请求的那份占用随后放手,模型又放得掉。
-    func testABackgroundStartWithWorkLoadsTheReleasedSongModelAndRunsItsHandlers() async throws {
-        let songs = Self.fixture(prefix: "wake")
-        let (library, _) = try makeLaunchedTwin("wake", songs: songs)
-        await assertShadowMatches(library, "fixture")
-        let before = try await releaseForReal(library)
-        let handled = Tally()
-        library.onReady(holding: .scan, ifThereIsWork: { false }) { handled.count += 1 }
-        try await Task.sleep(for: .milliseconds(150))
-        assertNoLoadAndNoArrayRead(library, since: before, "no work")
-        XCTAssertEqual(handled.count, 0, "the handler waits for the model")
-
-        library.onReady(holding: .backgroundDrain) { handled.count += 10 }
-        try await waitUntilReady(library)
-        try await Task.sleep(for: .milliseconds(100))
-        XCTAssertEqual(handled.count, 11, "both handlers ran at the load")
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, before.loads + 1)
-        let again = await releaseOnceShadowVerificationIsDone(library, trigger: "test")
-        if case .skipped(let why) = again {
-            XCTAssertFalse(why.hasPrefix("hold("), "the requesting hold has ended: \(why)")
-        }
     }
 
     /// 2b-1 的真放掉测试:一轮扫描跑着时占着歌曲模型,这时放掉被拒(理由是那份占用);扫描连同收尾放手之后就不再因占用而拒。
@@ -6792,7 +6727,7 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
             let rainQuery = SiriMediaSearchQuery(kind: .song, mediaName: "Rain")
             let ambientPool = await AppServices.ambientSongsForIntent(rainQuery, library: library)
             let ambient = SiriMediaSearchResolver.resolvePreferringMusic(
-                query: rainQuery, musicSongs: ambientPool, spokenWordSongs: []
+                query: rainQuery, musicCandidates: ambientPool, spokenWordCandidates: []
             )?.queue.map(\.id) ?? []
             let hasSongs = await AppServices.libraryHasVisibleSongsForIntent(library)
             let named2 = await AppServices.siriSpokenWordStartAnswering(forFound: [chapters[1]], namesItem: true, library: library)

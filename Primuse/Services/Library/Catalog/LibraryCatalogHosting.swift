@@ -226,8 +226,24 @@ final class LibraryCatalogHost {
         await mirror.waitUntilAuthoritativeWritesCommitted(throughSequence: throughSequence, pendingWrites: pendingWrites)
     }
 
-    func replaceAllAuthoritativeSongs(_ songs: [Song]) {
-        mirror.replaceAllAuthoritativeSongs(songs, pendingWrites: pendingWrites)
+    func replaceAllAuthoritativeSongsSync(
+        _ songs: [Song],
+        snapshotImportID: String? = nil,
+        writer: (@Sendable (LibraryCatalog, [Song], String?) throws -> Void)? = nil
+    ) throws {
+        try mirror.replaceAllAuthoritativeSongsSync(
+            songs, snapshotImportID: snapshotImportID, pendingWrites: pendingWrites, writer: writer
+        )
+    }
+
+    func replaceAllAuthoritativeSongsAndWait(
+        _ songs: [Song],
+        snapshotImportID: String? = nil,
+        writer: (@Sendable (LibraryCatalog, [Song], String?) throws -> Void)? = nil
+    ) async -> Bool {
+        await mirror.replaceAllAuthoritativeSongsAndWait(
+            songs, snapshotImportID: snapshotImportID, pendingWrites: pendingWrites, writer: writer
+        )
     }
 
     func removeSongsInSources(_ sourceIDs: Set<String>, referencingIDs: Set<String>) async throws -> LibraryCatalogSourceRemovalResult {
@@ -472,6 +488,43 @@ struct LibraryCatalogSongLookup: Sendable {
         return try catalog.songs(rowids: rowids).filter { titles.contains($0.title) || paths.contains($0.filePath) }
     }
 
+    /// 流式遍历单个音乐源的歌曲(含停用源与在途写入覆盖层),不在内存保留整源数组。
+    func forEachSong(inSourceID sourceID: String, _ body: (Song) -> Void) throws {
+        guard pendingWrites.answersLikeMemory else { throw LibraryCatalogReaderError.unavailable }
+        let pending = pendingWrites.pendingLookups()
+        var renamedTargets: [String: String] = [:]
+        for (newID, state) in pending {
+            if case .renamed(let oldID) = state { renamedTargets[oldID] = newID }
+        }
+        var seen = Set<String>()
+        try catalog.forEachSong(.source(sourceID, includesDisabled: true)) { _, song in
+            switch pending[song.id] {
+            case .deleted?:
+                seen.insert(song.id)
+                if let newID = renamedTargets[song.id] {
+                    seen.insert(newID)
+                    var moved = song
+                    moved.id = newID
+                    body(moved)
+                }
+            case .present(let updated)?:
+                seen.insert(song.id)
+                if updated.sourceID == sourceID { body(updated) }
+            case .renamed?:
+                seen.insert(song.id)
+                body(song)
+            case .unknown?, nil:
+                body(song)
+            }
+            return true
+        }
+        for id in pending.keys.sorted() where !seen.contains(id) {
+            if case .present(let added)? = pending[id], added.sourceID == sourceID {
+                body(added)
+            }
+        }
+    }
+
     /// 同 `LibraryPendingSongWrites.resolve`,一批一起做。
     private func resolve(_ ids: [String]) throws -> [Song?] {
         guard let pending = pendingWrites.lookups(ids) else { return try rowCache.songs(ids: ids, in: catalog) }
@@ -505,6 +558,70 @@ struct LibraryCatalogSongLookup: Sendable {
                 guard var moved = catalogSongs[oldID] else { return catalogSongs[ids[offset]] }
                 moved.id = ids[offset]
                 return moved
+            }
+        }
+    }
+}
+
+extension LibraryCatalogMirror {
+    func replaceAllAuthoritativeSongsSync(
+        _ songs: [Song],
+        snapshotImportID: String? = nil,
+        pendingWrites: LibraryPendingSongWrites,
+        writer: (@Sendable (LibraryCatalog, [Song], String?) throws -> Void)? = nil
+    ) throws {
+        let replacedThrough = pendingWrites.lastSequence
+        let allowed = lock.withLock { () -> Bool in
+            guard !state.stopped, !state.poisoned else { return false }
+            state.directOperations.removeAll()
+            return true
+        }
+        guard allowed else { return }
+        if DispatchQueue.getSpecific(key: Self.workQueueKey) == true {
+            try performReplaceAllAuthoritativeSongsOnWorkQueue(
+                songs, snapshotImportID: snapshotImportID, pendingWrites: pendingWrites,
+                replacedThrough: replacedThrough, writer: writer
+            )
+        } else {
+            try workQueue.sync {
+                try self.performReplaceAllAuthoritativeSongsOnWorkQueue(
+                    songs, snapshotImportID: snapshotImportID, pendingWrites: pendingWrites,
+                    replacedThrough: replacedThrough, writer: writer
+                )
+            }
+        }
+        scheduleAuthoritativeDrain(pendingWrites: pendingWrites)
+    }
+
+    func replaceAllAuthoritativeSongsAndWait(
+        _ songs: [Song],
+        snapshotImportID: String? = nil,
+        pendingWrites: LibraryPendingSongWrites,
+        writer: (@Sendable (LibraryCatalog, [Song], String?) throws -> Void)? = nil
+    ) async -> Bool {
+        let replacedThrough = pendingWrites.lastSequence
+        let canSchedule = lock.withLock { () -> Bool in
+            guard !state.stopped, !state.poisoned else { return false }
+            state.idle = false
+            state.directDrainScheduled = true
+            return true
+        }
+        guard canSchedule else { return false }
+        return await withCheckedContinuation { continuation in
+            workQueue.async { [self] in
+                let succeeded: Bool
+                do {
+                    try performReplaceAllAuthoritativeSongsOnWorkQueue(
+                        songs, snapshotImportID: snapshotImportID, pendingWrites: pendingWrites,
+                        replacedThrough: replacedThrough, writer: writer
+                    )
+                    succeeded = true
+                } catch {
+                    environment.log("⚠️ catalog authoritative replaceAll failed: \(error.localizedDescription)")
+                    succeeded = false
+                }
+                continuation.resume(returning: succeeded)
+                drainAuthoritativeWorkOnWorkQueue(pendingWrites: pendingWrites, skipIdleMaintenance: false)
             }
         }
     }

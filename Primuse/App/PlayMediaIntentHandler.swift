@@ -199,19 +199,9 @@ final class PlayMediaIntentHandler: NSObject,
                     Self.respond(.failureUnknownMediaType, completion: completion, startedAt: startedAt, detail: "empty-queue")
                     return
                 case .unavailable:
-                    break
-                }
-                // 目录读失败:照旧从内存模型拼;歌曲模型不在内存里时先占用装回来(P1),等不到才答「没找到」,不读放掉后的空数组。
-                let ids = await SongModelArrayRead.read(library, timeout: .seconds(8)) { library.musicSongsExcludingDisliked.compactMap { $0.isPlayable ? $0.id : nil } } ?? []
-                guard !ids.isEmpty else {
                     Self.respond(.failureUnknownMediaType, completion: completion, startedAt: startedAt, detail: "unresolved")
                     return
                 }
-                player.shuffleEnabled = shouldShuffle
-                Task { @MainActor in
-                    await player.play(queueIDs: ids, order: shouldShuffle ? .shuffled : .asGiven, caller: "SiriKit")
-                }
-                Self.respond(.success, completion: completion, startedAt: startedAt, detail: "queue")
 
             case .radio(let station):
                 let outcome = await AppServices.shared.startRadioForIntent(station)
@@ -453,7 +443,7 @@ final class PlayMediaIntentHandler: NSObject,
                     songs: musicCandidates,
                     radioItems: Self.radioItems(),
                     bookItems: bookItems,
-                    spokenWordSongs: await SiriLibrarySongs.candidates(for: query, in: .spokenWord, library: library)
+                    spokenWordCandidates: await SiriLibrarySongs.candidates(for: query, in: .spokenWord, library: library)
                 ) {
                 case .radio(let station)?:
                     Self.completeRadioResolution(station, completion: completion)
@@ -477,10 +467,10 @@ final class PlayMediaIntentHandler: NSObject,
                 songResult = SiriMediaSearchResolver.resolvePreferringMusic(
                     query: query,
                     // 什么都没点名的「播放音乐」是替人挑歌,不挑不喜欢的歌(#193)。
-                    musicSongs: query.hasSearchTerm
+                    musicCandidates: query.hasSearchTerm
                         ? await SiriLibrarySongs.candidates(for: query, in: .music, library: library)
-                        : library.musicSongsExcludingDisliked,
-                    spokenWordSongs: await SiriLibrarySongs.candidates(for: query, in: .spokenWord, library: library)
+                        : Self.playableMusicCandidatesExcludingDisliked(in: library),
+                    spokenWordCandidates: await SiriLibrarySongs.candidates(for: query, in: .spokenWord, library: library)
                 )
             } else {
                 songResult = Self.resolveSongs(
@@ -871,7 +861,7 @@ final class PlayMediaIntentHandler: NSObject,
                     songs: musicCandidates,
                     radioItems: radioItems(),
                     bookItems: SiriListeningCatalog.namedItems(books: books),
-                    spokenWordSongs: await SiriLibrarySongs.candidates(for: query, in: .spokenWord, library: library)
+                    spokenWordCandidates: await SiriLibrarySongs.candidates(for: query, in: .spokenWord, library: library)
                 ) {
                 case .radio(let station)?:
                     return SiriRadioStationCatalog.preferredStation(for: station, in: radioStations())
@@ -906,10 +896,10 @@ final class PlayMediaIntentHandler: NSObject,
             resolution = SiriMediaSearchResolver.resolvePreferringMusic(
                 query: query,
                 // 什么都没点名的「播放音乐」是替人挑歌,不挑不喜欢的歌(#193)。
-                musicSongs: query.hasSearchTerm
+                musicCandidates: query.hasSearchTerm
                     ? await SiriLibrarySongs.candidates(for: query, in: .music, library: library)
-                    : library.musicSongsExcludingDisliked,
-                spokenWordSongs: await SiriLibrarySongs.candidates(for: query, in: .spokenWord, library: library)
+                    : Self.playableMusicCandidatesExcludingDisliked(in: library),
+                spokenWordCandidates: await SiriLibrarySongs.candidates(for: query, in: .spokenWord, library: library)
             )
         } else {
             resolution = resolveSongs(
@@ -972,6 +962,13 @@ final class PlayMediaIntentHandler: NSObject,
     }
 
     @MainActor
+    private static func playableMusicCandidatesExcludingDisliked(in library: MusicLibrary) -> [Song] {
+        let disliked = library.dislikedSongIDs
+        return library.catalogScopedSongs(LibrarySongScope(kinds: [.music], playableOnly: true))
+            .filter { !disliked.contains($0.id) }
+    }
+
+    @MainActor
     private static func resolvePlaylist(
         query: String?,
         identifiers: [String],
@@ -989,7 +986,7 @@ final class PlayMediaIntentHandler: NSObject,
 
         let songs: [Song]
         if let playlist = library.playlists.first(where: { $0.id == result.selected.id }) {
-            songs = library.songs(forPlaylist: playlist.id)
+            songs = library.playlistSongs(playlist.id)
         } else if let smart = library.smartPlaylists.first(where: { $0.id == result.selected.id }) {
             // 在曲库目录上匹配出 id(主线程外),再按 id 取歌。
             songs = await SmartPlaylistEngine.matchedSongIDs(smart, in: library, history: .shared)

@@ -220,8 +220,8 @@ enum CatalogAuthoritativeBootstrapPlan {
         do {
             catalog = try LibraryCatalog(path: catalogURL.path)
         } catch {
-            guard CatalogUpgradeLegacySource.hasAnyRecoveryFile(in: directory) else {
-                log("⛔ catalog open failed with no recovery source: \(error.localizedDescription)")
+            guard isSQLiteCorruptionError(error), CatalogUpgradeLegacySource.hasAnyRecoveryFile(in: directory) else {
+                log("⛔ catalog open failed: \(error.localizedDescription)")
                 return .failed(error.localizedDescription)
             }
             log("⚠️ catalog corrupt on open (\(error.localizedDescription)); removing and rebuilding from legacy store")
@@ -315,20 +315,13 @@ enum CatalogAuthoritativeBootstrapPlan {
         guard (try? catalog.shouldCleanRetiredLegacyFiles(currentSessionID: sessionID)) == true else { return }
         let fm = FileManager.default
         let retiredNames = [
-            "library-songs.sqlite",
-            "library-songs.sqlite-wal",
-            "library-songs.sqlite-shm",
-            "library-startup-cache.plist",
-            "library-derived-index.plist",
-            "library-songs-fallback.json",
+            "library-songs.sqlite", "library-songs.sqlite-wal", "library-songs.sqlite-shm",
+            "library-startup-cache.plist", "library-derived-index.plist", "library-songs-fallback.json",
         ]
         var removedCount = 0
         for name in retiredNames {
             let fileURL = directory.appendingPathComponent(name)
-            guard fm.fileExists(atPath: fileURL.path) else { continue }
-            if (try? fm.removeItem(at: fileURL)) != nil {
-                removedCount += 1
-            }
+            if fm.fileExists(atPath: fileURL.path), (try? fm.removeItem(at: fileURL)) != nil { removedCount += 1 }
         }
         do {
             try catalog.markRetiredLegacyFilesCleaned()
@@ -336,6 +329,13 @@ enum CatalogAuthoritativeBootstrapPlan {
         } catch {
             log("⚠️ failed to mark retired legacy files cleaned: \(error.localizedDescription)")
         }
+    }
+
+    private static func isSQLiteCorruptionError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == "GRDB.DatabaseError", nsError.code == 11 || nsError.code == 26 { return true }
+        let msg = error.localizedDescription.lowercased()
+        return msg.contains("malformed") || msg.contains("not a database") || msg.contains("corrupt")
     }
 
     private static func removeCatalogFiles(at catalogURL: URL) {
@@ -495,38 +495,48 @@ extension LibraryCatalogMirror {
         return lock.withLock { !state.poisoned }
     }
 
-    func replaceAllAuthoritativeSongs(_ songs: [Song], pendingWrites: LibraryPendingSongWrites) {
-        guard let catalog = lock.withLock({ state.catalog }) else { return }
-        let replacedThrough = pendingWrites.lastSequence
-        let canSchedule = lock.withLock { () -> Bool in
-            guard !state.stopped, !state.poisoned else { return false }
-            state.directOperations.removeAll()
-            state.idle = false
-            state.directDrainScheduled = true
-            return true
+    func performReplaceAllAuthoritativeSongsOnWorkQueue(
+        _ songs: [Song],
+        snapshotImportID: String? = nil,
+        pendingWrites: LibraryPendingSongWrites,
+        replacedThrough: UInt64,
+        writer: (@Sendable (LibraryCatalog, [Song], String?) throws -> Void)? = nil
+    ) throws {
+        let catalog: LibraryCatalog
+        if let existing = lock.withLock({ state.catalog }) {
+            catalog = existing
+        } else {
+            let opened = try LibraryCatalog(path: environment.catalogURL.path)
+            lock.withLock { state.catalog = opened }
+            catalog = opened
         }
-        guard canSchedule else { return }
-        workQueue.async { [self] in
-            do {
-                let existingIDs = try catalog.readingOneVersion { try $0.songIDSet(.everything) }.value
-                let stale = existingIDs.subtracting(songs.map(\.id))
-                if !stale.isEmpty { _ = try catalog.apply(upserts: [], deletingIDs: stale) }
-                var start = 0
-                while start < songs.count {
-                    let end = min(songs.count, start + environment.applyChunkSize)
-                    _ = try catalog.apply(upserts: Array(songs[start..<end]))
-                    start = end
-                }
-                let rev = (try? catalog.songsContentRevision()) ?? 0
-                lock.withLock { state.mirroredRevision = rev }
-                events(.invalidatedAll(reason: "replaceAll"))
-                pendingWrites.acknowledge(throughSequence: replacedThrough)
-            } catch {
-                environment.log("⛔ catalog authoritative replaceAll failed: \(error.localizedDescription)")
-                poison()
-            }
-            drainAuthoritativeWorkOnWorkQueue(pendingWrites: pendingWrites, skipIdleMaintenance: false)
+        if let writer {
+            try writer(catalog, songs, snapshotImportID)
+        } else {
+            try Self.defaultReplaceAll(in: catalog, songs: songs, snapshotImportID: snapshotImportID, chunkSize: environment.applyChunkSize)
         }
+        let rev = (try? catalog.songsContentRevision()) ?? 0
+        lock.withLock {
+            state.mirroredRevision = rev
+            state.authoritative = true
+            state.readable = true
+        }
+        announceReadability()
+        events(.invalidatedAll(reason: "replaceAll"))
+        pendingWrites.acknowledge(throughSequence: replacedThrough)
+    }
+
+    static func defaultReplaceAll(in catalog: LibraryCatalog, songs: [Song], snapshotImportID: String?, chunkSize: Int) throws {
+        let existingIDs = try catalog.readingOneVersion { try $0.songIDSet(.everything) }.value
+        let stale = existingIDs.subtracting(songs.map(\.id))
+        if !stale.isEmpty { _ = try catalog.apply(upserts: [], deletingIDs: stale) }
+        let step = max(1, chunkSize)
+        for start in stride(from: 0, to: songs.count, by: step) {
+            _ = try catalog.apply(upserts: Array(songs[start..<min(songs.count, start + step)]))
+        }
+        if try catalog.groupingNeedsRebuild { try catalog.rebuildGrouping() }
+        try catalog.markAuthoritative(minimumSongsContentRevision: songs.isEmpty ? 0 : 1)
+        if let snapshotImportID { try catalog.setMirrorMetadata(["snapshot.lastImportID": snapshotImportID]) }
     }
 
     func removeSongsInSources(

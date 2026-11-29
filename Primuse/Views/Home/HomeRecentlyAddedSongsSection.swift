@@ -6,9 +6,9 @@ import PrimuseKit
 /// 排布(列表、横排、网格)、横排行数与首数在界面编辑里调。
 struct HomeRecentlyAddedSongsSection: View {
     /// 区块里摆出来的那几首。
-    let songs: [Song]
+    let songs: [Song] // crash-pattern: allow library-array-property bounded displayed recently added songs on Home
     /// 播放键和点歌时排进队列的歌:比摆出来的多,按入库先后,最新的在前。
-    let queue: [Song]
+    let queue: [Song] // crash-pattern: allow library-array-property bounded top 60 recently added songs for Home playback
     let style: HomeSectionLayoutStyle
     var rows = 2
     var usesPadMetrics = false

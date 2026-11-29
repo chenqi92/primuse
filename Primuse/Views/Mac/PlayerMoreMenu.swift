@@ -160,7 +160,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     @State private var serverDeletionRequest: ServerSongDeletionRequest?
     @State private var deleteErrorMessage: String?
     @State private var scrapeAlertMessage: String?
-    @State private var pendingMedleySongs: [Song]?
+    @State private var pendingMedleySongs: [Song]? // crash-pattern: allow library-array-property bounded medley confirmation queue songs
     @State private var isScrapingCurrentSong = false
     @State private var sourceLyricsReloadAlertMessage: String?
     @State private var sourceLyricsReloadingSongID: String?
@@ -1700,8 +1700,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         Task {
             await player.next()
 
-            // 别的歌还用着的旁挂文件不删。要整库来判断:歌曲模型放掉了就先装回来,答不了时不删(6c 单元 4 U2b)。
-            let deleteSidecars = await SongModelArrayRead.deletesSidecars(for: song, in: library)
+            let deleteSidecars = await CatalogSidecarDeletion.shouldDeleteSidecars(for: song, in: library)
             let result = await sourceManager.deleteSourceFilesAndCaches(
                 for: song,
                 deleteSidecars: deleteSidecars

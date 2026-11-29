@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 struct SpokenTranscriptImportRequest: Identifiable {
     let id = UUID()
     let title: String
-    let songs: [Song]
+    let songs: [Song] // crash-pattern: allow library-array-property bounded chapters of the single audiobook for transcript import
 
     /// 一本书的章节按书里的顺序排(书架给的歌曲不一定是这个顺序)。
     static func readingOrder(_ songs: [Song], of book: SpokenWordBook) -> [Song] {

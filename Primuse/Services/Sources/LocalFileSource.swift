@@ -830,60 +830,68 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         try await scanSongs(from: path, existingSongs: [])
     }
 
-    func scanSongs(
-        from path: String,
-        existingSongs: [Song]
-    ) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
-        let inventory = try await Self.buildScanInventory(
-            startURLs: scanStartURLs(for: path),
-            paths: pathResolver()
+    func scanSongs(from path: String, existingCatalog: ScanExistingSongsFromCatalog) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
+        let start = existingCatalog.start
+        var idsByPath: [String: String] = [:]
+        var pathsByID: [String: String] = [:]
+        var cuePositionsByPath: [String: [Int]] = [:]
+        for pos in start.ids.indices {
+            let id = start.ids[pos], filePath = start.paths[pos]
+            if pathsByID[id] == nil { pathsByID[id] = filePath }
+            if start.isCueTrack(at: pos) {
+                cuePositionsByPath[filePath, default: []].append(pos)
+            } else if idsByPath[filePath] == nil {
+                idsByPath[filePath] = id
+            }
+        }
+        return try await scanSongsCore(
+            from: path, existingIDsByPath: idsByPath, existingPathsByID: pathsByID,
+            hasExisting: { start.contains($0) }, existingSong: { existingCatalog.startSong($0) },
+            cueTracksAtPath: { [cuePositionsByPath] in (cuePositionsByPath[$0] ?? []).compactMap { existingCatalog.startSong(start.ids[$0]) } }
         )
+    }
+
+    func scanSongs(from path: String, existingSongs: [Song]) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
+        let existingByID = Dictionary(existingSongs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let existingIDsByPath = Dictionary(existingSongs.filter { !$0.isCueTrack }.map { ($0.filePath, $0.id) }, uniquingKeysWith: { first, _ in first })
+        var cueOffsets: [String: [Int]] = [:]
+        for offset in existingSongs.indices where existingSongs[offset].isCueTrack {
+            cueOffsets[existingSongs[offset].filePath, default: []].append(offset)
+        }
+        return try await scanSongsCore(
+            from: path, existingIDsByPath: existingIDsByPath, existingPathsByID: existingByID.mapValues(\.filePath),
+            hasExisting: { existingByID[$0] != nil }, existingSong: { existingByID[$0] },
+            cueTracksAtPath: { [cueOffsets] in (cueOffsets[$0] ?? []).map { existingSongs[$0] } }
+        )
+    }
+
+    private func scanSongsCore(
+        from path: String, existingIDsByPath: [String: String], existingPathsByID: [String: String],
+        hasExisting: @escaping @Sendable (String) -> Bool, existingSong: @escaping @Sendable (String) -> Song?,
+        cueTracksAtPath: @escaping @Sendable (String) -> [Song]
+    ) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
+        let inventory = try await Self.buildScanInventory(startURLs: scanStartURLs(for: path), paths: pathResolver())
         let cueTracksByAudioPath = try await loadCueTracks(from: inventory.cueURLs)
         var cueImageCountByDirectory: [String: Int] = [:]
         for audioPath in cueTracksByAudioPath.keys {
             cueImageCountByDirectory[(audioPath as NSString).deletingLastPathComponent, default: 0] += 1
         }
-        var existingCueOffsetsByPath: [String: [Int]] = [:]
-        if !cueTracksByAudioPath.isEmpty {
-            for offset in existingSongs.indices where existingSongs[offset].isCueTrack {
-                let path = existingSongs[offset].filePath
-                guard cueTracksByAudioPath[path] != nil else { continue }
-                existingCueOffsetsByPath[path, default: []].append(offset)
-            }
-        }
-        let existingByID = Dictionary(
-            existingSongs.map { ($0.id, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        let existingIDsByPath = Dictionary(
-            existingSongs.filter { !$0.isCueTrack }.map { ($0.filePath, $0.id) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        let existingPathsByID = existingByID.mapValues(\.filePath)
         let songIDsByPath = Dictionary(inventory.items.map { item in
             let id = existingIDsByPath[item.path] ?? PathSongIdentityPolicy.unoccupiedID(
-                generatedID: Self.generateID(sourceID: sourceID, path: item.path),
-                path: item.path,
+                generatedID: Self.generateID(sourceID: sourceID, path: item.path), path: item.path,
                 existingPathsByID: existingPathsByID,
                 collisionID: { Self.generateID(sourceID: sourceID, path: "\(item.path):file-rename:\($0)") }
             )
             return (item.path, id)
         }, uniquingKeysWith: { first, _ in first })
         let titleRepairKey = Self.metadataTitleRepairKey(sourceID: sourceID, path: path)
-        // Finish a new or previously interrupted import before running the
-        // one-time legacy-title repair. Otherwise every already-committed row
-        // is parsed again before discovery can reach the still-missing files.
         let hasUnseenRegularFiles = inventory.items.contains { item in
             let ext = (item.name as NSString).pathExtension.lowercased()
             guard !PrimuseConstants.supportedStreamDescriptorExtensions.contains(ext),
-                  cueTracksByAudioPath[item.path]?.isEmpty != false else {
-                return false
-            }
-            let id = songIDsByPath[item.path]!
-            return existingByID[id] == nil
+                  cueTracksByAudioPath[item.path]?.isEmpty != false else { return false }
+            return !hasExisting(songIDsByPath[item.path]!)
         }
-        let shouldRepairFileNameTitles = !hasUnseenRegularFiles
-            && !UserDefaults.standard.bool(forKey: titleRepairKey)
+        let shouldRepairFileNameTitles = !hasUnseenRegularFiles && !UserDefaults.standard.bool(forKey: titleRepairKey)
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -893,23 +901,17 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                         let physicalID = songIDsByPath[item.path]!
 
                         if PrimuseConstants.supportedStreamDescriptorExtensions.contains(ext) {
-                            if let existing = existingByID[physicalID],
+                            if let existing = existingSong(physicalID),
                                STRMRevision.wrapperMatches(
-                                   songRevision: existing.revision,
-                                   wrapperRevision: item.revision,
-                                   wrapperSize: item.size,
-                                   wrapperModifiedDate: item.modifiedDate
+                                   songRevision: existing.revision, wrapperRevision: item.revision,
+                                   wrapperSize: item.size, wrapperModifiedDate: item.modifiedDate
                                ) {
                                 var refreshed = existing
                                 refreshed.lastModified = item.modifiedDate ?? existing.lastModified
                                 refreshed.coverArtFileName = item.sidecarHints?.coverPath ?? existing.coverArtFileName
                                 refreshed.lyricsFileName = item.sidecarHints?.lyricsPath ?? existing.lyricsFileName
                                 refreshed.mvPath = item.sidecarHints?.mvPath ?? existing.referencedMusicVideoPath
-                                continuation.yield(ConnectorScannedSong(
-                                    song: refreshed,
-                                    displayName: item.name,
-                                    titleMetadataInspected: false
-                                ))
+                                continuation.yield(ConnectorScannedSong(song: refreshed, displayName: item.name, titleMetadataInspected: false))
                             } else if let scanned = try await self.buildSTRMSong(from: item) {
                                 continuation.yield(scanned)
                             }
@@ -919,47 +921,28 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                         if let descriptors = cueTracksByAudioPath[item.path], !descriptors.isEmpty {
                             let directory = (item.path as NSString).deletingLastPathComponent
                             let trackLyrics = Self.cueTrackLyrics(
-                                for: item,
-                                descriptors: descriptors,
-                                index: inventory.cueDirectoryIndexes[directory],
+                                for: item, descriptors: descriptors, index: inventory.cueDirectoryIndexes[directory],
                                 cueImageCount: cueImageCountByDirectory[directory] ?? 1
                             )
-                            // 分轨歌词的版本也算进来:后来补进目录的分轨歌词要让这张
-                            // 整轨重建;没有分轨歌词时和以前的版本完全一样。
                             let expectedRevision = Self.cueRevision(
                                 audioRevision: item.revision,
-                                cueRevisions: descriptors.map(\.cueRevision)
-                                    + trackLyrics.values.flatMap(\.values).compactMap(\.revision)
+                                cueRevisions: descriptors.map(\.cueRevision) + trackLyrics.values.flatMap(\.values).compactMap(\.revision)
                             )
-                            let existingTracks = (existingCueOffsetsByPath[item.path] ?? []).map { existingSongs[$0] }
+                            let existingTracks = cueTracksAtPath(item.path)
                             if ext != "iso", existingTracks.count == descriptors.count,
                                existingTracks.allSatisfy({ $0.revision == expectedRevision }),
-                               Set(existingTracks.map(\.id)) == Set(descriptors.map {
-                                   $0.songID(sourceID: self.sourceID, audioPath: item.path)
-                               }) {
-                                // 能读 CUE 增益之前扫进来的分轨,重扫时也把 CUE 里记的回放增益补上。
+                               Set(existingTracks.map(\.id)) == Set(descriptors.map { $0.songID(sourceID: self.sourceID, audioPath: item.path) }) {
                                 let descriptorsByID = Dictionary(
                                     descriptors.map { ($0.songID(sourceID: self.sourceID, audioPath: item.path), $0) },
                                     uniquingKeysWith: { first, _ in first }
                                 )
                                 for var track in existingTracks {
-                                    if let descriptor = descriptorsByID[track.id] {
-                                        track.applyReplayGain(from: descriptor.track)
-                                    }
-                                    continuation.yield(ConnectorScannedSong(
-                                        song: track,
-                                        displayName: track.title,
-                                        titleMetadataInspected: false
-                                    ))
+                                    if let descriptor = descriptorsByID[track.id] { track.applyReplayGain(from: descriptor.track) }
+                                    continuation.yield(ConnectorScannedSong(song: track, displayName: track.title, titleMetadataInspected: false))
                                 }
                                 continue
                             }
-                            let tracks = try await self.buildCueSongs(
-                                from: item,
-                                descriptors: descriptors,
-                                trackLyrics: trackLyrics,
-                                combinedRevision: expectedRevision
-                            )
+                            let tracks = try await self.buildCueSongs(from: item, descriptors: descriptors, trackLyrics: trackLyrics, combinedRevision: expectedRevision)
                             let priorByID = Dictionary(existingTracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                             for track in tracks {
                                 var song = track.song
@@ -967,52 +950,36 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                                     song = SongUserMetadataPolicy.preservingUserEdits(from: existing, in: song)
                                     song.dateAdded = existing.dateAdded
                                 }
-                                continuation.yield(ConnectorScannedSong(
-                                    song: song, displayName: song.title,
-                                    titleMetadataInspected: track.titleMetadataInspected
-                                ))
+                                continuation.yield(ConnectorScannedSong(song: song, displayName: song.title, titleMetadataInspected: track.titleMetadataInspected))
                             }
                             continue
                         }
 
                         if ext == "iso" { continue }
-                        if let existing = existingByID[physicalID],
+                        if let existing = existingSong(physicalID),
                            Self.fingerprintMatches(existing: existing, item: item) {
                             if shouldRepairFileNameTitles,
                                MetadataTitleResolutionPolicy.shouldReinspectFileNameFallback(
-                                currentTitle: existing.title,
-                                filePath: item.name,
-                                userEdited: existing.userMetadataEditedAt != nil,
-                                isCueTrack: existing.isCueTrack
+                                currentTitle: existing.title, filePath: item.name,
+                                userEdited: existing.userMetadataEditedAt != nil, isCueTrack: existing.isCueTrack
                                ) {
-                                let refreshed = try await self.buildTitleRefreshedSong(
-                                    from: item,
-                                    existing: existing
-                                )
-                                continuation.yield(refreshed)
+                                continuation.yield(try await self.buildTitleRefreshedSong(from: item, existing: existing))
                                 continue
                             }
                             var refreshed = existing
                             if refreshed.revision == nil { refreshed.revision = item.revision }
                             if refreshed.lastModified == nil { refreshed.lastModified = item.modifiedDate }
-                            continuation.yield(ConnectorScannedSong(
-                                song: refreshed,
-                                displayName: item.name,
-                                titleMetadataInspected: false
-                            ))
+                            continuation.yield(ConnectorScannedSong(song: refreshed, displayName: item.name, titleMetadataInspected: false))
                             continue
                         }
-                        if let existing = existingByID[physicalID] {
+                        if let existing = existingSong(physicalID) {
                             let url = try self.resolvedURL(for: item.path, allowRoot: false)
                             if let observation = try? LocalAudioObservation(url),
                                let updated = try? await self.readUpdatedSong(existing, item: item, url: url, observation: observation) {
-                                continuation.yield(ConnectorScannedSong(song: updated, displayName: item.name,
-                                                                        titleMetadataInspected: true))
+                                continuation.yield(ConnectorScannedSong(song: updated, displayName: item.name, titleMetadataInspected: true))
                             } else {
                                 try Task.checkCancellation()
-                                // Keep the last readable version while a provider is replacing or downloading the file.
-                                continuation.yield(ConnectorScannedSong(song: existing, displayName: item.name,
-                                                                        titleMetadataInspected: false))
+                                continuation.yield(ConnectorScannedSong(song: existing, displayName: item.name, titleMetadataInspected: false))
                             }
                         } else if let scanned = self.buildBareScannedSong(from: item) {
                             continuation.yield(scanned.carryingSongIdentity(physicalID))

@@ -48,7 +48,7 @@ struct ListeningRankArtwork: View {
     let size: CGFloat
     var isArtist = false
     var cornerRadius: CGFloat = 9
-    var candidateSongIDs: [String] = []
+    var candidateSongIDs: [String] = [] // crash-pattern: allow song-id-collection-property bounded song IDs of a single ranked item for artwork fallback
     var isAlbum = false
     var album: Album? = nil
     var artist: Artist? = nil

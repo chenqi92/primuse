@@ -171,7 +171,7 @@ extension AlbumRecommendationService {
             // other whole-library derivations while a scan keeps it moving.
             return identity.isEmpty
                 || now.timeIntervalSince(indexBuiltAt ?? .distantPast)
-                    >= ListeningIntentEngine.refreshInterval(songCount: library.musicSongs.count)
+                    >= ListeningIntentEngine.refreshInterval(songCount: library.catalogMusicSongCount())
         } ?? true
         let picksAreStale = forcePicksOnNextRefresh
             || recommendations == nil
@@ -201,17 +201,23 @@ extension AlbumRecommendationService {
             let cancelled = OSAllocatedUnfairLock(initialState: false)
             let isCancelled: @Sendable () -> Bool = { cancelled.withLock { $0 } }
             var outcome: RefreshResult??
+            let resolvedReader: LibraryCatalogReader?
             if let catalogReader {
+                resolvedReader = catalogReader
+            } else {
+                resolvedReader = await library?.catalogReaderCaughtUp()
+            }
+            if let resolvedReader {
                 do {
                     let unknown = String(localized: "unknown_artist")
-                    let likedAlbumIDs = likedAlbumOrder.isEmpty ? [] : Set(try await catalogReader.likedAlbums(
+                    let likedAlbumIDs = likedAlbumOrder.isEmpty ? [] : Set(try await resolvedReader.likedAlbums(
                         likedOrder: likedAlbumOrder, unknownArtistName: unknown
                     ).map(\.id))
-                    let likedArtistKeys = likedArtistOrder.isEmpty ? [] : Set(try await catalogReader.likedArtists(
+                    let likedArtistKeys = likedArtistOrder.isEmpty ? [] : Set(try await resolvedReader.likedArtists(
                         likedOrder: likedArtistOrder, unknownArtistName: unknown
                     ).map { ListeningTextKey.folded($0.name) })
                     let fromCatalog = try await withTaskCancellationHandler {
-                        try await catalogReader.read { catalog -> RefreshResult? in
+                        try await resolvedReader.read { catalog -> RefreshResult? in
                             guard let index = try reusableIndex ?? AlbumCandidateIndex.build(
                                 catalog: catalog, scope: .visibleMusic, libraryGeneration: generation, isCancelled: isCancelled
                             ) else { return nil }
@@ -230,41 +236,8 @@ extension AlbumRecommendationService {
                     }
                     outcome = .some(fromCatalog)
                 } catch {
-                    plog("🎯 Album picks catalog read failed (\(error)); using the in-memory library")
+                    plog("🎯 Album picks catalog read failed (\(error))")
                 }
-            }
-            // 目录没答上来:内存这条路读整库数组。等目录的那一会儿里歌曲模型可能已经不在内存里,
-            // 那样就不算这一轮,留着上次挑的。电视端的曲库一直常驻,重装快照期间旧数组也还在,照旧读。
-            #if os(tvOS)
-            let arraysAnswer = true
-            #else
-            let arraysAnswer = library?.isReady == true
-            #endif
-            if outcome == nil, let library, arraysAnswer {
-                let songs = library.musicSongs
-                let lookup = library.visibleSongLookup()
-                let likedAlbumIDs = likedAlbumOrder.isEmpty ? [] : Set(favorites.likedAlbums(in: library.visibleAlbums).map(\.id))
-                let likedArtistKeys = likedArtistOrder.isEmpty
-                    ? [] : Set(favorites.likedArtists(in: library.visibleArtists).map { ListeningTextKey.folded($0.name) })
-                let worker = Task.detached(priority: .utility) { () -> RefreshResult? in
-                    guard let index = reusableIndex ?? AlbumCandidateIndex.build(
-                        librarySongs: songs,
-                        libraryGeneration: generation,
-                        isCancelled: isCancelled
-                    ) else { return nil }
-                    let (set, forYou, ranked) = Self.rank(
-                        index: index, history: history, albumID: { lookup.song(id: $0)?.albumID },
-                        likedAlbumIDs: likedAlbumIDs, likedArtistKeys: likedArtistKeys, inputs: ranking
-                    )
-                    guard !isCancelled() else { return nil }
-                    return (index, set, forYou, Self.trackOrder(for: ranked, in: songs, isCancelled: isCancelled))
-                }
-                outcome = .some(await withTaskCancellationHandler {
-                    await worker.value
-                } onCancel: {
-                    cancelled.withLock { $0 = true }
-                    worker.cancel()
-                })
             }
             let computed = outcome ?? nil
             guard let self else { return }
@@ -483,7 +456,7 @@ extension AlbumRecommendationService {
             let songs = ids.compactMap { library.unobservedVisibleSong(id: $0) }
             if !songs.isEmpty { return songs }
         }
-        return library.songs(forAlbum: albumID).filteredPlayable()
+        return library.albumSongs(albumID).filteredPlayable()
     }
 }
 

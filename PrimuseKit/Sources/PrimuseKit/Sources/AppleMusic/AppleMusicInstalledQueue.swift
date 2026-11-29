@@ -2,6 +2,7 @@ import Foundation
 
 /// The semantic identity of a queue that MusicKit successfully prepared.
 public struct AppleMusicInstalledQueue: Sendable {
+    // crash-pattern: allow song-id-collection-property song IDs of the active MusicKit installed queue window
     private let songIDs: [String]
     private let entryIDs: [UUID]
     private let nativeEntryIDs: [String]

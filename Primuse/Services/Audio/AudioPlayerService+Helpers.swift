@@ -210,66 +210,31 @@ extension AudioPlayerService {
               ShuffleLibraryContinuationPolicy.continuesFromLibrary(currentSpace: currentListeningSpace),
               nextSongInQueue() == nil,
               let library,
-              queueEntries.indices.contains(currentIndex) else { return false }
-        // 下面在整库的音乐上挑。歌曲模型不在内存里时那是空的, 不是「曲库里没有别的歌」:
-        // 这时由 `extendExhaustedShuffleHoldingTheSongModel` 先把模型占住再进来。
-        guard library.isReady else { return false }
-
-        // 续进来的是整库随机抽的歌, 不喜欢的(#193)不在其中。
-        let dislikedIDs = library.dislikedSongIDs
-        var playableIDs: [String] = []
-        for song in library.musicSongs where song.isPlayable && !dislikedIDs.contains(song.id) {
-            playableIDs.append(song.id)
-        }
+              queueEntries.indices.contains(currentIndex),
+              let catalog = library.authoritativeCatalogLookup?.catalog
+                ?? library.lookupOutsideTheModel?.catalog else { return false }
         let queueIDs = queueEntries.map(\.song.id)
-        let candidateIDs = ShuffleContinuationPolicy.candidateIDs(
-            queueIDs: queueIDs,
-            libraryIDs: playableIDs,
-            currentID: currentSong?.id
-        )
-        guard !candidateIDs.isEmpty else { return false }
-
-        // 一次只续一段随机抽出的歌; 这段播完还会再续下一段, 整库仍然都轮得到,
-        // 但队列不会一下子涨成整个曲库。抽哪一段跟着抽歌偏好走(#332)。
-        // 连着放的歌(#335)排在一起, 截这一段时不从中间截断。
         let graph = shuffleLinkGraph()
-        let weighting = shuffleWeighting()
-        let lookup = library.visibleSongLookup()
-        var random = QueueRequestRandom()
-        let shuffle: ([String]) -> [String] = { ids in
-            if let weighting { return weighting.shuffled(ids: ids, lookup: lookup, using: &random) }
-            return ids.shuffled(using: &random)
-        }
-        let orderedIDs: [String]
-        if graph.isEmpty {
-            orderedIDs = shuffle(candidateIDs)
-        } else {
-            let brought = ShuffleLinkPolicy.bringingLinkedSongs(
-                candidateIDs, graph: graph, excluding: Set(queueIDs)
-            ) { library.unobservedVisibleSong(id: $0)?.isPlayable == true }
-            orderedIDs = ShuffleLinkPolicy.shuffled(brought, graph: graph, id: { $0 }, shuffle: shuffle)
-        }
-        let additions = ShuffleLinkPolicy
-            .prefix(orderedIDs, maxCount: QueueWindowPolicy.windowLimit, graph: graph, id: { $0 })
-            .compactMap { library.unobservedVisibleSong(id: $0) }
+        let request = ShuffleExtensionCatalogPicker.Request(
+            queueIDs: queueIDs,
+            currentID: currentSong?.id,
+            dislikedIDs: library.dislikedSongIDs,
+            weighting: shuffleWeighting(),
+            linkGraph: graph,
+            linkNeighborIDs: graph.isEmpty ? [] : Self.shuffleLinkNeighborIDs(in: library, graph: graph)
+        )
+        guard let additions = try? ShuffleExtensionCatalogPicker.pick(request, in: catalog) else { return false }
         return appendShuffleExtension(additions)
     }
 
-    /// 同 `extendExhaustedShuffleFromLibrary`, 给曲终和「下一首」用: 歌曲模型不在内存里、而这一轮随机确实
-    /// 放完了的时候, 先占住歌曲模型(等它装回来)再续。模型在内存里时与直接调用相同, 不挂起。
     @discardableResult
     func extendExhaustedShuffleHoldingTheSongModel() async -> Bool {
-        guard let library, !library.isReady else { return extendExhaustedShuffleFromLibrary() }
-        // 先看用不用续: 不用续就不为它装模型。
         guard shuffleEnabled,
               repeatMode != .one,
               ShuffleLibraryContinuationPolicy.continuesFromLibrary(currentSpace: currentListeningSpace),
               nextSongInQueue() == nil,
               queueEntries.indices.contains(currentIndex) else { return false }
-        // 目录答得了就在目录上挑, 不装模型(P1); 答不了才占住模型照上面那样挑。
         if let extended = await extendExhaustedShuffleFromTheCatalog() { return extended }
-        let hold = await library.holdSongModel(.playbackContinuation)
-        defer { hold.end() }
         return extendExhaustedShuffleFromLibrary()
     }
 
@@ -323,25 +288,8 @@ extension AudioPlayerService {
             }
             return
         }
-        // 启动时的磁盘续接(`musicSourceIDs`)还要按内存里的分类筛,留在内存路径。
         if allowsCatalog, continuation.musicSourceIDs == nil,
            refillQueueFromCatalog(continuation, library: library) {
-            return
-        }
-        // 走到这里是内存这条路:续接要按内存里的分类筛,或者目录这一批没读成。歌曲模型不在内存里时那几张
-        // 分类表是空的、按 id 也可能答不了 —— 先占住歌曲模型(等它装回来)再补这一批,不把「查不到」当成
-        // 「这些歌不在了」把续接里的 id 白白消耗掉。
-        if !library.isReady {
-            guard queueContinuationReadTask == nil else { return }
-            queueContinuationReadTask = Task { [weak self] in
-                // 续接已经换过(这个任务被取消)就不再去要模型。
-                guard !Task.isCancelled else { return }
-                let hold = await library.holdSongModel(.playbackContinuation)
-                defer { hold.end() }
-                guard !Task.isCancelled, let self else { return }
-                self.queueContinuationReadTask = nil
-                self.refillQueueFromContinuationIfNeeded(allowsCatalog: allowsCatalog)
-            }
             return
         }
 

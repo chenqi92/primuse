@@ -159,6 +159,7 @@ struct TVLibraryView: View {
     /// 电台已是与音乐并列的一级页(TVRadioPageView),不再是资料库里的一个筛选。
     typealias Filter = TVLibraryFilter
     @Binding var filter: Filter
+    // crash-pattern: allow library-array-property 资料库推荐筛选页候选池(调用 store.recommendationCandidates(limit: 24),上界 24 首)
     @State private var recommendationCandidates: [Song] = []
     @State private var aiRecommendation = AIRecommendationViewModel()
     @AppStorage(AIRecommendationIntentStoragePolicy.storageKey)
@@ -614,7 +615,7 @@ struct TVLibraryView: View {
             return Self.albumFocusID(id)
         case .artists:
             guard let id = browseMemory.artistID,
-                  store.browsableArtists(artistBrowseMode).contains(where: { $0.id == id }) else {
+                  store.containsBrowsableArtist(id: id, mode: artistBrowseMode) else {
                 return nil
             }
             return Self.artistFocusID(id)
@@ -626,7 +627,7 @@ struct TVLibraryView: View {
             return Self.songFocusID(id)
         case .genres:
             guard let id = browseMemory.genreID,
-                  store.library.visibleGenres.contains(where: { $0.id == id }) else { return nil }
+                  store.library.catalogGenres().contains(where: { $0.id == id }) else { return nil }
             return TVGenreBrowser.focusID(id)
         default:
             return nil
@@ -840,10 +841,10 @@ struct TVLibraryView: View {
         case .artists:
             let count = showsLikedArtistsOnly
                 ? store.likedArtistBrowseLayout(artistBrowseMode).items.count
-                : store.browsableArtists(artistBrowseMode).count
+                : store.browsableArtistCount(artistBrowseMode)
             return PMString("ext.tv.library.title.artists", count)
         case .songs: return PMString("ext.tv.library.title.songs", TVFmt.count(store.musicSongCount))
-        case .musicVideos: return filter.display + " · " + TVFmt.count(store.library.musicVideoSongs.count)
+        case .musicVideos: return filter.display + " · " + TVFmt.count(store.musicVideoSongCount)
         case .genres, .folders, .years, .ranking: return filter.display
         }
     }
@@ -904,15 +905,6 @@ struct TVLibraryView: View {
     }
 
     private func openAmbientSounds() {
-        guard store.readableCatalogReader != nil else {
-            selectedCollection = TVBrowseDestination(
-                id: "ambient",
-                title: String(localized: "listening_space_ambient"),
-                songIDs: store.library.ambientSongs.map(\.id),
-                isAmbient: true
-            )
-            return
-        }
         Task { @MainActor in
             let ids = await store.ambientSongIDs()
             selectedCollection = TVBrowseDestination(
@@ -1765,6 +1757,7 @@ struct TVAlbumDetailView: View {
     @State private var albumID: String
     @State private var showsAlbumScrape = false
     @State private var showsCoverPicker = false
+    // crash-pattern: allow song-id-collection-property 当前打开的单张专辑补全前曲目 ID 快照
     @State private var songIDsBeforeScrape: [String] = []
     @State private var showsRestoreConfirmation = false
     /// 长按曲目选了「从本机移除」,等确认。
@@ -2479,6 +2472,7 @@ struct TVSongRow: View {
     var ordinal: Int? = nil
     var largestOrdinal: Int = 1
     var reason: String? = nil
+    // crash-pattern: allow song-id-collection-property 单张专辑/歌单等有界详情列表行入队 ID(整库歌曲页走 playInList)
     var queueSongIDs: [String]? = nil
     /// 队列要先在后台取的列表(目录排的「歌曲」页):给了就不看 `queueSongIDs`,放上了才调 `action`。
     var playInList: (@MainActor (TVSong) async -> Bool)? = nil
@@ -2654,6 +2648,7 @@ struct TVSongIDItems: RandomAccessCollection {
 /// 整份列表一次性交给 `ForEach`,遥控器就会失去响应 —— 原因和行数上限见
 /// `TVLongListPagingPolicy`。点歌仍以完整列表入队,分页只影响渲染多少行。
 struct TVPagedSongIDList: View {
+    // crash-pattern: allow song-id-collection-property 单张专辑/艺人/歌单/流派详情页分页曲目 ID 列表
     let songIDs: [String]
     var alignment: HorizontalAlignment = .center
     var spacing: CGFloat = 10

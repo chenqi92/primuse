@@ -19,9 +19,9 @@ extension MetadataBackfillService {
     /// 一批几首(测试里改小,好跨批)。
     nonisolated(unsafe) static var catalogStatusBatchSize = LibraryScale.maxMaterializedRows
 
-    /// 模型在内存里时不用它(nil,照原来按整库数组算)。
+    /// 从曲库目录按批流式计算指定源的元数据状态页展示行与计数。
     func catalogStatusDisplay(forSource sourceID: String) async -> CatalogStatusDisplay? {
-        guard !library.isReady, maintenance.isReady, backfillableSourceIDs().contains(sourceID),
+        guard library.isUsable, maintenance.isReady, backfillableSourceIDs().contains(sourceID),
               let reader = library.readableCatalogReader else { return nil }
         let bareOnly = bareOnlySourceIDs()
         let containerCodecOnly = containerCodecOnlySourceIDs()

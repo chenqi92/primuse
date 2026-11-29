@@ -37,9 +37,9 @@ final class ArtistSongsCache {
     }
 
     private var songsKey: Key?
-    private var cachedSongs: [Song] = []
+    private var cachedSongs: [Song] = [] // crash-pattern: allow library-array-property bounded songs of the single displayed artist
     private var rankedKey: RankedKey?
-    private var cachedRanked: [Song] = []
+    private var cachedRanked: [Song] = [] // crash-pattern: allow library-array-property bounded ranked songs of the single displayed artist
 
     func songs(for key: Key, make: () -> [Song]) -> [Song] {
         if key == songsKey { return cachedSongs }
@@ -159,7 +159,7 @@ struct ArtistDetailView: View {
     }
 
     private var songs: [Song] {
-        songsCache.songs(for: songsKey) { library.songs(forArtist: artist.id) }
+        songsCache.songs(for: songsKey) { library.artistSongs(artist.id) }
     }
     private var playableSongs: [Song] { songs.filteredPlayable() }
 
@@ -185,27 +185,7 @@ struct ArtistDetailView: View {
     /// 发行与参与的专辑要把整库专辑筛一遍、排一遍, 一次重绘却会问好几回 (头部计数、
     /// 各个货架、最常听), 所以按专辑表与署名索引的修订号记住结果。
     private var albumShelves: ArtistAlbumShelves {
-        if !library.isReady, library.isUsable {
-            return ArtistAlbumShelves(release: catalogShelves?.release ?? [], appearsOn: catalogShelves?.appearsOn ?? [])
-        }
-        let key = ArtistAlbumShelves.Key(
-            albumsRevision: library.visibleAlbumsRevision,
-            albumCreditsRevision: library.albumArtistCreditsRevision,
-            artistID: artist.id,
-            artistName: artist.name
-        )
-        return albumShelvesCache.shelves(for: key) {
-            // 归属与先后和电视艺人页同一套(`ArtistAlbumShelfPolicy`)。
-            let artistID = artist.id
-            let partition = ArtistAlbumShelfPolicy.partition(
-                albums: library.visibleAlbums,
-                artistID: artistID,
-                displayName: displayArtistName,
-                songAlbumIDs: Set(songs.compactMap(\.albumID)),
-                isCredited: { library.isAlbum($0, creditedToArtist: artistID) }
-            )
-            return ArtistAlbumShelves(release: partition.releases, appearsOn: partition.appearsOn)
-        }
+        ArtistAlbumShelves(release: catalogShelves?.release ?? [], appearsOn: catalogShelves?.appearsOn ?? [])
     }
 
     private var releaseAlbums: [Album] { albumShelves.release }
@@ -1372,7 +1352,7 @@ struct ArtistAlbumsGrid: View {
                         LibraryCollectionMenuItems(
                             isLiked: LibraryFavoritesStore.shared.isLiked(album),
                             toggleLike: { LibraryFavoritesStore.shared.toggle(album) },
-                            songs: { library.songs(forAlbum: album.id) },
+                            songs: { library.albumSongs(album.id) },
                             player: player,
                             donation: .album(id: album.id)
                         )

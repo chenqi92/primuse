@@ -8,74 +8,6 @@ import XCTest
 /// 真放掉与真的「这次启动没装模型」两种状态都测。
 @MainActor
 final class SongModelInputPageTests: LibraryReleasedTwinTestCase {
-    /// 状态机:还没显示过时等模型;显示过之后模型不在就盖着(不换成加载页),装回来就揭开;读目录的页不盖。
-    func testTheLatchKeepsAnInputPageMountedAcrossARelease() {
-        var latch = SongModelPageLatch(readiness: .legacy)
-        XCTAssertEqual(latch.update(isUsable: false, isReady: false), .loading, "launch window: waits")
-        XCTAssertEqual(latch.update(isUsable: true, isReady: false), .loading, "never shown, never loaded: waits")
-        XCTAssertFalse(latch.hasShownContent)
-        XCTAssertEqual(latch.update(isUsable: true, isReady: true), .content, "shown once")
-        XCTAssertTrue(latch.hasShownContent)
-        XCTAssertEqual(latch.update(isUsable: true, isReady: false), .covered, "released behind it: covered, still mounted")
-        XCTAssertEqual(latch.update(isUsable: false, isReady: false), .covered)
-        XCTAssertEqual(latch.update(isUsable: true, isReady: true), .content, "reloaded: uncovered")
-
-        var catalogPage = SongModelPageLatch(readiness: .catalog)
-        XCTAssertEqual(catalogPage.update(isUsable: true, isReady: false), .content)
-        XCTAssertEqual(catalogPage.update(isUsable: true, isReady: true), .content)
-        var always = SongModelPageLatch(readiness: .always)
-        XCTAssertEqual(always.update(isUsable: false, isReady: false), .content)
-
-        XCTAssertTrue(MacPageKind.smartPlaylistEditor.keepsInputOnRelease)
-        XCTAssertFalse(MacPageKind.section(.songs).keepsInputOnRelease)
-    }
-
-    /// 真放掉:编辑器显示过,App 进后台时放手、模型放掉 → 盖着;回到前台再占用、装回来 → 揭开。
-    func testAnInputPageIsCoveredWhileReleasedAndUncoveredAfterTheReload() async throws {
-        let (library, _) = try makeLaunchedTwin("input-released", songs: Self.fixture(prefix: "input-released"))
-        await assertShadowMatches(library, "fixture")
-        var latch = SongModelPageLatch(readiness: .legacy)
-        let page = SongModelPageHold()
-        XCTAssertEqual(latch.update(isUsable: library.isUsable, isReady: library.isReady), .content)
-        page.update(library: library, needsArrays: true, isVisible: true, isActive: true)
-        XCTAssertFalse(page.isHolding, "loaded: no hold")
-
-        page.update(library: library, needsArrays: true, isVisible: true, isActive: false)
-        let before = try await releaseForReal(library)
-        XCTAssertEqual(latch.update(isUsable: library.isUsable, isReady: library.isReady), .covered)
-
-        page.update(library: library, needsArrays: true, isVisible: true, isActive: true)
-        XCTAssertTrue(page.isHolding, "back in front: the page holds again")
-        try await waitUntilReady(library)
-        XCTAssertEqual(latch.update(isUsable: library.isUsable, isReady: library.isReady), .content)
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, before.loads + 1)
-        page.update(library: library, needsArrays: true, isVisible: false, isActive: true)
-        XCTAssertFalse(library.songModelHoldReasons.contains(.legacyPage))
-    }
-
-    /// 这次启动没装模型:编辑器先等(加载),占用把模型装回来后显示;之后放掉 → 盖着,回来 → 揭开。
-    func testAnInputPageAfterALaunchThatDidNotLoadTheSongModel() async throws {
-        let (_, storage) = try await launchFixture("input-unloaded", songs: Self.fixture(prefix: "input-unloaded"))
-        let library = await launch(try copyOfDirectory(storage, "input-unloaded-launch"), unloaded: true)
-        XCTAssertEqual(library.songModelLaunch, "unloaded")
-        try await waitUntilUsable(library)
-        var latch = SongModelPageLatch(readiness: .legacy)
-        let page = SongModelPageHold()
-        XCTAssertEqual(latch.update(isUsable: library.isUsable, isReady: library.isReady), .loading)
-        page.update(library: library, needsArrays: true, isVisible: true, isActive: true)
-        XCTAssertTrue(page.isHolding)
-        try await waitUntilReady(library)
-        XCTAssertEqual(latch.update(isUsable: library.isUsable, isReady: library.isReady), .content)
-
-        page.update(library: library, needsArrays: true, isVisible: true, isActive: false)
-        _ = try await releaseForReal(library)
-        XCTAssertEqual(latch.update(isUsable: library.isUsable, isReady: library.isReady), .covered)
-        page.update(library: library, needsArrays: true, isVisible: true, isActive: true)
-        try await waitUntilReady(library)
-        XCTAssertEqual(latch.update(isUsable: library.isUsable, isReady: library.isReady), .content)
-        page.update(library: library, needsArrays: true, isVisible: false, isActive: true)
-    }
-
     /// Mac 首页「为你推荐」:模型在内存里时存下的那组,放掉之后、这次启动没装模型时按 id 取回来,
     /// 同样的歌、分数与理由,不装模型、不读整库数组。
     func testMacRecommendationsComeBackWithoutTheSongModel() async throws {
@@ -152,26 +84,5 @@ final class SongModelInputPageTests: LibraryReleasedTwinTestCase {
             XCTAssertEqual(pages, expected[including], "never loaded, including \(including)")
         }
         assertNoLoadAndNoArrayRead(unloaded, since: start, "recently added pages after an unloaded launch")
-    }
-
-    /// 歌单导入在曲库目录答不了时拿整库对:放掉之后先装回来,拿到的与模型在内存里时相同;装不回来时抛取消
-    /// (页面不给预览),不拿空数组对出「一首都对不上」。
-    func testPlaylistImportMatchesAgainstTheLibraryOnlyOnceItIsBack() async throws {
-        let (library, _) = try makeLaunchedTwin("import-pool", songs: Self.fixture(prefix: "import-pool"))
-        await assertShadowMatches(library, "fixture")
-        let loaded = try await PlaylistImportView.arrayMatchPool(library: library).map(\.id)
-        XCTAssertFalse(loaded.isEmpty)
-        let before = try await releaseForReal(library)
-        let released = try await PlaylistImportView.arrayMatchPool(library: library).map(\.id)
-        XCTAssertEqual(released, loaded)
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, before.loads + 1)
-
-        let (stuck, _) = try makeLaunchedTwin("import-pool-stuck", songs: Self.fixture(prefix: "import-pool-stuck"))
-        await assertShadowMatches(stuck, "fixture")
-        stuck.dropSongModelForMeasurement(includingCollections: true)
-        do {
-            _ = try await PlaylistImportView.arrayMatchPool(library: stuck, timeout: .milliseconds(200))
-            XCTFail("cannot answer must not give an (empty) match pool")
-        } catch is CancellationError {}
     }
 }

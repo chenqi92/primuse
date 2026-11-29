@@ -218,23 +218,4 @@ final class MacHomeDashboardCatalogTests: LibraryReleasedTwinTestCase {
         let filled = unknown.filling(from: loaded)
         XCTAssertEqual(filled, loaded, "nothing answers: everything stays as last shown")
     }
-
-    /// 目录答不了才读整库数组的那一下:模型在内存里时直接读、不占用;放掉之后先占用 `.legacyPage` 装回来再读,
-    /// 读到的与放掉之前相同,读完放手。
-    func testTheArrayFallbackLoadsTheModelOnlyWhileReleased() async throws {
-        MusicLibrary.songModelHoldRequestsForTesting = []
-        defer { MusicLibrary.songModelHoldRequestsForTesting = nil }
-        let (library, _) = try makeLaunchedTwin("mac-fallback", songs: Self.fixture(prefix: "mac-fallback"))
-        await assertShadowMatches(library, "fixture")
-        let loadedIDs = await MacLibraryArrayFallback.read(library) { library.musicSongIDsExcludingDisliked }
-        XCTAssertFalse(loadedIDs.isEmpty)
-        XCTAssertFalse(songModelHolds(of: library).contains(.legacyPage), "loaded: no hold")
-
-        let before = try await releaseForReal(library)
-        let releasedIDs = await MacLibraryArrayFallback.read(library) { library.musicSongIDsExcludingDisliked }
-        XCTAssertEqual(releasedIDs, loadedIDs, "read after the model came back, not the empty arrays")
-        XCTAssertEqual(songModelHolds(of: library).filter { $0 == .legacyPage }.count, 1)
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, before.loads + 1)
-        XCTAssertFalse(library.songModelHoldReasons.contains(.legacyPage), "the hold ended after the read")
-    }
 }

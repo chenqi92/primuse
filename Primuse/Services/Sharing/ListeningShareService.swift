@@ -24,6 +24,7 @@ struct ListeningShareSelection: Identifiable {
     var stations: [RadioStation] = []
     var podcasts: [PodcastShow] = []
     var settings = false
+    // crash-pattern: allow library-array-property chapter tracks belonging to a single shared audiobook
     var bookSongs: [Song] = []
     var bookURL: URL?
 }

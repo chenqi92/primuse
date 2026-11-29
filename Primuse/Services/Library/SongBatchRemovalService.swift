@@ -16,6 +16,39 @@ import PrimuseKit
 @MainActor
 @Observable
 final class SongBatchRemovalService {
+    /// nil 表示空闲。
+    private(set) var progress: Progress?
+    private(set) var lastOutcome: Outcome?
+    /// 每完成一次批量删除递增。界面监听它弹结果提示，而不是监听进度的 100% ——
+    /// 那一刻资料库事务尚未提交。
+    private(set) var completionRevision: UInt = 0
+
+    private let library: MusicLibrary
+    private let sourceManager: SourceManager
+    private let sourcesStore: SourcesStore
+    private let player: AudioPlayerService
+
+    private var activeTask: Task<Void, Never>?
+    /// 删源文件时等曲库目录可用的上限(测试可将其调短)。
+    @ObservationIgnored var songModelTimeout: Duration = .seconds(60)
+    /// 由界面在发起 `.deviceLocal` 跟进时带上的原因与服务端报错原文。
+    private var pendingLocalRemovalReason: SongLocalRemovalReason?
+    private var pendingLocalRemovalDetails: [String: String] = [:]
+
+    init(
+        library: MusicLibrary,
+        sourceManager: SourceManager,
+        sourcesStore: SourcesStore,
+        player: AudioPlayerService
+    ) {
+        self.library = library
+        self.sourceManager = sourceManager
+        self.sourcesStore = sourcesStore
+        self.player = player
+    }
+}
+
+extension SongBatchRemovalService {
     enum Mode: Equatable, Sendable {
         case libraryOnly
         case deviceLocal
@@ -38,6 +71,7 @@ final class SongBatchRemovalService {
         /// 调用方在发起前就排除掉的数量（源类型不支持删除等）。
         let skipped: Int
         /// 删除被源端永久拒绝、可以改为「仅从本机移除」的歌。
+        // crash-pattern: allow library-array-property songs in a single user batch deletion refused by a read-only source
         var locallyRemovableSongs: [Song] = []
         /// 上面这些歌对应的服务端报错原文。
         var locallyRemovableDetails: [String: String] = [:]
@@ -45,38 +79,7 @@ final class SongBatchRemovalService {
         var offersLocalRemoval: Bool { !locallyRemovableSongs.isEmpty }
     }
 
-    /// nil 表示空闲。
-    private(set) var progress: Progress?
-    private(set) var lastOutcome: Outcome?
-    /// 每完成一次批量删除递增。界面监听它弹结果提示，而不是监听进度的 100% ——
-    /// 那一刻资料库事务尚未提交。
-    private(set) var completionRevision: UInt = 0
-
     var isBusy: Bool { activeTask != nil }
-
-    private let library: MusicLibrary
-    private let sourceManager: SourceManager
-    private let sourcesStore: SourcesStore
-    private let player: AudioPlayerService
-
-    private var activeTask: Task<Void, Never>?
-    /// 删源文件时等歌曲模型装回来的上限(测试调短)。
-    @ObservationIgnored var songModelTimeout: Duration = SongModelArrayRead.defaultTimeout
-    /// 由界面在发起 `.deviceLocal` 跟进时带上的原因与服务端报错原文。
-    private var pendingLocalRemovalReason: SongLocalRemovalReason?
-    private var pendingLocalRemovalDetails: [String: String] = [:]
-
-    init(
-        library: MusicLibrary,
-        sourceManager: SourceManager,
-        sourcesStore: SourcesStore,
-        player: AudioPlayerService
-    ) {
-        self.library = library
-        self.sourceManager = sourceManager
-        self.sourcesStore = sourcesStore
-        self.player = player
-    }
 
     /// 已有任务进行中时忽略再次触发。调用方不需要 await，只关心 `progress`
     /// 和 `completionRevision`。
@@ -111,12 +114,12 @@ final class SongBatchRemovalService {
                 await self.player.prepareQueueForRemovingSongs(withIDs: Set(songs.map(\.id)))
                 self.commit(removable: songs, failed: [], mode: mode, skipped: skipped)
             case .sourceFiles:
-                // 受牵连的分轨、共用的旁挂文件要拿整库来判断,删完的补算与提交也一样:从头到尾占着歌曲模型
-                // (放掉了先装回来)。装不回来就一首都不删,按删除失败告诉用户。
-                let done = await SongModelArrayRead.holding(self.library, timeout: self.songModelTimeout) {
-                    await self.deleteSourceFiles(songs, skipped: skipped)
+                let usable = await self.library.whenUsable(timeout: self.songModelTimeout)
+                if usable, let reader = await self.library.catalogReaderCaughtUp() {
+                    await self.deleteSourceFiles(songs, skipped: skipped, reader: reader)
+                } else {
+                    self.refuseSourceDeletion(songs, skipped: skipped)
                 }
-                if done == nil { self.refuseSourceDeletion(songs, skipped: skipped) }
             }
             let total = self.progress?.total ?? songs.count
             self.progress = Progress(done: total, total: total, mode: mode)
@@ -149,7 +152,7 @@ final class SongBatchRemovalService {
         return (deletable, skipped)
     }
 
-    private func deleteSourceFiles(_ requested: [Song], skipped: Int) async {
+    private func deleteSourceFiles(_ requested: [Song], skipped: Int, reader: LibraryCatalogReader) async {
         let types = Dictionary(sourcesStore.allSources.map { ($0.id, $0.type) }, uniquingKeysWith: { first, _ in first })
         let eligible = Self.partitionForSourceDeletion(
             requested, sourceTypesByID: types, collectionOnlySongIDs: CollectionOnlySongStore.shared.songIDs
@@ -160,27 +163,26 @@ final class SongBatchRemovalService {
         var seen = Set<FileKey>()
         let files = eligible.deletable.filter { seen.insert(FileKey($0)).inserted }
         let includesSegments = eligible.deletable.contains(where: SourceFileDeletionPolicy.isFileSegment)
-        let librarySnapshot = library.songs
+        guard let folderSnapshot = try? await Self.folderSiblings(of: eligible.deletable, reader: reader) else {
+            refuseSourceDeletion(requested, skipped: skipped)
+            return
+        }
         let hidden = includesSegments ? library.locallyRemovedEntries().map(\.song) : []
         let affected = includesSegments
-            ? SourceFileDeletionPolicy.affectedSongs(deleting: eligible.deletable, in: librarySnapshot + hidden)
+            ? SourceFileDeletionPolicy.affectedSongs(deleting: eligible.deletable, in: folderSnapshot + hidden)
             : eligible.deletable
         let tracksByFile = Dictionary(grouping: affected, by: FileKey.init)
         let deletingIDs = Set(affected.map(\.id))
-        // Release the playing file before a connector tries to delete it. Other
-        // queue entries can stay until the source confirms their file is gone.
         if let current = player.currentSong, let playingFile = tracksByFile[FileKey(current)] {
             await player.prepareQueueForRemovingSongs(withIDs: Set(playingFile.map(\.id)))
         }
         progress = Progress(done: 0, total: files.count, mode: .sourceFiles)
-        // Sidecar 共享判定一次算完。逐首扫描整个保留库会让删 200 首变成
-        // O(200 × 库大小) 的主线程开销。
         let sidecarDeletionSongIDs: Set<String>
         if includesSegments {
             sidecarDeletionSongIDs = []
         } else {
             sidecarDeletionSongIDs = await Task.detached(priority: .utility) {
-                let retained = librarySnapshot.filter { !deletingIDs.contains($0.id) }
+                let retained = folderSnapshot.filter { !deletingIDs.contains($0.id) }
                 return SourceManager.sidecarDeletionSongIDs(deleting: files, retaining: retained)
             }.value
         }
@@ -190,13 +192,11 @@ final class SongBatchRemovalService {
             for: files,
             deleteSidecarsForSongIDs: sidecarDeletionSongIDs
         ) { done in
-            // 本地源能每秒删掉上百个小文件，逐格发布会让整屏按那个频率重算。
             let now = Date()
             guard done == files.count
                     || done.isMultiple(of: 16)
                     || now.timeIntervalSince(lastPublishAt) >= 0.1
             else { return }
-            // 源端删完不等于事务落地，留一格给下面的 `library.deleteSongs`。
             self.progress = Progress(
                 done: min(done, max(files.count - 1, 0)),
                 total: files.count, mode: .sourceFiles
@@ -216,8 +216,6 @@ final class SongBatchRemovalService {
             }
             let selectedTracks = selected[key] ?? [outcome.song]
             failed.append(contentsOf: selectedTracks)
-            // 403 / 405 / 只读挂载：源端确认文件还在，而且重试不会有别的结果。
-            // 这些交回界面，让用户选择「仅从本机移除」，不要默默留在库里。
             guard SongLocalRemovalPolicy.canResolveLocally(
                 failureReasons: Set(outcome.result.failedPaths.map(\.reason))
             ) else { continue }
@@ -227,15 +225,14 @@ final class SongBatchRemovalService {
             }
         }
 
-        // 曲库没装好时整库数组是空的:受牵连的分轨算不全,「没有别的歌还在用」也是假的。这时不补算、不清旁挂文件。
-        if includesSegments, !removable.isEmpty, library.isReady {
-            // A scan or hide/restore can complete during a network deletion.
-            let catalogue = library.songs + library.locallyRemovedEntries().map(\.song)
+        if includesSegments, !removable.isEmpty,
+           let latestReader = await library.catalogReaderCaughtUp(),
+           let latestSiblings = try? await Self.folderSiblings(of: removable, reader: latestReader) {
+            let catalogue = latestSiblings + library.locallyRemovedEntries().map(\.song)
             removable = SourceFileDeletionPolicy.affectedSongs(deleting: removable, in: catalogue)
             let removedIDs = Set(removable.map(\.id))
             let deletedFiles = outcomes.filter { $0.result.shouldRemoveLibraryRecord }.map(\.song)
             let retainedSongs = catalogue.filter { !removedIDs.contains($0.id) }
-            // 旁挂文件只是顺带清理,不挡库记录落地(网盘上逐个删可能要很久)。
             let sourceManager = self.sourceManager
             Task { @MainActor in
                 await sourceManager.deleteSidecars(for: deletedFiles, retaining: retainedSongs)
@@ -250,6 +247,38 @@ final class SongBatchRemovalService {
             locallyRemovableSongs: locallyRemovable,
             locallyRemovableDetails: locallyRemovableDetails
         )
+    }
+
+    private nonisolated static func folderSiblings(
+        of songs: [Song],
+        reader: LibraryCatalogReader
+    ) async throws -> [Song] {
+        var foldersBySource: [String: Set<String>] = [:]
+        for song in songs {
+            if !song.filePath.isEmpty {
+                foldersBySource[song.sourceID, default: []].insert((song.filePath as NSString).deletingLastPathComponent)
+            }
+            if let cue = song.cueSheetPath, !cue.isEmpty {
+                foldersBySource[song.sourceID, default: []].insert((cue as NSString).deletingLastPathComponent)
+            }
+        }
+        let pairs = foldersBySource
+        return try await reader.read { catalog in
+            var seen = Set<String>()
+            var siblings: [Song] = []
+            for (sourceID, folders) in pairs {
+                for folder in folders {
+                    let rowids = try catalog.rowList(sourceID: sourceID, directory: folder, recursive: false).rowids
+                    for start in stride(from: 0, to: rowids.count, by: 512) {
+                        let slice = Array(rowids[start..<min(start + 512, rowids.count)])
+                        for song in try catalog.songs(rowids: slice) where seen.insert(song.id).inserted {
+                            siblings.append(song)
+                        }
+                    }
+                }
+            }
+            return siblings
+        }
     }
 
     private func commit(

@@ -61,7 +61,7 @@ struct MacImmersivePlayerView: View {
     @AppStorage(ImmersiveDiscStyle.storageKey) private var discStyle = ImmersiveDiscStyle.vinyl
     @State private var discPosition = ImmersiveDiscPosition()
     @State private var discFace: CGImage?
-    @State private var gallerySongs: [Song] = []
+    @State private var gallerySongs: [Song] = [] // crash-pattern: allow library-array-property bounded up to 14 sampled gallery songs for immersive backdrop
     @State private var flowNeighbors = AlbumFlowNeighbors()
     /// 封面流(#191)的浏览：触控板横向滚动、左右方向键只是浏览，点抽出来的那张（或按回车）才换歌。
     @State private var flowBrowser = ImmersiveAlbumFlowBrowser(browseHint: .click)
@@ -1422,54 +1422,12 @@ struct MacImmersivePlayerView: View {
                     coverTintProvider.prepare(selected)
                 } catch {
                     guard player.currentSong?.id == currentID else { return }
-                    refreshGallerySongsFromMemory(currentID: currentID)
+                    gallerySongs = []
                 }
             }
             return
         }
-        refreshGallerySongsFromMemory(currentID: currentID)
-    }
-
-    private func refreshGallerySongsFromMemory(currentID: String?) {
-        // Stride through the library and test each stop, instead of filtering
-        // the whole library first: that copied and trimmed every song on the
-        // main thread at each song change.
-        let songs = library.songs
-        guard !songs.isEmpty else {
-            gallerySongs = []
-            return
-        }
-        let limit = min(14, songs.count)
-        let seedText = currentID ?? "primuse"
-        let seed = seedText.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0x7fffffff }
-        let rawStride = max(1, songs.count / max(limit, 1))
-        let step = rawStride.isMultiple(of: 2) ? rawStride + 1 : rawStride
-        var selected: [Song] = []
-        var seen: Set<String> = []
-        var cursor = seed % songs.count
-        var attempts = 0
-        while selected.count < limit && attempts < min(songs.count * 2, limit * 400) {
-            let song = songs[cursor % songs.count]
-            if song.id != currentID,
-               !(song.coverArtFileName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
-               seen.insert(song.id).inserted {
-                selected.append(song)
-            }
-            cursor += step + attempts % 7
-            attempts += 1
-        }
-        if selected.count < limit {
-            // Few songs carry artwork: take the first ones in order, which is
-            // what a short library got before.
-            for song in songs.prefix(20_000) where song.id != currentID
-                && !(song.coverArtFileName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-                && seen.insert(song.id).inserted {
-                selected.append(song)
-                if selected.count == limit { break }
-            }
-        }
-        gallerySongs = selected
-        coverTintProvider.prepare(selected)
+        gallerySongs = []
     }
 
     private var stageTrack: ImmersiveStageTrack {

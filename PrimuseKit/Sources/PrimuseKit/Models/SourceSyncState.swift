@@ -46,9 +46,8 @@ public struct SourceSyncState: Codable, Sendable, Equatable {
     /// retained on their first observation to protect against eventual
     /// consistency and identity-migration ambiguity.
     public var missingStableKeys: [String: Int]
-    /// Consecutive complete-catalogue misses for a server source whose snapshot
-    /// is evidence rather than authority, keyed by `Song.id`. Driven by
-    /// `ServerCatalogDeletionConfirmationPolicy`.
+    /// Consecutive complete-catalogue misses keyed by `Song.id` (`ServerCatalogDeletionConfirmationPolicy`).
+    // crash-pattern: allow song-id-collection-property sparse witness counts only for songs absent on the latest server walk
     public var missingCatalogSongIDs: [String: Int]
     /// 产生 `missingCatalogSongIDs` 最新一票的那次观察（完整走查记
     /// `ServerCatalogDeletionConfirmationPolicy.walkObservationRevision`）。同一次走查重读
@@ -231,6 +230,7 @@ public struct SourceSyncIndexedItem: Codable, Sendable, Equatable {
     public var displayName: String?
     public var parentPath: String?
     public var isDirectory: Bool
+    // crash-pattern: allow song-id-collection-property song IDs produced by a single file or CUE sheet item
     public var songIDs: [String]
     public var size: Int64
     public var modifiedDate: Date?

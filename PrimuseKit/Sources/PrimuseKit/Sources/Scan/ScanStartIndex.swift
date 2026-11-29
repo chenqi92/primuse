@@ -70,6 +70,7 @@ public struct ScanStartIndex: Sendable {
 
     public func position(of id: String) -> Int? { positionByID[id].map(Int.init) }
     public func contains(_ id: String) -> Bool { positionByID[id] != nil }
+    public func isCueTrack(at position: Int) -> Bool { flags[position] & Self.cueTrack != 0 }
     public func isDiscImageTrack(at position: Int) -> Bool { flags[position] & Self.discImageTrack != 0 }
     public func isLibraryRow(at position: Int) -> Bool { flags[position] & Self.libraryRow != 0 }
 
@@ -140,7 +141,7 @@ public final class ScanExistingSongsFromCatalog: @unchecked Sendable {
     var sourceID: String { start.sourceID }
 
     /// 开始时这一首的样子;开始时没有这首是 nil。读不出来时记下 `failure`,也是 nil。
-    func startSong(_ id: String) -> Song? {
+    public func startSong(_ id: String) -> Song? {
         guard let position = start.position(of: id) else { return nil }
         if let song = overrides[id] { return song }
         if let song = directoryRows[id] { return song }
@@ -214,7 +215,7 @@ public final class ScanExistingSongsFromCatalog: @unchecked Sendable {
     }
 
     /// 开始时这个路径上的光盘镜像分轨,按开始时的先后。
-    func discTracks(atPath path: String) -> [Song]? {
+    public func discTracks(atPath path: String) -> [Song]? {
         if let cached = discTracksByPath[path] { return cached.isEmpty ? nil : cached }
         if discPositionsByPath == nil {
             var positions: [String: [Int]] = [:]
@@ -238,7 +239,7 @@ public final class ScanExistingSongsFromCatalog: @unchecked Sendable {
         return result
     }
 
-    func prepareDirectory(_ directory: String) throws {
+    public func prepareDirectory(_ directory: String) throws {
         if let failure { throw failure }
         guard pendingWrites.answersLikeMemory else { throw ScanExistingSongsFromCatalog.ReadError.catalogStoppedFollowing }
         var byID: [String: Song] = [:]
@@ -258,7 +259,7 @@ public final class ScanExistingSongsFromCatalog: @unchecked Sendable {
         discTracksByPath = [:]
     }
 
-    func checkFailure() throws {
+    public func checkFailure() throws {
         if let failure { throw failure }
     }
 }

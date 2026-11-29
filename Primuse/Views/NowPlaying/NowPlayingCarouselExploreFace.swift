@@ -113,7 +113,7 @@ private struct NowPlayingCarouselAlbumCard: View {
         let album = song.flatMap {
             library.linkedAlbum(for: $0) ?? AppServices.shared.appleMusicLibrary.catalogAlbum(forCatalogOnlySong: $0)
         }
-        let tracks = album.map { library.songs(forAlbum: $0.id) } ?? []
+        let tracks = album.map { library.albumSongs($0.id) } ?? []
 
         NowPlayingCarouselCardContainer(card: .album, appearance: appearance, contentPadding: false) {
             if let album {
@@ -365,14 +365,13 @@ private struct NowPlayingCarouselArtistCard: View {
 
     struct Catalog {
         var albums: [Album]
-        var otherSongs: [Song]
+        var otherSongs: [Song] // crash-pattern: allow library-array-property bounded up to songLimit other songs by the current artist
         var songCount: Int
         var albumCount: Int
     }
 
-    /// 这位艺人的其他专辑(不含正在放的这张,新的在前)和不在这张专辑里的几首歌。
     private static func catalog(of artist: Artist, excluding song: Song, in library: MusicLibrary) -> Catalog {
-        let songs = library.songs(forArtist: artist.id)
+        let songs = library.artistSongs(artist.id)
         var albumIDs: [String] = []
         var seenAlbumIDs = Set<String>()
         for track in songs {
@@ -425,7 +424,7 @@ private struct NowPlayingCarouselSimilarCard: View {
     /// 这张卡挂上时的那首歌。在这里点歌播放后列表不跟着换,免得点到一半整列都变了。
     @State private var seed: Song?
     @State private var localResults: [MusicDiscoveryResult]?
-    @State private var lastFmSongs: [Song] = []
+    @State private var lastFmSongs: [Song] = [] // crash-pattern: allow library-array-property bounded matched Last.fm similar tracks for current song
     @State private var isLoadingLastFm = false
     @State private var isBuildingRadio = false
 

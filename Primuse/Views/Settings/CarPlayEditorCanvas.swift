@@ -204,8 +204,7 @@ struct CarPlayEditorCanvas: View {
     /// The car's library menu, which lists spoken word and podcasts once there are some.
     private var libraryPreviewKinds: [CarPlayMainTab.Kind] {
         let library = AppServices.shared.musicLibrary
-        // 歌曲模型不在内存里时那份数组是空的:看启动时从目录补上、放掉时留着的那个标记(U11)。
-        let hasSpokenWord = library.isReady ? !library.spokenWordSongs.isEmpty : library.hasSpokenWordContent
+        let hasSpokenWord = library.hasSpokenWordContent || (LibraryCountsModel.spokenWordBookCount(in: library) ?? 0) > 0
         let hasPodcasts = !PodcastStore.shared.shows.isEmpty
         return [.folders, .playlists, .songs, .albums, .artists]
             + (hasSpokenWord ? [.spokenWord] : [])
@@ -238,9 +237,8 @@ struct CarPlayEditorCanvas: View {
     /// Book titles in the order the car lists them.
     @ViewBuilder private var spokenWordRows: some View {
         let library = AppServices.shared.musicLibrary
-        // 歌曲模型不在内存里时书架的歌从曲库目录取(与车机同一份,C2);还没取到时先空着。
         let books = SpokenWordBookGrouping.books(
-            from: (library.isReady ? library.spokenWordSongs : CarPlayCatalogLists.shared.shelfSongs(.books, in: library) ?? [])
+            from: (CarPlayCatalogLists.shared.shelfSongs(.books, in: library) ?? library.catalogSpokenWordSongs())
                 .map { SpokenWordBookSupport.item(for: $0, store: .shared) }
         )
         let listed = SpokenWordCarPlayShelfPolicy.sections(

@@ -206,11 +206,11 @@ extension ListeningIntentService {
             refreshPending = true
             return
         }
-        guard library.isReady else { return }
+        guard library.isReady || library.isUsable else { return }
         refreshSmartPlaylists(library: library)
         updateRankingIfNeeded(now: now)
         let generation = library.musicSongsRevision
-        let interval = ListeningIntentEngine.refreshInterval(songCount: library.musicSongs.count)
+        let interval = ListeningIntentEngine.refreshInterval(songCount: library.catalogMusicSongCount())
         // 停用集合与 `musicSongs` 在同一拍里换上,看到集合变了时数组已经是新的。
         let disabledSourceIDs = library.disabledSourceIDs
         let sourcesChanged = disabledSourceIDs != countedDisabledSourceIDs
@@ -248,10 +248,16 @@ extension ListeningIntentService {
             let cancelled = OSAllocatedUnfairLock(initialState: false)
             let isCancelled: @Sendable () -> Bool = { cancelled.withLock { $0 } }
             var outcome: LightingResult??
+            let resolvedReader: LibraryCatalogReader?
             if let catalogReader {
+                resolvedReader = catalogReader
+            } else {
+                resolvedReader = await library?.catalogReaderCaughtUp()
+            }
+            if let resolvedReader {
                 do {
                     let fromCatalog = try await withTaskCancellationHandler {
-                        try await catalogReader.read { catalog -> LightingResult? in
+                        try await resolvedReader.read { catalog -> LightingResult? in
                             try Self.lighting(
                                 history: Self.history(entries, now: now), intents: intents, curatedIntents: curatedIntents,
                                 computesPersonal: computesPersonal, libraryGeneration: generation, isCancelled: isCancelled,
@@ -267,35 +273,8 @@ extension ListeningIntentService {
                     }
                     outcome = .some(fromCatalog)
                 } catch {
-                    plog("🎯 Listening intents catalog read failed (\(error)); using the in-memory library")
+                    plog("🎯 Listening intents catalog read failed (\(error))")
                 }
-            }
-            // 目录没答上来:内存这条路读整库数组。等目录的那一会儿里歌曲模型可能已经不在内存里,空数组不是
-            // 「一首都点不亮」—— 那样就不算这一轮,留着上次的结果。电视端的曲库一直常驻,重装快照期间旧数组也还在,照旧读。
-            #if os(tvOS)
-            let arraysAnswer = true
-            #else
-            let arraysAnswer = library?.isReady == true
-            #endif
-            if outcome == nil, arraysAnswer {
-                let memorySongs = library?.musicSongs ?? []
-                let worker = Task.detached(priority: .utility) { () -> LightingResult? in
-                    try? Self.lighting(
-                        history: Self.history(entries, now: now), intents: intents, curatedIntents: curatedIntents,
-                        computesPersonal: computesPersonal, libraryGeneration: generation, isCancelled: isCancelled,
-                        profile: { ListeningProfile.build(librarySongs: memorySongs, history: $0, isCancelled: isCancelled) },
-                        availability: { ListeningIntentEngine.availability(
-                            librarySongs: memorySongs, intents: $0, history: $1,
-                            libraryGeneration: generation, isCancelled: isCancelled
-                        ) }
-                    )
-                }
-                outcome = .some(await withTaskCancellationHandler {
-                    await worker.value
-                } onCancel: {
-                    cancelled.withLock { $0 = true }
-                    worker.cancel()
-                })
             }
             let computed = outcome ?? nil
             guard let self else { return }
@@ -725,31 +704,25 @@ extension ListeningIntentService {
             // 按规则替人挑歌,不挑不喜欢的歌(#193)。
             let entries = PlayHistoryStore.shared.musicEntries
             let now = Date()
+            let reader: LibraryCatalogReader?
             if let host = Self.catalogHost(for: library) {
-                // 曲库目录可读时在目录上逐首抽样(同交整库数组的结果),不先取整库音乐。
-                let disliked = library.dislikedSongIDs
-                do {
-                    return try await host.reader.read { catalog in
-                        try ListeningIntentEngine.queueSongIDs(
-                            for: intent, catalog: catalog, scope: .visibleMusic, excluding: disliked,
-                            history: Self.history(entries, now: now), seed: seed
-                        )
-                    }
-                } catch {
-                    plog("🎯 Listening intent queue catalog read failed (\(error)); using the in-memory library")
-                }
+                reader = host.reader
+            } else {
+                reader = await library.catalogReaderCaughtUp()
             }
-            // 目录答不了时照旧交整份音乐;模型不在内存里时先占用装回来(6c 单元 4),不拿空数组排队。
-            let songs = await library.withSongModel(.legacyPage) { library.musicSongsExcludingDisliked }
-            return await Task.detached(priority: .userInitiated) {
-                let history = Self.history(entries, now: now)
-                return ListeningIntentEngine.queueSongIDs(
-                    for: intent,
-                    librarySongs: songs,
-                    history: history,
-                    seed: seed
-                )
-            }.value
+            guard let reader else { return [] }
+            let disliked = library.dislikedSongIDs
+            do {
+                return try await reader.read { catalog in
+                    try ListeningIntentEngine.queueSongIDs(
+                        for: intent, catalog: catalog, scope: .visibleMusic, excluding: disliked,
+                        history: Self.history(entries, now: now), seed: seed
+                    )
+                }
+            } catch {
+                plog("🎯 Listening intent queue catalog read failed (\(error))")
+                return []
+            }
         }
     }
 
@@ -764,35 +737,26 @@ extension ListeningIntentService {
             let entries = PlayHistoryStore.shared.musicEntries
             let now = Date()
             let limit = Self.songListLimit
+            let reader: LibraryCatalogReader?
             if let host = Self.catalogHost(for: library) {
-                // 曲库目录可读时在目录上逐首数,命中的那些(最多 `songListLimit` 首)再按 id 取来排。
-                do {
-                    return try await host.reader.read { catalog in
-                        guard let matched = try ListeningIntentEngine.matchingSongIDs(
-                            for: intent, catalog: catalog, scope: .visibleMusic,
-                            history: Self.history(entries, now: now), limit: limit
-                        ) else { return ([], 0) }
-                        let byID = try LibraryCatalogReader.songsByID(matched.ids, scope: .visibleMusic, in: catalog)
-                        return (Self.sortedForBrowsing(matched.ids.compactMap { byID[$0] }), matched.total)
-                    }
-                } catch {
-                    plog("🎯 Listening intent songs catalog read failed (\(error)); using the in-memory library")
-                }
+                reader = host.reader
+            } else {
+                reader = await library.catalogReaderCaughtUp()
             }
-            // 同上:模型不在内存里时先占用装回来,不拿空数组列。
-            let songs = await library.withSongModel(.legacyPage) { library.musicSongs }
-            return await Task.detached(priority: .userInitiated) {
-                let history = Self.history(entries, now: now)
-                guard let matched = ListeningIntentEngine.matchingSongIDs(
-                    for: intent,
-                    librarySongs: songs,
-                    history: history,
-                    limit: limit,
-                    isCancelled: { Task.isCancelled }
-                ) else { return ([], 0) }
-                let wanted = Set(matched.ids)
-                return (Self.sortedForBrowsing(songs.filter { wanted.contains($0.id) }), matched.total)
-            }.value
+            guard let reader else { return ([], 0) }
+            do {
+                return try await reader.read { catalog in
+                    guard let matched = try ListeningIntentEngine.matchingSongIDs(
+                        for: intent, catalog: catalog, scope: .visibleMusic,
+                        history: Self.history(entries, now: now), limit: limit
+                    ) else { return ([], 0) }
+                    let byID = try LibraryCatalogReader.songsByID(matched.ids, scope: .visibleMusic, in: catalog)
+                    return (Self.sortedForBrowsing(matched.ids.compactMap { byID[$0] }), matched.total)
+                }
+            } catch {
+                plog("🎯 Listening intent songs catalog read failed (\(error))")
+                return ([], 0)
+            }
         }
     }
 }
@@ -953,9 +917,9 @@ final class LibraryMusicSongsWatcher {
     private func arm() {
         guard let library else { return }
         withObservationTracking {
-            // 6c: 歌曲模型不在内存里时不读那份数组(读到的是空的,还算一次整库数组读):只盯就绪,
-            // 装回来时(就绪变了)回调一次,再挂到数组上。
-            if library.isReady { _ = library.musicSongs } else { _ = library.isReady }
+            _ = library.musicSongsRevision
+            _ = library.catalogHost?.revisions.songs
+            _ = library.isUsable
         } onChange: { [weak self] in
             // 在值换上之前回调:下一拍再读,拿到的才是新数组。
             Task { @MainActor [weak self] in

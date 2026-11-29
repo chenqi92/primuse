@@ -166,7 +166,7 @@ struct HomeHeroCoverWallSkeleton: View {
 /// 手机横屏、iPhone Duo 外屏横握(紧凑高度)时竖着摆放不下,改成歌名与两个按钮在左边一栏、
 /// 小一号的轮播在右边(`HomeHeroLayout`),整块压在视口四成以内。
 struct HomeHeroCarousel: View {
-    let songs: [Song]
+    let songs: [Song] // crash-pattern: allow library-array-property bounded up to 15 Home hero carousel songs
     /// 紧凑高度时首页画布有多高(按它定封面大小);nil 是竖屏、iPad 的摆法。
     let compactCanvasHeight: CGFloat?
     /// 界面编辑里只看版面:不响应点击,也不接长按菜单。
@@ -187,7 +187,7 @@ struct HomeHeroCarousel: View {
     /// 封面定位并一同淡入。曲名独立于封面加载。
     @State private var isRevealed = false
     @State private var isPositioned = false
-    @State private var settledSongIDs: Set<String> = []
+    @State private var settledSongIDs: Set<String> = [] // crash-pattern: allow song-id-collection-property bounded up to 15 Home hero carousel song IDs
     @State private var hasPreparedTints = false
 
     init(
@@ -487,7 +487,7 @@ struct HomeHeroCarousel: View {
 }
 
 private struct HomeHeroRecyclingCarousel<Card: View>: UIViewControllerRepresentable {
-    let songIDs: [String]
+    let songIDs: [String] // crash-pattern: allow song-id-collection-property bounded up to 15 Home hero carousel song IDs
     let initialIndex: Int
     let metrics: HomeHeroCarouselMetrics
     let onSelection: (Int) -> Void
@@ -548,7 +548,7 @@ private final class HomeHeroCarouselController: UIViewController, UIScrollViewDe
 
     private let scroll = HomeHeroCarouselScrollView()
     private var cells: [Cell] = []
-    private var songIDs: [String] = []
+    private var songIDs: [String] = [] // crash-pattern: allow song-id-collection-property bounded up to 15 Home hero carousel song IDs
     private var anchorIndex = 0
     private var metrics = HomeHeroCarouselMetrics(viewportWidth: 0)
     private var previousStep: CGFloat = 0

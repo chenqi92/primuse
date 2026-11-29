@@ -1156,7 +1156,7 @@ extension CarPlaySceneDelegate {
                 return
             }
             if directly {
-                playCollection(library.songs(forPlaylist: id), title: playlist.name, donating: .playlist(id: id))
+                playCollection(library.playlistSongs(id), title: playlist.name, donating: .playlist(id: id))
             }
             else { pushPlaylistDetail(playlist) }
         case .album(let id, let directly):
@@ -1228,7 +1228,7 @@ extension CarPlaySceneDelegate {
                     return
                 }
                 self.playCollection(
-                    library.songs(forPlaylist: playlist.id),
+                    library.playlistSongs(playlist.id),
                     title: playlist.name,
                     donating: .playlist(id: playlist.id)
                 )
@@ -1242,7 +1242,7 @@ extension CarPlaySceneDelegate {
         CollectionEntry(title: album.title, subtitle: album.artistName, symbol: "square.stack", artwork: .album(album)) { [weak self] in
             guard let self else { return }
             if self.layout.playsCollectionsDirectly {
-                let songs = AppServices.shared.musicLibrary.songs(forAlbum: album.id)
+                let songs = AppServices.shared.musicLibrary.albumSongs(album.id)
                 self.playCollection(songs, title: album.title, donating: .album(id: album.id))
             } else {
                 self.pushAlbumDetail(album)
@@ -1727,7 +1727,7 @@ extension CarPlaySceneDelegate {
 
     private func playlistDetailSection(playlistID: String) -> CPListSection {
         // playlistSongIDs 已经按用户排序保留, 不需要再 sort。
-        let songs = AppServices.shared.musicLibrary.songs(forPlaylist: playlistID)
+        let songs = AppServices.shared.musicLibrary.playlistSongs(playlistID)
         let items = songs.prefix(max(0, CPListTemplate.maximumItemCount - 2)).enumerated().map { idx, song in
             songItem(song, ordinal: idx + 1, queueProvider: { (songs, idx) }, loadsArtwork: CarPlayArtworkLoadPolicy.shouldLoad(index: idx))
         }
@@ -1735,7 +1735,7 @@ extension CarPlaySceneDelegate {
     }
 
     private func albumDetailSection(albumID: String) -> CPListSection {
-        let songs = AppServices.shared.musicLibrary.songs(forAlbum: albumID)
+        let songs = AppServices.shared.musicLibrary.albumSongs(albumID)
         let items = songs.prefix(max(0, CPListTemplate.maximumItemCount - 2)).enumerated().map { idx, song in
             songItem(song, ordinal: idx + 1, queueProvider: { (songs, idx) }, loadsArtwork: CarPlayArtworkLoadPolicy.shouldLoad(index: idx))
         }
@@ -1747,7 +1747,7 @@ extension CarPlaySceneDelegate {
         // hold the music, and the books have their own list.
         let library = AppServices.shared.musicLibrary
         let nonMusicIDs = library.nonMusicSongIDs
-        let songs = library.songs(forArtist: artistID)
+        let songs = library.artistSongs(artistID)
             .filter { !nonMusicIDs.contains($0.id) }
             .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
         let items = songs.prefix(max(0, CPListTemplate.maximumItemCount - 2)).enumerated().map { idx, song in
@@ -2955,12 +2955,7 @@ extension CarPlaySceneDelegate {
         let library = AppServices.shared.musicLibrary
         let radioStore = AppServices.shared.radioStationsStore
         withObservationTracking {
-            // 模型在内存里时与以前一样看这三份;不在时不读它们(没得看,读了还算整库读),改跟曲库目录(C2)。
-            if library.isReady {
-                _ = library.visibleSongs
-                _ = library.visibleAlbums
-                _ = library.visibleArtists
-            } else if let revisions = library.catalogHost?.revisions {
+            if let revisions = library.catalogHost?.revisions {
                 _ = (revisions.isReadable, revisions.membership, revisions.everything)
             }
             _ = library.allPlaylists  // 包含已删除的 — 影响 playlists 计算

@@ -155,17 +155,15 @@ public extension LibrarySongSortOrder {
     }
 }
 
-/// Values that belong to the current device or presentation context rather
-/// than the persisted `Song` row. Keeping them beside the snapshot request
-/// lets the large-list worker sort these columns without doing per-row I/O.
+/// Device-local presentation sort inputs passed alongside a snapshot request.
 public struct SongListSortValues: Sendable {
     public static let empty = SongListSortValues()
 
     public let playCountsBySongID: [String: Int]
+    // crash-pattern: allow song-id-collection-property locally downloaded song IDs on this device for offline sort/filter
     public let downloadedSongIDs: Set<String>
     public let sourceNamesByID: [String: String]
-    /// Sources whose playback paths do not carry filenames. Their scans may supply
-    /// a name separately. An empty index selects the title fallback for catalogue-only sources.
+    /// Sources whose playback paths do not carry filenames (empty index selects title fallback).
     public let fileNameIndexesBySourceID: [String: SourceSyncIndex]
 
     public init(
@@ -768,7 +766,9 @@ public final class SongListSnapshot: Sendable {
     }
 
     public let rows: [SongListRowIdentity]
+    // crash-pattern: allow song-id-collection-property bounded song list projection IDs for small collection views
     public let orderedSongIDs: [String]
+    // crash-pattern: allow song-id-collection-property membership set paired with bounded SongListSnapshot rows
     public let songIDs: Set<String>
     public let sourceCounts: [String: Int]
     public let sourcePartitionsByID: [String: SourcePartition]

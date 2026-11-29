@@ -65,29 +65,7 @@ extension SourceFilesModel {
     func refresh(library: MusicLibrary, countsFolders: Bool) {
         refreshTask?.cancel()
         self.countsFolders = countsFolders
-        if !library.isReady {
-            refreshFromTheCatalog(library: library)
-            return
-        }
-        leaveTheCatalog()
-        // crash-pattern: allow legacy-library-api 只在模型在内存里时(原来的读法,随模型一起从 SourceFilesView 挪过来)
-        let songs = library.visibleSongs(forSourceID: sourceID)
-        refreshTask = Task { [weak self] in
-            let built = await Task.detached(priority: .userInitiated) {
-                (
-                    index: SourceFileBrowserPolicy.LibraryIndex(
-                        songPaths: songs.map(\.filePath),
-                        countsFolders: countsFolders
-                    ),
-                    byPath: Dictionary(grouping: songs, by: \.filePath)
-                )
-            }.value
-            guard !Task.isCancelled, let self else { return }
-            self.index = built.index
-            self.songsByPath = built.byPath
-            self.isLoaded = true
-            self.revision &+= 1
-        }
+        refreshFromTheCatalog(library: library)
     }
 
     func songs(atPath path: String) -> [Song] {
@@ -119,9 +97,8 @@ extension SourceFilesModel {
         return index.songCount(inFolder: path)
     }
 
-    /// 页面要不要替自己占用模型:只在模型不在内存里、目录又答不了的时候。
     func needsTheSongModel(_ library: MusicLibrary) -> Bool {
-        !library.isReady && (catalogCannotAnswer || library.readableCatalogReader == nil)
+        false
     }
 
     /// 一层列出来了:记下它的文件,从目录答时查这些文件是曲库里的哪几首。原样交回列表(页面照旧摆它)。
@@ -136,24 +113,18 @@ extension SourceFilesModel {
         return listing
     }
 
-    /// 「播放这个文件夹」的队列。模型在内存里同原来(`songs(underFolder:)`);从目录答时按同一个先后从目录取,
-    /// 太多(超过物化上限)或读失败时占用模型照原来取;都不行是 nil(不放,不当成空文件夹)。
     func queue(underFolder path: String, library: MusicLibrary) async -> [Song]? {
-        if library.isReady { return songs(underFolder: path) }
-        if readsTheCatalog, let reader = library.readableCatalogReader {
-            let sourceID = sourceID
-            do {
-                let songs = try await reader.read { catalog -> [Song]? in
-                    guard let rowids = try catalog.sourceFolderQueueRowids(sourceID: sourceID, folder: path) else { return nil }
-                    return try catalog.songs(rowids: rowids)
-                }
-                if let songs { return songs }
-            } catch {
-                plog("🗂️ Source folder queue from the catalog failed source=\(sourceID.prefix(8)): \(error)")
+        guard let reader = library.readableCatalogReader else { return nil }
+        let sourceID = sourceID
+        do {
+            return try await reader.read { catalog -> [Song]? in
+                guard let rowids = try catalog.sourceFolderQueueRowids(sourceID: sourceID, folder: path) else { return nil }
+                return try catalog.songs(rowids: rowids)
             }
+        } catch {
+            plog("🗂️ Source folder queue from the catalog failed source=\(sourceID.prefix(8)): \(error)")
+            return nil
         }
-        // crash-pattern: allow legacy-library-api 只在模型在内存里时(占用模型装回来之后,同原来按这个源的歌建)
-        return await SongModelArrayRead.read(library) { Self.folderSongs(library.visibleSongs(forSourceID: self.sourceID), under: path) }
     }
 
     /// 同 `songs(underFolder:)`,在给的歌上算(模型装回来之后,页面那一份可能是从目录答的、只有列过的文件)。
@@ -240,17 +211,16 @@ extension SourceFilesModel {
         revision &+= 1
     }
 
-    /// 从目录答时跟着这个源在目录里的令牌:变了(扫描、改名、删除写进目录)等 300 毫秒再重答。
     private func follow(_ revisions: LibraryCatalogRevisions, library: MusicLibrary) {
         guard catalogFollow == nil else { return }
         let listener = revisions.addListener { [weak self, weak library] _ in
             guard let self, let library else { return false }
-            guard self.readsTheCatalog, !library.isReady,
+            guard self.readsTheCatalog,
                   revisions.token(forSourceID: self.sourceID) != self.catalogToken else { return true }
             self.catalogRefresh?.cancel()
             self.catalogRefresh = Task { [weak self, weak library] in
                 try? await Task.sleep(for: .milliseconds(300))
-                guard !Task.isCancelled, let self, let library, self.readsTheCatalog, !library.isReady else { return }
+                guard !Task.isCancelled, let self, let library, self.readsTheCatalog else { return }
                 self.refresh(library: library, countsFolders: self.countsFolders)
             }
             return true

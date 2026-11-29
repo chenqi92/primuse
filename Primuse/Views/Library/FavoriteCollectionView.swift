@@ -31,7 +31,7 @@ enum FavoriteCollectionEntry: Identifiable {
 /// 收藏的一本有声书：书架上的那本书，章节按书里的顺序。
 struct FavoriteBook {
     let book: SpokenWordBook
-    let songs: [Song]
+    let songs: [Song] // crash-pattern: allow library-array-property bounded chapters of a single favorited audiobook
 }
 
 @MainActor
@@ -80,8 +80,7 @@ enum FavoriteCollectionResolver {
     /// （标签或目录变了）就对不上，和归档、首页挑的书一样。
     /// 歌曲模型不在内存里(曲库可用)时从曲库目录问(`FavoriteBookCatalog`,U8b),还在问时 nil。
     static func book(id: String, library: MusicLibrary) -> FavoriteBook? {
-        if !library.isReady, library.isUsable { return FavoriteBookCatalog.shared.book(id: id, library: library) }
-        return favoriteBook(id: id, songs: library.spokenWordSongs.filter { library.spokenWordBookIDs[$0.id] == id })
+        FavoriteBookCatalog.shared.book(id: id, library: library)
     }
 
     static func favoriteBook(id: String, songs: [Song]) -> FavoriteBook? {
@@ -131,11 +130,11 @@ enum FavoriteCollectionResolver {
     ) -> [Song] {
         switch entry {
         case .album(let album):
-            return library.songs(forAlbum: album.id)
+            return library.albumSongs(album.id)
         case .artist(let artist):
-            return library.songs(forArtist: artist.id)
+            return library.artistSongs(artist.id)
         case .playlist(let playlist):
-            return library.songs(forPlaylist: playlist.id)
+            return library.playlistSongs(playlist.id)
         case .folder(let node):
             guard let folderIndex else { return [] }
             let songs = folderIndex.songIDs(in: node.id, scope: .descendants)
@@ -791,22 +790,13 @@ struct FavoriteCollectionEditor: View {
         .task(id: rebuildKey) {
             await rebuildContent()
         }
-        // 目录答得了时候选从目录列,不为它占用模型;答不了时照旧占用,装回来再列(U8b)。
-        .songModelPage(needsArrays: !catalogCandidates.answers(library))
     }
 
-    /// 整库筛选。专辑与艺术家来自资料库已经排好序的集合，歌单来自用户排定的
-    /// 顺序 —— 这里一律保持原顺序，既省掉一次 localizedCompare 全表排序，也不会
-    /// 把用户排好的歌单顺序又打乱一次。
     private func rebuildContent() async {
-        // U8b:候选要整份专辑、艺人。模型不在内存里时从曲库目录分页列(U11,歌单照旧在这里筛);目录答不了时这一页
-        // 替自己占用(`.songModelPage`),装回来再列,先显示加载。
         let fromTheCatalog = catalogCandidates.update(pins: selection.pins, query: searchText, library: library)
-        guard library.isReady || fromTheCatalog else { isBuilding = true; return }
+        guard fromTheCatalog else { isBuilding = true; return }
         let query = searchText
         let currentPins = selection.pins
-        let albumsSnapshot = fromTheCatalog ? [] : library.visibleAlbums
-        let artistsSnapshot = fromTheCatalog ? [] : library.visibleArtists
         let liked = FavoriteCollectionResolver.likedSongsPlaylist(in: library)
         let playlistsSnapshot = [liked] + library.playlists.filter {
             $0.id != MusicLibrary.likedSongsPlaylistID
@@ -821,8 +811,8 @@ struct FavoriteCollectionEditor: View {
         let built = await Task.detached(priority: .userInitiated) {
             buildFavoriteCollectionEditorContent(
                 pins: currentPins,
-                albums: albumsSnapshot,
-                artists: artistsSnapshot,
+                albums: [],
+                artists: [],
                 playlists: playlistsSnapshot,
                 playlistSongCounts: songCounts,
                 query: query

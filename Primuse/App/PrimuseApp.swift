@@ -179,21 +179,21 @@ private enum BackgroundScanResumeTask {
         BackgroundProcessingDrain.Dependencies(
             holdLibraryIfThereIsWork: {
                 let services = AppServices.shared
-                if services.metadataBackfill.hasPendingWork, !services.musicLibrary.isUsable, services.musicLibrary.songModelResidencyEnabled {
+                if services.metadataBackfill.hasPendingWork, !services.musicLibrary.isUsable {
                     await services.musicLibrary.whenUsable()
                 }
                 let scans = services.scanService
                 let quickSyncIsDue = scans.nextPeriodicSyncDate(sourceStore: services.sourcesStore).map { $0 <= Date() } ?? false
                 let hasWork = !scans.isStartupStateReady || scans.hasResumableScanWork || quickSyncIsDue
                     || services.scraperService.hasPendingBackgroundContinuation
-                    || (services.metadataBackfill.hasPendingWork && services.metadataBackfill.needsSongModelHoldForBackfill)
+                    || services.metadataBackfill.hasPendingWork
                     || LocalImportService.hasPendingScan
                 guard hasWork else {
-                    plog("🧠 BGProcessing drain: no model-holding work; the song model is not requested")
+                    plog("🧠 BGProcessing drain: no pending work")
                     return nil
                 }
-                let hold = await services.musicLibrary.holdSongModel(.backgroundDrain)
-                return { hold.end() }
+                await services.musicLibrary.whenUsable()
+                return {}
             },
             isPlaybackActive: { AppServices.shared.playerService.isPlaybackActive },
             isApplicationActive: { LiveApplicationState.isActive },
@@ -955,35 +955,6 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
 }
 #endif
 
-// MARK: - 后台、唤醒和场景切换里起的活儿怎么等曲库(P3 步骤 6c)
-
-extension MusicLibrary {
-    /// 场景切换、后台和系统唤醒时要起的活儿(续扫、续刮、补读标签):歌曲模型不在内存里(启动装载中,或者被放掉了)
-    /// 而 `hasWork` 答「有活儿」时占用一次歌曲模型,请它装回来;装回来(发布)就放手。起的活儿自己在跑的时候
-    /// 占着模型(扫描、补读、批量刮削的任务各自占用),所以这里不必一直占着。没有活儿时什么也不要,
-    /// 不为一次场景切换装整座曲库。模型在内存里时什么也不做。
-    func requestSongModel(for reason: SongModelHoldReason, ifThereIsWork hasWork: () -> Bool) {
-        guard !isReady, hasWork() else { return }
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let hold = await self.holdSongModel(reason)
-            hold.end()
-        }
-    }
-
-    /// 同 `onReady`:就绪时当场执行,否则在发布时执行。另外按 `requestSongModel(for:ifThereIsWork:)` 在有活儿时
-    /// 请歌曲模型装回来 —— 模型被放掉之后 `onReady` 的回调要等别人把模型装回来才跑,没人装就一直不跑。
-    /// 启动装载中照旧在发布时执行(占用只是等发布)。
-    func onReady(
-        holding reason: SongModelHoldReason,
-        ifThereIsWork hasWork: () -> Bool = { true },
-        _ handler: @escaping @MainActor () -> Void
-    ) {
-        requestSongModel(for: reason, ifThereIsWork: hasWork)
-        onReady(handler)
-    }
-}
-
 /// Serializes best-effort disk cleanup and remembers the last fully completed
 /// pass. A seven-day stale-file policy does not need to rescan every cache tree
 /// on every launch or background transition.
@@ -1157,25 +1128,16 @@ final class RebuildableMemoryReliefCoordinator {
     private var macRewarmTask: Task<Void, Never>?
     private var macTrimGeneration = 0
     #endif
-    #if os(iOS) || os(macOS)
-    /// 歌曲模型不常驻(P3 6d):空闲时放掉整个歌曲模型的那一步,与上面的放法分开排、分开取消。
-    private var songModelReleaseTask: Task<Void, Never>?
-    private var songModelReleaseGeneration = 0
-    /// 这一次退到后台(macOS:隐藏或失焦)的时刻;回到前台时清掉。
-    private var songModelBackgroundSince: ContinuousClock.Instant?
-    #endif
-    #if os(iOS)
-    private var songModelReleaseAssertion: UIBackgroundTaskIdentifier = .invalid
-    private var songModelReleaseActivity: (@MainActor @Sendable () -> BackgroundMemoryTrimPolicy.Activity)?
-    #endif
 
     func install(library: MusicLibrary, player: AudioPlayerService) {
         self.library = library
         self.player = player
         guard memoryPressureObserver == nil else { return }
-        #if os(iOS) || os(macOS)
-        installSongModelResidency(library: library)
-        #endif
+        library.onUsable { [weak library] in
+            guard let library else { return }
+            plog("🧠 library counts songs=\(library.catalogTotalSongCount()) albums=\(library.catalogAlbumCount())"
+                 + " playlists=\(library.playlists.count) liked=\(library.likedSongIDSnapshot().count)")
+        }
         memoryPressureObserver = NotificationCenter.default.addObserver(
             forName: .primuseMemoryPressure,
             object: nil,
@@ -1232,12 +1194,6 @@ final class RebuildableMemoryReliefCoordinator {
             await LibrarySearchIndex.shared.releaseReadCaches()
             await MusicLibrary.returnFreedMemoryToSystem()
         }
-        #if os(iOS)
-        // 后台收到内存告警:不等收尾的那段等待,现在就试着放掉歌曲模型。
-        if LiveApplicationState.isBackground {
-            scheduleSongModelRelease(trigger: "memory warning", after: .zero)
-        }
-        #endif
     }
 
     /// 已解码图片缓存换上限。`inBackground` 时先清空再压到后台那一档, 系统「正在播放」只留当前
@@ -1348,7 +1304,6 @@ final class RebuildableMemoryReliefCoordinator {
     }
 
     private func macDidBecomeActive() {
-        songModelSceneDidBecomeActive()
         cancelMacPendingTrim()
         macRewarmTask?.cancel()
         macRewarmTask = Task { @MainActor [weak self] in
@@ -1360,7 +1315,6 @@ final class RebuildableMemoryReliefCoordinator {
     }
 
     private func scheduleMacBackgroundTrim() {
-        songModelSceneDidEnterBackground(after: .seconds(20))
         cancelMacPendingTrim()
         macRewarmTask?.cancel()
         macRewarmTask = nil
@@ -1464,8 +1418,6 @@ final class RebuildableMemoryReliefCoordinator {
             await MusicLibrary.returnFreedMemoryToSystem()
             plog("Memory trim: released rebuildable caches before suspension")
         }
-        songModelReleaseActivity = activity
-        songModelSceneDidEnterBackground(after: .seconds(SongModelReleasePolicy.backgroundDelay))
     }
 
     /// `.inactive` / `.active` / 断言到期: 还没动手的这一轮不做了。
@@ -1474,14 +1426,12 @@ final class RebuildableMemoryReliefCoordinator {
         trimTask?.cancel()
         trimTask = nil
         endTrimAssertion()
-        cancelSongModelRelease()
     }
 
     /// `.active` 时调用: 等回到前台的头几帧画完, 在主线程外补回后台放掉之前建着的那几份
     /// (没放过的话 `rewarmReleasedCaches()` 什么都不做)。
     func sceneDidBecomeActive() {
         cancelPendingTrim()
-        songModelSceneDidBecomeActive()
         rewarmTask?.cancel()
         // 图片缓存的上限先恢复(不预先解码), 在屏的封面按需重新解码。
         if isDecodedImageBudgetLowered {
@@ -1505,245 +1455,6 @@ final class RebuildableMemoryReliefCoordinator {
     }
     #endif
 }
-
-#if os(iOS) || os(macOS)
-/// 歌曲模型不常驻(P3 设计 15b 第 7 条、19b):空闲的后台里把整个歌曲模型放掉,是上面那套空闲放内存的又一步。
-/// 开关(`MusicLibrary.SongModelResidencySettings`)关着时只记启动那一行和前后台切换时的占用,别的都不做。
-///
-/// iOS:进后台过了等待时间(`SongModelReleasePolicy.backgroundDelay`)、场景收尾的那批活做完、后台没有要接着用
-/// 曲库的活儿(放歌另有开关)时放;后台收到内存告警时立刻试一次;占用都结束了(扫描、补全做完)而还在后台时再试。
-/// 放掉的页还给系统之后才交回后台时间。macOS:隐藏或失焦 20 秒之后,同样的条件。
-/// 前台的场景占着歌曲模型(过渡期开关,默认开):回到前台就拿 `.foreground` 占用,模型放掉了就装回来。
-extension RebuildableMemoryReliefCoordinator {
-    fileprivate func installSongModelResidency(library: MusicLibrary) {
-        // `AppServices` 构造库之后就装上了(不装歌曲模型的启动要在准备时分路);同步构造的库在这里装。
-        if !library.songModelResidencySettingsApplied { library.applySongModelResidencySettings(.current()) }
-        // 设备上前后对照比的是这几个数:每次启动、模型第一次发布之后记一行(开关关着也记)。
-        library.onReady { [weak library] in
-            guard let library else { return }
-            plog("🧠 library counts songs=\(library.songCount) albums=\(library.albumCount)"
-                 + " playlists=\(library.playlists.count) liked=\(library.likedSongIDSnapshot().count)")
-        }
-        guard library.songModelResidencyEnabled else { return }
-        library.songModelResidencyObserver = { event in
-            guard event == .holdsEnded else { return }
-            RebuildableMemoryReliefCoordinator.shared.songModelHoldsEnded()
-        }
-        #if os(iOS)
-        library.setSongModelForegroundHold(!LiveApplicationState.isBackground)
-        #else
-        library.setSongModelForegroundHold(true)
-        #endif
-    }
-
-    /// iOS 退到后台、macOS 隐藏或失焦:记一行占用,放下前台占用,`delay` 之后试着放掉歌曲模型。
-    fileprivate func songModelSceneDidEnterBackground(after delay: Duration) {
-        plog("🧠 scene=background footprint=\(MusicLibrary.residencyFootprint()) songModel=\(songModelStateName)")
-        guard let library, library.songModelResidencyEnabled else { return }
-        songModelBackgroundSince = .now
-        library.setSongModelForegroundHold(false)
-        scheduleSongModelRelease(trigger: "background", after: delay)
-    }
-
-    /// 回到前台:记一行占用,还没动手的放掉不做了,拿前台占用(放掉了就开始装回来)。
-    fileprivate func songModelSceneDidBecomeActive() {
-        plog("🧠 scene=foreground footprint=\(MusicLibrary.residencyFootprint()) songModel=\(songModelStateName)")
-        guard let library, library.songModelResidencyEnabled else { return }
-        cancelSongModelRelease()
-        songModelBackgroundSince = nil
-        library.setSongModelForegroundHold(true)
-    }
-
-    private var songModelStateName: String {
-        guard let library else { return "none" }
-        return library.isReady ? "loaded" : (library.isUsable ? "released" : "unavailable")
-    }
-
-    /// 最后一个占用结束了(扫描、补全、队列放到头……):还在后台、第一次的等待已经过了、没有排着的放掉时再试一次。
-    fileprivate func songModelHoldsEnded() {
-        guard songModelReleaseTask == nil, let since = songModelBackgroundSince else { return }
-        #if os(iOS)
-        let waited: Duration = .seconds(SongModelReleasePolicy.backgroundDelay)
-        guard LiveApplicationState.isBackground else { return }
-        #else
-        let waited: Duration = .seconds(20)
-        guard !NSApp.isActive || NSApp.isHidden else { return }
-        #endif
-        guard ContinuousClock.now - since >= waited else { return }
-        scheduleSongModelRelease(trigger: "holds ended", after: .zero)
-    }
-
-    private var songModelAppIsInBackground: Bool {
-        #if os(iOS)
-        LiveApplicationState.isBackground
-        #else
-        !NSApp.isActive || NSApp.isHidden
-        #endif
-    }
-
-    private var songModelBackgroundActivity: BackgroundMemoryTrimPolicy.Activity {
-        #if os(iOS)
-        songModelReleaseActivity?() ?? BackgroundMemoryTrimPolicy.Activity(isPlaybackActive: player?.isPlaybackActive ?? false)
-        #else
-        macBackgroundTrimActivity()
-        #endif
-    }
-
-    /// `delay` 之后(iOS 另等场景收尾的那批活做完)按 App 这一层的条件判一次,通过了再请曲库按它自己的条件放。
-    /// 曲库因为一时的原因(维护、写入链、目录还没跟上……)没放时,还在后台就隔几秒再试,最多三次;占用拦着的
-    /// 由占用结束时再来。
-    fileprivate func scheduleSongModelRelease(trigger: String, after delay: Duration) {
-        guard let library, library.songModelResidencyEnabled else { return }
-        cancelSongModelRelease()
-        songModelReleaseGeneration &+= 1
-        let generation = songModelReleaseGeneration
-        #if os(iOS)
-        // 放掉要在挂起之前做完、页还给系统:为这一轮单独要一段后台时间,到期就作罢。
-        let assertion = UIApplication.shared.beginBackgroundTask(withName: "primuse.song-model-release") {
-            MainActor.assumeIsolated {
-                plog("🧠 residency release skipped=app(background time expired) trigger=\(trigger)")
-                RebuildableMemoryReliefCoordinator.shared.cancelSongModelRelease()
-            }
-        }
-        guard songModelReleaseGeneration == generation else {
-            if assertion != .invalid { UIApplication.shared.endBackgroundTask(assertion) }
-            return
-        }
-        songModelReleaseAssertion = assertion
-        #endif
-        songModelReleaseTask = Task { @MainActor [weak library] in
-            defer {
-                if self.songModelReleaseGeneration == generation {
-                    self.songModelReleaseTask = nil
-                    self.endSongModelReleaseAssertion()
-                }
-            }
-            if delay > .zero { try? await Task.sleep(for: delay) }
-            #if os(iOS)
-            await BackgroundLibraryMaintenanceCoordinator.shared.waitForSceneSettleWork()
-            #endif
-            for attempt in 0..<3 {
-                guard !Task.isCancelled, self.songModelReleaseGeneration == generation, let library else { return }
-                let activity = self.songModelBackgroundActivity
-                if let refusal = SongModelReleasePolicy.refusal(.init(
-                    residencyEnabled: library.songModelResidencyEnabled,
-                    isInBackground: self.songModelAppIsInBackground,
-                    sceneSettleFinished: true,
-                    activity: activity,
-                    playbackBlocksRelease: library.songModelResidencySettings.playbackBlocksRelease
-                )) {
-                    plog("🧠 residency release skipped=app(\(refusal)) trigger=\(trigger)")
-                    return
-                }
-                // 放歌时不整理大堆(长时间拿着 malloc 的锁会断音),放掉的页靠系统自己回收。
-                let outcome = await library.releaseSongModelIfIdle(
-                    trigger: attempt == 0 ? trigger : "\(trigger) retry \(attempt)",
-                    returningFreedMemory: !activity.isPlaybackActive
-                )
-                switch outcome {
-                case .released:
-                    await library.songModelReleaseDidReclaimMemory()
-                    // 放歌时空页没还给系统(不整理大堆):放歌一停就还,不让它们一直留到这一轮进程结束。
-                    if activity.isPlaybackActive {
-                        self.returnFreedPagesWhenPlaybackStops()
-                    } else {
-                        #if os(iOS)
-                        await self.stayAwakeWhileFreedPagesReturn(generation: generation, library: library)
-                        #endif
-                    }
-                    return
-                case .skipped(let why) where why.hasPrefix("hold(") || why == "the song model is not loaded"
-                    || why == "residency is off":
-                    return
-                case .skipped:
-                    try? await Task.sleep(for: .seconds(8))
-                }
-            }
-        }
-    }
-
-    #if os(iOS)
-    /// 后台放掉歌曲模型之后醒着等 libmalloc 把空页还给系统(P3 19d:它自己延迟着还,设备上约 20 秒;挂起得早,
-    /// 进程就多留约 30 MiB)。何时停见 `FreedPageReturnPolicy`:至多 20 秒,系统给的后台时间快用完时、回到前台时、
-    /// 这一轮作废时(后台断言到期的回调会作废它)都当场停,不拖系统要的挂起。醒着靠这一轮放掉时已经拿着的后台断言
-    /// (`primuse.song-model-release`)。这一段里读过目录的(放掉之后界面按状态重画、计数刷新)会把某个连接的页缓存
-    /// 读回来:醒完、挂起之前再放一次各连接的页缓存,并记下这一段里经读接口读了几次目录(前几次的调用者另有日志)。
-    private func stayAwakeWhileFreedPagesReturn(generation: Int, library: MusicLibrary) async {
-        let started = ContinuousClock.now
-        func seconds(_ duration: Duration) -> TimeInterval {
-            TimeInterval(duration.components.seconds) + TimeInterval(duration.components.attoseconds) / 1e18
-        }
-        let startFootprint = MusicLibrary.residencyFootprintBytes()
-        var previous = startFootprint
-        var drops: [UInt64] = []
-        LibraryCatalogBackgroundReadWatch.begin()
-        while !Task.isCancelled, songModelReleaseGeneration == generation, LiveApplicationState.isBackground,
-              FreedPageReturnPolicy.keepsAwake(
-                  elapsed: seconds(ContinuousClock.now - started), drops: drops,
-                  backgroundTimeRemaining: UIApplication.shared.backgroundTimeRemaining
-              ) {
-            try? await Task.sleep(for: .seconds(FreedPageReturnPolicy.sampleInterval))
-            let now = MusicLibrary.residencyFootprintBytes()
-            if let before = previous, let now { drops.append(before > now ? before - now : 0) }
-            previous = now
-        }
-        let catalogReads = LibraryCatalogBackgroundReadWatch.end()
-        // 作废了(回到前台、后台时间到期):不再做别的。
-        guard !Task.isCancelled, songModelReleaseGeneration == generation else { return }
-        await library.releaseDatabaseMemoryAndWait()
-        await MusicLibrary.returnFreedMemoryToSystem()
-        func mebibytes(_ bytes: UInt64?) -> String { bytes.map { String(format: "%.1fMiB", Double($0) / 1_048_576) } ?? "?" }
-        plog("🧠 residency awake after release ms=\(Int(seconds(ContinuousClock.now - started) * 1_000))"
-             + " footprint=\(mebibytes(startFootprint))→\(mebibytes(MusicLibrary.residencyFootprintBytes()))"
-             + " catalogReads=\(catalogReads) \(MusicLibrary.mallocZoneUsage())")
-    }
-    #endif
-
-    /// 放歌停下的那一刻把放掉的歌曲模型留下的空页还给系统(那时放掉,为了不断音没有整理大堆)。
-    private func returnFreedPagesWhenPlaybackStops() {
-        guard let player else { return }
-        withObservationTracking {
-            _ = player.isPlaybackActive
-        } onChange: {
-            Task { @MainActor in RebuildableMemoryReliefCoordinator.shared.playbackActivityDidChangeAfterRelease() }
-        }
-    }
-
-    private func playbackActivityDidChangeAfterRelease() {
-        guard let player else { return }
-        guard !player.isPlaybackActive else {
-            returnFreedPagesWhenPlaybackStops()
-            return
-        }
-        #if os(iOS)
-        let assertion = UIApplication.shared.beginBackgroundTask(withName: "primuse.song-model-relief")
-        #endif
-        Task { @MainActor in
-            await MusicLibrary.returnFreedMemoryToSystem()
-            plog("🧠 residency relief after playback stopped footprint=\(MusicLibrary.residencyFootprint()) \(MusicLibrary.mallocZoneUsage())")
-            #if os(iOS)
-            if assertion != .invalid { UIApplication.shared.endBackgroundTask(assertion) }
-            #endif
-        }
-    }
-
-    fileprivate func cancelSongModelRelease() {
-        songModelReleaseGeneration &+= 1
-        songModelReleaseTask?.cancel()
-        songModelReleaseTask = nil
-        endSongModelReleaseAssertion()
-    }
-
-    private func endSongModelReleaseAssertion() {
-        #if os(iOS)
-        guard songModelReleaseAssertion != .invalid else { return }
-        let identifier = songModelReleaseAssertion
-        songModelReleaseAssertion = .invalid
-        UIApplication.shared.endBackgroundTask(identifier)
-        #endif
-    }
-}
-#endif
 
 /// Keep network-path Observation out of the scene's root modifier chain.
 /// A path update used to invalidate `ContentView` itself, which made SwiftUI
@@ -1870,8 +1581,6 @@ private struct AppThemeTintModifier: ViewModifier {
 /// 就是每次都从根上重算整棵视图树。
 private struct LibraryReplacementObserver: View {
     @Environment(\.scenePhase) private var scenePhase
-    /// 歌曲模型放掉之前的行数,见下面 `songs.count` 的监听。
-    @State private var songCountBeforeRelease: Int?
 
     let musicLibrary: MusicLibrary
     let playerService: AudioPlayerService
@@ -1945,18 +1654,7 @@ private struct LibraryReplacementObserver: View {
             // Continue a background scan/backfill pipeline as new bare
             // rows arrive. On iOS, an ordinary foreground publication only
             // marks durable pending work; it must not start maintenance.
-            // 6c: 歌曲模型不在内存里时不读整库数组(记成 nil)。放掉模型(行数变成 nil)和把同一座曲库装回来
-            // (nil 变回放掉之前的行数)都不是「新来了光秃秃的行」:不标脏、不起补读,否则每放一次模型,
-            // 下一次后台唤醒就会为补读把模型装回来。
-            .onChange(of: musicLibrary.isReady ? musicLibrary.songs.count : nil) { previous, current in
-                guard let current else {
-                    if let previous { songCountBeforeRelease = previous }
-                    return
-                }
-                if previous == nil, let before = songCountBeforeRelease {
-                    songCountBeforeRelease = nil
-                    if before == current { return }
-                }
+            .onChange(of: musicLibrary.catalogHost?.revisions.membership) { _, _ in
                 #if os(iOS)
                 metadataBackfill.refreshQueue(
                     startImmediately: scenePhase == .background
@@ -2733,14 +2431,8 @@ struct PrimuseApp: App {
                                 // for the foreground. Scraping, Spotlight and
                                 // lyrics stay postponed as before.
                                 scanService.setBackgroundPlaybackActive(true)
-                                // Stage 2: 续扫要等库发布, 否则合并进的是空模型。歌曲模型被放掉了而真有要续的,
-                                // 先请它装回来(6c);没有要续的不为它装模型。
-                                musicLibrary.onReady(holding: .scan, ifThereIsWork: {
-                                    scanService.hasResumableScanWork
-                                }) {
+                                musicLibrary.onUsable {
                                     guard scanService.hasResumableScanWork else { return }
-                                    // #99: 后台音频让窗口无限, 这个守卫在这条腿
-                                    // 上永远放行 —— 播放绝不能把扫描停掉。
                                     guard scanService.shouldResumeInCurrentBackgroundWindow(
                                         isBackgroundPlaybackActive: playerService.isPlaybackActive
                                     ) else { return }
@@ -2772,20 +2464,11 @@ struct PrimuseApp: App {
                                 library: musicLibrary
                             )
                             AppServices.shared.resumePendingLocalImportScanIfNeeded()
-                            // Stage 2: 同上, 续扫推迟到发布之后。有要续的、窗口也够时才请歌曲模型装回来。
-                            musicLibrary.onReady(holding: .scan, ifThereIsWork: {
-                                scanService.hasResumableScanWork
-                                    && scanService.shouldResumeInCurrentBackgroundWindow(
-                                        isBackgroundPlaybackActive: playerService.isPlaybackActive
-                                    )
-                            }) {
-                                guard scanService.hasResumableScanWork else { return }
-                                // 没有音频时窗口只有几十秒。连预检都装不下、而且
-                                // 上面已经排好了 BGProcessing 唤醒, 就把这轮让给
-                                // 那次唤醒, 别只花窗口做开销。没排上唤醒则照常续扫。
-                                guard scanService.shouldResumeInCurrentBackgroundWindow(
-                                    isBackgroundPlaybackActive: playerService.isPlaybackActive
-                                ) else { return }
+                            musicLibrary.onUsable {
+                                guard scanService.hasResumableScanWork,
+                                      scanService.shouldResumeInCurrentBackgroundWindow(
+                                          isBackgroundPlaybackActive: playerService.isPlaybackActive
+                                      ) else { return }
                                 scanService.resumePendingScans(
                                     context: .background,
                                     sourceManager: sourceManager,
@@ -2794,13 +2477,7 @@ struct PrimuseApp: App {
                                     scraperService: scraperService
                                 )
                             }
-                            // Stage 2b: 与上面的续扫同理 —— 续刮读的是
-                            // `visibleSongs`, 就绪之前进去会把上一轮的检查点当成
-                            // "歌一首都不在了"清掉。服务入口也有同样的守卫, 这里
-                            // 与相邻的续扫保持一致的写法。
-                            musicLibrary.onReady(holding: .scraper, ifThereIsWork: {
-                                scraperService.hasPendingBackgroundContinuation
-                            }) {
+                            musicLibrary.onUsable {
                                 guard scraperService.hasPendingBackgroundContinuation else { return }
                                 scraperService.resumeBackgroundContinuation(in: musicLibrary)
                             }
@@ -2861,11 +2538,6 @@ struct PrimuseApp: App {
                         }
                         musicLibrary.suspendPendingIdentityResolution()
                         scraperService.resumeAfterSceneTransition(in: musicLibrary)
-                        // 续刮要等曲库发布(刮削服务自己登记了 onReady):停在断点上的批量刮削还在时,
-                        // 歌曲模型被放掉了就请它装回来。
-                        musicLibrary.requestSongModel(for: .scraper, ifThereIsWork: {
-                            scraperService.hasPendingScrape && !scraperService.isScraping
-                        })
                         // Back in the foreground: full scan cadence and the
                         // normal assertion policy apply again.
                         scanService.setBackgroundPlaybackActive(false)
@@ -2961,11 +2633,7 @@ struct PrimuseApp: App {
                             // Playback postpones maintenance, but the pending scene
                             // settlement must still release publications and persist.
                             BackgroundLibraryMaintenanceCoordinator.shared.cancelMaintenance()
-                            // Stage 2: 远程播控可能在冷启动还没发布时就到, 续扫
-                            // 同样要等发布。歌曲模型被放掉了而真有要续的, 先请它装回来。
-                            musicLibrary.onReady(holding: .scan, ifThereIsWork: {
-                                scanService.hasResumableScanWork && !scanService.hasActiveScans
-                            }) {
+                            musicLibrary.onUsable {
                                 guard scanService.hasResumableScanWork,
                                       !scanService.hasActiveScans else { return }
                                 scanService.resumePendingScans(
@@ -3298,7 +2966,7 @@ private struct DebugLaunchAutomation: ViewModifier {
                     try? await Task.sleep(for: .seconds(2))
                     guard !Task.isCancelled else { return }
                     let library = AppServices.shared.musicLibrary
-                    let matches = library.songs.filter { song in
+                    let matches = library.catalogScopedSongs(.everything).filter { song in
                         needles.contains { song.title.lowercased().contains($0) }
                     }
                     guard !matches.isEmpty else { continue }
@@ -3544,6 +3212,7 @@ private struct DebugListeningFeatureAutomation: ViewModifier {
     private struct Presented: Identifiable {
         let id = UUID()
         let page: String
+        // crash-pattern: allow library-array-property DEBUG-only automation sheet fixture capped by catalogScopedSongs
         let songs: [Song]
         let proposals: [TagCleanupProposal]
     }
@@ -3565,7 +3234,7 @@ private struct DebugListeningFeatureAutomation: ViewModifier {
                     presented = nil
                     return
                 }
-                let songs = services.musicLibrary.musicSongs
+                let songs = services.musicLibrary.catalogScopedSongs(.visibleMusic)
                 plog("🧪 Debug: present \(page) songs=\(songs.count)")
                 presented = Presented(page: page, songs: songs, proposals: Self.debugProposals(for: page, songs: songs))
             }
@@ -3595,7 +3264,7 @@ private struct DebugListeningFeatureAutomation: ViewModifier {
                 guard env["PRIMUSE_DEBUG_IMPORT_LOCAL"] == "1" else { return }
                 // Waits for the library, then adds the local-music source (if
                 // missing) and scans it in the foreground.
-                for _ in 0..<60 where !services.musicLibrary.isReady {
+                for _ in 0..<60 where !services.musicLibrary.isUsable {
                     try? await Task.sleep(for: .seconds(1))
                 }
                 let existing = LocalImportService.existingSourceID.flatMap { services.sourcesStore.source(id: $0) }
@@ -3622,14 +3291,16 @@ private struct DebugListeningFeatureAutomation: ViewModifier {
                 plog("🧪 Debug: local import scan started=\(started) dir=\(LocalImportService.musicDirectory.path)")
                 for _ in 0..<90 {
                     try? await Task.sleep(for: .seconds(2))
-                    if services.musicLibrary.visibleSongs.count >= 8 { break }
+                    if services.musicLibrary.catalogVisibleSongCount() >= 8 { break }
                 }
                 // Give the tag read-back a moment, then report what the scan
                 // recorded (track numbers included).
                 try? await Task.sleep(for: .seconds(8))
-                let rows = (services.musicLibrary.musicSongs + services.musicLibrary.spokenWordSongs)
+                let music = services.musicLibrary.catalogScopedSongs(.visibleMusic)
+                let spoken = services.musicLibrary.catalogSpokenWordSongs()
+                let rows = (music + spoken)
                     .map { "\($0.discNumber ?? 0)-\($0.trackNumber ?? 0) \($0.title)" }
-                plog("🧪 Debug: library now music=\(services.musicLibrary.musicSongs.count) spoken=\(services.musicLibrary.spokenWordSongs.count) rows=\(rows)")
+                plog("🧪 Debug: library now music=\(music.count) spoken=\(spoken.count) rows=\(rows)")
             }
             .task {
                 guard let raw = env["PRIMUSE_DEBUG_SHOW_PLAYER"], let delay = Double(raw) else { return }
@@ -3706,14 +3377,14 @@ private struct DebugListeningFeatureAutomation: ViewModifier {
                     if page == "karaoke" || page == "queue" || page == "clip" || page == "sleep" {
                         // 「铃声与导出」在没有歌在放时拿曲库第一首, 截弹框不必真的放歌。
                         guard services.playerService.currentSong != nil
-                            || (page == "clip" && !services.musicLibrary.musicSongs.isEmpty) else { continue }
+                            || (page == "clip" && services.musicLibrary.catalogMusicSongCount() > 0) else { continue }
                         if page == "sleep", let minutes = env["PRIMUSE_DEBUG_SLEEP_MINUTES"].flatMap(Int.init) {
                             services.playerService.scheduleSleep(minutes: minutes)
                         }
                         presented = Presented(page: page, songs: [], proposals: [])
                         return
                     }
-                    let songs = services.musicLibrary.musicSongs
+                    let songs = services.musicLibrary.catalogScopedSongs(.visibleMusic)
                     guard needsPlayback || page == "spokenWord" || page == "plexSignIn"
                         || page.hasPrefix("podcast") || songs.count >= 2 else { continue }
                     let proposals = Self.debugProposals(for: page, songs: songs)
@@ -3801,7 +3472,7 @@ private struct DebugListeningFeatureAutomation: ViewModifier {
             SleepTimerSheet()
                 .environment(services.playerService)
         case "clip":
-            if let song = services.playerService.currentSong ?? services.musicLibrary.musicSongs.first {
+            if let song = services.playerService.currentSong ?? services.musicLibrary.catalogScopedSongs(.visibleMusic, limit: 1).first {
                 SongPlaybackRangeEditor(song: song, purpose: .clip)
                     .environment(services.playerService)
             }
@@ -4010,11 +3681,10 @@ private struct DebugListeningFeatureAutomation: ViewModifier {
         for _ in 0..<150 {
             try? await Task.sleep(for: .seconds(2))
             if Task.isCancelled { return nil }
-            let songs = services.musicLibrary.musicSongs
-            if songs.count >= count {
+            if services.musicLibrary.catalogMusicSongCount() >= count {
                 // Give the scan a moment to settle so every song is in.
                 try? await Task.sleep(for: .seconds(4))
-                return services.musicLibrary.musicSongs
+                return services.musicLibrary.catalogScopedSongs(.visibleMusic)
             }
         }
         plog("🧪 Debug: library never reached \(count) songs")
@@ -4094,11 +3764,11 @@ private struct NowPlayingTransitionEvidenceHost: View {
             _ = await MetadataAssetStore.shared.cacheLyrics(lines, forSongID: songID, force: true)
             let song = Song(id: songID, title: "Transition Evidence", albumTitle: "Geometry", artistName: "Fixture", duration: duration, fileFormat: .wav, filePath: root.appendingPathComponent("synthetic.wav").path, sourceID: "now-playing-transition-fixture", coverArtFileName: cover, lyricsText: wordTimed ? nil : text)
             library.addSongs([song])
-            player.currentSong = library.songs.first ?? song
+            player.currentSong = library.song(id: songID) ?? song
             player.duration = duration
             player.currentTime = lineCount.map { Double($0 / 2 * 4) } ?? 8
             player.isPlaying = ProcessInfo.processInfo.environment["PRIMUSE_EVIDENCE_PLAYING"] == "1"
-            plog("🧪 transition evidence albums=\(library.visibleAlbums.count) song=\(player.currentSong?.id ?? "none") playing=\(player.isPlaying)")
+            plog("🧪 transition evidence albums=\(library.catalogAlbumCount()) song=\(player.currentSong?.id ?? "none") playing=\(player.isPlaying)")
             fixtureLibrary = library
             fixturePlayer = player
         }

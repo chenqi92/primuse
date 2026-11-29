@@ -139,7 +139,7 @@ struct PlaylistPendingMatchSheet: View {
     /// Matches for the typed text, worked out off the main actor: a query
     /// that matches nothing walks the whole library, which at a few hundred
     /// thousand songs is seconds of folding and comparing per keystroke.
-    @State private var results: [Song] = []
+    @State private var results: [Song] = [] // crash-pattern: allow library-array-property bounded up to 60 matched songs for resolving a pending playlist entry
 
     nonisolated private static func matches(for query: String, in songs: [Song]) -> [Song] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -180,7 +180,7 @@ struct PlaylistPendingMatchSheet: View {
         }
         .background(PMColor.bg)
         .tint(PMColor.brand)
-        .task(id: "\(library.visibleSongCollectionRevision)\u{0}\(query)") { await refreshResults() }
+        .task(id: "\(library.catalogHost?.revisions.songs ?? 0)\u{0}\(query)") { await refreshResults() }
         .frame(width: 520, height: 540)
         #else
         NavigationStack {
@@ -196,7 +196,7 @@ struct PlaylistPendingMatchSheet: View {
                 resultsSection
             }
             .searchable(text: $query)
-            .task(id: "\(library.visibleSongCollectionRevision)\u{0}\(query)") { await refreshResults() }
+            .task(id: "\(library.catalogHost?.revisions.songs ?? 0)\u{0}\(query)") { await refreshResults() }
             .navigationTitle("playlist_pending_match_title")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -247,17 +247,27 @@ struct PlaylistPendingMatchSheet: View {
     private func refreshResults() async {
         try? await Task.sleep(for: .milliseconds(200))
         guard !Task.isCancelled else { return }
-        let query = self.query
-        let songs = library.visibleSongs
-        let search = Task.detached(priority: .userInitiated) {
-            Self.matches(for: query, in: songs)
+        let trimmed = self.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let reader = library.readableCatalogReader else {
+            results = []
+            return
         }
-        // 下一次按键会取消这次 task, 让还在走整库的那次搜索也停下。
-        let found = await withTaskCancellationHandler {
-            await search.value
-        } onCancel: {
-            search.cancel()
-        }
+        let needle = trimmed.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+        let found = (try? await reader.readCancellable { catalog, cancellation -> [Song] in
+            var matched: [Song] = []
+            try catalog.forEachSong(.visible) { _, song in
+                if cancellation.isCancelled { return false }
+                let haystack = [song.title, song.artistName ?? "", song.albumTitle ?? ""]
+                    .joined(separator: " ")
+                    .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+                if haystack.contains(needle) {
+                    matched.append(song)
+                    if matched.count == 60 { return false }
+                }
+                return true
+            }
+            return matched
+        }) ?? []
         guard !Task.isCancelled else { return }
         results = found
     }

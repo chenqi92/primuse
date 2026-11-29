@@ -120,7 +120,7 @@ final class AppleMusicService {
     /// 当前曲目时长 ── 从 nowPlayingSong.duration 派生, 跟 playbackTime 同源更新。
     private(set) var currentDuration: TimeInterval = 0
     /// queue.entries 的 PrimuseKit.Song 投影, 给 NowPlayingView 的队列视图用。
-    /// 投影在 polling 时做一次, 避免每个观察方各自计算。
+    // crash-pattern: allow library-array-property active MusicKit playback queue projection bounded by QueueWindowPolicy
     private(set) var queueSongs: [PrimuseKit.Song] = []
     private(set) var nowPlayingQueueEntryID: UUID?
     @ObservationIgnored private var managedQueueEntryIDs: [String: UUID] = [:]
@@ -239,6 +239,7 @@ extension AppleMusicService {
     }
     private struct ManagedQueueProjection {
         let songs: [MusicKit.Song]
+        // crash-pattern: allow song-id-collection-property song IDs of the active MusicKit playback queue window
         let songIDs: [String]
         let entryIDs: [UUID]
         let identities: AppleMusicTrackIdentityIndex
@@ -246,8 +247,7 @@ extension AppleMusicService {
     var activePlaybackRequestID: UUID? { playbackRequestState?.id }
     private static let playbackEndStallSampleThreshold = 6
 
-    /// 曲库搜索跟资料库同步共用一个前提:Apple Music 得先被添加成音乐源。
-    /// 用户把这个源移除之后,搜索里不该再冒出 Apple Music 的结果。
+    /// Apple Music 被添加且启用时才允许目录搜索。
     var catalogSearchIsAvailable: Bool {
         AppleMusicCatalogSearchAvailabilityPolicy.isEnabled(
             catalogSearchEnabled: AppleMusicFeatureSettings.catalogSearchEnabled,

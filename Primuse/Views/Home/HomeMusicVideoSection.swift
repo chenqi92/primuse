@@ -16,7 +16,6 @@ enum HomeMusicVideoPicks {
     static func picks(
         for request: MusicVideoRecommendationPolicy.Request, library: MusicLibrary, now: Date
     ) async -> [Song]? {
-        if library.isReady { return await request.picks(from: library.musicVideoSongs, now: now) }
         guard let reader = PlaybackCatalogAccess.reader(for: library) else { return nil }
         do {
             let candidates = try await reader.read { try $0.musicVideoCandidates() }
@@ -49,7 +48,7 @@ struct HomeMusicVideoSection<Trailing: View>: View {
 
     @Environment(MusicLibrary.self) private var library
     @Environment(AudioPlayerService.self) private var player
-    @State private var picks: [Song] = []
+    @State private var picks: [Song] = [] // crash-pattern: allow library-array-property bounded Home MV shelf picks (up to section item limit)
     @State private var playlistSong: Song?
 
     var body: some View {

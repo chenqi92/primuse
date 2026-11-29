@@ -680,14 +680,13 @@ public enum LibraryFolderVirtualCollectionKind: String, Hashable, Sendable {
     }
 }
 
-/// A persisted provider collection projected as a folder-like node. Identity
-/// comes from the provider or a fixed system constant; the display name is
-/// never an identity input, so renames and duplicate names remain safe.
+/// A persisted provider collection projected as a folder-like node (identity comes from provider, not display name).
 public struct LibraryFolderVirtualCollectionDescriptor: Hashable, Sendable {
     public let sourceID: String
     public let identity: String
     public let displayName: String
     public let kind: LibraryFolderVirtualCollectionKind
+    // crash-pattern: allow song-id-collection-property member song IDs of a single virtual folder collection
     public let songIDs: [String]
 
     public init(
@@ -2381,6 +2380,7 @@ private final class LibraryFolderNodeAccumulator {
     let displayName: String?
     var childIDs: [LibraryFolderNodeID] = []
     var childIDSet: Set<LibraryFolderNodeID> = []
+    // crash-pattern: allow song-id-collection-property direct child song IDs inside a single folder node during index build
     var directSongIDs: [String] = []
     var directSongOffsets: [Int] = []
     /// 目录版:直接歌曲的行号(先按库内顺序收,最后排成文件夹里的顺序)。

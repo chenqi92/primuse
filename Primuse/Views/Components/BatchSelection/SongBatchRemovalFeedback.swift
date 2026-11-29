@@ -18,7 +18,7 @@ private struct SongBatchRemovalFeedbackModifier: ViewModifier {
 
     private struct LocalRemovalOffer: Identifiable {
         let id = UUID()
-        let songs: [Song]
+        let songs: [Song] // crash-pattern: allow library-array-property bounded songs whose remote deletion was refused
         let details: [String: String]
     }
 

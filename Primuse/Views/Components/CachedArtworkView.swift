@@ -123,7 +123,7 @@ struct CachedArtworkView: View {
 
     private var motionArtworkSong: PrimuseKit.Song? {
         if let songID { return library.song(id: songID) }
-        return albumID.flatMap { library.songs(forAlbum: $0).first }
+        return albumID.flatMap { library.albumSongs($0).first }
     }
 
     // Keep the bitmap in a reference holder: closures retained by a lazy

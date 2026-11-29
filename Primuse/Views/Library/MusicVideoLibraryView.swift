@@ -80,7 +80,6 @@ struct MusicVideoLibraryView: View {
             AddToPlaylistSheet(song: song)
         }
         .musicVideoCatalogSource($catalogVideos)
-        .songModelPage(needsArrays: MusicVideoCatalogSource.needsTheSongModel(in: library, catalog: catalogVideos))
         #if os(macOS)
         .background(PMColor.bg.ignoresSafeArea())
         #endif
@@ -293,7 +292,7 @@ enum MusicVideoLibrarySort: String, CaseIterable, Identifiable {
 
 /// MV 卡片网格。卡片各自读播放状态,换歌、暂停时只重画卡片,不重排整份列表。
 private struct MusicVideoGrid: View {
-    let songs: [Song]
+    let songs: [Song] // crash-pattern: allow library-array-property bounded visible music videos (up to maxMaterializedRows)
     let minimumCardWidth: CGFloat
     let play: (Song, [Song]) -> Void
     let addToPlaylist: (Song) -> Void

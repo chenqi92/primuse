@@ -98,8 +98,6 @@ struct SourceFilesRootPage: View {
             actions: actions
         )
         .sourceStorageUsage(model.storage, songCount: source.songCount)
-        // 模型不在内存里时从曲库目录答(U12),只在目录答不了时盖着加载、替它占用;画过之后被放掉也挂着不拆。
-        .songModelPage(needsArrays: model.needsTheSongModel(library), keepsInputOnRelease: true)
         .onAppear {
             guard startsScopeEditing, !appliedInitialScopeEditing,
                   SourceFolderPage.canEditScope(source) else { return }
@@ -258,7 +256,6 @@ struct SourceFolderPage: View {
         }
         .navigationDestination(item: $openedFolder) { child in
             SourceFolderPage(source: current, location: child, model: model, actions: actions)
-                .songModelPage(needsArrays: model.needsTheSongModel(library), keepsInputOnRelease: true)
         }
         .navigationDestination(isPresented: $showsMetadata) { SourceMetadataStatusView(source: current).sourceMetadataStatusPage(sourceID: current.id) }
         .navigationDestination(isPresented: $showsLocalRemovals) { SourceLocalRemovalsView(source: current) }
@@ -900,10 +897,7 @@ struct SourceFolderPage: View {
         )
         let source = current
         func songs(under path: String) -> [Song] {
-            library.songs.filter {
-                $0.sourceID == source.id
-                    && SourceFolderRelocationPolicy.relocatedPath($0.filePath, from: path, to: path) != nil
-            }
+            operations.catalogSongs(under: path, in: source)
         }
         if let spec = env["PRIMUSE_DEBUG_FOLDER_RENAME"], let colon = spec.firstIndex(of: ":"),
            let folder = listing.folders.first(where: { $0.name == String(spec[..<colon]) }) {
@@ -925,7 +919,8 @@ struct SourceFolderPage: View {
             let impact = operations.deletionImpact(folder: folder.path, in: source)
             do {
                 let removed = try await operations.delete(folder: folder.path, in: source)
-                plog("🧪 debug folder delete ok removed=\(removed) impact=\(impact) left=\(songs(under: folder.path).count) total=\(library.songs.filter { $0.sourceID == source.id }.count)")
+                let total = (try? library.catalogHost?.mirror.caughtUpCatalog?.songCountsBySource(.everything)[source.id]) ?? 0
+                plog("🧪 debug folder delete ok removed=\(removed) impact=\(impact) left=\(songs(under: folder.path).count) total=\(total)")
             } catch {
                 plog("🧪 debug folder delete failed: \(error.localizedDescription)")
             }
@@ -1207,7 +1202,7 @@ private struct SourceFolderRow: View {
 
 private struct SourceAudioFileRow: View {
     let file: SourceFileBrowserPolicy.AudioFile
-    let songs: [Song]
+    let songs: [Song] // crash-pattern: allow library-array-property bounded tracks belonging to a single source audio file
     let showsNotInLibrary: Bool
 
     @Environment(SourceManager.self) private var sourceManager

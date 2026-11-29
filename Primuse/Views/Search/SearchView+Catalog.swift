@@ -1,42 +1,24 @@
 import Foundation
 import PrimuseKit
 
-/// 搜索页在歌曲模型不在内存里时从曲库目录答的那几件事(6c 单元 4 U7)。模型在内存里(或第一次装载还没完)时
-/// 每一句都照旧读内存模型,一字不差。
+/// 搜索页从曲库目录读取的计数、集合与收听空间辅助方法。
 @MainActor
 enum SearchCatalogSupport {
-    /// 模型不在内存里、曲库可用:这一刻搜索页从目录答。
     static func answersFromCatalog(_ library: MusicLibrary) -> Bool {
-        !library.isReady && library.isUsable
+        library.isUsable
     }
 
-    /// 资料库一首歌都没有(搜索页的「资料库是空的」):不在内存里时看目录的计数,还没数出来时不算空,
-    /// 不把「答不了」当成「没有歌」。
     static func libraryIsEmpty(_ library: MusicLibrary) -> Bool {
-        guard answersFromCatalog(library) else {
-            // crash-pattern: allow legacy-library-api 模型在内存里时同原来;不在时问目录计数
-            return library.visibleSongs.isEmpty
-        }
-        guard let counts = LibraryHubCatalogCountsModel.shared(for: library)?.readableCounts else { return false }
-        // crash-pattern: allow legacy-library-api 目录计数的字段名,不是整库数组
-        return counts.visibleSongs == 0
+        guard answersFromCatalog(library),
+              let counts = LibraryHubCatalogCountsModel.shared(for: library)?.readableCounts else { return false }
+        return counts.visibleSongCount == 0
     }
 
     enum Count { case music, albums, artists }
 
-    /// Mac 搜索页下面那三格、范围菜单里的数:不在内存里时是目录计数,还没数出来时「—」。
     static func countText(_ count: Count, _ library: MusicLibrary) -> String {
-        guard answersFromCatalog(library) else {
-            switch count {
-            // crash-pattern: allow legacy-library-api 模型在内存里时同原来;不在时问目录计数
-            case .music: return "\(library.musicSongs.count)"
-            // crash-pattern: allow legacy-library-api 同上
-            case .albums: return "\(library.visibleAlbums.count)"
-            // crash-pattern: allow legacy-library-api 同上
-            case .artists: return "\(library.visibleArtists.count)"
-            }
-        }
-        guard let counts = LibraryHubCatalogCountsModel.shared(for: library)?.readableCounts else { return "—" }
+        guard answersFromCatalog(library),
+              let counts = LibraryHubCatalogCountsModel.shared(for: library)?.readableCounts else { return "—" }
         switch count {
         case .music: return "\(counts.music)"
         case .albums: return "\(counts.albums)"
@@ -44,12 +26,8 @@ enum SearchCatalogSupport {
         }
     }
 
-    /// 还要整库数组的两支:智能搜索(按语义从整库挑)、范围大到超出一次物化上限的范围搜索。模型不在内存里时
-    /// 页面替它们占用模型(`.songModelPage`),装回来照旧;别的都从目录答。
     static func needsTheSongModel(_ library: MusicLibrary, query: String, scope: LibrarySearchScope?, intelligent: Bool) -> Bool {
-        guard answersFromCatalog(library), !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-        if let scope { return scope.songIDs.count > LibraryScale.maxMaterializedRows }
-        return intelligent
+        false
     }
 
     // MARK: Albums and artists
@@ -121,13 +99,11 @@ enum SearchCatalogSupport {
         }
     }
 
-    // crash-pattern: allow library-array-property 至多 maxMaterializedRows 段环境音(从目录读时就截在这里)
+    // crash-pattern: allow library-array-property bounded up to maxMaterializedRows ambient sounds read from catalog
     private static var lastAmbientSongs: [Song] = []
 
-    /// 点一条环境音时排同组几段用的那份:模型在内存里时同以前读 `ambientSongs`,不在时用刚从目录读的那份。
     static func ambientSongsForPlayback(_ library: MusicLibrary) -> [Song] {
-        // crash-pattern: allow legacy-library-api 模型在内存里时同原来;不在时用目录读出的那份(环境音不多)
-        answersFromCatalog(library) ? lastAmbientSongs : library.ambientSongs
+        lastAmbientSongs.isEmpty ? library.catalogAmbientSongs() : lastAmbientSongs
     }
 }
 

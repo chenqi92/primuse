@@ -201,9 +201,7 @@ struct MacHomeView: View {
     final class Model {
         var snapshot = MacHomeDashboardSnapshot()
         var isPrepared = false
-        /// 歌曲模型不在内存里而曲库目录读失败了:首页替自己占用模型(`.songModelPage`),装回来后按整库数组重算。
         var needsSongModel = false
-        @ObservationIgnored var followsSongModelResidency = false
         @ObservationIgnored let spokenWordBooks = SpokenWordBooksModel()
         @ObservationIgnored let diagnostics = MacHomePerformanceDiagnostics()
         @ObservationIgnored var signature: DerivedSignature?
@@ -218,7 +216,7 @@ struct MacHomeView: View {
         let libraryRevision: Int
         let playlistRevision: Int
         let historyRevision: Int
-        let recentSongIDs: [String]
+        let recentSongIDs: [String] // crash-pattern: allow song-id-collection-property bounded top 100 recent playback song IDs in Mac Home signature
         let day: Date
         let localeIdentifier: String
         var showsExternalAlbums = false
@@ -266,9 +264,7 @@ struct MacHomeView: View {
             )
         }
         .spokenWordBooksRefresh(model: spokenWordBooks)
-        .songModelPage(needsArrays: model.needsSongModel)
         .task {
-            model.followSongModelResidency(of: library)
             isHomeVisible = true
             await Task.yield()
             if model.isPrepared {
@@ -807,93 +803,7 @@ struct MacHomeView: View {
         diagnostics.mark("refresh_begin", "refresh=\(refresh) reason=\(diagnostics.refreshReason) scheduled=\(diagnostics.scheduledRefreshes) delay_ms=\(MacHomePerformanceDiagnostics.ms(diagnostics.refreshDelay)) signature_ms=\(signatureMS)")
         diagnostics.scheduledRefreshes = 0
         if showAlbumPick { AlbumRecommendationService.shared.refresh(library: library) }
-        guard library.isReady else {
-            refreshDerivedFromCatalog(signature: signature, refresh: refresh, startedAt: startedAt)
-            return
-        }
-        // 首页的计数、最近播放和封面马赛克都只算音乐: 有声内容按书在自己那一栏,
-        // 一部几百集的评书不该把「最近播放」和歌曲总数撑满。
-        let songs = library.musicSongs
-        let albums = library.visibleAlbums
-        let artists = library.visibleArtists
-        let nonMusicSongIDs = library.nonMusicSongIDs
-        let recentlyPlayed = library.recentlyPlayedSongs(limit: 100)
-            .filter { !nonMusicSongIDs.contains($0.id) }
-        let recommendationSnapshot = MusicDiscoveryEngine.recommendationSnapshot(in: library)
-        diagnostics.mark("refresh_capture", "refresh=\(refresh) elapsed_ms=\(MacHomePerformanceDiagnostics.ms(ProcessInfo.processInfo.systemUptime - startedAt)) songs=\(songs.count) albums=\(albums.count) artists=\(artists.count)")
-        diagnostics.refreshStage = "derive"
-        let deriveRequestedAt = ProcessInfo.processInfo.systemUptime
-
-        refreshCoordinator.computeTask = Task { @MainActor in
-            defer {
-                if Task.isCancelled { diagnostics.mark("refresh_cancel", "refresh=\(refresh)") }
-                if diagnostics.refreshSequence == refresh { diagnostics.refreshStage = "idle" }
-            }
-            let worker = Task.detached(priority: .utility) {
-                let computeStartedAt = ProcessInfo.processInfo.systemUptime
-                let snapshot = MacHomeDashboardSnapshot.fromArrays(
-                    songs: songs,
-                    albums: albums,
-                    artists: artists,
-                    recentlyPlayed: recentlyPlayed,
-                    includingExternalSongs: signature.showsExternalAlbums
-                )
-                return (snapshot, ProcessInfo.processInfo.systemUptime - computeStartedAt)
-            }
-            let (derivedSnapshot, deriveSeconds) = await withTaskCancellationHandler {
-                await worker.value
-            } onCancel: {
-                worker.cancel()
-            }
-            // 只有离开首页/退到后台(cancelAll)才算作废。算的过程中资料库、歌单又变了的结果照样摆出来,
-            // 签名记成它真正对应的那一版, 收尾时发现对不上就补算 —— 丢掉它的话骨架会一直等下去。
-            guard !Task.isCancelled else { return }
-            var snapshot = derivedSnapshot
-            let publishStartedAt = ProcessInfo.processInfo.systemUptime
-            diagnostics.refreshStage = "publish"
-            snapshot.recommendationResults = model.snapshot.recommendationResults.compactMap { result in
-                library.unobservedVisibleSong(id: result.song.id).map {
-                    MusicDiscoveryResult(song: $0, score: result.score, reasons: result.reasons)
-                }
-            }
-            if signature.showsExternalAlbums != showsExternalAlbums {
-                snapshot.clearRecentlyAddedAlbums()
-            }
-            model.snapshot = snapshot
-            model.isPrepared = true
-            model.needsSongModel = false
-            model.signature = signature
-            diagnostics.mark("snapshot_ready", "refresh=\(refresh) compute_ms=\(MacHomePerformanceDiagnostics.ms(deriveSeconds)) worker_roundtrip_ms=\(MacHomePerformanceDiagnostics.ms(publishStartedAt - deriveRequestedAt)) publish_ms=\(MacHomePerformanceDiagnostics.ms(ProcessInfo.processInfo.systemUptime - publishStartedAt))")
-            diagnostics.markAfterCommit("snapshot_commit", since: publishStartedAt, fields: "refresh=\(refresh)")
-
-            diagnostics.refreshStage = "recommend"
-            let recommendRequestedAt = ProcessInfo.processInfo.systemUptime
-            let recommendationWorker = Task.detached(priority: .utility) {
-                let computeStartedAt = ProcessInfo.processInfo.systemUptime
-                let results = MusicDiscoveryEngine.dailyRecommendations(
-                    from: recommendationSnapshot.makeInput(),
-                    limit: 12,
-                    isCancelled: { Task.isCancelled }
-                )
-                return (results, ProcessInfo.processInfo.systemUptime - computeStartedAt)
-            }
-            let (recommendations, recommendSeconds) = await withTaskCancellationHandler {
-                await recommendationWorker.value
-            } onCancel: {
-                recommendationWorker.cancel()
-            }
-            guard !Task.isCancelled else { return }
-            model.snapshot.recommendationResults = recommendations
-            MacHomeRecommendationMemory.save(recommendations)
-            model.recommendationSignature = signature
-            refreshCoordinator.computeTask = nil
-            diagnostics.mark("refresh_end", "refresh=\(refresh) total_ms=\(MacHomePerformanceDiagnostics.ms(ProcessInfo.processInfo.systemUptime - startedAt)) recommend_compute_ms=\(MacHomePerformanceDiagnostics.ms(recommendSeconds)) recommend_roundtrip_ms=\(MacHomePerformanceDiagnostics.ms(ProcessInfo.processInfo.systemUptime - recommendRequestedAt)) recommendations=\(recommendations.count)")
-
-            let current = derivedSignature
-            if current != signature {
-                scheduleDerivedRefresh(libraryDriven: current.differsOnlyInLibraryContent(from: signature))
-            }
-        }
+        refreshDerivedFromCatalog(signature: signature, refresh: refresh, startedAt: startedAt)
     }
 
     /// 歌曲模型不在内存里(放掉了):从曲库目录读首页这几块(`MacHomeDashboardSnapshot.fromCatalog`),不装模型、
@@ -1895,17 +1805,10 @@ struct MacHomeView: View {
     // MARK: - Actions
 
     private func playLibrary(shuffled: Bool) {
-        // 整库播放不含不喜欢的歌(#193)。目录可读时 id 列表在目录里拼,否则照旧从内存模型拼。
         let order: LargeQueueRequestOrder = shuffled ? .shuffled : .asGiven
         let request = CatalogLibraryQueueRequest(order: order, kinds: [.music], excludedIDs: library.dislikedSongIDs)
         Task {
-            let handled = await player.playLibraryFromCatalog(request) { player.shuffleEnabled = false }
-            guard !handled else { return }
-            // 目录答不了时才读整库数组;歌曲模型放掉了就先装回来再读,不读放掉之后的空数组。
-            let ids = await MacLibraryArrayFallback.read(library) { library.musicSongIDsExcludingDisliked }
-            guard !ids.isEmpty else { return }
-            player.shuffleEnabled = false
-            await player.play(queueIDs: ids, order: order)
+            _ = await player.playLibraryFromCatalog(request) { player.shuffleEnabled = false }
         }
     }
 }
@@ -2369,7 +2272,7 @@ private struct MacHomeResumeShelf: View {
     private var debugResumeCards: [Card]? {
         guard let raw = ProcessInfo.processInfo.environment["PRIMUSE_DEBUG_RESUME_CARDS"],
               !raw.isEmpty else { return nil }
-        let song = library.musicSongs.first
+        let song = library.catalogScopedSongs(.visibleMusic, limit: 1).first
         return raw.split(separator: ",").compactMap { name -> Card? in
             switch name.trimmingCharacters(in: .whitespaces) {
             case "radio":

@@ -26,7 +26,6 @@ struct ReleaseDatePage: View {
             } else {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .songModelPage(needsArrays: true)
             }
         }
         // 模型装回来就换成内存那一份;目录列表不再跟着目录变。
@@ -308,8 +307,7 @@ struct ReleaseDateCatalogPage: View {
         LibraryCollectionMenuItems(
             isLiked: favorites.isLiked(album),
             toggleLike: { favorites.toggle(album) },
-            // crash-pattern: allow legacy-library-api 按专辑 id 取歌(`songs(forAlbum:)`,模型不在内存里时目录作答),不是整库数组
-            songs: { library.songs(forAlbum: album.id) },
+            songs: { library.albumSongs(album.id) },
             player: player,
             donation: .album(id: album.id)
         )

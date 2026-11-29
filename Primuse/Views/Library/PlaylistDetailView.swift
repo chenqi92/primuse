@@ -151,7 +151,7 @@ struct PlaylistDetailView: View {
 
     /// 歌单里存着的顺序 —— 手动重排改的是它,不跟随下面的显示排序。
     private var storedSongs: [Song] {
-        library.songs(forPlaylist: playlist.id)
+        library.playlistSongs(playlist.id)
     }
 
     private var isReorderingSongs: Bool { songOrderDraft != nil }
@@ -2577,7 +2577,7 @@ struct PlaylistSongOrderDraft {
 struct PlaylistReorderSheet: View {
     /// 歌单名;本地播客节目调单集顺序时是节目名。
     let name: String
-    let initialSongs: [Song]
+    let initialSongs: [Song] // crash-pattern: allow library-array-property bounded songs of the single playlist being reordered
     let onDone: ([Song]) -> Void
     /// Mac 头部名字后面的数量:「12 首」「12 集」。
     private let countLabel: String
@@ -2589,7 +2589,7 @@ struct PlaylistReorderSheet: View {
     @Environment(\.locale) private var locale
     @Environment(SourceManager.self) private var sourceManager
     #endif
-    @State private var localSongs: [Song]
+    @State private var localSongs: [Song] // crash-pattern: allow library-array-property bounded draft song order for the single playlist being reordered
 
     init(playlist: Playlist, songs: [Song], onDone: @escaping ([Song]) -> Void) {
         self.init(
@@ -3074,7 +3074,7 @@ private final class PlaylistSortedSongsCache {
     }
 
     private var key: Key?
-    private var cached: [Song] = []
+    private var cached: [Song] = [] // crash-pattern: allow library-array-property bounded cached songs of the single displayed playlist
     private var durationKey: ContentKey?
     private var cachedDuration: TimeInterval = 0
     private var availabilityKey: AvailabilityKey?
@@ -3343,7 +3343,7 @@ private struct PlaylistCoverTintModifier: ViewModifier {
             source = .none
             return
         }
-        let songs = library.songs(forPlaylist: playlistID)
+        let songs = library.playlistSongs(playlistID)
         // 上千首的歌单排一遍候选也不便宜,放到后台排。
         let candidate = await Task.detached(priority: .utility) {
             PlaylistArtworkResolutionPolicy.makePlan(playlist: playlist, songs: songs).tintCandidate

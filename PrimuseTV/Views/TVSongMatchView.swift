@@ -354,7 +354,7 @@ struct TVAlbumScrapeView: View {
     private func load() {
         guard !didLoad else { return }
         didLoad = true
-        let songs = store.library.songs(forAlbum: albumID)
+        let songs = store.library.albumSongs(albumID)
         trackCount = songs.count
         if let album = store.album(albumID) {
             albumTitle = album.title

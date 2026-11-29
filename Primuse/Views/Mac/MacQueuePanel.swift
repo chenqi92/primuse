@@ -517,16 +517,9 @@ struct MacQueuePanel: View {
     }
 
     private func shuffleLibrary() {
-        // 和首页「随机播放全部」同一套: 整库不含不喜欢的歌(#193)。目录可读时 id 列表在目录里拼。
         let request = CatalogLibraryQueueRequest(order: .shuffled, kinds: [.music], excludedIDs: library.dislikedSongIDs)
         Task {
-            let handled = await player.playLibraryFromCatalog(request) { player.shuffleEnabled = false }
-            guard !handled else { return }
-            // 目录答不了时才读整库数组;歌曲模型放掉了就先装回来再读。
-            let ids = await MacLibraryArrayFallback.read(library) { library.musicSongIDsExcludingDisliked }
-            guard !ids.isEmpty else { return }
-            player.shuffleEnabled = false
-            await player.play(queueIDs: ids, order: .shuffled)
+            _ = await player.playLibraryFromCatalog(request) { player.shuffleEnabled = false }
         }
     }
 

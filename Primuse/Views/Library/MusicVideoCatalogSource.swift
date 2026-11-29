@@ -37,20 +37,16 @@ enum MusicVideoCatalogSource {
         }
     }
 
-    /// 页面读的那一份:模型在内存里时同以前读 `musicVideoSongs`;不在时读目录那一份(还没读到时是空的)。
     @MainActor
     static func songs(in library: MusicLibrary, catalog answer: Answer?) -> [Song] {
-        // crash-pattern: allow legacy-library-api 模型在内存里时同原来;不在时读目录那一份
-        library.isReady ? library.musicVideoSongs : (answer?.songs ?? [])
+        answer?.songs ?? library.catalogMusicVideoSongs()
     }
 
-    /// 模型不在内存里、目录那一份还没读到:页面显示加载,不显示「没有 MV」。
     @MainActor
     static func isWaiting(in library: MusicLibrary, catalog answer: Answer?) -> Bool {
         !library.isReady && answer?.songs == nil
     }
 
-    /// 目录答不了:页面替自己占用模型(`.songModelPage`),装回来照旧读数组。
     @MainActor
     static func needsTheSongModel(in library: MusicLibrary, catalog answer: Answer?) -> Bool {
         !library.isReady && answer == .cannotAnswer

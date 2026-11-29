@@ -182,16 +182,22 @@ enum LibraryBackupService {
         if !unresolved.isEmpty {
             let cache = library.playlistEntryMatchKeyCache
             var catalogCandidates: [Song]?
+            let reader: LibraryCatalogReader?
             if let catalogReader {
+                reader = catalogReader
+            } else {
+                reader = await library.catalogReaderCaughtUp()
+            }
+            if let reader {
                 // `matchCarriedMarks` 只按歌名主体分桶找(`PlaylistEntryMatcher`),同主体的候选就够。
                 let titles = Set(unresolved.map { ExternalTrackMatchPolicy.normalizedCoreTitle($0.matchSubject.title) })
                 do {
-                    catalogCandidates = try await catalogReader.songs(matchingCoreTitles: titles, scope: .visible)
+                    catalogCandidates = try await reader.songs(matchingCoreTitles: titles, scope: .visible)
                 } catch {
-                    plog("Library backup restore: catalog candidates failed, using in-memory library: \(error.localizedDescription)")
+                    plog("Library backup restore: catalog candidates failed: \(error.localizedDescription)")
                 }
             }
-            let candidates = catalogCandidates ?? library.visibleSongs
+            let candidates = catalogCandidates ?? []
             let matched = await Task.detached(priority: .userInitiated) {
                 MusicLibrary.matchCarriedMarks(unresolved, against: candidates, keyCache: cache)
             }.value

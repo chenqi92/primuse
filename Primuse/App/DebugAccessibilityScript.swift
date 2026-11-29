@@ -119,14 +119,14 @@ enum DebugAccessibilityScript {
     @discardableResult
     private static func preparePlaylist(named name: String) async -> String {
         let library = AppServices.shared.musicLibrary
-        for _ in 0..<120 where !library.isReady || library.musicSongs.isEmpty {
+        for _ in 0..<120 where !library.isUsable || library.catalogMusicSongCount() == 0 {
             try? await Task.sleep(for: .seconds(1))
         }
-        let songIDs = library.musicSongs.map(\.id)
+        let songIDs = library.catalogScopedSongs(.visibleMusic).map(\.id)
         let playlist = library.playlists.first(where: { $0.name == name })
             ?? library.createPlaylist(name: name, songIDs: songIDs)
         UserDefaults.standard.set("playlist:\(playlist.id)", forKey: "primuse.navigation.macRoute.v1")
-        plog("🧪 AX script: playlist '\(name)' id=\(playlist.id) songs=\(library.songs(forPlaylist: playlist.id).count)")
+        plog("🧪 AX script: playlist '\(name)' id=\(playlist.id) songs=\(library.playlistSongs(playlist.id).count)")
         return playlist.id
     }
 
@@ -141,18 +141,18 @@ enum DebugAccessibilityScript {
         let library = AppServices.shared.musicLibrary
         switch parts[0] {
         case "album":
-            guard let album = library.visibleAlbums.first(where: { $0.title.lowercased().contains(needle) }) else { break }
+            guard let album = library.catalogAlbums().first(where: { $0.title.lowercased().contains(needle) }) else { break }
             NotificationCenter.default.post(name: .primuseDetailOpenAlbum, object: album)
             plog("🧪 AX script: open album '\(album.title)'")
             return
         case "artist":
-            guard let artist = library.visibleArtists.first(where: { $0.name.lowercased().contains(needle) }) else { break }
+            guard let artist = library.catalogArtists().first(where: { $0.name.lowercased().contains(needle) }) else { break }
             NotificationCenter.default.post(name: .primuseDetailOpenArtist, object: artist)
             plog("🧪 AX script: open artist '\(artist.name)'")
             return
         case "book":
             let store = SpokenWordStore.shared
-            let items = library.spokenWordSongs.map { SpokenWordBookSupport.item(for: $0, store: store) }
+            let items = library.catalogSpokenWordSongs().map { SpokenWordBookSupport.item(for: $0, store: store) }
             guard let book = SpokenWordBookGrouping.books(from: items)
                 .first(where: { $0.title.lowercased().contains(needle) }) else { break }
             NotificationCenter.default.post(name: .primuseDetailOpenSpokenWordBook, object: book.id)

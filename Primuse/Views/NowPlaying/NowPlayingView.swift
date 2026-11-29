@@ -2512,7 +2512,7 @@ struct NowPlayingView: View {
     /// 高保真直通时点了均衡器,说明为什么不生效。
     @State private var showEqualizerBypassNotice = false
     /// A medley waiting for the listener to agree to use mobile data.
-    @State private var pendingMedleySongs: [Song]?
+    @State private var pendingMedleySongs: [Song]? // crash-pattern: allow library-array-property bounded medley confirmation queue songs
     /// 电台的「刚播过」:这个台上听到过的曲目标题。
     @State private var radioDetailStationID: String?
     @State private var showKaraoke = false
@@ -10587,8 +10587,7 @@ struct NowPlayingView: View {
                 let anchorIndex = remainingQueue.firstIndex { $0.id == newSongID } ?? 0
                 player.setQueue(remainingQueue, startAt: anchorIndex, keepsContinuation: true)
             }
-            // 别的歌还用着的旁挂文件不删:歌曲模型放掉了先装回来再判断,答不了时不删(`SongModelArrayRead`)。
-            let deleteSidecars = await SongModelArrayRead.deletesSidecars(for: song, in: library)
+            let deleteSidecars = await CatalogSidecarDeletion.shouldDeleteSidecars(for: song, in: library)
             let result = await sourceManager.deleteSourceFilesAndCaches(
                 for: song,
                 deleteSidecars: deleteSidecars

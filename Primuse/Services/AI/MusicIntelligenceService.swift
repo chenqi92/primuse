@@ -3767,9 +3767,9 @@ enum AIPlaylistGeneration {
 @Observable
 final class AIRecommendationViewModel {
     private(set) var feedback: AIRecommendationFeedback = .idle
+    // crash-pattern: allow song-id-collection-property AI playlist recommendation picks bounded by requested playlist size (<= 100 songs)
     private(set) var orderedSongIDs: [String] = []
     private(set) var reasonsBySongID: [String: String] = [:]
-    /// Whole albums the service picked, in its order (only when asked for albums).
     private(set) var orderedAlbumKeys: [String] = []
     private(set) var reasonsByAlbumKey: [String: String] = [:]
     private(set) var isStreaming = false

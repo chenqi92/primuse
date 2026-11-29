@@ -1376,15 +1376,10 @@ struct LibraryReadyContent<Content: View>: View {
         Set(sourcesStore.sources.filter(\.isEnabled).map(\.id))
     }
 
-    /// 不等曲库装好就直接画的分类: 电台、播客不读曲库; 有声书架自己先摆上次的书架或骨架
-    /// (见 `SpokenWordShelfStartupHost`)。其余的还读整库数组。
     static func readiness(for section: LibrarySection?) -> LibraryPageReadiness {
         switch section {
         case .radio, .podcasts, .spokenWord: .always
-        // 专辑页、歌曲页读曲库目录,还读整库数组的那几种自己占用(6c 单元 4 U4a、U5);MV 页、收藏页(U8b)、艺术家页(U4b)、
-        // 流派页、环境音页(U6a)、统计页与目录页(U6b)、歌单页(U9b,与 Mac 的歌单总览是同一个页面)、发行日期页(U10)、推荐页(R2:候选从目录建的特征表算)同。
-        case .albums, .songs, .musicVideos, .favorites, .artists, .genres, .ambient, .statistics, .folders, .playlists, .releaseDate, .recommendations: .catalog
-        default: .legacy
+        default: .catalog
         }
     }
 
@@ -1393,8 +1388,7 @@ struct LibraryReadyContent<Content: View>: View {
     private var showsContent: Bool {
         switch policy {
         case .always: true
-        case .catalog: library.isUsable
-        case .legacy: library.isReady
+        case .catalog, .legacy: !library.upgradeMigrationState.showsProgressUI && (library.isUsable || library.isReady)
         }
     }
 
@@ -1402,6 +1396,8 @@ struct LibraryReadyContent<Content: View>: View {
         ZStack {
             if showsContent {
                 content()
+            } else if policy != .always && library.upgradeMigrationState.showsProgressUI {
+                CatalogUpgradeMigrationProgressView(state: library.upgradeMigrationState)
             } else {
                 Group {
                     if let startupSearch, !startupSearch.matches.isEmpty {
@@ -1445,7 +1441,6 @@ struct LibraryReadyContent<Content: View>: View {
                     }
             }
         }
-        .songModelPage(needsArrays: policy == .legacy)
         .onAppear {
             isVisible = true
             startupPlayback.setContext(isVisible: true, isActive: scenePhase == .active)
@@ -4257,7 +4252,7 @@ extension ContentView {
         let needle = parts.count > 1 ? parts[1].lowercased() : ""
 
         // 等曲库里有歌（最多一分钟），再给界面一点时间把标签页搭好。
-        for _ in 0..<30 where library.visibleSongs.isEmpty {
+        for _ in 0..<30 where library.catalogVisibleSongCount() == 0 {
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }
         }
@@ -4292,7 +4287,7 @@ extension ContentView {
             debugOpenSection(section)
         case "album":
             for _ in 0..<30 {
-                if let album = library.visibleAlbums.first(where: {
+                if let album = library.catalogAlbums().first(where: {
                     needle.isEmpty || $0.title.lowercased().contains(needle)
                 }) {
                     openLibraryDeepLink(.album(album))
@@ -4304,7 +4299,7 @@ extension ContentView {
             plog("🧪 DebugLaunchAutomation: no album matching '\(needle)'")
         case "artist":
             for _ in 0..<30 {
-                if let artist = library.visibleArtists.first(where: {
+                if let artist = library.catalogArtists().first(where: {
                     needle.isEmpty || $0.name.lowercased().contains(needle)
                 }) {
                     openLibraryDeepLink(.artist(artist))
@@ -4325,7 +4320,7 @@ extension ContentView {
             }
         case "genre":
             for _ in 0..<30 {
-                if let genre = library.visibleGenres.first(where: {
+                if let genre = library.catalogGenres().first(where: {
                     needle.isEmpty || $0.name.lowercased().contains(needle)
                 }) {
                     debugOpenSection(.genres)
@@ -4394,7 +4389,7 @@ extension ContentView {
         guard navigationMode == .minimal,
               let raw = environment["PRIMUSE_DEBUG_MINIMAL_STEPS"], !raw.isEmpty else { return }
         let interval = environment["PRIMUSE_DEBUG_MINIMAL_STEP_SECONDS"].flatMap(Double.init) ?? 4
-        for _ in 0..<30 where library.visibleSongs.isEmpty {
+        for _ in 0..<30 where library.catalogVisibleSongCount() == 0 {
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }
         }
@@ -4416,12 +4411,12 @@ extension ContentView {
                 minimalSettingsReturn?.action()
             } else if step.hasPrefix("album:") {
                 let needle = String(step.dropFirst("album:".count))
-                if let album = library.albums.first(where: { $0.title.contains(needle) }) {
+                if let album = library.catalogAlbums().first(where: { $0.title.contains(needle) }) {
                     LibraryDebugNavigation.push(album, in: minimalLibrarySection ?? .albums)
                 }
             } else if step.hasPrefix("genrelink:") {
                 let needle = String(step.dropFirst("genrelink:".count))
-                if let genre = library.visibleGenres.first(where: { $0.name.contains(needle) }) {
+                if let genre = library.catalogGenres().first(where: { $0.name.contains(needle) }) {
                     LibraryDebugNavigation.push(genre, in: .genres)
                 }
             } else if step == "pop" {
@@ -4519,7 +4514,7 @@ extension ContentView {
         let marker = "primuse.debug.seededPlays." + raw
         guard !UserDefaults.standard.bool(forKey: marker) else { return }
         let needles = raw.lowercased().split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-        let songs = library.visibleSongs.filter { song in
+        let songs = library.catalogScopedSongs(.visible).filter { song in
             let album = (song.albumTitle ?? "").lowercased()
             return needles.contains { !$0.isEmpty && album.contains($0) }
         }
@@ -4546,7 +4541,7 @@ extension ContentView {
         guard let needle = environment["PRIMUSE_DEBUG_SEED_INSIGHT"]?.lowercased(), !needle.isEmpty else { return }
         var match: PrimuseKit.Album?
         for _ in 0..<30 {
-            match = library.visibleAlbums.first(where: { $0.title.lowercased().contains(needle) })
+            match = library.catalogAlbums().first(where: { $0.title.lowercased().contains(needle) })
             if match != nil { break }
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }
@@ -4580,13 +4575,13 @@ extension ContentView {
         guard ProcessInfo.processInfo.environment["PRIMUSE_DEBUG_SEED_PLAYLISTS"] == "1" else { return }
         let names = library.playlists.map(\.name)
         if !names.contains("Evidence Wall") {
-            _ = library.createPlaylist(name: "Evidence Wall", songIDs: library.visibleSongs.map(\.id))
+            _ = library.createPlaylist(name: "Evidence Wall", songIDs: library.catalogScopedSongs(.visible).map(\.id))
         }
         if !names.contains("Evidence Single"),
-           let album = library.visibleAlbums.first(where: { $0.title.lowercased().contains("evidence") }) {
+           let album = library.catalogAlbums().first(where: { $0.title.lowercased().contains("evidence") }) {
             _ = library.createPlaylist(
                 name: "Evidence Single",
-                songIDs: library.songs(forAlbum: album.id).map(\.id)
+                songIDs: library.albumSongs(album.id).map(\.id)
             )
         }
         // 智能歌单的两种头图:命中整库(封面墙)与只命中 Evidence 专辑(单封面)。

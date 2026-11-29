@@ -1640,11 +1640,6 @@ extension ScanService {
             context: snapshotExecutionContext
         )
         let task = Task(priority: taskPriority) {
-            // 6c: 这一轮扫描(连同提交和收尾)跑完之前占住歌曲模型,跑到一半模型被放掉,后面读到的就是空库。
-            // 模型此刻在内存里才占(立刻拿到);启动装载中照旧不等,由提交前的就绪等待接住。
-            // 写在下面的收尾之前:收尾先跑(它会接着起排队的扫描),然后才放手。
-            let modelHold: MusicLibrary.SongModelHold? = library.isReady ? await library.holdSongModel(.scan) : nil
-            defer { modelHold?.end(); endLateSongModelHold(sourceID: source.id, generation: generation) }
             defer {
                 // Only release shared state if we're still the current scan.
                 // A cancelled-but-resuming old task must not wipe the
@@ -2888,21 +2883,18 @@ extension ScanService {
         }
 
         let scanner = SynologyScanner(api: api, sourceID: source.id)
-        // Seed the scanner with the live library songs for this source (not
-        // just resumeSongs, which is empty on a fresh rescan) — same reason
-        // as scanConnectorSource. Without it, each intermediate flush below
-        // only carries the partially-scanned subset, so addSongs would strip
-        // every not-yet-rescanned song from this source and cleanPlaylist/
-        // cleanPlaybackHistory would permanently remove them from playlists
-        // (incl. Liked) and recents. Carrying the known set through keeps the
-        // flush sets complete; genuine deletions are still reconciled at the
-        // scanner's terminal yield after a full walk.
-        let librarySongsSnapshot = await songModelForScan(library, sourceID: source.id, generation: generation) ? library.songs : []
         let hiddenTracks = library.locallyRemovedEntries(forSourceID: source.id)
             .map(\.song).filter(SourceFileDeletionPolicy.isFileSegment)
-        let knownExisting = await Task.detached(priority: .utility) {
-            librarySongsSnapshot.filter { $0.sourceID == source.id } + hiddenTracks
-        }.value
+        guard let catalogStart = await buildScanCatalogStart(
+            sourceID: source.id, matchesOriginalPaths: true, library: library, generation: generation,
+            resumeSongs: resumeSongs, hiddenTracks: hiddenTracks, collectionOnlyIDs: []
+        ) else {
+            if isCurrentScan(source.id, generation: generation) {
+                recordScanInterruption(sourceID: source.id)
+            }
+            return
+        }
+        let known = FileWalkKnownSongs(songs: [], hidden: hiddenTracks, catalog: catalogStart)
         do {
             try checkScanCommitFence(
                 sourceID: source.id,
@@ -2914,16 +2906,6 @@ extension ScanService {
         } catch {
             return
         }
-        // On resume, merge the known set in too (checkpoint entries win on id
-        // collision) — passing only resumeSongs would drop the rest on the
-        // first flush, exactly the stripping the comment above warns about.
-        let existingForScan: [Song]
-        if resumeSongs.isEmpty {
-            existingForScan = knownExisting
-        } else {
-            let resumeIDs = Set(resumeSongs.map(\.id))
-            existingForScan = resumeSongs + knownExisting.filter { !resumeIDs.contains($0.id) }
-        }
 
         let nextScanEpoch = (syncStates[source.id]?.scanEpoch ?? 0) + 1
         let resumableDirectoryState: SourceScanResumeState? = {
@@ -2932,14 +2914,34 @@ extension ScanService {
         }()
         let stream = await scanner.scan(
             directories: directories,
-            existingSongs: existingForScan,
-            startingCount: existingForScan.count,
-            resumeState: resumableDirectoryState
+            existingSongs: [],
+            startingCount: known.libraryCount,
+            resumeState: resumableDirectoryState,
+            existingCatalog: catalogStart
         )
 
+        var unpublishedRows: [Song] = resumeSongs
+        var publishedIntermediateRows = false
+        var terminalFileWalk: (outcome: ConnectorScanner.FileWalkOutcome, encountered: Set<String>)?
+        func commitSynologyReadRowsBeforeExit() {
+            guard !unpublishedRows.isEmpty, isCurrentScan(source.id, generation: generation) else { return }
+            guard (try? checkScanCommitFence(
+                sourceID: source.id, generation: generation,
+                expectedScopeFingerprint: scopeFingerprint, expectedScopeDirectories: directories, sourceStore: sourceStore
+            )) != nil else { return }
+            let rows = unpublishedRows
+            unpublishedRows.removeAll()
+            library.addSongs(
+                rows, affectedSourceIDs: Set([source.id]), notifyRemovals: false,
+                pruneMissingSongs: false, mergeServerCatalogRows: false, indexMaintenance: .deferredIncremental
+            )
+            let acceptedCount = library.scanSongCount(forSourceID: source.id) ?? library.songCountsBySourceID()[source.id] ?? 0
+            rememberCoalescingSourceStore(sourceStore)
+            sourceStore.updateLocalCoalesced(source.id) { $0.songCount = acceptedCount }
+        }
+
         do {
-            var lastSongs: [Song] = []
-            var lastIncrementalUpdate = 0
+            var lastIncrementalMutation = 0
             var lastFlushAt = Date()
             var lastProgressPublishedAt = Date.distantPast
             var lastDirectoryState = resumableDirectoryState
@@ -2953,124 +2955,103 @@ extension ScanService {
                 ) {
                     try await waitForCheckpointPersistence()
                     try checkScanCommitFence(
-                        sourceID: source.id,
-                        generation: generation,
-                        expectedScopeFingerprint: scopeFingerprint,
-                        expectedScopeDirectories: directories,
-                        sourceStore: sourceStore
+                        sourceID: source.id, generation: generation,
+                        expectedScopeFingerprint: scopeFingerprint, expectedScopeDirectories: directories, sourceStore: sourceStore
                     )
+                    commitSynologyReadRowsBeforeExit()
                     recordScanInterruption(
-                        sourceID: source.id,
-                        scannedCount: update.scannedCount,
-                        totalCount: update.totalCount
+                        sourceID: source.id, scannedCount: update.scannedCount, totalCount: update.totalCount
                     )
                     return
                 }
                 try checkScanCommitFence(
-                    sourceID: source.id,
-                    generation: generation,
-                    expectedScopeFingerprint: scopeFingerprint,
-                    expectedScopeDirectories: directories,
-                    sourceStore: sourceStore
+                    sourceID: source.id, generation: generation,
+                    expectedScopeFingerprint: scopeFingerprint, expectedScopeDirectories: directories, sourceStore: sourceStore
                 )
                 let metadataInspectedSongIDs = await scanner.takeMetadataInspectedSongIDs()
+                let changedRows = await scanner.takePendingChangedSongs()
+                unpublishedRows.append(contentsOf: changedRows)
                 try checkScanCommitFence(
-                    sourceID: source.id,
-                    generation: generation,
-                    expectedScopeFingerprint: scopeFingerprint,
-                    expectedScopeDirectories: directories,
-                    sourceStore: sourceStore
+                    sourceID: source.id, generation: generation,
+                    expectedScopeFingerprint: scopeFingerprint, expectedScopeDirectories: directories, sourceStore: sourceStore
                 )
                 metadataInspectionHandler?(metadataInspectedSongIDs)
                 publishScanProgress(
-                    sourceID: source.id,
-                    scannedCount: update.scannedCount,
-                    addedCount: nil,
-                    totalCount: update.totalCount,
-                    currentFile: update.currentFile,
-                    lastPublishedAt: &lastProgressPublishedAt
+                    sourceID: source.id, scannedCount: update.scannedCount, addedCount: nil,
+                    totalCount: update.totalCount, currentFile: update.currentFile, lastPublishedAt: &lastProgressPublishedAt
                 )
-                lastSongs = update.songs
 
                 if let directoryState = update.resumeState {
                     lastDirectoryState = directoryState
+                    if let outcome = update.fileWalkOutcome {
+                        terminalFileWalk = (outcome, directoryState.encounteredSongIDs)
+                    }
                     persistCheckpoint(
-                        sourceID: source.id,
-                        directories: directories,
-                        songs: lastSongs,
-                        totalCount: update.totalCount,
-                        currentFile: update.currentFile,
-                        directoryState: directoryState
+                        sourceID: source.id, directories: directories, songs: unpublishedRows,
+                        scannedSongCount: update.scannedCount, totalCount: update.totalCount,
+                        currentFile: update.currentFile, directoryState: directoryState
                     )
                 }
 
-                let pendingDelta = update.scannedCount - lastIncrementalUpdate
+                let pendingDelta = update.mutationCount - lastIncrementalMutation
                 let timeSinceFlush = Date().timeIntervalSince(lastFlushAt)
                 let flushBatchSize = currentFlushBatchSize(completedFlushes: completedFlushes)
                 if (pendingDelta >= flushBatchSize
-                    || (pendingDelta > 0
-                        && timeSinceFlush >= currentFlushInterval(completedFlushes: completedFlushes)))
+                    || (pendingDelta > 0 && timeSinceFlush >= currentFlushInterval(completedFlushes: completedFlushes)))
                     && !holdsIntermediateCommitForScroll(
-                        holdingSince: &commitHeldForScrollSince,
-                        pendingCount: pendingDelta,
-                        batchSize: flushBatchSize,
-                        sourceName: source.name
+                        holdingSince: &commitHeldForScrollSince, pendingCount: pendingDelta,
+                        batchSize: flushBatchSize, sourceName: source.name
                     ) {
-                    // 中间 flush ── lastSongs 是当前累积的部分扫描结果, 还没
-                    // 扫到的歌会被 addSongs 临时移除, 下次 flush 又补回。
-                    // 这种"伪移除"不该触发缓存清理, 否则扫描中用户的本地
-                    // 缓存被反复清空。逐首的派生字段先在后台算好。
-                    let prepared = await library.prepareIncomingSongsOffMain(lastSongs)
-                    try checkScanCommitFence(
-                        sourceID: source.id,
-                        generation: generation,
-                        expectedScopeFingerprint: scopeFingerprint,
-                        expectedScopeDirectories: directories,
-                        sourceStore: sourceStore
-                    )
-                    library.addSongs(
-                        prepared,
-                        affectedSourceIDs: Set([source.id]),
-                        mergeServerCatalogRows: false,
-                        // 中间 flush 每 1.5 s 一次。派生集合与 Spotlight 脏位
-                        // 合并到短上限的延后维护里, 免得滚动时每次 flush 都
-                        // 在主线程上重发一遍整库可见集合; 最终提交仍然立即维护。
-                        indexMaintenance: .deferredIncremental
-                    )
-                    // 不用 `songs.filter {}.count`: 那会为了一个计数临时分配
-                    // 一整份匹配歌曲数组 (整库 retain 一遍)。
-                    let acceptedCount = library.songCountsBySourceID()[source.id] ?? 0
-                    rememberCoalescingSourceStore(sourceStore)
-                    sourceStore.updateLocalCoalesced(source.id) { $0.songCount = acceptedCount }
+                    let batchRows = unpublishedRows
+                    unpublishedRows.removeAll(keepingCapacity: true)
+                    if !batchRows.isEmpty {
+                        let prepared = await library.prepareIncomingSongsOffMain(batchRows)
+                        try checkScanCommitFence(
+                            sourceID: source.id, generation: generation,
+                            expectedScopeFingerprint: scopeFingerprint, expectedScopeDirectories: directories, sourceStore: sourceStore
+                        )
+                        library.addSongs(
+                            prepared, affectedSourceIDs: Set([source.id]), mergeServerCatalogRows: false,
+                            indexMaintenance: .deferredIncremental
+                        )
+                        publishedIntermediateRows = true
+                        let acceptedCount = library.scanSongCount(forSourceID: source.id) ?? library.songCountsBySourceID()[source.id] ?? 0
+                        rememberCoalescingSourceStore(sourceStore)
+                        sourceStore.updateLocalCoalesced(source.id) { $0.songCount = acceptedCount }
+                    }
                     if update.resumeState == nil {
                         persistCheckpoint(
-                            sourceID: source.id,
-                            directories: directories,
-                            songs: lastSongs,
-                            totalCount: update.totalCount,
-                            currentFile: update.currentFile
+                            sourceID: source.id, directories: directories, songs: unpublishedRows,
+                            scannedSongCount: update.scannedCount, totalCount: update.totalCount, currentFile: update.currentFile
                         )
                     }
-                    lastIncrementalUpdate = update.scannedCount
+                    lastIncrementalMutation = update.mutationCount
                     lastFlushAt = Date()
                     completedFlushes += 1
                 }
             }
 
             let metadataInspectedSongIDs = await scanner.takeMetadataInspectedSongIDs()
+            guard let terminal = terminalFileWalk, terminal.outcome == .complete else {
+                throw SourceError.connectionFailed("The Synology directory walk ended without a complete result")
+            }
+            unpublishedRows.append(contentsOf: await scanner.takePendingChangedSongs())
+            let walkedSongIDs = terminal.encountered
+            let rows = Self.deduplicatingLatestSongs(unpublishedRows.filter { walkedSongIDs.contains($0.id) })
+            let removesKnownSongs = await known.removesAny(notIn: walkedSongIDs, pruning: true)
             try checkScanCommitFence(
-                sourceID: source.id,
-                generation: generation,
-                expectedScopeFingerprint: scopeFingerprint,
-                expectedScopeDirectories: directories,
-                sourceStore: sourceStore
+                sourceID: source.id, generation: generation,
+                expectedScopeFingerprint: scopeFingerprint, expectedScopeDirectories: directories, sourceStore: sourceStore
             )
             metadataInspectionHandler?(metadataInspectedSongIDs)
-            // Synology doesn't go through CloudPlaybackSource — skip prewarm sweep.
             try await completeScan(
                 sourceID: source.id,
                 generation: generation,
-                songs: lastSongs,
+                songs: rows,
+                authoritativeSongIDs: walkedSongIDs,
+                pruneMissingSongs: true,
+                forcesCatalogCommit: publishedIntermediateRows,
+                fileWalk: (walkedSongIDs, removesKnownSongs, known.libraryCount),
                 expectedScopeFingerprint: scopeFingerprint,
                 expectedScopeDirectories: directories,
                 library: library,
@@ -3087,13 +3068,11 @@ extension ScanService {
                 source: source
             )
         } catch let error where OperationCancellationPolicy.isCancellation(error) {
-            // Scan was cancelled (e.g. source deleted) — clean up silently.
-            // Skip the write if a newer scan already took over this source,
-            // otherwise we'd stomp its in-progress state back to idle.
             if isCurrentScan(source.id, generation: generation) {
                 recordScanInterruption(sourceID: source.id)
             }
         } catch {
+            commitSynologyReadRowsBeforeExit()
             do {
                 try checkScanCommitFence(
                     sourceID: source.id,
@@ -3226,9 +3205,6 @@ extension ScanService {
            // 读成「都还在」、把攒下的证词清零，Jellyfin/Emby 少了一大批就永远确认不了
            // （#155）。新提交会顺带置 `requiresDeepScan`，这里兜住旧版本写下的状态。
            previousState.reconciliation?.kind != .serverCatalogMassDisappearance {
-            let knownExisting = (await songModelForScan(library, sourceID: source.id, generation: generation) ? library.songs : []).filter {
-                $0.sourceID == source.id && !collectionOnlySongIDs.contains($0.id)
-            }
             let handled = await performCatalogIncrementalSync(
                 source: source,
                 generation: generation,
@@ -3236,7 +3212,7 @@ extension ScanService {
                 connector: incrementalConnector,
                 marker: marker,
                 previousState: previousState,
-                knownSongs: knownExisting,
+                collectionOnlySongIDs: collectionOnlySongIDs,
                 sourceManager: sourceManager,
                 library: library,
                 sourceStore: sourceStore,
@@ -3309,32 +3285,19 @@ extension ScanService {
             }
         }
 
-        // 深度影子校验时:目录跟上内存模型之后,紧接着(这一段主线程里不再让出)取下面的已有歌曲,
-        // 同时冻结一份目录,两边是同一时刻的样子。歌曲模型不在内存里时没有数组可比,不冻结。
-        let existingLookupCatalog = library.isReady ? await existingLookupShadowCatalog(library: library) : nil
-
-        // On resume, the scanner must start from the *full* known set (seeded
-        // into the library above), not just the checkpoint slice — otherwise
-        // the first intermediate flush below drops every not-yet-rewalked song
-        // and cleanPlaylistEntries() permanently un-playlists them.
         let hiddenTracks = library.locallyRemovedEntries(forSourceID: source.id)
             .map(\.song).filter { SourceFileDeletionPolicy.isFileSegment($0) && !collectionOnlySongIDs.contains($0.id) }
         let genericResumeSongs = activeCheckpoint?.subsonicCatalogState == nil ? (activeCheckpoint?.songs ?? []) : []
-        // 歌曲模型不在内存里:整源文件走查从曲库目录的一个版本起步,别的走法先把模型占回来(`fileWalkCatalogStart`)。
-        let catalogStart = library.isReady ? nil : await fileWalkCatalogStart(source: source, connector: connector,
-            library: library, generation: generation, folderRoots: folderRoots, mode: mode, checkpoint: activeCheckpoint,
-            scopeFingerprint: scopeFingerprint, resumeSongs: genericResumeSongs, hiddenTracks: hiddenTracks, collectionOnlyIDs: collectionOnlySongIDs)
-        let knownExisting = catalogStart != nil ? [] : library.songs.filter {
-            $0.sourceID == source.id && !collectionOnlySongIDs.contains($0.id)
-        } + hiddenTracks
-        let known = FileWalkKnownSongs(songs: knownExisting, hidden: hiddenTracks, catalog: catalogStart)
-        let existingForScan: [Song]
-        if genericResumeSongs.isEmpty {
-            existingForScan = knownExisting
-        } else {
-            let resumeIDs = Set(genericResumeSongs.map(\.id))
-            existingForScan = genericResumeSongs + knownExisting.filter { !resumeIDs.contains($0.id) }
+        guard let catalogStart = await fileWalkCatalogStart(
+            source: source, connector: connector, library: library, generation: generation,
+            resumeSongs: genericResumeSongs, hiddenTracks: hiddenTracks, collectionOnlyIDs: collectionOnlySongIDs
+        ) else {
+            if scanFenceIsValid() {
+                recordScanInterruption(sourceID: source.id)
+            }
+            return
         }
+        let known = FileWalkKnownSongs(songs: [], hidden: hiddenTracks, catalog: catalogStart)
 
         let storedState = syncStates[source.id]
         let scopedState = storedState.flatMap { state in
@@ -3356,12 +3319,12 @@ extension ScanService {
                 nil
             }
             if storedState == nil || reusableState != nil {
-                workingState = Self.restoringLegacyPathIndex(
+                workingState = Self.restoringLegacyPathIndexFromCatalog(
                     base: reusableState,
                     sourceID: source.id,
                     scopeFingerprint: scopeFingerprint,
                     identityScopeFingerprint: identityScopeFingerprint,
-                    songs: existingForScan,
+                    catalog: catalogStart,
                     directories: directories
                 )
             }
@@ -3371,13 +3334,13 @@ extension ScanService {
             if !(connector is any ResumableSnapshotMusicSourceConnector), !source.type.usesOpaqueDirectoryIdentifiers,
                scopedState == nil || scopedState?.requiresDeepScan == true
                 || scopedState?.indexBaselineLost == true {
-                let scopedSongs = existingForScan.filter { song in
-                    folderRoots.contains { SourceDirectorySelectionPolicy.covers($0, song.filePath, for: source.type) }
-                }
-                workingState = Self.restoringLegacyPathIndex(
+                workingState = Self.restoringLegacyPathIndexFromCatalog(
                     base: scopedState, sourceID: source.id, scopeFingerprint: scopeFingerprint,
-                    identityScopeFingerprint: identityScopeFingerprint, songs: scopedSongs, directories: Array(folderRoots)
-                )
+                    identityScopeFingerprint: identityScopeFingerprint, catalog: catalogStart,
+                    directories: Array(folderRoots)
+                ) { path in
+                    folderRoots.contains { SourceDirectorySelectionPolicy.covers($0, path, for: source.type) }
+                }
             }
             var state = workingState ?? SourceSyncState(
                 sourceID: source.id, scopeFingerprint: scopeFingerprint,
@@ -3391,7 +3354,7 @@ extension ScanService {
                 try await performFolderRescan(
                     roots: folderRoots, mode: mode, source: source, generation: generation, directories: directories,
                     state: state, scanner: scanner, local: connector as? LocalFileSource,
-                    existingSongs: existingForScan, library: library,
+                    existingCatalog: catalogStart, library: library,
                     sourceStore: sourceStore, scraperService: scraperService, sourceManager: sourceManager
                 )
             } catch {
@@ -3490,7 +3453,7 @@ extension ScanService {
                         state: state,
                         connector: connector,
                         scanner: scanner,
-                        existingSongs: existingForScan,
+                        existingCatalog: catalogStart,
                         library: library,
                         sourceStore: sourceStore,
                         scraperService: scraperService,
@@ -3724,32 +3687,14 @@ extension ScanService {
                   state.isUsable else { return nil }
             return state
         }()
-        // 深度影子校验(DEBUG、诊断开关、测试)时,走查问「已有的歌」的同时再问一遍跟上的曲库目录比对。
-        let existingLookupShadow = existingForScan.isEmpty || catalogStart != nil ? nil : existingLookupCatalog.map {
-            ScanExistingSongsCatalogShadow(
-                catalog: $0, pendingWrites: nil, sourceID: source.id,
-                excludedIDs: collectionOnlySongIDs, overrides: genericResumeSongs + hiddenTracks
-            )
-        }
-        defer {
-            lastExistingLookupShadowReports[source.id] = existingLookupShadow?.report
-            if let report = existingLookupShadow?.report {
-                plog("🧪 scan existing-song lookups on the catalog source=\(LogRedactionPolicy.digest(source.id)) \(report.logLine)")
-            }
-        }
-        // 按目录列文件的走查,以及在模型不在内存里时从曲库目录起步的服务器走查:终态不带整份源快照,
-        // 提交只用这一轮遇到的歌的 id 和改过的行。模型在内存里时的服务器目录扫描与快照源照旧。
-        let commitsFileWalkChanges = (!requiresAtomicCatalogCommit && !(connector is any SongScanningConnector)) || catalogStart != nil
-        // 影子校验时走查照旧带上整份终态快照, 只拿来和新提交对一遍, 提交本身不用它。
-        let shadowsFileWalkCommit = commitsFileWalkChanges && catalogStart == nil && !(connector is any SongScanningConnector)
-            && fileWalkCommitShadowEnabled(library: library, knownSongCount: existingForScan.count)
+        lastExistingLookupShadowReports[source.id] = nil
         lastFileWalkCommitShadowReports[source.id] = nil
+        let commitsFileWalkChanges = true
         let stream = await scanner.scan(
             directories: effectiveDirectories,
-            existingSongs: existingForScan,
-            startingCount: existingForScan.count,
+            existingSongs: [],
+            startingCount: known.libraryCount,
             resumeState: resumableDirectoryState,
-            // 紧凑形式直接交给走查对照身份,不展开成字典。
             identityIndex: SourceSyncIdentityReusePolicy.reusableIndex(
                 from: workingState,
                 sourceID: source.id,
@@ -3757,33 +3702,16 @@ extension ScanService {
             ),
             identityMissingStableKeys: workingState?.missingStableKeys ?? [:],
             scanEpoch: nextScanEpoch,
-            existingLookupShadow: existingLookupShadow, existingCatalog: catalogStart,
-            fileWalkCarriesSnapshot: !commitsFileWalkChanges || shadowsFileWalkCommit
+            existingLookupShadow: nil,
+            existingCatalog: catalogStart,
+            fileWalkCarriesSnapshot: false
         )
 
-        // 扫描失败时用它把已经走通的目录层级留下来,见
-        // `preserveDiscoveredFolderTopology`。
         var lastObservedSyncIndex = SourceScanWalkLog()
         var lastObservedPendingDirectories: [String] = []
-
-        // 走过但还没进资料库的行。checkpoint 只带这一小段: 已经发布的行由
-        // 资料库自己持久化, 把整份累积目录再塞进 checkpoint 只会让每次落盘
-        // 重新编码一遍全库 —— 而写入间隔本来就随体积变长, 越大的库反而存得
-        // 越少。带上尾巴就能既小又频繁。
-        //
-        // 续扫带回来的行(上一轮读到、还没入库)也从这条尾巴走: 走查拿它们当已有的歌, 没变就
-        // 不会再记一遍, 原来只随终态的整份快照入库。放回尾巴后随下一次中间提交或终态提交入库,
-        // 再被打断时也照样留在 checkpoint 里。
-        var unpublishedRows: [Song] = commitsFileWalkChanges ? genericResumeSongs : []
-        // 文件走查最后一条: 走完了没有, 以及这一轮遇到的歌(走查进度里的紧凑记录)。
+        var unpublishedRows: [Song] = genericResumeSongs
         var terminalFileWalk: (outcome: ConnectorScanner.FileWalkOutcome, walkLog: SourceScanWalkLog)?
-        // 影子校验用: 这一轮中间提交交过的行。
-        var shadowSubmittedRows: [Song] = []
         var completedFlushes = 0
-        // 扫描中途出错或让路时, 已经读到的行照样入库: 提交间隔放宽之后, 两次提交
-        // 之间可能攒着上千首, 不能因为后面一页读失败就让这些已经读好的歌一起消失,
-        // 要等下一轮扫描才出现。只合并、不修剪, 和中间提交一样; 被取消(源删了、
-        // 范围改了、用户停止)时围栏不成立, 照旧什么都不写, 这些行留在 checkpoint 里。
         func commitReadRowsBeforeExit() {
             guard !unpublishedRows.isEmpty, scanFenceIsValid() else { return }
             let rows = unpublishedRows
@@ -3797,7 +3725,7 @@ extension ScanService {
                 indexMaintenance: .deferredIncremental
             )
             let acceptedCount = library.scanSongCount(forSourceID: source.id)
-                ?? (library.isReady ? library.songCountsBySourceID()[source.id] : nil) ?? 0
+                ?? library.songCountsBySourceID()[source.id] ?? 0
             rememberCoalescingSourceStore(sourceStore)
             sourceStore.updateLocalCoalesced(source.id) { $0.songCount = acceptedCount }
             plog("📥 \(source.name): committed \(rows.count) read row(s) before the scan stopped")
@@ -3931,7 +3859,6 @@ extension ScanService {
                         )
                     }
                     unpublishedRows.removeAll(keepingCapacity: true)
-                    if shadowsFileWalkCommit { shadowSubmittedRows.append(contentsOf: changedRows) }
                     if !changedRows.isEmpty {
                         if let prepared {
                             library.addSongs(
@@ -3957,7 +3884,7 @@ extension ScanService {
                         // 不用 `songs.filter {}.count`: 那会为了一个计数临时分配
                         // 一整份匹配歌曲数组 (整库 retain 一遍)。
                         let acceptedCount = library.scanSongCount(forSourceID: source.id)
-                            ?? (library.isReady ? library.songCountsBySourceID()[source.id] : nil) ?? 0
+                            ?? library.songCountsBySourceID()[source.id] ?? 0
                         rememberCoalescingSourceStore(sourceStore)
                         sourceStore.updateLocalCoalesced(source.id) { $0.songCount = acceptedCount }
                     }
@@ -4119,18 +4046,6 @@ extension ScanService {
                 // 开始时资料库里这个源的歌(排在本机隐藏的文件分段前面)有没有要删的, 在后台看一遍。
                 let knownLibrarySongCount = known.libraryCount
                 let removesKnownSongs = await known.removesAny(notIn: authoritativeSongIDs, pruning: allowsAuthoritativeCatalogPrune)
-                if shadowsFileWalkCommit {
-                    let submittedRows = shadowSubmittedRows + rows
-                    let terminalSnapshot = lastSongs
-                    let report = await Task.detached(priority: .utility) {
-                        ScanFileWalkCommitShadow.compare(
-                            start: knownExisting, terminalSnapshot: terminalSnapshot,
-                            encountered: walkedSongIDs, submitted: submittedRows
-                        )
-                    }.value
-                    lastFileWalkCommitShadowReports[source.id] = report
-                    plog("🧪 scan file-walk commit against the terminal snapshot source=\(LogRedactionPolicy.digest(source.id)) \(report.logLine)")
-                }
                 try checkScanCommitFence(
                     sourceID: source.id,
                     generation: generation,
@@ -4327,7 +4242,7 @@ extension ScanService {
         connector: any IncrementalSongCatalogConnector,
         marker: ServerCatalogSyncMarker,
         previousState: SourceSyncState,
-        knownSongs: [Song],
+        collectionOnlySongIDs: Set<String>,
         sourceManager: SourceManager,
         library: MusicLibrary,
         sourceStore: SourcesStore,
@@ -4351,11 +4266,24 @@ extension ScanService {
         }
         do {
             guard fenceIsValid() else { return true }
+            guard let catalogStart = await buildScanCatalogStart(
+                sourceID: source.id,
+                matchesOriginalPaths: false,
+                library: library,
+                generation: generation,
+                resumeSongs: [],
+                hiddenTracks: [],
+                collectionOnlyIDs: collectionOnlySongIDs
+            ) else {
+                return !fenceIsValid()
+            }
+            guard fenceIsValid() else { return true }
             publishCatalogCheckProgress(sourceID: source.id)
             let progressSourceID = source.id
+            let knownEntries = Array(zip(catalogStart.start.ids, catalogStart.start.paths))
             let changes = try await connector.songCatalogChanges(
                 since: marker,
-                knownSongs: knownSongs,
+                knownEntries: knownEntries,
                 progress: { [weak self] checkedCount, totalCount in
                     Task { @MainActor in
                         self?.publishCatalogCheckProgress(
@@ -4368,7 +4296,24 @@ extension ScanService {
             )
             guard fenceIsValid() else { return true }
 
-            let existingByID = IndexedSongSnapshot(knownSongs)
+            let upsertIDs = changes.upserts.map(\.song.id)
+            var existingByID: [String: Song] = [:]
+            if !upsertIDs.isEmpty, let lookup = scanCatalogLookup(library) {
+                let sourceID = source.id
+                let admits = Self.deviceExclusionFilter(
+                    exclusions: library.deviceLocalExcludedSongIdentities,
+                    prefix: library.sourceIdentityResolver?(sourceID)
+                )
+                existingByID = await Task.detached(priority: .utility, operation: { () -> [String: Song] in
+                    guard let rows = try? lookup.songs(ids: upsertIDs) else { return [:] }
+                    var map: [String: Song] = [:]
+                    map.reserveCapacity(rows.count)
+                    for case let song? in rows where song.sourceID == sourceID && !collectionOnlySongIDs.contains(song.id) && admits(song) {
+                        map[song.id] = song
+                    }
+                    return map
+                }).value
+            }
             // Same merge the complete walk applies to a staged page: a stable
             // remote row keeps the lyrics, replay gain and pinyin this device
             // backfilled, and only a real content replacement overwrites them.
@@ -4387,7 +4332,9 @@ extension ScanService {
             // still have retained records, and they obey the same rule as the
             // complete walk: one listing that fails to name them is not
             // permission to forget them.
-            let knownSongIDs = Set(existingByID.keys)
+            var existingSourceSongIDs = Set<String>(minimumCapacity: catalogStart.start.libraryRowCount)
+            catalogStart.start.forEachLibraryID { existingSourceSongIDs.insert($0) }
+            let knownSongIDs = existingSourceSongIDs
                 .union(library.locallyRemovedSongIDs(forSourceID: source.id))
             let authoritativeSongIDs = changes.authoritativeSongIDs ?? knownSongIDs
             // 每一轮列全 id 的增量对账各算一票：内容派生的修订在目录稳定后就不再变，
@@ -4454,6 +4401,7 @@ extension ScanService {
                 songs: upserts,
                 authoritativeSongIDs: prunableSongIDs,
                 pruneMissingSongs: true,
+                pagedCatalogExistingIDs: existingSourceSongIDs,
                 expectedScopeFingerprint: scopeFingerprint,
                 expectedScopeDirectories: directories,
                 library: library,
@@ -4504,81 +4452,6 @@ extension ScanService {
     /// 文件走查交给 `completeScan` 的终态(一次提交里的局部值,不常驻):这一轮遇到的歌的 id(含没变的);
     /// 扫描开始时资料库里这个源的歌(不算仅歌单的行)有没有不在权威集合里、要删的;当时一共多少首。
     private typealias FileWalkCommit = (songIDs: Set<String>, removesKnownSongs: Bool, knownSongCount: Int)
-
-    /// 文件走查的提交要不要拿整份终态快照对一遍:深度影子校验开着时,以及 DEBUG 下不超过 10 万首的源
-    /// (与深度影子校验的默认范围相同)。比对要走查照旧拼出整份快照,发布版默认不做。
-    private func fileWalkCommitShadowEnabled(library: MusicLibrary, knownSongCount: Int) -> Bool {
-        if let fileWalkCommitShadowOverride { return fileWalkCommitShadowOverride }
-        if library.catalogScanLookupShadowEnabled { return true }
-        #if DEBUG
-        return knownSongCount <= 100_000
-        #else
-        return false
-        #endif
-    }
-
-    /// 走查「这个源扫描开始时已有的歌」的目录影子用的目录:深度影子校验开着、目录跟上了内存模型
-    /// (没有还在路上的改动)时,冻结此刻的目录。调用方紧接着取已有的歌,中间不让出主线程。
-    /// 冻结视图拖住检查点直到这一轮扫描结束,只在诊断时这样做。
-    private func existingLookupShadowCatalog(library: MusicLibrary) async -> LibraryCatalog? {
-        guard library.catalogScanLookupShadowEnabled else { return nil }
-        for _ in 0..<3 {
-            guard await library.catalogReaderCaughtUp() != nil, let host = library.catalogHost else { return nil }
-            // 等的时候主线程上可能又有了改动:这一刻没有还在路上的改动才算同一时刻。
-            guard host.pendingWrites.pendingCount == 0, host.pendingWrites.answersLikeMemory else { continue }
-            return try? host.mirror.readableCatalog?.live.frozenView()
-        }
-        return nil
-    }
-
-    func preparePagedCatalogSeed(
-        source: MusicSource, library: MusicLibrary
-    ) async -> (IndexedSongSnapshot, [String: String]) {
-        let songs = await songModelForScan(library, sourceID: source.id, generation: scanGenerations[source.id] ?? 0) ? library.songs : []
-        let collectionOnlyIDs = CollectionOnlySongStore.shared.songIDs(forSourceID: source.id)
-        let worker = Task.detached(priority: .utility) {
-            let existing = songs.filter {
-                $0.sourceID == source.id && !collectionOnlyIDs.contains($0.id)
-            }
-            // Preserve IDs across Navidrome's server-side ID migration.
-            let carried = source.type.isSubsonicFamily
-                ? SubsonicSongIdentityCarryPolicy.songIDsByServerSongID(existing) {
-                    NavidromeCanonicalIDPolicy.canonicalID($0)
-                }
-                : [:]
-            return (IndexedSongSnapshot(existing), carried)
-        }
-        return await withTaskCancellationHandler {
-            await worker.value
-        } onCancel: {
-            worker.cancel()
-        }
-    }
-
-    /// Only changed rows, hierarchy and IDs survive into the commit. Holding
-    /// the lookup's old song array across publication forces an extra full copy.
-    func preparePagedCatalogCommit(
-        sourceID: String, library: MusicLibrary,
-        stagingStore: PagedSongCatalogStagingStore, enrichment: ServerCatalogEnrichment?
-    ) async throws -> (PagedSongCatalogStageDelta, SourceSyncIndex, Set<String>) {
-        let songs = await songModelForScan(library, sourceID: sourceID, generation: scanGenerations[sourceID] ?? 0) ? library.songs : []
-        // 上次提交的索引: 目录没变的重扫直接沿用它; 变了也直接读成紧凑索引, 不经过整本字典。
-        let publishedIndex = syncStates[sourceID]?.index ?? SourceSyncIndex()
-        let worker = Task.detached(priority: .utility) {
-            try Task.checkCancellation()
-            let existing = IndexedSongSnapshot(songs, sourceID: sourceID)
-            let delta = try stagingStore.delta(
-                sourceID: sourceID, existingByID: existing, enrichment: enrichment
-            )
-            let index = try stagingStore.loadHierarchyIndex(sourceID: sourceID, reusing: publishedIndex)
-            return (delta, index, existing.keys)
-        }
-        return try await withTaskCancellationHandler {
-            try await worker.value
-        } onCancel: {
-            worker.cancel()
-        }
-    }
 
     /// Publish durable pages as previews; enrich and reconcile the final verified snapshot.
     private func scanPagedServerCatalog(
@@ -5026,7 +4899,7 @@ extension ScanService {
                             indexMaintenance: .deferredIncremental
                         )
                         let acceptedCount = library.scanSongCount(forSourceID: source.id)
-                            ?? (library.isReady ? library.songCountsBySourceID()[source.id] : nil) ?? 0
+                            ?? library.songCountsBySourceID()[source.id] ?? 0
                         rememberCoalescingSourceStore(sourceStore)
                         sourceStore.updateLocalCoalesced(source.id) { $0.songCount = acceptedCount }
                     }
@@ -5148,7 +5021,7 @@ extension ScanService {
                 // server-wide scanner rather than this account's view.
                 //
                 // Rows the user removed on this device are no longer in
-                // `library.songs`, but their retained records are recoverable
+                // the live catalogue, but their retained records are recoverable
                 // and obey the same rule: one snapshot that fails to list them
                 // is not permission to forget them.
                 let knownSongIDs = stagedCommit.existingIDs
@@ -5521,7 +5394,7 @@ extension ScanService {
         state: SourceSyncState,
         scanner: ConnectorScanner,
         local: LocalFileSource?,
-        existingSongs: [Song],
+        existingCatalog: ScanExistingSongsFromCatalog,
         library: MusicLibrary,
         sourceStore: SourcesStore,
         scraperService: MusicScraperService?,
@@ -5533,7 +5406,8 @@ extension ScanService {
         scanStates[source.id]?.currentFile = rootName
         let startedAt = Date()
         let nextScanEpoch = state.scanEpoch + 1
-        var songs = existingSongs
+        var upserts: [Song] = []
+        var removedIDs: Set<String> = []
         // 逐层改写这一份紧凑索引(第一次改动时拷一份,不展开成字典)。
         var index = state.index
         var listed: Set<String> = []
@@ -5541,36 +5415,42 @@ extension ScanService {
         var changedCount = 0
         if let local {
             // 本地整源扫描使用组合版本和本地 CUE/ISO 分轨 ID，子目录沿用同一个读取器。
-            (songs, index) = try await Self.scanLocalSubtree(
-                local, roots: roots, existing: existingSongs, state: state, epoch: nextScanEpoch
+            (upserts, removedIDs, index) = try await Self.scanLocalSubtree(
+                local, roots: roots, existingCatalog: existingCatalog, state: state, epoch: nextScanEpoch
             )
             frontier = []
-        }
-        while !frontier.isEmpty {
-            try Task.checkCancellation()
-            try checkSourceStillEnabled(source.id, sourceStore: sourceStore)
-            guard isCurrentScan(source.id, generation: generation) else {
-                throw CancellationError()
+        } else {
+            var upsertsByID: [String: Song] = [:]
+            while !frontier.isEmpty {
+                try Task.checkCancellation()
+                try checkSourceStillEnabled(source.id, sourceStore: sourceStore)
+                guard isCurrentScan(source.id, generation: generation) else {
+                    throw CancellationError()
+                }
+                let result = try await scanner.reconcileChangedDirectories(
+                    frontier,
+                    deletedStableKeys: [],
+                    existingCatalog: existingCatalog,
+                    previouslyRemovedSongIDs: removedIDs,
+                    existingIndex: index,
+                    scanEpoch: nextScanEpoch,
+                    allowedArtworkParents: listed
+                )
+                removedIDs = result.removedSongIDs
+                for id in removedIDs { upsertsByID[id] = nil }
+                for song in result.upserts { upsertsByID[song.id] = song }
+                index = result.index
+                changedCount += result.changedCount
+                listed.formUnion(frontier)
+                let justListed = frontier
+                frontier = Set(index.directoryItems.compactMap { directory in
+                    guard let parent = directory.parentPath,
+                          justListed.contains(SourceSyncSubtreePolicy.scanDirectory(parent, sourceType: source.type)) else { return nil }
+                    let child = SourceSyncSubtreePolicy.scanDirectory(directory.path, sourceType: source.type)
+                    return listed.contains(child) ? nil : child
+                })
             }
-            let result = try await scanner.reconcileChangedDirectories(
-                frontier,
-                deletedStableKeys: [],
-                existingSongs: songs,
-                existingIndex: index,
-                scanEpoch: nextScanEpoch,
-                allowedArtworkParents: listed
-            )
-            songs = result.songs
-            index = result.index
-            changedCount += result.changedCount
-            listed.formUnion(frontier)
-            let justListed = frontier
-            frontier = Set(index.directoryItems.compactMap { directory in
-                guard let parent = directory.parentPath,
-                      justListed.contains(SourceSyncSubtreePolicy.scanDirectory(parent, sourceType: source.type)) else { return nil }
-                let child = SourceSyncSubtreePolicy.scanDirectory(directory.path, sourceType: source.type)
-                return listed.contains(child) ? nil : child
-            })
+            upserts = Array(upsertsByID.values)
         }
         if local == nil {
             plog("📂 \(source.name): folder rescan listed \(listed.count) folder(s), \(changedCount) change(s) in \(Int(Date().timeIntervalSince(startedAt) * 1000))ms")
@@ -5582,19 +5462,13 @@ extension ScanService {
         candidateState.index = index
         candidateState.scanEpoch = nextScanEpoch
         candidateState.lastSuccessfulSyncAt = Date()
-        // The library may gain songs or metadata in other folders while the server is listing this one.
-        let (upserts, removedIDs, scannedCount, addedCount, rereadIDs) = await Task.detached(priority: .utility) { [songs, index] in
-            var previous = Dictionary(existingSongs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            var addedCount = 0
-            let changed = songs.filter { song in
-                let old = previous.removeValue(forKey: song.id)
-                if old == nil { addedCount += 1 }
-                return old != song
-            }
+        let start = existingCatalog.start
+        let (scannedCount, addedCount, rereadIDs) = await Task.detached(priority: .utility) { [upserts, index] in
+            let addedCount = upserts.reduce(0) { $0 + (start.contains($1.id) ? 0 : 1) }
             let visited = index.values.lazy.filter { $0.seenEpoch == nextScanEpoch }
             let scannedCount = visited.reduce(0) { $0 + $1.songIDs.count }
             let rereadIDs = mode == .deep ? visited.flatMap(\.songIDs).sorted() : []
-            return (changed, Set(previous.keys), scannedCount, addedCount, rereadIDs)
+            return (scannedCount, addedCount, rereadIDs)
         }.value
         var progressTimestamp = Date.distantPast
         publishScanProgress(
@@ -5628,28 +5502,40 @@ extension ScanService {
 
     @concurrent
     private nonisolated static func scanLocalSubtree(
-        _ local: LocalFileSource, roots: Set<String>, existing: [Song], state: SourceSyncState, epoch: Int64
-    ) async throws -> ([Song], SourceSyncIndex) {
+        _ local: LocalFileSource, roots: Set<String>, existingCatalog: ScanExistingSongsFromCatalog, state: SourceSyncState, epoch: Int64
+    ) async throws -> (upserts: [Song], removedIDs: Set<String>, index: SourceSyncIndex) {
         func isInScope(_ path: String) -> Bool {
             roots.contains { SourceDirectorySelectionPolicy.covers($0, path, for: .local) }
         }
         try await local.connect()
-        let scoped = existing.filter { isInScope($0.filePath) }
-        let prior = IndexedSongSnapshot(scoped)
+        var priorScopedIDs: Set<String> = []
+        for pos in existingCatalog.start.ids.indices where existingCatalog.start.isLibraryRow(at: pos) {
+            if isInScope(existingCatalog.start.paths[pos]) {
+                priorScopedIDs.insert(existingCatalog.start.ids[pos])
+            }
+        }
         var visited: [Song] = []
+        var visitedIDs: Set<String> = []
+        var upserts: [Song] = []
         for root in roots.sorted() {
-            let stream = try await local.scanSongs(from: root, existingSongs: existing)
+            let stream = try await local.scanSongs(from: root, existingCatalog: existingCatalog)
             for try await row in stream {
                 try Task.checkCancellation()
                 var song = row.song
                 guard isInScope(song.filePath) else { continue }
-                if let old = prior[song.id] {
+                let old = priorScopedIDs.contains(song.id) ? existingCatalog.startSong(song.id) : nil
+                if let old {
                     song = SongUserMetadataPolicy.preservingUserEdits(from: old, in: song)
                     song.dateAdded = old.dateAdded
                 }
                 visited.append(song)
+                visitedIDs.insert(song.id)
+                if old != song {
+                    upserts.append(song)
+                }
             }
         }
+        try existingCatalog.checkFailure()
         var rebuilt = state
         for entry in state.index.values where isInScope(entry.path) && !(entry.isDirectory && roots.contains(entry.path)) {
             rebuilt.index[entry.stableKey] = nil
@@ -5660,7 +5546,7 @@ extension ScanService {
             identityScopeFingerprint: state.identityScopeFingerprint ?? state.scopeFingerprint,
             songs: visited, directories: Array(roots)
         )
-        return (existing.filter { !isInScope($0.filePath) } + visited, index?.index ?? rebuilt.index)
+        return (upserts, priorScopedIDs.subtracting(visitedIDs), index?.index ?? rebuilt.index)
     }
 
     private func performQuickSync(
@@ -5670,7 +5556,7 @@ extension ScanService {
         state: SourceSyncState,
         connector: any MusicSourceConnector,
         scanner: ConnectorScanner,
-        existingSongs: [Song],
+        existingCatalog: ScanExistingSongsFromCatalog,
         library: MusicLibrary,
         sourceStore: SourcesStore,
         scraperService: MusicScraperService?,
@@ -5740,10 +5626,9 @@ extension ScanService {
             // no-op sync of a large catalog into an avoidable full rewrite.
             try await persistSyncState(candidateState)
             postScanMaintenance.markPending(source.id)
-            // 最终提交: 用精确计数, 不吃缓存聚合的"总数相等就复用"启发式 ──
-            // 并发扫描下另一个源的中间 flush 可能刚好补平总数, 源卡片就会一直
-            // 停在提交前的数字。
-            let acceptedCount = library.exactSongCount(forSourceID: source.id)
+            let acceptedCount = library.scanSongCount(forSourceID: source.id)
+                ?? library.songCountsBySourceID()[source.id]
+                ?? existingCatalog.start.libraryRowCount
             sourceStore.updateLocal(source.id) {
                 $0.songCount = acceptedCount
                 $0.lastScannedAt = Date()
@@ -5789,7 +5674,7 @@ extension ScanService {
                     changes.changedParentPaths,
                     deletedStableKeys: changes.deletedStableKeys,
                     retainedMissingKeys: retainedMissingKeys,
-                    existingSongs: existingSongs,
+                    existingCatalog: existingCatalog,
                     existingIndex: changes.reconciledIndex ?? state.index,
                     scanEpoch: nextScanEpoch,
                     requiresCompleteListings: true
@@ -5824,7 +5709,7 @@ extension ScanService {
                 changes.changedParentPaths,
                 deletedStableKeys: changes.deletedStableKeys,
                 retainedMissingKeys: retainedMissingKeys,
-                existingSongs: existingSongs,
+                existingCatalog: existingCatalog,
                 existingIndex: changes.reconciledIndex ?? state.index,
                 scanEpoch: nextScanEpoch,
                 requiresCompleteListings: false
@@ -5851,16 +5736,19 @@ extension ScanService {
         var progressTimestamp = Date.distantPast
         publishScanProgress(
             sourceID: source.id,
-            scannedCount: result.songs.count,
+            scannedCount: result.upserts.count,
             addedCount: result.changedCount,
-            totalCount: result.songs.count,
+            totalCount: result.upserts.count,
             currentFile: "",
             lastPublishedAt: &progressTimestamp
         )
         try await completeScan(
             sourceID: source.id,
             generation: generation,
-            songs: result.songs,
+            songs: result.upserts,
+            pruneMissingSongs: !result.removedSongIDs.isEmpty,
+            folderRemovedSongIDs: result.removedSongIDs,
+            clearsCheckpointOnCompletion: true,
             expectedScopeFingerprint: Self.scopeFingerprint(
                 for: source,
                 directories: directories
@@ -5877,8 +5765,11 @@ extension ScanService {
     }
 
     struct FnMusicCatalogCommitPlan: Sendable {
+        // crash-pattern: allow library-array-property 仅单次飞牛音乐目录提交的变更集,提交完即释放
         let songs: [Song]
+        // crash-pattern: allow library-array-property 仅单次飞牛音乐目录提交的待补全变更集,提交完即释放
         let enrichmentSongs: [Song]
+        // crash-pattern: allow song-id-collection-property 仅单次飞牛音乐目录提交的剪枝权威 ID 集,提交完即释放
         let authoritativeSongIDs: Set<String>
         let hasRemovals: Bool
     }
@@ -5912,6 +5803,7 @@ extension ScanService {
         pruneMissingSongs: Bool = true,
         folderRemovedSongIDs: Set<String>? = nil,
         folderTagRereadIDs: [String] = [],
+        clearsCheckpointOnCompletion: Bool? = nil,
         // True when the walk already published rows into the library. The
         // terminal snapshot then equals what is already stored, so the change
         // detection below would otherwise read a first scan as a no-op.
@@ -5933,12 +5825,8 @@ extension ScanService {
         guard isCurrentScan(sourceID, generation: generation) else {
             throw CancellationError()
         }
-        let isCatalogCommit = fileWalk != nil || pagedCatalogExistingIDs != nil
-        // 提交对着整座曲库算「这个源已有哪些歌、哪些要留下」:歌曲模型不在内存里时那是空的,算出来的保留集合
-        // 只剩这一轮扫到的,接下来的 `addSongs` 会把这个源其余的歌剪掉。没装好就等它装好(等的这一会儿
-        // 扫描可能已被取代);下面每次读整库数组之前再问一次,不在了就按取消收场,断点留着。
-        if !library.isReady, Self.scanEndWaitsForTheModel(isCatalogCommit: isCatalogCommit, library: library) {
-            await library.whenReady()
+        if !library.isUsable {
+            await library.whenUsable()
             guard isCurrentScan(sourceID, generation: generation) else {
                 throw CancellationError()
             }
@@ -5973,11 +5861,7 @@ extension ScanService {
             if let pagedCatalogExistingIDs {
                 existingIDs = pagedCatalogExistingIDs
             } else {
-                guard library.isReady else { throw CancellationError() }
-                let librarySongsSnapshot = library.songs
-                existingIDs = await Task.detached(priority: .utility) {
-                    Set(librarySongsSnapshot.lazy.filter { $0.sourceID == sourceID }.map(\.id))
-                }.value
+                existingIDs = await catalogSourceSongIDs(sourceID: sourceID, library: library)
             }
             // "Does this commit remove rows?", not "are the two sets equal?".
             // `authoritativeSongIDs` legitimately carries ids the live library
@@ -6002,8 +5886,7 @@ extension ScanService {
                 detectedCatalogChanges = librarySongCount != fileWalk.knownSongCount
             }
         } else if source?.type.isSubsonicFamily == true {
-            guard library.isReady else { throw CancellationError() }
-            let existingSongs = library.songs.filter { $0.sourceID == sourceID }
+            let existingSongs = await catalogSourceSongs(sourceID: sourceID, library: library)
             let prepared = await Task.detached(priority: .utility) {
                 let merged = ServerSongCatalogMergePolicy.mergedSnapshot(
                     existing: existingSongs,
@@ -6020,10 +5903,9 @@ extension ScanService {
             catalogSongs = prepared.0
             detectedCatalogChanges = prepared.1
         } else if source?.type == .fnMusic {
-            guard library.isReady else { throw CancellationError() }
-            let existingSongs = library.songs.filter {
-                $0.sourceID == sourceID && !collectionOnlySongIDs.contains($0.id)
-            }
+            let existingSongs = await catalogSourceSongs(
+                sourceID: sourceID, excluding: collectionOnlySongIDs, library: library
+            )
             let plan = await Task.detached(priority: .utility) {
                 Self.fnMusicCatalogCommitPlan(
                     existing: existingSongs,
@@ -6041,11 +5923,10 @@ extension ScanService {
             // Unchanged file trees only need their sync/checkpoint state updated.
             // Republishing the full catalogue repeats library-wide indexing and
             // enrichment, especially when several sources finish together.
-            guard library.isReady else { throw CancellationError() }
-            let librarySongs = library.songs
+            let existingSongs = await catalogSourceSongs(sourceID: sourceID, library: library)
             detectedCatalogChanges = await Task.detached(priority: .utility) {
                 SourceCatalogSnapshotPolicy.hasChanges(
-                    existing: librarySongs.filter { $0.sourceID == sourceID },
+                    existing: existingSongs,
                     candidate: songs
                 )
             }.value
@@ -6066,10 +5947,9 @@ extension ScanService {
             )
         }
 
-        // 整源提交的逐首派生字段先在后台算好(模型在内存里、要和服务端已有行合并的照原路), 扫完
-        // 一个上万首的源时主线程上只剩合并与剪枝。
+        // 整源提交的逐首派生字段先在后台算好, 扫完一个上万首的源时主线程上只剩合并与剪枝。
         var preparedCatalog: MusicLibrary.PreparedIncomingSongs?
-        if commitsCatalogSnapshot, source?.type.isSubsonicFamily != true || (!library.isReady && isCatalogCommit) {
+        if commitsCatalogSnapshot, source?.type.isSubsonicFamily != true || library.appliesIncomingSongsWithoutTheModel {
             preparedCatalog = await library.prepareIncomingSongsOffMain(catalogSongs)
             try Task.checkCancellation()
             guard isCurrentScan(sourceID, generation: generation) else {
@@ -6094,8 +5974,7 @@ extension ScanService {
             previousFolderMemberships = [:]
         }
         if let removedIDs = folderRemovedSongIDs, !removedIDs.isEmpty {
-            guard library.isReady else { throw CancellationError() }
-            var keep = Set(library.songs.lazy.filter { $0.sourceID == sourceID }.map(\.id))
+            var keep = await catalogSourceSongIDs(sourceID: sourceID, library: library)
             keep.formUnion(library.locallyRemovedEntries(forSourceID: sourceID).map { $0.song.id })
             keep.formUnion(walkedSongIDs)
             keep.subtract(removedIDs)
@@ -6106,7 +5985,7 @@ extension ScanService {
             ? (catalogAuthoritativeSongIDs ?? Set(catalogSongs.map(\.id))).union(collectionOnlySongIDs)
             : catalogAuthoritativeSongIDs
         if let preparedCatalog, try await committedScanWithoutTheModel(
-            preparedCatalog, sourceID: sourceID, generation: generation, catalogCommit: isCatalogCommit,
+            preparedCatalog, sourceID: sourceID, generation: generation, catalogCommit: true,
             prunes: pruneMissingSongs, keeping: prunedAgainstIDs,
             mergeServerCatalogRows: source?.type.isSubsonicFamily == true,
             scope: (expectedScopeFingerprint, expectedScopeDirectories), library: library, sourceStore: sourceStore
@@ -6180,7 +6059,7 @@ extension ScanService {
         // present in the source card while the library actually filters it.
         // 最终提交要精确值: 缓存聚合只在"总数相等"时才被认为是新的, 并发扫描
         // 下这个条件可能被另一个源的中间 flush 偶然满足。仅歌单的行不算源里的歌。
-        let acceptedCount = (library.scanSongCount(forSourceID: sourceID) ?? (library.isReady ? library.songCountsBySourceID()[sourceID] : nil) ?? 0)
+        let acceptedCount = (library.scanSongCount(forSourceID: sourceID) ?? library.songCountsBySourceID()[sourceID] ?? 0)
             - collectionOnlySongIDs.filter { library.storedSong(id: $0) != nil }.count
         sourceStore.updateLocal(sourceID) {
             $0.songCount = acceptedCount
@@ -6196,7 +6075,9 @@ extension ScanService {
         // scanStates, `canResume` would read true forever (totalCount is
         // always 0 since we removed Phase 1 counting) and the UI would
         // show "click to resume scan" on a finished source.
-        if folderRemovedSongIDs == nil { try await clearCheckpointAndWait(for: sourceID) }
+        if clearsCheckpointOnCompletion ?? (folderRemovedSongIDs == nil) {
+            try await clearCheckpointAndWait(for: sourceID)
+        }
         try checkScanCommitFence(
             sourceID: sourceID,
             generation: generation,
@@ -6399,9 +6280,7 @@ extension ScanService {
         let committedState = syncState.flatMap { $0.requiresDeepScan && $0.lastFullScanAt == nil ? nil : $0 }
         postScanMaintenance.enqueue(sourceID: source.id) { [weak self] in
             guard let self, let ticket = self.postScanMaintenance.operationToken(for: source.id) else { throw CancellationError() }
-            // S7g: 文件夹歌单与服务端镜像都从曲库目录作答(单步答不了时各自按需占模型);这里只在歌手图目录真有变化时占模型。
-            let modelHold = await self.postScanMaintenanceHold(library, source: source, syncState: committedState)
-            defer { modelHold?.end() }
+            if !library.isUsable { await library.whenUsable() }
             let fence: ServerMirrorApplyFence = {
                 guard self.postScanMaintenance.operationToken(for: source.id) == ticket,
                       let current = sourceStore.source(id: source.id), current.isEnabled, !current.isDeleted else { return false }
@@ -6423,7 +6302,7 @@ extension ScanService {
                         : built
                 }.value
                 guard fence() else { throw CancellationError() }
-                if modelHold != nil, Self.artistArtworkCatalogNeedsUpdate(
+                if Self.artistArtworkCatalogNeedsUpdate(
                     current: library.automaticArtistArtworkCatalogsBySource[source.id], next: catalog
                 ) {
                     await library.updateAutomaticArtistArtworkCatalogOffMain(catalog, applyFence: fence)
@@ -6466,30 +6345,11 @@ extension ScanService {
         let bindings = library.folderPlaylistBindings(for: source)
         guard !bindings.isEmpty else { return }
         let committedIndex = syncState?.index
-        let memberships: [String: [String]]
-        // 目录跟上这次提交后在目录上建这个源的文件夹索引;跟不上、读失败才先占模型再按整库歌曲数组建。
-        if let reader = await library.catalogReaderCaughtUp(),
-           let fromCatalog = try? await reader.folderPlaylistMemberships(
-               bindings: bindings, source: source, syncIndex: committedIndex
-           ) {
-            memberships = fromCatalog
-        } else {
-            try Task.checkCancellation()
-            let fallbackHold: MusicLibrary.SongModelHold? = library.isReady ? nil : await library.holdSongModel(.scan)
-            defer { fallbackHold?.end() }
-            guard library.isReady else { return }
-            let committedSongs = library.songs
-            let task = Task.detached(priority: .utility) {
-                FolderPlaylistMembershipPolicy.memberships(
-                    bindings: bindings, source: source,
-                    songs: committedSongs, syncIndex: committedIndex
-                )
-            }
-            memberships = await withTaskCancellationHandler {
-                await task.value
-            } onCancel: {
-                task.cancel()
-            }
+        guard let reader = await library.catalogReaderCaughtUp(),
+              let memberships = try? await reader.folderPlaylistMemberships(
+                  bindings: bindings, source: source, syncIndex: committedIndex
+              ) else {
+            return
         }
         try Task.checkCancellation()
         try checkScanCommitFence(
@@ -6931,61 +6791,6 @@ extension ScanService {
                 sourceStore: sourceStore
             )
         }
-    }
-
-    /// Reconstructs file and parent identities from legacy song paths. The next listing
-    /// can reconcile local rows in a folder or migrate Baidu's path keys to provider IDs.
-    private nonisolated static func restoringLegacyPathIndex(
-        base: SourceSyncState?,
-        sourceID: String,
-        scopeFingerprint: String,
-        identityScopeFingerprint: String,
-        songs: [Song],
-        directories: [String]
-    ) -> SourceSyncState? {
-        guard base != nil || !songs.isEmpty else { return nil }
-        var state = base ?? SourceSyncState(
-            sourceID: sourceID,
-            scopeFingerprint: scopeFingerprint,
-            identityScopeFingerprint: identityScopeFingerprint
-        )
-        state.scopeFingerprint = scopeFingerprint
-        state.identityScopeFingerprint = identityScopeFingerprint
-        let alreadyIndexed = Set(state.index.values.flatMap(\.songIDs))
-        for song in songs where !alreadyIndexed.contains(song.id) && !song.filePath.isEmpty {
-            var key = BaiduSnapshotIdentity.legacyPathKey(song.filePath)
-            if var entry = state.index[key], entry.path == song.filePath {
-                if !entry.songIDs.contains(song.id) {
-                    entry.songIDs.append(song.id)
-                    entry.songIDs.sort()
-                }
-                state.index[key] = entry
-                continue
-            }
-            // The historical key lower-cased paths, so two valid remote names
-            // that differ only by case can collide. Preserve both orphan rows
-            // for conservative fingerprint reconciliation instead of letting
-            // dictionary insertion silently discard one Song ID.
-            if state.index[key] != nil {
-                key += "#song:\(song.id)"
-            }
-            let rawParent = (song.filePath as NSString).deletingLastPathComponent
-            let parent = rawParent.isEmpty || rawParent == "." ? "/" : rawParent
-            state.index[key] = SourceSyncIndexedItem(
-                stableKey: key,
-                path: song.filePath,
-                displayName: (song.filePath as NSString).lastPathComponent,
-                parentPath: parent,
-                isDirectory: false,
-                songIDs: [song.id],
-                size: song.fileSize,
-                modifiedDate: song.lastModified,
-                revision: song.revision,
-                seenEpoch: state.scanEpoch
-            )
-        }
-        state.index = SourceSyncSubtreePolicy.restoringPathAncestors(in: state.index, selectedRoots: directories)
-        return state
     }
 
     private nonisolated static func isMissingConnectorRootError(_ error: Error) -> Bool {

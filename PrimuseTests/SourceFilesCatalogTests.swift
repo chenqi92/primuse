@@ -51,7 +51,7 @@ final class SourceFilesCatalogTests: LibraryReadyCatalogFixture {
         let model = SourceFilesModel(sourceID: Self.sourceA)
         model.refresh(library: library, countsFolders: true)
         let picture = try await picture(model, library: library, "loaded")
-        XCTAssertFalse(model.readsTheCatalog)
+        XCTAssertTrue(model.readsTheCatalog)
         XCTAssertEqual(picture.counts["/Music/Ada/Blue Room"], 4)
         XCTAssertEqual(picture.files["/Music/Live/set.flac"]?.count, 2, "the CUE file is two songs")
         XCTAssertEqual(picture.files["/Music/Ada/Blue Room/5.flac"], [], "not in the library")
@@ -84,40 +84,37 @@ final class SourceFilesCatalogTests: LibraryReadyCatalogFixture {
         try await assertFromTheCatalog(library, expected, "released")
         assertNoLoadAndNoArrayRead(library, since: before, "released")
 
-        // 目录读不了:页面要占用,目录行不写数;队列占用模型照原来取(装一次),结果相同。
+        // 目录读不了:目录行不写数(不是 0),队列也返回 nil 而不是空数组,不把模型装回来。
         let revisions = try XCTUnwrap(library.catalogHost?.revisions)
         revisions.setReadable(false)
         defer { revisions.setReadable(true) }
         let stuck = SourceFilesModel(sourceID: Self.sourceA)
         stuck.refresh(library: library, countsFolders: true)
-        XCTAssertTrue(stuck.needsTheSongModel(library), "cannot answer: the page holds")
+        XCTAssertFalse(stuck.needsTheSongModel(library), "never holds the song model")
         XCTAssertNil(stuck.folderCount("/Music"), "not a zero")
         assertNoLoadAndNoArrayRead(library, since: before, "released, catalog unreadable, page")
-        let queue = await stuck.queue(underFolder: "/Music", library: library)
-        XCTAssertEqual(queue?.map(\.id), expected.queues["/Music"], "the model was brought back and gave the same queue")
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, before.loads + 1)
     }
 
-    /// 目录上改名、删除这类操作:模型不在内存里时占着模型做,做的时候看到的是整库数组(装一次、做完放手)。
-    func testFolderActionsHoldTheSongModelWhileReleased() async throws {
+    func testFolderActionsRunWithoutHoldingTheSongModelWhileReleased() async throws {
         let prefix = "source-folder-actions"
         let (library, _) = try makeLaunchedTwin(prefix, songs: Self.catalogFixture(prefix: prefix))
         await assertShadowMatches(library, "fixture")
-        func underMusic() -> [String] {
-            library.songs.filter {
-                $0.sourceID == Self.sourceA && SourceFolderRelocationPolicy.relocatedPath($0.filePath, from: "/Music", to: "/Music") != nil
-            }.map(\.id)
+        func underMusic() throws -> [String] {
+            let catalog = try XCTUnwrap(library.catalogHost?.mirror.caughtUpCatalog)
+            let rows = try catalog.readingOneVersion {
+                try $0.relocatableSongs(sourceID: Self.sourceA, from: "/Music", to: "/Moved")
+            }.value
+            return try XCTUnwrap(rows).map(\.id)
         }
-        let loaded = try await SourceFolderActionHold.run(library) { underMusic() }
+        let loaded = try await SourceFolderActionHold.run(library) { try underMusic() }
         XCTAssertGreaterThan(loaded.count, 5)
         MusicLibrary.songModelHoldRequestsForTesting = []
         defer { MusicLibrary.songModelHoldRequestsForTesting = nil }
         let before = try await releaseForReal(library)
-        let held = try await SourceFolderActionHold.run(library) { underMusic() }
-        XCTAssertEqual(held, loaded, "the operation saw the whole library, not an empty array")
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, before.loads + 1)
-        XCTAssertEqual(songModelHolds(of: library), [.userAction])
-        XCTAssertFalse(library.songModelHoldReasons.contains(.userAction), "and let go")
+        let ran = try await SourceFolderActionHold.run(library) { try underMusic() }
+        XCTAssertEqual(ran, loaded, "the operation read from the catalog without loading the model")
+        XCTAssertEqual(library.songModelResidencyStatistics.loads, before.loads)
+        XCTAssertEqual(songModelHolds(of: library), [])
     }
 
     func testSourceFilePageAfterALaunchThatDidNotLoadTheSongModel() async throws {

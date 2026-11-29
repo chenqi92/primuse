@@ -17,12 +17,7 @@ enum SourcePageCatalog {
         return await sourceManager.sourceStorageUsage(sourceID: sourceID, songs: songs)
     }
 
-    /// 交给 `sourceStorageUsage(sourceID:songs:)` 的歌:模型在内存里是这个源的可见歌曲(同以前);不在内存里是
-    /// 目录里这个源下载过的那几首(`catalogOfflineDownloadItems`,与离线下载页同一条路),停用的源一首不算
-    /// (可见歌曲本来就是空的)。
     static func storageSongs(sourceID: String, library: MusicLibrary, sourceManager: SourceManager) async -> [Song]? {
-        // crash-pattern: allow legacy-library-api 模型在内存里时照旧(从 SourceStorageSection、SourcesView 搬过来),不在内存里时不读
-        if library.isReady { return library.visibleSongs(forSourceID: sourceID) }
         guard library.isUsable, library.readableCatalogReader != nil else { return nil }
         guard !library.disabledSourceIDs.contains(sourceID) else { return [] }
         return await sourceManager.catalogOfflineDownloadItems(sourceID: sourceID)?.map(\.song)

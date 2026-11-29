@@ -3898,9 +3898,9 @@ private struct Starred2Container: SubsonicResponseContainer {
     let starred2: Starred2?
 }
 
-/// 逐条读：一首收藏缺 id 或字段类型写怪了只丢它自己，不让整份收藏、「我喜欢」镜像和
-/// 专辑/艺人收藏一起解码失败。读不出的条数留着，调用方据此判断清单是否完整。
+/// 逐条读：一首收藏缺 id 或字段类型写怪了只丢它自己，读不出的条数留着供调用方判断清单是否完整。
 private struct Starred2: Decodable {
+    // crash-pattern: allow song-id-collection-property transient Decodable payload of user-starred track IDs from a single getStarred2 API response
     let songIDs: [String]
     let tracks: [ExternalPlaylistTrack]
     /// 完整读出的曲目也用于补入尚未扫描到的服务器收藏。

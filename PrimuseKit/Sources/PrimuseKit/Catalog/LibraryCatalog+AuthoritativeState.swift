@@ -23,7 +23,7 @@ extension LibraryCatalog {
     }
 
     /// 快照同步的轻量只读读取:仅当磁盘文件存在、`catalog.authoritative == "1"` 且 `songs.contentRevision > 0` 时返回修订号;
-    /// 用只读 `DatabaseQueue` 打开,不创建也不迁移缺失文件。
+    /// 先检查文件存在以免空目录建库,不加 `SQLITE_OPEN_READONLY`(WAL 文件在无 `-shm` 时用只读模式打开会报 `SQLITE_IOERR`)。
     public static func authoritativeSongsContentRevision(atCatalogPath path: String) -> Int64? {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
@@ -31,32 +31,72 @@ extension LibraryCatalog {
             return nil
         }
         var configuration = Configuration()
-        configuration.readonly = true
         configuration.label = "Primuse catalog authoritative revision"
-        configuration.busyMode = .timeout(1)
-        guard let queue = try? DatabaseQueue(path: path, configuration: configuration) else {
+        configuration.busyMode = .timeout(5)
+        for attempt in 0..<3 {
+            if let queue = try? DatabaseQueue(path: path, configuration: configuration),
+               let result = try? queue.read({ db -> Int64? in
+                   let rows = try Row.fetchAll(
+                       db,
+                       sql: "SELECT key, value FROM catalogMeta WHERE key IN (?, ?)",
+                       arguments: [MetaKey.authoritative, MetaKey.songsContentRevision]
+                   )
+                   var authoritative = false
+                   var revision: Int64 = 0
+                   for row in rows {
+                       let key: String = row[0]
+                       let value: String = row[1]
+                       if key == MetaKey.authoritative {
+                           authoritative = (value == "1")
+                       } else if key == MetaKey.songsContentRevision {
+                           revision = Int64(value) ?? 0
+                       }
+                   }
+                   guard authoritative, revision > 0 else { return nil }
+                   return revision
+               }) {
+                return result
+            }
+            if attempt < 2 { Thread.sleep(forTimeInterval: 0.015) }
+        }
+        return nil
+    }
+
+    /// 供过渡期或测试按顺序一次性读出权威目录里的全部歌曲,使用轻量 `DatabaseQueue` 读取,避免与并发 `DatabasePool` 争用迁移写锁。
+    public static func readAllSongsIfAuthoritative(atCatalogPath path: String) -> [Song]? {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
+              !isDirectory.boolValue else {
             return nil
         }
-        return try? queue.read { db -> Int64? in
-            let rows = try Row.fetchAll(
-                db,
-                sql: "SELECT key, value FROM catalogMeta WHERE key IN (?, ?)",
-                arguments: [MetaKey.authoritative, MetaKey.songsContentRevision]
-            )
-            var authoritative = false
-            var revision: Int64 = 0
-            for row in rows {
-                let key: String = row[0]
-                let value: String = row[1]
-                if key == MetaKey.authoritative {
-                    authoritative = (value == "1")
-                } else if key == MetaKey.songsContentRevision {
-                    revision = Int64(value) ?? 0
-                }
+        var configuration = Configuration()
+        configuration.label = "Primuse catalog startup song read"
+        configuration.busyMode = .timeout(5)
+        for attempt in 0..<3 {
+            if let queue = try? DatabaseQueue(path: path, configuration: configuration),
+               let loaded = try? queue.read({ db -> [Song]? in
+                   guard try Self.metaValue(MetaKey.authoritative, in: db) == "1" else { return nil }
+                   let count = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM song") ?? 0
+                   var songs: [Song] = []
+                   songs.reserveCapacity(count)
+                   let rows = try Row.fetchCursor(
+                       db,
+                       sql: """
+                           SELECT \(LibraryCatalogSongCodec.selectColumns.replacingOccurrences(of: "song.", with: "s."))
+                           FROM song s JOIN source ON source.key = s.sourceKey
+                           ORDER BY s.rowid
+                           """
+                   )
+                   while let row = try rows.next() {
+                       songs.append(try LibraryCatalogSongCodec.decode(row))
+                   }
+                   return songs
+               }) {
+                return loaded
             }
-            guard authoritative, revision > 0 else { return nil }
-            return revision
+            if attempt < 2 { Thread.sleep(forTimeInterval: 0.015) }
         }
+        return nil
     }
 
     /// 在写事务内保证 `songs.contentRevision >= minimum`。

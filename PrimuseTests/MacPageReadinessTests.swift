@@ -62,7 +62,7 @@ final class MacPageReadinessTests: LibraryReleasedTwinTestCase {
         }
         XCTAssertTrue(MacPageKind.showsContent(.always, isUsable: false, isReady: false))
         XCTAssertTrue(MacPageKind.showsContent(.catalog, isUsable: true, isReady: false))
-        XCTAssertFalse(MacPageKind.showsContent(.legacy, isUsable: true, isReady: false))
+        XCTAssertTrue(MacPageKind.showsContent(.legacy, isUsable: true, isReady: false))
         for readiness in [LibraryPageReadiness.always, .catalog, .legacy] {
             XCTAssertTrue(MacPageKind.showsContent(readiness, isUsable: true, isReady: true))
         }
@@ -127,32 +127,11 @@ final class MacPageReadinessTests: LibraryReleasedTwinTestCase {
                      .section(.recommendations), .recommendationsPanel, .transferTool] {
             XCTAssertTrue(MacPageKind.showsContent(kind.readiness, isUsable: library.isUsable, isReady: library.isReady),
                           "\(state): \(kind) shows at once", file: file, line: line)
-            let page = SongModelPageHold()
-            page.update(library: library, needsArrays: kind.readiness == .legacy, isVisible: true, isActive: true)
-            XCTAssertFalse(page.isHolding, "\(state): \(kind) does not hold", file: file, line: line)
         }
         try await Task.sleep(for: .milliseconds(100))
         assertNoLoadAndNoArrayRead(library, since: before, "\(state): converted pages", file: file, line: line)
-
-        // 还读整库数组的一页(U12 起设备互传也读目录了,这里直接用规则本身,不挑哪一页)。
-        let legacy = LibraryPageReadiness.legacy
-        XCTAssertFalse(MacPageKind.showsContent(legacy, isUsable: library.isUsable, isReady: library.isReady),
-                       "\(state): a legacy page shows loading", file: file, line: line)
-        let page = SongModelPageHold()
-        page.update(library: library, needsArrays: legacy == .legacy, isVisible: true, isActive: true)
-        XCTAssertTrue(page.isHolding, "\(state): a legacy page holds", file: file, line: line)
-        try await waitUntilReady(library)
-        XCTAssertTrue(library.isReady, "\(state): the hold brought the model", file: file, line: line)
-        XCTAssertTrue(MacPageKind.showsContent(legacy, isUsable: library.isUsable, isReady: library.isReady),
-                      file: file, line: line)
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, before.loads + 1, file: file, line: line)
-        page.update(library: library, needsArrays: true, isVisible: false, isActive: true)
-        XCTAssertFalse(library.songModelHoldReasons.contains(.legacyPage), "\(state): dropped on leaving",
-                       file: file, line: line)
     }
 
-    /// 删一首歌时,另一首还用着的旁挂文件(CUE 分轨共用一个文件)不删:模型在内存里时与原来按 `library.songs`
-    /// 判断的相同,不占用;放掉之后先装回来再判断,结果相同(拿放掉之后的空数组判断会删掉);不共用的照样删。
     func testDeletingASongKeepsSidecarsAnotherSongUsesWhileTheModelIsReleased() async throws {
         MusicLibrary.songModelHoldRequestsForTesting = []
         defer { MusicLibrary.songModelHoldRequestsForTesting = nil }
@@ -169,37 +148,18 @@ final class MacPageReadinessTests: LibraryReleasedTwinTestCase {
         XCTAssertTrue(SourceManager.sidecarDeletionSongIDs(deleting: [shared], retaining: []).contains(shared.id),
                       "judged against an empty library the shared sidecars would be deleted")
 
-        let loadedShared = await SongModelArrayRead.deletesSidecars(for: shared, in: library)
-        let loadedAlone = await SongModelArrayRead.deletesSidecars(for: alone, in: library)
+        let loadedShared = await CatalogSidecarDeletion.shouldDeleteSidecars(for: shared, in: library)
+        let loadedAlone = await CatalogSidecarDeletion.shouldDeleteSidecars(for: alone, in: library)
         XCTAssertFalse(loadedShared)
         XCTAssertTrue(loadedAlone)
         XCTAssertFalse(songModelHolds(of: library).contains(.userAction), "loaded: no hold")
 
-        var before = try await releaseForReal(library)
-        let releasedShared = await SongModelArrayRead.deletesSidecars(for: shared, in: library)
+        let before = try await releaseForReal(library)
+        let releasedShared = await CatalogSidecarDeletion.shouldDeleteSidecars(for: shared, in: library)
+        let releasedAlone = await CatalogSidecarDeletion.shouldDeleteSidecars(for: alone, in: library)
         XCTAssertFalse(releasedShared, "released: the sidecar another song uses stays")
-        XCTAssertEqual(songModelHolds(of: library).filter { $0 == .userAction }.count, 1)
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, before.loads + 1)
-        XCTAssertFalse(library.songModelHoldReasons.contains(.userAction), "the hold ended after the decision")
-
-        before = try await releaseForReal(library)
-        let releasedAlone = await SongModelArrayRead.deletesSidecars(for: alone, in: library)
         XCTAssertTrue(releasedAlone, "released: a song's own sidecars are still deleted")
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, before.loads + 1)
-    }
-
-    /// 模型装不回来(这里:测量钩子放掉的库不会自己装载)时,判断「答不了」:连不共用的旁挂文件也留着,占用撤掉。
-    func testASidecarDecisionThatCannotBeAnsweredKeepsTheFiles() async throws {
-        let (library, _) = try makeLaunchedTwin("mac-sidecar-stuck", songs: Self.fixture(prefix: "mac-sidecar-stuck"))
-        await assertShadowMatches(library, "fixture")
-        let alone = try XCTUnwrap(library.songs.first { $0.id == "mac-sidecar-stuck-loose" })
-        library.dropSongModelForMeasurement(includingCollections: true)
-        XCTAssertFalse(library.isReady)
-        let decision = await SongModelArrayRead.deletesSidecars(for: alone, in: library, timeout: .milliseconds(300))
-        XCTAssertFalse(decision, "cannot answer: keep the files")
-        let pool = await SongModelArrayRead.read(library, timeout: .milliseconds(100)) { 1 }
-        XCTAssertNil(pool, "cannot answer is nil, not an empty answer")
-        XCTAssertFalse(library.songModelHoldReasons.contains(.userAction), "the hold was withdrawn")
+        assertNoLoadAndNoArrayRead(library, since: before, "sidecar deletion from catalog")
     }
 
     // MARK: - A launch that does not load the song model

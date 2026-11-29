@@ -728,7 +728,7 @@ private struct MacSTStorageView: View {
     }
 
     private func refreshOfflineDownloadsSummary() async {
-        let items = await sourceManager.offlineDownloadItems(in: library.songs)
+        let items = await sourceManager.catalogOfflineDownloadItems(sourceID: nil) ?? []
         offlineDownloadsSummary = OfflineDownloadsView.summaryText(
             songCount: items.count,
             byteCount: items.reduce(0) { $0 + $1.byteCount }

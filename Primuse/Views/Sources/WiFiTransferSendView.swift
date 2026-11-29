@@ -24,7 +24,7 @@ final class WiFiTransferSender {
     private(set) var preparationFailures: [String: String] = [:]
     private(set) var preparationWarnings: [String] = []
     private(set) var preparationDetail = ""
-    var selectedSongIDs: Set<String> = [] {
+    var selectedSongIDs: Set<String> = [] { // crash-pattern: allow song-id-collection-property bounded user-selected song IDs queued for Wi-Fi transfer
         didSet { if selectedSongIDs != oldValue { clearPreparedMusic() } }
     }
     private var preparedMusic: WiFiTransferSelection?

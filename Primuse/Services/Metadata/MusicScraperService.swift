@@ -103,10 +103,11 @@ final class MusicScraperService {
     private var singleScrapeCompletionOrder: [SingleSongScrapeKey] = []
     private var recentSingleScrapeCompletions: [UUID: SingleScrapeCompletion] = [:]
     private var singleScrapeRunOrder: [UUID] = []
-    /// 联网补全的待办队列。只在动作里读、不进界面观察: 扫完一个上万首的源时逐首入队,
-    /// 每加一首都会给观察者发一次通知。出队用游标, 不再每取一首就把整个数组往前挪一格。
+    /// 联网补全的待办队列(只在动作里读、不进界面观察,出队用游标)。
+    // crash-pattern: allow song-id-collection-property cursor-drained queue of newly scanned song IDs awaiting background enrichment
     @ObservationIgnored private var pendingEnrichmentSongIDs: [String] = []
     @ObservationIgnored private var pendingEnrichmentHead = 0
+    // crash-pattern: allow song-id-collection-property deduplication set paired with pendingEnrichmentSongIDs queue
     @ObservationIgnored private var pendingEnrichmentSongIDSet: Set<String> = []
     /// 这首歌的标签还没读、读标签那边还会去读它时为真(网盘、NAS 扫描入库时只有文件名,歌手、时长都是空的)。
     /// 后台补全先放着,等读完由 `tagReadsConcluded` 交回来:只凭文件名去搜,同名的别人的歌会被当成它,
@@ -336,6 +337,7 @@ extension MusicScraperService {
     }
 
     private struct ScrapeCheckpoint: Codable {
+        // crash-pattern: allow song-id-collection-property persisted batch scrape checkpoint IDs bounded to <= 5,000 songs per run
         var songIDs: [String]
         var forceRescrape: Bool
         var nextSongIndex: Int
@@ -388,6 +390,7 @@ extension MusicScraperService {
     }
 
     private struct PendingBatchRequest {
+        // crash-pattern: allow library-array-property transient batch (<= 5,000 songs) held only while user answers lyrics embedding confirmation
         let songs: [Song]
         let library: MusicLibrary
         let originPlaylistID: String?
@@ -1180,7 +1183,7 @@ extension MusicScraperService {
         let generation = interruptedScrapeResumeGeneration
         let delay = max(BatchScrapeForegroundResumePolicy.foregroundResumeDelay,
                         scrapeCheckpoint?.nextProviderRetry?.timeIntervalSinceNow ?? 0)
-        library.onReady { [weak self] in
+        library.onUsable { [weak self] in
             guard let self, self.interruptedScrapeResumeGeneration == generation else { return }
             self.interruptedScrapeResumeTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(delay))
@@ -1320,12 +1323,9 @@ extension MusicScraperService {
         in library: MusicLibrary,
         allowBackgroundExecution: Bool = false
     ) {
-        // Stage 2b: 库还在准备时 `visibleSongs` 是空的, 检查点里的歌一首都匹配
-        // 不上, 下面那一步会把上一轮批量刮削的检查点直接删掉 —— 而且没有任何
-        // 人会把它恢复回来。守卫放在入口, 后台 settle / 场景切换 / BGProcessing
-        // 所有调用方一起覆盖。
-        guard library.isReady else {
-            library.onReady { [weak self] in
+        let libraryAvailable = library.isReady || library.isUsable
+        guard libraryAvailable else {
+            library.onUsable { [weak self] in
                 self?.resumePendingScrape(
                     in: library,
                     allowBackgroundExecution: allowBackgroundExecution
@@ -1339,24 +1339,18 @@ extension MusicScraperService {
         guard allowBackgroundExecution || !isPausedForSceneTransition,
               !isScraping,
               let checkpoint = scrapeCheckpoint else { return }
-        let songsByID = IndexedSongSnapshot(library.visibleSongs)
-        // Checkpoints written before result counters were introduced cannot be
-        // resumed with an accurate aggregate. Replaying them from the beginning
-        // is idempotent and avoids reporting only the tail as the whole result.
         let startIndex = checkpoint.hasPersistedSongCounts
             ? min(max(checkpoint.nextSongIndex, 0), checkpoint.songIDs.count)
             : 0
-        let songs = checkpoint.songIDs.compactMap { songsByID[$0] }
-        let pendingSongs = checkpoint.songIDs.dropFirst(startIndex).compactMap { songsByID[$0] }
+        let songs = checkpoint.songIDs.compactMap { library.unobservedVisibleSong(id: $0) }
+        let pendingSongs = checkpoint.songIDs.dropFirst(startIndex).compactMap { library.unobservedVisibleSong(id: $0) }
         if ScrapeResumePolicy.clearsCheckpoint(
-            libraryIsReady: library.isReady,
+            libraryIsReady: libraryAvailable,
             matchedSongs: songs.count
         ) {
             clearScrapeCheckpoint()
             return
         }
-        // 上面的判定已经覆盖了"已就绪且一首都没匹配上"; 这一条只是不让空队列
-        // 进入 `startScraping`。
         guard !songs.isEmpty else { return }
         plog("MusicScraperService: resuming batch scrape from checkpoint at \(startIndex)/\(checkpoint.songIDs.count) background=\(allowBackgroundExecution)")
         startScraping(
@@ -1380,9 +1374,8 @@ extension MusicScraperService {
         in library: MusicLibrary,
         forceRescrape: Bool
     ) -> BatchScrapeStartResult {
-        // 整库刮削只管音乐：有声内容按章节名去音乐库里匹配，拿回来的是同名
-        // 歌曲的歌词、封面和专辑，只会把书弄乱。单独选中的有声条目仍照常刮。
-        startScraping(songs: library.musicSongs, in: library, forceRescrape: forceRescrape)
+        // 整库刮削只管音乐：有声内容按章节名去音乐库里匹配只会把书弄乱。单独选中的有声条目仍照常刮。
+        startScraping(songs: library.catalogScopedSongs(.visibleMusic), in: library, forceRescrape: forceRescrape)
     }
 
     @discardableResult
@@ -1519,10 +1512,6 @@ extension MusicScraperService {
         beginBackgroundTaskIfNeeded()
 
         scrapingTask = Task {
-            // 6c: 这一轮批量刮削跑完之前占住歌曲模型,刮到一半模型被放掉,后面就是对着空库找歌、写回。模型放掉了(曲库可用)
-            // 时先装回来再刮(U11:封面那一步要整库的专辑与艺人,对着空数组就什么都不补);启动发布之前不占。写在下面的收尾之前。
-            let modelHold: MusicLibrary.SongModelHold? = library.isReady || library.isUsable ? await library.holdSongModel(.scraper) : nil
-            defer { modelHold?.end() }
             var deferredForSourceFailure = false
             await sidecarCircuitBreaker.resetIdleUnavailableSources()
             defer {
@@ -1748,7 +1737,8 @@ extension MusicScraperService {
         resumedTargetIDs: [String]?
     ) async {
         let assetStore = MetadataAssetStore.shared
-        let isWholeVisibleLibrary = Set(songs.map(\.id)) == Set(library.visibleSongs.map(\.id))
+        let musicCount = library.catalogMusicSongCount()
+        let isWholeVisibleLibrary = musicCount > 0 && songs.count >= min(musicCount, MusicLibrary.boundedCollectionSongLimit)
         let targetAlbumIDs = Set(songs.compactMap(\.albumID))
         let targetArtistIDs = Set(songs.compactMap(\.artistID))
         let targetArtistNames = Set(
@@ -1756,12 +1746,18 @@ extension MusicScraperService {
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
                 .filter { !$0.isEmpty }
         )
-        let albumsInScope = library.visibleAlbums.filter { album in
-            isWholeVisibleLibrary || targetAlbumIDs.contains(album.id)
-        }
-        let artistsInScope = library.visibleArtists.filter { artist in
+        let albumsInScope = isWholeVisibleLibrary
+            ? library.catalogAlbums()
+            : targetAlbumIDs.sorted().compactMap { library.visibleAlbum(id: $0) }
+        var seenArtistIDs = Set<String>()
+        var artistsInScope = library.catalogArtists().filter { artist in
             let name = artist.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            return (isWholeVisibleLibrary || targetArtistIDs.contains(artist.id) || targetArtistNames.contains(name))
+            let included = isWholeVisibleLibrary || targetArtistIDs.contains(artist.id) || targetArtistNames.contains(name)
+            if included { seenArtistIDs.insert(artist.id) }
+            return included
+        }
+        for artistID in targetArtistIDs.sorted() where !seenArtistIDs.contains(artistID) {
+            if let artist = library.visibleArtist(id: artistID) { artistsInScope.append(artist) }
         }
 
         let targetIDs: [String]

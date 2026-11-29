@@ -265,9 +265,9 @@ private struct SongBatchActionsModifier: ViewModifier {
     @State private var pendingDeletion: PendingDeletion?
     /// 从音乐服务器删歌的第二次确认。
     @State private var serverDeletionRequest: ServerSongDeletionRequest?
-    @State private var pendingMedleySongs: [Song]?
+    @State private var pendingMedleySongs: [Song]? // crash-pattern: allow library-array-property bounded selected songs awaiting medley data confirmation
     /// 选中的歌全都来自没有删除能力的源时，改为提供「仅从本机移除」。
-    @State private var noDeletableSourceFallback: [Song]?
+    @State private var noDeletableSourceFallback: [Song]? // crash-pattern: allow library-array-property bounded selected songs offered for local-only removal
     @State private var showNoScraperSourceAlert = false
     @State private var queueFeedback: String?
     @State private var queueFeedbackTask: Task<Void, Never>?
@@ -279,7 +279,7 @@ private struct SongBatchActionsModifier: ViewModifier {
     private struct PendingDeletion: Identifiable {
         let id = UUID()
         let mode: SongBatchRemovalService.Mode
-        let songs: [Song]
+        let songs: [Song] // crash-pattern: allow library-array-property bounded selected songs in pending deletion confirmation
         let skipped: Int
         var wholeFileWarning: SourceFileDeletionPolicy.WholeFileWarning?
         var wholeFileMessage: String?

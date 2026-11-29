@@ -13,7 +13,7 @@ struct CollectionCoverWallHeader<Fallback: View>: View {
     private let subtitle: String
     private let titleSymbol: String?
     private let coverIDs: [String]
-    private let coverSongs: [String: Song]
+    private let coverSongs: [String: Song] // crash-pattern: allow library-array-property bounded distinct cover songs for collection header wall
     private let focusCoverID: String?
     private let wallHeight: CGFloat
     private let topInset: CGFloat

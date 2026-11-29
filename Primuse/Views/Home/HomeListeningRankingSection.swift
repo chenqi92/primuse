@@ -92,7 +92,7 @@ struct HomeListeningRankingSection: View {
             serverSnapshotRevision: Int = 0
         ) {
             history = serverSource == nil ? model.historyRevision : 0
-            collection = library.visibleSongCollectionRevision
+            collection = library.catalogHost.map { Int(truncatingIfNeeded: $0.revisions.membership) } ?? library.visibleSongCollectionRevision
             classification = library.spokenWordClassificationRevision
             historySnapshot = PlayHistoryStore.shared.snapshotRevision
             folders = category == .folders ? model.revision : 0
@@ -735,12 +735,9 @@ struct HomeListeningRankingSection: View {
         let request = currentRequest
         // Lazy-stack reappearance must not collapse a loaded card to its
         // spinner height and repeatedly move it across the visible boundary.
-        guard preparedRequest != request else { return }
-        // 6c: 歌曲模型不在内存里(放掉了)时可见歌曲是空的,对着它排出来的榜是空榜:留着上一份榜,装回来再排
-        // (请求里的曲库修订号会变)。
-        guard library.isReady else { return }
+        guard preparedRequest != request,
+              let reader = PlaybackCatalogAccess.reader(for: library) else { return }
 
-        let librarySnapshot = library.visibleSongs
         let folders = category == .folders ? model.index : nil
         let period = effectivePeriod
         let category = category
@@ -776,11 +773,34 @@ struct HomeListeningRankingSection: View {
             isLoading = ranks.isEmpty || rankedSourceID != source.id
             let sourceID = source.id
             let settledRequest = currentRequest
+            var wantedIDs = Set<String>()
+            var wantedRemoteIDs = Set<String>()
+            for item in payload.tracks + (payload.cumulativeTracks ?? []) {
+                if let id = item.content?.songID, !id.isEmpty { wantedIDs.insert(id) }
+                if !item.remoteTrackID.isEmpty { wantedRemoteIDs.insert(item.remoteTrackID) }
+            }
+            for event in payload.events {
+                if let id = event.content?.songID, !id.isEmpty { wantedIDs.insert(id) }
+                if !event.remoteTrackID.isEmpty { wantedRemoteIDs.insert(event.remoteTrackID) }
+            }
+            guard let matchedSongs = try? await reader.read({ [wantedIDs, wantedRemoteIDs] catalog -> [Song] in
+                var found: [Song] = []
+                try catalog.forEachSong(.visible) { _, song in
+                    if wantedIDs.contains(song.id) {
+                        found.append(song)
+                    } else if song.sourceID == sourceID {
+                        let remoteID = ((song.filePath as NSString).lastPathComponent as NSString).deletingPathExtension
+                        if wantedRemoteIDs.contains(remoteID) { found.append(song) }
+                    }
+                    return true
+                }
+                return found
+            }) else { return }
             let task = Task.detached(priority: .utility) {
                 HomeListeningRanking.serverRanks(
                     payload: payload,
                     sourceID: sourceID,
-                    librarySongs: librarySnapshot,
+                    librarySongs: matchedSongs,
                     folders: folders,
                     period: period,
                     category: category,
@@ -814,8 +834,11 @@ struct HomeListeningRankingSection: View {
         isLoading = ranks.isEmpty || !rankedSourceID.isEmpty
         // Music only: audiobook chapters are not songs to rank.
         let events = PlayHistoryStore.shared.musicEntries.map(\.listeningEvent)
+        let referencedIDs = Array(Set(events.map(\.songID)))
+        guard let matched = try? await reader.songsChunked(ids: referencedIDs, scope: .visible) else { return }
+        let songsByID = Dictionary(matched.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let task = Task.detached(priority: .utility) {
-            HomeListeningRanking.ranks(events: events, librarySongs: librarySnapshot, folders: folders,
+            HomeListeningRanking.ranks(events: events, songs: songsByID, folders: folders,
                                        period: period, category: category, calendar: request.calendar,
                                        artistNameConfiguration: request.artistNameConfiguration)
         }
@@ -842,7 +865,7 @@ struct HomeListeningRankingSection: View {
 
 private struct HomeRankedSongsView: View {
     let title: String
-    let songIDs: [String]
+    let songIDs: [String] // crash-pattern: allow song-id-collection-property bounded song IDs belonging to a single ranked item
     @Environment(MusicLibrary.self) private var library
     @Environment(AudioPlayerService.self) private var player
 

@@ -119,9 +119,9 @@ final class ServerRatingSyncService {
     /// 这张本机专辑的可见歌曲。S7e:歌曲模型不在内存里时只从曲库目录答(`songsFromTheCatalog`);目录答不了时不当成
     /// 「这张专辑没有歌」(那样这条评分就再不上传了),等模型装回来再对号。
     private func albumSongsForRating(_ subject: LibraryReviewSubject) -> [Song]? {
-        if library.isReady { return library.songs(forAlbum: subject.entityID) }
         if let songs = library.songsFromTheCatalog(forAlbum: subject.entityID) { return songs }
-        library.onReady { [weak self] in self?.resolveAlbumTarget(for: subject) }
+        if library.isReady || library.authoritativeCatalogLookup != nil { return library.albumSongs(subject.entityID) }
+        library.onUsable { [weak self] in self?.resolveAlbumTarget(for: subject) }
         return nil
     }
 
@@ -154,21 +154,30 @@ final class ServerRatingSyncService {
         // 这个源上的歌:(此刻所在的本机专辑, 服务端条目 id),库内顺序。S7c: 歌曲模型不在内存里时从目录一个完整、一致的版本里读
         // (`serverRatedSongsOutsideTheModel`),不再要扫描末尾的 `.scan` 占用;答不了就这一次不采纳(同以前没就绪时)。
         let sourceSongs: [(albumID: String?, itemID: String)]
-        if library.readiness == .ready {
-            sourceSongs = library.songs.compactMap { song in
-                guard song.sourceID == source.id, !song.isCueTrack, !song.isStreamDescriptor,
-                      let itemID = ServerRatingWritebackPolicy.songID(fromConnectorPath: song.filePath, sourceType: source.type)
-                else { return nil }
-                return (song.albumID, itemID)
-            }
-        } else {
-            guard library.appliesSmallStateWithoutTheModel, let found = await library.serverRatedSongsOutsideTheModel(
-                sourceID: source.id, sourceType: source.type, itemIDs: Set(songAlbumIDs.keys), withAlbumIDs: true
-            ), library.appliesSmallStateWithoutTheModel, !library.isExternalSnapshotWriteOwned else {
-                plog("⭐️ \(source.name): album ratings not checked now (the catalog cannot answer); the next walk sees them again")
-                return
-            }
+        if let found = await library.serverRatedSongsOutsideTheModel(
+            sourceID: source.id, sourceType: source.type, itemIDs: Set(songAlbumIDs.keys), withAlbumIDs: true
+        ), !library.isExternalSnapshotWriteOwned {
             sourceSongs = found.map { ($0.albumID, $0.itemID) }
+        } else if let catalog = await library.catalogHost?.mirror.caughtUpCatalog {
+            let itemKeys = Set(songAlbumIDs.keys)
+            let sourceID = source.id
+            let sourceType = source.type
+            guard let scanned = try? await Task.detached(priority: .utility, operation: {
+                () throws -> [(albumID: String?, itemID: String)] in
+                var rows: [(albumID: String?, itemID: String)] = []
+                try catalog.forEachSong(.source(sourceID)) { _, song in
+                    guard !song.isCueTrack, !song.isStreamDescriptor,
+                          let itemID = ServerRatingWritebackPolicy.songID(fromConnectorPath: song.filePath, sourceType: sourceType),
+                          itemKeys.contains(itemID) else { return true }
+                    rows.append((song.albumID, itemID))
+                    return true
+                }
+                return rows
+            }).value else { return }
+            sourceSongs = scanned
+        } else {
+            plog("⭐️ \(source.name): album ratings not checked now (the catalog cannot answer); the next walk sees them again")
+            return
         }
         // 本机专辑 → 它在这个源上的歌落在哪几张服务端专辑里。
         var serverAlbumsByLocalAlbum: [String: Set<String>] = [:]
@@ -243,21 +252,30 @@ final class ServerRatingSyncService {
         // 这个源上服务端打过分的那几首,库内顺序。S7c: 歌曲模型不在内存里时从目录一个完整、一致的版本里读
         // (`serverRatedSongsOutsideTheModel`),不再要扫描末尾的 `.scan` 占用;答不了就这一次不采纳(同以前没就绪时)。
         let rated: [(songID: String, target: ServerSongRatingTarget)]
-        if library.readiness == .ready {
-            rated = library.songs.compactMap { song in
-                guard song.sourceID == source.id, !song.isCueTrack, !song.isStreamDescriptor,
-                      let target = ServerSongRatingTarget.make(song: song, source: source, accountFingerprint: accountFingerprint),
-                      ratings[target.itemID] != nil else { return nil }
-                return (song.id, target)
-            }
-        } else {
-            guard library.appliesSmallStateWithoutTheModel, let found = await library.serverRatedSongsOutsideTheModel(
-                sourceID: source.id, sourceType: source.type, itemIDs: Set(ratings.keys), withAlbumIDs: false
-            ), library.appliesSmallStateWithoutTheModel, !library.isExternalSnapshotWriteOwned else {
-                plog("⭐️ \(source.name): ratings not checked now (the catalog cannot answer); the next walk sees them again")
-                return
-            }
+        if let found = await library.serverRatedSongsOutsideTheModel(
+            sourceID: source.id, sourceType: source.type, itemIDs: Set(ratings.keys), withAlbumIDs: false
+        ), !library.isExternalSnapshotWriteOwned {
             rated = found.map { ($0.songID, ServerSongRatingTarget(sourceID: source.id, itemID: $0.itemID, accountFingerprint: accountFingerprint)) }
+        } else if let catalog = await library.catalogHost?.mirror.caughtUpCatalog {
+            let itemKeys = Set(ratings.keys)
+            let sourceID = source.id
+            let sourceType = source.type
+            guard let scanned = try? await Task.detached(priority: .utility, operation: {
+                () throws -> [(songID: String, target: ServerSongRatingTarget)] in
+                var rows: [(songID: String, target: ServerSongRatingTarget)] = []
+                try catalog.forEachSongPathAndCueFlag(.source(sourceID)) { songID, filePath, isCueTrack in
+                    guard !isCueTrack,
+                          let itemID = ServerRatingWritebackPolicy.songID(fromConnectorPath: filePath, sourceType: sourceType),
+                          itemKeys.contains(itemID) else { return true }
+                    rows.append((songID, ServerSongRatingTarget(sourceID: sourceID, itemID: itemID, accountFingerprint: accountFingerprint)))
+                    return true
+                }
+                return rows
+            }).value else { return }
+            rated = scanned
+        } else {
+            plog("⭐️ \(source.name): ratings not checked now (the catalog cannot answer); the next walk sees them again")
+            return
         }
         // 一首一首去问 `storedLibraryReview` 是「歌数 × 评分数」;先把现有评分按绑定的
         // 服务端条目、按歌曲各建一张表。合并规则与它相同。
@@ -565,7 +583,7 @@ final class ServerRatingSyncService {
         guard target.isAlbum else { return hasSong(for: target, ratedSongID: entry.review.subject.entityID) }
         guard let review = library.review(forServerRatingTarget: target),
               review.subject.kind == .album else { return false }
-        return library.songs(forAlbum: review.subject.entityID).contains { $0.sourceID == target.sourceID }
+        return library.albumSongs(review.subject.entityID).contains { $0.sourceID == target.sourceID }
     }
 
     private func hasSong(for target: ServerSongRatingTarget, ratedSongID: String) -> Bool {
@@ -587,14 +605,20 @@ final class ServerRatingSyncService {
         if let cached = songItemIDsBySource[sourceID], cached.sourceType == sourceType {
             return cached.itemIDs
         }
-        // 歌曲模型不在内存里(网络往返的那一会儿里被放掉了)时整库是空的:这时答「不在」只是答不了,不记进缓存 ——
-        // 记下了,装回来之后同一代里还当这些歌都不在,排着的评分就被当作废删掉。调用方此时只是跳过这一条。
-        guard library.isReady else { return [] }
+        guard let catalog = library.authoritativeCatalogLookup?.catalog
+                ?? library.lookupOutsideTheModel?.catalog
+                ?? library.catalogHost?.mirror.caughtUpCatalog else { return [] }
         var itemIDs = Set<String>()
-        for song in library.songs {
-            if let itemID = Self.itemID(of: song, sourceID: sourceID, sourceType: sourceType) {
+        do {
+            try catalog.forEachSongPathAndCueFlag(.source(sourceID)) { _, filePath, isCueTrack in
+                guard !isCueTrack,
+                      let itemID = ServerRatingWritebackPolicy.songID(fromConnectorPath: filePath, sourceType: sourceType)
+                else { return true }
                 itemIDs.insert(itemID)
+                return true
             }
+        } catch {
+            return []
         }
         songItemIDsBySource[sourceID] = (sourceType, itemIDs)
         return itemIDs

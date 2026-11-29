@@ -20,7 +20,7 @@ struct ArtistCatalogShelves: Equatable {
     /// 模型不在内存里、曲库可用、目录读得了时这一刻的键(读的视图跟着目录变);否则 nil(读内存模型)。
     @MainActor
     static func key(artistID: String, displayName: String, library: MusicLibrary) -> Key? {
-        guard !library.isReady, library.isUsable, let revisions = library.catalogHost?.revisions,
+        guard library.isUsable, let revisions = library.catalogHost?.revisions,
               revisions.isReadable else { return nil }
         return Key(
             artistID: artistID, displayName: displayName,
@@ -72,8 +72,7 @@ struct ArtistAllSongsView: View {
     private var songs: [Song] {
         songsCache.songs(
             for: ArtistSongsCache.key(artistID: artist.id, library: library)
-            // crash-pattern: allow legacy-library-api 按艺人取歌的门面,模型不在内存里时由曲库目录作答(同原来,只是搬了文件)
-        ) { library.songs(forArtist: artist.id) }
+        ) { library.artistSongs(artist.id) }
     }
     private var playableSongs: [Song] { songs.filteredPlayable() }
 

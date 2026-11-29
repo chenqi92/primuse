@@ -146,6 +146,7 @@ public struct SongLocalRemovalLedger: Codable, Sendable, Equatable {
     public var identities: [String]
     /// Written beside `entries` so a downgraded build still finds the retained
     /// catalogue in the shape it knows how to read.
+    // crash-pattern: allow library-array-property explicit user device-local hidden songs ledger
     public var retainedSongs: [Song]?
     /// v3. Carries the removal reason and timestamp behind each retained row.
     public var entries: [SongLocalRemovalEntry]?
@@ -172,6 +173,7 @@ public struct SongLocalRemovalLedger: Codable, Sendable, Equatable {
     }
 
     public struct Resolved: Sendable, Equatable {
+        // crash-pattern: allow library-array-property explicit user device-local hidden songs keyed by ID
         public var songs: [String: Song]
         public var metadata: [String: SongLocalRemovalMetadata]
 

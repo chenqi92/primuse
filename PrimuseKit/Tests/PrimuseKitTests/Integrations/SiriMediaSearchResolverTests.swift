@@ -366,7 +366,7 @@ struct SiriMediaSearchResolverTests {
             songs: music,
             radioItems: [],
             bookItems: books,
-            spokenWordSongs: chapters
+            spokenWordCandidates: chapters
         ))
         guard case .book(let book) = target else {
             Issue.record("expected the book, got \(target)")
@@ -384,7 +384,7 @@ struct SiriMediaSearchResolverTests {
             query: SiriMediaSearchQuery(kind: .music, mediaName: "报菜名"),
             songs: music,
             radioItems: [],
-            spokenWordSongs: pieces
+            spokenWordCandidates: pieces
         ))
         guard case .songs(let songs) = musicTarget else {
             Issue.record("expected music, got \(musicTarget)")
@@ -396,7 +396,7 @@ struct SiriMediaSearchResolverTests {
             query: SiriMediaSearchQuery(kind: .music, mediaName: "报菜名"),
             songs: [],
             radioItems: [],
-            spokenWordSongs: pieces
+            spokenWordCandidates: pieces
         ))
         guard case .spokenWordItems(let items) = spokenTarget else {
             Issue.record("expected the spoken-word item, got \(spokenTarget)")
@@ -440,22 +440,22 @@ struct SiriMediaSearchResolverTests {
 
         let named = try #require(SiriMediaSearchResolver.resolvePreferringMusic(
             query: SiriMediaSearchQuery(kind: .artist, artistName: "Narrator"),
-            musicSongs: music,
-            spokenWordSongs: spoken
+            musicCandidates: music,
+            spokenWordCandidates: spoken
         ))
         #expect(named.queue.map(\.id) == ["chapter"])
 
         let preferred = try #require(SiriMediaSearchResolver.resolvePreferringMusic(
             query: SiriMediaSearchQuery(kind: .song, mediaName: "Sunrise"),
-            musicSongs: music,
-            spokenWordSongs: spoken + [song(id: "spoken-sunrise", title: "Sunrise")]
+            musicCandidates: music,
+            spokenWordCandidates: spoken + [song(id: "spoken-sunrise", title: "Sunrise")]
         ))
         #expect(preferred.queue.first?.id == "music")
 
         #expect(SiriMediaSearchResolver.resolvePreferringMusic(
             query: SiriMediaSearchQuery(kind: .music),
-            musicSongs: [],
-            spokenWordSongs: spoken
+            musicCandidates: [],
+            spokenWordCandidates: spoken
         ) == nil)
     }
 

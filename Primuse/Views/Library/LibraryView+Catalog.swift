@@ -13,7 +13,7 @@ import PrimuseKit
 /// 有声书本数目录还没有不逐首解码的查法,照旧读内存模型。
 struct LibraryHubCatalogCounts: Sendable, Equatable {
     var music = 0
-    var visibleSongs = 0
+    var visibleSongCount = 0
     var albums = 0
     var artists = 0
     var genres = 0
@@ -75,7 +75,7 @@ extension LibraryHubCatalogCountsModel {
     private static func mapCounts(_ snapshot: LibraryCatalogCountsSnapshot) -> LibraryHubCatalogCounts {
         var counts = LibraryHubCatalogCounts()
         counts.music = snapshot.musicCount
-        counts.visibleSongs = snapshot.visibleSongCount
+        counts.visibleSongCount = snapshot.visibleSongCount
         counts.albums = snapshot.albumCount
         counts.artists = snapshot.artistCount
         counts.genres = snapshot.genreCount

@@ -300,24 +300,13 @@ extension AudioPlayerService {
 
     /// 续播时整本书取回来的进度:当前这一条之外的也记进本机,书架和「在听」跟着更新。
     private func adoptServerSpokenWordBookProgress(_ records: [ServerListeningProgress], around song: Song) {
-        guard let library, !records.isEmpty else { return }
+        guard !records.isEmpty else { return }
         let bookID = spokenWordBookID(for: song)
-        let idsByPath: [String: String]
-        if library.isReady {
-            idsByPath = Dictionary(
-                library.spokenWordSongs.lazy
-                    .filter { $0.sourceID == song.sourceID && library.spokenWordBookIDs[$0.id] == bookID }
-                    .map { ($0.filePath, $0.id) },
-                uniquingKeysWith: { first, _ in first }
-            )
-        } else {
-            // 歌曲模型不在内存里:这本书的章节从曲库目录取。答不了就这一次不记别的章节的进度(下次续播还会取回来)。
-            guard let members = catalogBookMembers(of: song, bookID: bookID) else { return }
-            idsByPath = Dictionary(
-                members.lazy.filter { $0.sourceID == song.sourceID }.map { ($0.filePath, $0.id) },
-                uniquingKeysWith: { first, _ in first }
-            )
-        }
+        guard let members = catalogBookMembers(of: song, bookID: bookID) else { return }
+        let idsByPath = Dictionary(
+            members.lazy.filter { $0.sourceID == song.sourceID }.map { ($0.filePath, $0.id) },
+            uniquingKeysWith: { first, _ in first }
+        )
         var adopted = 0
         for record in records where record.songPath != song.filePath {
             guard let songID = idsByPath[record.songPath] else { continue }
@@ -362,21 +351,9 @@ extension AudioPlayerService {
         let queued = queueEntries.map(\.song)
         if let index = queued.firstIndex(where: { $0.id == targetID }) { return (queued, index) }
         // 队列里没有(只装了一段,或是从别处点进来的):整本书装进去。
-        guard let library else { return nil }
         let bookID = spokenWordBookID(for: song)
-        let members: [String: Song]
-        if library.isReady {
-            members = Dictionary(
-                library.spokenWordSongs.lazy
-                    .filter { library.spokenWordBookIDs[$0.id] == bookID }
-                    .map { ($0.id, $0) },
-                uniquingKeysWith: { first, _ in first }
-            )
-        } else {
-            // 歌曲模型不在内存里:章节从曲库目录取;答不了就接着当前这一条。
-            guard let fromCatalog = catalogBookMembers(of: song, bookID: bookID) else { return nil }
-            members = Dictionary(fromCatalog.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        }
+        guard let fromCatalog = catalogBookMembers(of: song, bookID: bookID) else { return nil }
+        let members = Dictionary(fromCatalog.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let songs = book.items.compactMap { members[$0.id] }
         guard let index = songs.firstIndex(where: { $0.id == targetID }) else { return nil }
         return (songs, index)
@@ -1038,40 +1015,24 @@ extension AudioPlayerService {
             return
         }
         guard let library, let book = currentSpokenWordBook else { return }
-        // P2:目录可读时这本书的章节按 id 从目录取(可见的有声内容,同 `spokenWordSongs`);
-        // 读失败或目录不能读时照旧查内存里的整份有声歌曲。
-        if let reader = PlaybackCatalogAccess.reader(for: library) {
-            let itemIDs = book.items.map(\.id)
-            Task {
-                let byID: [String: Song]
-                do {
-                    byID = try await reader.read { catalog in
-                        try LibraryCatalogReader.songsByID(
-                            Array(Set(itemIDs)), scope: LibrarySongScope(kinds: [.spokenWord]), in: catalog
-                        )
-                    }
-                } catch {
-                    plog("📖 Book item catalog read failed (\(error)); using the in-memory library")
-                    // 内存这条路读整份有声歌曲:歌曲模型不在内存里时先占住它(等它装回来),空数组不是「这本书没有这一章」。
-                    byID = await library.withSongModel(.playbackContinuation) {
-                        Dictionary(
-                            library.spokenWordSongs.map { ($0.id, $0) },
-                            uniquingKeysWith: { first, _ in first }
-                        )
-                    }
-                }
-                let songs = itemIDs.compactMap { byID[$0] }
-                guard let index = songs.firstIndex(where: { $0.id == itemID }) else { return }
-                await play(queue: songs, startingAt: index)
-            }
-            return
-        }
         let itemIDs = book.items.map(\.id)
         Task {
-            // 目录读不了:同上,先占住歌曲模型再读整份有声歌曲(模型在内存里时不挂起)。
-            let byID = await library.withSongModel(.playbackContinuation) {
-                Dictionary(
-                    library.spokenWordSongs.map { ($0.id, $0) },
+            let reader: LibraryCatalogReader?
+            if let active = PlaybackCatalogAccess.reader(for: library) {
+                reader = active
+            } else {
+                reader = await library.catalogReaderCaughtUp()
+            }
+            let byID: [String: Song]
+            if let reader, let fetched = try? await reader.read({ catalog in
+                try LibraryCatalogReader.songsByID(
+                    Array(Set(itemIDs)), scope: LibrarySongScope(kinds: [.spokenWord]), in: catalog
+                )
+            }) {
+                byID = fetched
+            } else {
+                byID = Dictionary(
+                    itemIDs.compactMap { id in library.unobservedVisibleSong(id: id).map { (id, $0) } },
                     uniquingKeysWith: { first, _ in first }
                 )
             }
@@ -1185,16 +1146,8 @@ extension AudioPlayerService {
     /// The book the playing item belongs to, grouped only from its own items
     /// so a publish does not regroup the whole shelf.
     private func groupCurrentBook(_ song: Song) -> SpokenWordCurrentBookCache.Grouped {
-        guard let library else { return .init(book: nil) }
         let bookID = spokenWordBookID(for: song)
-        let members: [Song]
-        if library.isReady {
-            members = library.spokenWordSongs.filter { library.spokenWordBookIDs[$0.id] == bookID }
-        } else {
-            // 歌曲模型不在内存里:这本书的章节从曲库目录取(结果同上一行)。答不了时先当没有这本书,
-            // 目录再变(`catalogBookRevisionKey`)时重新分。
-            members = catalogBookMembers(of: song, bookID: bookID) ?? []
-        }
+        let members = catalogBookMembers(of: song, bookID: bookID) ?? []
         guard !members.isEmpty else { return .init(book: nil) }
         let store = SpokenWordStore.shared
         let books = SpokenWordBookGrouping.books(
@@ -1206,21 +1159,16 @@ extension AudioPlayerService {
         )
     }
 
-    // MARK: - Books from the catalog while the song model is not loaded
+    // MARK: - Books from the catalog
 
-    /// 归书缓存键里跟曲库目录走的那一段。歌曲模型在内存里时是常数(归书读内存里的表,键里已有
-    /// `spokenWordContentRevision`);不在时跟着目录的归书修订号与可读与否变,目录一动就重新问。
     var catalogBookRevisionKey: String {
-        guard let library, !library.isReady, let revisions = library.catalogHost?.revisions else { return "m" }
+        guard let library, let revisions = library.catalogHost?.revisions else { return "m" }
         return "c\(revisions.books)\(revisions.isReadable ? "r" : "u")"
     }
 
-    /// 歌曲模型不在内存里时,`song` 的归书(书或节目的 id、是有声书还是播客),从曲库目录按 id 问,问过的记着。
-    /// nil:模型在内存里(读内存里的表)、目录此刻读不了或读失败,或者目录里没有这一首的归书。
     func catalogBookPlacement(of song: Song) -> SpokenWordCatalogBooks.Placement? {
-        guard let library, !library.isReady, let host = library.catalogHost, host.revisions.isReadable,
-              let catalog = host.mirror.readableCatalog,
-              // 内存里的归书表只有可见的条目:停用源里的同样不从目录认。
+        guard let library, let host = library.catalogHost,
+              let catalog = host.mirror.readableCatalog ?? host.mirror.caughtUpCatalog,
               !library.disabledPlaybackSourceIDs.contains(song.sourceID) else { return nil }
         spokenWordCatalogBooks.reset(unlessAt: host.revisions.catalogRevision)
         if let known = spokenWordCatalogBooks.placements[song.id] { return known }
@@ -1231,18 +1179,14 @@ extension AudioPlayerService {
             spokenWordCatalogBooks.remember(placement, forSongID: song.id)
             return placement
         } catch {
-            // 读失败不记:查不到不是「它不属于哪本书」。
             plog("📖 Book placement catalog read failed (\(error))")
             return nil
         }
     }
 
-    /// 歌曲模型不在内存里时,`song` 所在那本有声书的章节:可见的,库内顺序,同内存里按归书表筛整份有声条目的结果。
-    /// 播客节目没有「这本书」(同内存那条路),给空数组。nil:目录此刻读不了、读失败,或者这本书超过一次物化的
-    /// 上限 —— 查不到不是「这本书没有章节」。
     func catalogBookMembers(of song: Song, bookID: String) -> [Song]? {
-        guard let library, let host = library.catalogHost, host.revisions.isReadable,
-              let catalog = host.mirror.readableCatalog else { return nil }
+        guard let library, let host = library.catalogHost,
+              let catalog = host.mirror.readableCatalog ?? host.mirror.caughtUpCatalog else { return nil }
         if let placement = catalogBookPlacement(of: song), placement.bookID == bookID, placement.kind != .spokenWord {
             return []
         }

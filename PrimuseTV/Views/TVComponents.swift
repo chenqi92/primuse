@@ -121,6 +121,7 @@ struct TVSwitchRow: View {
 /// 长按菜单里「添加到歌单」要加的东西:一首歌,或一整张专辑。
 struct TVAddToPlaylistRequest: Equatable {
     let title: String
+    // crash-pattern: allow song-id-collection-property 长按单曲或单张专辑加歌单时传入的有界 ID
     let songIDs: [String]
 }
 
@@ -155,7 +156,6 @@ struct TVAddToPlaylistDialog: ViewModifier {
 }
 
 struct TVLibraryReviewControl: View {
-
     @Environment(TVStore.self) private var store
     @AppStorage(LibraryReviewPreferences.enabledKey) private var isEnabled = false
 
@@ -401,10 +401,10 @@ struct TVRow<Content: View>: View {
 }
 
 // MARK: - 专辑卡片
-
 /// 要从这台 Apple TV 的曲库里移除的一张专辑或一首歌。
 struct TVLibraryRemovalRequest: Equatable {
     let title: String
+    // crash-pattern: allow song-id-collection-property 长按单曲或单张专辑从本机移除时传入的有界 ID
     let songIDs: [String]
 }
 

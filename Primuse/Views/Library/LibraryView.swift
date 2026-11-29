@@ -326,11 +326,10 @@ final class LibraryStartupPlaybackCoordinator {
             do {
                 return try await host.reader.playbackSongIDs(excluding: library.dislikedSongIDs)
             } catch {
-                plog("🎶 catalog whole-library ids failed (\(error)); using the in-memory library")
+                plog("🎶 catalog whole-library ids failed (\(error))")
             }
         }
-        // 6c U5: 目录给不出时照旧用整份音乐;模型不在内存里时先占用装回来(答不了就一首都不排)。
-        return await SongModelArrayRead.read(library) { library.musicSongIDsExcludingDisliked } ?? []
+        return []
     }
 
     func request<Selection>(
@@ -624,7 +623,7 @@ struct LibraryHubStartupPreview: Codable {
     let stamp: MusicLibrary.PresentationCacheStamp
     let counts: [String: Int]
     let chapters: Int
-    let coverSongIDs: [String: [String]]
+    let coverSongIDs: [String: [String]] // crash-pattern: allow song-id-collection-property bounded up to 3 preview cover song IDs per LibrarySection
 
     static func decode(_ data: Data?, scope: Scope, stamp: MusicLibrary.PresentationCacheStamp) -> Self? {
         guard let data, data.count <= 64 * 1024,
@@ -764,7 +763,7 @@ struct LibraryView: View {
     /// 上一次真正挑完封面预览的时刻, 给资料库内容驱动的重挑做节流。
     @State private var artworkPreviewBuiltAt: Date?
     @State private var startupPreview: LibraryHubStartupPreview?
-    @State private var startupCoverSongs: [String: Song] = [:]
+    @State private var startupCoverSongs: [String: Song] = [:] // crash-pattern: allow library-array-property bounded up to 3 startup preview cover songs per LibrarySection
     /// 歌曲模型不在内存里时 MV、有声书、环境音入口上的头三首(从曲库目录读,见 `LibraryHubReleased`)。
     @State private var releasedTileSongs: [LibrarySection: [Song]] = [:]
     /// 最后一次答出的收藏区显示顺序(模型在内存里现算,不在时从曲库目录对;此刻答不了时照它摆,见 `shownPins`)。
@@ -791,12 +790,10 @@ struct LibraryView: View {
     private func releasedCount(_ section: LibrarySection) -> Int? {
         guard let counts = catalogHubCounts else { return nil }
         switch section {
-        // crash-pattern: allow legacy-library-api 目录计数的字段名,不是整库数组
-        case .folders: return counts.visibleSongs
+        case .folders: return counts.visibleSongCount
         case .songs: return counts.music
         case .albums: return counts.albums
         case .artists:
-            // 「专辑艺术家」按 U4b 的目录列表数(U3c);只看完整专辑的那一种按 RC-b 的名单数,发行类别还没算齐时答不了(C1)。
             if ArtistBrowseMode.resolved(artistBrowseModeRaw) == .allArtists { return counts.artists }
             return AlbumArtistCatalogCount.current(in: library, hidingSingleOnly: hidesSingleOnlyAlbumArtists)
         case .genres: return counts.genres
@@ -807,35 +804,18 @@ struct LibraryView: View {
         }
     }
 
-    private var songs: [Song] { library.visibleSongs }
-    private var albums: [Album] { library.visibleAlbums }
-    /// 跟艺术家页一样按「全部艺术家 / 专辑艺术家」设置：入口上的人数与头像和点进去看到的一致。
-    private var artists: [Artist] {
-        _ = hidesSingleOnlyAlbumArtists
-        return library.browsableArtists(.resolved(artistBrowseModeRaw))
-    }
-    private var genres: [LibraryGenre] { library.visibleGenres }
     private var regularPlaylists: [Playlist] {
         library.playlists.filter { $0.id != MusicLibrary.likedSongsPlaylistID }
     }
-    /// 目录可读时入口上的计数从目录读(见 `LibraryHubCatalogCountsModel`),否则 nil(读内存模型)。
     private var catalogHubCounts: LibraryHubCatalogCounts? {
         LibraryHubCatalogCountsModel.shared(for: library)?.readableCounts
     }
-    private var visibleSongCount: Int { catalogHubCounts?.visibleSongs ?? songs.count }
-    private var musicSongCount: Int { catalogHubCounts?.music ?? library.musicSongs.count }
-    private var albumCount: Int { catalogHubCounts?.albums ?? albums.count }
-    /// 目录只有「全部艺术家」的个数;「专辑艺术家」列法模型在内存里时照旧数内存模型,不在时从目录数(还没数出来当 0:
-    /// 专辑艺人都来自可见专辑,专辑数不为 0 时「有没有内容」在它之前就答了)。
-    private var artistCount: Int {
-        if ArtistBrowseMode.resolved(artistBrowseModeRaw) == .allArtists, let counts = catalogHubCounts {
-            return counts.artists
-        }
-        if !library.isReady { return releasedCount(.artists) ?? 0 }
-        return artists.count
-    }
-    private var genreCount: Int { catalogHubCounts?.genres ?? genres.count }
-    private var ambientCount: Int { catalogHubCounts?.ambient ?? library.ambientSongs.count }
+    private var visibleSongCount: Int { catalogHubCounts?.visibleSongCount ?? library.catalogVisibleSongCount() }
+    private var musicSongCount: Int { catalogHubCounts?.music ?? library.catalogMusicSongCount() }
+    private var albumCount: Int { catalogHubCounts?.albums ?? library.catalogAlbumCount() }
+    private var artistCount: Int { releasedCount(.artists) ?? library.catalogArtistCount() }
+    private var genreCount: Int { catalogHubCounts?.genres ?? 0 }
+    private var ambientCount: Int { catalogHubCounts?.ambient ?? 0 }
     private var hasContent: Bool {
         visibleSongCount > 0
             || albumCount > 0
@@ -994,8 +974,8 @@ struct LibraryView: View {
             .onChange(of: deepLink) { _, newValue in
                 applyDeepLink(newValue)
             }
-            .onChange(of: library.isReady) { _, ready in
-                guard ready, rootSection == nil, deepLink == nil else { return }
+            .onChange(of: library.isUsable) { _, usable in
+                guard usable, rootSection == nil, deepLink == nil else { return }
                 restorePersistedPageIfNeeded()
             }
             #if DEBUG
@@ -1034,7 +1014,7 @@ struct LibraryView: View {
         if let rootSection {
             sectionPage(rootSection)
         } else {
-            if !hubIsLive || hasContent {
+            if !hubIsLive || hasContent || library.upgradeMigrationState.showsProgressUI {
                 libraryHub
             } else {
                 emptyLibraryState
@@ -1265,7 +1245,9 @@ struct LibraryView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 LibraryOfflineModeBanner(horizontalInset: 16)
-                if !hubIsLive, currentStartupPreview == nil {
+                if library.upgradeMigrationState.showsProgressUI {
+                    CatalogUpgradeMigrationProgressView(state: library.upgradeMigrationState, inlineCard: true)
+                } else if !hubIsLive, currentStartupPreview == nil {
                     ProgressView("library_preparing")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -1277,7 +1259,6 @@ struct LibraryView: View {
             .padding(.bottom, 32)
         }
         .pmExtendsUnderVerticalBar()
-        .songModelPage(needsArrays: shelfNeedsTheSongModel || artistTileNeedsTheSongModel)
         .onChange(of: visiblePins?.map(\.id), initial: true) { _, ids in
             if ids != nil { lastVisiblePins = visiblePins }
         }
@@ -1723,7 +1704,7 @@ struct LibraryView: View {
                 )
             }
         case .musicVideos:
-            overlappingPreview(library.isReady ? Array(library.musicVideoSongs.prefix(3)) : releasedTileSongs[.musicVideos] ?? []) { song in
+            overlappingPreview(releasedTileSongs[.musicVideos] ?? []) { song in
                 CachedArtworkView(
                     coverRef: song.coverArtFileName,
                     songID: song.id,
@@ -1748,7 +1729,7 @@ struct LibraryView: View {
                 )
             }
         case .spokenWord:
-            overlappingPreview(library.isReady ? Array(library.spokenWordSongs.prefix(3)) : releasedTileSongs[.spokenWord] ?? []) { song in
+            overlappingPreview(releasedTileSongs[.spokenWord] ?? []) { song in
                 CachedArtworkView(
                     coverRef: song.coverArtFileName,
                     songID: song.id,
@@ -1817,7 +1798,7 @@ struct LibraryView: View {
                 }
             }
         case .ambient:
-            overlappingPreview(library.isReady ? Array(library.ambientSongs.prefix(3)) : releasedTileSongs[.ambient] ?? []) { song in
+            overlappingPreview(releasedTileSongs[.ambient] ?? []) { song in
                 // 没有封面的声音和环境音页的声音卡一样画自己的图案,不是三块灰色占位。
                 CachedArtworkView(
                     coverRef: song.coverArtFileName,
@@ -1856,28 +1837,19 @@ struct LibraryView: View {
     }
 
     private var previewSongs: [Song] {
-        hasArtworkPreviewSelection
-            ? artworkPreviewSelection.songs
-            : (library.isReady ? Array(songs.prefix(3)) : [])
+        hasArtworkPreviewSelection ? artworkPreviewSelection.songs : []
     }
 
     private var previewAlbums: [Album] {
-        hasArtworkPreviewSelection
-            ? artworkPreviewSelection.albums
-            : (library.isReady ? Array(albums.prefix(3)) : [])
+        hasArtworkPreviewSelection ? artworkPreviewSelection.albums : []
     }
 
     private var previewArtists: [Artist] {
-        hasArtworkPreviewSelection
-            ? artworkPreviewSelection.artists
-            : (library.isReady ? Array(artists.prefix(3)) : [])
+        hasArtworkPreviewSelection ? artworkPreviewSelection.artists : []
     }
 
     private var previewGenreSongs: [Song] {
-        guard library.isReady else { return releasedTileSongs[.genres] ?? [] }
-        return genres.prefix(3).compactMap { genre in
-            genre.representativeSongIDs.lazy.compactMap { library.visibleSong(id: $0) }.first
-        }
+        releasedTileSongs[.genres] ?? []
     }
 
     private var previewPlaylists: [Playlist] {
@@ -2079,13 +2051,13 @@ struct LibraryView: View {
 
     private func saveHubPreview(_ selection: LibraryArtworkPreviewSelection, revision: String) async {
         let scope = hubScope
-        guard library.isReady, let stamp = await library.presentationCacheStamp(),
+        guard hubIsLive, let stamp = await library.presentationCacheStamp(),
               !Task.isCancelled, scope == hubScope, revision == artworkPreviewRevision else { return }
         let counts: [LibrarySection: Int] = [
             .songs: musicSongCount, .folders: visibleSongCount, .albums: albumCount, .artists: artistCount,
             .genres: genreCount, .playlists: regularPlaylists.count + library.smartPlaylists.count,
-            .spokenWord: library.spokenWordBookCount, .ambient: ambientCount,
-            .musicVideos: library.musicVideoSongs.count
+            .spokenWord: catalogHubCounts?.spokenWordBooks ?? library.spokenWordBookCount, .ambient: ambientCount,
+            .musicVideos: catalogHubCounts?.musicVideos ?? 0
         ]
         let sampled = selection.songs.prefix(3).map(\.id)
         let covers: [LibrarySection: [String]] = [
@@ -2094,22 +2066,21 @@ struct LibraryView: View {
             .artists: selection.artists.prefix(3).compactMap { selection.artistFallbackSongs[$0.id]?.first?.id },
             .genres: previewGenreSongs.map(\.id),
             .playlists: selection.playlists.prefix(3).compactMap { library.rawSongIDs(forPlaylist: $0.id).first },
-            .spokenWord: library.spokenWordSongs.prefix(3).map(\.id), .ambient: library.ambientSongs.prefix(3).map(\.id),
-            .musicVideos: library.musicVideoSongs.prefix(3).map(\.id)
+            .spokenWord: (releasedTileSongs[.spokenWord] ?? []).prefix(3).map(\.id),
+            .ambient: (releasedTileSongs[.ambient] ?? []).prefix(3).map(\.id),
+            .musicVideos: (releasedTileSongs[.musicVideos] ?? []).prefix(3).map(\.id)
         ]
         let saved = LibraryHubStartupPreview(scope: scope, stamp: stamp,
             counts: Dictionary(uniqueKeysWithValues: counts.map { ($0.key.rawValue, $0.value) }),
-            chapters: library.spokenWordChapterCount,
+            chapters: catalogHubCounts?.spokenWordChapters ?? library.spokenWordChapterCount,
             coverSongIDs: Dictionary(uniqueKeysWithValues: covers.map { ($0.key.rawValue, $0.value) }))
         if let data = saved.encoded(), data != hubPreviewData { hubPreviewData = data }
     }
 
     @MainActor
     private func refreshArtworkPreviews(for revision: String) async {
-        // 6c U3b: 模型放掉了时从曲库目录挑;「专辑艺术家」按 U4b 的目录列表挑头像(U3c),只看完整专辑的按 RC-b 的名单筛过再挑(C1)。
-        let released = !library.isReady
         let (albumArtists, fullReleaseChoices) = LibraryHubArtistTile.faces(library, modeRawValue: artistBrowseModeRaw, hidingSingleOnly: hidesSingleOnlyAlbumArtists)
-        guard !released || (hubIsLive && !(albumArtists && hidesSingleOnlyAlbumArtists && fullReleaseChoices == nil)) else { return }
+        guard hubIsLive, !(albumArtists && hidesSingleOnlyAlbumArtists && fullReleaseChoices == nil) else { return }
         if artworkPreviewSelection.revision == revision {
             await saveHubPreview(artworkPreviewSelection, revision: revision)
             return
@@ -2122,9 +2093,6 @@ struct LibraryView: View {
             return
         }
         let userRevision = artworkPreviewUserRevision
-        // 封面预览只是入口上的装饰, 不需要跟着扫描、回填实时换: 已经有一份、
-        // 而且变的只是资料库内容时, 最少隔一段才重挑(签名再变会取消这次等待,
-        // 按上次挑完的时刻重新算)。快捷访问、手选封面这些用户改动照常立刻重挑。
         let delaySeconds: TimeInterval
         if hasArtworkPreviewSelection, artworkPreviewSelection.userRevision == userRevision {
             let elapsed = artworkPreviewBuiltAt.map { Date().timeIntervalSince($0) }
@@ -2137,17 +2105,11 @@ struct LibraryView: View {
         } catch {
             return
         }
-        guard !Task.isCancelled, artworkPreviewRevision == revision else { return }
-        if !released { await library.prepareArtworkIdentityResolutions() }
-        guard !Task.isCancelled, artworkPreviewRevision == revision else { return }
-        let songsSnapshot = released ? [] : songs
-        let albumsSnapshot = released ? [] : albums
-        let artistsSnapshot = released ? [] : artists
-        let releasedCatalog = released ? library.catalogHost?.mirror.readableCatalog : nil
-        let shownSelection = artworkPreviewSelection  // 目录读失败(名单答不出也算)时留着此刻摆着的这份,不换成空的(C1)
+        guard !Task.isCancelled, artworkPreviewRevision == revision,
+              let releasedCatalog = library.catalogHost?.mirror.readableCatalog else { return }
+        let shownSelection = artworkPreviewSelection
         let playlistsSnapshot = regularPlaylists
         let radioSnapshot = radioStationsStore.stations
-        // 收藏货架上摆出来的那几张才要备用封面。
         let pinnedAlbumIDs = Set(shelfPins.compactMap { pin in
             pin.kind == .album ? pin.itemID : nil
         })
@@ -2155,8 +2117,6 @@ struct LibraryView: View {
             pin.kind == .artist ? pin.itemID : nil
         })
 
-        // 只看真的设过封面的那几个, 不再对每张专辑、每个艺人逐个问一遍 ——
-        // 那是主线程上随整库大小走的一趟。
         var albumOverrides = Set<String>()
         var artistOverrides = Set<String>()
         var playlistOverrides = Set<String>()
@@ -2174,7 +2134,6 @@ struct LibraryView: View {
         let albumOverrideIDs = albumOverrides
         let artistOverrideIDs = artistOverrides
         let playlistOverrideIDs = playlistOverrides
-        // 歌单成员只取 id(字典取值 + 写时复制), 判断有没有封面线索放到后台。
         let playlistMemberIDs = Dictionary(
             playlistsSnapshot.map { ($0.id, library.rawSongIDs(forPlaylist: $0.id)) },
             uniquingKeysWith: { first, _ in first }
@@ -2183,24 +2142,14 @@ struct LibraryView: View {
         let selection = await LibraryArtworkPreviewSessionStore.shared.selection(
             for: revision
         ) { randomSeed in
-            if let releasedCatalog {
-                return (try? LibraryArtworkPreviewBuilder.catalogSelection(
-                    catalog: releasedCatalog, albumArtists: albumArtists, fullReleaseChoices: fullReleaseChoices,
-                    randomSeed: randomSeed, revision: revision, userRevision: userRevision,
-                    playlists: playlistsSnapshot, playlistMemberIDs: playlistMemberIDs, radioStations: radioSnapshot,
-                    albumOverrideIDs: albumOverrideIDs, artistOverrideIDs: artistOverrideIDs,
-                    playlistOverrideIDs: playlistOverrideIDs,
-                    pinnedAlbumIDs: pinnedAlbumIDs, pinnedArtistIDs: pinnedArtistIDs
-                )) ?? shownSelection
-            }
-            return LibraryArtworkPreviewBuilder.memorySelection(
-                songs: songsSnapshot, albums: albumsSnapshot, artists: artistsSnapshot,
+            (try? LibraryArtworkPreviewBuilder.catalogSelection(
+                catalog: releasedCatalog, albumArtists: albumArtists, fullReleaseChoices: fullReleaseChoices,
                 randomSeed: randomSeed, revision: revision, userRevision: userRevision,
                 playlists: playlistsSnapshot, playlistMemberIDs: playlistMemberIDs, radioStations: radioSnapshot,
                 albumOverrideIDs: albumOverrideIDs, artistOverrideIDs: artistOverrideIDs,
                 playlistOverrideIDs: playlistOverrideIDs,
                 pinnedAlbumIDs: pinnedAlbumIDs, pinnedArtistIDs: pinnedArtistIDs
-            )
+            )) ?? shownSelection
         }
 
         guard !Task.isCancelled,
@@ -2266,8 +2215,7 @@ struct LibraryView: View {
         case .ambient:
             return count(ambientCount, unitKey: "ambient_sounds_count")
         case .musicVideos:
-            // 目录可读时从目录数(歌曲模型放掉时那份数组是空的,不是「没有 MV」)。
-            return count(catalogHubCounts?.musicVideos ?? library.musicVideoSongs.count, unitKey: "music_videos_count")
+            return count(catalogHubCounts?.musicVideos ?? 0, unitKey: "music_videos_count")
         }
     }
 
@@ -2451,10 +2399,10 @@ struct LibraryView: View {
            visibleLibrarySections.contains(section) {
             path.append(section)
         } else if let itemID = identifier(in: persistedPageID, after: "album:"),
-                  let album = albums.first(where: { $0.id == itemID }) {
+                  let album = library.visibleAlbum(id: itemID) {
             path.append(album)
         } else if let itemID = identifier(in: persistedPageID, after: "artist:"),
-                  let artist = artists.first(where: { $0.id == itemID }) {
+                  let artist = library.visibleArtist(id: itemID) {
             path.append(artist)
         } else if let itemID = identifier(in: persistedPageID, after: "playlist:") {
             if let playlist = library.playlists.first(where: { $0.id == itemID }) {

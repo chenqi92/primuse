@@ -1,0 +1,658 @@
+import CloudKit
+import Foundation
+import PrimuseKit
+
+extension LibrarySnapshotSync {
+    static let snapshotReceivePageSize = 1_000
+    static let catalogLastSnapshotImportIDKey = "snapshot.lastImportID"
+
+    // MARK: - Streaming JSON Snapshot Validation & Splicing
+
+    nonisolated static func makeSnapshotDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }
+
+    nonisolated static func makeSnapshotEncoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return encoder
+    }
+
+    /// Inflates zlib-compressed snapshot bytes into a file-backed mapped `Data` via `LibraryCatalogExportOutput`
+    /// so multi-tens-of-MB payloads stay in clean mapped pages rather than dirty heap allocations.
+    nonisolated static func gunzipToMappedData(
+        _ gz: Data,
+        maxOutputBytes: Int = maxLibraryRawBytes
+    ) -> Data? {
+        let output = LibraryCatalogExportOutput(head: Data())
+        do {
+            _ = try inflateZlib(gz, maxOutputBytes: maxOutputBytes) { chunk in
+                if let base = chunk.baseAddress, chunk.count > 0 {
+                    output.append(Data(bytes: base, count: chunk.count))
+                }
+            }
+            return try output.finish()
+        } catch {
+            plog("LibrarySnapshotSync: streaming mapped decompress failed — \(error)")
+            return nil
+        }
+    }
+
+    /// Validates an incoming snapshot JSON buffer page-by-page without ever materializing a whole-library `[Song]`.
+    nonisolated static func isValidSnapshotDataStreaming(
+        _ data: Data,
+        pageSize: Int = snapshotReceivePageSize
+    ) -> Bool {
+        let decoder = makeSnapshotDecoder()
+        guard let reader = try? TopLevelJSONArrayReader(data: data, key: "songs"),
+              (try? decoder.decode(MusicLibrary.Snapshot.self, from: reader.objectWithEmptyArray())) != nil else {
+            return false
+        }
+        var pages = reader.pages(maximumCount: max(1, pageSize))
+        while true {
+            let valid: Bool? = autoreleasepool {
+                do {
+                    guard let pageData = try pages.next() else { return nil }
+                    _ = try decoder.decode([Song].self, from: pageData)
+                    return true
+                } catch {
+                    return false
+                }
+            }
+            guard let valid else { return true }
+            if !valid { return false }
+        }
+    }
+
+    nonisolated static func isValidSnapshotFileStreaming(
+        at url: URL,
+        pageSize: Int = snapshotReceivePageSize
+    ) -> Bool {
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return false }
+        return isValidSnapshotDataStreaming(data, pageSize: pageSize)
+    }
+
+    /// Reads the small non-song state of `library-cache.json` (plus any `SnapshotDelta`) without decoding `"songs"`.
+    nonisolated static func persistedSmallStateSnapshotData(at url: URL) throws -> Data {
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        let reader = try TopLevelJSONArrayReader(data: data, key: "songs")
+        let decoder = makeSnapshotDecoder()
+        let snapshot = try decoder.decode(MusicLibrary.Snapshot.self, from: reader.objectWithEmptyArray())
+        let merged = try MusicLibrary.applyingSnapshotDelta(
+            to: snapshot,
+            at: url,
+            fingerprint: MusicLibrary.snapshotFingerprint(at: url)
+        )
+        return try makeSnapshotEncoder().encode(merged)
+    }
+
+    /// Splices an encoded songless `MusicLibrary.Snapshot` head with pre-encoded inner `"songs"` element bytes
+    /// (`songBytes` excludes the outer `[` and `]`). Returns `nil` when total bytes exceed `byteLimit`.
+    nonisolated static func spliceSnapshotHeadWithSongBytes(
+        head: MusicLibrary.Snapshot,
+        songBytes: Data,
+        byteLimit: Int = .max,
+        encoder: JSONEncoder = makeSnapshotEncoder()
+    ) throws -> Data? {
+        var cleanHead = head
+        cleanHead.songs = []
+        let encodedHead = try encoder.encode(cleanHead)
+        guard encodedHead.count <= byteLimit - songBytes.count else { return nil }
+        let headReader = try TopLevelJSONArrayReader(data: encodedHead, key: "songs")
+        let prefix = Data(encodedHead[..<(headReader.arrayRange.lowerBound + 1)])
+        let suffix = Data(encodedHead[(headReader.arrayRange.upperBound - 1)...])
+        let output = LibraryCatalogExportOutput(head: prefix)
+        if !songBytes.isEmpty {
+            output.append(songBytes)
+        }
+        output.append(suffix)
+        return try output.finish()
+    }
+
+    nonisolated static func appendEncodedSongPage(
+        _ page: [Song],
+        to output: LibraryCatalogExportOutput,
+        hasWrittenAny: inout Bool,
+        encoder: JSONEncoder
+    ) throws {
+        guard !page.isEmpty else { return }
+        let encoded = try encoder.encode(page)
+        guard encoded.count >= 2 else { return }
+        if hasWrittenAny {
+            output.append(UInt8(ascii: ","))
+        }
+        output.append(Data(encoded.dropFirst().dropLast()))
+        hasWrittenAny = true
+    }
+
+    // MARK: - Streaming User-State & Multi-Device Snapshot Reconciliation
+
+    nonisolated static func mergingSnapshotHeadUserState(
+        local: MusicLibrary.Snapshot,
+        into incoming: inout MusicLibrary.Snapshot,
+        locallyRetainedSongIDs: Set<String>
+    ) {
+        var membership = incoming.playlistSongIDs ?? [:]
+        var pending = incoming.pendingPlaylistIdentities ?? [:]
+        for playlist in local.playlists {
+            if let index = incoming.playlists.firstIndex(where: { $0.id == playlist.id }) {
+                if PlaylistReconciliationPolicy.winner(local: playlist, remote: incoming.playlists[index]) == .local {
+                    incoming.playlists[index] = playlist
+                    membership[playlist.id] = local.playlistSongIDs?[playlist.id] ?? []
+                    pending[playlist.id] = local.pendingPlaylistIdentities?[playlist.id] ?? []
+                } else if !incoming.playlists[index].isDeleted {
+                    let retained = (local.playlistSongIDs?[playlist.id] ?? []).filter {
+                        locallyRetainedSongIDs.contains($0)
+                    }
+                    var seen = Set(membership[playlist.id] ?? [])
+                    membership[playlist.id, default: []].append(
+                        contentsOf: retained.filter { seen.insert($0).inserted }
+                    )
+                }
+            } else {
+                incoming.playlists.append(playlist)
+                membership[playlist.id] = local.playlistSongIDs?[playlist.id] ?? []
+                pending[playlist.id] = local.pendingPlaylistIdentities?[playlist.id] ?? []
+            }
+        }
+        incoming.playlistSongIDs = membership
+        incoming.pendingPlaylistIdentities = pending
+
+        var pendingEntries = incoming.playlistPendingEntries ?? [:]
+        for (id, entry) in local.playlistPendingEntries ?? [:] where pendingEntries[id] == nil {
+            pendingEntries[id] = entry
+        }
+        incoming.playlistPendingEntries = pendingEntries.isEmpty ? nil : pendingEntries
+
+        var smart = incoming.smartPlaylists ?? []
+        for playlist in local.smartPlaylists ?? [] {
+            if let index = smart.firstIndex(where: { $0.id == playlist.id }) {
+                if playlist.updatedAt > smart[index].updatedAt { smart[index] = playlist }
+            } else {
+                smart.append(playlist)
+            }
+        }
+        incoming.smartPlaylists = smart
+
+        var recent = Set<String>()
+        incoming.recentPlaybackSongIDs = Array(
+            ((local.recentPlaybackSongIDs ?? []) + (incoming.recentPlaybackSongIDs ?? []))
+                .filter { recent.insert($0).inserted }.prefix(100)
+        )
+
+        var identities = Set<MusicLibrary.PendingSongIdentity>()
+        incoming.pendingHistoryIdentities = ((local.pendingHistoryIdentities ?? []) + (incoming.pendingHistoryIdentities ?? []))
+            .filter { identities.insert($0).inserted }
+
+        let mergedTombstones = LibrarySongTombstoneLedgerMergePolicy.merge(
+            localIdentities: local.deletedSongIdentities,
+            localDetails: local.deletedSongIdentityDetails,
+            incomingIdentities: incoming.deletedSongIdentities,
+            incomingDetails: incoming.deletedSongIdentityDetails
+        )
+        incoming.deletedSongIdentities = mergedTombstones.identities
+        incoming.deletedSongIdentityDetails = mergedTombstones.details.isEmpty
+            ? nil
+            : mergedTombstones.details
+
+        var reviewsBySubject = Dictionary(
+            (incoming.libraryReviews ?? []).map { ($0.subject.storageKey, $0) },
+            uniquingKeysWith: { lhs, rhs in
+                LibraryReviewReconciliationPolicy.winner(local: lhs, remote: rhs)
+            }
+        )
+        for localReview in local.libraryReviews ?? [] {
+            if let incomingReview = reviewsBySubject[localReview.subject.storageKey] {
+                reviewsBySubject[localReview.subject.storageKey] =
+                    LibraryReviewReconciliationPolicy.winner(local: localReview, remote: incomingReview)
+            } else {
+                reviewsBySubject[localReview.subject.storageKey] = localReview
+            }
+        }
+        incoming.libraryReviews = reviewsBySubject.values.sorted { $0.id < $1.id }
+
+        let insights = LibraryInsightEditing.merged(
+            local.libraryInsights ?? [],
+            incoming.libraryInsights ?? []
+        )
+        incoming.libraryInsights = insights.isEmpty ? nil : insights
+
+        let chapters = SpokenChapterRecord.merge(
+            local.generatedChapters ?? [],
+            incoming.generatedChapters ?? []
+        )
+        incoming.generatedChapters = chapters.isEmpty ? nil : chapters
+    }
+
+    nonisolated static func mergingSnapshotUserStateStreaming(
+        localData: Data,
+        incomingData: Data,
+        locallyRetainedSongIDs: Set<String>
+    ) throws -> Data {
+        let decoder = makeSnapshotDecoder()
+        let encoder = makeSnapshotEncoder()
+        let localReader = try TopLevelJSONArrayReader(data: localData, key: "songs")
+        let incomingReader = try TopLevelJSONArrayReader(data: incomingData, key: "songs")
+        let localHead = try decoder.decode(MusicLibrary.Snapshot.self, from: localReader.objectWithEmptyArray())
+        var incomingHead = try decoder.decode(MusicLibrary.Snapshot.self, from: incomingReader.objectWithEmptyArray())
+        mergingSnapshotHeadUserState(
+            local: localHead,
+            into: &incomingHead,
+            locallyRetainedSongIDs: locallyRetainedSongIDs
+        )
+        let innerStart = incomingReader.arrayRange.lowerBound + 1
+        let innerEnd = incomingReader.arrayRange.upperBound - 1
+        let rawSongs = innerStart < innerEnd ? Data(incomingData[innerStart..<innerEnd]) : Data()
+        guard let spliced = try spliceSnapshotHeadWithSongBytes(
+            head: incomingHead,
+            songBytes: rawSongs,
+            encoder: encoder
+        ) else {
+            throw CocoaError(.fileWriteOutOfSpace)
+        }
+        return spliced
+    }
+
+    /// Merges per-device snapshots (`payloads` ordered newest-first) page-by-page without allocating a
+    /// whole-library `[Song]` array in memory.
+    nonisolated static func mergingDeviceSnapshotsStreaming(
+        _ payloads: [Data],
+        byteLimit: Int = .max,
+        wholeCatalogSourceIDs: Set<String> = [],
+        pageSize: Int = snapshotReceivePageSize
+    ) throws -> (data: Data, skippedDeviceCount: Int) {
+        guard var mergedData = payloads.first else { throw CocoaError(.fileReadCorruptFile) }
+        guard payloads.count > 1 else { return (mergedData, 0) }
+
+        let effectivePageSize = max(1, pageSize)
+        let decoder = makeSnapshotDecoder()
+        let encoder = makeSnapshotEncoder()
+
+        let firstReader = try TopLevelJSONArrayReader(data: mergedData, key: "songs")
+        var mergedHead = try decoder.decode(MusicLibrary.Snapshot.self, from: firstReader.objectWithEmptyArray())
+
+        var knownSongIDs = Set<String>()
+        var newerCounts: [String: Int] = [:]
+        let initialSongsOutput = LibraryCatalogExportOutput(head: Data())
+        var hasWrittenInitial = false
+        var firstPages = firstReader.pages(maximumCount: effectivePageSize)
+        while true {
+            let hasMore: Bool = try autoreleasepool {
+                guard let pageData = try firstPages.next() else { return false }
+                let page = try decoder.decode([Song].self, from: pageData)
+                for song in page {
+                    knownSongIDs.insert(song.id)
+                    newerCounts[song.sourceID, default: 0] += 1
+                }
+                try appendEncodedSongPage(page, to: initialSongsOutput, hasWrittenAny: &hasWrittenInitial, encoder: encoder)
+                return true
+            }
+            if !hasMore { break }
+        }
+        var currentSongBytes = try initialSongsOutput.finish()
+        var skippedDeviceCount = 0
+
+        for olderData in payloads.dropFirst() {
+            let olderReader = try TopLevelJSONArrayReader(data: olderData, key: "songs")
+            let olderHead = try decoder.decode(MusicLibrary.Snapshot.self, from: olderReader.objectWithEmptyArray())
+
+            var admitted: [String: Bool] = [:]
+            if !wholeCatalogSourceIDs.isEmpty {
+                var olderCounts: [String: Int] = [:]
+                var countPages = olderReader.pages(maximumCount: effectivePageSize)
+                while true {
+                    let hasMore: Bool = try autoreleasepool {
+                        guard let pageData = try countPages.next() else { return false }
+                        let page = try decoder.decode([Song].self, from: pageData)
+                        for song in page {
+                            olderCounts[song.sourceID, default: 0] += 1
+                        }
+                        return true
+                    }
+                    if !hasMore { break }
+                }
+                for sourceID in olderCounts.keys {
+                    admitted[sourceID] = LibrarySnapshotDeviceManifestPolicy.admitsOlderDeviceSongs(
+                        sourceID: sourceID,
+                        newerDeviceSongCounts: newerCounts,
+                        olderDeviceSongCounts: olderCounts,
+                        wholeCatalogSourceIDs: wholeCatalogSourceIDs
+                    )
+                }
+            }
+
+            var candidateIDs = knownSongIDs
+            var candidateCounts = newerCounts
+            let candidateSongsOutput = LibraryCatalogExportOutput(head: currentSongBytes)
+            var hasWrittenCandidate = !currentSongBytes.isEmpty
+            var appendedAny = false
+            var olderPages = olderReader.pages(maximumCount: effectivePageSize)
+            while true {
+                let hasMore: Bool = try autoreleasepool {
+                    guard let pageData = try olderPages.next() else { return false }
+                    let page = try decoder.decode([Song].self, from: pageData)
+                    let kept = page.filter {
+                        admitted[$0.sourceID, default: true] && candidateIDs.insert($0.id).inserted
+                    }
+                    if !kept.isEmpty {
+                        appendedAny = true
+                        for song in kept {
+                            candidateCounts[song.sourceID, default: 0] += 1
+                        }
+                        try appendEncodedSongPage(
+                            kept,
+                            to: candidateSongsOutput,
+                            hasWrittenAny: &hasWrittenCandidate,
+                            encoder: encoder
+                        )
+                    }
+                    return true
+                }
+                if !hasMore { break }
+            }
+            let candidateSongBytes = appendedAny ? try candidateSongsOutput.finish() : currentSongBytes
+
+            var candidateHead = mergedHead
+            absorbPortableArtwork(from: olderHead, into: &candidateHead)
+            mergingSnapshotHeadUserState(
+                local: olderHead,
+                into: &candidateHead,
+                locallyRetainedSongIDs: []
+            )
+
+            guard let candidate = try spliceSnapshotHeadWithSongBytes(
+                head: candidateHead,
+                songBytes: candidateSongBytes,
+                byteLimit: byteLimit,
+                encoder: encoder
+            ) else {
+                skippedDeviceCount += 1
+                continue
+            }
+            mergedData = candidate
+            mergedHead = candidateHead
+            currentSongBytes = candidateSongBytes
+            knownSongIDs = candidateIDs
+            newerCounts = candidateCounts
+        }
+
+        return (mergedData, skippedDeviceCount)
+    }
+
+    private nonisolated static func absorbPortableArtwork(
+        from older: MusicLibrary.Snapshot,
+        into merged: inout MusicLibrary.Snapshot
+    ) {
+        var artworkBytes = (merged.artworkAssets ?? [:]).values.reduce(0) { $0 + $1.count }
+            + (merged.cachedArtworkAssets ?? [:]).values.reduce(0) { $0 + $1.count }
+        func absorb(_ incoming: [String: Data]?, into target: inout [String: Data]?) {
+            guard let incoming, !incoming.isEmpty else { return }
+            var current = target ?? [:]
+            for (key, data) in incoming where current[key] == nil {
+                guard artworkBytes + data.count <= MusicLibrary.portableArtworkBudgetBytes else { continue }
+                current[key] = data
+                artworkBytes += data.count
+            }
+            target = current
+        }
+        absorb(older.artworkAssets, into: &merged.artworkAssets)
+        absorb(older.cachedArtworkAssets, into: &merged.cachedArtworkAssets)
+        if let references = older.artworkCacheReferences, !references.isEmpty {
+            merged.artworkCacheReferences = (merged.artworkCacheReferences ?? [:])
+                .merging(references) { current, _ in current }
+        }
+        if let catalogs = older.automaticArtistArtworkCatalogs, !catalogs.isEmpty {
+            var known = Set((merged.automaticArtistArtworkCatalogs ?? []).map(\.sourceID))
+            merged.automaticArtistArtworkCatalogs = (merged.automaticArtistArtworkCatalogs ?? [])
+                + catalogs.filter { known.insert($0.sourceID).inserted }
+        }
+        if let overrides = older.artworkOverrides, !overrides.isEmpty {
+            var known = Set((merged.artworkOverrides ?? []).map(\.owner.storageKey))
+            merged.artworkOverrides = (merged.artworkOverrides ?? [])
+                + overrides.filter { known.insert($0.owner.storageKey).inserted }
+        }
+    }
+
+    // MARK: - CloudKit Record Extraction & Multi-Device Download
+
+    static func libraryData(from record: CKRecord) throws -> Data? {
+        if let gz = record["libraryGz"] as? Data {
+            guard let raw = gunzipToMappedData(Data(gz), maxOutputBytes: maxLibraryRawBytes),
+                  raw.count <= maxLibraryRawBytes else { return nil }
+            return raw
+        }
+        if let url = (record["library"] as? CKAsset)?.fileURL {
+            guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  size <= maxLibraryRawBytes else { return nil }
+            return try Data(contentsOf: url, options: .mappedIfSafe)
+        }
+        return nil
+    }
+
+    @discardableResult
+    func download() async -> Bool {
+        guard let database else {
+            plog("LibrarySnapshotSync: CloudKit unavailable in this build, skip download")
+            return false
+        }
+        let fm = FileManager.default
+        try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        do {
+            let record = try await database.record(for: recordID)
+            let gzSize = (record["libraryGz"] as? Data)?.count
+            let hasAsset = record["library"] as? CKAsset != nil
+            plog("LibrarySnapshotSync: record fields libraryGz=\(gzSize.map { "\($0)B" } ?? "nil") library(asset)=\(hasAsset) keys=\(record.allKeys())")
+            var changed = false
+            if extractSnapshot(record, gzKey: "libraryGz", assetKey: "library", to: libraryCacheURL, fm: fm) {
+                changed = true
+            }
+            _ = extractSourcesSnapshot(record, to: sourcesURL, fm: fm)
+            _ = extractRadioStationsSnapshot(record, to: radioStationsURL, fm: fm)
+            Self.restoreLyrics(from: record, fm: fm)
+            plog("LibrarySnapshotSync: downloaded snapshot (library=\(changed))")
+            return changed
+        } catch {
+            plog("LibrarySnapshotSync: no snapshot / download failed — \(error)")
+            return false
+        }
+    }
+
+    func extractSnapshot(
+        _ record: CKRecord,
+        gzKey: String,
+        assetKey: String,
+        to dest: URL,
+        fm: FileManager
+    ) -> Bool {
+        if let gzField = record[gzKey] as? Data {
+            let gz = Data(gzField)
+            guard let bytes = Self.gunzipToFile(
+                gz,
+                maxOutputBytes: Self.maxLibraryRawBytes,
+                destination: dest,
+                fm: fm,
+                validate: { Self.isValidSnapshotFileStreaming(at: $0) }
+            ) else {
+                plog("LibrarySnapshotSync: extract \(gzKey) DECOMPRESS failed (\(gz.count)B)")
+                return false
+            }
+            plog("LibrarySnapshotSync: extract \(gzKey) OK → \(bytes)B at \(dest.path)")
+            return true
+        }
+        if let asset = record[assetKey] as? CKAsset,
+           let url = asset.fileURL,
+           fm.fileExists(atPath: url.path),
+           let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+           size <= Self.maxLibraryRawBytes,
+           let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+           Self.isValidSnapshotDataStreaming(data) {
+            do {
+                try fm.createDirectory(
+                    at: dest.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+                try data.write(to: dest, options: .atomic)
+                return true
+            } catch {
+                plog("LibrarySnapshotSync: write validated asset failed — \(error)")
+                return false
+            }
+        }
+        return false
+    }
+
+    func extractRadioStationsSnapshot(_ record: CKRecord, to dest: URL, fm: FileManager) -> Bool {
+        let data: Data?
+        if let gzField = record["radioStationsGz"] as? Data {
+            data = Self.gunzip(Data(gzField), maxOutputBytes: Self.maxRadioStationsRawBytes)
+        } else if let asset = record["radioStations"] as? CKAsset,
+                  let url = asset.fileURL,
+                  fm.fileExists(atPath: url.path),
+                  let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  size <= Self.maxRadioStationsRawBytes {
+            data = try? Data(contentsOf: url)
+        } else {
+            data = nil
+        }
+        guard let data, Self.radioStations(from: data) != nil else { return false }
+        do {
+            try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: dest, options: .atomic)
+            plog("LibrarySnapshotSync: restored radio stations (\(data.count)B)")
+            return true
+        } catch {
+            plog("LibrarySnapshotSync: radio stations write failed — \(error)")
+            return false
+        }
+    }
+
+    static func restoreLyrics(from record: CKRecord, fm: FileManager) {
+        guard let gzField = record["lyricsGz"] as? Data,
+              let raw = gunzip(gzField, maxOutputBytes: maxLyricsBlobRawBytes) else { return }
+        writeLyrics(blob: raw, fm: fm)
+    }
+
+    /// Downloads and merges all device snapshots from CloudKit page-by-page for Apple TV.
+    func downloadTVPayload() async -> LANSyncPayload? {
+        guard let database else {
+            plog("TV snapshot download skipped: no CloudKit database")
+            return nil
+        }
+        do {
+            for _ in 0..<3 {
+                let record = try await database.record(for: recordID)
+                let manifest = LibrarySnapshotDeviceManifestPolicy.decode(
+                    record[LibrarySnapshotDeviceManifestPolicy.manifestFieldKey] as? Data
+                )
+                var libraries: [(entry: LibrarySnapshotDeviceEntry?, library: Data, lyricsGz: Data?, changeTag: String?)] = []
+                if manifest.isEmpty {
+                    guard let raw = try Self.libraryData(from: record) else {
+                        plog("TV snapshot download: singleton record has no readable library")
+                        return nil
+                    }
+                    libraries.append((nil, raw, record["lyricsGz"] as? Data, nil))
+                } else {
+                    let ordered = LibrarySnapshotDeviceManifestPolicy.mergeOrder(manifest)
+                    let ids = ordered.map {
+                        CKRecord.ID(recordName: LibrarySnapshotDeviceManifestPolicy.recordName(forDevice: $0.deviceID))
+                    }
+                    let results = try await database.records(for: ids)
+                    for (entry, id) in zip(ordered, ids) {
+                        guard case .success(let deviceRecord)? = results[id] else {
+                            plog("LibrarySnapshotSync: device library record missing device=\(entry.deviceID.prefix(8))…")
+                            continue
+                        }
+                        guard let raw = try Self.libraryData(from: deviceRecord) else {
+                            plog("TV snapshot download: device library unreadable or over limit device=\(entry.deviceID.prefix(8))…")
+                            continue
+                        }
+                        libraries.append((entry, raw, deviceRecord["lyricsGz"] as? Data, deviceRecord.recordChangeTag))
+                    }
+                    guard !libraries.isEmpty else {
+                        plog("TV snapshot download: no readable device library (manifest=\(manifest.count))")
+                        return nil
+                    }
+                }
+                var rawLibrary = libraries[0].library
+                if libraries.count > 1 {
+                    let merged = try Self.mergingDeviceSnapshotsStreaming(
+                        libraries.map(\.library),
+                        byteLimit: Self.maxLibraryRawBytes,
+                        wholeCatalogSourceIDs: Self.wholeCatalogSourceIDs(
+                            in: sourcesSnapshotData(from: record, fm: .default)
+                        )
+                    )
+                    rawLibrary = merged.data
+                    if merged.skippedDeviceCount > 0 {
+                        plog("TV snapshot download: merged library over limit, skippedDevices=\(merged.skippedDeviceCount) limit=\(Self.maxLibraryRawBytes) bytes=\(rawLibrary.count) devices=\(libraries.count)")
+                    }
+                }
+                guard rawLibrary.count <= Self.maxLibraryRawBytes else {
+                    plog("TV snapshot download: merged library too large bytes=\(rawLibrary.count) limit=\(Self.maxLibraryRawBytes) devices=\(libraries.count)")
+                    return nil
+                }
+                guard Self.isValidSnapshotDataStreaming(rawLibrary) else {
+                    plog("TV snapshot download: merged library does not decode bytes=\(rawLibrary.count)")
+                    return nil
+                }
+                guard let sourceData = sourcesSnapshotData(from: record, fm: .default) else {
+                    plog("TV snapshot download: sources missing from snapshot record")
+                    return nil
+                }
+                guard let libraryGz = Self.gzip(rawLibrary),
+                      let sourcesGz = Self.gzip(sourceData) else {
+                    plog("TV snapshot download: gzip failed")
+                    return nil
+                }
+                let credentials = await downloadCredentials()
+                let latest = try await database.record(for: recordID)
+                guard latest.recordChangeTag == record.recordChangeTag else { continue }
+                var payload = LANSyncPayload(libraryGz: libraryGz, sourcesGz: sourcesGz,
+                                             credentials: credentials)
+                if let gz = record["radioStationsGz"] as? Data {
+                    payload.radioStationsGz = gz
+                } else if let url = (record["radioStations"] as? CKAsset)?.fileURL {
+                    guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                          size <= Self.maxRadioStationsRawBytes else {
+                        plog("TV snapshot download: radio stations asset missing or over limit")
+                        return nil
+                    }
+                    payload.radioStationsGz = Self.gzip(try Data(contentsOf: url))
+                }
+                payload.lyricsGz = Self.mergedLyricsGz(libraries.map(\.lyricsGz))
+                var deviceTags: [String: String?] = [:]
+                for item in libraries {
+                    if let entry = item.entry { deviceTags[entry.deviceID] = item.changeTag }
+                }
+                payload.cloudChangeTag = LibrarySnapshotDeviceManifestPolicy.compositeChangeTag(
+                    manifestRecordTag: record.recordChangeTag,
+                    deviceRecordTags: deviceTags
+                )
+                let recordModifiedAt = record["modifiedAt"] as? Date ?? record.modificationDate
+                payload.cloudModifiedAt = (libraries.compactMap { $0.entry?.modifiedAt } + [recordModifiedAt].compactMap { $0 }).max()
+                if libraries.count > 1 {
+                    plog("LibrarySnapshotSync: merged \(libraries.count) device libraries for Apple TV")
+                }
+                return payload
+            }
+        } catch {
+            plog("TV snapshot download failed: \(error.localizedDescription)")
+        }
+        return nil
+    }
+
+    private static func mergedLyricsGz(_ blobs: [Data?]) -> Data? {
+        let decoded: [[String: String]] = blobs.compactMap { gz in
+            guard let gz, let raw = gunzip(gz, maxOutputBytes: maxLyricsBlobRawBytes) else { return nil }
+            return try? JSONDecoder().decode([String: String].self, from: raw)
+        }
+        guard !decoded.isEmpty else { return nil }
+        if decoded.count == 1, let only = blobs.compactMap({ $0 }).first { return only }
+        let merged = LibrarySnapshotDeviceManifestPolicy.mergingLyricsBlobs(decoded)
+        guard let raw = try? JSONEncoder().encode(merged) else { return nil }
+        return gzip(raw)
+    }
+}

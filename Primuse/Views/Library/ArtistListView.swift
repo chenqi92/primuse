@@ -192,9 +192,8 @@ struct ArtistListView: View {
     /// 一个艺人都没有才给整页的空状态。资料库切到「专辑艺术家」后列表可能是空的
     /// （歌都没有专辑信息），那时页面照常显示，工具栏上还能切回来。
     private var hasNoArtists: Bool {
-        // U4b:模型不在内存里时数组是空的,看目录的计数(还没数出来时不算空)。
-        if suppliedArtists == nil, !library.isReady { return ArtistCatalogKey.libraryHasNoArtists(library) }
-        return browsesLibrary ? library.visibleArtists.isEmpty && library.visibleAlbumArtists.isEmpty : artists.isEmpty
+        if suppliedArtists == nil { return ArtistCatalogKey.libraryHasNoArtists(library) }
+        return artists.isEmpty
     }
 
     /// 列表空了而且不是搜索 / 只看喜欢造成的。
@@ -226,8 +225,7 @@ struct ArtistListView: View {
     private func batchFillArtists() -> [Artist] {
         #if os(iOS)
         if let key = iosCatalogKey {
-            // 和内存路径同一份艺人(「全部艺术家」),按同样的名字条件筛。
-            let all = library.browsableArtists(.allArtists)
+            let all = library.catalogArtists()
             return key.search.isEmpty ? all : all.filter { $0.name.localizedCaseInsensitiveContains(key.search) }
         }
         #endif
@@ -260,7 +258,7 @@ struct ArtistListView: View {
         LibraryCollectionMenuItems(
             isLiked: favorites.isLiked(artist),
             toggleLike: { favorites.toggle(artistNamed: artist.name) },
-            songs: { library.songs(forArtist: artist.id) },
+            songs: { library.artistSongs(artist.id) },
             player: player,
             recentItem: .init(kind: .artist, entityID: artist.id)
         )
@@ -280,22 +278,13 @@ struct ArtistListView: View {
             macBody
                 .onReceive(NotificationCenter.default.publisher(for: .primuseDetailOpenArtist)) { note in
                     guard let artist = note.object as? Artist else { return }
-                    if library.isReady, !artists.contains(where: { $0.id == artist.id }) {
-                        // 只在合辑、feat. 里出现的人不在「专辑艺术家」里，反过来「群星」只在那里:
-                        // 换到列着他的那一种再选中。
-                        guard browsesLibrary else { return }
-                        let other: ArtistBrowseMode = browseMode == .allArtists ? .albumArtists : .allArtists
-                        guard library.browsableArtists(other).contains(where: { $0.id == artist.id }) else { return }
-                        browseModeRaw = other.rawValue
-                    }
                     searchText = ""
                     selectedArtistID = artist.id
                     selectedCatalogArtist = artist
                 }
                 .task(id: macCatalogKey) { updateCatalogArtistList() }
-                .songModelPage(needsArrays: suppliedArtists == nil && macCatalogKey == nil)
                 .libraryInsightBatchFill(kind: .artist, request: $requestsIntroFill) {
-                    filteredArtists.map(LibraryInsightBatchItem.artist)
+                    library.catalogArtists().map(LibraryInsightBatchItem.artist)
                 }
             #else
             iosBody
@@ -307,7 +296,6 @@ struct ArtistListView: View {
                     await prepareOrder(orderRequest)
                 }
                 .task(id: iosCatalogKey) { updateIOSCatalogArtists() }
-                .songModelPage(needsArrays: suppliedArtists == nil && iosCatalogKey == nil)
             #endif
         }
         .safeAreaInset(edge: .top, spacing: 0) {

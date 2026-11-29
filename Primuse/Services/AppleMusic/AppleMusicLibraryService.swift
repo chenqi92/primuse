@@ -207,6 +207,7 @@ extension AppleMusicLibraryService {
     private struct UserPlaylistMirror: Sendable {
         let id: String
         let name: String
+        // crash-pattern: allow song-id-collection-property track IDs of a single Apple Music user playlist mirror
         let songIDs: [String]
         let coverArtReference: String?
     }
@@ -236,7 +237,7 @@ extension AppleMusicLibraryService {
     /// 一轮读到的全部歌单, 先攒着, 跟资料库快照一起提交。
     private struct UserPlaylistSnapshot {
         var mirrors: [UserPlaylistMirror] = []
-        /// 只在歌单里、不在资料库里的曲目, 每首一行 (已按 id 去重)。
+        // crash-pattern: allow library-array-property deduplicated playlist-only tracks from synced Apple Music playlists
         var playlistOnlySongs: [PrimuseKit.Song] = []
         /// 这次读不到、要原样保留的已有镜像。
         var retainedMirrorIDs: Set<String> = []
@@ -1405,27 +1406,25 @@ extension AppleMusicLibraryService {
         return library.song(id: canonicalID) ?? song
     }
 
-    /// 曲库里 Apple Music 各行的身份索引。播放镜像每 0.5s 问一次正在放的歌，
-    /// 曲库外的目录歌每次都落到上面的兜底；每次现建要把整库标题、艺人、专辑
-    /// 规范化一遍(6000 首约 20ms、两万首约 75ms)，收起播放页后滑列表就隔半秒
-    /// 顿一下。曲库没换代就沿用；别的源扫描也会让曲库换代，Apple Music 这些行
-    /// 没变时只比一遍身份，不重新规范化。
+    /// 曲库里 Apple Music 各行的身份索引:按曲库代数缓存,从曲库目录流式读取该源曲目身份。
     private func librarySongIdentityIndex() -> AppleMusicTrackIdentityIndex {
         let generation = library.songMutationGenerationForMaintenance
         if let cached = librarySongIdentityCache, cached.generation == generation {
             return cached.index
         }
-        // 歌曲模型不在内存里时 `library.songs` 是空的:沿用上一次建好的索引(曲库里 Apple Music 的行只在同步时变,
-        // 同步会把模型装回来),不拿空数组重建,也不把空索引记成这一代的答案。
-        guard library.isReady else {
+        guard let catalog = library.authoritativeCatalogLookup?.catalog
+                ?? library.lookupOutsideTheModel?.catalog
+                ?? library.catalogHost?.mirror.caughtUpCatalog else {
             return librarySongIdentityCache?.index ?? AppleMusicTrackIdentityIndex([])
         }
-        let songs = library.songs
         var identities: [AppleMusicTrackIdentity] = []
-        songs.withUnsafeBufferPointer { buffer in
-            for index in buffer.indices where buffer[index].sourceID == Self.systemSourceID {
-                identities.append(Self.trackIdentity(buffer[index]))
+        do {
+            try catalog.forEachSong(.source(Self.systemSourceID)) { _, song in
+                identities.append(Self.trackIdentity(song))
+                return true
             }
+        } catch {
+            return librarySongIdentityCache?.index ?? AppleMusicTrackIdentityIndex([])
         }
         let index = librarySongIdentityCache.flatMap {
             $0.identities == identities ? $0.index : nil

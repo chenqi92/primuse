@@ -19,7 +19,7 @@ struct TagEditorView: View {
     let song: Song
     /// 批量整理时的上下文：调用方给一串待整理的歌，编辑器底部就能直接翻页。
     /// 只传单首(默认)时底部翻页条自动隐藏。
-    var queue: [Song] = []
+    var queue: [Song] = [] // crash-pattern: allow library-array-property bounded sibling or selected songs in TagEditor navigation queue
     /// 注意参数顺序：onSave 必须排在 onNavigate 前面 —— 既有调用点都用尾随闭包
     /// 传 onSave，Swift 的前向扫描会把尾随闭包绑给第一个函数型参数。
     var onSave: ((Song) -> Void)? = nil
@@ -560,8 +560,13 @@ struct TagEditorView: View {
         if directory.isEmpty {
             siblings = [fileNameDisplay]
         } else {
-            let names = library.visibleSongs.lazy
-                .filter { $0.sourceID == song.sourceID }
+            let directorySongs = (try? library.catalogHost?.mirror.caughtUpCatalog?.directorySongs(
+                sourceID: song.sourceID,
+                directory: AlbumArtistInferencePolicy.directory(ofPath: locationSong.filePath),
+                scope: .visible,
+                limit: 60
+            )) ?? nil
+            let names = (directorySongs ?? []).lazy
                 .compactMap { Self.filenamePath(for: $0, sourceType: sourceType) }
                 .filter { ($0 as NSString).deletingLastPathComponent == directory }
                 .prefix(60)
@@ -570,8 +575,6 @@ struct TagEditorView: View {
         }
         cachedSiblingNames = siblings
 
-        // 艺术家候选按可信度排：文件名拆出来的 → 同目录里反复出现的 →
-        // 同专辑已填好的。用已有写法兜底能避免同一个人被写成好几种。
         var artists: [String] = []
         var seenArtists = Set<String>()
         func appendArtist(_ value: String?) {
@@ -586,29 +589,17 @@ struct TagEditorView: View {
             appendArtist(neighbour)
         }
         if let albumID = song.albumID, !albumID.isEmpty {
-            let albumArtist = library.visibleSongs.first {
-                $0.albumID == albumID && $0.artistName?.isEmpty == false
+            let albumArtist = library.albumSongs(albumID).first {
+                $0.artistName?.isEmpty == false
             }?.artistName
             appendArtist(albumArtist)
         }
         cachedArtistChips = Array(artists.prefix(5))
 
-        // 流派候选取库里已用过的，按使用频次排。
-        var counts: [String: Int] = [:]
-        var displayByKey: [String: String] = [:]
-        // 一首歌可以有好几个流派(分号隔开),候选按单个流派算。
-        for entry in library.visibleSongs {
-            guard let value = entry.genre, !value.isEmpty else { continue }
-            for name in GenreTagValues.browseNames(in: value, format: entry.fileFormat) {
-                let key = name.lowercased()
-                counts[key, default: 0] += 1
-                if displayByKey[key] == nil { displayByKey[key] = name }
-            }
-        }
-        cachedGenreChips = counts
-            .sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+        cachedGenreChips = library.catalogGenres()
+            .sorted { $0.songCount == $1.songCount ? $0.name.lowercased() < $1.name.lowercased() : $0.songCount > $1.songCount }
             .prefix(12)
-            .compactMap { displayByKey[$0.key] }
+            .map(\.name)
     }
 
     private func applyFilenameSplit() {

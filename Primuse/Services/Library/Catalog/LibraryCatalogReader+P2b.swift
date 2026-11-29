@@ -267,15 +267,10 @@ extension LibraryCatalogReader {
 
 /// `PlaybackSurfaceCountsModel.counts(for:)` 的结果。
 struct PlaybackSurfaceCatalogCounts: Sendable, Equatable {
-    /// `visibleSongs.count`
-    var visibleSongs = 0
-    /// `musicSongs.count`
+    var visibleSongCount = 0
     var music = 0
-    /// `visibleSongs.contains(where: \.isPlayable)`
     var hasPlayableVisibleSong = false
-    /// `visibleAlbums.count`
     var albums = 0
-    /// `visibleArtists.count`
     var artists = 0
 }
 
@@ -289,7 +284,7 @@ enum PlaybackSurfaceCountsModel {
     static func counts(for library: MusicLibrary) -> PlaybackSurfaceCatalogCounts? {
         guard let snapshot = LibraryCountsModel.shared(for: library)?.readableCounts else { return nil }
         return PlaybackSurfaceCatalogCounts(
-            visibleSongs: snapshot.visibleSongCount,
+            visibleSongCount: snapshot.visibleSongCount,
             music: snapshot.musicCount,
             hasPlayableVisibleSong: snapshot.hasPlayableVisibleSong,
             albums: snapshot.albumCount,

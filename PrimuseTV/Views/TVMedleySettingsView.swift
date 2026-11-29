@@ -64,6 +64,7 @@ struct TVMedleySettingsView: View {
 
 struct TVMedleyButton: View {
     @Environment(TVStore.self) private var store
+    // crash-pattern: allow song-id-collection-property 单张专辑/歌单/流派详情页触发串烧的有界 ID
     let songIDs: [String]
     var onStarted: () -> Void = {}
     @State private var pendingIDs: [String]?

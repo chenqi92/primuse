@@ -55,13 +55,13 @@ struct HomeHighlightsBase {
         let replacementToken: UUID
         let collectionRevision: Int
         let musicSongsRevision: UInt64
-        let visibleSongs: MusicLibrary.VisibleSongsVersion
-        let albumCount: Int
+        let songsVersion: MusicLibrary.VisibleSongsVersion
+        let catalogRevision: UInt64
         let includesExternalAlbums: Bool
     }
 
     let key: LibraryKey
-    let latestAdded: [Song]
+    let latestAdded: [Song] // crash-pattern: allow library-array-property bounded top 60 recently added songs cached for Home highlights
     let albumTiles: [HomeView.HomeAlbumTile]
 }
 
@@ -152,14 +152,18 @@ private struct RecentlyAddedAlbumsView: View {
             } label: { Image(systemName: "line.3.horizontal.decrease") }
             .accessibilityLabel(Text("home_show_preview_albums"))
         }
-        .task(id: "\(library.searchRevision)-\(showsExternalAlbums)") {
-            let visibleSongs = library.visibleSongs
-            let visibleAlbums = library.visibleAlbums
+        .task(id: "\(library.catalogHost?.revisions.everything ?? 0)-\(library.searchRevision)-\(showsExternalAlbums)") {
             let includesExternal = showsExternalAlbums
-            let sorted = await Task.detached(priority: .utility) {
-                RecentlyAddedAlbumPolicy.sorted(albums: visibleAlbums, songs: visibleSongs,
-                                                includingExternalSongs: includesExternal)
-            }.value
+            guard let reader = PlaybackCatalogAccess.reader(for: library) else {
+                isPrepared = true
+                return
+            }
+            let sorted: [Album] = (try? await reader.read { catalog -> [Album] in
+                let keys = try catalog.recentlyAddedAlbumBrowseKeys(
+                    scope: .visible, includingExternalSongs: includesExternal
+                ).keys
+                return try catalog.albums(keys: keys.prefix(LibraryScale.maxMaterializedRows), visibleCounts: true)
+            }) ?? []
             guard !Task.isCancelled else { return }
             albums = sorted
             isPrepared = true
@@ -191,16 +195,16 @@ struct PersistedHomeSnapshot: Codable, Sendable {
     let visibleSongCount: Int
     let visibleAlbumCount: Int
     let visibleArtistCount: Int
-    let recentSongIDs: [String]
+    let recentSongIDs: [String] // crash-pattern: allow song-id-collection-property bounded top 30 recently played song IDs persisted for Home cold start
     /// 顶部封面轮播留给下次打开的那一组,按 `heroSeed` 挑的;下次打开沿用这个种子,
     /// 首帧与后台重算是同一组(`HomeHeroCarouselSeeds`)。旧快照没有种子。
-    let heroSongIDs: [String]
+    let heroSongIDs: [String] // crash-pattern: allow song-id-collection-property bounded Home hero carousel song IDs (up to 15) persisted for cold start
     let recentlyAddedAlbums: [PersistedHomeAlbumTile]
     let recommendations: [PersistedHomeRecommendation]
     var heroSeed: UInt64? = nil
     var showsExternalAlbums: Bool? = nil
     /// 「最近添加的歌曲」那几首,最新的在前。旧快照没有这一项。
-    var recentlyAddedSongIDs: [String]? = nil
+    var recentlyAddedSongIDs: [String]? = nil // crash-pattern: allow song-id-collection-property bounded top 60 recently added song IDs persisted for Home cold start
 }
 
 actor HomeInitialSnapshotCacheStore {
@@ -2443,7 +2447,7 @@ struct HomeView: View {
         let visibleSongCount: Int?
         let visibleAlbumCount: Int?
         let visibleArtistCount: Int?
-        let recentSongIDs: [String]
+        let recentSongIDs: [String] // crash-pattern: allow song-id-collection-property bounded top 15 recent song IDs in Home refresh signature
         let dayStamp: Int
         let localeIdentifier: String
         let timeZoneIdentifier: String
@@ -2496,10 +2500,10 @@ struct HomeView: View {
         var hasContent = false
         var statsGlimpse: PlayHistoryStore.Summary?
         var forYouResults: [MusicDiscoveryResult] = []
-        var recentSongs: [Song] = []
-        var heroCoverSongs: [Song] = []
+        var recentSongs: [Song] = [] // crash-pattern: allow library-array-property bounded top 30 recently played songs on Home
+        var heroCoverSongs: [Song] = [] // crash-pattern: allow library-array-property bounded up to 15 Home hero carousel songs
         var recentlyAddedAlbums: [HomeAlbumTile] = []
-        var recentlyAddedSongs: [Song] = []
+        var recentlyAddedSongs: [Song] = [] // crash-pattern: allow library-array-property bounded top 60 recently added songs on Home
         var topArtists: [Artist] = []
         var topArtistsHasHistory = false
         var playlists: [HomePlaylistTile] = []
@@ -2508,10 +2512,10 @@ struct HomeView: View {
     }
 
     struct InitialHomeSnapshotPayload: Sendable {
-        let heroCoverSongs: [Song]
+        let heroCoverSongs: [Song] // crash-pattern: allow library-array-property bounded up to 15 rehydrated Home hero carousel songs
         let recentlyAddedAlbums: [HomeAlbumTile]
         let forYouResults: [MusicDiscoveryResult]
-        var recentlyAddedSongs: [Song] = []
+        var recentlyAddedSongs: [Song] = [] // crash-pattern: allow library-array-property bounded top 60 rehydrated recently added songs
     }
 
     private var homeSectionOrder: [HomeSectionKind] {
@@ -3711,7 +3715,7 @@ struct HomeView: View {
     @ViewBuilder
     private func libraryPageWhenReady<Content: View>(@ViewBuilder _ content: @escaping () -> Content) -> some View {
         #if os(iOS)
-        LibraryReadyContent(content: content)
+        LibraryReadyContent(readiness: .catalog, content: content)
         #else
         content()
         #endif
@@ -3740,9 +3744,6 @@ struct HomeView: View {
             await prepareStartupHomeSnapshot(persistedSnapshot)
             return
         }
-        // 6c: 模型放掉了:不读整库数组,顶部封面、最近添加、最近播放改从曲库目录算,推荐沿用存下的那一份。
-        let released = !library.isReady
-        let visibleSongs = released ? [] : library.visibleSongs
         let payload = Self.rehydrateInitialHomePayload(
             persistedSnapshot,
             showsExternalAlbums: showsExternalAlbums,
@@ -3751,8 +3752,7 @@ struct HomeView: View {
         )
         let snapshot = makeHomeSnapshot(
             forYouResults: showForYou ? (payload?.forYouResults ?? []) : [],
-            heroCoverSongs: payload?.heroCoverSongs
-                ?? (released ? [] : Self.provisionalHeroCoverSongs(from: library.musicSongs)),
+            heroCoverSongs: payload?.heroCoverSongs ?? [],
             recentlyAddedAlbums: payload?.recentlyAddedAlbums ?? [],
             recentlyAddedSongs: payload?.recentlyAddedSongs ?? []
         )
@@ -3761,18 +3761,12 @@ struct HomeView: View {
         await Task.yield()
         guard !Task.isCancelled else { return }
         scheduleLibraryHighlightsRefresh(
-            songs: visibleSongs,
-            musicSongs: released ? [] : library.musicSongs,
-            albums: released ? [] : library.visibleAlbums,
-            recentSongs: released ? snapshot.recentSongs : library.recentlyPlayedSongs(limit: 30),
+            recentSongs: snapshot.recentSongs,
             playedAlbumKeys: recentlyPlayedAlbumKeys(),
-            signature: signature,
-            readsTheCatalogOnly: released
+            signature: signature
         )
         if showForYou {
-            // 模型放掉了:推荐在曲库目录建的特征表上算(R1,`input` 为 nil),答不了时沿用存下的那一份。
-            scheduleRecommendationRefresh(input: released ? nil : MusicDiscoveryEngine.recommendationSnapshot(in: library),
-                                          signature: signature)
+            scheduleRecommendationRefresh(input: nil, signature: signature)
         }
         if homeSnapshotSignature != signature {
             scheduleDebouncedHomeRefresh()
@@ -4295,15 +4289,6 @@ struct HomeView: View {
         let retainedRecentlyAddedSongs = model.snapshot.recentlyAddedSongs.filter {
             library.unobservedVisibleSong(id: $0.id) != nil
         }
-        // 推荐要整份音乐的特征:模型不在内存里时在曲库目录建的特征表上算(R1),目录答不了时沿用手上的(15c 的 Q1)。
-        let recommendationInput = showForYou && !released
-            ? MusicDiscoveryEngine.recommendationSnapshot(in: library)
-            : nil
-        // Array copies are copy-on-write and therefore cheap on the main actor.
-        // The detached worker below is the only place that traverses them.
-        let visibleSongs = released ? [] : library.visibleSongs
-        let visibleAlbums = released ? [] : library.visibleAlbums
-
         let startedAt = Date()
         let snapshot = makeHomeSnapshot(
             forYouResults: retainedRecommendations,
@@ -4320,17 +4305,13 @@ struct HomeView: View {
         tintProvider.prepare(Array(snapshot.recentSongs.prefix(15)))
 
         scheduleLibraryHighlightsRefresh(
-            songs: visibleSongs,
-            musicSongs: released ? [] : library.musicSongs,
-            albums: visibleAlbums,
-            recentSongs: released ? snapshot.recentSongs : library.recentlyPlayedSongs(limit: 30),
+            recentSongs: snapshot.recentSongs,
             playedAlbumKeys: recentlyPlayedAlbumKeys(),
-            signature: signature,
-            readsTheCatalogOnly: released
+            signature: signature
         )
 
         if showForYou {
-            scheduleRecommendationRefresh(input: recommendationInput, signature: signature)
+            scheduleRecommendationRefresh(input: nil, signature: signature)
         } else {
             refreshCoordinator.recommendationTask?.cancel()
             refreshCoordinator.recommendationTask = nil
@@ -4354,18 +4335,10 @@ struct HomeView: View {
         #endif
     }
 
-    /// Hero 封面和最近专辑都需要遍历整库；它们与推荐一样不应该参与
-    /// Tab 切换首帧。保留旧快照，后台算完后再一次性发布。
-    /// `musicSongs` 给顶部封面与「最近添加的歌」用 —— 有声内容不该出现在顶部封面里;
-    /// 最近添加的专辑仍按全部可见歌曲算。
     private func scheduleLibraryHighlightsRefresh(
-        songs: [Song],
-        musicSongs: [Song],
-        albums: [Album],
         recentSongs: [Song],
         playedAlbumKeys: Set<String>,
-        signature: HomeSnapshotSignature,
-        readsTheCatalogOnly: Bool = false
+        signature: HomeSnapshotSignature
     ) {
         guard showsMusicHomeSnapshot, isHomeVisible, isSceneActive, !playerCoversContent else { return }
         refreshCoordinator.libraryHighlightsTask?.cancel()
@@ -4375,82 +4348,45 @@ struct HomeView: View {
             replacementToken: library.songReplacementToken,
             collectionRevision: library.visibleSongCollectionRevision,
             musicSongsRevision: library.musicSongsRevision,
-            visibleSongs: library.visibleSongsVersion,
-            albumCount: albums.count,
+            songsVersion: library.visibleSongsVersion,
+            catalogRevision: library.catalogHost?.revisions.everything ?? 0,
             includesExternalAlbums: signature.showsExternalAlbums
         )
         let reusableBase = refreshCoordinator.highlightsBase.flatMap { $0.key == baseKey ? $0 : nil }
         let cachedLatestAdded = reusableBase?.latestAdded
         let cachedAlbumTiles = reusableBase?.albumTiles
-        // P2:目录可读时在目录上流式地算(结果相同、有界),读失败或目录不能读时照旧遍历内存里的整库数组。
-        let catalogReader = PlaybackCatalogAccess.reader(for: library)
+        guard let catalogReader = PlaybackCatalogAccess.reader(for: library) else { return }
         refreshCoordinator.libraryHighlightsTask = Task { @MainActor in
-            // 6c: 模型放掉了(`readsTheCatalogOnly`):最近播放按 id 从曲库目录取(S6),答不了就留着手上的。
-            let recentSongs = readsTheCatalogOnly
-                ? (await Self.recentMusicSongs(limit: 30, library: library) ?? recentSongs)
-                : recentSongs
+            let recentSongs = await Self.recentMusicSongs(limit: 30, library: library) ?? recentSongs
             guard !Task.isCancelled else { return }
             let worker = Task.detached(priority: .utility) { () -> ([Song], [HomeAlbumTile], TimeInterval, [Song], [String], [Song])? in
                 let startedAt = Date()
-                if let catalogReader {
-                    do {
-                        let highlights = try await Self.catalogLibraryHighlights(
-                            reader: catalogReader,
-                            cachedLatestAdded: cachedLatestAdded,
-                            cachedAlbumTiles: cachedAlbumTiles,
-                            recentSongs: recentSongs,
-                            playedAlbumKeys: playedAlbumKeys,
-                            seeds: heroSeeds,
-                            albumLimit: Self.recentlyAddedAlbumPoolLimit,
-                            includingExternalSongs: signature.showsExternalAlbums
-                        )
-                        let resolvedRecentSongs = recentSongs.isEmpty
-                            ? Array(highlights.latestAdded.prefix(30))
-                            : recentSongs
-                        return (
-                            highlights.heroCurrent,
-                            highlights.albumTiles,
-                            Date().timeIntervalSince(startedAt),
-                            resolvedRecentSongs,
-                            highlights.heroNext.map(\.id),
-                            highlights.latestAdded
-                        )
-                    } catch {
-                        plog("🏠 library highlights catalog read failed (\(error)); using the in-memory library")
-                    }
+                do {
+                    let highlights = try await Self.catalogLibraryHighlights(
+                        reader: catalogReader,
+                        cachedLatestAdded: cachedLatestAdded,
+                        cachedAlbumTiles: cachedAlbumTiles,
+                        recentSongs: recentSongs,
+                        playedAlbumKeys: playedAlbumKeys,
+                        seeds: heroSeeds,
+                        albumLimit: Self.recentlyAddedAlbumPoolLimit,
+                        includingExternalSongs: signature.showsExternalAlbums
+                    )
+                    let resolvedRecentSongs = recentSongs.isEmpty
+                        ? Array(highlights.latestAdded.prefix(30))
+                        : recentSongs
+                    return (
+                        highlights.heroCurrent,
+                        highlights.albumTiles,
+                        Date().timeIntervalSince(startedAt),
+                        resolvedRecentSongs,
+                        highlights.heroNext.map(\.id),
+                        highlights.latestAdded
+                    )
+                } catch {
+                    plog("🏠 library highlights catalog read failed (\(error))")
+                    return nil
                 }
-                // 模型不在内存里时手上没有整库数组:目录读不了就不算,留着上一次的(不发一份空的)。
-                if readsTheCatalogOnly { return nil }
-                // 两处都只要最近加入的头几十首: 有界选择一次, 不为它把整库复制、
-                // 排序两遍(百万首各要几百 MB)。与 `sorted(by:).prefix` 结果相同。
-                let latestAdded = cachedLatestAdded
-                    ?? CarPlayListSelection.firstSorted(musicSongs.indices, limit: 60) {
-                        musicSongs[$0].dateAdded > musicSongs[$1].dateAdded
-                    }.map { musicSongs[$0] }
-                let heroCovers = Self.makeHeroCoverSongs(
-                    musicSongs: musicSongs,
-                    latestAdded: latestAdded,
-                    recentSongs: recentSongs,
-                    playedAlbumKeys: playedAlbumKeys,
-                    seeds: heroSeeds
-                )
-                let albumTiles = cachedAlbumTiles ?? Self.makeRecentlyAddedAlbumTiles(
-                    songs: songs,
-                    albums: albums,
-                    limit: Self.recentlyAddedAlbumPoolLimit,
-                    includingExternalSongs: signature.showsExternalAlbums
-                )
-                let resolvedRecentSongs = recentSongs.isEmpty
-                    ? Array(latestAdded.prefix(30))
-                    : recentSongs
-                return (
-                    heroCovers.current,
-                    albumTiles,
-                    Date().timeIntervalSince(startedAt),
-                    resolvedRecentSongs,
-                    heroCovers.next.map(\.id),
-                    latestAdded
-                )
             }
             let computed = await withTaskCancellationHandler {
                 await worker.value
@@ -4463,8 +4399,6 @@ struct HomeView: View {
                 key: baseKey, latestAdded: payload.5, albumTiles: payload.1
             )
             guard homeSnapshotSignature == signature else { return }
-            // 首页正文都读同一个 snapshot，写一次整页重新描述。冷启动时先画的是上次
-            // 存下的样子，后台算完多半一模一样，这时不写，免得刚开始滚动就整页重算。
             let recentlyAddedSongs = Array(payload.5.lazy.filter(\.isPlayable).prefix(Self.recentlyAddedSongPoolLimit))
             if model.snapshot.heroCoverSongs != payload.0
                 || model.snapshot.recentlyAddedAlbums != payload.1
@@ -4486,7 +4420,7 @@ struct HomeView: View {
                 plog(String(
                     format: "🏠 library highlights background %.0fms songs=%d",
                     payload.2 * 1000,
-                    songs.count
+                    signature.visibleSongCount ?? -1
                 ))
             }
             #endif
@@ -4566,9 +4500,10 @@ struct HomeView: View {
         let heroFinishedAt = Date()
         let albumsFinishedAt = Date()
         // 曲库目录可读时常听艺人在后台从目录取(算好后换上),这一份先沿用上次的。
-        let topArtistsReader = PlaybackCatalogAccess.reader(for: library)
-        let topArtists = topArtistsReader == nil ? topArtistsForHome(history: topArtistHistory) : model.snapshot.topArtists
-        if let topArtistsReader { refreshTopArtistsFromCatalog(reader: topArtistsReader, history: topArtistHistory) }
+        let topArtists = model.snapshot.topArtists
+        if let topArtistsReader = PlaybackCatalogAccess.reader(for: library) {
+            refreshTopArtistsFromCatalog(reader: topArtistsReader, history: topArtistHistory)
+        }
         let artistsFinishedAt = Date()
         let quickItems = makeHomeQuickItems(allPlaylists: allPlaylists)
         let quickFinishedAt = Date()
@@ -5067,7 +5002,7 @@ struct HomeView: View {
     /// `latestAdded`: 按加入时间从新到旧的前 60 首。`playedAlbumKeys`: 近 30 天放过的专辑,
     /// 「好久没听」那一组跳过它们。
     nonisolated static func makeHeroCoverSongs(
-        musicSongs: [Song],
+        musicCandidates: [Song],
         latestAdded: [Song],
         recentSongs: [Song],
         playedAlbumKeys: Set<String>,
@@ -5085,7 +5020,7 @@ struct HomeView: View {
             HomeHeroCarouselSelection.RediscoveryPool(seed: $0, playedAlbumKeys: playedAlbumKeys)
         }
         var byID: [String: Song] = [:]
-        for (offset, song) in musicSongs.enumerated() {
+        for (offset, song) in musicCandidates.enumerated() {
             if offset & 0x1FFF == 0, Task.isCancelled { return ([], []) }
             guard let key = heroAlbumKey(song) else { continue }
             for index in pools.indices {
@@ -5810,9 +5745,7 @@ struct HomeView: View {
                 guard model.snapshot.topArtists != artists else { return }
                 model.snapshot.topArtists = artists
             } catch {
-                plog("🏠 top artists catalog read failed (\(error)); using the in-memory library")
-                let artists = topArtistsForHome(history: history)
-                if model.snapshot.topArtists != artists { model.snapshot.topArtists = artists }
+                plog("🏠 top artists catalog read failed (\(error))")
             }
         }
     }
@@ -5857,33 +5790,6 @@ struct HomeView: View {
             return result
         }
     }
-
-    private func topArtistsForHome(history: [PlayHistoryStore.RankedItem]) -> [Artist] {
-        // 6c: 目录读不了而模型也不在内存里:留着上一次的,不拿空数组排一份空的。
-        guard library.isReady else { return model.snapshot.topArtists }
-        guard !history.isEmpty else {
-            return Array(library.visibleArtists.prefix(Self.topArtistPoolLimit))
-        }
-        let byName = Dictionary(library.visibleArtists.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
-        var result: [Artist] = []
-        var seen = Set<String>()
-        for item in history {
-            if let a = byName[item.title], !seen.contains(a.id) {
-                result.append(a)
-                seen.insert(a.id)
-            }
-        }
-        if result.count < Self.topArtistPoolLimit {
-            for a in library.visibleArtists where !seen.contains(a.id) {
-                result.append(a)
-                seen.insert(a.id)
-                if result.count >= Self.topArtistPoolLimit { break }
-            }
-        }
-        return result
-    }
-
-
 
     // MARK: - Empty
 
@@ -5958,21 +5864,11 @@ struct HomeView: View {
             }
             player.shuffleEnabled = false
             SiriMediaInteractionDonor.donate(song: song)
-            // 目录可读时整库那一段在目录里拼(同一张列表),否则照旧从内存模型拼。
             let request = CatalogLibraryQueueRequest(
                 leadingIDs: leading, startIndex: startIndex, kinds: [.music], excludedIDs: existingIDs
             )
             Task {
-                if await player.playLibraryFromCatalog(request) { return }
-                // 目录拼不出来时照旧从整份音乐拼;模型不在内存里时先占用装回来(6c)。
-                let music = await library.withSongModel(.legacyPage) { library.musicSongs }
-                var ids = leading
-                ids.reserveCapacity(leading.count + music.count)
-                for candidate in music where !existingIDs.contains(candidate.id) {
-                    ids.append(candidate.id)
-                }
-                plog("🏠 setQueue: \(ids.count) songs, startIndex=\(startIndex)")
-                await player.play(queueIDs: ids, startingAt: startIndex)
+                _ = await player.playLibraryFromCatalog(request)
             }
             return
         }
@@ -6010,17 +5906,10 @@ struct HomeView: View {
             leadingIDs: [song.id], order: .shuffledAfterStart, kinds: [.music], excludedIDs: library.dislikedSongIDs
         )
         Task {
-            let handled = await player.playLibraryFromCatalog(request) {
+            _ = await player.playLibraryFromCatalog(request) {
                 player.shuffleEnabled = false
                 SiriMediaInteractionDonor.donate(song: song)
             }
-            guard !handled else { return }
-            // 目录拼不出来时照旧从整份音乐拼;模型不在内存里时先占用装回来(6c)。
-            let ids = await library.withSongModel(.legacyPage) { library.musicSongIDsExcludingDisliked }
-            guard !ids.isEmpty else { return }
-            player.shuffleEnabled = false
-            SiriMediaInteractionDonor.donate(song: song)
-            await player.play(queueIDs: [song.id] + ids, startingAt: 0, order: .shuffledAfterStart)
         }
     }
 
@@ -6030,23 +5919,10 @@ struct HomeView: View {
                 sourceIDs: startupSourceIDs, currentSourceIDs: { startupSourceIDs })
             return
         }
-        // Skip cloud songs that haven't been backfilled yet — they have no
-        // duration / cover / metadata and would land in the queue with a
-        // blank progress bar. Once backfill catches up they become eligible.
-        // Only IDs leave the main actor's hands here: the whole library is
-        // filtered and shuffled off it, and only the first window is resolved.
-        // Disliked songs (#193) are left out of a whole-library play.
-        // 目录可读时 id 列表在目录里拼(同一张列表),否则照旧从内存模型拼。
         let order: LargeQueueRequestOrder = shuffled ? .shuffled : .asGiven
         let request = CatalogLibraryQueueRequest(order: order, kinds: [.music], excludedIDs: library.dislikedSongIDs)
         Task {
-            let handled = await player.playLibraryFromCatalog(request) { player.shuffleEnabled = false }
-            guard !handled else { return }
-            // 目录拼不出来时照旧从整份音乐拼;模型不在内存里时先占用装回来(6c)。
-            let ids = await library.withSongModel(.legacyPage) { library.musicSongIDsExcludingDisliked }
-            guard !ids.isEmpty else { return }
-            player.shuffleEnabled = false
-            await player.play(queueIDs: ids, order: order)
+            _ = await player.playLibraryFromCatalog(request) { player.shuffleEnabled = false }
         }
     }
 }
@@ -6091,9 +5967,9 @@ extension HomeView {
     /// `scheduleLibraryHighlightsRefresh` 在目录上算的那一份:最近加入的前 60 首、顶部封面两组、
     /// 最近添加的专辑卡。与内存路径同一套规则,结果有界;遍历是流式的,内存只占一批。
     struct CatalogLibraryHighlights: Sendable {
-        let latestAdded: [Song]
-        let heroCurrent: [Song]
-        let heroNext: [Song]
+        let latestAdded: [Song] // crash-pattern: allow library-array-property bounded top 60 recently added songs computed from catalog
+        let heroCurrent: [Song] // crash-pattern: allow library-array-property bounded up to 15 Home hero carousel songs computed from catalog
+        let heroNext: [Song] // crash-pattern: allow library-array-property bounded up to 15 next-session Home hero songs computed from catalog
         let albumTiles: [HomeAlbumTile]
     }
 

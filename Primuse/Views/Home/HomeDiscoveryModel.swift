@@ -43,6 +43,7 @@ struct HomeFolderPreview: Codable, Sendable, Equatable {
         let childNodeCount: Int
         let displayedChildCount: Int
         let sourceDisplayName: String?
+        // crash-pattern: allow song-id-collection-property bounded up to 4 cover song IDs per preview folder node
         let coverSongIDs: [String]
 
         var id: LibraryFolderNodeID? {
@@ -197,6 +198,7 @@ final class HomeDiscoveryModel {
 
     private(set) var index: LibraryFolderIndex?
     /// The audiobook chapters the index was built with; their folders read as on the shelf.
+    // crash-pattern: allow song-id-collection-property spoken-word song IDs snapshot used to classify audiobook folders
     private(set) var spokenWordSongIDs: Set<String> = []
     /// 首页文件夹卡片要重画：索引换了、封面换了、最近播放时间变了。
     private(set) var revision = 0
@@ -209,11 +211,13 @@ final class HomeDiscoveryModel {
     @ObservationIgnored private var previewSourceNames: [String: String] = [:]
     @ObservationIgnored private var previewChildCounts: [LibraryFolderNodeID: Int] = [:]
     /// 当前被某个文件夹拿来当封面的歌。回填改到它们才需要重画卡片。
+    // crash-pattern: allow song-id-collection-property bounded set of cover song IDs across visible folder cards
     @ObservationIgnored private var coverSongIDSet: Set<String> = []
     @ObservationIgnored private var publishedHistorySignature: HistorySignature?
     var nameRevision = 0
     /// 只存当封面的歌(每个文件夹至多 4 首)。整库的歌按需从资料库取, 不在这里再存
     /// 一份 —— 二十多万首的曲库光这张表就要常驻上百 MB。
+    // crash-pattern: allow library-array-property bounded up to 4 cover songs per folder card
     @ObservationIgnored private(set) var songsByID: [String: Song] = [:]
     @ObservationIgnored private(set) var folderCoverSongIDs: [LibraryFolderNodeID: [String]] = [:]
     @ObservationIgnored private(set) var lastPlayedByFolder: [LibraryFolderNodeID: Date] = [:]
@@ -650,11 +654,8 @@ struct HomeDiscoveryObserver: View {
         let spokenWordSongIDs = library.spokenWordSongIDs
         let sharesLibraryIndex = library.nonMusicSongIDs.isEmpty
         let reuseKey = folderIndexReuseKey(replacementToken: metadataToken, request: request)
-        // 6c U6b:歌曲模型不在内存里时不读整库数组:索引按目录建;卡片封面从曲库目录预挑(U3c,挑法同 `lookup`)。
-        let released = !library.isReady
-        let songs = released ? [] : library.visibleSongs
-        let lookup = released ? nil : library.visibleSongLookup()
-        let coverCatalog = released ? library.catalogHost?.mirror.readableCatalog : nil
+        guard let catalogReader = library.readableCatalogReader else { return }
+        let coverCatalog = library.catalogHost?.mirror.readableCatalog
         let pins = HomeFolderCoverPrewarm.Pins.current()
         let collectionSnapshot = library.appleMusicFolderSnapshot()
         let descriptors = request.sources
@@ -669,82 +670,17 @@ struct HomeDiscoveryObserver: View {
                 indexedRoots: source.type.isServerLibrary || source.type == .upnp
             )
         }
-        let catalogReader = library.readableCatalogReader
         let task = Task.detached(priority: .utility) {
             [descriptors, providers, spokenWordSongIDs, catalogReader] () async -> (LibraryFolderIndex, HomeFolderCoverPrewarm.Covers)? in
             guard !Task.isCancelled else { return nil }
-            // Apple Music 虚拟集合只看那个源的歌(库内顺序):模型不在内存里时从目录取;目录答不出来这一轮不发布。
-            guard let collectionSongs = released
-                ? await LibraryFolderCatalogSongs.appleMusicSongs(collectionSnapshot, scope: .visible, reader: catalogReader)
-                : songs else { return nil }
+            guard let collectionSongs = await LibraryFolderCatalogSongs.appleMusicSongs(
+                collectionSnapshot, scope: .visible, reader: catalogReader
+            ) else { return nil }
             let collections = collectionSnapshot.collections(availableSongs: collectionSongs)
-            if let catalogReader {
-                // 目录可读:按目录建,索引里每首歌只留行号。配置里没有的源由目录里出现的先后补描述。
-                var configured: [LibraryFolderSourceDescriptor] = []
-                for descriptor in descriptors {
-                    guard let provider = providers[descriptor.sourceID] else {
-                        configured.append(descriptor)
-                        continue
-                    }
-                    guard let attached = descriptor.attachingProviderHierarchy(
-                        syncIndex: provider.items,
-                        rootDisplayNames: provider.rootNames,
-                        usesIndexedRoots: provider.indexedRoots,
-                        isCancelled: { Task.isCancelled }
-                    ) else { return nil }
-                    configured.append(attached)
-                }
-                let virtualSourceIDs = Set(collections.filter { $0.kind == .librarySongs }.map(\.sourceID))
-                let memorySongs = virtualSourceIDs.isEmpty ? [] : collectionSongs.filter { virtualSourceIDs.contains($0.sourceID) }
-                do {
-                    let index = try await catalogReader.folderIndex { [configured] catalog, isCancelled in
-                        try LibraryFolderIndexBuilder.build(
-                            sources: configured,
-                            catalog: LibraryFolderCatalogInput(
-                                catalog: catalog, kinds: nil, ordersSpokenWordLikeShelf: !spokenWordSongIDs.isEmpty
-                            ),
-                            unlistedSource: { sourceID in
-                                LibraryFolderUnlistedSource.descriptor(
-                                    sourceID: sourceID, appleMusicName: appleMusicName, genericName: sourceName
-                                )
-                            },
-                            memorySongs: memorySongs,
-                            virtualCollections: collections,
-                            spokenWordSongIDs: spokenWordSongIDs,
-                            isCancelled: isCancelled
-                        )
-                    }
-                    guard !Task.isCancelled else { return nil }
-                    let prewarmed = HomeFolderCoverPrewarm.covers(
-                        for: index, lookup: lookup, catalog: coverCatalog, pins: pins
-                    ) { Task.isCancelled }
-                    return (index, prewarmed)
-                } catch is CancellationError {
-                    return nil
-                } catch {
-                    plog("⚠️ Home folder index from catalog failed, using memory: \(error)")
-                }
-            }
-            // 模型不在内存里时没有整库数组可建(目录读不了、读失败):这一轮不发布,等下一次请求。
-            if released { return nil }
-            var descriptors = descriptors
-            var known = Set(descriptors.map(\.sourceID))
-            for index in songs.indices {
-                if index.isMultiple(of: 256), Task.isCancelled { return nil }
-                let sourceID = songs[index].sourceID
-                if known.insert(sourceID).inserted {
-                    descriptors.append(LibraryFolderSourceDescriptor(
-                        sourceID: sourceID,
-                        displayName: sourceID == AppleMusicLibraryIdentity.sourceID ? appleMusicName : sourceName,
-                        scanRoots: [], pathSemantics: .opaque
-                    ))
-                }
-            }
-            // 和歌曲页同一套挂法：共用一份索引时两边建出来的必须一样。被取消就中途放弃，不再走完整个曲库。
-            var resolved: [LibraryFolderSourceDescriptor] = []
+            var configured: [LibraryFolderSourceDescriptor] = []
             for descriptor in descriptors {
                 guard let provider = providers[descriptor.sourceID] else {
-                    resolved.append(descriptor)
+                    configured.append(descriptor)
                     continue
                 }
                 guard let attached = descriptor.attachingProviderHierarchy(
@@ -753,18 +689,39 @@ struct HomeDiscoveryObserver: View {
                     usesIndexedRoots: provider.indexedRoots,
                     isCancelled: { Task.isCancelled }
                 ) else { return nil }
-                resolved.append(attached)
+                configured.append(attached)
             }
-            guard !Task.isCancelled else { return nil }
-            let index = LibraryFolderIndexBuilder.build(
-                sources: resolved,
-                songs: songs,
-                virtualCollections: collections,
-                spokenWordSongIDs: spokenWordSongIDs
-            )
-            guard !Task.isCancelled else { return nil }
-            let prewarmed = HomeFolderCoverPrewarm.covers(for: index, lookup: lookup, catalog: nil, pins: pins) { Task.isCancelled }
-            return (index, prewarmed)
+            let virtualSourceIDs = Set(collections.filter { $0.kind == .librarySongs }.map(\.sourceID))
+            let memorySongs = virtualSourceIDs.isEmpty ? [] : collectionSongs.filter { virtualSourceIDs.contains($0.sourceID) }
+            do {
+                let index = try await catalogReader.folderIndex { [configured] catalog, isCancelled in
+                    try LibraryFolderIndexBuilder.build(
+                        sources: configured,
+                        catalog: LibraryFolderCatalogInput(
+                            catalog: catalog, kinds: nil, ordersSpokenWordLikeShelf: !spokenWordSongIDs.isEmpty
+                        ),
+                        unlistedSource: { sourceID in
+                            LibraryFolderUnlistedSource.descriptor(
+                                sourceID: sourceID, appleMusicName: appleMusicName, genericName: sourceName
+                            )
+                        },
+                        memorySongs: memorySongs,
+                        virtualCollections: collections,
+                        spokenWordSongIDs: spokenWordSongIDs,
+                        isCancelled: isCancelled
+                    )
+                }
+                guard !Task.isCancelled else { return nil }
+                let prewarmed = HomeFolderCoverPrewarm.covers(
+                    for: index, lookup: nil, catalog: coverCatalog, pins: pins
+                ) { Task.isCancelled }
+                return (index, prewarmed)
+            } catch is CancellationError {
+                return nil
+            } catch {
+                plog("⚠️ Home folder index from catalog failed: \(error)")
+                return nil
+            }
         }
         let built = await withTaskCancellationHandler {
             await task.value
@@ -804,11 +761,10 @@ struct HomeDiscoveryObserver: View {
             sharesLibraryIndex: library.nonMusicSongIDs.isEmpty
         ) else { return false }
         pendingMetadataIDs.removeAll()
-        let lookup = library.isReady ? library.visibleSongLookup() : nil
-        let coverCatalog = library.isReady ? nil : library.catalogHost?.mirror.readableCatalog
+        let coverCatalog = library.catalogHost?.mirror.readableCatalog
         let pins = HomeFolderCoverPrewarm.Pins.current()
         let task = Task.detached(priority: .utility) {
-            HomeFolderCoverPrewarm.covers(for: cachedIndex, lookup: lookup, catalog: coverCatalog, pins: pins) { Task.isCancelled }
+            HomeFolderCoverPrewarm.covers(for: cachedIndex, lookup: nil, catalog: coverCatalog, pins: pins) { Task.isCancelled }
         }
         let prewarmed = await withTaskCancellationHandler {
             await task.value

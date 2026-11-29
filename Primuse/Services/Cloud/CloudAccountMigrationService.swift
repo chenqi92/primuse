@@ -222,29 +222,42 @@ enum CloudAccountMigrationService {
 
     /// 把挂在多余挂载上的歌改挂到 keeper 上(歌曲 id 不变,只换 `sourceID`),返回改挂了几首。
     /// nil:此刻答不了,什么都没改,调用方不能接着软删多余的挂载。
-    ///
-    /// 歌曲模型在内存里时当场拿占用、读整库数组,与以前相同(不让出主线程)。不在时先问跟上了的曲库目录
-    /// 这几个挂载上有没有歌(含停用源):一首都没有就不必装回模型;有、或者目录答不了,才拿 `.migration`
-    /// 占用把模型装回来再改。
     static func repointSongs(from redundantIDs: Set<String>, to keeperID: String, library: MusicLibrary) async -> Int? {
-        if !library.isReady, let reader = await library.catalogReaderCaughtUp(),
-           let counts = try? await reader.songCountsBySource(.everything),
-           !redundantIDs.contains(where: { (counts[$0] ?? 0) > 0 }) {
-            return 0
+        guard !redundantIDs.isEmpty else { return 0 }
+        await library.whenUsable()
+        guard let host = library.catalogHost else { return nil }
+        _ = await host.waitUntilAuthoritativeWritesCommitted()
+        guard host.pendingWrites.answersLikeMemory, let catalog = host.mirror.caughtUpCatalog else { return nil }
+        var totalRepointed = 0
+        for sourceID in redundantIDs.sorted() where sourceID != keeperID {
+            guard let rowids = try? catalog.rowList(.source(sourceID)).rowids else { return nil }
+            guard !rowids.isEmpty else { continue }
+            for start in stride(from: 0, to: rowids.count, by: 1_000) {
+                let slice = Array(rowids[start..<min(start + 1_000, rowids.count)])
+                let repointed: [Song]? = await Task.detached(priority: .utility) {
+                    guard let rows = try? catalog.songs(rowids: slice) else { return nil }
+                    return rows.filter { $0.sourceID == sourceID }.map { song in
+                        var copy = song
+                        copy.sourceID = keeperID
+                        return copy
+                    }
+                }.value
+                guard let repointed else { return nil }
+                guard !repointed.isEmpty else { continue }
+                library.addSongs(
+                    repointed,
+                    affectedSourceIDs: [sourceID, keeperID],
+                    notifyRemovals: false,
+                    pruneMissingSongs: false,
+                    indexMaintenance: .immediate
+                )
+                totalRepointed += repointed.count
+            }
         }
-        let hold = await library.holdSongModel(.migration)
-        defer { hold.end() }
-        // 占着模型再等一下进行中的删源(与以前的 `whenReady()` 一样),这时不会再引起装载。
-        await library.whenReady()
-        guard library.isReady else { return nil }
-        let affectedSongs = library.songs.filter { redundantIDs.contains($0.sourceID) }
-        guard !affectedSongs.isEmpty else { return 0 }
-        library.replaceSongs(affectedSongs.map { song -> Song in
-            var copy = song
-            copy.sourceID = keeperID
-            return copy
-        })
-        return affectedSongs.count
+        if totalRepointed > 0 {
+            _ = await host.waitUntilAuthoritativeWritesCommitted()
+        }
+        return totalRepointed
     }
 
     /// 多份挂载里留下哪一份。规则与收敛论证见 `CloudAccountMountKeeperPolicy`。

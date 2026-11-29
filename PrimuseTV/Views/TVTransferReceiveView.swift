@@ -264,7 +264,9 @@ private struct TVReceivedMusicView: View {
     @Environment(TVStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
-    private var songs: [Song] { store.library.songs.filter { $0.sourceID == TVLocalTransferSource.sourceID } }
+    private var songs: [Song] {
+        store.library.catalogScopedSongs(.source(TVLocalTransferSource.sourceID))
+    }
 
     var body: some View {
         // 这一行要过一遍整个曲库,同一次刷新里空判断和列表都要用,只算一次。

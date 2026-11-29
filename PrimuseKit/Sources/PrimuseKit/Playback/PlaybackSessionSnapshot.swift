@@ -1,13 +1,12 @@
 import Foundation
 import os
 
-/// Durable playback context used to reconstruct the queue after a process
-/// restart. Queue positions are stored instead of song IDs alone because the
-/// same song may intentionally appear more than once.
+/// Durable playback context used to reconstruct the bounded playback queue window after a process restart.
 public struct PlaybackSessionSnapshot: Codable, Equatable, Sendable {
     public static let currentVersion = 1
 
     public var version: Int
+    // crash-pattern: allow song-id-collection-property active playback queue window IDs bounded by QueueWindowPolicy.windowLimit
     public var queueSongIDs: [String]
     public var currentSongID: String
     public var currentIndex: Int
@@ -22,12 +21,11 @@ public struct PlaybackSessionSnapshot: Codable, Equatable, Sendable {
     public var isAtTrackEnd: Bool
     public var updatedAt: Date
     /// Token of the `QueueContinuation` that tops up this queue, if any.
-    /// Optional so older session files decode unchanged.
     public var queueContinuationToken: String?
     public var radioStation: RadioStation?
     public var radioStationOrderIDs: [String]?
-    /// Feed episodes are not library rows. Keep their metadata in the same
-    /// atomic write as the selected occurrence and position.
+    /// Feed episodes are not library rows; persisted alongside the active queue.
+    // crash-pattern: allow library-array-property active podcast episode queue (non-library RSS feed episodes)
     public var podcastQueue: [Song]?
     /// 「单曲播一遍」「逐首播放」。Optional so older session files decode unchanged.
     public var eachTrackStop: EachTrackStop?
@@ -166,10 +164,9 @@ public struct PlaybackSessionRestoreLifecycle: Equatable, Sendable {
     }
 }
 
-/// A validated, library-aware playback session. Missing queue items are
-/// removed while the current occurrence and the played/up-next shuffle split
-/// remain stable.
+/// A validated playback session restoration plan bounded to the active queue window.
 public struct PlaybackSessionRestorationPlan: Equatable, Sendable {
+    // crash-pattern: allow song-id-collection-property restored playback queue window IDs bounded by QueueWindowPolicy.windowLimit
     public var queueSongIDs: [String]
     public var currentIndex: Int
     public var currentTime: TimeInterval

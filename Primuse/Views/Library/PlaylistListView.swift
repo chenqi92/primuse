@@ -1408,14 +1408,14 @@ struct PlaylistListView: View {
         .disabled(isEmpty)
 
         Button {
-            player.appendToQueue(library.songs(forPlaylist: playlist.id).filteredPlayable())
+            player.appendToQueue(library.playlistSongs(playlist.id).filteredPlayable())
         } label: {
             Label("add_to_queue", systemImage: "text.line.last.and.arrowtriangle.forward")
         }
         .disabled(isEmpty)
 
         Button {
-            player.insertNextInQueue(library.songs(forPlaylist: playlist.id).filteredPlayable())
+            player.insertNextInQueue(library.playlistSongs(playlist.id).filteredPlayable())
         } label: {
             Label("up_next", systemImage: "text.line.first.and.arrowtriangle.forward")
         }
@@ -1426,7 +1426,7 @@ struct PlaylistListView: View {
                 showNoScraperSourceAlert = true
                 return
             }
-            scraperService.scrapeMissingMetadata(songs: library.songs(forPlaylist: playlist.id), in: library)
+            scraperService.scrapeMissingMetadata(songs: library.playlistSongs(playlist.id), in: library)
         } label: {
             Label("scrape_missing_metadata", systemImage: "wand.and.stars")
         }
@@ -1501,7 +1501,7 @@ struct PlaylistListView: View {
     }
 
     private func playPlaylist(_ playlist: Playlist, shuffled: Bool = false) {
-        let playable = library.songs(forPlaylist: playlist.id).filteredPlayable()
+        let playable = library.playlistSongs(playlist.id).filteredPlayable()
         let queue = shuffled ? player.shufflePlayOrder(playable) : playable
         guard !queue.isEmpty else { return }
         if shuffled { player.shuffleEnabled = true }

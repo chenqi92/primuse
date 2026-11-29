@@ -201,7 +201,7 @@ struct MacContentView: View {
         Group {
             // Stage 2: 资料库在主线程之外装载。可用之前不渲染任何读库的界面 —— 既不能闪 onboarding, 也不能闪
             // "空资料库"状态。可用而歌曲模型不在内存里时各页按自己的规则显示(`MacPageKind`, 6c 单元 4 U2b)。
-            if library.isUsable {
+            if library.isUsable || library.upgradeMigrationState.showsProgressUI {
                 mainContent
             } else {
                 LibraryPreparingView()
@@ -371,7 +371,6 @@ struct MacContentView: View {
                     onOpenListeningStats: openListeningStats,
                     onFocusSearch: focusSearchFromFullScreenPlayer
                 ))
-                .modifier(MacSongListPrewarm())
                 #if DEBUG
                 .task {
                     // `PRIMUSE_DEBUG_MAC_PANEL`: 锁屏的编译机上点不了标题栏, 由这里打开。
@@ -512,7 +511,7 @@ struct MacContentView: View {
         windowPresentations.task {
             restorePersistedRouteIfNeeded()
             MainWindowOpener.register(openWindow)
-            if !hasSeenOnboarding && sourcesStore.sources.isEmpty {
+            if library.isUsable && !hasSeenOnboarding && sourcesStore.sources.isEmpty {
                 hasSeenOnboarding = true
                 showInitialOnboarding = true
             }
@@ -985,10 +984,7 @@ struct MacContentView: View {
                 leadingIDs: [id], kinds: nil, excludedIDs: [id], requiresFirstLeadingSong: true
             )
             Task {
-                if await player.playLibraryFromCatalog(request, caller: "Spotlight") { return }
-                // 目录答不了时才读整库数组(歌曲模型放掉了先装回来)。
-                guard let ids = await MacLibraryArrayFallback.visibleQueueIDs(startingWith: id, in: library) else { return }
-                await player.play(queueIDs: ids, startingAt: 0, caller: "Spotlight")
+                _ = await player.playLibraryFromCatalog(request, caller: "Spotlight")
             }
         case .album(let id):
             guard let album = library.visibleAlbum(id: id) else { return }
@@ -1669,48 +1665,6 @@ private struct MacListeningStatsSheet: View {
         }
         .frame(minWidth: 760, idealWidth: 860, maxWidth: 1000, minHeight: 560, idealHeight: 860)
         .background(PMColor.bg)
-    }
-}
-
-/// 曲库变了之后, 在后台把「全部歌曲」按当前排序先排好放进缓存, 第一次点进去就不用现排。
-/// iPhone 在资料库首页做同样的事 (`LibraryView`), Mac 没有那一页。
-private struct MacSongListPrewarm: ViewModifier {
-    @Environment(MusicLibrary.self) private var library
-
-    func body(content: Content) -> some View {
-        content.task(id: "\(library.visibleSongCollectionRevision)-\(library.songReplacementToken)") {
-            let order = LibrarySongSortOrderPreference.load()
-            // 依赖来源索引或页面上现算的值时, 预热对不上缓存。
-            switch order.criterion {
-            case .fileName, .playCount, .source, .downloaded:
-                return
-            default:
-                break
-            }
-            do {
-                // 扫描时曲库一阵一阵地变, 等它停一下再排。
-                try await Task.sleep(for: .milliseconds(1500))
-            } catch {
-                return
-            }
-            // 目录可读、这种排序目录给得出时,歌曲页直接从目录按页取,用不上内存里的整库快照。
-            if library.readableCatalogReader != nil, SongListCatalogPolicy.supports(order) { return }
-            // 歌曲模型放掉了:没有整库数组可排(歌曲页要用时自己装回来),不为预热去装。
-            guard library.isReady else { return }
-            let version = SongListSnapshotVersion(
-                collectionRevision: library.visibleSongCollectionRevision,
-                replacementToken: library.songReplacementToken
-            )
-            // 和歌曲页同一份歌: 有声内容不在里面, 两边共用一个缓存键。
-            let songs = library.musicSongs
-            guard !songs.isEmpty, !Task.isCancelled else { return }
-            _ = await SongListSnapshotStore.shared.snapshot(
-                scopeKey: SongListSnapshotStore.libraryScopeKey,
-                version: version,
-                order: order,
-                songs: songs
-            )
-        }
     }
 }
 

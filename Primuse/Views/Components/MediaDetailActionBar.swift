@@ -1507,7 +1507,7 @@ private struct MacLibraryReviewCommentEditor: View {
             return library.playlist(id: id)?.name
                 ?? library.smartPlaylists.first(where: { $0.id == id })?.name
         case .genre:
-            return library.visibleGenres.first(where: { $0.id == id })?.name
+            return library.catalogGenres().first(where: { $0.id == id })?.name
         }
     }
 }

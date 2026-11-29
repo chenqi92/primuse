@@ -5,8 +5,10 @@ import PrimuseKit
 /// 专辑页用目录补全后的整张专辑。
 struct AppleMusicAlbumCompletion: Equatable {
     /// 按目录曲序排好的整张专辑;资料库里有的用资料库那一行。
+    // crash-pattern: allow library-array-property tracks belonging to a single Apple Music album
     let songs: [PrimuseKit.Song]
     /// 资料库里没有、只在目录里的那几首。
+    // crash-pattern: allow song-id-collection-property catalog-only track IDs of a single Apple Music album
     let catalogOnlySongIDs: Set<String>
 }
 

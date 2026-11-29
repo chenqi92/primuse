@@ -191,58 +191,15 @@ extension AudioPlayerService {
         }
         guard !orderedInput.isEmpty else { return .nothing }
 
-        if library.isReady {
-            return await prepareQueueMutationInMemory(
-                orderedInput: orderedInput, prefixLimit: prefixLimit, library: library
-            )
-        }
         if library.launchMayPublishWithoutTheSongModel, !library.isUsable {
-            _ = await library.whenUsable(timeout: SongModelArrayRead.defaultTimeout)
+            _ = await library.whenUsable(timeout: Self.queueRequestHoldTimeout)
         }
-        if !library.isReady,
-           library.songModelResidencyEnabled,
-           let fromCatalog = await prepareQueueMutationFromCatalog(
-               orderedInput: orderedInput, prefixLimit: prefixLimit, library: library
-           ) {
+        if let fromCatalog = await prepareQueueMutationFromCatalog(
+            orderedInput: orderedInput, prefixLimit: prefixLimit, library: library
+        ) {
             return fromCatalog
         }
-        if library.isReady {
-            return await prepareQueueMutationInMemory(
-                orderedInput: orderedInput, prefixLimit: prefixLimit, library: library
-            )
-        }
-        guard let hold = await SongModelArrayRead.hold(library, timeout: Self.queueRequestHoldTimeout) else {
-            return .cannotAnswer
-        }
-        defer { hold.end() }
-        return await prepareQueueMutationInMemory(
-            orderedInput: orderedInput, prefixLimit: prefixLimit, library: library
-        )
-    }
-
-    private func prepareQueueMutationInMemory(
-        orderedInput: [String],
-        prefixLimit: Int,
-        library: MusicLibrary
-    ) async -> QueueMutationPreparation {
-        // crash-pattern: allow legacy-library-api 模型在内存里(或刚在占用下装回来)时在主线程外按快照查并只物化一窗
-        let lookup = library.visibleSongLookup()
-        let limit = max(0, min(prefixLimit, QueueWindowPolicy.windowLimit))
-        let result = await Task.detached(priority: .userInitiated) { () -> ([String], [Song]) in
-            var admitted: [String] = []
-            admitted.reserveCapacity(orderedInput.count)
-            var head: [Song] = []
-            head.reserveCapacity(min(orderedInput.count, limit))
-            for id in orderedInput where lookup.contains(id: id, playableOnly: true) {
-                admitted.append(id)
-                if head.count < limit, let song = lookup.song(id: id) {
-                    head.append(song)
-                }
-            }
-            return (admitted, head)
-        }.value
-        guard !result.0.isEmpty else { return .nothing }
-        return .prepared(admittedIDs: result.0, headSongs: result.1)
+        return .cannotAnswer
     }
 
     private func prepareQueueMutationFromCatalog(
@@ -253,7 +210,7 @@ extension AudioPlayerService {
         #if DEBUG
         if Self.queueRequestCatalogRefusesForTesting { return nil }
         #endif
-        guard let catalog = await library.continuationCatalogOutsideTheModel() else { return nil }
+        guard let catalog = await MusicDiscoveryEngine.settledDiscoveryCatalog(library) else { return nil }
         let limit = max(0, min(prefixLimit, QueueWindowPolicy.windowLimit))
         let computed = await Task.detached(priority: .userInitiated) {
             Result {
@@ -298,70 +255,20 @@ extension AudioPlayerService {
         guard let library else { return .nothing }
         queueRequestToken &+= 1
         let token = queueRequestToken
-        // 开关关着时模型不是在内存里就是在启动装载中:走下面原来那条路,行为不变。
-        guard !library.isReady, library.songModelResidencyEnabled else {
-            return await prepareQueueInMemory(ids: ids, startingAt: index, order: order, playableOnly: playableOnly,
-                                              library: library, token: token)
-        }
-        // 不装模型的启动还在第一次发布之前:只等它可用(不装模型)。
         if library.launchMayPublishWithoutTheSongModel, !library.isUsable {
-            _ = await library.whenUsable(timeout: SongModelArrayRead.defaultTimeout)
+            _ = await library.whenUsable(timeout: Self.queueRequestHoldTimeout)
             guard queueRequestToken == token else { return .superseded }
         }
-        if !library.isReady,
-           let answer = await prepareQueueFromTheCatalog(ids: ids, startingAt: index, order: order,
-                                                         playableOnly: playableOnly, library: library, token: token) {
+        if let answer = await prepareQueueFromTheCatalog(
+            ids: ids, startingAt: index, order: order,
+            playableOnly: playableOnly, library: library, token: token
+        ) {
             return answer
         }
-        guard queueRequestToken == token else { return .superseded }
-        // 目录答不了(读不了、路上的写等不到确认、读失败):点了就要放 —— 占用一次模型,装回来照装着时那样排。
-        guard let hold = await SongModelArrayRead.hold(library, timeout: Self.queueRequestHoldTimeout) else {
-            return queueRequestToken == token ? .cannotAnswer : .superseded
-        }
-        defer { hold.end() }
-        guard queueRequestToken == token else { return .superseded }
-        return await prepareQueueInMemory(ids: ids, startingAt: index, order: order, playableOnly: playableOnly,
-                                          library: library, token: token)
+        return queueRequestToken == token ? .cannotAnswer : .superseded
     }
 
-    /// 歌曲模型在内存里:按整库查找表排(原来的做法)。
-    private func prepareQueueInMemory(
-        ids: [String], startingAt index: Int, order: LargeQueueRequestOrder, playableOnly: Bool,
-        library: MusicLibrary, token: UInt64
-    ) async -> QueueIDsPreparation {
-        // crash-pattern: allow legacy-library-api 模型在内存里(开关关着,或刚为这一下占用、装回来)时才读;只在主线程外排队用,用完即放
-        let lookup = library.visibleSongLookup()
-        // 随机的整库请求也按抽歌偏好(#332)排, 装进窗口的那一段才是偏好想先播的歌。
-        let isShuffled = !(order == .asGiven || order == .rotatedToStart)
-        let weighting = isShuffled ? shuffleWeighting() : nil
-        // 随机时连着放的歌(#335)排在一起。
-        let linkGraph = isShuffled ? shuffleLinkGraph() : .empty
-        let startedAt = ProcessInfo.processInfo.systemUptime
-        let prepared = await Task.detached(priority: .userInitiated) {
-            var random = QueueRequestRandom()
-            return LargeQueueRequestPlanner.plan(
-                ids: ids,
-                startIndex: index,
-                order: order,
-                includes: { id in lookup.contains(id: id, playableOnly: playableOnly) },
-                resolve: { lookup.song(id: $0) },
-                linkGraph: linkGraph,
-                shuffleInPlace: { ids in
-                    if let weighting {
-                        ids = weighting.shuffled(ids: ids, lookup: lookup, using: &random)
-                    } else {
-                        ids.shuffle(using: &random)
-                    }
-                }
-            )
-        }.value
-        guard queueRequestToken == token else { return .superseded }
-        guard let prepared else { return .nothing }
-        let prepareMS = Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000)
-        return .prepared(prepared, milliseconds: prepareMS, fromCatalog: false)
-    }
-
-    /// 歌曲模型不在内存里:在曲库目录的一个版本上排(`QueueIDsCatalogPlanner`)。nil:目录此刻答不了。
+    /// 在曲库目录的一个版本上排(`QueueIDsCatalogPlanner`)。nil:目录此刻答不了。
     private func prepareQueueFromTheCatalog(
         ids: [String], startingAt index: Int, order: LargeQueueRequestOrder, playableOnly: Bool,
         library: MusicLibrary, token: UInt64
@@ -369,8 +276,7 @@ extension AudioPlayerService {
         #if DEBUG
         if Self.queueRequestCatalogRefusesForTesting { return nil }
         #endif
-        // 路上还有没确认的写时先等它们进目录(至多 2 秒):目录此刻就是内存模型的样子才拿来排。
-        guard let catalog = await library.continuationCatalogOutsideTheModel() else { return nil }
+        guard let catalog = await MusicDiscoveryEngine.settledDiscoveryCatalog(library) else { return nil }
         guard queueRequestToken == token else { return .superseded }
         let isShuffled = !(order == .asGiven || order == .rotatedToStart)
         let weighting = isShuffled
@@ -502,7 +408,7 @@ struct QueueRequestRandom: RandomNumberGenerator {
 }
 
 extension AudioPlayerService {
-    /// 目录答不了时等模型装回来的上限(同 `SongModelArrayRead.defaultTimeout`);测试把它调短。
+    /// 等曲库目录就绪的超时上限;测试可将其调短。
     nonisolated(unsafe) static var queueRequestHoldTimeout: Duration = .seconds(60)
 
     #if DEBUG

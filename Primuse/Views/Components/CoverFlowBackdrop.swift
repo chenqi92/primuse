@@ -9,7 +9,7 @@ struct CoverFlowBackdrop: View {
     /// 封面取色(`CoverTintProvider`)。取不到封面时拼渐变用,也当最底下那层的底色。
     let palettes: [ImmersiveArtworkPalette]
     /// 卡片里的歌。前几首封面不同的拿来模糊铺底;不给时只画取色渐变。
-    var songs: [Song] = []
+    var songs: [Song] = [] // crash-pattern: allow library-array-property bounded card songs (only up to maximumLayers covers are used)
     /// 不在屏幕正中、滑动中、页面不在前台时停住,省电。
     var isAnimating = true
 

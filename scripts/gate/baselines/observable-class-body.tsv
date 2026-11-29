@@ -34,7 +34,6 @@ Primuse/Services/Library/LyricsTextBackfillService.swift	LyricsTextBackfillServi
 Primuse/Services/Library/MusicLibrary.swift	LibrarySourceSongListState	2
 Primuse/Services/Library/MusicLibrary.swift	LibraryStartupSongPages	1
 Primuse/Services/Library/PlayHistoryStore.swift	RecentPlaybackStore	3
-Primuse/Services/Library/SongBatchRemovalService.swift	SongBatchRemovalService	9
 Primuse/Services/Library/SpokenWordStore.swift	TingReaderProgressSyncCoordinator	7
 Primuse/Services/Library/SpokenWordTranscriptOffsetStore.swift	SpokenWordTranscriptOffsetStore	19
 Primuse/Services/Library/SpotlightIndexService.swift	SpotlightIndexStatus	7
@@ -127,7 +126,6 @@ PrimuseKit/Sources/PrimuseKit/Transfer/WiFiTransferDevice.swift	WiFiTransferDisc
 PrimuseTV/App.swift	TVAppearanceState	1
 PrimuseTV/Audio/TVReplayGain.swift	TVReplayGainSettings	1
 PrimuseTV/Model/TVArtwork.swift	TVArtworkRefresh	3
-PrimuseTV/Model/TVStore+Catalog.swift	TVCatalogLookups	17
 PrimuseTV/Services/TVLyricsRomanizationController.swift	TVLyricsRomanizationController	4
 PrimuseTV/Services/TVPlayerBackdropResolver.swift	TVPlayerBackdropResolver	13
 PrimuseTV/Services/TVServerSearchCatalog.swift	TVServerSearchCatalog	5

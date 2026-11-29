@@ -146,6 +146,7 @@ extension CarPlayEditorCatalog {
     }
 
     struct Input: Sendable {
+        // crash-pattern: allow library-array-property bounded projection input for CarPlay home snapshot
         var songs: [Song]
         var albums: [Album]
         var playlists: [Playlist]
@@ -158,6 +159,7 @@ extension CarPlayEditorCatalog {
         var artists: [Artist] = []
         /// Kept out of "recently added": one scanned-in audiobook would fill
         /// the whole block with its chapters.
+        // crash-pattern: allow song-id-collection-property bounded non-music exclusion set in CarPlay projection input
         var spokenWordSongIDs: Set<String> = []
         /// 下面几项只在布局里有对应模块时才取,没有就不算。
         var recommendation: MusicDiscoveryEngine.RecommendationSnapshot?
@@ -217,19 +219,15 @@ extension CarPlayEditorCatalog {
                 _ = ListeningIntentService.shared.row(player: AppServices.shared.playerService)
             }
             if wanted.contains(.recentlyPlayed) { _ = library.recentlyPlayedSongs(limit: 1) }
-            // 歌曲模型不在内存里时首页跟着曲库目录走(C2);在内存里时与以前相同,只多看装上、放掉这一下。
-            _ = library.isReady
-            if !library.isReady {
-                _ = library.isUsable
-                _ = LibraryFavoritesStore.shared.revision
-                _ = CarPlaySettingsStore.shared.configuration
-                if let revisions = library.catalogHost?.revisions {
-                    _ = revisions.isReadable
-                    _ = revisions.songs
-                    _ = revisions.membership
-                    _ = revisions.albums
-                    _ = revisions.everything
-                }
+            _ = library.isUsable
+            _ = LibraryFavoritesStore.shared.revision
+            _ = CarPlaySettingsStore.shared.configuration
+            if let revisions = library.catalogHost?.revisions {
+                _ = revisions.isReadable
+                _ = revisions.songs
+                _ = revisions.membership
+                _ = revisions.albums
+                _ = revisions.everything
             }
         } onChange: { [weak self] in
             Task { @MainActor in
@@ -258,9 +256,7 @@ extension CarPlayEditorCatalog {
             intents.map { $0.id + "/" + ($0.subtitle ?? "") }.joined(separator: ","),
         ].joined(separator: "#")
         var version = "\(library.visibleSongCollectionRevision):\(library.searchRevision):\(library.playlistCollectionRevision):\(PlayHistoryStore.shared.revision):\(PlayHistoryStore.shared.resolutionRevision):\(radioVersion):\(liveVersion)"
-        // 歌曲模型不在内存里(放掉了,或这次启动没装):不读整库数组,首页从曲库目录取(C2)。
-        if !library.isReady, library.isUsable || library.songModelLaunch == "unloaded"
-            || library.songModelResidencyStatistics.releases > 0 {
+        if library.catalogHost != nil {
             version += catalogVersion(library)
             guard version != cachedVersion else { return }
             refreshFromTheCatalog(library, wanted: wanted, now: now, intelligentOrder: intelligentOrder,
@@ -269,27 +265,30 @@ extension CarPlayEditorCatalog {
         }
         guard version != cachedVersion else { return }
         load(Self.memoryInput(library, wanted: wanted, now: now, intelligentOrder: intelligentOrder, recentIDs: recentIDs,
-                              intents: intents), sourceVersion: version, answers: library.isReady)
+                              intents: intents), sourceVersion: version, answers: library.isUsable)
     }
 
-    /// 模型在内存里时首页的输入(整库数组),与以前逐字相同。
+    /// 按有界目录切片构造投影输入(供单测与无目录兜底核对投影规则)。
     static func memoryInput(
         _ library: MusicLibrary, wanted: Set<CarPlayLayoutBlockKind>, now: Date, intelligentOrder: [String],
         recentIDs: [String], intents: [CarPlayHomeItem]
     ) -> Input {
         let playlists = library.playlists
         let musicEntries = PlayHistoryStore.shared.musicEntries
-        return Input(songs: library.visibleSongs, albums: library.visibleAlbums,
+        let visible = library.catalogScopedSongs(.visible)
+        let music = library.catalogScopedSongs(.visibleMusic)
+        let musicIDs = Set(music.map(\.id))
+        return Input(songs: visible, albums: library.catalogAlbums(),
             playlists: playlists, memberships: Dictionary(uniqueKeysWithValues: playlists.map { ($0.id, library.rawSongIDs(forPlaylist: $0.id)) }),
             stations: AppServices.shared.radioStationsStore.stations.map {
                 CarPlayHomeItem(id: $0.id, title: $0.name, subtitle: $0.playbackSubtitle, symbol: "radio", target: .radio($0.id))
             }, artistNames: library.artistNameConfiguration, history: musicEntries.map(\.listeningEvent),
-            historyCandidates: PlayHistoryStore.shared.resolvedHistoryCandidates, artists: library.visibleArtists,
+            historyCandidates: PlayHistoryStore.shared.resolvedHistoryCandidates, artists: library.catalogArtists(),
             // 有声与环境音都不进「最近添加」。
-            spokenWordSongIDs: library.nonMusicSongIDs,
+            spokenWordSongIDs: Set(visible.lazy.map(\.id).filter { !musicIDs.contains($0) }),
             // 与手机首页同一套输入,同一天里两边推荐的是同一批歌。
             recommendation: wanted.contains(.forYou) ? MusicDiscoveryEngine.RecommendationSnapshot(
-                songs: library.musicSongs, recentSongs: library.recentlyPlayedSongs(limit: 12), historyEntries: musicEntries,
+                songs: music, recentSongs: library.recentlyPlayedSongs(limit: 12), historyEntries: musicEntries,
                 now: now, libraryRevision: library.musicSongsRevision, excludedSongIDs: library.dislikedSongIDs) : nil,
             intelligentForYouOrder: intelligentOrder, recentlyPlayedIDs: recentIDs, listeningIntents: intents)
     }
@@ -351,8 +350,8 @@ extension CarPlayEditorCatalog {
             CarPlayHomeItem(id: $0.id, title: $0.title, subtitle: $0.displayArtistName(configuration: input.artistNames), artwork: .songReference(id: $0.id, coverRef: $0.coverArtFileName), target: .song($0.id, queue: [$0.id]))
         }
         guard !Task.isCancelled else { return result }
-        let musicSongs = input.songs.filter { !input.spokenWordSongIDs.contains($0.id) }
-        let recent = musicSongs.sorted { $0.dateAdded == $1.dateAdded ? $0.id < $1.id : $0.dateAdded > $1.dateAdded }.prefix(100)
+        let musicTracks = input.songs.filter { !input.spokenWordSongIDs.contains($0.id) }
+        let recent = musicTracks.sorted { $0.dateAdded == $1.dateAdded ? $0.id < $1.id : $0.dateAdded > $1.dateAdded }.prefix(100)
         let queue = recent.map(\.id)
         result.recent = recent.map {
             CarPlayHomeItem(id: $0.id, title: $0.title, subtitle: $0.displayArtistName(configuration: input.artistNames), artwork: .songReference(id: $0.id, coverRef: $0.coverArtFileName), target: .song($0.id, queue: queue))
@@ -363,7 +362,7 @@ extension CarPlayEditorCatalog {
         var singles: [Song] = []
         // Aggregate the whole library before limiting cards: one large album
         // must not consume all the recent-track slots and hide other albums.
-        for song in musicSongs {
+        for song in musicTracks {
             if let id = song.albumID, albumIDs.contains(id) {
                 albumDates[id] = max(albumDates[id] ?? .distantPast, RecentlyAddedAlbumPolicy.date(for: song))
             } else {
@@ -480,12 +479,10 @@ extension CarPlayEditorCatalog {
         }
     }
 
-    /// 首页还没有从目录答过、模型也不在内存里:车机摆一行「正在准备」,不拿空首页当「没有内容」。
-    /// 车机这时要首页(连上、可用之后第一次建根模板)就催一次:这次启动没装模型时,发布前那次投影的输入是空的,
-    /// 发布之后未必有它跟着的值变。版本没变时 `refresh` 什么都不做。
+    /// 首页还没有从目录答过:车机摆一行「正在准备」,不拿空首页当「没有内容」。
     var waitsForTheCatalog: Bool {
         let library = AppServices.shared.musicLibrary
-        guard !library.isReady, !answered else { return false }
+        guard !answered, library.upgradeMigrationState.isMigrating || library.readableCatalogReader == nil else { return false }
         if observing { Task { @MainActor [weak self] in self?.refresh() } }
         return true
     }
@@ -576,9 +573,8 @@ extension CarPlayEditorCatalog {
         return request
     }
 
-    /// 这一天的「为你推荐」要整库打分:在曲库目录建的特征表上挑(R1,不占用模型),与模型在内存里时同一套输入挑出的
-    /// 相同;目录答不了时才为它占用一次歌曲模型(`.carPlay`)按内存挑。挑好记下、之后模型放掉了首页仍用这一批。
-    /// 一天至多挑成一次;没挑成(车机断开、等不到模型)时这一块先空着,这一天还可以再试。
+    /// 这一天的「为你推荐」在曲库目录建的特征表上挑(R1):挑好记下供当天复用。
+    /// 一天至多挑成一次;没挑成(车机断开、目录暂未就绪)时这一块先空着,这一天还可以再试。
     private func holdForYou(_ library: MusicLibrary, day: Int) {
         guard library.isUsable, forYouHoldDay != day, forYouHoldTask == nil else { return }
         forYouHoldDay = day
@@ -586,8 +582,7 @@ extension CarPlayEditorCatalog {
             guard let library else { return }
             let now = Date()
             let names = library.artistNameConfiguration
-            var picked = await MusicDiscoveryEngine.catalogDailyRecommendations(in: library, limit: 12, now: now)?.map(\.song)
-            if picked == nil, !Task.isCancelled { picked = await Self.pickForYouHoldingTheModel(library, now: now) }
+            let picked = await MusicDiscoveryEngine.catalogDailyRecommendations(in: library, limit: 12, now: now)?.map(\.song)
             guard let self else { return }
             self.forYouHoldTask = nil
             guard let picked, !Task.isCancelled else {
@@ -598,26 +593,6 @@ extension CarPlayEditorCatalog {
             self.forYouCarry = ForYouCarry(day: Self.day(of: now), songs: picked, names: names)
             self.refresh()
         }
-    }
-
-    /// 目录答不了时:占用一次歌曲模型,按模型在内存里时同一套输入挑。等不到模型、被取消时 nil。
-    private static func pickForYouHoldingTheModel(_ library: MusicLibrary, now: Date) async -> [Song]? {
-        let hold = await library.holdSongModel(.carPlay)
-        guard !Task.isCancelled, library.isReady else {
-            hold.end()
-            return nil
-        }
-        let recommendation = MusicDiscoveryEngine.RecommendationSnapshot(
-            // crash-pattern: allow legacy-library-api 刚为这一下占用、模型在内存里时才读;快照握着它直到挑完
-            songs: library.musicSongs, recentSongs: library.recentlyPlayedSongs(limit: 12),
-            historyEntries: PlayHistoryStore.shared.musicEntries, now: now,
-            libraryRevision: library.musicSongsRevision, excludedSongIDs: library.dislikedSongIDs
-        )
-        hold.end()
-        return await Task.detached(priority: .userInitiated) {
-            MusicDiscoveryEngine.dailyRecommendations(from: recommendation.makeInput(), limit: 12,
-                                                      isCancelled: { Task.isCancelled }).map(\.song)
-        }.value
     }
 }
 

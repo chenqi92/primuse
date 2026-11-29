@@ -11,12 +11,11 @@ extension LibraryCatalogReader {
         try await read { try $0.songCountsBySource(scope) }
     }
 
-    /// 首页、资料库标题、「有没有内容」要的几个数:可见音乐歌曲数、可见专辑数、可见艺人数
-    /// (对应 `musicSongs.count`、`visibleAlbums.count`、`visibleArtists.count`)。
+    /// 首页、资料库标题、「有没有内容」要的几个数:可见音乐歌曲数、可见专辑数、可见艺人数。
     func presenceCounts() async throws -> LibraryCatalogPresenceCounts {
         try await read { catalog in
             LibraryCatalogPresenceCounts(
-                musicSongs: try catalog.songCount(.visibleMusic),
+                musicSongCount: try catalog.songCount(.visibleMusic),
                 albums: try catalog.albumKeys(visibleOnly: true).count,
                 artists: try catalog.artistKeys(visibleOnly: true).count
             )
@@ -140,7 +139,7 @@ extension LibraryCatalogReader {
 
 /// `LibraryCatalogReader.presenceCounts()` 的结果。
 struct LibraryCatalogPresenceCounts: Sendable, Equatable {
-    var musicSongs: Int
+    var musicSongCount: Int
     var albums: Int
     var artists: Int
 }

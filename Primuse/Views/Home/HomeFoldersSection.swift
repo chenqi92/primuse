@@ -2047,7 +2047,7 @@ private struct MacFolderScrollReset: ViewModifier {
 
 private struct MacHomeFolderSongRow: View {
     let songID: String
-    let orderedSongIDs: [String]
+    let orderedSongIDs: [String] // crash-pattern: allow song-id-collection-property bounded song IDs of the single currently opened folder
     let songs: HomeFolderSongList
     let position: Int
     let columns: MacFolderSongColumns

@@ -233,10 +233,7 @@ final class HomeFolderBrowserReleasedTests: LibraryReadyCatalogFixture {
         let node = try XCTUnwrap(index.nodeID(containingSongID: "\(prefix)-blue-1"))
         library.dropSongModelForMeasurement(includingCollections: true)
         library.catalogHost?.revisions.setReadable(false)
-        let timeout = HomeFolderSongs.actionTimeout
-        HomeFolderSongs.actionTimeout = .milliseconds(300)
         defer {
-            HomeFolderSongs.actionTimeout = timeout
             library.catalogHost?.revisions.setReadable(true)
         }
         XCTAssertNil(library.readableCatalogReader)

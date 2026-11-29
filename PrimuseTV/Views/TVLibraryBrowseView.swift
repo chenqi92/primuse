@@ -11,6 +11,7 @@ enum TVDiscoveryText {
 struct TVBrowseDestination: Identifiable {
     let id: String
     let title: String
+    // crash-pattern: allow song-id-collection-property 单个流派或环境音详情页的有界曲目 ID 列表
     let songIDs: [String]
     /// 环境音那一份:每段单独循环着放,不给随机与串烧。
     var isAmbient = false
@@ -91,7 +92,7 @@ struct TVGenreBrowser: View {
     static func focusID(_ genreID: String) -> String { "genre:" + genreID }
 
     var body: some View {
-        let genres = store.library.visibleGenres
+        let genres = store.library.catalogGenres()
         if genres.isEmpty {
             TVEmptyState(icon: "guitars", title: String(localized: "tab_genres"))
                 .frame(minHeight: 400)
@@ -103,21 +104,20 @@ struct TVGenreBrowser: View {
                 spacing: 26,
                 revealing: revealingGenreID.flatMap { id in genres.firstIndex { $0.id == id } }
             ) { _, genre, focusChanged in
-                let ids = store.library.songs(forGenre: genre.id).map(\.id)
+                let previewSongs = genre.representativeSongIDs.prefix(3).compactMap { store.song($0) }
                 TVFocusButton(radius: 18, scale: 1.03, lift: 0, action: {
+                    let ids = store.library.genreSongs(genre.id).map(\.id)
                     onOpen(TVBrowseDestination(id: genre.id, title: genre.name, songIDs: ids))
                 }, onFocusChanged: focusChanged,
                    focusBinding: focusBinding, focusID: Self.focusID(genre.id)) { focused in
                     VStack(alignment: .leading, spacing: 18) {
                         HStack(spacing: 6) {
-                            ForEach(Array(ids.prefix(3)), id: \.self) { id in
-                                if let song = store.song(id) {
-                                    TVBrowseSongArtwork(song: song, size: 76)
-                                }
+                            ForEach(previewSongs, id: \.id) { song in
+                                TVBrowseSongArtwork(song: song, size: 76)
                             }
                         }
                         Text(genre.name).tvFont(.cardTitle).lineLimit(2, reservesSpace: true)
-                        Text(PMString("ext.tv.songsCount", ids.count)).tvFont(.caption)
+                        Text(PMString("ext.tv.songsCount", genre.songCount)).tvFont(.caption)
                             .foregroundStyle(TVColor.textMuted)
                     }
                     .padding(24).frame(maxWidth: .infinity, alignment: .leading)
@@ -197,9 +197,8 @@ struct TVFolderBrowser: View {
                             title: PMString("ext.tv.home.playAll"), systemImage: "play.fill", style: .solid,
                             focusBinding: focusBinding, focusID: Self.playAllFocusID
                         ) {
-                            let visible = store.songIDSet
                             let ids = LibraryFolderBrowsePolicy.trackOrderedSongIDs(
-                                in: current.id, scope: .descendants, index: index, isVisible: visible.contains
+                                in: current.id, scope: .descendants, index: index, isVisible: store.isVisibleMusicSong
                             )
                             if store.playResolvedQueue(songIDs: ids, shuffled: false) { openPlayer() }
                         }
@@ -245,9 +244,8 @@ struct TVFolderBrowser: View {
                 // 每一层各自从第一页渲染起,退回上一层时 `revealing` 才对得上那一层。
                 .id(path)
                 if let current {
-                    let visible = store.songIDSet
                     let ids = LibraryFolderBrowsePolicy.trackOrderedSongIDs(
-                        in: current.id, scope: .direct, index: index, isVisible: visible.contains
+                        in: current.id, scope: .direct, index: index, isVisible: store.isVisibleMusicSong
                     )
                     let pendingSongID = returnSongID.wrappedValue
                     let list = TVPagedSongIDList(
@@ -359,9 +357,8 @@ struct TVFolderBrowser: View {
         }
         if let first = nodes.first { return Self.nodeFocusID(first.id) }
         guard let current else { return nil }
-        let visible = store.songIDSet
         let songIDs = LibraryFolderBrowsePolicy.trackOrderedSongIDs(
-            in: current.id, scope: .direct, index: index, isVisible: visible.contains
+            in: current.id, scope: .direct, index: index, isVisible: store.isVisibleMusicSong
         )
         return songIDs.first.map { Self.songFocusPrefix + $0 } ?? Self.playAllFocusID
     }
@@ -528,10 +525,10 @@ struct TVRankingBrowser: View {
             let selectedCategory = category
             let folders = selectedCategory == .folders ? await store.makeFolderIndex() : nil
             let events = PlayHistoryStore.shared.musicEntries.map(\.listeningEvent)
-            let songs = store.library.musicSongs
+            let songsByID = await store.visibleMusicSongsByID(Set(events.map(\.songID)))
             let artistNameConfiguration = store.library.artistNameConfiguration
             let result = await Task.detached(priority: .userInitiated) {
-                HomeListeningRanking.ranks(events: events, librarySongs: songs, folders: folders,
+                HomeListeningRanking.ranks(events: events, songs: songsByID, folders: folders,
                                           period: selectedPeriod, category: selectedCategory,
                                           artistNameConfiguration: artistNameConfiguration)
             }.value

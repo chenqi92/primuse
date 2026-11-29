@@ -4,20 +4,50 @@ import PrimuseKit
 // MARK: - 服务端同步(收藏、书架收藏、评分)在歌曲模型不在内存里时要问的几件事(S7e)
 
 extension MusicLibrary {
+    /// 权威目录模式下的服务端同步一致性记号(不论过渡期模型是否在内存里均按目录版本核对)。
+    func authoritativeServerSyncReadToken() -> ServerSyncReadToken? {
+        #if DEBUG
+        if Self.serverSyncReadsCannotAnswerForTesting { return nil }
+        #endif
+        guard (authoritativeCatalogLookup ?? lookupOutsideTheModel) != nil,
+              let host = catalogHost else { return nil }
+        let writes = host.pendingWrites
+        let mirror = host.mirror
+        guard writes.pendingCount == 0, writes.answersLikeMemory, !mirror.readsAreFrozen,
+              let catalog = mirror.caughtUpCatalog, !catalog.isFrozenView else { return nil }
+        let statistics = mirror.statistics
+        return ServerSyncReadToken(
+            pendingWrites: ObjectIdentifier(writes), sequence: writes.lastSequence, catalog: ObjectIdentifier(catalog),
+            spell: statistics.frozenReads + statistics.unreadableSpells + statistics.resyncs + statistics.importRuns
+                + statistics.groupingRebuilds + statistics.failures,
+            exclusions: deviceLocalExclusionRevision
+        )
+    }
+
+    /// 先等路上的写都被目录确认(最多 2 秒),再返回当前一致目录版本的记号。
+    func settledAuthoritativeServerSyncRead() async -> ServerSyncReadToken? {
+        #if DEBUG
+        if Self.serverSyncReadsCannotAnswerForTesting { return nil }
+        #endif
+        guard let lookup = authoritativeCatalogLookup ?? lookupOutsideTheModel else { return nil }
+        let writes = lookup.pendingWrites
+        if writes.pendingCount > 0 || !writes.answersLikeMemory {
+            guard await writes.waitUntilAcknowledged(through: writes.lastSequence, timeout: .seconds(2)) else { return nil }
+        }
+        return authoritativeServerSyncReadToken()
+    }
+
     // MARK: Song likes
 
-    /// 服务端「喜欢」对账读的那一次身份投影(`firstSongIDs`:这个源上按路径算出的条目 id → 第一首的 id)。模型在内存里时
-    /// 照旧直接读(同以前)。不在时这次读要从一个完整、一致的目录版本里答(21c):清单完整时,服务端喜欢的歌在本机对不上
-    /// 就不进「这个源喜欢的」,本机原来的喜欢会被撤掉 —— 先等路上的写确认,读完样子没变才给。nil:这一轮不落地、什么都不撤。
+    /// 服务端「喜欢」对账读的那一次身份投影(`firstSongIDs`:这个源上按路径算出的条目 id → 第一首的 id)。
     func serverFavoriteMatches(
         reader: LibraryCatalogReader, sourceID: String, wanting wanted: Set<String>, sourceType: MusicSourceType
     ) async throws -> [String: String]? {
-        let settled = isReady ? nil : await settledServerSyncRead()
-        if !isReady, settled == nil { return nil }
+        guard let settled = await settledAuthoritativeServerSyncRead() else { return nil }
         let matches = try await reader.firstSongIDs(sourceID: sourceID, wanting: wanted) { path in
             ServerFavoriteWritebackPolicy.songID(fromConnectorPath: path, sourceType: sourceType)
         }
-        if let settled, serverSyncReadToken() != settled { return nil }
+        guard authoritativeServerSyncReadToken() == settled else { return nil }
         return matches
     }
 
@@ -58,11 +88,12 @@ extension MusicLibrary {
         #if DEBUG
         if Self.serverSyncReadsCannotAnswerForTesting { return nil }
         #endif
-        guard !songModelAnswersFromMemory, lookupOutsideTheModel != nil else { return nil }
+        guard (authoritativeCatalogLookup ?? lookupOutsideTheModel) != nil else { return nil }
         // 先只答「在」:按 id 读(待写登记先答,路上的写也看得见)、专辑那一页里有这个源的歌。全都「在」就不必等、不必扫。
         if let present = presentByID(probes), present.allSatisfy({ $0 == true }) { return present.map { _ in true } }
         for _ in 1...3 {
-            guard let token = await settledServerSyncRead(), let lookup = lookupOutsideTheModel,
+            guard let token = await settledAuthoritativeServerSyncRead(),
+                  let lookup = authoritativeCatalogLookup ?? lookupOutsideTheModel,
                   var answers = presentByID(probes) else { return nil }
             var wanted: [String: (type: MusicSourceType, items: Set<String>)] = [:]
             for (index, probe) in probes.enumerated() where answers[index] == nil {
@@ -70,7 +101,6 @@ extension MusicLibrary {
                 case .song(_, let sourceType):
                     wanted[probe.sourceID, default: (type: sourceType, items: [])].items.insert(probe.itemID)
                 case .album:
-                    // 专辑那一页(至多上限)里没有这个源的歌:在一致的版本上就是「不在」。
                     answers[index] = false
                 }
             }
@@ -88,7 +118,6 @@ extension MusicLibrary {
                             ), query.items.contains(itemID) else { return true }
                             found.append((id, itemID))
                             foundItems.insert(itemID)
-                            // 没有本机移除时每个条目有一首就够了;有的话命中的那首可能被移除,接着找。
                             return checksExclusions || foundItems.count < query.items.count
                         }
                     } catch {
@@ -99,13 +128,11 @@ extension MusicLibrary {
                 guard let candidates else { return nil }
                 var items = Set<String>()
                 for candidate in candidates where !items.contains(candidate.itemID) {
-                    // 本机移除的不在内存模型里:按 id 读一次,读法本身就把它们去掉(`admittedOutsideTheModel`)。
                     if !checksExclusions || storedSong(id: candidate.id) != nil { items.insert(candidate.itemID) }
                 }
                 present[sourceID] = items
             }
-            // 读的这一会儿别处写了(扫描的一批、补读、iCloud 的墓碑……)或者模型装回来了:这一份不作数,从头再读。
-            guard serverSyncReadToken() == token else { continue }
+            guard authoritativeServerSyncReadToken() == token else { continue }
             return zip(probes, answers).map { probe, answer in
                 answer ?? (present[probe.sourceID]?.contains(probe.itemID) ?? false)
             }
@@ -113,14 +140,6 @@ extension MusicLibrary {
         return nil
     }
 
-    /// 扫描读到的服务端评分(`ServerRatingSyncService.serverRatingsObserved` / `serverAlbumRatingsObserved`,S7c)在歌曲模型不在内存里时
-    /// 要的那几首:这个源上、不是 CUE 分轨、不是流描述文件、条目 id 在 `itemIDs` 里的歌,(id, 条目 id),库内顺序 —— 装着时沿
-    /// `library.songs` 走一遍筛出来的正是这些。`withAlbumIDs`:顺带给每一首此刻所在的专辑(目录按 `effectiveAlbumRef` 归的那一张,
-    /// 只看启用的源,同装着时 `song.albumID`);没有专辑的那首是 nil。
-    ///
-    /// 采纳会改本机的评分,要从一个完整、一致的版本里答(21c):先等路上的写确认,在主线程外流式读这个源的 (id, 路径, CUE 标志)
-    /// 与专辑,读完记号(`serverSyncReadToken`)没变才给,变了从头再读,至多三次;本机移除的按 id 筛掉(读法本身就把它们去掉)。
-    /// nil:此刻答不了(模型在内存里、目录答不了、读失败、一直在变)—— 调用方这一次不采纳,下一次走查再看(同以前没就绪时)。
     func serverRatedSongsOutsideTheModel(
         sourceID: String, sourceType: MusicSourceType, itemIDs: Set<String>, withAlbumIDs: Bool
     ) async -> [(songID: String, itemID: String, albumID: String?)]? {
@@ -129,7 +148,8 @@ extension MusicLibrary {
         #endif
         guard !itemIDs.isEmpty else { return [] }
         for _ in 1...3 {
-            guard let token = await settledServerSyncRead(), let lookup = lookupOutsideTheModel else { return nil }
+            guard let token = await settledAuthoritativeServerSyncRead(),
+                  let lookup = authoritativeCatalogLookup ?? lookupOutsideTheModel else { return nil }
             let catalog = lookup.catalog
             let rows = await Task.detached(priority: .utility) { () -> [(songID: String, itemID: String, albumID: String?)]? in
                 var found: [(songID: String, itemID: String, albumID: String?)] = []
@@ -154,16 +174,13 @@ extension MusicLibrary {
                 }
             }.value
             guard let rows else { return nil }
-            guard serverSyncReadToken() == token else { continue }
+            guard authoritativeServerSyncReadToken() == token else { continue }
             guard !deviceLocalExcludedSongIdentities.isEmpty else { return rows }
-            // 本机移除的不在内存模型里:按 id 读一次,读法本身就把它们去掉(`admittedOutsideTheModel`)。
             return rows.filter { storedSong(id: $0.songID) != nil }
         }
         return nil
     }
 
-    /// 只按 id 与专辑那一页答「在」:在的是 true,别的(打分的那首不在或换了条目、专辑那一页里没有这个源的歌)是 nil,
-    /// 留给一致的版本去答。nil(整个):专辑那一页读不了、或者给满了上限还没有这个源的歌。
     private func presentByID(_ probes: [ServerRatingItemProbe]) -> [Bool?]? {
         var answers = [Bool?](repeating: nil, count: probes.count)
         for (index, probe) in probes.enumerated() {
@@ -188,18 +205,13 @@ extension MusicLibrary {
 
     // MARK: Ting Reader shelf
 
-    /// 这个源在书架上的书:服务端书 id → 书架上的书 id(同一本服务端书的条目分在几本里时取库内顺序第一条的),同
-    /// `ServerBookFavoriteSyncService.localBooks` 从 `spokenWordBookAssignments` 算的那一份。歌曲模型不在内存里时用:
-    /// 先等路上的写确认,在主线程外流式读目录(`songBook` 里记的就是书架分书的结果),只留每本服务端书的第一本 ——
-    /// 结果与书数同阶,不攒整个书架的条目;读完样子没变才给(书架上少一本,对账会把它当成本机没有、丢掉它的基线)。
-    /// `serverBookID` 把路径认成服务端书 id。另给读的那一刻的样子:调用方之后又等了别的(收藏顺序的成员资格),落地前
-    /// 拿它再比一次。nil:此刻答不了(模型在内存里、目录答不了、读失败、一直在变)。
     func spokenWordShelfBooksOutsideTheModel(
         sourceID: String,
         serverBookID: @escaping @Sendable (String) -> String?
     ) async -> (books: [String: String], token: ServerSyncReadToken)? {
         for _ in 1...3 {
-            guard let token = await settledServerSyncRead(), let lookup = lookupOutsideTheModel else { return nil }
+            guard let token = await settledAuthoritativeServerSyncRead(),
+                  let lookup = authoritativeCatalogLookup ?? lookupOutsideTheModel else { return nil }
             let catalog = lookup.catalog
             let books = await Task.detached(priority: .utility) { () -> [String: String]? in
                 var result: [String: String] = [:]
@@ -214,7 +226,7 @@ extension MusicLibrary {
                 return result
             }.value
             guard let books else { return nil }
-            guard serverSyncReadToken() == token else { continue }
+            guard authoritativeServerSyncReadToken() == token else { continue }
             return (books, token)
         }
         return nil

@@ -18,6 +18,7 @@ public struct SourceScanWalkLog: Sendable {
     public struct Segment: Sendable {
         public let id: UUID
         public let index: SourceSyncIndex
+        // crash-pattern: allow song-id-collection-property sealed walk log segment of seen song IDs for source prune anti-join
         public let songIDs: [String]
 
         public init(id: UUID = UUID(), index: SourceSyncIndex, songIDs: [String]) {
@@ -33,6 +34,7 @@ public struct SourceScanWalkLog: Sendable {
     public private(set) var segments: [Segment] = []
     /// 还没封存的最后一层。
     private(set) var pendingIndex = SourceSyncIndex()
+    // crash-pattern: allow song-id-collection-property unsealed tail buffer capped at maximumPendingSongIDs (4,096)
     private(set) var pendingSongIDs: [String] = []
     private var interner: SourceSyncIndex.Interner? = SourceSyncIndex.Interner()
     /// 在不止一层里出现过的键(较老的那几处已经过时)。通常是空的。

@@ -128,41 +128,27 @@ struct FavoriteCandidateCatalogKey: Hashable, Sendable {
 
 typealias FavoriteCandidateCatalogList = LibraryCatalogBrowseList<FavoriteCandidateCatalogQuery, FavoriteCandidateCatalogKey>
 
-/// 「编辑收藏」页在歌曲模型不在内存里时的两份候选。目录答得了时页面不再为候选占用模型;答不了(目录读不了、读失败)时
-/// 照旧占用(`.songModelPage`),装回来按内存里的数组列 —— 不拿空列表当「没有可加的」。
+/// 「编辑收藏」页从曲库目录分页加载的两份候选。
 @MainActor
 @Observable
 final class FavoriteCatalogCandidates {
     let albums = FavoriteCandidateCatalogList()
     let artists = FavoriteCandidateCatalogList()
-    /// 最近一次按什么条件要的候选:这一组读失败过就不再从目录列。
     private(set) var requested: FavoriteCandidateCatalogKey?
-    /// 两份列表在用(模型装回来时放掉,只放一次)。
     @ObservationIgnored private var listing = false
 
     init() {}
 }
 
 extension FavoriteCatalogCandidates {
-    /// 这一刻候选从目录列:模型不在内存里、曲库可用、目录可读,而且这一组条件没有读失败过。
     func answers(_ library: MusicLibrary) -> Bool {
-        guard !library.isReady, library.isUsable, let host = library.catalogHost, host.revisions.isReadable else { return false }
+        guard library.isUsable, let host = library.catalogHost, host.revisions.isReadable else { return false }
         guard let requested else { return true }
         return albums.failedKey != requested && artists.failedKey != requested
     }
 
-    /// 按眼下已收藏的、搜索词更新两份候选;返回 false:模型在内存里(页面照旧用数组,目录这两份放掉),
-    /// 或目录答不了(页面照旧等模型)。
     @discardableResult
     func update(pins: [QuickAccessPinReference], query: String, library: MusicLibrary) -> Bool {
-        guard !library.isReady else {
-            if listing {
-                listing = false
-                albums.reset()
-                artists.reset()
-            }
-            return false
-        }
         let key = FavoriteCandidateCatalogKey(pins: pins.map(\.id), query: query)
         if requested != key { requested = key }
         guard answers(library), let host = library.catalogHost else { return false }

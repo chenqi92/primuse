@@ -1,0 +1,309 @@
+import Foundation
+import PrimuseKit
+import UIKit
+import XCTest
+@testable import Primuse
+
+/// Wave B3: verifies page-by-page streaming snapshot validation, multi-device snapshot reconciliation,
+/// TV payload preparation (including catalog-backed locally scanned song retention), and streaming
+/// `LibraryCatalog` import + portable artwork restoration without whole-library `[Song]` materialization.
+@MainActor
+final class StreamingSnapshotReceiveTests: XCTestCase {
+    private var rootDirectory: URL!
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        rootDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StreamingSnapshotReceiveTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        if let rootDirectory {
+            try? FileManager.default.removeItem(at: rootDirectory)
+        }
+        try super.tearDownWithError()
+    }
+
+    private static func makeSong(
+        index: Int,
+        sourceID: String,
+        albumTitle: String? = nil,
+        artistName: String = "周杰伦"
+    ) -> Song {
+        let album = albumTitle ?? "专辑 \(index / 4)"
+        return Song(
+            id: "\(sourceID)-song-\(index)",
+            title: "曲目 \(index)",
+            albumTitle: album,
+            artistName: artistName,
+            albumArtistName: artistName,
+            trackNumber: (index % 4) + 1,
+            duration: Double(150 + index),
+            fileFormat: .flac,
+            filePath: "/Music/\(artistName)/\(album)/\(index).flac",
+            sourceID: sourceID,
+            year: 2020 + (index % 5)
+        )
+    }
+
+    private static func makeValidJPEGBytes() throws -> Data {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24))
+        let image = renderer.image { ctx in
+            UIColor.systemTeal.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 24, height: 24))
+        }
+        return try XCTUnwrap(image.jpegData(compressionQuality: 0.8))
+    }
+
+    private static func encodeSnapshot(_ snapshot: MusicLibrary.Snapshot) throws -> Data {
+        try LibrarySnapshotSync.makeSnapshotEncoder().encode(snapshot)
+    }
+
+    private static func decodeSnapshot(_ data: Data) throws -> MusicLibrary.Snapshot {
+        try LibrarySnapshotSync.makeSnapshotDecoder().decode(MusicLibrary.Snapshot.self, from: data)
+    }
+
+    // MARK: - 1. Multi-page multi-device snapshot reconciliation
+
+    func testStreamingMultiDeviceMergeMatchesReferenceAcrossSmallPages() throws {
+        let now = Date(timeIntervalSince1970: 1_730_000_000)
+        let jpegA = try Self.makeValidJPEGBytes()
+        let jpegB = try Self.makeValidJPEGBytes()
+
+        let newestSongs = (0..<15).map { Self.makeSong(index: $0, sourceID: "nas-a") }
+            + (0..<3).map { Self.makeSong(index: $0, sourceID: "server-whole") }
+        let middleSongs = (10..<24).map { Self.makeSong(index: $0, sourceID: "nas-a") }
+            + (0..<8).map { Self.makeSong(index: $0, sourceID: "nas-b") }
+            + (0..<12).map { Self.makeSong(index: $0, sourceID: "server-whole") }
+        let oldestSongs = (20..<30).map { Self.makeSong(index: $0, sourceID: "nas-b") }
+
+        let plSharedNewer = Playlist(
+            id: "pl-shared", name: "Shared Newer",
+            createdAt: now, updatedAt: now.addingTimeInterval(60), syncRevision: 3
+        )
+        let plSharedOlder = Playlist(
+            id: "pl-shared", name: "Shared Older",
+            createdAt: now, updatedAt: now, syncRevision: 1
+        )
+        let plMiddleOnly = Playlist(
+            id: "pl-middle", name: "Middle Only",
+            createdAt: now, updatedAt: now.addingTimeInterval(10), syncRevision: 1
+        )
+
+        let newest = MusicLibrary.Snapshot(
+            songs: newestSongs,
+            playlists: [plSharedNewer],
+            artworkAssets: ["song_cover_new.jpg": jpegA],
+            cachedArtworkAssets: ["cached_new.jpg": jpegA],
+            artworkCacheReferences: ["cached_new.jpg": "ref-new"],
+            coverContentSongIDs: ["hash-1": ["nas-a-song-0"]],
+            playlistSongIDs: ["pl-shared": ["nas-a-song-0", "nas-a-song-1"]],
+            recentPlaybackSongIDs: ["nas-a-song-2", "nas-a-song-1"],
+            deletedSongIdentities: ["nas-a:/deleted-1.flac"]
+        )
+        let middle = MusicLibrary.Snapshot(
+            songs: middleSongs,
+            playlists: [plSharedOlder, plMiddleOnly],
+            artworkAssets: ["song_cover_mid.jpg": jpegB],
+            cachedArtworkAssets: ["cached_mid.jpg": jpegB],
+            artworkCacheReferences: ["cached_mid.jpg": "ref-mid"],
+            coverContentSongIDs: ["hash-1": ["nas-a-song-12"], "hash-2": ["nas-b-song-3"]],
+            playlistSongIDs: [
+                "pl-shared": ["nas-a-song-0", "nas-b-song-2"],
+                "pl-middle": ["nas-b-song-0", "nas-b-song-1"],
+            ],
+            recentPlaybackSongIDs: ["nas-b-song-0", "nas-a-song-2"],
+            deletedSongIdentities: ["nas-b:/deleted-2.flac"]
+        )
+        let oldest = MusicLibrary.Snapshot(
+            songs: oldestSongs,
+            playlists: [],
+            playlistSongIDs: [:],
+            recentPlaybackSongIDs: ["nas-b-song-25"],
+            deletedSongIdentities: ["nas-b:/deleted-3.flac"]
+        )
+
+        let payloads = try [newest, middle, oldest].map(Self.encodeSnapshot)
+        let wholeCatalog: Set<String> = ["server-whole"]
+
+        for pageSize in [1, 4, 9, 1_000] {
+            let reference = try MusicLibrary.mergingDeviceSnapshots(
+                payloads,
+                wholeCatalogSourceIDs: wholeCatalog
+            )
+            let streamed = try LibrarySnapshotSync.mergingDeviceSnapshotsStreaming(
+                payloads,
+                wholeCatalogSourceIDs: wholeCatalog,
+                pageSize: pageSize
+            )
+            XCTAssertEqual(streamed.skippedDeviceCount, reference.skippedDeviceCount, "pageSize=\(pageSize)")
+            let decodedRef = try Self.decodeSnapshot(reference.data)
+            let decodedStream = try Self.decodeSnapshot(streamed.data)
+            XCTAssertEqual(decodedStream.songs, decodedRef.songs, "pageSize=\(pageSize): songs order and contents")
+            XCTAssertEqual(decodedStream.playlists, decodedRef.playlists, "pageSize=\(pageSize): playlists")
+            XCTAssertEqual(decodedStream.playlistSongIDs, decodedRef.playlistSongIDs, "pageSize=\(pageSize): membership")
+            XCTAssertEqual(
+                Set(decodedStream.deletedSongIdentities ?? []),
+                Set(decodedRef.deletedSongIdentities ?? []),
+                "pageSize=\(pageSize): tombstones"
+            )
+            XCTAssertEqual(decodedStream.recentPlaybackSongIDs, decodedRef.recentPlaybackSongIDs)
+            XCTAssertEqual(decodedStream.artworkAssets, decodedRef.artworkAssets)
+            XCTAssertEqual(decodedStream.cachedArtworkAssets, decodedRef.cachedArtworkAssets)
+            XCTAssertEqual(decodedStream.artworkCacheReferences, decodedRef.artworkCacheReferences)
+            XCTAssertEqual(decodedStream.coverContentSongIDs, decodedRef.coverContentSongIDs)
+        }
+
+        // Tight byteLimit skips older device payloads gracefully while preserving the newest device snapshot.
+        let tightLimit = payloads[0].count + 200
+        let refTight = try MusicLibrary.mergingDeviceSnapshots(payloads, byteLimit: tightLimit)
+        let streamTight = try LibrarySnapshotSync.mergingDeviceSnapshotsStreaming(
+            payloads, byteLimit: tightLimit, pageSize: 3
+        )
+        XCTAssertEqual(streamTight.skippedDeviceCount, refTight.skippedDeviceCount)
+        XCTAssertEqual(try Self.decodeSnapshot(streamTight.data).songs, try Self.decodeSnapshot(refTight.data).songs)
+    }
+
+    // MARK: - 2. Streaming validation
+
+    func testStreamingValidationChecksEveryPageAndRejectsCorruptSongEntries() throws {
+        let songs = (0..<11).map { Self.makeSong(index: $0, sourceID: "nas") }
+        let validData = try Self.encodeSnapshot(MusicLibrary.Snapshot(songs: songs, playlists: []))
+        XCTAssertTrue(LibrarySnapshotSync.isValidSnapshotDataStreaming(validData, pageSize: 3))
+        XCTAssertFalse(LibrarySnapshotSync.isValidSnapshotDataStreaming(Data(validData.prefix(validData.count / 2)), pageSize: 3))
+
+        let badJSON = """
+        {"playlists":[],"songs":[{"id":"ok","title":"T","duration":10,"fileFormat":"flac","filePath":"/a.flac","sourceID":"s"},{"id":123}]}
+        """.data(using: .utf8)!
+        XCTAssertFalse(LibrarySnapshotSync.isValidSnapshotDataStreaming(badJSON, pageSize: 1))
+    }
+
+    // MARK: - 3. Streaming TV payload install & catalog-backed local retention
+
+    func testStreamingTVPayloadInstallPreservesCatalogBackedLocalSongsAndUserState() throws {
+        let dest = rootDirectory.appendingPathComponent("tv-dest", isDirectory: true)
+        try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+
+        let nasSource = MusicSource(id: "nas-main", name: "NAS", type: .webdav)
+        let tvLocalSource = MusicSource(id: "tv-scanned", name: "TV SMB", type: .smb)
+        let unknownSourceID = "phone-only-unknown"
+
+        // Populate a local LibraryCatalog on TV with TV-scanned songs (no in-memory [Song] needed).
+        let localCatalogURL = dest.appendingPathComponent("library-catalog.sqlite")
+        let localCatalog = try LibraryCatalog(path: localCatalogURL.path)
+        let tvOnlySongs = (0..<9).map { Self.makeSong(index: $0, sourceID: tvLocalSource.id) }
+        try localCatalog.apply(upserts: tvOnlySongs)
+
+        let localPlaylist = Playlist(
+            id: "tv-local-pl", name: "TV Favorites",
+            createdAt: Date(timeIntervalSince1970: 1_730_000_100),
+            updatedAt: Date(timeIntervalSince1970: 1_730_000_200),
+            syncRevision: 2
+        )
+        let existingLocalSnapshot = MusicLibrary.Snapshot(
+            songs: [],
+            playlists: [localPlaylist],
+            playlistSongIDs: ["tv-local-pl": [tvOnlySongs[0].id, tvOnlySongs[4].id]],
+            deletedSongIdentities: ["nas-main:/removed-on-tv.flac"],
+            separateSongStore: true
+        )
+        let existingData = try Self.encodeSnapshot(existingLocalSnapshot)
+        try existingData.write(to: dest.appendingPathComponent("library-cache.json"), options: .atomic)
+
+        let incomingSongs = (0..<14).map { Self.makeSong(index: $0, sourceID: nasSource.id) }
+            + [Self.makeSong(index: 99, sourceID: unknownSourceID)]
+        let incomingData = try Self.encodeSnapshot(MusicLibrary.Snapshot(
+            songs: incomingSongs,
+            playlists: [Playlist(id: "phone-pl", name: "Phone")],
+            playlistSongIDs: ["phone-pl": [incomingSongs[0].id]]
+        ))
+        let sourcesData = try LibrarySnapshotSync.makeSnapshotEncoder().encode([nasSource])
+        let sync = LibrarySnapshotSync.shared
+
+        // 3a. LAN payload referencing an unknown source is refused cleanly.
+        let lanPayload = LANSyncPayload(
+            libraryGz: try XCTUnwrap(LibrarySnapshotSync.gzip(incomingData)),
+            sourcesGz: try XCTUnwrap(LibrarySnapshotSync.gzip(sourcesData))
+        )
+        XCTAssertNil(sync.prepareTVPayloadInstall(
+            lanPayload, credentialReference: nil, fromCloud: false,
+            localSources: [tvLocalSource], existingLibraryData: existingData,
+            hasExistingRadioStations: false,
+            destinationDirectory: dest, pageSize: 4
+        ))
+
+        // 3b. Cloud payload drops unknown source songs page-by-page and appends TV-scanned songs from localCatalog.
+        let plan = try XCTUnwrap(sync.prepareTVPayloadInstall(
+            lanPayload, credentialReference: nil, fromCloud: true,
+            preservingCatalogURL: localCatalogURL,
+            preservingSourceIDs: [tvLocalSource.id],
+            localSources: [tvLocalSource],
+            existingLibraryData: existingData,
+            hasExistingRadioStations: false,
+            destinationDirectory: dest,
+            pageSize: 4
+        ))
+        XCTAssertTrue(sync.applyTVPayloadInstall(plan.files, destinationDirectory: dest))
+        XCTAssertTrue(try LibrarySnapshotSync.recoverTVSnapshot(directory: dest))
+        try LibrarySnapshotSync.finishTVSnapshotImport(directory: dest)
+        XCTAssertFalse(try LibrarySnapshotSync.recoverTVSnapshot(directory: dest))
+
+        let installedURL = dest.appendingPathComponent("library-cache.json")
+        let installed = try Self.decodeSnapshot(Data(contentsOf: installedURL))
+        XCTAssertEqual(installed.songs.count, 14 + 9)
+        XCTAssertFalse(installed.songs.contains { $0.sourceID == unknownSourceID })
+        XCTAssertTrue(installed.songs.contains { $0.id == tvOnlySongs[8].id })
+        XCTAssertEqual(Set(installed.playlists.map(\.id)), ["phone-pl", "tv-local-pl"])
+        XCTAssertEqual(installed.playlistSongIDs?["tv-local-pl"], [tvOnlySongs[0].id, tvOnlySongs[4].id])
+        XCTAssertEqual(installed.deletedSongIdentities, ["nas-main:/removed-on-tv.flac"])
+    }
+
+    // MARK: - 4. Streaming catalog import + portable artwork restoration
+
+    func testStreamingCatalogImportPopulatesAuthoritativeCatalogAndRestoresArtwork() throws {
+        let importDir = rootDirectory.appendingPathComponent("catalog-import", isDirectory: true)
+        let assetDir = rootDirectory.appendingPathComponent("assets", isDirectory: true)
+        let assetStore = MetadataAssetStore(storageDirectory: assetDir)
+        let jpeg = try Self.makeValidJPEGBytes()
+
+        let songs = (0..<23).map { Self.makeSong(index: $0, sourceID: "nas-stream", albumTitle: "流式专辑 \($0 / 5)") }
+        let firstSongCoverName = assetStore.expectedCoverFileName(for: songs[0].id)
+        let senderAssets = MetadataAssetStore(storageDirectory: rootDirectory.appendingPathComponent("sender-assets", isDirectory: true))
+        let customContentID = try XCTUnwrap(senderAssets.storeCustomArtworkSync(jpeg))
+
+        let snapshot = MusicLibrary.Snapshot(
+            songs: songs,
+            playlists: [Playlist(id: "p1", name: "Streamed")],
+            artworkAssets: [customContentID: jpeg],
+            cachedArtworkAssets: [customContentID: jpeg],
+            artworkCacheReferences: [firstSongCoverName: customContentID],
+            playlistSongIDs: ["p1": [songs[0].id, songs[5].id]]
+        )
+        try FileManager.default.createDirectory(at: importDir, withIntermediateDirectories: true)
+        let snapshotURL = importDir.appendingPathComponent("library-cache.json")
+        try Self.encodeSnapshot(snapshot).write(to: snapshotURL, options: .atomic)
+
+        let outcome = try LibrarySnapshotSync.importSnapshotIntoCatalogStreaming(
+            snapshotURL: snapshotURL,
+            destinationDirectory: importDir,
+            assetStore: assetStore,
+            batchSize: 5,
+            rewriteSonglessSnapshot: true
+        )
+        XCTAssertEqual(outcome.progress.imported, 23)
+        XCTAssertEqual(outcome.restoredCustomArtworkCount, 1)
+        XCTAssertEqual(outcome.restoredCachedArtworkCount, 1)
+
+        let catalog = try LibraryCatalog(path: importDir.appendingPathComponent("library-catalog.sqlite").path)
+        XCTAssertTrue(try catalog.isAuthoritative())
+        XCTAssertEqual(try catalog.songCount(.everything), 23)
+        XCTAssertEqual(try catalog.albumKeys(visibleOnly: true).keys.count, 5)
+        XCTAssertEqual(try catalog.song(id: songs[17].id)?.title, songs[17].title)
+
+        let rewritten = try Self.decodeSnapshot(Data(contentsOf: snapshotURL))
+        XCTAssertTrue(rewritten.songs.isEmpty, "rewritten snapshot stores songs exclusively in LibraryCatalog")
+        XCTAssertEqual(rewritten.separateSongStore, true)
+        XCTAssertEqual(rewritten.playlists.map(\.id), ["p1"])
+    }
+}

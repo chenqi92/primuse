@@ -184,7 +184,7 @@ enum HomeHeroRecommendationDestination: Hashable {
 
 struct HomeHeroRecommendationSection: View {
     let metrics: HomeHeroFeaturedMetrics
-    let previewSongs: [Song]
+    let previewSongs: [Song] // crash-pattern: allow library-array-property bounded preview songs for Home hero recommendation editor
     let isInteractive: Bool
     let catalog: HomeHeroRecommendationCatalog
     @Environment(MusicLibrary.self) private var library
@@ -240,7 +240,7 @@ struct HomeHeroRecommendationSection: View {
                             ForEach(Array(albums.enumerated()), id: \.element.id) { index, album in
                                 NavigationLink(value: HomeHeroRecommendationDestination.albums) {
                                     HomeHeroRecommendationCard(
-                                        metrics: metrics, songs: Array(library.songs(forAlbum: album.id).prefix(appearance.cover == .collage ? 4 : 1)),
+                                        metrics: metrics, songs: Array(library.albumSongs(album.id).prefix(appearance.cover == .collage ? 4 : 1)),
                                         title: album.title, subtitle: album.artistName ?? "",
                                         appearance: appearance, medium: style == .medium,
                                         focused: focused(index, count: albums.count)
@@ -360,7 +360,7 @@ private struct HomeHeroRecommendationRefresh: ViewModifier {
 
 struct HomeHeroRecommendationCard: View {
     let metrics: HomeHeroFeaturedMetrics
-    let songs: [Song]
+    let songs: [Song] // crash-pattern: allow library-array-property bounded up to 4 artwork songs for a recommendation card
     let title: String
     let subtitle: String
     var isLoading = false
@@ -514,7 +514,7 @@ struct HomeHeroRecommendationCard: View {
 }
 
 private struct HomeHeroRecommendationArtwork: View {
-    let songs: [Song]
+    let songs: [Song] // crash-pattern: allow library-array-property bounded up to 4 collage songs for recommendation artwork
     let side: CGFloat
     var showsPlaceholder = true
 
@@ -567,7 +567,7 @@ private struct HomeHeroRecommendationArtwork: View {
 /// 不在屏幕上、页面在滑、播放页盖着、App 不在前台、开了减弱动态效果时停住;减弱动态效果时静止显示。
 struct HomeHeroCoverWallSection: View {
     let metrics: HomeHeroCoverWallMetrics
-    let previewSongs: [Song]
+    let previewSongs: [Song] // crash-pattern: allow library-array-property bounded preview songs for Home cover wall editor
     let isInteractive: Bool
     let catalog: HomeHeroRecommendationCatalog
     @Environment(MusicLibrary.self) private var library
@@ -618,7 +618,7 @@ struct HomeHeroCoverWallSection: View {
 
     private func albumItems(_ albums: [Album]) -> [HomeHeroCoverWallItem] {
         albums.prefix(HomeHeroCoverWallMetrics.maximumTiles).compactMap { album in
-            library.songs(forAlbum: album.id).first.map { HomeHeroCoverWallItem(song: $0, album: album, queueIndex: 0) }
+            library.albumSongs(album.id).first.map { HomeHeroCoverWallItem(song: $0, album: album, queueIndex: 0) }
         }
     }
 
@@ -786,7 +786,7 @@ enum HomeHeroCoverWallLayout {
 private struct HomeHeroCoverWallRow: View, Equatable {
     let items: [HomeHeroCoverWallItem]
     let metrics: HomeHeroCoverWallMetrics
-    let queue: [Song]
+    let queue: [Song] // crash-pattern: allow library-array-property bounded daily recommendation songs (up to 50) for cover wall playback
     let queueRevision: Int
     let isInteractive: Bool
     @Environment(AudioPlayerService.self) private var player
@@ -916,7 +916,7 @@ struct HomeHeroRecommendationDetail: View {
     private var collectionArtwork: [Song] {
         var seen = Set<String>()
         let candidates = content == .albums
-            ? model.albums.compactMap { library.songs(forAlbum: $0.id).first } : model.songs
+            ? model.albums.compactMap { library.albumSongs($0.id).first } : model.songs
         let distinct = candidates.filter { song in
             guard let cover = song.coverArtFileName, !cover.isEmpty else { return false }
             return seen.insert(cover).inserted
@@ -996,7 +996,7 @@ struct HomeHeroRecommendationDetail: View {
             controls {
                 Button {
                     let songs = content == .albums && !model.albums.isEmpty
-                        ? model.albums.flatMap { library.songs(forAlbum: $0.id).filteredPlayable() }
+                        ? model.albums.flatMap { library.albumSongs($0.id).filteredPlayable() }
                         : model.songs
                     play(songs, startingAt: 0)
                 } label: {

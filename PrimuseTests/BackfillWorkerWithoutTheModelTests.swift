@@ -260,7 +260,6 @@ final class BackfillWorkerWithoutTheModelTests: IncomingRowsTwinTestCase {
         let midConnector = GatedWAVBackfillConnector(sourceID: source.id, wavURL: wavURL, pauseAtRead: 3)
         let midService = try await makeWAVBackfill(for: midLibrary, "\(name)-mid", source: source, connector: midConnector)
         defer { midService.stop() }
-        XCTAssertFalse(midService.needsSongModelHoldForBackfill, "residency-enabled library with readable catalog needs no hold")
 
         MusicLibrary.songModelHoldRequestsForTesting = []
         midService.start()
@@ -308,30 +307,6 @@ final class BackfillWorkerWithoutTheModelTests: IncomingRowsTwinTestCase {
         defer { loadBackHold.end() }
         assertSameSongs(midLibrary.songs, trio.loaded.songs, "mid-run released library matches loaded after reload")
         try await assertEverythingEqualAfterLoading(trio, songIDs: Array(bare.map(\.id).prefix(6)), "residency WAV backfill")
-    }
-
-    func testBackfillFallsBackToHoldingTheSongModelWhenCatalogCannotAnswerAndDrainRespectsNeedsHold() async throws {
-        let name = "s7g-bf-hold"
-        let storage = try await fixtureDirectory(name, songs: Self.fixture(prefix: name) + bareRows(name, count: 10, folders: 2))
-        let libStorage = try copyOfDirectory(storage, "\(name)-lib")
-        let library = await launch(libStorage, unloaded: false, residency: true)
-        try await waitUntilReady(library)
-        await library.waitForPendingIndex()
-        await library.waitForCatalogMirror()
-        let service = try await backfill(for: library, name)
-        defer { service.stop() }
-
-        XCTAssertFalse(service.needsSongModelHoldForBackfill)
-        let noHold = await service.holdSongModelIfLoaded()
-        XCTAssertNil(noHold, "no hold when residency is on and catalog can answer")
-
-        // 目录停止跟写:不能再在放掉后按 id 落地,回退为占住 `.backfill`。
-        library.catalogHost?.pendingWrites.suspend()
-        XCTAssertTrue(service.needsSongModelHoldForBackfill, "suspended pendingWrites requires the fallback hold")
-        let fallbackHold = await service.holdSongModelIfLoaded()
-        XCTAssertNotNil(fallbackHold, "fallback hold acquired when catalog cannot answer")
-        XCTAssertTrue(library.songModelHoldReasons.contains(.backfill))
-        fallbackHold?.end()
     }
 }
 

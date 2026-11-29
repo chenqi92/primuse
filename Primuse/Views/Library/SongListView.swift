@@ -1104,7 +1104,7 @@ struct SongListView: View {
     private var locatedSongID: String? { songLocation.request?.songID }
     @State private var sortOrder: SongSortOrder
     @State private var songFilter: SongFilter
-    @State private var downloadedSongIDs: Set<String> = []
+    @State private var downloadedSongIDs: Set<String> = [] // crash-pattern: allow song-id-collection-property bounded offline-downloaded song IDs on device
     /// 目录里的离线状态(`songOffline`)已经补全到当前这一代:「已下载」筛选与排序可以由目录给。
     @State private var catalogOfflineIsCurrent = false
     @State private var downloadedFilterRevision = 0
@@ -1119,7 +1119,7 @@ struct SongListView: View {
     /// 目录列表里要定位的那首在第几行(按行号查出来;对哪首、哪一版行号查的一并记着)。
     @State private var catalogLocatedRow: SongListCatalogLocatedRow?
     /// 目录列表时「加入歌单」先按 id 取好歌再弹框。
-    @State private var catalogBatchSongs: [Song] = []
+    @State private var catalogBatchSongs: [Song] = [] // crash-pattern: allow library-array-property bounded batch-add sheet songs (chunked up to 1000 per batch)
     #endif
     @State private var searchText: String = ""
     #if os(iOS)
@@ -1219,9 +1219,9 @@ struct SongListView: View {
         func songs(in library: MusicLibrary, sources: SourcesStore) -> [Song] {
             switch self {
             case .library:
-                return library.musicSongs
+                return library.catalogScopedSongs(.visibleMusic)
             case .source(let id):
-                let visible = library.visibleSongs(forSourceID: id)
+                let visible = library.sourceVisibleSongs(id)
                 if showsAudiobookshelfContents(in: sources) { return visible }
                 let excluded = library.nonMusicSongIDs
                 return excluded.isEmpty ? visible : visible.filter { !excluded.contains($0.id) }
@@ -1360,11 +1360,6 @@ struct SongListView: View {
 
     var body: some View {
         observedContent
-            // 6c U5: 目录给不出这一页(内存才排得出的排序、页内查找、目录版式、读目录失败)时占用模型,
-            // 装好之前照旧转圈;页面上的编辑页(标签、歌词)在模型放掉时不丢输入。
-            // U9b:目录版式由目录排时,目录排不出的那个文件夹、目录版式里的多选另外占用(页面照常显示,不换成转圈)。
-            .songModelPage(needsArrays: (!usesCatalogList && !showsCatalogList && !folderLayoutFromCatalog)
-                || folderLayoutNeedsTheSongModel, keepsInputOnRelease: true)
             #if os(iOS)
             // 定位、目录键可能收在「⋯」系统菜单里，要问的这两句都挂在页面上。
             .filteredSongLocationAlert($filteredLocationTarget) { locateCurrentButton.locateClearingFilters($0) }

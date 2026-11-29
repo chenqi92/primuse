@@ -3521,20 +3521,17 @@ private struct RoutedMediaServerConnector: RoutedConnectorProxy, RefreshingMetad
         }
     }
 
-    func songCatalogChanges(
-        since marker: ServerCatalogSyncMarker,
-        knownSongs: [Song],
-        progress: SongCatalogChangeProgress?
-    ) async throws -> SongCatalogChanges {
+    func songCatalogChanges(since marker: ServerCatalogSyncMarker, knownSongs: [Song], progress: SongCatalogChangeProgress?) async throws -> SongCatalogChanges {
         try await routing.withRead { connector in
-            guard let scanner = connector as? any IncrementalSongCatalogConnector else {
-                throw PagedSongCatalogError.unavailable
-            }
-            return try await scanner.songCatalogChanges(
-                since: marker,
-                knownSongs: knownSongs,
-                progress: progress
-            )
+            guard let scanner = connector as? any IncrementalSongCatalogConnector else { throw PagedSongCatalogError.unavailable }
+            return try await scanner.songCatalogChanges(since: marker, knownSongs: knownSongs, progress: progress)
+        }
+    }
+
+    func songCatalogChanges(since marker: ServerCatalogSyncMarker, knownEntries: [(id: String, filePath: String)], progress: SongCatalogChangeProgress?) async throws -> SongCatalogChanges {
+        try await routing.withRead { connector in
+            guard let scanner = connector as? any IncrementalSongCatalogConnector else { throw PagedSongCatalogError.unavailable }
+            return try await scanner.songCatalogChanges(since: marker, knownEntries: knownEntries, progress: progress)
         }
     }
 
@@ -3754,6 +3751,7 @@ final class SourceManager {
     @ObservationIgnored private var offlineAudioSnapshotVersions: [String: UInt64] = [:]
     @ObservationIgnored private var pendingOfflineAudioCachePaths: Set<String> = []
     @ObservationIgnored private var offlineAudioObservedSongs: [String: (song: Song, path: String)] = [:]
+    // crash-pattern: allow song-id-collection-property bounded by observed / locally downloaded offline audio files on disk
     @ObservationIgnored private var offlineAudioSongIDsByPath: [String: Set<String>] = [:]
     @ObservationIgnored private var offlineAudioCacheRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var offlineAudioSnapshotEntries: [String: OfflineAudioSnapshotEntry] = [:]
@@ -3774,6 +3772,7 @@ final class SourceManager {
     @ObservationIgnored private var offlineCatalogNamesRegistered = false
     /// Lightweight aggregate used by the source cards. Download progress does
     /// not mutate this set; only entering/leaving the downloading state does.
+    // crash-pattern: allow song-id-collection-property bounded by active in-flight user offline downloads
     private(set) var offlineDownloadingSongIDs: Set<String> = []
     /// Only user-confirmed whole-source offline batches appear here. Playback
     /// recovery and per-song downloads share the same downloader, but must not
@@ -3803,6 +3802,7 @@ final class SourceManager {
     @ObservationIgnored var prepareFileRenameHandler: ((String) async throws -> Void)?
     @ObservationIgnored var prepareFileRenamePlayback: ((Song) throws -> ((Song) -> Void))?
     @ObservationIgnored var automaticOfflineDownloadRemovedHandler: ((String) -> Void)?
+    // crash-pattern: allow library-array-property bounded by user-pinned offline playlist songs
     @ObservationIgnored private var automaticPlaylistPinnedSongsByID: [String: Song] = [:]
     private var backgroundAudioCacheTasks: [String: BackgroundAudioCacheTaskRecord] = [:]
     /// Sources (per transport) whose server or proxy answered a queue seed
@@ -10661,6 +10661,7 @@ extension SourceManager {
     struct CompanionAssetPlan: Sendable {
         /// 每组是同一个源、同一个封面引用的歌:取第一首,其余直接指到同一份内容。
         var coverGroups: [[Song]]
+        // crash-pattern: allow library-array-property transient explicit user-triggered missing-lyrics download plan released when download ends
         var lyricsSongs: [Song]
         var collectionArtwork: [CompanionCollectionArtwork] = []
         /// 封面库现在的张数与大小,估算下载完会占多大。
@@ -11035,21 +11036,9 @@ extension SourceManager {
         }
         let preference = PlaybackSettings.load().offlineDownloadQuality
         let pinnedPaths = await AudioCacheManager.shared.pinnedRelativePaths()
-        let candidates: [Song]
-        if let catalogCandidates = await catalogOfflineCompactionSweepCandidates(
+        let candidates = await catalogOfflineCompactionSweepCandidates(
             pinnedPaths: pinnedPaths, preference: preference
-        ) {
-            candidates = catalogCandidates
-        } else {
-            let songs = songsProvider()
-            candidates = await Task.detached(priority: .utility) {
-                Self.offlineCompactionSweepCandidates(
-                    songs: songs,
-                    pinnedPaths: pinnedPaths,
-                    preference: preference
-                )
-            }.value
-        }
+        ) ?? []
         guard !Task.isCancelled else { return }
         offlineCompactionSweepProgress?.total = candidates.count
         plog("🗜 Offline compaction sweep: \(candidates.count) pinned originals to convert")
@@ -11064,8 +11053,7 @@ extension SourceManager {
         }
     }
 
-    /// 同 `offlineCompactionSweepCandidates`,目录可读时在主线程外流式走整库(含停用源、库内顺序),
-    /// 只留候选。没有固定的路径时不走。目录不可读或读失败时返回 nil,调用方走整库数组。
+    /// 目录可读时在主线程外流式走整库(含停用源、库内顺序),只留已固定离线原文件的压缩候选。
     private func catalogOfflineCompactionSweepCandidates(
         pinnedPaths: Set<String>,
         preference: StreamQualityPreference
@@ -11074,6 +11062,7 @@ extension SourceManager {
         guard !pinnedPaths.isEmpty else { return [] }
         struct Accumulator: Sendable {
             var seenPaths = Set<String>()
+            // crash-pattern: allow library-array-property bounded by pinnedPaths.count (locally downloaded offline originals on disk)
             var candidates: [Song] = []
         }
         do {
@@ -18077,7 +18066,7 @@ extension SourceManager {
 
     func rereadAlbumCover(albumID: String, in library: MusicLibrary) async throws -> Bool {
         let found = try await ArtworkFetchService.shared.rereadAlbumCover(
-            albumID: albumID, songs: library.songs(forAlbum: albumID),
+            albumID: albumID, songs: library.albumSongs(albumID),
             isCurrent: { song in
                 guard let live = library.visibleSong(id: song.id) else { return false }
                 return live.albumID == albumID && live.sourceID == song.sourceID

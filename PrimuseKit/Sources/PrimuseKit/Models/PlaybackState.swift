@@ -177,6 +177,7 @@ public struct PlaybackState: Codable, Sendable {
     public var isPlaying: Bool
     public var currentTime: TimeInterval
     public var duration: TimeInterval
+    // crash-pattern: allow song-id-collection-property active playback queue window IDs bounded by QueueWindowPolicy.windowLimit
     public var queueSongIDs: [String]
     /// Optional for backward-compatible decoding of snapshots written by
     /// versions before Internet radio support.

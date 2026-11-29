@@ -296,7 +296,7 @@ extension AudioPlayerService {
     private func storeCueSheetReplayGain(_ sheet: CueSheet, alongside song: Song) {
         guard let library else { return }
         var ids = [song.id]
-        if let albumID = song.albumID { ids += library.songs(forAlbum: albumID).map(\.id) }
+        if let albumID = song.albumID { ids += library.albumSongs(albumID).map(\.id) }
         var seen = Set<String>()
         let updated = ids.compactMap { id -> Song? in
             guard seen.insert(id).inserted, let stored = library.storedSong(id: id),
@@ -311,7 +311,7 @@ extension AudioPlayerService {
 
     func replayGainAlbumSongs(for song: Song) -> [Song] {
         guard let key = ReplayGainPolicy.albumKey(for: song) else { return [song] }
-        let candidates = song.albumID.flatMap { library?.songs(forAlbum: $0) } ?? queue
+        let candidates = song.albumID.flatMap { library?.albumSongs($0) } ?? queue
         let album = candidates.filter { ReplayGainAnalysisService.supports($0) && ReplayGainPolicy.albumKey(for: $0) == key }
         return album.isEmpty ? [song] : album
     }

@@ -3,9 +3,20 @@ import PrimuseKit
 
 // 不按平台包起来:iOS 的测试目标也编这个文件,在那里测每一页的显示规则。
 
+enum LibraryPageReadiness: Equatable, Sendable {
+    case always
+    case catalog
+    case legacy
+
+    func showsContent(isUsable: Bool, isReady: Bool) -> Bool {
+        switch self {
+        case .always: true
+        case .catalog, .legacy: isUsable || isReady
+        }
+    }
+}
+
 /// Mac 主窗口里的一页:侧栏选中的一项、标题栏的搜索、详情栈压进来的一页、弹框与右侧面板。
-/// 只用来定它在歌曲模型不在内存里时怎么显示(6c 单元 4 U2b):主窗口整体等「曲库可用」(`isUsable`),
-/// 每一页再按 `readiness` —— 改成读曲库目录的页随可用就画,还读整库数组的页显示加载并替自己占用模型。
 enum MacPageKind: Hashable, Sendable {
     case home
     case listeningStats
@@ -117,7 +128,7 @@ extension MacPageKind {
         }
     }
 
-    /// 收用户输入的页:显示过内容之后模型被放掉也不换成加载页,盖一层加载(`SongModelPageLatch`,UB)。
+    /// 收用户输入的编辑器页面保持已输入状态。
     var keepsInputOnRelease: Bool {
         self == .smartPlaylistEditor
     }

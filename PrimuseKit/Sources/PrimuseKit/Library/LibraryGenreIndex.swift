@@ -332,6 +332,7 @@ public struct LibraryGenre: Identifiable, Hashable, Sendable {
     public let name: String
     public let songCount: Int
     public let albumCount: Int
+    // crash-pattern: allow song-id-collection-property <= 4 representative cover song IDs for one genre card
     public let representativeSongIDs: [String]
 
     public init(
@@ -351,6 +352,7 @@ public struct LibraryGenre: Identifiable, Hashable, Sendable {
 
 public struct LibraryGenreIndex: Sendable {
     public let genres: [LibraryGenre]
+    // crash-pattern: allow song-id-collection-property legacy pure-value genre grouping DTO used by unit tests
     public let songIDsByGenreID: [String: [String]]
     public let albumIDsByGenreID: [String: [String]]
 

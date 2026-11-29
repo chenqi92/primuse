@@ -27,15 +27,8 @@ enum PlaylistListCatalog {
         return await catalogSongs(ids, library: library)
     }
 
-    /// 分组「播放全部」要的智能歌单命中的 id。规则歌单照原来(曲库目录可读时在目录上匹配,不要模型);
-    /// AI 歌单在模型不在内存里时先占用模型装回来再对(至多等 `SongModelArrayRead.defaultTimeout`)。nil = 答不了。
     static func matchedSongIDs(_ smart: SmartPlaylist, library: MusicLibrary) async -> [String]? {
-        guard smart.effectiveKind == .ai, !library.isReady else {
-            return await SmartPlaylistEngine.matchedSongIDs(smart, in: library, history: PlayHistoryStore.shared)
-        }
-        return await SongModelArrayRead.read(library) {
-            SmartPlaylistEngine.match(smart, in: library, history: PlayHistoryStore.shared).map(\.id)
-        }
+        await SmartPlaylistEngine.matchedSongIDs(smart, in: library, history: PlayHistoryStore.shared)
     }
 
     /// 歌单算不算「有离线可用的歌」:答不了(nil)时照样列出来 —— 筛选不把「答不了」当成「没有」。
@@ -109,8 +102,7 @@ extension PlaylistShareTargets {
         guard let firstSong = library.songSummary(forPlaylist: playlist.id).first,
               let source = sourcesStore.source(id: firstSong.sourceID),
               ServerMediaShareTargetPolicy.supports(source.type) else { return nil }
-        // crash-pattern: allow legacy-library-api 一张歌单的歌(按 id 取,模型不在内存里时从目录读);原样从 PlaylistListView 移来
-        let songs = library.songs(forPlaylist: playlist.id)
+        let songs = library.playlistSongs(playlist.id)
         return try? ServerMediaShareTargetPolicy.makeTarget(
             kind: .playlist,
             title: playlist.name,

@@ -57,7 +57,7 @@ struct DuplicateSongsView: View {
     @State private var showAllGroups = false
     @State private var scanGeneration = 0
     @State private var showDeletionFailures = false
-    @State private var pendingDeletion: [Song] = []
+    @State private var pendingDeletion: [Song] = [] // crash-pattern: allow library-array-property bounded duplicate songs confirmed for deletion
     @State private var showSelectionConfirm = false
     /// 从音乐服务器删歌的第二次确认。
     @State private var serverDeletionRequest: ServerSongDeletionRequest?
@@ -65,12 +65,12 @@ struct DuplicateSongsView: View {
     @State private var pendingSameFileCopy: SameFileCopy?
     @State private var pendingLocalRemoval: Song?
     /// 落在重复分组里的仅歌单的歌（`CollectionOnlySongStore`），随分组一起刷新。
-    @State private var groupCollectionOnlySongIDs: Set<String> = []
+    @State private var groupCollectionOnlySongIDs: Set<String> = [] // crash-pattern: allow song-id-collection-property bounded collection-only song IDs within detected duplicate groups
     /// 最近一次在这页开始试听的那一份。删掉或移除它之前先停下，不让播放器接着放队列里的下一首。
     @State private var auditionSongID: String?
     #if os(macOS)
     @State private var retentionStrategy: MacDuplicateRetentionStrategy = .highestBitrate
-    @State private var macKeptSongIDsByGroup: [String: Set<String>] = [:]
+    @State private var macKeptSongIDsByGroup: [String: Set<String>] = [:] // crash-pattern: allow song-id-collection-property bounded kept song IDs per duplicate group
     #endif
 
     /// 一次性最多渲染多少个 Section, 超过后下面给个「显示全部」按钮。
@@ -1080,24 +1080,17 @@ struct DuplicateSongsView: View {
         // 主线程只负责拍 snapshot, 分组、折叠、排序都到后台跑(10k+ 库在主线程要 1-3s)。
         var catalogDetected: [DuplicateGroup]?
         if let reader = P2cCatalogAccess.reader(for: library) {
-            // 曲库目录可读时(P2c)两趟流式遍历,只把可能重复的歌取出来分组,不拍整库。
             do {
                 catalogDetected = try await DuplicateCatalogScan.detect(reader: reader)
             } catch is CancellationError {
                 return
             } catch {
-                plog("Duplicate scan: catalog scan failed, using in-memory library: \(error.localizedDescription)")
+                plog("Duplicate scan: catalog scan failed: \(error.localizedDescription)")
             }
         }
-        let detected: [DuplicateGroup]
-        if let catalogDetected {
-            detected = catalogDetected
-        } else {
-            // 6c:目录给不了而模型不在内存里时先装回来;等的时候照旧「正在查找」,装不回来也不说没有重复(不复位)。
-            guard let snapshot = await SongModelArrayRead.read(library, { library.visibleSongs }) else { scanGeneration &+= 1; return }
-            detected = await Task.detached(priority: .userInitiated) {
-                DuplicateDetector.detect(in: snapshot)
-            }.value
+        guard let detected = catalogDetected else {
+            scanGeneration &+= 1
+            return
         }
         // A pull-to-refresh may have captured the pre-cleanup library while
         // the completion-triggered scan starts later with committed data.

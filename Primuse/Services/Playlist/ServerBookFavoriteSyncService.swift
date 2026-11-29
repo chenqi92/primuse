@@ -124,14 +124,9 @@ final class ServerBookFavoriteSyncService {
         guard let source = eligibleSources().first(where: { $0.id == sourceID }),
               let connector = connectorProvider(source),
               let library else { return }
-        // 书架上的书:模型不在内存里时从曲库目录读;目录也答不了时占用(镜像刷新那一轮才有占用,别的入口这一次不对账)。
-        // S7e:目录那一份先等路上的写确认、在主线程外读、读完样子没变才给(少一本书会丢掉它的基线)。
         func currentLocalBooks() async -> [String: String]? {
             if let books = await Self.currentLocalBooks(sourceID: sourceID, library: library)?.books { return books }
-            guard let acquireSongModel else { return nil }
-            await acquireSongModel("the catalog cannot list the shelf")
-            // 占用之后模型还没在内存里(装不回来):答不了,这一轮不对账 —— 不退回没等写确认的目录读法。
-            return library.songModelAnswersFromMemory ? Self.localBooks(sourceID: sourceID, library: library) : nil
+            return Self.localBooks(sourceID: sourceID, library: library)
         }
         guard let initialBooks = await currentLocalBooks(), !initialBooks.isEmpty else { return }
         let sourceTag = LogRedactionPolicy.digest(source.id)
@@ -148,36 +143,13 @@ final class ServerBookFavoriteSyncService {
                 collectedLocalBookIDs: collection.collectedBookIDs,
                 baseline: previous
             )
-            // 要收进本机的书排到收藏的最前,排的时候要读收藏的专辑、艺人(整库那一层):模型不在内存里时先占用,
-            // 装回来之后按内存里的书架再算一遍(与装着时同一份输入)。没有占用的入口这一次不落地,下一轮再来。
-            // S7e:先等收藏的专辑、艺人从曲库目录对全(`FavoriteCatalogLikes`),按目录的书架重算一遍再落地,不占用;
-            // 目录答不了时才照旧占用。
             let collectsWhileOut = !plan.collectLocally.isEmpty && !library.isReady
-            var answeredFromTheCatalog = false
-            if collectsWhileOut,
-               let answered = await collectionPlanWithoutTheModel(
-                   sourceID: sourceID, server: server, baseline: previous, library: library
-               ) {
-                guard !answered.books.isEmpty else { return }
+            if collectsWhileOut {
+                guard let answered = await collectionPlanWithoutTheModel(
+                    sourceID: sourceID, server: server, baseline: previous, library: library
+                ), !answered.books.isEmpty else { return }
                 localBooks = answered.books
                 plan = answered.plan
-                answeredFromTheCatalog = true
-            }
-            if collectsWhileOut, !answeredFromTheCatalog {
-                // 等目录的这一会儿模型装回来了:不必占用,照占用之后那样按内存重算。
-                if !library.isReady {
-                    guard let acquireSongModel else { return }
-                    await acquireSongModel("server books to collect n=\(plan.collectLocally.count)")
-                }
-                guard library.songModelAnswersFromMemory,
-                      let reloaded = Self.localBooks(sourceID: sourceID, library: library), !reloaded.isEmpty else { return }
-                localBooks = reloaded
-                plan = TingReaderFavoriteReconciliation.plan(
-                    serverFavorites: server,
-                    localBooks: localBooks,
-                    collectedLocalBookIDs: collection.collectedBookIDs,
-                    baseline: previous
-                )
             }
             collection.applyServerBookChanges(
                 collect: plan.collectLocally,
@@ -229,14 +201,13 @@ final class ServerBookFavoriteSyncService {
     static func currentLocalBooks(
         sourceID: String, library: MusicLibrary
     ) async -> (books: [String: String], token: MusicLibrary.ServerSyncReadToken?)? {
-        if library.songModelAnswersFromMemory {
-            guard let books = localBooks(sourceID: sourceID, library: library) else { return nil }
-            return (books: books, token: nil)
-        }
-        guard let shelf = await library.spokenWordShelfBooksOutsideTheModel(sourceID: sourceID, serverBookID: {
+        if let shelf = await library.spokenWordShelfBooksOutsideTheModel(sourceID: sourceID, serverBookID: {
             TingReaderAPIProtocol.trackReference(from: $0)?.bookID
-        }) else { return nil }
-        return (books: shelf.books, token: shelf.token)
+        }) {
+            return (books: shelf.books, token: shelf.token)
+        }
+        guard let books = localBooks(sourceID: sourceID, library: library) else { return nil }
+        return (books: books, token: nil)
     }
 
     /// 服务端带回来要收进本机的书,模型不在内存里时的那一份计划(S7e):书架从目录读、收藏的专辑与艺人等目录对全,
@@ -249,8 +220,8 @@ final class ServerBookFavoriteSyncService {
         for _ in 1...3 {
             guard let shelf = await Self.currentLocalBooks(sourceID: sourceID, library: library), let token = shelf.token,
                   await collection.answersMembershipForReordering(library: library) else { return nil }
-            guard !library.isReady else { return nil }
-            guard library.serverSyncReadToken() == token, collection.answersAlbumsAndArtists(library: library) else { continue }
+            guard library.authoritativeServerSyncReadToken() == token,
+                  collection.answersAlbumsAndArtists(library: library) else { continue }
             let plan = TingReaderFavoriteReconciliation.plan(
                 serverFavorites: server,
                 localBooks: shelf.books,

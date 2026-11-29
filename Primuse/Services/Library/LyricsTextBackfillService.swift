@@ -76,19 +76,7 @@ final class LyricsTextBackfillService {
         // 在 MainActor 上只做廉价的候选快照 (id + 文件名); 真正的磁盘读取 /
         // 解码在下面分 chunk 丢到后台, 避免几千首未命中缓存的歌在启动时独占
         // 主线程。
-        let candidates: [Candidate]
-        if let fromCatalog = await catalogCandidates() {
-            candidates = fromCatalog
-        } else {
-            // 目录答不了: 这条旧路读整库数组, 先占住歌曲模型(不在内存里时等它装回来) ——
-            // 放掉之后的空数组不是「没有候选」。数组读完就放手, 后面的写回按 id 写。
-            candidates = await library.withSongModel(.lyricsTextBackfill) {
-                library.songs.compactMap { song -> Candidate? in
-                    guard song.lyricsText == nil, song.lyricsFileName?.isEmpty == false else { return nil }
-                    return Candidate(id: song.id, lyricsFileName: song.lyricsFileName)
-                }
-            }
-        }
+        guard let candidates = await catalogCandidates() else { return }
         // 二道闸: `startIfNeeded()` 之后到这里之间理论上不会翻回 `.preparing`,
         // 但写标记位是一次性的、不可逆的, 所以再确认一次。
         guard library.isUsable else { return }

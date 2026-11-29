@@ -434,16 +434,23 @@ extension ServerListeningStatsService {
 
     static func musicPayload(_ payload: ServerListeningStatsPayload, sourceID: String,
                              classification: PlayHistoryStore.Classification) -> ServerListeningStatsPayload {
-        var songsByRemoteID: [String: Song] = [:]
-        classification.library?.forEachSong { song in
-            guard song.sourceID == sourceID else { return }
-            let remoteID = ((song.filePath as NSString).lastPathComponent as NSString).deletingPathExtension
-            songsByRemoteID[remoteID] = song
+        var wantedRemoteIDs = Set(payload.tracks.lazy.map(\.remoteTrackID))
+        for event in payload.events { wantedRemoteIDs.insert(event.remoteTrackID) }
+        for item in payload.cumulativeTracks ?? [] { wantedRemoteIDs.insert(item.remoteTrackID) }
+        var isMusicByRemoteID: [String: Bool] = [:]
+        if !wantedRemoteIDs.isEmpty {
+            try? classification.library?.forEachSong(inSourceID: sourceID) { song in
+                let remoteID = ((song.filePath as NSString).lastPathComponent as NSString).deletingPathExtension
+                guard wantedRemoteIDs.contains(remoteID) else { return }
+                isMusicByRemoteID[remoteID] = classification.inputs.kind(
+                    songID: song.id, sourceID: song.sourceID, filePath: song.filePath,
+                    genre: song.genre, serverLibraryID: song.serverLibraryID
+                ) == .music
+            }
         }
         func isMusic(_ remoteID: String, _ content: ServerListeningContent?) -> Bool {
-            if let song = songsByRemoteID[remoteID] {
-                return classification.inputs.kind(songID: song.id, sourceID: song.sourceID, filePath: song.filePath,
-                                                  genre: song.genre, serverLibraryID: song.serverLibraryID) == .music
+            if let classified = isMusicByRemoteID[remoteID] {
+                return classified
             }
             return classification.inputs.kind(songID: content?.songID ?? remoteID, sourceID: sourceID,
                                                filePath: content?.filePath ?? "", genre: content?.genre,

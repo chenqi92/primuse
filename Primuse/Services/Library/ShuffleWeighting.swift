@@ -112,9 +112,6 @@ final class ShufflePlayCountStore {
         let archiveGeneration: UInt64
         let library: ObjectIdentifier?
         let libraryRevision: UInt64?
-        /// 歌曲模型在不在内存里: 不在时算出的那份(服务器播放次数沿用上一次扫出来的)不留给装回来之后用。
-        let songModelLoaded: Bool
-        /// 歌曲模型不在内存里时用的那份服务器播放次数是曲库目录哪一版读出的(P1); 没有时为 nil。
         let serverCatalogRevision: Int64?
     }
 
@@ -159,14 +156,13 @@ final class ShufflePlayCountStore {
         #if !os(tvOS)
         loadArchivedCountsIfNeeded(history: history)
         #endif
-        let songModelLoaded = library.map(Self.songModelIsLoaded) ?? true
+        if let library { _ = serverCountedSongs(in: library) }
         let key = CacheKey(
             historyVersion: history.playCountsVersion,
             archiveGeneration: archiveGeneration,
             library: library.map(ObjectIdentifier.init),
             libraryRevision: library?.musicSongsRevision,
-            songModelLoaded: songModelLoaded,
-            serverCatalogRevision: songModelLoaded ? nil : library.flatMap { catalogServerCounts(for: $0)?.revision }
+            serverCatalogRevision: library.flatMap { catalogServerCounts(for: $0)?.revision }
         )
         if let cached, cached.key == key { return cached.counts }
 
@@ -176,14 +172,7 @@ final class ShufflePlayCountStore {
             counted = serverCountedSongs(in: library)
             var resolver = ShuffleArtistKeyResolver()
             counted.reserveCapacity(counted.count + local.count)
-            if songModelLoaded {
-                localCandidatesWithoutTheModel = nil
-                for songID in local.keys {
-                    guard let song = library.unobservedVisibleSong(id: songID) else { continue }
-                    counted.append(ShuffleWeighting.candidate(for: song, resolver: &resolver))
-                }
-            } else if library.canAnswerSongLookups {
-                // 歌曲模型不在内存里: 按 id 读问的是曲库目录。问过的记着, 这一轮只问新出现的。
+            if library.canAnswerSongLookups || library.authoritativeCatalogLookup != nil {
                 let identity = ObjectIdentifier(library)
                 let revision = library.musicSongsRevision
                 var memo = localCandidatesWithoutTheModel.flatMap {
@@ -200,10 +189,9 @@ final class ShufflePlayCountStore {
                     memo.updateValue(candidate, forKey: songID)
                     if let candidate { counted.append(candidate) }
                 }
-                // 问到一半目录答不了了: 这一轮里的「不在」不可信, 不留。
-                localCandidatesWithoutTheModel = library.canAnswerSongLookups ? (identity, revision, memo) : nil
+                let stillAnswers = library.canAnswerSongLookups || library.authoritativeCatalogLookup != nil
+                localCandidatesWithoutTheModel = stillAnswers ? (identity, revision, memo) : nil
             } else {
-                // 模型不在、目录这条路也答不了: 查不到不是「这些歌都不在了」。沿用上一次算好的, 不把这一轮记下来。
                 return cached?.counts ?? ShufflePlayCounts(localCounts: local, countedSongs: counted)
             }
         }
@@ -225,25 +213,14 @@ final class ShufflePlayCountStore {
 
     private func serverCountedSongs(in library: MusicLibrary) -> [ShuffleCandidate] {
         let identity = ObjectIdentifier(library)
-        let revision = library.musicSongsRevision
-        if let serverCounted, serverCounted.library == identity, serverCounted.revision == revision {
-            return serverCounted.songs
+        refreshCatalogServerCountsIfNeeded(library)
+        if let fromCatalog = catalogServerCounts(for: library) { return fromCatalog.songs }
+        if let catalog = library.authoritativeCatalogLookup?.catalog ?? library.lookupOutsideTheModel?.catalog,
+           let fresh = try? catalog.readingOneVersion({ try $0.serverCountedShuffleCandidates() }) {
+            storeCatalogServerCounts(library: library, revision: fresh.revision, songs: fresh.value)
+            return fresh.value
         }
-        // 歌曲模型不在内存里时这趟整库遍历读到的是空的。有从曲库目录读出的那份就用它(`weightingOutsideTheModel`);
-        // 否则沿用这个库上一次扫出来的那份, 不把空结果记成这一版的答案, 也不为它去装模型。
-        guard Self.songModelIsLoaded(library) else {
-            refreshCatalogServerCountsIfNeeded(library)
-            if let fromCatalog = catalogServerCounts(for: library) { return fromCatalog.songs }
-            return serverCounted.flatMap { $0.library == identity ? $0.songs : nil } ?? []
-        }
-        var resolver = ShuffleArtistKeyResolver()
-        var songs: [ShuffleCandidate] = []
-        library.visibleSongLookup().forEachSong { song in
-            guard let plays = song.serverPlayCount, plays > 0 else { return }
-            songs.append(ShuffleWeighting.candidate(for: song, resolver: &resolver))
-        }
-        serverCounted = (identity, revision, songs)
-        return songs
+        return serverCounted.flatMap { $0.library == identity ? $0.songs : nil } ?? []
     }
 
     #if !os(tvOS)
@@ -289,7 +266,6 @@ extension ShufflePlayCountStore {
 
     /// 服务器上有播放次数的歌从曲库目录读一遍(主线程外,一条只读四列的语句);目录的修订号没变就用上次读的。
     private func readCatalogServerCounts(library: MusicLibrary, catalog: LibraryCatalog) async {
-        let identity = ObjectIdentifier(library)
         let known = catalogServerCounts(for: library)
         let read = await Task.detached(priority: .userInitiated) { () -> (revision: Int64, songs: [ShuffleCandidate])? in
             guard let revision = try? catalog.revision() else { return nil }
@@ -297,20 +273,24 @@ extension ShufflePlayCountStore {
             guard let fresh = try? catalog.readingOneVersion({ try $0.serverCountedShuffleCandidates() }) else { return nil }
             return (fresh.revision, fresh.value)
         }.value
-        if let read, !Self.songModelIsLoaded(library) {
-            serverCountedFromTheCatalog = serverCountedFromTheCatalog.filter { $0.value.library.value != nil }
-            if serverCountedFromTheCatalog[identity]?.library.value !== library,
-               serverCountedFromTheCatalog.count >= 8,
-               let evicted = serverCountedFromTheCatalog.keys.first {
-                serverCountedFromTheCatalog.removeValue(forKey: evicted)
-            }
-            serverCountedFromTheCatalog[identity] = (WeakLibrary(value: library), read.revision, read.songs)
+        if let read {
+            storeCatalogServerCounts(library: library, revision: read.revision, songs: read.songs)
         }
     }
 
+    fileprivate func storeCatalogServerCounts(library: MusicLibrary, revision: Int64, songs: [ShuffleCandidate]) {
+        let identity = ObjectIdentifier(library)
+        serverCountedFromTheCatalog = serverCountedFromTheCatalog.filter { $0.value.library.value != nil }
+        if serverCountedFromTheCatalog[identity]?.library.value !== library,
+           serverCountedFromTheCatalog.count >= 8,
+           let evicted = serverCountedFromTheCatalog.keys.first {
+            serverCountedFromTheCatalog.removeValue(forKey: evicted)
+        }
+        serverCountedFromTheCatalog[identity] = (WeakLibrary(value: library), revision, songs)
+    }
+
     #if !os(tvOS)
-    /// 曲库挂上目录宿主后登记非阻塞预热(U13):模型放掉、不装模型启动进入可用态、或目录版本前进时先在后台读好服务器播放次数,
-    /// 让第一次同步小列表加权随机(`shufflePlayOrder` / 开随机重排)直接拿到与装着模型一致的次数。
+    /// 曲库挂上目录宿主后登记非阻塞预热(U13):目录版本前进时先在后台读好服务器播放次数。
     func observe(library: MusicLibrary) {
         let identity = ObjectIdentifier(library)
         if observedLibraries[identity]?.value === library { return }
@@ -358,15 +338,13 @@ extension ShufflePlayCountStore {
         }
     }
 
-    /// 歌曲模型不在内存里且曲库已可用时,在后台非阻塞地预热目录里的服务器播放次数。
+    /// 曲库可用或就绪时,在后台非阻塞地预热目录里的服务器播放次数。
     func warmCatalogServerCountsIfNeeded(_ library: MusicLibrary) {
-        guard !Self.songModelIsLoaded(library), library.isUsable else { return }
+        guard library.isUsable || library.isReady else { return }
         refreshCatalogServerCountsIfNeeded(library)
     }
     #endif
 
-    /// 歌曲模型不在内存里、手里没有这个库从目录读出的那份(或目录又往前走了)时在后台读一次:只走 `catalogHost.songLookup()`
-    /// 而不读 `library.lookupOutsideTheModel`,避免目录暂时未就绪时把歌曲模型触发装回。
     fileprivate func refreshCatalogServerCountsIfNeeded(_ library: MusicLibrary) {
         let identity = ObjectIdentifier(library)
         if let inflight = catalogServerCountsRefresh[identity] {
@@ -387,11 +365,9 @@ extension ShufflePlayCountStore {
                 }
             }
             guard let self, let library, let host = library.catalogHost else { return }
-            // 不装模型刚进可用态时目录连接可能晚几十毫秒就绪:在不冻结时有界轮询一下,不触发任何模型装载。
             let deadline = ContinuousClock.now + .seconds(2)
             while (!host.revisions.isReadable || host.songLookup() == nil),
                   !host.mirror.readsAreFrozen,
-                  !Self.songModelIsLoaded(library),
                   ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(25))
                 if Task.isCancelled { return }
@@ -401,7 +377,7 @@ extension ShufflePlayCountStore {
                     through: host.pendingWrites.lastSequence, timeout: .seconds(2)
                 )
             }
-            guard !Task.isCancelled, !Self.songModelIsLoaded(library),
+            guard !Task.isCancelled,
                   host.revisions.isReadable, let catalog = host.songLookup()?.catalog else { return }
             await self.readCatalogServerCounts(library: library, catalog: catalog)
         }
@@ -445,13 +421,4 @@ extension ShufflePlayCountStore {
         return catalogServerCounts(for: library) != nil
     }
     #endif
-
-    /// 整库数组此刻读不读得到。电视端的曲库一直常驻, 重装快照期间旧数组也还在。
-    fileprivate static func songModelIsLoaded(_ library: MusicLibrary) -> Bool {
-        #if os(tvOS)
-        true
-        #else
-        library.isReady
-        #endif
-    }
 }

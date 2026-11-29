@@ -34,7 +34,7 @@ extension ConnectorScanner {
     ) async throws -> WalkStart {
         var repairs: Set<String> = []
         let root = try await connector.fileMutationRootPath()
-        if let catalog, !(connector is any ExistingSongAwareScanningConnector) {
+        if let catalog {
             _ = SourceFileMovePlan.repairingLegacyRootMoves(in: catalog.rootRepairInput(root: root), root: root) {
                 repairs.insert($0.id)
                 catalog.overrideStartState($0)

@@ -4,7 +4,7 @@ import SwiftUI
 /// Asks before a medley starts on mobile data or Low Data Mode: to blend each
 /// slice into the next it downloads the upcoming songs whole.
 private struct MedleyDataUsageConfirmation: ViewModifier {
-    @Binding var pendingSongs: [Song]?
+    @Binding var pendingSongs: [Song]? // crash-pattern: allow library-array-property bounded medley confirmation queue songs
     let start: ([Song]) -> Void
 
     func body(content: Content) -> some View {

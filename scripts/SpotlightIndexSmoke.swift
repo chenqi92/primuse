@@ -34,31 +34,78 @@ final class MusicLibrary {
     static let likedSongsPlaylistID = "liked"
     var isReady = true
     var isUsable: Bool { isReady }
-    var visibleSongs = [Song(id: "one", title: "Green spotlight smoke"), Song(id: "emoji", title: "🎵")]
-    var visibleAlbums = [Album(id: "one", title: "Smoke album")]
-    var visibleArtists = [Artist(id: "one", name: "Smoke artist")]
+    // crash-pattern: allow library-array-property bounded smoke test fixture (<= maxIndexedSongs + 1)
+    var smokeSongs = [Song(id: "one", title: "Green spotlight smoke"), Song(id: "emoji", title: "🎵")]
+    var smokeAlbums = [Album(id: "one", title: "Smoke album")]
+    var smokeArtists = [Artist(id: "one", name: "Smoke artist")]
     var playlists = [Playlist(id: "one", name: "Smoke playlist")]
+    // crash-pattern: allow song-id-collection-property bounded smoke test priority IDs (<= 8 items)
     var recentPlaybackSongIDsForSync: [String] = []
     let artistNameConfiguration = ArtistNameConfiguration()
     func songCount(forPlaylist id: String) -> Int { 1 }
     func songIDs(forPlaylist id: String) -> [String] { ["one"] }
+    func catalogScopedSongs(_ scope: Any = (), limit: Int = .max) -> [Song] { Array(smokeSongs.prefix(limit)) }
+    func catalogAlbums(limit: Int = .max) -> [Album] { Array(smokeAlbums.prefix(limit)) }
+    func catalogArtists(limit: Int = .max) -> [Artist] { Array(smokeArtists.prefix(limit)) }
     func onReady(_ work: @escaping @MainActor () -> Void) { work() }
     func onUsable(_ work: @escaping @MainActor () -> Void) { work() }
 }
 
-// 曲库目录(P2c):冒烟测试里目录永远不可读,收录走原来的内存路径。
 enum P2cCatalogAccess {
-    @MainActor static func reader(for library: MusicLibrary) -> LibraryCatalogReader? { nil }
+    @MainActor static func reader(for library: MusicLibrary) -> LibraryCatalogReader? {
+        LibraryCatalogReader(library: library)
+    }
 }
 
-final class LibraryCatalogReader: Sendable {
+final class LibraryCatalogReader: @unchecked Sendable {
+    let library: MusicLibrary
+    init(library: MusicLibrary) { self.library = library }
+
     func spotlightSongSelection(prioritySongIDs: [String], limit: Int) async throws -> LibraryCatalogSpotlightSelection {
-        LibraryCatalogSpotlightSelection(songs: [], priorityCount: 0, visibleCount: 0)
+        await MainActor.run {
+            let songs = library.smokeSongs
+            let capped = min(songs.count, limit)
+            var chosen: [Song] = []
+            var chosenIDs = Set<String>()
+            let byID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            for id in prioritySongIDs where chosen.count < capped {
+                if let song = byID[id], chosenIDs.insert(id).inserted { chosen.append(song) }
+            }
+            let priorityCount = chosen.count
+            if chosen.count < capped {
+                let newest = CarPlayListSelection.firstSorted(
+                    songs.indices.lazy.filter { !chosenIDs.contains(songs[$0].id) },
+                    limit: capped - chosen.count
+                ) { lhs, rhs in
+                    songs[lhs].dateAdded != songs[rhs].dateAdded
+                        ? songs[lhs].dateAdded > songs[rhs].dateAdded
+                        : songs[lhs].id < songs[rhs].id
+                }
+                chosen.append(contentsOf: newest.map { songs[$0] })
+            }
+            return LibraryCatalogSpotlightSelection(songs: chosen, priorityCount: priorityCount, visibleCount: songs.count)
+        }
     }
-    func albumKeyList(visibleOnly: Bool = true) async throws -> LibraryCatalogKeyList { LibraryCatalogKeyList(keys: []) }
-    func artistKeyList(visibleOnly: Bool = true) async throws -> LibraryCatalogKeyList { LibraryCatalogKeyList(keys: []) }
-    func albums(keys: [Int32], visibleCounts: Bool = true) async throws -> [Album] { [] }
-    func artists(keys: [Int32], visibleCounts: Bool = true) async throws -> [Artist] { [] }
+
+    func albumKeyList(visibleOnly: Bool = true) async throws -> LibraryCatalogKeyList {
+        await MainActor.run { LibraryCatalogKeyList(keys: ContiguousArray(0..<Int32(library.smokeAlbums.count))) }
+    }
+
+    func artistKeyList(visibleOnly: Bool = true) async throws -> LibraryCatalogKeyList {
+        await MainActor.run { LibraryCatalogKeyList(keys: ContiguousArray(0..<Int32(library.smokeArtists.count))) }
+    }
+
+    func albums(keys: [Int32], visibleCounts: Bool = true) async throws -> [Album] {
+        await MainActor.run {
+            keys.compactMap { library.smokeAlbums.indices.contains(Int($0)) ? library.smokeAlbums[Int($0)] : nil }
+        }
+    }
+
+    func artists(keys: [Int32], visibleCounts: Bool = true) async throws -> [Artist] {
+        await MainActor.run {
+            keys.compactMap { library.smokeArtists.indices.contains(Int($0)) ? library.smokeArtists[Int($0)] : nil }
+        }
+    }
 }
 
 struct LibraryCatalogKeyList: Sendable {
@@ -66,6 +113,7 @@ struct LibraryCatalogKeyList: Sendable {
 }
 
 struct LibraryCatalogSpotlightSelection: Sendable {
+    // crash-pattern: allow library-array-property bounded Spotlight selection capped by maxIndexedSongs
     let songs: [Song]
     let priorityCount: Int
     let visibleCount: Int
@@ -153,6 +201,24 @@ private final class QueryRows: @unchecked Sendable {
 }
 
 extension SpotlightIndexService {
+    private func makeSmokeSnapshot(library: MusicLibrary) -> LibrarySnapshot {
+        self.library = library
+        let playlistSummaries = library.playlists.map {
+            PlaylistSummary(id: $0.id, name: $0.name, songCount: library.songCount(forPlaylist: $0.id))
+        }
+        let prioritySongIDs = library.recentPlaybackSongIDsForSync
+            + library.songIDs(forPlaylist: MusicLibrary.likedSongsPlaylistID)
+        return LibrarySnapshot(
+            songs: library.smokeSongs,
+            prioritySongIDs: prioritySongIDs,
+            albums: library.smokeAlbums,
+            artists: library.smokeArtists,
+            playlists: playlistSummaries,
+            artistNameConfiguration: library.artistNameConfiguration,
+            showsArtwork: Self.showsArtwork
+        )
+    }
+
     private static func indexedRows() async throws -> [String: String] {
         try await withCheckedThrowingContinuation { continuation in
             let context = CSSearchQueryContext()
@@ -207,7 +273,7 @@ extension SpotlightIndexService {
             if filter == "search-diagnostics" {
                 try await searchDiagnosticsCoverShortTitles(library: library, service: service)
             } else if filter == "system-reindex" {
-                let complete = await performSynchronization(snapshot: service.makeLibrarySnapshot(library: library),
+                let complete = await performSynchronization(snapshot: service.makeSmokeSnapshot(library: library),
                     manifestURL: service.manifestURL, thumbnailDirectoryURL: service.thumbnailDirectoryURL,
                     status: SpotlightIndexStatus())
                 try require(complete, "System recovery fixture did not index")
@@ -232,7 +298,7 @@ extension SpotlightIndexService {
         // older service source that has not yet received the migration fix.
         try saveManifest(SpotlightIndexManifest(schemaVersion: 0, signaturesByIdentifier: [:]), to: service.manifestURL)
         let succeeded = await performSynchronization(
-            snapshot: service.makeLibrarySnapshot(library: library),
+            snapshot: service.makeSmokeSnapshot(library: library),
             manifestURL: service.manifestURL,
             thumbnailDirectoryURL: service.thumbnailDirectoryURL,
             status: SpotlightIndexStatus()
@@ -245,7 +311,7 @@ extension SpotlightIndexService {
         print("PASS: production enumeration includes emoji-only titles")
 
         // Recreate a clean v1 manifest whose system items were already erased.
-        let prepared = prepareSnapshot(service.makeLibrarySnapshot(library: library))!
+        let prepared = prepareSnapshot(service.makeSmokeSnapshot(library: library))!
         let legacy = SpotlightIndexManifest(schemaVersion: 1,
             signaturesByIdentifier: Dictionary(uniqueKeysWithValues: prepared.records.map { ($0.identifier, $0.signature) }))
         try saveManifest(legacy, to: service.manifestURL)
@@ -276,8 +342,8 @@ extension SpotlightIndexService {
         try await systemReindexRequests(library: library, service: migrated)
         try await deletionNeedsVerification(library: library, service: migrated)
 
-        library.visibleSongs[0].title = "Updated spotlight smoke"
-        library.visibleAlbums = []
+        library.smokeSongs[0].title = "Updated spotlight smoke"
+        library.smokeAlbums = []
         expected["song:one"] = "Updated spotlight smoke"
         expected.removeValue(forKey: "album:one")
         persistLibraryChangePending()
@@ -298,7 +364,7 @@ extension SpotlightIndexService {
     }
 
     private static func singleSongAlbums(library: MusicLibrary, service: SpotlightIndexService) async throws {
-        library.visibleSongs = [
+        library.smokeSongs = [
             Song(id: "single", title: "路过人间", albumID: "single"),
             Song(id: "multi", title: "Same title", albumID: "multi"),
             Song(id: "different", title: "Song title", albumID: "different"),
@@ -308,7 +374,7 @@ extension SpotlightIndexService {
             Song(id: "ambiguous-a", title: "Versions", albumID: "ambiguous"),
             Song(id: "ambiguous-b", title: "Versions", albumID: "ambiguous"),
         ]
-        library.visibleAlbums = [
+        library.smokeAlbums = [
             Album(id: "single", title: "路过人间", songCount: 2),
             Album(id: "multi", title: "Same title", songCount: 2),
             Album(id: "different", title: "Album title", songCount: 1),
@@ -318,26 +384,26 @@ extension SpotlightIndexService {
             Album(id: "unplayable", title: "Unavailable", songCount: 1),
             Album(id: "ambiguous", title: "Versions", songCount: 1),
         ]
-        library.visibleArtists = []
+        library.smokeArtists = []
         library.playlists = []
         library.recentPlaybackSongIDsForSync = []
-        let prepared = prepareSnapshot(service.makeLibrarySnapshot(library: library))!
+        let prepared = prepareSnapshot(service.makeSmokeSnapshot(library: library))!
         let retained = Set(prepared.records.map(\.identifier).filter { $0.hasPrefix("album:") })
         try require(retained == Set(["album:single", "album:multi", "album:different", "album:orphan",
                                     "album:blank", "album:unplayable", "album:ambiguous"]),
                     "Album filtering removed a distinct, incomplete, ambiguous or unavailable song's album")
         print("PASS: only matching single-song albums are omitted, with whitespace/case/width normalization")
 
-        let initial = await performSynchronization(snapshot: service.makeLibrarySnapshot(library: library),
+        let initial = await performSynchronization(snapshot: service.makeSmokeSnapshot(library: library),
             manifestURL: service.manifestURL, thumbnailDirectoryURL: service.thumbnailDirectoryURL,
             status: SpotlightIndexStatus())
         try require(initial, "Single-song album baseline did not index")
         let oldRows = try await indexedRows()
         try require(oldRows["album:single"] != nil && oldRows["song:single"] != nil,
                     "Baseline must contain both song and album")
-        library.visibleAlbums[0].songCount = 1
+        library.smokeAlbums[0].songCount = 1
         let plan = SpotlightIndexPlanner.makePlan(
-            currentRecords: prepareSnapshot(service.makeLibrarySnapshot(library: library))!.records,
+            currentRecords: prepareSnapshot(service.makeSmokeSnapshot(library: library))!.records,
             previousManifest: loadManifest(from: service.manifestURL), schemaVersion: schemaVersion)
         try require(!plan.requiresFullRebuild && plan.identifiersToUpsert.isEmpty
                     && plan.identifiersToDelete == ["album:single"],
@@ -361,9 +427,9 @@ extension SpotlightIndexService {
         try require(relaunched.workPhase == .idle, "Selection migration repeated on the next launch")
         print("PASS: selection migration reconciles once without a full index rebuild")
 
-        library.visibleAlbums[0].songCount = 2
-        library.visibleSongs.append(Song(id: "second-track", title: "Another track", albumID: "single"))
-        let expanded = await performSynchronization(snapshot: service.makeLibrarySnapshot(library: library),
+        library.smokeAlbums[0].songCount = 2
+        library.smokeSongs.append(Song(id: "second-track", title: "Another track", albumID: "single"))
+        let expanded = await performSynchronization(snapshot: service.makeSmokeSnapshot(library: library),
             manifestURL: service.manifestURL, thumbnailDirectoryURL: service.thumbnailDirectoryURL,
             status: SpotlightIndexStatus())
         try require(expanded, "Expanded album did not synchronize")
@@ -371,10 +437,10 @@ extension SpotlightIndexService {
         expected["song:second-track"] = "Another track"
         try await expectRows(expected, label: "a single gains another track and its album result returns")
 
-        library.visibleSongs = (0..<maxIndexedSongs).map { Song(id: "recent-\($0)", title: "Recent \($0)") }
-        library.visibleSongs.append(Song(id: "outside-cap", title: "路过人间", albumID: "outside-cap", dateAdded: .distantPast))
-        library.visibleAlbums = [Album(id: "outside-cap", title: "路过人间", songCount: 1)]
-        var bounded = service.makeLibrarySnapshot(library: library)
+        library.smokeSongs = (0..<maxIndexedSongs).map { Song(id: "recent-\($0)", title: "Recent \($0)") }
+        library.smokeSongs.append(Song(id: "outside-cap", title: "路过人间", albumID: "outside-cap", dateAdded: .distantPast))
+        library.smokeAlbums = [Album(id: "outside-cap", title: "路过人间", songCount: 1)]
+        var bounded = service.makeSmokeSnapshot(library: library)
         bounded.showsArtwork = false
         let identifiers = Set(prepareSnapshot(bounded)!.records.map(\.identifier))
         try require(!identifiers.contains("song:outside-cap") && identifiers.contains("album:outside-cap"),
@@ -414,15 +480,15 @@ extension SpotlightIndexService {
         service: SpotlightIndexService
     ) async throws {
         let total = 1200
-        library.visibleSongs = (0..<total).map {
+        library.smokeSongs = (0..<total).map {
             Song(id: String(format: "bulk-%04d", $0), title: "Bulk smoke \($0)")
         }
-        library.visibleAlbums = []
-        library.visibleArtists = []
+        library.smokeAlbums = []
+        library.smokeArtists = []
         library.playlists = []
         library.recentPlaybackSongIDsForSync = ["bulk-0007"]
         try saveManifest(SpotlightIndexManifest(schemaVersion: 0, signaturesByIdentifier: [:]), to: service.manifestURL)
-        let snapshot = service.makeLibrarySnapshot(library: library)
+        let snapshot = service.makeSmokeSnapshot(library: library)
         let manifestURL = service.manifestURL
         let thumbnailDirectoryURL = service.thumbnailDirectoryURL
         let interrupted = Task.detached {
@@ -479,7 +545,7 @@ extension SpotlightIndexService {
         )
         try require(finished, "Resumed synchronization failed")
         var expected = ["control": "Unrelated control"]
-        for song in library.visibleSongs { expected["song:\(song.id)"] = song.title }
+        for song in library.smokeSongs { expected["song:\(song.id)"] = song.title }
         try await expectRows(expected, label: "resumed rebuild completes the library without starting over")
 
         try await missingItemsAreRewritten(library: library, service: service, expected: expected)
@@ -533,7 +599,7 @@ extension SpotlightIndexService {
         let artwork = MetadataAssetStore.shared.artworkDirectoryURL.appendingPathComponent("one.jpg")
         try Data([1]).write(to: artwork)
         defer { try? FileManager.default.removeItem(at: artwork) }
-        library.visibleSongs[0].coverArtFileName = "one.jpg"
+        library.smokeSongs[0].coverArtFileName = "one.jpg"
         service.suspendSynchronization()
         service.artworkPreferenceChanged(library: library)
         for _ in 0..<100 where service.status.activity != .idle {
@@ -542,7 +608,7 @@ extension SpotlightIndexService {
         try require(service.status.coverage?.remaining == 0, "Cover change was counted as missing from search")
         try require(service.status.coverage?.awaitingUpdate == 1, "Cover update was not reported immediately")
         try require(service.status.coverage?.isComplete == false, "Cover change retained stale completion status")
-        library.visibleSongs[0].coverArtFileName = nil
+        library.smokeSongs[0].coverArtFileName = nil
         try FileManager.default.removeItem(at: artwork)
         service.synchronizeNow(library: library)
         try await service.waitForCompletion()
@@ -567,7 +633,7 @@ extension SpotlightIndexService {
                     "Stale content with the same identifier was marked current")
         service.synchronizeNow(library: library)
         try await service.waitForCompletion()
-        try require(try await indexedRows()["song:one"] == library.visibleSongs[0].title, "Manual build left stale content")
+        try require(try await indexedRows()["song:one"] == library.smokeSongs[0].title, "Manual build left stale content")
         print("PASS: actual stored version detects and repairs stale content with an unchanged ID")
 
         // An older app's item has no version attribute. It is present but needs one upgrade write.
@@ -633,14 +699,14 @@ extension SpotlightIndexService {
         let delayed = actual
         let deletionStatus = SpotlightIndexStatus()
         let succeeded = await performSynchronization(
-            snapshot: service.makeLibrarySnapshot(library: library), manifestURL: service.manifestURL,
+            snapshot: service.makeSmokeSnapshot(library: library), manifestURL: service.manifestURL,
             thumbnailDirectoryURL: service.thumbnailDirectoryURL, status: deletionStatus,
             recovery: recovery, querySignatures: { delayed })
         try require(!succeeded && deletionStatus.coverage?.isComplete == false, "An acknowledged deletion was treated as query-confirmed")
         let saved = loadManifest(from: service.manifestURL)!
         try require(saved.signaturesByIdentifier["song:removed"] == "", "Unverified deletion was not retained for retry")
         let unavailable = await performSynchronization(
-            snapshot: service.makeLibrarySnapshot(library: library), manifestURL: service.manifestURL,
+            snapshot: service.makeSmokeSnapshot(library: library), manifestURL: service.manifestURL,
             thumbnailDirectoryURL: service.thumbnailDirectoryURL, status: deletionStatus,
             querySignatures: { nil })
         try require(!unavailable && loadManifest(from: service.manifestURL)?.signaturesByIdentifier["song:removed"] == "",
@@ -652,16 +718,16 @@ extension SpotlightIndexService {
     }
 
     private static func searchDiagnosticsCoverShortTitles(library: MusicLibrary, service: SpotlightIndexService) async throws {
-        library.visibleSongs.append(Song(id: "aaa-diagnostic-control", title: "晴天"))
-        library.visibleSongs.append(Song(id: "diagnostic-short", title: "绿光"))
-        library.visibleSongs.append(Song(id: "diagnostic-long", title: "待你归来"))
-        library.visibleSongs.append(Song(id: "diagnostic-stale", title: "旧的标题"))
+        library.smokeSongs.append(Song(id: "aaa-diagnostic-control", title: "晴天"))
+        library.smokeSongs.append(Song(id: "diagnostic-short", title: "绿光"))
+        library.smokeSongs.append(Song(id: "diagnostic-long", title: "待你归来"))
+        library.smokeSongs.append(Song(id: "diagnostic-stale", title: "旧的标题"))
         library.recentPlaybackSongIDsForSync = ["diagnostic-short", "diagnostic-short", "absent"]
-        let selected = searchDiagnosticSamples(songs: library.visibleSongs, prioritySongIDs: library.recentPlaybackSongIDsForSync)
+        let selected = searchDiagnosticSamples(songs: library.smokeSongs, prioritySongIDs: library.recentPlaybackSongIDsForSync)
         try require(selected.first?.identifier == "song:diagnostic-short", "The recently replayed failing song was omitted")
         try require(selected.filter { $0.identifier == "song:diagnostic-short" }.count == 1, "Diagnostic samples were duplicated")
         try require(selected.contains { $0.identifier == "song:aaa-diagnostic-control" }, "Title-group control was lost")
-        let snapshot = service.makeLibrarySnapshot(library: library)
+        let snapshot = service.makeSmokeSnapshot(library: library)
         let complete = await performSynchronization(snapshot: snapshot, manifestURL: service.manifestURL,
             thumbnailDirectoryURL: service.thumbnailDirectoryURL, status: SpotlightIndexStatus())
         try require(complete, "Diagnostic sample indexing failed")
@@ -689,8 +755,8 @@ extension SpotlightIndexService {
         await logSearchDiagnostics(snapshot: snapshot, prepared: prepareSnapshot(snapshot)!, found: await indexedSignatures())
         let manifestBefore = try Data(contentsOf: service.manifestURL)
         let rowsBefore = try await indexedRows()
-        let greenIndex = library.visibleSongs.firstIndex { $0.id == "diagnostic-short" }!
-        library.visibleSongs[greenIndex].title = "绿光改名"
+        let greenIndex = library.smokeSongs.firstIndex { $0.id == "diagnostic-short" }!
+        library.smokeSongs[greenIndex].title = "绿光改名"
         let logOffset = SmokeLog.shared.snapshot().count
         await service.prepareDiagnosticsForExport(library: library)
         let exported = SmokeLog.shared.snapshot().dropFirst(logOffset)
@@ -701,7 +767,7 @@ extension SpotlightIndexService {
         let rowsAfter = try await indexedRows()
         try require(rowsAfter == rowsBefore && (try Data(contentsOf: service.manifestURL)) == manifestBefore,
                     "Diagnostic export changed the index or manifest")
-        library.visibleSongs[greenIndex].title = "绿光"
+        library.smokeSongs[greenIndex].title = "绿光"
         print("PASS: explicit export captures fresh mismatches despite throttling, awaits completion, and does not repair the index")
         let timeout = await diagnosticMatch(SilentDiagnosticQuery(queryString: "title == \"never\"", queryContext: context), identifier: "none")
         try require(timeout == "timeout", "An unresponsive diagnostic query did not time out")
@@ -712,7 +778,7 @@ extension SpotlightIndexService {
         let found = await indexedSignatures()!
         let queries = QueryVisibilityFixture([found, found])
         let succeeded = await performSynchronization(
-            snapshot: service.makeLibrarySnapshot(library: library), manifestURL: service.manifestURL,
+            snapshot: service.makeSmokeSnapshot(library: library), manifestURL: service.manifestURL,
             thumbnailDirectoryURL: service.thumbnailDirectoryURL, status: SpotlightIndexStatus(),
             missingFromIndex: Set(found.keys), querySignatures: { await queries.next() })
         let reads = await queries.reads
@@ -722,7 +788,7 @@ extension SpotlightIndexService {
         try saveManifest(interrupted, to: service.manifestURL)
         try await applyBatch(to: CSSearchableIndex(name: kSpotlightIndexName), deletingIdentifiers: [],
             searchableItems: [], clientState: clientState(for: interrupted))
-        let recovered = await performSynchronization(snapshot: service.makeLibrarySnapshot(library: library),
+        let recovered = await performSynchronization(snapshot: service.makeSmokeSnapshot(library: library),
             manifestURL: service.manifestURL, thumbnailDirectoryURL: service.thumbnailDirectoryURL, status: SpotlightIndexStatus())
         try require(recovered && loadManifest(from: service.manifestURL) == confirmed, "Query-confirmed progress did not repair the durable checkpoint")
         print("PASS: current query versions discard obsolete rewrite hints and recover interrupted checkpoints without rewriting items")
@@ -733,7 +799,7 @@ extension SpotlightIndexService {
         let withheld = realFound.filter { $0.key != "song:emoji" }
         let status = SpotlightIndexStatus()
         let result = await performSynchronization(
-            snapshot: service.makeLibrarySnapshot(library: library),
+            snapshot: service.makeSmokeSnapshot(library: library),
             manifestURL: service.manifestURL,
             thumbnailDirectoryURL: service.thumbnailDirectoryURL,
             status: status,
@@ -746,14 +812,14 @@ extension SpotlightIndexService {
         let client = await fetchClientState(from: CSSearchableIndex(name: kSpotlightIndexName))
         try require(client.data == clientState(for: checkpoint), "Verification checkpoint and client state differ")
         let repaired = await performSynchronization(
-            snapshot: service.makeLibrarySnapshot(library: library),
+            snapshot: service.makeSmokeSnapshot(library: library),
             manifestURL: service.manifestURL,
             thumbnailDirectoryURL: service.thumbnailDirectoryURL,
             status: status
         )
         try require(repaired && status.coverage?.isComplete == true, "Persisted retry did not converge after query visibility recovered")
         let unavailable = await performSynchronization(
-            snapshot: service.makeLibrarySnapshot(library: library),
+            snapshot: service.makeSmokeSnapshot(library: library),
             manifestURL: service.manifestURL,
             thumbnailDirectoryURL: service.thumbnailDirectoryURL,
             status: status,
@@ -763,7 +829,7 @@ extension SpotlightIndexService {
                     "Unavailable query was shown as confirmed")
         let delayed = QueryVisibilityFixture([withheld, withheld, realFound])
         let converged = await performSynchronization(
-            snapshot: service.makeLibrarySnapshot(library: library),
+            snapshot: service.makeSmokeSnapshot(library: library),
             manifestURL: service.manifestURL,
             thumbnailDirectoryURL: service.thumbnailDirectoryURL,
             status: status,

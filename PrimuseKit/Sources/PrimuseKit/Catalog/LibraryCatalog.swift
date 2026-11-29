@@ -102,6 +102,7 @@ public final class LibraryCatalog: @unchecked Sendable {
         self.path = path
         var configuration = Configuration()
         configuration.label = "Primuse library catalog"
+        configuration.busyMode = .timeout(5)
         configuration.maximumReaderCount = LibraryScale.maximumReaderCount
         configuration.prepareDatabase { db in
             try db.execute(sql: """
@@ -186,6 +187,7 @@ public final class LibraryCatalog: @unchecked Sendable {
             if let existing = base.pointReader { return existing }
             var configuration = Configuration()
             configuration.readonly = true
+            configuration.busyMode = .timeout(5)
             configuration.label = "Primuse library catalog by-id reads"
             configuration.prepareDatabase { db in
                 try db.execute(sql: """

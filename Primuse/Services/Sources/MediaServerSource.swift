@@ -1659,34 +1659,24 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         return result
     }
 
-    func songCatalogChanges(
-        since marker: ServerCatalogSyncMarker,
-        knownSongs: [Song],
-        progress: SongCatalogChangeProgress?
-    ) async throws -> SongCatalogChanges {
-        // Plex pages and resumes like the others, but it has no equivalent of
-        // `MinDateLastSaved` that can be expressed as an ordinary query item —
-        // its filter syntax puts the comparison operator in the parameter name.
-        // Its scans stay complete walks, which are now resumable and published
-        // as they go.
+    func songCatalogChanges(since marker: ServerCatalogSyncMarker, knownSongs: [Song], progress: SongCatalogChangeProgress?) async throws -> SongCatalogChanges {
+        try await songCatalogChanges(since: marker, knownEntries: knownSongs.map { ($0.id, $0.filePath) }, progress: progress)
+    }
+
+    func songCatalogChanges(since marker: ServerCatalogSyncMarker, knownEntries: [(id: String, filePath: String)], progress: SongCatalogChangeProgress?) async throws -> SongCatalogChanges {
+        // Plex has no ordinary query-item filter equivalent of MinDateLastSaved; its scans stay complete walks.
         guard kind != .plex, !catalogTotalsUnreliable else { throw PagedSongCatalogError.unavailable }
         try await connect()
         let layout = try await rebuildCatalogLayout()
-        let totalCount = MediaServerCatalogPagingPolicy.totalCount(
-            segmentCounts: layout.segments.map(\.count)
-        )
+        let totalCount = MediaServerCatalogPagingPolicy.totalCount(segmentCounts: layout.segments.map(\.count))
 
         var knownSongIDsByItemID: [String: String] = [:]
-        knownSongIDsByItemID.reserveCapacity(knownSongs.count)
-        for song in knownSongs {
-            guard let itemID = itemID(from: song.filePath), !itemID.isEmpty else { continue }
-            knownSongIDsByItemID[itemID] = song.id
+        knownSongIDsByItemID.reserveCapacity(knownEntries.count)
+        for entry in knownEntries {
+            guard let itemID = itemID(from: entry.filePath), !itemID.isEmpty else { continue }
+            knownSongIDsByItemID[itemID] = entry.id
         }
-        // A library row whose path carries no item id cannot be matched against
-        // the catalogue, so this pass could not tell "absent" from "unmatched".
-        guard knownSongIDsByItemID.count == knownSongs.count else {
-            throw PagedSongCatalogError.unavailable
-        }
+        guard knownSongIDsByItemID.count == knownEntries.count else { throw PagedSongCatalogError.unavailable }
         let knownItemIDs = Set(knownSongIDsByItemID.keys)
 
         var modifiedCount = 0

@@ -71,8 +71,8 @@ final class SearchCatalogTests: LibraryReadyCatalogFixture {
         XCTAssertEqual(counts.map { SearchCatalogSupport.countText($0, library) }, expected.counts,
                        "\(step): counts", file: file, line: line)
         XCTAssertFalse(SearchCatalogSupport.needsTheSongModel(library, query: "a", scope: nil, intelligent: false))
-        XCTAssertTrue(SearchCatalogSupport.needsTheSongModel(library, query: "a", scope: nil, intelligent: true),
-                      "\(step): intelligent search holds", file: file, line: line)
+        XCTAssertFalse(SearchCatalogSupport.needsTheSongModel(library, query: "a", scope: nil, intelligent: true),
+                       "\(step): intelligent search also runs without the song model", file: file, line: line)
         XCTAssertFalse(SearchCatalogSupport.needsTheSongModel(library, query: "", scope: nil, intelligent: true))
     }
 
@@ -84,9 +84,8 @@ final class SearchCatalogTests: LibraryReadyCatalogFixture {
         XCTAssertTrue(expected.collections.values.contains { $0.contains { $0.hasPrefix("album") } }, "album hits")
         XCTAssertFalse(expected.spoken.isEmpty)
         XCTAssertFalse(expected.ambient.isEmpty)
-        // 模型在内存里时:不从目录答,同以前。
-        XCTAssertFalse(SearchCatalogSupport.answersFromCatalog(library))
-        XCTAssertNil(SearchCatalogSupport.collectionScope(library, albums: true, artists: true))
+        XCTAssertTrue(SearchCatalogSupport.answersFromCatalog(library))
+        XCTAssertNotNil(SearchCatalogSupport.collectionScope(library, albums: true, artists: true))
         XCTAssertFalse(SearchCatalogSupport.needsTheSongModel(library, query: "a", scope: nil, intelligent: true))
 
         let before = try await releaseForReal(library)
@@ -183,7 +182,7 @@ final class SearchCatalogTests: LibraryReadyCatalogFixture {
             library, index: index, albums: library.visibleAlbums, artists: library.visibleArtists, scope: nil
         )
         try assertSongMatchFixtureIsUseful(expected, library)
-        XCTAssertNil(SearchCatalogSupport.collectionScope(library, albums: true, artists: true), "loaded: the arrays, as before")
+        XCTAssertNotNil(SearchCatalogSupport.collectionScope(library, albums: true, artists: true), "always answers from catalog")
 
         let before = try await releaseForReal(library)
         let scope = try XCTUnwrap(SearchCatalogSupport.collectionScope(library, albums: true, artists: true))

@@ -81,8 +81,7 @@ final class HomeScreenQuickActionCenter {
         let services = AppServices.shared
         let library = services.musicLibrary
         var items: [UIApplicationShortcutItem] = []
-        // 6c: 歌曲模型不在内存里时数不出整库和「喜欢」里有没有歌(数出来是 0 不是「没有」):这两项沿用上一次发布的。
-        let countsAnswer = library.isReady
+        let countsAnswer = library.isUsable
         let previouslyPublished = Set((UIApplication.shared.shortcutItems ?? []).map(\.type))
         // 数不出来(nil:歌曲模型放掉、目录计数还没读到)时与还没有计数时一样,沿用上次发布的。
         func stillOffered(_ action: HomeScreenQuickAction, _ count: () -> Int?) -> Bool {
@@ -131,7 +130,7 @@ final class HomeScreenQuickActionCenter {
         _ = await services.musicLibrary.whenUsable(timeout: .seconds(8))
         let queue = services.playerService.shufflePlayOrder(
             services.musicLibrary
-                .songs(forPlaylist: MusicLibrary.likedSongsPlaylistID)
+                .playlistSongs(MusicLibrary.likedSongsPlaylistID)
                 .filteredPlayable()
         )
         guard !queue.isEmpty else { return }
@@ -261,8 +260,6 @@ final class SystemActivityRouter {
     /// 命中歌 + 整库剩下的拼起来当队列，跟 Siri / Shortcuts 同款行为；只交 ID，整库在主线程之外按窗口取。
     private func playSongWithLibrary(id: String, caller: String) async {
         let library = AppServices.shared.musicLibrary
-        // 目录可读时由目录确认点的歌还在可见曲库里,整库那一段(全部可见内容)也在目录里拼;
-        // 否则照旧查内存模型。
         let request = CatalogLibraryQueueRequest(
             leadingIDs: [id], kinds: nil, excludedIDs: [id], requiresFirstLeadingSong: true
         )
@@ -271,16 +268,8 @@ final class SystemActivityRouter {
             plog("🔎 \(caller) song \(id.prefix(12)) is not in the visible library")
             return
         }
-        // 目录拼不出来时才读整库数组;歌曲模型不在内存里时先占用装回来(P1),不读放掉之后的空数组只放这一首。
-        let rest: [String]? = await SongModelArrayRead.read(library) {
-            library.visibleSongs.compactMap { $0.id == id ? nil : $0.id }
-        }
-        guard let rest else {
-            plog("🔎 \(caller) song \(id.prefix(12)): the song model did not come back; nothing played")
-            AppServices.shared.playerService.showPlaybackError(String(localized: "library_preparing"))
-            return
-        }
-        await AppServices.shared.playerService.play(queueIDs: [id] + rest, startingAt: 0, caller: caller)
+        plog("🔎 \(caller) song \(id.prefix(12)): catalog queue unavailable; nothing played")
+        AppServices.shared.playerService.showPlaybackError(String(localized: "library_preparing"))
     }
 
     /// 接力过来的播放上下文 (当前歌、队列、播放位置、播放或暂停、shuffle、repeat)。

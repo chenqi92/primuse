@@ -43,10 +43,12 @@ enum ServerPlaylistMirror {
         fileprivate struct Entry: Sendable {
             let serverPlaylist: ServerPlaylist
             let localID: String
+            // crash-pattern: allow song-id-collection-property bounded matched song IDs of a single server playlist
             let songIDs: [String]
             let memberIDs: [String]
             let pendingEntries: [PlaylistPendingEntry]
             /// 曲库里没有、服务端能按 ID 直接播的曲目, 落地前先入库(见 `admitCollectionOnlySongs`)。
+            // crash-pattern: allow library-array-property bounded collection-only tracks of a single server playlist
             let playlistOnlySongs: [Song]
             let missingCount: Int
             let logContext: String
@@ -54,7 +56,7 @@ enum ServerPlaylistMirror {
         fileprivate let entries: [Entry]
         /// 歌单引用到、在本地按服务端 ID 对上的曲目数(以前是整源建了对照的曲目数)。
         fileprivate let indexedTrackCount: Int
-        /// false:算的时候曲库目录读不了、歌曲模型也不在内存里,没有歌可对照。这样的结果不落地
+        /// false:算的时候曲库目录此刻不可读,没有歌可对照。这样的结果不落地
         /// (落下去是把成员都换成占位、把没出现的镜像歌单删掉)。
         var isMatched = true
     }
@@ -65,21 +67,14 @@ enum ServerPlaylistMirror {
         library: MusicLibrary,
         readRevision: UInt64? = nil
     ) -> SyncResult {
-        // 歌曲模型不在内存里:对照做不出来(对着空的歌曲表,每个成员都成了占位),不读空数组,交一份「没对照」的
-        // 结果给落地那一步,由它照旧不认。
-        guard library.isReady else {
+        guard let prepared = prepareSynchronouslyFromCatalog(
+            snapshot: snapshot, sourceID: source.id, sourceType: source.type, library: library
+        ) else {
             return apply(
                 PreparedSnapshot(entries: [], indexedTrackCount: 0, isMatched: false),
                 snapshot: snapshot, source: source, library: library, readRevision: readRevision
             )
         }
-        let prepared = prepare(
-            snapshot: snapshot,
-            sourceID: source.id,
-            sourceType: source.type,
-            songs: library.songs,
-            matchingSongs: library.visibleSongs
-        )
         return apply(prepared, snapshot: snapshot, source: source, library: library,
                      readRevision: readRevision)
     }
@@ -93,6 +88,7 @@ enum ServerPlaylistMirror {
     ) async -> PreparedSnapshot {
         let sourceID = source.id
         let sourceType = source.type
+        library.catalogHost?.flushAuthoritativeWritesSync()
         if let reader = P2cCatalogAccess.reader(for: library) {
             do {
                 return try await prepareFromCatalog(
@@ -101,41 +97,65 @@ enum ServerPlaylistMirror {
             } catch is CancellationError {
                 return PreparedSnapshot(entries: [], indexedTrackCount: 0)
             } catch {
-                plog("\(logContext(sourceID: sourceID, sourceType: sourceType)) catalog prepare failed, using in-memory library: \(error.localizedDescription)")
+                plog("\(logContext(sourceID: sourceID, sourceType: sourceType)) catalog prepare failed: \(error.localizedDescription)")
             }
         }
-        // 曲库目录读不了、歌曲模型也不在内存里:对照做不出来(对着空的歌曲表,每个成员都成了占位)。
-        // 交回一份标明「没对照」的结果,落地那一步不认它。
-        guard library.isReady else { return PreparedSnapshot(entries: [], indexedTrackCount: 0, isMatched: false) }
-        let songs = library.songs
-        let matchingSongs = library.visibleSongs
-        let worker = Task.detached(priority: .utility) {
-            ServerPlaylistMirror.prepare(snapshot: snapshot, sourceID: sourceID, sourceType: sourceType,
-                                         songs: songs, matchingSongs: matchingSongs,
-                                         isCancelled: { Task.isCancelled })
-        }
-        return await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+        return prepareSynchronouslyFromCatalog(
+            snapshot: snapshot, sourceID: sourceID, sourceType: sourceType, library: library
+        ) ?? PreparedSnapshot(entries: [], indexedTrackCount: 0, isMatched: false)
     }
 
-    nonisolated private static func prepare(
+    private static func prepareSynchronouslyFromCatalog(
         snapshot: ServerPlaylistSnapshot,
         sourceID: String,
         sourceType: MusicSourceType,
-        songs: [Song],
-        matchingSongs: [Song],
-        isCancelled: () -> Bool = { false }
-    ) -> PreparedSnapshot {
-        guard !isCancelled() else { return PreparedSnapshot(entries: [], indexedTrackCount: 0) }
-        // 只为歌单引用到的曲目建对照; 一张歌单都没有时连整源都不用走。
-        let index = serverItemIndex(
-            sourceID: sourceID,
-            songs: songs,
-            wanting: referencedItemIDs(in: snapshot.playlists)
-        )
+        library: MusicLibrary
+    ) -> PreparedSnapshot? {
+        guard let host = library.catalogHost else { return nil }
+        host.flushAuthoritativeWritesSync()
+        guard let catalog = host.mirror.caughtUpCatalog else { return nil }
+        let wanted = referencedItemIDs(in: snapshot.playlists)
+        guard let index = try? syncServerItemIndex(sourceID: sourceID, wanting: wanted, catalog: catalog) else {
+            return nil
+        }
+        let subjects = Self.unresolvedSubjects(in: snapshot, index: index)
+        var matchingSongs: [Song] = []
+        if !subjects.isEmpty {
+            let titles = Set(subjects.map { ExternalTrackMatchPolicy.normalizedCoreTitle($0.title) }).subtracting([""])
+            if !titles.isEmpty {
+                try? catalog.forEachSong(.visible) { _, song in
+                    if titles.contains(ExternalTrackMatchPolicy.normalizedCoreTitle(song.title)) {
+                        matchingSongs.append(song)
+                    }
+                    return true
+                }
+            }
+        }
         return prepare(
             snapshot: snapshot, sourceID: sourceID, sourceType: sourceType,
-            index: index, matchingSongs: matchingSongs, isCancelled: isCancelled
+            index: index, matchingSongs: matchingSongs
         )
+    }
+
+    nonisolated fileprivate static func syncServerItemIndex(
+        sourceID: String,
+        wanting wanted: Set<String>?,
+        catalog: LibraryCatalog
+    ) throws -> [String: String] {
+        if let wanted, wanted.isEmpty { return [:] }
+        var result: [String: String] = [:]
+        try catalog.forEachSongIdentity(.source(sourceID)) { _, id, filePath in
+            guard let value = ServerPlaylistIdentity.serverItemID(fromFilePath: filePath),
+                  result[value] == nil else { return true }
+            if let wanted {
+                guard wanted.contains(value) else { return true }
+                result[value] = id
+                return result.count < wanted.count
+            }
+            result[value] = id
+            return true
+        }
+        return result
     }
 
     /// 按 id 没对上、也不是服务端直接能播的曲目:落地时要跨源按标题找。
@@ -273,7 +293,8 @@ enum ServerPlaylistMirror {
         // 落地对着曲库改歌单:歌曲模型不在内存里、小状态也落不了时不落。对照是对着空的歌曲表算的时候(成员全是占位)
         // `isMatched` 为 false,不落;放掉之后对照由目录算,落地经的那几个入口都走小状态那条路(AM-a),
         // 要 `addSongs` 的(新的仅歌单歌曲)照旧排队等模型,后面的跟着排,先后不变。
-        guard library.isReady || library.appliesSmallStateWithoutTheModel, prepared.isMatched else { return result }
+        guard library.isUsable || library.hasAuthoritativeCatalog || library.appliesSmallStateWithoutTheModel,
+              prepared.isMatched else { return result }
         let context = logContext(sourceID: source.id, sourceType: source.type)
         let prefix = ServerPlaylistIdentity.playlistIDPrefix(sourceID: source.id)
         let previousIDs = Set(library.allPlaylists.filter { $0.id.hasPrefix(prefix) }.map(\.id))
@@ -390,39 +411,31 @@ enum ServerPlaylistMirror {
         func prepareIndex() async {
             guard index == nil else { return }
             let sourceID = source.id
-            let built: [String: String]
-            if let catalogBuilt = await ServerPlaylistMirror.catalogServerItemIndex(sourceID: sourceID, library: library) {
-                built = catalogBuilt
-            } else {
-                // 歌曲模型不在内存里时不拿空的歌曲表建对照。
-                guard library.isReady else { return }
-                let songs = library.songs
-                built = await Task.detached(priority: .utility) {
-                    ServerPlaylistMirror.serverItemIndex(sourceID: sourceID, songs: songs)
-                }.value
+            guard let catalogBuilt = await ServerPlaylistMirror.catalogServerItemIndex(sourceID: sourceID, library: library) else {
+                return
             }
             guard !isFinished else { return }
-            index = built
+            index = catalogBuilt
         }
 
         /// 当场落地这一张。整源对照还没建好时只为它引用到的曲目对一遍(结果相同), 不再为
         /// 一张歌单把整个源的对照建出来留着。
         func apply(_ serverPlaylist: ServerPlaylist) {
-            // 曲库没装好时成员一个都对不上,落地就是把这张歌单的成员全换成占位:这一张先不落,下一轮同步再来。
-            guard library.isReady else { return }
+            guard library.isUsable || library.hasAuthoritativeCatalog else { return }
             if let index {
                 flushWaiting(index: index)
                 applyEntry(serverPlaylist, index: index)
                 return
             }
+            guard let wanted = wantedIndex(for: [serverPlaylist]) else { return }
             flushWaitingWithoutIndex()
-            applyEntry(serverPlaylist, index: wantedIndex(for: [serverPlaylist]))
+            applyEntry(serverPlaylist, index: wanted)
         }
 
         /// 同步途中逐张读回来时用, 调用方已经过了闸(扫描仍是当前这一轮、源没被停用)。
         /// 对照没建好之前先排着, 不在主线程上整源走一遍。
         func enqueue(_ serverPlaylist: ServerPlaylist) {
-            guard !isFinished, library.isReady else { return }
+            guard !isFinished, library.isUsable || library.hasAuthoritativeCatalog else { return }
             if let index {
                 flushWaiting(index: index)
                 applyEntry(serverPlaylist, index: index)
@@ -446,19 +459,21 @@ enum ServerPlaylistMirror {
             waiting = []
         }
 
-        private func wantedIndex(for playlists: [ServerPlaylist]) -> [String: String] {
-            ServerPlaylistMirror.serverItemIndex(
+        private func wantedIndex(for playlists: [ServerPlaylist]) -> [String: String]? {
+            guard let host = library.catalogHost else { return nil }
+            host.flushAuthoritativeWritesSync()
+            guard let catalog = host.mirror.caughtUpCatalog else { return nil }
+            return try? ServerPlaylistMirror.syncServerItemIndex(
                 sourceID: source.id,
-                songs: library.songs,
-                wanting: ServerPlaylistMirror.referencedItemIDs(in: playlists)
+                wanting: ServerPlaylistMirror.referencedItemIDs(in: playlists),
+                catalog: catalog
             )
         }
 
         private func flushWaitingWithoutIndex() {
-            guard !waiting.isEmpty else { return }
+            guard !waiting.isEmpty, let index = wantedIndex(for: waiting) else { return }
             let pending = waiting
             waiting = []
-            let index = wantedIndex(for: pending)
             for serverPlaylist in pending {
                 applyEntry(serverPlaylist, index: index)
             }
@@ -469,16 +484,8 @@ enum ServerPlaylistMirror {
             let sourceID = source.id
             let library = library
             indexTask = Task { @MainActor [weak self] in
-                let built: [String: String]
-                if let catalogBuilt = await ServerPlaylistMirror.catalogServerItemIndex(sourceID: sourceID, library: library) {
-                    built = catalogBuilt
-                } else {
-                    guard !Task.isCancelled, library.isReady else { return }
-                    let songs = library.songs
-                    let worker = Task.detached(priority: .utility) {
-                        ServerPlaylistMirror.serverItemIndex(sourceID: sourceID, songs: songs)
-                    }
-                    built = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+                guard let built = await ServerPlaylistMirror.catalogServerItemIndex(sourceID: sourceID, library: library) else {
+                    return
                 }
                 guard let self, !self.isFinished, !Task.isCancelled else { return }
                 self.index = built
@@ -562,8 +569,8 @@ enum ServerPlaylistMirror {
     ) async -> [String] {
         let sourceID = source.id
         let sourceType = source.type
+        library.catalogHost?.flushAuthoritativeWritesSync()
         if let reader = P2cCatalogAccess.reader(for: library) {
-            // 曲库目录可读时(P2c):对照只查引用到的 id,标题候选只取同歌名主体的可见歌。
             do {
                 let index = try await reader.serverItemIndex(
                     sourceID: sourceID, wanting: referencedItemIDs(in: [serverPlaylist])
@@ -586,30 +593,22 @@ enum ServerPlaylistMirror {
             } catch is CancellationError {
                 return []
             } catch {
-                plog("\(logContext(sourceID: sourceID, sourceType: sourceType)) catalog positions failed, using in-memory library: \(error.localizedDescription)")
+                plog("\(logContext(sourceID: sourceID, sourceType: sourceType)) catalog positions failed: \(error.localizedDescription)")
             }
         }
-        let songs = library.songs
-        let matchingSongs = library.visibleSongs
-        let worker = Task.detached(priority: .userInitiated) {
-            ServerPlaylistMirror.positionMembers(
-                serverPlaylist, sourceID: sourceID, sourceType: sourceType, songs: songs,
-                matchingSongs: matchingSongs, preferring: members
-            )
-        }
-        return await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+        return []
     }
 
     /// 整源对照(`ProgressiveApplier` 用)从曲库目录建:只读这个源的身份投影,不拍整库。
-    /// 目录不可读或读失败时 nil,调用方照旧从内存建。
     fileprivate static func catalogServerItemIndex(sourceID: String, library: MusicLibrary) async -> [String: String]? {
+        library.catalogHost?.flushAuthoritativeWritesSync()
         guard let reader = P2cCatalogAccess.reader(for: library) else { return nil }
         do {
             return try await reader.serverItemIndex(sourceID: sourceID, wanting: nil)
         } catch is CancellationError {
             return nil
         } catch {
-            plog("Server playlists source=\(LogRedactionPolicy.digest(sourceID)) catalog index failed, using in-memory library: \(error.localizedDescription)")
+            plog("Server playlists source=\(LogRedactionPolicy.digest(sourceID)) catalog index failed: \(error.localizedDescription)")
             return nil
         }
     }

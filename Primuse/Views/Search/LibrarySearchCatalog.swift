@@ -75,8 +75,8 @@ enum SearchResultActionTarget {
     @MainActor
     func songs(in library: MusicLibrary) -> [PrimuseKit.Song] {
         switch self {
-        case .album(let id): library.songs(forAlbum: id)
-        case .artist(let id): library.songs(forArtist: id)
+        case .album(let id): library.albumSongs(id)
+        case .artist(let id): library.artistSongs(id)
         case .collection(let result): result.songs(in: library)
         }
     }
@@ -97,7 +97,7 @@ struct SearchCollectionResult: Identifiable, Hashable, Sendable {
     let target: Target
     let title: String
     let detail: String
-    var folderSongIDs: [String] = []
+    var folderSongIDs: [String] = [] // crash-pattern: allow song-id-collection-property bounded song IDs of a matched folder search result
     var relatedConcept: String?
 
     var id: Target { target }
@@ -116,7 +116,7 @@ struct SearchCollectionResult: Identifiable, Hashable, Sendable {
     @MainActor
     func songs(in library: MusicLibrary) -> [PrimuseKit.Song] {
         switch target {
-        case .playlist(let id): library.songs(forPlaylist: id)
+        case .playlist(let id): library.playlistSongs(id)
         case .smartPlaylist(let id):
             // 曲库目录可读时是后台在目录上算好的那份(算好之前为空,算好后结果行跟着重画)。
             library.smartPlaylists.first { $0.id == id }.map {
@@ -257,7 +257,7 @@ struct SearchCollectionDetailView: View {
     /// Resolved once per result. A `List` of a folder holding most of a large
     /// library made SwiftUI register every row up front — seconds on the main
     /// thread — so the page keeps IDs and a lazy stack resolves what it shows.
-    @State private var songIDs: [String] = []
+    @State private var songIDs: [String] = [] // crash-pattern: allow song-id-collection-property bounded song IDs of the single opened search collection
     /// 模型不在内存里时按页从曲库目录物化的行(6c 单元 4 U9b)。
     @State private var pagedRows = SearchCollectionRows()
     @State private var songLocation = SongListLocation()

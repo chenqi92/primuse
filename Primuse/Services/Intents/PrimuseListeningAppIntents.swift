@@ -286,15 +286,14 @@ extension AppServices {
 
     static func siriSpokenWordBooks(in library: MusicLibrary) -> [SpokenWordBook] {
         let store = SpokenWordStore.shared
+        let chapters = syncCatalogKindSongs(.spokenWord, in: library)
         return SpokenWordBookGrouping.books(
-            from: library.spokenWordSongs.map { SpokenWordBookSupport.item(for: $0, store: store) }
+            from: chapters.map { SpokenWordBookSupport.item(for: $0, store: store) }
         )
     }
 
     /// Siri can launch the app just to ask; books live in the library, which
     /// may still be loading.
-    ///
-    /// 6c: 等「可用」(有界,不装模型)。歌曲模型不在内存里时从曲库目录流式取出全部有声书章节,照书架的分书组成书。
     func siriSpokenWordBooksWhenReady() async -> [SpokenWordBook] {
         await Self.siriSpokenWordBooksAnswering(library: musicLibrary)
     }
@@ -302,10 +301,32 @@ extension AppServices {
     static func siriSpokenWordBooksAnswering(library: MusicLibrary) async -> [SpokenWordBook] {
         let deadline = ContinuousClock.now + .seconds(8)
         _ = await library.whenUsable(timeout: .seconds(8))
-        if library.isReady { return siriSpokenWordBooks(in: library) }
         await waitForReadableCatalog(library, until: deadline)
-        if library.isReady { return siriSpokenWordBooks(in: library) }
-        return await siriSpokenWordBooksOutsideTheModel(library: library) ?? []
+        return await siriSpokenWordBooksOutsideTheModel(library: library) ?? siriSpokenWordBooks(in: library)
+    }
+
+    static func syncCatalogKindSongs(_ kind: LibraryCatalogContentKind, in library: MusicLibrary) -> [Song] {
+        if let host = library.catalogHost {
+            host.flushAuthoritativeWritesSync()
+            if let catalog = host.mirror.caughtUpCatalog {
+                var songs: [Song] = []
+                let disabled = library.disabledPlaybackSourceIDs
+                try? catalog.forEachSong(LibrarySongScope(kinds: [kind])) { _, song in
+                    guard !disabled.contains(song.sourceID),
+                          let admitted = library.admittedOutsideTheModel(song) else { return true }
+                    songs.append(admitted)
+                    return true
+                }
+                return songs
+            }
+        }
+        switch kind {
+        case .spokenWord: return library.catalogSpokenWordSongs()
+        case .podcast: return library.catalogLocalPodcastSongs()
+        case .ambient: return library.catalogAmbientSongs()
+        case .music: return library.catalogScopedSongs(.visibleMusic)
+        case .collectionOnly: return []
+        }
     }
 
     /// 曲库目录读得了(或到点)才返回。不装歌曲模型的启动里「可用」先到,目录要稍后才读得了;系统一启动就来问
@@ -410,19 +431,31 @@ extension AppServices {
     static func siriSpokenWordStartAnswering(
         forFound songs: [Song], namesItem: Bool, library: MusicLibrary
     ) async -> (book: SpokenWordBook, itemID: String?)? {
-        if library.isReady { return siriSpokenWordStart(forFound: songs, namesItem: namesItem, library: library) }
-        return await siriSpokenWordStartOutsideTheModel(forFound: songs, namesItem: namesItem, library: library)
+        if let catalogStart = await siriSpokenWordStartOutsideTheModel(
+            forFound: songs, namesItem: namesItem, library: library
+        ) {
+            return catalogStart
+        }
+        return siriSpokenWordStart(forFound: songs, namesItem: namesItem, library: library)
     }
 
     static func siriSpokenWordStart(
         forFound songs: [Song], namesItem: Bool, library: MusicLibrary
     ) -> (book: SpokenWordBook, itemID: String?)? {
-        let bookIDs = library.spokenWordBookIDs
-        guard let first = songs.first, bookIDs[first.id] != nil else { return nil }
+        guard let first = songs.first else { return nil }
+        var placements = library.spokenWordBookIDs
+        if placements[first.id] == nil, let catalog = library.catalogHost?.mirror.caughtUpCatalog {
+            for song in songs {
+                if let placement = try? catalog.bookPlacement(songID: song.id), placement.kind == .spokenWord {
+                    placements[song.id] = placement.bookID
+                }
+            }
+        }
+        guard placements[first.id] != nil else { return nil }
         let books = siriSpokenWordBooks(in: library)
         guard let start = SiriSpokenWordRouting.start(
             forFoundSongIDs: songs.map(\.id),
-            bookID: { bookIDs[$0] },
+            bookID: { placements[$0] },
             books: books,
             namesItem: namesItem
         ), let book = books.first(where: { $0.id == start.bookID }) else {
@@ -439,12 +472,12 @@ extension AppServices {
     func recentAlbumSongs(for entry: RecentAlbumEntry) -> [Song] {
         let library = musicLibrary
         if let albumID = entry.albumID {
-            let songs = library.songs(forAlbum: albumID)
+            let songs = library.albumSongs(albumID)
             if !songs.isEmpty { return songs }
         }
         if let songID = entry.songID, let song = library.song(id: songID) {
             if let albumID = song.albumID {
-                let songs = library.songs(forAlbum: albumID)
+                let songs = library.albumSongs(albumID)
                 if !songs.isEmpty { return songs }
             }
             return [song]
@@ -455,29 +488,32 @@ extension AppServices {
         }
         let title = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let artist = entry.artistName.trimmingCharacters(in: .whitespacesAndNewlines)
-        // 6c: 只有标题可比的旧记录要逐首比整库:歌曲模型不在内存里时此刻答不了(不装)。
-        guard !title.isEmpty, library.isReady else { return [] }
-        let matches = library.visibleSongs.filter { song in
-            same(song.albumTitle, title)
-                && (artist.isEmpty || same(song.albumArtistName, artist) || same(song.artistName, artist))
+        guard !title.isEmpty, let host = library.catalogHost else { return [] }
+        host.flushAuthoritativeWritesSync()
+        guard let catalog = host.mirror.caughtUpCatalog,
+              let keys = try? catalog.albumKeys(visibleOnly: true).keys else { return [] }
+        var start = 0
+        while start < keys.count {
+            let end = min(keys.count, start + LibraryScale.maxMaterializedRows)
+            if let albums = try? catalog.albums(keys: keys[start..<end], visibleCounts: true),
+               let matched = albums.first(where: { album in
+                   same(album.title, title) && (artist.isEmpty || same(album.artistName, artist))
+               }) {
+                let tracks = library.albumSongs(matched.id)
+                if !tracks.isEmpty { return tracks }
+            }
+            start = end
         }
-        guard let first = matches.first else { return [] }
-        return AlbumTrackOrder.sorted(matches.filter {
-            $0.albumID == first.albumID && $0.sourceID == first.sourceID
-        })
+        return []
     }
 
-    /// Siri 按名字找歌时比对的有声条目:歌曲模型在内存里时是整份(与以前相同);不在时从曲库目录只取可能命中的候选。
+    /// Siri 按名字找歌时比对的有声条目:从曲库目录流式挑出可能命中的候选。
     static func spokenWordSongsForIntent(_ query: SiriMediaSearchQuery, library: MusicLibrary) async -> [Song] {
-        // crash-pattern: allow legacy-library-api 模型在内存里时与以前相同,交整份
-        if library.isReady { return library.spokenWordSongs }
-        return await SiriLibrarySongs.candidates(for: query, in: .spokenWord, library: library)
+        await SiriLibrarySongs.candidates(for: query, in: .spokenWord, library: library)
     }
 
-    /// 点名要的环境音(「放雨声」):模型在内存里时是整份环境音;不在时从曲库目录的环境音里只取可能命中的候选。
+    /// 点名要的环境音(「放雨声」):从曲库目录的环境音里只取可能命中的候选。
     static func ambientSongsForIntent(_ query: SiriMediaSearchQuery, library: MusicLibrary) async -> [Song] {
-        // crash-pattern: allow legacy-library-api 模型在内存里时与以前相同,交整份
-        if library.isReady { return library.ambientSongs }
         guard let reader = library.readableCatalogReader else { return [] }
         do {
             return try await reader.siriCandidateSongs(
@@ -489,11 +525,9 @@ extension AppServices {
         }
     }
 
-    /// 资料库里有没有可见的歌(「库是空的」与「没找到」分开说)。模型不在内存里时数曲库目录;答不了时当作有,
-    /// 免得把答不了说成库是空的。
+    /// 资料库里有没有可见的歌(「库是空的」与「没找到」分开说)。答不了时当作有,免得把答不了说成库是空的。
     static func libraryHasVisibleSongsForIntent(_ library: MusicLibrary) async -> Bool {
-        // crash-pattern: allow legacy-library-api 模型在内存里时与以前相同
-        if library.isReady { return !library.visibleSongs.isEmpty }
+        if let count = LibraryCountsModel.visibleSongCount(in: library) { return count > 0 }
         guard let reader = library.readableCatalogReader,
               let count = try? await reader.read({ try $0.songCount(.visible) }) else { return true }
         return count > 0
@@ -533,23 +567,40 @@ extension AppServices {
     static func spokenWordBookStartAnswering(
         bookID: String, from itemID: String? = nil, library: MusicLibrary
     ) async -> (songs: [Song], index: Int)? {
-        if library.isReady { return spokenWordBookStart(bookID: bookID, from: itemID, library: library) }
         let current = library.currentSpokenWordBookID(for: bookID)
-        guard let found = await spokenWordBookOutsideTheModel(bookID: current, library: library) else { return nil }
-        let songsByID = Dictionary(found.songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let ordered = found.book.items.compactMap { songsByID[$0.id] }
-        guard let index = SpokenWordBookSupport.prepareStart(of: found.book, songs: ordered, from: itemID) else {
-            return nil
+        if let found = await spokenWordBookOutsideTheModel(bookID: current, library: library) {
+            let songsByID = Dictionary(found.songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let ordered = found.book.items.compactMap { songsByID[$0.id] }
+            guard let index = SpokenWordBookSupport.prepareStart(of: found.book, songs: ordered, from: itemID) else {
+                return nil
+            }
+            return (ordered, index)
         }
-        return (ordered, index)
+        return spokenWordBookStart(bookID: bookID, from: itemID, library: library)
     }
 
     static func spokenWordBookStart(
         bookID requestedBookID: String, from itemID: String? = nil, library: MusicLibrary
     ) -> (songs: [Song], index: Int)? {
-        // 小组件、快捷指令可能还拿着这本书读出标签之前的 id。
         let bookID = library.currentSpokenWordBookID(for: requestedBookID)
-        let songs = library.spokenWordSongs.filter { library.spokenWordBookIDs[$0.id] == bookID }
+        var songs: [Song] = []
+        if let host = library.catalogHost {
+            host.flushAuthoritativeWritesSync()
+            if let catalog = host.mirror.caughtUpCatalog,
+               let rowids = try? catalog.bookRowList(bookID: bookID).rowids {
+                var start = rowids.startIndex
+                while start < rowids.endIndex {
+                    let end = rowids.index(start, offsetBy: LibraryScale.maxMaterializedRows, limitedBy: rowids.endIndex) ?? rowids.endIndex
+                    if let chunk = try? catalog.songs(rowids: rowids[start..<end]) {
+                        songs.append(contentsOf: chunk.compactMap { library.admittedOutsideTheModel($0) })
+                    }
+                    start = end
+                }
+            }
+        }
+        if songs.isEmpty {
+            songs = syncCatalogKindSongs(.spokenWord, in: library).filter { library.spokenWordBookIDs[$0.id] == bookID }
+        }
         guard !songs.isEmpty else { return nil }
         let store = SpokenWordStore.shared
         let books = SpokenWordBookGrouping.books(
@@ -658,27 +709,34 @@ extension AppServices {
     }
 
     static func siriPodcastCatalog(subscriptions: [PodcastShow], limit: Int = .max, library: MusicLibrary) -> [SiriPodcastShow] {
-        SiriPodcastShow.catalog(
-            subscriptions: subscriptions, libraryEpisodes: library.localPodcastSongs,
-            libraryShowCount: library.localPodcastShowCount, limit: limit
+        let episodes = syncCatalogKindSongs(.podcast, in: library)
+        var placements: [String: LibraryCatalogShowPlacement] = [:]
+        if let catalog = library.catalogHost?.mirror.caughtUpCatalog, !episodes.isEmpty {
+            placements = (try? catalog.podcastShowPlacements(songIDs: episodes.map(\.id))) ?? [:]
+        }
+        let showCount = placements.isEmpty
+            ? library.localPodcastShowCount
+            : Set(placements.values.map(\.showID)).count
+        return SiriPodcastShow.catalog(
+            subscriptions: subscriptions, libraryEpisodes: episodes,
+            libraryShowCount: showCount, limit: limit
         ) { id in
+            if let placement = placements[id], let title = placement.title {
+                return (placement.showID, title)
+            }
             guard let showID = library.localPodcastShowID(forSongID: id),
                   let title = library.localPodcastShowTitle(forSongID: id) else { return nil }
             return (showID, title)
         }
     }
 
-    /// 交给 Siri 的播客清单(订阅 + 本机播客),Siri 问名字、给建议时用,不装模型。歌曲模型在内存里时现算
-    /// (与以前相同);不在时等「可用」与目录读得了(有界),本机播客从曲库目录取(`siriPodcastCatalogOutsideTheModel`),
-    /// 与模型在内存里时同一份。目录答不了时只有订阅(与以前等不到模型时相同)。
+    /// 交给 Siri 的播客清单(订阅 + 本机播客):等「可用」与目录可读后从曲库目录取。
     static func siriPodcastCatalogAnswering(
         subscriptions: [PodcastShow], limit: Int = .max, library: MusicLibrary
     ) async -> [SiriPodcastShow] {
-        if library.isReady { return siriPodcastCatalog(subscriptions: subscriptions, limit: limit, library: library) }
         let deadline = ContinuousClock.now + .seconds(8)
         _ = await library.whenUsable(timeout: .seconds(8))
         await waitForReadableCatalog(library, until: deadline)
-        if library.isReady { return siriPodcastCatalog(subscriptions: subscriptions, limit: limit, library: library) }
         if let answer = await siriPodcastCatalogOutsideTheModel(subscriptions: subscriptions, limit: limit, library: library) {
             return answer.shows
         }

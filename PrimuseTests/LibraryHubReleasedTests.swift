@@ -46,7 +46,7 @@ final class LibraryHubReleasedTests: LibraryReleasedTwinTestCase {
         }
         let counts = try XCTUnwrap(model.readableCounts)
         XCTAssertEqual([
-            counts.music, counts.visibleSongs, counts.albums, counts.artists, counts.genres, counts.ambient,
+            counts.music, counts.visibleSongCount, counts.albums, counts.artists, counts.genres, counts.ambient,
             counts.musicVideos, counts.podcastShows,
         ], countsLoaded, "the hub's tile counts from the catalog")
         assertNoLoadAndNoArrayRead(library, since: before, "hub while released")

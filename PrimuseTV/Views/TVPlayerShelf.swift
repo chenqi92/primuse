@@ -99,11 +99,11 @@ struct TVPlayerShelfContext: Equatable {
             case .upNext: return !store.queueUpNextIDs.isEmpty
             case .thisAlbum: return !albumID.isEmpty
             case .artistAlbums: return !artistIDs.isEmpty
-            case .genres: return !store.library.visibleGenres.isEmpty
+            case .genres: return !store.library.catalogGenres().isEmpty
             case .albums: return store.visibleAlbumCount > 0
             case .artists: return store.visibleArtistCount > 0
             case .recent: return !store.recentlyPlayed.isEmpty
-            case .liked: return !store.library.songs(forPlaylist: MusicLibrary.likedSongsPlaylistID).isEmpty
+            case .liked: return !store.library.playlistSongs(MusicLibrary.likedSongsPlaylistID, limit: 1).isEmpty
             }
         }
     }
@@ -142,7 +142,7 @@ struct TVPlayerShelfContext: Equatable {
             }
             return albums.map(TVPlayerShelfItem.album)
         case .genres:
-            return Self.pinned(store.library.visibleGenres, first: { $0.id == genreID })
+            return Self.pinned(store.library.catalogGenres(), first: { $0.id == genreID })
                 .map(TVPlayerShelfItem.genre)
         case .albums:
             return Self.pinned(store.albums, first: { $0.id == albumID }).map(TVPlayerShelfItem.album)
@@ -152,7 +152,7 @@ struct TVPlayerShelfContext: Equatable {
         case .recent:
             return store.recentlyPlayed.map(TVPlayerShelfItem.song)
         case .liked:
-            return store.library.songs(forPlaylist: MusicLibrary.likedSongsPlaylistID)
+            return store.library.playlistSongs(MusicLibrary.likedSongsPlaylistID)
                 .compactMap { store.song($0.id) }
                 .map(TVPlayerShelfItem.song)
         }
@@ -475,7 +475,7 @@ struct TVPlayerShelf: View, @MainActor Equatable {
     ) -> some View {
         let isCurrent = genre.id == context.genreID
         return TVFocusButton(ring: false, action: {
-            let ids = store.library.songs(forGenre: genre.id).map(\.id)
+            let ids = store.library.genreSongs(genre.id).map(\.id)
             if store.playResolvedQueue(songIDs: ids, shuffled: store.shuffleEnabled) { onClose(true) }
         }, onFocusChanged: onFocusChanged, focusBinding: $focusedItemID, focusID: id) { focused in
             VStack(alignment: .leading, spacing: 0) {

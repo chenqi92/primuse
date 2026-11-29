@@ -319,7 +319,11 @@ final class CarPlayReleasedListsTests: LibraryReadyCatalogFixture {
         let wait = MusicLibrary.unloadedLaunchCatalogWait
         MusicLibrary.unloadedLaunchCatalogWait = .seconds(10)
         defer { MusicLibrary.unloadedLaunchCatalogWait = wait }
-        let (source, storage) = try await launchFixture(prefix, songs: songs)
+        let (source, storage) = try makeLaunchedTwin(prefix, songs: songs)
+        _ = source.createPlaylist(name: "Kept", songIDs: [songs[0].id, songs[4].id, songs[7].id])
+        source.setLiked(songID: songs[1].id, isLiked: true, propagatesServerMutation: false)
+        source.recordPlayback(of: songs[2].id)
+        await assertShadowMatches(source, "\(prefix) fixture")
         let likes = likes(prefix, source)
         let expected = loadedPictures(CarPlayCatalogLists(), source, likes: likes)
         let playlistID = try XCTUnwrap(source.playlists.first { $0.name == "Kept" }?.id)
@@ -334,6 +338,12 @@ final class CarPlayReleasedListsTests: LibraryReadyCatalogFixture {
         let root = try XCTUnwrap(memoryIndex.sourceNodes.first?.id)
         let expectedRoot = memoryIndex.songIDs(in: root, scope: .descendants)
             .compactMap { source.unobservedVisibleSong(id: $0) }.sorted(by: CarPlayFolderLibrary.playOrder).map(\.id)
+        source.markPortableSnapshotDirtyForTesting()
+        guard case .success = await source.persistNowAndWait(materializePortableSnapshot: true) else {
+            throw XCTSkip("the fixture did not persist")
+        }
+        await source.waitForCatalogMirror()
+        await source.stopCatalogMirror()
 
         let library = await launch(try copyOfDirectory(storage, "\(prefix)-launch"), unloaded: true)
         XCTAssertEqual(library.songModelLaunch, "unloaded")

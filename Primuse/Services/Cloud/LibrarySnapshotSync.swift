@@ -119,7 +119,7 @@ final class LibrarySnapshotSync: Sendable {
     var database: CKDatabase? {
         CloudKitRuntime.makeContainer()?.privateCloudDatabase
     }
-    private var recordID: CKRecord.ID { CKRecord.ID(recordName: recordName) }
+    var recordID: CKRecord.ID { CKRecord.ID(recordName: recordName) }
     private var credRecordID: CKRecord.ID { CKRecord.ID(recordName: credRecordName) }
 
     /// 本机在账号里的曲库记录 id: 每台上传过曲库的设备各一条, 见 `LibrarySnapshotDeviceManifestPolicy`。
@@ -172,7 +172,7 @@ final class LibrarySnapshotSync: Sendable {
         return base.appendingPathComponent("Primuse", isDirectory: true)
     }
     var libraryCacheURL: URL { directory.appendingPathComponent("library-cache.json") }
-    private var sourcesURL: URL { directory.appendingPathComponent("sources.json") }
+    var sourcesURL: URL { directory.appendingPathComponent("sources.json") }
     private var sourceDeletionsURL: URL {
         directory.appendingPathComponent(MusicSourceDeletionRecord.fileName)
     }
@@ -199,9 +199,9 @@ final class LibrarySnapshotSync: Sendable {
             return await exportedFullLibrarySnapshot()
         }
         do {
-            let data = try Data(contentsOf: libraryCacheURL)
+            let data = try Data(contentsOf: libraryCacheURL, options: .mappedIfSafe)
             guard data.count <= Self.maxLibraryRawBytes,
-                  MusicLibrary.isValidSnapshotData(data) else {
+                  Self.isValidSnapshotDataStreaming(data) else {
                 plog("LibrarySnapshotSync: local library snapshot failed validation")
                 return .failure(.snapshotPreparationFailed)
             }
@@ -628,7 +628,7 @@ final class LibrarySnapshotSync: Sendable {
         )?.data
     }
 
-    private func mergeSourcesJSON(
+    func mergeSourcesJSON(
         localData: Data?,
         incomingData: Data,
         pinnedLocalSourceIDs: Set<String> = []
@@ -709,49 +709,16 @@ final class LibrarySnapshotSync: Sendable {
         return result
     }
 
-    // MARK: 下载(tvOS)
-
-    /// 拉取最新快照写入本地容器。成功返回 true(调用方据此决定是否重载库)。
-    @discardableResult
-    func download() async -> Bool {
-        guard let database else {
-            plog("LibrarySnapshotSync: CloudKit unavailable in this build, skip download")
-            return false
-        }
-        let fm = FileManager.default
-        try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
-        do {
-            let record = try await database.record(for: recordID)
-            // 字段级诊断:服务器这条记录到底带了什么(libraryGz 有没有、多大)。
-            let gzSize = (record["libraryGz"] as? Data)?.count
-            let hasAsset = record["library"] as? CKAsset != nil
-            plog("LibrarySnapshotSync: record fields libraryGz=\(gzSize.map { "\($0)B" } ?? "nil") library(asset)=\(hasAsset) keys=\(record.allKeys())")
-            var changed = false
-            // 先试内联 gzip(新版上传走这条),回退 CKAsset(旧记录/超大库)。
-            if extractSnapshot(record, gzKey: "libraryGz", assetKey: "library", to: libraryCacheURL, fm: fm) {
-                changed = true
-            }
-            _ = extractSourcesSnapshot(record, to: sourcesURL, fm: fm)
-            _ = extractRadioStationsSnapshot(record, to: radioStationsURL, fm: fm)
-            Self.restoreLyrics(from: record, fm: fm)
-            plog("LibrarySnapshotSync: downloaded snapshot (library=\(changed))")
-            return changed
-        } catch {
-            plog("LibrarySnapshotSync: no snapshot / download failed — \(error)")
-            return false
-        }
-    }
-
     // MARK: 快照字段编解码(内联 gzip 优先,CKAsset 回退)
 
     /// 内联阈值:压缩后小于此值就内联进 CKRecord(单字段/整记录上限 1MB,留余量)。
     private static let inlineGzLimit = 800_000
-    private static let maxLibraryRawBytes = 64 * 1024 * 1024
-    private static let maxSourcesRawBytes = 8 * 1024 * 1024
-    private static let maxRadioStationsRawBytes = 16 * 1024 * 1024
-    private static let maxLyricsBlobRawBytes = 16 * 1024 * 1024
+    static let maxLibraryRawBytes = 64 * 1024 * 1024
+    static let maxSourcesRawBytes = 8 * 1024 * 1024
+    static let maxRadioStationsRawBytes = 16 * 1024 * 1024
+    static let maxLyricsBlobRawBytes = 16 * 1024 * 1024
     private static let maxLyricsUploadRawBytes = 4 * 1024 * 1024
-    private static let maxSingleLyricsFileBytes = 1 * 1024 * 1024
+    static let maxSingleLyricsFileBytes = 1 * 1024 * 1024
     static let maxInlineSnapshotInputBytes = 8 * 1024 * 1024
 
     /// 收集本机 MetadataAssetStore 的歌词文件 → {文件名: base64} 的 JSON。
@@ -804,14 +771,6 @@ final class LibrarySnapshotSync: Sendable {
         return nil
     }
 
-    /// tvOS:把快照里的歌词文件还原到本机 MetadataAssetStore(文件名不变,
-    /// cachedLyrics(forSongID:) 即可按同名读回)。
-    private static func restoreLyrics(from record: CKRecord, fm: FileManager) {
-        guard let gzField = record["lyricsGz"] as? Data,
-              let raw = gunzip(gzField, maxOutputBytes: maxLyricsBlobRawBytes) else { return }
-        writeLyrics(blob: raw, fm: fm)
-    }
-
     /// 把歌词 blob(解压后的 JSON `{文件名: base64}`)还原到本机 MetadataAssetStore。
     /// CloudKit 与 LAN 直传两条路共用(各自先把 gzip 字段解压再调这里)。
     static func writeLyrics(blob raw: Data, fm: FileManager) {
@@ -828,21 +787,6 @@ final class LibrarySnapshotSync: Sendable {
             n += 1
         }
         plog("LibrarySnapshotSync: restored \(n) lyrics files")
-    }
-
-    /// 一条曲库记录里的整库 JSON(内联 gzip 或附件), 超过上限或没有就 nil。
-    /// 电视装整库、iPhone / iPad / Mac 借别的设备读好的标签都从这里读。
-    static func libraryData(from record: CKRecord) throws -> Data? {
-        if let gz = record["libraryGz"] as? Data {
-            guard let raw = gunzip(gz), raw.count <= maxLibraryRawBytes else { return nil }
-            return raw
-        }
-        if let url = (record["library"] as? CKAsset)?.fileURL {
-            guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                  size <= maxLibraryRawBytes else { return nil }
-            return try Data(contentsOf: url)
-        }
-        return nil
     }
 
     /// gzip(zlib) 压缩 / 解压。CloudKit 的 `*Gz` 字段与 LAN 直传载荷共用同一份字节。
@@ -903,7 +847,7 @@ final class LibrarySnapshotSync: Sendable {
         }
     }
 
-    private static func inflateZlib(
+    static func inflateZlib(
         _ gz: Data,
         maxOutputBytes: Int,
         emit: (UnsafeBufferPointer<UInt8>) throws -> Void
@@ -992,11 +936,11 @@ final class LibrarySnapshotSync: Sendable {
         }
     }
 
-    private static func isSafeLyricsFileName(_ name: String) -> Bool {
+    static func isSafeLyricsFileName(_ name: String) -> Bool {
         LyricsSnapshotEncoder.isValidFileName(name)
     }
 
-    private static func safeChildURL(in directory: URL, fileName: String) -> URL? {
+    static func safeChildURL(in directory: URL, fileName: String) -> URL? {
         let base = directory.standardizedFileURL
         let url = directory.appendingPathComponent(fileName, isDirectory: false).standardizedFileURL
         let basePrefix = base.path.hasSuffix("/") ? base.path : base.path + "/"
@@ -1130,7 +1074,7 @@ final class LibrarySnapshotSync: Sendable {
         return data
     }
 
-    private static func radioStations(from data: Data) -> [RadioStation]? {
+    static func radioStations(from data: Data) -> [RadioStation]? {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard let stations = try? decoder.decode([RadioStation].self, from: data),
@@ -1138,45 +1082,6 @@ final class LibrarySnapshotSync: Sendable {
                   station.logoData.map { $0.count <= RadioStationValidation.maximumLogoBytes } ?? true
               }) else { return nil }
         return stations
-    }
-
-    /// 从 record 还原快照写到 `dest`:先试内联 gzip,再回退 CKAsset。成功返回 true。
-    private func extractSnapshot(_ record: CKRecord, gzKey: String, assetKey: String, to dest: URL, fm: FileManager) -> Bool {
-        if let gzField = record[gzKey] as? Data {
-            // CloudKit 返回的 Data 可能是非连续/特殊 backing,先强制连续拷贝再解压。
-            let gz = Data(gzField)
-            guard let bytes = Self.gunzipToFile(
-                gz,
-                maxOutputBytes: Self.maxLibraryRawBytes,
-                destination: dest,
-                fm: fm,
-                validate: { MusicLibrary.isValidSnapshot(at: $0) }
-            ) else {
-                plog("LibrarySnapshotSync: extract \(gzKey) DECOMPRESS failed (\(gz.count)B)")
-                return false
-            }
-            plog("LibrarySnapshotSync: extract \(gzKey) OK → \(bytes)B at \(dest.path)")
-            return true
-        }
-        if let asset = record[assetKey] as? CKAsset,
-           let url = asset.fileURL,
-           fm.fileExists(atPath: url.path),
-           let data = try? Data(contentsOf: url),
-           data.count <= Self.maxLibraryRawBytes,
-           MusicLibrary.isValidSnapshotData(data) {
-            do {
-                try fm.createDirectory(
-                    at: dest.deletingLastPathComponent(),
-                    withIntermediateDirectories: true
-                )
-                try data.write(to: dest, options: .atomic)
-                return true
-            } catch {
-                plog("LibrarySnapshotSync: write validated asset failed — \(error)")
-                return false
-            }
-        }
-        return false
     }
 
     /// Sources are mutable user configuration, so snapshot restore must merge
@@ -1213,33 +1118,6 @@ final class LibrarySnapshotSync: Sendable {
         }
     }
 
-    private func extractRadioStationsSnapshot(_ record: CKRecord, to dest: URL, fm: FileManager) -> Bool {
-        let data: Data?
-        if let gzField = record["radioStationsGz"] as? Data {
-            data = Self.gunzip(Data(gzField), maxOutputBytes: Self.maxRadioStationsRawBytes)
-        } else if let asset = record["radioStations"] as? CKAsset,
-                  let url = asset.fileURL,
-                  fm.fileExists(atPath: url.path),
-                  let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                  size <= Self.maxRadioStationsRawBytes {
-            data = try? Data(contentsOf: url)
-        } else {
-            data = nil
-        }
-        guard let data, Self.radioStations(from: data) != nil else {
-            return false
-        }
-        do {
-            try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: dest, options: .atomic)
-            plog("LibrarySnapshotSync: restored radio stations (\(data.count)B)")
-            return true
-        } catch {
-            plog("LibrarySnapshotSync: radio stations write failed — \(error)")
-            return false
-        }
-    }
-
     private func mergeSourcesForUpload(with record: CKRecord, fm: FileManager) -> SourcesMergeResult? {
         guard let local = localSourcesData(including: []),
               let incoming = sourcesSnapshotData(from: record, fm: fm) else {
@@ -1254,7 +1132,7 @@ final class LibrarySnapshotSync: Sendable {
 
     /// 整库型服务器源(Subsonic 系、媒体服务器):每台设备扫的都是整个服务端曲库,扫完才整份落库。
     /// 合并各设备曲库时这些源只取最近上传、而且有这个源的那台设备的歌。
-    private static func wholeCatalogSourceIDs(in sourcesData: Data?) -> Set<String> {
+    static func wholeCatalogSourceIDs(in sourcesData: Data?) -> Set<String> {
         guard let sourcesData else { return [] }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -1262,7 +1140,7 @@ final class LibrarySnapshotSync: Sendable {
         return Set(sources.filter { $0.type.usesPagedCatalogStaging }.map(\.id))
     }
 
-    private func sourcesSnapshotData(from record: CKRecord, fm: FileManager) -> Data? {
+    func sourcesSnapshotData(from record: CKRecord, fm: FileManager) -> Data? {
         if let gzField = record["sourcesGz"] as? Data {
             let gz = Data(gzField)
             guard let raw = Self.gunzip(gz, maxOutputBytes: Self.maxSourcesRawBytes) else {
@@ -1285,7 +1163,7 @@ final class LibrarySnapshotSync: Sendable {
         return nil
     }
 
-    private struct SourcesMergeResult {
+    struct SourcesMergeResult {
         let data: Data
         let localCount: Int
         let incomingCount: Int
@@ -2265,458 +2143,6 @@ final class LibrarySnapshotSync: Sendable {
             plog("LibrarySnapshotSync: LAN send failed \(url.path) — \(error)")
             return .failure(.localNetworkFailed(detail: Self.diagnosticDetail(error)))
         }
-    }
-    #endif
-
-    #if os(tvOS)
-    static var tvTransactionDirectory: URL {
-        shared.directory.appendingPathComponent("snapshot-transaction", isDirectory: true)
-    }
-
-    static var tvPendingImportURL: URL {
-        shared.directory.appendingPathComponent("tv-pending-library-import.json")
-    }
-
-    @discardableResult
-    static func recoverTVSnapshot(directory: URL? = nil) throws -> Bool {
-        let root = directory ?? shared.directory
-        let pendingURL = root.appendingPathComponent("tv-pending-library-import.json")
-        try SnapshotFileTransaction(directory: root.appendingPathComponent("snapshot-transaction")).recover()
-        guard FileManager.default.fileExists(atPath: pendingURL.path) else { return false }
-        let pending = try Data(contentsOf: pendingURL)
-        guard MusicLibrary.isValidSnapshotData(pending) else { throw CocoaError(.fileReadCorruptFile) }
-        let databaseURL = root.appendingPathComponent("library-songs.sqlite")
-        if FileManager.default.fileExists(atPath: databaseURL.path) {
-            let store = try IncrementalSongStore(path: databaseURL.path)
-            if try store.lastSnapshotImportID() == MusicLibrary.snapshotImportID(for: pending) {
-                // The receipt commits with the rows. A failed marker cleanup
-                // must never replay an old snapshot over subsequent edits.
-                try? finishTVSnapshotImport(directory: root)
-                return false
-            }
-        }
-        try pending.write(to: root.appendingPathComponent("library-cache.json"), options: .atomic)
-        return true
-    }
-
-    static func finishTVSnapshotImport(directory: URL? = nil) throws {
-        let pendingURL = directory?.appendingPathComponent("tv-pending-library-import.json") ?? tvPendingImportURL
-        if FileManager.default.fileExists(atPath: pendingURL.path) {
-            try FileManager.default.removeItem(at: pendingURL)
-        }
-    }
-
-    /// Read both records before touching the live files. Re-reading the
-    /// snapshot change tag rejects a concurrent source/library replacement.
-    func downloadTVPayload() async -> LANSyncPayload? {
-        guard let database else {
-            plog("TV snapshot download skipped: no CloudKit database")
-            return nil
-        }
-        do {
-            for _ in 0..<3 {
-                let record = try await database.record(for: recordID)
-                // 曲库按设备各一条记录, 单例记录上的清单说有哪些; 旧版本上传的账号
-                // 清单为空, 曲库还在单例记录上。
-                let manifest = LibrarySnapshotDeviceManifestPolicy.decode(
-                    record[LibrarySnapshotDeviceManifestPolicy.manifestFieldKey] as? Data
-                )
-                var libraries: [(entry: LibrarySnapshotDeviceEntry?, library: Data, lyricsGz: Data?, changeTag: String?)] = []
-                if manifest.isEmpty {
-                    guard let raw = try Self.libraryData(from: record) else {
-                        plog("TV snapshot download: singleton record has no readable library")
-                        return nil
-                    }
-                    libraries.append((nil, raw, record["lyricsGz"] as? Data, nil))
-                } else {
-                    let ordered = LibrarySnapshotDeviceManifestPolicy.mergeOrder(manifest)
-                    let ids = ordered.map {
-                        CKRecord.ID(recordName: LibrarySnapshotDeviceManifestPolicy.recordName(forDevice: $0.deviceID))
-                    }
-                    let results = try await database.records(for: ids)
-                    for (entry, id) in zip(ordered, ids) {
-                        guard case .success(let deviceRecord)? = results[id] else {
-                            plog("LibrarySnapshotSync: device library record missing device=\(entry.deviceID.prefix(8))…")
-                            continue
-                        }
-                        guard let raw = try Self.libraryData(from: deviceRecord) else {
-                            plog("TV snapshot download: device library unreadable or over limit device=\(entry.deviceID.prefix(8))…")
-                            continue
-                        }
-                        libraries.append((entry, raw, deviceRecord["lyricsGz"] as? Data, deviceRecord.recordChangeTag))
-                    }
-                    guard !libraries.isEmpty else {
-                        plog("TV snapshot download: no readable device library (manifest=\(manifest.count))")
-                        return nil
-                    }
-                }
-                var rawLibrary = libraries[0].library
-                if libraries.count > 1 {
-                    let merged = try MusicLibrary.mergingDeviceSnapshots(
-                        libraries.map(\.library),
-                        byteLimit: Self.maxLibraryRawBytes,
-                        wholeCatalogSourceIDs: Self.wholeCatalogSourceIDs(
-                            in: sourcesSnapshotData(from: record, fm: .default)
-                        )
-                    )
-                    rawLibrary = merged.data
-                    if merged.skippedDeviceCount > 0 {
-                        plog("TV snapshot download: merged library over limit, skippedDevices=\(merged.skippedDeviceCount) limit=\(Self.maxLibraryRawBytes) bytes=\(rawLibrary.count) devices=\(libraries.count)")
-                    }
-                }
-                // 「未找到曲库快照」以前可能是下面任何一条静默返回;逐条说清是哪一条。
-                guard rawLibrary.count <= Self.maxLibraryRawBytes else {
-                    plog("TV snapshot download: merged library too large bytes=\(rawLibrary.count) limit=\(Self.maxLibraryRawBytes) devices=\(libraries.count)")
-                    return nil
-                }
-                guard MusicLibrary.isValidSnapshotData(rawLibrary) else {
-                    plog("TV snapshot download: merged library does not decode bytes=\(rawLibrary.count)")
-                    return nil
-                }
-                guard let sourceData = sourcesSnapshotData(from: record, fm: .default) else {
-                    plog("TV snapshot download: sources missing from snapshot record")
-                    return nil
-                }
-                guard let libraryGz = Self.gzip(rawLibrary),
-                      let sourcesGz = Self.gzip(sourceData) else {
-                    plog("TV snapshot download: gzip failed")
-                    return nil
-                }
-                let credentials = await downloadCredentials()
-                let latest = try await database.record(for: recordID)
-                guard latest.recordChangeTag == record.recordChangeTag else { continue }
-                var payload = LANSyncPayload(libraryGz: libraryGz, sourcesGz: sourcesGz,
-                                             credentials: credentials)
-                if let gz = record["radioStationsGz"] as? Data {
-                    payload.radioStationsGz = gz
-                } else if let url = (record["radioStations"] as? CKAsset)?.fileURL {
-                    guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                          size <= Self.maxRadioStationsRawBytes else {
-                        plog("TV snapshot download: radio stations asset missing or over limit")
-                        return nil
-                    }
-                    payload.radioStationsGz = Self.gzip(try Data(contentsOf: url))
-                }
-                payload.lyricsGz = Self.mergedLyricsGz(libraries.map(\.lyricsGz))
-                var deviceTags: [String: String?] = [:]
-                for item in libraries {
-                    if let entry = item.entry { deviceTags[entry.deviceID] = item.changeTag }
-                }
-                payload.cloudChangeTag = LibrarySnapshotDeviceManifestPolicy.compositeChangeTag(
-                    manifestRecordTag: record.recordChangeTag,
-                    deviceRecordTags: deviceTags
-                )
-                let recordModifiedAt = record["modifiedAt"] as? Date ?? record.modificationDate
-                payload.cloudModifiedAt = (libraries.compactMap { $0.entry?.modifiedAt } + [recordModifiedAt].compactMap { $0 }).max()
-                if libraries.count > 1 {
-                    plog("LibrarySnapshotSync: merged \(libraries.count) device libraries for Apple TV")
-                }
-                return payload
-            }
-        } catch {
-            plog("TV snapshot download failed: \(error.localizedDescription)")
-        }
-        return nil
-    }
-
-    /// 各设备的歌词 blob 合并(排在前面的设备优先), 再压回一份。
-    private static func mergedLyricsGz(_ blobs: [Data?]) -> Data? {
-        let decoded: [[String: String]] = blobs.compactMap { gz in
-            guard let gz, let raw = gunzip(gz, maxOutputBytes: maxLyricsBlobRawBytes) else { return nil }
-            return try? JSONDecoder().decode([String: String].self, from: raw)
-        }
-        guard !decoded.isEmpty else { return nil }
-        if decoded.count == 1, let only = blobs.compactMap({ $0 }).first { return only }
-        let merged = LibrarySnapshotDeviceManifestPolicy.mergingLyricsBlobs(decoded)
-        guard let raw = try? JSONEncoder().encode(merged) else { return nil }
-        return gzip(raw)
-    }
-
-    /// tvOS 安装的对外入口:读基线 → 纯计算 → 事务落盘。三段都留了单独的入口,
-    /// 让调用方(TVStore)可以把中间那段挪到主 actor 之外算,而把读基线和落盘
-    /// 留在主 actor 上,这里保持同步语义不变。
-    func installTVPayload(_ payload: LANSyncPayload, credentialReference: Data?,
-                          fromCloud: Bool = false, preservingSongs: [Song] = [],
-                          localSources: [MusicSource]? = nil,
-                          destinationDirectory: URL? = nil,
-                          fileWriter: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }) -> Bool {
-        guard let baseline = readTVPayloadInstallBaseline(localSources: localSources,
-                                                          destinationDirectory: destinationDirectory),
-              let plan = prepareTVPayloadInstall(
-                  payload, credentialReference: credentialReference, fromCloud: fromCloud,
-                  preservingSongs: preservingSongs, localSources: localSources,
-                  existingLibraryData: baseline.existingLibraryData,
-                  existingSourcesData: baseline.existingSourcesData,
-                  hasExistingRadioStations: baseline.hasExistingRadioStations,
-                  destinationDirectory: destinationDirectory
-              ) else { return false }
-        // 本机已有电台清单时快照里的电台不在这里动(`plan.radioStationsToMerge`),
-        // 要合并得走 TVStore 那条能碰到 `RadioStationsStore` 的入口。
-        return applyTVPayloadInstall(plan.files, destinationDirectory: destinationDirectory,
-                                     fileWriter: fileWriter)
-    }
-
-    /// 安装要合并的两份基线字节,外加读它们时 `library-cache.json` 的身份。
-    struct TVPayloadInstallBaseline: Sendable {
-        let existingLibraryData: Data?
-        let existingSourcesData: Data?
-        let libraryIdentity: SnapshotFileIdentity?
-        let sourcesIdentity: SnapshotFileIdentity?
-        /// 本机是不是已经有 `radio-stations.json`(见 `TVPayloadInstallPlan`)。
-        let hasExistingRadioStations: Bool
-    }
-
-    /// 电视装一次快照要做的事:事务整份写入的文件,外加要逐条并进本机电台清单的那份电台快照。
-    struct TVPayloadInstallPlan: Sendable {
-        /// 事务一次性整份写入的文件。
-        let files: [URL: Data]
-        /// 本机已经有电台清单时,快照里的电台不进事务 —— 整份覆盖会冲掉电视上的增删改名
-        /// 排序和还没传上去的改动。解压校验过的原文交给调用方按修改时间逐条合并
-        /// (`RadioStationsStore.applySnapshot`)。
-        let radioStationsToMerge: Data?
-        /// 电台清单随事务整份写入了(本机还没有电台文件的首次引导),调用方要从磁盘重读。
-        let replacesRadioStations: Bool
-    }
-
-    /// 本机是不是已经有电台清单。
-    nonisolated func hasTVRadioStations(destinationDirectory: URL? = nil) -> Bool {
-        FileManager.default.fileExists(
-            atPath: (destinationDirectory ?? directory).appendingPathComponent("radio-stations.json").path
-        )
-    }
-
-    /// 快照里的电台怎么进本机:本机还没有清单就随事务整份写入,有了就交回调用方合并。
-    private nonisolated static func radioStationsInstall(
-        _ payload: LANSyncPayload, into files: inout [URL: Data], root: URL,
-        hasExistingRadioStations: Bool
-    ) -> (radioStationsToMerge: Data?, replacesRadioStations: Bool)? {
-        guard let gz = payload.radioStationsGz else { return (nil, false) }
-        guard let raw = gunzip(gz, maxOutputBytes: maxRadioStationsRawBytes),
-              radioStations(from: raw) != nil else { return nil }
-        if hasExistingRadioStations { return (raw, false) }
-        files[root.appendingPathComponent("radio-stations.json")] = raw
-        return (nil, true)
-    }
-
-    private static func snapshotFileIdentity(at url: URL) -> SnapshotFileIdentity? {
-        fileIdentity(at: url).map {
-            SnapshotFileIdentity(size: $0.size,
-                                 modificationNanoseconds: $0.modificationNanoseconds,
-                                 fileNumber: $0.fileNumber,
-                                 auxiliaryIdentity: $0.auxiliaryIdentity)
-        }
-    }
-
-    /// 读取安装要合并的本地基线。快照目录归 `LibrarySnapshotSync` 自己管,所以
-    /// 想把合并挪出主 actor 的调用方从这里取基线。身份先于字节取:两者之间落进
-    /// 一次写入时,身份会比字节旧,`SnapshotBaselineGate` 在落盘前就会判定失效
-    /// 而不是放过一次基于旧字节的合并。
-    nonisolated func readTVPayloadInstallBaseline(
-        localSources: [MusicSource]? = nil,
-        destinationDirectory: URL? = nil
-    ) -> TVPayloadInstallBaseline? {
-        do {
-            let root = destinationDirectory ?? directory
-            let sourceDestination = root.appendingPathComponent("sources.json")
-            let libraryDestination = root.appendingPathComponent("library-cache.json")
-            let identity = Self.snapshotFileIdentity(at: libraryDestination)
-            let sourcesIdentity = Self.snapshotFileIdentity(at: sourceDestination)
-            var sourcesData: Data?
-            if localSources == nil, FileManager.default.fileExists(atPath: sourceDestination.path) {
-                sourcesData = try Data(contentsOf: sourceDestination, options: .mappedIfSafe)
-            }
-            var libraryData: Data?
-            if FileManager.default.fileExists(atPath: libraryDestination.path) {
-                libraryData = try MusicLibrary.persistedSnapshotData(at: libraryDestination)
-            }
-            return TVPayloadInstallBaseline(existingLibraryData: libraryData,
-                                            existingSourcesData: sourcesData,
-                                            libraryIdentity: identity,
-                                            sourcesIdentity: sourcesIdentity,
-                                            hasExistingRadioStations: hasTVRadioStations(
-                                                destinationDirectory: destinationDirectory
-                                            ))
-        } catch {
-            plog("TV snapshot transaction failed: \(error.localizedDescription)")
-            return nil
-        }
-    }
-
-    /// `library-cache.json` 此刻的身份,用来和安装开始时抓的那份比对。
-    nonisolated func currentTVLibraryIdentity(destinationDirectory: URL? = nil) -> SnapshotFileIdentity? {
-        Self.snapshotFileIdentity(at: (destinationDirectory ?? directory)
-            .appendingPathComponent("library-cache.json"))
-    }
-
-    /// `sources.json` 此刻的身份。事务同样会用安装开始前抓的那份音乐源快照
-    /// 覆盖这个文件,所以它和曲库缓存一样要参与失效判定 —— 否则期间 SourcesStore
-    /// 的一次持久化会被悄悄回退。
-    nonisolated func currentTVSourcesIdentity(destinationDirectory: URL? = nil) -> SnapshotFileIdentity? {
-        Self.snapshotFileIdentity(at: (destinationDirectory ?? directory)
-            .appendingPathComponent("sources.json"))
-    }
-
-    /// 安装里的纯计算部分:解压、校验、与基线合并、挑行、重新编码,算出事务要写
-    /// 的每个文件的内容。不读盘、不碰共享状态,可以整段放到主 actor 之外算。
-    nonisolated func prepareTVPayloadInstall(
-        _ payload: LANSyncPayload, credentialReference: Data?,
-        fromCloud: Bool = false, preservingSongs: [Song] = [],
-        localSources: [MusicSource]? = nil,
-        existingLibraryData: Data? = nil,
-        existingSourcesData: Data? = nil,
-        hasExistingRadioStations: Bool,
-        destinationDirectory: URL? = nil
-    ) -> TVPayloadInstallPlan? {
-        do {
-            let root = destinationDirectory ?? directory
-            let sourceDestination = root.appendingPathComponent("sources.json")
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            let localSourceData: Data?
-            if let localSources {
-                let encoder = JSONEncoder()
-                encoder.dateEncodingStrategy = .iso8601
-                localSourceData = try encoder.encode(localSources)
-            } else if let existingSourcesData {
-                _ = try decoder.decode([MusicSource].self, from: existingSourcesData)
-                localSourceData = existingSourcesData
-            } else { localSourceData = nil }
-            guard let libraryGz = payload.libraryGz, let sourcesGz = payload.sourcesGz,
-                  var libraryData = Self.gunzip(libraryGz),
-                  MusicLibrary.isValidSnapshotData(libraryData),
-                  let sourceData = Self.gunzip(sourcesGz, maxOutputBytes: Self.maxSourcesRawBytes),
-                  let merged = mergeSourcesJSON(
-                      localData: localSourceData,
-                      incomingData: sourceData,
-                      pinnedLocalSourceIDs: Self.deviceSettings(in: root).optedOutSourceIDs
-                  ) else { return nil }
-            if let existingLibraryData {
-                let incomingIDs: Set<String> = try autoreleasepool {
-                    let originalRows = try JSONSerialization.jsonObject(with: libraryData) as? [String: Any]
-                    return Set((originalRows?["songs"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String })
-                }
-                libraryData = try MusicLibrary.mergingSnapshotUserState(
-                    localData: existingLibraryData, incomingData: libraryData,
-                    locallyRetainedSongIDs: Set(preservingSongs.map(\.id)).subtracting(incomingIDs)
-                )
-            }
-            let sourceIDs = Set(try decoder.decode([MusicSource].self, from: merged.data).map(\.id))
-            let rewrittenLibraryData: Data? = try autoreleasepool {
-                guard var object = try JSONSerialization.jsonObject(with: libraryData) as? [String: Any],
-                      let rows = object["songs"] as? [[String: Any]] else { return nil }
-                guard let selection = TVSnapshotRowSelection.select(
-                    incomingRows: rows.map {
-                        TVSnapshotIncomingRow(id: $0["id"] as? String, sourceID: $0["sourceID"] as? String)
-                    },
-                    knownSourceIDs: sourceIDs,
-                    retainedSongIDs: preservingSongs.map {
-                        TVSnapshotLocalSong(id: $0.id, sourceID: $0.sourceID)
-                    },
-                    fromCloud: fromCloud
-                ) else { return nil }
-                if selection.requiresRewrite {
-                    let retained = selection.retainedLocalIndices.map { preservingSongs[$0] }
-                    let encoder = JSONEncoder()
-                    encoder.dateEncodingStrategy = .iso8601
-                    let retainedRows = try JSONSerialization.jsonObject(with: encoder.encode(retained)) as? [[String: Any]] ?? []
-                    object["songs"] = selection.keptIncomingIndices.map { rows[$0] } + retainedRows
-                    return try JSONSerialization.data(withJSONObject: object, options: .sortedKeys)
-                }
-                return libraryData
-            }
-            guard let rewrittenLibraryData else { return nil }
-            libraryData = rewrittenLibraryData
-            var files: [URL: Data] = [root.appendingPathComponent("library-cache.json"): libraryData,
-                                      sourceDestination: merged.data,
-                                      root.appendingPathComponent("tv-pending-library-import.json"): libraryData]
-            if let credentialReference {
-                files[root.appendingPathComponent("paired-credential-reference.json")] = credentialReference
-            }
-            guard let radio = Self.radioStationsInstall(
-                payload, into: &files, root: root, hasExistingRadioStations: hasExistingRadioStations
-            ) else { return nil }
-            if let gz = payload.lyricsGz {
-                guard let raw = Self.gunzip(gz, maxOutputBytes: Self.maxLyricsBlobRawBytes) else { return nil }
-                let lyrics = try JSONDecoder().decode([String: String].self, from: raw)
-                for (name, encoded) in lyrics {
-                    guard Self.isSafeLyricsFileName(name),
-                          let destination = Self.safeChildURL(in: destinationDirectory?.appendingPathComponent("lyrics")
-                                                              ?? MetadataAssetStore.shared.lyricsDirectoryURL,
-                                                              fileName: name),
-                          let bytes = Data(base64Encoded: encoded),
-                          bytes.count <= Self.maxSingleLyricsFileBytes else { return nil }
-                    files[destination] = bytes
-                }
-            }
-            return TVPayloadInstallPlan(files: files,
-                                        radioStationsToMerge: radio.radioStationsToMerge,
-                                        replacesRadioStations: radio.replacesRadioStations)
-        } catch {
-            plog("TV snapshot transaction failed: \(error.localizedDescription)")
-            return nil
-        }
-    }
-
-    /// 分段直传第一段:合并音乐源、写凭据引用,电台按 `TVPayloadInstallPlan` 的规则处理,
-    /// 不碰曲库。合并与整包安装走同一个入口(先并入本机删除记录里的墓碑),
-    /// 曲库随后那段再合并一次也是同样的结果。
-    nonisolated func prepareTVSourcesInstall(
-        _ payload: LANSyncPayload, credentialReference: Data?,
-        localSources: [MusicSource], hasExistingRadioStations: Bool,
-        destinationDirectory: URL? = nil
-    ) -> TVPayloadInstallPlan? {
-        do {
-            let root = destinationDirectory ?? directory
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            let localSourceData = try encoder.encode(localSources)
-            guard let sourcesGz = payload.sourcesGz,
-                  let sourceData = Self.gunzip(sourcesGz, maxOutputBytes: Self.maxSourcesRawBytes),
-                  let merged = mergeSourcesJSON(
-                      localData: localSourceData,
-                      incomingData: sourceData,
-                      pinnedLocalSourceIDs: Self.deviceSettings(in: root).optedOutSourceIDs
-                  ) else { return nil }
-            var files: [URL: Data] = [root.appendingPathComponent("sources.json"): merged.data]
-            if let credentialReference {
-                files[root.appendingPathComponent("paired-credential-reference.json")] = credentialReference
-            }
-            guard let radio = Self.radioStationsInstall(
-                payload, into: &files, root: root, hasExistingRadioStations: hasExistingRadioStations
-            ) else { return nil }
-            return TVPayloadInstallPlan(files: files,
-                                        radioStationsToMerge: radio.radioStationsToMerge,
-                                        replacesRadioStations: radio.replacesRadioStations)
-        } catch {
-            plog("TV sources transaction failed: \(error.localizedDescription)")
-            return nil
-        }
-    }
-
-    /// 把算好的文件内容一次性事务落盘。与准备步骤分开,是为了让这一步留在持有
-    /// 曲库持久化的那个 actor 上,不与 MusicLibrary 的写盘交叉。
-    nonisolated func applyTVPayloadInstall(
-        _ files: [URL: Data], destinationDirectory: URL? = nil,
-        fileWriter: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
-    ) -> Bool {
-        do {
-            let root = destinationDirectory ?? directory
-            try SnapshotFileTransaction(directory: root.appendingPathComponent("snapshot-transaction"))
-                .apply(files, writer: fileWriter)
-            return true
-        } catch {
-            plog("TV snapshot transaction failed: \(error.localizedDescription)")
-            return false
-        }
-    }
-
-    /// tvOS:把 iPhone 经局域网直传来的载荷落盘(整库 + 源 + 歌词),与 CloudKit
-    /// `download()` 写盘同路。返回有效整库是否成功落盘。凭据由调用方
-    /// (TVStore)单独经 TVCredentialStore 持久化。
-    @discardableResult
-    func applyLANPayload(_ payload: LANSyncPayload) -> Bool {
-        guard payload.isCompleteForTransfer else { return false }
-        return installTVPayload(payload, credentialReference: nil)
     }
     #endif
 }

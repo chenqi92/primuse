@@ -13,7 +13,9 @@ public final class CollectionOnlySongStore {
     public static let shared = CollectionOnlySongStore(url: defaultURL())
 
     /// Union over every source; what the library's classification reads.
+    // crash-pattern: allow song-id-collection-property playlist-only song IDs not present in any full source library
     public private(set) var songIDs: Set<String> = []
+    // crash-pattern: allow song-id-collection-property per-source playlist-only song IDs for mirrored server playlists
     private var songIDsBySourceID: [String: Set<String>] = [:]
     private let url: URL
 

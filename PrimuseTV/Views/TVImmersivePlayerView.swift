@@ -1251,41 +1251,7 @@ struct TVImmersivePlayerView: View {
 
     private func refreshGallerySongs() {
         refreshFlowNeighbors()
-        let currentID = store.nowPlaying.songID
-        // 在曲库原始数组上筛,只把最后选中的十几首转成界面值,不为整库逐首转换。
-        let library = store.songs
-        let eligible = library.source.filter { song in
-            song.id != currentID
-                && !(song.coverArtFileName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        }
-        guard !eligible.isEmpty else {
-            gallerySongs = []
-            return
-        }
-
-        let limit = min(14, eligible.count)
-        let seedText = currentID.isEmpty ? "primuse" : currentID
-        let seed = seedText.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0x7fffffff }
-        let start = seed % eligible.count
-        let rawStride = max(1, eligible.count / max(limit, 1))
-        let step = rawStride.isMultiple(of: 2) ? rawStride + 1 : rawStride
-        var selected: [TVSong] = []
-        var seen: Set<String> = []
-        var cursor = start
-        var attempts = 0
-        while selected.count < limit && attempts < eligible.count * 2 {
-            let song = eligible[cursor % eligible.count]
-            if seen.insert(song.id).inserted { selected.append(library.mapper.map(song)) }
-            cursor += step
-            attempts += 1
-        }
-        if selected.count < limit {
-            for song in eligible where seen.insert(song.id).inserted {
-                selected.append(library.mapper.map(song))
-                if selected.count == limit { break }
-            }
-        }
-        gallerySongs = selected
+        gallerySongs = store.gallerySongs(excludingSongID: store.nowPlaying.songID, limit: 14)
     }
 
     private func meaningful(_ value: String, fallback: String) -> String {

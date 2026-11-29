@@ -43,6 +43,7 @@ final class SongTagEditStore {
     private var pendingRestoreIDs: Set<String> = []
     private var restoreInFlightIDs: Set<String> = []
     /// 别的设备的改动到了、但本机还没读完这首歌的标签,读完再套。
+    // crash-pattern: allow song-id-collection-property remote tag edits waiting on local tag read for specific user-edited songs
     private var pendingApplySongIDs: Set<String> = []
     /// 套用时封面图还没从 iCloud 到的歌,按图的内容哈希挂着。
     private var awaitingPortableCovers: [String: Set<String>] = [:]
@@ -310,49 +311,28 @@ final class SongTagEditStore {
         case deferred
     }
 
-    /// 曲库可用时一次:上线前手改过、还没有记录的行补记一笔,再把记录套到本机各行上。
-    /// 模型在内存里时与以前相同。不在时先问曲库目录有没有活(`launchPassHasWorkOutsideTheModel`),
-    /// 没有就不装回模型;有才拿 `.launchMaintenance` 占用,走与模型在内存里时同一条路。
+    /// 曲库可用时一次:从曲库目录找出上线前手改过却还没有记录的行补记一笔,再把记录按 id 套到本机各行上。
     @discardableResult
     func runLaunchPass() async -> LaunchPass {
         guard let library else { return .deferred }
-        if library.isReady {
-            await recordLegacyEditsAndReconcile()?.value
-            return .inTheModel
-        }
-        guard let hasWork = await launchPassHasWorkOutsideTheModel(library) else {
-            library.onReady { [weak self] in self?.recordLegacyEditsAndReconcile() }
+        guard let work = await launchPassWorkOutsideTheModel(library) else {
+            library.onUsable { [weak self] in
+                guard let self else { return }
+                self.launchPass = Task { @MainActor [weak self] in await self?.runLaunchPass() ?? .deferred }
+            }
             return .deferred
         }
-        guard hasWork else {
-            plog("🏷️ tag edits: nothing to record or apply at launch; the song model stays released")
+        guard let unrecordedEditedIDs = work else {
+            plog("🏷️ tag edits: nothing to record or apply at launch")
             return .nothingToDo
         }
-        MusicLibrary.noteLaunchMaintenanceHold(.tagEdits, reason: "edited rows to record or apply at launch")
-        let hold = await library.holdSongModel(.launchMaintenance)
-        defer { hold.end() }
-        guard library.isReady else { return .deferred }
-        await recordLegacyEditsAndReconcile()?.value
-        return .heldTheModel
+        recordLegacyEdits(forSongIDs: unrecordedEditedIDs)
+        await library.catalogHost?.waitUntilAuthoritativeWritesCommitted()
+        return .inTheModel
     }
 
-    /// 曲库就绪时:上线前手改过、还没有记录的行补记一笔,再把记录套到本机各行上。返回做这件事的任务。
-    @discardableResult
-    private func recordLegacyEditsAndReconcile() -> Task<Void, Never>? {
-        guard let library else { return nil }
-        let songs = library.songs
-        return Task.detached(priority: .utility) { [weak self] in
-            let edited = songs.filter { $0.userMetadataEditedAt != nil }
-            await self?.recordLegacyEdits(edited)
-        }
-    }
-
-    /// 歌曲模型不在内存里时,启动那一轮有没有活(nil:目录答不了)。只看曲库目录里的手改标记与在不在,
-    /// 不读整库数组;算多不算少 —— 说有活时那一轮照样逐首判,说没有时以前那条路也一首都不会改:
-    /// - 打着标记却没有记录的行(要补记);
-    /// - 本机有这首歌的记录里:有改动而还没套上这一版的(`readinessProvider` 说这一行还在等读标签的不算,
-    ///   与 `reconcile` 一样记进等着的里)、有文字字段却丢了标记的、恢复了文件标签而行上还有标记的、在等按文件重读的。
-    private func launchPassHasWorkOutsideTheModel(_ library: MusicLibrary) async -> Bool? {
+    /// 从曲库目录判断启动那一轮有没有活(外层 nil:目录答不了;内层 nil:无事可做;非空或空数组:需补记的 id 列表并执行对账)。
+    private func launchPassWorkOutsideTheModel(_ library: MusicLibrary) async -> [String]?? {
         guard let reader = await library.catalogReaderCaughtUp() else { return nil }
         let edited: Set<String>
         let present: Set<String>
@@ -363,38 +343,36 @@ final class SongTagEditStore {
             plog("⚠️ tag edits: launch check could not read the catalog (\(error))")
             return nil
         }
-        if edited.contains(where: { entries[$0] == nil }) { return true }
+        let unrecorded = edited.filter { entries[$0] == nil }.sorted()
+        if !unrecorded.isEmpty { return .some(unrecorded) }
         for id in present {
             guard let entry = entries[id] else { continue }
-            // 等着按文件重读的(或有了新改动、要从等重读里拿掉的)。
-            if pendingRestoreIDs.contains(id) { return true }
+            if pendingRestoreIDs.contains(id) { return .some([]) }
             if entry.hasActiveFields {
                 if appliedRevisions[id] != stamps[id] {
-                    // 按 id 读这一行(不要整库数组):还在等读标签的,读完由补读叫来再套。
                     guard let song = library.storedSong(id: id) else { continue }
                     guard readinessProvider?(song, Self.isResolvableHere(entry[.cover]?.cover)) ?? true else {
                         pendingApplySongIDs.insert(id)
                         continue
                     }
-                    return true
+                    return .some([])
                 }
-                if entry.hasActiveTextFields, !edited.contains(id) { return true }
+                if entry.hasActiveTextFields, !edited.contains(id) { return .some([]) }
             } else if entry.restoredAt != nil, edited.contains(id) {
-                return true
+                return .some([])
             }
         }
-        return false
+        return .some(nil)
     }
 
-    private func recordLegacyEdits(_ edited: [Song]) {
+    private func recordLegacyEdits(forSongIDs songIDs: [String]) {
         var changedIDs: [String] = []
-        for song in edited where entries[song.id] == nil {
-            // 记录到之前这一行可能又变了,以现在的为准。
-            guard let current = library?.storedSong(id: song.id), current.userMetadataEditedAt != nil,
+        for songID in songIDs where entries[songID] == nil {
+            guard let current = library?.storedSong(id: songID), current.userMetadataEditedAt != nil,
                   let edit = SongTagEditPolicy.legacyEdit(for: current, cover: nil) else { continue }
             setEntry(edit, previous: nil)
-            appliedRevisions[song.id] = stamps[song.id]
-            changedIDs.append(song.id)
+            appliedRevisions[songID] = stamps[songID]
+            changedIDs.append(songID)
         }
         if !changedIDs.isEmpty {
             plog("🏷️ tag edits recorded from earlier hand edits songs=\(changedIDs.count)")
@@ -434,7 +412,7 @@ final class SongTagEditStore {
     // MARK: - 套到本机这一行上
 
     private func reconcile(songIDs: [String]) {
-        guard let library, library.isReady, !songIDs.isEmpty else { return }
+        guard let library, library.canAnswerSongLookups || library.authoritativeCatalogLookup != nil, !songIDs.isEmpty else { return }
         var rows: [Song] = []
         var restoreIDs: [String] = []
         var coverWork: [(songID: String, cover: SongTagEditCover, currentReference: String?)] = []
@@ -638,19 +616,13 @@ final class SongTagEditStore {
         }
     }
 
-    /// 别的设备送来的改动套到本机这几行上(CK-b)。模型在内存里时与以前相同;不在时先按 id 问这几首有没有要做的
-    /// (`queuedReconcileHasWork`),有才占用模型(`.cloudKitReceive`,装回来)走同一条路,没有就什么都不装。
-    /// 以前收记录的那一刻占用、半秒后套的时候模型可能已经又放掉了,`reconcile` 见曲库没就绪就悄悄跳过。
+    /// 别的设备送来的改动按 id 直接套到曲库目录对应的行上。
     func reconcileHoldingTheModelIfNeeded(_ songIDs: [String]) async {
         guard let library, !songIDs.isEmpty else { return }
-        if library.isReady {
-            reconcile(songIDs: songIDs)
-            return
-        }
+        await library.whenUsable()
         guard queuedReconcileHasWork(songIDs, in: library) else { return }
-        let hold = await library.holdSongModel(.cloudKitReceive)
-        defer { hold.end() }
         reconcile(songIDs: songIDs)
+        await library.catalogHost?.waitUntilAuthoritativeWritesCommitted()
     }
 
     /// 这几首里有没有 `reconcile` 会动的(改行、改记下的版本、记等着读标签或重读的):按 id 读行,不读整库数组。

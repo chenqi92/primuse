@@ -25,8 +25,8 @@ enum TVSpokenWordBooks {
 
     static func songs(_ kind: TVSpokenWordShelfKind, in library: MusicLibrary) -> [Song] {
         switch kind {
-        case .books: library.spokenWordSongs
-        case .localPodcasts: library.localPodcastSongs
+        case .books: library.catalogSpokenWordSongs()
+        case .localPodcasts: library.catalogLocalPodcastSongs()
         }
     }
 

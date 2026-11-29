@@ -28,13 +28,12 @@ extension AISongDiscoveryView {
         }.value
     }
 
-    /// 显式推荐请求所需的口味画像与需要避开的已有歌曲样本。
     @MainActor
     static func tasteProfile(
         in library: MusicLibrary,
         focusGenre: String?,
         ignoredArtistNames: [String],
-        holdTimeout: Duration = SongModelArrayRead.defaultTimeout
+        holdTimeout: Duration = .seconds(60)
     ) async -> (input: TasteInput, rows: SongDiscoveryLibraryRows)? {
         let likedIDs = Set(library.songIDs(forPlaylist: MusicLibrary.likedSongsPlaylistID))
         guard let initialRows = await SongDiscoveryLibraryRows.current(
@@ -50,34 +49,19 @@ extension AISongDiscoveryView {
         ) {
             return (built, initialRows)
         }
-        guard !Task.isCancelled else { return nil }
-        if case .catalog = initialRows,
-           let fallback = await SongDiscoveryLibraryRows.fallbackMemoryRows(library, timeout: holdTimeout),
-           let built = await computeTaste(
-               from: fallback, focusGenre: focusGenre, ignoredArtistNames: ignoredArtistNames, likedIDs: likedIDs
-           ) {
-            return (built, fallback)
-        }
         return nil
     }
 
-    /// 筛掉曲库里已有的歌曲。nil 表示目录读失败且占用模型也未就绪(调用方报暂时不可用,不当成「全部已有」)。
     @MainActor
     static func filterOwnedSuggestions(
         _ suggestions: [SongDiscoverySuggestion],
         using initialRows: SongDiscoveryLibraryRows,
         in library: MusicLibrary,
-        holdTimeout: Duration = SongModelArrayRead.defaultTimeout
+        holdTimeout: Duration = .seconds(60)
     ) async -> [SongDiscoverySuggestion]? {
-        if let filtered = await filterSuggestionsOffMain(suggestions, using: initialRows) {
-            return filtered
-        }
-        guard !Task.isCancelled else { return nil }
-        if case .catalog = initialRows,
-           let fallback = await SongDiscoveryLibraryRows.fallbackMemoryRows(library, timeout: holdTimeout) {
-            return await filterSuggestionsOffMain(suggestions, using: fallback)
-        }
-        return nil
+        _ = library
+        _ = holdTimeout
+        return await filterSuggestionsOffMain(suggestions, using: initialRows)
     }
 
     private static func computeTaste(

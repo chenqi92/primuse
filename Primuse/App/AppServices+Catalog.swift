@@ -1,0 +1,560 @@
+import Foundation
+import PrimuseKit
+
+// MARK: - App Intents Bridge, Siri Catalog Podcasts & Startup Source Reconciliation
+
+extension AppServices {
+    func wireIntentBridge() {
+        let bridge = PrimuseIntentBridge.shared
+        let player = self.playerService
+        let library = self.musicLibrary
+
+        bridge.togglePlayPause = { player.togglePlayPause() }
+        bridge.setPlaying = { desired in
+            if desired != player.isPlaybackActive { player.togglePlayPause() }
+        }
+        bridge.next = { source in await player.next(caller: "AppIntent.\(source)") }
+        bridge.previous = { source in await player.previous(caller: "AppIntent.\(source)") }
+        bridge.skipBackward = {
+            player.skipSpokenWordBackward()
+            player.updatePlaybackState()
+        }
+        bridge.skipForward = {
+            player.skipSpokenWordForward()
+            player.updatePlaybackState()
+        }
+        bridge.resumeSpokenWordBook = { [self] bookID in
+            await awaitLibraryForIntent()
+            guard let start = await spokenWordBookStartAnswering(bookID: bookID) else { return false }
+            await player.play(queue: start.songs, startingAt: start.index)
+            return true
+        }
+        func togglePlaybackOfCurrent(_ isCurrent: Bool) -> Bool {
+            guard isCurrent, !player.isLiveRadio else { return false }
+            if player.isPlaybackActive {
+                player.pause()
+            } else if !player.isPlaying, !player.isLoading {
+                player.resume()
+            }
+            return true
+        }
+        bridge.togglePlaybackIfCurrentItem = { id in
+            togglePlaybackOfCurrent(player.currentSong?.id == id)
+        }
+        bridge.togglePlaybackIfCurrentBook = { bookID in
+            guard player.currentBookID == library.currentSpokenWordBookID(for: bookID), !player.isLiveRadio else {
+                return false
+            }
+            if !player.isPlaybackActive, !player.isPlaying, !player.isLoading {
+                player.resumeCurrentSpokenWordBook()
+                return true
+            }
+            return togglePlaybackOfCurrent(true)
+        }
+        bridge.restorePlaybackSession = { [self] in
+            await awaitPlaybackSessionRestore()
+        }
+        bridge.hasLoadedPlayback = { player.currentSong != nil }
+        bridge.playIfStopped = {
+            guard player.currentSong != nil, !player.isPlaying, !player.isLoading else { return }
+            player.resume()
+        }
+        bridge.resumePlayback = { [self] in
+            guard await awaitPlaybackSessionRestore() else { return false }
+            player.resume()
+            return true
+        }
+
+        bridge.playSong = { [self] title, artist in
+            guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return .missingTitle
+            }
+            let libraryIsUsable = await awaitLibraryForIntent()
+            let query = SiriMediaSearchQuery(
+                kind: .song,
+                mediaName: title,
+                artistName: artist
+            )
+            let musicCandidates = await SiriLibrarySongs.candidates(for: query, in: .music, library: library)
+            let spokenWordCandidates = await Self.spokenWordSongsForIntent(query, library: library)
+            var found = SiriMediaSearchResolver.resolvePreferringMusic(
+                query: query,
+                musicCandidates: musicCandidates,
+                spokenWordCandidates: spokenWordCandidates
+            )
+            if found == nil {
+                found = SiriMediaSearchResolver.resolvePreferringMusic(
+                    query: query,
+                    musicCandidates: await Self.ambientSongsForIntent(query, library: library),
+                    spokenWordCandidates: []
+                )
+            }
+            guard let match = found, let song = match.queue.first else {
+                guard libraryIsUsable else { return .libraryNotReady }
+                guard await Self.libraryHasVisibleSongsForIntent(library) else { return .libraryEmpty }
+                return .notFound
+            }
+            if let book = await siriSpokenWordStartAnswering(forFound: [song], namesItem: true) {
+                guard await startSpokenWordBookForIntentAnswering(book.book, from: book.itemID) else { return .notFound }
+                return .playing(description: AppServices.intentBookPlayingMessage(book.book))
+            }
+            guard startIntentQueue([song]) != nil else { return .notFound }
+            if let artist = library.artistDisplayName(for: song), !artist.isEmpty {
+                return .playing(description: String(
+                    format: String(localized: "intent_playing_song_by_format"),
+                    song.title,
+                    artist
+                ))
+            }
+            return .playing(description: String(
+                format: String(localized: "intent_playing_song_format"),
+                song.title
+            ))
+        }
+
+        bridge.playAlbum = { [self] title, artist in
+            await awaitLibraryForIntent()
+            let query = SiriMediaSearchQuery(kind: .album, mediaName: title, artistName: artist)
+            guard let result = SiriMediaSearchResolver.resolvePreferringMusic(
+                query: query,
+                musicCandidates: await SiriLibrarySongs.candidates(for: query, in: .music, library: library),
+                spokenWordCandidates: await Self.spokenWordSongsForIntent(query, library: library)
+            ) else {
+                return nil
+            }
+            if let book = await siriSpokenWordStartAnswering(forFound: result.queue, namesItem: false) {
+                return await startSpokenWordBookForIntentAnswering(book.book) ? AppServices.intentBookPlayingMessage(book.book) : nil
+            }
+            guard let first = startIntentQueue(result.queue) else {
+                return nil
+            }
+            return String(
+                format: String(localized: "intent_playing_album_format"),
+                first.albumTitle ?? title
+            )
+        }
+
+        bridge.playRecentAlbum = { [self] albumKey in
+            guard let entry = RecentAlbumsStore.load().first(where: { $0.id == albumKey }) else { return false }
+            if entry.listeningSpace == .podcast, let episodeID = entry.songID {
+                return await bridge.playPodcastEpisode(episodeID)
+            }
+            await awaitLibraryForIntent()
+            let songs = recentAlbumSongs(for: entry)
+            guard !songs.isEmpty else { return false }
+            if let book = await siriSpokenWordStartAnswering(forFound: songs, namesItem: false) {
+                return await startSpokenWordBookForIntentAnswering(book.book)
+            }
+            return startIntentQueue(songs) != nil
+        }
+
+        bridge.playArtist = { [self] name in
+            await awaitLibraryForIntent()
+            let query = SiriMediaSearchQuery(kind: .artist, mediaName: name)
+            guard let result = SiriMediaSearchResolver.resolvePreferringMusic(
+                query: query,
+                musicCandidates: await SiriLibrarySongs.candidates(for: query, in: .music, library: library),
+                spokenWordCandidates: await Self.spokenWordSongsForIntent(query, library: library)
+            ) else {
+                return nil
+            }
+            if let book = await siriSpokenWordStartAnswering(forFound: result.queue, namesItem: false) {
+                return await startSpokenWordBookForIntentAnswering(book.book) ? AppServices.intentBookPlayingMessage(book.book) : nil
+            }
+            guard let first = startIntentQueue(result.queue) else {
+                return nil
+            }
+            return String(
+                format: String(localized: "intent_playing_artist_format"),
+                first.artistName ?? name
+            )
+        }
+
+        bridge.playGenre = { [self] name in
+            await awaitLibraryForIntent()
+            let query = SiriMediaSearchQuery(kind: .genre, genreNames: [name])
+            guard let result = SiriMediaSearchResolver.resolvePreferringMusic(
+                query: query,
+                musicCandidates: await SiriLibrarySongs.candidates(for: query, in: .music, library: library),
+                spokenWordCandidates: await Self.spokenWordSongsForIntent(query, library: library)
+            ) else {
+                return nil
+            }
+            if let book = await siriSpokenWordStartAnswering(forFound: result.queue, namesItem: false) {
+                return await startSpokenWordBookForIntentAnswering(book.book) ? AppServices.intentBookPlayingMessage(book.book) : nil
+            }
+            guard startIntentQueue(result.queue) != nil else {
+                return nil
+            }
+            return String(
+                format: String(localized: "intent_playing_genre_format"),
+                name
+            )
+        }
+
+        bridge.playPlaylist = { [self] name in
+            await awaitLibraryForIntent()
+            let items = library.playlists.map {
+                SiriNamedMediaItem(id: $0.id, name: $0.name)
+            } + library.smartPlaylists.map {
+                SiriNamedMediaItem(id: $0.id, name: $0.name)
+            }
+            guard let resolved = SiriNamedMediaResolver.resolve(
+                query: name,
+                namespace: "playlist",
+                items: items
+            ) else {
+                return nil
+            }
+
+            let songs: [Song]
+            if let playlist = library.playlists.first(where: { $0.id == resolved.selected.id }) {
+                songs = library.playlistSongs(playlist.id)
+            } else if let smart = library.smartPlaylists.first(where: { $0.id == resolved.selected.id }) {
+                songs = await SmartPlaylistEngine.matchedSongIDs(smart, in: library, history: .shared)
+                    .compactMap { library.visibleSong(id: $0) }
+            } else {
+                return nil
+            }
+            guard startIntentQueue(songs) != nil else { return nil }
+            return String(
+                format: String(localized: "intent_playing_playlist_format"),
+                resolved.selected.name
+            )
+        }
+
+        bridge.playRadio = { [self] name in
+            let stations = siriRadioStations
+            guard let resolved = SiriNamedMediaResolver.resolve(
+                query: name,
+                namespace: "radio",
+                items: siriRadioItems
+            ), !resolved.needsDisambiguation,
+               !resolved.requiresConfirmation,
+               let station = stations.first(where: { $0.id == resolved.selected.id }) else {
+                return nil
+            }
+            switch await startRadioForIntent(station) {
+            case .playing(let name), .connecting(let name):
+                return String(
+                    format: String(localized: "intent_playing_radio_format"),
+                    name
+                )
+            case .needsApp, .notFound, .sourceDisabled, .unavailable:
+                return nil
+            }
+        }
+
+        bridge.playRadioStation = { [self] identifier in
+            guard let stationID = SiriMediaIdentifier.value(
+                from: identifier,
+                expectedNamespace: "radio"
+            ), SiriRadioStationCatalog.isSafeIdentifier(stationID),
+               let station = radioStationsStore.station(id: stationID) else {
+                return .notFound
+            }
+            let activeSources = sourcesStore.sources.filter { !$0.isDeleted }
+            let activeSourceIDs = Set(activeSources.map(\.id))
+            let enabledSourceIDs = Set(activeSources.lazy.filter(\.isEnabled).map(\.id))
+            switch SiriRadioStationCatalog.playbackAvailability(
+                for: station,
+                activeSourceIDs: activeSourceIDs,
+                enabledSourceIDs: enabledSourceIDs
+            ) {
+            case .notFound:
+                return .notFound
+            case .sourceDisabled:
+                return .sourceDisabled
+            case .unavailable:
+                return .unavailable
+            case .available:
+                break
+            }
+            guard SiriRadioStationCatalog.safeDisplayName(station.name) != nil else {
+                return .unavailable
+            }
+            return await startRadioForIntent(station)
+        }
+
+        bridge.stopRadioStationIfPlaying = { id in
+            guard player.isLiveRadio, player.currentRadioStation?.id == id,
+                  player.isPlaybackActive else { return false }
+            player.pause()
+            return true
+        }
+
+        bridge.playPodcastEpisode = { [self] id in
+            if PodcastIdentity.isEpisodeID(id) {
+                _ = await siriPodcastShowsWhenLoaded()
+                guard let plan = podcastPlanForEpisodeIntent(id: id) else { return false }
+                switch await startPodcastForIntent(plan) {
+                case .started, .stillStarting: return true
+                case .needsApp, .failed: return false
+                }
+            }
+            _ = await awaitLibraryForIntent()
+            guard let song = library.visibleSong(id: id) else { return false }
+            return startIntentQueue([song]) != nil
+        }
+
+        bridge.playSongRadio = { [self] in
+            guard let seed = siriMusicSeedSong else { return nil }
+            await awaitLibraryForIntent()
+            guard let radio = await MusicDiscoveryEngine.songRadioAnswer(from: seed, in: library, limit: 48, within: .seconds(6)) else {
+                plog("🎙️ Siri song radio: catalog cannot answer in time; cannot answer now")
+                return nil
+            }
+            let queue = radio.map(\.song)
+            guard startIntentQueue(queue) != nil else { return nil }
+            return String(
+                format: String(localized: "intent_playing_similar_format"),
+                seed.title
+            )
+        }
+
+        bridge.shuffleLibrary = { [self] in
+            await awaitLibraryForIntent()
+            let request = CatalogLibraryQueueRequest(
+                order: .shuffled, kinds: [.music], excludedIDs: library.dislikedSongIDs
+            )
+            _ = await playerService.queueLibraryFromCatalog(request, caller: "AppIntent") {
+                playerService.shuffleEnabled = true
+            }
+        }
+
+        bridge.setRepeatMode = { player.repeatBehavior = RepeatBehavior(repeatMode: $0, eachTrackStop: nil) }
+        bridge.setPlaybackSpeed = { [self] requested in
+            guard playbackSettingsStore.outputMode == .effects else { return nil }
+            if player.currentBookID != nil {
+                player.setSpokenWordRateForCurrentBook(Float(requested))
+                return Double(player.currentSpokenWordRate)
+            }
+            let effective = min(max(requested, 0.5), 2.0)
+            playbackSettingsStore.playbackRate = Float(effective)
+            player.applyPlaybackRate()
+            return effective
+        }
+
+        bridge.scrapeCurrentSong = { [self] in
+            await scrapeCurrentSongFromIntent()
+        }
+
+        bridge.setLiked = { desired in
+            guard let song = player.currentSong else { return }
+            guard let songID = NowPlayingLibraryActions.libraryRowID(for: song, library: library) else {
+                guard desired, song.sourceID == AppleMusicLibraryService.systemSourceID else { return }
+                Task { @MainActor in
+                    guard await NowPlayingLibraryActions().perform(.like(true), song: song, library: library) else { return }
+                    player.republishNowPlayingSurfaces()
+                }
+                return
+            }
+            guard !library.isUsable || library.isLiked(songID: songID) != desired else { return }
+            library.setLiked(songID: songID, isLiked: desired, propagatesServerMutation: true)
+            player.republishNowPlayingSurfaces()
+        }
+    }
+
+    @discardableResult
+    private func awaitLibraryForIntent() async -> Bool {
+        await musicLibrary.whenUsable(timeout: .seconds(8))
+    }
+
+    @discardableResult
+    func awaitPlaybackSessionRestore(timeout: Duration? = .seconds(8)) async -> Bool {
+        let player = playerService
+        if player.currentSong != nil { return true }
+        #if os(iOS)
+        guard !LaunchDiagnostics.isSafeModeActive else { return false }
+        #endif
+        let deadline = timeout.map { ContinuousClock.now.advanced(by: $0) }
+        if player.playbackSessionRestoreLifecycle.phase == .pending {
+            let sources = Set(sourcesStore.sources.filter(\.isEnabled).map(\.id))
+            let stations = radioStationsStore.allStations
+            Task {
+                await player.restorePlaybackSessionIfAvailable(startupSourceIDs: sources, radioStations: stations)
+            }
+        }
+        while player.playbackSessionRestoreLifecycle.phase == .pending || player.playbackSessionRestoreLifecycle.phase == .restoring,
+              !Task.isCancelled,
+              deadline.map({ ContinuousClock.now < $0 }) ?? true {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return player.currentSong != nil
+    }
+
+    @discardableResult
+    private func startIntentQueue(_ songs: [Song], shuffled: Bool = false) -> Song? {
+        var queue = songs.filteredPlayable()
+        guard !queue.isEmpty else { return nil }
+        if shuffled { queue = playerService.shufflePlayOrder(queue) }
+        let first = queue[0]
+        playerService.shuffleEnabled = shuffled
+        Task { @MainActor [playerService] in
+            await playerService.play(queue: queue, startingAt: 0, caller: "AppIntent")
+        }
+        return first
+    }
+
+    func startRadioForIntent(_ station: RadioStation) async -> PrimuseRadioIntentOutcome {
+        let name = SiriRadioStationCatalog.safeDisplayName(station.name) ?? station.name
+        let player = playerService
+        let stations = siriRadioStations
+        return await IntentResponseDeadline.race(within: Self.intentRadioStartBudget) {
+            await player.play(station: station, within: stations)
+                ? .playing(name: name)
+                : .unavailable
+        } onTimeout: {
+            SSLTrustStore.shared.isAwaitingTransportDecision
+                ? .needsApp(name: name)
+                : .connecting(name: name)
+        }
+    }
+
+    private static let intentRadioStartBudget: Duration = .seconds(4)
+
+    private func scrapeCurrentSongFromIntent() async -> String? {
+        if playerService.isLiveRadio {
+            return String(localized: "intent_scrape_live_radio_unsupported")
+        }
+        guard let displayedSong = playerService.currentSong else { return nil }
+        guard SingleSongScrapeGatePolicy.decision(
+            for: .appIntent,
+            enabledSourceCount: ScraperSettings.load().gateSourceCount(
+                for: SingleSongScrapeEntryPoint.appIntent.requestedParts
+            )
+        ) == .proceed else {
+            return String(localized: "intent_scrape_no_source")
+        }
+
+        if displayedSong.sourceID == AppleMusicLibraryIdentity.sourceID {
+            let song = appleMusicLibrary.canonicalLibrarySong(for: displayedSong)
+            if song.id != displayedSong.id {
+                _ = await MetadataAssetStore.shared.preserveLyricsAlias(
+                    fromSongID: displayedSong.id,
+                    toSongID: song.id
+                )
+                if playerService.currentSong?.id == displayedSong.id {
+                    playerService.adoptCanonicalAppleMusicSong(
+                        song,
+                        replacing: displayedSong.id
+                    )
+                }
+            }
+            let startResult = scraperService.startOnlineLyricsOnlyScrape(
+                song: song,
+                in: musicLibrary
+            )
+            let runID: UUID
+            switch startResult {
+            case .started(let id), .joined(let id):
+                runID = id
+            case .busy:
+                return String(localized: "intent_scrape_busy")
+            case .noScraperSource:
+                return String(localized: "intent_scrape_no_source")
+            }
+            Task { @MainActor [scraperService, playerService] in
+                do {
+                    let updated = try await scraperService.awaitSingleScrape(runID: runID).song
+                    if playerService.currentSong?.id == updated.id {
+                        playerService.syncSongMetadata(updated)
+                        playerService.forceRefreshNowPlayingArtwork()
+                    }
+                    plog("🎙️ AppIntent lyrics scrape completed song=\(updated.id.prefix(12))")
+                } catch {
+                    plog("⚠️ AppIntent lyrics scrape failed: \(error.localizedDescription)")
+                }
+            }
+            return String(
+                format: String(localized: "intent_scrape_started_lyrics_format"),
+                song.title
+            )
+        }
+
+        switch scraperService.scrapeMissingMetadata(
+            songs: [displayedSong],
+            in: musicLibrary,
+            askToEmbedLyrics: false
+        ) {
+        case .started:
+            plog("🎙️ AppIntent scrape started song=\(displayedSong.id.prefix(12))")
+            return String(
+                format: String(localized: "intent_scrape_started_metadata_format"),
+                displayedSong.title
+            )
+        case .busy:
+            return String(localized: "intent_scrape_busy")
+        case .deferred:
+            return String(localized: "intent_scrape_deferred")
+        case .empty:
+            return String(
+                format: String(localized: "intent_scrape_nothing_missing_format"),
+                displayedSong.title
+            )
+        case .noScraperSource:
+            return String(localized: "intent_scrape_no_source")
+        case .awaitingConfirmation:
+            return String(localized: "intent_scrape_deferred")
+        }
+    }
+
+    func siriCatalogPodcastShows() async -> [SiriPodcastShow]? {
+        if let answer = await Self.siriPodcastCatalogOutsideTheModel(
+            subscriptions: PodcastStore.shared.shows, limit: 50, library: musicLibrary
+        ) {
+            siriCatalogPodcastShowsWhileLoaded = answer.shows
+            siriLibraryPodcastShowCountWhileLoaded = answer.libraryShowCount
+            return answer.shows
+        }
+        return siriCatalogPodcastShowsWhileLoaded
+    }
+
+    var siriLibraryPodcastShowCount: Int {
+        if let count = LibraryCountsModel.shared(for: musicLibrary)?.readableCounts?.podcastShowCount {
+            siriLibraryPodcastShowCountWhileLoaded = count
+            return count
+        }
+        return siriLibraryPodcastShowCountWhileLoaded ?? 0
+    }
+
+    static func sourceHasIncompleteDurations(_ sourceID: String, library: MusicLibrary) async -> Bool? {
+        guard let reader = await library.catalogReaderCaughtUp() else { return nil }
+        do {
+            return try await reader.read { try $0.hasSongsWithoutDuration(sourceID: sourceID) }
+        } catch {
+            plog("📥 LocalImport: catalog duration check failed (\(error))")
+            return nil
+        }
+    }
+
+    static func startupReconciliation(
+        library: MusicLibrary,
+        sources: [MusicSource]
+    ) async -> StartupLibraryReconciliation? {
+        await catalogStartupReconciliation(library: library, sources: sources)
+    }
+
+    static func catalogStartupReconciliation(
+        library: MusicLibrary,
+        sources: [MusicSource]
+    ) async -> StartupLibraryReconciliation? {
+        guard let reader = await library.catalogReaderCaughtUp() else { return nil }
+        do {
+            return reconciliation(counts: try await reader.songCountsBySource(.everything), sources: sources)
+        } catch {
+            plog("📚 startup reconciliation: catalog count failed (\(error))")
+            return nil
+        }
+    }
+
+    private static func reconciliation(counts: [String: Int], sources: [MusicSource]) -> StartupLibraryReconciliation {
+        let knownSourceIDs = Set(sources.map(\.id))
+        let deletedSourceIDs = Set(sources.lazy.filter(\.isDeleted).map(\.id))
+        let staleSourceIDs = deletedSourceIDs.union(Set(counts.keys).subtracting(knownSourceIDs))
+        return StartupLibraryReconciliation(
+            sourceSongCounts: counts,
+            staleSourceIDsWithSongs: Set(staleSourceIDs.filter { (counts[$0] ?? 0) > 0 })
+        )
+    }
+}

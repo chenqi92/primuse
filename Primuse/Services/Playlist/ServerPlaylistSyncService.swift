@@ -408,11 +408,15 @@ enum ServerPlaylistCopyService {
         let targetID = target.id
         let keyCache = library.playlistEntryMatchKeyCache
         var candidates: [Song]? = nil
-        if let reader = P2cCatalogAccess.reader(for: library) {
+        let reader: LibraryCatalogReader?
+        if let active = P2cCatalogAccess.reader(for: library) {
+            reader = active
+        } else {
+            reader = await library.catalogReaderCaughtUp()
+        }
+        if let reader {
             candidates = await Self.catalogTargetCandidates(inputs, targetID: targetID, reader: reader)
         }
-        // 目录读不了才读整库(放掉了先装回来);都答不了就不给方案,不拿空的目标曲库去配成「全都对不上」。
-        if candidates == nil { candidates = await SongModelArrayRead.read(library, { library.visibleSongs.filter { $0.sourceID == targetID } }) }
         guard let targetSongs = candidates else { return [] }
         return await Task.detached(priority: .userInitiated) {
             Self.makePlans(inputs, targetID: targetID, targetSongs: targetSongs, keyCache: keyCache)
@@ -565,6 +569,7 @@ protocol ServerFavoriteLibraryManaging: AnyObject {
     func presentServerFavoriteError(_ message: String)
     func admitCollectionOnlySongs(_ incoming: [Song], sourceID: String, indexMaintenance: LibraryMaintenanceDisposition)
     func releaseUnreferencedCollectionOnlySongs(sourceID: String)
+    func favoriteItemMatches(sourceID: String, sourceType: MusicSourceType, wanting requested: Set<String>) -> [String: String]
 }
 
 extension ServerFavoriteLibraryManaging {
@@ -576,6 +581,17 @@ extension ServerFavoriteLibraryManaging {
     }
     func admitCollectionOnlySongs(_ incoming: [Song], sourceID: String, indexMaintenance: LibraryMaintenanceDisposition) {}
     func releaseUnreferencedCollectionOnlySongs(sourceID: String) {}
+    func favoriteItemMatches(sourceID: String, sourceType: MusicSourceType, wanting requested: Set<String>) -> [String: String] {
+        var matches: [String: String] = [:]
+        for song in songs where song.sourceID == sourceID {
+            if matches.count == requested.count { break }
+            guard let itemID = ServerFavoriteWritebackPolicy.songID(
+                fromConnectorPath: song.filePath, sourceType: sourceType
+            ), requested.contains(itemID), matches[itemID] == nil else { continue }
+            matches[itemID] = song.id
+        }
+        return matches
+    }
 }
 
 extension MusicLibrary: ServerFavoriteLibraryManaging {
@@ -939,12 +955,16 @@ final class ServerFavoriteSyncService {
             await songModel?.acquire(step: "favorites", sourceID: sourceID, reason: "new playlist-only songs were queued")
             guard library.isLibraryLoaded else { return false }
         }
-        if let musicLibrary = library as? MusicLibrary, let reader = P2cCatalogAccess.reader(for: musicLibrary) {
-            // 曲库目录可读时(P2c)只读这个源的身份投影。刚入库的仅歌单歌目录可能还没跟上,
-            // 它们排在库尾,按同一规则补在目录结果后面(先到的算数不变)。
+        if let musicLibrary = library as? MusicLibrary {
+            let reader: LibraryCatalogReader?
+            if let active = P2cCatalogAccess.reader(for: musicLibrary) {
+                reader = active
+            } else {
+                reader = await musicLibrary.catalogReaderCaughtUp()
+            }
+            guard let reader else { return false }
             let requested = Set(snapshot.itemIDs)
             do {
-                // S7e:模型不在内存里时只在一致的目录版本上对(对不上的会撤掉本机的喜欢);等不到、读的途中变了就这一轮不落地。
                 guard var matches = try await musicLibrary.serverFavoriteMatches(
                     reader: reader, sourceID: sourceID, wanting: requested, sourceType: sourceType) else { return false }
                 for song in admitted where song.sourceID == sourceID {
@@ -959,28 +979,14 @@ final class ServerFavoriteSyncService {
             } catch is CancellationError {
                 return false
             } catch {
-                plog("Server favorites source=\(LogRedactionPolicy.digest(sourceID)) catalog match failed, using in-memory library: \(error.localizedDescription)")
+                plog("Server favorites source=\(LogRedactionPolicy.digest(sourceID)) catalog match failed: \(error.localizedDescription)")
+                return false
             }
         }
-        // 上面读目录时等过:这一刻再问一次。
         guard library.isLibraryLoaded else { return false }
-        let songs = library.songs
-        let worker = Task.detached(priority: .utility) { () -> [String]? in
-            let requested = Set(snapshot.itemIDs)
-            var matches: [String: String] = [:]
-            for index in songs.indices {
-                if index.isMultiple(of: 1024), Task.isCancelled { return nil }
-                if matches.count == requested.count { break }
-                guard songs[index].sourceID == sourceID else { continue }
-                guard let itemID = ServerFavoriteWritebackPolicy.songID(
-                        fromConnectorPath: songs[index].filePath, sourceType: sourceType
-                      ), requested.contains(itemID), matches[itemID] == nil else { continue }
-                matches[itemID] = songs[index].id
-            }
-            return snapshot.itemIDs.compactMap { matches[$0] }
-        }
-        let prepared = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
-        guard let prepared, !Task.isCancelled, applyFence() else { return false }
+        let matches = library.favoriteItemMatches(sourceID: sourceID, sourceType: sourceType, wanting: Set(snapshot.itemIDs))
+        let prepared = snapshot.itemIDs.compactMap { matches[$0] }
+        guard !Task.isCancelled, applyFence() else { return false }
         return applyReconciled(snapshot, sourceID: sourceID, serverLikes: prepared)
     }
 
@@ -1128,26 +1134,19 @@ final class ServerFavoriteSyncService {
     }
 }
 
-/// 一轮服务端镜像刷新用到歌曲模型时才占用(AM-a):网络先读,落地要整库数组、而模型不在内存里、目录这条路又
-/// 落不了时才装回来;一轮里最多占用一次,这一轮做完放手。以前一有到期的源就先占用,网络读的那十几秒模型都在内存里。
+/// 一轮服务端镜像刷新等待曲库目录可用(不再装载内存歌曲模型)。
 @MainActor
 final class ServerMirrorSongModelAccess {
     private weak var library: MusicLibrary?
-    private var hold: MusicLibrary.SongModelHold?
 
     init(library: MusicLibrary?) { self.library = library }
 
-    /// 已经占着、或者模型本来就在内存里时什么都不做。真去占用时记一行哪一步、哪个源、为什么(DL3):真机日志据此点名。
     func acquire(step: String, sourceID: String, reason: String) async {
-        guard hold == nil, let library, !library.isReady else { return }
-        plog("🧠 mirror round hold step=\(step) source=\(LogRedactionPolicy.digest(sourceID)) reason=\(reason)")
-        hold = await library.holdSongModel(.scan)
+        guard let library else { return }
+        await library.whenUsable()
     }
 
-    func end() {
-        hold?.end()
-        hold = nil
-    }
+    func end() {}
 }
 
 /// 把服务端镜像(歌单 /「喜欢」/ 电台)的刷新从曲库扫描里拆出来。

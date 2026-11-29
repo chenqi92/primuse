@@ -87,64 +87,22 @@ extension AudioPlayerService {
                 }
             }
             guard !Task.isCancelled else { return }
-            // 歌曲模型不在内存里而曲库目录答得了:在目录建的特征表上挑(与装着模型时同一份打分,结果相同;表在手、
-            // 或从落盘的文件映射回来时不再整库扫,R2),不占用、不装模型。目录读不了时才照旧占住模型等它装回来。
-            if let catalog = await library.continuationCatalogOutsideTheModel() {
-                let fromCatalog = await MusicDiscoveryEngine.continuationSongIDsAnswer(
-                    seeds: seeds, catalog: catalog, recentIDs: recentIDs, excluding: excluded,
-                    limit: QueueContinuationPolicy.batchSize
-                )
-                guard let self, !Task.isCancelled else { return }
-                if let ids = fromCatalog {
-                    self.finishAutoContinuation(
-                        ids, token: token, lastEntryID: lastEntryID, seedCount: seeds.count, startedAt: startedAt,
-                        origin: "from the catalog"
-                    )
-                    return
-                }
+            guard let catalog = await MusicDiscoveryEngine.settledDiscoveryCatalog(library) else {
+                self?.autoContinuationTask = nil
+                return
             }
-            // 相似歌要在整库的音乐上算。歌曲模型不在内存里(目录也答不了)时先占住它(等它装回来):空数组不是
-            // 「找不到相似的」,不能凭它把这一首记成死胡同。只有队列放到最后一首才走到这里;模型在内存里时不挂起。
-            // 已经被新队列、手动加歌或循环/随机开关顶掉的这一次不再去要模型。
+            let fromCatalog = await MusicDiscoveryEngine.continuationSongIDsAnswer(
+                seeds: seeds, catalog: catalog, recentIDs: recentIDs, excluding: excluded,
+                limit: QueueContinuationPolicy.batchSize
+            )
             guard let self, !Task.isCancelled else { return }
-            guard self.queueRequestToken == token,
-                  self.queueEntries.last?.id == lastEntryID,
-                  self.autoContinuationDecision == .similarSongs else {
+            guard let ids = fromCatalog else {
                 self.autoContinuationTask = nil
                 return
             }
-            let hold = await library.holdSongModel(.playbackContinuation)
-            defer { hold.end() }
-            guard !Task.isCancelled else { return }
-            guard self.queueRequestToken == token,
-                  self.queueEntries.last?.id == lastEntryID,
-                  self.autoContinuationDecision == .similarSongs else {
-                self.autoContinuationTask = nil
-                return
-            }
-            // Copy-on-write: the worker reads the library's own array.
-            let songs = library.musicSongs
-            let revision = library.musicSongsRevision
-            let worker = Task.detached(priority: .userInitiated) {
-                MusicDiscoveryEngine.continuationSongIDs(
-                    seeds: seeds,
-                    songs: songs,
-                    revision: revision,
-                    recentIDs: recentIDs,
-                    excluding: excluded,
-                    limit: QueueContinuationPolicy.batchSize,
-                    isCancelled: { Task.isCancelled }
-                )
-            }
-            let ids = await withTaskCancellationHandler {
-                await worker.value
-            } onCancel: {
-                worker.cancel()
-            }
-            // A cancelled top-up was already replaced by `resetAutoContinuation`.
-            guard !Task.isCancelled else { return }
             self.finishAutoContinuation(
-                ids, token: token, lastEntryID: lastEntryID, seedCount: seeds.count, startedAt: startedAt, origin: ""
+                ids, token: token, lastEntryID: lastEntryID, seedCount: seeds.count, startedAt: startedAt,
+                origin: "from the catalog"
             )
         }
     }

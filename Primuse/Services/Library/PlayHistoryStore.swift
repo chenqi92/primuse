@@ -24,13 +24,10 @@ final class PlayHistoryStore {
     }
     @ObservationIgnored private var entriesMutation: UInt64 = 0
     @ObservationIgnored private var playCountsCache: (mutation: UInt64, counts: [String: Int])?
-    /// Songs the library currently counts as spoken word, kept in step by
-    /// `MusicLibrary`. Books are not music: they stay in `entries` (and in
-    /// sync) but are left out of every music ranking, summary and
-    /// recommendation seed, and are totalled on their own instead.
-    /// Classified at read time, so a correction applies to past plays too.
+    /// Legacy override sets retained for unit tests and pre-content history entries.
+    // crash-pattern: allow song-id-collection-property legacy spoken-word override IDs for pre-content history entries and tests
     var spokenWordSongIDs: Set<String> = []
-    /// 曲库此刻认成环境音的歌,同样由 `MusicLibrary` 交来;环境音也不进音乐的排行与统计。
+    // crash-pattern: allow song-id-collection-property legacy ambient override IDs for pre-content history entries and tests
     var ambientSongIDs: Set<String> = []
     private(set) var classificationRevision = 0
     private(set) var resolutionRevision = 0
@@ -174,7 +171,7 @@ extension PlayHistoryStore {
     }
 
     struct Classification: Sendable {
-        var library: VisibleSongLookup? = nil
+        var library: LibraryCatalogSongLookup? = nil
         var inputs: SpokenWordClassificationInputs = .empty
         var legacySpokenWordIDs: Set<String> = []
         /// 曲库此刻认成环境音的歌;记录里没有内容、曲库里也找不到时按它认。
@@ -186,7 +183,7 @@ extension PlayHistoryStore {
                 songID: entry.songID, sourceID: entry.sourceID, spokenWordSongIDs: []
             )
             if identity != .music { return identity }
-            if let song = library?.song(id: entry.songID) {
+            if let song = try? library?.song(id: entry.songID) {
                 return space(inputs.kind(songID: song.id, sourceID: song.sourceID,
                                          filePath: song.filePath, genre: song.genre, serverLibraryID: song.serverLibraryID))
             }
@@ -205,7 +202,7 @@ extension PlayHistoryStore {
         func enriching(_ entry: Entry) -> Entry {
             var entry = entry
             let kind = space(for: entry)
-            if let song = library?.song(id: entry.songID) {
+            if let song = try? library?.song(id: entry.songID) {
                 let songDuration: TimeInterval? = song.duration.isFinite && song.duration > 0
                     ? song.duration : entry.content?.duration
                 entry.content = Content(kind: kind, filePath: song.filePath,
@@ -228,21 +225,23 @@ extension PlayHistoryStore {
                 guard fields.allSatisfy({ !$0.isEmpty }), !PlaceholderArtistPolicy.isPlaceholder(fields[1]) else { return nil }
                 return fields
             }
-            let unresolved = entries.filter { $0.content == nil && library?.song(id: $0.songID) == nil }
+            let unresolved = entries.filter { $0.content == nil && (try? library?.song(id: $0.songID)) == nil }
             let wanted = Set(unresolved.compactMap { key(title: $0.songTitle, artist: $0.artistName, album: $0.albumTitle) })
             guard !wanted.isEmpty, let library else { return self }
             let wantedTitles = Set(wanted.map { $0[0] })
             var matches: [[String]: Content] = [:]
             var ambiguous: Set<[String]> = []
-            library.forEachSong { song in
-                guard !Task.isCancelled,
-                      wantedTitles.contains(song.title.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
-                guard let key = key(title: song.title, artist: song.artistName, album: song.albumTitle), wanted.contains(key) else { return }
+            try? library.catalog.forEachSong(.everything) { _, song in
+                guard !Task.isCancelled else { return false }
+                guard wantedTitles.contains(song.title.trimmingCharacters(in: .whitespacesAndNewlines)),
+                      let key = key(title: song.title, artist: song.artistName, album: song.albumTitle),
+                      wanted.contains(key) else { return true }
                 let kind = space(inputs.kind(songID: song.id, sourceID: song.sourceID, filePath: song.filePath,
                                              genre: song.genre, serverLibraryID: song.serverLibraryID))
                 if let previous = matches[key], previous.kind != kind { ambiguous.insert(key) }
                 matches[key] = Content(kind: kind, filePath: song.filePath, genre: song.genre,
                                        serverLibraryID: song.serverLibraryID, sourceID: song.sourceID)
+                return true
             }
             var result = self
             for entry in unresolved {
@@ -289,23 +288,13 @@ extension PlayHistoryStore {
         return entriesMutation
     }
 
-    /// 历史分类用的整库查找表。歌曲模型不在内存里时不取(那是一张空表,查不到不是「不在曲库里」):
-    /// 记录按它自己存下的内容认,同曲库还没装好时;也不为一张空表去跑旧记录的找回。
-    /// 电视端的曲库一直常驻,重装快照期间旧数组也还在,照旧取。
-    private var loadedLibrarySongLookup: VisibleSongLookup? {
-        library.flatMap(Self.loadedSongLookup(for:))
-    }
-
-    static func loadedSongLookup(for library: MusicLibrary) -> VisibleSongLookup? {
-        #if !os(tvOS)
-        guard library.isReady else { return nil }
-        #endif
-        return library.historySongLookup()
+    static func loadedSongLookup(for library: MusicLibrary) -> LibraryCatalogSongLookup? {
+        library.authoritativeCatalogLookup ?? library.lookupOutsideTheModel
     }
 
     var classification: Classification {
         Classification(
-            library: loadedLibrarySongLookup, inputs: spokenWordStore.classificationSnapshot,
+            library: library.flatMap(Self.loadedSongLookup(for:)), inputs: spokenWordStore.classificationSnapshot,
             legacySpokenWordIDs: spokenWordSongIDs.union(spokenWordStore.positions.keys).union(spokenWordStore.finishedAt.keys),
             legacyAmbientIDs: ambientSongIDs
         )
@@ -379,7 +368,7 @@ extension PlayHistoryStore {
         let snapshot = entries
         let generation = classificationRevision
         guard context.library != nil,
-              snapshot.contains(where: { $0.content == nil && context.library?.song(id: $0.songID) == nil }) else {
+              snapshot.contains(where: { $0.content == nil && (try? context.library?.song(id: $0.songID)) == nil }) else {
             classificationRecoveryTask = nil
             return
         }
@@ -727,8 +716,8 @@ extension PlayHistoryStore {
         let totalSec: TimeInterval
         /// 封面取哪首歌的：这一项里听得最多的那首。
         var artworkSongID: String? = nil
-        /// 这一项里的全部歌曲 ID，同一首歌的几份挨在一起、听得多的在前；
-        /// `artworkSongID` 那份已经不在曲库里时，封面按这个次序往后找。
+        /// 这一项里的全部歌曲 ID(`artworkSongID` 不在曲库里时按此顺序往后找)。
+        // crash-pattern: allow song-id-collection-property candidate song IDs for one ranked row bounded by maxRetainedEntries (5,000)
         var songIDs: [String] = []
 
         /// 封面用的那首：听得最多的那份已经不在曲库里时，换同一首歌（或这一项里别的歌）还在的一份。

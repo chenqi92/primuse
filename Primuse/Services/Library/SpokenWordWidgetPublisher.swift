@@ -28,8 +28,9 @@ final class SpokenWordWidgetPublisher {
     private var lastSignature: String?
     private var bookProgressIndex: SpokenWordBookProgressIndex?
     private var bookLibraryRevision: UInt64?
-    /// 按曲库目录建的索引:建它用的有进度的条目与目录的修订号。按内存建的为 nil。
+    /// 按曲库目录建的索引:建它用的有进度的条目与目录的修订号。
     private var bookCatalogKey: CatalogKey?
+    // crash-pattern: allow library-array-property bounded to first-chapter cover songs of active spoken-word shelf books
     private var bookSongsByID: [String: Song] = [:]
 
     private struct CatalogKey: Equatable, Sendable {
@@ -111,20 +112,15 @@ final class SpokenWordWidgetPublisher {
         let store = SpokenWordStore.shared
         let positions = store.positions
         let finishedAt = store.finishedAt
-        // 小组件只放有进度的书。曲库目录可读时只读这些书所在的连通块(分书与整个书架相同),
-        // 不在这里留一份整库有声条目的索引;不可读时照旧按内存里的整个书架建。
-        let catalogReader = library.readableCatalogReader
-        // 曲库目录读不了、歌曲模型也不在内存里时,手上是一个空书架:不拿它覆盖已经存下的书架、删书封。
-        // 曲库装好时书架内容会变,那时再发一次。
-        guard catalogReader != nil || library.isReady else { return }
-        let catalogKey: CatalogKey? = catalogReader == nil ? nil : library.catalogHost.map { host in
-            CatalogKey(
-                progressIDs: Set(positions.keys).union(finishedAt.keys),
-                songs: host.revisions.songs,
-                books: host.revisions.books
-            )
-        }
-        let songs = catalogKey == nil ? library.spokenWordSongs : []
+        // 小组件只放有进度的书:从曲库目录只读这些书所在的连通块(分书与整个书架相同),
+        // 目录此刻不可读时不拿空书架覆盖已经存下的书架与书封。
+        guard let catalogReader = library.readableCatalogReader,
+              let host = library.catalogHost else { return }
+        let catalogKey = CatalogKey(
+            progressIDs: Set(positions.keys).union(finishedAt.keys),
+            songs: host.revisions.songs,
+            books: host.revisions.books
+        )
         let libraryRevision = library.spokenWordContentRevision
         let reusesIndex = bookLibraryRevision == libraryRevision && bookCatalogKey == catalogKey
         let cachedIndex = reusesIndex ? bookProgressIndex : nil
@@ -132,8 +128,8 @@ final class SpokenWordWidgetPublisher {
         let archived = store.archivedBookIDs
         let alreadyWritten = writtenCovers
         let worker = Task.detached(priority: .utility) {
-            var bookSongs = songs
-            if cachedIndex == nil, let catalogReader, let catalogKey {
+            var bookSongs: [Song] = []
+            if cachedIndex == nil {
                 bookSongs = try await catalogReader.read {
                     try $0.spokenBookClosureSongs(containingSongIDs: catalogKey.progressIDs)
                 }

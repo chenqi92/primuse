@@ -22,6 +22,7 @@ struct LibraryArtworkOwner { enum Kind { case album }; let kind: Kind; let id: S
 struct ArtworkFallbackAttempts {
     static let maximumAttempts = 4
     private(set) var identities: Set<String> = []
+    // crash-pattern: allow song-id-collection-property bounded to maximumAttempts (4) failed artwork lookups
     private(set) var songIDs: Set<String> = []
     private(set) var references: Set<String> = []
     func hasFailed(identity: String) -> Bool { identities.contains(identity) }
@@ -58,6 +59,7 @@ extension Image { init(platformImage: NSImage) { self.init(nsImage: platformImag
     func artworkPresentation(for owner: LibraryArtworkOwner) -> ArtworkPresentation {
         .init(uploadedContentID: uploadedContentID, selectedSong: selectedSong)
     }
+    // crash-pattern: allow library-array-property 2-item smoke test fixture for alternate artwork fallback
     var alternates: [PrimuseKit.Song] = []
     func scopedPreferredArtworkSong(forAlbumID: String) -> PrimuseKit.Song? { fallback }
     func scopedAlternateArtworkSong(forAlbumID: String, excludingSongIDs: Set<String>,

@@ -288,13 +288,13 @@ final class FavoriteCollectionStore {
         let key = MembershipKey(
             favoritesRevision: favorites.revision,
             libraryRevision: library.searchRevision,
-            albumCount: library.visibleAlbums.count,
-            artistCount: library.visibleArtists.count &+ library.visibleAlbumArtists.count,
+            albumCount: library.catalogAlbumCount(),
+            artistCount: library.catalogArtistCount() &+ library.catalogAlbumArtists().count,
             folders: folders
         )
         if let membershipCache, membershipCache.key == key { return membershipCache.value }
 
-        let albums = favorites.likedAlbums(in: library.visibleAlbums)
+        let albums = favorites.likedAlbums(in: library.catalogAlbums())
         let artists = favorites.hasLikedArtists ? favorites.likedArtists(in: library.favoriteArtistCandidates) : []
         let value = makeMembership(albums: albums, artists: artists, folders: folders)
         membershipCache = (key, value)
@@ -477,15 +477,13 @@ final class FavoriteCollectionStore {
         guard let library, !added.isEmpty || !removed.isEmpty else { return }
         let likedAlbums: [Album]
         let likedArtists: [Artist]
-        if library.isReady {
-            likedAlbums = favorites.likedAlbums(in: library.visibleAlbums)
-            likedArtists = favorites.likedArtists(in: library.favoriteArtistCandidates)
-        } else if let answered, answered.key.favoritesRevision == favorites.revision {
+        if let answered, answered.key.favoritesRevision == favorites.revision {
             likedAlbums = answered.albums
             likedArtists = answered.artists
+        } else if library.isReady {
+            likedAlbums = favorites.likedAlbums(in: library.catalogAlbums())
+            likedArtists = favorites.likedArtists(in: library.favoriteArtistCandidates)
         } else {
-            // 6c: 歌曲模型不在内存里时专辑、艺人的整份列表是空的,这一批会被当成对不上而丢掉:先不消化,退回等着的里。
-            // U8b:曲库可用时从目录对出包含这一批的那一份再挪,不等模型装回来;目录答不了时照旧等装好再挪。
             for id in added { likedSnapshot.remove(id) }
             for id in removed { likedSnapshot.insert(id) }
             pendingLikeChanges.formUnion(added.union(removed))
@@ -556,8 +554,8 @@ final class FavoriteCollectionStore {
     private func migrateIfNeeded() {
         guard !defaults.bool(forKey: Self.migrationKey),
               let library,
-              library.isReady,
-              !library.visibleSongs.isEmpty else { return }
+              library.isReady || library.isUsable,
+              library.catalogVisibleSongCount() > 0 else { return }
 
         let legacy = storedPins
         var migrated = 0
@@ -587,14 +585,13 @@ final class FavoriteCollectionStore {
         plog("💗 favorites migrated: legacy=\(legacy.count) liked=\(migrated) appended=\(appended.count)")
     }
 
-    /// 歌曲模型不在内存里时的一次性迁移:曲库目录说库里有可见的歌才拿 `.migration` 占用(装回模型)做,
-    /// 做的还是 `migrateIfNeeded`。目录答不了或库是空的,与以前库空时一样下次启动再来。
     private func migrateHoldingTheSongModelIfNeeded(_ library: MusicLibrary) async {
         guard !defaults.bool(forKey: Self.migrationKey),
               let reader = await library.catalogReaderCaughtUp(),
               let visibleSongCount = try? await reader.read({ try $0.songCount(.visible) }),
               visibleSongCount > 0 else { return }
-        await library.withSongModel(.migration) { migrateIfNeeded() }
+        _ = await catalogLikes.fresh(library: library, favorites: favorites)
+        migrateIfNeeded()
     }
 
     // MARK: - iCloud
@@ -731,32 +728,25 @@ final class FavoriteCollectionStore {
             result.insert(folder.id)
         }
         guard !bookIDs.isEmpty, !localSourceIDs.isEmpty, let library else { return result }
-        let sourcesByBook: [String: Set<String>]
-        if library.isReady {
-            sourcesByBook = Self.sourcesByBookInTheModel(bookIDs, library: library)
-        } else if let answered = bookSourcesAnsweredOutsideTheModel {
-            sourcesByBook = answered.filter { bookIDs.contains($0.key) }
-        } else {
+        guard let answered = bookSourcesAnsweredOutsideTheModel else {
             return nil
         }
+        let sourcesByBook = answered.filter { bookIDs.contains($0.key) }
         for (bookID, sourceIDs) in sourcesByBook where sourceIDs.isSubset(of: localSourceIDs) {
             result.insert(QuickAccessPinReference(kind: .book, itemID: bookID).id)
         }
         return result
     }
 
-    /// `deviceBoundIDs` 答不了(歌曲模型不在内存里)时:问曲库目录的书架(不装回模型),拿着这一次的答案
-    /// 当场重来一遍。目录也答不了时等下一次装好再来(与以前相同)。
     private func retryWithBooksAnsweredOutsideTheModel(_ retry: @escaping @MainActor () -> Void) {
         guard let library else { return }
-        // 第一次发布之前(还没装过)与以前一样等装好。
-        guard library.isUsable else {
-            library.onReady(retry)
+        guard library.isUsable || library.isReady else {
+            library.onUsable(retry)
             return
         }
         Task { @MainActor [weak self] in
             guard let answer = await Self.sourcesByBookOutsideTheModel(library: library) else {
-                library.onReady(retry)
+                library.onUsable(retry)
                 return
             }
             guard let self else { return }
@@ -766,20 +756,9 @@ final class FavoriteCollectionStore {
         }
     }
 
-    /// 这些书的章节在哪些源上(书 id → 源 id)。模型在内存里时数整份有声条目(与以前相同);不在时问跟上了的
-    /// 曲库目录书架(可见的有声书,同一份分书),不装回模型。nil:答不了。
+    /// 这些书的章节在哪些源上(书 id → 源 id),统一从曲库目录书架读取。
     static func sourcesByBook(_ bookIDs: Set<String>, library: MusicLibrary) async -> [String: Set<String>]? {
-        if library.isReady { return sourcesByBookInTheModel(bookIDs, library: library) }
-        return await sourcesByBookOutsideTheModel(library: library)?.filter { bookIDs.contains($0.key) }
-    }
-
-    private static func sourcesByBookInTheModel(_ bookIDs: Set<String>, library: MusicLibrary) -> [String: Set<String>] {
-        var sourcesByBook: [String: Set<String>] = [:]
-        for song in library.spokenWordSongs {
-            guard let bookID = library.spokenWordBookIDs[song.id], bookIDs.contains(bookID) else { continue }
-            sourcesByBook[bookID, default: []].insert(song.sourceID)
-        }
-        return sourcesByBook
+        await sourcesByBookOutsideTheModel(library: library)?.filter { bookIDs.contains($0.key) }
     }
 
     private static func sourcesByBookOutsideTheModel(library: MusicLibrary) async -> [String: Set<String>]? {

@@ -306,14 +306,14 @@ final class ServerCollectionFavoriteSyncService {
     ) -> Song? {
         switch entry.kind {
         case .album:
-            for album in library.visibleAlbums where favorites.favoriteID(for: album) == entry.id {
-                if let song = library.songs(forAlbum: album.id).first(where: { $0.sourceID == sourceID }) {
+            for album in library.catalogAlbums() where favorites.favoriteID(for: album) == entry.id {
+                if let song = library.albumSongs(album.id).first(where: { $0.sourceID == sourceID }) {
                     return song
                 }
             }
         case .artist:
-            for artist in library.visibleArtists where favorites.favoriteID(for: artist) == entry.id {
-                if let song = library.songs(forArtist: artist.id).first(where: { $0.sourceID == sourceID }) {
+            for artist in library.catalogArtists() where favorites.favoriteID(for: artist) == entry.id {
+                if let song = library.artistSongs(artist.id).first(where: { $0.sourceID == sourceID }) {
                     return song
                 }
             }
@@ -338,15 +338,13 @@ final class ServerCollectionFavoriteSyncService {
         for entries: [LibraryFavorite], sourceID: String, library: MusicLibrary
     ) async -> [String: Song?]? {
         guard !entries.isEmpty else { return [:] }
-        guard !library.isReady, let reader = library.readableCatalogReader else { return nil }
-        // S7e:「这个源上没有」会被记成 notOnSource、对账时刻越过这条喜欢,只能从一个完整、一致的版本里答(21c):
-        // 先等路上的写确认,读完样子没变才给;变了就从头再读,最多三次。
+        guard library.isUsable, let reader = library.readableCatalogReader else { return nil }
         for _ in 1...3 {
-            guard let token = await library.settledServerSyncRead() else { return nil }
+            guard let token = await library.settledAuthoritativeServerSyncRead() else { return nil }
             guard let answers = await catalogSongsOnce(for: entries, sourceID: sourceID, library: library, reader: reader) else {
                 return nil
             }
-            guard library.serverSyncReadToken() == token else { continue }
+            guard library.authoritativeServerSyncReadToken() == token else { continue }
             return answers
         }
         return nil

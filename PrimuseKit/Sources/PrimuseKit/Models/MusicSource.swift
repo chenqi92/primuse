@@ -1044,7 +1044,7 @@ public struct DuplicateCleanupDeletionScope: Hashable, Sendable {
     }
 
     public let sourceTypesByID: [String: MusicSourceType]
-    /// 仅歌单的歌（`CollectionOnlySongStore`）。界面只传落在重复分组里的那些，免得每次重算都哈希一整份。
+    // crash-pattern: allow song-id-collection-property playlist-only song IDs scoped to duplicate groups under inspection
     public let collectionOnlySongIDs: Set<String>
 
     public init(sources: [MusicSource], collectionOnlySongIDs: Set<String> = []) {

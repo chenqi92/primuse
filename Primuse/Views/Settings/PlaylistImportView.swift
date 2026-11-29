@@ -75,7 +75,7 @@ struct PlaylistImportView: View {
     @State private var manualMatchEntry: PlaylistImporter.ImportEntry?
     @State private var manualMatchQuery = ""
     /// 曲库目录可读时手动匹配的结果从目录查(P2c);nil 表示还没查过。
-    @State private var manualMatchCatalogResults: [Song]?
+    @State private var manualMatchCatalogResults: [Song]? // crash-pattern: allow library-array-property bounded up to 40 manual match candidate songs from catalog
     /// 目录读失败后这张单子改回内存路径。
     @State private var manualMatchCatalogFailed = false
     /// 解析 + 库匹配在后台跑期间为 true, 用来显示进度并阻止重复触发。
@@ -1422,19 +1422,11 @@ struct PlaylistImportView: View {
         // 匹配池用 visibleSongs(排除停用源), 与歌单展示 / 手动匹配口径一致 ——
         // 命中停用源的歌写进歌单后 songs(forPlaylist:) 也看不到。
         let keyCache = library.playlistEntryMatchKeyCache
-        let raw: RawImportResult
-        if let reader = P2cCatalogAccess.reader(for: library),
-           let fromCatalog = try await Self.parseAndMatchFromCatalog(
-               data: data, ext: fileExtension, fileName: name, reader: reader, keyCache: keyCache
-           ) {
-            // 曲库目录可读(P2c):只取文件里点到的 id / 文件名 / 歌名对应的那些歌来对,不拍整库。
-            raw = fromCatalog
-        } else {
-            let snapshot = try await Self.arrayMatchPool(library: library)
-            raw = try await Task.detached(priority: .userInitiated) {
-                let parsed = try Self.parseAndMatchOffMain(data: data, ext: fileExtension, fileName: name, songs: snapshot)
-                return Self.refineUnmatchedOffMain(parsed, songs: snapshot, keyCache: keyCache)
-            }.value
+        guard let reader = P2cCatalogAccess.reader(for: library),
+              let raw = try await Self.parseAndMatchFromCatalog(
+                  data: data, ext: fileExtension, fileName: name, reader: reader, keyCache: keyCache
+              ) else {
+            throw CancellationError()
         }
         try Task.checkCancellation()
         // @MainActor 隔离的 ImportEntry/ImportPreview 只能在主线程构造,
@@ -1682,8 +1674,8 @@ struct PlaylistImportView: View {
     }
 
     nonisolated private struct CatalogImportCandidates: Sendable {
-        let indexSongs: [Song]
-        let titledSongs: [Song]
+        let indexSongs: [Song] // crash-pattern: allow library-array-property bounded songs matching imported playlist entry keys
+        let titledSongs: [Song] // crash-pattern: allow library-array-property bounded songs matching imported playlist core titles
     }
 
     /// m3u / Primuse-JSON 走目录对曲库。目录读失败时返回 nil,调用方改走内存快照;
@@ -1725,7 +1717,7 @@ struct PlaylistImportView: View {
     nonisolated private struct MatchIndex {
         let byBasename: [String: [Song]]
         let byNormTitle: [String: [Song]]
-        let byID: [String: Song]
+        let byID: [String: Song] // crash-pattern: allow library-array-property bounded candidate songs indexed for a single playlist import
 
         init(songs: [Song]) {
             var basename: [String: [Song]] = [:]
@@ -2019,21 +2011,12 @@ struct PlaylistImportView: View {
     ) async throws -> PreparedImport {
         let keyCache = library.playlistEntryMatchKeyCache
         let catalogReader = P2cCatalogAccess.reader(for: library)
-        // 目录可读时不拍整库(P2c);内存快照只在目录不可读或读失败时才取。
-        let memorySnapshot: [Song]? = try await catalogReader == nil ? Self.arrayMatchPool(library: library) : nil
         let playlist = try await load()
-        var catalogRows: [RawExternalMatch]?
-        if let catalogReader {
-            catalogRows = try await Self.matchExternalFromCatalog(playlist.tracks, reader: catalogReader, keyCache: keyCache)
-        }
-        let rows: [RawExternalMatch]
-        if let catalogRows {
-            rows = catalogRows
-        } else {
-            let snapshot = try await Self.arrayMatchPool(memorySnapshot, library: library)
-            rows = await Task.detached(priority: .userInitiated) {
-                Self.matchExternalOffMain(playlist.tracks, songs: snapshot, keyCache: keyCache)
-            }.value
+        guard let catalogReader,
+              let rows = try await Self.matchExternalFromCatalog(
+                  playlist.tracks, reader: catalogReader, keyCache: keyCache
+              ) else {
+            throw CancellationError()
         }
         try Task.checkCancellation()
         let origin = playlist.platform?.rawValue ?? "text"
@@ -2258,23 +2241,8 @@ struct PlaylistImportView: View {
     }
 
     private var manualMatchResults: [Song] {
-        if !manualMatchCatalogFailed, P2cCatalogAccess.reader(for: library) != nil {
-            // 查询中沿用上一份结果,不闪空也不回头拍整库。
-            return manualMatchCatalogResults ?? []
-        }
-        let query = manualMatchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return Array(library.visibleSongs.prefix(40)) }
-        let folded = query.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-        return library.visibleSongs
-            .filter { song in
-                [song.title, library.artistDisplayName(for: song), song.albumTitle]
-                    .compactMap { $0 }
-                    .joined(separator: " ")
-                    .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-                    .contains(folded)
-            }
-            .prefix(40)
-            .map { $0 }
+        guard !manualMatchCatalogFailed else { return [] }
+        return manualMatchCatalogResults ?? []
     }
 
     /// 与 `manualMatchResults` 的内存算法相同:空查询取库内顺序前 40 首可见歌;否则按库内顺序

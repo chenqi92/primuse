@@ -464,15 +464,15 @@ public enum SiriMediaSearchResolver {
     /// reaches them — "play music" is the music.
     public static func resolvePreferringMusic(
         query: SiriMediaSearchQuery,
-        musicSongs: [Song],
-        spokenWordSongs: [Song],
+        musicCandidates: [Song],
+        spokenWordCandidates: [Song],
         songMatching: SiriSongMatchTiers = .strictThenRelaxed
     ) -> SiriMediaSearchResolution? {
-        if let music = resolve(query: query, songs: musicSongs, songMatching: songMatching) {
+        if let music = resolve(query: query, songs: musicCandidates, songMatching: songMatching) {
             return music
         }
         guard query.hasSearchTerm else { return nil }
-        return resolve(query: query, songs: spokenWordSongs, songMatching: songMatching)
+        return resolve(query: query, songs: spokenWordCandidates, songMatching: songMatching)
     }
 
     /// 大曲库不把整库交给 `resolve`:按库内顺序流式地把歌交给 `body`(可以走好几遍),这里只留下
@@ -1036,14 +1036,14 @@ public enum SiriUntypedRequestResolver {
         songs: [Song],
         radioItems: [SiriNamedMediaItem],
         bookItems: [SiriNamedMediaItem] = [],
-        spokenWordSongs: [Song] = []
+        spokenWordCandidates: [Song] = []
     ) -> Target? {
         guard let name = query.mediaName else {
             if let music = SiriMediaSearchResolver.resolve(query: query, songs: songs) {
                 return .songs(music)
             }
             guard query.hasSearchTerm else { return nil }
-            return SiriMediaSearchResolver.resolve(query: query, songs: spokenWordSongs)
+            return SiriMediaSearchResolver.resolve(query: query, songs: spokenWordCandidates)
                 .map(Target.spokenWordItems)
         }
         if let strict = SiriMediaSearchResolver.resolve(
@@ -1075,7 +1075,7 @@ public enum SiriUntypedRequestResolver {
         }
         if let item = SiriMediaSearchResolver.resolve(
             query: query,
-            songs: spokenWordSongs,
+            songs: spokenWordCandidates,
             songMatching: .strictOnly
         ) {
             return .spokenWordItems(item)
@@ -1091,7 +1091,7 @@ public enum SiriUntypedRequestResolver {
         if let book { return .book(book) }
         return SiriMediaSearchResolver.resolve(
             query: query,
-            songs: spokenWordSongs,
+            songs: spokenWordCandidates,
             songMatching: .relaxedOnly
         ).map(Target.spokenWordItems)
     }

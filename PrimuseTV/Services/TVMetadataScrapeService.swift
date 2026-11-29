@@ -169,7 +169,7 @@ final class TVMetadataScrapeService {
         progress: @escaping @MainActor (TVAlbumScrapeProgress) -> Void
     ) async -> TVAlbumScrapeResult {
         guard let store else { return TVAlbumScrapeResult() }
-        let songs = store.library.songs(forAlbum: albumID)
+        let songs = store.library.albumSongs(albumID)
         var result = TVAlbumScrapeResult(total: songs.count)
         let settings = ScraperSettings.load()
         guard settings.gateSourceCount(for: parts) > 0 else {
@@ -342,13 +342,8 @@ final class TVMetadataScrapeService {
         progress: @escaping @MainActor (TVRestoreFileTagsProgress) -> Void
     ) async -> TVRestoreFileTagsProgress {
         guard let store else { return TVRestoreFileTagsProgress(isFinished: true) }
-        let songs = Self.includingCueSiblings(
-            songIDs.compactMap { store.library.song(id: $0) },
-            library: store.library
-        )
-        for song in songs {
-            await overrides.remove(songID: song.id)
-        }
+        let songs = await Self.includingCueSiblings(songIDs.compactMap { store.library.song(id: $0) }, store: store)
+        for song in songs { await overrides.remove(songID: song.id) }
         let cleared = songs.filter { $0.userMetadataEditedAt != nil }.map { song -> Song in
             var song = song
             song.userMetadataEditedAt = nil
@@ -496,30 +491,32 @@ final class TVMetadataScrapeService {
     }
 
     /// 加上与这些 CUE 分轨同一张 CUE、同一个音频文件的其它轨。
-    private static func includingCueSiblings(_ songs: [Song], library: MusicLibrary) -> [Song] {
-        let images = Set(songs.compactMap { song in
-            song.cueSheetPath.map { CueImageKey(sourceID: song.sourceID, filePath: song.filePath, cuePath: $0) }
-        })
+    private static func includingCueSiblings(_ songs: [Song], store: TVStore) async -> [Song] {
+        var representatives: [String: Song] = [:]
+        var images = Set<CueImageKey>()
+        for song in songs {
+            guard let cuePath = song.cueSheetPath else { continue }
+            images.insert(CueImageKey(sourceID: song.sourceID, filePath: song.filePath, cuePath: cuePath))
+            if representatives["\(song.sourceID)\u{1F}\(song.filePath)"] == nil {
+                representatives["\(song.sourceID)\u{1F}\(song.filePath)"] = song
+            }
+        }
         guard !images.isEmpty else { return songs }
         var seen = Set(songs.map(\.id))
         var result = songs
-        for song in library.songs {
-            guard let cuePath = song.cueSheetPath,
-                  images.contains(CueImageKey(sourceID: song.sourceID, filePath: song.filePath, cuePath: cuePath)),
-                  seen.insert(song.id).inserted else { continue }
-            result.append(song)
+        for representative in representatives.values {
+            for sibling in await store.songsSharingFile(with: representative) {
+                guard let cuePath = sibling.cueSheetPath,
+                      images.contains(CueImageKey(sourceID: sibling.sourceID, filePath: sibling.filePath, cuePath: cuePath)),
+                      seen.insert(sibling.id).inserted else { continue }
+                result.append(sibling)
+            }
         }
         return result
     }
 
-    /// 按 CUE 表换回一轨的标题、艺术家、专辑、专辑艺术家与轨号,写法与扫描时建分轨一致:
-    /// CUE 里没写的就空着,碟号 CUE 里没有也清掉;流派、年份 CUE 里有才换。
-    /// CUE 读不到、太大或表里找不到这一轨 → nil。
     private static func restoringCueIdentity(
-        _ song: Song,
-        entries: [TVDirEntry],
-        readerPool: TVMetadataReaderPool,
-        sheets: inout [String: CueSheet]
+        _ song: Song, entries: [TVDirEntry], readerPool: TVMetadataReaderPool, sheets: inout [String: CueSheet]
     ) async -> Song? {
         guard let cuePath = song.cueSheetPath else { return nil }
         let sheet: CueSheet

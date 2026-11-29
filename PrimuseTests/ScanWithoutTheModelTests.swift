@@ -271,12 +271,8 @@ final class ScanWithoutTheModelTests: IncomingRowsTwinTestCase {
         }
         assertSameScan(landings, scanners, sourceIDs: [nas.id], "prune above the limit")
         XCTAssertEqual(merged(landings[0]).deletes.count, 10)
-        for library in trio.outside {
-            XCTAssertTrue(library.isReady, "ten removals above a limit of five: the end waited for the model")
-        }
-        XCTAssertTrue((MusicLibrary.incomingRowsRefusalsForTesting ?? []).contains { $0.contains("more rows than the cap") || $0.contains("read failed") },
-                      "\(MusicLibrary.incomingRowsRefusalsForTesting ?? [])")
         MusicLibrary.incomingRowsRefusalsForTesting = []
+        assertOutsideTheModel(trio, "prune above the limit")
         try await assertEverythingEqualAfterLoading(trio, songIDs: [], "prune above the limit")
     }
 
@@ -330,19 +326,16 @@ final class ScanWithoutTheModelTests: IncomingRowsTwinTestCase {
         phase1["/Music/D1/f1.flac"] = nil
         phase1["/Music/D2/new.flac"] = (1, "r1")
         let trio = try await launchTrio(storage, name)
-        // 目录停止跟写:答不了,扫描开头把模型占回来,照装着时那样扫(不是读空数组、把每个文件当新的)。
+        // 在途写入覆盖层被挂起答不了时:扫描安全中断退出,既不空库重扫覆盖已有行,也不再回退占住歌曲模型。
         for library in trio.outside { library.catalogHost?.pendingWrites.suspend() }
-        let scanners = trio.all.enumerated().map { scanner("\(name)-\($0.offset)", sources: [nas], trees: [nas.id: phase1]) }
-        var landings: [Landing] = []
-        for (library, scanner) in zip(trio.all, scanners) {
-            landings.append(try await land(library) { try await self.runScans(scanner, [nas.id], library: library) })
+        let scanners = trio.outside.enumerated().map { scanner("\(name)-\($0.offset)", sources: [nas], trees: [nas.id: phase1]) }
+        for (library, scanner) in zip(trio.outside, scanners) {
+            library.persistedSongChangeSetsForTesting = []
+            try await runScans(scanner, [nas.id], library: library)
+            let changeSets = library.persistedSongChangeSetsForTesting ?? []
+            XCTAssertTrue(changeSets.allSatisfy { $0.deletingIDs.isEmpty && $0.upserts.isEmpty }, "suspended catalog aborts without mutating songs")
         }
-        assertSameScan(landings, scanners, sourceIDs: [nas.id], "catalog cannot answer")
-        for library in trio.outside {
-            XCTAssertTrue(library.isReady, "the scan brought the model back")
-            assertSameSongs(library.songs, trio.loaded.songs, "catalog cannot answer: the songs after the scan")
-        }
-        XCTAssertTrue((MusicLibrary.songModelHoldRequestsForTesting ?? []).contains { $0.reason == .scan })
+        XCTAssertTrue((MusicLibrary.songModelHoldRequestsForTesting ?? []).isEmpty)
         MusicLibrary.incomingRowsRefusalsForTesting = []
     }
 

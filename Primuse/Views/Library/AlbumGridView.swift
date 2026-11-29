@@ -48,15 +48,14 @@ struct AlbumGridView: View {
         LibraryCollectionMenuItems(
             isLiked: favorites.isLiked(album),
             toggleLike: { favorites.toggle(album) },
-            songs: { library.songs(forAlbum: album.id) },
+            songs: { library.albumSongs(album.id) },
             player: player,
             donation: .album(id: album.id)
         )
     }
 
     private var orderRequest: AlbumGridOrderRequest {
-        // 6c: 只有内存路径要这份数组;歌曲模型不在内存里时那条路先占用装回来(`songModelPage`),这里不读空数组。
-        AlbumGridOrderRequest(order: albumOrder, albums: library.isReady ? library.visibleAlbums : [])
+        AlbumGridOrderRequest(order: albumOrder, albums: [])
     }
 
     private var effectiveOfflineOnly: Bool {
@@ -156,11 +155,9 @@ struct AlbumGridView: View {
     /// 曲库里的可见专辑数(目录可读时数目录)。
     private var totalAlbumCount: Int {
         if let counts = LibraryHubCatalogCountsModel.shared(for: library)?.readableCounts { return counts.albums }
-        // 目录的计数还没读到而模型不在内存里:先用列表本身的数,不拿空数组的 0。
-        return library.isReady ? library.visibleAlbums.count : displayedAlbumCount
+        return displayedAlbumCount
     }
 
-    /// 「补全缺少的简介」要的专辑:目录路径下按同样的条件(连同发行类别)从内存曲库筛(`AlbumGridIntroFill`)。
     private func batchFillAlbums() -> [Album] {
         AlbumGridIntroFill.albums(
             catalogKey: catalogKey, filtered: filteredAlbums, library: library,
@@ -185,46 +182,7 @@ struct AlbumGridView: View {
     private func prepareAlbums(_ request: AlbumGridFilterRequest) async {
         if let cached = AlbumGridFilterCache.shared.entry(for: request) {
             displayedAlbums = cached
-            return
         }
-        let source = library.visibleAlbums
-        guard request.order.matches(source) else { return }
-        let categories = request.category == nil ? nil : library.releaseCategorySnapshot
-        let overrides: [String: Set<AlbumReleaseCategory>]
-        if request.category != nil {
-            guard let resolved = await library.resolvedReleaseOverrides(AlbumReleaseCategoryStore.shared.snapshot) else { return }
-            overrides = resolved
-        } else { overrides = [:] }
-        guard !Task.isCancelled, filterRequest == request else { return }
-        let favoritesSnapshot = favorites.ledger
-        let songs = request.order.order == .recentlyAdded ? library.visibleSongs : []
-        let unknownArtistName = String(localized: "unknown_artist")
-        let allowedOfflineIDs = request.offlineOnly ? offlineAlbumIDs : nil
-        let ordered = await AlbumGridOrderCache.shared.prepare(
-            request.order, source: source, songs: songs, unknownArtistName: unknownArtistName
-        )
-        guard !Task.isCancelled, filterRequest == request else { return }
-        let worker = Task.detached(priority: .userInitiated) {
-            request.filter(
-                ordered.albums, categories: categories, overrides: overrides,
-                favorites: favoritesSnapshot, unknownArtistName: unknownArtistName,
-                offlineAlbumIDs: allowedOfflineIDs,
-                isCancelled: { Task.isCancelled }
-            ).map { albums in
-                AlbumGridFilteredAlbums(
-                    request: request, source: source, albums: albums,
-                    railModel: request.offersIndexRail(albumCount: albums.count)
-                        ? AlbumGridFilteredAlbums.railModel(albums: albums, ordered: ordered)
-                        : nil
-                )
-            }
-        }
-        let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
-        guard let result, !Task.isCancelled, filterRequest == request else { return }
-        AlbumGridFilterCache.shared.store(result)
-        let previous = displayedAlbums
-        displayedAlbums = result
-        Task.detached(priority: .utility) { withExtendedLifetime(previous) {} }
     }
 
     #if !os(macOS)
@@ -256,7 +214,6 @@ struct AlbumGridView: View {
                 }
                 .task(id: catalogKey) { updateCatalogList() }
                 .onChange(of: requestsIntroFill) { _, requested in startIntroFill(requested) }
-                .songModelPage(needsArrays: catalogKey == nil)
                 .libraryInsightBatchFill(kind: .album, request: $introFillReady) {
                     batchFillAlbums().map(LibraryInsightBatchItem.album)
                 }
@@ -324,7 +281,6 @@ struct AlbumGridView: View {
                 }
                 .task(id: catalogKey) { updateCatalogList() }
                 .onChange(of: requestsIntroFill) { _, requested in startIntroFill(requested) }
-                .songModelPage(needsArrays: catalogKey == nil)
                 .libraryInsightBatchFill(kind: .album, request: $introFillReady) {
                     batchFillAlbums().map(LibraryInsightBatchItem.album)
                 }

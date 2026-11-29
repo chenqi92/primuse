@@ -611,7 +611,7 @@ private struct PodcastEpisodeContextMenu: ViewModifier {
 /// 喜欢的本地节目单集(自己的文件标成播客)接在订阅单集后面:它们只记着点心先后,没有喜欢的时间。
 struct PodcastLikedEpisodeRows: View {
     let items: [PodcastLikedEpisodeItem]
-    var localSongs: [Song] = []
+    var localSongs: [Song] = [] // crash-pattern: allow library-array-property bounded liked local podcast episodes
     var limit: Int?
     /// 「我喜欢」页底下:每一集排得和上面的歌曲行一样(`LikedPodcastEpisodeSongRow`,#349)。
     var matchesSongRows = false
@@ -836,7 +836,7 @@ struct PodcastLikedEpisodesFooter: View {
 /// 节目名在日期前。没有单集详情页,整行点一下就放(正在放的这一集是暂停),放完接着放列表里后面几集。
 struct LikedLocalPodcastEpisodeRow: View {
     let song: Song
-    var continuing: [Song] = []
+    var continuing: [Song] = [] // crash-pattern: allow library-array-property bounded remaining liked local podcast episodes in row queue
     var showsDivider = false
     /// 「我喜欢」页底下排得和歌曲行一样(#349),见 `compactBody`。
     var matchesSongRows = false

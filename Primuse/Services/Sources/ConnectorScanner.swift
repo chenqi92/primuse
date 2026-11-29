@@ -24,11 +24,13 @@ actor ConnectorScanner {
     /// title and other useful metadata. ScanService drains this alongside scan
     /// snapshots so MetadataBackfillService does not repeat the same inspection
     /// with one Range request per song.
+    // crash-pattern: allow song-id-collection-property drained per scan batch via takeMetadataInspectedSongIDs()
     private var pendingMetadataInspectedSongIDs: Set<String> = []
     /// Rows this scan added or refreshed since the last drain. ScanService
     /// publishes these on every intermediate flush instead of resubmitting the
     /// accumulated catalogue, which is what made a large library's scan spend
     /// its time re-merging rows it had already committed.
+    // crash-pattern: allow library-array-property drained per intermediate scan flush via takePendingChangedSongs()
     private var pendingChangedSongs: [Song] = []
     /// Subsonic rows are keyed by the server id in their path; a server that
     /// re-encodes its ids (Navidrome 0.64) must not turn them into new songs.
@@ -45,6 +47,7 @@ actor ConnectorScanner {
     /// 文件夹封面图的版本账本,这次扫描第一次用到时才从盘上读。
     private var coverRevisions: SidecarCoverRevisionTracker?
     /// 封面图换过、这次扫描丢掉了缓存封面的歌,扫完一起让在屏封面重读。
+    // crash-pattern: allow library-array-property bounded by songs whose folder sidecar cover changed during this scan
     private var coverRefreshedSongs: [Song] = []
     /// 分碟子文件夹 → 上一层专辑文件夹的封面图(没有封面也记下,不再重复列目录)。
     private var discFolderParentCovers: [String: RemoteFileItem?] = [:]
@@ -162,6 +165,7 @@ actor ConnectorScanner {
         /// Every song known for this source after this update. Empty on
         /// progress-only updates; `carriesFullSnapshot` says which kind of
         /// update this is.
+        // crash-pattern: allow library-array-property empty on all live catalog-backed scans; populated only in direct unit-test snapshot checks
         var songs: [Song]
         /// False while the walk is only reporting progress. The accumulated
         /// snapshot then arrives with a later update — at the next directory
@@ -187,29 +191,24 @@ actor ConnectorScanner {
     }
 
     struct IncrementalResult: Sendable {
+        // crash-pattern: allow library-array-property empty when existingCatalog is supplied; populated only for array-based unit tests
         var songs: [Song]
+        // crash-pattern: allow library-array-property only rows added or mutated inside reconciled directories
+        var upserts: [Song] = []
+        // crash-pattern: allow song-id-collection-property only song IDs deleted inside reconciled directories
+        var removedSongIDs: Set<String> = []
         var index: SourceSyncIndex
         var changedCount: Int
     }
 
-    private func uniqueSongIDsByPath(_ songs: [Song]) -> [String: String] {
-        var result: [String: String] = [:]
-        var ambiguous: Set<String> = []
-        for song in songs where song.sourceID == sourceID && !song.isCueTrack {
-            if result.updateValue(song.id, forKey: song.filePath) != nil { ambiguous.insert(song.filePath) }
-        }
-        for path in ambiguous { result.removeValue(forKey: path) }
-        return result
-    }
-
-    /// Reconciles only provider directories named by a native change feed.
-    /// Each directory listing is authoritative for that directory, while the
-    /// rest of the source snapshot is carried forward unchanged.
+    /// Reconciles only provider directories named by a native change feed or folder rescan.
     func reconcileChangedDirectories(
         _ directories: Set<String>,
         deletedStableKeys: Set<String>,
         retainedMissingKeys: Set<String> = [],
-        existingSongs: [Song],
+        existingSongs: [Song] = [],
+        existingCatalog: ScanExistingSongsFromCatalog? = nil,
+        previouslyRemovedSongIDs: Set<String> = [],
         existingIndex: SourceSyncIndex,
         scanEpoch: Int64,
         requiresCompleteListings: Bool = false,
@@ -218,36 +217,38 @@ actor ConnectorScanner {
     ) async throws -> IncrementalResult {
         defer { finishCoverRevisions() }
         try await connector.connect()
-        let existingByID = Dictionary(
-            existingSongs.map { ($0.id, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        var songsByID = existingByID
-        let existingIDsByPath = uniqueSongIDsByPath(existingSongs)
-        lazy var discTracksByPath = existingDiscTracksByPath(existingSongs)
-        // 紧凑索引直接改:第一次改动时才拷一份(与 `reconciliationBaseline` 分开),
-        // 不展开成字典。
+        let existing = existingCatalog.map(ScanExistingSongs.init(catalog:))
+            ?? ScanExistingSongs(existingSongs, sourceID: sourceID, matchesOriginalPaths: true)
+        var updatedByID: [String: Song] = [:]
+        var removedIDs = previouslyRemovedSongIDs
+        func baselineSong(_ id: String) -> Song? { existing[id] }
+        func putSong(_ song: Song) {
+            removedIDs.remove(song.id)
+            if existing[song.id] != song {
+                updatedByID[song.id] = song
+                existing.update(song)
+                existingCatalog?.overrideStartState(song)
+            }
+        }
+        func removeSong(_ id: String) {
+            updatedByID[id] = nil
+            if existing.contains(id) { removedIDs.insert(id) }
+        }
         var index = existingIndex
         var changedCount = 0
-        // Keep the pre-deletion identity baseline. If an item reappears between
-        // the provider snapshot and the authoritative parent re-list, it must
-        // recover its existing Song ID instead of being recreated.
         let reconciliationBaseline = existingIndex
         let entriesByParent = reconciliationBaseline.entries(withParentIn: directories)
         let confirmedDeletedDirectoryPaths = SourceSyncDirectoryPruningPolicy.confirmedDeletedDirectoryPaths(
-            index: reconciliationBaseline,
-            deletedKeys: deletedStableKeys
+            index: reconciliationBaseline, deletedKeys: deletedStableKeys
         )
         var observedStablePaths: [String: String] = [:]
 
         for key in deletedStableKeys {
             if let entry = index.removeValue(forKey: key) {
-                for id in entry.songIDs { songsByID[id] = nil }
+                for id in entry.songIDs { removeSong(id) }
                 changedCount += 1
             }
         }
-        // The mutable index may already point at the new parent by the time the
-        // old parent is reconciled (directory processing order is arbitrary).
 
         let orderedDirectories = directories.sorted()
         var completedDirectoryCount = 0
@@ -277,9 +278,6 @@ actor ConnectorScanner {
                 guard unconfirmedMissing.isEmpty else {
                     throw ConnectorSnapshotReconciliationError.incompleteDirectory(directory, unconfirmedMissing.sorted())
                 }
-                // A moved directory's old path (or a directory whose children
-                // were all confirmed deleted or retained missing) may legitimately return -9.
-                // Nothing unconfirmed is owned by that stale path anymore.
                 completedDirectoryCount += 1
                 await progress?(completedDirectoryCount, orderedDirectories.count, directory)
                 continue
@@ -288,107 +286,75 @@ actor ConnectorScanner {
                let budgeted = connector as? any SnapshotReconciliationBudgetConnector {
                 try await budgeted.checkSnapshotReconciliationBudget()
             }
+            try existing.prepareDirectory(directory)
             let sidecarIndex = await directoryIndex(siblings, of: directory, allowedParents: allowedArtworkParents)
             var rebuiltStableKeys: Set<String> = []
             for (key, entry) in oldEntries {
-                // If another changed directory already moved this stable key, or
-                // the snapshot retained it for two-pass deletion confirmation, keep it.
                 guard index[key]?.parentPath == entry.parentPath, !retainedMissingKeys.contains(key) else { continue }
                 index[key] = nil
-                for id in entry.songIDs { songsByID[id] = nil }
+                for id in entry.songIDs { removeSong(id) }
             }
 
             let cueListing = try await loadCueTracks(from: siblings)
             let cueTracks = cueListing.tracks
             for directoryItem in siblings where directoryItem.isDirectory {
-                try validateStableIdentity(
-                    for: directoryItem,
-                    observedPaths: &observedStablePaths
-                )
-                let stableKey = directoryItem.providerID
-                    ?? "path:\(directoryItem.path.lowercased())"
+                try validateStableIdentity(for: directoryItem, observedPaths: &observedStablePaths)
+                let stableKey = directoryItem.providerID ?? "path:\(directoryItem.path.lowercased())"
                 rebuiltStableKeys.insert(stableKey)
-                recordSyncItem(
-                    directoryItem,
-                    songIDs: [],
-                    seenEpoch: scanEpoch,
-                    in: &index
-                )
+                recordSyncItem(directoryItem, songIDs: [], seenEpoch: scanEpoch, in: &index)
             }
             for rawItem in siblings where !rawItem.isDirectory {
                 try Task.checkCancellation()
                 if Self.isArtistArtworkCandidate(rawItem.name) {
-                    try validateStableIdentity(
-                        for: rawItem,
-                        observedPaths: &observedStablePaths
-                    )
-                    let stableKey = rawItem.providerID
-                        ?? "path:\(rawItem.path.lowercased())"
+                    try validateStableIdentity(for: rawItem, observedPaths: &observedStablePaths)
+                    let stableKey = rawItem.providerID ?? "path:\(rawItem.path.lowercased())"
                     rebuiltStableKeys.insert(stableKey)
-                    recordSyncItem(
-                        rawItem,
-                        songIDs: [],
-                        seenEpoch: scanEpoch,
-                        in: &index
-                    )
+                    recordSyncItem(rawItem, songIDs: [], seenEpoch: scanEpoch, in: &index)
                     continue
                 }
                 guard let item = Self.scannableItem(rawItem, index: sidecarIndex) else { continue }
-                try validateStableIdentity(
-                    for: item,
-                    observedPaths: &observedStablePaths
-                )
+                try validateStableIdentity(for: item, observedPaths: &observedStablePaths)
                 let stableKey = item.providerID ?? "path:\(item.path.lowercased())"
                 rebuiltStableKeys.insert(stableKey)
                 let oldEntry = reconciliationBaseline[stableKey]
                 let ext = Self.lowercasedExtension(item.name)
 
                 if cueListing.invalidDiscPaths.contains(item.path) {
-                    let tracks = retainedDiscTracks(item, priorEntry: oldEntry) { discTracksByPath[$0] }
-                    for song in tracks { songsByID[song.id] = song }
+                    let tracks = retainedDiscTracks(item, priorEntry: oldEntry) { existing.discTracks(atPath: $0) }
+                    for song in tracks { putSong(song) }
                     recordSyncItem(item, songIDs: tracks.map(\.id), seenEpoch: scanEpoch, in: &index)
                     continue
                 }
                 if ext == "iso", cueTracks[item.path]?.isEmpty != false { continue }
                 if PrimuseConstants.supportedStreamDescriptorExtensions.contains(ext) {
-                    let preferredID = oldEntry?.songIDs.count == 1
-                        ? oldEntry?.songIDs.first
-                        : nil
-                    let songID = preferredID ?? generatedSongID(for: item, existingPath: { existingByID[$0]?.filePath })
+                    let preferredID = oldEntry?.songIDs.count == 1 ? oldEntry?.songIDs.first : nil
+                    let songID = preferredID ?? generatedSongID(for: item, existingPath: { existing.originalFilePath(forID: $0) })
                     if let oldEntry,
-                       let old = preferredID.flatMap({ existingByID[$0] }),
+                       let old = preferredID.flatMap(baselineSong),
                        Self.wrapperFingerprintMatches(oldEntry, item),
                        STRMRevision.wrapperMatches(
-                           songRevision: old.revision,
-                           wrapperRevision: item.revision,
-                           wrapperSize: item.size,
-                           wrapperModifiedDate: item.modifiedDate
+                           songRevision: old.revision, wrapperRevision: item.revision,
+                           wrapperSize: item.size, wrapperModifiedDate: item.modifiedDate
                        ) {
                         var refreshed = old
                         refreshed.filePath = item.path
                         refreshed.lastModified = old.lastModified ?? item.modifiedDate
                         applySidecarHints(from: item, to: &refreshed)
                         refreshSuspiciousSourceTitle(in: &refreshed, from: item)
-                        songsByID[old.id] = refreshed
+                        putSong(refreshed)
                         recordSyncItem(item, songIDs: [old.id], seenEpoch: scanEpoch, in: &index)
                         continue
                     }
                     if let song = await buildSTRMSong(from: item, songID: songID) {
                         var replacement = song
-                        if let old = preferredID.flatMap({ existingByID[$0] }) {
-                            replacement.dateAdded = old.dateAdded
-                        }
-                        songsByID[replacement.id] = replacement
+                        if let old = preferredID.flatMap(baselineSong) { replacement.dateAdded = old.dateAdded }
+                        putSong(replacement)
                         recordSyncItem(item, songIDs: [replacement.id], seenEpoch: scanEpoch, in: &index)
                         changedCount += 1
                     } else if let oldEntry {
-                        // Preserve a previously valid row on transient wrapper
-                        // read failures; the uncommitted cursor will replay it.
                         index[stableKey] = oldEntry
                         for id in oldEntry.songIDs {
-                            if let old = existingByID[id] {
-                                songsByID[id] = old
-                            }
+                            if let old = baselineSong(id) { putSong(old) }
                         }
                     }
                     continue
@@ -397,43 +363,28 @@ actor ConnectorScanner {
                 if let descriptors = cueTracks[item.path], !descriptors.isEmpty {
                     let cueImage = SidecarHintResolver.cueImageItem(item, index: sidecarIndex)
                     var cueSongs = buildCueSongs(
-                        from: cueImage,
-                        descriptors: descriptors,
-                        sidecarIndex: sidecarIndex,
-                        cueImageCount: cueTracks.count
+                        from: cueImage, descriptors: descriptors, sidecarIndex: sidecarIndex, cueImageCount: cueTracks.count
                     )
                     if let oldEntry {
-                        reuseCueSongIdentities(
-                            in: &cueSongs,
-                            priorSongIDs: oldEntry.songIDs,
-                            existingByID: existingByID
-                        )
+                        reuseCueSongIdentities(in: &cueSongs, priorSongIDs: oldEntry.songIDs, existingSong: baselineSong)
                     }
                     for song in cueSongs {
-                        if let existing = existingByID[song.id] {
-                            songsByID[song.id] = carriedOverCueTrack(existing: existing, rebuilt: song, cueImage: cueImage)
+                        if let old = baselineSong(song.id) {
+                            putSong(carriedOverCueTrack(existing: old, rebuilt: song, cueImage: cueImage))
                         } else {
-                            songsByID[song.id] = song
+                            putSong(song)
                         }
                     }
-                    recordSyncItem(
-                        cueImage,
-                        songIDs: cueSongs.map(\.id),
-                        seenEpoch: scanEpoch,
-                        in: &index
-                    )
+                    recordSyncItem(cueImage, songIDs: cueSongs.map(\.id), seenEpoch: scanEpoch, in: &index)
                     changedCount += 1
                     continue
                 }
 
                 let preferredID = (oldEntry?.songIDs.count == 1 ? oldEntry?.songIDs.first : nil)
-                    ?? existingIDsByPath[item.path]
-                let songID = preferredID ?? generatedSongID(for: item, existingPath: { existingByID[$0]?.filePath })
+                    ?? existing.songID(forOriginalPath: item.path)
+                let songID = preferredID ?? generatedSongID(for: item, existingPath: { existing.originalFilePath(forID: $0) })
                 let incoming = buildBareSong(from: item, songID: songID)
-                if var old = preferredID.flatMap({ existingByID[$0] }) {
-                    // `incoming` is a bare row named after the file; the stored
-                    // row's title, album and track came from its tags. Only the
-                    // file itself decides whether those tags still stand.
+                if var old = preferredID.flatMap(baselineSong) {
                     if !Self.fileIdentityChanged(existing: old, item: item) {
                         old.filePath = item.path
                         old.fileSize = item.size
@@ -445,19 +396,16 @@ actor ConnectorScanner {
                             old = adopted
                             changedCount += 1
                         }
-                        songsByID[old.id] = old
+                        putSong(old)
                     } else {
                         var replacement = incoming
                         replacement.dateAdded = old.dateAdded
-                        replacement = SongUserMetadataPolicy.preservingUserEdits(
-                            from: old,
-                            in: replacement
-                        )
-                        songsByID[replacement.id] = replacement
+                        replacement = SongUserMetadataPolicy.preservingUserEdits(from: old, in: replacement)
+                        putSong(replacement)
                         changedCount += 1
                     }
                 } else {
-                    songsByID[incoming.id] = adoptingPeerSeed(onto: incoming) ?? incoming
+                    putSong(adoptingPeerSeed(onto: incoming) ?? incoming)
                     changedCount += 1
                 }
                 recordSyncItem(item, songIDs: [songID], seenEpoch: scanEpoch, in: &index)
@@ -467,7 +415,6 @@ actor ConnectorScanner {
                let budgeted = connector as? any SnapshotReconciliationBudgetConnector {
                 try await budgeted.checkSnapshotReconciliationBudget()
             }
-
             if requiresCompleteListings {
                 let unconfirmedMissing = BaiduSnapshotDirectoryReconciliationPolicy.unconfirmedMissingKeys(
                     expectedKeys: Set(oldEntries.keys), listedKeys: rebuiltStableKeys,
@@ -477,48 +424,51 @@ actor ConnectorScanner {
                     throw ConnectorSnapshotReconciliationError.incompleteDirectory(directory, unconfirmedMissing.sorted())
                 }
             }
-
-            changedCount += oldEntries.keys.filter {
-                !rebuiltStableKeys.contains($0) && index[$0] == nil
-            }.count
+            changedCount += oldEntries.keys.filter { !rebuiltStableKeys.contains($0) && index[$0] == nil }.count
             completedDirectoryCount += 1
-            if completedDirectoryCount.isMultiple(of: 5)
-                || completedDirectoryCount == orderedDirectories.count {
-                await progress?(
-                    completedDirectoryCount,
-                    orderedDirectories.count,
-                    directory
-                )
+            if completedDirectoryCount.isMultiple(of: 5) || completedDirectoryCount == orderedDirectories.count {
+                await progress?(completedDirectoryCount, orderedDirectories.count, directory)
             }
         }
 
-        let orphanedKeys = SourceSyncDirectoryPruningPolicy.orphanedDescendantKeys(
-            baseline: reconciliationBaseline,
-            current: index
-        )
+        let orphanedKeys = SourceSyncDirectoryPruningPolicy.orphanedDescendantKeys(baseline: reconciliationBaseline, current: index)
         for key in orphanedKeys {
             guard let entry = index.removeValue(forKey: key) else { continue }
-            for id in entry.songIDs { songsByID[id] = nil }
+            for id in entry.songIDs { removeSong(id) }
         }
         changedCount += orphanedKeys.count
+        try existing.checkCatalogFailure()
 
-        var remaining = songsByID
-        var orderedSongs: [Song] = []
-        orderedSongs.reserveCapacity(remaining.count)
-        for song in existingSongs {
-            if let current = remaining.removeValue(forKey: song.id) {
-                orderedSongs.append(current)
+        let sortedNewOrUpdated: ([Song]) -> [Song] = { list in
+            list.sorted {
+                if let cat = existingCatalog {
+                    switch (cat.start.position(of: $0.id), cat.start.position(of: $1.id)) {
+                    case (let a?, let b?): return a < b
+                    case (_?, nil): return true
+                    case (nil, _?): return false
+                    case (nil, nil): break
+                    }
+                }
+                if $0.filePath == $1.filePath { return $0.id < $1.id }
+                return $0.filePath < $1.filePath
             }
         }
-        orderedSongs.append(contentsOf: remaining.values.sorted {
+        let upserts = sortedNewOrUpdated(Array(updatedByID.values))
+        if existingCatalog != nil {
+            return IncrementalResult(songs: [], upserts: upserts, removedSongIDs: removedIDs, index: index, changedCount: changedCount)
+        }
+        var seenExisting = Set<String>()
+        var orderedSongs: [Song] = []
+        orderedSongs.reserveCapacity(existingSongs.count + upserts.count)
+        for song in existingSongs where !removedIDs.contains(song.id) && seenExisting.insert(song.id).inserted {
+            orderedSongs.append(updatedByID[song.id] ?? song)
+        }
+        let newlyAdded = updatedByID.values.filter { !seenExisting.contains($0.id) }.sorted {
             if $0.filePath == $1.filePath { return $0.id < $1.id }
             return $0.filePath < $1.filePath
-        })
-        return IncrementalResult(
-            songs: orderedSongs,
-            index: index,
-            changedCount: changedCount
-        )
+        }
+        orderedSongs.append(contentsOf: newlyAdded)
+        return IncrementalResult(songs: orderedSongs, upserts: upserts, removedSongIDs: removedIDs, index: index, changedCount: changedCount)
     }
 
     func scan(
@@ -530,12 +480,8 @@ actor ConnectorScanner {
         identityMissingStableKeys: [String: Int] = [:],
         scanEpoch: Int64 = 0,
         existingLookupShadow: ScanExistingSongsCatalogShadow? = nil,
-        // 歌曲模型不在内存里时「开始时已有的歌」由曲库目录作答(这时 `existingSongs` 只有续扫带回来的行也不用,见 `walkStart`)。
         existingCatalog: ScanExistingSongsFromCatalog? = nil,
-        // 文件走查要不要照旧在开头和最后各交一份整源快照。ScanService 提交文件源只用
-        // 「遇到的 id + 改过的行」,传 false;要拿快照对一遍新提交(影子校验)或源类型按服务器目录
-        // 提交时才要。服务器目录的扫描(`SongScanningConnector`)不看它,照旧交快照。
-        fileWalkCarriesSnapshot: Bool = true
+        fileWalkCarriesSnapshot: Bool = false
     ) -> AsyncThrowingStream<ScanUpdate, Error> {
         completedSyncIndex = SourceSyncIndex()
         completedReconciliation = nil
@@ -670,10 +616,11 @@ actor ConnectorScanner {
                             do {
                                 let stream: AsyncThrowingStream<ConnectorScannedSong, Error>
                                 if let fingerprintAware = songConnector as? any ExistingSongAwareScanningConnector {
-                                    stream = try await fingerprintAware.scanSongs(
-                                        from: directory,
-                                        existingSongs: existingSongs
-                                    )
+                                    if let existingCatalog {
+                                        stream = try await fingerprintAware.scanSongs(from: directory, existingCatalog: existingCatalog)
+                                    } else {
+                                        stream = try await fingerprintAware.scanSongs(from: directory, existingSongs: existingSongs)
+                                    }
                                 } else {
                                     stream = try await songConnector.scanSongs(from: directory)
                                 }

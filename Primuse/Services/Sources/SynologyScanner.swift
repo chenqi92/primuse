@@ -10,10 +10,11 @@ actor SynologyScanner {
     /// Song IDs whose metadata/title source was actually inspected by this
     /// scanner run. ScanService drains this set before publishing each batch
     /// so MetadataBackfillService does not issue the same remote Range reads.
+    // crash-pattern: allow song-id-collection-property drained per scan batch via takeMetadataInspectedSongIDs()
     private var pendingMetadataInspectedSongIDs: Set<String> = []
-    /// 这一轮扫过的目录各自的封面图(没有记 nil), 给分碟子文件夹继承上一层的用。
+    // crash-pattern: allow library-array-property drained per intermediate scan flush via takePendingChangedSongs()
+    private var pendingChangedSongs: [Song] = []
     private var folderCoversByDirectory: [String: String?] = [:]
-    /// 没变过的 .cue 和整轨 WAV 的 DTS 判定不再每轮重扫都下载。
     private let cueSheetCache: CueSheetScanCache
 
     init(api: SynologyAPI, sourceID: String) {
@@ -24,10 +25,13 @@ actor SynologyScanner {
 
     struct ScanUpdate: Sendable {
         var scannedCount: Int
+        var mutationCount: Int = 0
         var totalCount: Int
         var currentFile: String
+        // crash-pattern: allow library-array-property empty on all live catalog-backed scans; populated only in direct unit tests
         var songs: [Song]
         var resumeState: SourceScanResumeState? = nil
+        var fileWalkOutcome: ConnectorScanner.FileWalkOutcome? = nil
     }
 
     func takeMetadataInspectedSongIDs() -> Set<String> {
@@ -36,66 +40,76 @@ actor SynologyScanner {
         return ids
     }
 
+    func takePendingChangedSongs() -> [Song] {
+        let rows = pendingChangedSongs
+        pendingChangedSongs.removeAll(keepingCapacity: true)
+        return rows
+    }
+
+    private func recordChangedSong(_ song: Song, in existing: ScanExistingSongs, allSongs: inout ScanSongAccumulator, mutationCount: inout Int, pendingRootRepairs: inout Set<String>) {
+        let wasRepaired = pendingRootRepairs.remove(song.id) != nil
+        guard wasRepaired || existing[song.id] != song else { return }
+        if let idx = allSongs.index(ofID: song.id) {
+            allSongs[idx] = song
+        } else {
+            allSongs.append(song)
+        }
+        existing.update(song)
+        pendingChangedSongs.append(song)
+        mutationCount += 1
+    }
+
     func scan(
         directories: [String],
         existingSongs: [Song] = [],
         startingCount: Int = 0,
-        resumeState: SourceScanResumeState? = nil
+        resumeState: SourceScanResumeState? = nil,
+        existingCatalog: ScanExistingSongsFromCatalog? = nil
     ) -> AsyncThrowingStream<ScanUpdate, Error> {
         pendingMetadataInspectedSongIDs.removeAll(keepingCapacity: true)
+        pendingChangedSongs.removeAll(keepingCapacity: true)
         folderCoversByDirectory.removeAll()
-        // Every update contains the complete accumulated Song array. Match the
-        // bounded ConnectorScanner behavior introduced for large libraries:
-        // if persistence/UI is slower than the NAS walk, retain only the most
-        // recent snapshot instead of an unbounded chain of copy-on-write arrays.
         return AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let task = Task {
                 do {
-                    // Remove redundant child directories when a parent is already selected
                     let dirs = Self.deduplicateDirectories(directories)
-                    // Total count stays unknown until the authoritative walk
-                    // finishes. Avoiding a recursive count pass halves directory
-                    // API traffic for large NAS libraries.
                     let totalCount = 0
-                    let existingSongs = SourceFileMovePlan.repairingLegacyRootMoves(in: existingSongs, root: "/")
-                    var allSongs = existingSongs
-                    // path → allSongs 下标。existing 条目下标全程稳定(替换原地、新增追加到
-                    // 末尾), 用于 O(1) 比对/回填/替换, 避免 firstIndex 的 O(n²)。
-                    let existingByPath = Dictionary(
-                        existingSongs.enumerated()
-                            .filter { !$0.element.isCueTrack }
-                            .map { ($0.element.filePath, $0.offset) },
-                        uniquingKeysWith: { first, _ in first }
-                    )
-                    let existingByID = Dictionary(
-                        existingSongs.enumerated().map { ($0.element.id, $0.offset) },
-                        uniquingKeysWith: { first, _ in first }
-                    )
-                    let initialCount = max(existingSongs.count, startingCount)
+                    var pendingRootRepairs: Set<String> = []
+                    let existing: ScanExistingSongs
+                    var allSongs: ScanSongAccumulator
+                    if let existingCatalog {
+                        _ = SourceFileMovePlan.repairingLegacyRootMoves(in: existingCatalog.rootRepairInput(root: "/"), root: "/") {
+                            pendingRootRepairs.insert($0.id)
+                            existingCatalog.overrideStartState($0)
+                        }
+                        existing = ScanExistingSongs(catalog: existingCatalog)
+                        allSongs = ScanSongAccumulator(catalog: existing)
+                    } else {
+                        let repaired = SourceFileMovePlan.repairingLegacyRootMoves(in: existingSongs, root: "/") {
+                            pendingRootRepairs.insert($0.id)
+                        }
+                        existing = ScanExistingSongs(repaired, sourceID: sourceID, matchesOriginalPaths: true)
+                        allSongs = ScanSongAccumulator(repaired)
+                    }
+                    let carriesSnapshot = existingCatalog == nil
+                    let initialCount = max(existing.count, startingCount)
                     var count = initialCount
+                    var mutationCount = 0
                     let usableResumeState = resumeState?.isUsable == true ? resumeState : nil
                     var syncIndex = usableResumeState?.index ?? [:]
                     var encounteredSongIDs = usableResumeState?.encounteredSongIDs ?? []
                     var pendingSet: Set<String> = []
                     let initialPending = usableResumeState?.pendingDirectories ?? dirs
-                    var pendingDirectories = initialPending.filter {
-                        pendingSet.insert($0).inserted
-                    }
+                    var pendingDirectories = initialPending.filter { pendingSet.insert($0).inserted }
                     var visitedDirectories: Set<String> = []
                     var failedDirectories: [String] = []
                     var firstDirectoryError: Error?
 
                     continuation.yield(
                         ScanUpdate(
-                            scannedCount: count,
-                            totalCount: totalCount,
-                            currentFile: pendingDirectories.last ?? "",
-                            songs: allSongs,
-                            resumeState: SourceScanResumeState(
-                                pendingDirectories: pendingDirectories,
-                                encounteredSongIDs: encounteredSongIDs,
-                                index: syncIndex
-                            )
+                            scannedCount: count, mutationCount: mutationCount, totalCount: totalCount,
+                            currentFile: pendingDirectories.last ?? "", songs: carriesSnapshot ? allSongs.songs : [],
+                            resumeState: SourceScanResumeState(pendingDirectories: pendingDirectories, encounteredSongIDs: encounteredSongIDs, index: syncIndex)
                         )
                     )
 
@@ -105,91 +119,73 @@ actor SynologyScanner {
                         try Task.checkCancellation()
                         let inFlightResumeState = SourceScanResumeState(
                             pendingDirectories: pendingDirectories + [directory] + failedDirectories,
-                            encounteredSongIDs: encounteredSongIDs,
-                            index: syncIndex
+                            encounteredSongIDs: encounteredSongIDs, index: syncIndex
                         )
                         continuation.yield(
                             ScanUpdate(
-                                scannedCount: count,
-                                totalCount: totalCount,
-                                currentFile: directory,
-                                songs: allSongs,
-                                resumeState: inFlightResumeState
+                                scannedCount: count, mutationCount: mutationCount, totalCount: totalCount,
+                                currentFile: directory, songs: carriesSnapshot ? allSongs.songs : [], resumeState: inFlightResumeState
                             )
                         )
 
                         do {
                             let childDirectories = try await scanDirectory(
-                                path: directory,
-                                allSongs: &allSongs,
-                                count: &count,
-                                totalCount: totalCount,
-                                existingByPath: existingByPath,
-                                existingByID: existingByID,
-                                encounteredSongIDs: &encounteredSongIDs,
-                                syncIndex: &syncIndex,
-                                resumeState: inFlightResumeState,
-                                continuation: continuation
+                                path: directory, allSongs: &allSongs, count: &count, mutationCount: &mutationCount,
+                                totalCount: totalCount, existing: existing, pendingRootRepairs: &pendingRootRepairs,
+                                carriesSnapshot: carriesSnapshot, encounteredSongIDs: &encounteredSongIDs,
+                                syncIndex: &syncIndex, resumeState: inFlightResumeState, continuation: continuation
                             )
                             for child in childDirectories.sorted().reversed()
-                            where !visitedDirectories.contains(child)
-                                && !failedDirectories.contains(child)
-                                && pendingSet.insert(child).inserted {
+                            where !visitedDirectories.contains(child) && !failedDirectories.contains(child) && pendingSet.insert(child).inserted {
                                 pendingDirectories.append(child)
                             }
                             continuation.yield(
                                 ScanUpdate(
-                                    scannedCount: count,
-                                    totalCount: totalCount,
-                                    currentFile: "",
-                                    songs: allSongs,
-                                    resumeState: SourceScanResumeState(
-                                        pendingDirectories: pendingDirectories + failedDirectories,
-                                        encounteredSongIDs: encounteredSongIDs,
-                                        index: syncIndex
-                                    )
+                                    scannedCount: count, mutationCount: mutationCount, totalCount: totalCount,
+                                    currentFile: "", songs: carriesSnapshot ? allSongs.songs : [],
+                                    resumeState: SourceScanResumeState(pendingDirectories: pendingDirectories + failedDirectories, encounteredSongIDs: encounteredSongIDs, index: syncIndex)
                                 )
                             )
                         } catch is CancellationError {
                             throw CancellationError()
                         } catch {
                             if firstDirectoryError == nil { firstDirectoryError = error }
-                            if !failedDirectories.contains(directory) {
-                                failedDirectories.append(directory)
-                            }
+                            if !failedDirectories.contains(directory) { failedDirectories.append(directory) }
                             plog("⚠️ Failed to scan directory \(directory): \(error.localizedDescription)")
                             continuation.yield(
                                 ScanUpdate(
-                                    scannedCount: count,
-                                    totalCount: totalCount,
-                                    currentFile: directory,
-                                    songs: allSongs,
-                                    resumeState: SourceScanResumeState(
-                                        pendingDirectories: pendingDirectories + failedDirectories,
-                                        encounteredSongIDs: encounteredSongIDs,
-                                        index: syncIndex
-                                    )
+                                    scannedCount: count, mutationCount: mutationCount, totalCount: totalCount,
+                                    currentFile: directory, songs: carriesSnapshot ? allSongs.songs : [],
+                                    resumeState: SourceScanResumeState(pendingDirectories: pendingDirectories + failedDirectories, encounteredSongIDs: encounteredSongIDs, index: syncIndex)
                                 )
                             )
                         }
                     }
 
+                    for id in pendingRootRepairs where encounteredSongIDs.contains(id) {
+                        if let repaired = existing[id] {
+                            pendingChangedSongs.append(repaired)
+                            mutationCount += 1
+                        }
+                    }
+                    pendingRootRepairs.removeAll()
+
                     if firstDirectoryError == nil {
-                        allSongs.removeAll { encounteredSongIDs.contains($0.id) == false }
-                        count = allSongs.count
+                        try existing.compareTerminalDeletions(encountered: encounteredSongIDs)
+                        if carriesSnapshot {
+                            allSongs.removeAll { encounteredSongIDs.contains($0.id) == false }
+                            count = allSongs.count
+                        } else {
+                            count = allSongs.countIDs(in: encounteredSongIDs)
+                        }
                     }
 
                     continuation.yield(
                         ScanUpdate(
-                            scannedCount: count,
-                            totalCount: totalCount,
-                            currentFile: "",
-                            songs: allSongs,
-                            resumeState: SourceScanResumeState(
-                                pendingDirectories: failedDirectories,
-                                encounteredSongIDs: encounteredSongIDs,
-                                index: syncIndex
-                            )
+                            scannedCount: count, mutationCount: mutationCount, totalCount: totalCount,
+                            currentFile: "", songs: carriesSnapshot ? allSongs.songs : [],
+                            resumeState: SourceScanResumeState(pendingDirectories: failedDirectories, encounteredSongIDs: encounteredSongIDs, index: syncIndex),
+                            fileWalkOutcome: firstDirectoryError == nil ? .complete : .incomplete
                         )
                     )
                     if let firstDirectoryError {
@@ -201,30 +197,26 @@ actor SynologyScanner {
                     continuation.finish(throwing: error)
                 }
             }
-            continuation.onTermination = { @Sendable _ in
-                task.cancel()
-            }
+            continuation.onTermination = { @Sendable _ in task.cancel() }
         }
     }
 
     private func scanDirectory(
-        path: String, allSongs: inout [Song], count: inout Int,
-        totalCount: Int,
-        existingByPath: [String: Int],
-        existingByID: [String: Int],
-        encounteredSongIDs: inout Set<String>,
-        syncIndex: inout [String: SourceSyncIndexedItem],
-        resumeState: SourceScanResumeState,
+        path: String, allSongs: inout ScanSongAccumulator, count: inout Int, mutationCount: inout Int,
+        totalCount: Int, existing: ScanExistingSongs, pendingRootRepairs: inout Set<String>,
+        carriesSnapshot: Bool, encounteredSongIDs: inout Set<String>,
+        syncIndex: inout [String: SourceSyncIndexedItem], resumeState: SourceScanResumeState,
         continuation: AsyncThrowingStream<ScanUpdate, Error>.Continuation
     ) async throws -> [String] {
         try Task.checkCancellation()
         let items = try await api.listDirectory(path: path)
+        try existing.prepareDirectory(path)
 
         func physicalSongID(for path: String) -> String {
-            if let index = existingByPath[path] { return allSongs[index].id }
+            if let id = existing.songID(forOriginalPath: path) { return id }
             return PathSongIdentityPolicy.unoccupiedID(
                 generatedID: generateID(sourceID: sourceID, path: path), path: path,
-                existingPath: { id in existingByID[id].map { allSongs[$0].filePath } },
+                existingPath: { id in existing.originalFilePath(forID: id) },
                 collisionID: { self.generateID(sourceID: self.sourceID, path: "\(path):file-rename:\($0)") }
             )
         }
@@ -306,13 +298,13 @@ actor SynologyScanner {
                     let songID = physicalSongID(for: item.path)
                     encounteredSongIDs.insert(songID)
                     recordSyncItem(item, parentPath: path, songIDs: [songID], in: &syncIndex)
-                    scanStandaloneVideo(
+                    try scanStandaloneVideo(
                         item: item, ext: ext, songID: songID,
                         nameByLowercase: nameByLowercase,
                         languageTaggedLyrics: languageTaggedLyrics,
                         folderCoverPath: folderCoverPath,
-                        allSongs: &allSongs, count: &count, totalCount: totalCount,
-                        existingByPath: existingByPath,
+                        allSongs: &allSongs, count: &count, mutationCount: &mutationCount, totalCount: totalCount,
+                        existing: existing, pendingRootRepairs: &pendingRootRepairs, carriesSnapshot: carriesSnapshot,
                         resumeState: resumeState,
                         continuation: continuation
                     )
@@ -337,22 +329,18 @@ actor SynologyScanner {
                         pendingMetadataInspectedSongIDs.insert(song.id)
                         encounteredSongIDs.insert(song.id)
                         count += 1
-                        if let index = existingByID[song.id] {
-                            song.dateAdded = allSongs[index].dateAdded
-                            allSongs[index] = SongUserMetadataPolicy.preservingUserEdits(
-                                from: allSongs[index],
-                                in: song
-                            )
+                        if let old = existing[song.id] {
+                            try existing.checkCatalogFailure()
+                            song.dateAdded = old.dateAdded
+                            song = SongUserMetadataPolicy.preservingUserEdits(from: old, in: song)
                         } else {
-                            allSongs.append(song)
+                            try existing.checkCatalogFailure()
                         }
+                        recordChangedSong(song, in: existing, allSongs: &allSongs, mutationCount: &mutationCount, pendingRootRepairs: &pendingRootRepairs)
                     }
                     continuation.yield(ScanUpdate(
-                        scannedCount: count,
-                        totalCount: totalCount,
-                        currentFile: item.name,
-                        songs: allSongs,
-                        resumeState: resumeState
+                        scannedCount: count, mutationCount: mutationCount, totalCount: totalCount,
+                        currentFile: item.name, songs: carriesSnapshot ? allSongs.songs : [], resumeState: resumeState
                     ))
                     continue
                 }
@@ -403,81 +391,50 @@ actor SynologyScanner {
                     nameByLowercase: nameByLowercase
                 )
 
-                // 已知文件: size + mtime 都没变才跳过。变了(远端同名覆盖)就往下重新
-                // 解析并替换旧条目, 否则覆盖文件的新标签/封面/时长/大小永远刷不出来。
-                if let idx = existingByPath[item.path] {
-                    let existing = allSongs[idx]
-                    let sizeSame = existing.fileSize == item.size
+                let priorForPath = existing.songID(forOriginalPath: item.path).flatMap { existing[$0] }
+                try existing.checkCatalogFailure()
+                if var old = priorForPath {
+                    let sizeSame = old.fileSize == item.size
                     let mtimeSame: Bool
-                    if let a = existing.lastModified, let b = item.modifiedTime {
+                    if let a = old.lastModified, let b = item.modifiedTime {
                         mtimeSame = abs(a.timeIntervalSince1970 - b.timeIntervalSince1970) < 1
                     } else {
-                        // 任一侧缺 mtime 时退化为只比 size。
                         mtimeSame = true
                     }
-                    let contentSame: Bool
-                    if isSTRM {
-                        contentSame = STRMRevision.wrapperMatches(
-                            songRevision: existing.revision,
-                            wrapperRevision: nil,
-                            wrapperSize: item.size,
-                            wrapperModifiedDate: item.modifiedTime
-                        )
-                    } else {
-                        contentSame = sizeSame && mtimeSame
-                    }
+                    let contentSame = isSTRM
+                        ? STRMRevision.wrapperMatches(songRevision: old.revision, wrapperRevision: nil, wrapperSize: item.size, wrapperModifiedDate: item.modifiedTime)
+                        : (sizeSame && mtimeSame)
                     if contentSame {
-                        // 旧库迁移: existing 缺 mtime 而远端有 —— 廉价回填 mtime(不重新解析
-                        // 元数据 / 不下载 header)。否则这首歌永远 lastModified=nil, 跳过路径也
-                        // 走不到下方写入, 未来同名同大小覆盖永远检测不到。回填后随 addSongs
-                        // 落库, 下次扫描即可做 size+mtime 指纹比对。
-                        if existing.lastModified == nil, let remoteMtime = item.modifiedTime {
-                            allSongs[idx].lastModified = remoteMtime
+                        if old.lastModified == nil, let remoteMtime = item.modifiedTime { old.lastModified = remoteMtime }
+                        if !isSTRM, old.revision == nil {
+                            old.revision = SynologyFileRevisionPolicy.revision(size: item.size, modifiedDate: item.modifiedTime)
                         }
-                        if !isSTRM, allSongs[idx].revision == nil {
-                            allSongs[idx].revision = SynologyFileRevisionPolicy.revision(
-                                size: item.size,
-                                modifiedDate: item.modifiedTime
-                            )
-                        }
-                        if let coverRef, allSongs[idx].coverArtFileName != coverRef {
-                            allSongs[idx].coverArtFileName = coverRef
-                        }
-                        if let lyricsRef, allSongs[idx].lyricsFileName != lyricsRef {
-                            allSongs[idx].lyricsFileName = lyricsRef
-                        }
+                        if let coverRef, old.coverArtFileName != coverRef { old.coverArtFileName = coverRef }
+                        if let lyricsRef, old.lyricsFileName != lyricsRef { old.lyricsFileName = lyricsRef }
                         if let mvRef {
-                            allSongs[idx].mvPath = mvRef
-                        } else if Self.isSameNameMusicVideoSidecar(existing.referencedMusicVideoPath, baseName: baseName, in: parentDir) {
-                            allSongs[idx].mvPath = nil
+                            old.mvPath = mvRef
+                        } else if Self.isSameNameMusicVideoSidecar(old.referencedMusicVideoPath, baseName: baseName, in: parentDir) {
+                            old.mvPath = nil
                         }
-                        // Structured NAS filenames are authoritative even for
-                        // an unchanged legacy row. Reparse them without a
-                        // network read so an upgrade fixes the old full-name
-                        // title and can close its title-check migration.
                         if baseName.contains(" _ ") {
                             let parsedTitle = MediaMetadataTextRepair.fileNameTitle(from: item.name) ?? baseName
                             let parsedArtist = MediaMetadataTextRepair.fileNameArtist(from: item.name)
-                            if allSongs[idx].title == baseName || MediaMetadataTextRepair.isSuspicious(allSongs[idx].title) {
-                                allSongs[idx].title = parsedTitle
+                            if old.title == baseName || MediaMetadataTextRepair.isSuspicious(old.title) { old.title = parsedTitle }
+                            if old.artistName == nil || MediaMetadataTextRepair.isSuspicious(old.artistName) {
+                                old.artistName = parsedArtist
+                                old.sourceArtistNames = nil
                             }
-                            if allSongs[idx].artistName == nil || MediaMetadataTextRepair.isSuspicious(allSongs[idx].artistName) {
-                                allSongs[idx].artistName = parsedArtist
-                                allSongs[idx].sourceArtistNames = nil
-                            }
-                            pendingMetadataInspectedSongIDs.insert(allSongs[idx].id)
+                            pendingMetadataInspectedSongIDs.insert(old.id)
                         }
+                        recordChangedSong(old, in: existing, allSongs: &allSongs, mutationCount: &mutationCount, pendingRootRepairs: &pendingRootRepairs)
                         continue
                     }
                 }
 
                 count += 1
                 continuation.yield(ScanUpdate(
-                    scannedCount: count,
-                    totalCount: totalCount,
-                    currentFile: item.name,
-                    songs: allSongs,
-                    resumeState: resumeState
+                    scannedCount: count, mutationCount: mutationCount, totalCount: totalCount,
+                    currentFile: item.name, songs: carriesSnapshot ? allSongs.songs : [], resumeState: resumeState
                 ))
 
                 var song: Song
@@ -489,40 +446,25 @@ actor SynologyScanner {
                     song = buildBareSong(item: item, ext: ext)
                 }
                 song.id = songID
-
-                // Priority: sidecar path > embedded/cached > nil。原地覆盖这两个
-                // 字段即可, 不要用部分 init 重建 —— 那会把 lastModified/revision/
-                // replayGain/pinyin 等未列出的字段全部丢成 nil, 导致远端同名覆盖文件
-                // 重扫后检测不到变化(mtime/revision 两侧都 nil)而保留旧元数据。
                 if let coverRef { song.coverArtFileName = coverRef }
                 if let lyricsRef { song.lyricsFileName = lyricsRef }
                 if let mvRef {
                     song.mvPath = mvRef
-                } else if let idx = existingByPath[item.path],
-                          !Self.isSameNameMusicVideoSidecar(allSongs[idx].referencedMusicVideoPath, baseName: baseName, in: parentDir) {
-                    song.mvPath = allSongs[idx].referencedMusicVideoPath
+                } else if let old = priorForPath,
+                          !Self.isSameNameMusicVideoSidecar(old.referencedMusicVideoPath, baseName: baseName, in: parentDir) {
+                    song.mvPath = old.referencedMusicVideoPath
                 }
-                // 记录 mtime 供下次重扫指纹比对; 保留原 dateAdded 不因重扫刷新排序。
                 song.lastModified = item.modifiedTime
-                if let idx = existingByPath[item.path] {
-                    // 覆盖文件 id 基于路径不变, 原地替换旧条目; 保留原 dateAdded 不刷新排序。
-                    song.dateAdded = allSongs[idx].dateAdded
-                    allSongs[idx] = SongUserMetadataPolicy.preservingUserEdits(
-                        from: allSongs[idx],
-                        in: song
-                    )
-                } else {
-                    allSongs.append(song)
+                if let old = priorForPath {
+                    song.dateAdded = old.dateAdded
+                    song = SongUserMetadataPolicy.preservingUserEdits(from: old, in: song)
                 }
+                recordChangedSong(song, in: existing, allSongs: &allSongs, mutationCount: &mutationCount, pendingRootRepairs: &pendingRootRepairs)
 
-                // Yield with updated songs every 3 files
                 if count % 3 == 0 {
                     continuation.yield(ScanUpdate(
-                        scannedCount: count,
-                        totalCount: totalCount,
-                        currentFile: item.name,
-                        songs: allSongs,
-                        resumeState: resumeState
+                        scannedCount: count, mutationCount: mutationCount, totalCount: totalCount,
+                        currentFile: item.name, songs: carriesSnapshot ? allSongs.songs : [], resumeState: resumeState
                     ))
                 }
             }
@@ -833,11 +775,11 @@ actor SynologyScanner {
         nameByLowercase: [String: String],
         languageTaggedLyrics: LanguageTaggedLyricsIndex,
         folderCoverPath: String?,
-        allSongs: inout [Song], count: inout Int, totalCount: Int,
-        existingByPath: [String: Int],
+        allSongs: inout ScanSongAccumulator, count: inout Int, mutationCount: inout Int, totalCount: Int,
+        existing: ScanExistingSongs, pendingRootRepairs: inout Set<String>, carriesSnapshot: Bool,
         resumeState: SourceScanResumeState,
         continuation: AsyncThrowingStream<ScanUpdate, Error>.Continuation
-    ) {
+    ) throws {
         let baseName = (item.name as NSString).deletingPathExtension
         let parentDir = (item.path as NSString).deletingLastPathComponent
 
@@ -856,73 +798,45 @@ actor SynologyScanner {
         }
         if coverRef == nil { coverRef = folderCoverPath }
         let lyricsRef = Self.sameNameLyricsPath(
-            baseName: baseName,
-            in: parentDir,
-            nameByLowercase: nameByLowercase,
-            languageTagged: languageTaggedLyrics
+            baseName: baseName, in: parentDir, nameByLowercase: nameByLowercase, languageTagged: languageTaggedLyrics
         )
 
-        if let idx = existingByPath[item.path] {
-            let existing = allSongs[idx]
-            let sizeSame = existing.fileSize == item.size
-            let mtimeSame: Bool
-            if let a = existing.lastModified, let b = item.modifiedTime {
-                mtimeSame = abs(a.timeIntervalSince1970 - b.timeIntervalSince1970) < 1
-            } else {
-                mtimeSame = true
-            }
+        let priorForPath = existing.songID(forOriginalPath: item.path).flatMap { existing[$0] }
+        try existing.checkCatalogFailure()
+        if var old = priorForPath {
+            let sizeSame = old.fileSize == item.size
+            let mtimeSame = (old.lastModified != nil && item.modifiedTime != nil)
+                ? abs(old.lastModified!.timeIntervalSince1970 - item.modifiedTime!.timeIntervalSince1970) < 1
+                : true
             if sizeSame && mtimeSame {
-                if existing.lastModified == nil, let remoteMtime = item.modifiedTime {
-                    allSongs[idx].lastModified = remoteMtime
-                }
-                if let coverRef, allSongs[idx].coverArtFileName != coverRef {
-                    allSongs[idx].coverArtFileName = coverRef
-                }
-                if let lyricsRef, allSongs[idx].lyricsFileName != lyricsRef {
-                    allSongs[idx].lyricsFileName = lyricsRef
-                }
+                if old.lastModified == nil, let remoteMtime = item.modifiedTime { old.lastModified = remoteMtime }
+                if let coverRef, old.coverArtFileName != coverRef { old.coverArtFileName = coverRef }
+                if let lyricsRef, old.lyricsFileName != lyricsRef { old.lyricsFileName = lyricsRef }
+                recordChangedSong(old, in: existing, allSongs: &allSongs, mutationCount: &mutationCount, pendingRootRepairs: &pendingRootRepairs)
                 return
             }
         }
 
         count += 1
         continuation.yield(ScanUpdate(
-            scannedCount: count,
-            totalCount: totalCount,
-            currentFile: item.name,
-            songs: allSongs,
-            resumeState: resumeState
+            scannedCount: count, mutationCount: mutationCount, totalCount: totalCount,
+            currentFile: item.name, songs: carriesSnapshot ? allSongs.songs : [], resumeState: resumeState
         ))
 
         let parsedTitle = MediaMetadataTextRepair.fileNameTitle(from: item.name) ?? baseName
         let parsedArtist = MediaMetadataTextRepair.fileNameArtist(from: item.name)
         var song = Song(
-            id: songID,
-            title: parsedTitle,
-            artistName: parsedArtist,
-            duration: 0,
-            fileFormat: AudioFormat.from(fileExtension: ext) ?? .mp4,
-            filePath: item.path,
-            sourceID: sourceID,
-            fileSize: item.size,
-            lastModified: item.modifiedTime,
-            coverArtFileName: coverRef,
-            lyricsFileName: lyricsRef,
-            mvPath: item.path,
-            revision: SynologyFileRevisionPolicy.revision(
-                size: item.size,
-                modifiedDate: item.modifiedTime
-            )
+            id: songID, title: parsedTitle, artistName: parsedArtist, duration: 0,
+            fileFormat: AudioFormat.from(fileExtension: ext) ?? .mp4, filePath: item.path,
+            sourceID: sourceID, fileSize: item.size, lastModified: item.modifiedTime,
+            coverArtFileName: coverRef, lyricsFileName: lyricsRef, mvPath: item.path,
+            revision: SynologyFileRevisionPolicy.revision(size: item.size, modifiedDate: item.modifiedTime)
         )
-        if let idx = existingByPath[item.path] {
-            song.dateAdded = allSongs[idx].dateAdded
-            allSongs[idx] = SongUserMetadataPolicy.preservingUserEdits(
-                from: allSongs[idx],
-                in: song
-            )
-        } else {
-            allSongs.append(song)
+        if let old = priorForPath {
+            song.dateAdded = old.dateAdded
+            song = SongUserMetadataPolicy.preservingUserEdits(from: old, in: song)
         }
+        recordChangedSong(song, in: existing, allSongs: &allSongs, mutationCount: &mutationCount, pendingRootRepairs: &pendingRootRepairs)
         pendingMetadataInspectedSongIDs.insert(song.id)
     }
 

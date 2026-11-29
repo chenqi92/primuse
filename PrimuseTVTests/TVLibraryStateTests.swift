@@ -1529,15 +1529,15 @@ final class TVLibraryStateTests: XCTestCase {
         ))
         let failing = MusicLibrary(
             storageDirectory: fixture.directory, preferExternalSnapshot: true,
-            songStoreSnapshotWriter: { _, _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+            catalogSnapshotWriter: { _, _, _ in throw CocoaError(.fileWriteOutOfSpace) }
         )
         if case .success = await failing.persistNowAndWait() { XCTFail("Failed SQLite import must not acknowledge persistence") }
-        let database = try IncrementalSongStore(path: fixture.directory.appendingPathComponent("library-songs.sqlite").path)
-        XCTAssertEqual(Set(try database.loadSongs().map(\.id)), ["old"])
+        let database = try LibraryCatalog(path: fixture.directory.appendingPathComponent("library-catalog.sqlite").path)
+        XCTAssertEqual(try database.readingOneVersion { try $0.songIDSet(.everything) }.value, ["old"])
         XCTAssertTrue(try LibrarySnapshotSync.recoverTVSnapshot(directory: fixture.directory))
         let recovered = MusicLibrary(storageDirectory: fixture.directory, preferExternalSnapshot: true)
         _ = await recovered.persistNowAndWait()
-        XCTAssertEqual(Set(try database.loadSongs().map(\.id)), ["incoming"])
+        XCTAssertEqual(try database.readingOneVersion { try $0.songIDSet(.everything) }.value, ["incoming"])
         XCTAssertFalse(try LibrarySnapshotSync.recoverTVSnapshot(directory: fixture.directory))
     }
 

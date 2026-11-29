@@ -5,7 +5,7 @@ struct AlbumMetadataGroup: Identifiable {
     let id: String
     let title: String
     let artist: String?
-    let songs: [Song]
+    let songs: [Song] // crash-pattern: allow library-array-property bounded songs of one album group in AlbumMetadataView
 
     static func groups(for songs: [Song]) -> [Self] {
         var seen = Set<String>()
@@ -48,7 +48,7 @@ struct AlbumMetadataGroup: Identifiable {
 }
 
 struct AlbumMetadataView: View {
-    let songs: [Song]
+    let songs: [Song] // crash-pattern: allow library-array-property bounded selected or folder songs in AlbumMetadataView
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {

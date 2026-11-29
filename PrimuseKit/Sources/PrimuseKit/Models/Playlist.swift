@@ -21,6 +21,7 @@ public struct Playlist: Codable, Identifiable, Hashable, Sendable {
     /// 置顶的歌(#412),最近置顶的在最前。存的是本机的歌曲 id,不改成员先后;
     /// 任何排序下这些歌都排在最上面,见 `PlaylistPinnedSongsPolicy`。
     /// 旧快照和旧版本推来的记录没有这一项,按没有置顶处理。
+    // crash-pattern: allow song-id-collection-property explicit user-pinned song IDs at the top of a single playlist
     public var pinnedSongIDs: [String]
 
     public var allowsManualSongMembership: Bool {

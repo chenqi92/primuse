@@ -6,7 +6,7 @@ import PrimuseKit
 /// macOS 侧沿用原先「歌曲页 → 加入歌单…」那张表单的视觉，iOS 侧是等价的
 /// List 版；两端都是「先选目标、再确认」，避免误触一下就把几百首歌灌进去。
 struct BatchAddToPlaylistSheet: View {
-    let songs: [Song]
+    let songs: [Song] // crash-pattern: allow library-array-property bounded user-selected batch of songs to append to a playlist
     /// 加入成功后回调，供调用方顺势退出选择模式。
     var onFinish: () -> Void = {}
 

@@ -287,7 +287,7 @@ struct SourceFolderOperations {
 
     /// 删除前给用户看的影响。
     func deletionImpact(folder path: String, in source: MusicSource) -> SourceFolderDeletionImpact {
-        let songs = songs(under: path, in: source)
+        let songs = catalogSongs(under: path, in: source)
         let ids = Set(songs.map(\.id))
         let offline = songs.filter {
             sourceManager.offlineAudioSnapshotEntry(for: $0).state == .pinned
@@ -305,11 +305,22 @@ struct SourceFolderOperations {
         )
     }
 
-    private func songs(under path: String, in source: MusicSource) -> [Song] {
-        library.songs.filter {
-            $0.sourceID == source.id
-                && SourceFolderRelocationPolicy.relocatedPath($0.filePath, from: path, to: path) != nil
+    func catalogSongs(under path: String, in source: MusicSource) -> [Song] {
+        library.catalogHost?.flushAuthoritativeWritesSync()
+        guard let catalog = library.catalogHost?.mirror.caughtUpCatalog else { return [] }
+        var matched: [Song] = []
+        try? catalog.forEachSong(.everything) { _, song in
+            if song.sourceID == source.id,
+               SourceFolderRelocationPolicy.relocatedPath(song.filePath, from: path, to: path) != nil {
+                matched.append(library.storedSong(id: song.id) ?? song)
+            }
+            return true
         }
+        return matched
+    }
+
+    private func songs(under path: String, in source: MusicSource) -> [Song] {
+        catalogSongs(under: path, in: source)
     }
 }
 
@@ -336,17 +347,12 @@ extension AudioPlayerService {
     }
 }
 
-/// 文件页上目录的改名、移动、删除要整库数组(找这个目录里的歌、改它们的路径、从曲库移除):模型不在内存里时占着模型
-/// 做完(装回来再做,做完放手);装不回来时不做,报一句「曲库准备中」,不在空数组上改名或删除(21c,U12)。
 @MainActor
 enum SourceFolderActionHold {
     static func run<T>(_ library: MusicLibrary, _ body: () async throws -> T) async throws -> T {
-        if library.isReady { return try await body() }
-        let held: Result<T, Error>? = await SongModelArrayRead.holding(library) {
-            do { return .success(try await body()) } catch { return .failure(error) }
-        }
-        guard let held else { throw SourceFolderActionHoldError.libraryNotReady }
-        return try held.get()
+        library.catalogHost?.flushAuthoritativeWritesSync()
+        guard library.isUsable else { throw SourceFolderActionHoldError.libraryNotReady }
+        return try await body()
     }
 }
 
@@ -420,8 +426,6 @@ struct SourceFolderActionsModifier: ViewModifier {
                 Text("source_folder_rename_message")
             }
             .sheet(item: $deleteTarget) { folder in
-                // 删掉哪些歌、动到几张歌单要整库数组才答得全(21c):模型不在内存里时这张确认页自己占用、装回来再算、再画;
-                // 删除本身也占着模型做完(文件页不再整页占用,U12)。
                 SourceFolderDeleteSheet(
                     source: source,
                     folder: folder,
@@ -435,7 +439,6 @@ struct SourceFolderActionsModifier: ViewModifier {
                         onFinished(String(format: String(localized: "source_file_deleted_format"), folder.title))
                     }
                 )
-                .songModelPage(needsArrays: true, keepsInputOnRelease: true)
             }
             .sheet(item: $moveTarget) { folder in
                 SourceFolderPickerSheet(

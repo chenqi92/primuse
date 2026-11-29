@@ -551,23 +551,25 @@ extension AudioPlayerService {
             guard !Task.isCancelled, queueRequestToken == requestToken, castingCommandGeneration == commandGeneration,
                   playbackAdvancePolicy.generation == advanceGeneration else { return false }
         }
-        // 目录答不了、手里也没有启动时从旧库读到的行,歌曲模型又不在内存里:先把它占住(等它装回来)再查内存,
-        // 不把「查不到」当成「这张队列一首都放不了」。占到这次恢复做完。
-        var modelHold: MusicLibrary.SongModelHold?
-        defer { modelHold?.end() }
-        if catalogRows == nil, savedRows == nil, !library.isReady {
-            modelHold = await library.holdSongModel(.playbackContinuation)
-            guard !Task.isCancelled, queueRequestToken == requestToken, castingCommandGeneration == commandGeneration,
-                  playbackAdvancePolicy.generation == advanceGeneration else { return false }
+        let diskRows: [String: Song]?
+        if let catalogRows {
+            diskRows = catalogRows
+        } else if let savedRows {
+            diskRows = savedRows
+        } else {
+            diskRows = Dictionary(
+                restored.snapshot.queueSongIDs.compactMap { id -> (String, Song)? in
+                    guard let song = library.storedSong(id: id), song.isPlayable else { return nil }
+                    return (id, song)
+                },
+                uniquingKeysWith: { first, _ in first }
+            )
         }
-        let lookup = library.isReady && catalogRows == nil ? library.historySongLookup() : nil
-        let diskRows = catalogRows ?? savedRows
         let disabledSourceIDs = library.disabledPlaybackSourceIDs
         let prepared = await Task.detached(priority: .userInitiated) { () -> (PlaybackSessionRestorationPlan, [Song], QueueContinuation?)? in
             var snapshot = restored.snapshot
             let byID = Dictionary(snapshot.queueSongIDs.compactMap { id -> (String, Song)? in
-                let resolved = lookup == nil ? diskRows?[id] : lookup?.song(id: id)
-                guard let song = resolved, song.isPlayable else { return nil }
+                guard let song = diskRows?[id], song.isPlayable else { return nil }
                 return (id, song)
             }, uniquingKeysWith: { first, _ in first })
             let canStart: (Int) -> Bool = { index in
@@ -622,6 +624,7 @@ extension AudioPlayerService {
 /// "Stop at the end of the book": the book's items in the queue, and the one
 /// that ends it.
 struct SpokenWordBookSleepLock: Equatable {
+    // crash-pattern: allow song-id-collection-property chapter track IDs of the single audiobook armed for end-of-book sleep
     let songIDs: Set<String>
     let lastSongID: String
 }

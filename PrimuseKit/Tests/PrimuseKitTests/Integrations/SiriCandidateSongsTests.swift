@@ -139,14 +139,14 @@ struct SiriCandidateSongsTests {
             let spokenCandidates = try SiriMediaSearchResolver.candidateSongs(query: query) { body in
                 for song in spoken { try body(song) }
             }
-            let preferring = SiriMediaSearchResolver.resolvePreferringMusic(query: query, musicSongs: songs, spokenWordSongs: spoken)
+            let preferring = SiriMediaSearchResolver.resolvePreferringMusic(query: query, musicCandidates: songs, spokenWordCandidates: spoken)
             let preferringNarrowed = SiriMediaSearchResolver.resolvePreferringMusic(
-                query: query, musicSongs: candidates, spokenWordSongs: spokenCandidates
+                query: query, musicCandidates: candidates, spokenWordCandidates: spokenCandidates
             )
             #expect(Self.summary(preferring) == Self.summary(preferringNarrowed), "step \(step) \(query)")
-            let untyped = SiriUntypedRequestResolver.resolve(query: query, songs: songs, radioItems: [], spokenWordSongs: spoken)
+            let untyped = SiriUntypedRequestResolver.resolve(query: query, songs: songs, radioItems: [], spokenWordCandidates: spoken)
             let untypedNarrowed = SiriUntypedRequestResolver.resolve(
-                query: query, songs: candidates, radioItems: [], spokenWordSongs: spokenCandidates
+                query: query, songs: candidates, radioItems: [], spokenWordCandidates: spokenCandidates
             )
             #expect(Self.summary(untyped) == Self.summary(untypedNarrowed), "step \(step) \(query)")
         }

@@ -1,0 +1,243 @@
+import Foundation
+import PrimuseKit
+
+extension MetadataBackfillService {
+    /// 目录流式遍历快照:叠上还在路上的按 id 写入(含改名与新增)以及本机移除排除项,在主线程或后台执行器上均可安全遍历。
+    struct CatalogSongStreamSnapshot: Sendable {
+        let catalog: LibraryCatalog
+        let pending: [String: LibrarySongOverlay.Lookup]
+        let admits: @Sendable (Song) -> Bool
+
+        func forEachSong(
+            scope: LibrarySongScope = .everything,
+            _ visit: (Song) -> Bool
+        ) throws {
+            let renamedTargetByOldID = Self.renamedTargets(from: pending)
+            let scopedSourceID = Self.singleSourceID(of: scope)
+            var seenPending = Set<String>()
+            var stopped = false
+            try catalog.forEachSong(scope) { _, song in
+                let current: Song
+                switch pending[song.id] {
+                case .deleted?:
+                    seenPending.insert(song.id)
+                    guard let newID = renamedTargetByOldID[song.id] else { return true }
+                    seenPending.insert(newID)
+                    var moved = song
+                    moved.id = newID
+                    current = moved
+                case .present(let updated)?:
+                    seenPending.insert(song.id)
+                    current = updated
+                case .renamed?:
+                    seenPending.insert(song.id)
+                    current = song
+                case .unknown?, nil:
+                    current = song
+                }
+                if let scopedSourceID, current.sourceID != scopedSourceID { return true }
+                guard admits(current) else { return true }
+                let keepGoing = visit(current)
+                if !keepGoing { stopped = true }
+                return keepGoing
+            }
+            guard !stopped, !pending.isEmpty else { return }
+            for id in pending.keys.sorted() where !seenPending.contains(id) {
+                guard case .present(let added)? = pending[id] else { continue }
+                if let scopedSourceID, added.sourceID != scopedSourceID { continue }
+                guard admits(added) else { continue }
+                if !visit(added) { return }
+            }
+        }
+
+        func forEachSongWithMaintenance(
+            scope: LibrarySongScope = .everything,
+            store: MetadataBackfillMaintenanceStore,
+            _ visit: (Song, LibraryCatalogMaintenanceRow) -> Bool
+        ) throws {
+            let renamedTargetByOldID = Self.renamedTargets(from: pending)
+            let scopedSourceID = Self.singleSourceID(of: scope)
+            var seenPending = Set<String>()
+            var stopped = false
+            try catalog.forEachSongMaintenance(scope) { _, song, row in
+                let current: Song
+                switch pending[song.id] {
+                case .deleted?:
+                    seenPending.insert(song.id)
+                    guard let newID = renamedTargetByOldID[song.id] else { return true }
+                    seenPending.insert(newID)
+                    var moved = song
+                    moved.id = newID
+                    current = moved
+                case .present(let updated)?:
+                    seenPending.insert(song.id)
+                    current = updated
+                case .renamed?:
+                    seenPending.insert(song.id)
+                    current = song
+                case .unknown?, nil:
+                    current = song
+                }
+                if let scopedSourceID, current.sourceID != scopedSourceID { return true }
+                guard admits(current) else { return true }
+                let keepGoing = visit(current, store.overlaid(row, for: current.id))
+                if !keepGoing { stopped = true }
+                return keepGoing
+            }
+            guard !stopped, !pending.isEmpty else { return }
+            for id in pending.keys.sorted() where !seenPending.contains(id) {
+                guard case .present(let added)? = pending[id] else { continue }
+                if let scopedSourceID, added.sourceID != scopedSourceID { continue }
+                guard admits(added) else { continue }
+                if !visit(added, store.row(id)) { return }
+            }
+        }
+
+        func matchingSongIDs(
+            scope: LibrarySongScope = .everything,
+            among candidates: Set<String>? = nil,
+            where predicate: (Song) -> Bool
+        ) -> Set<String> {
+            if let candidates, candidates.isEmpty { return [] }
+            var matched = Set<String>()
+            try? forEachSong(scope: scope) { song in
+                if let candidates, !candidates.contains(song.id) { return true }
+                if predicate(song) { matched.insert(song.id) }
+                return true
+            }
+            return matched
+        }
+
+        static func renamedTargets(from pending: [String: LibrarySongOverlay.Lookup]) -> [String: String] {
+            guard !pending.isEmpty else { return [:] }
+            var targets: [String: String] = [:]
+            for (newID, state) in pending {
+                if case .renamed(let oldID) = state {
+                    targets[oldID] = newID
+                }
+            }
+            return targets
+        }
+
+        private static func singleSourceID(of scope: LibrarySongScope) -> String? {
+            guard let sourceID = scope.sourceID, scope.kinds == nil, scope.includesDisabledSources else { return nil }
+            return sourceID
+        }
+    }
+
+    func makeCatalogSongStream(extraSourceIDs: Set<String> = []) -> CatalogSongStreamSnapshot? {
+        guard library.isUsable,
+              let host = library.catalogHost,
+              host.revisions.isReadable,
+              host.pendingWrites.answersLikeMemory,
+              let catalog = host.mirror.readableCatalog else { return nil }
+        let pending = host.pendingWrites.pendingLookups()
+        let exclusions = library.deviceLocalExcludedSongIdentities
+        let knownSources = backfillableSourceIDs()
+            .union(manuallyReadableSourceIDs())
+            .union(extraSourceIDs)
+            .union(pending.values.compactMap { state -> String? in
+                guard case .present(let song) = state else { return nil }
+                return song.sourceID
+            })
+        let prefixes: [String: String] = exclusions.isEmpty ? [:] : Dictionary(
+            knownSources.compactMap { id in library.sourceIdentityResolver?(id).map { (id, $0) } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return CatalogSongStreamSnapshot(catalog: catalog, pending: pending) { song in
+            exclusions.isEmpty || LibrarySongAdmissionPolicy.verdict(
+                for: song, prefix: prefixes[song.sourceID], tombstones: [], deviceExclusions: exclusions
+            ) != .blockedByDeviceExclusion
+        }
+    }
+
+    /// 流式查找并按批替换需要迁移修正的行,返回被替换行的 ID 集合。
+    @discardableResult
+    func replaceMatchingSongsInCatalog(
+        using stream: CatalogSongStreamSnapshot,
+        batchSize: Int = 500,
+        transform: (Song) -> Song?
+    ) -> Set<String> {
+        var changedIDs = Set<String>()
+        var batch: [Song] = []
+        try? stream.forEachSong { song in
+            guard let updated = transform(song) else { return true }
+            changedIDs.insert(song.id)
+            batch.append(updated)
+            if batch.count >= batchSize {
+                library.replaceSongs(batch)
+                batch.removeAll(keepingCapacity: true)
+            }
+            return true
+        }
+        if !batch.isEmpty {
+            library.replaceSongs(batch)
+        }
+        return changedIDs
+    }
+
+    /// 单源在目录与在途写入中的歌曲 ID 集合(含停用源)。
+    func catalogSongIDsSync(forSource sourceID: String) -> Set<String> {
+        guard let host = library.catalogHost,
+              host.revisions.isReadable,
+              let catalog = host.mirror.readableCatalog else { return [] }
+        var ids = (try? catalog.songIDSet(.source(sourceID))) ?? []
+        let pending = host.pendingWrites.pendingLookups()
+        if !pending.isEmpty {
+            let renamed = CatalogSongStreamSnapshot.renamedTargets(from: pending)
+            for (id, state) in pending {
+                switch state {
+                case .deleted:
+                    if ids.remove(id) != nil, let newID = renamed[id] {
+                        ids.insert(newID)
+                    }
+                case .present(let song):
+                    if song.sourceID == sourceID {
+                        ids.insert(id)
+                    } else {
+                        ids.remove(id)
+                    }
+                case .renamed, .unknown:
+                    break
+                }
+            }
+        }
+        return ids
+    }
+
+    /// 多个源(含停用的)在曲库目录与在途写入里的歌曲 ID,主线程外读一列;目录读不了时 nil。
+    static func catalogSongIDs(ofSources sourceIDs: Set<String>, library: MusicLibrary) async -> Set<String>? {
+        guard let host = library.catalogHost, host.revisions.isReadable else { return nil }
+        let pending = host.pendingWrites.pendingLookups()
+        do {
+            var ids = try await host.reader.read { catalog in
+                try sourceIDs.reduce(into: Set<String>()) { result, sourceID in
+                    result.formUnion(try catalog.songIDSet(.source(sourceID)))
+                }
+            }
+            if !pending.isEmpty {
+                let renamed = CatalogSongStreamSnapshot.renamedTargets(from: pending)
+                for (id, state) in pending {
+                    switch state {
+                    case .deleted:
+                        if ids.remove(id) != nil, let newID = renamed[id] {
+                            ids.insert(newID)
+                        }
+                    case .present(let song):
+                        if sourceIDs.contains(song.sourceID) {
+                            ids.insert(id)
+                        } else {
+                            ids.remove(id)
+                        }
+                    case .renamed, .unknown:
+                        break
+                    }
+                }
+            }
+            return ids
+        } catch {
+            plog("📥 Backfill: removed-source ids could not be read from the catalog (\(error))")
+            return nil
+        }
+    }
+}

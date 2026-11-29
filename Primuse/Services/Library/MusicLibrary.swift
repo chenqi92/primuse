@@ -4123,6 +4123,7 @@ final class MusicLibrary {
         songStoreSnapshotWriter: @escaping @Sendable (IncrementalSongStore, [Song], String?) throws -> Int64 = {
             try $0.replaceAll(with: $1, snapshotImportID: $2)
         },
+        catalogSnapshotWriter: (@Sendable (LibraryCatalog, [Song], String?) throws -> Void)? = nil,
         /// 同步路径的身份前缀输入(sourceID → cloudAccountID)。
         /// 传 nil 时沿用旧行为, 回落到 `sourceIdentityResolver`。
         sourceIdentityPrefixes: [String: String]? = nil,
@@ -4194,6 +4195,7 @@ final class MusicLibrary {
         encoder.dateEncodingStrategy = .iso8601
         decoder.dateDecodingStrategy = .iso8601
         self.songStoreSnapshotWriter = songStoreSnapshotWriter
+        self.catalogSnapshotWriter = catalogSnapshotWriter
         catalogHost?.link.owner = self
 
         if !startsPreparing || preparedStartup != nil {
@@ -4415,6 +4417,7 @@ final class MusicLibrary {
     @ObservationIgnored private var songStoreSnapshotWriter: @Sendable (IncrementalSongStore, [Song], String?) throws -> Int64 = {
         try $0.replaceAll(with: $1, snapshotImportID: $2)
     }
+    @ObservationIgnored private var catalogSnapshotWriter: (@Sendable (LibraryCatalog, [Song], String?) throws -> Void)?
     /// Serializes off-main-actor snapshot writes. Each `persistNow` chains
     /// onto the previous write so the JSON encode + atomic write happen in
     /// order off the main thread, and the latest snapshot always wins.
@@ -11102,7 +11105,7 @@ extension MusicLibrary {
     /// 「喜欢的单集」(`likedLocalPodcastSongs()`),也不跟着「播放我喜欢」播。
     /// 置顶的歌排在最前面(#412):列表、播放、电视与车机都按这个顺序。成员表本身不动,
     /// 取消置顶的歌回到原位;要成员原顺序的地方(同步、重排)读 `rawSongIDs`。
-    private func playlistMemberIDs(_ playlistID: String) -> [String] {
+    func playlistMemberIDs(_ playlistID: String) -> [String] {
         let ids = playlistUnpinnedMemberIDs(playlistID)
         let pinned = pinnedSongIDs(forPlaylist: playlistID)
         guard !pinned.isEmpty else { return ids }
@@ -16111,6 +16114,9 @@ extension MusicLibrary {
         while let task = rebuildIndexTask {
             await task.value
         }
+        if let catalogHost {
+            _ = await catalogHost.waitUntilAuthoritativeWritesCommitted()
+        }
     }
 
     func remapSongIDs(_ replacements: [String: String]) {
@@ -16528,8 +16534,7 @@ extension MusicLibrary {
                 persistenceBlockedByCorruption = false
             } else {
                 if authoritativeCatalogRevision != nil,
-                   let catalog = try? LibraryCatalog(path: catalogPath),
-                   let rows = try? MusicLibrary.loadAllSongsFromCatalog(catalog) {
+                   let rows = LibraryCatalog.readAllSongsIfAuthoritative(atCatalogPath: catalogPath) {
                     canonicalSongs = rows
                     loadedFromAuthoritativeCatalog = true
                     MusicLibrary.noteSongModelStoreRead()
@@ -17447,43 +17452,42 @@ extension MusicLibrary {
         if storage.shouldPersistDeviceLocalExclusions {
             try? persistDeviceLocalExclusions()
         }
-        if let catalogHost, hasAuthoritativeCatalog {
-            switch storage.pendingStoreWrite {
-            case .none:
-                break
-            case .replaceAll:
-                catalogHost.replaceAllAuthoritativeSongs(storage.songs)
-                songStoreRequiresReplacement = false
-                pendingSnapshotImportID = nil
-            case .upserts(let changedSongs):
-                if !changedSongs.isEmpty { persistSongChanges(upserts: changedSongs) }
-            }
-        } else if let migrationVersionToMark = storage.migrationVersionToMark, let songStore {
-            do {
+        startCatalogIfNeeded()
+        do {
+            if let migrationVersionToMark = storage.migrationVersionToMark, let songStore {
                 switch storage.pendingStoreWrite {
                 case .none:
                     break
                 case .replaceAll(let importID):
-                    let revision = try songStoreSnapshotWriter(songStore, storage.songs, importID)
-                    if let pendingWrites = catalogHost?.pendingWrites {
-                        pendingWrites.bindReplacement(throughSequence: pendingWrites.lastSequence, storeRevision: revision)
-                    }
-                    catalogHost?.mirror.enqueueReplaceAll(storeRevision: revision)
-                    songStoreRequiresReplacement = false
-                    pendingSnapshotImportID = nil
+                    _ = try songStoreSnapshotWriter(songStore, storage.songs, importID)
                     songFallbackRefreshRequested = true
                 case .upserts(let changedSongs):
-                    let sequence = recordPendingCatalogWrites(upserts: changedSongs, deletingIDs: [], renaming: [:])
-                    let revision = try songStore.apply(upserts: changedSongs)
-                    if let sequence { catalogHost?.pendingWrites.bind(throughSequence: sequence, storeRevision: revision) }
-                    catalogHost?.mirror.enqueueApply(upserts: changedSongs, deletingIDs: [], storeRevision: revision)
+                    if !hasAuthoritativeCatalog {
+                        _ = try songStore.apply(upserts: changedSongs)
+                    }
                 }
                 try songStore.markMigrationCompleted(version: migrationVersionToMark)
-            } catch {
-                songStoreRequiresReplacement = true
-                pendingSnapshotImportID = storage.pendingStoreExternalSnapshotImportID
-                plog("⚠️ Incremental song store migration failed; JSON remains authoritative: \(error.localizedDescription)")
             }
+            switch storage.pendingStoreWrite {
+            case .none:
+                break
+            case .replaceAll(let importID):
+                if let catalogHost {
+                    try catalogHost.replaceAllAuthoritativeSongsSync(
+                        storage.songs, snapshotImportID: importID, writer: catalogSnapshotWriter
+                    )
+                }
+                songStoreRequiresReplacement = false
+                pendingSnapshotImportID = nil
+            case .upserts(let changedSongs):
+                if !changedSongs.isEmpty, hasAuthoritativeCatalog {
+                    persistSongChanges(upserts: changedSongs)
+                }
+            }
+        } catch {
+            songStoreRequiresReplacement = true
+            pendingSnapshotImportID = storage.pendingStoreExternalSnapshotImportID
+            plog("⚠️ Incremental song store migration failed; JSON remains authoritative: \(error.localizedDescription)")
         }
         if storage.shouldPersistPlaylistDurabilityLedger {
             _ = persistPlaylistDurabilityLedger()
@@ -18743,14 +18747,28 @@ extension MusicLibrary {
         let pendingSucceeded: Bool
         if let songStoreWriteTask { pendingSucceeded = await songStoreWriteTask.value != nil }
         else { pendingSucceeded = true }
+        if songStoreRequiresReplacement, isReady {
+            if let songStore {
+                do {
+                    _ = try songStoreSnapshotWriter(songStore, songs, pendingSnapshotImportID)
+                    songFallbackRefreshRequested = true
+                } catch {
+                    plog("⚠️ Incremental song store replacement failed: \(error.localizedDescription)")
+                    return false
+                }
+            }
+            if let catalogHost {
+                guard await catalogHost.replaceAllAuthoritativeSongsAndWait(
+                    songs, snapshotImportID: pendingSnapshotImportID, writer: catalogSnapshotWriter
+                ) else {
+                    return false
+                }
+            }
+            songStoreRequiresReplacement = false
+            pendingSnapshotImportID = nil
+        }
         if let catalogHost, hasAuthoritativeCatalog {
             let ok = await catalogHost.waitUntilAuthoritativeWritesCommitted()
-            if songStoreRequiresReplacement, isReady {
-                catalogHost.replaceAllAuthoritativeSongs(songs)
-                _ = await catalogHost.waitUntilAuthoritativeWritesCommitted()
-                songStoreRequiresReplacement = false
-                pendingSnapshotImportID = nil
-            }
             return ok && pendingSucceeded
         }
         return !songStoreRequiresReplacement && pendingSucceeded
@@ -21521,7 +21539,7 @@ extension MusicLibrary {
     }
 
     /// 读它的界面在目录提交之后重画(待写登记里先到的改动,等目录提交时一起到)。
-    private func observeCatalogSongs() {
+    func observeCatalogSongs() {
         guard let revisions = catalogHost?.revisions else { return }
         _ = revisions.songs
         _ = revisions.isReadable
@@ -21579,7 +21597,7 @@ extension MusicLibrary {
     /// 目录给的一组行号(目录已经按它的可见口径筛过、排好序),至多 `LibraryScale.maxMaterializedRows` 行:
     /// 逐行换成此刻的样子(待写登记里有更新的就用那一份),去掉已经删掉的、改动后不再属于这一组的、
     /// 停用源里的与本机移除的。组里新增的成员要等目录提交那一批才出现(同目录上的各个列表)。
-    private func currentSongs(
+    func currentSongs(
         atRowids rowids: ContiguousArray<Int32>,
         lookup: LibraryCatalogSongLookup,
         stillBelongs: (Song) -> Bool
@@ -21665,7 +21683,7 @@ extension MusicLibrary {
     }
 
     /// 一个流派的可见音乐,库内顺序。同 `songs(forGenre:)`,只是至多 `LibraryScale.maxMaterializedRows` 首。
-    fileprivate func songsOutsideTheModel(forGenre genreID: String, lookup: LibraryCatalogSongLookup) -> [Song]? {
+    func songsOutsideTheModel(forGenre genreID: String, lookup: LibraryCatalogSongLookup) -> [Song]? {
         observeCatalogSongs()
         do {
             let rowids = try lookup.catalog.genreSongRowList(genreID: genreID).rowids

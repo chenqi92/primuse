@@ -262,23 +262,25 @@ enum SimilarTrackLibrary: Sendable {
     case songs([Song])
     case catalog(LibraryCatalog)
 
-    /// 装着歌曲模型时的那一份(`musicSongs`);不在内存里时 nil。
     @MainActor
     static func loaded(_ library: MusicLibrary) -> SimilarTrackLibrary? {
-        library.isReady ? .songs(library.musicSongs) : nil
+        if let catalog = library.authoritativeCatalogLookup?.catalog
+            ?? library.lookupOutsideTheModel?.catalog
+            ?? library.catalogHost?.mirror.caughtUpCatalog {
+            return .catalog(catalog)
+        }
+        return nil
     }
 
-    /// 此刻对回去的曲库:装着模型时是它,不在内存里时是曲库目录;目录也答不了时按 `fallback` 占用模型等它装回来
-    /// (`.hold`),或 nil(`.unanswered`,答不了,不是「没有对得上的」)。
+    /// 此刻对回去的曲库:从曲库目录流式扫可见音乐(`.visibleMusic`)。
     @MainActor
     static func answering(
         _ library: MusicLibrary, fallback: MusicDiscoveryEngine.ReleasedFallback
     ) async -> SimilarTrackLibrary? {
-        if let loaded = loaded(library) { return loaded }
-        if let catalog = await library.continuationCatalogOutsideTheModel() { return .catalog(catalog) }
-        guard case .hold(let reason) = fallback,
-              let hold = await SongModelArrayRead.hold(library, reason: reason) else { return loaded(library) }
-        defer { hold.end() }
+        _ = fallback
+        if let catalog = await MusicDiscoveryEngine.settledDiscoveryCatalog(library) {
+            return .catalog(catalog)
+        }
         return loaded(library)
     }
 
@@ -339,8 +341,10 @@ enum SimilarTrackLibrary: Sendable {
 /// 歌曲电台从 Last.fm 拿到、并在曲库里对上的歌。
 struct SimilarRadioCandidates: Sendable {
     /// Last.fm 相似歌曲,从最像到最不像。
+    // crash-pattern: allow song-id-collection-property bounded Last.fm similar track matches (<= ~100 song IDs)
     var trackSongIDs: [String] = []
     /// Last.fm 相似艺人在曲库里的歌,各艺人轮流。
+    // crash-pattern: allow song-id-collection-property bounded Last.fm similar artist track matches (<= ~100 song IDs)
     var artistSongIDs: [String] = []
 
     var isEmpty: Bool { trackSongIDs.isEmpty && artistSongIDs.isEmpty }
@@ -368,11 +372,9 @@ enum SongRadioBuilder {
     static let lastFmWait: Duration = .seconds(5)
     static let serverWait: Duration = .seconds(4)
 
-    /// - Parameter fallbackHold: 歌曲模型不在内存里、曲库目录也答不了本地那一路时占用模型用的理由(车机上是 `.carPlay`)。
-    ///   目录答得了时不占用(R1)。
     static func queue(
         from seed: Song, in library: MusicLibrary, limit: Int = 48,
-        fallbackHold: MusicLibrary.SongModelHoldReason = .userAction
+        fallbackHold: MusicDiscoveryEngine.FallbackReason = .userAction
     ) async -> [Song] {
         guard seed.isPlayable, limit > 0 else { return [] }
         let sourceManager = AppServices.shared.sourceManager

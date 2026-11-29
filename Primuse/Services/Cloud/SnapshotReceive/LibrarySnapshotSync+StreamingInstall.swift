@@ -1,0 +1,581 @@
+import Foundation
+import PrimuseKit
+
+extension LibrarySnapshotSync {
+    // MARK: - Streaming Payload Preparation, Transaction & Recovery
+
+    static var tvTransactionDirectory: URL {
+        shared.directory.appendingPathComponent("snapshot-transaction", isDirectory: true)
+    }
+
+    static var tvPendingImportURL: URL {
+        shared.directory.appendingPathComponent("tv-pending-library-import.json")
+    }
+
+    @discardableResult
+    static func recoverTVSnapshot(directory: URL? = nil) throws -> Bool {
+        let root = directory ?? shared.directory
+        let pendingURL = root.appendingPathComponent("tv-pending-library-import.json")
+        try SnapshotFileTransaction(directory: root.appendingPathComponent("snapshot-transaction")).recover()
+        guard FileManager.default.fileExists(atPath: pendingURL.path) else { return false }
+        let pending = try Data(contentsOf: pendingURL, options: .mappedIfSafe)
+        guard isValidSnapshotDataStreaming(pending) else { throw CocoaError(.fileReadCorruptFile) }
+        let expectedImportID = MusicLibrary.snapshotImportID(for: pending)
+
+        let databaseURL = root.appendingPathComponent("library-songs.sqlite")
+        if FileManager.default.fileExists(atPath: databaseURL.path) {
+            let store = try IncrementalSongStore(path: databaseURL.path)
+            if try store.lastSnapshotImportID() == expectedImportID {
+                try? finishTVSnapshotImport(directory: root)
+                return false
+            }
+        }
+        let catalogURL = root.appendingPathComponent("library-catalog.sqlite")
+        if FileManager.default.fileExists(atPath: catalogURL.path),
+           let catalog = try? LibraryCatalog(path: catalogURL.path),
+           (try? catalog.mirrorMetadata(catalogLastSnapshotImportIDKey)) == expectedImportID {
+            try? finishTVSnapshotImport(directory: root)
+            return false
+        }
+
+        try pending.write(to: root.appendingPathComponent("library-cache.json"), options: .atomic)
+        return true
+    }
+
+    static func finishTVSnapshotImport(directory: URL? = nil) throws {
+        let pendingURL = directory?.appendingPathComponent("tv-pending-library-import.json") ?? tvPendingImportURL
+        if FileManager.default.fileExists(atPath: pendingURL.path) {
+            try FileManager.default.removeItem(at: pendingURL)
+        }
+    }
+
+    func installTVPayload(
+        _ payload: LANSyncPayload,
+        credentialReference: Data?,
+        fromCloud: Bool = false,
+        preservingSongs: [Song] = [],
+        preservingCatalogURL: URL? = nil,
+        preservingSourceIDs: Set<String> = [],
+        localSources: [MusicSource]? = nil,
+        destinationDirectory: URL? = nil,
+        pageSize: Int = snapshotReceivePageSize,
+        fileWriter: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
+    ) -> Bool {
+        guard let baseline = readTVPayloadInstallBaseline(
+            localSources: localSources,
+            destinationDirectory: destinationDirectory
+        ),
+        let plan = prepareTVPayloadInstall(
+            payload,
+            credentialReference: credentialReference,
+            fromCloud: fromCloud,
+            preservingSongs: preservingSongs,
+            preservingCatalogURL: preservingCatalogURL,
+            preservingSourceIDs: preservingSourceIDs,
+            localSources: localSources,
+            existingLibraryData: baseline.existingLibraryData,
+            existingSourcesData: baseline.existingSourcesData,
+            hasExistingRadioStations: baseline.hasExistingRadioStations,
+            destinationDirectory: destinationDirectory,
+            pageSize: pageSize
+        ) else { return false }
+        return applyTVPayloadInstall(
+            plan.files,
+            destinationDirectory: destinationDirectory,
+            fileWriter: fileWriter
+        )
+    }
+
+    struct TVPayloadInstallBaseline: Sendable {
+        let existingLibraryData: Data?
+        let existingSourcesData: Data?
+        let libraryIdentity: SnapshotFileIdentity?
+        let sourcesIdentity: SnapshotFileIdentity?
+        let hasExistingRadioStations: Bool
+    }
+
+    struct TVPayloadInstallPlan: Sendable {
+        let files: [URL: Data]
+        let radioStationsToMerge: Data?
+        let replacesRadioStations: Bool
+    }
+
+    nonisolated func hasTVRadioStations(destinationDirectory: URL? = nil) -> Bool {
+        FileManager.default.fileExists(
+            atPath: (destinationDirectory ?? directory).appendingPathComponent("radio-stations.json").path
+        )
+    }
+
+    private nonisolated static func radioStationsInstall(
+        _ payload: LANSyncPayload,
+        into files: inout [URL: Data],
+        root: URL,
+        hasExistingRadioStations: Bool
+    ) -> (radioStationsToMerge: Data?, replacesRadioStations: Bool)? {
+        guard let gz = payload.radioStationsGz else { return (nil, false) }
+        guard let raw = gunzip(gz, maxOutputBytes: maxRadioStationsRawBytes),
+              radioStations(from: raw) != nil else { return nil }
+        if hasExistingRadioStations { return (raw, false) }
+        files[root.appendingPathComponent("radio-stations.json")] = raw
+        return (nil, true)
+    }
+
+    private nonisolated static func snapshotFileIdentity(at url: URL) -> SnapshotFileIdentity? {
+        fileIdentity(at: url).map {
+            SnapshotFileIdentity(
+                size: $0.size,
+                modificationNanoseconds: $0.modificationNanoseconds,
+                fileNumber: $0.fileNumber,
+                auxiliaryIdentity: $0.auxiliaryIdentity
+            )
+        }
+    }
+
+    nonisolated func readTVPayloadInstallBaseline(
+        localSources: [MusicSource]? = nil,
+        destinationDirectory: URL? = nil
+    ) -> TVPayloadInstallBaseline? {
+        do {
+            let root = destinationDirectory ?? directory
+            let sourceDestination = root.appendingPathComponent("sources.json")
+            let libraryDestination = root.appendingPathComponent("library-cache.json")
+            let identity = Self.snapshotFileIdentity(at: libraryDestination)
+            let sourcesIdentity = Self.snapshotFileIdentity(at: sourceDestination)
+            var sourcesData: Data?
+            if localSources == nil, FileManager.default.fileExists(atPath: sourceDestination.path) {
+                sourcesData = try Data(contentsOf: sourceDestination, options: .mappedIfSafe)
+            }
+            var libraryData: Data?
+            if FileManager.default.fileExists(atPath: libraryDestination.path) {
+                libraryData = try Self.persistedSmallStateSnapshotData(at: libraryDestination)
+            }
+            return TVPayloadInstallBaseline(
+                existingLibraryData: libraryData,
+                existingSourcesData: sourcesData,
+                libraryIdentity: identity,
+                sourcesIdentity: sourcesIdentity,
+                hasExistingRadioStations: hasTVRadioStations(destinationDirectory: destinationDirectory)
+            )
+        } catch {
+            plog("TV snapshot transaction failed: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    nonisolated func currentTVLibraryIdentity(destinationDirectory: URL? = nil) -> SnapshotFileIdentity? {
+        Self.snapshotFileIdentity(at: (destinationDirectory ?? directory).appendingPathComponent("library-cache.json"))
+    }
+
+    nonisolated func currentTVSourcesIdentity(destinationDirectory: URL? = nil) -> SnapshotFileIdentity? {
+        Self.snapshotFileIdentity(at: (destinationDirectory ?? directory).appendingPathComponent("sources.json"))
+    }
+
+    /// Streams incoming `"songs"` page-by-page to validate rows, enforce LAN/Cloud source admission,
+    /// reconcile small user state, and append retained local songs without materializing `[Song]`.
+    nonisolated func prepareTVPayloadInstall(
+        _ payload: LANSyncPayload,
+        credentialReference: Data?,
+        fromCloud: Bool = false,
+        preservingSongs: [Song] = [],
+        preservingCatalogURL: URL? = nil,
+        preservingSourceIDs: Set<String> = [],
+        localSources: [MusicSource]? = nil,
+        existingLibraryData: Data? = nil,
+        existingSourcesData: Data? = nil,
+        hasExistingRadioStations: Bool,
+        destinationDirectory: URL? = nil,
+        pageSize: Int = snapshotReceivePageSize
+    ) -> TVPayloadInstallPlan? {
+        do {
+            let root = destinationDirectory ?? directory
+            let sourceDestination = root.appendingPathComponent("sources.json")
+            let decoder = Self.makeSnapshotDecoder()
+            let encoder = Self.makeSnapshotEncoder()
+            let localSourceData: Data?
+            if let localSources {
+                localSourceData = try encoder.encode(localSources)
+            } else if let existingSourcesData {
+                _ = try decoder.decode([MusicSource].self, from: existingSourcesData)
+                localSourceData = existingSourcesData
+            } else {
+                localSourceData = nil
+            }
+            guard let libraryGz = payload.libraryGz,
+                  let sourcesGz = payload.sourcesGz,
+                  let incomingRaw = Self.gunzipToMappedData(libraryGz, maxOutputBytes: Self.maxLibraryRawBytes),
+                  let sourceData = Self.gunzip(sourcesGz, maxOutputBytes: Self.maxSourcesRawBytes),
+                  let merged = mergeSourcesJSON(
+                      localData: localSourceData,
+                      incomingData: sourceData,
+                      pinnedLocalSourceIDs: Self.deviceSettings(in: root).optedOutSourceIDs
+                  ) else { return nil }
+
+            let knownSourceIDs = Set(try decoder.decode([MusicSource].self, from: merged.data).map(\.id))
+            let incomingReader = try TopLevelJSONArrayReader(data: incomingRaw, key: "songs")
+            var incomingHead = try decoder.decode(MusicLibrary.Snapshot.self, from: incomingReader.objectWithEmptyArray())
+
+            let effectivePageSize = max(1, pageSize)
+            var allIncomingIDs = Set<String>()
+            var keptIncomingIDs = Set<String>()
+            var droppedIncoming = false
+            var pages = incomingReader.pages(maximumCount: effectivePageSize)
+            while true {
+                enum PageStep { case more, done, rejected }
+                let step: PageStep = try autoreleasepool {
+                    guard let pageData = try pages.next() else { return .done }
+                    let decoded = try decoder.decode([Song].self, from: pageData)
+                    for song in decoded {
+                        allIncomingIDs.insert(song.id)
+                        if knownSourceIDs.contains(song.sourceID) {
+                            keptIncomingIDs.insert(song.id)
+                        } else if !fromCloud {
+                            return .rejected
+                        } else {
+                            droppedIncoming = true
+                        }
+                    }
+                    return .more
+                }
+                switch step {
+                case .more: continue
+                case .done: break
+                case .rejected: return nil
+                }
+                break
+            }
+
+            let catalogForPreserved: LibraryCatalog?
+            if !preservingSourceIDs.isEmpty,
+               let preservingCatalogURL,
+               FileManager.default.fileExists(atPath: preservingCatalogURL.path) {
+                catalogForPreserved = try? LibraryCatalog(path: preservingCatalogURL.path)
+            } else {
+                catalogForPreserved = nil
+            }
+
+            var preservedIDs = Set(preservingSongs.map(\.id))
+            var hasRetainedToAppend = preservingSongs.contains {
+                !keptIncomingIDs.contains($0.id) && knownSourceIDs.contains($0.sourceID)
+            }
+            if let catalogForPreserved {
+                for sourceID in preservingSourceIDs.sorted() {
+                    try catalogForPreserved.forEachSongIdentity(.source(sourceID)) { _, songID, _ in
+                        preservedIDs.insert(songID)
+                        if !keptIncomingIDs.contains(songID), knownSourceIDs.contains(sourceID) {
+                            hasRetainedToAppend = true
+                        }
+                        return true
+                    }
+                }
+            }
+
+            if let existingLibraryData {
+                let existingReader = try TopLevelJSONArrayReader(data: existingLibraryData, key: "songs")
+                let existingHead = try decoder.decode(
+                    MusicLibrary.Snapshot.self,
+                    from: existingReader.objectWithEmptyArray()
+                )
+                Self.mergingSnapshotHeadUserState(
+                    local: existingHead,
+                    into: &incomingHead,
+                    locallyRetainedSongIDs: preservedIDs.subtracting(allIncomingIDs)
+                )
+            }
+
+            let finalLibraryData: Data
+            if droppedIncoming || hasRetainedToAppend {
+                let songOutput = LibraryCatalogExportOutput(head: Data())
+                var hasWrittenSong = false
+                var rewritePages = incomingReader.pages(maximumCount: effectivePageSize)
+                while true {
+                    let hasMore: Bool = try autoreleasepool {
+                        guard let pageData = try rewritePages.next() else { return false }
+                        let decoded = try decoder.decode([Song].self, from: pageData)
+                        let kept = decoded.filter { knownSourceIDs.contains($0.sourceID) }
+                        try Self.appendEncodedSongPage(
+                            kept,
+                            to: songOutput,
+                            hasWrittenAny: &hasWrittenSong,
+                            encoder: encoder
+                        )
+                        return true
+                    }
+                    if !hasMore { break }
+                }
+
+                var appendedIDs = keptIncomingIDs
+                if !preservingSongs.isEmpty {
+                    var start = 0
+                    while start < preservingSongs.count {
+                        let end = min(preservingSongs.count, start + effectivePageSize)
+                        try autoreleasepool {
+                            let retainedSlice = preservingSongs[start..<end].filter {
+                                knownSourceIDs.contains($0.sourceID) && appendedIDs.insert($0.id).inserted
+                            }
+                            try Self.appendEncodedSongPage(
+                                retainedSlice,
+                                to: songOutput,
+                                hasWrittenAny: &hasWrittenSong,
+                                encoder: encoder
+                            )
+                        }
+                        start = end
+                    }
+                }
+                if let catalogForPreserved {
+                    for sourceID in preservingSourceIDs.sorted() where knownSourceIDs.contains(sourceID) {
+                        try catalogForPreserved.forEachSongBatchInSource(sourceID, batchSize: effectivePageSize) { batch in
+                            try autoreleasepool {
+                                let retainedBatch = batch.filter { appendedIDs.insert($0.id).inserted }
+                                try Self.appendEncodedSongPage(
+                                    retainedBatch,
+                                    to: songOutput,
+                                    hasWrittenAny: &hasWrittenSong,
+                                    encoder: encoder
+                                )
+                            }
+                            return true
+                        }
+                    }
+                }
+
+                let rewrittenSongs = try songOutput.finish()
+                guard let spliced = try Self.spliceSnapshotHeadWithSongBytes(
+                    head: incomingHead,
+                    songBytes: rewrittenSongs,
+                    encoder: encoder
+                ) else { return nil }
+                finalLibraryData = spliced
+            } else if existingLibraryData != nil {
+                let innerStart = incomingReader.arrayRange.lowerBound + 1
+                let innerEnd = incomingReader.arrayRange.upperBound - 1
+                let rawSongs = innerStart < innerEnd ? Data(incomingRaw[innerStart..<innerEnd]) : Data()
+                guard let spliced = try Self.spliceSnapshotHeadWithSongBytes(
+                    head: incomingHead,
+                    songBytes: rawSongs,
+                    encoder: encoder
+                ) else { return nil }
+                finalLibraryData = spliced
+            } else {
+                finalLibraryData = incomingRaw
+            }
+
+            var files: [URL: Data] = [
+                root.appendingPathComponent("library-cache.json"): finalLibraryData,
+                sourceDestination: merged.data,
+                root.appendingPathComponent("tv-pending-library-import.json"): finalLibraryData,
+            ]
+            if let credentialReference {
+                files[root.appendingPathComponent("paired-credential-reference.json")] = credentialReference
+            }
+            guard let radio = Self.radioStationsInstall(
+                payload,
+                into: &files,
+                root: root,
+                hasExistingRadioStations: hasExistingRadioStations
+            ) else { return nil }
+            if let gz = payload.lyricsGz {
+                guard let raw = Self.gunzip(gz, maxOutputBytes: Self.maxLyricsBlobRawBytes) else { return nil }
+                let lyrics = try JSONDecoder().decode([String: String].self, from: raw)
+                for (name, encoded) in lyrics {
+                    guard Self.isSafeLyricsFileName(name),
+                          let destination = Self.safeChildURL(
+                              in: destinationDirectory?.appendingPathComponent("lyrics")
+                                  ?? MetadataAssetStore.shared.lyricsDirectoryURL,
+                              fileName: name
+                          ),
+                          let bytes = Data(base64Encoded: encoded),
+                          bytes.count <= Self.maxSingleLyricsFileBytes else { return nil }
+                    files[destination] = bytes
+                }
+            }
+            return TVPayloadInstallPlan(
+                files: files,
+                radioStationsToMerge: radio.radioStationsToMerge,
+                replacesRadioStations: radio.replacesRadioStations
+            )
+        } catch {
+            plog("TV snapshot transaction failed: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    nonisolated func prepareTVSourcesInstall(
+        _ payload: LANSyncPayload,
+        credentialReference: Data?,
+        localSources: [MusicSource],
+        hasExistingRadioStations: Bool,
+        destinationDirectory: URL? = nil
+    ) -> TVPayloadInstallPlan? {
+        do {
+            let root = destinationDirectory ?? directory
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            let localSourceData = try encoder.encode(localSources)
+            guard let sourcesGz = payload.sourcesGz,
+                  let sourceData = Self.gunzip(sourcesGz, maxOutputBytes: Self.maxSourcesRawBytes),
+                  let merged = mergeSourcesJSON(
+                      localData: localSourceData,
+                      incomingData: sourceData,
+                      pinnedLocalSourceIDs: Self.deviceSettings(in: root).optedOutSourceIDs
+                  ) else { return nil }
+            var files: [URL: Data] = [root.appendingPathComponent("sources.json"): merged.data]
+            if let credentialReference {
+                files[root.appendingPathComponent("paired-credential-reference.json")] = credentialReference
+            }
+            guard let radio = Self.radioStationsInstall(
+                payload,
+                into: &files,
+                root: root,
+                hasExistingRadioStations: hasExistingRadioStations
+            ) else { return nil }
+            return TVPayloadInstallPlan(
+                files: files,
+                radioStationsToMerge: radio.radioStationsToMerge,
+                replacesRadioStations: radio.replacesRadioStations
+            )
+        } catch {
+            plog("TV sources transaction failed: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    nonisolated func applyTVPayloadInstall(
+        _ files: [URL: Data],
+        destinationDirectory: URL? = nil,
+        fileWriter: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
+    ) -> Bool {
+        do {
+            let root = destinationDirectory ?? directory
+            try SnapshotFileTransaction(directory: root.appendingPathComponent("snapshot-transaction"))
+                .apply(files, writer: fileWriter)
+            return true
+        } catch {
+            plog("TV snapshot transaction failed: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    @discardableResult
+    func applyLANPayload(_ payload: LANSyncPayload) -> Bool {
+        guard payload.isCompleteForTransfer else { return false }
+        return installTVPayload(payload, credentialReference: nil)
+    }
+
+    // MARK: - Streaming Catalog Import & Portable Artwork Restoration
+
+    nonisolated static func portableArtworkEligibleNamesFromCatalog(
+        _ catalog: LibraryCatalog,
+        assetStore: MetadataAssetStore = .shared
+    ) throws -> Set<String> {
+        var eligibleNames = Set<String>()
+        try catalog.forEachSong(.everything) { _, song in
+            eligibleNames.insert(assetStore.expectedCoverFileName(for: song.id))
+            if let albumID = song.albumID, !albumID.isEmpty {
+                eligibleNames.insert("album/" + assetStore.expectedCoverFileName(for: "album_\(albumID)"))
+            }
+            return true
+        }
+        let artistKeys = try catalog.artistKeys(visibleOnly: false).keys
+        let batchSize = 500
+        var start = 0
+        while start < artistKeys.count {
+            let end = min(artistKeys.count, start + batchSize)
+            let batch = try catalog.artists(keys: Array(artistKeys[start..<end]), visibleCounts: false)
+            for artist in batch {
+                eligibleNames.insert("artist/" + assetStore.expectedCoverFileName(for: "artist_\(artist.id)"))
+                if let reference = artist.thumbnailPath, !reference.isEmpty {
+                    let refID = artist.id + "\u{1F}" + reference
+                    eligibleNames.insert("artist/" + assetStore.expectedCoverFileName(for: "artist_\(refID)"))
+                }
+            }
+            start = end
+        }
+        return eligibleNames
+    }
+
+    struct StreamingCatalogImportOutcome: Sendable {
+        let progress: LibraryCatalogImportProgress
+        let smallState: MusicLibrary.Snapshot
+        let restoredCustomArtworkCount: Int
+        let restoredCachedArtworkCount: Int
+    }
+
+    nonisolated static func importSnapshotIntoCatalogStreaming(
+        snapshotURL: URL,
+        destinationDirectory: URL,
+        existingCatalog: LibraryCatalog? = nil,
+        groupingConfiguration: LibraryGroupingConfiguration = .init(),
+        disabledSourceIDs: Set<String> = [],
+        excludingSong: (@Sendable (Song) -> Bool)? = nil,
+        assetStore: MetadataAssetStore = .shared,
+        batchSize: Int = LibraryScale.importBatchSize,
+        rewriteSonglessSnapshot: Bool = false
+    ) throws -> StreamingCatalogImportOutcome {
+        let fm = FileManager.default
+        try fm.createDirectory(at: destinationDirectory, withIntermediateDirectories: true)
+        let mapped = try Data(contentsOf: snapshotURL, options: .mappedIfSafe)
+        let reader = try TopLevelJSONArrayReader(data: mapped, key: "songs")
+        let decoder = makeSnapshotDecoder()
+        var head = try decoder.decode(MusicLibrary.Snapshot.self, from: reader.objectWithEmptyArray())
+        let snapshotImportID = MusicLibrary.snapshotImportID(for: mapped)
+
+        let catalogURL = destinationDirectory.appendingPathComponent("library-catalog.sqlite")
+        let catalog = try existingCatalog ?? LibraryCatalog(path: catalogURL.path)
+
+        for sourceID in disabledSourceIDs.sorted() {
+            try catalog.setSourceEnabled(false, sourceID: sourceID)
+        }
+        try catalog.setGroupingConfiguration(groupingConfiguration)
+
+        let artistNames = groupingConfiguration.artistNames
+        let progress = try LibraryCatalogImporter.importInlineJSONSongs(
+            from: snapshotURL,
+            into: catalog,
+            batchSize: max(1, batchSize),
+            excludingSong: excludingSong,
+            repairSong: { song in
+                MusicLibrary.repairLegacySongForUpgrade(&song, configuration: artistNames)
+            }
+        )
+        if try catalog.groupingNeedsRebuild {
+            try catalog.rebuildGrouping()
+        }
+        _ = try? catalog.buildPendingSortIndexes()
+        try catalog.markAuthoritative(
+            migratedInSession: CatalogUpgradeLaunchSession.currentID,
+            minimumSongsContentRevision: progress.imported > 0 ? 1 : 0
+        )
+        try? catalog.setMirrorMetadata([catalogLastSnapshotImportIDKey: snapshotImportID])
+
+        let hasCachedArtwork = head.artworkCacheReferences != nil && head.cachedArtworkAssets != nil
+        let eligibleNames = hasCachedArtwork
+            ? try portableArtworkEligibleNamesFromCatalog(catalog, assetStore: assetStore)
+            : []
+        let restored = MusicLibrary.restorePortableArtwork(
+            customAssets: head.artworkAssets ?? [:],
+            cachedAssets: head.cachedArtworkAssets ?? [:],
+            references: head.artworkCacheReferences ?? [:],
+            eligibleNames: eligibleNames,
+            assetStore: assetStore
+        )
+
+        head.songs = []
+        head.artworkAssets = nil
+        head.cachedArtworkAssets = nil
+        head.artworkCacheReferences = nil
+        head.coverContentSongIDs = nil
+        if rewriteSonglessSnapshot {
+            head.separateSongStore = true
+            let songless = try makeSnapshotEncoder().encode(head)
+            try songless.write(to: snapshotURL, options: .atomic)
+        }
+
+        return StreamingCatalogImportOutcome(
+            progress: progress,
+            smallState: head,
+            restoredCustomArtworkCount: restored.custom,
+            restoredCachedArtworkCount: restored.cached
+        )
+    }
+}

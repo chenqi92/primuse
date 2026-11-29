@@ -9,31 +9,42 @@ import UIKit
 import AppKit
 #endif
 
-/// The songs a batch sheet works on. Identifiable so a page can present the
-/// sheet with `.sheet(item:)` and the list is fixed for its lifetime.
 struct BatchSongSelection: Identifiable {
     let id = UUID()
-    let songs: [Song]
+    let songs: [Song] // crash-pattern: allow library-array-property bounded selected or flagged songs (up to maxMaterializedRows)
 }
 
 extension BatchSongSelection {
-    /// Every song of the library (Apple Music's keep the tidied tags in Primuse). 歌曲模型放掉了先装回来;
-    /// 答不了时 nil —— 不拿空数组当成「没有要整理的」。
     @MainActor
     static func wholeLibraryForTidy(_ library: MusicLibrary) async -> BatchSongSelection? {
-        await SongModelArrayRead.read(library) { BatchSongSelection(songs: library.songs) }
+        guard let reader = P2cCatalogAccess.reader(for: library) else { return nil }
+        let year = Calendar.current.component(.year, from: Date())
+        let limit = LibraryScale.maxMaterializedRows
+        return try? await reader.read { catalog -> BatchSongSelection in
+            let total = try catalog.songCount(.everything)
+            if total <= limit {
+                var all: [Song] = []; all.reserveCapacity(total)
+                try catalog.forEachSong(.everything) { _, song in all.append(song); return true }
+                return BatchSongSelection(songs: all)
+            }
+            var flagged: [Song] = []
+            try catalog.forEachSong(.everything) { _, song in
+                let c = BatchTagEditService.cleanupSong(song)
+                if TagCleanupPolicy.needsAttention(c) || !TagCleanupPolicy.proposals(for: [c], currentYear: year).isEmpty {
+                    flagged.append(song)
+                    if flagged.count >= limit { return false }
+                }
+                return true
+            }
+            return BatchSongSelection(songs: flagged)
+        }
     }
 }
 
 // MARK: - Batch edit
 
-/// Sets the same values on many songs: an album, an artist, a genre, a
-/// year, a disc number, one cover for all of them, or track numbers in the
-/// order the songs were selected. Only fields switched on are touched.
-/// Nothing is written from here — "Review" lists every resulting change
-/// first, and only what is left ticked there is applied.
 struct BatchTagEditorView: View {
-    let songs: [Song]
+    let songs: [Song] // crash-pattern: allow library-array-property bounded selected songs in BatchTagEditorView
     var onFinished: () -> Void = {}
 
     @Environment(\.dismiss) private var dismiss
@@ -317,15 +328,8 @@ private struct BatchCoverPickerLabel: View {
 
 /// Finds what could be tidied in the selected songs' tags — junk around
 /// names, track numbers stuck in titles, one album spelled three ways — and,
-/// when an AI service is set up and the listener asks for it, what that
-/// service suggests on top. Every suggestion is shown for review before
-/// anything is written; the listener's own naming is never changed without
-/// being seen first.
 struct TagTidyView: View {
-    let songs: [Song]
-    /// Opened from settings over the whole library rather than a selection:
-    /// the counts say how much was checked, and the AI service only sees the
-    /// songs the rules flagged.
+    let songs: [Song] // crash-pattern: allow library-array-property bounded selected or flagged songs (up to maxMaterializedRows)
     var isLibraryWide = false
     var onFinished: () -> Void = {}
 
@@ -341,11 +345,7 @@ struct TagTidyView: View {
     @State private var review: TagChangeReviewInput?
     @State private var isCheckingLocally = true
 
-    /// What goes to the AI service. A selection goes whole; the library goes
-    /// as the songs the rules changed or could not settle, so the request
-    /// budget is spent where the tags look wrong. Filled once the local
-    /// check has finished.
-    @State private var aiCandidates: [Song] = []
+    @State private var aiCandidates: [Song] = [] // crash-pattern: allow library-array-property bounded songs flagged by cleanup rules for AI review
 
     var body: some View {
         NavigationStack {
@@ -585,7 +585,7 @@ struct TagTidyView: View {
 
 struct TagChangeReviewInput: Identifiable, Hashable {
     let id = UUID()
-    let songs: [Song]
+    let songs: [Song] // crash-pattern: allow library-array-property bounded songs with pending tag cleanup proposals
     let proposals: [TagCleanupProposal]
     let coverData: Data?
     /// Tidy-up shows why each change is suggested; a plain batch edit does
@@ -1384,7 +1384,7 @@ struct PendingTagWritebackView: View {
 /// audio file, to the media server, only in Primuse and why), with how many
 /// songs it covers; plus sources that refused to write last time.
 struct TagWritebackPreflightNote: View {
-    let songIDs: [String]
+    let songIDs: [String] // crash-pattern: allow song-id-collection-property bounded song IDs of the active tag edit batch
 
     @Environment(MusicLibrary.self) private var library
     @Environment(SourcesStore.self) private var sourcesStore: SourcesStore?

@@ -11,9 +11,9 @@ import AppKit
 struct SourceFileDetailSheet: View {
     let source: MusicSource
     let file: SourceFileBrowserPolicy.AudioFile
-    let songs: [Song]
+    let songs: [Song] // crash-pattern: allow library-array-property bounded tracks of the single inspected audio file
     /// 同一层里已入库的歌,点「播放」从这首接着往下。
-    let folderQueue: [Song]
+    let folderQueue: [Song] // crash-pattern: allow library-array-property bounded songs in the current source directory
     let isInScanScope: Bool
     /// 这个源能不能挪文件(本机、WebDAV、SMB、群晖、SFTP)。
     let canMove: Bool
@@ -399,13 +399,12 @@ struct SourceFileDetailSheet: View {
                     await player.next()
                 }
                 let primary = current[0]
-                // 同一文件之外还有歌用着的旁挂文件不删:歌曲模型放掉了先装回来再判断,答不了时不删。
-                let retained = await SongModelArrayRead.read(library) {
-                    library.songs.filter { $0.sourceID != primary.sourceID || $0.filePath != primary.filePath }
-                }
+                let deleteSidecars = await CatalogSidecarDeletion.shouldDeleteSidecars(
+                    for: primary, in: library, excludingSameFilePath: true
+                )
                 let result = await sourceManager.deleteSourceFilesAndCaches(
                     for: primary,
-                    deleteSidecars: retained.map { sourceManager.shouldDeleteSidecars(for: primary, retaining: $0) } ?? false
+                    deleteSidecars: deleteSidecars
                 )
                 guard result.shouldRemoveLibraryRecord else {
                     let detail = result.failedPaths.first?.message

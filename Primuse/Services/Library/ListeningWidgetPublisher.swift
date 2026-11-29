@@ -322,24 +322,21 @@ extension ListeningWidgetPublisher {
         }
     }
 
-    /// 本机播客的单集,库内顺序。曲库目录可读时在主线程外从目录流式取(可见的播客,同 `localPodcastSongs`),
-    /// 只留小组件要的那几项;目录读不出时,歌曲模型在内存里才读那份数组。两边都答不了时 nil ——
-    /// 查不到不是「没有播客」,调用方留着上次发布的快照。不要歌曲模型。
+    /// 本机播客的单集,库内顺序。曲库目录可读时在主线程外从目录流式取,
+    /// 只留小组件要的那几项;目录此刻答不了时返回 nil,调用方留着上次发布的快照。
     func localPodcastEpisodes() async -> [LocalEpisode]? {
-        if let reader = library.readableCatalogReader {
-            do {
-                return try await reader.reduceSongs(
-                    LibrarySongScope(kinds: [.podcast]), into: [LocalEpisode]()
-                ) { episodes, song in
-                    episodes.append(LocalEpisode(song))
-                    return true
-                }
-            } catch {
-                plog("📚 listening widget: catalog podcast read failed: \(error)")
+        guard let reader = library.readableCatalogReader else { return nil }
+        do {
+            return try await reader.reduceSongs(
+                LibrarySongScope(kinds: [.podcast]), into: [LocalEpisode]()
+            ) { episodes, song in
+                episodes.append(LocalEpisode(song))
+                return true
             }
+        } catch {
+            plog("📚 listening widget: catalog podcast read failed: \(error)")
+            return nil
         }
-        guard library.isReady else { return nil }
-        return library.localPodcastSongs.map(LocalEpisode.init)
     }
 }
 

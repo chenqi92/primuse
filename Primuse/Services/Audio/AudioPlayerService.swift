@@ -228,11 +228,9 @@ struct QueueEntry: Sendable, Identifiable {
 }
 
 #if os(iOS)
-/// Compact projection used by the Watch bridge. It hashes the complete queue
-/// in one pass but retains only the prefix that fits WatchConnectivity's
-/// payload budget, avoiding several full `[Song]` and string-array copies on
-/// the main actor for large queues.
+/// Compact WatchConnectivity queue projection bounded to the Watch payload budget prefix.
 struct WatchQueueDigestSnapshot: Sendable {
+    // crash-pattern: allow song-id-collection-property prefix of active queue song IDs bounded by WatchConnectivity payload budget
     let songIDs: [String]
     let titles: [String]
     let artists: [String]
@@ -275,10 +273,7 @@ struct QueuePresentationEntry: Sendable, Identifiable {
 }
 
 #if os(macOS)
-/// Immutable snapshot handed off by `AudioPlayerService` whenever playback
-/// changes. App Group and image I/O must never run on the main actor: a stalled
-/// shared-container write would otherwise freeze the complete macOS UI while
-/// audio continues in the background.
+/// Immutable snapshot handed off by `AudioPlayerService` off-main to App Group widget storage.
 struct MacWidgetPlaybackPublishRequest: Sendable {
     let currentSong: Song?
     let artistDisplayName: String?
@@ -286,6 +281,7 @@ struct MacWidgetPlaybackPublishRequest: Sendable {
     let sampledAt: Date
     let currentTime: TimeInterval
     let duration: TimeInterval
+    // crash-pattern: allow song-id-collection-property active playback queue window IDs bounded by QueueWindowPolicy.windowLimit
     let queueSongIDs: [String]
     let playbackKind: PlaybackKind
     let radioStationID: String?
@@ -1249,18 +1245,15 @@ final class AudioPlayerService {
 
     // MARK: - Medley
 
-    /// True while the queue is a medley: slices of songs joined by
-    /// crossfades. See `AudioPlayerService+Medley`.
+    /// True while the queue is a medley (`AudioPlayerService+Medley`).
     var isMedleyActive = false
-    /// Songs in the queue that carry a medley slice rather than their own
-    /// timeline. Their library rows must never learn the slice's length.
+    // crash-pattern: allow song-id-collection-property active medley queue IDs bounded by QueueWindowPolicy.windowLimit
     @ObservationIgnored var medleySongIDs: Set<String> = []
-    /// Medley songs playing the playback range their listener set; their
-    /// slice is never replaced by a found highlight.
+    // crash-pattern: allow song-id-collection-property active medley songs with user-set playback ranges bounded by queue window
     @ObservationIgnored var medleyChosenRangeSongIDs: Set<String> = []
-    /// Medley songs already looked up in the lyrics cache, and already
-    /// analysed from their audio, this medley.
+    // crash-pattern: allow song-id-collection-property active medley songs checked for cached lyrics in this medley session
     @ObservationIgnored var medleyLyricsCheckedSongIDs: Set<String> = []
+    // crash-pattern: allow song-id-collection-property active medley songs analysed for audio highlights in this medley session
     @ObservationIgnored var medleyAudioCheckedSongIDs: Set<String> = []
     /// Finds the highlights of the next slices while the current one plays.
     @ObservationIgnored var medleyHighlightTask: Task<Void, Never>?

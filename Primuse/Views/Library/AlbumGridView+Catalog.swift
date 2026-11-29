@@ -165,23 +165,18 @@ extension AlbumGridCatalogKey {
     }
 }
 
-/// 专辑页「补全缺少的简介」那一批:整库专辑,先把模型装回来再按页上的条件筛(6c)。按发行类别筛的目录列表(RC-b)
-/// 也按类别筛,与页上相同:手动选的类别先在内存里对好(`resolvedReleaseOverrides`),同内存路径的筛法。
 @MainActor
 enum AlbumGridIntroFill {
-    /// `prepare` 对好的手动分类(专辑 id → 类别,条数是用户手动选过的专辑与歌)。
     private static var preparedOverrides: [String: Set<AlbumReleaseCategory>]?
 
-    /// 把模型装回来;装不回来时 false(不补)。按发行类别筛时顺带对好手动分类。
     static func prepare(_ library: MusicLibrary, releaseCategory: AlbumReleaseCategory?) async -> Bool {
-        guard await SongModelArrayRead.read(library, { true }) == true else { return false }
+        guard library.catalogHost?.revisions.isReadable == true else { return false }
         preparedOverrides = nil
         guard releaseCategory != nil else { return true }
         preparedOverrides = await library.resolvedReleaseOverrides(AlbumReleaseCategoryStore.shared.snapshot)
         return preparedOverrides != nil
     }
 
-    /// 页面走目录时按同样的条件从内存曲库筛(P3 删内存曲库前改成按键分批取);走内存路径时就是页上那一份。
     static func albums(
         catalogKey key: AlbumGridCatalogKey?, filtered: [Album], library: MusicLibrary,
         favorites: LibraryFavoriteLedger, offlineAlbumIDs: Set<String>
@@ -192,14 +187,12 @@ enum AlbumGridIntroFill {
             favorites: favorites, unknownArtistName: String(localized: "unknown_artist"),
             offlineAlbumIDs: key.offlineOnly ? offlineAlbumIDs : nil
         )
-        // 6c: 整库筛选;点菜单时已先把模型装回来(`prepare`),这里模型在内存里。
-        guard library.isReady else { return [] }
-        // crash-pattern: allow legacy-library-api 补全简介前已把模型装回来(`prepare`),同原来专辑页的写法,只是搬了文件
-        let albums = library.visibleAlbums.filter(predicate.matches)
+        let albums = library.catalogAlbums().filter(predicate.matches)
         guard let category = key.releaseCategory else { return albums }
         let overrides = preparedOverrides ?? [:]
-        let categories = library.releaseCategorySnapshot
-        return albums.filter { (overrides[$0.id] ?? categories.categories(albumID: $0.id)).contains(category) }
+        return albums.filter {
+            (overrides[$0.id] ?? ReleaseCategoryCatalog.categories(for: $0, in: library)).contains(category)
+        }
     }
 }
 

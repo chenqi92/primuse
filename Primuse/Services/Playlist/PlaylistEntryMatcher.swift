@@ -10,14 +10,17 @@ import PrimuseKit
 struct PlaylistEntryMatcher: Sendable {
     struct Match: Sendable {
         /// 规则判为「就是它」的歌，按音质从高到低。
+        // crash-pattern: allow library-array-property matched candidates for a single playlist entry sorted by audio quality
         var confident: [Song] = []
         /// 只够得上「可能是」的歌，按曲库顺序。
+        // crash-pattern: allow library-array-property probable fallback candidates for a single playlist entry
         var probable: [Song] = []
 
         var best: Song? { confident.first }
         var suggestion: Song? { confident.first ?? probable.first }
     }
 
+    // crash-pattern: allow library-array-property candidate songs pre-filtered to core titles of the playlist entries being matched
     private let songs: [Song]
     private let index: ExternalTrackMatchIndex<Int>
     private let serverItems: [String: [String: Int]]

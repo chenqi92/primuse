@@ -83,9 +83,6 @@ extension AppServices {
         let deadline = ContinuousClock.now + siriPodcastCatalogWaitTimeout
         _ = await library.whenUsable(timeout: siriPodcastCatalogWaitTimeout)
         await waitForReadableCatalog(library, until: deadline)
-        if library.isReady {
-            return siriPodcastCatalog(subscriptions: subscriptions, library: library)
-        }
         #if DEBUG
         let refuses = siriPodcastCatalogRefusesForTesting
         #else
@@ -94,15 +91,10 @@ extension AppServices {
         if !refuses, let answer = await siriPodcastCatalogOutsideTheModel(subscriptions: subscriptions, library: library) {
             return answer.shows
         }
-        if let hold = await SongModelArrayRead.hold(library, reason: .userAction, timeout: siriPodcastHoldTimeout) {
-            defer { hold.end() }
-            plog("🎙️ Siri podcast catalog: catalog could not answer; answered under a hold")
-            return siriPodcastCatalog(subscriptions: subscriptions, library: library)
-        }
         return SiriPodcastShow.catalog(subscriptions: subscriptions, libraryEpisodes: [], libraryShowCount: 0) { _ in nil }
     }
 
-    /// 同 `podcastPlanForIntent(showID:)`:模型不在内存里时从曲库目录取本机节目的单集,答不了才走有界占用。
+    /// 同 `podcastPlanForIntent(showID:)`:从曲库目录取本机节目的单集并排出起播队列。
     func podcastPlanForIntentAnswering(showID: String) async -> PodcastIntentPlan? {
         await Self.podcastPlanForIntentAnswering(
             showID: showID,
@@ -124,33 +116,16 @@ extension AppServices {
             _ = await siriPodcastShowsWhenLoaded(store: podcastStore)
             return subscriptionPodcastPlan(showID: showID, podcastStore: podcastStore, progress: progress)
         }
-        if library.isReady {
-            return libraryPodcastPlan(
-                showID: localShowID, in: library, progress: progress, settingsStore: settingsStore
-            )
-        }
         let deadline = ContinuousClock.now + siriPodcastCatalogWaitTimeout
         _ = await library.whenUsable(timeout: siriPodcastCatalogWaitTimeout)
         await waitForReadableCatalog(library, until: deadline)
-        if library.isReady {
-            return libraryPodcastPlan(
-                showID: localShowID, in: library, progress: progress, settingsStore: settingsStore
-            )
-        }
         switch await libraryPodcastPlanOutsideTheModel(
             showID: localShowID, from: nil, in: library, progress: progress, settingsStore: settingsStore
         ) {
         case .answered(let plan):
             return plan
         case .unavailable:
-            guard let hold = await SongModelArrayRead.hold(
-                library, reason: .userAction, timeout: siriPodcastHoldTimeout
-            ) else { return nil }
-            defer { hold.end() }
-            plog("🎙️ Siri podcast show plan: catalog could not answer; answered under a hold")
-            return libraryPodcastPlan(
-                showID: localShowID, in: library, progress: progress, settingsStore: settingsStore
-            )
+            return nil
         }
     }
 
@@ -216,28 +191,12 @@ extension AppServices {
         let deadline = ContinuousClock.now + siriPodcastCatalogWaitTimeout
         _ = await library.whenUsable(timeout: siriPodcastCatalogWaitTimeout)
         await waitForReadableCatalog(library, until: deadline)
-        if library.isReady {
-            return podcastPlanForInProgressEpisode(
-                in: library, podcastStore: podcastStore, progress: progress, settingsStore: settingsStore
-            )
-        }
         switch await inProgressLibraryPodcastPlanOutsideTheModel(
             candidateIDs: candidateLocalIDs, in: library, progress: progress, settingsStore: settingsStore
         ) {
         case .answered(let localPlan?):
             return localPlan
-        case .answered(nil):
-            return subscriptionFallback()
-        case .unavailable:
-            if let hold = await SongModelArrayRead.hold(
-                library, reason: .userAction, timeout: siriPodcastHoldTimeout
-            ) {
-                defer { hold.end() }
-                plog("🎙️ Siri in-progress podcast: catalog could not answer; answered under a hold")
-                return podcastPlanForInProgressEpisode(
-                    in: library, podcastStore: podcastStore, progress: progress, settingsStore: settingsStore
-                )
-            }
+        case .answered(nil), .unavailable:
             return subscriptionFallback()
         }
     }
@@ -372,8 +331,18 @@ extension AppServices {
         progress: SpokenWordStore = .shared,
         settingsStore: LocalPodcastShowSettingsStore = .shared
     ) -> PodcastIntentPlan? {
-        // crash-pattern: allow legacy-library-api 模型在内存里(或刚在占用下装回来)时才走这里
-        let songs = library.localPodcastSongs.filter { $0.isPlayable && library.localPodcastBookIDs[$0.id] == showID }
+        var songs: [Song] = []
+        if let host = library.catalogHost {
+            host.flushAuthoritativeWritesSync()
+            if let catalog = host.mirror.caughtUpCatalog,
+               let fetched = try? catalog.readingOneVersion({ try Self.materializeShowSongs(showID: showID, in: $0) }).value {
+                let disabled = library.disabledPlaybackSourceIDs
+                songs = fetched.compactMap { song in
+                    guard !disabled.contains(song.sourceID), song.isPlayable else { return nil }
+                    return library.admittedOutsideTheModel(song)
+                }
+            }
+        }
         return makeLibraryPodcastPlan(
             showID: showID, from: episodeID, songs: songs, progress: progress, settingsStore: settingsStore
         )

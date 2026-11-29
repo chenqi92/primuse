@@ -20,7 +20,7 @@ extension AudioPlayerService {
     /// 音乐(库内顺序, 去掉队列里已有的), 打乱(抽歌偏好加权、随机连播)与截一段同内存那条路, 只把接上的这一段(至多一窗)
     /// 按 id 取成整首歌。等目录的这一会儿队列变了就不接。nil: 目录此刻答不了, 调用方占住模型照内存那样挑。
     func extendExhaustedShuffleFromTheCatalog() async -> Bool? {
-        guard let library, let catalog = await library.continuationCatalogOutsideTheModel() else { return nil }
+        guard let library, let catalog = await MusicDiscoveryEngine.settledDiscoveryCatalog(library) else { return nil }
         let generation = queueGeneration
         let queueIDs = queueEntries.map(\.song.id)
         let currentID = currentSong?.id

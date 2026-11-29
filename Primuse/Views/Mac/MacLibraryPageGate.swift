@@ -1,34 +1,29 @@
 #if os(macOS)
 import SwiftUI
 
-/// Mac 主窗口里一页按它的显示规则(`MacPageKind.readiness`)出现(6c 单元 4 U2b):
-/// - `.always` / `.catalog`:主窗口已经等到「曲库可用」,直接画;
-/// - `.legacy`:歌曲模型在内存里才画;放掉了(或这次启动没装)时显示加载,并替这一页占用模型
-///   (`.songModelPage`),装回来就画。页面消失、App 隐藏或失去前台时放手。
+/// Mac 主窗口里一页按它的显示规则(`MacPageKind.readiness`)出现:
+/// - `.always`:随时画;
+/// - `.catalog`:曲库可用就画;一次性大库升级迁移期间显示迁移进度。
 struct MacLibraryPageGate: ViewModifier {
     let kind: MacPageKind
     @Environment(MusicLibrary.self) private var library
 
     func body(content: Content) -> some View {
         let readiness = kind.readiness
-        if kind.keepsInputOnRelease {
-            // 编辑器:显示过就挂着,模型不在时盖上加载(UB)。
-            content.modifier(SongModelInputPageModifier(readiness: readiness))
-        } else {
-            Group {
-                if MacPageKind.showsContent(readiness, isUsable: library.isUsable, isReady: library.isReady) {
-                    content
-                } else {
-                    MacLibraryPageLoading()
-                }
+        Group {
+            if readiness != .always && library.upgradeMigrationState.showsProgressUI {
+                CatalogUpgradeMigrationProgressView(state: library.upgradeMigrationState)
+            } else if MacPageKind.showsContent(readiness, isUsable: library.isUsable, isReady: library.isReady) {
+                content
+            } else {
+                MacLibraryPageLoading()
             }
-            .songModelPage(needsArrays: readiness == .legacy)
         }
     }
 }
 
 extension View {
-    /// 这一页按 `kind` 的显示规则出现;还读整库数组的页在歌曲模型装回来之前显示加载。
+    /// 这一页按 `kind` 的显示规则出现。
     func macLibraryPage(_ kind: MacPageKind) -> some View {
         modifier(MacLibraryPageGate(kind: kind))
     }

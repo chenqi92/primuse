@@ -1189,12 +1189,13 @@ final class AppServices {
     private var siriCatalogBooks: (inputs: SiriCatalogBookInputs, books: [SpokenWordBook])?
     /// 歌曲模型在内存里时算出的 Siri 播客清单(前 50 档)和本机播客节目数:这两样读的是整库数组与分节目的表,
     /// 模型不在内存里时沿用,不拿空数组重算。
-    private var siriCatalogPodcastShowsWhileLoaded: [SiriPodcastShow]?
-    private var siriLibraryPodcastShowCountWhileLoaded: Int?
+    var siriCatalogPodcastShowsWhileLoaded: [SiriPodcastShow]?
+    var siriLibraryPodcastShowCountWhileLoaded: Int?
     private var siriCatalogRefreshTask: Task<Void, Never>?
     private var siriCatalogRefreshSchedule = SiriCatalogRefreshSchedule()
     #if os(iOS)
     private let siriSongSuggestions = SiriSongSuggestionCache()
+    // crash-pattern: allow library-array-property bounded Siri song shortcut cache capped by SiriSongCatalog limit
     private(set) var siriShortcutSongs: [Song] = []
     #endif
     private var listeningWidgetPublisher: ListeningWidgetPublisher?
@@ -1301,10 +1302,7 @@ final class AppServices {
             )
         } else {
             library = MusicLibrary.makePreparing(disabledSourceIDs: initiallyDisabledSourceIDs)
-            // 歌曲模型不常驻的开关在发布之前装上:不装歌曲模型的启动(P3 6e)从准备这一步就分路。
-            let residency = MusicLibrary.SongModelResidencySettings.current()
-            library.applySongModelResidencySettings(residency)
-            // 曲库目录不等发布:现在就打开、按旧库的变更流水追上。列表读者与整库的活照旧等发布。
+            // 曲库目录不等发布:现在就打开、按升级导入或直接可读启动。
             library.startCatalogBeforePublish(spokenWordClassification: initialClassification)
             let presentation = presentationFirst ? library.deferStartupReadUntilPresentation() : nil
             preparation = Task.detached(priority: .userInitiated) {
@@ -1316,7 +1314,7 @@ final class AppServices {
                     disabledSourceIDs: initiallyDisabledSourceIDs,
                     sourceIdentityPrefixes: sourceIdentityPrefixes,
                     spokenWordClassification: initialClassification,
-                    withoutTheSongModel: residency.launchesUnloaded
+                    withoutTheSongModel: true
                 )
             }
         }
@@ -1324,15 +1322,12 @@ final class AppServices {
         let libraryFinishedAt = ProcessInfo.processInfo.systemUptime
         let manager = SourceManager(sourcesProvider: {
             await MainActor.run { store.sources }
-        }, songsProvider: {
-            library.songs
         })
-        // 目录可读时,按源、按路径的查询改读曲库目录(P2d);不可读时照旧用上面的整库数组。
         manager.catalogReaderProvider = { [weak library] in
             guard let host = library?.catalogHost, host.revisions.isReadable else { return nil }
             return host.reader
         }
-        manager.librarySongsAreLoaded = { [weak library] in library?.isReady ?? false }
+        manager.librarySongsAreLoaded = { false }
         // 离线表(`songOffline`)跟着目录:变得可读、整份重建(导入会清空它)时对一次账,歌刚进目录时补写。
         library.catalogHost?.revisions.addListener { [weak manager] change in
             guard let manager else { return false }
@@ -1530,10 +1525,9 @@ final class AppServices {
         )
         self.tingReaderProgressSync = TingReaderProgressSyncCoordinator(
             sources: { [weak store] in store?.sources ?? [] },
-            // 歌曲模型不在内存里时那份数组是空的:答「答不了」,不答「这个源没有章节」。
             songs: { [weak library] in
-                guard let library, library.isReady else { return nil }
-                return library.visibleSongs(forSourceID: $0)
+                guard let library, library.isUsable else { return nil }
+                return library.sourceVisibleSongs($0)
             },
             fetch: { [weak manager] source in
                 guard let manager else { throw CancellationError() }
@@ -2092,26 +2086,16 @@ final class AppServices {
                     return byPath
                 }
             } catch {
-                plog("📚 catalog song paths for \(sourceID) failed, using memory: \(error)")
+                plog("📚 catalog song paths for \(sourceID) failed: \(error)")
             }
         }
-        await songModel?.acquire(step: "listening-progress", sourceID: sourceID, reason: "the catalog cannot answer")
-        return await MainActor.run {
-            Dictionary(
-                // crash-pattern: allow legacy-library-api 目录读不了时的后备,同原来从整库筛
-                library.visibleSongs.lazy
-                    .filter { $0.sourceID == sourceID }
-                    .map { ($0.filePath, $0.id) },
-                uniquingKeysWith: { first, _ in first }
-            )
-        }
+        return [:]
     }
 
     private func observeLocalPodcastFiles() {
         guard !UserDefaults.standard.bool(forKey: LibraryDisplayConfiguration.podcastsRevealedForLocalFilesKey) else { return }
-        // 6c: 歌曲模型放掉时这份数组是空的(读它也算一次整库读):只在模型在内存里时看,装回来时再看一次。
         let hasLocalPodcasts = withObservationTracking {
-            musicLibrary.isReady && !musicLibrary.localPodcastSongs.isEmpty
+            LibraryCountsModel.hasLocalPodcastEpisodes(in: musicLibrary)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observeLocalPodcastFiles() }
         }
@@ -2171,34 +2155,11 @@ final class AppServices {
         #endif
 
         let sourceSnapshot = sourcesStore.allSources
-        let usesCatalogOfflineState = musicLibrary.catalogHost != nil
-        // 不带曲库目录时(没有放掉歌曲模型这回事)才拿整库数组登记下载名。
-        let songSnapshot = usesCatalogOfflineState ? [] : musicLibrary.songs
-        let library = musicLibrary
         Task { [sourceManager] in
             await AudioCacheManager.shared.warmUp()
             let downloadedPaths = (try? AudioCacheManager.shared.downloadStore.paths()) ?? []
             guard !downloadedPaths.isEmpty else { return }
-            // 带目录时显示名由离线表那边登记(只走已下载的那几行);目录一直没能读就照旧为整库逐首算路径
-            // (到那时才取整库,等待期间不握着启动时那一份)。
-            if usesCatalogOfflineState {
-                if await sourceManager.waitForOfflineCatalogNames(timeout: .seconds(90)) { return }
-                // 离线表一直没登记上:歌曲模型在内存里才按整库数组补登记,不为它装模型(下次启动由离线表登记)。
-                guard library.isReady else {
-                    plog("📚 download names: offline table not ready and the song model is not loaded; skipped")
-                    return
-                }
-                await sourceManager.registerDownloadNamesFromLibrary(downloadedPaths: Set(downloadedPaths))
-                return
-            }
-            let downloadedSongs = await Task.detached(priority: .utility) {
-                songSnapshot.filter {
-                    downloadedPaths.contains("\($0.sourceID)/" + CacheFileNamePolicy.make(
-                        path: $0.filePath, preferredExtension: $0.fileFormat.rawValue
-                    ))
-                }
-            }.value
-            await sourceManager.registerDownloadNames(for: downloadedSongs)
+            _ = await sourceManager.waitForOfflineCatalogNames(timeout: .seconds(90))
         }
         let reconciliation = await Self.startupReconciliation(library: musicLibrary, sources: sourceSnapshot)
         await playbackRestore
@@ -2423,22 +2384,17 @@ final class AppServices {
     /// removals also reach the recovered queue. Unreadable files are retained
     /// by the connector; only a completed inventory can remove old rows.
     private func refreshAppleMusicLocalLibrarySources() {
+        let sources = sourcesStore.allSources.filter {
+            $0.type == .appleMusicLibrary && $0.isEnabled && !$0.isDeleted
+        }
+        guard !sources.isEmpty else { return }
         if let host = musicLibrary.catalogHost, host.revisions.isReadable {
-            // 目录可读时「这个源有没有歌」按源查一次 EXISTS,不再整库过一遍。
             let reader = host.reader
-            let sources = sourcesStore.allSources.filter {
-                $0.type == .appleMusicLibrary && $0.isEnabled && !$0.isDeleted
-            }
             Task { @MainActor [weak self] in
                 for source in sources {
                     guard let self else { return }
-                    let hasSongs: Bool
-                    do {
-                        hasSongs = try await reader.containsSongs(sourceID: source.id)
-                    } catch {
-                        plog("📚 catalog containsSongs failed, using memory: \(error)")
-                        hasSongs = self.musicLibrary.songs.contains(where: { $0.sourceID == source.id })
-                    }
+                    let hasSongs = (try? await reader.containsSongs(sourceID: source.id))
+                        ?? self.musicLibrary.catalogHasSongs(inSourceID: source.id)
                     guard hasSongs, self.scanService.scanStates[source.id]?.isScanning != true else { continue }
                     self.scanService.scanSource(
                         source,
@@ -2450,9 +2406,8 @@ final class AppServices {
             }
             return
         }
-        for source in sourcesStore.allSources where source.type == .appleMusicLibrary
-            && source.isEnabled && !source.isDeleted {
-            guard musicLibrary.songs.contains(where: { $0.sourceID == source.id }),
+        for source in sources {
+            guard musicLibrary.catalogHasSongs(inSourceID: source.id),
                   scanService.scanStates[source.id]?.isScanning != true else { continue }
             scanService.scanSource(
                 source,
@@ -2533,10 +2488,7 @@ final class AppServices {
         } else {
             return
         }
-        // 6c: 模型放掉了而有活:先占用把模型装回来(扫描自己的占用要模型在内存里才拿),到扫描排上为止。
-        let modelHold: MusicLibrary.SongModelHold? = musicLibrary.isReady ? nil : await musicLibrary.holdSongModel(.scan)
-        defer { modelHold?.end() }
-        guard musicLibrary.isReady, !Task.isCancelled,
+        guard musicLibrary.isUsable, !Task.isCancelled,
               scanService.scanStates[source.id]?.isScanning != true else { return }
         plog("📥 LocalImport: scheduling pending/interrupted local import scan")
         scanService.scanSource(
@@ -2899,45 +2851,26 @@ final class AppServices {
     }
 
     private func refreshSiriSongs() async -> Bool {
-        // 等的是「可用」:歌从曲库目录上流式挑,不要歌曲模型在内存里。
         guard musicLibrary.isUsable else { return false }
         while !Task.isCancelled {
             guard let books = await siriCatalogBookList(), !Task.isCancelled else { return false }
             let inputs = siriSongSuggestionInputs(limit: siriSongShortcutLimit(bookCount: books.count))
-            let selected: [Song]?
-            if let reader = PlaybackCatalogAccess.reader(for: musicLibrary) {
-                // 目录可读时在目录上流式挑(只留够格的优先歌与最新的那些),不交整库数组。挑法与先后无关
-                // (优先歌按给的先后,其余按加入时间与 id),同交整库的结果;读失败时照旧挑内存里的整库 ——
-                // 歌曲模型在内存里才有这份后备,不在时读失败就是这一轮答不了。
-                // crash-pattern: allow legacy-library-api 只是读失败时的后备,共用存储不复制
-                let fallback = musicLibrary.isReady ? musicLibrary.musicSongs : nil
-                let unanswered = SiriSongSelectionFailure()
-                selected = await siriSongSuggestions.songs(for: inputs) {
-                    do {
-                        return try await reader.read { catalog in
-                            try SiriSongCatalog.shortcuts(priorityIDs: inputs.priorityIDs, limit: inputs.limit) { body in
-                                try catalog.forEachSong(.visibleMusic) { _, song in body(song) }
-                            }
+            guard let reader = PlaybackCatalogAccess.reader(for: musicLibrary) else { return false }
+            let unanswered = SiriSongSelectionFailure()
+            let selected = await siriSongSuggestions.songs(for: inputs) {
+                do {
+                    return try await reader.read { catalog in
+                        try SiriSongCatalog.shortcuts(priorityIDs: inputs.priorityIDs, limit: inputs.limit) { body in
+                            try catalog.forEachSong(.visibleMusic) { _, song in body(song) }
                         }
-                    } catch {
-                        guard let fallback else {
-                            plog("Siri song shortcuts: catalog read failed (\(error)); the song model is not loaded, skipping this round")
-                            unanswered.mark()
-                            return nil
-                        }
-                        plog("Siri song shortcuts: catalog read failed (\(error)); using the in-memory library")
-                        return SiriSongCatalog.shortcuts(from: fallback, priorityIDs: inputs.priorityIDs, limit: inputs.limit)
                     }
+                } catch {
+                    plog("Siri song shortcuts: catalog read failed (\(error)); skipping this round")
+                    unanswered.mark()
+                    return nil
                 }
-                // 查不到不是「一首都没有」:这一轮不换快捷指令里的歌,也不交给系统。
-                if unanswered.isMarked { return false }
-            } else if musicLibrary.isReady {
-                // crash-pattern: allow legacy-library-api 目录读不了时照旧交整库
-                selected = await siriSongSuggestions.songs(for: inputs, from: musicLibrary.musicSongs)
-            } else {
-                // 目录读不了、歌曲模型也不在内存里:这一轮答不了。
-                return false
             }
+            if unanswered.isMarked { return false }
             guard let currentBooks = await siriCatalogBookList(), !Task.isCancelled else { return false }
             // A source can disappear or metadata can land while selection runs.
             let current = siriSongSuggestionInputs(limit: siriSongShortcutLimit(bookCount: currentBooks.count))
@@ -2957,14 +2890,8 @@ final class AppServices {
             storeRevision: store.revision
         )
         if let cached = siriCatalogBooks, cached.inputs == inputs { return cached.books }
-        // 分书要整份有声条目。歌曲模型不在内存里时那份数组是空的:沿用上一次分好的书单(只是不跟着新的进度重排);
-        // 一次都没分过就答不了(nil,调用方这一轮不登记),不为 Siri 的词表去装模型。
-        // 6c: 一次都没分过(比如启动不装模型)时从曲库目录取章节来分,不为它装模型。
-        guard musicLibrary.isReady || siriCatalogBooks == nil else { return siriCatalogBooks?.books }
-        let chapters = musicLibrary.isReady
-            ? musicLibrary.spokenWordSongs
-            : await Self.songsOutsideTheModel(kind: .spokenWord, library: musicLibrary)
-        guard let songs = chapters, !Task.isCancelled else { return nil }
+        let chapters = await Self.songsOutsideTheModel(kind: .spokenWord, library: musicLibrary)
+        guard let songs = chapters, !Task.isCancelled else { return siriCatalogBooks?.books }
         let positions = store.positions
         let finishedAt = store.finishedAt
         let worker = Task.detached(priority: .utility) { () throws -> [SpokenWordBook] in
@@ -3498,659 +3425,5 @@ final class AppServices {
                 self.observeSpotlightLibraryToken(library: library, index: index)
             }
         }
-    }
-
-    /// 把 `PrimuseIntentBridge` 的闭包指向真实的 player / library。Widget
-    /// extension / Shortcuts / Control Center 触发 intent 时,系统会把
-    /// `AudioPlaybackIntent.perform()` 路由到主 app 进程(必要时唤醒),
-    /// 这里注入的闭包就跑起来了。
-    private func wireIntentBridge() {
-        let bridge = PrimuseIntentBridge.shared
-        let player = self.playerService
-        let library = self.musicLibrary
-
-        bridge.togglePlayPause = { player.togglePlayPause() }
-        bridge.setPlaying = { desired in
-            // 状态对齐: 想播放且当前没播 → toggle 一下; 想暂停且当前在播 → toggle。
-            // 已经对齐就别动 (避免来回开停)。
-            if desired != player.isPlaybackActive { player.togglePlayPause() }
-        }
-        bridge.next = { source in await player.next(caller: "AppIntent.\(source)") }
-        bridge.previous = { source in await player.previous(caller: "AppIntent.\(source)") }
-        bridge.skipBackward = {
-            player.skipSpokenWordBackward()
-            player.updatePlaybackState()
-        }
-        bridge.skipForward = {
-            player.skipSpokenWordForward()
-            player.updatePlaybackState()
-        }
-        bridge.resumeSpokenWordBook = { [self] bookID in
-            await awaitLibraryForIntent()
-            guard let start = await spokenWordBookStartAnswering(bookID: bookID) else { return false }
-            await player.play(queue: start.songs, startingAt: start.index)
-            return true
-        }
-        // 小组件上点的正是播放器里这一集 / 这本书时, 它就是播放键: 在播就暂停, 停着就原地接着播,
-        // 不重新装队列 (那样要重新加载)。还在连接、缓冲的不动, 免得一点又停了。
-        func togglePlaybackOfCurrent(_ isCurrent: Bool) -> Bool {
-            guard isCurrent, !player.isLiveRadio else { return false }
-            if player.isPlaybackActive {
-                player.pause()
-            } else if !player.isPlaying, !player.isLoading {
-                player.resume()
-            }
-            return true
-        }
-        bridge.togglePlaybackIfCurrentItem = { id in
-            togglePlaybackOfCurrent(player.currentSong?.id == id)
-        }
-        // 停着的正是这本书时也先看别的设备是不是已经听到了另一章,有就从那章接着播。
-        bridge.togglePlaybackIfCurrentBook = { bookID in
-            // 小组件可能还拿着这本书读出标签之前的 id。
-            guard player.currentBookID == library.currentSpokenWordBookID(for: bookID), !player.isLiveRadio else {
-                return false
-            }
-            if !player.isPlaybackActive, !player.isPlaying, !player.isLoading {
-                player.resumeCurrentSpokenWordBook()
-                return true
-            }
-            return togglePlaybackOfCurrent(true)
-        }
-        bridge.restorePlaybackSession = { [self] in
-            await awaitPlaybackSessionRestore()
-        }
-        bridge.hasLoadedPlayback = { player.currentSong != nil }
-        bridge.playIfStopped = {
-            guard player.currentSong != nil, !player.isPlaying, !player.isLoading else { return }
-            player.resume()
-        }
-        bridge.resumePlayback = { [self] in
-            guard await awaitPlaybackSessionRestore() else { return false }
-            player.resume()
-            return true
-        }
-
-        bridge.playSong = { [self] title, artist in
-            // 空歌名不是"库里没有这首歌"。快捷指令把 Title 留空跑一次就会走到
-            // 这里,原先照样回"No matching song in your library.",用户根本看不
-            // 出是自己没给歌名。
-            guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                return .missingTitle
-            }
-            let libraryIsUsable = await awaitLibraryForIntent()
-            let query = SiriMediaSearchQuery(
-                kind: .song,
-                mediaName: title,
-                artistName: artist
-            )
-            // 歌曲先挑;只有书里的章节叫这个名字时,才去书里从那一章接着听。点名要一段环境音
-            // (「用 Primuse 放雨声」)时最后在环境音里找,找到了照样循环着放。
-            // 目录可读时只取可能命中的歌(主线程外流式挑出),同交整库的结果。
-            // 6c: 歌曲模型不在内存里时有声条目、环境音也从曲库目录取候选,不装模型。
-            let musicCandidates = await SiriLibrarySongs.candidates(for: query, in: .music, library: library)
-            let spokenWordCandidates = await Self.spokenWordSongsForIntent(query, library: library)
-            var found = SiriMediaSearchResolver.resolvePreferringMusic(
-                query: query,
-                musicSongs: musicCandidates,
-                spokenWordSongs: spokenWordCandidates
-            )
-            if found == nil {
-                found = SiriMediaSearchResolver.resolvePreferringMusic(
-                    query: query,
-                    musicSongs: await Self.ambientSongsForIntent(query, library: library),
-                    spokenWordSongs: []
-                )
-            }
-            guard let match = found, let song = match.queue.first else {
-                // 冷启动时被 Siri 唤起、资料库还没装完(或模型放掉而目录答不了),报"库里没有"是假话。
-                guard libraryIsUsable else { return .libraryNotReady }
-                guard await Self.libraryHasVisibleSongsForIntent(library) else { return .libraryEmpty }
-                return .notFound
-            }
-            if let book = await siriSpokenWordStartAnswering(forFound: [song], namesItem: true) {
-                guard await startSpokenWordBookForIntentAnswering(book.book, from: book.itemID) else { return .notFound }
-                return .playing(description: AppServices.intentBookPlayingMessage(book.book))
-            }
-            // A named selection is an exact request. Keeping a one-item queue
-            // prevents the player's failure auto-advance from silently playing
-            // an unrelated library song when that source is temporarily down.
-            guard startIntentQueue([song]) != nil else { return .notFound }
-            if let artist = library.artistDisplayName(for: song), !artist.isEmpty {
-                return .playing(description: String(
-                    format: String(localized: "intent_playing_song_by_format"),
-                    song.title,
-                    artist
-                ))
-            }
-            return .playing(description: String(
-                format: String(localized: "intent_playing_song_format"),
-                song.title
-            ))
-        }
-
-        bridge.playAlbum = { [self] title, artist in
-            await awaitLibraryForIntent()
-            let query = SiriMediaSearchQuery(kind: .album, mediaName: title, artistName: artist)
-            guard let result = SiriMediaSearchResolver.resolvePreferringMusic(
-                query: query,
-                musicSongs: await SiriLibrarySongs.candidates(for: query, in: .music, library: library),
-                spokenWordSongs: await Self.spokenWordSongsForIntent(query, library: library)
-            ) else {
-                return nil
-            }
-            if let book = await siriSpokenWordStartAnswering(forFound: result.queue, namesItem: false) {
-                return await startSpokenWordBookForIntentAnswering(book.book) ? AppServices.intentBookPlayingMessage(book.book) : nil
-            }
-            guard let first = startIntentQueue(result.queue) else {
-                return nil
-            }
-            return String(
-                format: String(localized: "intent_playing_album_format"),
-                first.albumTitle ?? title
-            )
-        }
-
-        bridge.playRecentAlbum = { [self] albumKey in
-            guard let entry = RecentAlbumsStore.load().first(where: { $0.id == albumKey }) else { return false }
-            // 播客单集不在资料库里,按单集播;节目名去资料库里按专辑找只会找错。
-            if entry.listeningSpace == .podcast, let episodeID = entry.songID {
-                return await bridge.playPodcastEpisode(episodeID)
-            }
-            await awaitLibraryForIntent()
-            let songs = recentAlbumSongs(for: entry)
-            guard !songs.isEmpty else { return false }
-            if let book = await siriSpokenWordStartAnswering(forFound: songs, namesItem: false) {
-                return await startSpokenWordBookForIntentAnswering(book.book)
-            }
-            return startIntentQueue(songs) != nil
-        }
-
-        bridge.playArtist = { [self] name in
-            await awaitLibraryForIntent()
-            let query = SiriMediaSearchQuery(kind: .artist, mediaName: name)
-            guard let result = SiriMediaSearchResolver.resolvePreferringMusic(
-                query: query,
-                musicSongs: await SiriLibrarySongs.candidates(for: query, in: .music, library: library),
-                spokenWordSongs: await Self.spokenWordSongsForIntent(query, library: library)
-            ) else {
-                return nil
-            }
-            if let book = await siriSpokenWordStartAnswering(forFound: result.queue, namesItem: false) {
-                return await startSpokenWordBookForIntentAnswering(book.book) ? AppServices.intentBookPlayingMessage(book.book) : nil
-            }
-            guard let first = startIntentQueue(result.queue) else {
-                return nil
-            }
-            return String(
-                format: String(localized: "intent_playing_artist_format"),
-                first.artistName ?? name
-            )
-        }
-
-        bridge.playGenre = { [self] name in
-            await awaitLibraryForIntent()
-            let query = SiriMediaSearchQuery(kind: .genre, genreNames: [name])
-            guard let result = SiriMediaSearchResolver.resolvePreferringMusic(
-                query: query,
-                musicSongs: await SiriLibrarySongs.candidates(for: query, in: .music, library: library),
-                spokenWordSongs: await Self.spokenWordSongsForIntent(query, library: library)
-            ) else {
-                return nil
-            }
-            if let book = await siriSpokenWordStartAnswering(forFound: result.queue, namesItem: false) {
-                return await startSpokenWordBookForIntentAnswering(book.book) ? AppServices.intentBookPlayingMessage(book.book) : nil
-            }
-            guard startIntentQueue(result.queue) != nil else {
-                return nil
-            }
-            return String(
-                format: String(localized: "intent_playing_genre_format"),
-                name
-            )
-        }
-
-        bridge.playPlaylist = { [self] name in
-            await awaitLibraryForIntent()
-            let items = library.playlists.map {
-                SiriNamedMediaItem(id: $0.id, name: $0.name)
-            } + library.smartPlaylists.map {
-                SiriNamedMediaItem(id: $0.id, name: $0.name)
-            }
-            guard let resolved = SiriNamedMediaResolver.resolve(
-                query: name,
-                namespace: "playlist",
-                items: items
-            ) else {
-                return nil
-            }
-
-            let songs: [Song]
-            if let playlist = library.playlists.first(where: { $0.id == resolved.selected.id }) {
-                songs = library.songs(forPlaylist: playlist.id)
-            } else if let smart = library.smartPlaylists.first(where: { $0.id == resolved.selected.id }) {
-                // 在曲库目录上匹配出 id(主线程外),再按 id 取歌。
-                songs = await SmartPlaylistEngine.matchedSongIDs(smart, in: library, history: .shared)
-                    .compactMap { library.visibleSong(id: $0) }
-            } else {
-                return nil
-            }
-            guard startIntentQueue(songs) != nil else { return nil }
-            return String(
-                format: String(localized: "intent_playing_playlist_format"),
-                resolved.selected.name
-            )
-        }
-
-        bridge.playRadio = { [self] name in
-            let stations = siriRadioStations
-            guard let resolved = SiriNamedMediaResolver.resolve(
-                query: name,
-                namespace: "radio",
-                items: siriRadioItems
-            ), !resolved.needsDisambiguation,
-               !resolved.requiresConfirmation,
-               let station = stations.first(where: { $0.id == resolved.selected.id }) else {
-                return nil
-            }
-            switch await startRadioForIntent(station) {
-            case .playing(let name), .connecting(let name):
-                return String(
-                    format: String(localized: "intent_playing_radio_format"),
-                    name
-                )
-            case .needsApp, .notFound, .sourceDisabled, .unavailable:
-                return nil
-            }
-        }
-
-        bridge.playRadioStation = { [self] identifier in
-            guard let stationID = SiriMediaIdentifier.value(
-                from: identifier,
-                expectedNamespace: "radio"
-            ), SiriRadioStationCatalog.isSafeIdentifier(stationID),
-               let station = radioStationsStore.station(id: stationID) else {
-                return .notFound
-            }
-            let activeSources = sourcesStore.sources.filter { !$0.isDeleted }
-            let activeSourceIDs = Set(activeSources.map(\.id))
-            let enabledSourceIDs = Set(activeSources.lazy.filter(\.isEnabled).map(\.id))
-            switch SiriRadioStationCatalog.playbackAvailability(
-                for: station,
-                activeSourceIDs: activeSourceIDs,
-                enabledSourceIDs: enabledSourceIDs
-            ) {
-            case .notFound:
-                return .notFound
-            case .sourceDisabled:
-                return .sourceDisabled
-            case .unavailable:
-                return .unavailable
-            case .available:
-                break
-            }
-            guard SiriRadioStationCatalog.safeDisplayName(station.name) != nil else {
-                return .unavailable
-            }
-            return await startRadioForIntent(station)
-        }
-
-        // 小组件上标成「正在播放」的就是这个条件(快照里的 isPlaying 即 isPlaybackActive),
-        // 还在连接的台照常重新起播, 不会被一下点停。
-        bridge.stopRadioStationIfPlaying = { id in
-            guard player.isLiveRadio, player.currentRadioStation?.id == id,
-                  player.isPlaybackActive else { return false }
-            player.pause()
-            return true
-        }
-
-        bridge.playPodcastEpisode = { [self] id in
-            if PodcastIdentity.isEpisodeID(id) {
-                _ = await siriPodcastShowsWhenLoaded()
-                guard let plan = podcastPlanForEpisodeIntent(id: id) else { return false }
-                switch await startPodcastForIntent(plan) {
-                case .started, .stillStarting: return true
-                case .needsApp, .failed: return false
-                }
-            }
-            _ = await awaitLibraryForIntent()
-            // 6c: 歌曲模型不在内存里时按 id 取(本机的播客单集也在可见集里),不读整份播客数组。
-            let episode = library.isReady
-                ? library.localPodcastSongs.first(where: { $0.id == id })
-                : library.visibleSong(id: id)
-            guard let song = episode else { return false }
-            return startIntentQueue([song]) != nil
-        }
-
-        bridge.playSongRadio = { [self] in
-            // Stage 2b: 种子取自播放器。没有正在播的歌就直接返回, 不必为一个
-            // 根本不会读的资料库占掉 Intents 的预算。听书、播客、电台时以离开
-            // 音乐前的那首为种子,不拿章节或电台去找「相似歌曲」。
-            guard let seed = siriMusicSeedSong else { return nil }
-            await awaitLibraryForIntent()
-            // 相似歌曲要比对整库:歌曲模型不在内存里时在曲库目录建的特征表上算(R1),不装模型(45 万首时 8 秒内装不完);
-            // 目录答不了、或表在 Siri 的预算里建不完时此刻答不了(表在后台照样建完,下一次就快)。
-            guard let radio = await MusicDiscoveryEngine.songRadioAnswer(from: seed, in: library, limit: 48, within: .seconds(6)) else {
-                plog("🎙️ Siri song radio: the song model is released and the catalog cannot answer in time; cannot answer now")
-                return nil
-            }
-            let queue = radio.map(\.song)
-            guard startIntentQueue(queue) != nil else { return nil }
-            return String(
-                format: String(localized: "intent_playing_similar_format"),
-                seed.title
-            )
-        }
-
-        bridge.shuffleLibrary = { [self] in
-            await awaitLibraryForIntent()
-            // 歌曲模型不在内存里:整库的 id 在曲库目录里拼、在主线程外打乱(同首页「随机播放全部」),不装模型。
-            // 目录也答不了时占用一次把模型装回来,照下面装着时那样排(P1:点了就要放);装不回来才不放。
-            if !library.isReady {
-                let request = CatalogLibraryQueueRequest(
-                    order: .shuffled, kinds: [.music], excludedIDs: library.dislikedSongIDs
-                )
-                let outcome = await playerService.queueLibraryFromCatalog(request, caller: "AppIntent") {
-                    playerService.shuffleEnabled = true
-                }
-                guard outcome == .unavailable else { return }
-                plog("🎙️ Siri shuffle library: the song model is released and the catalog cannot answer; holding the song model")
-            }
-            // 整库随机是替人挑歌, 不挑不喜欢的歌(#193)。
-            let read = await SongModelArrayRead.read(library, timeout: .seconds(20)) { library.musicSongIDsExcludingDisliked }
-            guard let ids = read, !ids.isEmpty else { return }
-            playerService.shuffleEnabled = true
-            Task { @MainActor [playerService] in
-                await playerService.play(queueIDs: ids, order: .shuffled, caller: "AppIntent")
-            }
-        }
-
-        bridge.setRepeatMode = { player.repeatBehavior = RepeatBehavior(repeatMode: $0, eachTrackStop: nil) }
-        bridge.setPlaybackSpeed = { [self] requested in
-            guard playbackSettingsStore.outputMode == .effects else { return nil }
-            if player.currentBookID != nil {
-                // A book keeps its own speed; the music speed would not apply.
-                player.setSpokenWordRateForCurrentBook(Float(requested))
-                return Double(player.currentSpokenWordRate)
-            }
-            let effective = min(max(requested, 0.5), 2.0)
-            playbackSettingsStore.playbackRate = Float(effective)
-            player.applyPlaybackRate()
-            return effective
-        }
-
-        bridge.scrapeCurrentSong = { [self] in
-            await scrapeCurrentSongFromIntent()
-        }
-
-        bridge.setLiked = { desired in
-            guard let song = player.currentSong else { return }
-            guard let songID = NowPlayingLibraryActions.libraryRowID(for: song, library: library) else {
-                // 搜索里点播、还不在曲库的 Apple Music 歌: 先加进资料库、同步进来再标。
-                guard desired, song.sourceID == AppleMusicLibraryService.systemSourceID else { return }
-                Task { @MainActor in
-                    guard await NowPlayingLibraryActions().perform(.like(true), song: song, library: library) else { return }
-                    player.republishNowPlayingSurfaces()
-                }
-                return
-            }
-            // 对齐到目标状态: 已经是想要的结果就不动。曲库还没装好时「我喜欢」是空的, 比不出来,
-            // 直接按目标值交给曲库(它排队到装好再设), 不拿空表去取反、也不把「取消喜欢」吞掉。
-            guard !library.isReady || library.isLiked(songID: songID) != desired else { return }
-            library.setLiked(songID: songID, isLiked: desired, propagatesServerMutation: true)
-            // 心的状态同时挂在两个 surface 上, 都要立刻跟上, 否则乐观 UI
-            // 会在下一次刷新时被旧数据打回去。
-            player.republishNowPlayingSurfaces()
-        }
-    }
-
-    /// Stage 2: 冷启动时资料库可能还在主线程之外装载, 而 Widget / Shortcuts /
-    /// 控制中心的 intent 随时会到。与 SiriKit 同样的有界等待(Intents 的预算
-    /// 约 10 秒), 超时后按今天的路径继续 —— 空库自然返回"没找到"。
-    /// 返回"等到可用了吗" —— 超时后按今天的路径继续,但调用方要能把
-    /// "库还在装载"和"库里真的没有"分开回话。
-    /// 6c: 等「可用」(有界,不引起装载)。45 万首时装一次歌曲模型赶不上 Siri 的 8 秒,
-    /// 所以模型不在内存里时各请求从曲库目录答,答不了的如实说此刻答不了。
-    @discardableResult
-    private func awaitLibraryForIntent() async -> Bool {
-        await musicLibrary.whenUsable(timeout: .seconds(8))
-    }
-
-    /// 上次的队列只在手机主界面出现后由 `completeDeferredStartup` 恢复。只连了
-    /// CarPlay、或被 Siri / 快捷指令 / 小组件叫到后台时主界面根本不出现, 队列就
-    /// 一直不恢复: CarPlay 正在播放是空的、播放键是灰的,「继续播放」无从续起。
-    /// 这些入口先等资料库、把恢复跑完(已经在跑就等它跑完); `timeout` 为 nil 时
-    /// 一直等资料库。返回此刻有没有可续的歌。
-    @discardableResult
-    func awaitPlaybackSessionRestore(timeout: Duration? = .seconds(8)) async -> Bool {
-        let player = playerService
-        if player.currentSong != nil { return true }
-        #if os(iOS)
-        // 安全模式下启动收尾整条让开, 恢复播放是嫌疑之一, 这里同样不碰。
-        guard !LaunchDiagnostics.isSafeModeActive else { return false }
-        #endif
-        let deadline = timeout.map { ContinuousClock.now.advanced(by: $0) }
-        if player.playbackSessionRestoreLifecycle.phase == .pending {
-            let sources = Set(sourcesStore.sources.filter(\.isEnabled).map(\.id))
-            let stations = radioStationsStore.allStations
-            Task {
-                await player.restorePlaybackSessionIfAvailable(startupSourceIDs: sources, radioStations: stations)
-            }
-        }
-        while player.playbackSessionRestoreLifecycle.phase == .pending || player.playbackSessionRestoreLifecycle.phase == .restoring,
-              !Task.isCancelled,
-              deadline.map({ ContinuousClock.now < $0 }) ?? true {
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        return player.currentSong != nil
-    }
-
-    /// Queue acceptance is synchronous; remote URL resolution and first-buffer
-    /// decoding continue independently so Siri/App Intents can respond before
-    /// their interaction timeout.
-    @discardableResult
-    private func startIntentQueue(_ songs: [Song], shuffled: Bool = false) -> Song? {
-        var queue = songs.filteredPlayable()
-        guard !queue.isEmpty else { return nil }
-        if shuffled { queue = playerService.shufflePlayOrder(queue) }
-        let first = queue[0]
-        playerService.shuffleEnabled = shuffled
-        Task { @MainActor [playerService] in
-            await playerService.play(queue: queue, startingAt: 0, caller: "AppIntent")
-        }
-        return first
-    }
-
-    /// Starts a station for Siri or an App Intent and answers inside their
-    /// time budget. Resolving a `.pls` wrapper or a server-backed station can
-    /// take longer than Siri waits, and a stream that was never approved for
-    /// cleartext waits for a prompt only the app on screen can show — without
-    /// a deadline Siri just goes silent. Playback keeps going either way.
-    func startRadioForIntent(_ station: RadioStation) async -> PrimuseRadioIntentOutcome {
-        let name = SiriRadioStationCatalog.safeDisplayName(station.name) ?? station.name
-        let player = playerService
-        let stations = siriRadioStations
-        return await IntentResponseDeadline.race(within: Self.intentRadioStartBudget) {
-            await player.play(station: station, within: stations)
-                ? .playing(name: name)
-                : .unavailable
-        } onTimeout: {
-            SSLTrustStore.shared.isAwaitingTransportDecision
-                ? .needsApp(name: name)
-                : .connecting(name: name)
-        }
-    }
-
-    private static let intentRadioStartBudget: Duration = .seconds(4)
-
-    private func scrapeCurrentSongFromIntent() async -> String? {
-        if playerService.isLiveRadio {
-            return String(localized: "intent_scrape_live_radio_unsupported")
-        }
-        guard let displayedSong = playerService.currentSong else { return nil }
-        guard SingleSongScrapeGatePolicy.decision(
-            for: .appIntent,
-            enabledSourceCount: ScraperSettings.load().gateSourceCount(
-                for: SingleSongScrapeEntryPoint.appIntent.requestedParts
-            )
-        ) == .proceed else {
-            return String(localized: "intent_scrape_no_source")
-        }
-
-        if displayedSong.sourceID == AppleMusicLibraryIdentity.sourceID {
-            let song = appleMusicLibrary.canonicalLibrarySong(for: displayedSong)
-            if song.id != displayedSong.id {
-                _ = await MetadataAssetStore.shared.preserveLyricsAlias(
-                    fromSongID: displayedSong.id,
-                    toSongID: song.id
-                )
-                if playerService.currentSong?.id == displayedSong.id {
-                    playerService.adoptCanonicalAppleMusicSong(
-                        song,
-                        replacing: displayedSong.id
-                    )
-                }
-            }
-            let startResult = scraperService.startOnlineLyricsOnlyScrape(
-                song: song,
-                in: musicLibrary
-            )
-            let runID: UUID
-            switch startResult {
-            case .started(let id), .joined(let id):
-                runID = id
-            case .busy:
-                return String(localized: "intent_scrape_busy")
-            case .noScraperSource:
-                return String(localized: "intent_scrape_no_source")
-            }
-            Task { @MainActor [scraperService, playerService] in
-                do {
-                    let updated = try await scraperService.awaitSingleScrape(runID: runID).song
-                    if playerService.currentSong?.id == updated.id {
-                        playerService.syncSongMetadata(updated)
-                        playerService.forceRefreshNowPlayingArtwork()
-                    }
-                    plog("🎙️ AppIntent lyrics scrape completed song=\(updated.id.prefix(12))")
-                } catch {
-                    plog("⚠️ AppIntent lyrics scrape failed: \(error.localizedDescription)")
-                }
-            }
-            return String(
-                format: String(localized: "intent_scrape_started_lyrics_format"),
-                song.title
-            )
-        }
-
-        switch scraperService.scrapeMissingMetadata(
-            songs: [displayedSong],
-            in: musicLibrary,
-            // Siri 发起时弹不了确认：没同意过批量刮削嵌歌词就只写缓存和歌词文件。
-            askToEmbedLyrics: false
-        ) {
-        case .started:
-            plog("🎙️ AppIntent scrape started song=\(displayedSong.id.prefix(12))")
-            return String(
-                format: String(localized: "intent_scrape_started_metadata_format"),
-                displayedSong.title
-            )
-        case .busy:
-            return String(localized: "intent_scrape_busy")
-        case .deferred:
-            return String(localized: "intent_scrape_deferred")
-        case .empty:
-            return String(
-                format: String(localized: "intent_scrape_nothing_missing_format"),
-                displayedSong.title
-            )
-        case .noScraperSource:
-            return String(localized: "intent_scrape_no_source")
-        case .awaitingConfirmation:
-            // 不弹确认（askToEmbedLyrics: false），走不到这里。
-            return String(localized: "intent_scrape_deferred")
-        }
-    }
-}
-
-// MARK: - Siri 词表里读歌曲模型的两样(P3 步骤 6c)
-
-extension AppServices {
-    /// 交给 Siri 的播客清单。本机播客那一部分读整库数组和分节目的表:歌曲模型在内存里时现算并记下,
-    /// 不在时给上一次记下的那份(订阅的增减要等模型装回来才跟上);一次都没算过时 nil。
-    fileprivate func siriCatalogPodcastShows() async -> [SiriPodcastShow]? {
-        guard musicLibrary.isReady else {
-            if let cached = siriCatalogPodcastShowsWhileLoaded { return cached }
-            // 6c: 一次都没算过(比如启动不装模型):本机播客从曲库目录取,不为它装模型。
-            guard let answer = await Self.siriPodcastCatalogOutsideTheModel(
-                subscriptions: PodcastStore.shared.shows, limit: 50, library: musicLibrary
-            ) else { return nil }
-            siriCatalogPodcastShowsWhileLoaded = answer.shows
-            siriLibraryPodcastShowCountWhileLoaded = answer.libraryShowCount
-            return answer.shows
-        }
-        let shows = siriPodcastCatalog(subscriptions: PodcastStore.shared.shows, limit: 50)
-        siriCatalogPodcastShowsWhileLoaded = shows
-        return shows
-    }
-
-    /// 本机播客有几档节目(占 Siri 快捷指令的名额)。歌曲模型不在内存里时那张表是空的,沿用上一次数到的。
-    fileprivate var siriLibraryPodcastShowCount: Int {
-        if musicLibrary.isReady { siriLibraryPodcastShowCountWhileLoaded = musicLibrary.localPodcastShowCount }
-        return siriLibraryPodcastShowCountWhileLoaded ?? 0
-    }
-}
-
-// MARK: - 启动对账按源数歌(P3 步骤 6c 单元 3)
-
-extension AppServices {
-    /// 本机导入那个源里有没有时长还没读出来的歌。模型在内存里时逐首看整库(与以前相同,在后台执行器上);
-    /// 不在时问跟上了的曲库目录(按源的索引,找到一首就停),不装回模型。nil:答不了。
-    static func sourceHasIncompleteDurations(_ sourceID: String, library: MusicLibrary) async -> Bool? {
-        if library.isReady { return await library.sourceHasIncompleteDurations(sourceID) }
-        guard let reader = await library.catalogReaderCaughtUp() else { return nil }
-        do {
-            return try await reader.read { try $0.hasSongsWithoutDuration(sourceID: sourceID) }
-        } catch {
-            plog("📥 LocalImport: catalog duration check failed (\(error))")
-            return nil
-        }
-    }
-
-    /// 启动时按源数歌(停用的源也数),找出库里还有歌、源却已删除或不在了的那些。歌曲模型在内存里时照旧按整库的
-    /// 按源计数(与以前相同);不在时从曲库目录数(`catalogStartupReconciliation`)。nil:两边都答不了 —— 调用方这一次不删歌、
-    /// 不把 0 写回源的歌数。
-    static func startupReconciliation(
-        library: MusicLibrary,
-        sources: [MusicSource]
-    ) async -> StartupLibraryReconciliation? {
-        guard library.isReady else {
-            return await catalogStartupReconciliation(library: library, sources: sources)
-        }
-        // 与以前逐首数整库数组的结果相同(按源的聚合与整库同一代,对不上时它自己重数)。
-        return reconciliation(counts: library.songCountsBySourceID(), sources: sources)
-    }
-
-    /// 同上,从曲库目录数(先等它跟上最近的提交),不要歌曲模型。目录读不了或读失败时 nil。
-    static func catalogStartupReconciliation(
-        library: MusicLibrary,
-        sources: [MusicSource]
-    ) async -> StartupLibraryReconciliation? {
-        guard let reader = await library.catalogReaderCaughtUp() else { return nil }
-        do {
-            return reconciliation(counts: try await reader.songCountsBySource(.everything), sources: sources)
-        } catch {
-            plog("📚 startup reconciliation: catalog count failed (\(error))")
-            return nil
-        }
-    }
-
-    private static func reconciliation(counts: [String: Int], sources: [MusicSource]) -> StartupLibraryReconciliation {
-        let knownSourceIDs = Set(sources.map(\.id))
-        let deletedSourceIDs = Set(sources.lazy.filter(\.isDeleted).map(\.id))
-        let staleSourceIDs = deletedSourceIDs.union(Set(counts.keys).subtracting(knownSourceIDs))
-        return StartupLibraryReconciliation(
-            sourceSongCounts: counts,
-            staleSourceIDsWithSongs: Set(staleSourceIDs.filter { (counts[$0] ?? 0) > 0 })
-        )
     }
 }

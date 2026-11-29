@@ -8,13 +8,13 @@ extension MusicLibrary {
     /// 至多 `LibraryScale.maxMaterializedRows` 首)。nil:目录这条路此刻答不了(模型在内存里、目录读不了或读失败)——
     /// 不像 `songs(forAlbum:)` 那样退回内存、把「答不了」答成空。
     func songsFromTheCatalog(forAlbum albumID: String) -> [Song]? {
-        guard let lookup = rangeLookupOutsideTheModel else { return nil }
+        guard let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return nil }
         return songsOutsideTheModel(forAlbum: albumID, lookup: lookup)
     }
 
     /// 一位艺人署名的可见歌曲(库内顺序;只当过专辑艺人的取名下各张专辑的歌),只从曲库目录答,同上。
     func songsFromTheCatalog(forArtist artistID: String) -> [Song]? {
-        guard let lookup = rangeLookupOutsideTheModel else { return nil }
+        guard let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return nil }
         return songsOutsideTheModel(forArtist: artistID, lookup: lookup)
     }
 

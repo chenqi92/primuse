@@ -13,7 +13,7 @@ final class AIPlaylistCandidateFinder {
     init(queries: [String], library: MusicLibrary, existing: [SongIdentity]) {
         self.queries = queries
         self.library = library
-        existingIDs = Set(existing.map(\.songID)).union(library.visibleSongs(matching: existing).map(\.id))
+        existingIDs = Set(existing.map(\.songID)).union(existing.compactMap { library.visibleSong(id: $0.songID)?.id })
         for identity in existing { rememberCloudPath(identity) }
     }
 
@@ -65,9 +65,10 @@ final class AIPlaylistCandidateFinder {
         history: PlayHistoryStore = .shared,
         salt: UInt64
     ) async -> [Song] {
-        guard !Task.isCancelled, !library.musicSongs.isEmpty else { return [] }
+        let pool = library.catalogScopedSongs(.visibleMusic)
+        guard !Task.isCancelled, !pool.isEmpty else { return [] }
         let maximumCount = AIPlaylistCandidatePoolPolicy.poolSize
-        let snapshot = library.searchSongSnapshot()
+        let snapshot = LibrarySearchSongSnapshot(pool, sourceTypes: [:])
         let metadataRevisionKey = "\(library.visibleSongCollectionRevision):\(library.searchRevision)"
         let topArtists = history.topArtists(in: .year, limit: 8).map(\.title)
         let topSongs = history.topSongs(in: .year, limit: 24).map(\.id)
@@ -517,15 +518,11 @@ struct AIPlaylistEditorView: View {
         let existingIdentities = isListeningScene ? [] : (existing?.aiConfiguration?.selections.map(\.identity) ?? [])
 
         generationTask = Task { @MainActor in
-            // 候选从整库里挑:整个生成占着歌曲模型(放掉了先装回来),做到一半在后台也不会被放掉;装不回来就不生成。
-            let hold = await SongModelArrayRead.hold(library)
             defer {
-                hold?.end()
                 if generationID == operationID {
                     isGenerating = false
                 }
             }
-            guard hold != nil else { return }
             let queries = await AIPlaylistCandidateFinder.queries(for: requestPrompt, intelligence: intelligence)
             let finder = AIPlaylistCandidateFinder(queries: queries, library: library, existing: existingIdentities)
             let didGenerate = await nextRecommendation.refreshPlaylist(

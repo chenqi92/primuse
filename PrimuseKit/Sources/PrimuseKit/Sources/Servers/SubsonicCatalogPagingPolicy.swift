@@ -193,15 +193,15 @@ public struct PagedSongCatalogStageSnapshot: Sendable, Equatable {
 }
 
 public struct PagedSongCatalogStageDelta: Sendable, Equatable {
+    // crash-pattern: allow library-array-property transient delta of changed rows derived from SQLite staging store
     public let upserts: [Song]
+    // crash-pattern: allow song-id-collection-property transient set of staged song IDs for single-source prune diff
     public let authoritativeSongIDs: Set<String>
+    // crash-pattern: allow song-id-collection-property transient set of server-inspected song IDs in staged delta
     public let metadataInspectedSongIDs: Set<String>
 }
 
-/// Durable private staging for authoritative server pages. Each page, its
-/// duplicate receipts, hierarchy rows, and the next offset commit in one SQLite
-/// transaction. The live library remains untouched until the terminal delta is
-/// derived from this store.
+/// Durable private SQLite staging for authoritative server pages.
 public final class PagedSongCatalogStagingStore: @unchecked Sendable {
     private let database: DatabaseQueue
     // PMC v1 stores zlib-compressed JSON; unprefixed rows are legacy JSON.

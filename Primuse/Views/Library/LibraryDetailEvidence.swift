@@ -194,8 +194,8 @@ struct LibraryDetailEvidenceHost: View {
     }
 
     var body: some View {
-        let album = library.visibleAlbums.first { albumNeedle.isEmpty || $0.title.lowercased().contains(albumNeedle) }
-        let artist = library.visibleArtists.first { artistNeedle.isEmpty || $0.name.lowercased().contains(artistNeedle) }
+        let album = library.catalogAlbums().first { albumNeedle.isEmpty || $0.title.lowercased().contains(albumNeedle) }
+        let artist = library.catalogArtists().first { artistNeedle.isEmpty || $0.name.lowercased().contains(artistNeedle) }
         GeometryReader { geometry in
             if let album, let artist, let morphPage, morphViewports.count > 1 {
                 // 同一个页面、同一个框，只换尺寸：页面自己的视图身份不变，和真机开合、转屏一样。
@@ -296,7 +296,7 @@ struct LibraryDetailEvidenceHost: View {
         case .artist:
             NavigationStack { ArtistDetailView(artist: artist) }
         case .genre:
-            if let genre = library.visibleGenres.first {
+            if let genre = library.catalogGenres().first {
                 NavigationStack { DebugGenreDetailEvidencePage(genre: genre) }
             } else {
                 Text(verbatim: "no genre")
@@ -677,11 +677,11 @@ struct SongLocationEvidenceHost: View {
         case "smart":
             SmartPlaylistDetailView(smartPlaylistID: "location-smart")
         case "album":
-            if let album = fixture.library.visibleAlbums.first { AlbumDetailView(album: album) }
+            if let album = fixture.library.catalogAlbums().first { AlbumDetailView(album: album) }
         case "artist":
-            if let artist = fixture.library.visibleArtists.first { ArtistDetailView(artist: artist) }
+            if let artist = fixture.library.catalogArtists().first { ArtistDetailView(artist: artist) }
         case "artistOfflineFailure":
-            if let artist = fixture.library.visibleArtists.first {
+            if let artist = fixture.library.catalogArtists().first {
                 ArtistDetailView(artist: artist).environment(fixture.offlineFailureSourceManager)
             }
         default:

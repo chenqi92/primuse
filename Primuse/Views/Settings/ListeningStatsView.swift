@@ -529,10 +529,8 @@ extension ListeningStatsView {
                 music: corpus.music, live: live, deleted: deleted, library: library
             ) {
                 librarySongs = catalogSongs
-            } else if let library {
-                // 6c U6b:目录读不了而歌曲模型不在内存里时先装回来(有界);装不回来时这一轮不算,页面留着上一份。
-                guard let songs = await SongModelArrayRead.read(library, { library.songs }) else { return }
-                librarySongs = songs
+            } else if library != nil {
+                return
             } else {
                 librarySongs = []
             }
@@ -560,12 +558,8 @@ extension ListeningStatsView {
             for: corpus.music, library: library, resolvedCandidates: resolvedCandidates
         ) {
             traits = catalogTraits
-        } else if let library {
-            // 同上:要整库的特征表时先装回模型,装不回来不算。
-            guard let computed = await SongModelArrayRead.read(library, {
-                YearlyReportAnalyzer.songTraits(for: corpus.music, library: library, resolvedCandidates: resolvedCandidates)
-            }) else { return }
-            traits = computed
+        } else if library != nil {
+            return
         } else {
             traits = [:]
         }

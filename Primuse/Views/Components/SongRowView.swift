@@ -1183,8 +1183,7 @@ struct SongRowView: View {
             if player.currentSong?.id == song.id {
                 await player.next()
             }
-            // 别的歌还用着的旁挂文件不删:歌曲模型放掉了先装回来再判断,答不了时不删(`SongModelArrayRead`)。
-            let deleteSidecars = await SongModelArrayRead.deletesSidecars(for: song, in: library)
+            let deleteSidecars = await CatalogSidecarDeletion.shouldDeleteSidecars(for: song, in: library)
             let result = await sourceManager.deleteSourceFilesAndCaches(
                 for: song,
                 deleteSidecars: deleteSidecars
@@ -2654,7 +2653,7 @@ struct ListeningKindMoveButtons: View {
     @MainActor
     static func sharedKind(of songIDs: some Sequence<String>, in library: MusicLibrary) -> ListeningContentKind? {
         let spokenWordIDs = library.spokenWordSongIDs
-        let podcastIDs = Set(library.localPodcastSongs.map(\.id))
+        let podcastIDs = Set(library.catalogLocalPodcastSongs().map(\.id))
         let ambientIDs = library.ambientSongIDs
         let kinds = Set(songIDs.lazy.map { id -> ListeningContentKind in
             if podcastIDs.contains(id) { return .podcast }

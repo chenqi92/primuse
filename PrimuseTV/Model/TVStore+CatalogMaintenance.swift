@@ -1,0 +1,353 @@
+#if os(tvOS)
+import CryptoKit
+import Foundation
+import PrimuseKit
+
+// MARK: - Catalog-backed source counts, scan helpers, snapshot reconciliation, and ID migration
+
+extension TVStore {
+    /// 全库(含停用源)每个源的歌曲数:优先用目录 GROUP BY 缓存与 `MusicLibrary` 源计数,不整库遍历 `[Song]`。
+    func allSongCountsBySource() -> [String: Int] {
+        if let counts = catalogLookups.songCountsBySource() { return counts }
+        let counts = library.songCountsBySourceID()
+        if !counts.isEmpty { return counts }
+        return (try? caughtUpCatalog?.songCountsBySource(.everything)) ?? [:]
+    }
+
+    func sourceSongCount(_ sourceID: String) -> Int {
+        if let count = allSongCountsBySource()[sourceID] { return count }
+        return (try? caughtUpCatalog?.songCount(.source(sourceID))) ?? 0
+    }
+
+    func forEachStoredSongInSource(_ sourceID: String, _ body: (Song) -> Bool) {
+        guard let catalog = caughtUpCatalog else { return }
+        try? catalog.forEachSong(.source(sourceID)) { _, song in
+            body(song)
+        }
+    }
+
+    func storedSongsInSource(_ sourceID: String) -> [Song] {
+        var collected: [Song] = []
+        forEachStoredSongInSource(sourceID) { song in
+            collected.append(song)
+            return true
+        }
+        return collected
+    }
+
+    func locallyScannedSongs() -> [Song] {
+        guard !locallyScannedSourceIDs.isEmpty else { return [] }
+        var collected: [Song] = []
+        for sourceID in locallyScannedSourceIDs.sorted() {
+            forEachStoredSongInSource(sourceID) { song in
+                collected.append(song)
+                return true
+            }
+        }
+        return collected
+    }
+
+    func standaloneVisibleSongIDs() -> [String] {
+        guard let catalog = caughtUpCatalog else { return [] }
+        var standalone: [Song] = []
+        try? catalog.forEachSong(.visible) { _, song in
+            if song.albumID == nil {
+                standalone.append(song)
+            }
+            return standalone.count < LibraryScale.maxMaterializedRows
+        }
+        return AlbumTrackOrder.sorted(standalone).map(\.id)
+    }
+
+    func spokenWordBookMembers(
+        bookID: String,
+        excludingSongID: String? = nil,
+        sourceID: String? = nil
+    ) -> [Song] {
+        let bookIDs = library.spokenWordBookIDs
+        var members: [Song] = []
+        if let catalog = caughtUpCatalog {
+            let scope = sourceID.map { LibrarySongScope(kinds: [.spokenWord], sourceID: $0) }
+                ?? LibrarySongScope(kinds: [.spokenWord])
+            try? catalog.forEachSong(scope) { _, song in
+                guard song.id != excludingSongID, bookIDs[song.id] == bookID else { return true }
+                members.append(song)
+                return members.count < LibraryScale.maxMaterializedRows
+            }
+            return members
+        }
+        return library.catalogSpokenWordSongs().filter {
+            $0.id != excludingSongID
+                && (sourceID == nil || $0.sourceID == sourceID)
+                && bookIDs[$0.id] == bookID
+        }
+    }
+
+    func localPodcastShowMembers(showID: String) -> [Song] {
+        let showIDs = library.localPodcastBookIDs
+        var members: [Song] = []
+        if let catalog = caughtUpCatalog {
+            try? catalog.forEachSong(LibrarySongScope(kinds: [.podcast])) { _, song in
+                guard showIDs[song.id] == showID else { return true }
+                members.append(song)
+                return members.count < LibraryScale.maxMaterializedRows
+            }
+            return members
+        }
+        return library.catalogLocalPodcastSongs().filter { showIDs[$0.id] == showID }
+    }
+
+    func appleMusicLibraryRowID(for target: AppleMusicLikeTarget) -> String? {
+        let index: AppleMusicTrackIdentityIndex
+        if let cached = appleMusicIdentityIndexCache, cached.revision == libraryContentRevision {
+            index = cached.index
+        } else {
+            var tracks: [AppleMusicTrackIdentity] = []
+            forEachStoredSongInSource(AppleMusicLibraryIdentity.sourceID) { song in
+                tracks.append(AppleMusicTrackIdentity(
+                    itemID: song.id,
+                    alternateIDs: [song.filePath],
+                    title: song.title,
+                    artist: song.artistName,
+                    album: song.albumTitle,
+                    duration: song.duration > 0 ? song.duration : nil
+                ))
+                return true
+            }
+            index = AppleMusicTrackIdentityIndex(tracks)
+            appleMusicIdentityIndexCache = (libraryContentRevision, index)
+        }
+        guard let rowID = index.canonicalID(for: AppleMusicTrackIdentity(
+            itemID: target.itemID, title: target.title, artist: target.artist,
+            album: target.album, duration: target.duration
+        )), library.song(id: rowID) != nil else { return nil }
+        return rowID
+    }
+
+    func eligibleLANArtworkNames(assetStore: MetadataAssetStore = .shared) async -> Set<String> {
+        if let cached = lanArtworkEligibleNames { return cached }
+        guard let catalog = caughtUpCatalog else { return [] }
+        let computed = await Task.detached(priority: .userInitiated) {
+            (try? LibrarySnapshotSync.portableArtworkEligibleNamesFromCatalog(catalog, assetStore: assetStore)) ?? []
+        }.value
+        lanArtworkEligibleNames = computed
+        return computed
+    }
+
+    func adoptTVSongIDsForLocallyScannedFiles(before: [Song]) async {
+        let tvIDByFile = Dictionary(
+            before.lazy
+                .filter { self.locallyScannedSourceIDs.contains($0.sourceID) }
+                .map { (Self.scanFileIdentity($0), $0.id) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        guard !tvIDByFile.isEmpty else { return }
+        var replacements: [String: String] = [:]
+        for sourceID in locallyScannedSourceIDs.sorted() {
+            forEachStoredSongInSource(sourceID) { song in
+                if let tvID = tvIDByFile[Self.scanFileIdentity(song)], tvID != song.id {
+                    replacements[song.id] = tvID
+                }
+                return true
+            }
+        }
+        guard !replacements.isEmpty, await library.remapSongIDsInBackground(replacements) else { return }
+        applySongIDReplacements(replacements, remapLibrary: false)
+        plog("TVStore: matched \(replacements.count) phone rows to TV-scanned files after sync")
+    }
+
+    func canonicalizeLegacySongIDs() async -> Bool {
+        while !Task.isCancelled {
+            let generation = library.songMutationGenerationForMaintenance
+            guard let catalog = caughtUpCatalog else { return true }
+            let types = Dictionary(
+                sourcesStore.allSources.map { ($0.id, $0.type) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            let plan = await Task.detached(priority: .userInitiated) {
+                Self.legacySongIDMigrationFromCatalog(catalog, sourceTypes: types)
+            }.value
+            guard !Task.isCancelled else { return false }
+            guard generation == library.songMutationGenerationForMaintenance else { continue }
+            guard await library.remapSongIDsInBackground(plan.replacements) else { return false }
+            locallyScannedSourceIDs.formUnion(plan.sourceIDs)
+            applySongIDReplacements(plan.replacements, remapLibrary: false)
+            defaults.set(Array(locallyScannedSourceIDs), forKey: "tv.scannedSourceIDs")
+            return true
+        }
+        return false
+    }
+
+    func migrateLegacySongIDs() {
+        guard let catalog = caughtUpCatalog else { return }
+        let types = Dictionary(
+            sourcesStore.allSources.map { ($0.id, $0.type) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let plan = Self.legacySongIDMigrationFromCatalog(catalog, sourceTypes: types)
+        locallyScannedSourceIDs.formUnion(plan.sourceIDs)
+        applySongIDReplacements(plan.replacements)
+        defaults.set(Array(locallyScannedSourceIDs), forKey: "tv.scannedSourceIDs")
+    }
+
+    nonisolated static func legacySongIDMigration(
+        songs: [Song],
+        sourceTypes: [String: MusicSourceType]
+    ) -> (replacements: [String: String], sourceIDs: Set<String>) {
+        var replacements: [String: String] = [:]
+        var sources = Set<String>()
+        let hex = Array("0123456789abcdef".utf8)
+        for raw in songs where raw.id.utf8.count == 64 {
+            considerLegacySongID(
+                id: raw.id, sourceID: raw.sourceID, filePath: raw.filePath,
+                sourceTypes: sourceTypes, hex: hex,
+                replacements: &replacements, sources: &sources
+            )
+        }
+        return (replacements, sources)
+    }
+
+    nonisolated static func legacySongIDMigrationFromCatalog(
+        _ catalog: LibraryCatalog,
+        sourceTypes: [String: MusicSourceType]
+    ) -> (replacements: [String: String], sourceIDs: Set<String>) {
+        var replacements: [String: String] = [:]
+        var sources = Set<String>()
+        let hex = Array("0123456789abcdef".utf8)
+        try? catalog.forEachSong(.everything) { _, raw in
+            if raw.id.utf8.count == 64 {
+                considerLegacySongID(
+                    id: raw.id, sourceID: raw.sourceID, filePath: raw.filePath,
+                    sourceTypes: sourceTypes, hex: hex,
+                    replacements: &replacements, sources: &sources
+                )
+            }
+            return true
+        }
+        return (replacements, sources)
+    }
+
+    nonisolated private static func considerLegacySongID(
+        id: String,
+        sourceID: String,
+        filePath: String,
+        sourceTypes: [String: MusicSourceType],
+        hex: [UInt8],
+        replacements: inout [String: String],
+        sources: inout Set<String>
+    ) {
+        let canonical = TVScanPipelinePolicy.canonicalSongID(id)
+        guard canonical != id else { return }
+        let type = sourceTypes[sourceID]
+        if type != .fnMusic && type != .daoliyu && type != .songloft && type != .audiobookshelf
+            && type != .synologyAudioStation && type != .tingReader {
+            let digest = SHA256.hash(data: Data("\(sourceID):\(filePath)".utf8))
+            let encoded = String(decoding: digest.flatMap { [hex[Int($0 >> 4)], hex[Int($0 & 15)]] }, as: UTF8.self)
+            guard id == encoded else { return }
+        }
+        replacements[id] = canonical
+        sources.insert(sourceID)
+    }
+
+    func postScanDeferredSongIDs(sourceID: String) async -> [String] {
+        _ = await library.catalogHost?.waitUntilAuthoritativeWritesCommitted()
+        guard let catalog = caughtUpCatalog else { return [] }
+        return await Task.detached(priority: .utility) {
+            var ids: [String] = []
+            try? catalog.forEachSongIdentity(.source(sourceID)) { _, id, _ in
+                ids.append(id)
+                return true
+            }
+            return ids
+        }.value
+    }
+
+    func serverFavoriteMatchedSongIDs(
+        snapshot: ServerFavoriteSnapshot,
+        source: MusicSource
+    ) -> [String] {
+        guard let catalog = caughtUpCatalog else { return [] }
+        let favorites = Set(snapshot.itemIDs)
+        let isComplete = snapshot.isComplete
+        let sourceType = source.type
+        var matched: [String] = []
+        try? catalog.forEachSongIdentity(.source(source.id)) { _, id, filePath in
+            if !isComplete, library.isLiked(songID: id) {
+                matched.append(id)
+                return true
+            }
+            if ServerFavoriteWritebackPolicy.songID(
+                fromConnectorPath: filePath, sourceType: sourceType
+            ).map(favorites.contains) == true {
+                matched.append(id)
+            }
+            return true
+        }
+        return matched
+    }
+
+    func containerCodecCandidateSongIDs(
+        for source: MusicSource,
+        unreadableIDs: Set<String>
+    ) -> [String] {
+        var ids: [String] = []
+        forEachStoredSongInSource(source.id) { song in
+            if Self.needsContainerCodecRead(song, sourceType: source.type),
+               ContainerAudioCodecPolicy.catalogBitRateWarrantsHeaderRead(
+                   bitRateKbps: song.bitRate,
+                   container: song.fileFormat
+               ),
+               !unreadableIDs.contains(song.id) {
+                ids.append(song.id)
+            }
+            return true
+        }
+        return ids
+    }
+
+    func fetchAutoContinuationSongIDs(
+        seeds: [Song],
+        recentIDs: Set<String>,
+        excluding: Set<String>
+    ) async -> [String] {
+        guard let catalog = await library.continuationCatalogOutsideTheModel() else { return [] }
+        return await MusicDiscoveryCatalogTable.compute(catalog) { pass in
+            MusicDiscoveryEngine.continuationSongIDs(
+                seeds: seeds,
+                index: pass.table,
+                recentIDs: recentIDs,
+                excluding: excluding,
+                limit: QueueContinuationPolicy.batchSize,
+                isCancelled: { Task.isCancelled }
+            )
+        } ?? []
+    }
+
+    func smartPlaylistMatchedSongIDs(for playlistID: String) -> [String] {
+        guard let sp = library.smartPlaylists.first(where: { $0.id == playlistID }) else { return [] }
+        return SmartPlaylistEngine.currentMatchedSongs(sp, in: library, history: .shared).map(\.id)
+    }
+
+    #if DEBUG
+    func demoStandaloneArtworkSong() async -> Song? {
+        guard let catalog = caughtUpCatalog else { return nil }
+        var candidates: [Song] = []
+        try? catalog.forEachSong(.visible) { _, song in
+            if song.albumID?.isEmpty != false, song.coverArtFileName?.isEmpty == false {
+                candidates.append(song)
+            }
+            return candidates.count < 64
+        }
+        for song in candidates {
+            if await TVArtworkLoader.shared.songCover(
+                songID: song.id,
+                coverRef: song.coverArtFileName
+            ) != nil {
+                return song
+            }
+        }
+        return nil
+    }
+    #endif
+}
+#endif

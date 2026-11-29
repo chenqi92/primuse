@@ -221,6 +221,7 @@ private struct AudioCacheSyncWireItem: Codable, Hashable, Sendable {
     let id: String
     let sourceID: String
     let sourceFingerprint: String
+    // crash-pattern: allow song-id-collection-property <= 64 song IDs sharing a single cached audio file
     let songIDs: [String]
     let cacheFileName: String
     let byteCount: Int64
@@ -300,6 +301,7 @@ private struct AudioCacheSyncLocalManifest: Sendable {
 
 private struct AudioCacheSyncIncomingPlan: Sendable {
     let response: AudioCacheSyncWirePlan
+    // crash-pattern: allow library-array-property resolved songs bounded by AudioCacheSyncPolicy.maximumManifestItems
     let songsByItemID: [String: Song]
     let itemsByID: [String: AudioCacheSyncWireItem]
 }
@@ -958,6 +960,7 @@ extension AudioCacheSyncService {
     }
 
     private struct LocalDraft: Sendable {
+        // crash-pattern: allow song-id-collection-property <= 64 song IDs sharing a single local cached audio file
         var songIDs: [String]
         let sourceID: String
         let sourceFingerprint: String
@@ -1075,44 +1078,17 @@ extension AudioCacheSyncService {
             uniquingKeysWith: { first, _ in first }
         )
         let sourceIDs = Set(sourceByID.keys)
-        let drafts: [(String, LocalDraft)]
-        if let host = library.catalogHost, host.revisions.isReadable,
-           let fromCatalog = await catalogManifestDrafts(
-               reader: host.reader, sourceIDs: sourceIDs, sourceByID: sourceByID, sourceManager: sourceManager
-           ) {
-            // 目录可读:按页流式走歌,每页一批探测本机缓存,不拼整库的歌曲数组,也不往逐首状态表里留。
-            drafts = fromCatalog
+        let reader: LibraryCatalogReader?
+        if let host = library.catalogHost, host.revisions.isReadable {
+            reader = host.reader
         } else {
-            // 目录答不了:这条旧路读整库数组,先占住歌曲模型(不在内存里时等它装回来),
-            // 放掉之后的空数组不是「一个缓存都没有」。数组取到手就放手。
-            let allSongs = await library.withSongModel(.cacheSync) { library.songs }
-            // 整库逐首判断(含扩展名小写化)放到后台,打开同步页时不占主线程。
-            let songs = await Task.detached(priority: .utility) {
-                allSongs.filter {
-                    sourceIDs.contains($0.sourceID) && !$0.isStreamDescriptor && !$0.isDiscImageTrack
-                }
-            }.value
-            guard !Task.isCancelled, !songs.isEmpty else { return AudioCacheSyncLocalManifest(files: []) }
-
-            // 播放留下的缓存和手动下载都发: 下载和缓存分开存放以后, 只认下载会让
-            // 听过但没点下载的歌全不在清单里, 对端看起来一直「已是最新」。
-            let availableIDs = await sourceManager.locallyAvailableSongIDs(in: songs)
-            guard !Task.isCancelled else { return AudioCacheSyncLocalManifest(files: []) }
-
-            // 逐首算缓存文件名、目标路径和源指纹也放到后台: 已缓存的歌一多, 在主线程上
-            // 算完才能打开同步页。
-            drafts = await Task.detached(priority: .utility) {
-                var fingerprintsBySourceID: [String: String] = [:]
-                var draftsByID: [String: LocalDraft] = [:]
-                draftsByID.reserveCapacity(availableIDs.count)
-                Self.appendDrafts(
-                    for: songs.lazy.filter { availableIDs.contains($0.id) },
-                    sourceByID: sourceByID,
-                    draftsByID: &draftsByID,
-                    fingerprintsBySourceID: &fingerprintsBySourceID
-                )
-                return draftsByID.map { ($0.key, $0.value) }
-            }.value
+            reader = await library.catalogReaderCaughtUp()
+        }
+        guard let reader,
+              let drafts = await catalogManifestDrafts(
+                  reader: reader, sourceIDs: sourceIDs, sourceByID: sourceByID, sourceManager: sourceManager
+              ) else {
+            return AudioCacheSyncLocalManifest(files: [])
         }
         guard !Task.isCancelled else { return AudioCacheSyncLocalManifest(files: []) }
 
@@ -1194,21 +1170,21 @@ extension AudioCacheSyncService {
             }.map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        // 对端推来的条目里提到的歌:目录可读时按 id 取这几首(以清单为界),否则照旧从整库建表。
+        let requestedIDs = Array(request.items.lazy.flatMap(\.songIDs).prefix(Self.incomingSongIDLimit))
+        let reader: LibraryCatalogReader?
+        if let host = library.catalogHost, host.revisions.isReadable {
+            reader = host.reader
+        } else {
+            reader = await library.catalogReaderCaughtUp()
+        }
         let songsByID: [String: Song]
-        if let host = library.catalogHost, host.revisions.isReadable,
-           let fetched = try? await host.reader.songsByID(
-               Array(request.items.lazy.flatMap(\.songIDs).prefix(Self.incomingSongIDLimit))
-           ) {
+        if let reader, let fetched = try? await reader.songsByID(requestedIDs) {
             songsByID = fetched
         } else {
-            // 目录答不了:整库建表这条旧路先占住歌曲模型,空数组不是「库里没有这些歌」。
-            songsByID = await library.withSongModel(.cacheSync) {
-                Dictionary(
-                    library.songs.map { ($0.id, $0) },
-                    uniquingKeysWith: { first, _ in first }
-                )
-            }
+            songsByID = Dictionary(
+                requestedIDs.compactMap { id in library.storedSong(id: id).map { (id, $0) } },
+                uniquingKeysWith: { first, _ in first }
+            )
         }
         var candidates: [(AudioCacheSyncWireItem, Song)] = []
         var seenItemIDs = Set<String>()

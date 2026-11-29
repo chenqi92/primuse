@@ -47,13 +47,13 @@ struct LibrarySearchScope: Equatable {
     }
 
     let title: String
-    let songIDs: Set<String>
+    let songIDs: Set<String> // crash-pattern: allow song-id-collection-property bounded song IDs of the active contextual search scope
     var includesSubfolders = false
     var kind: Kind = .playlist
     var detail: String? = nil
 
-    func songs(in visibleSongs: [PrimuseKit.Song]) -> [PrimuseKit.Song] {
-        visibleSongs.filter { songIDs.contains($0.id) }
+    func songs(in candidates: [PrimuseKit.Song]) -> [PrimuseKit.Song] {
+        candidates.filter { songIDs.contains($0.id) }
     }
 
     static func folder(
@@ -453,7 +453,7 @@ struct SearchGroupedBooks: Sendable {
     let inputs: Inputs
     let books: [SpokenWordBook]
     let bookByID: [String: SpokenWordBook]
-    let songsByID: [String: PrimuseKit.Song]
+    let songsByID: [String: PrimuseKit.Song] // crash-pattern: allow library-array-property bounded spoken-word and local podcast chapters grouped into books
 }
 
 /// 电台里一个命中的台。
@@ -468,7 +468,7 @@ private struct RadioSearchHit: Identifiable {
 private struct BookSearchHit: Identifiable, Sendable {
     let book: SpokenWordBook
     /// 书里的条目, 按章节顺序。
-    let songs: [PrimuseKit.Song]
+    let songs: [PrimuseKit.Song] // crash-pattern: allow library-array-property bounded chapters of a single matched audiobook
     /// 命中的是某一章的标题或文件名时, 那一章。行里以它为标题, 点下去从它开始播。
     let matchedItem: SpokenWordBookItem?
     var matchedItemID: String? { matchedItem?.id }
@@ -577,7 +577,7 @@ struct SearchView: View {
     @State private var showsResultLayoutEditor = false
     @AppStorage(LibraryDisplayConfiguration.hiddenSectionsKey)
     private var hiddenLibrarySectionsRawValue = ""
-    @State private var songsToAddToPlaylist: [PrimuseKit.Song] = []
+    @State private var songsToAddToPlaylist: [PrimuseKit.Song] = [] // crash-pattern: allow library-array-property bounded songs selected in search result action to add to playlist
     @State private var showsAddToPlaylist = false
     /// 正在加进 Apple Music 资料库的那首目录歌。
     @State private var savingAppleMusicSongID: MusicItemID?
@@ -634,7 +634,7 @@ struct SearchView: View {
     @State private var radioHits: [RadioSearchHit] = []
     @State private var bookHits: [BookSearchHit] = []
     /// 环境音的命中:不在歌曲结果里,单独一组。环境音不多,每轮搜索在内存里直接对一遍。
-    @State private var ambientHits: [PrimuseKit.Song] = []
+    @State private var ambientHits: [PrimuseKit.Song] = [] // crash-pattern: allow library-array-property bounded matched ambient sounds for current search query
     /// 明文 HTTP 的电台起播前要先问一句, 和电台页一样。
     @State private var pendingInsecureStation: RadioStation?
     #if os(macOS)
@@ -976,18 +976,14 @@ struct SearchView: View {
     /// 放到后台算, 算完再换上, 新一轮搜索开始时取消上一轮。
     private func refreshBookHits(query: String) {
         workCoordinator.cancelBookSearch()
-        // 本机下载的播客节目也在这里搜得到:它们原本就在书架上,挪到播客以后不该从搜索里消失。
-        // 模型不在内存里时这两类从曲库目录读(U7),分好的书按目录的归书修订号留着。
-        let fromCatalog = showsSpace(.spokenWord) && SearchCatalogSupport.answersFromCatalog(library)
-        let spokenSongs = showsSpace(.spokenWord) && !fromCatalog ? library.spokenWordSongs + library.localPodcastSongs : []
-        guard !spokenSongs.isEmpty || fromCatalog else {
+        guard showsSpace(.spokenWord), SearchCatalogSupport.answersFromCatalog(library) else {
             if !bookHits.isEmpty { bookHits = [] }
             return
         }
         let store = SpokenWordStore.shared
         let inputs = SearchGroupedBooks.Inputs(
-            bookRevision: fromCatalog ? SearchCatalogSupport.catalogBookRevision(library) : library.spokenWordContentRevision,
-            podcastRevision: fromCatalog ? .max : library.localPodcastContentRevision,
+            bookRevision: SearchCatalogSupport.catalogBookRevision(library),
+            podcastRevision: .max,
             storeRevision: store.revision
         )
         let cached = workCoordinator.groupedBooks.flatMap { $0.inputs == inputs ? $0 : nil }
@@ -995,9 +991,8 @@ struct SearchView: View {
         let finishedAt = store.finishedAt
         let coordinator = workCoordinator
         coordinator.bookSearchTask = Task {
-            var spokenSongs = spokenSongs
-            if fromCatalog, cached == nil {
-                // 目录答不出来不等于没有书:这一轮不发布、不留缓存(留了会一直搜不到,直到归书修订号变),沿用上一份。
+            var spokenSongs: [PrimuseKit.Song] = []
+            if cached == nil {
                 guard let answered = await SearchCatalogSupport.catalogSpokenSongs(library) else { return }
                 spokenSongs = answered
             }
@@ -1065,12 +1060,15 @@ struct SearchView: View {
     }
 
     private func refreshAmbientHits(query: String) {
-        // 模型不在内存里时从曲库目录读那几段环境音,读到再按同样的规则对(U7)。
-        if showsSpace(.ambient), SearchCatalogSupport.answersFromCatalog(library) {
-            Task { if let sounds = await SearchCatalogSupport.catalogAmbientSongs(library), renderedQuery == query { applyAmbientHits(query: query, sounds: sounds) } }
+        guard showsSpace(.ambient), SearchCatalogSupport.answersFromCatalog(library) else {
+            applyAmbientHits(query: query, sounds: [])
             return
         }
-        applyAmbientHits(query: query, sounds: showsSpace(.ambient) ? library.ambientSongs : [])
+        Task {
+            if let sounds = await SearchCatalogSupport.catalogAmbientSongs(library), renderedQuery == query {
+                applyAmbientHits(query: query, sounds: sounds)
+            }
+        }
     }
 
     private func applyAmbientHits(query: String, sounds: [PrimuseKit.Song]) {
@@ -1463,9 +1461,6 @@ struct SearchView: View {
         .onChange(of: intelligence.isSemanticSearchConfigured) { _, _ in
             performSearch(query: searchText)
         }
-        // 模型不在内存里时还要整库数组的两支(智能搜索、超出一次物化上限的范围搜索)替这一页占用(U7)。
-        .songModelPage(needsArrays: SearchCatalogSupport.needsTheSongModel(library, query: searchText, scope: scope,
-                                                                           intelligent: resultLayout.shows(.intelligent) && intelligence.isSemanticSearchConfigured))
         .onChange(of: library.playlistCollectionRevision) { _, _ in
             performSearch(query: searchText)
         }
@@ -4833,20 +4828,14 @@ struct SearchView: View {
         #else
         let startupSourceIDs: Set<String>? = nil
         #endif
-        // 曲库目录可读时歌曲从目录取(P2c);库还在启动、目录不可读、范围大到超出物化上限时
-        // 仍走内存快照。
         let catalogReader = startupSourceIDs == nil ? P2cCatalogAccess.reader(for: library) : nil
         let scopeSnapshot = scope
-        let scopeFromCatalog = catalogReader != nil   // 歌曲模型不在内存里时范围再大也只有目录答得了(分段取,P1)
-            && ((scopeSnapshot?.songIDs.count ?? 0) <= LibraryScale.maxMaterializedRows || !library.isReady)
         let memorySnapshot: LibrarySearchSongSnapshot? = catalogReader == nil
             ? library.searchSongSnapshot(musicOnly: !scopedSearch, startupSourceIDs: startupSourceIDs)
             : nil
-        let visibleLookup = scopedSearch && !scopeFromCatalog ? library.visibleSongLookup() : nil
         let sourceTypes = memorySnapshot?.sourceTypes ?? library.searchSources?.typesByID ?? [:]
-        // 模型不在内存里时不交那份空数组:专辑、艺人的命中从目录准备(`collectionCatalog`,U7),歌名带出的专辑按 id 取(C1)。
-        let albumsSnapshot = scopedSearch || !layout.shows(.albums) || !library.isReady ? [] : library.visibleAlbums
-        let artistsSnapshot = scopedSearch || !layout.shows(.artists) || !library.isReady ? [] : library.visibleArtists
+        let albumsSnapshot: [PrimuseKit.Album] = []
+        let artistsSnapshot: [PrimuseKit.Artist] = []
         let collectionCatalog = SearchCatalogSupport.collectionScope(
             library, albums: !scopedSearch && layout.shows(.albums), artists: !scopedSearch && layout.shows(.artists))
         let cacheSnapshot = workCoordinator.lyricsCache
@@ -4858,10 +4847,6 @@ struct SearchView: View {
         performSemanticSearch(query: query)
 
         workCoordinator.searchTask = Task {
-            // 不管成功 / 取消 / 出错都要把 isSearching 关回去, 否则 UI 卡在
-            // loading 状态。用 generation 防止旧 task 的 defer 覆盖新一轮
-            // performSearch 设的状态 — 新 task 已 bump generation 时, 旧 task
-            // defer 看到 gen 不匹配就不动 state。
             defer {
                 if myGen == workCoordinator.generation {
                     isSearching = false
@@ -4873,32 +4858,15 @@ struct SearchView: View {
 
             let searchStartedAt = ProcessInfo.processInfo.systemUptime
             let songsSnapshot: [PrimuseKit.Song]
-            if let scopeSnapshot, let visibleLookup {
-                let worker = Task.detached(priority: .userInitiated) {
-                    visibleLookup.songs(inLibraryOrder: scopeSnapshot.songIDs)
-                }
-                songsSnapshot = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
-            } else if let scopeSnapshot, let catalogReader {
-                var fromCatalog: [PrimuseKit.Song]?
+            if let scopeSnapshot, let catalogReader {
                 do {
-                    let songs = try await catalogReader.songsInLibraryOrder(ids: scopeSnapshot.songIDs, scope: .visible)
-                    // 目录跟写内存有一小段滞后:少了歌(刚加进来的)时这一次照旧读内存;模型不在内存里时目录就是答案(P1)。
-                    if songs.count == scopeSnapshot.songIDs.count || !library.isReady { fromCatalog = songs }
+                    songsSnapshot = try await catalogReader.songsInLibraryOrder(ids: scopeSnapshot.songIDs, scope: .visible)
                 } catch {
                     guard !Task.isCancelled else { return }
-                    plog("🔎 Catalog scoped search failed, using in-memory songs: \(error.localizedDescription)")
-                }
-                if let fromCatalog {
-                    songsSnapshot = fromCatalog
-                } else {
-                    let lookup = library.visibleSongLookup()
-                    let worker = Task.detached(priority: .userInitiated) {
-                        lookup.songs(inLibraryOrder: scopeSnapshot.songIDs)
-                    }
-                    songsSnapshot = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+                    plog("🔎 Catalog scoped search failed: \(error.localizedDescription)")
+                    songsSnapshot = []
                 }
             } else {
-                // 走目录的全局搜索不取整库:歌曲由下面的目录快照按 id 回查。
                 songsSnapshot = memorySnapshot?.songs ?? []
             }
             guard !Task.isCancelled else { return }
@@ -5044,7 +5012,7 @@ struct SearchView: View {
     }
 
     private func performSemanticSearch(query: String) {
-        guard library.isReady else { return }
+        guard library.isUsable else { return }
         #if DEBUG
         if performDebugSemanticSearch(query: query) { return }
         #endif
@@ -5188,8 +5156,11 @@ struct SearchView: View {
         let catalogReader = P2cCatalogAccess.reader(for: library)
         let memorySnapshot: LibrarySearchSongSnapshot? = catalogReader == nil ? library.searchSongSnapshot() : nil
         let sourceTypes = memorySnapshot?.sourceTypes ?? library.searchSources?.typesByID ?? [:]
-        let albumsSnapshot = resultLayout.shows(.albums) ? library.visibleAlbums : []
-        let artistsSnapshot = resultLayout.shows(.artists) ? library.visibleArtists : []
+        let albumsSnapshot: [PrimuseKit.Album] = []
+        let artistsSnapshot: [PrimuseKit.Artist] = []
+        let collectionCatalog = SearchCatalogSupport.collectionScope(
+            library, albums: resultLayout.shows(.albums), artists: resultLayout.shows(.artists)
+        )
         let matchKinds = resultLayout.matchKinds
         let metadataRevisionKey = "\(library.visibleSongCollectionRevision):\(library.searchRevision)"
         var candidates: [AISemanticLibraryMatchCandidate] = []
@@ -5208,11 +5179,12 @@ struct SearchView: View {
                 do {
                     searchSnapshot = try await LibrarySearchCatalogSnapshot.make(
                         reader: catalogReader, query: concept, matchKinds: matchKinds,
-                        wantsAlbums: !albumsSnapshot.isEmpty, songLimit: 12, sourceTypes: sourceTypes
+                        wantsAlbums: SearchCatalogSupport.wantsAlbums(albumsSnapshot, collectionCatalog),
+                        songLimit: 12, sourceTypes: sourceTypes
                     )
                 } catch {
                     guard !Task.isCancelled else { return }
-                    plog("🔎 Catalog semantic snapshot failed, using in-memory songs: \(error.localizedDescription)")
+                    plog("🔎 Catalog semantic snapshot failed: \(error.localizedDescription)")
                     searchSnapshot = library.searchSongSnapshot()
                 }
             } else {
@@ -5221,6 +5193,7 @@ struct SearchView: View {
             guard !Task.isCancelled else { return }
             let indexed = await LibrarySearchIndex.shared.search(
                 query: concept, snapshot: searchSnapshot, albums: albumsSnapshot,
+                albumsByID: collectionCatalog?.albumsByID,
                 metadataRevisionKey: metadataRevisionKey, matchKinds: matchKinds,
                 songLimit: 12, albumLimit: 12
             )
@@ -5228,7 +5201,7 @@ struct SearchView: View {
             if let indexed {
                 if !indexed.lyricsIndexComplete, matchKinds.contains(.lyrics) {
                     let cache = workCoordinator.lyricsCache
-                    let songsSnapshot = memorySnapshot?.songs ?? library.searchSongSnapshot().songs
+                    let songsSnapshot = memorySnapshot?.songs ?? []
                     let worker = Task.detached(priority: .utility) {
                         LibrarySearchWorker.compute(
                             query: concept, songs: songsSnapshot, albums: [], cache: cache,
@@ -5242,7 +5215,7 @@ struct SearchView: View {
                     output = indexed.output
                 }
             } else {
-                let songsSnapshot = memorySnapshot?.songs ?? library.searchSongSnapshot().songs
+                let songsSnapshot = memorySnapshot?.songs ?? []
                 let worker = Task.detached(priority: .utility) {
                     LibrarySearchWorker.compute(
                         query: concept, songs: songsSnapshot, albums: albumsSnapshot,
@@ -5252,9 +5225,9 @@ struct SearchView: View {
                 }
                 output = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
             }
-            let catalog = await workCoordinator.catalogIndex.search(
-                query: concept, albums: albumsSnapshot, artists: artistsSnapshot,
-                relatedAlbums: output.albumResults, semanticArtists: true
+            let catalog = await SearchCatalogSupport.collections(
+                index: workCoordinator.catalogIndex, query: concept, albums: albumsSnapshot, artists: artistsSnapshot,
+                relatedAlbums: output.albumResults, semanticArtists: true, catalog: collectionCatalog
             )
             guard !Task.isCancelled else { return }
             for album in catalog.albums where seenAlbums.insert(album.id).inserted {
@@ -5354,7 +5327,6 @@ struct SearchView: View {
         )
         if key != workCoordinator.folderKey || workCoordinator.folderTask == nil {
             workCoordinator.folderTask?.cancel()
-            let songs = library.isReady ? library.musicSongs : []
             let providers = sources.map { source in
                 SearchFolderProviderInput(
                     descriptor: LibraryFolderSourceDescriptor(source: source),
@@ -5367,7 +5339,6 @@ struct SearchView: View {
             workCoordinator.folderTask = Task.detached(priority: .utility) { () async -> LibraryFolderIndex in
                 let resolved = providers.map { $0.resolvedDescriptor() }
                 if let catalogReader {
-                    // 目录可读:按目录建(只要音乐,与 `musicSongs` 同一口径),索引里每首歌只留行号。
                     do {
                         return try await catalogReader.folderIndex { catalog, isCancelled in
                             try LibraryFolderIndexBuilder.build(
@@ -5378,11 +5349,9 @@ struct SearchView: View {
                                 isCancelled: isCancelled
                             )
                         }
-                    } catch {
-                        // 取消时外面会丢掉这份;其余错误改按内存建。
-                    }
+                    } catch {}
                 }
-                return LibraryFolderIndexBuilder.build(sources: resolved, songs: songs)
+                return LibraryFolderIndexBuilder.build(sources: resolved, songs: [])
             }
         }
         return await workCoordinator.folderTask!.value
@@ -5453,7 +5422,7 @@ struct SearchView: View {
     /// 整张播放:`songs(forAlbum:)` 已按碟号、曲目号排好,队列照这个顺序。
     private func playWholeAlbum(_ album: PrimuseKit.Album) {
         SiriMediaInteractionDonor.donate(.album(id: album.id), shuffled: false)
-        playCollection(library.songs(forAlbum: album.id))
+        playCollection(library.albumSongs(album.id))
     }
 
     /// `songs` 是调用方已经取好的同一份(歌单、目录那一行要先数歌)。卡片和「⋯」菜单

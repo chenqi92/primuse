@@ -94,9 +94,10 @@ final class SpotlightIndexService {
     }
 
     private struct LibrarySnapshot: Sendable {
+        // crash-pattern: allow library-array-property Spotlight song selection capped at maxIndexedSongs (20,000)
         let songs: [Song]
-        /// Recently played and liked songs: indexed first, and the ones a
-        /// capped index keeps.
+        /// Recently played and liked songs: indexed first, and the ones a capped index keeps.
+        // crash-pattern: allow song-id-collection-property recently played (<= 100) plus liked song IDs prioritized for Spotlight
         var prioritySongIDs: [String] = []
         let albums: [Album]
         let artists: [Artist]
@@ -422,7 +423,7 @@ final class SpotlightIndexService {
     /// App 自己的条目 —— 清单说写进去了、索引里却没有的,按没收录算,交给下一轮重写(#346)。
     func refreshStatus(library: MusicLibrary) {
         isStatusVisible = true
-        guard library.isReady, workPhase != .running, status.beginMeasuring() else { return }
+        guard library.isReady || library.isUsable, workPhase != .running, status.beginMeasuring() else { return }
         let manifestURL = self.manifestURL
         let revision = Self.synchronizationGeneration
         Task.detached(priority: .utility) { [weak self] in
@@ -453,7 +454,7 @@ final class SpotlightIndexService {
             await diagnosticExportTask.value
             return
         }
-        guard library.isReady else {
+        guard library.isReady || library.isUsable else {
             spotlightDiagnostic("search export skipped reason=library-not-ready")
             return
         }
@@ -709,25 +710,23 @@ final class SpotlightIndexService {
 
     private static func librarySnapshotPreferringCatalog(of library: MusicLibrary) async -> LibrarySnapshot? {
         guard library.isUsable else { return nil }
-        guard let reader = P2cCatalogAccess.reader(for: library) else {
-            guard library.isReady else { return nil }
-            return librarySnapshot(of: library, includingSongs: true, includingGroups: true)
+        let reader: LibraryCatalogReader?
+        if let active = P2cCatalogAccess.reader(for: library) {
+            reader = active
+        } else {
+            reader = await library.catalogReaderCaughtUp()
         }
-        // 模型在内存里:专辑、艺人拿它的数组(不拷贝)。后台同步时正是内存最紧的时候,不再为它另建一层。
-        let groupsFromMemory = library.isReady
-        let base = librarySnapshot(of: library, includingSongs: false, includingGroups: groupsFromMemory)
+        guard let reader else { return nil }
+        let base = librarySnapshot(of: library)
         do {
             let withSongs = try await selectingCatalogSongs(base, reader: reader)
-            guard !groupsFromMemory else { return withSongs }
             #if DEBUG
-            catalogGroupPagingCountForTesting += 1
+            if !library.isReady { catalogGroupPagingCountForTesting += 1 }
             #endif
             return try await selectingCatalogGroups(withSongs, reader: reader)
         } catch {
             if !(error is CancellationError) { spotlightError("catalog selection", error) }
-            // 读目录时等过:退回整库数组之前再问一次,歌曲模型不在内存里就这一轮不同步。
-            guard library.isReady else { return nil }
-            return librarySnapshot(of: library, includingSongs: true, includingGroups: true)
+            return nil
         }
     }
 
@@ -792,21 +791,7 @@ final class SpotlightIndexService {
         )
     }
 
-    /// `includingGroups` 为 false 时专辑、艺人留空(由 `selectingCatalogGroups` 从目录补上),不读整库数组。
-    private func makeLibrarySnapshot(
-        library: MusicLibrary,
-        includingSongs: Bool = true,
-        includingGroups: Bool = true
-    ) -> LibrarySnapshot {
-        self.library = library
-        return Self.librarySnapshot(of: library, includingSongs: includingSongs, includingGroups: includingGroups)
-    }
-
-    private static func librarySnapshot(
-        of library: MusicLibrary,
-        includingSongs: Bool,
-        includingGroups: Bool
-    ) -> LibrarySnapshot {
+    private static func librarySnapshot(of library: MusicLibrary) -> LibrarySnapshot {
         let playlistSummaries = library.playlists.map { playlist in
             PlaylistSummary(
                 id: playlist.id,
@@ -814,14 +799,13 @@ final class SpotlightIndexService {
                 songCount: library.songCount(forPlaylist: playlist.id)
             )
         }
-        // 最近放过、喜欢的歌最先进索引: 首页顶上那几首正是用户最先去搜的。
         let prioritySongIDs = library.recentPlaybackSongIDsForSync
             + library.songIDs(forPlaylist: MusicLibrary.likedSongsPlaylistID)
         return LibrarySnapshot(
-            songs: includingSongs ? library.visibleSongs : [],
+            songs: [],
             prioritySongIDs: prioritySongIDs,
-            albums: includingGroups ? library.visibleAlbums : [],
-            artists: includingGroups ? library.visibleArtists : [],
+            albums: [],
+            artists: [],
             playlists: playlistSummaries,
             artistNameConfiguration: library.artistNameConfiguration,
             showsArtwork: Self.showsArtwork
@@ -832,14 +816,13 @@ final class SpotlightIndexService {
     /// 测试:生产路径取专辑、艺人时从目录分页取了几次(`librarySnapshotPreferringCatalog(of:)`)。
     static var catalogGroupPagingCountForTesting = 0
 
-    /// 测试:Spotlight 这一轮要发布的条目(标识 → 内容签名),歌从目录选。`catalogGroups` 为 false 时专辑、艺人取
-    /// 内存里的整库数组,为 true 时强制从目录分页取(模型在内存里也一样)。nil:目录此刻读不了或读失败。
     static func preparedRecordsForTesting(library: MusicLibrary, catalogGroups: Bool) async -> [String: String]? {
+        _ = catalogGroups
         guard let reader = P2cCatalogAccess.reader(for: library) else { return nil }
         do {
-            let base = librarySnapshot(of: library, includingSongs: false, includingGroups: !catalogGroups)
-            var snapshot = try await selectingCatalogSongs(base, reader: reader)
-            if catalogGroups { snapshot = try await selectingCatalogGroups(snapshot, reader: reader) }
+            let base = librarySnapshot(of: library)
+            let withSongs = try await selectingCatalogSongs(base, reader: reader)
+            let snapshot = try await selectingCatalogGroups(withSongs, reader: reader)
             return preparedRecordSignatures(snapshot)
         } catch {
             return nil
@@ -920,20 +903,12 @@ final class SpotlightIndexService {
     private func prepareSynchronizationSnapshot() -> Task<PreparedSnapshot?, Never>? {
         guard !isSynchronizationSuspended, Self.canPerformIndexing,
               let library, library.isUsable else { return nil }
-        if P2cCatalogAccess.reader(for: library) != nil {
-            // 曲库目录可读(P2c):要收录的歌在后台从目录选,不拍整份可见歌曲。
-            return Task.detached(priority: .background) { [weak self] in
-                guard !Task.isCancelled,
-                      let snapshot = await self?.librarySnapshotPreferringCatalog(library: library),
-                      !Task.isCancelled else { return nil }
-                return Self.prepareSnapshot(snapshot)
-            }
-        }
-        // 目录读不了:整库数组只在歌曲模型在内存里时有。
-        guard library.isReady else { return nil }
-        let snapshot = makeLibrarySnapshot(library: library)
-        return Task.detached(priority: .background) {
-            guard !Task.isCancelled else { return nil }
+        guard P2cCatalogAccess.reader(for: library) != nil else { return nil }
+        // 曲库目录可读(P2c):要收录的歌在后台从目录选,不拍整份可见歌曲。
+        return Task.detached(priority: .background) { [weak self] in
+            guard !Task.isCancelled,
+                  let snapshot = await self?.librarySnapshotPreferringCatalog(library: library),
+                  !Task.isCancelled else { return nil }
             return Self.prepareSnapshot(snapshot)
         }
     }

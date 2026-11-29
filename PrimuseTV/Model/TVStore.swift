@@ -719,7 +719,7 @@ enum TVSyncOutcome: Equatable, Sendable {
 final class TVStore {
     let library: MusicLibrary
     let sourcesStore: SourcesStore
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
     @ObservationIgnored private let podcastStore: PodcastStore
     @ObservationIgnored private let snapshotRecovery: @MainActor () throws -> Bool
     @ObservationIgnored private let scanPersistence: @MainActor @Sendable (MusicLibrary) async -> Result<Void, AppleTVTransferFailure>
@@ -738,7 +738,9 @@ final class TVStore {
     /// 设过并开着「播放时间段」的歌,串烧直接播那一段。
     private(set) var medleyPrefersPlaybackRange = false
     @ObservationIgnored private var medleyPlayback: TVMedleyPlayback?
+    // crash-pattern: allow library-array-property 仅在串烧播放期间保存当前激活选集的高潮切片，endMedley() 立即清空
     @ObservationIgnored private var medleySlices: [String: Song] = [:]
+    // crash-pattern: allow library-array-property 仅在串烧播放期间保存当前激活选集的原始曲目供完整续播，endMedley() 立即清空
     @ObservationIgnored private var medleyOriginals: [String: Song] = [:]
     /// 本次串烧里播自己时间段的歌(不换成找到的高潮),和已经找过高潮的歌。
     @ObservationIgnored private var medleyChosenRangeIDs: Set<String> = []
@@ -1075,8 +1077,6 @@ final class TVStore {
     @ObservationIgnored private var credentialUsabilityMemoExpiry: TimeInterval = 0
     /// `refreshVisibilityOffMain()` 正在后台算的隐藏集合。
     @ObservationIgnored private var pendingOffMainHiddenSourceIDs: Set<String>?
-    /// 全库(含停用源)每个源的歌曲数,按 `songs` 的变更代际缓存。
-    @ObservationIgnored private var songCountsBySourceCache: (generation: UInt64, total: Int, counts: [String: Int])?
 
     // 局域网「扫码直传」接收端(绕开 iCloud)。二维码内容随端点就绪更新。
     @ObservationIgnored let configServer = TVConfigServer()
@@ -1092,7 +1092,7 @@ final class TVStore {
     private(set) var pairingSettingsCategories: [LANSettingsCategory] = []
     @ObservationIgnored private var pairingTransferClearTask: Task<Void, Never>?
     /// 本次分段会话里可安装封面的缓存名;曲库一变就作废。
-    @ObservationIgnored private var lanArtworkEligibleNames: Set<String>?
+    @ObservationIgnored var lanArtworkEligibleNames: Set<String>?
 
     // TV 本机扫描(SMB 路径快扫 / 飞牛音乐整库)。视图观察 scanner.phase/indexed/currentFile。
     @ObservationIgnored let scanner = TVSourceScanner()
@@ -1114,11 +1114,13 @@ final class TVStore {
     )
     @ObservationIgnored private var maintenanceGenerations: [String: UUID] = [:]
 
+    // crash-pattern: allow library-array-property 扫描中途提交缓冲(每满 200 首或 15 秒立即提交并清空，扫描结束置空)
     @ObservationIgnored private var pendingScanSongs: [Song] = []
     @ObservationIgnored private var scanExistingIDsByFile: [String: String] = [:]
     @ObservationIgnored private var lastScanFlush = Date.distantPast
     /// 本次扫描因为和库里一模一样而没有提交的行数,收尾日志与测试读它。
     @ObservationIgnored private(set) var scanUnchangedSkippedCount = 0
+    // crash-pattern: allow song-id-collection-property 仅在单源扫描进行期间记录已接收的变更 ID，扫描结束立即清空
     @ObservationIgnored private var scanAcceptedSongIDs: Set<String> = []
     /// 正在后台提交的那一批扫描行。读标签的调度循环要等提交回调返回才补读取位,
     /// 所以中途提交不在回调里等:交给这条串行任务,下一次提交(或收尾)前再等它。
@@ -1138,6 +1140,7 @@ final class TVStore {
     @ObservationIgnored private var containerCodecPass: (token: UUID, task: Task<Void, Never>)?
     @ObservationIgnored private var containerCodecPlaybackReads: Set<String> = []
     @ObservationIgnored private var playbackMediaInspection: (song: Song, task: Task<Void, Never>)?
+    // crash-pattern: allow song-id-collection-property 仅记录本会话文件头探测失败的曲目(连错 5 首即熔断停止)
     @ObservationIgnored private var containerCodecUnreadableSongIDs: Set<String> = []
     private var isApplyingSnapshot = false
     /// 每次进入 `installSnapshot` 自增。安装的纯计算挪到主 actor 之外后,回到主
@@ -1148,7 +1151,7 @@ final class TVStore {
     @ObservationIgnored private var pendingImportTask: Task<Bool, Never>?
     @ObservationIgnored private var syncTask: Task<TVSyncOutcome, Never>?
     private var locallyRemovedSourceIDs: Set<String>
-    private var locallyScannedSourceIDs: Set<String>
+    var locallyScannedSourceIDs: Set<String>
     /// 「服务端删掉的歌」选了「立即移除」的源。和手机、Mac 一样按源记在本机。
     private(set) var immediateCatalogRemovalSourceIDs: Set<String> = []
     /// 上一次完整扫描后还先留着的服务端已删歌曲(见 `TVCatalogDeletionHold`),源页上写出来。
@@ -1157,7 +1160,7 @@ final class TVStore {
     @ObservationIgnored private var scanCatalogDeletionHold: (sourceID: String, hold: TVCatalogDeletionHold?)?
     /// 在电视上点了喜欢、已经加进 Apple Music 资料库,还在等 iPhone / Mac 同步进曲库的目录歌(按目录 ID)。
     private(set) var pendingAppleMusicLikes: [String: PendingAppleMusicLike] = [:]
-    @ObservationIgnored private var appleMusicIdentityIndexCache: (revision: Int, index: AppleMusicTrackIdentityIndex)?
+    @ObservationIgnored var appleMusicIdentityIndexCache: (revision: Int, index: AppleMusicTrackIdentityIndex)?
     private var sourceAuthenticationFailures: Set<String> = []
 
     // 内网自动发现(Bonjour),与 iOS/macOS 同一实现。
@@ -1173,6 +1176,7 @@ final class TVStore {
     /// 超大请求里还没装进队列的部分(见 `TVQueueInstallation`)。
     @ObservationIgnored private var queueContinuation: QueueContinuation?
     /// 音乐队列播完后自动续上的相似歌曲(#166),队列页在它们上面加一条分隔。
+    // crash-pattern: allow song-id-collection-property 仅保存当前激活播放队列末尾自动续播追加的相似歌曲 ID，切新队列即清空
     private(set) var autoContinuationSongIDs: Set<String> = []
     @ObservationIgnored private var autoContinuationTask: Task<Void, Never>?
     /// 上一次续播什么也没找到时的队尾,同一个死胡同不反复整库找。
@@ -1209,23 +1213,25 @@ final class TVStore {
     @ObservationIgnored private var publishedScanRootNames: [String: [String: String]] = [:]
 
     /// 曲库目录可读时改读目录的那几样(计数、专辑曲目、喜欢的专辑/艺人……,见 `TVCatalogLookups`)。
-    /// 没命中时照旧走下面按内存建的小索引。
     @ObservationIgnored private(set) lazy var catalogLookups = TVCatalogLookups(library: self.library)
 
-    // 浏览数据直接读曲库的可见数组,按需转换成界面值(见 `TVLibraryList`)。
-    // 下面几份是按查找修订号懒建的小索引:第一次用到才建,修订号一变就作废。
-    @ObservationIgnored private var musicSongIDsCache: (revision: UInt64, ids: [String])?
-    @ObservationIgnored private var musicSongIDSetCache: (revision: UInt64, ids: Set<String>)?
-    @ObservationIgnored private var recentlyAddedAlbumIDsCache: (includesExternal: Bool, ids: [String])?
+    @ObservationIgnored var catalogBrowseListsCache: (
+        catalogID: ObjectIdentifier,
+        revision: Int64,
+        albums: TVCatalogRows<Album>?,
+        songs: TVCatalogRows<Song>?,
+        artists: TVCatalogRows<Artist>?
+    )?
+    @ObservationIgnored var recentlyAddedAlbumIDsCache: (includesExternal: Bool, ids: [String])?
     @ObservationIgnored private var cachedNormalPlaylists: [TVPlaylist] = []
     @ObservationIgnored private var cachedSmartPlaylists: [TVPlaylist] = []
-    @ObservationIgnored private var smartPlaylistSongIDs: [String: [String]] = [:]
     @ObservationIgnored private var cachedRatingPlaylists: [TVPlaylist] = []
+    // crash-pattern: allow song-id-collection-property 仅保存用户手写评分(3–5 星)曲目的 3 组自动星级歌单 ID
     @ObservationIgnored private var ratingPlaylistSongIDs: [String: [String]] = [:]
     @ObservationIgnored private var ratingPlaylistReviewRevision = -1
     @ObservationIgnored private var ratingPlaylistContentRevision = -1
-    private var playHistoryRevision = 0
-    @ObservationIgnored private var sourceTypeByID: [String: MusicSourceType] = [:]
+    var playHistoryRevision = 0
+    @ObservationIgnored var sourceTypeByID: [String: MusicSourceType] = [:]
     @ObservationIgnored private var lookupRevision: LookupRevision?
     /// 曲库发布后首页要用的查找表是否已按就绪的曲库建过一次。只在启动时起作用,
     /// 之后扫描、同步引起的重建不会让首页退回「加载中」。
@@ -1247,34 +1253,25 @@ final class TVStore {
     @ObservationIgnored private var smartPlaylistHistoryRevision = -1
     @ObservationIgnored private var normalPlaylistCollectionRevision = -1
     @ObservationIgnored private var smartPlaylistCollectionRevision = -1
-    @ObservationIgnored private var artworkPalettes: [String: TVArtworkPalette] = [:]
+    @ObservationIgnored var artworkPalettes: [String: TVArtworkPalette] = [:]
     @ObservationIgnored private var pendingArtworkPaletteInvalidationScopes:
         Set<ArtworkPaletteInvalidationScope> = []
     @ObservationIgnored private var artworkPaletteInvalidationTask: Task<Void, Never>?
     @ObservationIgnored private var recommendationWorker: Task<[Song], Never>?
     @ObservationIgnored private var recommendationWorkerGeneration = 0
-    private var libraryContentRevision = 0
-    private var albumArtworkPaletteRevision = 0
-    /// 专辑墙 / 艺人墙的排序结果(后台排好、按曲库修订号作废)。每种只留一份:一万多张
-    /// 专辑的数组各占几 MB,换排序方式时重排一次只要零点几秒。
-    @ObservationIgnored private var albumBrowseLayoutCache: (
+    var libraryContentRevision = 0
+    var albumArtworkPaletteRevision = 0
+    @ObservationIgnored var albumBrowseLayoutCache: (
         order: LibraryAlbumBrowseOrder, revision: Int, fingerprint: Int, layout: LibraryBrowseLayout<Album>
     )?
-    /// `hidesSingleOnly`: 专辑艺术家里不列只有单曲、EP 的人(`AlbumArtistReleaseFilter`)。
-    @ObservationIgnored private var artistBrowseLayoutCache:
+    @ObservationIgnored var artistBrowseLayoutCache:
         (mode: ArtistBrowseMode, hidesSingleOnly: Bool, revision: Int, fingerprint: Int, layout: LibraryBrowseLayout<Artist>)?
-    @ObservationIgnored private var songBrowseLayoutCache:
-        (revision: Int, fingerprint: Int, layout: LibraryBrowseLayout<String>)?
-    /// 目录排好的专辑墙 / 艺人墙(P3):目录可读、排法目录排得出时用,这时内存里那份不排也不留。
-    @ObservationIgnored private var catalogAlbumWall: (order: LibraryAlbumBrowseOrder, wall: TVCatalogWall<Album>)?
-    @ObservationIgnored private var catalogArtistWall: TVCatalogWall<Artist>?
-    /// 目录排好的「歌曲」页(P3):目录可读时用,这时内存里那一整份排好的 id 不排也不留。
-    @ObservationIgnored private var catalogSongPage: TVCatalogSongPage?
-    /// 「歌曲」页点歌要先在后台取整份 id;后点的那一下作废先点的。
-    @ObservationIgnored private var songsPageQueueRequest = 0
-    /// 后台排好一份浏览布局就加一,让读布局的视图重算。
-    private var browseLayoutRevision = 0
-    private var songArtworkPaletteRevision = 0
+    @ObservationIgnored var catalogAlbumWall: (order: LibraryAlbumBrowseOrder, wall: TVCatalogWall<Album>)?
+    @ObservationIgnored var catalogArtistWall: (mode: ArtistBrowseMode, hidesSingleOnly: Bool, wall: TVCatalogWall<Artist>)?
+    @ObservationIgnored var catalogSongPage: TVCatalogSongPage?
+    @ObservationIgnored var songsPageQueueRequest = 0
+    var browseLayoutRevision = 0
+    var songArtworkPaletteRevision = 0
 
     // uploadNow 单飞:串行化改源后的快照上传,避免快速连续切源时
     // 两个 detached 任务交错 delete + save。
@@ -1287,7 +1284,7 @@ final class TVStore {
         didSet { syncTrackNavigationCommands() }
     }
     var isMusicVideoModeEnabled = false
-    @ObservationIgnored private var musicVideoSongIDsCache: (revision: UInt64, ids: [String])?
+    @ObservationIgnored var musicVideoSongIDsCache: (revision: UInt64, ids: [String])?
     /// 有声内容里的视频(视频播客单集、当节目听的视频文件,#365)放画面还是只放声音。这台电视自己记着,
     /// 播放页上切;规则见 `SpokenWordVideoPolicy`,和 iPhone 同一套。
     private(set) var showsSpokenWordVideo = UserDefaults.standard
@@ -1344,10 +1341,8 @@ final class TVStore {
     /// 下一条从这里开始而不是记住的位置:目录里点了另一条里的书签。
     @ObservationIgnored private var pendingSpokenWordStartOverride: (songID: String, position: Double)?
 
-    /// 喜欢的专辑 / 艺人（最近喜欢的在前）。按曲库修订号与喜欢的修订号记住，首页每次重绘
-    /// 不必把整库专辑再对一遍。
-    @ObservationIgnored private var likedAlbumsCache: (library: Int, favorites: Int, albums: [Album])?
-    @ObservationIgnored private var likedArtistsCache:
+    @ObservationIgnored var likedAlbumsCache: (library: Int, favorites: Int, albums: [Album])?
+    @ObservationIgnored var likedArtistsCache:
         (mode: ArtistBrowseMode, library: Int, favorites: Int, artists: [Artist])?
     /// 媒体服务器实时搜索到的未入库临时曲目，只用于即时流式播放与队列切歌，不写入本地资料库。
     // crash-pattern: allow library-array-property 仅保存单次服务器搜索结果(每源上限 25 首)，切回本地曲库即清空
@@ -1358,14 +1353,12 @@ final class TVStore {
 
     // MARK: 艺人页的专辑
 
-    /// 只留最近打开的那位艺人:从专辑页、播放页回来重开艺人页时那几排马上就在,不先空一下。
-    @ObservationIgnored private var artistAlbumShelvesCache:
+    @ObservationIgnored var artistAlbumShelvesCache:
         (key: TVArtistAlbumShelvesKey, shelves: TVArtistAlbumShelves)?
 
-    @ObservationIgnored private var searchCache = LibrarySearchCache()
+    @ObservationIgnored var searchCache = LibrarySearchCache()
 
-    /// 搜索页每次重算(焦点移动也算)都要问一遍建议,同一查询按曲库修订号记住结果。
-    @ObservationIgnored private var searchSuggestionsCache: (query: String, revision: Int, names: [String])?
+    @ObservationIgnored var searchSuggestionsCache: (query: String, revision: Int, names: [String])?
 
     // MARK: 深链(主屏 Top Shelf 点击 → 播放)
 
@@ -1462,10 +1455,10 @@ extension TVStore {
                MetadataAssetStore.shared.hasAlbumCover(forAlbumID: $0.id)
            }) ?? albums.first {
             selectedAlbum = album
-            rawSong = library.visibleSongs.first(where: { $0.albumID == album.id })
+            rawSong = library.albumSongs(album.id).first
         }
         if rawSong == nil {
-            rawSong = library.visibleSongs.first
+            rawSong = library.catalogScopedSongs(.visible, limit: 1).first
         }
         if rawSong == nil, usesImmersiveEvidence {
             let fallback = Self.tint("immersive-evidence")
@@ -1552,21 +1545,6 @@ extension TVStore {
         applyLyrics(TVPlaybackCoordinator.toTVLyrics(lines, duration: 0), forSongID: songID)
         TVLyricsTranslationController.shared.lyricsDidLoad(lines, forSongID: songID, store: self)
         return true
-    }
-
-    private func demoStandaloneArtworkSong() async -> Song? {
-        let candidates = library.visibleSongs.filter {
-            $0.albumID?.isEmpty != false && $0.coverArtFileName?.isEmpty == false
-        }
-        for song in candidates {
-            if await TVArtworkLoader.shared.songCover(
-                songID: song.id,
-                coverRef: song.coverArtFileName
-            ) != nil {
-                return song
-            }
-        }
-        return nil
     }
 
     static let demoLyrics: [TVLyricLine] = [
@@ -1763,40 +1741,6 @@ extension TVStore {
         _ = libraryContentRevision
         return library.isReady && !hasBuiltLookupSinceLibraryReady
     }
-
-    /// 可见专辑数、音乐歌曲数、艺人数(资料库标题、播放页书架的分栏)。目录可读时读目录的计数,
-    /// 与 `albums.count`、`songs.count`、`artists.count` 相同。
-    var visibleAlbumCount: Int {
-        _ = libraryContentRevision
-        return catalogLookups.presence()?.albums ?? library.visibleAlbums.count
-    }
-
-    var musicSongCount: Int {
-        _ = libraryContentRevision
-        return catalogLookups.presence()?.musicSongs ?? library.musicSongs.count
-    }
-
-    var visibleArtistCount: Int {
-        _ = libraryContentRevision
-        return catalogLookups.presence()?.artists ?? library.visibleArtists.count
-    }
-
-    /// 有没有本机播客文件(播客页决定要不要显示欢迎卡)。
-    var hasLocalPodcastSongs: Bool {
-        if let count = catalogLookups.songCount(LibrarySongScope(kinds: [.podcast])) { return count > 0 }
-        return !library.localPodcastSongs.isEmpty
-    }
-
-    var hasRealLibrary: Bool {
-        _ = libraryContentRevision
-        if let presence = catalogLookups.presence() {
-            return VisibleLibraryPresencePolicy.hasContent(songCount: presence.musicSongs, albumCount: presence.albums)
-        }
-        return VisibleLibraryPresencePolicy.hasContent(
-            songCount: library.musicSongs.count,
-            albumCount: library.visibleAlbums.count
-        )
-    }
     struct PlaybackAuthentication: Identifiable {
         let id: UUID
         let songID: String
@@ -1855,7 +1799,7 @@ extension TVStore {
             .flatMap(ShufflePreference.init(rawValue:)) ?? .defaultValue
     }
     private struct LookupRevision: Equatable {
-        let visibleSongs: Int
+        let visibleCollectionRevision: Int
         let replacements: UUID
         let artwork: Int
         let playlists: Int
@@ -1867,22 +1811,12 @@ extension TVStore {
         case song
     }
 
-    private var hidesSingleOnlyAlbumArtists: Bool {
+    var hidesSingleOnlyAlbumArtists: Bool {
         UserDefaults.standard.bool(forKey: AlbumArtistReleaseFilter.storageKey)
     }
 
     // 播放模式(随机 / 循环)——供正在播放页传输键展示与切换。
     enum RepeatMode { case off, all, one }
-
-    /// 资料库「MV」页的列表:有 MV 的音乐(独立 MV 与带同名 MV 的歌),新添加的在前。
-    /// 按 MV 列表的修订号缓存,焦点每挪一格网格重算时不必再排一遍。
-    var musicVideoSongIDs: [String] {
-        let revision = library.musicVideoContentRevision
-        if let cache = musicVideoSongIDsCache, cache.revision == revision { return cache.ids }
-        let ids = library.musicVideoSongs.sorted { $0.dateAdded > $1.dateAdded }.map(\.id)
-        musicVideoSongIDsCache = (revision, ids)
-        return ids
-    }
 
     /// 从「MV」页点播:先打开 MV 模式,带同名 MV 的歌一开播就走视频管线。
     func prefersMusicVideoForNextPlay() {
@@ -1898,7 +1832,7 @@ extension TVStore {
             defaults: defaults,
             store: .shared,
             sources: { [weak self] in self?.sourcesStore.sources ?? [] },
-            songs: { [weak self] in self?.library.visibleSongs(forSourceID: $0) ?? [] },
+            songs: { [weak self] in self?.library.sourceVisibleSongs($0) ?? [] },
             fetch: { [weak self] source in
                 guard let self else { throw CancellationError() }
                 let credential = TVCredentialStore.credential(for: source, bundle: self.credentialBundle)
@@ -2024,388 +1958,11 @@ extension TVStore {
         return true
     }
 
-    // MARK: 浏览数据(全部来自真实曲库;为空即显示空态)
-
-    var albums: TVAlbumList {
-        _ = libraryContentRevision
-        _ = albumArtworkPaletteRevision
-        return TVAlbumList(source: library.visibleAlbums, mapper: albumMapper)
-    }
-    /// 音乐(不含有声内容),顺序与曲库可见顺序相同。
-    var songs: TVSongList {
-        _ = libraryContentRevision
-        return TVSongList(source: library.musicSongs, mapper: songMapper)
-    }
-    var songIDs: [String] {
-        _ = libraryContentRevision
-        let revision = library.musicSongsRevision
-        if let cached = musicSongIDsCache, cached.revision == revision { return cached.ids }
-        let ids = library.musicSongs.map(\.id)
-        musicSongIDsCache = (revision, ids)
-        return ids
-    }
-    /// 同一批音乐的成员集合, 给按曲目顺序浏览文件夹时过滤用。
-    var songIDSet: Set<String> {
-        _ = libraryContentRevision
-        let revision = library.musicSongsRevision
-        if let cached = musicSongIDSetCache, cached.revision == revision { return cached.ids }
-        let ids = Set(songIDs)
-        musicSongIDSetCache = (revision, ids)
-        return ids
-    }
-    var artists: TVArtistList {
-        _ = libraryContentRevision
-        return TVArtistList(source: library.visibleArtists, mapper: TVArtistMapper())
-    }
-
-    // MARK: 专辑墙 / 艺人墙的排序与首字母分段
-
-    /// 曲库可见内容的修订号:浏览布局按它作废,视图拿它做 `.task(id:)`。
-    var libraryBrowseRevision: Int { libraryContentRevision }
-
-    /// 按 `order` 排好的专辑墙。曲库刚变、新布局还在后台排的那一小会儿沿用上一份
-    /// (扫描入库每隔十几秒就变一次,不能让网格每次先空一下);换了排序方式才等新布局。
-    func albumBrowseLayout(_ order: LibraryAlbumBrowseOrder) -> TVBrowseLayout<TVAlbumMapper>? {
-        _ = browseLayoutRevision
-        _ = albumArtworkPaletteRevision
-        if TVCatalogWalls.servesAlbums(order), catalogLookups.isReadable,
-           let cached = catalogAlbumWall, cached.order == order {
-            return TVBrowseLayout(
-                items: TVAlbumList(catalog: cached.wall.rows, mapper: albumMapper),
-                sections: cached.wall.sections
-            )
-        }
-        guard let cached = albumBrowseLayoutCache, cached.order == order else { return nil }
-        return TVBrowseLayout(
-            items: TVAlbumList(source: cached.layout.items, mapper: albumMapper),
-            sections: cached.layout.sections
-        )
-    }
-
-    /// 当前修订号的专辑墙还没排好就放到后台排(拼音转写与排序不进主线程)。
-    func prepareAlbumBrowseLayout(_ order: LibraryAlbumBrowseOrder) async {
-        if TVCatalogWalls.servesAlbums(order), await prepareCatalogAlbumWall(order) { return }
-        let revision = albumBrowseRevision(order)
-        let cached = albumBrowseLayoutCache?.order == order ? albumBrowseLayoutCache : nil
-        if let cached, cached.revision == revision { return }
-        let albums = order == .liked
-            ? LibraryFavoritesStore.shared.likedAlbums(in: library.visibleAlbums)
-            : library.visibleAlbums
-        let songs = order == .recentlyAdded ? library.visibleSongs : []
-        let unknownArtistName = String(localized: "unknown_artist")
-        // 「最近添加」还取决于歌曲的入库时间,不能只凭专辑指纹沿用;「喜欢」的先后同理。
-        let reusableFingerprint = order == .recentlyAdded || order == .liked ? nil : cached?.fingerprint
-        let startedAt = ProcessInfo.processInfo.systemUptime
-        let result = await Task.detached(priority: .userInitiated) {
-            let fingerprint = LibraryAlbumBrowseLayoutBuilder.fingerprint(albums: albums)
-            guard fingerprint != reusableFingerprint else {
-                return (fingerprint: fingerprint, layout: LibraryBrowseLayout<Album>?.none)
-            }
-            return (fingerprint: fingerprint, layout: LibraryAlbumBrowseLayoutBuilder.layout(
-                albums: albums, order: order, songs: songs, unknownArtistName: unknownArtistName
-            ))
-        }.value
-        guard !Task.isCancelled, revision == albumBrowseRevision(order) else { return }
-        guard let layout = result.layout else {
-            albumBrowseLayoutCache?.revision = revision
-            return
-        }
-        albumBrowseLayoutCache = (order, revision, result.fingerprint, layout)
-        browseLayoutRevision &+= 1
-        plog("TV album layout order=\(order.rawValue) albums=\(albums.count) sections=\(layout.sections.count) ms=\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000))")
-    }
-
-    /// 目录可读时在目录上排专辑墙(读音键与分段在主线程外取,条目按页同步取)。排好或没变返回 true;
-    /// 目录不能读、读失败返回 false,调用方照旧在内存里排。
-    private func prepareCatalogAlbumWall(_ order: LibraryAlbumBrowseOrder) async -> Bool {
-        guard let host = library.catalogHost, host.revisions.isReadable,
-              let catalog = host.mirror.readableCatalog else { return false }
-        let unknownArtistName = String(localized: "unknown_artist")
-        let currentYear = Calendar.current.component(.year, from: Date())
-        let startedAt = ProcessInfo.processInfo.systemUptime
-        let browse: LibraryCatalogBrowseKeys
-        do {
-            guard let keys = try await host.reader.read({
-                try $0.albumBrowseKeys(order: order, unknownArtistName: unknownArtistName, currentYear: currentYear)
-            }) else { return false }
-            browse = keys
-        } catch {
-            plog("TV album layout catalog read failed (\(error)); sorting the in-memory albums")
-            return false
-        }
-        guard !Task.isCancelled else { return true }
-        if let cached = catalogAlbumWall, cached.order == order, cached.wall.catalogRevision == browse.revision {
-            return true
-        }
-        catalogAlbumWall = (order, TVCatalogWall(
-            catalogRevision: browse.revision,
-            rows: TVCatalogWalls.albumRows(browse.keys, catalog: catalog),
-            sections: browse.sections
-        ))
-        // 内存里排好的那一整份专辑不再留着。
-        albumBrowseLayoutCache = nil
-        browseLayoutRevision &+= 1
-        plog("TV album layout order=\(order.rawValue) albums=\(browse.keys.count) sections=\(browse.sections.count) catalog=yes ms=\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000))")
-        return true
-    }
-
-    /// 歌曲的标签先入库，专辑索引稍后发布。专辑墙要跟随后一次更新才能显示新的年份。
-    /// 目录排的那几种排法也跟着目录变(目录比内存晚几毫秒落地)。
-    func albumBrowseRevision(_ order: LibraryAlbumBrowseOrder) -> Int {
-        let albums = library.visibleAlbumsRevision
-        switch order {
-        case .artist, .title, .year:
-            return albums &+ Int(truncatingIfNeeded: library.catalogHost?.revisions.albums ?? 0)
-        case .recentlyAdded: return albums &+ libraryContentRevision
-        case .liked: return albums &+ LibraryFavoritesStore.shared.revision
-        }
-    }
-
-    private func likedLibraryAlbums() -> [Album] {
-        let favorites = LibraryFavoritesStore.shared
-        let favoritesRevision = favorites.revision
-        if let albums = catalogLookups.likedAlbums(
-            favoritesRevision: favoritesRevision, likedOrder: Self.likedOrder(favorites, .album)
-        ) {
-            return albums
-        }
-        if let cache = likedAlbumsCache, cache.library == libraryContentRevision, cache.favorites == favoritesRevision {
-            return cache.albums
-        }
-        let albums = favorites.likedAlbums(in: library.visibleAlbums)
-        likedAlbumsCache = (libraryContentRevision, favoritesRevision, albums)
-        return albums
-    }
-
-    private func likedLibraryArtists(_ mode: ArtistBrowseMode) -> [Artist] {
-        let favorites = LibraryFavoritesStore.shared
-        let favoritesRevision = favorites.revision
-        // 目录只有全部艺人的可见列表;「专辑艺人」模式(含只列有完整发行的人)仍读内存。
-        if mode == .allArtists, let artists = catalogLookups.likedArtists(
-            favoritesRevision: favoritesRevision, likedOrder: Self.likedOrder(favorites, .artist)
-        ) {
-            return artists
-        }
-        if let cache = likedArtistsCache, cache.mode == mode,
-           cache.library == libraryContentRevision, cache.favorites == favoritesRevision {
-            return cache.artists
-        }
-        let artists = favorites.likedArtists(in: library.browsableArtists(mode))
-        likedArtistsCache = (mode, libraryContentRevision, favoritesRevision, artists)
-        return artists
-    }
-
-    /// 喜欢的键 → 先后(最近喜欢的在前),与 `LibraryFavoritesStore.likedAlbums(in:)` 同一份顺序。
-    private static func likedOrder(_ favorites: LibraryFavoritesStore, _ kind: LibraryFavoriteKind) -> [String: Int] {
-        Dictionary(
-            favorites.ledger.active(kind).enumerated().map { ($0.element.id, $0.offset) },
-            uniquingKeysWith: { first, _ in first }
-        )
-    }
-
-    /// 首页「喜欢的专辑」一排。
-    var likedAlbums: [TVAlbum] {
-        _ = libraryContentRevision
-        return likedLibraryAlbums().prefix(24).map { albumMapper.map($0) }
-    }
-
-    /// 艺人墙「只看喜欢」：一般就几十位，不分字母段。
-    func likedArtistBrowseLayout(_ mode: ArtistBrowseMode) -> TVBrowseLayout<TVArtistMapper> {
-        _ = libraryContentRevision
-        return TVBrowseLayout(
-            items: TVArtistList(source: likedLibraryArtists(mode), mapper: TVArtistMapper()),
-            sections: []
-        )
-    }
-
-    /// 艺人墙列的人：全部艺人，或只列专辑艺人(与 iPhone 艺术家页同一个设置项，电视本机一份)。
-    func browsableArtists(_ mode: ArtistBrowseMode) -> [Artist] {
-        _ = libraryContentRevision
-        return library.browsableArtists(mode)
-    }
-
-    /// 按名字(拼音)排好、带首字母分段的艺人墙;规则同 `albumBrowseLayout`。
-    func artistBrowseLayout(_ mode: ArtistBrowseMode) -> TVBrowseLayout<TVArtistMapper>? {
-        _ = browseLayoutRevision
-        if mode == .allArtists, catalogLookups.isReadable, let wall = catalogArtistWall {
-            return TVBrowseLayout(items: TVArtistList(catalog: wall.rows, mapper: TVArtistMapper()), sections: wall.sections)
-        }
-        guard let cached = artistBrowseLayoutCache, cached.mode == mode,
-              cached.hidesSingleOnly == hidesSingleOnlyAlbumArtists else { return nil }
-        return TVBrowseLayout(
-            items: TVArtistList(source: cached.layout.items, mapper: TVArtistMapper()),
-            sections: cached.layout.sections
-        )
-    }
-
-    /// 艺人墙「全部艺人」在目录上排;规则同 `prepareCatalogAlbumWall`。「专辑艺人」列法照旧在内存里排。
-    private func prepareCatalogArtistWall() async -> Bool {
-        guard let host = library.catalogHost, host.revisions.isReadable,
-              let catalog = host.mirror.readableCatalog else { return false }
-        let unknownArtistName = String(localized: "unknown_artist")
-        let startedAt = ProcessInfo.processInfo.systemUptime
-        let browse: LibraryCatalogBrowseKeys
-        do {
-            browse = try await host.reader.read { try $0.artistBrowseKeys(unknownArtistName: unknownArtistName) }
-        } catch {
-            plog("TV artist layout catalog read failed (\(error)); sorting the in-memory artists")
-            return false
-        }
-        guard !Task.isCancelled else { return true }
-        if let cached = catalogArtistWall, cached.catalogRevision == browse.revision { return true }
-        catalogArtistWall = TVCatalogWall(
-            catalogRevision: browse.revision,
-            rows: TVCatalogWalls.artistRows(browse.keys, catalog: catalog),
-            sections: browse.sections
-        )
-        if artistBrowseLayoutCache?.mode == .allArtists { artistBrowseLayoutCache = nil }
-        browseLayoutRevision &+= 1
-        plog("TV artist layout mode=allArtists artists=\(browse.keys.count) sections=\(browse.sections.count) catalog=yes ms=\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000))")
-        return true
-    }
-
-    /// 艺人墙跟着曲库变;「全部艺人」在目录上排时也跟着目录变。
-    func artistBrowseRevision(_ mode: ArtistBrowseMode) -> Int {
-        guard mode == .allArtists else { return libraryContentRevision }
-        return libraryContentRevision &+ Int(truncatingIfNeeded: library.catalogHost?.revisions.artists ?? 0)
-    }
-
-    func prepareArtistBrowseLayout(_ mode: ArtistBrowseMode) async {
-        if mode == .allArtists, await prepareCatalogArtistWall() { return }
-        let revision = libraryContentRevision
-        let hidesSingleOnly = hidesSingleOnlyAlbumArtists
-        let cached = artistBrowseLayoutCache.flatMap {
-            $0.mode == mode && $0.hidesSingleOnly == hidesSingleOnly ? $0 : nil
-        }
-        if let cached, cached.revision == revision { return }
-        let artists = library.browsableArtists(mode)
-        let unknownArtistName = String(localized: "unknown_artist")
-        let reusableFingerprint = cached?.fingerprint
-        let startedAt = ProcessInfo.processInfo.systemUptime
-        let result = await Task.detached(priority: .userInitiated) {
-            let fingerprint = LibraryArtistBrowseLayoutBuilder.fingerprint(artists: artists)
-            guard fingerprint != reusableFingerprint else {
-                return (fingerprint: fingerprint, layout: LibraryBrowseLayout<Artist>?.none)
-            }
-            return (fingerprint: fingerprint, layout: LibraryArtistBrowseLayoutBuilder.layout(
-                artists: artists, unknownArtistName: unknownArtistName
-            ))
-        }.value
-        guard !Task.isCancelled, revision == libraryContentRevision else { return }
-        guard let layout = result.layout else {
-            if artistBrowseLayoutCache?.mode == mode, artistBrowseLayoutCache?.hidesSingleOnly == hidesSingleOnly {
-                artistBrowseLayoutCache?.revision = revision
-            }
-            return
-        }
-        artistBrowseLayoutCache = (mode, hidesSingleOnly, revision, result.fingerprint, layout)
-        browseLayoutRevision &+= 1
-        plog("TV artist layout mode=\(mode.rawValue) artists=\(artists.count) sections=\(layout.sections.count) ms=\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000))")
-    }
-    /// 「歌曲」页:全部音乐按标题(拼音)排好、带首字母分段,条目是歌曲 id;
-    /// 同一份 id 也是点歌时的整份队列。规则同 `albumBrowseLayout`。
-    func songBrowseLayout() -> TVSongBrowseLayout? {
-        _ = browseLayoutRevision
-        if catalogLookups.isReadable, let page = catalogSongPage {
-            return TVSongBrowseLayout(items: TVSongIDList(catalog: page.rows), sections: page.sections)
-        }
-        guard let cached = songBrowseLayoutCache else { return nil }
-        return TVSongBrowseLayout(items: TVSongIDList(source: cached.layout.items), sections: cached.layout.sections)
-    }
-
-    /// 「歌曲」页跟着曲库变;目录比内存晚几毫秒落地,目录排的那一份也跟着目录变。
-    var songBrowseRevision: Int {
-        libraryContentRevision &+ Int(truncatingIfNeeded: library.catalogHost?.revisions.songs ?? 0)
-    }
-
-    func prepareSongBrowseLayout() async {
-        if await prepareCatalogSongPage() { return }
-        let revision = libraryContentRevision
-        let cached = songBrowseLayoutCache
-        if let cached, cached.revision == revision { return }
-        let songs = library.musicSongs
-        let reusableFingerprint = cached?.fingerprint
-        let startedAt = ProcessInfo.processInfo.systemUptime
-        let result = await Task.detached(priority: .userInitiated) {
-            let fingerprint = LibrarySongBrowseLayoutBuilder.fingerprint(songs: songs)
-            guard fingerprint != reusableFingerprint else {
-                return (fingerprint: fingerprint, layout: LibraryBrowseLayout<String>?.none)
-            }
-            return (fingerprint: fingerprint, layout: LibrarySongBrowseLayoutBuilder.layout(songs: songs))
-        }.value
-        guard !Task.isCancelled, revision == libraryContentRevision else { return }
-        guard let layout = result.layout else {
-            songBrowseLayoutCache?.revision = revision
-            return
-        }
-        songBrowseLayoutCache = (revision, result.fingerprint, layout)
-        catalogSongPage = nil
-        browseLayoutRevision &+= 1
-        plog("TV song layout songs=\(songs.count) sections=\(layout.sections.count) ms=\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000))")
-    }
-
-    /// 目录可读时「歌曲」页由目录排(同手机歌曲页按标题的目录路径),只留行号与分段。
-    /// 返回 false 时调用方照旧在内存里排。
-    private func prepareCatalogSongPage() async -> Bool {
-        guard let host = library.catalogHost, host.revisions.isReadable,
-              let catalog = host.mirror.readableCatalog else { return false }
-        let startedAt = ProcessInfo.processInfo.systemUptime
-        let list: LibraryRowList
-        do {
-            list = try await host.reader.read { try $0.songRowList(order: .title, scope: .visibleMusic) }
-        } catch {
-            plog("TV song layout catalog read failed (\(error)); sorting the in-memory songs")
-            return false
-        }
-        guard !Task.isCancelled else { return true }
-        if let cached = catalogSongPage, cached.catalogRevision == list.revision { return true }
-        catalogSongPage = TVCatalogSongPage(
-            catalogRevision: list.revision,
-            rowids: list.rowids,
-            rows: TVCatalogWalls.songIDRows(list.rowids, catalog: catalog),
-            sections: TVCatalogWalls.songSections(list.sections, count: list.rowids.count)
-        )
-        // 内存里排好的那一整份 id 不再留着。
-        songBrowseLayoutCache = nil
-        browseLayoutRevision &+= 1
-        plog("TV song layout songs=\(list.rowids.count) sections=\(catalogSongPage?.sections.count ?? 0) catalog=yes ms=\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000))")
-        return true
-    }
-
-    /// 目录那一份「歌曲」页的整份 id(点歌时的队列):在主线程外按行号取,交给队列后就放掉。
-    /// 目录读不了、这一页不是目录排的时为 nil。
-    func catalogSongsPageQueue() async -> [String]? {
-        guard let page = catalogSongPage, let host = library.catalogHost, host.revisions.isReadable else { return nil }
-        return try? await host.reader.songIDs(rowids: page.rowids, scope: .visibleMusic)
-    }
-
-    /// Siri「播放音乐」的整库:可播放的音乐、不含不喜欢的,库内顺序;在主线程外从目录取。
-    /// 与 `library.musicSongsExcludingDisliked` 里能放的那些相同。目录读不了时为 nil。
-    func playableMusicIDsFromCatalog() async -> [String]? {
-        guard let host = library.catalogHost, host.revisions.isReadable else { return nil }
-        return try? await host.reader.playbackSongIDs(excluding: library.dislikedSongIDs)
-    }
-
-    /// 在目录排的「歌曲」页上点歌:队列是整页(同内存那一份的 `play(_:in:)`),id 先在后台取好。
-    /// 取不到时按可见曲库续播(同没给列表时)。后点的一下作废先点的。
-    @discardableResult
-    func playFromSongsPage(_ song: TVSong) async -> Bool {
-        songsPageQueueRequest &+= 1
-        let request = songsPageQueueRequest
-        let ids = await catalogSongsPageQueue()
-        guard request == songsPageQueueRequest, !Task.isCancelled else { return false }
-        guard let ids else {
-            play(song)
-            return true
-        }
-        return play(song, in: ids)
-    }
-
-    private var songMapper: TVSongMapper {
+    var songMapper: TVSongMapper {
         TVSongMapper(artistNames: library.artistNameConfiguration, sourceTypes: sourceTypeByID,
                      displayTitles: library.spokenWordDisplayTitles)
     }
-    private var albumMapper: TVAlbumMapper { TVAlbumMapper(palettes: artworkPalettes) }
+    var albumMapper: TVAlbumMapper { TVAlbumMapper(palettes: artworkPalettes) }
     var normalPlaylists: [TVPlaylist] {
         _ = libraryContentRevision
         rebuildNormalPlaylistCacheIfNeeded()
@@ -2479,276 +2036,21 @@ extension TVStore {
     /// 整张专辑、整个资料库建队列时每首都要问一次。
     func isVisibleSong(_ id: String) -> Bool { library.visibleSong(id: id) != nil }
 
-    func songs(forArtistID id: String) -> [TVSong] {
-        let nonMusicIDs = library.nonMusicSongIDs
-        return library.songs(forArtist: id).compactMap {
-            nonMusicIDs.contains($0.id) ? nil : song($0.id)
-        }
-    }
-
-    /// 视图拿它做 `.task(id:)`:读它同时登记对这几样修订号的观察,变了就重分。
-    func artistAlbumShelvesKey(for artist: TVArtist) -> TVArtistAlbumShelvesKey {
-        TVArtistAlbumShelvesKey(
-            artistID: artist.id,
-            artistName: artist.name,
-            libraryContent: libraryContentRevision,
-            albumCredits: library.albumArtistCreditsRevision,
-            releaseCategories: library.releaseCategoryRevision,
-            releaseMembership: library.releaseCategoryMembershipRevision,
-            manualCategories: AlbumReleaseCategoryStore.shared.revision
-        )
-    }
-
-    /// 上次分好、仍然作数的那一份;没有就是 nil。
-    func cachedArtistAlbumShelves(for artist: TVArtist) -> TVArtistAlbumShelves? {
-        guard let cache = artistAlbumShelvesCache, cache.key == artistAlbumShelvesKey(for: artist) else {
-            return nil
-        }
-        return cache.shelves
-    }
-
-    /// 艺人页的几排专辑,和 iPhone / Mac 艺人页同一套归属、分类与先后(`ArtistAlbumShelfPolicy`;
-    /// 手动选的分类优先,其次是标签与标题认出的)。整库专辑在后台分,主线程只取几份现成的索引。
-    /// 任务被取消、或分的时候曲库又变了,返回 nil(换了作废键的那次任务会重分)。
-    func artistAlbumShelves(for artist: TVArtist) async -> TVArtistAlbumShelves? {
-        let key = artistAlbumShelvesKey(for: artist)
-        if let cache = artistAlbumShelvesCache, cache.key == key { return cache.shelves }
-        // 手动分类有按歌记下的(改过标签、专辑 id 跟着变了),和手机一样先解析到专辑上。
-        let manualSnapshot = AlbumReleaseCategoryStore.shared.snapshot
-        let manual: [String: Set<AlbumReleaseCategory>]
-        if manualSnapshot.isEmpty {
-            manual = [:]
-        } else {
-            guard let resolved = await library.resolvedReleaseOverrides(manualSnapshot) else { return nil }
-            manual = resolved
-        }
-        guard !Task.isCancelled, key == artistAlbumShelvesKey(for: artist) else { return nil }
-        let albums = library.visibleAlbums
-        let credited = library.albumIDs(creditedToArtist: artist.id)
-        // 参与的专辑按这一页列的歌算:有声内容不在音乐的艺人页里。
-        let nonMusicIDs = library.nonMusicSongIDs
-        var songAlbumIDs = Set<String>()
-        for song in library.songs(forArtist: artist.id) where !nonMusicIDs.contains(song.id) {
-            if let albumID = song.albumID { songAlbumIDs.insert(albumID) }
-        }
-        let automatic = library.releaseCategorySnapshot
-        let trimmedName = artist.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let displayName = trimmedName.isEmpty ? String(localized: "unknown_artist") : trimmedName
-        let artistID = artist.id
-        let startedAt = ProcessInfo.processInfo.systemUptime
-        let worker = Task.detached(priority: .userInitiated) {
-            let partition = ArtistAlbumShelfPolicy.partition(
-                albums: albums,
-                artistID: artistID,
-                displayName: displayName,
-                songAlbumIDs: songAlbumIDs,
-                isCredited: { credited.contains($0.id) }
-            )
-            let releaseShelves = ArtistAlbumShelfPolicy.releaseShelves(partition.releases) {
-                manual[$0.id] ?? automatic.categories(albumID: $0.id)
-            }
-            return TVArtistAlbumShelves(partition: partition, releaseShelves: releaseShelves)
-        }
-        let shelves = await withTaskCancellationHandler {
-            await worker.value
-        } onCancel: { worker.cancel() }
-        guard !Task.isCancelled, key == artistAlbumShelvesKey(for: artist) else { return nil }
-        artistAlbumShelvesCache = (key, shelves)
-        plog("TV artist albums albums=\(albums.count) shown=\(shelves.albumCount) shelves=\(shelves.shelves.count) ms=\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000))")
-        return shelves
-    }
-
     /// 这首是不是有声内容(有声书、评书、讲座)。音乐页面据此把它排除在外。
     func isSpokenWord(songID: String) -> Bool {
         library.spokenWordSongIDs.contains(songID)
     }
 
-    // MARK: 搜索(含歌词级,与 iOS/macOS 共用 LibrarySearchWorker)
-
-    struct TVSearchHit: Identifiable {
-        let song: TVSong
-        let isLyric: Bool          // 命中的是歌词内容(展示片段)
-        let lyricSnippet: String?
-        let relatedConcept: String?
-        var id: String { song.id }
-    }
-
-    /// 搜索时攒下的歌词全文与分行(搜过几轮歌词就是大半个曲库的)。退到后台、内存告警时放掉,
-    /// 下一次搜索在后台按需重新读。
-    func releaseSearchCache() {
-        searchCache = LibrarySearchCache()
-        // 目录查询的小缓存一并放掉(下次读时重查)。
-        catalogLookups.removeAll()
-    }
-
-    struct TVSearchResults {
-        let artists: [TVArtist]
-        let albums: [TVAlbum]
-        let songs: [TVSearchHit]
-        let relatedConcepts: [String]
-        let libraryRevision: Int
-    }
-
-    func searchResults(_ query: String, relatedConcepts: [String] = []) async -> TVSearchResults {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let revision = library.searchRevision
-        let empty = TVSearchResults(artists: [], albums: [], songs: [], relatedConcepts: relatedConcepts,
-                                    libraryRevision: revision)
-        guard !q.isEmpty, !Task.isCancelled else { return empty }
-        let songSnapshot = library.visibleSongs
-        let albumSnapshot = library.visibleAlbums
-        let sourceTypes = sourcesStore.typesByID
-        let cache = searchCache
-        let worker = Task.detached(priority: .userInitiated) {
-            // 专辑名、专辑艺人对上的专辑一张不截(以前只给 10 张,第 11 张起搜不到);歌多取一些,
-            // 下面还要从命中的歌里找出它们所在的专辑。AI 补充只用歌,不再白算一遍专辑。
-            let primary = LibrarySearchWorker.compute(query: q, songs: songSnapshot,
-                                                      albums: albumSnapshot, cache: cache, sourceTypes: sourceTypes,
-                                                      songLimit: Self.searchRelatedAlbumSongLimit,
-                                                      albumLimit: albumSnapshot.count)
-            var secondary: [(String, LibrarySearchOutput)] = []
-            for concept in relatedConcepts.prefix(5) where !Task.isCancelled {
-                secondary.append((concept, LibrarySearchWorker.compute(query: concept,
-                    songs: songSnapshot, albums: [], cache: primary.cache, sourceTypes: sourceTypes)))
-            }
-            return (primary, secondary)
-        }
-        let (primary, secondary) = await withTaskCancellationHandler {
-            await worker.value
-        } onCancel: { worker.cancel() }
-        guard !Task.isCancelled, revision == library.searchRevision else {
-            return empty
-        }
-        searchCache = primary.cache
-        let spokenWordIDs = library.spokenWordSongIDs
-        var seen = Set<String>()
-        var hits: [TVSearchHit] = []
-        for (concept, output) in [(Optional<String>.none, primary)] + secondary.map({ (Optional($0.0), $0.1) }) {
-            for hit in output.songResults where hits.count < 24 {
-                guard !spokenWordIDs.contains(hit.song.id),
-                      seen.insert(hit.song.id).inserted, let song = song(hit.song.id) else { continue }
-                hits.append(.init(song: song, isLyric: hit.matchKind == .lyrics,
-                                  lyricSnippet: hit.lyricSnippet, relatedConcept: concept))
-            }
-        }
-        let artistMapper = TVArtistMapper()
-        let albumMapper = self.albumMapper
-        return .init(artists: Array(library.visibleArtists.lazy
-                        .filter { $0.name.localizedCaseInsensitiveContains(q) }
-                        .prefix(12).map(artistMapper.map)),
-                     albums: Self.searchAlbums(primary, albums: albumSnapshot,
-                                               excludingSongIDs: spokenWordIDs).map(albumMapper.map),
-                     songs: hits, relatedConcepts: relatedConcepts, libraryRevision: revision)
-    }
-
-    /// 搜索结果里的专辑:先是专辑名、专辑艺人对上的,再补上命中的歌所在的专辑。后一种是只有
-    /// 曲目署了这位歌手的合辑、合作专辑,艺人页里列着,以前搜索结果里却没有(与手机端一致)。
-    /// 歌词、文件路径命中的歌不算,有声内容也不算。
-    nonisolated static func searchAlbums(
-        _ output: LibrarySearchOutput,
-        albums: [Album],
-        excludingSongIDs: Set<String>
-    ) -> [Album] {
-        var seen = Set(output.albumResults.map(\.id))
-        var result = output.albumResults
-        let albumByID = Dictionary(albums.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        for hit in output.songResults where hit.matchKind == .metadata || hit.matchKind == .fuzzy {
-            guard !excludingSongIDs.contains(hit.song.id),
-                  let albumID = hit.song.albumID,
-                  let album = albumByID[albumID],
-                  seen.insert(albumID).inserted else { continue }
-            result.append(album)
-        }
-        return result
-    }
-
-    /// 元数据 + 路径 + 拼音/模糊 + 歌词匹配(歌词数据来自同步过来的缓存)。
-    func searchHits(_ query: String) -> (top: TVArtist?, songs: [TVSearchHit]) {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return (nil, []) }
-        let out = LibrarySearchWorker.compute(query: q, songs: library.visibleSongs,
-                                              albums: library.visibleAlbums, cache: searchCache,
-                                              sourceTypes: sourcesStore.typesByID)
-        searchCache = out.cache
-        let spokenWordIDs = library.spokenWordSongIDs
-        var hits: [TVSearchHit] = []
-        for r in out.songResults where hits.count < 24 {
-            guard !spokenWordIDs.contains(r.song.id), let tv = song(r.song.id) else { continue }
-            hits.append(TVSearchHit(
-                song: tv,
-                isLyric: r.matchKind == .lyrics,
-                lyricSnippet: r.lyricSnippet,
-                relatedConcept: nil
-            ))
-        }
-        let top = library.visibleArtists.first { $0.name.localizedCaseInsensitiveContains(q) }
-            .map(TVArtistMapper().map)
-        return (top, hits)
-    }
-
-    func searchHits(
-        _ query: String,
-        relatedConcepts: [String]
-    ) -> (top: TVArtist?, songs: [TVSearchHit]) {
-        let primary = searchHits(query)
-        var intelligentCandidates: [TVSearchHit] = []
-
-        for concept in relatedConcepts {
-            let related = searchHits(concept)
-            for hit in related.songs {
-                intelligentCandidates.append(TVSearchHit(
-                    song: hit.song,
-                    isLyric: hit.isLyric,
-                    lyricSnippet: hit.lyricSnippet,
-                    relatedConcept: concept
-                ))
-            }
-        }
-
-        let composition = LibrarySearchCompositionPolicy.compose(
-            primaryResultIDs: primary.songs.map(\.id),
-            intelligentResultIDs: intelligentCandidates.map(\.id),
-            intelligentAvailable: true,
-            supplementLimit: max(0, 24 - primary.songs.count)
-        )
-        let candidatesByID = Dictionary(
-            intelligentCandidates.map { ($0.id, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        let supplement = composition.intelligentSupplementIDs.compactMap { candidatesByID[$0] }
-        return (primary.top, primary.songs + supplement)
-    }
-
-    /// 空查询时的建议(艺术家名),与旧逻辑一致。
-    func searchSuggestions(_ query: String) -> [String] {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        let revision = libraryContentRevision
-        if let cached = searchSuggestionsCache, cached.query == q, cached.revision == revision {
-            return cached.names
-        }
-        // 只要前 5 个:懒过滤、凑够就停,不再先把几千位艺人的名字整份拷一遍再全过一遍。
-        let artists = library.visibleArtists
-        let hits: [String] = q.isEmpty ? [] : Array(
-            artists.lazy.map(\.name).filter { $0.localizedCaseInsensitiveContains(q) }.prefix(5)
-        )
-        let names = hits.isEmpty ? artists.prefix(5).map(\.name) : hits
-        searchSuggestionsCache = (q, revision, names)
-        return names
-    }
     func albumOf(_ song: TVSong) -> TVAlbum? { album(song.albumID) }
     func songs(forAlbum id: String) -> [TVSong] {
         let mapper = songMapper
         return sortedSongIDs(forAlbum: id).compactMap { library.visibleSong(id: $0).map(mapper.map) }
     }
 
-    /// 专辑曲目 id,顺序同 `songs(forAlbum:)`。只要 id 或数量时用它:转换成 TVSong 要逐首
-    /// 解析艺人名,首页主视觉每次重算、每张专辑卡片的菜单都会把整张专辑转一遍。
     func songIDs(forAlbum id: String) -> [String] {
         sortedSongIDs(forAlbum: id).filter { library.visibleSong(id: $0) != nil }
     }
 
-    /// 专辑曲目 id,只读内存里的曲库。刚改完标签、刚补全完就要看这张专辑现在有哪些歌的地方用它:
-    /// 目录跟着内存写,有一小段滞后。
     func currentSongIDs(forAlbum id: String) -> [String] {
         inMemorySortedSongIDs(forAlbum: id).filter { library.visibleSong(id: $0) != nil }
     }
@@ -2761,17 +2063,13 @@ extension TVStore {
 
     private func inMemorySortedSongIDs(forAlbum id: String) -> [String] {
         _ = libraryContentRevision
-        // 曲库自己按专辑分好了组、排好了碟号曲号(`songs(forAlbum:)`,带有界缓存),
-        // 不在这里再存一份整库的专辑 → 曲目 id 表。没有专辑的歌(专辑 id 为空)照旧现找。
         guard !id.isEmpty else {
-            return AlbumTrackOrder.sorted(library.visibleSongs.filter { $0.albumID == nil }).map(\.id)
+            return standaloneVisibleSongIDs()
         }
-        // crash-pattern: allow legacy-library-api songs(forAlbum:) 只取一张专辑的歌,不是整库数组
-        return library.songs(forAlbum: id).map(\.id)
+        return library.albumSongs(id).map(\.id)
     }
 
     var recentlyPlayed: [TVSong] {
-        // 多取一些再滤掉有声内容与环境音,听书、放雨声的记录不挤占「最近播放」的音乐。
         let nonMusicIDs = library.nonMusicSongIDs
         let songs = library.recentlyPlayedSongs(limit: nonMusicIDs.isEmpty ? 12 : 40)
             .filter { !nonMusicIDs.contains($0.id) }
@@ -2794,12 +2092,6 @@ extension TVStore {
         }()
         let mapper = albumMapper
         return ids.compactMap { library.visibleAlbum(id: $0).map(mapper.map) }
-    }
-    var recommended: [TVAlbum] {
-        _ = libraryContentRevision
-        _ = albumArtworkPaletteRevision
-        if let albums = catalogLookups.lastAlbums(6) { return albums.map(albumMapper.map) }
-        return library.visibleAlbums.suffix(6).map(albumMapper.map)
     }
 
     var recommendationRevision: Int { libraryContentRevision }
@@ -3021,33 +2313,6 @@ extension TVStore {
         defaults.set(try? JSONEncoder().encode(pendingAppleMusicLikes), forKey: Self.pendingAppleMusicLikesKey)
     }
 
-    /// 曲库里对应这首目录歌的 Apple Music 行。和手机播放页同一套身份比对:先认 ID,
-    /// 再按歌名、艺人、专辑、时长打分。
-    private func appleMusicLibraryRowID(for target: AppleMusicLikeTarget) -> String? {
-        let index: AppleMusicTrackIdentityIndex
-        if let cached = appleMusicIdentityIndexCache, cached.revision == libraryContentRevision {
-            index = cached.index
-        } else {
-            index = AppleMusicTrackIdentityIndex(
-                library.songs.lazy
-                    .filter { $0.sourceID == AppleMusicLibraryIdentity.sourceID }
-                    .map {
-                        AppleMusicTrackIdentity(
-                            itemID: $0.id, alternateIDs: [$0.filePath], title: $0.title,
-                            artist: $0.artistName, album: $0.albumTitle,
-                            duration: $0.duration > 0 ? $0.duration : nil
-                        )
-                    }
-            )
-            appleMusicIdentityIndexCache = (libraryContentRevision, index)
-        }
-        guard let rowID = index.canonicalID(for: AppleMusicTrackIdentity(
-            itemID: target.itemID, title: target.title, artist: target.artist,
-            album: target.album, duration: target.duration
-        )), library.song(id: rowID) != nil else { return nil }
-        return rowID
-    }
-
     /// 「不喜欢」(#193):和手机共用曲库里那份记录,经 iCloud 同步。有声内容不给这一项。
     func canDislike(_ id: String) -> Bool {
         !library.nonMusicSongIDs.contains(id) && library.song(id: id) != nil
@@ -3224,9 +2489,7 @@ extension TVStore {
         )
     }
     private func mapSmart(_ sp: SmartPlaylist) -> TVPlaylist {
-        // 曲库目录可读时是后台在目录上算好的那份(算好之前为空,算好后改动计数、这里重建)。
         let matches = SmartPlaylistEngine.currentMatchedSongs(sp, in: library, history: .shared)
-        smartPlaylistSongIDs[sp.id] = matches.map(\.id)
         return TVPlaylist(id: sp.id, name: sp.name, kind: .smart, count: matches.count,
                           artworkSignature: "smart:\(sp.id):\(libraryContentRevision):\(playHistoryRevision)",
                           artworkCandidates: matches.prefix(4).map {
@@ -3434,22 +2697,6 @@ extension TVStore {
         let usable = lookUpUsableCredential(for: s)
         credentialUsabilityMemo[s.id] = usable
         return usable
-    }
-
-    /// 整库计数:一趟走完 `songs`,之后直到 `songs` 再变都直接复用。读 `library.songs`
-    /// 同时登记观察依赖,依赖它的视图在歌曲增删后照旧刷新。
-    private func allSongCountsBySource() -> [String: Int] {
-        // 目录可读时按源 GROUP BY,不再整库走一趟;读答案时登记了目录修订号的观察。
-        if let counts = catalogLookups.songCountsBySource() { return counts }
-        let songs = library.songs
-        let generation = library.songMutationGenerationForMaintenance
-        if let cache = songCountsBySourceCache, cache.generation == generation, cache.total == songs.count {
-            return cache.counts
-        }
-        var counts: [String: Int] = [:]
-        for song in songs { counts[song.sourceID, default: 0] += 1 }
-        songCountsBySourceCache = (generation, songs.count, counts)
-        return counts
     }
 
     private func lookUpUsableCredential(for s: MusicSource) -> Bool {
@@ -3939,7 +3186,7 @@ extension TVStore {
             show(.saving, .library)
             let installed = await installSnapshot(payload, fromCloud: false)
             lanArtworkEligibleNames = nil
-            show(installed ? .saved : .failed, .library, songCount: installed ? library.songs.count : nil)
+            show(installed ? .saved : .failed, .library, songCount: installed ? library.catalogTotalSongCount() : nil)
             return installed
         case .artwork(let batch, let index, let count):
             let songCount = pairingTransfer?.songCount
@@ -4031,7 +3278,7 @@ extension TVStore {
 
     private func finishPairingTransfer(requestSerial: Int, generation: Int, scanningSourceCount: Int? = nil) {
         defaults.set(Date(), forKey: Self.lastLANInstallKey)
-        setPairingTransfer(LANReceiveStatus(phase: .finished, stage: .finish, songCount: library.songs.count,
+        setPairingTransfer(LANReceiveStatus(phase: .finished, stage: .finish, songCount: library.catalogTotalSongCount(),
                                             scanningSourceCount: scanningSourceCount,
                                             requestSerial: requestSerial),
                            generation: generation)
@@ -4076,16 +3323,7 @@ extension TVStore {
     /// 自定义封面存盘时已逐张通知,这里只为缓存封面补一次整体刷新。
     private func installLANArtworkBatch(_ batch: LANArtworkBatch) async {
         let assetStore = MetadataAssetStore.shared
-        let eligibleNames: Set<String>
-        if let cached = lanArtworkEligibleNames {
-            eligibleNames = cached
-        } else {
-            let songs = library.songs
-            eligibleNames = await Task.detached(priority: .userInitiated) {
-                MusicLibrary.portableArtworkEligibleNames(songs: songs, assetStore: assetStore)
-            }.value
-            lanArtworkEligibleNames = eligibleNames
-        }
+        let eligibleNames = await eligibleLANArtworkNames(assetStore: assetStore)
         let restored = await Task.detached(priority: .userInitiated) {
             MusicLibrary.restorePortableArtwork(
                 customAssets: batch.customAssets,
@@ -4150,7 +3388,7 @@ extension TVStore {
         var holdsSnapshotWrite = true
         defer { if holdsSnapshotWrite { library.endExternalSnapshotWrite() } }
         guard let localSources = try? sourcesStore.validatedSourcesForSnapshot() else { return false }
-        let before = library.songs
+        let before = locallyScannedSongs()
         let previousCredentialReference = try? Data(contentsOf: TVCredentialStore.pairedBundleReferenceURL)
         var staged: StagedCredentials?
         if let incoming = payload.credentials {
@@ -4158,13 +3396,10 @@ extension TVStore {
             staged = value
         }
         let reference = staged?.reference
-        // 安装拆成两段:gunzip + 多次 JSON 解析/编码 放到主 actor 之外算,事务写盘
-        // 仍留在主 actor 上,不与 MusicLibrary 的持久化交叉。区间名对 Instruments
-        // 稳定不要改。
         let installSignpost = PrimuseSignposts.hitch.beginInterval("tv.installPayload")
         let prepared = await preparedSnapshotFiles(
             payload, credentialReference: reference, fromCloud: fromCloud,
-            preservingSongs: before.filter { locallyScannedSourceIDs.contains($0.sourceID) },
+            preservingSongs: before,
             localSources: localSources, generation: generation
         )
         let didInstall = prepared.map { LibrarySnapshotSync.shared.applyTVPayloadInstall($0.files) } ?? false
@@ -4304,18 +3539,17 @@ extension TVStore {
     private func reloadMerging(before: [Song], installed plan: LibrarySnapshotSync.TVPayloadInstallPlan) async {
         scanner.invalidateFnMusicClients()
         await library.reloadFromDiskInBackground()
-        // 快照里服务端源的歌带着手机端的 64 位 ID, 而本机扫的同一首是 32 位。按 ID 合并
-        // 会让两份并存(飞牛/群晖 Audio Station 整源翻倍), 先换成电视端 ID 再比对。
-        // 认源类型要用快照带来的音乐源, 所以先重读音乐源。
         sourcesStore.reloadFromDisk()
-        let beforeCanonicalCount = library.songs.count
-        if await canonicalizeLegacySongIDs(), library.songs.count < beforeCanonicalCount {
-            plog("TVStore: collapsed \(beforeCanonicalCount - library.songs.count) phone-ID duplicates after sync")
+        let beforeCanonicalCount = library.catalogTotalSongCount()
+        if await canonicalizeLegacySongIDs() {
+            let afterCanonicalCount = library.catalogTotalSongCount()
+            if afterCanonicalCount < beforeCanonicalCount {
+                plog("TVStore: collapsed \(beforeCanonicalCount - afterCanonicalCount) phone-ID duplicates after sync")
+            }
         }
         await adoptTVSongIDsForLocallyScannedFiles(before: before)
-        let incomingIDs = Set(library.songs.map(\.id))
         let tvOnly = before.filter {
-            locallyScannedSourceIDs.contains($0.sourceID) && !incomingIDs.contains($0.id)
+            locallyScannedSourceIDs.contains($0.sourceID) && library.storedSong(id: $0.id) == nil
         }
         if !tvOnly.isEmpty {
             library.addSongs(tvOnly, affectedSourceIDs: nil, notifyRemovals: false, pruneMissingSongs: false)
@@ -4327,36 +3561,9 @@ extension TVStore {
         publishTopShelf()
         flushPendingDeepLink()
         pruneCredentialBundlesToActiveSources()
-        // 电视上匹配 / 补全过的信息只存在本机,快照整份覆盖之后按台账补回来。放在
-        // 音乐源重载之后:这里会让出主 actor,不能夹在事务写盘与重载音乐源之间。
         await metadataScraper.replayOverrides()
     }
 
-    /// 网盘歌曲的 ID 两端算法不同:手机按文件路径算(百度按文件 ID,但没有截成电视的长度),
-    /// 电视按网盘的文件 ID 算。快照装进来后,同一个文件就有手机那行和电视自己扫的那行,
-    /// 曲库里成了两份,标签不同时还会分成两张专辑。电视扫过的源按文件位置把手机那行换成
-    /// 电视的 ID,两行并成一行(播放记录、喜欢、歌单跟着换)。
-    private func adoptTVSongIDsForLocallyScannedFiles(before: [Song]) async {
-        let tvIDByFile = Dictionary(
-            before.lazy
-                .filter { self.locallyScannedSourceIDs.contains($0.sourceID) }
-                .map { (Self.scanFileIdentity($0), $0.id) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        guard !tvIDByFile.isEmpty else { return }
-        // 安装时电视自己扫的那行已经接在手机那些行后面;换 ID 撞上时留排在前面的手机那行。
-        var replacements: [String: String] = [:]
-        for song in library.songs where locallyScannedSourceIDs.contains(song.sourceID) {
-            guard let tvID = tvIDByFile[Self.scanFileIdentity(song)], tvID != song.id else { continue }
-            replacements[song.id] = tvID
-        }
-        guard !replacements.isEmpty, await library.remapSongIDsInBackground(replacements) else { return }
-        applySongIDReplacements(replacements, remapLibrary: false)
-        plog("TVStore: matched \(replacements.count) phone rows to TV-scanned files after sync")
-    }
-
-    /// 快照里的电台进本机。本机已有清单时逐条按修改时间合并:电视上的增删改名排序、
-    /// 还没传上去的改动都留着,快照里更新的行照收。首次引导随事务整份写入,从磁盘重读。
     private func installRadioStations(from plan: LibrarySnapshotSync.TVPayloadInstallPlan) {
         if let raw = plan.radioStationsToMerge {
             do {
@@ -4371,8 +3578,6 @@ extension TVStore {
     }
 
     #if DEBUG
-    /// 模拟器/截图测试:`TV_DEMO_CRED="sourceID:username:password"` 注入一条凭据,
-    /// 绕过 CloudKit(模拟器无 iCloud 账号)直接演示真实流式播放。
     private func injectDebugCredential() {
         guard let raw = ProcessInfo.processInfo.environment["TV_DEMO_CRED"] else { return }
         let parts = raw.split(separator: ":", maxSplits: 2).map(String.init)
@@ -4389,27 +3594,6 @@ extension TVStore {
         await library.whenReady()
         guard await canonicalizeLegacySongIDs() else { return }
         reload(reloadLibrary: false, migrateLegacyIDs: false)
-    }
-
-    /// 手机端飞牛/群晖 Audio Station 等服务端源的歌曲 ID 是完整 64 位摘要, 电视端只取前 32 位。
-    /// 换成电视端的 ID; 同一首歌两种 ID 并存时换完只留一行。
-    private func canonicalizeLegacySongIDs() async -> Bool {
-        while !Task.isCancelled {
-            let generation = library.songMutationGenerationForMaintenance
-            let songs = library.songs
-            let types = Dictionary(sourcesStore.allSources.map { ($0.id, $0.type) }, uniquingKeysWith: { first, _ in first })
-            let plan = await Task.detached(priority: .userInitiated) {
-                Self.legacySongIDMigration(songs: songs, sourceTypes: types)
-            }.value
-            guard !Task.isCancelled else { return false }
-            guard generation == library.songMutationGenerationForMaintenance else { continue }
-            guard await library.remapSongIDsInBackground(plan.replacements) else { return false }
-            locallyScannedSourceIDs.formUnion(plan.sourceIDs)
-            applySongIDReplacements(plan.replacements, remapLibrary: false)
-            defaults.set(Array(locallyScannedSourceIDs), forKey: "tv.scannedSourceIDs")
-            return true
-        }
-        return false
     }
 
     func reload(reloadLibrary: Bool = true, migrateLegacyIDs: Bool = true) {
@@ -4872,7 +4056,7 @@ extension TVStore {
             podcastStore.loadIfNeeded()
             return
         }
-        await topShelfBookShelf.refresh(songs: library.spokenWordSongs, inputs: .init(
+        await topShelfBookShelf.refresh(songs: library.catalogSpokenWordSongs(), inputs: .init(
             libraryRevision: library.spokenWordContentRevision,
             storeRevision: SpokenWordStore.shared.revision
         ))
@@ -5038,7 +4222,7 @@ extension TVStore {
             if let songID = q("song") {
                 guard library.isReady, !hasPendingSnapshotRecovery else { return }
                 if let showID = library.localPodcastShowID(forSongID: songID) {
-                    let songs = library.localPodcastSongs.filter { library.localPodcastBookIDs[$0.id] == showID }
+                    let songs = localPodcastShowMembers(showID: showID)
                     if let book = TVSpokenWordBooks.books(songs: songs, store: .shared).first(where: { $0.id == showID }) {
                         let settings = LocalPodcastShowSettingsStore.shared.settings(for: showID)
                         let queue = LocalPodcastPlayback.queue(for: book, songs: songs, from: songID, settings: settings)
@@ -5116,7 +4300,7 @@ extension TVStore {
         }
         if url.host == "book", let id = q("id") {
             guard library.isReady else { return }
-            let songs = library.spokenWordSongs.filter { library.spokenWordBookIDs[$0.id] == id }
+            let songs = spokenWordBookMembers(bookID: id)
             guard let book = TVSpokenWordBooks.books(songs: songs, store: SpokenWordStore.shared).first(where: { $0.id == id }),
                   !SpokenWordStore.shared.isArchived(bookID: id) else {
                 if isFinalAttempt || hasSettledRadioList {
@@ -5159,10 +4343,10 @@ extension TVStore {
             plog("TV visibility ms=\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000))")
         }
         library.updateDisabledSourceIDs(hiddenSourceIDs())
-        // 曲库目录:源的显示名(排序「按来源」用),与手机端同一份规则。
         library.updateCatalogSourceNames(Dictionary(
             sourcesStore.sources.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }
         ))
+        library.catalogHost?.flushAuthoritativeWritesSync()
         rebuildLookupCaches()
         publishTopShelf()
     }
@@ -5278,7 +4462,7 @@ extension TVStore {
         let startedAt = ProcessInfo.processInfo.systemUptime
         let sourceTypes = Dictionary(sourcesStore.allSources.map { ($0.id, $0.type) }, uniquingKeysWith: { first, _ in first })
         let revision = LookupRevision(
-            visibleSongs: library.visibleSongCollectionRevision,
+            visibleCollectionRevision: library.visibleSongCollectionRevision,
             replacements: library.songReplacementToken,
             artwork: library.albumArtworkLookupRevision,
             playlists: library.playlistCollectionRevision,
@@ -5286,15 +4470,12 @@ extension TVStore {
             sourceTypes: sourceTypes
         )
         guard revision != lookupRevision else {
-            // 空曲库发布前后修订号可能完全相同,不重建也要告诉首页内容已就绪。
             markLookupBuiltIfLibraryReady()
             return
         }
-        // 记下这次整库重映射是被哪几样变化触发的(可见集 / 换 ID / 封面 / 歌单 / 源类型),
-        // 真机日志据此判断 iCloud 合并期间有多少次只是歌单变了。
         let trigger = lookupRevision.map { previous in
             [
-                previous.visibleSongs != revision.visibleSongs ? "visible" : nil,
+                previous.visibleCollectionRevision != revision.visibleCollectionRevision ? "visible" : nil,
                 previous.replacements != revision.replacements ? "ids" : nil,
                 previous.artwork != revision.artwork ? "artwork" : nil,
                 previous.playlists != revision.playlists ? "playlists" : nil,
@@ -5305,11 +4486,9 @@ extension TVStore {
         let signpost = PrimuseSignposts.hitch.beginInterval("tv.rebuildLookupCaches")
         defer { PrimuseSignposts.hitch.endInterval("tv.rebuildLookupCaches", signpost) }
         sourceTypeByID = sourceTypes
-        // 不再整库映射成 TVSong / TVAlbum / TVArtist:浏览数据按需现转(`TVLibraryList`)。
-        // 这里只作废按修订号懒建的几份小索引,下一次有人问才重建。
-        musicSongIDsCache = nil
+        catalogBrowseListsCache = nil
         recentlyAddedAlbumIDsCache = nil
-        plog("TV lookup ms=\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000)) songs=\(library.visibleSongs.count) trigger=\(trigger)")
+        plog("TV lookup ms=\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000)) songs=\(library.catalogVisibleSongCount()) trigger=\(trigger)")
         lookupRevision = revision
         if library.isReady { hasBuiltLookupSinceLibraryReady = true }
         libraryContentRevision &+= 1
@@ -5371,7 +4550,7 @@ extension TVStore {
         sourcesRevision += 1
         let fromThis = allSongCountsBySource()[id] ?? 0
         let visibleFromThis = library.visibleSongCount(forSourceID: id)
-        plog("🔀 TV setSourceEnabled \(id)→\(enabled); 该源歌曲 全量=\(fromThis) 可见=\(visibleFromThis); 总可见=\(library.visibleSongs.count)")
+        plog("🔀 TV setSourceEnabled \(id)→\(enabled); 该源歌曲 全量=\(fromThis) 可见=\(visibleFromThis); 总可见=\(library.catalogVisibleSongCount())")
     }
 
     /// 这个源在这台 Apple TV 上是否经 iCloud 同步。
@@ -5444,21 +4623,19 @@ extension TVStore {
         if deleted {
             let filePath = "/" + path
             if let reader = readableCatalogReader {
-                // 目录按 (源, 路径) 索引直接查,不再整库过一遍。
                 let sourceID = source.id
                 Task { [weak self] in
                     let ids: [String]
                     do {
                         ids = try await reader.songIDs(sourceID: sourceID, filePath: filePath)
                     } catch {
-                        plog("📚 TV catalog transfer path lookup failed, using memory: \(error)")
-                        ids = self?.library.songs.filter { $0.sourceID == sourceID && $0.filePath == filePath }
-                            .map(\.id) ?? []
+                        plog("📚 TV catalog transfer path lookup failed: \(error)")
+                        ids = ((try? self?.caughtUpCatalog?.songs(sourceID: sourceID, filePaths: [filePath])) ?? nil)?.map(\.id) ?? []
                     }
                     self?.removeTransferredSongsFromQueue(Set(ids))
                 }
             } else {
-                let ids = Set(library.songs.filter { $0.sourceID == source.id && $0.filePath == filePath }.map(\.id))
+                let ids = Set(((try? caughtUpCatalog?.songs(sourceID: source.id, filePaths: [filePath])) ?? nil)?.map(\.id) ?? [])
                 removeTransferredSongsFromQueue(ids)
             }
         }
@@ -5476,21 +4653,21 @@ extension TVStore {
               let source = sourcesStore.allSources.first(where: TVLocalTransferSource.isOwned),
               !source.isDeleted, source.isEnabled, !locallyRemovedSourceIDs.contains(source.id) else { return }
         transferNeedsScan = true
-        // Interrupted sidecar updates may have lost their in-memory path list.
         if let reader = readableCatalogReader {
             let sourceID = source.id
             Task { [weak self] in
-                let stems: Set<String>
+                var stems = Set<String>()
                 do {
                     stems = try await reader.reduceSongIdentities(.source(sourceID), into: Set<String>()) { collected, song in
                         collected.insert(URL(fileURLWithPath: song.filePath).deletingPathExtension().path)
                         return true
                     }
                 } catch {
-                    plog("📚 TV catalog transfer stems failed, using memory: \(error)")
-                    stems = Set(self?.library.songs.filter { $0.sourceID == sourceID }.map {
-                        URL(fileURLWithPath: $0.filePath).deletingPathExtension().path
-                    } ?? [])
+                    plog("📚 TV catalog transfer stems failed: \(error)")
+                    try? self?.caughtUpCatalog?.forEachSongIdentity(.source(sourceID)) { _, _, filePath in
+                        stems.insert(URL(fileURLWithPath: filePath).deletingPathExtension().path)
+                        return true
+                    }
                 }
                 guard let self else { return }
                 self.transferLyricsStems.formUnion(stems)
@@ -5498,9 +4675,10 @@ extension TVStore {
             }
             return
         }
-        transferLyricsStems.formUnion(library.songs.filter { $0.sourceID == source.id }.map {
-            URL(fileURLWithPath: $0.filePath).deletingPathExtension().path
-        })
+        try? caughtUpCatalog?.forEachSongIdentity(.source(source.id)) { _, _, filePath in
+            transferLyricsStems.insert(URL(fileURLWithPath: filePath).deletingPathExtension().path)
+            return true
+        }
         startTransferScan(sourceID: source.id)
     }
 
@@ -5910,7 +5088,7 @@ extension TVStore {
                 levelsAbove: anchor.levelsAbove
               ),
               let lister = makeLister(for: source) else { return .unavailable }
-        let before = library.songs.lazy.filter { $0.sourceID == sourceID }.count
+        let before = sourceSongCount(sourceID)
         guard await runScan(source: source, lister: lister, dirs: [directory],
                             mode: .incremental, folder: directory) else { return .busy }
         let outcome: FolderRescanOutcome
@@ -5919,23 +5097,23 @@ extension TVStore {
         case .failed(let message): outcome = .failed(message)
         default: outcome = .cancelled
         }
-        let after = library.songs.lazy.filter { $0.sourceID == sourceID }.count
+        let after = sourceSongCount(sourceID)
         plog("📂 TV folder rescan source=\(LogRedactionPolicy.digest(sourceID)) levels=\(anchor.levelsAbove)"
              + " songs=\(before)->\(after) result=\(outcome)")
         return outcome
     }
 
-    /// 只重扫一个(或增量扫描所选的几个)文件夹时交给剪枝的整源清单:这次列到的歌 + 文件夹外
-    /// 原样带过去的行(含这台设备上移除过、留着备恢复的行)。剪掉的只会是文件夹里没再列到的歌。
     private func folderScanIncoming(_ scanned: [Song], folders: [String], sourceID: String) -> [Song] {
         var seen = Set(scanned.map(\.id))
         var incoming = scanned
         func isOutside(_ song: Song) -> Bool {
             !folders.contains { TVFolderRescanPolicy.contains(filePath: song.filePath, inDirectory: $0) }
         }
-        let outside = library.songs.lazy.filter { $0.sourceID == sourceID && isOutside($0) }
+        forEachStoredSongInSource(sourceID) { song in
+            if isOutside(song), seen.insert(song.id).inserted { incoming.append(song) }
+            return true
+        }
         let retainedOutside = library.locallyRemovedEntries(forSourceID: sourceID).lazy.map(\.song).filter(isOutside)
-        for song in outside where seen.insert(song.id).inserted { incoming.append(song) }
         for song in retainedOutside where seen.insert(song.id).inserted { incoming.append(song) }
         return incoming
     }
@@ -6180,13 +5358,17 @@ extension TVStore {
                              rereadMetadata: Bool, mode: TVScanMode, folder: String? = nil,
                              directoryNames: [String: String] = [:],
                              generation: UUID) async -> Bool {
-        // 上一次扫描留下的后台提交先落完,不和这次的行交错。
         try? await awaitScanCommit()
         pendingScanSongs = []
         scanUnchangedSkippedCount = 0
         scanAcceptedSongIDs = []
+        defer {
+            pendingScanSongs = []
+            scanAcceptedSongIDs = []
+        }
+        let existingSourceSongs = storedSongsInSource(source.id)
         scanExistingIDsByFile = Dictionary(
-            library.songs.filter { $0.sourceID == source.id }.map { (Self.scanFileIdentity($0), $0.id) },
+            existingSourceSongs.map { (Self.scanFileIdentity($0), $0.id) },
             uniquingKeysWith: { first, _ in first }
         )
         lastScanFlush = .distantPast
@@ -6209,9 +5391,6 @@ extension TVStore {
                 ? $0.state : nil
         }
         let saveCheckpoint: TVScanCheckpointHandler = { state in
-            // 断点只能越过已经进了数据库的行。每个目录走完都会来一次断点,这里不能
-            // 每次都提交(那等于把合并过的批次又拆回一目录一次),所以还攒着行时
-            // 跳过;刚提交完(每 200 首或 15 秒)的那次断点才落盘,并等后台提交写完。
             guard self.pendingScanSongs.isEmpty || state.pendingDirectories.isEmpty else { return }
             try await self.flushScanBatch(sourceID: source.id)
             try FileManager.default.createDirectory(at: checkpointURL.deletingLastPathComponent(),
@@ -6224,7 +5403,7 @@ extension TVStore {
             lister: lister,
             dirs: dirs,
             credential: cred,
-            existingSongs: library.songs.filter { $0.sourceID == source.id }
+            existingSongs: existingSourceSongs
                 + library.locallyRemovedEntries(forSourceID: source.id).map(\.song).filter(SourceFileDeletionPolicy.isFileSegment),
             rereadMetadata: rereadMetadata,
             defersMetadata: !rereadMetadata,
@@ -6239,15 +5418,9 @@ extension TVStore {
         )
         var pruningRecovery: MusicLibrary.ScanPruningRecovery?
         do {
-            // A cancelled scan still commits the discovery batches already
-            // accepted by the store, but never prunes or announces completion.
             try await Task { try await self.flushScanBatch(sourceID: source.id, final: true) }.value
             guard isCurrentScan(source: source, generation: generation), result.canCommit else { return false }
-            // A walk that saw the catalogue move keeps what it read (the batches
-            // above) but cannot vouch for songs it never listed.
             let isCompleteListing = result.canPrune && mode == .full && folder == nil
-            // 电视上没有 Google 的文件选择器,用户在这里确认不了移除:已选文件源只合并、不剪
-            // (`GoogleDrivePickedFilesRemovalPolicy.tvScanPrunesMissingSongs`)。
             let currentSource = sourcesStore.source(id: source.id) ?? source
             if isCompleteListing, !GoogleDrivePickedFilesRemovalPolicy.tvScanPrunesMissingSongs(source: currentSource) {
                 plog("⏸ TV scan \(source.name): picked-files source, merging without removals")
@@ -6269,8 +5442,6 @@ extension TVStore {
                     sourceID: source.id
                 )
             } else if mode == .incremental, result.canPrune, TVFolderRescanPolicy.supports(source.type) {
-                // 增量扫描只走了所选目录:目录里没再列到的歌(网盘、NAS 上已经删掉)清掉,
-                // 目录外的照留。网盘按文件 ID 定位、看不出哪首在哪个目录底下,只能交给完整扫描。
                 pruningRecovery = library.beginScanPruning(
                     folderScanIncoming(result.songs, folders: roots, sourceID: source.id),
                     sourceID: source.id
@@ -6280,7 +5451,7 @@ extension TVStore {
             guard isCurrentScan(source: source, generation: generation) else { throw CancellationError() }
             guard case .success = persistence else { throw CocoaError(.fileWriteUnknown) }
             guard isCurrentScan(source: source, generation: generation) else { throw CancellationError() }
-            let count = library.songs.lazy.filter { $0.sourceID == source.id }.count
+            let count = sourceSongCount(source.id)
             if source.type != .fnMusic && source.type != .daoliyu && source.type != .songloft
                 && source.type != .audiobookshelf && source.type != .synologyAudioStation
                 && source.type != .tingReader {
@@ -6362,8 +5533,16 @@ extension TVStore {
             CollectionOnlySongStore.shared.replace(trackedCollectionOnlyIDs.subtracting(listedIDs), forSourceID: source.id)
         }
         let collectionOnlyIDs = trackedCollectionOnlyIDs.subtracting(listedIDs)
-        let collectionOnly = library.songs.filter { $0.sourceID == source.id && collectionOnlyIDs.contains($0.id) }
-        let existing = library.songs.filter { $0.sourceID == source.id && !collectionOnlyIDs.contains($0.id) }
+        var collectionOnly: [Song] = []
+        var existing: [Song] = []
+        forEachStoredSongInSource(source.id) { song in
+            if collectionOnlyIDs.contains(song.id) {
+                collectionOnly.append(song)
+            } else {
+                existing.append(song)
+            }
+            return true
+        }
         let previous = (try? Data(contentsOf: evidenceURL)).flatMap {
             try? JSONDecoder().decode(ScanDeletionEvidence.self, from: $0)
         }
@@ -6479,10 +5658,7 @@ extension TVStore {
                 guard fence() else { throw CancellationError() }
                 if includesMetadata {
                     await self.scanner.prepareDeferredMetadata(sourceID: source.id, index: index)
-                    let snapshot = self.library.songs
-                    songIDs = await Task.detached(priority: .utility) {
-                        snapshot.lazy.filter { $0.sourceID == source.id }.map(\.id)
-                    }.value
+                    songIDs = await self.postScanDeferredSongIDs(sourceID: source.id)
                 }
                 prepared = true
             }
@@ -6547,8 +5723,8 @@ extension TVStore {
         guard LibraryFolderMarksPolicy.supports(source.type),
               !TVSourceScanner.serverCatalogTypes.contains(source.type),
               let lister = scanner.makeLister(source: source, credential: credential) else { return }
-        let snapshot = library.visibleSongs
         let sourceID = source.id
+        let snapshot = library.sourceVisibleSongs(sourceID)
         let layout = await Task.detached(priority: .utility) {
             MusicLibrary.folderMarkLayout(of: snapshot, sourceID: sourceID)
         }.value
@@ -6683,20 +5859,13 @@ extension TVStore {
 
     /// 清单不完整（有条目认不出被跳过）时只加不撤：被跳过的那几条里可能就有本机已喜欢的歌。
     private func applyServerFavorites(_ snapshot: ServerFavoriteSnapshot, source: MusicSource) {
-        // 曲库里没有的收藏(插件的在线收藏)先作为仅歌单的歌入库, 下面才对得上号。
         library.admitCollectionOnlySongs(
             snapshot.itemIDs.compactMap { snapshot.playableSongs[$0] },
             sourceID: source.id,
             indexMaintenance: .immediate
         )
-        let favorites = Set(snapshot.itemIDs)
-        let songIDs = library.songs.filter {
-            guard $0.sourceID == source.id else { return false }
-            if !snapshot.isComplete, library.isLiked(songID: $0.id) { return true }
-            return ServerFavoriteWritebackPolicy.songID(
-                fromConnectorPath: $0.filePath, sourceType: source.type
-            ).map(favorites.contains) == true
-        }.map(\.id)
+        library.catalogHost?.flushAuthoritativeWritesSync()
+        let songIDs = serverFavoriteMatchedSongIDs(snapshot: snapshot, source: source)
         library.replaceLikedSongs(fromSourceID: source.id, with: songIDs)
         library.releaseUnreferencedCollectionOnlySongs(sourceID: source.id)
     }
@@ -7343,8 +6512,7 @@ extension TVStore {
     private func adoptServerSpokenWordBookProgress(_ records: [String: TVServerSpokenWordProgress], around song: Song) {
         guard !records.isEmpty, let bookID = spokenWordBookID(forSongID: song.id) else { return }
         var adopted = 0
-        for member in library.spokenWordSongs
-        where member.sourceID == song.sourceID && member.id != song.id && library.spokenWordBookIDs[member.id] == bookID {
+        for member in spokenWordBookMembers(bookID: bookID, excludingSongID: song.id, sourceID: song.sourceID) {
             guard let record = records[member.filePath] else { continue }
             if SpokenWordStore.shared.adoptServerProgress(
                 songID: member.id,
@@ -7552,14 +6720,13 @@ extension TVStore {
         guard let bookID = currentSpokenWordBookID else { return nil }
         let songID = nowPlaying.songID
         let store = SpokenWordStore.shared
-        let library = library
         var cache = spokenWordBookCache
         let book = cache.book(
             groupingKey: "\(bookID)|\(store.nonProgressRevision)|\(library.spokenWordContentRevision)",
             progressKey: "\(store.revision)",
             itemID: songID,
             group: {
-                let members = library.spokenWordSongs.filter { library.spokenWordBookIDs[$0.id] == bookID }
+                let members = spokenWordBookMembers(bookID: bookID)
                 return SpokenWordCurrentBookCache.Grouped(
                     book: TVSpokenWordBooks.books(songs: members, store: store)
                         .first { book in book.items.contains { $0.id == songID } },
@@ -7894,7 +7061,7 @@ extension TVStore {
         if !library.isReady {
             _ = await library.whenReady(timeout: .seconds(8))
         }
-        if library.isReady, library.visibleSongs.isEmpty { reload() }
+        if library.isReady, library.catalogVisibleSongCount() == 0 { reload() }
     }
 
     /// Siri's "play" with nothing named: carry on with what is loaded. False
@@ -8273,12 +7440,12 @@ extension TVStore {
         let ids: [String]
         if playlist.kind == .smart {
             _ = smartPlaylists
-            ids = smartPlaylistSongIDs[playlist.id] ?? []
+            ids = smartPlaylistMatchedSongIDs(for: playlist.id)
         } else if playlist.kind == .rated {
             _ = ratingPlaylists
             ids = ratingPlaylistSongIDs[playlist.id] ?? []
         } else {
-            ids = library.songs(forPlaylist: playlist.id).map(\.id)
+            ids = library.playlistSongs(playlist.id).map(\.id)
         }
         return playResolvedQueue(songIDs: ids, shuffled: shuffleEnabled)
     }
@@ -8408,32 +7575,19 @@ extension TVStore {
         let seeds = QueueContinuationPolicy.seedIDs(queueIDs: queue, currentIndex: queueIndex)
             .compactMap { library.visibleSong(id: $0) }
         guard !seeds.isEmpty else { return }
-        // 不喜欢的歌(#193)不会被续播挑中, 和手机一样。
         let excluded = Set(queue)
             .union(library.recentPlaybackSongIDsForSync)
             .union(library.dislikedSongIDs)
         let recentIDs = Set(PlayHistoryStore.shared.entries(in: .month).map(\.songID))
-        let songs = library.musicSongs
-        let revision = library.musicSongsRevision
         let queueCount = queue.count
         autoContinuationTask = Task { @MainActor [weak self] in
-            let worker = Task.detached(priority: .userInitiated) {
-                MusicDiscoveryEngine.continuationSongIDs(
-                    seeds: seeds,
-                    songs: songs,
-                    revision: revision,
-                    recentIDs: recentIDs,
-                    excluding: excluded,
-                    limit: QueueContinuationPolicy.batchSize,
-                    isCancelled: { Task.isCancelled }
-                )
-            }
-            let ids = await withTaskCancellationHandler {
-                await worker.value
-            } onCancel: {
-                worker.cancel()
-            }
-            guard let self, !Task.isCancelled else { return }
+            guard let self else { return }
+            let ids = await self.fetchAutoContinuationSongIDs(
+                seeds: seeds,
+                recentIDs: recentIDs,
+                excluding: excluded
+            )
+            guard !Task.isCancelled else { return }
             self.autoContinuationTask = nil
             guard self.queue.count == queueCount, self.queue.last == lastID,
                   self.autoContinuationDecision == .similarSongs else { return }
@@ -9965,12 +9119,10 @@ extension TVStore {
     }
 
     private func restorePlaybackSessionIfNeeded() {
-        guard !playbackRestoreAttempted, !hasNowPlaying, !library.visibleSongs.isEmpty else { return }
+        guard !playbackRestoreAttempted, !hasNowPlaying, library.catalogVisibleSongCount() > 0 else { return }
         playbackRestoreAttempted = true
         do {
             guard var snapshot = try sessionStore.load() else { return }
-            // 有匹配的续接记录就原样沿用(补过的窗口本来就会超过千首);
-            // 只有旧版本整库存成的队列才重切成窗口加后续。
             let restored = QueueWindowPolicy.restoring(
                 snapshot, savedContinuation: QueueContinuationStore(sessionStore: sessionStore).load()
             )
@@ -9991,9 +9143,7 @@ extension TVStore {
             repeatMode = plan.repeatMode == .off ? .off : (plan.repeatMode == .all ? .all : .one)
             if let selected = song(queue[queueIndex]) {
                 startPlaying(selected, resumeTime: plan.currentTime, autoPlay: false, prepareWhenPaused: false)
-                // 恢复不是本机这次换到它:按上次记下的时间算;进度同步可能比恢复先到,再看一次要不要跟过去。
                 if currentItemIsSpokenWord {
-                    // 智能回退按这一条最后存位置的时间算停了多久。
                     spokenWordStoppedAt = SpokenWordStore.shared.position(forSongID: selected.id)
                         .map { (songID: selected.id, at: $0.updatedAt) }
                     spokenWordLocalTouchAt = restoredSpokenWordTouch(for: selected.id)
@@ -10003,42 +9153,12 @@ extension TVStore {
         } catch { plog("TV playback session restore failed: \(error.localizedDescription)") }
     }
 
-    nonisolated static func legacySongIDMigration(
-        songs: [Song], sourceTypes: [String: MusicSourceType]
-    ) -> (replacements: [String: String], sourceIDs: Set<String>) {
-        var replacements: [String: String] = [:]
-        var sources = Set<String>()
-        let hex = Array("0123456789abcdef".utf8)
-        for raw in songs where raw.id.utf8.count == 64 {
-            let canonical = TVScanPipelinePolicy.canonicalSongID(raw.id)
-            guard canonical != raw.id else { continue }
-            let type = sourceTypes[raw.sourceID]
-            if type != .fnMusic && type != .daoliyu && type != .songloft && type != .audiobookshelf
-                && type != .synologyAudioStation && type != .tingReader {
-                let digest = SHA256.hash(data: Data("\(raw.sourceID):\(raw.filePath)".utf8))
-                let encoded = String(decoding: digest.flatMap { [hex[Int($0 >> 4)], hex[Int($0 & 15)]] }, as: UTF8.self)
-                guard raw.id == encoded else { continue }
-            }
-            replacements[raw.id] = canonical
-            sources.insert(raw.sourceID)
-        }
-        return (replacements, sources)
-    }
-
-    private func migrateLegacySongIDs() {
-        let types = Dictionary(sourcesStore.allSources.map { ($0.id, $0.type) }, uniquingKeysWith: { first, _ in first })
-        let plan = Self.legacySongIDMigration(songs: library.songs, sourceTypes: types)
-        locallyScannedSourceIDs.formUnion(plan.sourceIDs)
-        applySongIDReplacements(plan.replacements)
-        defaults.set(Array(locallyScannedSourceIDs), forKey: "tv.scannedSourceIDs")
-    }
-
-    private static func scanFileIdentity(_ song: Song) -> String {
+    static func scanFileIdentity(_ song: Song) -> String {
         [song.sourceID, song.filePath, song.cueSheetPath ?? "",
          song.cueStartTime.map { String($0) } ?? ""].joined(separator: "\u{0}")
     }
 
-    private func applySongIDReplacements(_ replacements: [String: String], remapLibrary: Bool = true) {
+    func applySongIDReplacements(_ replacements: [String: String], remapLibrary: Bool = true) {
         guard !replacements.isEmpty else { return }
         if remapLibrary { library.remapSongIDs(replacements) }
         PlayHistoryStore.shared.remapSongIDs(replacements)
@@ -10357,13 +9477,13 @@ extension TVStore {
     func medleyPlaylistSongIDs(_ playlist: TVPlaylist) -> [String] {
         if playlist.kind == .smart {
             _ = smartPlaylists
-            return smartPlaylistSongIDs[playlist.id] ?? []
+            return smartPlaylistMatchedSongIDs(for: playlist.id)
         }
         if playlist.kind == .rated {
             _ = ratingPlaylists
             return ratingPlaylistSongIDs[playlist.id] ?? []
         }
-        return library.songs(forPlaylist: playlist.id).map(\.id)
+        return library.playlistSongs(playlist.id).map(\.id)
     }
 
     func setMedleySegmentSeconds(_ seconds: Int) {
@@ -11081,7 +10201,7 @@ extension TVStore {
     private static let containerCodecPassFlushCount = 50
     private static let containerCodecPassFlushInterval: TimeInterval = 20
 
-    private static func needsContainerCodecRead(_ song: Song, sourceType: MusicSourceType) -> Bool {
+    static func needsContainerCodecRead(_ song: Song, sourceType: MusicSourceType) -> Bool {
         sourceType.readsContainerCodecFromFileHeader
             && !song.isStreamDescriptor
             && ContainerAudioCodecPolicy.isUnread(format: song.fileFormat, audioCodec: song.audioCodec)
@@ -11176,16 +10296,10 @@ extension TVStore {
         guard readingMode.readsAutomatically else { return }
         for source in sourcesStore.sources where isContainerCodecPassSource(source) {
             guard !Task.isCancelled, serverCatalogSceneIsActive else { return }
-            // 码率已经落在 AAC 区间的不在后台读,开播时照样认(和 iPhone 一致)。
-            let songIDs = library.songs.filter {
-                $0.sourceID == source.id
-                    && Self.needsContainerCodecRead($0, sourceType: source.type)
-                    && ContainerAudioCodecPolicy.catalogBitRateWarrantsHeaderRead(
-                        bitRateKbps: $0.bitRate,
-                        container: $0.fileFormat
-                    )
-                    && !containerCodecUnreadableSongIDs.contains($0.id)
-            }.map(\.id)
+            let songIDs = containerCodecCandidateSongIDs(
+                for: source,
+                unreadableIDs: containerCodecUnreadableSongIDs
+            )
             guard !songIDs.isEmpty else { continue }
             let credential = TVCredentialStore.credential(for: source, bundle: credentialBundle)
             let identity = Self.connectionIdentity(source)

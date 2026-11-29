@@ -2171,6 +2171,7 @@ private actor AlwaysDownloadWorker {
     private let journalURL: URL
     private var journal = Journal()
     private var desiredBySongID: [String: AlwaysDownloadDesiredSong] = [:]
+    // crash-pattern: allow song-id-collection-property offline download artifact to song IDs for explicitly pinned offline collections
     private var desiredSongIDsByArtifact: [String: [String]] = [:]
     private var applicationIsActive = false
     private var playbackIsActive = false
@@ -2187,8 +2188,7 @@ private actor AlwaysDownloadWorker {
     private var runningJob: RunningJob?
     /// 核对进行中下完的歌。核对开头查到「文件缺失」的，下完后不该再被排回去。
     private var songsCompletedDuringReplacement: Set<String> = []
-    /// Transfers stop at once when conditions turn against them, but start
-    /// again only after conditions have held for a while (see the gate).
+    /// Transfers stop at once when conditions turn against them; restart waits on the gate.
     private var transferSettleGate = TransferConditionSettleGate(allowed: false)
     private var settleRetryTask: Task<Void, Never>?
     /// Last reason logged for not starting a job, so a waiting queue says why

@@ -85,6 +85,7 @@ public enum UndecodableCachedAudioPolicy {
 
 /// 这次启动里哪些歌已经因为缓存解不出来重取过 —— 每首只给一次机会。
 public struct UndecodableCachedAudioRefetchLedger: Sendable {
+    // crash-pattern: allow song-id-collection-property songs whose corrupted local cache was refetched once in this process
     private var refetchedSongIDs: Set<String> = []
 
     public init() {}

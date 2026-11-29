@@ -78,6 +78,7 @@ public enum ServerCatalogDeletionConfirmationPolicy {
 
     public struct Plan: Sendable, Equatable {
         /// Rows that may be removed from the library now.
+        // crash-pattern: allow song-id-collection-property sparse deleted song IDs confirmed absent across server walks
         public var confirmedDeletionSongIDs: Set<String>
         /// Updated per-song witness counts, to be persisted on the sync state.
         public var missingCounts: [String: Int]
@@ -85,6 +86,7 @@ public enum ServerCatalogDeletionConfirmationPolicy {
         /// 「新的一次走查」和「同一次走查的重读」。
         public var evidenceRevision: String?
         /// Rows observed as absent that are still short of their witness bar.
+        // crash-pattern: allow song-id-collection-property sparse absent song IDs awaiting second server walk confirmation
         public var pendingSongIDs: Set<String>
         /// True when this pass lost a suspiciously large share of the source.
         public var isMassDisappearance: Bool

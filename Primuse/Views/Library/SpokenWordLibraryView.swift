@@ -4,7 +4,7 @@ import SwiftUI
 struct SpokenWordLibrarySnapshot: Sendable {
     struct Entry: Identifiable, Sendable {
         let book: SpokenWordBook
-        let songs: [Song]
+        let songs: [Song] // crash-pattern: allow library-array-property bounded chapters of a single audiobook or podcast show
         /// 启动快照里的书(见 `SpokenWordShelfStartupHost`)没有章节对应的歌, `songs` 是空的,
         /// 只带一首画封面用的歌。
         var previewCover: Song? = nil
@@ -241,8 +241,8 @@ enum SpokenWordCollection: Hashable, Sendable {
     @MainActor
     func songs(in library: MusicLibrary) -> [Song] {
         switch self {
-        case .books: library.spokenWordSongs
-        case .localPodcasts: library.localPodcastSongs
+        case .books: library.catalogSpokenWordSongs()
+        case .localPodcasts: library.catalogLocalPodcastSongs()
         }
     }
 
@@ -1245,7 +1245,7 @@ private struct SpokenWordShelfDragCell<Content: View>: View {
 /// button that picks up exactly there (or pauses it while it plays).
 private struct SpokenWordNowListeningCard: View {
     let book: SpokenWordBook
-    let songs: [Song]
+    let songs: [Song] // crash-pattern: allow library-array-property bounded chapters of the single currently listened audiobook
     let tint: Color
     /// 封面那首(启动快照里 `songs` 是空的)。
     var coverSong: Song? = nil
@@ -1982,7 +1982,7 @@ struct SpokenWordBookOfflineStatus {
     let progress: AudiobookOfflinePolicy.Progress?
     let waitingReason: AutomaticOfflineDownloadDeferralReason?
     /// 已经完整下到本机的章节。
-    let downloadedSongs: [Song]
+    let downloadedSongs: [Song] // crash-pattern: allow library-array-property bounded downloaded chapters of a single audiobook
 
     /// 开着却还没下完:页面上要写出下到第几章、在等什么(#313)。
     var isInProgress: Bool {
@@ -2053,7 +2053,7 @@ private enum SpokenWordBookOfflineMemory {
 /// 重建时先用这本书上次读到的已下载章节,从没读过时当作还不知道,读完再换成新的(#413)。
 struct SpokenWordBookOfflineTracker<Content: View>: View {
     let book: SpokenWordBook
-    let songs: [Song]
+    let songs: [Song] // crash-pattern: allow library-array-property bounded chapters of the single tracked audiobook
     @ViewBuilder var content: (SpokenWordBookOfflineStatus) -> Content
 
     @Environment(SourceManager.self) private var sourceManager
@@ -2065,7 +2065,7 @@ struct SpokenWordBookOfflineTracker<Content: View>: View {
 
     private struct ProgressKey: Equatable {
         let bookID: String
-        let songIDs: [String]
+        let songIDs: [String] // crash-pattern: allow song-id-collection-property bounded downloadable chapter IDs of a single audiobook
         let isEnabled: Bool
         let snapshotRevision: Int
         let pinRevision: Int
@@ -2140,7 +2140,7 @@ struct SpokenWordBookOfflineTracker<Content: View>: View {
 /// 手机上这一行收成了头部的「自动下载」键(#336)。
 struct SpokenWordBookOfflineRow: View {
     let book: SpokenWordBook
-    let songs: [Song]
+    let songs: [Song] // crash-pattern: allow library-array-property bounded chapters of the single displayed audiobook
 
     @State private var showsUnavailableReason = false
 

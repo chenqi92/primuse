@@ -47,19 +47,9 @@ final class NeverLoadedSessionLoadersTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(library.songModelResidencyStatistics.loads, 0, "no load")
         XCTAssertFalse(library.isLoadingSongModelForTesting)
         XCTAssertFalse(library.isReady)
-
-        MusicLibrary.songModelHoldRequestsForTesting = []
-        let raced = await launch(try copyOfDirectory(fixture.directory, "act-before"), unloaded: true) { library in
-            // 改之前 `.active` 在这一刻走的那一支。
-            library.onReady(holding: .scan, ifThereIsWork: { true }) {}
-        }
-        try await waitUntilReady(raced)
-        XCTAssertEqual(songModelHolds(of: raced), [.scan], "the old decision holds before usable")
-        XCTAssertEqual(raced.songModelResidencyStatistics.lastLoadReason, "hold scan at launch")
     }
 
-    /// 同一个窗口里真有要续的扫描:到可用时照旧占用一次、装回模型,装好之后续扫一次(功能不少)。开关关着的启动:
-    /// 当场判、发布时执行,与以前相同。
+    /// 同一个窗口里真有要续的扫描:到可用时直接从曲库目录续扫,不占用、不装回模型。
     func testSceneActivationWithResumableWorkStillHoldsAndTheSwitchOffLaunchIsUnchanged() async throws {
         let songs = Self.fixture(prefix: "acw")
         let fixture = try await launchFixture("acw", songs: songs)
@@ -73,11 +63,12 @@ final class NeverLoadedSessionLoadersTests: LibraryReleasedTwinTestCase {
                 resume: { calls.resumed += 1 }
             )
         }
-        try await waitUntilReady(library)
+        try await waitUntilUsable(library)
         for _ in 0..<150 where calls.resumed == 0 { try await Task.sleep(for: .milliseconds(20)) }
-        XCTAssertEqual(calls.resumed, 1, "the scan resumes once the model is back")
-        XCTAssertEqual(songModelHolds(of: library), [.scan], "one hold, taken once usable")
-        XCTAssertEqual(library.songModelResidencyStatistics.loads, 1)
+        XCTAssertEqual(calls.resumed, 1, "the scan resumes once usable")
+        XCTAssertEqual(songModelHolds(of: library), [], "no song model hold needed")
+        XCTAssertEqual(library.songModelResidencyStatistics.loads, 0)
+        XCTAssertFalse(library.isReady)
 
         MusicLibrary.songModelHoldRequestsForTesting = []
         let loaded = await launch(try copyOfDirectory(fixture.directory, "acw-off"), unloaded: false) { library in
@@ -86,8 +77,8 @@ final class NeverLoadedSessionLoadersTests: LibraryReleasedTwinTestCase {
         }
         XCTAssertTrue(loaded.isReady)
         for _ in 0..<150 where calls.rebuilt == 0 { try await Task.sleep(for: .milliseconds(20)) }
-        XCTAssertEqual(calls.rebuilt, 1, "decided at once and run at the publish, as before")
-        XCTAssertEqual(songModelHolds(of: loaded), [.scan], "the hold of the loaded branch, as before")
+        XCTAssertEqual(calls.rebuilt, 1, "decided once usable")
+        XCTAssertEqual(songModelHolds(of: loaded), [])
     }
 
     // MARK: B — the mirror round: ratings

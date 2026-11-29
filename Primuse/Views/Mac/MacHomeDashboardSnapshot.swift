@@ -169,12 +169,7 @@ extension MacHomeDashboardSnapshot {
            }) {
             return ids
         }
-        return await MacLibraryArrayFallback.read(library) {
-            Self.recentlyAddedAlbums(
-                // crash-pattern: allow legacy-library-api 目录读不了时的后备,同原来从整库数组算;放掉了先装回来
-                songs: library.musicSongs, albums: library.visibleAlbums, includingExternalSongs: includingExternalSongs
-            ).map(\.id)
-        }
+        return snapshot.recentlyAddedAlbums.map(\.id)
     }
 }
 

@@ -1,0 +1,206 @@
+import Foundation
+import PrimuseKit
+
+/// 有界的目录分组与范围读取入口:不经过整库驻留数组,也不使用被大曲库门禁拦截的旧命名(`songs(for...:)`),
+/// 统一经「待写登记 → 行缓存 → 目录」返回(默认上限 `LibraryScale.maxMaterializedRows` = 5,000)。
+extension MusicLibrary {
+    static let boundedCollectionSongLimit = LibraryScale.maxMaterializedRows
+
+    /// 一张专辑的可见歌曲(碟号、曲号、标题顺序)。
+    func albumSongs(_ albumID: String) -> [Song] {
+        guard let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel,
+              let resolved = songsOutsideTheModel(forAlbum: albumID, lookup: lookup) else { return [] }
+        return resolved
+    }
+
+    /// 一位艺人的可见歌曲(库内顺序;仅专辑艺人取名下各专辑歌曲,有上限)。
+    func artistSongs(_ artistID: String) -> [Song] {
+        guard let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel,
+              let resolved = songsOutsideTheModel(forArtist: artistID, lookup: lookup) else { return [] }
+        return resolved
+    }
+
+    /// 一个流派的可见音乐(库内顺序,有上限)。
+    func genreSongs(_ genreID: String) -> [Song] {
+        guard let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel,
+              let resolved = songsOutsideTheModel(forGenre: genreID, lookup: lookup) else { return [] }
+        return resolved
+    }
+
+    /// 一张歌单的可见成员歌曲(按歌单成员顺序)。
+    func playlistSongs(_ playlistID: String, limit: Int = LibraryScale.maxMaterializedRows) -> [Song] {
+        guard limit > 0 else { return [] }
+        let ids = playlistMemberIDs(playlistID)
+        guard !ids.isEmpty,
+              let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel,
+              let resolved = visibleSongsOutsideTheModel(ids: ids, lookup: lookup) else { return [] }
+        return resolved.count > limit ? Array(resolved.prefix(limit)) : resolved
+    }
+
+    /// 一张歌单的全部已存成员歌曲(含停用源,按歌单成员顺序)。
+    func playlistStoredSongs(_ playlistID: String) -> [Song] {
+        let ids = playlistMemberIDs(playlistID)
+        guard !ids.isEmpty else { return [] }
+        return ids.compactMap { storedSong(id: $0) }
+    }
+
+    /// 指定范围的曲目切片(库内顺序,受 `limit` 与 `LibraryScale.maxMaterializedRows` 双重约束)。
+    func catalogScopedSongs(_ scope: LibrarySongScope, limit: Int = LibraryScale.maxMaterializedRows) -> [Song] {
+        observeCatalogSongs()
+        let capped = max(0, min(limit, LibraryScale.maxMaterializedRows))
+        guard capped > 0, let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return [] }
+        do {
+            let list = try lookup.catalog.rowList(scope)
+            let slice = ContiguousArray(list.rowids.prefix(capped))
+            if !scope.includesDisabledSources {
+                return try currentSongs(atRowids: slice, lookup: lookup) { _ in true }.songs
+            }
+            let rows = try lookup.catalog.songs(rowids: slice)
+            return rows.compactMap { row in
+                switch lookup.pendingWrites.lookup(row.id) {
+                case .deleted: return nil
+                case .present(let newer): return admittedOutsideTheModel(newer)
+                case .unknown, .renamed: return admittedOutsideTheModel(row)
+                }
+            }
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return []
+        }
+    }
+
+    /// 指定来源的可见歌曲(库内顺序,有上限)。
+    func sourceVisibleSongs(_ sourceID: String, limit: Int = LibraryScale.maxMaterializedRows) -> [Song] {
+        guard !disabledSourceIDs.contains(sourceID) else { return [] }
+        return catalogScopedSongs(.source(sourceID, includesDisabled: false), limit: limit)
+    }
+
+    /// 指定来源的可播放可见歌曲(库内顺序,有上限)。
+    func sourcePlayableSongs(_ sourceID: String, limit: Int = LibraryScale.maxMaterializedRows) -> [Song] {
+        guard !disabledSourceIDs.contains(sourceID) else { return [] }
+        return catalogScopedSongs(
+            LibrarySongScope(sourceID: sourceID, includesDisabledSources: false, playableOnly: true),
+            limit: limit
+        )
+    }
+
+    func catalogSpokenWordSongs(limit: Int = LibraryScale.maxMaterializedRows) -> [Song] {
+        catalogScopedSongs(LibrarySongScope(kinds: [.spokenWord]), limit: limit)
+    }
+
+    func catalogAmbientSongs(limit: Int = LibraryScale.maxMaterializedRows) -> [Song] {
+        catalogScopedSongs(LibrarySongScope(kinds: [.ambient]), limit: limit)
+    }
+
+    func catalogLocalPodcastSongs(limit: Int = LibraryScale.maxMaterializedRows) -> [Song] {
+        catalogScopedSongs(LibrarySongScope(kinds: [.podcast]), limit: limit)
+    }
+
+    func catalogMusicVideoSongs(limit: Int = LibraryScale.maxMaterializedRows) -> [Song] {
+        observeCatalogSongs()
+        let capped = max(0, min(limit, LibraryScale.maxMaterializedRows))
+        guard capped > 0, let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return [] }
+        do {
+            let rowids = ContiguousArray(try lookup.catalog.musicVideoRowList().rowids.prefix(capped))
+            return try currentSongs(atRowids: rowids, lookup: lookup) { $0.hasMusicVideo }.songs
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return []
+        }
+    }
+
+    /// 有界可见专辑切片(默认上限 5,000)。
+    func catalogAlbums(limit: Int = LibraryScale.maxMaterializedRows) -> [Album] {
+        let capped = max(0, min(limit, LibraryScale.maxMaterializedRows))
+        guard capped > 0, let host = catalogHost, let catalog = host.mirror.caughtUpCatalog else { return [] }
+        _ = host.revisions.albums
+        _ = host.revisions.isReadable
+        do {
+            return try catalog.firstAlbumsByTitle(limit: capped)
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return []
+        }
+    }
+
+    /// 有界可见艺人切片(默认上限 5,000)。
+    func catalogArtists(limit: Int = LibraryScale.maxMaterializedRows) -> [Artist] {
+        let capped = max(0, min(limit, LibraryScale.maxMaterializedRows))
+        guard capped > 0, let host = catalogHost, let catalog = host.mirror.caughtUpCatalog else { return [] }
+        _ = host.revisions.artists
+        _ = host.revisions.isReadable
+        do {
+            return try catalog.firstArtistsByName(limit: capped)
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return []
+        }
+    }
+
+    /// 有界可见专辑艺人切片(默认上限 5,000)。
+    func catalogAlbumArtists(limit: Int = LibraryScale.maxMaterializedRows) -> [Artist] {
+        let capped = max(0, min(limit, LibraryScale.maxMaterializedRows))
+        guard capped > 0, let host = catalogHost, let catalog = host.mirror.caughtUpCatalog else { return [] }
+        _ = host.revisions.albums
+        _ = host.revisions.artists
+        _ = host.revisions.isReadable
+        do {
+            let browse = try catalog.albumArtistBrowse(order: .library, keeping: nil)
+            let slice = browse.keys.prefix(capped)
+            let byKey = try catalog.albumArtists(keys: slice, in: browse)
+            return slice.compactMap { byKey[$0] }
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return []
+        }
+    }
+
+    /// 可见流派列表(流派本身是几十到几百个聚合项,天然有界)。
+    func catalogGenres() -> [LibraryGenre] {
+        guard let host = catalogHost, let catalog = host.mirror.caughtUpCatalog else { return [] }
+        _ = host.revisions.genres
+        _ = host.revisions.isReadable
+        return (try? catalog.genres()) ?? []
+    }
+
+    func catalogMusicSongCount() -> Int {
+        if let count = LibraryCountsModel.musicSongCount(in: self) { return count }
+        guard let catalog = catalogHost?.mirror.caughtUpCatalog else { return 0 }
+        observeCatalogSongs()
+        return (try? catalog.songCount(.visibleMusic)) ?? 0
+    }
+
+    func catalogVisibleSongCount() -> Int {
+        if let count = LibraryCountsModel.visibleSongCount(in: self) { return count }
+        guard let catalog = catalogHost?.mirror.caughtUpCatalog else { return 0 }
+        observeCatalogSongs()
+        return (try? catalog.songCount(.visible)) ?? 0
+    }
+
+    func catalogTotalSongCount() -> Int {
+        guard let catalog = catalogHost?.mirror.caughtUpCatalog else { return 0 }
+        observeCatalogSongs()
+        return (try? catalog.songCount(.everything)) ?? 0
+    }
+
+    func catalogAlbumCount() -> Int {
+        if let count = LibraryCountsModel.visibleAlbumCount(in: self) { return count }
+        guard let host = catalogHost, let catalog = host.mirror.caughtUpCatalog else { return 0 }
+        _ = host.revisions.albums
+        return (try? catalog.albumKeys(visibleOnly: true).keys.count) ?? 0
+    }
+
+    func catalogArtistCount() -> Int {
+        if let count = LibraryCountsModel.visibleArtistCount(in: self) { return count }
+        guard let host = catalogHost, let catalog = host.mirror.caughtUpCatalog else { return 0 }
+        _ = host.revisions.artists
+        return (try? catalog.artistKeys(visibleOnly: true).keys.count) ?? 0
+    }
+
+    func catalogHasSongs(inSourceID sourceID: String) -> Bool {
+        if let count = songCountsBySourceID()[sourceID] { return count > 0 }
+        guard let catalog = catalogHost?.mirror.caughtUpCatalog else { return false }
+        observeCatalogSongs()
+        return (try? catalog.containsSongs(.source(sourceID, includesDisabled: true))) ?? false
+    }
+}

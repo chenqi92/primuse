@@ -2209,13 +2209,16 @@ extension OpenListSTRMResolvingConnector {
     }
 }
 
-/// Lets local and mounted-file connectors compare cheap fingerprints before
-/// opening media for tag or FFmpeg inspection.
+/// Lets local and mounted-file connectors compare cheap fingerprints before opening media.
 protocol ExistingSongAwareScanningConnector: SongScanningConnector {
-    func scanSongs(
-        from path: String,
-        existingSongs: [Song]
-    ) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error>
+    func scanSongs(from path: String, existingSongs: [Song]) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error>
+    func scanSongs(from path: String, existingCatalog: ScanExistingSongsFromCatalog) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error>
+}
+
+extension ExistingSongAwareScanningConnector {
+    func scanSongs(from path: String, existingCatalog: ScanExistingSongsFromCatalog) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
+        try await scanSongs(from: path, existingSongs: existingCatalog.start.ids.compactMap { existingCatalog.startSong($0) })
+    }
 }
 
 enum PagedSongCatalogError: Error, Sendable, Equatable {
@@ -2350,37 +2353,24 @@ extension ResumablePagedSongCatalogConnector {
     }
 }
 
-/// What one incremental pass over a server catalogue found.
 struct SongCatalogChanges: Sendable {
-    /// Rows to add or refresh.
     var upserts: [ConnectorScannedSong]
-    /// Every song id the catalogue still contains — including untouched rows
-    /// the pass never fetched. Nil when the pass did not read a complete id
-    /// listing and therefore may not conclude that anything was removed.
+    // crash-pattern: allow song-id-collection-property transient single-pass server catalogue ID set returned during incremental sync
     var authoritativeSongIDs: Set<String>?
-    /// Provider folder rows for the upserted songs. They are merged into the
-    /// committed topology rather than replacing it, since this pass only saw
-    /// part of the catalogue.
     var hierarchyItems: [SourceSyncIndexedItem]
-    /// Marker to persist for the next pass.
     var marker: ServerCatalogSyncMarker
 }
 
-/// A catalogue that can describe what changed since a previous pass instead of
-/// re-transferring every row.
-///
-/// Deletions are the hard half. A "what changed since T" feed can only report
-/// rows that still exist — a deleted row simply stops appearing, so no feed can
-/// name it. The connector therefore has to read the catalogue's complete id
-/// listing before it may report `authoritativeSongIDs`, and leaves it nil when
-/// it could not. Throwing `PagedSongCatalogError.unavailable` hands the scan
-/// back to the complete walk.
+/// A catalogue that can describe what changed since a previous pass instead of re-transferring every row.
 protocol IncrementalSongCatalogConnector: ResumablePagedSongCatalogConnector {
-    func songCatalogChanges(
-        since marker: ServerCatalogSyncMarker,
-        knownSongs: [Song],
-        progress: SongCatalogChangeProgress?
-    ) async throws -> SongCatalogChanges
+    func songCatalogChanges(since marker: ServerCatalogSyncMarker, knownSongs: [Song], progress: SongCatalogChangeProgress?) async throws -> SongCatalogChanges
+    func songCatalogChanges(since marker: ServerCatalogSyncMarker, knownEntries: [(id: String, filePath: String)], progress: SongCatalogChangeProgress?) async throws -> SongCatalogChanges
+}
+
+extension IncrementalSongCatalogConnector {
+    func songCatalogChanges(since marker: ServerCatalogSyncMarker, knownEntries: [(id: String, filePath: String)], progress: SongCatalogChangeProgress?) async throws -> SongCatalogChanges {
+        try await songCatalogChanges(since: marker, knownSongs: knownEntries.map { Song(id: $0.id, title: "", fileFormat: .mp3, filePath: $0.filePath, sourceID: sourceID) }, progress: progress)
+    }
 }
 
 /// Reports how far a change pass has got, in rows compared against the
@@ -2624,8 +2614,8 @@ struct ServerPlaylist: Sendable {
     let isReadOnly: Bool
     /// 服务端按规则生成的歌单(Navidrome `.nsp`), 谁都不能手动加歌。
     let isSmartPlaylist: Bool
-    /// 服务端曲目 ID → 能直接按这个 ID 播放的歌。曲库走查里没有的曲目(飞牛音乐扩展这类
-    /// 插件塞进歌单的在线歌曲)靠它建成「只在歌单里」的一行, 不必等扫描入库。
+    /// 服务端曲目 ID → 能直接按这个 ID 播放的歌(仅歌单内插件在线曲目)。
+    // crash-pattern: allow library-array-property bounded by collection-only online tracks inside a single server playlist response
     let playableSongs: [String: Song]
 
     init(
@@ -2842,7 +2832,7 @@ struct ServerFavoriteSnapshot: Sendable {
     let itemIDs: [String]
     /// 有条目认不出、被跳过时为 false：这份清单只能证明哪些歌被收藏，证明不了哪些被取消。
     let isComplete: Bool
-    /// 同 `ServerPlaylist.playableSongs`: 曲库走查里没有、服务端能按 ID 直接播的收藏。
+    // crash-pattern: allow library-array-property bounded by collection-only online tracks inside a single server favorites response
     let playableSongs: [String: Song]
 
     init(itemIDs: [String], isComplete: Bool = true, playableSongs: [String: Song] = [:]) {

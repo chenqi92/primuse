@@ -1,25 +1,12 @@
 import Foundation
 import PrimuseKit
 
-/// 智能歌单规则引擎: 给定一份 SmartPlaylist 定义和当前 library / 播放历史,
-/// 算出匹配的 Song 列表 (按 sortField/sortDirection 排序, 按 limit 截断)。
-///
-/// 设计选择: 纯 in-memory filter, 不走 GRDB SQL。
-/// - `MusicLibrary.visibleSongs` 已经在内存里 (snapshot 加载到数组)
-/// - 几千首歌 × 几条规则的 filter / sort 在主线程几十 ms 内完成
-/// - 跟 SQL 比省了一层 schema / 类型转换 / 后处理 join 的复杂度
-/// - 规则数量上限不再是 SQL OR 拖死的问题, 而是用户可读性问题
-///
-/// PlayHistoryStore 数据 (playCount / lastPlayedAt) 一次性聚合成字典,
-/// 所有规则共用 ── 不每条规则重算一遍。
+/// 智能歌单规则引擎: 按规则与播放历史在曲库目录上匹配、排序并截断。
 @MainActor
 enum SmartPlaylistEngine {
-    /// 匹配结果只由这些输入决定。侧栏右键菜单(建行时就整个构造)、歌单列表卡片的
-    /// 歌曲数、详情页每次重画都要问一遍, 原来每问一次都把整库按规则过一遍。读这些
-    /// 版本号时登记的观察与直接匹配时读到的一致。
     struct MatchInputs: Equatable {
         let smart: SmartPlaylist
-        let visibleSongs: MusicLibrary.VisibleSongsVersion
+        let visibleVersion: MusicLibrary.VisibleSongsVersion
         let librarySongs: UInt64
         /// 只有「在某个歌单里」的规则读歌单成员; 没有这种规则时为 nil, 点个喜欢不必重算。
         let playlists: MusicLibrary.PlaylistContentVersion?
@@ -35,11 +22,10 @@ enum SmartPlaylistEngine {
     struct CacheEntry {
         fileprivate let inputs: MatchInputs
         /// 随机排序时存的是筛完、还没洗牌的结果: 每次取用照旧重新洗牌、截断。
+        // crash-pattern: allow library-array-property bounded matched songs cached for a single smart playlist (<= 5,000)
         fileprivate let songs: [Song]
     }
 
-    /// AI 歌单返回 nil: 它按身份对回库里的歌, 要用音乐源的账号映射, 那份映射没有
-    /// 版本号可挂, 照旧每次现算(它只查自己那几十首, 本来就不贵)。
     static func inputs(
         for smart: SmartPlaylist,
         in library: MusicLibrary,
@@ -58,7 +44,7 @@ enum SmartPlaylistEngine {
             || smart.sortField == .playCount || smart.sortField == .lastPlayedAt
         return MatchInputs(
             smart: smart,
-            visibleSongs: library.visibleSongsVersion,
+            visibleVersion: library.visibleSongsVersion,
             librarySongs: library.songMutationGenerationForMaintenance,
             playlists: usesPlaylists ? library.playlistContentVersion : nil,
             artistNameConfiguration: library.artistNameConfiguration,
@@ -111,9 +97,9 @@ enum SmartPlaylistEngine {
     struct EvaluationPlan: Sendable {
         fileprivate let activeGroups: [CompiledRuleGroup]
         fileprivate let groupCombinator: SmartPlaylistCombinator
-        fileprivate let sortField: SmartPlaylistSortField
-        fileprivate let sortDirection: SmartPlaylistSortDirection
-        fileprivate let limit: Int?
+        let sortField: SmartPlaylistSortField
+        let sortDirection: SmartPlaylistSortDirection
+        let limit: Int?
         fileprivate let artistConfiguration: ArtistNameConfiguration
         fileprivate let stats: PlayStats?
     }
@@ -157,39 +143,31 @@ enum SmartPlaylistEngine {
     ) -> [Song] {
         if smart.effectiveKind == .ai {
             let identities = smart.aiConfiguration?.selections.map(\.identity) ?? []
-            return library.visibleSongs(matching: identities)
+            return resolveAIIdentities(identities, in: library)
         }
-
-        let startedAt = Date()
-        let songs = candidateSongs(in: library)
         let plan = makeEvaluationPlan(for: smart, in: library, history: history)
-        let totalSongs = songs.count
-
-        // 空规则集合: 命中 library 全部 (用户可能新建后还没编辑规则就先看个全量)
-        guard !plan.activeGroups.isEmpty else {
-            let result = sortAndLimit(songs, plan: plan, finalizeRandom: false)
-            let elapsed = Date().timeIntervalSince(startedAt)
-            plog(String(format: "🎯 SmartPlaylist '%@' match: 0 rules → matched=%d/%d in %.0fms",
-                        smart.name, result.count, totalSongs, elapsed * 1000))
-            return result
+        if let catalog = library.authoritativeCatalogLookup?.catalog
+            ?? library.lookupOutsideTheModel?.catalog
+            ?? library.catalogHost?.mirror.caughtUpCatalog {
+            #if os(tvOS)
+            let excludedSourceID: String? = nil
+            #else
+            let excludedSourceID = AppleMusicFeatureSettings.autoAddToSmartPlaylistsEnabled
+                ? nil : AppleMusicLibraryIdentity.sourceID
+            #endif
+            if let matched = try? catalogMatch(plan: plan, excludedSourceID: excludedSourceID, forEachSong: { body in
+                try catalog.forEachSong(.visible) { _, song in
+                    try body(song)
+                    return true
+                }
+            }) {
+                return matched.ids.prefix(MusicLibrary.boundedCollectionSongLimit).compactMap { library.unobservedVisibleSong(id: $0) }
+            }
         }
-
-        let matched = filterSongs(songs, plan: plan)
-        let result = sortAndLimit(matched, plan: plan, finalizeRandom: false)
-        let elapsed = Date().timeIntervalSince(startedAt)
-        let ruleCount = plan.activeGroups.reduce(0) { $0 + $1.rules.count }
-        plog(String(format: "🎯 SmartPlaylist '%@' match: groups=%d rules=%d sortBy=%@ limit=%@ → matched=%d/%d (truncated to %d) in %.0fms",
-                    smart.name,
-                    plan.activeGroups.count,
-                    ruleCount,
-                    smart.sortField.rawValue,
-                    smart.limit.map(String.init) ?? "none",
-                    matched.count, totalSongs, result.count,
-                    elapsed * 1000))
-        return result
+        return []
     }
 
-    private static func makeEvaluationPlan(
+    static func makeEvaluationPlan(
         for smart: SmartPlaylist,
         in library: MusicLibrary,
         history: PlayHistoryStore
@@ -247,7 +225,7 @@ enum SmartPlaylistEngine {
     // MARK: - Streaming evaluation (catalog)
 
     /// 流式匹配时一首命中的歌只留 id、能不能放与排序要比的那几项(同 `sortAndLimit` 各排序方式)。
-    private struct MatchedSongKey: Sendable {
+    struct MatchedSongKey: Sendable {
         let id: String
         let isPlayable: Bool
         let duration: TimeInterval
@@ -310,7 +288,7 @@ enum SmartPlaylistEngine {
     }
 
     /// `catalogMatch` 的那一列(排好序、截断;随机排序时没洗牌、没截断)。
-    nonisolated private static func catalogMatchKeys(
+    nonisolated static func catalogMatchKeys(
         plan: EvaluationPlan,
         excludedSourceID: String?,
         forEachSong: (_ body: (Song) throws -> Void) throws -> Void
@@ -349,52 +327,6 @@ enum SmartPlaylistEngine {
         }
         let directional = plan.sortDirection == .descending ? Array(sorted.reversed()) : sorted
         return Array(directional.prefix(max(0, plan.limit ?? Int.max)))
-    }
-
-    /// 规则编辑器的实时预览。曲库目录可读时在主线程外流式匹配目录(同 `evaluatePreview` 的算法:
-    /// 随机排序洗牌后截断,封面取最前面四首),否则照旧把内存里的候选交给 `evaluatePreview`(U10:模型不在内存里时先占用、装回来再交,不拿空数组算成 0 首)。
-    static func preview(
-        for smart: SmartPlaylist,
-        in library: MusicLibrary,
-        history: PlayHistoryStore
-    ) async -> PreviewSummary {
-        let plan = makeEvaluationPlan(for: smart, in: library, history: history)
-        if matchesOnCatalog(smart, in: library), let host = library.catalogHost {
-            #if os(tvOS)
-            let excludedSourceID: String? = nil
-            #else
-            let excludedSourceID = AppleMusicFeatureSettings.autoAddToSmartPlaylistsEnabled
-                ? nil : AppleMusicLibraryIdentity.sourceID
-            #endif
-            do {
-                return try await host.reader.read { catalog in
-                    var keys = try catalogMatchKeys(plan: plan, excludedSourceID: excludedSourceID) { body in
-                        try catalog.forEachSong(.visible) { _, song in
-                            try body(song)
-                            return true
-                        }
-                    }
-                    if plan.sortField == .random {
-                        keys = Array(keys.shuffled().prefix(max(0, plan.limit ?? Int.max)))
-                    }
-                    let coverIDs = keys.prefix(4).map(\.id)
-                    let covers = try catalog.songs(ids: coverIDs, scope: .visible)
-                    let coverByID = Dictionary(covers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-                    return PreviewSummary(
-                        count: keys.count,
-                        totalDuration: keys.reduce(0) { $0 + $1.duration },
-                        sourceCount: Set(keys.map(\.sourceID)).count,
-                        previewCovers: coverIDs.compactMap { coverByID[$0] }
-                    )
-                }
-            } catch {
-                plog("🎯 SmartPlaylist preview catalog match failed (\(error)); using the in-memory library")
-            }
-        }
-        let songs = await library.isReady ? candidateSongs(in: library) : library.withSongModel(.userAction) { candidateSongs(in: library) }
-        return await Task.detached(priority: .userInitiated) {
-            evaluatePreview(songs: songs, plan: plan)
-        }.value
     }
 
     /// 智能歌单命中的歌的 id(排好序、截断;随机排序时每次重新洗牌、截断)。
@@ -625,13 +557,14 @@ enum SmartPlaylistEngine {
     }
 
     private static func candidateSongs(in library: MusicLibrary) -> [Song] {
+        let bounded = library.catalogScopedSongs(.visible)
         #if os(tvOS)
-        return library.visibleSongs
+        return bounded
         #else
         guard !AppleMusicFeatureSettings.autoAddToSmartPlaylistsEnabled else {
-            return library.visibleSongs
+            return bounded
         }
-        return library.visibleSongs.filter { $0.sourceID != AppleMusicLibraryService.systemSourceID }
+        return bounded.filter { $0.sourceID != AppleMusicLibraryService.systemSourceID }
         #endif
     }
 

@@ -273,14 +273,13 @@ extension SpokenWordStore {
     private struct Payload: Codable {
         var overrides: [String: String]
         var positions: [String: StoredPosition]
-        // Optional so files written before bookmarks existed still decode.
         var bookmarks: [String: [SpokenWordBookmark]]?
         var finishedAt: [String: Date]?
         var bookRates: [String: Float]?
         var archivedAt: [String: Date]?
-        /// Songs whose `overrides` entry (written as spoken word) is a podcast.
+        // crash-pattern: allow song-id-collection-property explicit user overrides marking individual tracks as podcasts
         var podcastSongIDs: [String]?
-        /// `overrides` 里写成音乐、其实是环境音的那几条(`SpokenWordOverrideStorage`)。
+        // crash-pattern: allow song-id-collection-property explicit user overrides marking individual tracks as ambient sound
         var ambientSongIDs: [String]?
         var ledger: SpokenWordSyncLedger?
         var remoteListeningAt: [String: Date]?

@@ -2525,7 +2525,7 @@ actor PrimuseAIRelayClient {
             var year: Int?
             var reason: String?
         }
-
+        // crash-pattern: allow library-array-property nested AI response DTO of <= dozens of discovered tracks, not PrimuseKit.Song
         var songs: [Song]
     }
 

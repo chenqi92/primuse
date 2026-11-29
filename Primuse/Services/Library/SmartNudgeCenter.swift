@@ -8,6 +8,7 @@ struct SmartNudge: Identifiable, Equatable {
     let songID: String?
     let songTitle: String?
     /// Songs the action would queue (similar songs, recommendations).
+    // crash-pattern: allow library-array-property <= 20 recommended songs attached to a single transient Now Playing nudge
     let songs: [Song]
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }

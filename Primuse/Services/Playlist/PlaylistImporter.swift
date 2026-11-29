@@ -126,14 +126,17 @@ enum PlaylistImporter {
         }
         guard !file.tracks.isEmpty else { throw ImportError.empty }
 
-        // 匹配池用 visibleSongs(排除停用源), 与手动匹配 / 歌单展示口径一致:
-        // 命中停用源的歌只会出现在全量 library.songs 里, 写进歌单后通过
-        // songs(forPlaylist:) 也看不到, 会造成"导入成功却凭空少歌"。
-        let visibleSongs = library.visibleSongs
-        let index = SongMatchIndex(songs: visibleSongs)
+        var wantedBasenames = Set<String>()
+        var wantedTitles = Set<String>()
+        for track in file.tracks where library.unobservedVisibleSong(id: track.songID) == nil {
+            wantedBasenames.formUnion(basenameCandidates(for: track.filePath))
+            let normalized = normalize(track.title)
+            if !normalized.isEmpty { wantedTitles.insert(normalized) }
+        }
+        let index = SongMatchIndex(library: library, basenames: wantedBasenames, titles: wantedTitles)
         let entries = file.tracks.map { track -> ImportEntry in
             // 1. song.id 完全匹配
-            if let s = index.byID[track.songID] {
+            if let s = library.unobservedVisibleSong(id: track.songID) {
                 return ImportEntry(
                     displayTitle: track.title,
                     displayArtist: track.artistName,
@@ -206,13 +209,23 @@ enum PlaylistImporter {
         }
         guard !rawEntries.isEmpty else { throw ImportError.empty }
 
-        // 匹配池用 visibleSongs(排除停用源), 与手动匹配 / 歌单展示口径一致。
-        let visibleSongs = library.visibleSongs
-        let index = SongMatchIndex(songs: visibleSongs)
-        let entries = rawEntries.map { raw -> ImportEntry in
+        let parsedRows = rawEntries.map { raw -> (path: String, title: String, artist: String?) in
             let (displayTitle, displayArtist) = parseExtInf(raw.extInf, fallbackPath: raw.path)
+            return (raw.path, displayTitle, displayArtist)
+        }
+        var wantedBasenames = Set<String>()
+        var wantedTitles = Set<String>()
+        for row in parsedRows {
+            wantedBasenames.formUnion(basenameCandidates(for: row.path))
+            let normalized = normalize(row.title)
+            if !normalized.isEmpty { wantedTitles.insert(normalized) }
+        }
+        let index = SongMatchIndex(library: library, basenames: wantedBasenames, titles: wantedTitles)
+        let entries = parsedRows.map { row -> ImportEntry in
+            let displayTitle = row.title
+            let displayArtist = row.artist
             // 1. basename 匹配
-            if let s = index.matchByBasename(raw.path, title: displayTitle, artist: displayArtist) {
+            if let s = index.matchByBasename(row.path, title: displayTitle, artist: displayArtist) {
                 return ImportEntry(
                     displayTitle: displayTitle,
                     displayArtist: displayArtist,
@@ -250,27 +263,31 @@ enum PlaylistImporter {
     /// Pre-index once so importing M tracks into an N-song library is O(N+M)
     /// instead of repeatedly filtering and normalizing the whole library.
     private struct SongMatchIndex {
-        let byID: [String: Song]
         private let byBasename: [String: [Song]]
         private let byNormalizedTitle: [String: [Song]]
 
-        init(songs: [Song]) {
-            var ids: [String: Song] = [:]
+        @MainActor init(library: MusicLibrary, basenames wantedBasenames: Set<String>, titles wantedTitles: Set<String>) {
+            guard !wantedBasenames.isEmpty || !wantedTitles.isEmpty,
+                  let catalog = library.authoritativeCatalogLookup?.catalog
+                    ?? library.lookupOutsideTheModel?.catalog
+                    ?? library.catalogHost?.mirror.caughtUpCatalog else {
+                byBasename = [:]
+                byNormalizedTitle = [:]
+                return
+            }
             var basenames: [String: [Song]] = [:]
             var titles: [String: [Song]] = [:]
-            ids.reserveCapacity(songs.count)
-            basenames.reserveCapacity(songs.count)
-            titles.reserveCapacity(songs.count)
-            for song in songs {
-                if ids[song.id] == nil { ids[song.id] = song }
+            try? catalog.forEachSong(.visible) { _, song in
                 let basename = (song.filePath.replacingOccurrences(of: "\\", with: "/") as NSString).lastPathComponent.lowercased()
-                basenames[basename, default: []].append(song)
+                if wantedBasenames.contains(basename) {
+                    basenames[basename, default: []].append(song)
+                }
                 let title = PlaylistImporter.normalize(song.title)
-                if !title.isEmpty {
+                if !title.isEmpty, wantedTitles.contains(title) {
                     titles[title, default: []].append(song)
                 }
+                return true
             }
-            byID = ids
             byBasename = basenames
             byNormalizedTitle = titles
         }

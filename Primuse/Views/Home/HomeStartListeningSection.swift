@@ -930,7 +930,7 @@ struct ListeningIntentHeroTile: View {
     /// 「接着上次」「随便听听」用的是主题色,太浅(「白色」主题在深色外观下)时换成石墨灰,白字才看得清。
     private var cardTint: Color { ThemeService.legibleFillBehindWhiteText(tint, in: environment) }
     let symbolName: String
-    var covers: [Song] = []
+    var covers: [Song] = [] // crash-pattern: allow library-array-property bounded up to 3 cover songs for an intent tile
     var isWorking = false
     /// 宽网格里占左边两列两行,竖着排;高度由网格给(和旁边两行色块一样高)。
     var isBlock = false
@@ -1471,7 +1471,7 @@ struct ListeningIntentSongsView: View {
     @Environment(AudioPlayerService.self) private var player
     @Environment(SourcesStore.self) private var sourcesStore
     @Environment(MetadataBackfillService.self) private var backfill
-    @State private var songIDs: [String] = []
+    @State private var songIDs: [String] = [] // crash-pattern: allow song-id-collection-property bounded up to 1000 preview song IDs for an intent
     @State private var total = 0
     @State private var isLoading = true
 

@@ -91,11 +91,9 @@ struct AlbumReleaseCategoryMenu: View {
                 Toggle(LocalizedStringKey(category.titleKey), isOn: Binding(
                     get: { categories.contains(category) },
                     set: { selected in
-                        let songs = library.songs(forAlbum: album.id)
+                        let songs = library.albumSongs(album.id)
                         var updated = store.categories(album: album, songs: songs)
                         if selected { updated.insert(category) } else { updated.remove(category) }
-                        // 点的是唯一勾着的那一项:分类不能清空,改为把它记成手动选的。自动认出的「专辑」
-                        // 也就能确认下来(只收了一首的正式专辑,「不列只有单曲或 EP 的人」就按手动的算)。
                         if updated.isEmpty { updated = [category] }
                         store.set(updated, albumID: album.id, songIDs: songs.map(\.id))
                     }
@@ -103,7 +101,7 @@ struct AlbumReleaseCategoryMenu: View {
             }
             Divider()
             Button("release_category_automatic") {
-                store.set(nil, albumID: album.id, songIDs: library.songs(forAlbum: album.id).map(\.id))
+                store.set(nil, albumID: album.id, songIDs: library.albumSongs(album.id).map(\.id))
             }
         } label: {
             Label("release_category", systemImage: "square.grid.2x2")
@@ -122,12 +120,12 @@ struct ArtistMergeView: View {
     @State private var query = ""
     @State private var isReviewing = false
     @State private var isPreparing = false
-    @State private var reviewedSongIDs: [String] = []
+    @State private var reviewedSongIDs: [String] = [] // crash-pattern: allow song-id-collection-property bounded song IDs matching selected artist names under review
     @State private var preparationTask: Task<Void, Never>?
     private var mergeService: ArtistMergeService { .shared }
 
     private var artistNames: [String] {
-        Set((library.visibleArtists + library.visibleAlbumArtists).map(\.name))
+        Set((library.catalogArtists() + library.catalogAlbumArtists()).map(\.name))
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
     private var validName: Bool {
@@ -309,22 +307,31 @@ struct ArtistMergeView: View {
         let configuration = library.artistNameConfiguration
         preparationTask?.cancel()
         preparationTask = Task {
-            // 要改的歌从整库里找:歌曲模型放掉了先装回来;答不了时退回选择,不给出「没有要改的歌」。
-            guard let songs = await SongModelArrayRead.read(library, { library.visibleSongs }) else {
+            guard let reader = library.readableCatalogReader else {
                 isPreparing = false
                 isReviewing = false
                 preparationTask = nil
                 return
             }
-            let ids = await Task.detached(priority: .utility) {
-                let keys = Set(names.map(ArtistIdentityPolicy.groupingKey))
-                return songs.filter { song in
+            let keys = Set(names.map(ArtistIdentityPolicy.groupingKey))
+            let ids = try? await reader.read { catalog -> [String] in
+                var matched: [String] = []
+                try catalog.forEachSong(.visible) { _, song in
                     let contributors = ArtistNameParser.names(rawName: song.artistName, sourceNames: song.sourceArtistNames, configuration: configuration)
                         + ArtistNameParser.names(rawName: song.albumArtistName, configuration: configuration)
-                    return contributors.contains { keys.contains(ArtistIdentityPolicy.groupingKey($0)) }
-                }.map(\.id)
-            }.value
-            guard !Task.isCancelled else { return }
+                    if contributors.contains(where: { keys.contains(ArtistIdentityPolicy.groupingKey($0)) }) {
+                        matched.append(song.id)
+                    }
+                    return true
+                }
+                return matched
+            }
+            guard !Task.isCancelled, let ids else {
+                isPreparing = false
+                isReviewing = false
+                preparationTask = nil
+                return
+            }
             reviewedSongIDs = ids
             isPreparing = false
             preparationTask = nil
@@ -412,11 +419,9 @@ struct ArtistMergeSuggestionsView: View {
         #else
         .navigationTitle("artist_merge_suggestions")
         #endif
-        .task(id: library.visibleSongsVersion) {
-            // 建议要整库的艺人名:歌曲模型放掉了先装回来;答不了时不把「没有建议」当成结果。
-            guard let names = await SongModelArrayRead.read(library, {
-                (library.visibleArtists + library.visibleAlbumArtists).map(\.name)
-            }) else { return }
+        .task(id: library.catalogHost?.revisions.artists ?? 0) {
+            let names = (library.catalogArtists() + library.catalogAlbumArtists()).map(\.name)
+            guard !names.isEmpty else { return }
             let dismissed = (try? JSONDecoder().decode(Set<String>.self, from: dismissedData)) ?? []
             let found = await Task.detached(priority: .userInitiated) {
                 ArtistMergePolicy.suggestions(names: names, dismissed: dismissed)

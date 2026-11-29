@@ -23,62 +23,38 @@ extension PlayHistoryStore {
     }
 
     static func songResolutionBasis(for library: MusicLibrary) -> SongResolutionBasis? {
-        guard library.isUsable else { return nil }
-        if P2cCatalogAccess.reader(for: library) != nil, let revisions = library.catalogHost?.revisions {
-            return SongResolutionBasis(
-                libraryID: ObjectIdentifier(library), catalogMembership: revisions.membership,
-                catalogEverything: revisions.everything, modelCollection: nil,
-                disabledSourceIDs: library.disabledSourceIDs
-            )
-        }
-        // 目录读不了时只能按内存里的歌曲模型认,它不在内存里就答不了。
-        guard library.isReady else { return nil }
+        guard library.isUsable || library.isReady,
+              let revisions = library.catalogHost?.revisions, revisions.isReadable else { return nil }
         return SongResolutionBasis(
-            libraryID: ObjectIdentifier(library), catalogMembership: nil, catalogEverything: nil,
-            modelCollection: library.visibleSongCollectionRevision, disabledSourceIDs: library.disabledSourceIDs
+            libraryID: ObjectIdentifier(library), catalogMembership: revisions.membership,
+            catalogEverything: revisions.everything, modelCollection: nil,
+            disabledSourceIDs: library.disabledSourceIDs
         )
     }
 
-    /// 离主线程解析一批记录里找不到原 ID 的曲目，结果只含缺失 ID 的本机可见候选。
-    /// 目录读得了就问目录(歌曲模型放掉时也一样,只按 id 取与流式扫两列);读不了时只有歌曲模型在内存里才按内存找。
-    /// 两边都答不了时是 nil,不是「没有」。
+    /// 离主线程在曲库目录上解析一批记录里找不到原 ID 的曲目，结果只含缺失 ID 的本机可见候选。
     static func resolveMissingSongIDs(
         for entries: [Entry],
         in library: MusicLibrary
     ) async -> [String: [String]]? {
-        guard library.isUsable else { return nil }
+        guard library.isUsable || library.isReady else { return nil }
         let disabledSourceIDs = library.disabledSourceIDs
-        if let reader = P2cCatalogAccess.reader(for: library) {
-            do {
-                return try await reader.resolveMissingHistorySongIDs(
-                    events: entries.map(\.listeningEvent), disabledSourceIDs: disabledSourceIDs
-                )
-            } catch is CancellationError {
-                return nil
-            } catch {
-                plog("PlayHistoryStore: catalog candidate lookup failed: \(error.localizedDescription)")
-            }
+        let reader: LibraryCatalogReader?
+        if let active = P2cCatalogAccess.reader(for: library) {
+            reader = active
+        } else {
+            reader = await library.catalogReaderCaughtUp()
         }
-        // 放掉时内存里那张表是空的,对着它认出来的「没有」不算数。
-        guard library.isReady else { return nil }
-        var missingIDs = Set<String>()
-        for id in Set(entries.map(\.songID)) where library.unobservedVisibleSong(id: id) == nil {
-            missingIDs.insert(id)
+        guard let reader else { return nil }
+        do {
+            return try await reader.resolveMissingHistorySongIDs(
+                events: entries.map(\.listeningEvent), disabledSourceIDs: disabledSourceIDs
+            )
+        } catch is CancellationError {
+            return nil
+        } catch {
+            plog("PlayHistoryStore: catalog candidate lookup failed: \(error.localizedDescription)")
+            return nil
         }
-        guard !missingIDs.isEmpty else { return [:] }
-        let missingEvents = entries.filter { missingIDs.contains($0.songID) }.map(\.listeningEvent)
-        let requirements = ListeningSongIdentity.candidateFilterRequirements(for: missingEvents)
-        guard !requirements.isEmpty else { return [:] }
-        guard let lookup = loadedSongLookup(for: library) else { return nil }
-        let worker = Task.detached(priority: .utility) { () -> [String: [String]]? in
-            let filtered = requirements.filteringDisabledSources(disabledSourceIDs)
-            var candidates: [Song] = []
-            lookup.forEachSong { song in
-                guard !Task.isCancelled, !disabledSourceIDs.contains(song.sourceID), filtered.matches(song) else { return }
-                candidates.append(song)
-            }
-            return Task.isCancelled ? nil : ListeningSongIdentity.libraryCandidates(events: missingEvents, songs: candidates)
-        }
-        return await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
     }
 }

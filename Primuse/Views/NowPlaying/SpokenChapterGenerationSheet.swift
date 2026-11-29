@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 
 struct SpokenChapterGenerationSheet: View {
     let song: Song
-    var bookSongs: [Song] = []
+    var bookSongs: [Song] = [] // crash-pattern: allow library-array-property bounded chapters of the single audiobook in chapter generation sheet
     let library: MusicLibrary
     let loadTranscript: @MainActor (Song) async -> [LyricLine]
     @Environment(MusicIntelligenceService.self) private var intelligence

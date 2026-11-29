@@ -45,6 +45,7 @@ public struct LibraryFolderSelectionSnapshot: Equatable, Sendable {
 public struct LibraryFolderSelectionIndex: Sendable {
     private struct Group: Sendable {
         let version: LibraryFolderSelectionVersion
+        // crash-pattern: allow song-id-collection-property descendant song IDs of one visible folder row during active multi-select
         let songIDs: Set<String>
         var selectedCount: Int
     }

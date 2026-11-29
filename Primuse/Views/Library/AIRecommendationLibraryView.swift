@@ -30,9 +30,9 @@ struct AIRecommendationLibraryView: View {
     @State private var isLoadingMore = false
     @State private var loadMoreFailed = false
     @State private var preparedLocalContentRevision: String?
-    @State private var streamedQueueSongIDs: [String]?
+    @State private var streamedQueueSongIDs: [String]? // crash-pattern: allow song-id-collection-property bounded AI recommendation session queue song IDs
     /// 「推荐 MV」那一排:按这一页推荐出来的歌里的艺人挑。
-    @State private var musicVideoPicks: [Song] = []
+    @State private var musicVideoPicks: [Song] = [] // crash-pattern: allow library-array-property bounded up to 12 MV picks on Recommendations page
     @State private var playlistSong: Song?
     @State private var showsIntentManager = false
     @State private var showsSceneSettings = false

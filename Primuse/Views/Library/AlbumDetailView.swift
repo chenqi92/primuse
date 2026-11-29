@@ -74,7 +74,7 @@ struct AlbumDetailView: View {
         .padding(.top, 12)
     }
 
-    private var songs: [Song] { library.songs(forAlbum: album.id) }
+    private var songs: [Song] { library.albumSongs(album.id) }
 
     private var albumArtists: [Artist] { library.linkedArtists(for: album) }
 
@@ -398,7 +398,7 @@ struct AlbumDetailView: View {
 
     private struct DiscSection: Identifiable {
         let number: Int
-        let songs: [Song]
+        let songs: [Song] // crash-pattern: allow library-array-property bounded tracks of one disc in a single album
         var id: Int { number }
         var title: String { "\(String(localized: "disc_label")) \(number)" }
     }

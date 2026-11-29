@@ -450,7 +450,7 @@ struct MacFavoritesPopover: View {
     }
 
     var body: some View {
-        let likedSongs = library.songs(forPlaylist: MusicLibrary.likedSongsPlaylistID)
+        let likedSongs = library.playlistSongs(MusicLibrary.likedSongsPlaylistID)
         let entries = self.entries
         VStack(alignment: .leading, spacing: 0) {
             likedRow(likedSongs)

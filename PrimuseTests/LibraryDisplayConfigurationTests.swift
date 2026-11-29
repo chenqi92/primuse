@@ -3812,6 +3812,7 @@ final class ListeningHistoryClassificationTests: XCTestCase {
         for _ in 0..<300 where library.visibleSongs.count != songs.count {
             try await Task.sleep(for: .milliseconds(10))
         }
+        _ = await library.catalogHost?.waitUntilAuthoritativeWritesCommitted()
         XCTAssertEqual(library.visibleSongs.count, songs.count)
         return library
     }
@@ -3884,7 +3885,7 @@ final class ListeningHistoryClassificationTests: XCTestCase {
         music.id = "same-name-music"
         music.genre = "Rock"
         let ambiguousLibrary = try await self.library([book, music])
-        let context = PlayHistoryStore.Classification(library: ambiguousLibrary.historySongLookup()).recoveringLegacyEntries([old])
+        let context = PlayHistoryStore.Classification(library: ambiguousLibrary.authoritativeCatalogLookup ?? ambiguousLibrary.lookupOutsideTheModel).recoveringLegacyEntries([old])
         XCTAssertNil(context.recoveredContent[old.songID])
         var incomplete = old
         incomplete = .init(songID: "unrelated", songTitle: book.title, artistName: "", albumTitle: "",
@@ -3990,7 +3991,7 @@ final class ListeningHistoryClassificationTests: XCTestCase {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         try encoder.encode(archived).write(to: url)
-        let context = PlayHistoryStore.Classification(library: library.historySongLookup())
+        let context = PlayHistoryStore.Classification(library: library.authoritativeCatalogLookup ?? library.lookupOutsideTheModel)
         PlayHistoryArchiver.refreshClassification(in: directory, using: context)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -4007,7 +4008,7 @@ final class ListeningHistoryClassificationTests: XCTestCase {
         let book = song("server-book", path: "/songs/book.m4b")
         let podcast = song("server-podcast", genre: "Podcast", path: "/songs/podcast.mp3")
         let library = try await library([music, book, podcast])
-        var context = PlayHistoryStore.Classification(library: library.historySongLookup())
+        var context = PlayHistoryStore.Classification(library: library.authoritativeCatalogLookup ?? library.lookupOutsideTheModel)
         let items = [music, book, podcast]
         let counters = zip(["music", "book", "podcast"], items).map { remote, song in
             ServerListeningTrackAggregate(remoteTrackID: remote, title: song.title, playCount: 50,
@@ -4019,7 +4020,7 @@ final class ListeningHistoryClassificationTests: XCTestCase {
         let eventPayload = ServerListeningStatsPayload(accountFingerprint: "account", temporalDetail: .events,
             events: events, allTimePlayCount: 150, cumulativeTracks: counters)
         for includeLibrary in [true, false] {
-            context.library = includeLibrary ? library.historySongLookup() : nil
+            context.library = includeLibrary ? (library.authoritativeCatalogLookup ?? library.lookupOutsideTheModel) : nil
             let filtered = ServerListeningStatsService.musicPayload(aggregate, sourceID: "nas", classification: context)
             XCTAssertEqual(filtered.tracks.map(\.remoteTrackID), ["music"])
             XCTAssertTrue(filtered.isStructurallyValid)

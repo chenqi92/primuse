@@ -48,20 +48,17 @@ struct AmbientSoundBoard: View {
     @Environment(AudioPlayerService.self) private var player
     @AppStorage(AmbientQuickTimerRow.storageKey) private var quickTimerMinutes = 0
     @State private var playlistSong: Song?
-    /// 目录可读时从目录取的环境音(可见的环境音,库内顺序,同 `ambientSongs`)。nil 时读内存模型。
-    @State private var catalogSongs: [Song]?
+    @State private var catalogSongs: [Song]? // crash-pattern: allow library-array-property bounded visible ambient sounds loaded from catalog
 
     private let columns = [GridItem(.adaptive(minimum: 150, maximum: 230), spacing: 14)]
 
-    /// 目录可读与否、目录内容修订号:变了就重取环境音。
     private var catalogKey: AmbientCatalogKey {
         let revisions = library.catalogHost?.revisions
         return AmbientCatalogKey(readable: revisions?.isReadable == true, revision: revisions?.songs ?? 0)
     }
 
     var body: some View {
-        // 歌曲模型不在内存里、目录那份还没取到时为 nil:转圈,不说「没有环境音」(6c U6a)。
-        let loaded = catalogSongs ?? (library.isReady ? library.ambientSongs : nil)
+        let loaded = catalogSongs
         let songs = loaded ?? []
         let groups = AmbientSoundGrouping.groups(for: songs)
         let songsByID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })

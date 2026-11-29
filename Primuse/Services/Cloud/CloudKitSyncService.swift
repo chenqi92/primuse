@@ -2501,17 +2501,10 @@ extension CloudKitSyncService {
     /// 放掉歌曲模型(和它引起的写)不会产生要占用的事件:能占用的只有带着要整库数组的记录的那几批,它们只从远端来。
     func applyingEngineEvent(needsSongModel: @MainActor () -> Bool, _ apply: @MainActor () -> Void) async {
         if !library.isUsable { await library.whenUsable() }
-        guard !needsSongModel() else {
-            let hold = await library.holdSongModel(.cloudKitReceive)
-            defer { hold.end() }
-            apply()
-            return
+        if let host = library.catalogHost, needsSongModel() || library.hasQueuedMutations {
+            _ = await host.waitUntilAuthoritativeWritesCommitted()
         }
         apply()
-        if library.hasQueuedMutations {
-            let hold = await library.holdSongModel(.cloudKitReceive)
-            hold.end()
-        }
     }
 
     /// `.stateUpdate`:游标落盘前先把已拉到的记录落盘(游标一旦越过就不会再拉),再由 `saveCursor` 存游标。

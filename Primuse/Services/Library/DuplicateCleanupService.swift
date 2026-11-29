@@ -60,6 +60,7 @@ extension DuplicateCleanupService {
 
     struct SourceFailure: Identifiable {
         let source: MusicSource
+        // crash-pattern: allow library-array-property failed duplicate deletions on a single source in one user cleanup batch
         var songs: [Song]
         var reasons: Set<SourceFileDeletionFailureReason>
         /// Per-song reasons. `reasons` is the union used for the help text; the
@@ -222,41 +223,33 @@ extension DuplicateCleanupService {
         return cleanup(verified)
     }
 
-    /// 这首歌此刻在整个资料库(含停用源)里的副本,库内顺序。曲库目录跟上内存模型之后在目录上逐首找,
-    /// 不取整库数组;目录读不了、跟不上时照旧筛内存里的整库。
+    /// 这首歌此刻在整个资料库(含停用源)里的副本,库内顺序,从曲库目录流式查找。
     private func currentCopies(of song: Song) async -> [Song] {
-        if let reader = await library.catalogReaderCaughtUp() {
-            do {
-                return try await reader.read { catalog in
-                    try DuplicateDetector.copies(of: song) { body in
-                        try catalog.forEachSong(.everything) { _, candidate in
-                            try body(candidate)
-                            return true
-                        }
+        guard let reader = await library.catalogReaderCaughtUp() else { return [] }
+        do {
+            return try await reader.read { catalog in
+                try DuplicateDetector.copies(of: song) { body in
+                    try catalog.forEachSong(.everything) { _, candidate in
+                        try body(candidate)
+                        return true
                     }
                 }
-            } catch {
-                plog("Duplicate cleanup catalog copy lookup failed; using the in-memory library: \(error.localizedDescription)")
             }
+        } catch {
+            plog("Duplicate cleanup catalog copy lookup failed: \(error.localizedDescription)")
+            return []
         }
-        // 目录给不了时整库数组是空的(模型不在内存里),不是「没有别的副本」:先装回来;装不回来不认副本,什么都不删(U10)。
-        guard let songs = await SongModelArrayRead.read(library, { library.songs }) else { return [] }
-        return DuplicateDetector.copies(of: song, in: songs)
     }
 
-    /// 此刻整个资料库(含停用源)的重复分组,同 `DuplicateDetector.detect(in: library.songs)`。
-    /// 曲库目录跟上内存模型之后在目录上两趟流式找(`DuplicateCatalogScan`),否则照旧扫内存里的整库。
+    /// 此刻整个资料库(含停用源)的重复分组,在曲库目录上两趟流式查找(`DuplicateCatalogScan`)。
     private func currentGroups() async -> [DuplicateGroup] {
-        if let reader = await library.catalogReaderCaughtUp() {
-            do {
-                return try await DuplicateCatalogScan.detect(reader: reader, scope: .everything)
-            } catch {
-                plog("Duplicate cleanup catalog scan failed; using the in-memory library: \(error.localizedDescription)")
-            }
+        guard let reader = await library.catalogReaderCaughtUp() else { return [] }
+        do {
+            return try await DuplicateCatalogScan.detect(reader: reader, scope: .everything)
+        } catch {
+            plog("Duplicate cleanup catalog scan failed: \(error.localizedDescription)")
+            return []
         }
-        // 同上:装不回来时没有分组,一首都不删(U10)。
-        guard let songs = await SongModelArrayRead.read(library, { library.songs }) else { return [] }
-        return DuplicateDetector.detect(in: songs)
     }
 
     /// 串行删除 songs (按源端逐首)。已有任务进行中时忽略再次触发。
@@ -386,16 +379,16 @@ extension DuplicateCleanupService {
             self.lastFailedTitles = self.lastSourceFailures.flatMap { $0.songs.map(\.title) }
             self.completionRevision &+= 1
 
-            // 同名歌词、封面这些旁挂文件只是顺带清理,放在库记录落地之后、不挡进度:
-            // 网盘上逐个删可能要很久,以前要等它们全删完才删库记录,App 一退后台
-            // 记录就永远留着,下次打开重复歌又回来了(PM-TR0559)。保留哪些旁挂文件
-            // 要看落地后的库(某首没删掉的副本可能还在用同一份歌词)。
-            // 曲库没装好时整库数组是空的,「没有别的歌还在用这份歌词、封面」是假的:这时不清旁挂文件。
-            if !removableSongs.isEmpty, self.library.isReady {
+            if !removableSongs.isEmpty {
                 let removedSongs = removableSongs
-                let retainedSongs = self.library.songs
+                let removedIDs = Set(removedSongs.map(\.id))
                 let sourceManager = self.sourceManager
+                let library = self.library
                 Task { @MainActor in
+                    guard let reader = await library.catalogReaderCaughtUp(),
+                          let retainedSongs = try? await Self.folderSiblings(
+                              of: removedSongs, excluding: removedIDs, reader: reader
+                          ) else { return }
                     await sourceManager.deleteSidecars(for: removedSongs, retaining: retainedSongs)
                 }
             }
@@ -408,5 +401,32 @@ extension DuplicateCleanupService {
         }
         activeTask = task
         return task
+    }
+
+    private nonisolated static func folderSiblings(
+        of songs: [Song],
+        excluding excludedIDs: Set<String>,
+        reader: LibraryCatalogReader
+    ) async throws -> [Song] {
+        var foldersBySource: [String: Set<String>] = [:]
+        for song in songs where !song.filePath.isEmpty {
+            foldersBySource[song.sourceID, default: []].insert((song.filePath as NSString).deletingLastPathComponent)
+        }
+        let pairs = foldersBySource
+        return try await reader.read { catalog in
+            var retained: [Song] = []
+            for (sourceID, folders) in pairs {
+                for folder in folders {
+                    let rowids = try catalog.rowList(sourceID: sourceID, directory: folder, recursive: false).rowids
+                    for start in stride(from: 0, to: rowids.count, by: 512) {
+                        let slice = Array(rowids[start..<min(start + 512, rowids.count)])
+                        for sibling in try catalog.songs(rowids: slice) where !excludedIDs.contains(sibling.id) {
+                            retained.append(sibling)
+                        }
+                    }
+                }
+            }
+            return retained
+        }
     }
 }

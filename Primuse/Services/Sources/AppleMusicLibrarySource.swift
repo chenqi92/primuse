@@ -54,7 +54,35 @@ actor AppleMusicLibrarySource: ExistingSongAwareScanningConnector {
 
     func scanSongs(
         from path: String,
+        existingCatalog: ScanExistingSongsFromCatalog
+    ) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
+        let start = existingCatalog.start
+        var idsByPath: [String: String] = [:]
+        idsByPath.reserveCapacity(start.ids.count)
+        for pos in start.ids.indices where idsByPath[start.paths[pos]] == nil {
+            idsByPath[start.paths[pos]] = start.ids[pos]
+        }
+        return try await scanSongsImpl(from: path) { [idsByPath] pidKey in
+            guard let id = idsByPath[pidKey] else { return nil }
+            return existingCatalog.startSong(id)
+        }
+    }
+
+    func scanSongs(
+        from path: String,
         existingSongs: [Song]
+    ) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
+        let sourceID = self.sourceID
+        let existingByPath = Dictionary(
+            existingSongs.filter { $0.sourceID == sourceID }.map { ($0.filePath, $0) },
+            uniquingKeysWith: { existing, _ in existing }
+        )
+        return try await scanSongsImpl(from: path) { existingByPath[$0] }
+    }
+
+    private func scanSongsImpl(
+        from path: String,
+        existingByPath: @escaping @Sendable (String) -> Song?
     ) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
         try await connect()
         guard let library else {
@@ -65,10 +93,6 @@ actor AppleMusicLibrarySource: ExistingSongAwareScanningConnector {
         guard library.reloadData() else { throw AppleMusicLocalAssetError.libraryUnavailable }
         let items = library.allMediaItems
         let sourceID = self.sourceID
-        let existingByPath = Dictionary(
-            existingSongs.filter { $0.sourceID == sourceID }.map { ($0.filePath, $0) },
-            uniquingKeysWith: { existing, _ in existing }
-        )
         locationCache.removeAll(keepingCapacity: true)
 
         return AsyncThrowingStream { continuation in
@@ -88,7 +112,7 @@ actor AppleMusicLibrarySource: ExistingSongAwareScanningConnector {
                         // An unmounted disk or a revoked permission must not
                         // erase an existing song's library and playlist identity.
                         if reason == .unavailable || reason == .unreadable,
-                           let existing = existingByPath[pidKey] {
+                           let existing = existingByPath(pidKey) {
                             retainedUnavailableCount += 1
                             continuation.yield(ConnectorScannedSong(
                                 song: existing,

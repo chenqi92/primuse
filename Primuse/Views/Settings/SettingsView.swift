@@ -3732,7 +3732,7 @@ struct StorageManagementView: View {
         audioBreakdown = breakdown
         // 离线下载在缓存目录里也有入口, 单独列在下面, 这里只算普通缓存。
         audioCacheSize = formatter.string(fromByteCount: max(0, audio - breakdown.pinnedBytes))
-        let offline = await sourceManager.offlineDownloadItems(in: library.songs)
+        let offline = await sourceManager.catalogOfflineDownloadItems(sourceID: nil) ?? []
         offlineDownloadsSummary = OfflineDownloadsView.summaryText(
             songCount: offline.count,
             byteCount: offline.reduce(0) { $0 + $1.byteCount }
@@ -4355,8 +4355,8 @@ final class CompanionAssetDownloadFlow {
         self.sourceManager = sourceManager
         foundNothingToDownload = false
         cancelledPlanning = false
-        let songs = library.visibleSongs
-        let artists = library.visibleArtists + library.visibleAlbumArtists
+        let songs = library.catalogScopedSongs(.visible)
+        let artists = library.catalogArtists() + library.catalogAlbumArtists()
         let playlists = library.playlists
         planningTask = Task {
             var candidates = [Artist]()

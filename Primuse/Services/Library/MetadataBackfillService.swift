@@ -451,8 +451,10 @@ final class MetadataBackfillService {
     /// cards use this rather than the global worker flag, so an idle source does
     /// not show a spinner while another provider is being processed.
     private(set) var activeSourceIDs: Set<String> = []
+    // crash-pattern: allow song-id-collection-property bounded by active manual tag reread chunk (userTagRereadChunkSize = 48)
     private(set) var manuallyReadingSongIDs: Set<String> = []
     private(set) var batchRereadingSourceIDs: Set<String> = []
+    // crash-pattern: allow song-id-collection-property bounded by concurrent worker slots (executionLimits.workerCount)
     @ObservationIgnored private var activeReadSongIDs: Set<String> = []
 
     /// A deterministic playback failure is suppressed for this exact remote
@@ -519,6 +521,7 @@ final class MetadataBackfillService {
     // 发布的代价与整库规模成正比, 与这一批有几首无关, 而低档位的快照只有
     // 8~48 行。按快照边界强制收尾, 等于把同一笔整库开销摊到更少的歌上 ——
     // 档位越低每首歌付得越多。跨快照累积, 发布只由完成量与时间间隔决定。
+    // crash-pattern: allow library-array-property bounded by coalesced worker flush batch (flushBatchSize / snapshotLimit)
     @ObservationIgnored private var pendingFlush: [Song] = []
     @ObservationIgnored private var pendingMetadataInspectionIDs: Set<String> = []
     @ObservationIgnored private var pendingArtistInspectionIDs: Set<String> = []
@@ -532,6 +535,7 @@ final class MetadataBackfillService {
     /// 已读完但还没发布的歌。它们在资料库里仍然是"裸行", 所以必须和
     /// `manuallyReadingSongIDs` 一样从选取里排除, 否则下一个快照会把它们
     /// 再读一遍并触发"同一批 ID 反复出现"的停摆保护。
+    // crash-pattern: allow song-id-collection-property exact ID mirror of bounded pendingFlush batch
     @ObservationIgnored private var pendingFlushSongIDs: Set<String> = []
     /// 资料库发布的 CPU 不属于"这一首标签有多贵"——见 MetadataReadCPUSamplePolicy。
     @ObservationIgnored private var libraryPublishGeneration: UInt64 = 0
@@ -699,7 +703,7 @@ final class MetadataBackfillService {
         // 它们会在空库上把各自的 done-key 永久标记为完成。改由就绪回调驱动:
         // 同步启动路径下库在 init 返回前已就绪, 回调立即执行, 顺序保持不变。
         // 账在目录里时还要等接上目录:没接上之前看到的是空账。
-        library.onReady { [weak self] in
+        library.onUsable { [weak self] in
             self?.whenMaintenanceStateReady { [weak self] in
                 self?.runOneTimeRepairsAfterLibraryReady()
             }
@@ -1080,15 +1084,21 @@ extension MetadataBackfillService {
     /// nil: 曲库此刻答不出来 —— 歌曲模型不在内存里(启动装载还没发布, 或者放掉了), `library.songs` 是空的。
     /// 「答不出来」不是「没有要保护的」: 拿空集去做容量驱逐, 这些封面就全成了可以删的。
     func evictionProtectedCoverRefs() -> Set<String>? {
-        guard library.isReady else { return nil }
         let directIDs = directFileSourceIDs()
+        guard let stream = makeCatalogSongStream(extraSourceIDs: directIDs) else { return nil }
         var refs: Set<String> = []
-        for song in library.songs where directIDs.contains(song.sourceID) || song.isCueTrack || song.isStreamDescriptor {
-            guard let ref = song.coverArtFileName, !ref.isEmpty,
-                  !ref.contains("/"), !ref.contains("://") else { continue }
-            refs.insert(ref)
+        do {
+            try stream.forEachSong { song in
+                guard directIDs.contains(song.sourceID) || song.isCueTrack || song.isStreamDescriptor,
+                      let ref = song.coverArtFileName, !ref.isEmpty,
+                      !ref.contains("/"), !ref.contains("://") else { return true }
+                refs.insert(ref)
+                return true
+            }
+            return refs
+        } catch {
+            return nil
         }
-        return refs
     }
 
     /// 定期清理里封面库的那一步(去重迁移、孤儿回收、容量驱逐)。曲库答不出哪些封面不许驱逐时整步不做,
@@ -1110,45 +1120,42 @@ extension MetadataBackfillService {
     /// capacity eviction retains its reference and bypasses this repair path.
     private func clearEvictedArtworkReferences(_ refs: Set<String>) {
         guard !refs.isEmpty else { return }
-        // 曲库没装好时歌曲表是空的,一行都对不上,这批引用就永远留在行上了:等装好再摘。
-        guard library.isReady else {
-            library.onReady { [weak self] in self?.clearEvictedArtworkReferences(refs) }
+        guard let stream = makeCatalogSongStream() else {
+            if !library.isUsable {
+                library.onUsable { [weak self] in self?.clearEvictedArtworkReferences(refs) }
+            }
             return
         }
-        let affected = library.songs.filter { song in
-            guard let ref = song.coverArtFileName, !ref.isEmpty else { return false }
-            return refs.contains(ref)
-        }
-        guard !affected.isEmpty else { return }
-        let cleared = affected.map { song -> Song in
+        let ids = replaceMatchingSongsInCatalog(using: stream) { song in
+            guard let ref = song.coverArtFileName, !ref.isEmpty, refs.contains(ref) else { return nil }
             var copy = song
             copy.coverArtFileName = nil
             return copy
         }
-        let ids = Set(cleared.map(\.id))
+        guard !ids.isEmpty else { return }
         artworkGivenUpIDs.subtract(ids)
         sessionGivenUpIDs.subtract(ids)
         saveArtworkGivenUp()
-        library.replaceSongs(cleared)
-        plog("📥 Backfill: reopening \(cleared.count) rows whose cover bytes are missing")
-        // 队列已标脏,`start()` 在后台执行器上重数剩余(6c)。
+        plog("📥 Backfill: reopening \(ids.count) rows whose cover bytes are missing")
         markQueueDirty()
         start()
     }
 
-    /// 引用指着封面库自己的文件、本机却读不到的歌, 摘掉引用交回补读和刮削。以前刮削
-    /// 下载到的封面被封面库拒收(图不完整)时引用照样记上了, 这些歌显示默认封面, 刮削
-    /// 缺失又因为引用不空一直跳过, 用户手上没有任何能修好它的操作。查文件在后台做。
+    /// 引用指着封面库自己的文件、本机却读不到的歌, 摘掉引用交回补读和刮削。查文件在后台做。
     func reopenSongsWithUnreadableCoverFiles() async {
-        let references = Set(library.songs.compactMap { song -> String? in
-            guard let reference = song.coverArtFileName,
-                  MetadataAssetStore.isLocalCoverFileName(reference) else { return nil }
-            return reference
-        })
-        guard !references.isEmpty else { return }
+        guard let stream = makeCatalogSongStream() else { return }
         let store = artworkStore
-        let missing = await Task.detached(priority: .utility) {
-            references.filter {
+        let missing = await Task.detached(priority: .utility) { () -> Set<String> in
+            var references = Set<String>()
+            try? stream.forEachSong { song in
+                if let reference = song.coverArtFileName,
+                   MetadataAssetStore.isLocalCoverFileName(reference) {
+                    references.insert(reference)
+                }
+                return true
+            }
+            guard !references.isEmpty else { return [] }
+            return references.filter {
                 !store.hasReadableCoverFile(named: $0)
                     && !store.isCoverContentEvicted(named: $0)
             }
@@ -1321,24 +1328,15 @@ extension MetadataBackfillService {
         #endif
     }
 
-    /// 一次性修复 / 迁移。它们全部需要读取已发布的 `library.songs`,
-    /// 因此只在库就绪之后运行一次(D-Startup 的 S3 不变量)。
+    /// 一次性修复 / 迁移:全部通过曲库目录流式检查与按批回写执行。
     private func runOneTimeRepairsAfterLibraryReady() {
-        // 从「曲库就绪」到这里中间还等过维护账:到了这一刻曲库不在内存里的话,这些修复会在空库上跑完、
-        // 各自的 done-key 永久落下。重新等就绪。
-        guard library.isReady else {
-            library.onReady { [weak self] in self?.runOneTimeRepairsAfterLibraryReady() }
+        guard let stream = makeCatalogSongStream() else {
+            if !library.isUsable {
+                library.onUsable { [weak self] in self?.runOneTimeRepairsAfterLibraryReady() }
+            }
             return
         }
-        // 这些一次性修复原本写在 init 里, 抽出来之后 `defaults` 必须在本方法
-        // 内重新取得 —— 仍然是同一个 `UserDefaults.standard`, 各修复的判定与
-        // 落标语义不变。
         let defaults = UserDefaults.standard
-        // The first deferred-retry implementation persisted every song in a
-        // source snapshot after one connector failure. That inflated a three-
-        // request network interruption into hundreds of visible retries. Clear
-        // those ambiguous batch markers once; corrected builds persist only the
-        // request that actually failed.
         let deferredBatchRepairKey = "primuse.backfillDeferredRetryReset.v2026_08_singleFailure"
         if !UserDefaults.standard.bool(forKey: deferredBatchRepairKey) {
             if !deferredRetrySongIDs.isEmpty {
@@ -1349,16 +1347,6 @@ extension MetadataBackfillService {
             UserDefaults.standard.set(true, forKey: deferredBatchRepairKey)
         }
 
-        // One-time migration. Earlier builds had an overly-aggressive
-        // partial-merge rule that marked any song as failed when head
-        // 256KB didn't yield a duration — even if a tail-fetch would
-        // have recovered it (M4A with udta in head, moov at tail are
-        // the common victim). Field reports surfaced ~500 stuck songs
-        // per library. Wipe the persisted set so those songs get a
-        // fresh attempt under the corrected logic. Versioned key
-        // prevents repeating on every launch.
-        // v2026_06: 回填失败判定改为「区分瞬时/永久」后,清一次旧的 failedSongIDs,
-        // 让此前被瞬时错误(源未就绪等)误钉成永久失败的歌按新逻辑重试。
         let migrationKey = "primuse.backfillFailedReset.v2026_06_transientRetry"
         if !UserDefaults.standard.bool(forKey: migrationKey), !failedSongIDs.isEmpty {
             plog("📥 Backfill: wiping \(failedSongIDs.count) failedSongIDs (one-time migration: transient/permanent split)")
@@ -1366,12 +1354,6 @@ extension MetadataBackfillService {
             saveFailed()
         }
 
-        // v2026_06b: artwork-only failures used to land in failedSongIDs, which
-        // dropped the song's (already parsed) duration at flush and stuck it
-        // bare — playable songs that merely lacked an embedded cover ended up
-        // unplayable with no cover. Now they go to artworkGivenUpIDs instead.
-        // Wipe the old persisted failures once so anything stuck purely for a
-        // missing cover gets a fresh pass and keeps its duration.
         let artworkDecoupleKey = "primuse.backfillFailedReset.v2026_06b_artworkDecouple"
         if !UserDefaults.standard.bool(forKey: artworkDecoupleKey) {
             if !failedSongIDs.isEmpty {
@@ -1383,112 +1365,73 @@ extension MetadataBackfillService {
         }
         UserDefaults.standard.set(true, forKey: migrationKey)
 
-        // Second one-time migration. The previous backfill stamped
-        // many songs with SFB's truncated-head duration estimate
-        // (typically 6–12 s for raw MP3s without XING/LAME, since
-        // SFB only saw the first 256 KB). Sweep the library for
-        // songs whose stored duration is < half what (fileSize ×
-        // 8 / bitRate) predicts, reset their duration to 0, and
-        // clear any matching failed mark so they re-enter the
-        // queue. The corrected `correctedDuration` helper now
-        // overwrites bogus parser values on the next pass.
         let durationFixKey = "primuse.backfillFailedReset.v2026_05_truncatedDuration"
         if !UserDefaults.standard.bool(forKey: durationFixKey) {
-            var resetSongs: [Song] = []
-            for song in library.songs {
+            let resetIDs = replaceMatchingSongsInCatalog(using: stream) { song in
                 guard let bitRate = song.bitRate, bitRate > 0,
                       song.fileSize > Self.legacyTruncatedDurationFileSizeFloor,
-                      song.duration > 0 else { continue }
-                let bytesPerSec = Double(bitRate) * 125.0
-                let estimatedFromFileSize = Double(song.fileSize) / bytesPerSec
-                if song.duration < estimatedFromFileSize * 0.5 {
-                    var copy = song
-                    copy.duration = 0
-                    resetSongs.append(copy)
-                    failedSongIDs.remove(song.id)
-                }
+                      song.duration > 0 else { return nil }
+                let estimatedFromFileSize = Double(song.fileSize) / (Double(bitRate) * 125.0)
+                guard song.duration < estimatedFromFileSize * 0.5 else { return nil }
+                var copy = song
+                copy.duration = 0
+                return copy
             }
-            if !resetSongs.isEmpty {
-                plog("📥 Backfill: resetting \(resetSongs.count) songs with truncated-head duration to re-trigger backfill")
-                library.replaceSongs(resetSongs)
+            if !resetIDs.isEmpty {
+                plog("📥 Backfill: resetting \(resetIDs.count) songs with truncated-head duration to re-trigger backfill")
+                failedSongIDs.subtract(resetIDs)
                 saveFailed()
             }
             UserDefaults.standard.set(true, forKey: durationFixKey)
         }
 
-        // Third one-time migration. Some older backfill results stored
-        // `bitRate = 0` alongside the truncated-head MP3 duration, so
-        // the previous sweep (which required a parsed bitrate) missed
-        // exactly the field-reported shape: 3-5 MB MP3s saved as
-        // 10-15 second tracks. Use the same conservative 192kbps
-        // fallback as `correctedDuration` and reset only when the saved
-        // duration is less than half the file-size estimate.
         let durationFallbackFixKey = "primuse.backfillFailedReset.v2026_05_truncatedDurationFallbackBitrate"
         if !UserDefaults.standard.bool(forKey: durationFallbackFixKey) {
-            var resetSongs: [Song] = []
-            for song in library.songs {
+            let resetIDs = replaceMatchingSongsInCatalog(using: stream) { song in
                 guard song.fileFormat == .mp3,
                       (song.bitRate ?? 0) <= 0,
                       song.fileSize > Self.legacyTruncatedDurationFileSizeFloor,
-                      song.duration > 0 else { continue }
-                let bytesPerSec = Double(Self.defaultMP3Bitrate) * 125.0
-                let estimatedFromFileSize = Double(song.fileSize) / bytesPerSec
-                if song.duration < estimatedFromFileSize * 0.5 {
-                    var copy = song
-                    copy.duration = 0
-                    resetSongs.append(copy)
-                    failedSongIDs.remove(song.id)
-                }
+                      song.duration > 0 else { return nil }
+                let estimatedFromFileSize = Double(song.fileSize) / (Double(Self.defaultMP3Bitrate) * 125.0)
+                guard song.duration < estimatedFromFileSize * 0.5 else { return nil }
+                var copy = song
+                copy.duration = 0
+                return copy
             }
-            if !resetSongs.isEmpty {
-                plog("📥 Backfill: resetting \(resetSongs.count) MP3 songs with truncated duration + missing bitrate")
-                library.replaceSongs(resetSongs)
+            if !resetIDs.isEmpty {
+                plog("📥 Backfill: resetting \(resetIDs.count) MP3 songs with truncated duration + missing bitrate")
+                failedSongIDs.subtract(resetIDs)
                 saveFailed()
             }
             UserDefaults.standard.set(true, forKey: durationFallbackFixKey)
         }
 
-        // Fourth one-time migration. Playback used to let SFB rewrite
-        // cloud-stream duration from partial Range reads, so a healthy
-        // 2-4 minute MP3 could regress back to ~8 seconds after the
-        // previous migrations had already run. Reset every implausibly
-        // short MP3 again, using parsed bitrate when available and the
-        // conservative 192kbps fallback otherwise.
         let streamRewriteFixKey = "primuse.backfillFailedReset.v2026_05_streamDurationRewrite"
         if !UserDefaults.standard.bool(forKey: streamRewriteFixKey) {
-            var resetSongs: [Song] = []
-            for song in library.songs {
+            let resetIDs = replaceMatchingSongsInCatalog(using: stream) { song in
                 guard song.fileFormat == .mp3,
                       song.fileSize > Self.legacyTruncatedDurationFileSizeFloor,
-                      song.duration > 0 else { continue }
+                      song.duration > 0 else { return nil }
                 let effectiveBitRate = (song.bitRate ?? 0) > 0 ? song.bitRate! : Self.defaultMP3Bitrate
                 let estimatedFromFileSize = Double(song.fileSize) / (Double(effectiveBitRate) * 125.0)
-                if estimatedFromFileSize > 30, song.duration < estimatedFromFileSize * 0.5 {
-                    var copy = song
-                    copy.duration = 0
-                    resetSongs.append(copy)
-                    failedSongIDs.remove(song.id)
-                }
+                guard estimatedFromFileSize > 30, song.duration < estimatedFromFileSize * 0.5 else { return nil }
+                var copy = song
+                copy.duration = 0
+                return copy
             }
-            if !resetSongs.isEmpty {
-                plog("📥 Backfill: resetting \(resetSongs.count) MP3 songs after partial stream duration rewrite")
-                library.replaceSongs(resetSongs)
+            if !resetIDs.isEmpty {
+                plog("📥 Backfill: resetting \(resetIDs.count) MP3 songs after partial stream duration rewrite")
+                failedSongIDs.subtract(resetIDs)
                 saveFailed()
             }
             UserDefaults.standard.set(true, forKey: streamRewriteFixKey)
         }
 
-        // Fifth one-time migration. FLAC backfill used to rely entirely on
-        // AVFoundation reading a truncated 256KB temp file. Field reports from
-        // OneDrive showed those rows being marked failed because duration stayed
-        // at 0. The reader now parses FLAC STREAMINFO directly from the header,
-        // so clear failed marks for duration-less FLAC rows and let them retry.
         let flacStreamInfoFixKey = "primuse.backfillFailedReset.v2026_06_flacStreamInfo"
         if !UserDefaults.standard.bool(forKey: flacStreamInfoFixKey) {
-            let flacIDs = Set(library.songs.lazy.filter {
+            let resetIDs = stream.matchingSongIDs(among: failedSongIDs.members()) {
                 $0.fileFormat == .flac && $0.duration <= 0
-            }.map(\.id))
-            let resetIDs = failedSongIDs.intersection(flacIDs)
+            }
             if !resetIDs.isEmpty {
                 failedSongIDs.subtract(resetIDs)
                 saveFailed()
@@ -1497,17 +1440,11 @@ extension MetadataBackfillService {
             UserDefaults.standard.set(true, forKey: flacStreamInfoFixKey)
         }
 
-        // Sixth one-time migration. Before partial ID3 results were persisted,
-        // an MP3 whose title/artist parsed correctly but whose duration did not
-        // was pinned in failedSongIDs forever. Give those rows one fresh pass:
-        // the native TIT2/TPE1/TALB reader can now recover their text, and the
-        // worker saves that text even if duration remains unavailable.
         let partialID3FixKey = "primuse.backfillFailedReset.v2026_07_partialID3Text"
         if !UserDefaults.standard.bool(forKey: partialID3FixKey) {
-            let mp3IDs = Set(library.songs.lazy.filter {
+            let resetIDs = stream.matchingSongIDs(among: failedSongIDs.members()) {
                 $0.fileFormat == .mp3
-            }.map(\.id))
-            let resetIDs = failedSongIDs.intersection(mp3IDs)
+            }
             if !resetIDs.isEmpty {
                 failedSongIDs.subtract(resetIDs)
                 sessionGivenUpIDs.subtract(resetIDs)
@@ -1520,52 +1457,37 @@ extension MetadataBackfillService {
             UserDefaults.standard.set(true, forKey: partialID3FixKey)
         }
 
-        // Seventh one-time migration. AVFoundation reports the duration of a
-        // truncated WAV Range temp file from the bytes physically present,
-        // commonly 0.495 s for our 256 KB head. WAVEHeaderParser now uses the
-        // complete byte count advertised by the RIFF `data` chunk. Reset only
-        // the unmistakable old signature on backfillable remote sources so a
-        // genuinely short local sound effect is never touched.
         let waveDurationFixKey = "primuse.backfillReset.v2026_07_waveRangeDuration"
         if !UserDefaults.standard.bool(forKey: waveDurationFixKey) {
             let sourceIDs = backfillableSourceIDs()
-            var resetSongs: [Song] = []
-            for song in library.songs {
+            let resetIDs = replaceMatchingSongsInCatalog(using: stream) { song in
                 guard sourceIDs.contains(song.sourceID),
                       song.fileFormat == .wav,
                       song.fileSize > Self.legacyTruncatedDurationFileSizeFloor,
                       song.duration > 0,
-                      song.duration < 1.5 else { continue }
+                      song.duration < 1.5 else { return nil }
                 var copy = song
                 copy.duration = 0
-                resetSongs.append(copy)
-                failedSongIDs.remove(song.id)
-                sessionGivenUpIDs.remove(song.id)
-                titleCheckedIDs.remove(song.id)
-                transientFailureCounts[song.id] = nil
+                return copy
             }
-            if !resetSongs.isEmpty {
-                plog("📥 Backfill: resetting \(resetSongs.count) remote WAV rows with truncated Range duration")
-                library.replaceSongs(resetSongs)
+            if !resetIDs.isEmpty {
+                plog("📥 Backfill: resetting \(resetIDs.count) remote WAV rows with truncated Range duration")
+                failedSongIDs.subtract(resetIDs)
+                sessionGivenUpIDs.subtract(resetIDs)
+                titleCheckedIDs.subtract(resetIDs)
+                for id in resetIDs { transientFailureCounts[id] = nil }
                 saveFailed()
                 saveTitleChecked()
             }
             UserDefaults.standard.set(true, forKey: waveDurationFixKey)
         }
 
-        // Eighth one-time migration. WebDAV/OpenList proxies that ignored a
-        // Range request used to feed an invalid whole response into metadata
-        // backfill, and those duration-less rows could already be persisted as
-        // failed. Metadata reads now consume a bounded head/tail window without
-        // weakening playback Range validation, so give only still-bare songs
-        // from backfillable sources one fresh attempt under the corrected path.
         let rangeIgnoringProxyFixKey = "primuse.backfillFailedReset.v2026_08_rangeIgnoringProxy"
         if !UserDefaults.standard.bool(forKey: rangeIgnoringProxyFixKey) {
             let sourceIDs = backfillableSourceIDs()
-            let retryIDs = Set(library.songs.lazy.filter {
+            let resetIDs = stream.matchingSongIDs(among: failedSongIDs.members()) {
                 sourceIDs.contains($0.sourceID) && $0.duration <= 0
-            }.map(\.id))
-            let resetIDs = failedSongIDs.intersection(retryIDs)
+            }
             if !resetIDs.isEmpty {
                 failedSongIDs.subtract(resetIDs)
                 sessionGivenUpIDs.subtract(resetIDs)
@@ -1578,24 +1500,16 @@ extension MetadataBackfillService {
             UserDefaults.standard.set(true, forKey: rangeIgnoringProxyFixKey)
         }
 
-        // Ninth one-time migration. A bounded MP3 header can expose a valid
-        // MPEG bitrate without carrying a Xing/VBRI duration. Older backfill
-        // code marked that row failed before its file-size/bitrate estimate
-        // ran, so it stayed on "details unavailable" even though the stream
-        // itself was valid. Retry only the rows that already have enough
-        // technical evidence for the corrected path; corrupt/unknown payloads
-        // remain failed instead of receiving a fabricated duration.
         let mp3BitrateDurationFixKey = "primuse.backfillFailedReset.v2026_08_mp3BitrateDuration"
         if !UserDefaults.standard.bool(forKey: mp3BitrateDurationFixKey) {
             let sourceIDs = backfillableSourceIDs()
-            let retryIDs = Set(library.songs.lazy.filter {
+            let resetIDs = stream.matchingSongIDs(among: failedSongIDs.members()) {
                 sourceIDs.contains($0.sourceID)
                     && $0.fileFormat == .mp3
                     && $0.duration <= 0
                     && $0.fileSize > Self.legacyTruncatedDurationFileSizeFloor
                     && ($0.bitRate ?? 0) > 0
-            }.map(\.id))
-            let resetIDs = failedSongIDs.intersection(retryIDs)
+            }
             if !resetIDs.isEmpty {
                 failedSongIDs.subtract(resetIDs)
                 sessionGivenUpIDs.subtract(resetIDs)
@@ -1608,22 +1522,15 @@ extension MetadataBackfillService {
             UserDefaults.standard.set(true, forKey: mp3BitrateDurationFixKey)
         }
 
-        // Tenth one-time migration. Authenticated WebDAV sources can
-        // redirect a media GET to an object-store/CDN endpoint. Older sessions
-        // intentionally stopped at that cross-endpoint 302 and persisted a
-        // metadata-backfill failure mark for an otherwise playable MP3. The transport now follows
-        // read-only media redirects after removing source credentials, so give
-        // still-bare remote MP3 rows one fresh pass.
         let webDAVMediaRedirectFixKey = "primuse.backfillFailedReset.v2026_08_webDAVMediaRedirect"
         if !UserDefaults.standard.bool(forKey: webDAVMediaRedirectFixKey) {
             let sourceIDs = backfillableSourceIDs()
-            let retryIDs = Set(library.songs.lazy.filter {
+            let resetIDs = stream.matchingSongIDs(among: failedSongIDs.members()) {
                 sourceIDs.contains($0.sourceID)
                     && $0.fileFormat == .mp3
                     && $0.duration <= 0
                     && $0.fileSize > 0
-            }.map(\.id))
-            let resetIDs = failedSongIDs.intersection(retryIDs)
+            }
             if !resetIDs.isEmpty {
                 failedSongIDs.subtract(resetIDs)
                 sessionGivenUpIDs.subtract(resetIDs)
@@ -1636,20 +1543,13 @@ extension MetadataBackfillService {
             UserDefaults.standard.set(true, forKey: webDAVMediaRedirectFixKey)
         }
 
-        // The legacy failure set mixed stale successes, temporary source
-        // outages, unknown durations and real parser failures. Split only the
-        // cases supported by current row data: completed rows are cleared,
-        // stream/complete-file-decoder rows become playable-incomplete, and
-        // ambiguous rows receive one fresh bounded read for classification.
-        // No Song field or remote object is changed by this migration.
         let detailsStateMigrationKey = "primuse.backfillState.v2026_08_detailsState"
         if !UserDefaults.standard.bool(forKey: detailsStateMigrationKey) {
-            let songsByID = Dictionary(uniqueKeysWithValues: library.songs.map { ($0.id, $0) })
             var completedCount = 0
             var incompleteCount = 0
             var retryCount = 0
             for id in failedSongIDs.members() {
-                guard let song = songsByID[id] else {
+                guard let song = library.storedSong(id: id) else {
                     failedSongIDs.remove(id)
                     continue
                 }
@@ -1667,10 +1567,10 @@ extension MetadataBackfillService {
                 }
             }
 
-            let suspiciousTitleIDs = Set(library.songs.lazy.filter {
+            let suspiciousTitleIDs = stream.matchingSongIDs(among: titleCheckedIDs.members()) {
                 $0.userMetadataEditedAt == nil
                     && !ServerCatalogMetadataInspectionPolicy.hasUsableTitle($0.title)
-            }.map(\.id))
+            }
             titleCheckedIDs.subtract(suspiciousTitleIDs)
             saveFailed()
             saveTitleChecked()
@@ -1682,15 +1582,10 @@ extension MetadataBackfillService {
             )
         }
 
-        // Standalone DTS rows that were previously inspected from a bounded
-        // prefix were persisted as playable-but-incomplete because the prefix
-        // cannot expose the stream's total frame count. MusicLibrary repairs
-        // their duration from the complete remote byte count before this
-        // service is constructed; clear the stale technical-failure state once
-        // so those rows do not remain permanently excluded from normal status.
         let dtsDurationStateRepairKey = "primuse.backfillState.v2026_08_dtsDuration"
         if !defaults.bool(forKey: dtsDurationStateRepairKey) {
-            let completedDTSIDs = Set(library.songs.lazy.filter { song in
+            let candidates = incompleteSongIDs.union(failedSongIDs)
+            let staleStateIDs = stream.matchingSongIDs(among: candidates) { song in
                 song.fileFormat == .dts
                     && song.duration.isFinite
                     && song.duration > 0
@@ -1699,10 +1594,7 @@ extension MetadataBackfillService {
                         bitRateKbps: song.bitRate,
                         fileExtension: (song.filePath as NSString).pathExtension
                     ) != nil
-            }.map(\.id))
-            let staleStateIDs = completedDTSIDs.intersection(
-                incompleteSongIDs.union(failedSongIDs)
-            )
+            }
             if !staleStateIDs.isEmpty {
                 incompleteSongIDs.subtract(staleStateIDs)
                 failedSongIDs.subtract(staleStateIDs)
@@ -1715,14 +1607,10 @@ extension MetadataBackfillService {
             defaults.set(true, forKey: dtsDurationStateRepairKey)
         }
 
-        // Remote rows produced by the lossy-title path could be locked in both
-        // titleCheckedIDs and incompleteSongIDs. Retry suspicious titles once
-        // with the raw-ID3/filename policy, and retry incomplete remote MP3s
-        // with the expanded MPEG-frame probe and bounded duration fallback.
         let cloudTitleAndDurationFixKey = "primuse.backfillState.v2026_08_cloudTitleAndDuration"
         if !UserDefaults.standard.bool(forKey: cloudTitleAndDurationFixKey) {
             let sourceIDs = backfillableSourceIDs()
-            let retryIDs = Set(library.songs.lazy.filter { song in
+            let retryIDs = stream.matchingSongIDs { song in
                 guard sourceIDs.contains(song.sourceID),
                       song.userMetadataEditedAt == nil else {
                     return false
@@ -1733,7 +1621,7 @@ extension MetadataBackfillService {
                     && song.duration <= 0
                     && self.incompleteSongIDs.contains(song.id)
                 return suspiciousTitle || incompleteMP3
-            }.map(\.id))
+            }
             if !retryIDs.isEmpty {
                 failedSongIDs.subtract(retryIDs)
                 incompleteSongIDs.subtract(retryIDs)
@@ -1747,22 +1635,18 @@ extension MetadataBackfillService {
             UserDefaults.standard.set(true, forKey: cloudTitleAndDurationFixKey)
         }
 
-        // 半小时上下的 fast-start m4a/m4b 以前只读 256 KB 首段, moov 放不下时一个标签都
-        // 读不出来, 行被记成「读不全」或「读不了」后就再不重读 —— 有声书里时长长的那几集
-        // 因此没有流派、专辑, 留在了音乐里。现在按 moov 的长度声明补读, 这些行各再读一次。
         let isoMoovHeadFixKey = "primuse.backfillState.v2026_10_isoMoovHead"
         if !UserDefaults.standard.bool(forKey: isoMoovHeadFixKey) {
             let sourceIDs = backfillableSourceIDs()
             let stuckIDs = incompleteSongIDs.union(failedSongIDs)
-            let retryIDs = Set(library.songs.lazy.filter { song in
-                stuckIDs.contains(song.id)
-                    && sourceIDs.contains(song.sourceID)
+            let retryIDs = stream.matchingSongIDs(among: stuckIDs) { song in
+                sourceIDs.contains(song.sourceID)
                     && song.userMetadataEditedAt == nil
                     && RemoteMetadataInspectionPolicy.tailStrategy(
                         fileExtension: song.fileFormat.rawValue,
                         isExplicitReread: false
                     ) == .isoBaseMedia
-            }.map(\.id))
+            }
             if !retryIDs.isEmpty {
                 failedSongIDs.subtract(retryIDs)
                 incompleteSongIDs.subtract(retryIDs)
@@ -1777,24 +1661,19 @@ extension MetadataBackfillService {
             UserDefaults.standard.set(true, forKey: isoMoovHeadFixKey)
         }
 
-        // 整本书的 m4b/m4a 常把 moov 放在几 GB 的 mdat 之后, 或者 moov 比 4 MB 的尾部窗口还大:
-        // 首尾两段都够不着, 读完记成「读不全」(没有时长)后就再不重读。后来改成顺着顶层 box 链
-        // 找 moov, 但已经记成读不全的行没有重开; 这次又认了文件头垫着 ID3v2、没有 ftyp 的老
-        // QuickTime 文件。还没有时长的这类行各再读一次; 仍读不出的照旧记回原来的状态, 不会每轮重下。
         let isoMoovBeyondWindowsFixKey = "primuse.backfillState.v2026_11_isoMoovBeyondWindows"
         if !UserDefaults.standard.bool(forKey: isoMoovBeyondWindowsFixKey) {
             let sourceIDs = backfillableSourceIDs()
             let stuckIDs = incompleteSongIDs.union(failedSongIDs)
-            let retryIDs = Set(library.songs.lazy.filter { song in
-                stuckIDs.contains(song.id)
-                    && song.duration <= 0
+            let retryIDs = stream.matchingSongIDs(among: stuckIDs) { song in
+                song.duration <= 0
                     && sourceIDs.contains(song.sourceID)
                     && song.userMetadataEditedAt == nil
                     && RemoteMetadataInspectionPolicy.tailStrategy(
                         fileExtension: song.fileFormat.rawValue,
                         isExplicitReread: false
                     ) == .isoBaseMedia
-            }.map(\.id))
+            }
             if !retryIDs.isEmpty {
                 failedSongIDs.subtract(retryIDs)
                 incompleteSongIDs.subtract(retryIDs)
@@ -1808,19 +1687,12 @@ extension MetadataBackfillService {
             UserDefaults.standard.set(true, forKey: isoMoovBeyondWindowsFixKey)
         }
 
-        // Track artist used to have no independent completion marker. A FLAC
-        // row could therefore be considered complete as soon as STREAMINFO
-        // supplied duration, even when its Vorbis comments were beyond the
-        // first 256 KB. Reconcile the queue once and reopen only failed remote
-        // FLAC rows that still have no artist; successful absence is persisted
-        // by artistCheckedIDs after the new bounded inspection.
         let remoteFLACArtistFixKey = "primuse.backfillState.v2026_08_remoteFLACArtist"
         if !UserDefaults.standard.bool(forKey: remoteFLACArtistFixKey) {
-            let missingArtistIDs = Set(library.songs.lazy.filter { song in
+            let retryIDs = stream.matchingSongIDs(among: failedSongIDs.members()) { song in
                 song.fileFormat == .flac
                     && !Self.hasVisibleContent(song.artistName)
-            }.map(\.id))
-            let retryIDs = failedSongIDs.intersection(missingArtistIDs)
+            }
             if !retryIDs.isEmpty {
                 failedSongIDs.subtract(retryIDs)
                 sessionGivenUpIDs.subtract(retryIDs)
@@ -1834,20 +1706,12 @@ extension MetadataBackfillService {
             UserDefaults.standard.set(true, forKey: remoteFLACArtistFixKey)
         }
 
-        // FLAC and ISO-base-media covers used to be inspected only when some
-        // unrelated field (most often duration or artist) was also missing.
-        // Reconcile once so existing duration-complete rows get the same single
-        // embedded-artwork attempt as newly scanned files.
         let embeddedArtworkFixKey = "primuse.backfillState.v2026_08_embeddedArtworkFormats"
         if !UserDefaults.standard.bool(forKey: embeddedArtworkFixKey) {
             markQueueDirty()
             UserDefaults.standard.set(true, forKey: embeddedArtworkFixKey)
         }
 
-        // The bounded reader now understands the tag containers used by the
-        // custom decoder formats. Reopen those remote rows once so an older
-        // title/artwork-complete marker cannot hide newly readable album,
-        // artist, track, lyrics, ReplayGain, or artwork fields.
         let expandedTagFormatsKey = "primuse.backfillState.v2026_08_expandedTagContainers"
         if !UserDefaults.standard.bool(forKey: expandedTagFormatsKey) {
             let formats: Set<AudioFormat> = [
@@ -1857,9 +1721,9 @@ extension MetadataBackfillService {
                 .wav, .aiff, .aif,
             ]
             let sourceIDs = backfillableSourceIDs()
-            let retryIDs = Set(library.songs.lazy.filter {
+            let retryIDs = stream.matchingSongIDs {
                 sourceIDs.contains($0.sourceID) && formats.contains($0.fileFormat)
-            }.map(\.id))
+            }
             if !retryIDs.isEmpty {
                 failedSongIDs.subtract(retryIDs)
                 incompleteSongIDs.subtract(retryIDs)
@@ -1886,15 +1750,11 @@ extension MetadataBackfillService {
             UserDefaults.standard.set(true, forKey: expandedTagFormatsKey)
         }
 
-        // Apple-produced M4A/ALAC files can store the song name only in an
-        // iTunes or QuickTime metadata key that older readers skipped when
-        // `commonKey` was nil. Reopen only untouched, non-CUE rows that still
-        // carry a filename-derived title.
         let formatSpecificTitleKey = "primuse.backfillState.v2026_08_formatSpecificTitles"
         if !UserDefaults.standard.bool(forKey: formatSpecificTitleKey) {
             let sourceIDs = backfillableSourceIDs()
             let formats: Set<AudioFormat> = [.m4a, .alac]
-            let retryIDs = Set(library.songs.lazy.filter { song in
+            let retryIDs = stream.matchingSongIDs { song in
                 sourceIDs.contains(song.sourceID)
                     && formats.contains(song.fileFormat)
                     && MetadataTitleResolutionPolicy.shouldReinspectFileNameFallback(
@@ -1903,7 +1763,7 @@ extension MetadataBackfillService {
                         userEdited: song.userMetadataEditedAt != nil,
                         isCueTrack: song.isCueTrack
                     )
-            }.map(\.id))
+            }
             if !retryIDs.isEmpty {
                 failedSongIDs.subtract(retryIDs)
                 incompleteSongIDs.subtract(retryIDs)
@@ -1925,14 +1785,10 @@ extension MetadataBackfillService {
             UserDefaults.standard.set(true, forKey: formatSpecificTitleKey)
         }
 
-        // Rows whose title tag merely repeats the artist ("王菲 (1)" twice,
-        // written by download tools that rename duplicates) were stored before
-        // the copy counter was recognized. Re-read only untouched rows whose
-        // filename still has an "a - b" pair the policy can check.
         let duplicatedArtistTitleKey = "primuse.backfillState.v2026_09_duplicatedArtistCopyCounter"
         if !UserDefaults.standard.bool(forKey: duplicatedArtistTitleKey) {
             let sourceIDs = backfillableSourceIDs()
-            let retryIDs = Set(library.songs.lazy.filter { song in
+            let retryIDs = stream.matchingSongIDs { song in
                 guard sourceIDs.contains(song.sourceID),
                       song.userMetadataEditedAt == nil, !song.isCueTrack,
                       let artist = song.artistName,
@@ -1941,7 +1797,7 @@ extension MetadataBackfillService {
                 let stem = ((song.filePath as NSString).lastPathComponent as NSString).deletingPathExtension
                 return stem.contains(" - ") || stem.contains(" _ ")
                     || stem.contains(" – ") || stem.contains(" — ")
-            }.map(\.id))
+            }
             if !retryIDs.isEmpty {
                 failedSongIDs.subtract(retryIDs)
                 incompleteSongIDs.subtract(retryIDs)
@@ -1964,13 +1820,6 @@ extension MetadataBackfillService {
             UserDefaults.standard.set(true, forKey: duplicatedArtistTitleKey)
         }
 
-        // 封面落在 head/tail 两个有界窗口之外时(超过 4 MB 上限的 ID3 标签、
-        // 夹在中段的 moov 等), 这首歌以前会被直接记进 artworkGivenUpIDs
-        // 永久跳过。同一张专辑的标签由同一个工具写出、布局一致, 于是整张
-        // 专辑集体没有封面, 而「重新读取标签」走的是同一条有界路径, 救不
-        // 回来。现在本地源会在放弃之前完整读一次文件 —— 清一次旧集合, 让此前
-        // 被永久跳过的歌重新试一遍。远端源后来改成不为封面整首下载: 有界窗口
-        // 没看全的记进 `playbackArtworkIDs`, 等播放缓存里那份整首文件。
         let artworkCompleteReadKey = "primuse.backfillState.v2026_09_artworkCompleteRead"
         if !UserDefaults.standard.bool(forKey: artworkCompleteReadKey) {
             if !artworkGivenUpIDs.isEmpty {
@@ -1982,8 +1831,6 @@ extension MetadataBackfillService {
             UserDefaults.standard.set(true, forKey: artworkCompleteReadKey)
         }
 
-        // 旧队列可能已把「有时长但缺封面」的本地/群晖条目记为完成。
-        // 只重算待办, 保留实际读过却没有封面的记录, 避免整库重复读取。
         let bareSourceArtworkKey = "primuse.backfillState.v2026_10_bareSourceArtwork"
         if !defaults.bool(forKey: bareSourceArtworkKey) {
             markQueueDirty()
@@ -1994,14 +1841,15 @@ extension MetadataBackfillService {
         if !defaults.bool(forKey: waveChunkRepairKey) {
             let remoteFiles = backfillableSourceIDs().subtracting(directFileSourceIDs())
                 .subtracting(containerCodecOnlySourceIDs())
-            let retryIDs = Set(library.songs.lazy.filter { song in
+            let markedCandidates = titleCheckedIDs.members()
+                .union(failedSongIDs.members())
+                .union(artworkGivenUpIDs.members())
+            let retryIDs = stream.matchingSongIDs(among: markedCandidates) { song in
                 song.fileFormat == .wav && remoteFiles.contains(song.sourceID)
                     && !song.isCueTrack && song.userMetadataEditedAt == nil
                     && (!Self.hasVisibleContent(song.artistName) || !Self.hasVisibleContent(song.albumTitle)
                         || Self.needsEmbeddedArtworkBackfill(song))
-                    && (self.titleCheckedIDs.contains(song.id) || self.failedSongIDs.contains(song.id)
-                        || self.artworkGivenUpIDs.contains(song.id))
-            }.map(\.id))
+            }
             if !retryIDs.isEmpty {
                 discardPersistedSongIDs(retryIDs)
                 artworkGivenUpIDs.subtract(retryIDs)
@@ -2013,9 +1861,6 @@ extension MetadataBackfillService {
             defaults.set(true, forKey: waveChunkRepairKey)
         }
 
-        // Older capacity cleanup erased the cover reference as well as its
-        // bytes. Only already-inspected, artwork-only rows move to on-play
-        // recovery; unfinished titles, durations and other tags keep their queue.
         deferInspectedArtworkOnlyRows()
     }
 
@@ -2024,18 +1869,17 @@ extension MetadataBackfillService {
         inspectedArtworkDeferralTask?.cancel()
         inspectedArtworkDeferralTask = nil
         let readable = backfillableSourceIDs().intersection(manuallyReadableSourceIDs())
-        guard !readable.isEmpty, !titleCheckedIDs.isEmpty else { return nil }
-        let songs = library.songs
+        guard !readable.isEmpty, !titleCheckedIDs.isEmpty,
+              let stream = makeCatalogSongStream(extraSourceIDs: readable) else { return nil }
         let store = maintenance
         let peerCovers = peerCoverKeyBySongID
         let workReasons = makeRowWorkReasons()
         inspectedArtworkDeferralTask = Task { [weak self] in
             let scan = Task.detached(priority: .utility) {
                 var ids = Set<String>()
-                Self.forEachWithMaintenance(songs, store: store, where: { song in
-                    readable.contains(song.sourceID) && !song.isCueTrack && !song.isStreamDescriptor
-                        && peerCovers[song.id] == nil
-                }) { song, row in
+                try? stream.forEachSongWithMaintenance(store: store) { song, row in
+                    guard readable.contains(song.sourceID), !song.isCueTrack, !song.isStreamDescriptor,
+                          peerCovers[song.id] == nil else { return true }
                     if row.flags.contains(.titleChecked), workReasons(song, row) == .artwork { ids.insert(song.id) }
                     return true
                 }
@@ -2124,7 +1968,7 @@ extension MetadataBackfillService {
         // 模型上, 这一轮会被当成"没有待办"直接收尾 (并清掉续跑状态)。改为
         // 等发布后重试; 下面 `worker == nil` 的幂等守卫让重复注册无害。模型不在内存里而目录答得了时不等(S7f)。
         guard libraryAnswersForBackfill else {
-            if !library.isUsable { library.onUsable { [weak self] in self?.start() } } else { library.onReady { [weak self] in self?.start() } }
+            if !library.isUsable { library.onUsable { [weak self] in self?.start() } }
             return
         }
         // 账在目录里、还没接上:这时看到的是空账,会把读过的歌全当成没读。接上后再开工。
@@ -2147,7 +1991,7 @@ extension MetadataBackfillService {
             plog("📥 Backfill: skip (tag reading paused by the user)")
             return
         }
-        if library.isReady, !(library.songModelResidencyEnabled && (executionMode == .background || executionMode == .backgroundDuringPlayback)) {
+        if executionMode != .background, executionMode != .backgroundDuringPlayback {
             repairMergedSynchronizedLyricsIfNeeded()
         }
         guard worker == nil else {
@@ -2249,12 +2093,8 @@ extension MetadataBackfillService {
                 }
                 return
             }
-            // 6c: 这一轮补读跑完之前占住歌曲模型:后台跑到一半模型被放掉,下一批就是从空库里挑。
-            // `start()` 只在模型在内存里时起工作线程,这里立刻拿到。
-            let modelHold = await self?.holdSongModelIfLoaded()
             let processedBatch = await self?.runWorker() ?? false
             await MainActor.run { [weak self] in
-                modelHold?.end()
                 guard let self else { return }
                 // A stopped worker parks itself in `drainingWorker`; clear that
                 // handle here so a waiter can tell "still draining" from "done".
@@ -2515,9 +2355,7 @@ extension MetadataBackfillService {
             automaticDeviceLocalSourceID = nil
             setExecutionMode(.standard)
         }
-        let songIDs = Set(library.songs.lazy.filter {
-            $0.sourceID == sourceID
-        }.map(\.id))
+        let songIDs = catalogSongIDsSync(forSource: sourceID)
         sourceIssueSongIDs.subtract(songIDs)
         sessionGivenUpIDs.subtract(songIDs)
         sessionNetworkParkedIDs.subtract(songIDs)
@@ -2550,13 +2388,13 @@ extension MetadataBackfillService {
     }
 
     private func recoverBackfillAfterScan(sourceID: String) async {
+        guard let stream = makeCatalogSongStream(extraSourceIDs: [sourceID]) else { return }
         let reasons = makeRowWorkReasons()
-        let snapshot = library.songs
         let store = maintenance
         let excludedFlags: MetadataBackfillMaintenanceFlags = [.failed, .sourceIssue, .sessionStallParked]
         let worker = Task.detached(priority: .utility) {
             var ids: Set<String> = []
-            Self.forEachWithMaintenance(snapshot, store: store, where: { $0.sourceID == sourceID }) { song, row in
+            try? stream.forEachSongWithMaintenance(scope: .source(sourceID), store: store) { song, row in
                 if row.flags.isDisjoint(with: excludedFlags), !reasons(song, row).isEmpty {
                     ids.insert(song.id)
                 }
@@ -2674,41 +2512,11 @@ extension MetadataBackfillService {
     private func flushPendingDiscardWork() async {
         let sourceIDs = pendingDiscardSourceIDs
         guard !sourceIDs.isEmpty else { return }
-        let songIDs: Set<String>
-        if library.isReady {
-            let songs = library.songs
-            songIDs = await Task.detached(priority: .utility) {
-                Set(songs.lazy.filter { sourceIDs.contains($0.sourceID) }.map(\.id))
-            }.value
-        } else if let fromCatalog = await Self.catalogSongIDs(ofSources: sourceIDs, library: library) {
-            // 歌曲模型不在内存里:这几个源的歌从曲库目录按源取 id(含停用源,同上面的整库表),不装模型。
-            songIDs = fromCatalog
-        } else {
-            // 目录也答不了:装回来再按整库表找(占用 `.userAction`);装不回来就留着,同以前。
-            songIDs = await SongModelArrayRead.read(library) {
-                // crash-pattern: allow legacy-library-api 装回来之后才读,同模型在内存里时的那一支
-                Set(library.songs.lazy.filter { sourceIDs.contains($0.sourceID) }.map(\.id))
-            } ?? []
-        }
+        let songIDs = await Self.catalogSongIDs(ofSources: sourceIDs, library: library) ?? []
         guard !Task.isCancelled else { return }
         pendingDiscardSourceIDs.subtract(sourceIDs)
         discardWorkTask = nil
         await discardPersistedWork(forSourceIDs: sourceIDs, songIDs: songIDs)
-    }
-
-    /// 这些源(含停用的)在曲库目录里的歌曲 id,主线程外读一列;目录读不了时 nil。
-    private static func catalogSongIDs(ofSources sourceIDs: Set<String>, library: MusicLibrary) async -> Set<String>? {
-        guard let host = library.catalogHost, host.revisions.isReadable else { return nil }
-        do {
-            return try await host.reader.read { catalog in
-                try sourceIDs.reduce(into: Set<String>()) { ids, sourceID in
-                    ids.formUnion(try catalog.songIDSet(.source(sourceID)))
-                }
-            }
-        } catch {
-            plog("📥 Backfill: removed-source ids could not be read from the catalog (\(error))")
-            return nil
-        }
     }
 
     private func removeDiscardedIDs(_ removed: Set<String>, from ids: inout MetadataBackfillFlagSet) {
@@ -3292,7 +3100,7 @@ extension MetadataBackfillService {
     }
 
     private func statusDisplayInput(forSource sourceID: String) -> RemainingCountsInput? {
-        guard library.isReady, maintenance.isReady, backfillableSourceIDs().contains(sourceID) else { return nil }
+        guard libraryAnswersForBackfill, maintenance.isReady, backfillableSourceIDs().contains(sourceID) else { return nil }
         var input = makeRemainingCountsInput()
         input.sourceIDs = [sourceID]
         input.displaySourceID = sourceID
@@ -3308,6 +3116,7 @@ extension MetadataBackfillService {
         var sourceIDs: Set<String>
         let bareOnlySourceIDs: Set<String>
         let containerCodecOnlySourceIDs: Set<String>
+        // crash-pattern: allow library-array-property populated only by bounded status-page batch (<= LibraryScale.maxMaterializedRows) or test fixtures; live whole-library counts pass [] and stream catalog
         let songs: [Song]
         let disabledSourceIDs: Set<String>
         /// 逐首的账按块从这里取(`.memory` 下是那几套集合,`.catalog` 下是目录)。
@@ -3315,11 +3124,11 @@ extension MetadataBackfillService {
         let sourceTransientFailureCounts: [String: Int]
         let isWaitingForWiFi: Bool
         /// 有声内容只是缺时长、缺内嵌信息时不进标签检查(`MetadataBackfillItemStatePolicy.isListed`)。
+        // crash-pattern: allow song-id-collection-property bounded spoken-word/podcast episode ID subset maintained by MusicLibrary
         let spokenWordSongIDs: Set<String>
         /// 只为这个源收展示行(状态页);nil 时只算计数与展示行指纹。
         var displaySourceID: String?
-        /// 目录可读、账也在目录里时:歌连同记账行从目录流式读(`forEachSongMaintenance`,叠上在途按 id 改动),
-        /// 不逐首点查;读目录出错就退回 `songs`。
+        /// 目录可读时歌连同记账行从目录流式读(`forEachSongMaintenance`,叠上在途按 id 改动),不逐首点查。
         var catalog: CatalogRemainingCountsSource?
         var requiresCatalog = false
     }
@@ -3334,7 +3143,8 @@ extension MetadataBackfillService {
         let disabledSourceIDs: Set<String>
         let sourceTransientFailureCounts: [String: Int]
         let isWaitingForWiFi: Bool
-        let spokenWordSongIDs: Set<String>
+        let spokenWordCount: Int
+        let spokenWordDigest: UInt64
 
         init(input: RemainingCountsInput, songGeneration: UInt64, maintenanceRevision: UInt64) {
             self.songGeneration = songGeneration
@@ -3345,7 +3155,14 @@ extension MetadataBackfillService {
             self.disabledSourceIDs = input.disabledSourceIDs
             self.sourceTransientFailureCounts = input.sourceTransientFailureCounts
             self.isWaitingForWiFi = input.isWaitingForWiFi
-            self.spokenWordSongIDs = input.spokenWordSongIDs
+            self.spokenWordCount = input.spokenWordSongIDs.count
+            var digest: UInt64 = 0
+            for id in input.spokenWordSongIDs {
+                var fnv: UInt64 = 0xcbf29ce484222325
+                for byte in id.utf8 { fnv = (fnv ^ UInt64(byte)) &* 0x100000001b3 }
+                digest ^= fnv
+            }
+            self.spokenWordDigest = digest
         }
     }
 
@@ -3363,7 +3180,7 @@ extension MetadataBackfillService {
         let deferredTotal: Int
         let statusTotal: Int
         let failedTotal: Int
-        /// 歌曲模型不在内存里时目录读到一半出错:这一份答不了,不落地、不套用(S7f)。
+        /// 目录读到一半出错时这一份答不了,不落地、不套用。
         var catalogUnanswered = false
     }
 
@@ -3372,7 +3189,7 @@ extension MetadataBackfillService {
             sourceIDs: backfillableSourceIDs(),
             bareOnlySourceIDs: bareOnlySourceIDs(),
             containerCodecOnlySourceIDs: containerCodecOnlySourceIDs(),
-            songs: library.isReady ? library.songs : [],
+            songs: [],
             disabledSourceIDs: library.disabledSourceIDs,
             maintenance: maintenance,
             sourceTransientFailureCounts: sourceTransientFailureCounts,
@@ -3380,16 +3197,12 @@ extension MetadataBackfillService {
             spokenWordSongIDs: library.spokenWordSongIDs,
             displaySourceID: nil,
             catalog: catalogRemainingCountsSource(),
-            requiresCatalog: !library.isReady
+            requiresCatalog: true
         )
     }
 
     private func refreshRemainingCounts(force: Bool = false) {
-        // Stage 2b: 库还在准备时整库是空的, 这一轮会把"0 条待办"对账并把
-        // `needsRefresh: false` 写进 backfill-queue-state.json —— 之后没有任何
-        // 人会把队列重新标脏(后台唤醒的进程里根本没有 SwiftUI 场景)。保持脏
-        // 状态原样返回, 发布之后的任意一次对账都会重算。账在目录里、还没接上时同理。
-        guard library.isReady, maintenance.isReady else { return }
+        guard libraryAnswersForBackfill, maintenance.isReady else { return }
         let now = Date()
         guard force
                 || now.timeIntervalSince(lastRemainingCountRefreshAt)
@@ -3399,39 +3212,47 @@ extension MetadataBackfillService {
         let input = makeRemainingCountsInput()
         let state = RemainingCountsState(
             input: input,
-            songGeneration: library.songMutationGenerationForMaintenance,
+            songGeneration: libraryRowsGeneration,
             maintenanceRevision: maintenance.revision
         )
-        if let cached = completedRemainingCounts, cached.0 == state {
+        if let cached = completedRemainingCounts, cached.0 == state, !cached.1.catalogUnanswered {
             applyRemainingCounts(cached.1)
             return
         }
         remainingCountsComputationCount += 1
         mainActorRemainingCountsComputationCount += 1
         let result = Self.computeRemainingCounts(input)
+        guard !result.catalogUnanswered else {
+            lastRemainingCountRefreshAt = .distantPast
+            return
+        }
         completedRemainingCounts = (state, result)
         applyRemainingCounts(result)
     }
 
-    /// 整库才看得见同一目录里的兄弟文件, 所以「存着的专辑艺术家其实定不了
-    /// 案」只能折一遍全库得出。放在后台执行器上算, 主 actor 只收结果。
-    /// 按 (源, 专辑名) 分组流式判定,不再先建整库的判定输入数组(与整库一次判定结果相同)。
+    /// 按 (源, 专辑名) 分组从目录流式判定未确认的专辑艺术家,不再建整库数组也不占用歌曲模型。
     private func refreshAlbumArtistVerdictOffMain() async {
-        guard maintenance.isReady, library.isReady,
-              !(library.songModelResidencyEnabled && (executionMode == .background || executionMode == .backgroundDuringPlayback)) else { return }
-        let generation = library.songMutationGenerationForMaintenance
+        guard maintenance.isReady,
+              executionMode != .background, executionMode != .backgroundDuringPlayback,
+              let stream = makeCatalogSongStream() else { return }
+        let generation = libraryRowsGeneration
         let now = Date()
         guard albumArtistVerdictSongGeneration != generation else { return }
         guard albumArtistVerdictSongGeneration == nil || now.timeIntervalSince(albumArtistVerdictComputedAt) >= Self.albumArtistVerdictInterval else { return }
-        let hold = await library.holdSongModel(.backfill)
-        defer { hold.end() }
-        guard library.isReady else { return }
-        let (songs, folders, store) = (library.songs, library.albumArtistFolders, maintenance)
-        let verdict = await Task.detached(priority: .utility) { () -> Set<String> in
+        let (folders, store) = (library.albumArtistFolders, maintenance)
+        let verdict = await Task.detached(priority: .utility) { () -> Set<String>? in
+            var streamFailed = false
             let unconfirmed = AlbumArtistInferencePolicy.unconfirmedAlbumArtistTrackIDs { body in
-                for song in songs { body(MusicLibrary.albumArtistInferenceTrack(song, folders: folders)) }
+                do {
+                    try stream.forEachSong { song in
+                        body(MusicLibrary.albumArtistInferenceTrack(song, folders: folders))
+                        return true
+                    }
+                } catch {
+                    streamFailed = true
+                }
             }
-            // 已经为这条判定重读过的不再算(`albumArtistRecheckedIDs`)。
+            guard !streamFailed else { return nil }
             let ordered = Array(unconfirmed)
             var result = Set<String>()
             for start in stride(from: 0, to: ordered.count, by: Self.maintenanceChunkSize) {
@@ -3442,6 +3263,7 @@ extension MetadataBackfillService {
             }
             return result
         }.value
+        guard let verdict else { return }
         if albumArtistUnconfirmedIDs.members() != verdict {
             albumArtistUnconfirmedIDs.replace(with: verdict)
         }
@@ -3449,13 +3271,11 @@ extension MetadataBackfillService {
         albumArtistVerdictComputedAt = now
     }
 
-    /// 返回这一轮的数字落没落地(被顶替、输入变了、曲库不在内存里时没落地),以及数出来的快照里还剩几首。
+    /// 返回这一轮的数字落没落地(被顶替、输入变了、目录暂不可读时没落地),以及数出来的快照里还剩几首。
     @discardableResult
     private func refreshRemainingCountsOffMain(force: Bool = false) async -> RemainingCountLanding {
-        // 同 `refreshRemainingCounts`: 准备中的库不参与对账, 也不落盘。
         guard libraryAnswersForBackfill, maintenance.isReady else { return .notCounted }
         await refreshAlbumArtistVerdictOffMain()
-        // 上面等过一回:曲库这期间不在内存里了的话,下面读到的是空的歌曲表,算出来就是「什么都不剩」(目录答得了时照常数)。
         guard libraryAnswersForBackfill else { return .notCounted }
         let now = Date()
         guard force
@@ -3473,7 +3293,7 @@ extension MetadataBackfillService {
             maintenanceRevision: maintenance.revision
         )
         let computation: RemainingCountsComputation
-        if let cached = completedRemainingCounts, cached.0 == state, library.isReady || !cached.1.catalogUnanswered {
+        if let cached = completedRemainingCounts, cached.0 == state, !cached.1.catalogUnanswered {
             computation = cached.1
         } else {
             let task: Task<RemainingCountsComputation, Never>
@@ -3488,8 +3308,7 @@ extension MetadataBackfillService {
             if pendingRemainingCounts?.0 == state { pendingRemainingCounts = nil }
             completedRemainingCounts = (state, computation)
         }
-        // 算的时候又等过一回:曲库不在内存里了(目录也答不了)就不落地、不落盘,节流也退回去,装好后重新对账。
-        guard libraryAnswersForBackfill, library.isReady || !computation.catalogUnanswered else {
+        guard libraryAnswersForBackfill, !computation.catalogUnanswered else {
             lastRemainingCountRefreshAt = .distantPast
             return .notCounted
         }
@@ -3849,25 +3668,14 @@ extension MetadataBackfillService {
         forSource sourceID: String? = nil,
         startImmediately: Bool = true
     ) -> Int {
-        // 歌曲模型不在内存里(放掉了,或这次启动没装):逐首要看的歌曲表是空的,在这里找不到要重开的。有被拦下的账时
-        // 先占用模型(`.userAction`)装回来再照常做(要知道重开了几首的,用 `retryFailedLoadingTheModelIfNeeded`);
-        // 一条都没有就什么也不做,同模型在内存里时。
-        guard library.isReady else {
-            if hasBlockedInspectionRows {
-                Task { @MainActor [weak self] in
-                    _ = await self?.retryFailedLoadingTheModelIfNeeded(forSource: sourceID, startImmediately: startImmediately)
-                }
-            }
-            return 0
-        }
+        guard hasBlockedInspectionRows,
+              let stream = makeCatalogSongStream(extraSourceIDs: sourceID.map { [$0] } ?? []) else { return 0 }
         let reasons = makeRowWorkReasons()
         let sourceRetryCounts = sourceTransientFailureCounts
         var retryIDs = Set<String>()
         var sourceIDs = Set<String>()
-        // 逐首的账按块取(账在目录里时不逐首点查、不挤掉行缓存)。
-        Self.forEachWithMaintenance(library.songs, store: maintenance, where: { song in
-            sourceID == nil || song.sourceID == sourceID
-        }) { song, row in
+        let scope: LibrarySongScope = sourceID.map { .source($0) } ?? .everything
+        try? stream.forEachSongWithMaintenance(scope: scope, store: maintenance) { song, row in
             if MetadataBackfillRetrySelectionPolicy.shouldReopen(
                 needsInspection: !reasons(song, row).isEmpty,
                 hasConfirmedFailure: row.flags.contains(.failed),
@@ -3887,10 +3695,6 @@ extension MetadataBackfillService {
         guard !retryIDs.isEmpty else { return 0 }
         lastProcessedSnapshotIDs.subtract(retryIDs)
         displayArtworkAttemptedIDs.subtract(retryIDs)
-        // An explicit retry reopens the affected rows as ordinary pending
-        // inspection. Keeping every source-parked row in the deferred set would
-        // recreate the misleading "hundreds of retries" count after one
-        // connector failure. 失败、暂停、待重试、封面放弃、各项「读过了」、诊断与重试次数一笔清掉。
         maintenance.update(retryIDs, .init(
             clearFlags: [
                 .failed, .incomplete, .sourceIssue, .sessionGivenUp, .sessionNetworkParked, .sessionStallParked,
@@ -3912,7 +3716,6 @@ extension MetadataBackfillService {
         saveInspectionState()
         saveRetryCounts()
         plog("📥 Backfill: retryFailed reopened \(retryIDs.count) blocked inspections")
-        // 6c: 不在主线程上对账:标脏,接着的 `start()` 在后台执行器上重数(单源的用户读取照旧当场数,见那里)。
         markQueueDirty()
         if startImmediately {
             if let sourceID {
@@ -3924,14 +3727,9 @@ extension MetadataBackfillService {
         return retryIDs.count
     }
 
-    /// 同 `retryFailed`,歌曲模型不在内存里而有被拦下的账时先装回来(占用 `.userAction`,做完放手),返回重开了几首。
-    /// 装不回来(超过 `SongModelArrayRead.defaultTimeout`)时 0,什么也没动。
+    /// 异步重开被阻塞的检查项,直接走曲库目录流式筛选,不再触发任何整库装载或模型占用。
     func retryFailedLoadingTheModelIfNeeded(forSource sourceID: String? = nil, startImmediately: Bool = true) async -> Int {
-        if library.isReady { return retryFailed(forSource: sourceID, startImmediately: startImmediately) }
-        guard hasBlockedInspectionRows else { return 0 }
-        return await SongModelArrayRead.holding(library) {
-            self.retryFailed(forSource: sourceID, startImmediately: startImmediately)
-        } ?? 0
+        retryFailed(forSource: sourceID, startImmediately: startImmediately)
     }
 
     /// 有没有显式重试可能重开的账(确认失败、源出错、本次会话放弃、等着自动重试的)。不读歌曲表:只问账本。
@@ -3943,21 +3741,19 @@ extension MetadataBackfillService {
 
     func retry(songID: String) {
         guard reopenInspection(for: songID) else { return }
-        // 6c: 不在主线程上对账:标脏,`start()` 在后台执行器上重数。
         markQueueDirty()
         start()
     }
 
     /// Builds 1.9.8 through 1.10.1 cached every embedded SYLT document as one
     /// word-timed line, and automatic writers never replace word-level lyrics
-    /// with line-level ones. Re-read just those songs once, the same way the
-    /// "re-read tags" action does. A source that cannot be reached right now
-    /// gets another try on a later launch (three at most).
+    /// with line-level ones. Re-read just those songs once via LibraryCatalog.
     private func repairMergedSynchronizedLyricsIfNeeded() {
         let defaults = UserDefaults.standard
         guard !didAttemptMergedLyricsRepair,
               mergedLyricsRepairTask == nil,
-              !defaults.bool(forKey: Self.mergedLyricsRepairDoneKey) else { return }
+              !defaults.bool(forKey: Self.mergedLyricsRepairDoneKey),
+              let stream = makeCatalogSongStream() else { return }
         didAttemptMergedLyricsRepair = true
         let attempts = defaults.integer(forKey: Self.mergedLyricsRepairAttemptsKey)
         guard attempts < 3 else { return }
@@ -3965,19 +3761,25 @@ extension MetadataBackfillService {
 
         let readableSourceIDs = manuallyReadableSourceIDs()
         let disabledSourceIDs = library.disabledSourceIDs
-        let candidateIDs = library.songs.compactMap { song -> String? in
-            guard MergedSynchronizedLyricsRepairPolicy.canCarrySYLT(song.fileFormat),
-                  !song.isCueTrack,
-                  !song.isStreamDescriptor,
-                  readableSourceIDs.contains(song.sourceID),
-                  !disabledSourceIDs.contains(song.sourceID) else { return nil }
-            return song.id
-        }
-        guard !candidateIDs.isEmpty else {
-            defaults.set(true, forKey: Self.mergedLyricsRepairDoneKey)
-            return
-        }
         mergedLyricsRepairTask = Task(priority: .utility) { [weak self] in
+            let candidateIDs = await Task.detached(priority: .utility) { () -> [String] in
+                var ids: [String] = []
+                try? stream.forEachSong { song in
+                    guard MergedSynchronizedLyricsRepairPolicy.canCarrySYLT(song.fileFormat),
+                          !song.isCueTrack,
+                          !song.isStreamDescriptor,
+                          readableSourceIDs.contains(song.sourceID),
+                          !disabledSourceIDs.contains(song.sourceID) else { return true }
+                    ids.append(song.id)
+                    return true
+                }
+                return ids
+            }.value
+            guard !candidateIDs.isEmpty else {
+                UserDefaults.standard.set(true, forKey: Self.mergedLyricsRepairDoneKey)
+                self?.mergedLyricsRepairTask = nil
+                return
+            }
             var mergedIDs: [String] = []
             for songID in candidateIDs {
                 guard !Task.isCancelled else { return }
@@ -3988,8 +3790,6 @@ extension MetadataBackfillService {
             }
             var repaired = 0
             var unresolved = 0
-            let repairHold: MusicLibrary.SongModelHold? = mergedIDs.isEmpty ? nil : await self?.library.holdSongModel(.backfill)
-            defer { Task { @MainActor in repairHold?.end() } }
             for songID in mergedIDs {
                 guard !Task.isCancelled, let self else { return }
                 if case .completed(_) = await self.rereadTags(songID: songID) {
@@ -5300,26 +5100,9 @@ extension MetadataBackfillService {
         return processedSongCount > 0
     }
 
-    /// 整源熔断时要暂停的歌:这个源里还要读、没有失败也没有文件问题的。顺带回答它们是不是早就都暂停了。
-    /// 账在内存里时照旧当场算;在目录里时按块取账,放到主线程外算(整源几十万首逐首点查会卡住界面)。
+    /// 整源熔断时要暂停的歌:从目录按源流式统计该源里仍待补读、没有确认失败也没有文件问题的行。
     private func unresolvedSongIDs(inSource sourceID: String) async -> (ids: Set<String>, allParked: Bool) {
-        if !library.isReady, let fromCatalog = await unresolvedSongIDsFromCatalog(inSource: sourceID) { return fromCatalog }
-        let reasons = makeRowWorkReasons()
-        let (songs, store) = (library.songs, maintenance)
-        let compute: @Sendable () -> (ids: Set<String>, allParked: Bool) = {
-            var ids = Set<String>()
-            var allParked = true
-            Self.forEachWithMaintenance(songs, store: store, where: { $0.sourceID == sourceID }) { song, row in
-                guard !row.flags.contains(.failed), !row.flags.contains(.sourceIssue),
-                      !reasons(song, row).isEmpty else { return true }
-                ids.insert(song.id)
-                if !row.flags.contains(.sessionNetworkParked) { allParked = false }
-                return true
-            }
-            return (ids, allParked)
-        }
-        guard store.usesCatalog else { return compute() }
-        return await Task.detached(priority: .utility) { compute() }.value
+        await unresolvedSongIDsFromCatalog(inSource: sourceID) ?? (ids: [], allParked: true)
     }
 
     /// 一批里已归到有声/播客的条目数,只用于日志。
@@ -5581,7 +5364,7 @@ extension MetadataBackfillService {
         let limits = executionLimits
         let now = Date()
         let pendingCount = pendingPublishCount
-        let librarySongCount = library.isReady ? library.songs.count : publishSpacingSongCount()
+        let librarySongCount = publishSpacingSongCount()
         let spacing = LibraryPublishTimingPolicy.minimumBackfillPublishSpacing(
             librarySongCount: librarySongCount
         )
@@ -5803,9 +5586,7 @@ extension MetadataBackfillService {
     /// Once only connector/File Provider work remains, the next request asks
     /// BGTaskScheduler for network connectivity.
     var backgroundWakeRequiresNetworkConnectivity: Bool {
-        // Stage 2b: 准备中的库走遍的是空模型。改用只读缓存的那个变体 —— 它对
-        // "队列还脏着"给的是保守答案(需要网络), 不会把空对账固化下来。
-        guard library.isReady else {
+        guard libraryAnswersForBackfill else {
             return backgroundWakeRequiresNetworkConnectivityFromCachedCounts
         }
         if queueNeedsRefresh
@@ -7874,6 +7655,7 @@ extension MetadataBackfillService {
     /// `pickNextBatch` 的完整输入。全部是值语义快照 (Song 本身 Sendable),
     /// 所以同一段筛选既能在主 actor 上跑, 也能丢进 detached task。
     struct BatchSelectionInput: Sendable {
+        // crash-pattern: allow library-array-property populated only by small unit-test fixtures; live selection passes [] and streams LibraryCatalog
         let songs: [Song]
         let limit: Int
         let scopedSourceID: String?
@@ -7882,9 +7664,13 @@ extension MetadataBackfillService {
         let bareOnlySourceIDs: Set<String>
         var containerCodecOnlySourceIDs: Set<String> = []
         let disabledSourceIDs: Set<String>
+        // crash-pattern: allow song-id-collection-property bounded by active manual tag reread chunk (userTagRereadChunkSize = 48)
         let manuallyReadingSongIDs: Set<String>
+        // crash-pattern: allow song-id-collection-property bounded by coalesced worker flush batch (flushBatchSize / snapshotLimit)
         let pendingFlushSongIDs: Set<String>
+        // crash-pattern: allow song-id-collection-property populated only in direct unit-test inputs; live selection passes [] and reads MaintenanceStore
         let failedSongIDs: Set<String>
+        // crash-pattern: allow song-id-collection-property populated only in direct unit-test inputs; live selection passes [] and reads MaintenanceStore
         let sourceIssueSongIDs: Set<String>
         let sessionGivenUpIDs: Set<String>
         let transientFailureCounts: [String: Int]
@@ -7894,9 +7680,11 @@ extension MetadataBackfillService {
         let albumArtistCheckedIDs: Set<String>
         let albumArtistUnconfirmedIDs: Set<String>
         let artistCheckedIDs: Set<String>
+        // crash-pattern: allow song-id-collection-property populated only in direct unit-test inputs; live selection passes [] and reads MaintenanceStore
         let incompleteSongIDs: Set<String>
         /// 曲库已经归到有声/播客的条目。读标签之前就知道的(m4b、「有声」目录、手动标的)
         /// 排在音乐后面读,见 `selectBatch`。
+        // crash-pattern: allow song-id-collection-property bounded spoken-word/podcast episode ID subset maintained by MusicLibrary
         var spokenWordSongIDs: Set<String> = []
         /// 给了就从这里按块取逐首的账,上面那几套 id 集合不用(服务自己选批时);
         /// nil 时照旧查那几套集合(测试直接拼输入)。
@@ -7944,7 +7732,7 @@ extension MetadataBackfillService {
             scopedSourceID = nil
         }
         return BatchSelectionInput(
-            songs: library.isReady ? library.songs : [],
+            songs: [],
             limit: limit,
             scopedSourceID: scopedSourceID,
             allowedSourceIDs: allowedSourceIDs,
@@ -8453,12 +8241,6 @@ extension MetadataBackfillService {
     /// 只在账还没迁进目录时(`.memory`)装;迁移后这些文件已经删了。
     private func loadPersistedIDSetCatalogs() {
         var internPool: [String: String] = [:]
-        if library.isReady {
-            internPool.reserveCapacity(library.songs.count)
-            for song in library.songs where song.id.utf8.count > 15 {
-                internPool[song.id] = song.id
-            }
-        }
         func loadSet(from url: URL) -> Set<String>? {
             autoreleasepool {
                 guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
@@ -8854,8 +8636,8 @@ extension MetadataBackfillService {
     /// 别的设备的结果刚到,或者一次扫描刚结束:资料库里还没读过文件的行,文件没变的
     /// 就直接用上别的设备读好的标签。整批一次发布。
     func adoptPeerScanSeeds(lookups: [String: PeerScanSeedLookup]) async {
-        guard !lookups.isEmpty else { return }
-        let songs = library.songs
+        guard !lookups.isEmpty,
+              let stream = makeCatalogSongStream(extraSourceIDs: Set(lookups.keys)) else { return }
         let store = maintenance
         let busy = pendingFlushSongIDs
             .union(activeReadSongIDs)
@@ -8864,9 +8646,8 @@ extension MetadataBackfillService {
         let bareOnly = bareOnlySourceIDs()
         let prepared: [(song: Song, adoption: PeerScanSeedAdoption)] = await Task.detached(priority: .utility) {
             var result: [(song: Song, adoption: PeerScanSeedAdoption)] = []
-            Self.forEachWithMaintenance(songs, store: store, where: { song in
-                lookups[song.sourceID] != nil && !busy.contains(song.id) && song.cueSheetPath == nil
-            }) { song, row in
+            try? stream.forEachSongWithMaintenance(store: store) { song, row in
+                guard lookups[song.sourceID] != nil, !busy.contains(song.id), song.cueSheetPath == nil else { return true }
                 guard let lookup = lookups[song.sourceID],
                       Self.peerSeedCanReplace(song, titleChecked: row.flags.contains(.titleChecked)),
                       let seed = lookup.seed(for: song.id),
@@ -9230,15 +9011,13 @@ extension MetadataBackfillService {
     #endif
 
     fileprivate func applyCachedRemainingCountsIfCurrent(now: Date = Date()) -> Bool {
-        // 歌曲模型不在内存里(放掉了,或这次启动没装):输入里的歌曲表是空的,拿它比不出「此刻」,也不读它;
-        // 队列状态原样留着(同 `refreshRemainingCounts` 的守卫),模型回来之后的对账再算。
         guard libraryAnswersForBackfill else { return false }
         let state = RemainingCountsState(
             input: makeRemainingCountsInput(),
             songGeneration: libraryRowsGeneration,
             maintenanceRevision: maintenance.revision
         )
-        guard let cached = completedRemainingCounts, cached.0 == state, library.isReady || !cached.1.catalogUnanswered else { return false }
+        guard let cached = completedRemainingCounts, cached.0 == state, !cached.1.catalogUnanswered else { return false }
         lastRemainingCountRefreshAt = now
         remainingCountComputationGeneration &+= 1
         applyRemainingCounts(cached.1)

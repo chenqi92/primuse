@@ -8,7 +8,7 @@ import AppKit
 /// 单独删掉会被马上重新下载, 所以连那些歌单的开关一起关掉。
 struct OfflineDownloadRemovalRequest: Identifiable {
     let id = UUID()
-    let songs: [Song]
+    let songs: [Song] // crash-pattern: allow library-array-property bounded offline-downloaded songs selected for removal
     let byteCount: Int64
     /// 要一并关掉「始终保持离线」的歌单。
     let playlistIDs: Set<String>
@@ -448,18 +448,8 @@ struct OfflineDownloadsView: View {
     }
 
     private func reload() async {
-        let loaded: [SourceManager.OfflineDownloadItem]
-        // 目录可读时从目录流式读、只留下载过的歌;否则照旧把整库(或这个源的)数组交过去。
-        if let fromCatalog = await sourceManager.catalogOfflineDownloadItems(sourceID: sourceID) {
-            loaded = fromCatalog
-        } else {
-            // 目录给不了时整库数组可能是空的(模型不在内存里):先装回来;装不回来不刷新,留着上一份(U10)。
-            guard let songs = await SongModelArrayRead.read(library, {
-                sourceID.map { id in library.songs.filter { $0.sourceID == id } } ?? library.songs
-            }) else { return }
-            loaded = await sourceManager.offlineDownloadItems(in: songs)
-        }
-        guard !Task.isCancelled else { return }
+        guard let loaded = await sourceManager.catalogOfflineDownloadItems(sourceID: sourceID),
+              !Task.isCancelled else { return }
         items = loaded
         selection.formIntersection(Set(loaded.map(\.id)))
         hasLoaded = true

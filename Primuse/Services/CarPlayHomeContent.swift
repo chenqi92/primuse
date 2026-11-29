@@ -441,9 +441,9 @@ enum CarPlayHomeContent {
         let library = AppServices.shared.musicLibrary
         switch target {
         case .song(_, let queue): return queue.compactMap { library.unobservedVisibleSong(id: $0) }
-        case .playlist(let id, _): return library.songs(forPlaylist: id)
+        case .playlist(let id, _): return library.playlistSongs(id)
         case .album(let id, _):
-            return library.songs(forAlbum: id)
+            return library.albumSongs(id)
         case .folder(let id, _): return CarPlayFolderLibrary.shared.songs(in: id)
         case .nowPlaying: return AppServices.shared.playerService.currentSong.map { [$0] } ?? []
         case .radio, .listeningIntent, .unavailable: return []

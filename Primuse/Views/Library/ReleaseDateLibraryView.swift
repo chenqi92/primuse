@@ -19,7 +19,7 @@ struct ReleaseDateLibraryView: View {
     #endif
 
     var body: some View {
-        let albums = library.visibleAlbums
+        let albums = library.catalogAlbums()
         let shown = layout ?? ReleaseDateLayoutCache.shared.cachedLayout(for: albums)
         Group {
             if albums.isEmpty {
@@ -215,7 +215,7 @@ struct ReleaseDateLibraryView: View {
         LibraryCollectionMenuItems(
             isLiked: favorites.isLiked(album),
             toggleLike: { favorites.toggle(album) },
-            songs: { library.songs(forAlbum: album.id) },
+            songs: { library.albumSongs(album.id) },
             player: player,
             donation: .album(id: album.id)
         )

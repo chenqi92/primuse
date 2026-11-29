@@ -495,20 +495,9 @@ private struct SourceOverviewMetrics: View {
             )
         }
         .task(id: source.songCount) {
-            // 模型不在内存里:从曲库目录数(U10);目录答不了时留着上一份(没有就是「—」),不拿空数组数成 0。
-            guard library.isReady else {
-                if let fromCatalog = await SourcePageCatalog.albumAndArtistCounts(sourceID: source.id, library: library) {
-                    counts = fromCatalog
-                }
-                return
+            if let fromCatalog = await SourcePageCatalog.albumAndArtistCounts(sourceID: source.id, library: library) {
+                counts = fromCatalog
             }
-            let songs = library.visibleSongs(forSourceID: source.id)
-            counts = await Task.detached(priority: .utility) {
-                (
-                    albums: Set(songs.compactMap(\.albumID)).count,
-                    artists: Set(songs.compactMap(\.artistID)).count
-                )
-            }.value
         }
     }
 }

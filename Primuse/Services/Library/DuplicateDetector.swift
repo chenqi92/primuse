@@ -106,6 +106,7 @@ struct DuplicateGroup: Identifiable, Sendable {
     let duration: TimeInterval
     let bestSong: Song
     /// 按质量评分降序排列, 第一个是推荐保留的。
+    // crash-pattern: allow library-array-property copies sharing one normalized title+artist+duration duplicate bucket
     let songs: [Song]
 
     var redundantSongs: [Song] { Array(songs.dropFirst()) }

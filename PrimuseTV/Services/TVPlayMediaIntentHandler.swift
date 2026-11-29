@@ -38,10 +38,7 @@ enum TVSiriAuthorizationRuntime {
     }
 }
 
-final class TVPlayMediaIntentHandler: NSObject,
-    INPlayMediaIntentHandling,
-    INSearchForMediaIntentHandling,
-    @unchecked Sendable {
+final class TVPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling, INSearchForMediaIntentHandling, @unchecked Sendable {
     private let store: TVStore
 
     @MainActor
@@ -308,7 +305,7 @@ final class TVPlayMediaIntentHandler: NSObject,
                     songs: musicCandidates,
                     radioItems: radioItems(),
                     bookItems: bookItems,
-                    spokenWordSongs: await SiriLibrarySongs.candidates(for: query, in: .spokenWord, library: store.library)
+                    spokenWordCandidates: await SiriLibrarySongs.candidates(for: query, in: .spokenWord, library: store.library)
                 ) {
                 case .radio(let station)?:
                     completeRadioResolution(station, completion: completion)
@@ -332,10 +329,10 @@ final class TVPlayMediaIntentHandler: NSObject,
                 songResult = SiriMediaSearchResolver.resolvePreferringMusic(
                     query: query,
                     // 什么都没点名的「播放音乐」是替人挑歌,不挑不喜欢的歌(#193)。
-                    musicSongs: query.hasSearchTerm
+                    musicCandidates: query.hasSearchTerm
                         ? await SiriLibrarySongs.candidates(for: query, in: .music, library: store.library)
-                        : store.library.musicSongsExcludingDisliked,
-                    spokenWordSongs: await SiriLibrarySongs.candidates(for: query, in: .spokenWord, library: store.library)
+                        : Self.playableMusicCandidatesExcludingDisliked(in: store.library),
+                    spokenWordCandidates: await SiriLibrarySongs.candidates(for: query, in: .spokenWord, library: store.library)
                 )
             } else {
                 songResult = Self.resolveSongs(
@@ -556,7 +553,7 @@ final class TVPlayMediaIntentHandler: NSObject,
             ), let playlist = store.library.playlists.first(where: { $0.id == resolved.selected.id }) else {
                 return nil
             }
-            let songs = store.library.songs(forPlaylist: playlist.id).filteredPlayable()
+            let songs = store.library.playlistSongs(playlist.id).filteredPlayable()
             guard !songs.isEmpty else { return nil }
             return .songs(songs, shuffled: intent.playShuffled == true)
         }
@@ -613,17 +610,11 @@ final class TVPlayMediaIntentHandler: NSObject,
                 }.first
                 if namespace == "playlist",
                    let resolved = SiriNamedMediaResolver.resolve(
-                       query: query.mediaName,
-                       selectedItemIDs: group,
-                       namespace: "playlist",
-                       items: playlistItems()
-                   ), let playlist = store.library.playlists.first(where: {
-                       $0.id == resolved.selected.id
-                   }) {
-                    let songs = store.library.songs(forPlaylist: playlist.id).filteredPlayable()
-                    if !songs.isEmpty {
-                        return .songs(songs, shuffled: intent.playShuffled == true)
-                    }
+                       query: query.mediaName, selectedItemIDs: group,
+                       namespace: "playlist", items: playlistItems()
+                   ), let playlist = store.library.playlists.first(where: { $0.id == resolved.selected.id }) {
+                    let songs = store.library.playlistSongs(playlist.id).filteredPlayable()
+                    if !songs.isEmpty { return .songs(songs, shuffled: intent.playShuffled == true) }
                 }
                 if namespace == "radio" || namespace == "station",
                    let resolved = SiriNamedMediaResolver.resolve(
@@ -676,7 +667,7 @@ final class TVPlayMediaIntentHandler: NSObject,
                     songs: musicCandidates,
                     radioItems: radioItems(),
                     bookItems: SiriListeningCatalog.namedItems(books: books),
-                    spokenWordSongs: await SiriLibrarySongs.candidates(for: query, in: .spokenWord, library: store.library)
+                    spokenWordCandidates: await SiriLibrarySongs.candidates(for: query, in: .spokenWord, library: store.library)
                 ) {
                 case .radio(let station)?:
                     return SiriRadioStationCatalog.preferredStation(for: station, in: radioStations())
@@ -710,10 +701,10 @@ final class TVPlayMediaIntentHandler: NSObject,
             found = SiriMediaSearchResolver.resolvePreferringMusic(
                 query: query,
                 // 什么都没点名的「播放音乐」是替人挑歌,不挑不喜欢的歌(#193)。
-                musicSongs: query.hasSearchTerm
+                musicCandidates: query.hasSearchTerm
                     ? await SiriLibrarySongs.candidates(for: query, in: .music, library: store.library)
-                    : store.library.musicSongsExcludingDisliked,
-                spokenWordSongs: await SiriLibrarySongs.candidates(for: query, in: .spokenWord, library: store.library)
+                    : Self.playableMusicCandidatesExcludingDisliked(in: store.library),
+                spokenWordCandidates: await SiriLibrarySongs.candidates(for: query, in: .spokenWord, library: store.library)
             )
         } else {
             found = Self.resolveSongs(
@@ -774,8 +765,15 @@ final class TVPlayMediaIntentHandler: NSObject,
     }
 
     @MainActor
+    private static func playableMusicCandidatesExcludingDisliked(in library: MusicLibrary) -> [Song] {
+        let disliked = library.dislikedSongIDs
+        return library.catalogScopedSongs(LibrarySongScope(kinds: [.music], playableOnly: true))
+            .filter { !disliked.contains($0.id) }
+    }
+
+    @MainActor
     private func spokenWordBooks() -> [SpokenWordBook] {
-        TVSpokenWordBooks.books(songs: store.library.spokenWordSongs, store: .shared)
+        TVSpokenWordBooks.books(songs: store.library.catalogSpokenWordSongs(), store: .shared)
     }
 
     /// No title: the book last listened to. A title or a book chosen during
@@ -859,7 +857,7 @@ final class TVPlayMediaIntentHandler: NSObject,
     private func podcastShows(limit: Int = .max) -> [SiriPodcastShow] {
         let library = store.library
         return SiriPodcastShow.catalog(
-            subscriptions: PodcastStore.shared.shows, libraryEpisodes: library.localPodcastSongs,
+            subscriptions: PodcastStore.shared.shows, libraryEpisodes: library.catalogLocalPodcastSongs(),
             libraryShowCount: library.localPodcastShowCount, limit: limit
         ) { id in
             guard let showID = library.localPodcastShowID(forSongID: id),
@@ -870,7 +868,9 @@ final class TVPlayMediaIntentHandler: NSObject,
 
     @MainActor
     private func libraryPodcastTarget(showID: String, from episodeID: String? = nil) -> TVIntentTarget? {
-        let songs = store.library.localPodcastSongs.filter { $0.isPlayable && store.library.localPodcastBookIDs[$0.id] == showID }
+        let songs = store.library.catalogLocalPodcastSongs().filter {
+            $0.isPlayable && store.library.localPodcastShowID(forSongID: $0.id) == showID
+        }
         let books = TVSpokenWordBooks.books(songs: songs, store: .shared)
         guard let book = books.first(where: { $0.id == showID }) ?? books.first else { return nil }
         let settings = LocalPodcastShowSettingsStore.shared.settings(for: showID)

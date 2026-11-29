@@ -147,36 +147,35 @@ final class PhoneRelayServer: @unchecked Sendable {
             // 只服务库里存在的 (source, path),取文件大小与 connector(均在 MainActor)。
             // 曲库目录可读时按 (源, 路径) 索引查这一首(同一文件的 CUE 分轨取库内顺序第一首),
             // 不再在主线程上整库过一遍。
-            let catalogReader: LibraryCatalogReader? = await MainActor.run {
+            let catalogReader: LibraryCatalogReader?
+            if let readable = await MainActor.run(body: { () -> LibraryCatalogReader? in
                 guard let host = self.library?.catalogHost, host.revisions.isReadable else { return nil }
                 return host.reader
+            }) {
+                catalogReader = readable
+            } else {
+                let lib = await MainActor.run { self.library }
+                catalogReader = await lib?.catalogReaderCaughtUp()
             }
             let catalogFileSize: Int64?
             if let catalogReader {
                 do {
                     catalogFileSize = try await catalogReader.songs(sourceID: sourceID, filePath: path).first?.fileSize ?? -1
                 } catch {
-                    plog("📚 relay catalog path lookup failed, using memory: \(error)")
+                    plog("📚 relay catalog path lookup failed: \(error)")
                     catalogFileSize = nil
                 }
             } else {
                 catalogFileSize = nil
             }
-            // 目录答不了、歌曲模型也不在内存里(6c):这时说不出库里有没有这一首,答 503 让对方稍后再取,
-            // 不答 404(「没有这首」)。
-            if catalogFileSize == nil, await MainActor.run(body: { self.library?.isReady != true }) {
+            guard let catalogFileSize else {
                 Self.respond(conn, status: 503, headers: [:], body: Data()); return
             }
             let prep: (SourceManager, MusicSource, Int64)? = await MainActor.run {
                 guard let manager = self.sourceManager,
-                      let source = self.sourcesStore?.source(id: sourceID) else { return nil }
-                if let catalogFileSize {
-                    // -1:目录里没有这首。
-                    return catalogFileSize < 0 ? nil : (manager, source, catalogFileSize)
-                }
-                guard let song = self.library?.songs.first(where: { $0.sourceID == sourceID && $0.filePath == path })
-                else { return nil }
-                return (manager, source, song.fileSize)
+                      let source = self.sourcesStore?.source(id: sourceID),
+                      catalogFileSize >= 0 else { return nil }
+                return (manager, source, catalogFileSize)
             }
             guard let (manager, source, total) = prep, total > 0 else {
                 Self.respond(conn, status: 404, headers: [:], body: Data()); return

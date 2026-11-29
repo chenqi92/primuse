@@ -45,7 +45,7 @@ final class ScrobbleService {
         savedListenBrainzURL: @escaping () -> URL? = { ListenBrainzCredentialsStore.savedBaseURL() },
         spokenWordStore: SpokenWordStore = .shared,
         songLookup: @escaping (String) -> Song? = {
-            PlayHistoryStore.shared.classification.library?.song(id: $0)
+            try? PlayHistoryStore.shared.classification.library?.song(id: $0)
         },
         listenCountRule: @escaping @MainActor () -> ListenCountRule = {
             ScrobbleSettingsStore.shared.listenCountRule

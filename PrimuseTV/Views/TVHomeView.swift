@@ -15,6 +15,7 @@ struct TVHomeView: View {
     private var recommendationSceneRawValue = AIRecommendationScene.automatic.rawValue
     @AppStorage(TVHomeSectionConfiguration.storageKey) private var homeSectionsRawValue = ""
     @AppStorage(RecentlyAddedAlbumPolicy.showsExternalAlbumsKey) private var showsExternalAlbums = false
+    // crash-pattern: allow library-array-property 首页推荐候选池(调用 store.recommendationCandidates(limit: 12),上界 12 首)
     @State private var recommendationCandidates: [Song] = []
     @State private var aiRecommendation = AIRecommendationViewModel()
     @State private var recommendationHistoryRevision = 0
@@ -106,12 +107,11 @@ struct TVHomeView: View {
         TVAlbum(id: "_", title: "Primuse", artist: "", year: 0,
                 tint: TVColor.brand, tint2: .black, glyph: "♪")
     }
-    /// 整库模式直接在曲库原始数组上求和,不为整库逐首转换界面值。
     private var heroTotalDuration: Double {
         switch heroContent {
         case .album:
             return candidateAlbumSongIDs.reduce(0) { $0 + (store.library.visibleSong(id: $1)?.duration ?? 0) }
-        case .song: return store.songs.source.reduce(0) { $0 + $1.duration }
+        case .song: return store.totalMusicDuration
         case .empty: return 0
         }
     }

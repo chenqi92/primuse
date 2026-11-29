@@ -322,6 +322,7 @@ final class TVPlaybackCoordinator {
     /// 最近一次为挑歌词文件、确认歌词文件还在而列过的目录;同一张专辑接着放时复用。
     private var lyricsDirectoryListing: LyricsDirectoryListing?
     /// 这次运行里缓存命中后已经到源里核对过歌词文件的歌,每首只核对一次。
+    // crash-pattern: allow song-id-collection-property 仅记录本次会话实际播放并核对过歌词的歌曲 ID
     private var sourceLyricsRecheckedSongIDs: Set<String> = []
     private let serverLyricsRefresh = LyricsSourceRefreshCoordinator()
     /// 比时间轴时最多读这么多份歌词文件。
@@ -337,11 +338,9 @@ final class TVPlaybackCoordinator {
     private var playbackMetadataTaskToken: UUID?
     private var playbackMetadataSelectionIdentity: PlaybackMetadataIdentity?
     private var playbackMetadataFailureCounts: [PlaybackMetadataIdentity: Int] = [:]
-    /// The next song's stream, resolved while the current song plays (see
-    /// `PreparedStream`).
+    /// The next song's stream, resolved while the current song plays (see `PreparedStream`).
     private var preparedStream: PreparedStream?
-    /// 这一次起播失败是因为云盘本月下载流量用完(见 `resolveFailureIssue`)。
-    /// 电视端据此跳过这个来源的歌。
+    /// 这一次起播失败是因为云盘本月下载流量用完(见 `resolveFailureIssue`),电视端据此跳过这个来源的歌。
     struct DownloadQuotaFailure: Equatable {
         let requestID: UUID
         let sourceID: String
@@ -1349,7 +1348,7 @@ final class TVPlaybackCoordinator {
 
     private func replayGainAlbum(for song: Song) -> [Song] {
         guard let store else { return [song] }
-        let candidates = song.albumID.map { store.library.songs(forAlbum: $0) } ?? [song]
+        let candidates = song.albumID.map { store.library.albumSongs($0) } ?? [song]
         let album = candidates.filter { ReplayGainAnalysisService.supports($0) && ReplayGainPolicy.albumKey(for: $0) == ReplayGainPolicy.albumKey(for: song) }
         return album.isEmpty ? [song] : album
     }

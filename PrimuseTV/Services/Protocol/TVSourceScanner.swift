@@ -1091,8 +1091,8 @@ enum TVScanCompletion: Sendable, Equatable {
 }
 
 struct TVScanResult: Sendable {
+    // crash-pattern: allow library-array-property 单个源一轮走查交回的结果行(剪枝提交后即放掉)
     let songs: [Song]
-    let discoveredSongIDs: Set<String>
     let enumerationCompleted: Bool
     let metadataCompleted: Bool
     let metadataFailureCount: Int
@@ -1627,7 +1627,6 @@ extension TVSourceScanner {
             currentFile = ""
             return TVScanResult(
                 songs: songOrder.compactMap { songsByID[$0] },
-                discoveredSongIDs: discoveredIDs,
                 enumerationCompleted: true,
                 metadataCompleted: true,
                 metadataFailureCount: 0,
@@ -1645,7 +1644,6 @@ extension TVSourceScanner {
             currentFile = ""
             return TVScanResult(
                 songs: songOrder.compactMap { songsByID[$0] },
-                discoveredSongIDs: discoveredIDs,
                 enumerationCompleted: false,
                 metadataCompleted: false,
                 metadataFailureCount: 0,
@@ -1663,7 +1661,6 @@ extension TVSourceScanner {
             currentFile = ""
             return TVScanResult(
                 songs: songOrder.compactMap { songsByID[$0] },
-                discoveredSongIDs: discoveredIDs,
                 enumerationCompleted: false,
                 metadataCompleted: false,
                 metadataFailureCount: 0,
@@ -1684,7 +1681,6 @@ extension TVSourceScanner {
             currentFile = ""
             return TVScanResult(
                 songs: songOrder.compactMap { songsByID[$0] },
-                discoveredSongIDs: discoveredIDs,
                 enumerationCompleted: false,
                 metadataCompleted: false,
                 metadataFailureCount: 0,
@@ -2099,7 +2095,6 @@ extension TVSourceScanner {
             currentFile = ""
             return TVScanResult(
                 songs: songOrder.compactMap { songsByID[$0] },
-                discoveredSongIDs: discoveredIDs,
                 enumerationCompleted: false,
                 metadataCompleted: false,
                 metadataFailureCount: 0,
@@ -2117,7 +2112,6 @@ extension TVSourceScanner {
             currentFile = ""
             return TVScanResult(
                 songs: songOrder.compactMap { songsByID[$0] },
-                discoveredSongIDs: discoveredIDs,
                 enumerationCompleted: false,
                 metadataCompleted: false,
                 metadataFailureCount: 0,
@@ -2139,7 +2133,6 @@ extension TVSourceScanner {
             currentFile = ""
             return TVScanResult(
                 songs: songOrder.compactMap { songsByID[$0] },
-                discoveredSongIDs: discoveredIDs,
                 enumerationCompleted: false,
                 metadataCompleted: false,
                 metadataFailureCount: 0,
@@ -2153,7 +2146,7 @@ extension TVSourceScanner {
             currentFile = ""
             return TVScanResult(
                 songs: songOrder.compactMap { songsByID[$0] },
-                discoveredSongIDs: discoveredIDs, enumerationCompleted: true,
+                enumerationCompleted: true,
                 metadataCompleted: false, metadataFailureCount: 0, completion: .completed,
                 resumeState: state, listingGapObserved: skippedMissingDirectory
             )
@@ -2283,7 +2276,6 @@ extension TVSourceScanner {
             currentFile = ""
             return TVScanResult(
                 songs: songOrder.compactMap { songsByID[$0] },
-                discoveredSongIDs: discoveredIDs,
                 enumerationCompleted: false,
                 metadataCompleted: false,
                 metadataFailureCount: metadataFailureCount,
@@ -2302,7 +2294,6 @@ extension TVSourceScanner {
             currentFile = ""
             return TVScanResult(
                 songs: songOrder.compactMap { songsByID[$0] },
-                discoveredSongIDs: discoveredIDs,
                 enumerationCompleted: false,
                 metadataCompleted: false,
                 metadataFailureCount: metadataFailureCount,
@@ -2322,7 +2313,6 @@ extension TVSourceScanner {
             currentFile = ""
             return TVScanResult(
                 songs: songOrder.compactMap { songsByID[$0] },
-                discoveredSongIDs: discoveredIDs,
                 enumerationCompleted: false,
                 metadataCompleted: false,
                 metadataFailureCount: metadataFailureCount,
@@ -2341,7 +2331,6 @@ extension TVSourceScanner {
         }
         return TVScanResult(
             songs: songOrder.compactMap { songsByID[$0] },
-            discoveredSongIDs: discoveredIDs,
             enumerationCompleted: true,
             metadataCompleted: metadataFailureCount == 0,
             metadataFailureCount: metadataFailureCount,

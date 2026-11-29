@@ -284,16 +284,21 @@ enum LibraryInsightWriteback {
         case .album:
             let paths = songs.map(\.filePath)
             guard let candidate = LibraryInsightFolderPolicy.candidateAlbumFolder(trackPaths: paths),
-                  let sourceID = songs.first?.sourceID else { return nil }
+                  let sourceID = songs.first?.sourceID,
+                  let reader = await library.catalogReaderCaughtUp() else { return nil }
             let albumIDs = Set(songs.compactMap(\.albumID))
             let prefix = candidate.hasSuffix("/") ? candidate : candidate + "/"
-            // 同一文件夹里有没有别的专辑要看整库:歌曲模型放掉了先装回来;答不了时不定文件夹(不写 nfo),
-            // 不拿空数组把一个混着几张专辑的文件夹当成这一张独占的。
-            guard let others = await SongModelArrayRead.read(library, {
-                Array(library.visibleSongs.lazy
-                    .filter { $0.sourceID == sourceID && $0.filePath.hasPrefix(prefix) }
-                    .filter { song in song.albumID.map { !albumIDs.contains($0) } ?? true }
-                    .map(\.filePath))
+            guard let others = try? await reader.read({ catalog -> [String] in
+                let rows = try catalog.rowList(sourceID: sourceID, directory: candidate, recursive: true)
+                var result: [String] = []
+                for start in stride(from: 0, to: rows.count, by: 512) {
+                    let slice = Array(rows.rowids[start..<min(start + 512, rows.count)])
+                    for song in try catalog.songs(rowids: slice)
+                    where song.filePath.hasPrefix(prefix) && (song.albumID.map { !albumIDs.contains($0) } ?? true) {
+                        result.append(song.filePath)
+                    }
+                }
+                return result
             }) else { return nil }
             return LibraryInsightFolderPolicy.albumFolder(trackPaths: paths, otherAlbumTrackPaths: others)
         case .artist:
@@ -382,6 +387,7 @@ final class LibraryFolderMarksService {
     private static let retryDelays: [Duration] = [.seconds(60), .seconds(120), .seconds(300), .seconds(600)]
 
     private struct PendingWrites: Codable {
+        // crash-pattern: allow song-id-collection-property persisted dirty song IDs with unsaved review or like changes awaiting album.nfo flush
         var songIDs: Set<String> = []
         var albumIDs: Set<String> = []
         /// 红心变过的歌和变的时刻(秒)。
@@ -398,9 +404,11 @@ final class LibraryFolderMarksService {
     private var likedSnapshot: Set<String>?
     /// 红心变过的歌和变的时刻:写进文件时带上时间,别的设备据此取新。写进文件后删掉。
     private var likedChangedAt: [String: Date] = [:]
+    // crash-pattern: allow song-id-collection-property user review or like edits queued for the next 4s album.nfo sidecar flush
     private var dirtySongIDs: Set<String> = []
     private var dirtyAlbumIDs: Set<String> = []
     /// 正在写的那一批:写完之前也算没写,一起存进待写记录。
+    // crash-pattern: allow song-id-collection-property in-flight dirty song IDs currently flushing to album.nfo sidecars
     private var writingSongIDs: Set<String> = []
     private var writingAlbumIDs: Set<String> = []
     private var flushTask: Task<Void, Never>?
@@ -426,7 +434,7 @@ final class LibraryFolderMarksService {
 
     func start() {
         guard observers.isEmpty else { return }
-        if library.isReady { likedSnapshot = library.likedSongIDSnapshot() }
+        if library.isReady || library.isUsable { likedSnapshot = library.likedSongIDSnapshot() }
         loadPending()
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: .primuseLibraryReviewsDidChange, object: nil, queue: .main) {
@@ -508,8 +516,8 @@ final class LibraryFolderMarksService {
             do { try await Task.sleep(for: delay) } catch { return }
             guard let self else { return }
             self.waitingToRetry = false
-            guard self.library.isReady else {
-                // 启动时曲库还没装载完,查不到歌,等一会儿再写。
+            guard self.library.isReady || self.library.isUsable else {
+                // 启动时曲库还没可用,查不到歌,等一会儿再写。
                 self.flushTask = nil
                 self.scheduleFlush()
                 return
@@ -537,9 +545,7 @@ final class LibraryFolderMarksService {
             savePending()
             return false
         }
-        // 落到哪个专辑文件夹要拿整库的歌来定:歌曲模型放掉了先装回来;答不了时这一轮不写,
-        // 待写记录原样留着(返回「没写成」,按重试的间隔再来),不拿空数组把红心时间清掉。
-        guard let snapshot = await SongModelArrayRead.read(library, { library.visibleSongs }) else { return true }
+        guard let catalog = await library.catalogHost?.mirror.caughtUpCatalog else { return true }
         let songIDs = dirtySongIDs
         let albumIDs = dirtyAlbumIDs
         dirtySongIDs = []
@@ -556,12 +562,44 @@ final class LibraryFolderMarksService {
             guard let song = library.storedSong(id: id), let albumID = song.albumID else { continue }
             wanted[song.sourceID, default: []].insert(albumID)
         }
+        for albumID in albumIDs {
+            for song in library.albumSongs(albumID) {
+                wanted[song.sourceID, default: []].insert(albumID)
+            }
+        }
         let sourceIDs = Set(sourcesStore.sources.filter {
             $0.isEnabled && LibraryFolderMarksPolicy.supports($0.type)
         }.map(\.id))
-        let targets = await Task.detached(priority: .utility) {
-            MusicLibrary.folderMarkTargets(songs: snapshot, wanted: wanted, albumIDs: albumIDs, sourceIDs: sourceIDs)
-        }.value
+        wanted = wanted.filter { sourceIDs.contains($0.key) }
+        guard let targets = try? await Task.detached(priority: .utility, operation: { () throws -> [FolderMarkTarget] in
+            var targets: [FolderMarkTarget] = []
+            for (sourceID, albums) in wanted.sorted(by: { $0.key < $1.key }) {
+                var groups: [String: [Song]] = [:]
+                var others: [String] = []
+                try catalog.forEachSong(.source(sourceID)) { _, song in
+                    guard !song.filePath.isEmpty else { return true }
+                    if let albumID = song.albumID, !song.isStreamDescriptor, albums.contains(albumID) {
+                        groups[albumID, default: []].append(song)
+                    } else {
+                        others.append(song.filePath)
+                    }
+                    return true
+                }
+                let folders = LibraryInsightFolderPolicy.albumFolders(
+                    tracksByAlbum: groups.mapValues { $0.map(\.filePath) },
+                    otherTrackPaths: others
+                )
+                for albumID in albums.sorted() {
+                    guard let folder = folders[albumID], let albumSongs = groups[albumID] else { continue }
+                    targets.append(FolderMarkTarget(sourceID: sourceID, albumID: albumID, folder: folder, songs: albumSongs))
+                }
+            }
+            return targets
+        }).value else {
+            dirtySongIDs.formUnion(songIDs)
+            dirtyAlbumIDs.formUnion(albumIDs)
+            return true
+        }
         // 落不到哪个专辑文件夹上的歌(没有专辑、源不支持、歌已经删了):红心时间也不用留着了。
         var covered = Set<String>()
         for target in targets {
@@ -684,23 +722,48 @@ final class LibraryFolderMarksService {
     /// 每个专辑文件夹记一个歌曲 id 签名(`LibraryFolderMarksSignatures`),没变就不再读:
     /// 重装后第一次扫描全读一遍,之后只在歌曲 id 变了(删源重加、改了连接)时重读。
     private func importMarks(sourceID: String) async {
-        guard library.isReady, let source = sourcesStore.source(id: sourceID), !source.isDeleted, source.isEnabled,
-              LibraryFolderMarksPolicy.supports(source.type) else { return }
-        let snapshot = library.visibleSongs
-        let layout = await Task.detached(priority: .utility) {
-            MusicLibrary.folderMarkLayout(of: snapshot, sourceID: sourceID)
-        }.value
+        guard library.isReady || library.isUsable,
+              let source = sourcesStore.source(id: sourceID), !source.isDeleted, source.isEnabled,
+              LibraryFolderMarksPolicy.supports(source.type),
+              let catalog = await library.catalogHost?.mirror.caughtUpCatalog else { return }
+        guard let indexed = try? await Task.detached(priority: .utility, operation: {
+            () throws -> (folders: [String: String], rowidsByAlbum: [String: [Int32]], idsByAlbum: [String: [String]]) in
+            var tracksByAlbum: [String: [String]] = [:]
+            var rowidsByAlbum: [String: [Int32]] = [:]
+            var idsByAlbum: [String: [String]] = [:]
+            var others: [String] = []
+            try catalog.forEachSong(.source(sourceID)) { rowid, song in
+                guard !song.filePath.isEmpty else { return true }
+                if let albumID = song.albumID, !song.isStreamDescriptor {
+                    tracksByAlbum[albumID, default: []].append(song.filePath)
+                    rowidsByAlbum[albumID, default: []].append(rowid)
+                    idsByAlbum[albumID, default: []].append(song.id)
+                } else {
+                    others.append(song.filePath)
+                }
+                return true
+            }
+            let folders = LibraryInsightFolderPolicy.albumFolders(
+                tracksByAlbum: tracksByAlbum,
+                otherTrackPaths: others
+            )
+            return (folders, rowidsByAlbum, idsByAlbum)
+        }).value else { return }
         let stored = signaturesURL.map(LibraryFolderMarksSignatures.load(from:)) ?? [:]
         var updates: [String: String] = [:]
         var connector: (any MusicSourceConnector)?
         var importedSongs = 0
         var readFiles = 0
-        for (albumID, folder) in layout.folders.sorted(by: { $0.value < $1.value }) {
+        for (albumID, folder) in indexed.folders.sorted(by: { $0.value < $1.value }) {
             if Task.isCancelled { break }
-            guard let songs = layout.groups[albumID], let first = songs.first else { continue }
+            guard let rowids = indexed.rowidsByAlbum[albumID], !rowids.isEmpty,
+                  let ids = indexed.idsByAlbum[albumID] else { continue }
             let key = LibraryFolderMarksSignatures.key(sourceID: sourceID, folder: folder)
-            let signature = MusicLibrary.folderMarksSignature(of: songs)
+            let signature = Self.folderMarksSignature(songIDs: ids)
             guard stored[key] != signature else { continue }
+            guard let songs = try? await Task.detached(priority: .utility, operation: {
+                try catalog.songs(rowids: rowids)
+            }).value, let first = songs.first else { continue }
             if connector == nil { connector = try? await sourceManager.auxiliaryConnector(for: first) }
             guard let connector else { break }
             let path = LibraryInsightFolderPolicy.filePath(in: folder, kind: .album)
@@ -721,12 +784,24 @@ final class LibraryFolderMarksService {
         if let signaturesURL {
             LibraryFolderMarksSignatures.update(
                 at: signaturesURL, sourceID: sourceID,
-                currentFolders: Set(layout.folders.values), setting: updates
+                currentFolders: Set(indexed.folders.values), setting: updates
             )
         }
         if readFiles > 0 {
             plog("📥 Library marks read nfo=\(readFiles) songs=\(importedSongs) source=\(source.type.rawValue)")
         }
+    }
+
+    private nonisolated static func folderMarksSignature(songIDs: [String]) -> String {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for id in songIDs.sorted() {
+            for byte in id.utf8 {
+                hash ^= UInt64(byte)
+                hash = hash &* 0x0000_0100_0000_01b3
+            }
+            hash ^= 0x1f
+        }
+        return String(hash, radix: 16)
     }
 
     /// 把一个文件夹的标记合进曲库(`MusicLibrary.applyFolderMarks`),返回对上的歌数。

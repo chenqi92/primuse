@@ -136,9 +136,9 @@ private struct QuickAccessCustomArtworkView: View {
 
     private func memberSongs() -> [PrimuseKit.Song] {
         switch item {
-        case .album(let album): return library.songs(forAlbum: album.id)
-        case .artist(let artist): return library.songs(forArtist: artist.id)
-        case .playlist(let playlist): return library.songs(forPlaylist: playlist.id)
+        case .album(let album): return library.albumSongs(album.id)
+        case .artist(let artist): return library.artistSongs(artist.id)
+        case .playlist(let playlist): return library.playlistSongs(playlist.id)
         }
     }
 
@@ -330,7 +330,7 @@ struct PlaylistArtworkView: View {
     }
 
     private var songs: [PrimuseKit.Song] {
-        library.songs(forPlaylist: playlist.id)
+        library.playlistSongs(playlist.id)
     }
 
     private var overrideOwner: LibraryArtworkOwner {
@@ -612,7 +612,7 @@ struct PlaylistArtworkView: View {
 
 /// 歌单封面要盯的歌曲与封面引用, 外加整张歌单的成员。
 private struct PlaylistArtworkWatch: Sendable {
-    let songIDs: Set<String>
+    let songIDs: Set<String> // crash-pattern: allow song-id-collection-property bounded candidate song IDs watched for one playlist artwork
     let references: Set<String>
     let memberIDs: Set<String>
 
@@ -1169,7 +1169,7 @@ struct ArtistArtworkView: View {
 struct LibraryArtworkEditorSheet: View {
     let owner: LibraryArtworkOwner
     let title: String
-    let songs: [PrimuseKit.Song]
+    let songs: [PrimuseKit.Song] // crash-pattern: allow library-array-property bounded songs of the single album, artist, or playlist in artwork editor
 
     @Environment(\.dismiss) private var dismiss
     @Environment(MusicLibrary.self) private var library

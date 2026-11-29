@@ -31,7 +31,7 @@ final class HomeReleasedLibraryTests: LibraryReleasedTwinTestCase {
             music[$0].dateAdded > music[$1].dateAdded
         }.map { music[$0] }
         let heroFromArrays = HomeView.makeHeroCoverSongs(
-            musicSongs: music, latestAdded: latestFromArrays, recentSongs: recentLoaded ?? [],
+            musicCandidates: music, latestAdded: latestFromArrays, recentSongs: recentLoaded ?? [],
             playedAlbumKeys: [], seeds: seeds
         )
         let tilesFromArrays = HomeView.makeRecentlyAddedAlbumTiles(
