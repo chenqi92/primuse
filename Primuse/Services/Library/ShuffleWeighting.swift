@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import PrimuseKit
 
 extension ShufflePreference {
@@ -117,13 +118,23 @@ final class ShufflePlayCountStore {
         let serverCatalogRevision: Int64?
     }
 
+    private struct WeakLibrary {
+        weak var value: MusicLibrary?
+    }
+
     private var cached: (key: CacheKey, counts: ShufflePlayCounts)?
     /// 服务器上有播放次数的那些歌, 曲库换一版才重新扫。
     private var serverCounted: (library: ObjectIdentifier, revision: UInt64, songs: [ShuffleCandidate])?
-    /// 同上, 歌曲模型不在内存里时从曲库目录读出的那份(主线程外读, 按目录的修订号认; P1)。
-    private var serverCountedFromTheCatalog: (library: ObjectIdentifier, revision: Int64, songs: [ShuffleCandidate])?
-    /// 在途的那次从目录读服务器播放次数(`refreshCatalogServerCountsIfNeeded`)。
-    private var catalogServerCountsRefresh: Task<Void, Never>?
+    /// 同上, 歌曲模型不在内存里时从曲库目录读出的那份(主线程外读, 带弱引用校验防地址复用; P1 / U13)。
+    private var serverCountedFromTheCatalog: [
+        ObjectIdentifier: (library: WeakLibrary, revision: Int64, songs: [ShuffleCandidate])
+    ] = [:]
+    /// 各曲库在途的那次从目录读服务器播放次数(`refreshCatalogServerCountsIfNeeded`)。
+    private var catalogServerCountsRefresh: [ObjectIdentifier: (library: WeakLibrary, task: Task<Void, Never>)] = [:]
+    #if !os(tvOS)
+    /// 已经挂上就绪/目录变更观察的曲库实例(弱引用校验,旧实例析构后同地址的新实例仍会重新挂载)。
+    private var observedLibraries: [ObjectIdentifier: WeakLibrary] = [:]
+    #endif
     /// 歌曲模型不在内存里时, 本机有播放次数的歌按 id 问过曲库目录的结果(值为 nil: 不在可见曲库里)。
     /// 每放一首只多查新出现的那几首, 不把听歌记录里的几千首重新按 id 查一遍。条数以听歌记录为界。
     private var localCandidatesWithoutTheModel: (
@@ -287,29 +298,153 @@ extension ShufflePlayCountStore {
             return (fresh.revision, fresh.value)
         }.value
         if let read, !Self.songModelIsLoaded(library) {
-            serverCountedFromTheCatalog = (identity, read.revision, read.songs)
+            serverCountedFromTheCatalog = serverCountedFromTheCatalog.filter { $0.value.library.value != nil }
+            if serverCountedFromTheCatalog[identity]?.library.value !== library,
+               serverCountedFromTheCatalog.count >= 8,
+               let evicted = serverCountedFromTheCatalog.keys.first {
+                serverCountedFromTheCatalog.removeValue(forKey: evicted)
+            }
+            serverCountedFromTheCatalog[identity] = (WeakLibrary(value: library), read.revision, read.songs)
         }
     }
 
-    /// 歌曲模型不在内存里、手里没有这个库从目录读出的那份(或目录又往前走了)时在后台读一次:小列表的随机、
-    /// 开随机时重排队列这些同步取权重的地方,下一次就按与装着模型时相同的服务器次数算(这一次还是旧的)。
-    fileprivate func refreshCatalogServerCountsIfNeeded(_ library: MusicLibrary) {
-        guard catalogServerCountsRefresh == nil else { return }
-        if let known = catalogServerCounts(for: library),
-           known.revision >= (library.catalogHost?.revisions.catalogRevision ?? 0) { return }
-        catalogServerCountsRefresh = Task { [weak self, weak library] in
-            if let library, let catalog = await library.continuationCatalogOutsideTheModel() {
-                await self?.readCatalogServerCounts(library: library, catalog: catalog)
-            }
-            self?.catalogServerCountsRefresh = nil
+    #if !os(tvOS)
+    /// 曲库挂上目录宿主后登记非阻塞预热(U13):模型放掉、不装模型启动进入可用态、或目录版本前进时先在后台读好服务器播放次数,
+    /// 让第一次同步小列表加权随机(`shufflePlayOrder` / 开随机重排)直接拿到与装着模型一致的次数。
+    func observe(library: MusicLibrary) {
+        let identity = ObjectIdentifier(library)
+        if observedLibraries[identity]?.value === library { return }
+        observedLibraries = observedLibraries.filter { $0.value.value != nil }
+        observedLibraries[identity] = WeakLibrary(value: library)
+        if serverCountedFromTheCatalog[identity]?.library.value !== library {
+            serverCountedFromTheCatalog.removeValue(forKey: identity)
         }
+        if let stale = catalogServerCountsRefresh[identity], stale.library.value !== library {
+            stale.task.cancel()
+            catalogServerCountsRefresh.removeValue(forKey: identity)
+        }
+        library.catalogHost?.revisions.addListener { [weak self, weak library] _ in
+            guard let self, let library else { return false }
+            self.warmCatalogServerCountsIfNeeded(library)
+            return true
+        }
+        observeLibraryReadiness(library, identity: identity)
+        warmCatalogServerCountsIfNeeded(library)
+    }
+
+    private func observeLibraryReadiness(_ library: MusicLibrary, identity: ObjectIdentifier) {
+        withObservationTracking {
+            _ = library.isReady
+            _ = library.isUsable
+        } onChange: { [weak self, weak library] in
+            Task { @MainActor [weak self, weak library] in
+                guard let self else { return }
+                guard let library else {
+                    if self.observedLibraries[identity]?.value == nil {
+                        self.observedLibraries.removeValue(forKey: identity)
+                    }
+                    if self.serverCountedFromTheCatalog[identity]?.library.value == nil {
+                        self.serverCountedFromTheCatalog.removeValue(forKey: identity)
+                    }
+                    if let inflight = self.catalogServerCountsRefresh[identity], inflight.library.value == nil {
+                        inflight.task.cancel()
+                        self.catalogServerCountsRefresh.removeValue(forKey: identity)
+                    }
+                    return
+                }
+                self.observeLibraryReadiness(library, identity: identity)
+                self.warmCatalogServerCountsIfNeeded(library)
+            }
+        }
+    }
+
+    /// 歌曲模型不在内存里且曲库已可用时,在后台非阻塞地预热目录里的服务器播放次数。
+    func warmCatalogServerCountsIfNeeded(_ library: MusicLibrary) {
+        guard !Self.songModelIsLoaded(library), library.isUsable else { return }
+        refreshCatalogServerCountsIfNeeded(library)
+    }
+    #endif
+
+    /// 歌曲模型不在内存里、手里没有这个库从目录读出的那份(或目录又往前走了)时在后台读一次:只走 `catalogHost.songLookup()`
+    /// 而不读 `library.lookupOutsideTheModel`,避免目录暂时未就绪时把歌曲模型触发装回。
+    fileprivate func refreshCatalogServerCountsIfNeeded(_ library: MusicLibrary) {
+        let identity = ObjectIdentifier(library)
+        if let inflight = catalogServerCountsRefresh[identity] {
+            if inflight.library.value === library { return }
+            inflight.task.cancel()
+            catalogServerCountsRefresh.removeValue(forKey: identity)
+        }
+        guard let host = library.catalogHost else { return }
+        let targetRevision = host.revisions.catalogRevision
+        if let known = catalogServerCounts(for: library), targetRevision > 0, known.revision >= targetRevision {
+            return
+        }
+        let task = Task { @MainActor [weak self, weak library] in
+            defer {
+                if let self, let current = self.catalogServerCountsRefresh[identity],
+                   current.library.value == nil || current.library.value === library {
+                    self.catalogServerCountsRefresh.removeValue(forKey: identity)
+                }
+            }
+            guard let self, let library, let host = library.catalogHost else { return }
+            // 不装模型刚进可用态时目录连接可能晚几十毫秒就绪:在不冻结时有界轮询一下,不触发任何模型装载。
+            let deadline = ContinuousClock.now + .seconds(2)
+            while (!host.revisions.isReadable || host.songLookup() == nil),
+                  !host.mirror.readsAreFrozen,
+                  !Self.songModelIsLoaded(library),
+                  ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(25))
+                if Task.isCancelled { return }
+            }
+            if host.pendingWrites.pendingCount > 0 {
+                _ = await host.pendingWrites.waitUntilAcknowledged(
+                    through: host.pendingWrites.lastSequence, timeout: .seconds(2)
+                )
+            }
+            guard !Task.isCancelled, !Self.songModelIsLoaded(library),
+                  host.revisions.isReadable, let catalog = host.songLookup()?.catalog else { return }
+            await self.readCatalogServerCounts(library: library, catalog: catalog)
+        }
+        catalogServerCountsRefresh[identity] = (WeakLibrary(value: library), task)
     }
 
     fileprivate func catalogServerCounts(
         for library: MusicLibrary
-    ) -> (library: ObjectIdentifier, revision: Int64, songs: [ShuffleCandidate])? {
-        serverCountedFromTheCatalog.flatMap { $0.library == ObjectIdentifier(library) ? $0 : nil }
+    ) -> (revision: Int64, songs: [ShuffleCandidate])? {
+        guard let entry = serverCountedFromTheCatalog[ObjectIdentifier(library)],
+              entry.library.value === library else { return nil }
+        return (entry.revision, entry.songs)
     }
+
+    #if DEBUG
+    /// 测试用:清空已缓存的播放次数,验证释放后或不装模型启动后的第一次同步加权随机已经拿到预热好的目录次数。
+    func resetForTesting() {
+        for inflight in catalogServerCountsRefresh.values { inflight.task.cancel() }
+        catalogServerCountsRefresh.removeAll()
+        cached = nil
+        serverCounted = nil
+        serverCountedFromTheCatalog.removeAll()
+        localCandidatesWithoutTheModel = nil
+    }
+
+    /// 测试用:只等待自动挂钩自己触发的后台预热落地,测试本身不主动发起预热。
+    func waitForAutomaticCatalogWarmForTesting(
+        for library: MusicLibrary,
+        timeout: Duration = .seconds(3)
+    ) async -> Bool {
+        let identity = ObjectIdentifier(library)
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if catalogServerCounts(for: library) != nil { return true }
+            if let inflight = catalogServerCountsRefresh[identity], inflight.library.value === library {
+                await inflight.task.value
+                if catalogServerCounts(for: library) != nil { return true }
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return catalogServerCounts(for: library) != nil
+    }
+    #endif
 
     /// 整库数组此刻读不读得到。电视端的曲库一直常驻, 重装快照期间旧数组也还在。
     fileprivate static func songModelIsLoaded(_ library: MusicLibrary) -> Bool {

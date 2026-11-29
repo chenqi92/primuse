@@ -1323,7 +1323,7 @@ final class LibrarySnapshotSync: Sendable {
         }
 
         let sources = merged.values.sorted {
-            $0.name.localizedCompare($1.name) == .orderedAscending
+            let c = $0.name.localizedCompare($1.name); return c == .orderedSame ? $0.id < $1.id : c == .orderedAscending
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]

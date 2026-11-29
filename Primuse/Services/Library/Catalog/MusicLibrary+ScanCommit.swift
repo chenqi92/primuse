@@ -30,7 +30,8 @@ extension MusicLibrary {
     /// 扫描收尾那一次提交事先读好的那一份(不剪枝时只读交来的行,同只合并的一批);nil:此刻不这样做(模型在内存里、目录
     /// 跟不上、答不了、要删的太多),调用方照原来那样等模型装好再 `addSongs`。
     func prepareScanCommitWithoutTheModel(
-        _ prepared: PreparedIncomingSongs, sourceID: String, prunes: Bool, authoritativeIncomingIDs: Set<String>?
+        _ prepared: PreparedIncomingSongs, sourceID: String, prunes: Bool, authoritativeIncomingIDs: Set<String>?,
+        mergeServerCatalogRows: Bool = false
     ) async -> IncomingSongsPreparation? {
         guard readiness == .preparing, !songModelAnswersFromMemory, appliesIncomingSongsWithoutTheModel,
               let writes = catalogHost?.pendingWrites else { return nil }
@@ -52,8 +53,8 @@ extension MusicLibrary {
         if waited > 50 { plog("🧠 S7f: scan commit waited for the catalog ms=\(waited) inFlight=\(writes.pendingCount)") }
         return await prepareIncomingSongsWithoutTheModel(
             prepared, affectedSourceIDs: [sourceID], notifyRemovals: true, pruneMissingSongs: prunes,
-            authoritativeIncomingIDs: authoritativeIncomingIDs, mergeServerCatalogRows: false, indexMaintenance: .immediate,
-            removalLimit: Self.scanPruneRemovalLimit
+            authoritativeIncomingIDs: authoritativeIncomingIDs, mergeServerCatalogRows: mergeServerCatalogRows,
+            indexMaintenance: .immediate, removalLimit: Self.scanPruneRemovalLimit
         )
     }
 

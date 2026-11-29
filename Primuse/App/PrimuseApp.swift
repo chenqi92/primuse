@@ -179,17 +179,17 @@ private enum BackgroundScanResumeTask {
         BackgroundProcessingDrain.Dependencies(
             holdLibraryIfThereIsWork: {
                 let services = AppServices.shared
+                if services.metadataBackfill.hasPendingWork, !services.musicLibrary.isUsable, services.musicLibrary.songModelResidencyEnabled {
+                    await services.musicLibrary.whenUsable()
+                }
                 let scans = services.scanService
-                let quickSyncIsDue = scans.nextPeriodicSyncDate(sourceStore: services.sourcesStore)
-                    .map { $0 <= Date() } ?? false
-                let hasWork = !scans.isStartupStateReady
-                    || scans.hasResumableScanWork
-                    || quickSyncIsDue
+                let quickSyncIsDue = scans.nextPeriodicSyncDate(sourceStore: services.sourcesStore).map { $0 <= Date() } ?? false
+                let hasWork = !scans.isStartupStateReady || scans.hasResumableScanWork || quickSyncIsDue
                     || services.scraperService.hasPendingBackgroundContinuation
-                    || services.metadataBackfill.hasPendingWork
+                    || (services.metadataBackfill.hasPendingWork && services.metadataBackfill.needsSongModelHoldForBackfill)
                     || LocalImportService.hasPendingScan
                 guard hasWork else {
-                    plog("🧠 BGProcessing drain: no work; the song model is not requested")
+                    plog("🧠 BGProcessing drain: no model-holding work; the song model is not requested")
                     return nil
                 }
                 let hold = await services.musicLibrary.holdSongModel(.backgroundDrain)

@@ -89,7 +89,7 @@ fileprivate func sharesStorage<Element>(_ lhs: [Element], _ rhs: [Element]) -> B
     }
 }
 
-private final class LibraryArrayReference<Element: Sendable>: @unchecked Sendable {
+final class LibraryArrayReference<Element: Sendable>: @unchecked Sendable {
     let value: [Element]
 
     init(_ value: [Element] = []) {
@@ -134,7 +134,7 @@ final class LibrarySourceSongListState {
 /// immutable snapshots to a serial utility queue. The serial queue bounds the
 /// amount of simultaneous ARC work and preserves value lifetime safely because
 /// every element is Sendable and the wrapper never mutates its array.
-private enum LibraryArrayReclaimer {
+enum LibraryArrayReclaimer {
     private static let asynchronousReleaseThreshold = 512
     private static let queue = DispatchQueue(
         label: "com.welape.primuse.library-array-reclaimer",
@@ -3695,7 +3695,7 @@ final class MusicLibrary {
     private(set) var appleMusicSourceInstalled = true
 
     /// Cached filtered views — rebuilt only when songs/disabled state change
-    private var visibleSongsReference = LibraryArrayReference<Song>()
+    private(set) var visibleSongsReference = LibraryArrayReference<Song>()
     /// 每次可见缓存发布都会前进。`songMutationGeneration` 只覆盖 `songs`,
     /// 而 applyPreparedVisibleCache / publishStableMembershipReplacements 等
     /// 路径可以在 `songs` 不变的情况下换掉 visibleSongs 与它的索引; 离主线程
@@ -3704,13 +3704,13 @@ final class MusicLibrary {
     /// 查找表(歌手、流派、来源的歌曲表)整组换掉时前进。可见歌曲同一块缓冲不重发时,
     /// 只有它能告诉视图缓存要重算。
     @ObservationIgnored private var visibleLookupGeneration: UInt64 = 0
-    private var musicSongsReference = LibraryArrayReference<Song>()
+    var musicSongsReference = LibraryArrayReference<Song>()
     /// 每次换 `musicSongs` 都前进; 推荐引擎按它复用整库特征索引。
-    @ObservationIgnored private(set) var musicSongsRevision: UInt64 = 0
+    @ObservationIgnored var musicSongsRevision: UInt64 = 0
     /// Set at each publish: the music songs are the visible songs.
-    @ObservationIgnored private var musicSongsSharesVisibleSongs = false
+    @ObservationIgnored private(set) var musicSongsSharesVisibleSongs = false
     /// 共用可见集时, 上次通知 `musicSongs` 读者那一刻的可见集。
-    @ObservationIgnored private weak var musicSongsPublishedVisibleReference: LibraryArrayReference<Song>?
+    @ObservationIgnored weak var musicSongsPublishedVisibleReference: LibraryArrayReference<Song>?
     /// 扫描分批入库期间共用: 新存进来的歌的重复字段(源 ID、专辑/歌手名与 ID、
     /// 流派、封面文件名、拼音…)和前几批并成一份。装载时 `loadSongs` 也这么做,
     /// 没有这一步时首轮扫描几十万首要到下次启动才省下这一半内存。
@@ -3832,7 +3832,7 @@ final class MusicLibrary {
     private var visibleAlbumArtistsReference = LibraryArrayReference<Artist>()
     private var visibleGenresReference = LibraryArrayReference<LibraryGenre>()
     @ObservationIgnored private var songIndexByID: [String: Int] = [:]
-    @ObservationIgnored private var visibleSongIndexByID: [String: Int] = [:] {
+    @ObservationIgnored private(set) var visibleSongIndexByID: [String: Int] = [:] {
         didSet { visibleSongIndexGeneration &+= 1 }
     }
     /// `visibleSongIndexByID` 每换一次就加一。歌单可见曲数按它和成员修订号记住,
@@ -4090,7 +4090,7 @@ final class MusicLibrary {
     @ObservationIgnored private var deferredMutations: [@MainActor () -> Void] = []
     /// `.preparing` 期间排队的整行替换里已经改过的字段(歌曲 id → 字段名 → 值,清掉的字段记 `NSNull`),
     /// 见 `queuingRowEdits`。这期间按 id 从目录读出来的行叠上它;重放完清空。
-    @ObservationIgnored private var queuedSongFieldEdits: [String: [String: Any]] = [:]
+    @ObservationIgnored private(set) var queuedSongFieldEdits: [String: [String: Any]] = [:]
     /// AM-a:上一次「交来的歌没改」给不出凭据(或落地时核对不上)的原因,nil = 上一次给了、核对上了。
     @ObservationIgnored private(set) var unchangedIncomingRefusal: String?
     /// CK-b:正在落地的这一批 iCloud 记录认成员身份用的、事先从曲库目录读好的候选(`resolvingRemoteIdentities`),
@@ -4111,7 +4111,7 @@ final class MusicLibrary {
     @ObservationIgnored private var preparingGenreSeparatorsChanged = false
     @ObservationIgnored nonisolated(unsafe) private var genreSeparatorObserver: NSObjectProtocol?
     @ObservationIgnored private var preparingContentClassificationRefresh = false
-    @ObservationIgnored private var visibleContentClassification: SpokenWordClassificationInputs = .empty
+    @ObservationIgnored private(set) var visibleContentClassification: SpokenWordClassificationInputs = .empty
     /// S1: `.preparing` 期间被拦截的持久化请求, 发布后各补一次。
     @ObservationIgnored private var deferredPortableSnapshotPersistRequested = false
     @ObservationIgnored private var deferredStartupCacheWriteRequested = false
@@ -4373,7 +4373,7 @@ final class MusicLibrary {
     @ObservationIgnored private var pinnedFirstMemberIDs:
         [String: (membership: UInt64, podcast: UInt64, pinned: [String], ids: [String])] = [:]
     /// 模型不在内存里时「我喜欢」里的本地播客单集 id(目录按类别答),按目录修订号与成员修订号记住。
-    @ObservationIgnored private var likedPodcastIDsOutsideTheModelMemo: (catalog: Int64, membership: UInt64, ids: Set<String>)?
+    @ObservationIgnored var likedPodcastIDsOutsideTheModelMemo: (catalog: Int64, membership: UInt64, ids: Set<String>)?
 
     /// `SmartPlaylistEngine` 按输入版本记下的匹配结果, 跟着这个库实例走。
     @ObservationIgnored var smartPlaylistMatchCache: [String: SmartPlaylistEngine.CacheEntry] = [:]
@@ -4775,7 +4775,7 @@ extension MusicLibrary {
     /// Sync retains the original catalogue even when this device hides a row.
     /// Ordinary playback and UI lookups must continue to use `song(id:)`.
     func songForSynchronization(id: String) -> Song? {
-        if let song = song(id: id) { return song }
+        if let song = storedSong(id: id) { return song }
         return retainedSongForSynchronization(id)
     }
 
@@ -7011,6 +7011,9 @@ extension MusicLibrary {
         let playlistCleanupWasVerified = playlistCleanupIsVerified
 
         // 只有真要写时才交出数组: 与可见数组共用一份缓冲时就地写, 不整份复制。
+        let musicUpdates = writes.compactMap { write -> (previous: Song, updated: Song)? in
+            visibleSongIndexByID[write.song.id] == nil ? nil : (songsReference.value[write.index], write.song)
+        }
         var nextSongs: [Song] = []
         let visibleShared = takeLibrarySongsForPatching(into: &nextSongs)
         for write in writes { nextSongs[write.index] = write.song }
@@ -7028,6 +7031,7 @@ extension MusicLibrary {
             songs = nextSongs
             if visibleChanged { visibleSongs = nextVisibleSongs }
         }
+        patchMusicSongsAfterVisibleUpdates(musicUpdates, notifiesWhenShared: false)
         // 只改了封面 / 歌词 / MV 指针, ID 一个没动。
         carryPlaylistCleanupVerification(playlistCleanupWasVerified)
         patchSourceAssetReferences(songIDs: appliedIDs)
@@ -7519,7 +7523,10 @@ extension MusicLibrary {
                 visible[index] = current
                 updatedVisibleLocation = true
             }
-            if updatedVisibleLocation { visibleSongs = visible }
+            if updatedVisibleLocation {
+                visibleSongs = visible
+                patchMusicSongsAfterVisibleUpdates(locationTransitions.map { (previous: $0.previous, updated: $0.current) }, notifiesWhenShared: false)
+            }
             NotificationCenter.default.post(
                 name: .primuseSongLocationChanged,
                 object: nil,
@@ -9436,8 +9443,8 @@ extension MusicLibrary {
     func storedLibraryReview(for subject: LibraryReviewSubject) -> LibraryReview? {
         let exact = libraryReviewsBySubject[subject.storageKey]
         guard subject.kind == .song,
-              let song = songForSynchronization(id: subject.entityID),
-              let target = serverRatingTargetProvider?(song) else { return exact }
+              let target = (songForSynchronization(id: subject.entityID).map { serverRatingTargetProvider?($0) }
+                  ?? (serverRatingTargetProvider == nil ? nil : exact?.serverRatingTarget)) else { return exact }
         let candidates = libraryReviewsBySubject.values.filter {
             $0.serverRatingTarget == target || ($0.subject == subject && $0.serverRatingTarget == nil)
         }
@@ -10432,7 +10439,11 @@ extension MusicLibrary {
             }
         }
         songs = nextSongs
-        if visibleChanged { visibleSongs = nextVisible }
+        if visibleChanged {
+            visibleSongs = nextVisible
+            let musicUpdates = changes.compactMap { visibleSongIndexByID[$0.song.id] == nil ? nil : (currentSongs[$0.index], $0.song) }
+            patchMusicSongsAfterVisibleUpdates(musicUpdates, notifiesWhenShared: false)
+        }
         // 只改了 `artistArtworkFileName`, ID 一个没动。
         carryPlaylistCleanupVerification(playlistCleanupWasVerified)
         // 按源分组的切片与 macOS 源详情列表由这条既有接缝保持一致。
@@ -11311,7 +11322,7 @@ extension MusicLibrary {
 
     func recordPlayback(of songID: String) {
         // 启动期间先排队，等歌曲索引就绪后再记录。
-        guard let access = songAccessForSmallState(
+        guard let access = songPresenceForSmallState(
             [songID], orDeferring: { [weak self] in self?.recordPlayback(of: songID) }
         ) else { return }
         guard librarySongIsStored(songID, access) else { return }
@@ -11426,7 +11437,7 @@ extension MusicLibrary {
         // S2: 返回值必须当场给出 (调用方拿着它继续加歌 / 跳转), 所以只把插入
         // 排队 —— 重放用的是同一个 playlist 值, id 与时间戳都不会变。成员过滤
         // 也留到重放: 空库上 `validUniqueSongIDs` 会把每一首都滤掉。
-        guard let access = songAccessForSmallState(songIDs, orDeferring: { [weak self] in
+        guard let access = songPresenceForSmallState(songIDs, orDeferring: { [weak self] in
             self?.insertCreatedPlaylist(playlist, songIDs: songIDs)
         }) else { return playlist }
         insertCreatedPlaylist(playlist, songIDs: songIDs, access: access)
@@ -11506,8 +11517,8 @@ extension MusicLibrary {
         expectedBindings: [String: PlaylistFolderBinding],
         previousMemberships: [String: [String]] = [:]
     ) -> Bool {
-        // S2: 成员替换要比对发布后的歌单与歌曲, 空库上这个循环什么都匹配不到。S7c: 歌曲模型放掉之后成员在不在入口处按 id 读一次。
-        guard let access = songAccessForSmallState(folderMembershipAskedIDs(memberships, expectedBindings), orDeferring: { [weak self] in
+        // S2: 成员替换要比对发布后的歌单与歌曲, 空库上这个循环什么都匹配不到。S7c: 歌曲模型放掉之后成员在不在只走存在性读法。
+        guard let access = songPresenceForSmallState(folderMembershipAskedIDs(memberships, expectedBindings), orDeferring: { [weak self] in
             _ = self?.applyFolderPlaylistMemberships(
                 memberships,
                 expectedBindings: expectedBindings,
@@ -11659,7 +11670,7 @@ extension MusicLibrary {
             guard let found = likedReplacementAccess(songIDs, orDeferring: waitsForTheModel) else { return }
             access = found
         } else {
-            guard let found = songAccessForSmallState(songIDs, orDeferring: waitsForTheModel) else { return }
+            guard let found = songPresenceForSmallState(songIDs, orDeferring: waitsForTheModel) else { return }
             access = found
         }
         guard !MirrorPlaylistIdentity.isMirrorPlaylist(playlistID),
@@ -11790,7 +11801,7 @@ extension MusicLibrary {
                 preservingExistingSongs: preservingExistingSongs
             ) { return }
             let asked = songIDs + (preservingExistingSongs ? playlistSongIDs[playlistID] ?? [] : [])
-            guard let resolved = songAccessForSmallState(asked, orDeferring: work) else { return }
+            guard let resolved = songPresenceForSmallState(asked, orDeferring: work) else { return }
             access = resolved
         } else {
             if deferringUntilReady(work) { return }
@@ -12118,7 +12129,7 @@ extension MusicLibrary {
         // 不做,不排队;有新的(要 `addSongs`)时 S7a 起由 `addSongs` 按 id 当场落地,此刻落不了才排队等模型。别的时候与以前相同:要排就先排。
         let access: SmallStateSongAccess
         if smallStateWritesWithoutTheModel != nil {
-            guard let resolved = songAccessForSmallState(incoming.map(\.id), orDeferring: work) else { return }
+            guard let resolved = songPresenceForSmallState(incoming.map(\.id), orDeferring: work) else { return }
             access = resolved
         } else {
             if deferringUntilReady(work) { return }
@@ -12129,7 +12140,7 @@ extension MusicLibrary {
             $0.sourceID == sourceID && !librarySongIsStored($0.id, access) && admittedIDs.insert($0.id).inserted
         }
         guard !fresh.isEmpty else { return }
-        if case .stored = access, !appliesIncomingSongsWithoutTheModel {
+        if access.isOutsideTheModel, !appliesIncomingSongsWithoutTheModel {
             _ = deferringUntilReady(work)
             return
         }
@@ -12382,14 +12393,15 @@ extension MusicLibrary {
         propagatesLikedMutation: Bool
     ) {
         // S2: `add(songID:toPlaylist:)` / `add(songIDs:toPlaylist:)` 共用这里。
-        // 歌单行与歌曲行都要等发布之后才存在, 不排队这批插入就没了。
-        guard let access = songAccessForSmallState(songIDs, orDeferring: { [weak self] in
+        // 歌单行与歌曲行都要等发布之后才存在; 只有通知服务端红心变更时才需要整首歌, 其余只问存在性。
+        let needsRows = playlistID == Self.likedSongsPlaylistID && propagatesLikedMutation
+        guard let access = (needsRows ? songAccessForSmallState : songPresenceForSmallState)(songIDs, { [weak self] in
             self?.add(
                 songIDs: songIDs,
                 toPlaylist: playlistID,
                 propagatesLikedMutation: propagatesLikedMutation
             )
-        }) else { return }
+        }, #function) else { return }
         guard !MirrorPlaylistIdentity.isMirrorPlaylist(playlistID),
               !songIDs.isEmpty,
               let existingIndex = allPlaylists.firstIndex(where: { $0.id == playlistID }),
@@ -12514,7 +12526,7 @@ extension MusicLibrary {
         propagatesServerMutation: Bool
     ) {
         // S2: 目标歌曲与「我喜欢」歌单都要等发布之后才在库里。
-        guard let access = songAccessForSmallState([songID], orDeferring: { [weak self] in
+        guard let access = songPresenceForSmallState([songID], orDeferring: { [weak self] in
             self?.setLiked(
                 songID: songID,
                 isLiked: desired,
@@ -12523,7 +12535,7 @@ extension MusicLibrary {
         }) else { return }
         switch access {
         case .memory: guard song(id: songID) != nil else { return }
-        case .stored(let rows): guard rows[songID] != nil else { return }
+        case .stored, .present: guard librarySongIsStored(songID, access) else { return }
         }
         let previous = isLiked(songID: songID)
         guard previous != desired else { return }
@@ -12623,12 +12635,12 @@ extension MusicLibrary {
 
     func setDisliked(songID: String, isDisliked desired: Bool) {
         // S2: 目标歌曲与「不喜欢」歌单都要等发布之后才在库里。
-        guard let access = songAccessForSmallState([songID], orDeferring: { [weak self] in
+        guard let access = songPresenceForSmallState([songID], orDeferring: { [weak self] in
             self?.setDisliked(songID: songID, isDisliked: desired)
         }) else { return }
         switch access {
         case .memory: guard song(id: songID) != nil else { return }
-        case .stored(let rows): guard rows[songID] != nil else { return }
+        case .stored, .present: guard librarySongIsStored(songID, access) else { return }
         }
         if desired {
             // 不喜欢了就不再留在「我喜欢」里, 服务端的收藏也照常一并取消。
@@ -12741,12 +12753,12 @@ extension MusicLibrary {
 
     func setShuffleLinked(songID: String, direction: ShuffleLinkDirection, isLinked desired: Bool) {
         // S2: 目标歌曲与记录歌单都要等发布之后才在库里。
-        guard let access = songAccessForSmallState([songID], orDeferring: { [weak self] in
+        guard let access = songPresenceForSmallState([songID], orDeferring: { [weak self] in
             self?.setShuffleLinked(songID: songID, direction: direction, isLinked: desired)
         }) else { return }
         switch access {
         case .memory: guard song(id: songID) != nil else { return }
-        case .stored(let rows): guard rows[songID] != nil else { return }
+        case .stored, .present: guard librarySongIsStored(songID, access) else { return }
         }
         let playlistID = Self.shuffleLinkPlaylistID(direction)
         let isRecorded = (playlistSongIDs[playlistID] ?? []).contains(songID)
@@ -12940,7 +12952,7 @@ extension MusicLibrary {
     func createPlaylist(name: String, members: [PlaylistImportMember]) -> Playlist {
         let (songIDs, pendingEntries) = Self.flattened(members)
         let playlist = stampedPlaylist(Playlist(name: name))
-        guard let access = songAccessForSmallState(songIDs, orDeferring: { [weak self] in
+        guard let access = songPresenceForSmallState(songIDs, orDeferring: { [weak self] in
             self?.insertCreatedPlaylist(playlist, songIDs: songIDs, pendingEntries: pendingEntries)
         }) else { return playlist }
         insertCreatedPlaylist(playlist, songIDs: songIDs, pendingEntries: pendingEntries, access: access)
@@ -13029,8 +13041,8 @@ extension MusicLibrary {
     /// 一次导入好几份歌单: 按顺序写(后一份合并时看得到前一份刚加的歌), 整批只排序、
     /// 落盘、通知一次。去「我喜欢」的几份并成一次, 照样回写服务端的收藏。
     func importPlaylists(_ writes: [PlaylistImportWrite]) {
-        // S2: 目标歌单与歌曲行都要等发布之后才在库里。S7c: 歌曲模型放掉之后整批要问的歌入口处按 id 读一次。
-        guard let access = songAccessForSmallState(importAskedIDs(writes), orDeferring: { [weak self] in self?.importPlaylists(writes) }) else { return }
+        // S2: 目标歌单与歌曲行都要等发布之后才在库里。S7c: 新建歌单只问存在性,合并导入才读整行(`importAccessForSmallState`)。
+        guard let access = importAccessForSmallState(writes, orDeferring: { [weak self] in self?.importPlaylists(writes) }) else { return }
         var changedIDs: [String] = []
         var likedSongIDs: [String] = []
         var resolvedPending = false
@@ -13078,7 +13090,7 @@ extension MusicLibrary {
 
     /// 用户确认「就是这首」: 占位原位换成这首歌; 歌单里已经有这首时只摘掉占位。
     func resolvePendingEntry(_ pendingID: String, inPlaylist playlistID: String, with songID: String) {
-        guard let access = songAccessForSmallState([songID], orDeferring: { [weak self] in
+        guard let access = songPresenceForSmallState([songID], orDeferring: { [weak self] in
             self?.resolvePendingEntry(pendingID, inPlaylist: playlistID, with: songID)
         }) else { return }
         guard librarySongIsStored(songID, access),
@@ -15263,7 +15275,9 @@ extension MusicLibrary {
                 }
                 continue
             }
-            guard let prepared else {
+            guard let prepared, !visibleUpdatesContainMusicSplitChange(
+                prepared.visibleUpdates.map { (visibleSongsLookupReference.value[$0.index], $0.song) }
+            ) else {
                 replaceSongs(updatedSongs, maintenance: maintenance)
                 return
             }
@@ -15417,11 +15431,13 @@ extension MusicLibrary {
         }
         plog("📚 replaceSongsPreparedOffMain: requested=\(prepared.appliedIDs.count + prepared.missedIDs.count) applied=\(prepared.appliedIDs.count) missed=\(prepared.missedIDs.count) librarySongs=\(prepared.nextSongs.count) missedSampleID=\(prepared.missedIDs.first ?? "-") sampleLibID=\(prepared.nextSongs.first?.id ?? "-")")
 
-        for update in prepared.visibleUpdates {
-            patchReleaseCategories(previous: visibleSongsLookupReference.value[update.index], updated: update.song)
+        let musicUpdates = prepared.visibleUpdates.map { (visibleSongsLookupReference.value[$0.index], $0.song) }
+        for (previous, updated) in musicUpdates {
+            patchReleaseCategories(previous: previous, updated: updated)
         }
         songs = prepared.nextSongs
         visibleSongs = prepared.nextVisibleSongs
+        patchMusicSongsAfterVisibleUpdates(musicUpdates, notifiesWhenShared: false)
         carryPlaylistCleanupVerification(playlistCleanupWasVerified)
         patchSourceAssetReferences(
             songIDs: prepared.visibleUpdates.map(\.song.id),
@@ -15504,6 +15520,8 @@ extension MusicLibrary {
         // One observable array publication per batch. Without disabled
         // sources the visible array is the library array itself, so the
         // patched copy is shared instead of copying the library twice.
+        let musicUpdates = visibleUpdates.map { (visibleSongsLookupReference.value[$0.visibleIndex], $0.song) }
+        if visibleUpdatesContainMusicSplitChange(musicUpdates) { return false }
         let nextVisibleSongs: [Song]
         if sharesStorage(visibleSongs, originalSongs) {
             nextVisibleSongs = nextSongs
@@ -15514,11 +15532,15 @@ extension MusicLibrary {
             }
             nextVisibleSongs = patched
         }
-        for update in visibleUpdates {
-            patchReleaseCategories(previous: visibleSongsLookupReference.value[update.visibleIndex], updated: update.song)
+        for (previous, updated) in musicUpdates {
+            patchReleaseCategories(previous: previous, updated: updated)
         }
         songs = nextSongs
         visibleSongs = nextVisibleSongs
+        patchMusicSongsAfterVisibleUpdates(musicUpdates, notifiesWhenShared: !appliedIDs.contains { id in
+            guard let index = idToIndex[id] else { return false }
+            return LibraryIndexMaintenancePolicy.derivedCollectionsChanged(from: originalSongs[index], to: nextSongs[index])
+        })
         patchSourceAssetReferences(
             songIDs: visibleUpdates.map(\.song.id),
             invalidatesSort: appliedIDs.contains { id in
@@ -15555,8 +15577,10 @@ extension MusicLibrary {
                 return false
             }
         }
-        for update in visibleUpdates {
-            patchReleaseCategories(previous: visibleSongsLookupReference.value[update.visibleIndex], updated: update.song)
+        let musicUpdates = visibleUpdates.map { (visibleSongsLookupReference.value[$0.visibleIndex], $0.song) }
+        if visibleUpdatesContainMusicSplitChange(musicUpdates) { return false }
+        for (previous, updated) in musicUpdates {
+            patchReleaseCategories(previous: previous, updated: updated)
         }
         var nextSongs: [Song] = []
         let visibleShared = takeLibrarySongsForPatching(into: &nextSongs)
@@ -15570,6 +15594,9 @@ extension MusicLibrary {
             songs = nextSongs
             visibleSongs = patched
         }
+        patchMusicSongsAfterVisibleUpdates(musicUpdates, notifiesWhenShared: !musicUpdates.contains {
+            LibraryIndexMaintenancePolicy.derivedCollectionsChanged(from: $0.0, to: $0.1)
+        })
         patchSourceAssetReferences(
             songIDs: visibleUpdates.map(\.song.id),
             invalidatesSort: playabilityChanged
@@ -18331,15 +18358,15 @@ extension MusicLibrary {
         }
     }
 
-    /// 续播(#166)要在整份音乐列表上挑相似的歌:歌曲模型不在内存里、目录答得了(路上的写都确认了,目录就是内存
-    /// 模型的样子)时给目录,调用方在目录的一个版本里流式扫一遍(`continuationSongIDsFromTheCatalog`),不占用、
-    /// 不装模型。模型在内存里、或者目录此刻答不了时 nil(调用方照旧占住模型)。
+    /// 续播(#166)与推荐在整份音乐列表上挑歌:歌曲模型不在内存里、目录答得了(路上的写都确认了,目录就是内存模型的样子)
+    /// 时给目录,调用方在共享特征表(`MusicDiscoveryCatalogTable`)上算,不占用、不装模型;答不了时 nil(调用方照回退规则处理)。
     func continuationCatalogOutsideTheModel() async -> LibraryCatalog? {
         guard !songModelAnswersFromMemory, let lookup = lookupOutsideTheModel else { return nil }
         let writes = lookup.pendingWrites
         if writes.pendingCount > 0 || !writes.answersLikeMemory {
             guard await writes.waitUntilAcknowledged(through: writes.lastSequence, timeout: .seconds(2)),
-                  !songModelAnswersFromMemory, lookupOutsideTheModel != nil else { return nil }
+                  !songModelAnswersFromMemory, let current = lookupOutsideTheModel else { return nil }
+            return current.catalog
         }
         return lookup.catalog
     }
@@ -20983,6 +21010,8 @@ extension MusicLibrary {
         case memory
         /// 模型放掉了:入口处一次从待写登记 + 目录读回来的行(不在曲库里的 id 不在表里)。
         case stored([String: Song])
+        /// 模型放掉了,只问「这首在不在曲库里」:只读 id / 源列;批量导入同时含合并时 `rows` 装合并要比的那几首。
+        case present(Set<String>, rows: [String: Song] = [:])
     }
 
     /// 取这次突变要问的那些歌的读法。返回 nil 表示这次调用已经排队(模型没装好;或者放掉之后此刻读不出行、
@@ -21001,13 +21030,14 @@ extension MusicLibrary {
         switch access {
         case .memory: songIndexByID[id] != nil
         case .stored(let rows): rows[id] != nil
+        case .present(let ids, let rows): ids.contains(id) || rows[id] != nil
         }
     }
 
     fileprivate func storedLibrarySong(_ id: String, _ access: SmallStateSongAccess) -> Song? {
         switch access {
         case .memory: indexedLibrarySong(id)
-        case .stored(let rows): rows[id]
+        case .stored(let rows), .present(_, let rows): rows[id]
         }
     }
 
@@ -21267,7 +21297,10 @@ extension MusicLibrary {
 
     /// 曲库里存着的行(待写登记 + 目录),不叠发布之前排队的整行替换:直接写旧库的那条路拿它当「改之前」。
     /// nil:此刻读不出来(目录读失败)。
-    private func rowsForWritingWithoutTheModel(_ ids: [String], lookup: LibraryCatalogSongLookup) -> [String: Song]? {
+    func rowsForWritingWithoutTheModel(_ ids: [String], lookup: LibraryCatalogSongLookup) -> [String: Song]? {
+        #if DEBUG
+        if !ids.isEmpty { Self.smallStateRowReadsForTesting?.append(ids.count) }
+        #endif
         do {
             var rows: [String: Song] = [:]
             for (id, row) in zip(ids, try lookup.songs(ids: ids)) {
@@ -21445,7 +21478,7 @@ extension MusicLibrary {
     }
 
     /// 目录给的这一行叠上发布之前排队的整行替换已经改过的字段。
-    fileprivate func withQueuedFieldEdits(_ song: Song?) -> Song? {
+    func withQueuedFieldEdits(_ song: Song?) -> Song? {
         guard !queuedSongFieldEdits.isEmpty, let song, let edits = queuedSongFieldEdits[song.id] else { return song }
         return Self.applying(edits, to: song) ?? song
     }
@@ -21508,7 +21541,7 @@ extension MusicLibrary {
     #endif
 
     /// 目录这条路上的「可见」:同内存的可见集,不在停用的源里。发布之前用准备期间记下的最新设置。
-    private func isVisibleOutsideTheModel(_ song: Song) -> Bool {
+    func isVisibleOutsideTheModel(_ song: Song) -> Bool {
         !(preparingDisabledSourceIDs ?? disabledSourceIDs).contains(song.sourceID)
     }
 
@@ -21569,7 +21602,7 @@ extension MusicLibrary {
     }
 
     /// 这些 id 里可见的歌,按给的顺序(歌单成员)。
-    fileprivate func visibleSongsOutsideTheModel(ids: [String], lookup: LibraryCatalogSongLookup) -> [Song]? {
+    func visibleSongsOutsideTheModel(ids: [String], lookup: LibraryCatalogSongLookup) -> [Song]? {
         guard let stored = storedSongsOutsideTheModel(ids, lookup: lookup, observed: true) else { return nil }
         return stored.compactMap { song in song.flatMap { isVisibleOutsideTheModel($0) ? $0 : nil } }
     }
@@ -21824,63 +21857,10 @@ extension MusicLibrary {
         return result
     }
 
-    /// 模型不在内存里时喜欢的本地播客单集(`likedLocalPodcastSongs()`):喜欢的歌里目录记作播客的那些,
-    /// 按同一条先后规则排,再按 id 取可见的。nil:模型在内存里,或者目录此刻答不了。
-    fileprivate func likedLocalPodcastSongsOutsideTheModel() -> [Song]? {
-        guard let podcastIDs = likedPodcastIDsOutsideTheModel(), let lookup = lookupOutsideTheModel else { return nil }
-        guard !podcastIDs.isEmpty else { return [] }
-        let liked = playlistSongIDs[Self.likedSongsPlaylistID] ?? []
-        let ordered = LikedSongsPodcastSplitPolicy.podcastsNewestFirst(liked) { podcastIDs.contains($0) }
-        return visibleSongsOutsideTheModel(ids: ordered, lookup: lookup)
-    }
-
-    /// 模型不在内存里时「我喜欢」里的本地播客单集:喜欢的歌里目录记作播客的那些(按类别筛,只解码播客那几行;
-    /// 同书架表的口径,只算可见的)。按目录修订号与成员修订号记住。nil:模型在内存里,或者目录此刻答不了
-    /// (调用方照内存的书架表答)。
-    func likedPodcastIDsOutsideTheModel() -> Set<String>? {
-        guard let lookup = lookupOutsideTheModel, let revisions = catalogHost?.revisions else { return nil }
-        let catalogRevision = revisions.catalogRevision
-        if let memo = likedPodcastIDsOutsideTheModelMemo, memo.catalog == catalogRevision,
-           memo.membership == playlistMembershipRevision {
-            return memo.ids
-        }
-        let liked = playlistSongIDs[Self.likedSongsPlaylistID] ?? []
-        let page = LibraryScale.maxMaterializedRows
-        var ids = Set<String>()
-        do {
-            for start in stride(from: 0, to: liked.count, by: page) {
-                let chunk = Array(liked[start..<min(liked.count, start + page)])
-                ids.formUnion(try lookup.catalog.songs(ids: chunk, scope: LibrarySongScope(kinds: [.podcast])).map(\.id))
-            }
-        } catch {
-            noteCatalogByIDReadFailure(error)
-            return nil
-        }
-        likedPodcastIDsOutsideTheModelMemo = (catalogRevision, playlistMembershipRevision, ids)
-        return ids
-    }
-
     /// 书架上这首归哪本书(或哪个本地播客节目),只看内存里的两张表。模型放掉时它们是空的:给 nil、不记数组读,
     /// 调用方接着问目录(`AudioPlayerService.spokenWordBookID(for:)`)。
     func shelfBookIDInMemory(forSongID songID: String) -> String? {
         spokenWordBookIDsStorage[songID] ?? localPodcastBookIDsStorage[songID]
-    }
-
-    /// 模型不在内存里时把歌单成员里可见的逐首交给 `accumulator`(`playlistBrowseSummary`),按 id 分批从目录取。
-    /// false:途中目录答不了,调用方照旧答。
-    fileprivate func considerVisibleMembersOutsideTheModel(
-        _ ids: [String], lookup: LibraryCatalogSongLookup, into accumulator: inout PlaylistBrowseArtworkAccumulator
-    ) -> Bool {
-        let page = LibraryScale.maxMaterializedRows
-        var considered = accumulator
-        for start in stride(from: 0, to: ids.count, by: page) {
-            guard let songs = visibleSongsOutsideTheModel(ids: Array(ids[start..<min(ids.count, start + page)]), lookup: lookup) else {
-                return false
-            }
-            for song in songs { considered.consider(song) }
-        }
-        accumulator = considered
-        return true
     }
 
     #if DEBUG
@@ -23433,6 +23413,7 @@ extension MusicLibrary {
         let next = SpokenWordStore.shared.classificationSnapshot
         guard visibleContentClassification != next else { return }
         visibleContentClassification = next
+        likedPodcastIDsOutsideTheModelMemo = nil
         catalogHost.mirror.updateInputs(catalogInputs())
         plog("🎧 Content classification handed to the catalog while the song model is out")
     }

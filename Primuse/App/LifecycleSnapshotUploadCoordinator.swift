@@ -172,7 +172,7 @@ extension LifecycleSnapshotUploadCoordinator {
         guard syncEnabled, feasible, hasPendingSmallState || environment.isUploadOwed() else {
             scheduledTask = nil
             scheduleGeneration &+= 1
-            if syncEnabled, feasible { environment.noteSkipped(trigger) }
+            if syncEnabled { environment.noteSkipped(trigger) }
             endBackgroundTime()
             return
         }

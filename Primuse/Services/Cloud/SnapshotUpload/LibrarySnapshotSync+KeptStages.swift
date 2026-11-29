@@ -103,29 +103,27 @@ extension LibrarySnapshotSync {
         return KeptExportKey(songStoreRevision: nil, retainedSongsDigest: nil, legacyLibrary: fingerprint.library)
     }
 
-    /// 除小状态(`library-cache.json`)与电台以外的曲库样子:整理检查点的身份用它,听歌与改歌单不会改变它(DL8)。
+    /// 除小状态(`library-cache.json`)、电台及被动展示缓存(`artwork/` 的 `REDIRECT:` 指针与歌词缓存)以外的曲库样子:
+    /// 整理检查点、整理好的快照换头、以及回到前台重挂系统传输都看它 —— 听歌、改歌单、浏览首页触发 `CachedArtworkView`
+    /// 落 `REDIRECT:` 指针或放歌顺手缓存歌词都不再把做到一半的整理丢掉。
     func baseStageKey(for fingerprint: AutomaticUploadFingerprint, exportKey: KeptExportKey) -> String {
         struct BaseParts: Encodable {
             let formatVersion: Int
             let export: KeptExportKey
-            let cloudSourcesDigest: String?
-            let lyricsDirectory: FileIdentity?
+            let sourceFilterDigest: String
             let customArtworkDirectory: FileIdentity?
-            let songArtworkDirectory: FileIdentity?
-            let albumArtworkDirectory: FileIdentity?
-            let artistArtworkDirectory: FileIdentity?
         }
+        let sourceFilterDigest = PortableSnapshotPreparationRun.sourceFilterDigest(
+            cloudSources: cloudSnapshotSources(),
+            excludedSourceIDs: Self.deviceSettings(in: directory).optedOutSourceIDs
+        )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let data = (try? encoder.encode(BaseParts(
             formatVersion: fingerprint.formatVersion,
             export: exportKey,
-            cloudSourcesDigest: fingerprint.cloudSourcesDigest,
-            lyricsDirectory: fingerprint.lyricsDirectory,
-            customArtworkDirectory: fingerprint.customArtworkDirectory,
-            songArtworkDirectory: fingerprint.songArtworkDirectory,
-            albumArtworkDirectory: fingerprint.albumArtworkDirectory,
-            artistArtworkDirectory: fingerprint.artistArtworkDirectory
+            sourceFilterDigest: sourceFilterDigest,
+            customArtworkDirectory: fingerprint.customArtworkDirectory
         ))) ?? Data()
         return Self.sha256Hex(data)
     }

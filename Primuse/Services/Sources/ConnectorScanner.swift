@@ -633,12 +633,16 @@ actor ConnectorScanner {
                     var preferredProviderHierarchies: [String: [SourceSyncIndexedItem]] = [:]
                     var lastProgressYieldAt = Date()
                     let songIDsByServerSongID: [String: String] = carriesServerSongIdentities
-                        ? SubsonicSongIdentityCarryPolicy.songIDsByServerSongID(existingSongs) {
+                        ? (existingByID.catalog.map {
+                            SubsonicSongIdentityCarryPolicy.songIDsByServerSongID(ids: $0.start.ids, paths: $0.start.paths) {
+                                NavidromeCanonicalIDPolicy.canonicalID($0)
+                            }
+                        } ?? SubsonicSongIdentityCarryPolicy.songIDsByServerSongID(existingSongs) {
                             NavidromeCanonicalIDPolicy.canonicalID($0)
-                        }
+                        })
                         : [:]
 
-                    let carriesSnapshot = fileWalkCarriesSnapshot || (connector is any SongScanningConnector)
+                    let carriesSnapshot = existingCatalog == nil && (fileWalkCarriesSnapshot || (connector is any SongScanningConnector))
                     if existingByID.count > 0 {
                         continuation.yield(
                             ScanUpdate(
@@ -679,7 +683,7 @@ actor ConnectorScanner {
                                     let scannedSong = songIDsByServerSongID.isEmpty
                                         ? streamedSong
                                         : streamedSong.carryingSongIdentity(
-                                            isExistingSongID: { existingByID[$0] != nil },
+                                            isExistingSongID: { existingByID.contains($0) },
                                             songIDsByServerSongID: songIDsByServerSongID
                                         )
                                     encounteredSongIDs.insert(scannedSong.song.id)
@@ -714,7 +718,9 @@ actor ConnectorScanner {
                                             )
                                         )
                                     }
-                                    if let existing = existingByID[scannedSong.song.id] {
+                                    let existing = existingByID[scannedSong.song.id]
+                                    try existingByID.checkCatalogFailure()
+                                    if let existing {
                                         // Same path can either be the same file (skip) or
                                         // a remote replacement (refresh). Decide on size
                                         // first since lastModified isn't always populated.
@@ -797,14 +803,19 @@ actor ConnectorScanner {
 
                         if !hadDirectoryFailure {
                             try existingByID.compareTerminalDeletions(encountered: encounteredSongIDs)
-                            allSongs.removeAll { encounteredSongIDs.contains($0.id) == false }
-                            scannedCount = allSongs.count
+                            if existingCatalog != nil {
+                                scannedCount = allSongs.countIDs(in: encounteredSongIDs)
+                            } else {
+                                allSongs.removeAll { encounteredSongIDs.contains($0.id) == false }
+                                scannedCount = allSongs.count
+                            }
                         }
 
                         if let enrichment = try await enrichmentProvider?.finishCatalogEnrichment(scanID: enrichmentScanID, progress: nil) {
-                            for index in allSongs.indices where encounteredSongIDs.contains(allSongs[index].id) {
+                            for index in allSongs.indices where encounteredSongIDs.contains(allSongs.id(at: index)) {
                                 try Task.checkCancellation()
                                 let previous = allSongs[index]
+                                try existingByID.checkCatalogFailure()
                                 let enriched = SongUserMetadataPolicy.preservingUserEdits(
                                     from: previous, in: enrichment.applying(to: previous))
                                 if enriched != previous {
@@ -819,20 +830,30 @@ actor ConnectorScanner {
                                 walk.updateValue(item, forKey: item.stableKey)
                             }
                         }
+                        if existingCatalog != nil {
+                            walk.insertSongIDs(encounteredSongIDs)
+                        }
 
                         walk.consolidate()
                         completedSyncIndex = walk.materializedIndex()
 
-                        continuation.yield(
-                            ScanUpdate(
-                                scannedCount: scannedCount,
-                                addedCount: addedCount,
-                                mutationCount: mutationCount,
-                                totalCount: totalCount,
-                                currentFile: "",
-                                songs: allSongs.songs
+                        if existingCatalog != nil {
+                            continuation.yield(
+                                ScanUpdate(
+                                    scannedCount: scannedCount, addedCount: addedCount, mutationCount: mutationCount,
+                                    totalCount: totalCount, currentFile: "", songs: [], carriesFullSnapshot: false,
+                                    resumeState: walkResumeState([]),
+                                    fileWalkOutcome: hadDirectoryFailure ? .incomplete : .complete
+                                )
                             )
-                        )
+                        } else {
+                            continuation.yield(
+                                ScanUpdate(
+                                    scannedCount: scannedCount, addedCount: addedCount, mutationCount: mutationCount,
+                                    totalCount: totalCount, currentFile: "", songs: allSongs.songs
+                                )
+                            )
+                        }
                         if let firstDirectoryError {
                             continuation.finish(throwing: firstDirectoryError)
                         } else {

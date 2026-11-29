@@ -1663,13 +1663,15 @@ final class AppServices {
             )
         }
         scanService.serverFavoriteSyncHandler = { [weak favoriteSync, weak ratingSync, weak manager, weak collectionFavoriteSync, weak bookFavoriteSync, weak library, weak player] source, applyFence in
-            await favoriteSync?.refresh(source: source, applyFence: applyFence)
+            let songModel = ServerMirrorSongModelAccess(library: library)
+            defer { songModel.end() }
+            await favoriteSync?.refresh(source: source, applyFence: applyFence, songModel: songModel)
             guard applyFence() else { return }
-            await collectionFavoriteSync?.refresh(source: source, applyFence: applyFence)
+            await collectionFavoriteSync?.refresh(source: source, applyFence: applyFence) { await songModel.acquire(step: "collection-favorites", sourceID: source.id, reason: $0) }
             guard applyFence() else { return }
-            await bookFavoriteSync?.refresh(source: source, applyFence: applyFence)
+            await bookFavoriteSync?.refresh(source: source, applyFence: applyFence) { await songModel.acquire(step: "book-favorites", sourceID: source.id, reason: $0) }
             guard applyFence() else { return }
-            // 走查顺带读到的服务端评分:别的客户端改过的写回本机(#172)。
+            // 走查顺带读到的服务端评分:别的客户端改过的写回本机(#172)。S7c:直接从曲库目录读。
             if let ratings = await manager?.takeObservedServerRatings(for: source), applyFence() {
                 await ratingSync?.serverRatingsObserved(source: source, ratings: ratings)
             }
@@ -1679,26 +1681,19 @@ final class AppServices {
                applyFence(),
                let ratedAlbums = try? await manager?.fetchRatedServerAlbums(for: source),
                applyFence() {
-                await ratingSync?.serverAlbumRatingsObserved(
-                    source: source,
-                    ratedAlbums: ratedAlbums,
-                    songAlbumIDs: songAlbumIDs
-                )
+                await ratingSync?.serverAlbumRatingsObserved(source: source, ratedAlbums: ratedAlbums, songAlbumIDs: songAlbumIDs)
             }
-            if applyFence() { ratingSync?.resume(sourceID: source.id) }
+            if applyFence() {
+                await ratingSync?.resumeInMirrorRound(sourceID: source.id) { await songModel.acquire(step: "ratings", sourceID: source.id, reason: $0) }
+            }
             // 走查读过的库:服务端标成有声书的那些第一次见到就归到有声,用户改过的不动。
             if let libraries = await manager?.takeObservedServerLibraries(for: source), applyFence() {
                 let defaults = libraries.filter(\.defaultsToSpokenWord).map(\.id)
-                await MainActor.run {
-                    SpokenWordStore.shared.registerDefaultSpokenWordLibraries(
-                        sourceID: source.id,
-                        libraryIDs: defaults
-                    )
-                }
+                await MainActor.run { SpokenWordStore.shared.registerDefaultSpokenWordLibraries(sourceID: source.id, libraryIDs: defaults) }
             }
             // 服务端自己记进度的源(Audiobookshelf):把别的客户端听到的位置带回本机。
             if let manager, let library, await manager.supportsServerListeningProgress(for: source), applyFence() {
-                let songIDsByPath = await Self.visibleSongIDsByPath(sourceID: source.id, library: library)
+                let songIDsByPath = await Self.visibleSongIDsByPath(sourceID: source.id, library: library, songModel: songModel)
                 let progress = await manager.fetchServerListeningProgress(for: source, songPaths: Array(songIDsByPath.keys))
                 guard applyFence(), !progress.isEmpty else { return }
                 let follower = player
@@ -1707,11 +1702,7 @@ final class AppServices {
                     for entry in progress {
                         guard let songID = songIDsByPath[entry.songPath] else { continue }
                         if SpokenWordStore.shared.adoptServerProgress(
-                            songID: songID,
-                            position: entry.position,
-                            duration: entry.duration,
-                            isFinished: entry.isFinished,
-                            updatedAt: entry.updatedAt
+                            songID: songID, position: entry.position, duration: entry.duration, isFinished: entry.isFinished, updatedAt: entry.updatedAt
                         ) { adopted += 1 }
                     }
                     if adopted > 0 {
@@ -2081,8 +2072,16 @@ final class AppServices {
 
     /// 一个源里可见歌曲的路径 → id(同一路径取库内第一首)。目录可读时在主线程外按库内顺序从目录取
     /// (只读 id 与路径),读不了时照旧从内存里的整库数组筛。
-    private static func visibleSongIDsByPath(sourceID: String, library: MusicLibrary) async -> [String: String] {
-        if let reader = await MainActor.run(body: { PlaybackCatalogAccess.reader(for: library) }) {
+    private static func visibleSongIDsByPath(
+        sourceID: String, library: MusicLibrary, songModel: ServerMirrorSongModelAccess? = nil
+    ) async -> [String: String] {
+        let reader: LibraryCatalogReader?
+        if let caughtUp = await library.catalogReaderCaughtUp() {
+            reader = caughtUp
+        } else {
+            reader = await MainActor.run(body: { PlaybackCatalogAccess.reader(for: library) })
+        }
+        if let reader {
             do {
                 return try await reader.read { catalog in
                     var byPath: [String: String] = [:]
@@ -2096,6 +2095,7 @@ final class AppServices {
                 plog("📚 catalog song paths for \(sourceID) failed, using memory: \(error)")
             }
         }
+        await songModel?.acquire(step: "listening-progress", sourceID: sourceID, reason: "the catalog cannot answer")
         return await MainActor.run {
             Dictionary(
                 // crash-pattern: allow legacy-library-api 目录读不了时的后备,同原来从整库筛

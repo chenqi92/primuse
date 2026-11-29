@@ -219,6 +219,16 @@ extension MusicLibrary {
         var authority: Set<String> = []
         var primaryArtistCounts: [String: Int] = [:]
         var directoryByID: [String: String?] = [:]
+        var relocatedDirectories: [LibraryCatalogFileLocation: String?] = [:]
+
+        func directory(for song: Song) -> String? {
+            if let current = stored[song.id], current.song.sourceID == song.sourceID, current.song.filePath == song.filePath {
+                return current.directory
+            }
+            let location = LibraryCatalogFileLocation(sourceID: song.sourceID, filePath: song.filePath)
+            if let relocated = relocatedDirectories[location] { return relocated }
+            return directoryByID[song.id] ?? nil
+        }
     }
 
     /// 主线程上一轮之内读完:先取待写登记的一份(之后这一轮里不会再登记新写),再在目录的一个版本里读;登记里的行
@@ -254,6 +264,10 @@ extension MusicLibrary {
             }
         }
         let wantsArtistCounts = wantsArtistCounts && collectionRenameHandler != nil
+        enum VersionOutcome {
+            case ok(Version)
+            case refused(String)
+        }
         struct Version {
             var byID: [String: LibraryCatalogRegroupRow]
             var positions: [String: LibraryCatalogRegroupPosition]
@@ -261,13 +275,15 @@ extension MusicLibrary {
             var titles: Set<String>
             var authority: Set<String>
             var counts: [String: Int]
+            var relocatedDirectories: [LibraryCatalogFileLocation: String?]
         }
-        let version: Version?
+        let outcome: VersionOutcome
         do {
-            version = try catalog.readingOneVersion { read -> Version? in
+            outcome = try catalog.readingOneVersion { read -> VersionOutcome in
                 // 交来的行要整首(改之前的样子);路上的行只要位置(还在不在同一个源、同一个路径,行号与目录)。
                 let byID = try read.regroupRows(ids: batchIDs.filter { overlay[$0] == nil })
                 let positions = try read.regroupPositions(ids: askedIDs)
+                var currentByID: [String: Song] = [:]
                 var titles = newTitles
                 var oldArtistIDs = Set<String>()
                 for id in batchIDs {
@@ -278,29 +294,79 @@ extension MusicLibrary {
                     default: current = byID[id]?.song
                     }
                     guard let current else { continue }
+                    currentByID[id] = current
                     if let title = LibraryGroupingReference.albumArtistInferenceTitle(current.albumTitle) { titles.insert(title) }
                     if let artistID = current.artistID { oldArtistIDs.insert(artistID) }
                 }
-                guard let titled = try read.regroupRows(albumTitles: titles) else { return nil }
+                var relocatedLocations = Set<LibraryCatalogFileLocation>()
+                var finalMovesBySongID: [String: LibraryCatalogFileLocation] = [:]
+                var relocatedSources = Set<String>()
+                for song in updatedSongs {
+                    guard let current = currentByID[song.id] else { continue }
+                    guard current.sourceID == song.sourceID else {
+                        return .refused("a replaced row changes its source")
+                    }
+                    if current.filePath != song.filePath {
+                        let location = LibraryCatalogFileLocation(sourceID: song.sourceID, filePath: song.filePath)
+                        relocatedLocations.insert(location)
+                        finalMovesBySongID[song.id] = location
+                        relocatedSources.insert(song.sourceID)
+                    } else {
+                        finalMovesBySongID.removeValue(forKey: song.id)
+                    }
+                }
+                if !relocatedSources.isEmpty {
+                    let inFlightTouchesRelocatedSource = overlay.contains { id, entry in
+                        if let sourceID = positions[id]?.sourceID, relocatedSources.contains(sourceID) { return true }
+                        if case .present(let song) = entry, relocatedSources.contains(song.sourceID) { return true }
+                        return false
+                    }
+                    if inFlightTouchesRelocatedSource {
+                        return .refused("writes in flight in a relocated source")
+                    }
+                }
+                guard let titled = try read.regroupRows(albumTitles: titles) else {
+                    return .refused("more rows in the album titles than the cap")
+                }
                 var sources = Set(updatedSongs.map(\.sourceID))
                 for row in titled { sources.insert(row.song.sourceID) }
                 for case .present(let song) in overlay.values { sources.insert(song.sourceID) }
-                return Version(
+                let relocatedDirectories: [LibraryCatalogFileLocation: String?]
+                let authority: Set<String>
+                if relocatedLocations.isEmpty {
+                    relocatedDirectories = [:]
+                    authority = try read.directoryAuthoritativeSourceIDs(among: sources)
+                } else {
+                    (relocatedDirectories, authority) = try read.relocatedDirectoriesAndAuthority(
+                        locations: relocatedLocations,
+                        finalMovesBySongID: finalMovesBySongID,
+                        amongSourceIDs: sources
+                    )
+                }
+                return .ok(Version(
                     byID: byID, positions: positions, titled: titled, titles: titles,
-                    authority: try read.directoryAuthoritativeSourceIDs(among: sources),
-                    counts: wantsArtistCounts ? try read.primaryArtistSongCounts(artistIDs: oldArtistIDs) : [:]
-                )
+                    authority: authority,
+                    counts: wantsArtistCounts ? try read.primaryArtistSongCounts(artistIDs: oldArtistIDs) : [:],
+                    relocatedDirectories: relocatedDirectories
+                ))
             }.value
         } catch {
             noteCatalogByIDReadFailure(error)
             return .failure(RegroupRefusal(reason: "the catalog read failed"))
         }
-        guard let version else { return .failure(RegroupRefusal(reason: "more rows in the album titles than the cap")) }
+        let version: Version
+        switch outcome {
+        case .ok(let value): version = value
+        case .refused(let reason): return .failure(RegroupRefusal(reason: reason))
+        }
         guard Self.regroupSpell(host.mirror.statistics) == spellBefore, host.mirror.caughtUpCatalog === catalog else {
             return .failure(RegroupRefusal(reason: "the catalog changed course during the read"))
         }
-        return mergeRegroupRead(version.byID, positions: version.positions, titled: version.titled, titles: version.titles,
-                                authority: version.authority, counts: version.counts, overlay: overlay, batchIDs: batchIDs)
+        return mergeRegroupRead(
+            version.byID, positions: version.positions, titled: version.titled, titles: version.titles,
+            authority: version.authority, counts: version.counts, relocatedDirectories: version.relocatedDirectories,
+            overlay: overlay, batchIDs: batchIDs
+        )
     }
 
     /// 目录的那一个版本叠上待写登记。路上的行在目录里有同源同路径的那一行时用它的行号与目录;没有(新行)或换了文件,
@@ -308,12 +374,14 @@ extension MusicLibrary {
     private func mergeRegroupRead(
         _ byID: [String: LibraryCatalogRegroupRow], positions: [String: LibraryCatalogRegroupPosition],
         titled: [LibraryCatalogRegroupRow], titles: Set<String>, authority: Set<String>, counts: [String: Int],
+        relocatedDirectories: [LibraryCatalogFileLocation: String?],
         overlay: [String: LibrarySongOverlay.Lookup], batchIDs: [String]
     ) -> Result<RegroupedRowsRead, RegroupRefusal> {
         var read = RegroupedRowsRead()
         read.titles = titles
         read.authority = authority
         read.primaryArtistCounts = counts
+        read.relocatedDirectories = relocatedDirectories
         func inTitles(_ song: Song) -> Bool {
             LibraryGroupingReference.albumArtistInferenceTitle(song.albumTitle).map(titles.contains) ?? false
         }
@@ -418,14 +486,14 @@ extension MusicLibrary {
         let configuration = artistNameConfiguration
         let neighbours = read.scope.map(\.song)
         func track(_ song: Song) -> AlbumArtistInferencePolicy.Track {
-            AlbumArtistInferencePolicy.Track(song: song, directory: read.directoryByID[song.id] ?? nil)
+            AlbumArtistInferencePolicy.Track(song: song, directory: read.directory(for: song))
         }
         var candidates = updatedSongs
         if let selectedCover { candidates = candidates.map { var song = $0; song.coverArtFileName = selectedCover; return song } }
-        // 换了文件(搬家、换源)的行:新目录在目录里还没有表示(重新扫描的搬家照旧等模型)。
+        // 换源(云盘账号迁移)仍占模型;同一个源内搬文件的新目录已在上面的同一版本里算好(S7g)。
         for song in candidates {
-            if let previous = plan.current[song.id], previous.sourceID != song.sourceID || previous.filePath != song.filePath {
-                return .failure(RegroupRefusal(reason: "a replaced row moves its file"))
+            if let previous = plan.current[song.id], previous.sourceID != song.sourceID {
+                return .failure(RegroupRefusal(reason: "a replaced row changes its source"))
             }
         }
         var inferred: [String: String] = [:]
@@ -489,7 +557,7 @@ extension MusicLibrary {
         var rows = read.scope.filter { !plan.appliedIDs.contains($0.song.id) }
         for id in plan.appliedIDs {
             guard let song = plan.current[id], let stored = read.stored[id] else { continue }
-            rows.append(LibraryCatalogRegroupRow(rowid: stored.rowid, song: song, directory: stored.directory))
+            rows.append(LibraryCatalogRegroupRow(rowid: stored.rowid, song: song, directory: read.directory(for: song)))
         }
         rows = rows.filter { LibraryGroupingReference.albumArtistInferenceTitle($0.song.albumTitle).map(read.titles.contains) ?? false }
         rows.sort { $0.rowid < $1.rowid }

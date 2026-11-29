@@ -46,7 +46,15 @@ protocol LibraryCatalogOwner: AnyObject {
 /// 镜像在后台线程上经它问主线程。持有方释放后一律回答「不能做」。
 @MainActor
 final class LibraryCatalogOwnerLink {
-    weak var owner: (any LibraryCatalogOwner)?
+    weak var owner: (any LibraryCatalogOwner)? {
+        didSet {
+            #if !os(tvOS)
+            if let library = owner as? MusicLibrary {
+                ShufflePlayCountStore.shared.observe(library: library)
+            }
+            #endif
+        }
+    }
 
     nonisolated init() {}
 
@@ -60,6 +68,11 @@ final class LibraryCatalogOwnerLink {
 
     func readabilityDidChange(_ readable: Bool) {
         owner?.catalogReadabilityDidChange(readable)
+        #if !os(tvOS)
+        if readable, let library = owner as? MusicLibrary {
+            ShufflePlayCountStore.shared.warmCatalogServerCountsIfNeeded(library)
+        }
+        #endif
     }
 }
 
@@ -236,24 +249,18 @@ struct LibraryCatalogSongLookup: Sendable {
     }
 
     /// 按音乐源数存着的歌(含停用源),还在路上的改动算在内;`removedIDs` 里的当作已经删掉。
-    /// 目录的数是它最近一次提交的:路上写入的新行加上,路上删掉而目录里还在的行扣掉,换了源的行挪过去。
-    /// 要补算的 id 以在路上的批为界(加上 `removedIDs`),只为它们读目录里的行。
+    /// 先取覆盖层快照,再在同一个读版本里读计数与这些 id 所在的源:后台镜像刚落盘并清掉覆盖层时,不会一边读到旧计数一边看到空覆盖层。
     func songCountsBySource(treatingAsRemoved removedIDs: Set<String> = []) throws -> [String: Int] {
         guard pendingWrites.answersLikeMemory else { throw LibraryCatalogReaderError.unavailable }
-        var counts = try catalog.songCountsBySource(.everything)
         let pending = pendingWrites.pendingLookups()
+        guard pendingWrites.answersLikeMemory else { throw LibraryCatalogReaderError.unavailable }
         var ids = Set(pending.keys).union(removedIDs)
         for case .renamed(let oldID) in pending.values { ids.insert(oldID) }
-        guard !ids.isEmpty else { return counts }
-        // 这些 id 在目录里此刻算在哪个源头上。
-        var catalogSource: [String: String] = [:]
-        let asked = Array(ids)
-        var start = 0
-        while start < asked.count {
-            let end = min(asked.count, start + LibraryScale.maxMaterializedRows)
-            for song in try catalog.songs(ids: Array(asked[start..<end])) { catalogSource[song.id] = song.sourceID }
-            start = end
-        }
+        guard !ids.isEmpty else { return try catalog.songCountsBySource(.everything) }
+        let (rawCounts, catalogSource) = try catalog.readingOneVersion { version in
+            try version.songCountsAndSources(.everything, forIDs: ids)
+        }.value
+        var counts = rawCounts
         for id in ids {
             let before = catalogSource[id]
             let after: String?

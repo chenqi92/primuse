@@ -1518,7 +1518,8 @@ public enum MediaMetadataTextRepair {
 public enum SongUserMetadataPolicy {
     public static func preservingUserEdits(from existing: Song, in incoming: Song) -> Song {
         var result = incoming
-        if StoredArtworkOrigin.preservesLocalChoice(existing.coverArtFileName) {
+        if StoredArtworkOrigin.preservesLocalChoice(existing.coverArtFileName)
+            || SourceArtworkPolicy.refersToSameMusicKitAsset(existing.coverArtFileName, incoming.coverArtFileName) {
             result.coverArtFileName = existing.coverArtFileName
         }
         guard existing.userMetadataEditedAt != nil else { return result }

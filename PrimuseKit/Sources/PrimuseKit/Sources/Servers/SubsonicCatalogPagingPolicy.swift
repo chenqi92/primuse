@@ -688,25 +688,24 @@ public final class PagedSongCatalogStagingStore: @unchecked Sendable {
     }
 
     public func delta(
-        sourceID: String,
-        existingByID: [String: Song],
-        batchSize: Int = 500, enrichment: ServerCatalogEnrichment? = nil
+        sourceID: String, existingByID: [String: Song], batchSize: Int = 500, enrichment: ServerCatalogEnrichment? = nil
     ) throws -> PagedSongCatalogStageDelta {
-        try delta(sourceID: sourceID, existingCount: existingByID.count,
-                  existingSong: { existingByID[$0] }, batchSize: batchSize, enrichment: enrichment)
+        try delta(sourceID: sourceID, existingCount: existingByID.count, batchSize: batchSize, enrichment: enrichment) { ids in
+            Dictionary(uniqueKeysWithValues: ids.compactMap { id in existingByID[id].map { (id, $0) } })
+        }
     }
 
     public func delta(
-        sourceID: String, existingByID: IndexedSongSnapshot, batchSize: Int = 500,
-        enrichment: ServerCatalogEnrichment? = nil
+        sourceID: String, existingByID: IndexedSongSnapshot, batchSize: Int = 500, enrichment: ServerCatalogEnrichment? = nil
     ) throws -> PagedSongCatalogStageDelta {
-        try delta(sourceID: sourceID, existingCount: existingByID.count,
-                  existingSong: { existingByID[$0] }, batchSize: batchSize, enrichment: enrichment)
+        try delta(sourceID: sourceID, existingCount: existingByID.count, batchSize: batchSize, enrichment: enrichment) { ids in
+            Dictionary(uniqueKeysWithValues: ids.compactMap { id in existingByID[id].map { (id, $0) } })
+        }
     }
 
-    private func delta(
-        sourceID: String, existingCount: Int,
-        existingSong: (String) -> Song?, batchSize: Int, enrichment: ServerCatalogEnrichment?
+    public func delta(
+        sourceID: String, existingCount: Int = 0, batchSize: Int = 500, enrichment: ServerCatalogEnrichment? = nil,
+        existingSongsByID: ([String]) throws -> [String: Song]
     ) throws -> PagedSongCatalogStageDelta {
         let safeBatchSize = max(1, min(batchSize, 1_000))
         let decoder = JSONDecoder()
@@ -714,8 +713,7 @@ public final class PagedSongCatalogStagingStore: @unchecked Sendable {
             guard try Self.snapshot(sourceID: sourceID, in: db) != nil else {
                 throw PagedSongCatalogStagingError.missingStage
             }
-            var authoritativeSongIDs = Set<String>()
-            authoritativeSongIDs.reserveCapacity(existingCount)
+            var authoritativeSongIDs = Set<String>(minimumCapacity: existingCount)
             var metadataInspectedSongIDs = Set<String>()
             var upserts: [Song] = []
             var interner = SongStringInterner()
@@ -726,48 +724,41 @@ public final class PagedSongCatalogStagingStore: @unchecked Sendable {
                     let rows = try Row.fetchAll(
                         db,
                         sql: """
-                            SELECT orderKey, payload, metadataInspected
-                            FROM pagedCatalogSongs
-                            WHERE sourceID = ? AND orderKey > ?
-                            ORDER BY orderKey ASC
-                            LIMIT ?
+                            SELECT orderKey, payload, metadataInspected FROM pagedCatalogSongs
+                            WHERE sourceID = ? AND orderKey > ? ORDER BY orderKey ASC LIMIT ?
                             """,
                         arguments: [sourceID, lastOrderKey, safeBatchSize]
                     )
                     guard !rows.isEmpty else { return false }
+                    var decoded: [(orderKey: Int, song: Song, inspected: Bool)] = []
+                    decoded.reserveCapacity(rows.count)
                     for row in rows {
                         try Task.checkCancellation()
-                        let orderKey: Int = row["orderKey"]
-                        let payload: Data = row["payload"]
-                        var song = try Self.decodedPayload(Song.self, from: payload, decoder: decoder)
+                        var song = try Self.decodedPayload(Song.self, from: row["payload"], decoder: decoder)
                         if let enrichment { song = enrichment.applying(to: song) }
-                        let existing = existingSong(song.id)
-                        if let existing {
-                            song = ServerSongCatalogMergePolicy.merged(
-                                existing: existing,
-                                incoming: song
-                            )
-                        }
+                        decoded.append((row["orderKey"], song, row["metadataInspected"]))
+                    }
+                    let existingMap = try existingSongsByID(decoded.map(\.song.id))
+                    for entry in decoded {
+                        var song = entry.song
+                        let existing = existingMap[song.id]
+                        if let existing { song = ServerSongCatalogMergePolicy.merged(existing: existing, incoming: song) }
                         let sharedSongID = existing?.id ?? song.id
                         authoritativeSongIDs.insert(sharedSongID)
-                        let metadataInspected: Bool = row["metadataInspected"]
-                        if metadataInspected {
-                            metadataInspectedSongIDs.insert(sharedSongID)
-                        }
+                        if entry.inspected { metadataInspectedSongIDs.insert(sharedSongID) }
                         if existing != song {
                             song.id = sharedSongID
                             interner.intern(&song)
                             upserts.append(song)
                         }
-                        lastOrderKey = orderKey
+                        lastOrderKey = entry.orderKey
                     }
                     return true
                 }
                 if !hasRows { break }
             }
             return PagedSongCatalogStageDelta(
-                upserts: upserts,
-                authoritativeSongIDs: authoritativeSongIDs,
+                upserts: upserts, authoritativeSongIDs: authoritativeSongIDs,
                 metadataInspectedSongIDs: metadataInspectedSongIDs
             )
         }

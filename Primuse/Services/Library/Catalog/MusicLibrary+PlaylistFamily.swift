@@ -54,21 +54,45 @@ extension MusicLibrary {
         return asked
     }
 
-    /// 一次导入好几份要问的歌:每一份里已经对上的歌,和要合并进去的那几张歌单现在的成员。后一份合并时看得到的前一份刚加的歌
-    /// 都是前一份里对上的,已经在里面。去「我喜欢」的那几份由 `likeSongs` 自己读。
-    func importAskedIDs(_ writes: [PlaylistImportWrite]) -> [String] {
-        var asked: [String] = []
+    /// 批量导入一次问齐整批歌:新建歌单只问「在不在曲库里」(`presentSongIDsOutsideTheModel`,零整行解码),只有合并进已有
+    /// 歌单的那几份才解码整行算匹配键(`rowsForWritingWithoutTheModel`)。去「我喜欢」的那几份由 `likeSongs` 自己读。
+    func importAccessForSmallState(
+        _ writes: [PlaylistImportWrite], orDeferring work: @escaping @MainActor () -> Void,
+        caller: StaticString = #function
+    ) -> SmallStateSongAccess? {
+        var presenceIDs: [String] = []
+        var mergeIDs: [String] = []
         for write in writes {
             switch write {
             case .newPlaylist(_, let members):
-                for case .song(let id) in members { asked.append(id) }
+                for case .song(let id) in members { presenceIDs.append(id) }
             case .merge(let members, let playlistID):
-                asked.append(contentsOf: importMergeAskedIDs(members, intoPlaylist: playlistID))
+                mergeIDs.append(contentsOf: importMergeAskedIDs(members, intoPlaylist: playlistID))
             case .likedSongs:
                 continue
             }
         }
-        return asked
+        guard !mergeIDs.isEmpty else {
+            return songPresenceForSmallState(presenceIDs, orDeferring: work, caller: caller)
+        }
+        if let lookup = smallStateWritesWithoutTheModel {
+            let present: Set<String>?
+            if presenceIDs.isEmpty {
+                present = []
+            } else if deviceLocalExcludedSongIdentities.isEmpty, deviceLocalExcludedSongsByID.isEmpty {
+                present = presentSongIDsOutsideTheModel(presenceIDs)
+                #if DEBUG
+                if present != nil { Self.smallStatePresenceReadsForTesting?.append(presenceIDs.count) }
+                #endif
+            } else {
+                present = rowsForWritingWithoutTheModel(presenceIDs, lookup: lookup).map { Set($0.keys) }
+            }
+            if let present, let rows = rowsForWritingWithoutTheModel(mergeIDs, lookup: lookup) {
+                return .present(present, rows: rows)
+            }
+        }
+        if deferringUntilReady(work, caller: caller) { return nil }
+        return .memory
     }
 
     /// 文件夹歌单换成员要问的歌:交来的每一份成员(不在曲库里的照旧滤掉)。
@@ -80,12 +104,11 @@ extension MusicLibrary {
         return asked
     }
 
-    // MARK: 「我喜欢」的整份替换
+    // MARK: 「我喜欢」的整份替换与本地播客分流
 
     /// `replacePlaylistSongs` 替换「我喜欢」时问歌的读法。模型在内存里(或者此刻小状态不能不靠模型落盘):同以前,排队或
-    /// `.memory`。放掉之后:哪些是本地播客单集要问目录的类别那一列(`likedPodcastIDsOutsideTheModel`,读的是目录提交了的
-    /// 那一版),所以要路上没有没确认的写 —— 有的话照旧排队等模型(一首刚写进来、还没到目录的单集会被当成不是单集、
-    /// 从「我喜欢」里掉出去)。成员在不在按 id 读一次:交来的,加上现在的成员(不在交来的里面而是单集的要接着留着)。
+    /// `.memory`。放掉之后:`likedPodcastIDsOutsideTheModel` 把已提交目录的类别列与 `pendingWrites` 在途覆盖层合起来判,
+    /// 后台扫描或补读在途时不再排队装模型,只在目录本身不可读或正在对账/重分组时才照旧排队;成员在不在只走存在性读法。
     func likedReplacementAccess(
         _ songIDs: [String], orDeferring work: @escaping @MainActor () -> Void
     ) -> SmallStateSongAccess? {
@@ -93,28 +116,138 @@ extension MusicLibrary {
         guard smallStateWritesWithoutTheModel != nil, !songModelAnswersFromMemory else {
             return deferringUntilReady(work, caller: caller) ? nil : .memory
         }
-        guard let lookup = lookupOutsideTheModel, lookup.pendingWrites.pendingCount == 0,
-              likedPodcastIDsOutsideTheModel() != nil else {
+        guard likedPodcastIDsOutsideTheModel() != nil else {
             return deferringUntilReady(work, caller: caller) ? nil : .memory
         }
         let current = playlistSongIDs[Self.likedSongsPlaylistID] ?? []
-        return songAccessForSmallState(songIDs + current, orDeferring: work, caller: caller)
+        return songPresenceForSmallState(songIDs + current, orDeferring: work, caller: caller)
     }
 
     /// 「我喜欢」整份替换时判「这首是不是本地播客单集」的办法;nil:没有本地播客单集(替换照交来的原样)。
-    /// 内存那一份与以前相同(书架表);目录那一份是现在的成员里目录记作播客的那些 —— 同一轮主线程里 `likedReplacementAccess`
-    /// 刚读过、记着。万一此刻又答不了,每个没交来的现在的成员都当成单集接着留着:宁可多留,不撤喜欢。
+    /// 内存那一份与以前相同(书架表);目录那一份是现在的成员里目录与在途覆盖层算作播客的那些。万一此刻又答不了,
+    /// 每个没交来的现在的成员都当成单集接着留着:宁可多留,不撤喜欢。
     func likedReplacementPodcastTest(_ access: SmallStateSongAccess) -> ((String) -> Bool)? {
         switch access {
         case .memory:
             guard !localPodcastBookIDs.isEmpty else { return nil }
             let podcastShowIDs = localPodcastBookIDs
             return { podcastShowIDs[$0] != nil }
-        case .stored:
+        case .stored, .present:
             guard let podcastIDs = likedPodcastIDsOutsideTheModel() else { return { _ in true } }
             guard !podcastIDs.isEmpty else { return nil }
             return { podcastIDs.contains($0) }
         }
+    }
+
+    private func isLocalPodcastOutsideTheModel(
+        _ song: Song, genreVerdicts: inout [String: ListeningContentKind]
+    ) -> Bool {
+        guard isVisibleOutsideTheModel(song), admittedOutsideTheModel(song) != nil,
+              !visibleContentClassification.collectionOnlySongIDs.contains(song.id) else { return false }
+        return visibleContentClassification.kind(
+            songID: song.id, sourceID: song.sourceID, filePath: song.filePath, genre: song.genre,
+            serverLibraryID: song.serverLibraryID, genreVerdicts: &genreVerdicts
+        ) == .podcast
+    }
+
+    /// 模型不在内存里时「我喜欢」里的本地播客单集:已提交目录的类别列与 `pendingWrites` 在途覆盖层合起来判 ——
+    /// 在途删掉的不算,在途写入或改名的直接按覆盖层那一行判播客分类,其余问目录的 `.podcast` 范围。路上没有未确认写入
+    /// 时按目录修订号与成员修订号记住。只在模型已在内存里、或目录本身不可读 / 正在对账重分组时返回 nil。
+    func likedPodcastIDsOutsideTheModel() -> Set<String>? {
+        guard let lookup = lookupOutsideTheModel, let host = catalogHost, !host.mirror.readsAreFrozen else { return nil }
+        let catalogRevision = host.revisions.catalogRevision
+        let canMemoize = lookup.pendingWrites.pendingCount == 0
+            && queuedSongFieldEdits.isEmpty
+            && preparingDisabledSourceIDs == nil
+        if canMemoize, let memo = likedPodcastIDsOutsideTheModelMemo,
+           memo.catalog == catalogRevision, memo.membership == playlistMembershipRevision {
+            return memo.ids
+        }
+        let liked = playlistSongIDs[Self.likedSongsPlaylistID] ?? []
+        guard !liked.isEmpty else {
+            if canMemoize { likedPodcastIDsOutsideTheModelMemo = (catalogRevision, playlistMembershipRevision, []) }
+            return []
+        }
+        let pending = lookup.pendingWrites.lookups(liked)
+        var ids = Set<String>()
+        var catalogAsked: [String] = []
+        var verdicts: [String: ListeningContentKind] = [:]
+        do {
+            for (offset, id) in liked.enumerated() {
+                if queuedSongFieldEdits[id] != nil {
+                    if let song = withQueuedFieldEdits(try lookup.song(id: id)),
+                       isLocalPodcastOutsideTheModel(song, genreVerdicts: &verdicts) {
+                        ids.insert(id)
+                    }
+                    continue
+                }
+                switch pending?[offset] ?? .unknown {
+                case .unknown:
+                    catalogAsked.append(id)
+                case .deleted:
+                    break
+                case .present(let song):
+                    if isLocalPodcastOutsideTheModel(song, genreVerdicts: &verdicts) {
+                        ids.insert(id)
+                    }
+                case .renamed:
+                    if let song = try lookup.song(id: id),
+                       isLocalPodcastOutsideTheModel(song, genreVerdicts: &verdicts) {
+                        ids.insert(id)
+                    }
+                }
+            }
+            if !catalogAsked.isEmpty {
+                let candidates = try lookup.catalog.songIDs(catalogAsked, inScope: LibrarySongScope(kinds: [.podcast]))
+                if deviceLocalExcludedSongIdentities.isEmpty, preparingDisabledSourceIDs == nil {
+                    ids.formUnion(candidates)
+                } else if !candidates.isEmpty {
+                    let ordered = Array(candidates)
+                    let page = LibraryScale.maxMaterializedRows
+                    for start in stride(from: 0, to: ordered.count, by: page) {
+                        let chunk = Array(ordered[start..<min(ordered.count, start + page)])
+                        for song in try lookup.catalog.songs(ids: chunk)
+                        where isVisibleOutsideTheModel(song) && admittedOutsideTheModel(song) != nil {
+                            ids.insert(song.id)
+                        }
+                    }
+                }
+            }
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return nil
+        }
+        if canMemoize {
+            likedPodcastIDsOutsideTheModelMemo = (catalogRevision, playlistMembershipRevision, ids)
+        }
+        return ids
+    }
+
+    /// 模型不在内存里时喜欢的本地播客单集(`likedLocalPodcastSongs()`):喜欢的歌里算作播客的那些,
+    /// 按同一条先后规则排,再按 id 取可见的。nil:模型在内存里,或者目录此刻答不了。
+    func likedLocalPodcastSongsOutsideTheModel() -> [Song]? {
+        guard let podcastIDs = likedPodcastIDsOutsideTheModel(), let lookup = lookupOutsideTheModel else { return nil }
+        guard !podcastIDs.isEmpty else { return [] }
+        let liked = playlistSongIDs[Self.likedSongsPlaylistID] ?? []
+        let ordered = LikedSongsPodcastSplitPolicy.podcastsNewestFirst(liked) { podcastIDs.contains($0) }
+        return visibleSongsOutsideTheModel(ids: ordered, lookup: lookup)
+    }
+
+    /// 模型不在内存里时把歌单成员里可见的逐首交给 `accumulator`(`playlistBrowseSummary`),按 id 分批从目录取。
+    /// false:途中目录答不了,调用方照旧答。
+    func considerVisibleMembersOutsideTheModel(
+        _ ids: [String], lookup: LibraryCatalogSongLookup, into accumulator: inout PlaylistBrowseArtworkAccumulator
+    ) -> Bool {
+        let page = LibraryScale.maxMaterializedRows
+        var considered = accumulator
+        for start in stride(from: 0, to: ids.count, by: page) {
+            guard let songs = visibleSongsOutsideTheModel(ids: Array(ids[start..<min(ids.count, start + page)]), lookup: lookup) else {
+                return false
+            }
+            for song in songs { considered.consider(song) }
+        }
+        accumulator = considered
+        return true
     }
 
     // MARK: 歌单占位与带走的标记的自动匹配
@@ -379,12 +512,17 @@ extension MusicLibrary {
 }
 
 extension MusicLibrary.SmallStateSongAccess {
+    var isOutsideTheModel: Bool {
+        if case .memory = self { return false }
+        return true
+    }
+
     /// 合并导入按 id 取行:内存那一份照旧走 `storedSong(id:)`(nil),目录那一份查入口处读好的表。
     var storedRowLookup: ((String) -> Song?)? {
         switch self {
         case .memory:
             return nil
-        case .stored(let rows):
+        case .stored(let rows), .present(_, let rows):
             return { rows[$0] }
         }
     }

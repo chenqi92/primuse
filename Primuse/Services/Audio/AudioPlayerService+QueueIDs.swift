@@ -52,6 +52,245 @@ extension AudioPlayerService {
         }
     }
 
+    /// 整张列表的「加入队列末尾」(Mac 歌曲页页头等):在主线程外筛出可见可播的 id,只物化当前窗口放得下的那一段
+    /// (`QueueWindowPolicy.windowLimit`),超出的留在 `QueueContinuation` 里按批续上;不在主线程逐首查目录,也不整库物化。
+    func appendToQueue(queueIDs ids: [String]) async {
+        guard !ids.isEmpty, library != nil else { return }
+        let insertionIndex = queueInsertionIndexBeforeAutoContinuation() ?? queueEntries.count
+        let trailingPendingCount = queueContinuation.map { max(0, $0.requestedCount - $0.nextOffset) } ?? 0
+        let windowBudget = trailingPendingCount == 0
+            ? max(0, QueueWindowPolicy.windowLimit - insertionIndex)
+            : 0
+        switch await prepareQueueMutation(ids: ids, deduplicate: false, materializingPrefix: windowBudget) {
+        case .nothing:
+            return
+        case .cannotAnswer:
+            plog("🎶 Append queue request of \(ids.count) ids: the song model is out and the catalog cannot answer")
+            showPlaybackError(String(localized: "library_preparing"))
+        case .prepared(let admittedIDs, let headSongs):
+            guard !admittedIDs.isEmpty else { return }
+            let currentInsertion = queueInsertionIndexBeforeAutoContinuation() ?? queueEntries.count
+            let currentTrailing = queueContinuation.map { max(0, $0.requestedCount - $0.nextOffset) } ?? 0
+            // 全部放得进当前窗口且没有旧续接:直接走 `appendToQueue(_:)`,与小列表逐项一致。
+            if queueContinuation == nil,
+               currentTrailing == 0,
+               currentInsertion + admittedIDs.count <= QueueWindowPolicy.windowLimit,
+               headSongs.count == admittedIDs.count {
+                appendToQueue(headSongs)
+                return
+            }
+            let existing = queueContinuation
+            let existingLeading = existing.map { $0.requestedIDs(in: $0.leadingOffset..<$0.leadingEnd) } ?? []
+            let existingTrailing = existing.map { $0.requestedIDs(in: $0.nextOffset..<$0.requestedCount) } ?? []
+            if let autoplayStart = queueInsertionIndexBeforeAutoContinuation() {
+                queueEntries.removeSubrange(autoplayStart...)
+            }
+            resetAutoContinuation()
+            let canAppendHead = existingTrailing.isEmpty && queueEntries.count < QueueWindowPolicy.windowLimit
+            let headLimit = canAppendHead ? min(headSongs.count, QueueWindowPolicy.windowLimit - queueEntries.count) : 0
+            let installedHead = headLimit > 0 ? Array(headSongs.prefix(headLimit)) : []
+            if !installedHead.isEmpty {
+                appendToQueue(installedHead)
+            }
+            let tailIDs = Array(admittedIDs.dropFirst(installedHead.count))
+            let combinedTrailing = existingTrailing + tailIDs
+            if !combinedTrailing.isEmpty || !existingLeading.isEmpty {
+                let liveIDs = queueEntries.map(\.song.id)
+                let allIDs = existingLeading + liveIDs + combinedTrailing
+                let window = existingLeading.count..<(existingLeading.count + liveIDs.count)
+                setQueueContinuation(QueueContinuation(requestedIDs: allIDs, window: window))
+                persistPlaybackSession()
+            }
+        }
+    }
+
+    /// 整张列表的「下一首播放」(Mac 歌曲页页头等):按首次出现去重、在主线程外筛出可见可播的 id,只物化前
+    /// `QueueWindowPolicy.windowLimit` 首插到当前曲目后面,超出的与原先排在后面的歌一起收进 `QueueContinuation`。
+    @discardableResult
+    func insertNextInQueue(queueIDs ids: [String]) async -> Int? {
+        guard !ids.isEmpty, library != nil else { return nil }
+        switch await prepareQueueMutation(
+            ids: ids, deduplicate: true, materializingPrefix: QueueWindowPolicy.windowLimit
+        ) {
+        case .nothing:
+            return nil
+        case .cannotAnswer:
+            plog("🎶 Insert-next queue request of \(ids.count) ids: the song model is out and the catalog cannot answer")
+            showPlaybackError(String(localized: "library_preparing"))
+            return nil
+        case .prepared(let admittedIDs, let headSongs):
+            guard !admittedIDs.isEmpty, !headSongs.isEmpty else { return nil }
+            if queueEntries.isEmpty {
+                setQueue(headSongs, startAt: 0)
+                if admittedIDs.count > headSongs.count {
+                    setQueueContinuation(QueueContinuation(requestedIDs: admittedIDs, window: 0..<headSongs.count))
+                    persistPlaybackSession()
+                }
+                return 0
+            }
+            guard queueEntries.indices.contains(currentIndex) else { return nil }
+            if admittedIDs.count <= QueueWindowPolicy.windowLimit, headSongs.count == admittedIDs.count {
+                return insertNextInQueue(headSongs)
+            }
+            let admittedSet = Set(admittedIDs)
+            let existing = queueContinuation
+            let existingLeading = (existing.map { $0.requestedIDs(in: $0.leadingOffset..<$0.leadingEnd) } ?? [])
+                .filter { !admittedSet.contains($0) }
+            let existingTrailing = (existing.map { $0.requestedIDs(in: $0.nextOffset..<$0.requestedCount) } ?? [])
+                .filter { !admittedSet.contains($0) }
+            let tailIDs = Array(admittedIDs.dropFirst(headSongs.count))
+            if !shuffleEnabled {
+                if let autoplayStart = queueInsertionIndexBeforeAutoContinuation() {
+                    queueEntries.removeSubrange(autoplayStart...)
+                }
+                resetAutoContinuation()
+                let displacedUpcoming = queueEntries[(currentIndex + 1)...].map(\.song.id)
+                    .filter { !admittedSet.contains($0) }
+                if currentIndex + 1 < queueEntries.count {
+                    queueEntries.removeSubrange((currentIndex + 1)...)
+                }
+                setQueueContinuation(nil)
+                let insertedAt = insertNextInQueue(headSongs)
+                let liveIDs = queueEntries.map(\.song.id)
+                let allIDs = existingLeading + liveIDs + tailIDs + displacedUpcoming + existingTrailing
+                let window = existingLeading.count..<(existingLeading.count + liveIDs.count)
+                setQueueContinuation(QueueContinuation(requestedIDs: allIDs, window: window))
+                persistPlaybackSession()
+                return insertedAt
+            } else {
+                let insertedAt = insertNextInQueue(headSongs)
+                let liveIDs = queueEntries.map(\.song.id)
+                let allIDs = existingLeading + liveIDs + tailIDs + existingTrailing
+                let window = existingLeading.count..<(existingLeading.count + liveIDs.count)
+                setQueueContinuation(QueueContinuation(requestedIDs: allIDs, window: window))
+                persistPlaybackSession()
+                return insertedAt
+            }
+        }
+    }
+
+    private enum QueueMutationPreparation {
+        case prepared(admittedIDs: [String], headSongs: [Song])
+        case nothing
+        case cannotAnswer
+    }
+
+    private func prepareQueueMutation(
+        ids: [String],
+        deduplicate: Bool,
+        materializingPrefix prefixLimit: Int
+    ) async -> QueueMutationPreparation {
+        guard let library else { return .nothing }
+        let orderedInput: [String]
+        if deduplicate {
+            var seen = Set<String>()
+            seen.reserveCapacity(min(ids.count, 4_096))
+            orderedInput = ids.filter { seen.insert($0).inserted }
+        } else {
+            orderedInput = ids
+        }
+        guard !orderedInput.isEmpty else { return .nothing }
+
+        if library.isReady {
+            return await prepareQueueMutationInMemory(
+                orderedInput: orderedInput, prefixLimit: prefixLimit, library: library
+            )
+        }
+        if library.launchMayPublishWithoutTheSongModel, !library.isUsable {
+            _ = await library.whenUsable(timeout: SongModelArrayRead.defaultTimeout)
+        }
+        if !library.isReady,
+           library.songModelResidencyEnabled,
+           let fromCatalog = await prepareQueueMutationFromCatalog(
+               orderedInput: orderedInput, prefixLimit: prefixLimit, library: library
+           ) {
+            return fromCatalog
+        }
+        if library.isReady {
+            return await prepareQueueMutationInMemory(
+                orderedInput: orderedInput, prefixLimit: prefixLimit, library: library
+            )
+        }
+        guard let hold = await SongModelArrayRead.hold(library, timeout: Self.queueRequestHoldTimeout) else {
+            return .cannotAnswer
+        }
+        defer { hold.end() }
+        return await prepareQueueMutationInMemory(
+            orderedInput: orderedInput, prefixLimit: prefixLimit, library: library
+        )
+    }
+
+    private func prepareQueueMutationInMemory(
+        orderedInput: [String],
+        prefixLimit: Int,
+        library: MusicLibrary
+    ) async -> QueueMutationPreparation {
+        // crash-pattern: allow legacy-library-api 模型在内存里(或刚在占用下装回来)时在主线程外按快照查并只物化一窗
+        let lookup = library.visibleSongLookup()
+        let limit = max(0, min(prefixLimit, QueueWindowPolicy.windowLimit))
+        let result = await Task.detached(priority: .userInitiated) { () -> ([String], [Song]) in
+            var admitted: [String] = []
+            admitted.reserveCapacity(orderedInput.count)
+            var head: [Song] = []
+            head.reserveCapacity(min(orderedInput.count, limit))
+            for id in orderedInput where lookup.contains(id: id, playableOnly: true) {
+                admitted.append(id)
+                if head.count < limit, let song = lookup.song(id: id) {
+                    head.append(song)
+                }
+            }
+            return (admitted, head)
+        }.value
+        guard !result.0.isEmpty else { return .nothing }
+        return .prepared(admittedIDs: result.0, headSongs: result.1)
+    }
+
+    private func prepareQueueMutationFromCatalog(
+        orderedInput: [String],
+        prefixLimit: Int,
+        library: MusicLibrary
+    ) async -> QueueMutationPreparation? {
+        #if DEBUG
+        if Self.queueRequestCatalogRefusesForTesting { return nil }
+        #endif
+        guard let catalog = await library.continuationCatalogOutsideTheModel() else { return nil }
+        let limit = max(0, min(prefixLimit, QueueWindowPolicy.windowLimit))
+        let computed = await Task.detached(priority: .userInitiated) {
+            Result {
+                try catalog.readingOneVersion { read -> ([String], [Song])? in
+                    guard let answers = try read.queueRequestAnswers(
+                        orderedInput, playableOnly: true, weighting: nil, isCancelled: { Task.isCancelled }
+                    ) else { return nil }
+                    let excluded = answers.excludedIDs
+                    let admitted = orderedInput.filter { !excluded.contains($0) }
+                    guard !admitted.isEmpty else { return ([], []) }
+                    guard limit > 0 else { return (admitted, []) }
+                    let headIDs = Array(admitted.prefix(limit))
+                    let resolved = try read.queueWindowSongs(ids: Array(Set(headIDs)), playableOnly: true)
+                    let headSongs = headIDs.compactMap { resolved[$0] }
+                    return (admitted, headSongs)
+                }.value
+            }
+        }.value
+        switch computed {
+        case .success(let pair?):
+            guard !pair.0.isEmpty else { return .nothing }
+            let admittedHead = pair.1.compactMap { library.admittedOutsideTheModel($0) }
+            if limit > 0, admittedHead.count < pair.1.count {
+                let rejected = Set(pair.1.map(\.id)).subtracting(admittedHead.map(\.id))
+                let filteredIDs = pair.0.filter { !rejected.contains($0) }
+                guard !filteredIDs.isEmpty else { return .nothing }
+                return .prepared(admittedIDs: filteredIDs, headSongs: admittedHead)
+            }
+            return .prepared(admittedIDs: pair.0, headSongs: admittedHead)
+        case .success(nil):
+            return nil
+        case .failure(let error):
+            plog("🎶 Queue mutation of \(orderedInput.count) ids: catalog read failed (\(error))")
+            return nil
+        }
+    }
+
     /// `play(queueIDs:)` 的准备:过滤、旋转或打乱、截窗口,只把这一窗物化。新请求一来,旧的作废。
     func prepareQueue(
         ids: [String], startingAt index: Int, order: LargeQueueRequestOrder, playableOnly: Bool

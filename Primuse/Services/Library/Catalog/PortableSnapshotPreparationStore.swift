@@ -26,7 +26,7 @@ final class PortableSnapshotPreparationStore: Sendable {
 
     /// 检查点的小头(JSON)。
     struct Header: Codable, Equatable {
-        var formatVersion = 2
+        var formatVersion = 3
         /// 导出的身份 + 整理条件的摘要。
         var identity: String
         /// 1:过滤、编码歌;2:收专辑与歌的封面;3:只差收尾(艺人封面、拼出整份)。
@@ -40,6 +40,8 @@ final class PortableSnapshotPreparationStore: Sendable {
         var stateBytes: Int
         var stateSHA256: String
         var covers: [CoverFile]
+        /// 第一遍 / 第二遍开始时记下的歌词与封面缓存目录身份（传完登记时按实际读过的那一版算，晚到的新封面留给下一轮）。
+        var capturedCacheIdentities: PortableSnapshotPreparationRun.CapturedCacheIdentities?
         /// 到这个检查点为止,整理一共做了多少毫秒(各次加起来)。
         var workMilliseconds: Int
         var savedAt: Date
@@ -57,7 +59,7 @@ final class PortableSnapshotPreparationStore: Sendable {
     func loadHeader(identity: String) -> (header: Header, state: Data)? {
         guard let data = try? Data(contentsOf: headerURL),
               let header = try? JSONDecoder().decode(Header.self, from: data),
-              header.formatVersion == 2, header.identity == identity,
+              header.formatVersion == 3, header.identity == identity,
               let state = try? Data(contentsOf: directory.appendingPathComponent(header.stateFile), options: .alwaysMapped),
               state.count == header.stateBytes, Self.sha256Hex(state) == header.stateSHA256,
               let songSize = (try? songBytesURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? (header.songBytes == 0 ? 0 : nil),

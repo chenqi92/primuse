@@ -44,6 +44,15 @@ final class PortableSnapshotPreparationRun {
         var lookupSongsByID: (@Sendable (Set<String>) -> [Song]?)?
     }
 
+    /// 第一遍 / 第二遍开始时记下的歌词与封面缓存目录身份（浏览首页写 `REDIRECT:` 指针或放歌缓歌词不再打断整理；
+    /// 上传完登记时记这一趟实际读过的目录版本,中途新落下的封面留给下一轮上传)。
+    struct CapturedCacheIdentities: Codable, Equatable, Sendable {
+        var lyricsDirectory: LibrarySnapshotSync.FileIdentity?
+        var songArtworkDirectory: LibrarySnapshotSync.FileIdentity?
+        var albumArtworkDirectory: LibrarySnapshotSync.FileIdentity?
+        var artistArtworkDirectory: LibrarySnapshotSync.FileIdentity?
+    }
+
     /// 整理完留给快照清单的元信息(DL8:之后小状态再变时,只要封面没撞预算墙且没走退路,直接换快照前面的小状态头)。
     struct FinishSummary: Codable, Equatable, Sendable {
         var retainedSourceIDs: [String]
@@ -52,6 +61,7 @@ final class PortableSnapshotPreparationRun {
         var hitArtworkBudgetLimit: Bool
         var usedFallbackRung: Bool
         var songArrayByteCount: Int
+        var capturedCacheIdentities: CapturedCacheIdentities?
     }
 
     /// 这一次量到的(写进日志、存进本机的耗时表)。
@@ -85,7 +95,8 @@ final class PortableSnapshotPreparationRun {
     private let referencedSongIDs: Set<String>
     // crash-pattern: allow song-id-collection-property 第一遍已经盯过的引用歌 id(小状态,上界同 referencedSongIDs)
     private var trackedReferencedSongIDs: Set<String>
-    private let presentLyricsFileNames: Set<String>
+    private var presentLyricsFileNames: Set<String>
+    private var capturedCacheIdentities: CapturedCacheIdentities
     private let limits: MusicLibrary.PortableSnapshotSizeLimits
     private let pageSize: Int
     private let resumable: Resumable?
@@ -175,6 +186,7 @@ final class PortableSnapshotPreparationRun {
         presentLyricsFileNames = cloudSources == nil ? [] : autoreleasepool {
             Set((try? FileManager.default.contentsOfDirectory(atPath: MetadataAssetStore.shared.lyricsDirectoryURL.path)) ?? [])
         }
+        capturedCacheIdentities = Self.currentCacheIdentities(assetStore: assetStore)
         let availableEncodedBytes = max(0, limits.encodedBytes - effectiveDataCount - 512)
         let maximumRawArtworkBytes = min(max(0, maximumArtworkBytes), availableEncodedBytes * 3 / 4)
         collectorBudget = (maximumRawArtworkBytes, availableEncodedBytes)
@@ -185,7 +197,7 @@ final class PortableSnapshotPreparationRun {
         inputsDigest = resumable == nil ? "" : Self.digest(
             cloudSources: cloudSources, excludedSourceIDs: excludedSourceIDs, maximumArtworkBytes: maximumArtworkBytes,
             limits: limits, pageSize: max(1, pageSize), configuration: freshCollector.artistConfiguration,
-            unknownArtist: freshCollector.unknownArtistName, lyrics: presentLyricsFileNames,
+            unknownArtist: freshCollector.unknownArtistName,
             songArrayByteCount: reader.arrayRange.count, artworkOverridesDigest: overridesDigest
         )
         if let resumable {
@@ -285,6 +297,10 @@ final class PortableSnapshotPreparationRun {
             case false?:
                 totalSongs = pages.elementCount
                 timing.totalSongs = pages.elementCount
+                let pass2Caches = Self.currentCacheIdentities(assetStore: assetStore)
+                capturedCacheIdentities.songArtworkDirectory = pass2Caches.songArtworkDirectory
+                capturedCacheIdentities.albumArtworkDirectory = pass2Caches.albumArtworkDirectory
+                capturedCacheIdentities.artistArtworkDirectory = pass2Caches.artistArtworkDirectory
                 pass = 2
                 position = nil
                 return nil
@@ -374,7 +390,8 @@ final class PortableSnapshotPreparationRun {
                 usedEncodedArtworkBytes: collector.currentUsedEncodedBytes,
                 hitArtworkBudgetLimit: collector.didHitBudgetLimit,
                 usedFallbackRung: usedFallbackRung,
-                songArrayByteCount: reader.arrayRange.count
+                songArrayByteCount: reader.arrayRange.count,
+                capturedCacheIdentities: capturedCacheIdentities
             )
             return MusicLibrary.PortableSnapshotTransferData(
                 data: data,
@@ -519,6 +536,7 @@ final class PortableSnapshotPreparationRun {
             writer.strings(trackedReferencedSongIDs)
             writer.bool(eligibleLyricsFileNames != nil)
             writer.strings(eligibleLyricsFileNames ?? [])
+            writer.strings(presentLyricsFileNames)
             writer.int(collectorBudget.raw)
             writer.int(collectorBudget.encoded)
             writer.int(state.usedBytes)
@@ -545,7 +563,8 @@ final class PortableSnapshotPreparationRun {
                 position: position ?? TopLevelJSONArrayReader.Pages.Position(cursor: reader.arrayRange.lowerBound + 1, elementCount: 0),
                 retainedCount: retainedCount, songBytes: songBytesCount, totalSongs: totalSongs,
                 stateFile: writer.url.lastPathComponent, stateBytes: written.bytes, stateSHA256: written.sha256,
-                covers: covers, workMilliseconds: timing.totalWorkMilliseconds, savedAt: Date()
+                covers: covers, capturedCacheIdentities: capturedCacheIdentities,
+                workMilliseconds: timing.totalWorkMilliseconds, savedAt: Date()
             ))
             timing.checkpointBytes = store.diskBytes
             return true
@@ -574,6 +593,7 @@ final class PortableSnapshotPreparationRun {
             let trackedReferenced = try records.strings()
             let hasLyrics = try records.bool()
             let lyrics = try records.strings()
+            let savedPresentLyrics = try records.strings()
             let savedMaxRaw = try records.int()
             let savedMaxEncoded = try records.int()
             let usedBytes = try records.int()
@@ -635,7 +655,12 @@ final class PortableSnapshotPreparationRun {
             retainedSourceIDs = Set(sourceIDs)
             retainedReferencedSongIDs = resolvedRetainedReferenced
             trackedReferencedSongIDs = savedTracked.union(referencedSongIDs)
-            eligibleLyricsFileNames = hasLyrics ? Set(lyrics) : nil
+            let currentPresentLyrics = presentLyricsFileNames
+            presentLyricsFileNames = Set(savedPresentLyrics).intersection(currentPresentLyrics)
+            eligibleLyricsFileNames = hasLyrics ? Set(lyrics).intersection(currentPresentLyrics) : nil
+            if let savedCaches = header.capturedCacheIdentities {
+                capturedCacheIdentities = savedCaches
+            }
             previousWorkMilliseconds = header.workMilliseconds
             for file in header.covers { persistedCovers[(file.cached ? "c:" : "u:") + file.id] = file }
             checkpointSequence = Int(header.stateFile.dropFirst("state-".count).dropLast(".bin".count)) ?? 0
@@ -792,25 +817,47 @@ final class PortableSnapshotPreparationRun {
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// 整理条件的摘要(DL8 起按歌数组的字节长度与自定义封面覆盖表摘要算,不再因歌单或最近播放变长几字节作废检查点)。
+    private static func currentCacheIdentities(assetStore: MetadataAssetStore) -> CapturedCacheIdentities {
+        CapturedCacheIdentities(
+            lyricsDirectory: LibrarySnapshotSync.fileIdentity(at: MetadataAssetStore.shared.lyricsDirectoryURL),
+            songArtworkDirectory: LibrarySnapshotSync.fileIdentity(at: assetStore.artworkContentDirectoryURL),
+            albumArtworkDirectory: LibrarySnapshotSync.fileIdentity(
+                at: assetStore.artworkDirectoryURL.appendingPathComponent("album")
+            ),
+            artistArtworkDirectory: LibrarySnapshotSync.fileIdentity(
+                at: assetStore.artworkDirectoryURL.appendingPathComponent("artist")
+            )
+        )
+    }
+
+    static func sourceFilterDigest(cloudSources: [MusicSource]?, excludedSourceIDs: Set<String>) -> String {
+        guard let cloudSources else { return "lan" }
+        let hasEligible = cloudSources.contains(where: MusicSourceCloudSyncPolicy.isEligible)
+        let excluded = MusicSourceCloudSyncPolicy.deviceLocalSourceIDs(in: cloudSources)
+            .union(excludedSourceIDs)
+            .sorted()
+            .joined(separator: "\u{1E}")
+        return "cloud:\(hasEligible ? 1 : 0):\(excluded)"
+    }
+
+    /// 整理条件的摘要（按歌数组的字节长度、实际影响快照过滤的源集合与自定义封面覆盖表摘要算，
+    /// 不把被动歌词目录名录或源连接探测时间戳算进来，让听歌、浏览首页和网络探测不再作废检查点）。
     private static func digest(
         cloudSources: [MusicSource]?, excludedSourceIDs: Set<String>, maximumArtworkBytes: Int,
         limits: MusicLibrary.PortableSnapshotSizeLimits, pageSize: Int, configuration: ArtistNameConfiguration,
-        unknownArtist: String, lyrics: Set<String>, songArrayByteCount: Int, artworkOverridesDigest: String
+        unknownArtist: String, songArrayByteCount: Int, artworkOverridesDigest: String
     ) -> String {
         var hasher = SHA256()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         func add(_ text: String) { hasher.update(data: Data((text + "\u{1F}").utf8)) }
-        add("v2")
-        add(cloudSources.flatMap { try? encoder.encode($0) }.map { String(decoding: $0, as: UTF8.self) } ?? "lan")
-        add(excludedSourceIDs.sorted().joined(separator: "\u{1E}"))
+        add("v4")
+        add(Self.sourceFilterDigest(cloudSources: cloudSources, excludedSourceIDs: excludedSourceIDs))
         add("\(maximumArtworkBytes) \(limits.encodedBytes) \(limits.withoutArtworkBytes) \(pageSize) \(songArrayByteCount)")
         add(artworkOverridesDigest)
         add((try? encoder.encode(configuration)).map { String(decoding: $0, as: UTF8.self) } ?? "?")
         add(unknownArtist)
-        for name in lyrics.sorted() { add(name) }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 

@@ -148,8 +148,20 @@ public enum SubsonicSongIdentityCarryPolicy {
         _ songs: [Song],
         canonicalID: (String) -> String
     ) -> [String: String] {
+        songIDsByServerSongID(
+            ids: songs.map(\.id),
+            paths: songs.map(\.filePath),
+            canonicalID: canonicalID
+        )
+    }
+
+    public static func songIDsByServerSongID(
+        ids: [String],
+        paths: [String],
+        canonicalID: (String) -> String
+    ) -> [String: String] {
         var result: [String: String] = [:]
-        result.reserveCapacity(songs.count)
+        result.reserveCapacity(ids.count)
         var ambiguous = Set<String>()
         func claim(_ key: String, for songID: String) {
             guard !ambiguous.contains(key) else { return }
@@ -160,11 +172,11 @@ public enum SubsonicSongIdentityCarryPolicy {
                 result[key] = songID
             }
         }
-        for song in songs {
-            guard let serverID = serverSongID(fromPath: song.filePath) else { continue }
-            claim(serverID, for: song.id)
+        for (songID, filePath) in zip(ids, paths) {
+            guard let serverID = serverSongID(fromPath: filePath) else { continue }
+            claim(serverID, for: songID)
             let canonical = canonicalID(serverID)
-            if canonical != serverID { claim(canonical, for: song.id) }
+            if canonical != serverID { claim(canonical, for: songID) }
         }
         return result
     }

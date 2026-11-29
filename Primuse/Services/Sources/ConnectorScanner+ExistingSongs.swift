@@ -27,15 +27,14 @@ extension ConnectorScanner {
     }
 
     /// 歌曲模型在内存里时(`catalog` 为 nil)照原来的做法:交来的歌先做旧根目录修正,再建按 id 问的表与累积表。
-    /// 不在时(S7f)由曲库目录作答:修正的候选只在路径里没有斜杠的行里(整首歌按 id 取,修正的目标路径上已有的行
-    /// 照样拦住修正),修正过的记成开始时的样子;累积表的开头那一段就是目录的开始索引。只给不交终态快照的文件走查用;
-    /// 服务器目录的扫描(`SongScanningConnector`)照旧按数组。
+    /// 不在时(S7f/S7g)由曲库目录作答:文件走查与不向连接器传整库数组的服务器走查共用开始索引与累积表;
+    /// 要向连接器直接传已有歌曲数组的(`ExistingSongAwareScanningConnector`)照旧按数组。
     func walkStart(
         _ songs: [Song], catalog: ScanExistingSongsFromCatalog?, shadow: ScanExistingSongsCatalogShadow?
     ) async throws -> WalkStart {
         var repairs: Set<String> = []
         let root = try await connector.fileMutationRootPath()
-        if let catalog, !(connector is any SongScanningConnector) {
+        if let catalog, !(connector is any ExistingSongAwareScanningConnector) {
             _ = SourceFileMovePlan.repairingLegacyRootMoves(in: catalog.rootRepairInput(root: root), root: root) {
                 repairs.insert($0.id)
                 catalog.overrideStartState($0)

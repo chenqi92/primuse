@@ -1,9 +1,16 @@
 import Foundation
 import PrimuseKit
 
-// MARK: - 「这首还在不在曲库里」只读 id(歌曲模型不在内存里时,歌单与最近播放的清理用)
+// MARK: - 「这首还在不在曲库里」只读 id(歌曲模型不在内存里时,歌单与最近播放的清理及存在性检查用)
 
 extension MusicLibrary {
+    #if DEBUG
+    /// 测试:按 id / 源列只问存在性(零整行解码)答出的批,每批记传入的 id 数。
+    nonisolated(unsafe) static var smallStatePresenceReadsForTesting: [Int]?
+    /// 测试:小状态或行写入走 `rowsForWritingWithoutTheModel` 解码整首歌的批,每批记传入的 id 数。
+    nonisolated(unsafe) static var smallStateRowReadsForTesting: [Int]?
+    #endif
+
     /// 歌单成员与最近播放的清理在模型不在内存里时问的「这些 id 还在不在曲库里」:没有本机移除的歌时,答案只看 id
     /// (待写登记里路上的改动先算,改名而来的按旧 id 查,其余读目录的源那一列),不按 id 把整首歌解出来 —— 一份几千首的
     /// 歌单整遍核对时那要在主线程上解几千行(S7a 量过:10 万首 247 ms,50 万首 766 ms)。与解出整首再看在不在的答案
@@ -21,5 +28,28 @@ extension MusicLibrary {
             noteCatalogByIDReadFailure(error)
             return nil
         }
+    }
+
+    /// 只问「这些 id 在不在曲库里」的小状态突变入口(`createPlaylist`、文件夹歌单成员、`resolvePendingEntry`、整份替换等):
+    /// 模型不在内存里时优先走 `presentSongIDsOutsideTheModel`(只读 id / 源列,分批 `IN` 查询,零整行解码);有本机移除的
+    /// 歌时才退回 `rowsForWritingWithoutTheModel` 按身份筛。目录此刻答不了或前面排着突变时照旧排队等模型。
+    func songPresenceForSmallState(
+        _ ids: [String], orDeferring work: @escaping @MainActor () -> Void, caller: StaticString = #function
+    ) -> SmallStateSongAccess? {
+        if let lookup = smallStateWritesWithoutTheModel {
+            if ids.isEmpty { return .present([]) }
+            if deviceLocalExcludedSongIdentities.isEmpty, deviceLocalExcludedSongsByID.isEmpty {
+                if let present = presentSongIDsOutsideTheModel(ids) {
+                    #if DEBUG
+                    Self.smallStatePresenceReadsForTesting?.append(ids.count)
+                    #endif
+                    return .present(present)
+                }
+            } else if let rows = rowsForWritingWithoutTheModel(ids, lookup: lookup) {
+                return .present(Set(rows.keys))
+            }
+        }
+        if deferringUntilReady(work, caller: caller) { return nil }
+        return .memory
     }
 }

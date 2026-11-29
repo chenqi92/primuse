@@ -650,6 +650,31 @@ public enum SourceArtworkPolicy {
         return !StoredArtworkOrigin.preservesLocalChoice(existing)
     }
 
+    /// MusicKit 每次启动生成的资料库封面引用可能打乱查询参数顺序，或在 `fas=cloud&fat=…` 与 `aat=…&mt=music`
+    /// 之间切换会话级包装参数；路径与稳定资产标识都没变时视为同一张封面，避免刷新时无谓重写歌曲行。
+    public static func refersToSameMusicKitAsset(_ existing: String?, _ incoming: String?) -> Bool {
+        guard let existing, let incoming else { return false }
+        if existing == incoming { return true }
+        guard let lhs = musicKitCanonicalIdentity(existing),
+              let rhs = musicKitCanonicalIdentity(incoming) else { return false }
+        return lhs == rhs
+    }
+
+    private static func musicKitCanonicalIdentity(_ reference: String) -> String? {
+        guard let components = URLComponents(string: reference),
+              components.scheme?.lowercased() == "musickit",
+              components.host?.lowercased() == "artwork" else { return nil }
+        let transient: Set<String> = ["fas", "mt"]
+        let items = Set((components.queryItems ?? []).compactMap { item -> String? in
+            let name = item.name.lowercased()
+            guard !transient.contains(name) else { return nil }
+            let canonicalName = (name == "aat" || name == "fat") ? "asset" : name
+            return "\(canonicalName)=\(item.value ?? "")"
+        }).sorted()
+        guard !items.isEmpty else { return nil }
+        return components.path + "?" + items.joined(separator: "&")
+    }
+
     public static func resizedMediaServerURL(_ url: URL, maximumPixels: Int) -> URL {
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               components.path.lowercased().contains("/items/"),

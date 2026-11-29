@@ -1,7 +1,7 @@
 import Foundation
 import PrimuseKit
 
-/// 推荐页(iPhone / iPad 的「推荐」分区、Mac 的推荐页与窗口右侧的推荐面板)在歌曲模型不在内存里时(R2)。
+/// 推荐页(iPhone / iPad 的「推荐」分区、Mac 的推荐页与窗口右侧的推荐面板)在歌曲模型不在内存里时(R2 / U13)。
 ///
 /// 这一页只有两处读整库:
 /// - 候选:每日推荐的前 `candidatePoolSize` 首(`dailyRecommendations`)。不在内存里时在曲库目录建的特征表上算,
@@ -9,25 +9,56 @@ import PrimuseKit
 ///   封面与艺人名都只用手上这几十首歌(或按 id 取),所以整页与装着时相同。
 /// - 刷新键里「曲库变了」那一项:装着时与原来相同(可见歌曲集合的修订号与替换标记),不在内存里时跟着曲库目录的修订号,
 ///   目录里写进来的改动同样让这一页重算。
-/// 「发现新歌」(`AISongDiscoveryView`)要按整库的口味挑、按已有的歌筛,自己占用模型(`.songModelPage`),这一页照常显示。
+/// 子页「发现新歌」(`AISongDiscoveryView`)同样按目录流式读口味与已有歌(`AISongDiscoveryView+Catalog`),整条推荐链路不再长占歌曲模型。
 extension AIRecommendationLibraryView {
-    /// 这一页的候选。装着歌曲模型时与原来相同(内存里那条路);不在时从曲库目录算;目录答不了(读不了、路上的写等不到
-    /// 确认)时这一页是用户自己打开的,占用模型、装回来再照内存算(与 R1 的显式请求同一个退路);还答不了时 nil,
-    /// 页面留着手上的(还没有就一直是加载中),不当成「没有推荐」。
+    /// 这一页的候选。装着歌曲模型时与原来相同(内存里那条路);不在时先等不装模型启动下的目录完成首轮打开,再从曲库目录算;
+    /// 目录确实答不了时占用一次模型(`.userAction`)装回来算;还答不了时返回 nil,页面留着手上的(还没有就一直是加载中),不当成「没有推荐」。
     @MainActor
-    static func localRecommendations(in library: MusicLibrary, limit: Int) async -> [MusicDiscoveryResult]? {
+    static func localRecommendations(
+        in library: MusicLibrary,
+        limit: Int,
+        holdTimeout: Duration = SongModelArrayRead.defaultTimeout
+    ) async -> [MusicDiscoveryResult]? {
         if !library.isReady {
+            await waitForCatalogOpeningIfNeeded(library)
+            if library.isReady {
+                return await loadedRecommendations(in: library, limit: limit)
+            }
             if let fromCatalog = await MusicDiscoveryEngine.catalogDailyRecommendations(
                 in: library, limit: limit, freshness: .current
             ) {
                 return fromCatalog
             }
-            guard !Task.isCancelled, let hold = await SongModelArrayRead.hold(library) else { return nil }
+            if library.isReady {
+                return await loadedRecommendations(in: library, limit: limit)
+            }
+            guard !Task.isCancelled,
+                  let hold = await SongModelArrayRead.hold(library, reason: .userAction, timeout: holdTimeout) else {
+                return nil
+            }
             defer { hold.end() }
             plog("🧭 recommendations page: the catalog could not answer; answered from the song model under a hold")
             return await loadedRecommendations(in: library, limit: limit)
         }
         return await loadedRecommendations(in: library, limit: limit)
+    }
+
+    /// 不装模型的启动刚进页面时目录连接可能还在打开:先有界等 `catalogHost.songLookup()` 就绪,避免过早走 `lookupOutsideTheModel`
+    /// 把歌曲模型触发装回。没有目录或目录被冻结时不等。
+    @MainActor
+    static func waitForCatalogOpeningIfNeeded(_ library: MusicLibrary, timeout: Duration = .seconds(3)) async {
+        if library.launchMayPublishWithoutTheSongModel, !library.isUsable {
+            _ = await library.whenUsable(timeout: timeout)
+        }
+        guard !library.isReady, let host = library.catalogHost else { return }
+        let deadline = ContinuousClock.now + timeout
+        while (!host.revisions.isReadable || host.songLookup() == nil),
+              !host.mirror.readsAreFrozen,
+              !library.isReady,
+              ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(25))
+            if Task.isCancelled { return }
+        }
     }
 
     @MainActor

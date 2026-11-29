@@ -20,8 +20,22 @@ final class ScanWithoutTheModelTests: IncomingRowsTwinTestCase {
 
     override func tearDown() async throws {
         MusicLibrary.scanPruneRemovalLimitForTesting = nil
+        MusicLibrary.serverSyncReadsCannotAnswerForTesting = false
         ConnectorScanner.dateAddedForNewRowsForTesting = nil
         try await super.tearDown()
+    }
+
+    /// 整库快照里服务端观测评分的修订时刻是落地那一刻取的,三个库各不相同:换成记号再比(同 `PlaylistFamilyWithoutTheModelTests`)。
+    override func normalizedExport(_ export: MusicLibrary.PortableSnapshotExport, _ step: String) throws -> NSDictionary {
+        let object = try super.normalizedExport(export, step)
+        guard let reviews = object["libraryReviews"] as? [[String: Any]] else { return object }
+        let copy = NSMutableDictionary(dictionary: object)
+        copy["libraryReviews"] = reviews.map { review -> [String: Any] in
+            var masked = review
+            for key in ["ratingModifiedAt", "commentModifiedAt"] where masked[key] != nil { masked[key] = "<time>" }
+            return masked
+        }
+        return copy
     }
 
     static func tree(directories: Int, filesPerDirectory: Int, root: String = "/Music", extra: [String] = []) -> Tree {
@@ -330,6 +344,360 @@ final class ScanWithoutTheModelTests: IncomingRowsTwinTestCase {
         }
         XCTAssertTrue((MusicLibrary.songModelHoldRequestsForTesting ?? []).contains { $0.reason == .scan })
         MusicLibrary.incomingRowsRefusalsForTesting = []
+    }
+
+    // MARK: - Server catalogue scans & post-scan maintenance (S7g)
+
+    private func waitUntilSmallStateIsWritable(_ trio: Trio) async throws {
+        for library in trio.outside {
+            for _ in 0..<250 where !library.appliesSmallStateWithoutTheModel { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertTrue(library.appliesSmallStateWithoutTheModel, "small state is writable without the model")
+        }
+    }
+
+    func testPagedServerCatalogAndPostScanMaintenanceRunWithoutTheModel() async throws {
+        let name = "s7g-paged"
+        let server = MusicSource(id: "\(name)-nav", name: "Navidrome", type: .navidrome, host: "https://nav.example.com", username: "u")
+        let initialItems: [PagedServerCatalogConnector.Entry] = (0..<12).map { index in
+            .init(itemID: "tr-\(index)", title: "Song \(index)", album: "Album \(index / 4)", artist: "Artist \(index / 6)", rating: index == 2 ? 4 : nil)
+        }
+        func makePagedRig(_ label: String, items: [PagedServerCatalogConnector.Entry], playlistIDs: [String], library: MusicLibrary) throws -> (
+            scan: ScanService, store: SourcesStore, manager: SourceManager, connector: PagedServerCatalogConnector, ratingSync: ServerRatingSyncService, defaults: UserDefaults, suite: String
+        ) {
+            let root = directory.appendingPathComponent("\(label)-paged-\(UUID().uuidString.prefix(6))", isDirectory: true)
+            let store = SourcesStore(storageDirectoryURL: root.appendingPathComponent("sources"))
+            store.add(server)
+            let connector = PagedServerCatalogConnector(sourceID: server.id, entries: items, playlistTrackIDs: playlistIDs, pageWidth: 5)
+            let manager = SourceManager(sourcesProvider: { [server] }, connectorFactory: { _ in connector })
+            let suiteName = "s7g-rating-\(label)-\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+            let ratingSync = ServerRatingSyncService(sourceManager: manager, sourcesStore: store, library: library, defaults: defaults)
+            let scan = ScanService(
+                fileManager: ScanStateRootFileManager(root: root),
+                connectorProvider: { _ in connector },
+                diagnosticProvider: { src, _ in SourceDiagnosticReport(source: src, startedAt: Date(), checks: []) }
+            )
+            // 扫描收尾对账:服务端观察到的评分落地 + 续传(同 AppServices 里的接线)。
+            scan.serverCatalogRemovalModeHandler = { _ in .immediate }
+            scan.serverFavoriteSyncHandler = { [weak manager, weak ratingSync, weak library] src, fence in
+                let model = ServerMirrorSongModelAccess(library: library)
+                defer { model.end() }
+                if let ratings = await manager?.takeObservedServerRatings(for: src), fence() {
+                    await ratingSync?.serverRatingsObserved(source: src, ratings: ratings)
+                }
+                if fence() {
+                    await ratingSync?.resumeInMirrorRound(sourceID: src.id) {
+                        await model.acquire(step: "ratings", sourceID: src.id, reason: $0)
+                    }
+                }
+            }
+            return (scan, store, manager, connector, ratingSync, defaults, suiteName)
+        }
+
+        // 先用装着的库扫一遍初始分页目录作为夹具,并给第 0 首改个本机自定义标题检验合并保留。
+        let (fixtureLib, storage) = try makeLaunchedTwin(name, songs: Self.fixture(prefix: name))
+        let fixtureRig = try makePagedRig("\(name)-fix", items: initialItems, playlistIDs: ["tr-0", "tr-1", "tr-5"], library: fixtureLib)
+        defer { fixtureRig.defaults.removePersistentDomain(forName: fixtureRig.suite) }
+        XCTAssertTrue(fixtureRig.scan.scanSource(server, mode: .deep, sourceManager: fixtureRig.manager, library: fixtureLib,
+                                                 sourceStore: fixtureRig.store, requestsContinuedProcessing: false))
+        await fixtureRig.scan.waitForActiveScansToComplete()
+        while !fixtureRig.scan.postScanMaintenance.pendingSourceIDs.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        if var customized = fixtureLib.songs.first(where: { $0.filePath == "/songs/tr-0.flac" }) {
+            customized.title = "User Custom Title"
+            customized.userMetadataEditedAt = Date(timeIntervalSince1970: 1_700_850_000)
+            fixtureLib.replaceSong(customized)
+        }
+        await fixtureLib.waitForPendingIndex()
+        fixtureLib.markPortableSnapshotDirtyForTesting()
+        guard case .success = await fixtureLib.persistNowAndWait(materializePortableSnapshot: true) else {
+            throw XCTSkip("paged fixture did not persist")
+        }
+        await fixtureLib.waitForCatalogMirror()
+        await fixtureLib.stopCatalogMirror()
+
+        // 第二阶段:删掉 tr-3、tr-4,改 tr-1 的歌名,新增 tr-12、tr-13,服务端给 tr-6 打了 5 星,服务端歌单更新。
+        var nextItems = initialItems.filter { $0.itemID != "tr-3" && $0.itemID != "tr-4" }
+        if let idx = nextItems.firstIndex(where: { $0.itemID == "tr-1" }) {
+            nextItems[idx].title = "Song 1 Remastered"
+        }
+        if let idx = nextItems.firstIndex(where: { $0.itemID == "tr-6" }) {
+            nextItems[idx].rating = 5
+        }
+        nextItems.append(.init(itemID: "tr-12", title: "Brand New 12", album: "Album 3", artist: "Artist 2", rating: nil))
+        nextItems.append(.init(itemID: "tr-13", title: "Brand New 13", album: "Album 3", artist: "Artist 2", rating: 3))
+        let nextPlaylistIDs = ["tr-0", "tr-1", "tr-12"]
+
+        let trio = try await launchTrio(storage, name)
+        try await waitUntilSmallStateIsWritable(trio)
+        var rigs: [(scan: ScanService, store: SourcesStore, manager: SourceManager, connector: PagedServerCatalogConnector, ratingSync: ServerRatingSyncService, defaults: UserDefaults, suite: String)] = []
+        for (index, library) in trio.all.enumerated() {
+            rigs.append(try makePagedRig("\(name)-\(index)", items: nextItems, playlistIDs: nextPlaylistIDs, library: library))
+        }
+        defer { rigs.forEach { $0.defaults.removePersistentDomain(forName: $0.suite) } }
+        MusicLibrary.songModelHoldRequestsForTesting = []
+
+        var landings: [Landing] = []
+        for (library, rig) in zip(trio.all, rigs) {
+            landings.append(try await land(library) {
+                XCTAssertTrue(rig.scan.scanSource(server, mode: .deep, sourceManager: rig.manager, library: library,
+                                                  sourceStore: rig.store, requestsContinuedProcessing: false))
+                await rig.scan.waitForActiveScansToComplete()
+                let deadline = ContinuousClock.now + .seconds(30)
+                while !rig.scan.postScanMaintenance.pendingSourceIDs.isEmpty, ContinuousClock.now < deadline {
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                await library.waitForPendingIndex()
+                _ = await library.persistIncrementalWithoutWaitingForTheModel()
+            })
+        }
+
+        let outside = Set(trio.outside.map(ObjectIdentifier.init))
+        XCTAssertFalse((MusicLibrary.songModelHoldRequestsForTesting ?? []).contains { outside.contains($0.library) },
+                       "paged server scan and post-scan maintenance took zero holds without the model")
+        assertOutsideTheModel(trio, "paged server scan + post-scan maintenance")
+
+        let expectedMerged = merged(landings[0])
+        for index in 1..<landings.count {
+            let label = index == 1 ? "released" : "never loaded"
+            let actual = merged(landings[index])
+            assertSameSongs(actual.upserts, expectedMerged.upserts, "\(label): paged upserts")
+            XCTAssertEqual(actual.deletes, expectedMerged.deletes, "\(label): paged deletes")
+            XCTAssertEqual(rigs[index].store.source(id: server.id)?.songCount, rigs[0].store.source(id: server.id)?.songCount)
+            XCTAssertEqual(trio.all[index].allLibraryReviews.count, trio.loaded.allLibraryReviews.count, "\(label): observed server ratings")
+        }
+        XCTAssertEqual(expectedMerged.deletes.count, 2, "tr-3 and tr-4 pruned via catalog paged commit")
+        XCTAssertGreaterThanOrEqual(trio.loaded.allLibraryReviews.count, 2, "observed server ratings recorded")
+        let tr0ID = try XCTUnwrap(trio.loaded.songs.first { $0.filePath == "/songs/tr-0.flac" }?.id)
+        XCTAssertEqual(trio.released.storedSong(id: tr0ID)?.title, "User Custom Title", "page & commit merge preserved user edit")
+        XCTAssertEqual(trio.neverLoaded.storedSong(id: tr0ID)?.title, "User Custom Title")
+
+        // 再扫一遍一点没变的分页目录:不重写、不删歌、收尾仍然零占用。
+        for (library, rig) in zip(trio.all, rigs) {
+            XCTAssertTrue(rig.scan.scanSource(server, mode: .deep, sourceManager: rig.manager, library: library,
+                                              sourceStore: rig.store, requestsContinuedProcessing: false))
+            await rig.scan.waitForActiveScansToComplete()
+            while !rig.scan.postScanMaintenance.pendingSourceIDs.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        XCTAssertFalse((MusicLibrary.songModelHoldRequestsForTesting ?? []).contains { outside.contains($0.library) },
+                       "unchanged paged rescan took zero holds")
+        assertOutsideTheModel(trio, "unchanged paged rescan")
+        try await assertEverythingEqualAfterLoading(trio, songIDs: [tr0ID], "paged server scan")
+    }
+
+    func testSongScanningConnectorAndFolderPlaylistPostScanRunWithoutTheModel() async throws {
+        let name = "s7g-songscan"
+        let fnSource = MusicSource(id: "\(name)-fn", name: "fnMusic", type: .fnMusic, host: "https://fn.example.com", username: "u")
+        var webdavVar = Self.source("\(name)-dav")
+        webdavVar.name = "WebDAV"
+        let webdav = webdavVar
+        let initialFN: [SongStreamServerConnector.Track] = (0..<8).map {
+            .init(id: "\(name)-fn-track-\($0)", title: "FN \($0)", artist: "Singer", path: "/fn/\($0).flac", size: 2_000 + Int64($0))
+        }
+        let initialTree: Tree = [
+            "/Music/Live/a1.flac": (1_000, "r1"),
+            "/Music/Live/a2.flac": (1_001, "r1"),
+            "/Music/Studio/s1.flac": (1_002, "r1")
+        ]
+
+        func makeComboScanner(_ label: String, fnTracks: [SongStreamServerConnector.Track], davTree: Tree) -> (
+            scan: ScanService, store: SourcesStore, manager: SourceManager
+        ) {
+            let root = directory.appendingPathComponent("\(label)-combo-\(UUID().uuidString.prefix(6))", isDirectory: true)
+            let store = SourcesStore(storageDirectoryURL: root.appendingPathComponent("sources"))
+            store.add(fnSource)
+            store.add(webdav)
+            let fnConn = SongStreamServerConnector(sourceID: fnSource.id, tracks: fnTracks)
+            let davConn = ScanTreeConnector(sourceID: webdav.id, tree: davTree)
+            let provider: @Sendable (MusicSource) -> any MusicSourceConnector = { $0.id == fnSource.id ? fnConn : davConn }
+            let scan = ScanService(
+                fileManager: ScanStateRootFileManager(root: root),
+                connectorProvider: provider,
+                diagnosticProvider: { src, _ in SourceDiagnosticReport(source: src, startedAt: Date(), checks: []) }
+            )
+            return (scan, store, SourceManager(sourcesProvider: { [fnSource, webdav] }, connectorFactory: provider))
+        }
+
+        var folderPlaylistID = ""
+        let (fixtureLib, storage) = try makeLaunchedTwin(name, songs: Self.fixture(prefix: name))
+        let fixCombo = makeComboScanner("\(name)-fix", fnTracks: initialFN, davTree: initialTree)
+        for src in [fnSource, webdav] {
+            XCTAssertTrue(fixCombo.scan.scanSource(src, mode: .deep, sourceManager: fixCombo.manager, library: fixtureLib,
+                                                   sourceStore: fixCombo.store, requestsContinuedProcessing: false))
+            await fixCombo.scan.waitForActiveScansToComplete()
+            while !fixCombo.scan.postScanMaintenance.pendingSourceIDs.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        let liveIDs = fixtureLib.songs.filter { $0.sourceID == webdav.id && $0.filePath.hasPrefix("/Music/Live/") }.map(\.id)
+        let nodeID = LibraryFolderNodeID(sourceID: webdav.id, kind: .folder, normalizedRelativePath: "/music/live")
+        folderPlaylistID = fixtureLib.createFolderPlaylist(name: "Live Folder", nodeID: nodeID, cloudAccountID: nil, songIDs: liveIDs).id
+        await fixtureLib.waitForPendingIndex()
+        fixtureLib.markPortableSnapshotDirtyForTesting()
+        guard case .success = await fixtureLib.persistNowAndWait(materializePortableSnapshot: true) else {
+            throw XCTSkip("combo fixture did not persist")
+        }
+        await fixtureLib.waitForCatalogMirror()
+        await fixtureLib.stopCatalogMirror()
+
+        // 第二阶段:fnMusic 删 2 首、改 1 首大小与标题、加 2 首;WebDAV `/Music/Live` 删 a2、加 sub/a3(验证文件夹歌单收尾刷新零占用)。
+        var nextFN = initialFN.filter { !$0.id.hasSuffix("-2") && !$0.id.hasSuffix("-5") }
+        nextFN[0] = .init(id: nextFN[0].id, title: "FN 0 Updated", artist: "Singer", path: nextFN[0].path, size: 9_999)
+        nextFN.append(.init(id: "\(name)-fn-track-8", title: "FN 8", artist: "Singer", path: "/fn/8.flac", size: 3_000))
+        nextFN.append(.init(id: "\(name)-fn-track-9", title: "FN 9", artist: "Singer", path: "/fn/9.flac", size: 3_001))
+        let nextTree: Tree = [
+            "/Music/Live/a1.flac": (1_000, "r1"),
+            "/Music/Live/Sub/a3.flac": (1_005, "r1"),
+            "/Music/Studio/s1.flac": (1_002, "r1")
+        ]
+
+        let trio = try await launchTrio(storage, name)
+        try await waitUntilSmallStateIsWritable(trio)
+        let combos = trio.all.enumerated().map { makeComboScanner("\(name)-\($0.offset)", fnTracks: nextFN, davTree: nextTree) }
+        MusicLibrary.songModelHoldRequestsForTesting = []
+
+        var landings: [Landing] = []
+        for (library, combo) in zip(trio.all, combos) {
+            landings.append(try await land(library) {
+                for src in [fnSource, webdav] {
+                    XCTAssertTrue(combo.scan.scanSource(src, mode: .deep, sourceManager: combo.manager, library: library,
+                                                        sourceStore: combo.store, requestsContinuedProcessing: false))
+                    await combo.scan.waitForActiveScansToComplete()
+                    let deadline = ContinuousClock.now + .seconds(30)
+                    while !combo.scan.postScanMaintenance.pendingSourceIDs.isEmpty, ContinuousClock.now < deadline {
+                        try await Task.sleep(for: .milliseconds(20))
+                    }
+                }
+                await library.waitForPendingIndex()
+                _ = await library.persistIncrementalWithoutWaitingForTheModel()
+            })
+        }
+
+        let outside = Set(trio.outside.map(ObjectIdentifier.init))
+        XCTAssertFalse((MusicLibrary.songModelHoldRequestsForTesting ?? []).contains { outside.contains($0.library) },
+                       "SongScanningConnector walk and folder-playlist post-scan took zero holds")
+        assertOutsideTheModel(trio, "SongScanningConnector + folder playlist")
+
+        let expected = merged(landings[0])
+        for index in 1..<trio.all.count {
+            let label = index == 1 ? "released" : "never loaded"
+            let actual = merged(landings[index])
+            assertSameSongs(actual.upserts, expected.upserts, "\(label): combo upserts")
+            XCTAssertEqual(actual.deletes, expected.deletes, "\(label): combo deletes")
+            XCTAssertEqual(trio.all[index].rawSongIDs(forPlaylist: folderPlaylistID),
+                           trio.loaded.rawSongIDs(forPlaylist: folderPlaylistID), "\(label): folder playlist membership")
+        }
+        XCTAssertEqual(trio.loaded.rawSongIDs(forPlaylist: folderPlaylistID).count, 2, "a1 and Sub/a3 in Live folder playlist")
+        try await assertEverythingEqualAfterLoading(trio, songIDs: [nextFN[0].id], "SongScanningConnector + folder playlist")
+    }
+}
+
+actor PagedServerCatalogConnector: ResumablePagedSongCatalogConnector, ServerPlaylistConnector, ServerRatingObservingConnector {
+    struct Entry: Sendable {
+        var itemID: String
+        var title: String
+        var album: String
+        var artist: String
+        var rating: Int?
+    }
+
+    let sourceID: String
+    private let entries: [Entry]
+    private let playlistTrackIDs: [String]
+    private let pageWidth: Int
+    private var observedRatings: [String: Int] = [:]
+
+    init(sourceID: String, entries: [Entry], playlistTrackIDs: [String], pageWidth: Int) {
+        self.sourceID = sourceID
+        self.entries = entries
+        self.playlistTrackIDs = playlistTrackIDs
+        self.pageWidth = pageWidth
+    }
+
+    func connect() async throws {}
+    func disconnect() async {}
+    func listFiles(at path: String) async throws -> [RemoteFileItem] { [] }
+    func localURL(for path: String) async throws -> URL { throw SourceError.fileNotFound(path) }
+    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { .init { $0.finish() } }
+    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { .init { $0.finish() } }
+
+    func preferredSongCatalogPageSize() async throws -> Int { pageWidth }
+    func stableSongCatalogRevision() async throws -> String? {
+        "rev-\(entries.map { "\($0.itemID):\($0.title)" }.joined(separator: ","))"
+    }
+    func expectedSongCatalogCount() async throws -> Int? { entries.count }
+
+    func songCatalogPage(from path: String, offset: Int) async throws -> PagedSongCatalogPage {
+        try await songCatalogPage(from: path, offset: offset, pageSize: pageWidth)
+    }
+
+    func songCatalogPage(from path: String, offset: Int, pageSize: Int) async throws -> PagedSongCatalogPage {
+        guard offset < entries.count else {
+            return PagedSongCatalogPage(songs: [], itemIDs: [], nextOffset: nil)
+        }
+        let slice = Array(entries[offset..<min(offset + pageSize, entries.count)])
+        let scanned = slice.map { entry -> ConnectorScannedSong in
+            if let rating = entry.rating { observedRatings[entry.itemID] = rating }
+            var song = Song(
+                id: "\(sourceID)-\(entry.itemID)", title: entry.title, albumTitle: entry.album,
+                artistName: entry.artist, albumArtistName: entry.artist, duration: 200,
+                fileFormat: .flac, filePath: "/songs/\(entry.itemID).flac", sourceID: sourceID
+            )
+            song.dateAdded = ConnectorScanner.dateAddedForNewRow()
+            return ConnectorScannedSong(song: song, displayName: entry.title, titleMetadataInspected: true)
+        }
+        let nextOffset = offset + slice.count < entries.count ? offset + slice.count : nil
+        return PagedSongCatalogPage(songs: scanned, itemIDs: slice.map(\.itemID), nextOffset: nextOffset)
+    }
+
+    func fetchServerPlaylists() async throws -> ServerPlaylistSnapshot {
+        let playlist = ServerPlaylist(
+            id: "pl-main", name: "Server Picks", trackIDs: playlistTrackIDs, reportedTrackCount: playlistTrackIDs.count
+        )
+        return ServerPlaylistSnapshot(playlists: [playlist])
+    }
+
+    func takeObservedServerRatings() async -> [String: Int] {
+        defer { observedRatings.removeAll() }
+        return observedRatings
+    }
+}
+
+actor SongStreamServerConnector: SongScanningConnector {
+    struct Track: Sendable {
+        let id: String
+        let title: String
+        let artist: String
+        let path: String
+        let size: Int64
+    }
+
+    let sourceID: String
+    private let tracks: [Track]
+
+    init(sourceID: String, tracks: [Track]) {
+        self.sourceID = sourceID
+        self.tracks = tracks
+    }
+
+    func connect() async throws {}
+    func disconnect() async {}
+    func listFiles(at path: String) async throws -> [RemoteFileItem] { [] }
+    func localURL(for path: String) async throws -> URL { throw SourceError.fileNotFound(path) }
+    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { .init { $0.finish() } }
+    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { .init { $0.finish() } }
+
+    func scanSongs(from path: String) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
+        let items = tracks
+        let sid = sourceID
+        return AsyncThrowingStream { continuation in
+            for item in items {
+                var song = Song(
+                    id: item.id, title: item.title, albumTitle: "FN Album", artistName: item.artist,
+                    duration: 195, fileFormat: .flac, filePath: item.path, sourceID: sid, fileSize: item.size
+                )
+                song.dateAdded = ConnectorScanner.dateAddedForNewRow()
+                continuation.yield(ConnectorScannedSong(song: song, displayName: item.title, titleMetadataInspected: true))
+            }
+            continuation.finish()
+        }
     }
 }
 

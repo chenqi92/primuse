@@ -1,6 +1,7 @@
 import CloudKit
 import CryptoKit
 import Foundation
+import os
 import PrimuseKit
 
 // MARK: - CloudKit seam
@@ -83,6 +84,23 @@ extension LibrarySnapshotSync {
         let songArtworkDirectory: FileIdentity?
         let albumArtworkDirectory: FileIdentity?
         let artistArtworkDirectory: FileIdentity?
+
+        /// 登记传完的那份时,歌词与封面目录按整理第一遍 / 第二遍实际读到的版本记（中途新落下的缓存文件留给下一轮）。
+        func withCapturedCaches(from summary: PortableSnapshotPreparationRun.FinishSummary?) -> Self {
+            guard let caches = summary?.capturedCacheIdentities else { return self }
+            return Self(
+                formatVersion: formatVersion,
+                library: library,
+                songStoreRevision: songStoreRevision,
+                cloudSourcesDigest: cloudSourcesDigest,
+                radioStations: radioStations,
+                lyricsDirectory: caches.lyricsDirectory,
+                customArtworkDirectory: customArtworkDirectory,
+                songArtworkDirectory: caches.songArtworkDirectory,
+                albumArtworkDirectory: caches.albumArtworkDirectory,
+                artistArtworkDirectory: caches.artistArtworkDirectory
+            )
+        }
     }
 
     /// 留着的快照对应的曲库样子(DL8 起用歌曲库修订号代替主文件与 WAL 文件身份,重启和 WAL 合并都不再作废)。
@@ -142,7 +160,18 @@ extension LibrarySnapshotSync {
         return state.contentRevision
     }
 
+    private static let smallStateSnapshotCache = OSAllocatedUnfairLock(
+        initialState: [String: (identity: FileIdentity, snapshot: PersistedSmallStateSnapshot)]()
+    )
+
     func persistedSmallStateSnapshot() -> PersistedSmallStateSnapshot? {
+        let cachePath = libraryCacheURL.standardizedFileURL.path
+        let currentIdentity = Self.fileIdentity(at: libraryCacheURL)
+        if let currentIdentity,
+           let cached = Self.smallStateSnapshotCache.withLock({ $0[cachePath] }),
+           cached.identity == currentIdentity {
+            return cached.snapshot
+        }
         guard let raw = try? MusicLibrary.persistedSnapshotData(at: libraryCacheURL),
               MusicLibrary.snapshotKeepsSongsSeparately(raw) else { return nil }
         let decoder = PortableSnapshotPreparationRun.decoder()
@@ -153,12 +182,21 @@ extension LibrarySnapshotSync {
         var head = decoded
         head.songs = []
         head.separateSongStore = nil
-        return PersistedSmallStateSnapshot(
+        let built = PersistedSmallStateSnapshot(
             snapshot: head,
             hasRetainedSongs: !retained.isEmpty,
             retainedSongsDigest: Self.sha256Hex(retainedData),
             artworkOverridesDigest: PortableSnapshotPreparationRun.artworkOverridesDigest(decoded.artworkOverrides, encoder: encoder)
         )
+        if let currentIdentity {
+            Self.smallStateSnapshotCache.withLock { cache in
+                if cache.count >= 8, cache[cachePath] == nil, let evicted = cache.keys.first {
+                    cache.removeValue(forKey: evicted)
+                }
+                cache[cachePath] = (currentIdentity, built)
+            }
+        }
+        return built
     }
 
     func makeFreshSmallState(
@@ -208,7 +246,7 @@ extension LibrarySnapshotSync {
             .flatMap { Self.sanitizedSourcesData($0, includeDeviceLocalSources: false) }
             .map(Self.sha256Hex)
         return AutomaticUploadFingerprint(
-            formatVersion: 4,
+            formatVersion: 5,
             library: library,
             songStoreRevision: currentSongStoreRevision(),
             cloudSourcesDigest: cloudSourcesDigest,
@@ -220,7 +258,7 @@ extension LibrarySnapshotSync {
                 at: MetadataAssetStore.shared.customArtworkDirectoryURL
             ),
             songArtworkDirectory: Self.fileIdentity(
-                at: MetadataAssetStore.shared.artworkDirectoryURL
+                at: MetadataAssetStore.shared.artworkContentDirectoryURL
             ),
             albumArtworkDirectory: Self.fileIdentity(
                 at: MetadataAssetStore.shared.artworkDirectoryURL.appendingPathComponent("album")
@@ -405,7 +443,11 @@ extension LibrarySnapshotSync {
             artworkBytes: manifest.artworkBytes,
             hasCloudEligibleSources: manifest.hasCloudEligibleSources
         )
-        return PreparedLibraryUpload(snapshot: snapshot, fingerprint: fingerprint, keptFileURL: keptPayloadURL)
+        return PreparedLibraryUpload(
+            snapshot: snapshot,
+            fingerprint: fingerprint.withCapturedCaches(from: manifest.preparationSummary),
+            keptFileURL: keptPayloadURL
+        )
     }
 
     /// 整理好的那份的清单(快照已经在 `payload.json` 里):最后写,有它才算留下了。

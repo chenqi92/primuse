@@ -2370,11 +2370,11 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
         XCTAssertFalse(library.storedSongs(forPlaylist: everything.id).contains { $0.id == songs[3].id })
         XCTAssertEqual(library.songForSynchronization(id: songs[3].id)?.id, songs[3].id)
 
-        // 这个状态下要等模型的突变(这里是挪了文件的整行替换;S7b 起改分组的已经按 id 落地)照旧排队,不写:待写登记里
+        // 这个状态下要等模型的突变(这里是换了音乐源的整行替换;S7b/S7g 起同源改分组与搬文件都按 id 落地)照旧排队,不写:待写登记里
         // 什么都没有,目录里的行没动。排队的整行替换按字段记着,这期间按 id 再读,读得到(调用方读回自己刚交的改动)。
         var edited = songs[0]
         edited.title = "queued while not loaded"
-        edited.filePath += ".moved"
+        edited.sourceID = Self.sourceB
         library.replaceSong(edited)
         XCTAssertEqual(host.pendingWrites.pendingCount, 0)
         XCTAssertEqual(try XCTUnwrap(host.mirror.readableCatalog).song(id: songs[0].id)?.title, songs[0].title)

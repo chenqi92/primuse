@@ -88,7 +88,22 @@ extension LibrarySnapshotSync {
         var stages: KeptUploadStages
     }
 
+    #if DEBUG
+    private static let didResetUploadCadenceForLaunchEnv = OSAllocatedUnfairLock(initialState: false)
+    #endif
+
     func automaticUploadFacts(forBackgroundGrant: Bool = false) -> AutomaticUploadFacts {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["PRIMUSE_RESET_UPLOAD_CADENCE"] == "1",
+           Self.didResetUploadCadenceForLaunchEnv.withLock({ state in defer { state = true }; return !state }) {
+            let defaults = automaticUploadDefaults
+            defaults.removeObject(forKey: Self.automaticUploadLastAttemptKey)
+            defaults.removeObject(forKey: Self.automaticUploadRetryNotBeforeKey)
+            defaults.removeObject(forKey: Self.automaticUploadConsecutiveRestartsKey)
+            defaults.removeObject(forKey: Self.automaticUploadLastRestartAtKey)
+            defaults.removeObject(forKey: Self.automaticUploadAttemptsWithoutProgressKey)
+        }
+        #endif
         let defaults = automaticUploadDefaults
         let current = automaticUploadFingerprint()
         let stages = keptUploadStages(fingerprint: current)
@@ -159,9 +174,12 @@ extension LibrarySnapshotSync {
         automaticUploadDefaults.set(true, forKey: Self.readingProgressPendingKey)
     }
 
-    /// 场景收尾什么都不排时记一行为什么。
+    /// 场景收尾什么都不排时记一行为什么,并把对不上的旧段一并清掉。
     func noteAutomaticUploadSkipped(trigger: String, now: Date = Date()) {
         let facts = automaticUploadFacts(forBackgroundGrant: trigger == "background")
+        _ = discardStaleKeptStages(
+            facts.stages, reason: facts.state.matchesLastUpload ? "the library matches the last upload" : "the library changed"
+        )
         noteAutomaticUploadSkipped(
             AutomaticLibraryUploadPolicy.decide(facts.state, now: now),
             fingerprint: facts.fingerprint, trigger: trigger, now: now

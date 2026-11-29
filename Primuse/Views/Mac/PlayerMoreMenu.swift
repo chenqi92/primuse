@@ -2162,52 +2162,27 @@ struct MacSimilarSongsPopover: View {
     @Environment(SourcesStore.self) private var sourcesStore
 
     @State private var lastFmCandidates: [SimilarTracksCandidate] = []
+    @State private var isLoadingLocal = true
+    @State private var localAnswered = false
     @State private var isLoadingLastFm = true
     // 缓存计算结果, 不在 body 里实时算。否则 `rows` 每次 body 重算都会跑一遍全库
     // 相似度 (MusicDiscoveryEngine.similarSongs over 全库); 回填/播放进度在改
     // library.songs 时 body 又频繁重算 → 滚动时一帧算一次全库, 极卡。
-    @State private var localRows: [Row] = []
-    @State private var displayRows: [Row] = []
+    @State private var localRows: [MacSimilarSongsPopoverRows.Row] = []
+    @State private var displayRows: [MacSimilarSongsPopoverRows.Row] = []
     /// 「播放相似电台」要等 Last.fm(最多几秒),按钮先转圈。
     @State private var isBuildingRadio = false
 
-    /// 合并去重后的展示行。`affinity` 统一到 0~1,本地分按软上限折算。
-    private struct Row: Identifiable {
-        let song: Song
-        let affinity: Double
-        var id: String { song.id }
-        var score: Int { min(99, max(1, (affinity * 100).rounded().finiteInt(or: 1))) }
+    private typealias Row = MacSimilarSongsPopoverRows.Row
+
+    /// 全库相似度计算:只在 seed 变化时算一次。歌曲模型不在内存里时在曲库目录上算(R1 / U13),目录答不了才装回来;
+    /// 仍答不了返回 nil,不当成空结果。
+    private func computeLocalRows() async -> [Row]? {
+        await MacSimilarSongsPopoverRows.localRows(for: seed, in: library)
     }
 
-    /// 全库相似度计算 (较重) —— 只在 seed 变化时算一次, 结果缓存到 `localRows`。歌曲模型不在内存里时在曲库目录上算(R1),目录答不了才装回来。
-    private func computeLocalRows() async -> [Row] {
-        // 本地特征分用 120 作软上限:同专辑 (~46+) 叠到接近满,同艺术家+流派+年代
-        // (~84) 折到 0.7 左右,跟 Last.fm 的 0~1 同量级,合并排序才不串味。
-        (await MusicDiscoveryEngine.similarSongsAnswer(to: seed, in: library, limit: 30, fallback: .hold(.userAction)) ?? []).map { result in
-            Row(song: result.song, affinity: min(1.0, max(0.0, result.score / 120.0)))
-        }
-    }
-
-    /// 合并本地 + Last.fm 候选 (去重 + 排序), 较轻 —— lastFm 加载完后再算一次即可。
     private func mergedRows() -> [Row] {
-        var byID: [String: Row] = [:]
-        for row in localRows {
-            if row.affinity >= (byID[row.song.id]?.affinity ?? -1) {
-                byID[row.song.id] = row
-            }
-        }
-        for candidate in lastFmCandidates {
-            guard let song = candidate.librarySong else { continue }
-            let affinity = min(1.0, max(0.0, candidate.match))
-            if affinity >= (byID[song.id]?.affinity ?? -1) {
-                byID[song.id] = Row(song: song, affinity: affinity)
-            }
-        }
-        return byID.values.sorted {
-            $0.affinity != $1.affinity
-                ? $0.affinity > $1.affinity
-                : $0.song.title.localizedCompare($1.song.title) == .orderedAscending
-        }
+        MacSimilarSongsPopoverRows.mergedRows(localRows: localRows, lastFmCandidates: lastFmCandidates)
     }
 
     private var subtitle: String {
@@ -2227,11 +2202,19 @@ struct MacSimilarSongsPopover: View {
         // 跟主菜单一致: 铺 flat 不透明底, 避免半透材质叠深色背景发灰 (不画圆角边框)。
         .background(PMColor.bg)
         .task(id: seed.id) {
-            localRows = await computeLocalRows()
+            isLoadingLocal = true
+            localAnswered = false
+            isLoadingLastFm = true
+            localRows = []
+            lastFmCandidates = []
+            displayRows = []
+            if let computed = await computeLocalRows() {
+                localRows = computed
+                localAnswered = true
+            }
+            isLoadingLocal = false
             displayRows = mergedRows()
             await loadLastFm()
-            // Last.fm 候选加载完后再合并一次 (SimilarTracksCandidate 非 Equatable,
-            // 不走 onChange, 直接在这里重算)。
             displayRows = mergedRows()
         }
     }
@@ -2266,7 +2249,7 @@ struct MacSimilarSongsPopover: View {
     private var content: some View {
         if displayRows.isEmpty {
             VStack(spacing: 8) {
-                if isLoadingLastFm {
+                if isLoadingLocal || isLoadingLastFm || !localAnswered {
                     ProgressView().controlSize(.small)
                     Text("similar_loading")
                         .font(.system(size: 11))
@@ -2432,7 +2415,7 @@ struct MacSimilarSongsPopover: View {
             return
         }
         let service = AppServices.shared.similarTracks
-        guard let pool = await SimilarTrackLibrary.answering(library, fallback: .hold(.userAction)) else { // 放掉了在目录里流式对(R1);答不了才装回来,等不到不给候选
+        guard let pool = await MacSimilarSongsPopoverRows.similarPool(in: library) else {
             isLoadingLastFm = false
             return
         }

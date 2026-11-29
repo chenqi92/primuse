@@ -141,16 +141,41 @@ public final class ScanExistingSongsFromCatalog: @unchecked Sendable {
 
     /// 开始时这一首的样子;开始时没有这首是 nil。读不出来时记下 `failure`,也是 nil。
     func startSong(_ id: String) -> Song? {
-        guard start.contains(id) else { return nil }
+        guard let position = start.position(of: id) else { return nil }
         if let song = overrides[id] { return song }
         if let song = directoryRows[id] { return song }
         do {
             pointReads += 1
+            if !start.matchesOriginalPaths {
+                // 服务器目录走查不进文件夹(`prepareDirectory`),按开始索引的位置一次预取一段,省下几万次逐首点查。
+                try prefetchWindow(from: position)
+                return directoryRows[id]
+            }
             return try currentRow(id)
         } catch {
             if failure == nil { failure = error }
             return nil
         }
+    }
+
+    private func prefetchWindow(from position: Int) throws {
+        guard pendingWrites.answersLikeMemory else { throw ScanExistingSongsFromCatalog.ReadError.catalogStoppedFollowing }
+        let end = min(start.count, position + 512)
+        let windowIDs = start.ids[position..<end].filter { overrides[$0] == nil }
+        var byID: [String: Song] = [:]
+        for song in try catalog.songs(ids: windowIDs).compactMap({ $0 }) where song.sourceID == sourceID {
+            byID[song.id] = song
+        }
+        if !windowIDs.isEmpty, let lookups = pendingWrites.lookups(windowIDs) {
+            for (id, lookup) in zip(windowIDs, lookups) {
+                switch lookup {
+                case .unknown: continue
+                case .deleted: byID[id] = nil
+                default: byID[id] = try currentRow(id)
+                }
+            }
+        }
+        directoryRows = byID
     }
 
     /// 目录里这一行此刻的样子(路上的改动先看待写登记);换到别的源的不算这个源的。

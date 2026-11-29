@@ -2124,7 +2124,7 @@ extension MetadataBackfillService {
         // 模型上, 这一轮会被当成"没有待办"直接收尾 (并清掉续跑状态)。改为
         // 等发布后重试; 下面 `worker == nil` 的幂等守卫让重复注册无害。模型不在内存里而目录答得了时不等(S7f)。
         guard libraryAnswersForBackfill else {
-            library.onReady { [weak self] in self?.start() }
+            if !library.isUsable { library.onUsable { [weak self] in self?.start() } } else { library.onReady { [weak self] in self?.start() } }
             return
         }
         // 账在目录里、还没接上:这时看到的是空账,会把读过的歌全当成没读。接上后再开工。
@@ -2147,7 +2147,9 @@ extension MetadataBackfillService {
             plog("📥 Backfill: skip (tag reading paused by the user)")
             return
         }
-        if library.isReady { repairMergedSynchronizedLyricsIfNeeded() } // 它按整库数组找候选:模型不在时空数组会把这一次修复记成做完
+        if library.isReady, !(library.songModelResidencyEnabled && (executionMode == .background || executionMode == .backgroundDuringPlayback)) {
+            repairMergedSynchronizedLyricsIfNeeded()
+        }
         guard worker == nil else {
             // Worker still in flight — common during initial scan when
             // multiple onChange events fire. Logging was added because
@@ -3316,9 +3318,10 @@ extension MetadataBackfillService {
         let spokenWordSongIDs: Set<String>
         /// 只为这个源收展示行(状态页);nil 时只算计数与展示行指纹。
         var displaySourceID: String?
-        /// 目录可读、账也在目录里时:歌连同记账行从目录流式读(`forEachSongMaintenance`),
+        /// 目录可读、账也在目录里时:歌连同记账行从目录流式读(`forEachSongMaintenance`,叠上在途按 id 改动),
         /// 不逐首点查;读目录出错就退回 `songs`。
-        var catalog: LibraryCatalog?
+        var catalog: CatalogRemainingCountsSource?
+        var requiresCatalog = false
     }
 
     private struct RemainingCountsState: Equatable {
@@ -3376,9 +3379,8 @@ extension MetadataBackfillService {
             isWaitingForWiFi: isWaitingForWiFi,
             spokenWordSongIDs: library.spokenWordSongIDs,
             displaySourceID: nil,
-            catalog: maintenance.usesCatalog && maintenance.isReady && library.catalogHost?.revisions.isReadable == true
-                ? library.catalogHost?.mirror.readableCatalog
-                : nil
+            catalog: catalogRemainingCountsSource(),
+            requiresCatalog: !library.isReady
         )
     }
 
@@ -3415,16 +3417,16 @@ extension MetadataBackfillService {
     /// 案」只能折一遍全库得出。放在后台执行器上算, 主 actor 只收结果。
     /// 按 (源, 专辑名) 分组流式判定,不再先建整库的判定输入数组(与整库一次判定结果相同)。
     private func refreshAlbumArtistVerdictOffMain() async {
-        guard maintenance.isReady, library.isReady else { return }
+        guard maintenance.isReady, library.isReady,
+              !(library.songModelResidencyEnabled && (executionMode == .background || executionMode == .backgroundDuringPlayback)) else { return }
         let generation = library.songMutationGenerationForMaintenance
         let now = Date()
         guard albumArtistVerdictSongGeneration != generation else { return }
-        guard albumArtistVerdictSongGeneration == nil
-                || now.timeIntervalSince(albumArtistVerdictComputedAt)
-                    >= Self.albumArtistVerdictInterval else { return }
-        let songs = library.songs
-        let folders = library.albumArtistFolders
-        let store = maintenance
+        guard albumArtistVerdictSongGeneration == nil || now.timeIntervalSince(albumArtistVerdictComputedAt) >= Self.albumArtistVerdictInterval else { return }
+        let hold = await library.holdSongModel(.backfill)
+        defer { hold.end() }
+        guard library.isReady else { return }
+        let (songs, folders, store) = (library.songs, library.albumArtistFolders, maintenance)
         let verdict = await Task.detached(priority: .utility) { () -> Set<String> in
             let unconfirmed = AlbumArtistInferencePolicy.unconfirmedAlbumArtistTrackIDs { body in
                 for song in songs { body(MusicLibrary.albumArtistInferenceTrack(song, folders: folders)) }
@@ -3658,30 +3660,18 @@ extension MetadataBackfillService {
         }
         var streamedFromCatalog = false
         if let catalog = input.catalog {
-            // 只问一个源(状态页)时按源查;否则整库按库内顺序。叠上还没落库的记账改动。内存只占一批。
-            let scope: LibrarySongScope = input.sourceIDs.count == 1
-                ? .source(input.sourceIDs.first!)
-                : .everything
             do {
-                try catalog.forEachSongMaintenance(scope) { _, song, row in
-                    guard input.sourceIDs.contains(song.sourceID) else { return true }
-                    return visit(song, input.maintenance.overlaid(row, for: song.id))
-                }
+                try Self.streamRemainingCounts(
+                    from: catalog, sourceIDs: input.sourceIDs, maintenance: input.maintenance, visit: visit
+                )
                 streamedFromCatalog = true
             } catch {
                 // 读到一半出错:已经数进去的作废,整轮改数内存里的整库。
                 plog("⚠️ Backfill: counting from the catalog failed, counting the in-memory library: \(error.localizedDescription)")
-                bySource = [:]
-                deferredBySource = [:]
-                statusBySource = [:]
-                summaries = [:]
-                displayItems = []
+                bySource = [:]; deferredBySource = [:]; statusBySource = [:]; summaries = [:]; displayItems = []
                 displayItemsSignature = MetadataBackfillStatusSignature()
                 for sourceID in input.sourceIDs { displayItemsSignature.combine(sourceID: sourceID) }
-                total = 0
-                deferredTotal = 0
-                statusTotal = 0
-                failedTotal = 0
+                total = 0; deferredTotal = 0; statusTotal = 0; failedTotal = 0
             }
         }
         if !streamedFromCatalog {
@@ -3696,8 +3686,8 @@ extension MetadataBackfillService {
             remainingBySource: bySource, deferredBySource: deferredBySource, statusBySource: statusBySource,
             summaries: summaries, displayItems: displayItems, displayItemsSignature: displayItemsSignature,
             remainingTotal: total, deferredTotal: deferredTotal, statusTotal: statusTotal, failedTotal: failedTotal,
-            // 歌曲模型不在内存里(交来的歌曲表是空的)而目录读到一半出错:答不了,不是「什么都不剩」(S7f)。
-            catalogUnanswered: input.catalog != nil && !streamedFromCatalog && input.songs.isEmpty
+            // 歌曲模型不在内存里而目录没数成:答不了,不是「什么都不剩」(S7f)。
+            catalogUnanswered: input.requiresCatalog && !streamedFromCatalog
         )
     }
 
@@ -3998,6 +3988,8 @@ extension MetadataBackfillService {
             }
             var repaired = 0
             var unresolved = 0
+            let repairHold: MusicLibrary.SongModelHold? = mergedIDs.isEmpty ? nil : await self?.library.holdSongModel(.backfill)
+            defer { Task { @MainActor in repairHold?.end() } }
             for songID in mergedIDs {
                 guard !Task.isCancelled, let self else { return }
                 if case .completed(_) = await self.rereadTags(songID: songID) {
@@ -5229,13 +5221,15 @@ extension MetadataBackfillService {
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { break }
                 continue
             }
-            let (limits, allowedSourceIDs) = await MainActor.run { [self] in
-                let limits = executionLimits
+            let (canAnswer, limits, allowedSourceIDs) = await MainActor.run { [self] in
                 let allowedSourceIDs = MetadataBackfillNetworkPolicy.allowedSourceIDs(
-                    networkIsBlocked: shouldBlockForCellular(),
-                    offlineReadableSourceIDs: networkGateExemptSourceIDs()
+                    networkIsBlocked: shouldBlockForCellular(), offlineReadableSourceIDs: networkGateExemptSourceIDs()
                 )
-                return (limits, allowedSourceIDs)
+                return (libraryAnswersForBackfill, executionLimits, allowedSourceIDs)
+            }
+            guard canAnswer else {
+                await MainActor.run { [weak self] in self?.library.onReady { [weak self] in self?.start() } }
+                break
             }
             if allowedSourceIDs?.isEmpty == true {
                 plog("📥 Backfill: pausing network rows (cellular detected mid-flight)")
@@ -8011,6 +8005,7 @@ extension MetadataBackfillService {
     }
 
     struct BatchSelectionCursor: Sendable {
+        var usesCatalog = false
         var priority = 0
         var offset = 0
         var previousSongID: String?
@@ -8031,12 +8026,13 @@ extension MetadataBackfillService {
     nonisolated static func selectBatch(
         _ input: BatchSelectionInput, cursor: inout BatchSelectionCursor
     ) -> [Song] {
-        if cursor.scopedSourceID != input.scopedSourceID || cursor.allowedSourceIDs != input.allowedSourceIDs
+        if cursor.usesCatalog || cursor.scopedSourceID != input.scopedSourceID || cursor.allowedSourceIDs != input.allowedSourceIDs
             || cursor.sourceIDs != input.sourceIDs || cursor.disabledSourceIDs != input.disabledSourceIDs
             || cursor.songCount != input.songs.count || cursor.offset > input.songs.count
             || (cursor.offset > 0 && input.songs[cursor.offset - 1].id != cursor.previousSongID) {
             cursor = BatchSelectionCursor()
         }
+        cursor.usesCatalog = false
         cursor.scopedSourceID = input.scopedSourceID
         cursor.allowedSourceIDs = input.allowedSourceIDs
         cursor.sourceIDs = input.sourceIDs
@@ -8103,10 +8099,10 @@ extension MetadataBackfillService {
         if !result.0.isEmpty { return result.0 }
         // One fresh pass catches rows changed behind the cursor and retryable reads.
         // It also keeps the existing repeated-snapshot stall guard effective.
-        let fresh = makeBatchSelectionInput(limit: limit, allowedSourceIDs: allowedSourceIDs)
+        let (fresh, retryCatalog) = (makeBatchSelectionInput(limit: limit, allowedSourceIDs: allowedSourceIDs), catalogBatchSelection())
         let retry = await Task.detached(priority: .utility) {
             var next = BatchSelectionCursor()
-            return (Self.selectBatch(fresh, cursor: &next, catalog: catalog), next)
+            return (Self.selectBatch(fresh, cursor: &next, catalog: retryCatalog), next)
         }.value
         batchSelectionCursor = retry.1
         return retry.0
@@ -9194,26 +9190,16 @@ extension MetadataBackfillService {
 }
 
 extension MetadataBackfillService {
-    /// 补读的工作线程占用的歌曲模型(见 `start()` 起的那个任务)。模型不在内存里时不占也不等。
-    fileprivate func holdSongModelIfLoaded() async -> MusicLibrary.SongModelHold? {
-        guard library.isReady else { return nil }
-        return await library.holdSongModel(.backfill)
-    }
-
     /// 起补读的路上用的剩余数,不在主线程上算(整库折一遍:设备上 5.5 万首时每回到前台主线程卡 0.3–0.6 s,
     /// 45 万首时是好几秒)。节流期内不必重算,或者上一次算好的正对得上此刻的输入(套用它)时返回 nil,调用方
     /// 照旧往下走;否则在后台执行器上对一次账,返回那个任务,对完再调 `then`(第二个参数:这一轮的数字落没落地;
-    /// 任务被取消就不调)。数字落地之前界面照旧显示上一次的。准备中的库、还没接上的账照旧不对账(返回 nil,
-    /// 调用方自己有守卫)。
+    /// 任务被取消就不调)。数字落地之前界面照旧显示上一次的。准备中的库、还没接上的账照旧不对账(返回 nil,调用方自己有守卫)。
     fileprivate func countRemainingRowsOffTheMainActorIfNeeded(
-        force: Bool,
-        then: @escaping @MainActor (MetadataBackfillService, RemainingCountLanding) -> Void
+        force: Bool, then: @escaping @MainActor (MetadataBackfillService, RemainingCountLanding) -> Void
     ) -> Task<Void, Never>? {
         guard libraryAnswersForBackfill, maintenance.isReady else { return nil }
         let now = Date()
-        guard force
-                || now.timeIntervalSince(lastRemainingCountRefreshAt)
-                    >= remainingCountRefreshInterval else { return nil }
+        guard force || now.timeIntervalSince(lastRemainingCountRefreshAt) >= remainingCountRefreshInterval else { return nil }
         if applyCachedRemainingCountsIfCurrent(now: now) { return nil }
         return Task { @MainActor [weak self] in
             guard let self else { return }

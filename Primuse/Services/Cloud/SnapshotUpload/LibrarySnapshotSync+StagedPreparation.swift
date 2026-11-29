@@ -167,8 +167,9 @@ extension LibrarySnapshotSync {
             return .failure(.snapshotPreparationFailed)
         case .finished(let prepared?):
             let total = run.timing.totalWorkMilliseconds > 0 ? run.timing.totalWorkMilliseconds : run.timing.workMilliseconds
+            let uploadedFingerprint = fingerprint.withCapturedCaches(from: run.finishSummary)
             let kept = writeKeptSnapshotManifest(
-                prepared, fingerprint: fingerprint, baseStageKey: baseKey, exactStageKey: exactKey,
+                prepared, fingerprint: uploadedFingerprint, baseStageKey: baseKey, exactStageKey: exactKey,
                 preparationSummary: run.finishSummary, preparationMilliseconds: total
             )
             if kept {
@@ -186,7 +187,9 @@ extension LibrarySnapshotSync {
             }
             guard !Task.isCancelled else { return .failure(.cancelled) }
             noteAutomaticUploadStage(.transfer, payload: prepared)
-            return .success(PreparedLibraryUpload(snapshot: prepared, fingerprint: fingerprint, keptFileURL: kept ? keptPayloadURL : nil))
+            return .success(PreparedLibraryUpload(
+                snapshot: prepared, fingerprint: uploadedFingerprint, keptFileURL: kept ? keptPayloadURL : nil
+            ))
         case .stopped(_, let saved):
             let now = (run.timing.pass, run.timing.songsRead)
             let start = before ?? (1, 0)

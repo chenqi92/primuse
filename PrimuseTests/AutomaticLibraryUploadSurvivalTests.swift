@@ -201,10 +201,10 @@ final class AutomaticLibraryUploadSurvivalTests: AutomaticLibraryUploadTestCase 
         let (library, storage) = try makeLaunchedTwin("dl8b", songs: songs)
         let sync = try await prepareSync(for: library, storage: storage)
         let clock = forceStages()
-        let lyricsDir = MetadataAssetStore.shared.lyricsDirectoryURL
-        try FileManager.default.createDirectory(at: lyricsDir, withIntermediateDirectories: true)
-        var addedLyricsFiles: [URL] = []
-        defer { for url in addedLyricsFiles { try? FileManager.default.removeItem(at: url) } }
+        let customDir = MetadataAssetStore.shared.customArtworkDirectoryURL
+        try FileManager.default.createDirectory(at: customDir, withIntermediateDirectories: true)
+        var addedCustomFiles: [URL] = []
+        defer { for url in addedCustomFiles { try? FileManager.default.removeItem(at: url) } }
 
         let t0 = Date(timeIntervalSince1970: 1_800_100_000)
 
@@ -214,12 +214,12 @@ final class AutomaticLibraryUploadSurvivalTests: AutomaticLibraryUploadTestCase 
         XCTAssertEqual(sync.exports, 1)
         XCTAssertTrue(sync.shouldAttemptAutomaticUpload(now: t0.addingTimeInterval(60)))
 
-        // User listens between Background 1 and Background 2, AND a new lyrics file lands (invalidates preparation checkpoint!).
+        // User listens between Background 1 and Background 2, AND uploads a custom cover (invalidates preparation checkpoint!).
         library.recordPlayback(of: songs[0].id)
         guard case .success = await library.persistNowAndWait() else { return XCTFail("persist 1") }
-        let lrc1 = lyricsDir.appendingPathComponent("dl8b-\(UUID().uuidString).json")
-        try Data("{}".utf8).write(to: lrc1)
-        addedLyricsFiles.append(lrc1)
+        let custom1 = customDir.appendingPathComponent("dl8b-\(UUID().uuidString).jpg")
+        try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: custom1)
+        addedCustomFiles.append(custom1)
 
         // Background 2 (t0 + 120s): discards preparation checkpoint and stops again -> restart #2 -> 60-min cooldown!
         resetEvents()
@@ -306,6 +306,113 @@ final class AutomaticLibraryUploadSurvivalTests: AutomaticLibraryUploadTestCase 
         let expected = try await expectedPayload(of: library, storage: storage)
         XCTAssertEqual(cloud.uploadedPayloads, [expected])
         assertNoLoadAndNoArrayRead(library, since: beforeRelease, "idle BGProcessing upload")
+    }
+
+    // MARK: - Home CachedArtworkView REDIRECT pointers and passive lyrics cache never discard stages
+
+    func testHomeArtworkRedirectsAndPassiveLyricsCacheSurviveAcrossPass1Pass2AndSnapshot() async throws {
+        let songs = Self.fixture(prefix: "dl9r")
+        let (library, storage) = try makeLaunchedTwin("dl9r", songs: songs)
+        let sync = try await prepareSync(for: library, storage: storage)
+        let clock = forceStages()
+        let artworkDir = MetadataAssetStore.shared.artworkDirectoryURL
+        let lyricsDir = MetadataAssetStore.shared.lyricsDirectoryURL
+        try FileManager.default.createDirectory(at: artworkDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: lyricsDir, withIntermediateDirectories: true)
+        var tempFiles: [URL] = []
+        defer { for url in tempFiles { try? FileManager.default.removeItem(at: url) } }
+
+        func writeRedirectPointer(_ label: String) throws {
+            let url = artworkDir.appendingPathComponent("dl9-\(label)-\(UUID().uuidString).jpg")
+            let sha = String(repeating: "a", count: 64)
+            try Data(("REDIRECT:" + sha).utf8).write(to: url)
+            tempFiles.append(url)
+        }
+        func writePassiveLyric(_ label: String) throws {
+            let url = lyricsDir.appendingPathComponent("dl9-\(label)-\(UUID().uuidString).json")
+            try Data("{}".utf8).write(to: url)
+            tempFiles.append(url)
+        }
+
+        let t0 = Date(timeIntervalSince1970: 1_800_200_000)
+        let sourceEncoder = JSONEncoder()
+        sourceEncoder.dateEncodingStrategy = .iso8601
+        let initialAM = MusicSource(id: "apple-music-system", name: "Apple Music", type: .appleMusic)
+        let dup1 = MusicSource(id: "dup-pan-3", name: "百度网盘", type: .baiduPan)
+        let dup2 = MusicSource(id: "dup-pan-1", name: "百度网盘", type: .baiduPan)
+        let dup3 = MusicSource(id: "dup-pan-2", name: "百度网盘", type: .baiduPan)
+        var tomb = MusicSource(id: "dup-pan-0", name: "百度网盘", type: .baiduPan)
+        tomb.isDeleted = true
+        tomb.deletedAt = t0.addingTimeInterval(-600)
+        try sourceEncoder.encode([MusicSourceDeletionRecord(id: tomb.id, deletedAt: t0.addingTimeInterval(-600), tombstone: tomb)])
+            .write(to: storage.appendingPathComponent(MusicSourceDeletionRecord.fileName), options: .atomic)
+        try sourceEncoder.encode([
+            MusicSource(id: Self.sourceA, name: "A", type: .navidrome),
+            MusicSource(id: Self.sourceB, name: "B", type: .navidrome),
+            dup1, dup2, dup3, initialAM,
+        ]).write(to: storage.appendingPathComponent("sources.json"), options: .atomic)
+
+        // Grant 1: exports + runs 2 pages of pass 1, saves checkpoint.
+        clock.stop(afterMorePages: 2)
+        _ = await sync.uploadAutomaticallyIfNeeded(now: t0, trigger: "background", budget: clock.budget)
+        XCTAssertEqual(sync.exports, 1)
+        XCTAssertTrue(events().contains("saved: preparation"))
+
+        // User opens Home (CachedArtworkView writes REDIRECT pointer), plays a song (caches a lyric JSON),
+        // AND background source availability / Apple Music launch refresh updates lastScannedAt & songCount in sources.json!
+        try writeRedirectPointer("home1")
+        try writePassiveLyric("play1")
+        var probedSourceA = MusicSource(id: Self.sourceA, name: "A", type: .navidrome)
+        probedSourceA.lastScannedAt = t0.addingTimeInterval(30)
+        probedSourceA.songCount = 999
+        var localAM = initialAM
+        localAM.lastScannedAt = t0.addingTimeInterval(31)
+        try sourceEncoder.encode([probedSourceA, MusicSource(id: Self.sourceB, name: "B", type: .navidrome), dup2, dup3, dup1, localAM])
+            .write(to: storage.appendingPathComponent("sources.json"), options: .atomic)
+        library.recordPlayback(of: songs[0].id)
+        guard case .success = await library.persistNowAndWait() else { return XCTFail("persist play1") }
+
+        // Grant 2: resumes pass 1 WITHOUT discarding checkpoint, enters pass 2, stops mid-pass-2!
+        resetEvents()
+        clock.reset()
+        let base = sync.base
+        PortableSnapshotPreparationTesting.pageDidDecode = { pass, decoded in
+            clock.tick()
+            guard pass == 2, decoded == 4 else { return }
+            _ = base.automaticUploadMayBeCancelled(reason: "the scene became active")
+            withUnsafeCurrentTask { $0?.cancel() }
+        }
+        _ = await Task {
+            await sync.uploadAutomaticallyIfNeeded(now: t0.addingTimeInterval(60), trigger: "background", budget: clock.budget)
+        }.value
+        XCTAssertFalse(events().contains("discarded: preparation"), "Home REDIRECT pointer did not discard pass-1 checkpoint: \(events())")
+        XCTAssertTrue(events().contains("resumed: preparation"), "\(events())")
+
+        // User opens Home AGAIN between pass-2 grants (CachedArtworkView writes another REDIRECT pointer!).
+        try writeRedirectPointer("home2")
+        library.recordPlayback(of: songs[2].id)
+        guard case .success = await library.persistNowAndWait() else { return XCTFail("persist play2") }
+
+        // Grant 3: resumes pass 2 WITHOUT discarding checkpoint, saves snapshot, and completes upload!
+        resetEvents()
+        clock.reset()
+        PortableSnapshotPreparationTesting.pageDidDecode = { _, _ in clock.tick() }
+        cloud.systemBehaviour = .answer(.success(()))
+        let completed = await sync.uploadAutomaticallyIfNeeded(now: t0.addingTimeInterval(120), trigger: "background")
+        XCTAssertTrue(completed, "upload completed across Home visits and playback: \(events())")
+        XCTAssertFalse(events().contains("discarded: preparation"), "\(events())")
+        XCTAssertEqual(sync.exports, 1)
+
+        // The lyric cached mid-pass-1 is remembered for the next cadence without having aborted Grant 2/3;
+        // once caught up, a Home REDIRECT pointer alone does NOT mark a new upload owed!
+        XCTAssertTrue(sync.base.hasPendingAutomaticUpload(), "mid-pass-1 lyric is remembered for the next cadence")
+        let caughtUp = await sync.uploadAutomaticallyIfNeeded(
+            now: t0.addingTimeInterval(AutomaticLibraryUploadPolicy.retryInterval + 180), trigger: "background"
+        )
+        XCTAssertTrue(caughtUp)
+        XCTAssertFalse(sync.base.hasPendingAutomaticUpload())
+        try writeRedirectPointer("home3")
+        XCTAssertFalse(sync.base.hasPendingAutomaticUpload(), "REDIRECT pointer alone does not trigger another 49 MB upload")
     }
 
     private func checkpointSongStoreWAL(in storage: URL) throws {

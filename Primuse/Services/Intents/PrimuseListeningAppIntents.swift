@@ -151,17 +151,19 @@ struct PrimusePlayPodcastIntent: AudioPlaybackIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let services = AppServices.shared
-        // 起播的计划(本机播客的单集)还读整库数组:要用到本机播客时先等模型(有界,与以前相同)。
-        await services.waitForSiriPodcastCatalog(identifiers: show.map { [$0.id] } ?? [], suggestsShows: true)
-        let shows = await services.siriPodcastCatalogAnswering()
+        // 模型不在内存里时节目单与起播队列都从曲库目录取(U13),只有目录答不了且可能涉及本机播客时才走有界占用。
+        let shows = await services.siriPodcastCatalogForPlayback(
+            identifiers: show.map { [$0.id] } ?? [],
+            suggestsShows: true
+        )
         plog("🎙️ AppIntent podcast named=\(show != nil) shows=\(shows.count)")
         guard !shows.isEmpty else {
             return .result(dialog: IntentDialog("intent_podcast_none_subscribed"))
         }
         let candidate: PodcastIntentPlan?
         if let show {
-            candidate = services.podcastPlanForIntent(showID: show.id)
-        } else if let current = services.podcastPlanForInProgressEpisode() {
+            candidate = await services.podcastPlanForIntentAnswering(showID: show.id)
+        } else if let current = await services.podcastPlanForInProgressEpisodeAnswering() {
             candidate = current
         } else {
             throw $show.needsValueError(IntentDialog("intent_podcast_which"))
@@ -261,8 +263,8 @@ struct PrimuseSetSleepTimerIntent: AudioPlaybackIntent {
 // MARK: - Services
 
 /// The episode a Siri request plays, and the ones queued after it.
-struct PodcastIntentPlan {
-    enum Playback {
+struct PodcastIntentPlan: Equatable {
+    enum Playback: Equatable {
         case subscription(PodcastEpisode, continuing: [PodcastEpisode])
         case library([Song])
     }
@@ -636,7 +638,13 @@ extension AppServices {
 
     /// Subscriptions are read from disk after launch; Siri may ask before.
     func siriPodcastShowsWhenLoaded(timeout: Duration = .seconds(3)) async -> [PodcastShow] {
-        let store = PodcastStore.shared
+        await Self.siriPodcastShowsWhenLoaded(store: .shared, timeout: timeout)
+    }
+
+    static func siriPodcastShowsWhenLoaded(
+        store: PodcastStore = .shared,
+        timeout: Duration = .seconds(3)
+    ) async -> [PodcastShow] {
         store.loadIfNeeded()
         let deadline = ContinuousClock.now.advanced(by: timeout)
         while !store.isLoaded, ContinuousClock.now < deadline {
@@ -697,80 +705,28 @@ extension AppServices {
         )
     }
 
-    /// 起播之前用:计划里要用到本机播客(点名的是本机节目、没点名而本机播客可能更近)时等歌曲模型装好(有界)。
-    /// 起播计划(`podcastPlanForIntent`、`podcastPlanForInProgressEpisode`)还读整库数组;清单与建议不经这里。
-    func waitForSiriPodcastCatalog(query: String? = nil, identifiers: [String] = [], suggestsShows: Bool = false) async {
-        let rss = await siriPodcastShowsWhenLoaded()
-        guard !musicLibrary.isReady else { return }
-        func needsUnnamedLookup() -> Bool {
-            let lastSubscription = PodcastStore.shared.mostRecentInProgress?.updatedAt
-            if suggestsShows, lastSubscription == nil, rss.count < SiriListeningCatalog.podcastShowLimit { return true }
-            let progress = SpokenWordStore.shared
-            return SiriPodcastShow.mayHaveNewerLibraryProgress(than: lastSubscription, positions: progress.positions,
-                updatedAt: { $0.updatedAt }, isFinished: progress.isFinished(songID:))
-        }
-        if SiriPodcastShow.needsLibrary(subscriptions: rss, query: query, identifiers: identifiers,
-                                        needsUnnamedLookup: needsUnnamedLookup()) {
-            _ = await musicLibrary.whenReady(timeout: .seconds(3))
-        }
-    }
-
     /// The episode the show page's play button would start, and what follows.
     func podcastPlanForIntent(showID: String) -> PodcastIntentPlan? {
-        let store = PodcastStore.shared
         if let id = SiriPodcastShow.libraryID(for: showID) {
-            return libraryPodcastPlan(showID: id)
+            return Self.libraryPodcastPlan(showID: id, in: musicLibrary)
         }
-        guard let show = store.show(id: showID) else { return nil }
-        let episodes = store.episodes(forShowID: showID)
-        guard let target = PodcastEpisodeListPolicy.resumeTarget(
-            in: episodes,
-            isSerial: show.isSerial,
-            state: { store.state(for: $0) }
-        ) else { return nil }
-        return podcastPlan(episode: target, in: episodes, showTitle: show.title)
+        return Self.subscriptionPodcastPlan(showID: showID, podcastStore: .shared)
     }
 
     /// The episode last listened to and not finished, across every show.
     func podcastPlanForInProgressEpisode() -> PodcastIntentPlan? {
-        guard let item = PodcastResumeItem.recent(in: musicLibrary, limit: 1).first else { return nil }
-        switch item.source {
-        case .library(let song, let showID, _):
-            return libraryPodcastPlan(showID: showID, from: song.id)
-        case .subscription(let episode, let show):
-            return podcastPlan(episode: episode, in: PodcastStore.shared.episodes(forShowID: show.id), showTitle: show.title)
-        }
+        Self.podcastPlanForInProgressEpisode(in: musicLibrary)
     }
 
     func podcastPlanForEpisodeIntent(id: String) -> PodcastIntentPlan? {
         let store = PodcastStore.shared
         guard let found = store.episode(id: id), store.isSubscribed(found.show.id) else { return nil }
-        return podcastPlan(episode: found.episode, in: store.episodes(forShowID: found.show.id), showTitle: found.show.title)
-    }
-
-    private func libraryPodcastPlan(showID: String, from episodeID: String? = nil) -> PodcastIntentPlan? {
-        let songs = musicLibrary.localPodcastSongs.filter { $0.isPlayable && musicLibrary.localPodcastBookIDs[$0.id] == showID }
-        let items = songs.map { SpokenWordBookSupport.item(for: $0, store: .shared) }
-        let books = SpokenWordBookGrouping.books(from: items)
-        guard let book = books.first(where: { $0.id == showID }) ?? books.first else { return nil }
-        let settings = LocalPodcastShowSettingsStore.shared.settings(for: showID)
-        let queue = LocalPodcastPlayback.queue(for: book, songs: songs, from: episodeID, settings: settings)
-        guard let first = queue.first else { return nil }
-        return PodcastIntentPlan(playback: .library(queue), episodeTitle: first.title, showTitle: book.title)
-    }
-
-    private func podcastPlan(
-        episode: PodcastEpisode,
-        in episodes: [PodcastEpisode],
-        showTitle: String
-    ) -> PodcastIntentPlan {
-        let store = PodcastStore.shared
-        let continuing = Array(PodcastEpisodeListPolicy.continuation(
-            from: episode.id,
-            in: episodes,
-            state: { store.state(for: $0) }
-        ).dropFirst())
-        return PodcastIntentPlan(playback: .subscription(episode, continuing: continuing), episodeTitle: episode.title, showTitle: showTitle)
+        return Self.podcastPlan(
+            episode: found.episode,
+            in: store.episodes(forShowID: found.show.id),
+            showTitle: found.show.title,
+            podcastStore: store
+        )
     }
 
     /// Answers inside Siri's time budget. An episode on a cleartext host

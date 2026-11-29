@@ -23,7 +23,7 @@ legacy-library-api	Primuse/Services/Cloud/CloudAccountMigrationService.swift	1
 legacy-library-api	Primuse/Services/Cloud/PeerScanSeedStore.swift	2
 legacy-library-api	Primuse/Services/Cloud/SongTagEditStore.swift	1
 legacy-library-api	Primuse/Services/Discovery/SimilarTracksService.swift	1
-legacy-library-api	Primuse/Services/Intents/PrimuseListeningAppIntents.swift	7
+legacy-library-api	Primuse/Services/Intents/PrimuseListeningAppIntents.swift	6
 legacy-library-api	Primuse/Services/Intents/PrimuseSongAppIntents.swift	2
 legacy-library-api	Primuse/Services/Library/AlbumRecommendationService.swift	6
 legacy-library-api	Primuse/Services/Library/Catalog/LibraryCatalogReader+P2b.swift	7

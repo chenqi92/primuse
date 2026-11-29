@@ -16,11 +16,30 @@ import PrimuseKit
 /// 目录答不了时照原来那样等模型(`library.onReady`),选批读失败就这一轮收工、不当成「没有要读的」(剩余计数不动)。
 /// 模型在内存里时以上每一处都走原来的代码。
 extension MetadataBackfillService {
-    /// 目录这条路此刻能不能代替整库数组:模型不在内存里,曲库可用,账在目录里且接上了,目录可读,按 id 的写不靠模型落得了。
-    var answersFromTheCatalog: Bool {
-        !library.isReady && library.isUsable && maintenance.usesCatalog && maintenance.isReady
-            && library.catalogHost?.revisions.isReadable == true && library.catalogHost?.mirror.readableCatalog != nil
-            && library.rowWritesWithoutTheModel != nil
+    /// 曲库目录与按 id 写这一条路此刻通不通(不管歌曲模型现在在不在内存里):曲库可用,账在目录里且接上了,目录可读,
+    /// 放掉之后按 id 的写落得了(模型在内存里时看 `songLookup` 与待写登记,不在时看 `rowWritesWithoutTheModel`)。
+    var catalogCanAnswerForBackfill: Bool {
+        library.isUsable && maintenance.usesCatalog && maintenance.isReady
+            && library.catalogHost?.revisions.isReadable == true
+            && library.catalogHost?.mirror.readableCatalog != nil
+            && (library.isReady
+                ? (library.catalogHost?.songLookup() != nil && library.catalogHost?.pendingWrites.answersLikeMemory == true)
+                : library.rowWritesWithoutTheModel != nil)
+    }
+
+    /// 目录这条路此刻能不能代替整库数组:模型不在内存里,且目录这条路通。
+    var answersFromTheCatalog: Bool { !library.isReady && catalogCanAnswerForBackfill }
+
+    /// S7g:补读需不需要占住歌曲模型(`.backfill` / `.backgroundDrain`)。常驻开关开着、且放掉后目录照样能接着跑时,
+    /// 不占模型 —— 这样进后台时刚装过的整库模型也能当场放掉,剩下的补读自动切到目录按 id 跑完;目录答不了或常驻没开时照旧占。
+    var needsSongModelHoldForBackfill: Bool {
+        !answersFromTheCatalog && !(library.songModelResidencyEnabled && catalogCanAnswerForBackfill)
+    }
+
+    /// 补读的工作线程占用的歌曲模型(见 `start()` 起的那个任务)。模型不在内存里,或者常驻开关开着且放掉后目录能接着跑时不占(S7g)。
+    func holdSongModelIfLoaded() async -> MusicLibrary.SongModelHold? {
+        guard library.isReady, needsSongModelHoldForBackfill else { return nil }
+        return await library.holdSongModel(.backfill)
     }
 
     /// 补读此刻答得了「库里有哪些歌」:模型在内存里,或者目录这条路通(`answersFromTheCatalog`)。
@@ -39,6 +58,8 @@ extension MetadataBackfillService {
     /// 从目录选批要的那几样(在主线程上取,带到主线程外用)。
     struct CatalogBatchSelection: Sendable {
         let catalog: LibraryCatalog
+        /// 还在路上、目录镜像还没落下的按 id 改动:刚发布完上一批就紧接着选下一批时,时长等字段按最新一版算。
+        let pending: [String: LibrarySongOverlay.Lookup]
         /// 这台设备移除了的行目录里可能还在(别的设备的快照带来的),整库数组里没有:选批时跳过。
         let admits: @Sendable (Song) -> Bool
     }
@@ -46,12 +67,13 @@ extension MetadataBackfillService {
     /// 模型不在内存里而目录答得了时给目录那一份;模型在内存里时 nil(照旧按整库数组选)。
     func catalogBatchSelection() -> CatalogBatchSelection? {
         guard answersFromTheCatalog, let catalog = library.catalogHost?.mirror.readableCatalog else { return nil }
+        let pending = library.catalogHost?.pendingWrites.pendingLookups() ?? [:]
         let exclusions = library.deviceLocalExcludedSongIdentities
         let prefixes: [String: String] = exclusions.isEmpty ? [:] : Dictionary(
             backfillableSourceIDs().map { ($0, library.sourceIdentityResolver?($0)) }.compactMap { id, prefix in prefix.map { (id, $0) } },
             uniquingKeysWith: { first, _ in first }
         )
-        return CatalogBatchSelection(catalog: catalog) { song in
+        return CatalogBatchSelection(catalog: catalog, pending: pending) { song in
             exclusions.isEmpty || LibrarySongAdmissionPolicy.verdict(
                 for: song, prefix: prefixes[song.sourceID], tombstones: [], deviceExclusions: exclusions
             ) != .blockedByDeviceExclusion
@@ -73,14 +95,15 @@ extension MetadataBackfillService {
     }
 
     /// 同 `selectBatch(_:cursor:)`,歌从目录按库内顺序流式来:三遍按优先级,每一遍从游标(行号)往下;源集合、停用源、
-    /// 目录里的歌数变了,或者游标停的那一行不在了、换了歌,都从头选(同整库数组那一版按数组位置认游标)。
+    /// 目录里的歌数变了,从数组切到目录,或者游标停的那一行不在了、换了歌,都从头选(同整库数组那一版按数组位置认游标)。
     nonisolated static func selectBatchFromCatalog(
         _ input: BatchSelectionInput, from selection: CatalogBatchSelection, cursor: inout BatchSelectionCursor
     ) throws -> [Song] {
         guard let store = input.maintenance else { throw LibraryCatalogReaderError.unavailable }
         let catalog = selection.catalog
         let total = try catalog.songCount(.everything)
-        var restarts = cursor.scopedSourceID != input.scopedSourceID || cursor.allowedSourceIDs != input.allowedSourceIDs
+        var restarts = !cursor.usesCatalog
+            || cursor.scopedSourceID != input.scopedSourceID || cursor.allowedSourceIDs != input.allowedSourceIDs
             || cursor.sourceIDs != input.sourceIDs || cursor.disabledSourceIDs != input.disabledSourceIDs
             || cursor.songCount != total
         if !restarts, cursor.offset > 0 {
@@ -88,6 +111,7 @@ extension MetadataBackfillService {
             restarts = row?.id != cursor.previousSongID
         }
         if restarts { cursor = BatchSelectionCursor() }
+        cursor.usesCatalog = true
         cursor.scopedSourceID = input.scopedSourceID
         cursor.allowedSourceIDs = input.allowedSourceIDs
         cursor.sourceIDs = input.sourceIDs
@@ -107,10 +131,16 @@ extension MetadataBackfillService {
                 }
                 cursor.offset = Int(rowid)
                 cursor.previousSongID = song.id
-                guard input.admits(song), selection.admits(song),
-                      selectionPriority(song, input: input, row: store.overlaid(stored, for: song.id)) == cursor.priority
+                let currentSong: Song
+                switch selection.pending[song.id] {
+                case .deleted?: return true
+                case .present(let updated)?: currentSong = updated
+                default: currentSong = song
+                }
+                guard input.admits(currentSong), selection.admits(currentSong),
+                      selectionPriority(currentSong, input: input, row: store.overlaid(stored, for: currentSong.id)) == cursor.priority
                 else { return true }
-                picked.append(song)
+                picked.append(currentSong)
                 if picked.count == limit {
                     reachedLimit = true
                     return false
@@ -125,6 +155,73 @@ extension MetadataBackfillService {
         return picked
     }
 
+    // MARK: Remaining counts
+
+    /// 剩余计数从目录流式数时带的那一份:叠上还在路上的按 id 改动(收尾发布后紧接着对账时,时长等字段按刚落地的新值算)。
+    struct CatalogRemainingCountsSource: Sendable {
+        let catalog: LibraryCatalog
+        let pending: [String: LibrarySongOverlay.Lookup]
+        let admits: @Sendable (Song) -> Bool
+    }
+
+    func catalogRemainingCountsSource() -> CatalogRemainingCountsSource? {
+        guard maintenance.usesCatalog, maintenance.isReady,
+              let host = library.catalogHost, host.revisions.isReadable,
+              host.pendingWrites.answersLikeMemory,
+              let catalog = host.mirror.readableCatalog else { return nil }
+        let pending = host.pendingWrites.pendingLookups()
+        if pending.values.contains(where: { if case .renamed = $0 { return true } else { return false } }) {
+            return nil
+        }
+        let exclusions = library.deviceLocalExcludedSongIdentities
+        let prefixes: [String: String] = exclusions.isEmpty ? [:] : Dictionary(
+            backfillableSourceIDs().map { ($0, library.sourceIdentityResolver?($0)) }.compactMap { id, prefix in prefix.map { (id, $0) } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return CatalogRemainingCountsSource(catalog: catalog, pending: pending) { song in
+            exclusions.isEmpty || LibrarySongAdmissionPolicy.verdict(
+                for: song, prefix: prefixes[song.sourceID], tombstones: [], deviceExclusions: exclusions
+            ) != .blockedByDeviceExclusion
+        }
+    }
+
+    nonisolated static func streamRemainingCounts(
+        from source: CatalogRemainingCountsSource,
+        sourceIDs: Set<String>,
+        maintenance: MetadataBackfillMaintenanceStore,
+        visit: (Song, LibraryCatalogMaintenanceRow) -> Bool
+    ) throws {
+        // 没有跨源在途改动且只问一个源(状态页)时按源查;否则整库按库内顺序。
+        let scope: LibrarySongScope = sourceIDs.count == 1 && source.pending.isEmpty
+            ? .source(sourceIDs.first!)
+            : .everything
+        var seenPending = Set<String>()
+        var stopped = false
+        try source.catalog.forEachSongMaintenance(scope) { _, song, row in
+            let current: Song
+            switch source.pending[song.id] {
+            case .deleted?:
+                seenPending.insert(song.id)
+                return true
+            case .present(let updated)?:
+                seenPending.insert(song.id)
+                current = updated
+            default:
+                current = song
+            }
+            guard sourceIDs.contains(current.sourceID), source.admits(current) else { return true }
+            let keepGoing = visit(current, maintenance.overlaid(row, for: current.id))
+            if !keepGoing { stopped = true }
+            return keepGoing
+        }
+        guard !stopped, !source.pending.isEmpty else { return }
+        for id in source.pending.keys.sorted() where !seenPending.contains(id) {
+            guard case .present(let added)? = source.pending[id],
+                  sourceIDs.contains(added.sourceID), source.admits(added) else { continue }
+            if !visit(added, maintenance.row(id)) { return }
+        }
+    }
+
     // MARK: Publishing
 
     /// 发布间隔按曲库的规模拉开(`LibraryPublishTimingPolicy`):模型不在内存里时按目录里每个源的数(路上的写算在内),
@@ -133,7 +230,7 @@ extension MetadataBackfillService {
         let key = ObjectIdentifier(self)
         let now = Date()
         if let cached = PublishSpacingCounts.shared.values[key], now.timeIntervalSince(cached.at) < 30 { return cached.count }
-        let count = library.songCountsBySourceID().values.reduce(0, +)
+        let count = (try? library.lookupOutsideTheModel?.songCountsBySource())?.values.reduce(0, +) ?? 0
         PublishSpacingCounts.shared.values[key] = (count, now)
         return count
     }
@@ -154,15 +251,35 @@ extension MetadataBackfillService {
         return await Task.detached(priority: .utility) { () -> (ids: Set<String>, allParked: Bool)? in
             var ids = Set<String>()
             var allParked = true
+            var seenPending = Set<String>()
             do {
                 try selection.catalog.forEachSongMaintenance(.source(sourceID)) { _, song, stored in
-                    guard selection.admits(song) else { return true }
-                    let row = store.overlaid(stored, for: song.id)
+                    let current: Song
+                    switch selection.pending[song.id] {
+                    case .deleted?:
+                        seenPending.insert(song.id)
+                        return true
+                    case .present(let updated)?:
+                        seenPending.insert(song.id)
+                        current = updated
+                    default:
+                        current = song
+                    }
+                    guard current.sourceID == sourceID, selection.admits(current) else { return true }
+                    let row = store.overlaid(stored, for: current.id)
                     guard !row.flags.contains(.failed), !row.flags.contains(.sourceIssue),
-                          !reasons(song, row).isEmpty else { return true }
-                    ids.insert(song.id)
+                          !reasons(current, row).isEmpty else { return true }
+                    ids.insert(current.id)
                     if !row.flags.contains(.sessionNetworkParked) { allParked = false }
                     return true
+                }
+                for (id, state) in selection.pending where !seenPending.contains(id) {
+                    guard case .present(let added) = state, added.sourceID == sourceID, selection.admits(added) else { continue }
+                    let row = store.row(id)
+                    guard !row.flags.contains(.failed), !row.flags.contains(.sourceIssue),
+                          !reasons(added, row).isEmpty else { continue }
+                    ids.insert(id)
+                    if !row.flags.contains(.sessionNetworkParked) { allParked = false }
                 }
             } catch {
                 return nil

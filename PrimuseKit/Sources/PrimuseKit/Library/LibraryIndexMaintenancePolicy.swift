@@ -413,6 +413,12 @@ public final class ScanExistingSongs: @unchecked Sendable {
         return song
     }
 
+    /// 认不认得这个 id(目录作答时只看索引与走查改过的行,不解码整首歌)。
+    public func contains(_ id: String) -> Bool {
+        if let catalog { return snapshot[id] != nil || catalog.start.contains(id) }
+        return self[id] != nil
+    }
+
     public func originalFilePath(forID id: String) -> String? {
         if let catalog { return catalog.start.originalFilePath(forID: id) }
         let path = snapshot.originalFilePath(forID: id)
@@ -472,6 +478,11 @@ public final class ScanExistingSongs: @unchecked Sendable {
         shadow.compareTerminalDeletions(
             encountered: encountered, expected: Set(songs.lazy.map(\.id)).subtracting(encountered)
         )
+    }
+
+    /// 目录作答中途如果有读失败(目录不再跟写、库读出错),当场抛出,不把「读不出」当成「库里没有这一首」。
+    public func checkCatalogFailure() throws {
+        try catalog?.checkFailure()
     }
 
     /// 走查进到这个目录了(目录那边可以先把这个目录的行取来)。目录作答时取不来就抛(这个目录按失败处理)。

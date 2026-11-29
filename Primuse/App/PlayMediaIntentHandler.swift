@@ -89,9 +89,6 @@ final class PlayMediaIntentHandler: NSObject,
             if SiriRequestNeeds.libraryForPlayback(query, identifierGroups: identifierGroups) {
                 _ = await AppServices.shared.musicLibrary.whenReady(timeout: .seconds(8))
             }
-            if query.kind == .podcast {
-                await AppServices.shared.waitForSiriPodcastCatalog(query: query.mediaName, identifiers: identifiers)
-            }
 
             guard let target = await Self.resolveTarget(
                 intent: intent,
@@ -799,7 +796,7 @@ final class PlayMediaIntentHandler: NSObject,
             return resolveBook(query: query.mediaName, identifiers: identifiers)
         }
         if query.kind == .podcast {
-            return resolvePodcast(query: query.mediaName, identifiers: identifiers)
+            return await resolvePodcast(query: query.mediaName, identifiers: identifiers)
         }
         if SiriRequestNeeds.allRadio(identifiers) {
             return resolveRadio(query: query.mediaName, identifiers: identifiers)
@@ -1055,27 +1052,19 @@ final class PlayMediaIntentHandler: NSObject,
     /// No name: the episode in progress. A show's name: the episode its page
     /// would play. A name no show carries may be a station's.
     @MainActor
-    private static func resolvePodcast(query: String?, identifiers: [String]) -> IntentTarget? {
-        let services = AppServices.shared
-        if identifiers.isEmpty, query == nil {
-            return services.podcastPlanForInProgressEpisode().map(IntentTarget.podcast)
-        }
-        if !SiriRequestNeeds.allRadio(identifiers),
-           let resolved = SiriNamedMediaResolver.resolve(
-               query: query,
-               selectedItemIDs: identifiers,
-               namespace: "podcastshow",
-               items: SiriPodcastShow.namedItems(services.siriPodcastCatalog(subscriptions: PodcastStore.shared.shows), query: query, identifiers: identifiers)
-           ) {
-            return services.podcastPlanForIntent(showID: resolved.selected.id).map(IntentTarget.podcast)
-        }
-        // A station only by its name: a podcast request never plays a guess.
-        if identifiers.isEmpty,
-           SiriNamedMediaResolver.resolve(query: query, namespace: "radio", items: radioItems())?
-               .isStrongMatch != true {
+    private static func resolvePodcast(query: String?, identifiers: [String]) async -> IntentTarget? {
+        switch await AppServices.shared.resolveSiriPodcastForPlay(
+            query: query,
+            identifiers: identifiers,
+            radioItems: radioItems()
+        ) {
+        case .podcast(let plan):
+            return .podcast(plan)
+        case .tryRadio:
+            return resolveRadio(query: query, identifiers: identifiers)
+        case .none:
             return nil
         }
-        return resolveRadio(query: query, identifiers: identifiers)
     }
 
     @MainActor

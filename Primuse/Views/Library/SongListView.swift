@@ -1562,7 +1562,7 @@ struct SongListView: View {
             }
             #if os(macOS)
             .sheet(isPresented: $showAddVisibleToPlaylist) {
-                BatchAddToPlaylistSheet(songs: showsCatalogList ? catalogBatchSongs : filteredSongs.filteredPlayable())
+                BatchAddToPlaylistSheet(songs: catalogBatchSongs)
             }
             .sheet(item: $contextAddToPlaylistSong) { song in
                 AddToPlaylistSheet(song: library.song(id: song.id) ?? song)
@@ -3506,21 +3506,24 @@ struct SongListView: View {
         let playableCount = usesCatalogRows ? catalogList.listPlayableCount : projection.playableCount
         let library = self.library
 
-        func resolve(_ ids: [String], playableOnly: Bool) -> [Song] {
-            ids.compactMap { songID in
-                guard let song = library.unobservedVisibleSong(id: songID),
-                      !playableOnly || song.isPlayable else { return nil }
-                return song
+        func withVisibleSongIDs(_ body: @escaping @MainActor ([String]) -> Void) {
+            if usesCatalogRows {
+                withCatalogSongIDs(body)
+            } else if !visibleIDs.isEmpty {
+                body(visibleIDs)
             }
         }
 
-        /// 内存路径直接用手里的 id;目录路径按显示顺序取好 id 再做。歌按 id 从内存模型取
-        /// (加入队列、导出、刮削的接口只收 `[Song]`)。
+        /// 导出、批量加入歌单、批量刮削这些要拿 `[Song]` 的显式动作:在主线程外分批读目录(`SongListHeaderSongs`),
+        /// 目录答不了时占用一次模型再取,不在主线程逐首查。
         func withVisibleSongs(playableOnly: Bool, _ body: @escaping @MainActor ([Song]) -> Void) {
-            if usesCatalogRows {
-                withCatalogSongIDs { ids in body(resolve(ids, playableOnly: playableOnly)) }
-            } else {
-                body(resolve(visibleIDs, playableOnly: playableOnly))
+            withVisibleSongIDs { ids in
+                Task { @MainActor in
+                    guard let songs = await SongListHeaderSongs.resolveVisibleSongs(
+                        ids: ids, playableOnly: playableOnly, in: library
+                    ) else { return }
+                    body(songs)
+                }
             }
         }
 
@@ -3543,22 +3546,18 @@ struct SongListView: View {
                       title: String(localized: "queue_all_songs"),
                       trailing: playableCount.formatted(),
                       enabled: playableCount > 0) {
-                    withVisibleSongs(playableOnly: true) { player.appendToQueue($0) }
+                    withVisibleSongIDs { ids in Task { await player.appendToQueue(queueIDs: ids) } }
                 },
                 .init(icon: "text.line.first.and.arrowtriangle.forward",
                       title: String(localized: "insert_next"),
                       enabled: playableCount > 0) {
-                    withVisibleSongs(playableOnly: true) { player.insertNextInQueue($0) }
+                    withVisibleSongIDs { ids in Task { _ = await player.insertNextInQueue(queueIDs: ids) } }
                 },
                 .init(icon: "text.badge.plus",
                       title: String(localized: "add_to_playlist_ellipsis"),
                       enabled: playableCount > 0) {
-                    if usesCatalogRows {
-                        withVisibleSongs(playableOnly: true) { songs in
-                            catalogBatchSongs = songs
-                            showAddVisibleToPlaylist = true
-                        }
-                    } else {
+                    withVisibleSongs(playableOnly: true) { songs in
+                        catalogBatchSongs = songs
                         showAddVisibleToPlaylist = true
                     }
                 },
@@ -4018,12 +4017,6 @@ struct SongListView: View {
         }
         #endif
         return .library
-    }
-
-    /// Materialize Song values only for explicit actions (queue, export,
-    /// scrape), never as the List's structural data.
-    private var filteredSongs: [Song] {
-        filteredSongIDs.compactMap { library.unobservedVisibleSong(id: $0) }
     }
 
     /// Patch only the rows touched by a metadata replacement; reordering during background publishing

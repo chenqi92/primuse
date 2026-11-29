@@ -178,4 +178,202 @@ final class BackfillWorkerWithoutTheModelTests: IncomingRowsTwinTestCase {
         XCTAssertEqual(actual.notes.sorted(), expected.notes.sorted(), "\(step): notifications", file: file, line: line)
         XCTAssertEqual(actual.counts, expected.counts, "\(step): songs by source", file: file, line: line)
     }
+
+    // MARK: - Residency pin release & fallback (S7g)
+
+    /// 44 字节 RIFF/WAVE 头 + 1 秒 8kHz 单声道 16-bit PCM 静音。
+    private static func makeOneSecondPCM16WAV() -> Data {
+        let sampleRate: UInt32 = 8_000
+        let dataBytes: UInt32 = sampleRate * 2
+        let riffSize: UInt32 = 36 + dataBytes
+        var out = Data()
+        out.append(contentsOf: "RIFF".utf8)
+        withUnsafeBytes(of: riffSize.littleEndian) { out.append(contentsOf: $0) }
+        out.append(contentsOf: "WAVEfmt ".utf8)
+        withUnsafeBytes(of: UInt32(16).littleEndian) { out.append(contentsOf: $0) }
+        withUnsafeBytes(of: UInt16(1).littleEndian) { out.append(contentsOf: $0) }   // PCM
+        withUnsafeBytes(of: UInt16(1).littleEndian) { out.append(contentsOf: $0) }   // 1 ch
+        withUnsafeBytes(of: sampleRate.littleEndian) { out.append(contentsOf: $0) }
+        withUnsafeBytes(of: (sampleRate * 2).littleEndian) { out.append(contentsOf: $0) }
+        withUnsafeBytes(of: UInt16(2).littleEndian) { out.append(contentsOf: $0) }   // align
+        withUnsafeBytes(of: UInt16(16).littleEndian) { out.append(contentsOf: $0) }  // 16-bit
+        out.append(contentsOf: "data".utf8)
+        withUnsafeBytes(of: dataBytes.littleEndian) { out.append(contentsOf: $0) }
+        out.append(Data(count: Int(dataBytes)))
+        return out
+    }
+
+    private func makeWAVBackfill(
+        for library: MusicLibrary, _ label: String, source: MusicSource, connector: GatedWAVBackfillConnector
+    ) async throws -> MetadataBackfillService {
+        let state = directory.appendingPathComponent("\(label)-wav-bf-\(UUID().uuidString.prefix(6))")
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
+        let service = MetadataBackfillService(
+            library: library, sourceManager: manager,
+            backfillableSourceIDs: { [source.id] },
+            offlineReadableSourceIDs: { [source.id] },
+            storageDirectory: state
+        )
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !service.maintenance.isReady, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(service.maintenance.isReady)
+        return service
+    }
+
+    func testResidencyBackfillDoesNotPinTheSongModelAndContinuesAcrossMidRunRelease() async throws {
+        let defaults = UserDefaults.standard
+        let modeKey = MetadataBackfillExecutionPolicy.readingModeDefaultsKey
+        let previousMode = defaults.object(forKey: modeKey)
+        defaults.set(MetadataReadingMode.automatic.rawValue, forKey: modeKey)
+        defer {
+            if let previousMode { defaults.set(previousMode, forKey: modeKey) }
+            else { defaults.removeObject(forKey: modeKey) }
+        }
+
+        let name = "s7g-res-bf"
+        let wavSourceID = "\(name)-wav-src"
+        let wavURL = directory.appendingPathComponent("silence.wav")
+        let wavData = Self.makeOneSecondPCM16WAV()
+        try wavData.write(to: wavURL)
+        let bare: [Song] = (0..<18).map { index in
+            var song = Song(
+                id: "\(name)-wav-\(index)", title: "bare-\(index)", duration: 0, fileFormat: .wav,
+                filePath: "/WAV/F\(index % 3)/\(index).wav", sourceID: wavSourceID, fileSize: Int64(wavData.count)
+            )
+            song.dateAdded = Date(timeIntervalSince1970: 1_700_610_000 + Double(index))
+            return song
+        }
+        let storage = try await fixtureDirectory(name, songs: Self.fixture(prefix: name) + bare)
+        let trio = try await launchTrio(storage, name)
+        // `trio.loaded` 关闭常驻作为常驻关闭参考组;另起一个常驻开着、初始装着模型的双胞胎测试中途放手。
+        trio.loaded.applySongModelResidencySettings(.init(
+            isEnabled: false, foregroundHold: false, playbackBlocksRelease: true, launchUnloaded: false
+        ))
+        let midStorage = try copyOfDirectory(storage, "\(name)-mid")
+        let midLibrary = await launch(midStorage, unloaded: false, residency: true)
+        try await waitUntilReady(midLibrary)
+        await midLibrary.waitForPendingIndex()
+        await midLibrary.waitForCatalogMirror()
+
+        let source = MusicSource(id: wavSourceID, name: "WAV Source", type: .webdav)
+        let midConnector = GatedWAVBackfillConnector(sourceID: source.id, wavURL: wavURL, pauseAtRead: 3)
+        let midService = try await makeWAVBackfill(for: midLibrary, "\(name)-mid", source: source, connector: midConnector)
+        defer { midService.stop() }
+        XCTAssertFalse(midService.needsSongModelHoldForBackfill, "residency-enabled library with readable catalog needs no hold")
+
+        MusicLibrary.songModelHoldRequestsForTesting = []
+        midService.start()
+        await midConnector.waitUntilPaused()
+        // 工作线程正在读第 3 首歌:没有 `.backfill` 占用,此刻模拟进后台放掉模型必须当场成功。
+        XCTAssertFalse(midLibrary.songModelHoldReasons.contains(.backfill), "running backfill does not pin .backfill")
+        let releaseOutcome = await midLibrary.releaseSongModelIfIdle(trigger: "background")
+        guard case .released = releaseOutcome else {
+            XCTFail("expected the song model to release mid-run, got \(releaseOutcome)")
+            return
+        }
+        XCTAssertFalse(midLibrary.isReady)
+        let midAfterRelease = midLibrary.songModelResidencyStatistics
+
+        await midConnector.resume()
+        await midService.waitUntilIdle()
+        await midLibrary.waitForPendingIndex()
+        assertNoLoadAndNoArrayRead(midLibrary, since: midAfterRelease, "remaining backfill finished without reloading the model")
+
+        // 对照三库(`loaded` 常驻关、`released`、`neverLoaded`)跑同样的 WAV 补读。
+        var refServices: [MetadataBackfillService] = []
+        for (index, library) in trio.all.enumerated() {
+            let conn = GatedWAVBackfillConnector(sourceID: source.id, wavURL: wavURL, pauseAtRead: nil)
+            let svc = try await makeWAVBackfill(for: library, "\(name)-\(index)", source: source, connector: conn)
+            refServices.append(svc)
+            svc.start()
+            await svc.waitUntilIdle()
+            await library.waitForPendingIndex()
+        }
+        defer { refServices.forEach { $0.stop() } }
+
+        XCTAssertEqual(midService.processedCount, 18)
+        XCTAssertEqual(midService.remainingCount, 0)
+        for svc in refServices {
+            XCTAssertEqual(svc.processedCount, 18)
+            XCTAssertEqual(svc.remainingCount, 0)
+        }
+        assertOutsideTheModel(trio, "WAV backfill on released and never-loaded")
+        for id in bare.map(\.id) {
+            XCTAssertEqual(midLibrary.storedSong(id: id)?.duration ?? 0, 1.0, accuracy: 0.05)
+            XCTAssertEqual(trio.released.storedSong(id: id)?.duration ?? 0, 1.0, accuracy: 0.05)
+            XCTAssertEqual(trio.neverLoaded.storedSong(id: id)?.duration ?? 0, 1.0, accuracy: 0.05)
+        }
+        let loadBackHold = await midLibrary.holdSongModel(.userAction)
+        defer { loadBackHold.end() }
+        assertSameSongs(midLibrary.songs, trio.loaded.songs, "mid-run released library matches loaded after reload")
+        try await assertEverythingEqualAfterLoading(trio, songIDs: Array(bare.map(\.id).prefix(6)), "residency WAV backfill")
+    }
+
+    func testBackfillFallsBackToHoldingTheSongModelWhenCatalogCannotAnswerAndDrainRespectsNeedsHold() async throws {
+        let name = "s7g-bf-hold"
+        let storage = try await fixtureDirectory(name, songs: Self.fixture(prefix: name) + bareRows(name, count: 10, folders: 2))
+        let libStorage = try copyOfDirectory(storage, "\(name)-lib")
+        let library = await launch(libStorage, unloaded: false, residency: true)
+        try await waitUntilReady(library)
+        await library.waitForPendingIndex()
+        await library.waitForCatalogMirror()
+        let service = try await backfill(for: library, name)
+        defer { service.stop() }
+
+        XCTAssertFalse(service.needsSongModelHoldForBackfill)
+        let noHold = await service.holdSongModelIfLoaded()
+        XCTAssertNil(noHold, "no hold when residency is on and catalog can answer")
+
+        // 目录停止跟写:不能再在放掉后按 id 落地,回退为占住 `.backfill`。
+        library.catalogHost?.pendingWrites.suspend()
+        XCTAssertTrue(service.needsSongModelHoldForBackfill, "suspended pendingWrites requires the fallback hold")
+        let fallbackHold = await service.holdSongModelIfLoaded()
+        XCTAssertNotNil(fallbackHold, "fallback hold acquired when catalog cannot answer")
+        XCTAssertTrue(library.songModelHoldReasons.contains(.backfill))
+        fallbackHold?.end()
+    }
+}
+
+private actor GatedWAVBackfillConnector: MusicSourceConnector {
+    let sourceID: String
+    private let wavURL: URL
+    private let pauseAtRead: Int?
+    private var reads = 0
+    private var isPaused = false
+    private var pausedWaiter: CheckedContinuation<Void, Never>?
+    private var resumeWaiter: CheckedContinuation<Void, Never>?
+
+    init(sourceID: String, wavURL: URL, pauseAtRead: Int?) {
+        self.sourceID = sourceID
+        self.wavURL = wavURL
+        self.pauseAtRead = pauseAtRead
+    }
+
+    func waitUntilPaused() async {
+        if isPaused { return }
+        await withCheckedContinuation { pausedWaiter = $0 }
+    }
+
+    func resume() {
+        isPaused = false
+        resumeWaiter?.resume()
+        resumeWaiter = nil
+    }
+
+    func connect() async throws {}
+    func disconnect() async {}
+    func listFiles(at path: String) async throws -> [RemoteFileItem] { [] }
+    func localURL(for path: String) async throws -> URL {
+        reads += 1
+        if let pauseAtRead, reads == pauseAtRead {
+            isPaused = true
+            pausedWaiter?.resume()
+            pausedWaiter = nil
+            await withCheckedContinuation { resumeWaiter = $0 }
+        }
+        return wavURL
+    }
+    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { .init { $0.finish() } }
+    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { .init { $0.finish() } }
 }

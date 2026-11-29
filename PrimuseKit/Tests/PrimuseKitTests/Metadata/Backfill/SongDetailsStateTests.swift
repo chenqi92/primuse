@@ -365,6 +365,24 @@ struct SongUserMetadataPolicyTests {
         #expect(SongUserMetadataPolicy.stampingUserEdit(original: original, updated: lyricsOnly).userMetadataEditedAt == nil)
     }
 
+    @Test("MusicKit artwork query-order and fas/fat to aat/mt churn preserves stored cover reference")
+    func ignoresReorderedMusicKitArtworkQueryParameters() {
+        var existing = song(title: "Apple Music Track", duration: 210)
+        existing.coverArtFileName = "musicKit://artwork/library/4BF51AD5-168A-4B05-9546-B6A2E783CDF2/600x600?at=item&fas=cloud&fat=Music5%2Fv4%2Fa4%2F33%2Fac%2F075678279621%2Ejpg&id=411&lid=4BF51AD5-168A-4B05-9546-B6A2E783CDF2"
+
+        var switchedToAAT = existing
+        switchedToAAT.coverArtFileName = "musicKit://artwork/library/4BF51AD5-168A-4B05-9546-B6A2E783CDF2/600x600?aat=Music5%2Fv4%2Fa4%2F33%2Fac%2F075678279621%2Ejpg&at=item&id=411&lid=4BF51AD5-168A-4B05-9546-B6A2E783CDF2&mt=music"
+
+        let merged = SongUserMetadataPolicy.preservingUserEdits(from: existing, in: switchedToAAT)
+        #expect(merged.coverArtFileName == existing.coverArtFileName)
+        #expect(merged == existing)
+
+        var changedAsset = existing
+        changedAsset.coverArtFileName = "musicKit://artwork/library/4BF51AD5-168A-4B05-9546-B6A2E783CDF2/600x600?aat=Music5%2Fv4%2Fa4%2F33%2Fac%2F999999999999%2Ejpg&at=item&id=411&lid=4BF51AD5-168A-4B05-9546-B6A2E783CDF2&mt=music"
+        let updated = SongUserMetadataPolicy.preservingUserEdits(from: existing, in: changedAsset)
+        #expect(updated.coverArtFileName == changedAsset.coverArtFileName)
+    }
+
     private func song(title: String, duration: TimeInterval) -> Song {
         Song(
             id: "song",
