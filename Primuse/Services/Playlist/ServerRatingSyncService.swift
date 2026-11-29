@@ -148,19 +148,33 @@ final class ServerRatingSyncService {
         source: MusicSource,
         ratedAlbums: [String: Int],
         songAlbumIDs: [String: String]
-    ) {
+    ) async {
         guard !songAlbumIDs.isEmpty, ServerRatingWritebackPolicy.supportsAlbumRatings(source.type),
-              source.isEnabled, !source.isDeleted,
-              library.readiness == .ready, !library.isExternalSnapshotWriteOwned else { return }
+              source.isEnabled, !source.isDeleted, !library.isExternalSnapshotWriteOwned else { return }
+        // 这个源上的歌:(此刻所在的本机专辑, 服务端条目 id),库内顺序。S7c: 歌曲模型不在内存里时从目录一个完整、一致的版本里读
+        // (`serverRatedSongsOutsideTheModel`),不再要扫描末尾的 `.scan` 占用;答不了就这一次不采纳(同以前没就绪时)。
+        let sourceSongs: [(albumID: String?, itemID: String)]
+        if library.readiness == .ready {
+            sourceSongs = library.songs.compactMap { song in
+                guard song.sourceID == source.id, !song.isCueTrack, !song.isStreamDescriptor,
+                      let itemID = ServerRatingWritebackPolicy.songID(fromConnectorPath: song.filePath, sourceType: source.type)
+                else { return nil }
+                return (song.albumID, itemID)
+            }
+        } else {
+            guard library.appliesSmallStateWithoutTheModel, let found = await library.serverRatedSongsOutsideTheModel(
+                sourceID: source.id, sourceType: source.type, itemIDs: Set(songAlbumIDs.keys), withAlbumIDs: true
+            ), library.appliesSmallStateWithoutTheModel, !library.isExternalSnapshotWriteOwned else {
+                plog("⭐️ \(source.name): album ratings not checked now (the catalog cannot answer); the next walk sees them again")
+                return
+            }
+            sourceSongs = found.map { ($0.albumID, $0.itemID) }
+        }
         // 本机专辑 → 它在这个源上的歌落在哪几张服务端专辑里。
         var serverAlbumsByLocalAlbum: [String: Set<String>] = [:]
-        for song in library.songs where song.sourceID == source.id
-            && !song.isCueTrack && !song.isStreamDescriptor {
+        for song in sourceSongs {
             guard let localAlbumID = song.albumID, !localAlbumID.isEmpty,
-                  let itemID = ServerRatingWritebackPolicy.songID(
-                    fromConnectorPath: song.filePath, sourceType: source.type
-                  ),
-                  let serverAlbumID = songAlbumIDs[itemID] else { continue }
+                  let serverAlbumID = songAlbumIDs[song.itemID] else { continue }
             serverAlbumsByLocalAlbum[localAlbumID, default: []].insert(serverAlbumID)
         }
         let securityFingerprint = MusicSourceSecurityRevision.scopedFingerprint(for: source)
@@ -222,10 +236,29 @@ final class ServerRatingSyncService {
 
     /// 扫描读到的服务端评分(条目 id → 0…5)。是否采纳见 `ServerRatingImportPolicy`;
     /// 采纳不是本机编辑,不进上传队列,只把基线记成服务端的值(#172)。
-    func serverRatingsObserved(source: MusicSource, ratings: [String: Int]) {
+    func serverRatingsObserved(source: MusicSource, ratings: [String: Int]) async {
         guard !ratings.isEmpty, ServerRatingWritebackPolicy.supports(source.type),
-              source.isEnabled, !source.isDeleted,
-              library.readiness == .ready, !library.isExternalSnapshotWriteOwned else { return }
+              source.isEnabled, !source.isDeleted, !library.isExternalSnapshotWriteOwned else { return }
+        let accountFingerprint = MusicSourceScopeFingerprint.make(for: source, includeSourceID: true)
+        // 这个源上服务端打过分的那几首,库内顺序。S7c: 歌曲模型不在内存里时从目录一个完整、一致的版本里读
+        // (`serverRatedSongsOutsideTheModel`),不再要扫描末尾的 `.scan` 占用;答不了就这一次不采纳(同以前没就绪时)。
+        let rated: [(songID: String, target: ServerSongRatingTarget)]
+        if library.readiness == .ready {
+            rated = library.songs.compactMap { song in
+                guard song.sourceID == source.id, !song.isCueTrack, !song.isStreamDescriptor,
+                      let target = ServerSongRatingTarget.make(song: song, source: source, accountFingerprint: accountFingerprint),
+                      ratings[target.itemID] != nil else { return nil }
+                return (song.id, target)
+            }
+        } else {
+            guard library.appliesSmallStateWithoutTheModel, let found = await library.serverRatedSongsOutsideTheModel(
+                sourceID: source.id, sourceType: source.type, itemIDs: Set(ratings.keys), withAlbumIDs: false
+            ), library.appliesSmallStateWithoutTheModel, !library.isExternalSnapshotWriteOwned else {
+                plog("⭐️ \(source.name): ratings not checked now (the catalog cannot answer); the next walk sees them again")
+                return
+            }
+            rated = found.map { ($0.songID, ServerSongRatingTarget(sourceID: source.id, itemID: $0.itemID, accountFingerprint: accountFingerprint)) }
+        }
         // 一首一首去问 `storedLibraryReview` 是「歌数 × 评分数」;先把现有评分按绑定的
         // 服务端条目、按歌曲各建一张表。合并规则与它相同。
         var boundReviews: [ServerSongRatingTarget: LibraryReview] = [:]
@@ -240,14 +273,11 @@ final class ServerRatingSyncService {
             }
         }
         let securityFingerprint = MusicSourceSecurityRevision.scopedFingerprint(for: source)
-        let accountFingerprint = MusicSourceScopeFingerprint.make(for: source, includeSourceID: true)
         var adopted = 0
         var changed = false
-        for song in library.songs where song.sourceID == source.id
-            && !song.isCueTrack && !song.isStreamDescriptor {
-            guard let target = ServerSongRatingTarget.make(song: song, source: source, accountFingerprint: accountFingerprint),
-                  let observed = ratings[target.itemID] else { continue }
-            let subject = LibraryReviewSubject.song(song.id)
+        for (songID, target) in rated {
+            guard let observed = ratings[target.itemID] else { continue }
+            let subject = LibraryReviewSubject.song(songID)
             var local = [boundReviews[target], unboundReviews[subject.storageKey]]
                 .compactMap { $0 }
                 .reduce(nil as LibraryReview?) { result, next in

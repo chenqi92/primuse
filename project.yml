@@ -873,6 +873,8 @@ targets:
       - path: Primuse/Services/Playlist/PlaylistEntryMatcher.swift
       - path: Primuse/Services/Library/DuplicateDetector.swift
       - path: Primuse/Services/Cloud/CloudKitSyncService.swift
+      # 歌单与播放记录的冲突合并(S7c),`CloudKitSyncService.swift` 用到。
+      - path: Primuse/Services/Cloud/CloudKitSyncService+ConflictMerges.swift
       - path: Primuse/Services/Radio/RadioStationsStore.swift
       # 电视端添加电台:按名称搜 radio-browser 目录,纯 Foundation,与 iOS / macOS 同一份。
       - path: Primuse/Services/Radio/RadioDirectoryClient.swift

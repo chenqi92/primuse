@@ -1671,7 +1671,7 @@ final class AppServices {
             guard applyFence() else { return }
             // 走查顺带读到的服务端评分:别的客户端改过的写回本机(#172)。
             if let ratings = await manager?.takeObservedServerRatings(for: source), applyFence() {
-                ratingSync?.serverRatingsObserved(source: source, ratings: ratings)
+                await ratingSync?.serverRatingsObserved(source: source, ratings: ratings)
             }
             // 专辑评分:走查记下每首歌属于服务端哪张专辑,再取一次打过分的专辑对号。
             let songAlbumIDs = await manager?.takeObservedSongAlbumIDs(for: source) ?? [:]
@@ -1679,7 +1679,7 @@ final class AppServices {
                applyFence(),
                let ratedAlbums = try? await manager?.fetchRatedServerAlbums(for: source),
                applyFence() {
-                ratingSync?.serverAlbumRatingsObserved(
+                await ratingSync?.serverAlbumRatingsObserved(
                     source: source,
                     ratedAlbums: ratedAlbums,
                     songAlbumIDs: songAlbumIDs

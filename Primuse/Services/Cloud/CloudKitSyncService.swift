@@ -79,7 +79,7 @@ final class CloudKitSyncService {
 
     // MARK: - Collaborators
 
-    private let library: MusicLibrary
+    let library: MusicLibrary
     private let sourcesStore: SourcesStore
     private let radioStationsStore: RadioStationsStore
     private let scraperConfigStore: ScraperConfigStore
@@ -2472,7 +2472,7 @@ extension CloudKitSyncService {
 
     /// 一批远端事件处理完、或者引擎游标落盘之前, 把攒着的整份写一次:
     /// system fields 缓存、逐条并进来的电台清单和歌单耐久账本。
-    fileprivate func flushCoalescedRemoteWrites(forceLibrarySnapshot: Bool = false) {
+    func flushCoalescedRemoteWrites(forceLibrarySnapshot: Bool = false) {
         flushSystemFieldsCache()
         radioStationsStore.flushRemotePersist()
         library.flushRemotePlaylistDurabilityLedger()
@@ -2499,7 +2499,7 @@ extension CloudKitSyncService {
     ///   排了要模型的突变(目录此刻答不了时会这样),返回之前占用一次等它们在装回来时做完:游标要在它们落盘之后才走。
     ///
     /// 放掉歌曲模型(和它引起的写)不会产生要占用的事件:能占用的只有带着要整库数组的记录的那几批,它们只从远端来。
-    private func applyingEngineEvent(needsSongModel: @MainActor () -> Bool, _ apply: @MainActor () -> Void) async {
+    func applyingEngineEvent(needsSongModel: @MainActor () -> Bool, _ apply: @MainActor () -> Void) async {
         if !library.isUsable { await library.whenUsable() }
         guard !needsSongModel() else {
             let hold = await library.holdSongModel(.cloudKitReceive)
@@ -2528,7 +2528,7 @@ extension CloudKitSyncService {
     /// 一批收到的记录落地要什么(P3 步骤 6 CK-b)。落地之前由 `receiveNeedsSongModel` 判占不占用模型。
     @MainActor
     struct ReceivePlan {
-        /// 有只能拿整库数组做的记录:音乐源(停用集合、整源的歌、扫描)、有待传的歌单与播放记录(合并本机那份)、
+        /// 有只能拿整库数组做的记录:音乐源(停用集合、整源的歌、扫描)、(S7c 之前还有:有待传、要合并本机那份的歌单与播放记录)、
         /// 不认识的类型。
         var needsSongModel = false
         /// 有落进曲库小状态的记录(智能歌单、评分评论、歌单与它的成员、封面覆盖、播放记录):模型不在内存里时
@@ -2562,19 +2562,15 @@ extension CloudKitSyncService {
                     readsSongsByID = true
                 } else if LibraryArtworkOwner.fromCloudRecordID(id) != nil {
                     writesSmallState = true
-                } else if pendingSave {
-                    needsSongModel = true
                 } else {
+                    // S7c: 有待传的(与本机那份合并,`mergeRemotePlaylist`)也只动小状态,合并要的身份由 `payload` 一并给出。
                     writesSmallState = true
                     identities += payload() ?? []
                 }
             case RecordType.playbackHistory:
-                if pendingSave {
-                    needsSongModel = true
-                } else {
-                    writesSmallState = true
-                    identities += payload() ?? []
-                }
+                // S7c: 同上(`mergeRemotePlaybackHistory`)。
+                writesSmallState = true
+                identities += payload() ?? []
             case RecordType.musicSource:
                 sourceRecords.append(record)
             default:
@@ -2672,8 +2668,9 @@ extension CloudKitSyncService {
     ) async -> ReceivePlan {
         var plan = ReceivePlan()
         for record in records {
-            plan.add(fetched: record, pendingSave: pendingSaveKeys.contains(Self.systemFieldsKey(for: record.recordID))) {
-                record.recordType == RecordType.playbackHistory
+            let pendingSave = pendingSaveKeys.contains(Self.systemFieldsKey(for: record.recordID))
+            plan.add(fetched: record, pendingSave: pendingSave) {
+                pendingSave ? conflictMergeIdentities(record) : record.recordType == RecordType.playbackHistory
                     ? decodeIdentities(record[Self.songIdentitiesField] as? Data)
                     : decodePlaylistPayload(record).flatMap {
                         MirrorPlaylistIdentity.isMirrorPlaylist($0.playlist.id) ? nil : $0.identities
@@ -3594,7 +3591,7 @@ extension CloudKitSyncService {
         return library.applyRemoteArtworkOverride(envelope.override)
     }
 
-    private func decodePlaylistPayload(
+    func decodePlaylistPayload(
         _ record: CKRecord
     ) -> (playlist: Playlist, identities: [SongIdentity]?)? {
         guard let id = parseLocalID(from: record.recordID, recordType: RecordType.playlist),
@@ -4091,7 +4088,7 @@ extension CloudKitSyncService {
         try? JSONEncoder().encode(identities)
     }
 
-    private func decodeIdentities(_ data: Data?) -> [SongIdentity]? {
+    func decodeIdentities(_ data: Data?) -> [SongIdentity]? {
         guard let data else { return nil }
         return try? JSONDecoder().decode([SongIdentity].self, from: data)
     }
@@ -4176,11 +4173,10 @@ extension CloudKitSyncService: CKSyncEngineDelegate {
                 }
             }
         case .sentRecordZoneChanges(let event):
-            // 记 system fields、确认上传不要整库数组;只有保存失败要拿服务器副本合并、而那一类此刻答不了时才占用。
+            // 记 system fields、确认上传不要整库数组;只有保存失败要拿服务器副本合并、而那一类此刻答不了时才占用(S7c:歌单与播放记录的冲突合并先从目录读好身份候选)。
+            let plan = await self.failedSavePlan(event.failedRecordSaves.map { (record: $0.record, error: $0.error) })
             await self.applyingEngineEvent(needsSongModel: {
-                var plan = ReceivePlan()
-                for failed in event.failedRecordSaves { plan.add(failedSaveOf: failed.record.recordType) }
-                return self.receiveNeedsSongModel(plan) || self.library.hasQueuedMutations
+                self.receiveNeedsSongModel(plan) || self.library.hasQueuedMutations
             }) {
                 let current = self.engineIsCurrent(syncEngine)
                 let accepts = current || self.systemFieldsCacheGeneration == self.engineCacheGeneration
@@ -4199,7 +4195,7 @@ extension CloudKitSyncService: CKSyncEngineDelegate {
                     self.acknowledgeSavedPlaylist(saved)
                 }
                 for failed in event.failedRecordSaves {
-                    self.handleFailedSave(failed, syncEngine: syncEngine)
+                    self.library.resolvingRemoteIdentities(plan.resolution) { self.handleFailedSave(failed, syncEngine: syncEngine) }
                 }
                 self.flushCoalescedRemoteWrites()
             }
@@ -4564,7 +4560,7 @@ extension CloudKitSyncService: CKSyncEngineDelegate {
     }
 
     @MainActor
-    private func mergePlaylistRecord(local: CKRecord, server: CKRecord) {
+    func mergePlaylistRecord(local: CKRecord, server: CKRecord) {
         guard let id = parseLocalID(from: server.recordID, recordType: RecordType.playlist) else { return }
         if let owner = LibraryArtworkOwner.fromCloudRecordID(id) {
             mergeArtworkOverrideRecord(local: local, server: server, owner: owner)
@@ -4641,7 +4637,7 @@ extension CloudKitSyncService: CKSyncEngineDelegate {
     }
 
     @MainActor
-    private func mergePlaybackHistoryRecord(local: CKRecord, server: CKRecord) {
+    func mergePlaybackHistoryRecord(local: CKRecord, server: CKRecord) {
         let localIDs = (local["songIDs"] as? [String]) ?? []
         let serverIdentities = decodeIdentities(server[Self.songIdentitiesField] as? Data)
         let serverIDs = (server["songIDs"] as? [String]) ?? []

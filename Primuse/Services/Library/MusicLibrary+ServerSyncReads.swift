@@ -4,51 +4,6 @@ import PrimuseKit
 // MARK: - 服务端同步(收藏、书架收藏、评分)在歌曲模型不在内存里时要问的几件事(S7e)
 
 extension MusicLibrary {
-    /// 从曲库目录答「有没有」时那一刻的样子:路上的写(都已确认)、目录与它的连续段(冻结、不可读、对账、导入、分组重建、
-    /// 出错次数之和,同 S7a)、本机移除。读之前取一份、读完再取一份,两份相同才说明这次读的是一个完整、一致的版本 ——
-    /// 答「没有」(这个源上没有这张专辑的歌、书架上没有这本书、这个源上没有这个评分条目)只能在这样的读上答。
-    struct ServerSyncReadToken: Equatable {
-        let pendingWrites: ObjectIdentifier
-        let sequence: UInt64
-        let catalog: ObjectIdentifier
-        let spell: Int
-        let exclusions: UInt64
-    }
-
-    /// 此刻的样子;模型在内存里、目录这条路答不了、路上还有没确认的写、目录冻着或落后时 nil。
-    func serverSyncReadToken() -> ServerSyncReadToken? {
-        guard !songModelAnswersFromMemory, lookupOutsideTheModel != nil, let host = catalogHost else { return nil }
-        let writes = host.pendingWrites
-        let mirror = host.mirror
-        guard writes.pendingCount == 0, writes.answersLikeMemory, !mirror.readsAreFrozen,
-              let catalog = mirror.caughtUpCatalog, !catalog.isFrozenView else { return nil }
-        let statistics = mirror.statistics
-        return ServerSyncReadToken(
-            pendingWrites: ObjectIdentifier(writes), sequence: writes.lastSequence, catalog: ObjectIdentifier(catalog),
-            spell: statistics.frozenReads + statistics.unreadableSpells + statistics.resyncs + statistics.importRuns
-                + statistics.groupingRebuilds + statistics.failures,
-            exclusions: deviceLocalExclusionRevision
-        )
-    }
-
-    #if DEBUG
-    /// 测试用:服务端同步问目录的这几处一律答不了(目录读不了、写等不到确认时的样子),不经按 id 读那条会顺带装模型的路。
-    static var serverSyncReadsCannotAnswerForTesting = false
-    #endif
-
-    /// 先等路上的写都被目录确认(最多 2 秒,同 AM-a / 续播),再取此刻的样子。nil:模型在内存里、目录答不了、写等不到确认。
-    func settledServerSyncRead() async -> ServerSyncReadToken? {
-        #if DEBUG
-        if Self.serverSyncReadsCannotAnswerForTesting { return nil }
-        #endif
-        guard !songModelAnswersFromMemory, let lookup = lookupOutsideTheModel else { return nil }
-        let writes = lookup.pendingWrites
-        if writes.pendingCount > 0 || !writes.answersLikeMemory {
-            guard await writes.waitUntilAcknowledged(through: writes.lastSequence, timeout: .seconds(2)) else { return nil }
-        }
-        return serverSyncReadToken()
-    }
-
     // MARK: Song likes
 
     /// 服务端「喜欢」对账读的那一次身份投影(`firstSongIDs`:这个源上按路径算出的条目 id → 第一首的 id)。模型在内存里时
@@ -154,6 +109,55 @@ extension MusicLibrary {
             return zip(probes, answers).map { probe, answer in
                 answer ?? (present[probe.sourceID]?.contains(probe.itemID) ?? false)
             }
+        }
+        return nil
+    }
+
+    /// 扫描读到的服务端评分(`ServerRatingSyncService.serverRatingsObserved` / `serverAlbumRatingsObserved`,S7c)在歌曲模型不在内存里时
+    /// 要的那几首:这个源上、不是 CUE 分轨、不是流描述文件、条目 id 在 `itemIDs` 里的歌,(id, 条目 id),库内顺序 —— 装着时沿
+    /// `library.songs` 走一遍筛出来的正是这些。`withAlbumIDs`:顺带给每一首此刻所在的专辑(目录按 `effectiveAlbumRef` 归的那一张,
+    /// 只看启用的源,同装着时 `song.albumID`);没有专辑的那首是 nil。
+    ///
+    /// 采纳会改本机的评分,要从一个完整、一致的版本里答(21c):先等路上的写确认,在主线程外流式读这个源的 (id, 路径, CUE 标志)
+    /// 与专辑,读完记号(`serverSyncReadToken`)没变才给,变了从头再读,至多三次;本机移除的按 id 筛掉(读法本身就把它们去掉)。
+    /// nil:此刻答不了(模型在内存里、目录答不了、读失败、一直在变)—— 调用方这一次不采纳,下一次走查再看(同以前没就绪时)。
+    func serverRatedSongsOutsideTheModel(
+        sourceID: String, sourceType: MusicSourceType, itemIDs: Set<String>, withAlbumIDs: Bool
+    ) async -> [(songID: String, itemID: String, albumID: String?)]? {
+        #if DEBUG
+        if Self.serverSyncReadsCannotAnswerForTesting { return nil }
+        #endif
+        guard !itemIDs.isEmpty else { return [] }
+        for _ in 1...3 {
+            guard let token = await settledServerSyncRead(), let lookup = lookupOutsideTheModel else { return nil }
+            let catalog = lookup.catalog
+            let rows = await Task.detached(priority: .utility) { () -> [(songID: String, itemID: String, albumID: String?)]? in
+                var found: [(songID: String, itemID: String, albumID: String?)] = []
+                do {
+                    try catalog.forEachSongPathAndCueFlag(.source(sourceID)) { id, filePath, isCueTrack in
+                        if let itemID = Self.serverRatingItemID(filePath: filePath, isCueTrack: isCueTrack, sourceType: sourceType),
+                           itemIDs.contains(itemID) {
+                            found.append((id, itemID, nil))
+                        }
+                        return true
+                    }
+                    guard withAlbumIDs, !found.isEmpty else { return found }
+                    var albums: [String: String] = [:]
+                    let ids = found.map(\.songID)
+                    for start in stride(from: 0, to: ids.count, by: LibraryScale.maxMaterializedRows) {
+                        let chunk = Array(ids[start..<min(ids.count, start + LibraryScale.maxMaterializedRows)])
+                        albums.merge(try catalog.visibleAlbumIDs(forSongIDs: chunk)) { first, _ in first }
+                    }
+                    return found.map { ($0.songID, $0.itemID, albums[$0.songID]) }
+                } catch {
+                    return nil
+                }
+            }.value
+            guard let rows else { return nil }
+            guard serverSyncReadToken() == token else { continue }
+            guard !deviceLocalExcludedSongIdentities.isEmpty else { return rows }
+            // 本机移除的不在内存模型里:按 id 读一次,读法本身就把它们去掉(`admittedOutsideTheModel`)。
+            return rows.filter { storedSong(id: $0.songID) != nil }
         }
         return nil
     }

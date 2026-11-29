@@ -482,7 +482,7 @@ final class ServerRatingSyncTests: XCTestCase {
 
             XCTAssertNil(rig.library.libraryReview(for: rig.subject)?.rating)
             XCTAssertEqual(rig.library.libraryReview(for: rig.subject)?.comment, "落在窗边的光，留给下次重听。")
-            rig.service.serverRatingsObserved(source: changed, ratings: [rig.target.itemID: 2])
+            await rig.service.serverRatingsObserved(source: changed, ratings: [rig.target.itemID: 2])
             XCTAssertEqual(rig.library.libraryReview(for: rig.subject)?.rating, 2)
             XCTAssertEqual(rig.library.libraryReview(for: rig.subject)?.commentVersion, commentVersion)
             _ = await rig.library.persistNowAndWait()
@@ -521,7 +521,7 @@ final class ServerRatingSyncTests: XCTestCase {
             rig.edit(3)
             await rig.settle()
             let writes = rig.manager.writes.count
-            rig.service.serverRatingsObserved(source: rig.source, ratings: [rig.target.itemID: 5])
+            await rig.service.serverRatingsObserved(source: rig.source, ratings: [rig.target.itemID: 5])
             await rig.settle()
             XCTAssertEqual(rig.library.libraryReview(for: rig.subject)?.rating, 5)
             XCTAssertEqual(rig.manager.writes.count, writes)
@@ -530,7 +530,7 @@ final class ServerRatingSyncTests: XCTestCase {
             rig.manager.writeError = URLError(.timedOut)
             rig.edit(2)
             await rig.settle()
-            rig.service.serverRatingsObserved(source: rig.source, ratings: [rig.target.itemID: 5])
+            await rig.service.serverRatingsObserved(source: rig.source, ratings: [rig.target.itemID: 5])
             XCTAssertEqual(rig.library.libraryReview(for: rig.subject)?.rating, 2)
         }
     }
@@ -538,13 +538,13 @@ final class ServerRatingSyncTests: XCTestCase {
     func testScanFillsUnratedSongWithoutUploadingItBack() async throws {
         try await withRig { rig in
             await rig.library.whenReady()
-            rig.service.serverRatingsObserved(source: rig.source, ratings: [rig.target.itemID: 4])
+            await rig.service.serverRatingsObserved(source: rig.source, ratings: [rig.target.itemID: 4])
             await rig.settle()
             XCTAssertEqual(rig.library.libraryReview(for: rig.subject)?.rating, 4)
             XCTAssertTrue(rig.manager.writes.isEmpty)
 
             // Once a baseline exists, clearing it on the server is followed too.
-            rig.service.serverRatingsObserved(source: rig.source, ratings: [rig.target.itemID: 0])
+            await rig.service.serverRatingsObserved(source: rig.source, ratings: [rig.target.itemID: 0])
             await rig.settle()
             XCTAssertNil(rig.library.libraryReview(for: rig.subject)?.rating)
             XCTAssertTrue(rig.manager.writes.isEmpty)
@@ -555,7 +555,7 @@ final class ServerRatingSyncTests: XCTestCase {
         try await withRig { rig in
             let albumID = try await rig.addAlbumSong(itemID: "album.song-7")
             let subject = LibraryReviewSubject.album(albumID)
-            rig.service.serverAlbumRatingsObserved(
+            await rig.service.serverAlbumRatingsObserved(
                 source: rig.source, ratedAlbums: ["al-7": 4], songAlbumIDs: ["album.song-7": "al-7"]
             )
             let review = try XCTUnwrap(rig.library.libraryReview(for: subject))
@@ -566,7 +566,7 @@ final class ServerRatingSyncTests: XCTestCase {
             XCTAssertTrue(rig.manager.writes.isEmpty)
 
             // 服务端清掉之后不再出现在打过分的列表里,本机跟着清。
-            rig.service.serverAlbumRatingsObserved(
+            await rig.service.serverAlbumRatingsObserved(
                 source: rig.source, ratedAlbums: [:], songAlbumIDs: ["album.song-7": "al-7"]
             )
             XCTAssertNil(rig.library.libraryReview(for: subject)?.rating)
@@ -590,7 +590,7 @@ final class ServerRatingSyncTests: XCTestCase {
             XCTAssertEqual(rig.manager.values[target], 5)
 
             // 之后别的客户端改了,扫描读回采纳。
-            rig.service.serverAlbumRatingsObserved(
+            await rig.service.serverAlbumRatingsObserved(
                 source: rig.source, ratedAlbums: ["al-7": 2], songAlbumIDs: ["album.song-7": "al-7"]
             )
             XCTAssertEqual(rig.library.libraryReview(for: subject)?.rating, 2)
@@ -599,7 +599,7 @@ final class ServerRatingSyncTests: XCTestCase {
             rig.manager.writeError = URLError(.timedOut)
             rig.library.updateLibraryReview(for: subject, rating: 3, comment: "")
             await rig.settle()
-            rig.service.serverAlbumRatingsObserved(
+            await rig.service.serverAlbumRatingsObserved(
                 source: rig.source, ratedAlbums: ["al-7": 2], songAlbumIDs: ["album.song-7": "al-7"]
             )
             XCTAssertEqual(rig.library.libraryReview(for: subject)?.rating, 3)
@@ -610,7 +610,7 @@ final class ServerRatingSyncTests: XCTestCase {
         try await withRig { rig in
             // 同一批进库,两首落在同一张本机专辑上。
             let albumID = try await rig.addAlbumSongs(itemIDs: ["album.song-7", "album.song-8"])
-            rig.service.serverAlbumRatingsObserved(
+            await rig.service.serverAlbumRatingsObserved(
                 source: rig.source,
                 ratedAlbums: ["al-7": 4, "al-8": 1],
                 songAlbumIDs: ["album.song-7": "al-7", "album.song-8": "al-8"]

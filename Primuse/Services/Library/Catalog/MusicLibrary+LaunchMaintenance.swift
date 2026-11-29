@@ -122,8 +122,8 @@ extension MusicLibrary {
     ///   候选;读多少由身份的条数定,在主线程外)。读好之后在同一轮主线程里核对:候选还作数、覆盖此刻全部的身份;再装上它跑
     ///   `flush`(与模型在内存里时同一个重试,`flush(false)` 是整套三级匹配),认出来的与拿整库数组认的逐首相同,不装模型。
     ///   返回 nil。用户回来时计时晚到也照做:它不装模型、只读身份那么多行,与模型在内存里的会话在这一刻做的是同一件事。
-    /// - 目录答不了(小状态此刻落不了盘、目录读不了、候选取不全、读的途中曲库或身份变了),或者这一次只按 id 重试(iOS 前台的
-    ///   那一种,要可见曲库里本机文件源的位置):要占用模型。计时是挂起之后才到点的,不在这一刻装:`reschedule` 过
+    ///   只按 id 重试(iOS 前台的那一种,`flush(true)`)同样从候选答(S7c 起;以前它要可见曲库里本机文件源的位置,一律占用)。
+    /// - 目录答不了(小状态此刻落不了盘、目录读不了、候选取不全、读的途中曲库或身份变了):要占用模型。计时是挂起之后才到点的,不在这一刻装:`reschedule` 过
     ///   `suspendedTimerResumeGrace` 再判一次(用户回来时场景切换会取消它,系统在后台唤醒时到点照判),返回 nil。
     ///   否则记一行、拿 `.launchMaintenance` 占用,返回它:模型装回来了,调用方照旧跑。占用等的途中任务被取消或者没装上:nil。
     /// 「答不了」从不当成「没有」:身份留着等下一次,一条都不丢、不标成认领过。
@@ -132,11 +132,12 @@ extension MusicLibrary {
         flush: (_ exactIDOnly: Bool) -> Void, reschedule: (Duration) -> Void
     ) async -> SongModelHold? {
         let site = LaunchMaintenanceSite.pendingIdentities
-        var reason = "an exact-id retry reads the visible library"
-        if !exactIDOnly {
+        // S7c:只按 id 重试(iOS 前台)也从目录答 —— 按 id 在不在与本机文件源的相对路径都在候选里(`catalogExactIDResolutionIndex`);
+        // 以前它要可见数组,模型不在时拿占用装回来(扫描的一批按 id 落地之后 8 秒就会碰上)。
+        var reason = "the catalog cannot answer the identities now"
+        do {
             let started = ContinuousClock.now
             let asked = identities()
-            reason = "the catalog cannot answer the identities now"
             #if DEBUG
             let unavailable = Self.catalogIdentityResolutionUnavailableForTesting
             #else
@@ -145,10 +146,10 @@ extension MusicLibrary {
             if !unavailable, let resolution = await prepareCatalogIdentityResolution(for: asked) {
                 let current = identities()
                 if Set(current).isSubset(of: Set(asked)), readyToResolveRemoteIdentities(resolution) {
-                    resolvingRemoteIdentities(resolution) { flush(false) }
+                    resolvingRemoteIdentities(resolution) { flush(exactIDOnly) }
                     let milliseconds = Int((ContinuousClock.now - started) / .milliseconds(1))
                     Self.noteLaunchMaintenance(site, "without the song model", detail: "identities=\(current.count) "
-                        + "stillWaiting=\(identities().count) candidates=\(resolution.candidateCount) ms=\(milliseconds)")
+                        + "stillWaiting=\(identities().count) candidates=\(resolution.candidateCount) exactIDOnly=\(exactIDOnly) ms=\(milliseconds)")
                     return nil
                 }
                 reason = "the library or the identities changed during the catalog read"

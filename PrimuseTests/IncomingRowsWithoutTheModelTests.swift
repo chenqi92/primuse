@@ -296,6 +296,7 @@ class IncomingRowsTwinTestCase: LibraryReleasedTwinTestCase {
         }
         for (index, library) in trio.all.enumerated() {
             await settleOwedCleanup(library, songIDs: songIDs, "\(step) #\(index)")
+            if !library.playlistPendingEntries.isEmpty { library.resolvePlaylistPendingEntriesForTesting() }
             await library.waitForCatalogMirror()
         }
         let expectedExport = try normalizedExport(await trio.loaded.portableSnapshotIncludingSongs(byteLimit: 64 << 20), "\(step) loaded")

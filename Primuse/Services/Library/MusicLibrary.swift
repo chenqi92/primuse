@@ -3528,7 +3528,7 @@ final class MusicLibrary {
     /// launches and re-attempted whenever the songs collection mutates,
     /// so a freshly-synced device fills in playlist entries as its scan
     /// catches up. Pruned after 30 days to bound the persistent state.
-    private var pendingPlaylistIdentities: [String: [PendingSongIdentity]] = [:]
+    private(set) var pendingPlaylistIdentities: [String: [PendingSongIdentity]] = [:]
     private var pendingHistoryIdentities: [PendingSongIdentity] = []
     @ObservationIgnored private var pendingIdentityFlushTask: Task<Void, Never>?
     /// 歌单里置灰的占位条目(见 `PlaylistPendingEntry`), 键是占位 id —— 也就是
@@ -3538,10 +3538,10 @@ final class MusicLibrary {
         didSet { playlistPendingRevision &+= 1 }
     }
     @ObservationIgnored private var playlistPendingRevision: UInt64 = 0
-    @ObservationIgnored private var playlistPendingResolutionTask: Task<Void, Never>?
-    @ObservationIgnored private var playlistPendingResolutionGeneration: UInt64 = 0
+    @ObservationIgnored var playlistPendingResolutionTask: Task<Void, Never>?
+    @ObservationIgnored var playlistPendingResolutionGeneration: UInt64 = 0
     @ObservationIgnored private var playlistPendingCheckedState: PendingEntryCheckState?
-    @ObservationIgnored private(set) var playlistPendingMatchPassCount = 0
+    @ObservationIgnored var playlistPendingMatchPassCount = 0
     @ObservationIgnored let playlistEntryMatchKeyCache = PlaylistEntryMatchKeyCache()
     #if os(iOS)
     @ObservationIgnored private var allowsPendingIdentityFlush = false
@@ -4095,7 +4095,7 @@ final class MusicLibrary {
     @ObservationIgnored private(set) var unchangedIncomingRefusal: String?
     /// CK-b:正在落地的这一批 iCloud 记录认成员身份用的、事先从曲库目录读好的候选(`resolvingRemoteIdentities`),
     /// 只在那一次同步落地期间有值。
-    @ObservationIgnored private var activeCatalogIdentityResolution: CatalogIdentityResolution?
+    @ObservationIgnored private(set) var activeCatalogIdentityResolution: CatalogIdentityResolution?
     /// 歌曲模型不在内存里时排过队的突变入口(每个只记一次日志,AM-a)。
     @ObservationIgnored private var queuedMutationEntryPointsLogged: Set<String> = []
     /// CF-a: 歌曲模型不在内存里时,入口标记、计数与有声 / 环境音的 id 表跟着目录变化重读(节流)。
@@ -4350,7 +4350,7 @@ final class MusicLibrary {
     private var searchIndexUpdateTask: Task<Void, Never>?
     private var lyricsSearchInvalidationTask: Task<Void, Never>?
     private var deferredLyricsSearchInvalidation = false
-    private var isDeferringSceneTransitionPublications = false
+    private(set) var isDeferringSceneTransitionPublications = false
     private var deferredPersistRequested = false
     private var deferredPersistDeadline: ContinuousClock.Instant?
     /// Apple TV 安装整库快照时, 事务会整份替换 `library-cache.json`。那次写入
@@ -4398,11 +4398,11 @@ final class MusicLibrary {
     @ObservationIgnored private var carriedSongMarksStorage: [String: CarriedSongMarks]?
     /// 还在等的条数(设置页显示用)。
     private(set) var carriedSongMarksCount = 0
-    @ObservationIgnored private var carriedSongMarksResolutionTask: Task<Void, Never>?
-    @ObservationIgnored private var carriedSongMarksResolutionGeneration: UInt64 = 0
+    @ObservationIgnored var carriedSongMarksResolutionTask: Task<Void, Never>?
+    @ObservationIgnored var carriedSongMarksResolutionGeneration: UInt64 = 0
     /// 每存一次加一。和曲库的两个代数一起记下上一轮对过的状态: 都没变就不再整库对一遍
     /// (扫描期间每次提交都会来问, 对不上的条目一直留着时不能每次都重建匹配表)。
-    @ObservationIgnored private var carriedSongMarksRevision: UInt64 = 0
+    @ObservationIgnored private(set) var carriedSongMarksRevision: UInt64 = 0
     @ObservationIgnored private var carriedSongMarksCheckedState: CarriedSongMarksCheckState?
 
     /// Most recently replaced song — observable so consumers (e.g. player) can sync.
@@ -5673,7 +5673,7 @@ extension MusicLibrary {
 
     /// 顶层突变入口的排队助手。返回 `true` 表示调用方应立刻返回,
     /// 该次调用已被记录, 发布后按顺序重放。
-    private func deferringUntilReady(
+    func deferringUntilReady(
         _ work: @escaping @MainActor () -> Void, caller: StaticString = #function
     ) -> Bool {
         guard isPreparing || sourceRemovalInProgress else { return false }
@@ -9562,7 +9562,7 @@ extension MusicLibrary {
         target: ServerSongRatingTarget,
         observedAt: Date = Date()
     ) -> LibraryReview? {
-        guard readiness == .ready else { return nil }
+        guard readiness == .ready || appliesSmallStateWithoutTheModel else { return nil } // S7c: 模型放掉之后小状态落得了盘时照写
         let rating = LibraryReviewPreferences.normalizedRating(rating)
         let existing = storedLibraryReview(for: subject)
         let current = existing?.isDeleted == false ? existing?.rating : nil
@@ -11477,8 +11477,8 @@ extension MusicLibrary {
         if let existing = allPlaylists.first(where: { !$0.isDeleted && $0.folderBinding == binding }) {
             return existing
         }
-        // S2: 绑定去重必须在发布后的歌单集合上再判一次, 否则重放会插进第二份。
-        if isPreparing {
+        // S2: 绑定去重必须在发布后的歌单集合上再判一次, 否则重放会插进第二份。S7c: 歌曲模型放掉之后歌单集合就在内存里, 走下面那条。
+        if isPreparing, smallStateWritesWithoutTheModel == nil {
             let playlist = stampedPlaylist(Playlist(name: name, folderBinding: binding))
             _ = deferringUntilReady { [weak self] in
                 guard let self,
@@ -11506,21 +11506,21 @@ extension MusicLibrary {
         expectedBindings: [String: PlaylistFolderBinding],
         previousMemberships: [String: [String]] = [:]
     ) -> Bool {
-        // S2: 成员替换要比对发布后的歌单与歌曲, 空库上这个循环什么都匹配不到。
-        if deferringUntilReady({ [weak self] in
+        // S2: 成员替换要比对发布后的歌单与歌曲, 空库上这个循环什么都匹配不到。S7c: 歌曲模型放掉之后成员在不在入口处按 id 读一次。
+        guard let access = songAccessForSmallState(folderMembershipAskedIDs(memberships, expectedBindings), orDeferring: { [weak self] in
             _ = self?.applyFolderPlaylistMemberships(
                 memberships,
                 expectedBindings: expectedBindings,
                 previousMemberships: previousMemberships
             )
-        }) { return false }
+        }) else { return false }
         var changedIDs: [String] = []
         for index in allPlaylists.indices {
             let playlist = allPlaylists[index]
             guard !playlist.isDeleted, let binding = playlist.folderBinding,
                   expectedBindings[playlist.id] == binding,
                   let incoming = memberships[playlist.id] else { continue }
-            let entries = validUniqueSongIDs(incoming)
+            let entries = validUniqueSongIDs(incoming, access: access)
             guard playlistSongIDs[playlist.id] != entries
                     || previousMemberships[playlist.id].map({ $0 != entries }) == true
                     || pendingPlaylistIdentities[playlist.id]?.isEmpty == false else { continue }
@@ -11650,14 +11650,14 @@ extension MusicLibrary {
     /// 必须走 `replaceMirrorPlaylistSongs`，防止任一遗漏的 UI 入口改写只读镜像。
     func replacePlaylistSongs(playlistID: String, songIDs: [String]) {
         // S2: 下面的 guard 读的是发布后才存在的歌单行。
-        // 歌曲模型放掉之后:「我喜欢」的整份替换照旧等模型 —— 它要把本地播客单集分出去,那份分书表在模型里。
+        // 歌曲模型放掉之后:「我喜欢」的整份替换要把本地播客单集分出去,哪些是问目录的类别那一列(S7c,`likedReplacementAccess`);答不了照旧等模型。
         let waitsForTheModel: @MainActor () -> Void = { [weak self] in
             self?.replacePlaylistSongs(playlistID: playlistID, songIDs: songIDs)
         }
         let access: SmallStateSongAccess
         if playlistID == Self.likedSongsPlaylistID {
-            if deferringUntilReady(waitsForTheModel) { return }
-            access = .memory
+            guard let found = likedReplacementAccess(songIDs, orDeferring: waitsForTheModel) else { return }
+            access = found
         } else {
             guard let found = songAccessForSmallState(songIDs, orDeferring: waitsForTheModel) else { return }
             access = found
@@ -11667,13 +11667,13 @@ extension MusicLibrary {
               !playlist.isDeleted, playlist.allowsManualSongMembership
         else { return }
         var songIDs = songIDs
-        if playlistID == Self.likedSongsPlaylistID, !localPodcastBookIDs.isEmpty {
+        if playlistID == Self.likedSongsPlaylistID, let isLocalPodcast = likedReplacementPodcastTest(access) {
             // 「我喜欢」页上不列本地播客单集,重排时它们不算被删掉。
-            let podcastShowIDs = localPodcastBookIDs
+            // 模型在内存里时按书架表(`localPodcastBookIDs`)判,与以前相同;放掉之后按目录的类别那一列判(S7c)。
             songIDs = LikedSongsPodcastSplitPolicy.replacement(
                 songIDs,
                 keeping: playlistSongIDs[playlistID] ?? []
-            ) { podcastShowIDs[$0] != nil }
+            ) { isLocalPodcast($0) }
         }
         replacePlaylistSongsUnchecked(playlistID: playlistID, songIDs: songIDs, access: access)
     }
@@ -12940,10 +12940,10 @@ extension MusicLibrary {
     func createPlaylist(name: String, members: [PlaylistImportMember]) -> Playlist {
         let (songIDs, pendingEntries) = Self.flattened(members)
         let playlist = stampedPlaylist(Playlist(name: name))
-        if deferringUntilReady({ [weak self] in
+        guard let access = songAccessForSmallState(songIDs, orDeferring: { [weak self] in
             self?.insertCreatedPlaylist(playlist, songIDs: songIDs, pendingEntries: pendingEntries)
-        }) { return playlist }
-        insertCreatedPlaylist(playlist, songIDs: songIDs, pendingEntries: pendingEntries)
+        }) else { return playlist }
+        insertCreatedPlaylist(playlist, songIDs: songIDs, pendingEntries: pendingEntries, access: access)
         return allPlaylists.first(where: { $0.id == playlist.id }) ?? playlist
     }
 
@@ -12956,7 +12956,7 @@ extension MusicLibrary {
     /// 合并会怎么改这个歌单, 只算不写。规则见 `PlaylistImportMergePolicy`。
     func playlistImportMergePlan(
         _ members: [PlaylistImportMember],
-        intoPlaylist playlistID: String
+        intoPlaylist playlistID: String, storedRow: ((String) -> Song?)? = nil
     ) -> PlaylistImportMergePolicy.Plan? {
         guard let playlist = allPlaylists.first(where: { $0.id == playlistID }),
               !playlist.isDeleted,
@@ -12968,13 +12968,13 @@ extension MusicLibrary {
             if let entry = playlistPendingEntries[id] {
                 return PlaylistImportMergePolicy.Member(id: id, key: ExternalTrackMatchPolicy.Key(entry.matchSubject))
             }
-            return PlaylistImportMergePolicy.Member(id: id, key: storedSong(id: id).map { keyCache.key(for: $0) })
+            return PlaylistImportMergePolicy.Member(id: id, key: (storedRow.map { $0(id) } ?? storedSong(id: id)).map { keyCache.key(for: $0) })
         }
         let incoming = members.compactMap { member -> PlaylistImportMergePolicy.Member? in
             switch member {
             case .song(let id):
                 // 预览拍的是当时的曲库; 这期间被删掉的歌不再写进去。
-                guard let song = storedSong(id: id) else { return nil }
+                guard let song = storedRow.map({ $0(id) }) ?? storedSong(id: id) else { return nil }
                 return PlaylistImportMergePolicy.Member(id: id, key: keyCache.key(for: song))
             case .pending(let entry):
                 return PlaylistImportMergePolicy.Member(id: entry.id, key: ExternalTrackMatchPolicy.Key(entry.matchSubject))
@@ -12986,11 +12986,11 @@ extension MusicLibrary {
     /// 导入的歌单合并进已有歌单: 原有的歌与顺序不动, 已经有的不再加, 原来置灰的这次
     /// 对上了就原位点亮, 其余接在末尾。一次发布、一次持久化, 和手动加歌一样推给别的设备。
     func mergeImportedPlaylist(_ members: [PlaylistImportMember], intoPlaylist playlistID: String) {
-        // S2: 目标歌单与歌曲行都要等发布之后才在库里。
-        if deferringUntilReady({ [weak self] in
+        // S2: 目标歌单与歌曲行都要等发布之后才在库里。S7c: 歌曲模型放掉之后要比的那些行入口处按 id 读一次(`songAccessForSmallState`)。
+        guard let access = songAccessForSmallState(importMergeAskedIDs(members, intoPlaylist: playlistID), orDeferring: { [weak self] in
             self?.mergeImportedPlaylist(members, intoPlaylist: playlistID)
-        }) { return }
-        guard let plan = stageImportMerge(members, intoPlaylist: playlistID) else { return }
+        }) else { return }
+        guard let plan = stageImportMerge(members, intoPlaylist: playlistID, access: access) else { return }
         if plan.resolvedPendingCount > 0 {
             playlistPendingEntries = Self.referencedPendingEntries(playlistPendingEntries, memberships: playlistSongIDs)
         }
@@ -13000,10 +13000,10 @@ extension MusicLibrary {
     /// 合并的内存部分。没有改动时返回 nil, 什么都不写。
     private func stageImportMerge(
         _ members: [PlaylistImportMember],
-        intoPlaylist playlistID: String
+        intoPlaylist playlistID: String, access: SmallStateSongAccess = .memory
     ) -> PlaylistImportMergePolicy.Plan? {
         guard let index = allPlaylists.firstIndex(where: { $0.id == playlistID }),
-              let plan = playlistImportMergePlan(members, intoPlaylist: playlistID),
+              let plan = playlistImportMergePlan(members, intoPlaylist: playlistID, storedRow: access.storedRowLookup),
               plan.hasChanges
         else { return nil }
         if !plan.appendedPendingIDs.isEmpty {
@@ -13029,8 +13029,8 @@ extension MusicLibrary {
     /// 一次导入好几份歌单: 按顺序写(后一份合并时看得到前一份刚加的歌), 整批只排序、
     /// 落盘、通知一次。去「我喜欢」的几份并成一次, 照样回写服务端的收藏。
     func importPlaylists(_ writes: [PlaylistImportWrite]) {
-        // S2: 目标歌单与歌曲行都要等发布之后才在库里。
-        if deferringUntilReady({ [weak self] in self?.importPlaylists(writes) }) { return }
+        // S2: 目标歌单与歌曲行都要等发布之后才在库里。S7c: 歌曲模型放掉之后整批要问的歌入口处按 id 读一次。
+        guard let access = songAccessForSmallState(importAskedIDs(writes), orDeferring: { [weak self] in self?.importPlaylists(writes) }) else { return }
         var changedIDs: [String] = []
         var likedSongIDs: [String] = []
         var resolvedPending = false
@@ -13039,10 +13039,10 @@ extension MusicLibrary {
             case .newPlaylist(let name, let members):
                 let (songIDs, pendingEntries) = Self.flattened(members)
                 let playlist = stampedPlaylist(Playlist(name: name))
-                stageCreatedPlaylist(playlist, songIDs: songIDs, pendingEntries: pendingEntries)
+                stageCreatedPlaylist(playlist, songIDs: songIDs, pendingEntries: pendingEntries, access: access)
                 changedIDs.append(playlist.id)
             case .merge(let members, let playlistID):
-                guard let plan = stageImportMerge(members, intoPlaylist: playlistID) else { continue }
+                guard let plan = stageImportMerge(members, intoPlaylist: playlistID, access: access) else { continue }
                 if plan.resolvedPendingCount > 0 { resolvedPending = true }
                 if !changedIDs.contains(playlistID) { changedIDs.append(playlistID) }
             case .likedSongs(let songIDs):
@@ -13078,10 +13078,10 @@ extension MusicLibrary {
 
     /// 用户确认「就是这首」: 占位原位换成这首歌; 歌单里已经有这首时只摘掉占位。
     func resolvePendingEntry(_ pendingID: String, inPlaylist playlistID: String, with songID: String) {
-        if deferringUntilReady({ [weak self] in
+        guard let access = songAccessForSmallState([songID], orDeferring: { [weak self] in
             self?.resolvePendingEntry(pendingID, inPlaylist: playlistID, with: songID)
-        }) { return }
-        guard songIndexByID[songID] != nil,
+        }) else { return }
+        guard librarySongIsStored(songID, access),
               let index = allPlaylists.firstIndex(where: { $0.id == playlistID }),
               !allPlaylists[index].isDeleted,
               let members = playlistSongIDs[playlistID],
@@ -13108,8 +13108,8 @@ extension MusicLibrary {
 
     /// 曲库变了(扫描、回填、启用了一个源)之后, 在后台把占位和曲库重新对一遍:
     /// 把握大的原位点亮, 只够得上「可能是」的记下候选等用户确认。
-    private func schedulePlaylistPendingResolution(after delay: Duration = .seconds(3)) {
-        guard !playlistPendingEntries.isEmpty, !isPreparing else { return }
+    func schedulePlaylistPendingResolution(after delay: Duration = .seconds(3)) {
+        guard !playlistPendingEntries.isEmpty, !pendingResolutionWaitsForTheModel(after: delay) else { return }
         playlistPendingResolutionTask?.cancel()
         playlistPendingResolutionGeneration &+= 1
         let generation = playlistPendingResolutionGeneration
@@ -13252,7 +13252,7 @@ extension MusicLibrary {
     /// 点亮不改歌单的版本号、也不推给 iCloud: 别的设备用同一套规则会得出同样的
     /// 结果, 各自点亮即可; 推上去反而会在几台设备之间来回覆盖。下一次用户编辑
     /// 这个歌单时, 点亮后的成员表会随那次保存一起同步。
-    private func applyPendingResolutions(_ outcome: PendingEntryMatchOutcome) {
+    func applyPendingResolutions(_ outcome: PendingEntryMatchOutcome, presentSongIDs: Set<String>? = nil) {
         var membershipChanged = false
         if !outcome.resolved.isEmpty {
             for (playlistID, members) in playlistSongIDs
@@ -13262,7 +13262,7 @@ extension MusicLibrary {
                 next.reserveCapacity(members.count)
                 for id in members {
                     guard let songID = outcome.resolved[id], playlistPendingEntries[id] != nil,
-                          songIndexByID[songID] != nil else {
+                          presentSongIDs.map({ $0.contains(songID) }) ?? (songIndexByID[songID] != nil) else {
                         next.append(id)
                         continue
                     }
@@ -13397,7 +13397,7 @@ extension MusicLibrary {
         let marks: UInt64
     }
 
-    private func loadedCarriedSongMarks() -> [String: CarriedSongMarks] {
+    func loadedCarriedSongMarks() -> [String: CarriedSongMarks] {
         if let carriedSongMarksStorage { return carriedSongMarksStorage }
         var loaded: [String: CarriedSongMarks] = [:]
         if let data = try? Data(contentsOf: carriedSongMarksURL) {
@@ -13495,8 +13495,8 @@ extension MusicLibrary {
 
     /// 曲库变了之后在后台把待找回的标记和曲库对一遍。规则比歌单占位更严
     /// (`CarriedSongMarksPolicy.select`), 拿不准的继续等。
-    private func scheduleCarriedMarksResolution(after delay: Duration = .seconds(3)) {
-        guard !isPreparing, !loadedCarriedSongMarks().isEmpty else { return }
+    func scheduleCarriedMarksResolution(after delay: Duration = .seconds(3)) {
+        guard !carriedMarksResolutionWaitsForTheModel(after: delay), !loadedCarriedSongMarks().isEmpty else { return }
         carriedSongMarksResolutionTask?.cancel()
         carriedSongMarksResolutionGeneration &+= 1
         let generation = carriedSongMarksResolutionGeneration
@@ -13578,7 +13578,7 @@ extension MusicLibrary {
 
     /// 还回去: 目标歌自己已有的评分、评论不动, 只补空着的; 喜欢走和点红心同一条路
     /// (`likeSongs`), 服务端源的收藏也跟着写回, 否则下一次和服务端同步又会被拿掉。
-    private func applyCarriedMarks(_ resolutions: [String: String]) {
+    func applyCarriedMarks(_ resolutions: [String: String]) {
         guard !resolutions.isEmpty else { return }
         var entries = loadedCarriedSongMarks()
         var toLike: [String] = []
@@ -13610,7 +13610,7 @@ extension MusicLibrary {
 
     /// 从备份恢复时曲库里还没有的歌: 评分和喜欢记进同一本账, 扫到了自动补上。
     func addCarriedSongMarks(_ entries: [CarriedSongMarks]) {
-        if deferringUntilReady({ [weak self] in self?.addCarriedSongMarks(entries) }) { return }
+        if deferringSmallStateMutation({ [weak self] in self?.addCarriedSongMarks(entries) }) { return } // S7c: 只动标记的账本
         let fresh = entries.filter(\.hasMarks)
         guard !fresh.isEmpty else { return }
         storeCarriedSongMarks(CarriedSongMarksPolicy.merging(loadedCarriedSongMarks(), adding: fresh))
@@ -13630,7 +13630,7 @@ extension MusicLibrary {
 
     /// 设置页「清除待找回的标记」: 用户确认那些歌不会再回来了。
     func discardCarriedSongMarks() {
-        if deferringUntilReady({ [weak self] in self?.discardCarriedSongMarks() }) { return }
+        if deferringSmallStateMutation({ [weak self] in self?.discardCarriedSongMarks() }) { return } // S7c: 同上
         guard !loadedCarriedSongMarks().isEmpty else { return }
         carriedSongMarksResolutionTask?.cancel()
         carriedSongMarksResolutionTask = nil
@@ -13964,8 +13964,8 @@ extension MusicLibrary {
         baseSongIDs: [String],
         additionalIdentities: [SongIdentity]
     ) -> Bool {
-        // S2: 同 `applyRemotePlaylist`; 返回 false 表示本地没有胜出。
-        if deferringUntilReady({ [weak self] in
+        // S2: 同 `applyRemotePlaylist`; 返回 false 表示本地没有胜出。S7c: 模型不在内存里时同 CK-b, 候选还要盖住这张歌单在等的身份。
+        if deferringRemoteMembership(identities: remoteMergeIdentities(playlistID: playlist.id, additionalIdentities), { [weak self] in
             _ = self?.mergeRemotePlaylist(
                 playlist,
                 baseSongIDs: baseSongIDs,
@@ -14101,8 +14101,8 @@ extension MusicLibrary {
         baseSongIDs: [String],
         additionalIdentities: [SongIdentity]
     ) {
-        // S2: 同上。
-        if deferringUntilReady({ [weak self] in
+        // S2: 同上。S7c: 同 CK-b。
+        if deferringRemoteMembership(identities: additionalIdentities, { [weak self] in
             self?.mergeRemotePlaybackHistory(
                 baseSongIDs: baseSongIDs,
                 additionalIdentities: additionalIdentities
@@ -14151,12 +14151,12 @@ extension MusicLibrary {
         return (resolved, unresolved)
     }
 
-    private struct IdentityCloudPathKey: Hashable, Sendable {
+    struct IdentityCloudPathKey: Hashable, Sendable {
         let accountID: String
         let filePath: String
     }
 
-    private struct IdentityResolutionIndex: Sendable {
+    struct IdentityResolutionIndex: Sendable {
         var songIDByCloudPath: [IdentityCloudPathKey: String]
         /// 每个被问到的标题上有哪些歌(库内顺序),第 3 级按它们比时长与艺人。
         var titleCandidates: [String: [IdentityTitleCandidate]]
@@ -14168,7 +14168,7 @@ extension MusicLibrary {
         var presentSongIDs: Set<String>?
     }
 
-    private struct IdentityTitleCandidate: Sendable {
+    struct IdentityTitleCandidate: Sendable {
         let songID: String
         let artistName: String?
         let duration: Double
@@ -14183,8 +14183,8 @@ extension MusicLibrary {
     }
 
     private func makeIdentityResolutionIndex(for identities: [SongIdentity]) -> IdentityResolutionIndex {
-        if !songModelAnswersFromMemory, let resolution = activeCatalogIdentityResolution,
-           let index = catalogIdentityResolutionIndex(for: identities, using: resolution) {
+        if !songModelAnswersFromMemory, let index = identities.isEmpty ? IdentityResolutionIndex(songIDByCloudPath: [:], titleCandidates: [:])
+            : activeCatalogIdentityResolution.flatMap({ catalogIdentityResolutionIndex(for: identities, using: $0) }) {
             return index
         }
         let unresolved = identities.filter { songForSynchronization(id: $0.songID) == nil }
@@ -14300,7 +14300,7 @@ extension MusicLibrary {
         return index
     }
 
-    private nonisolated static func deviceLocalPathCandidate(
+    nonisolated static func deviceLocalPathCandidate(
         _ song: Song
     ) -> SongIdentityDeviceLocalPathMatch.Candidate {
         SongIdentityDeviceLocalPathMatch.Candidate(
@@ -14505,7 +14505,7 @@ extension MusicLibrary {
             identitiesToResolve.append(contentsOf: pending.lazy.map(\.identity))
         }
         let resolutionIndex = exactIDOnly
-            ? makeDeviceLocalPathIndex(for: identitiesToResolve)
+            ? (catalogExactIDResolutionIndex(for: identitiesToResolve) ?? makeDeviceLocalPathIndex(for: identitiesToResolve))
             : makeIdentityResolutionIndex(for: identitiesToResolve)
 
         // 歌曲分批扫到时仍填回同步时的位置；旧快照没有占位的条目才接在末尾。
@@ -20803,7 +20803,7 @@ extension MusicLibrary {
     /// 与拿整库数组建的索引相同;主线程上只剩落地之前那一下核对(`readyToResolveRemoteIdentities`,不读目录)。
     ///
     /// nil:此刻不这样做,调用方占用模型走原来那条路:模型在内存里;小状态落不了盘;目录答不了;路上的改动两秒内
-    /// 等不到目录确认;还有排着的整行改动;候选多到取不全;或者读的途中曲库有了改动。
+    /// 等不到目录确认;还有排着的整行改动;候选多到取不全;或者读的途中曲库有了改动(S7c 起也比读前读后的读法记号 `serverSyncReadToken`)。
     func prepareCatalogIdentityResolution(for identities: [SongIdentity]) async -> CatalogIdentityResolution? {
         guard !identities.isEmpty, !songModelAnswersFromMemory, smallStateWritesWithoutTheModel != nil,
               queuedSongFieldEdits.isEmpty, let lookup = lookupOutsideTheModel else { return nil }
@@ -20815,7 +20815,7 @@ extension MusicLibrary {
             else { return nil }
         }
         let sequence = writes.lastSequence
-        guard writes.pendingCount == 0, writes.answersLikeMemory else { return nil }
+        guard writes.pendingCount == 0, writes.answersLikeMemory, let readToken = serverSyncReadToken() else { return nil }
         let exclusionRevision = deviceLocalExclusionRevision
         // 本机移除过歌时,目录里在的那一行在主线程上还要按排除表判一次;判下来不在的,它的标题与路径也要有候选。
         let excludesSongsOnThisDevice = !deviceLocalExcludedSongIdentities.isEmpty
@@ -20826,7 +20826,7 @@ extension MusicLibrary {
             plog("☁️ CK-b: identity candidates unavailable (catalog error or more than the cap); the song model is held")
             return nil
         }
-        guard writes.lastSequence == sequence, writes.pendingCount == 0, writes.answersLikeMemory,
+        guard writes.lastSequence == sequence, writes.pendingCount == 0, writes.answersLikeMemory, serverSyncReadToken() == readToken,
               deviceLocalExclusionRevision == exclusionRevision, queuedSongFieldEdits.isEmpty,
               !songModelAnswersFromMemory, smallStateWritesWithoutTheModel != nil else { return nil }
         let elapsed = Int((ContinuousClock.now - started) / .milliseconds(1))
@@ -20836,7 +20836,7 @@ extension MusicLibrary {
         )
         return CatalogIdentityResolution(
             pendingWrites: ObjectIdentifier(writes), sequence: sequence, exclusionRevision: exclusionRevision,
-            identityIDs: Set(identities.map(\.songID)), read: read
+            identityIDs: Set(identities.map(\.songID)), read: read, readToken: readToken
         )
     }
 
@@ -20876,11 +20876,11 @@ extension MusicLibrary {
               deviceLocalExclusionRevision == resolution.exclusionRevision,
               let writes = lookupOutsideTheModel?.pendingWrites else { return false }
         return ObjectIdentifier(writes) == resolution.pendingWrites && writes.answersLikeMemory
-            && writes.pendingCount == 0 && writes.lastSequence == resolution.sequence
+            && writes.pendingCount == 0 && writes.lastSequence == resolution.sequence && serverSyncReadToken() == resolution.readToken
     }
 
     /// 这些身份由这份候选答得了:候选还作数、它们的 id 都问过、按 id 认不出的那些要的标题与路径都读过候选。
-    private func catalogIdentityResolution(_ resolution: CatalogIdentityResolution, covers identities: [SongIdentity]) -> Bool {
+    func catalogIdentityResolution(_ resolution: CatalogIdentityResolution, covers identities: [SongIdentity]) -> Bool {
         guard !resolution.askedIDs.isEmpty, catalogIdentityResolutionIsCurrent(resolution) else { return false }
         return identities.allSatisfy { identity in
             guard resolution.askedIDs.contains(identity.songID) else { return false }
@@ -20917,22 +20917,22 @@ extension MusicLibrary {
 
     /// 一批 iCloud 记录认成员身份要的候选(`prepareCatalogIdentityResolution`)。只在主线程上用。
     final class CatalogIdentityResolution {
-        fileprivate let pendingWrites: ObjectIdentifier
+        fileprivate let pendingWrites: ObjectIdentifier, readToken: ServerSyncReadToken
         fileprivate let sequence: UInt64
         fileprivate let exclusionRevision: UInt64
         fileprivate let identityIDs: Set<String>
         fileprivate let read: CatalogIdentityRead
         /// 按此刻的本机移除表筛过的候选行(`readyToResolveRemoteIdentities` 定下)。
         // crash-pattern: allow library-array-property 不超过物化上限(`identityCandidates` 的 limit),落地完就丢
-        fileprivate var rows: [Song] = []
+        fileprivate(set) var rows: [Song] = []
         fileprivate var askedIDs: Set<String> = []
-        fileprivate var presentIDs: Set<String> = []
+        fileprivate(set) var presentIDs: Set<String> = []
 
         fileprivate init(
             pendingWrites: ObjectIdentifier, sequence: UInt64, exclusionRevision: UInt64,
-            identityIDs: Set<String>, read: CatalogIdentityRead
+            identityIDs: Set<String>, read: CatalogIdentityRead, readToken: ServerSyncReadToken
         ) {
-            self.pendingWrites = pendingWrites
+            self.pendingWrites = pendingWrites; self.readToken = readToken
             self.sequence = sequence
             self.exclusionRevision = exclusionRevision
             self.identityIDs = identityIDs
@@ -20978,7 +20978,7 @@ extension MusicLibrary {
     }
 
     /// 小状态突变对歌曲的两问 ——「在不在曲库里」「存着的那一行」—— 从哪里答。
-    fileprivate enum SmallStateSongAccess {
+    enum SmallStateSongAccess {
         /// 模型在内存里:与原来逐字相同(查 `songIndexByID`、`indexedLibrarySong`)。
         case memory
         /// 模型放掉了:入口处一次从待写登记 + 目录读回来的行(不在曲库里的 id 不在表里)。
@@ -20987,7 +20987,7 @@ extension MusicLibrary {
 
     /// 取这次突变要问的那些歌的读法。返回 nil 表示这次调用已经排队(模型没装好;或者放掉之后此刻读不出行、
     /// 前面排着别的突变),调用方立刻返回。
-    fileprivate func songAccessForSmallState(
+    func songAccessForSmallState(
         _ ids: [String], orDeferring work: @escaping @MainActor () -> Void, caller: StaticString = #function
     ) -> SmallStateSongAccess? {
         if let lookup = smallStateWritesWithoutTheModel, let rows = rowsForWritingWithoutTheModel(ids, lookup: lookup) {
@@ -20997,7 +20997,7 @@ extension MusicLibrary {
         return .memory
     }
 
-    fileprivate func librarySongIsStored(_ id: String, _ access: SmallStateSongAccess) -> Bool {
+    func librarySongIsStored(_ id: String, _ access: SmallStateSongAccess) -> Bool {
         switch access {
         case .memory: songIndexByID[id] != nil
         case .stored(let rows): rows[id] != nil
@@ -21837,7 +21837,7 @@ extension MusicLibrary {
     /// 模型不在内存里时「我喜欢」里的本地播客单集:喜欢的歌里目录记作播客的那些(按类别筛,只解码播客那几行;
     /// 同书架表的口径,只算可见的)。按目录修订号与成员修订号记住。nil:模型在内存里,或者目录此刻答不了
     /// (调用方照内存的书架表答)。
-    fileprivate func likedPodcastIDsOutsideTheModel() -> Set<String>? {
+    func likedPodcastIDsOutsideTheModel() -> Set<String>? {
         guard let lookup = lookupOutsideTheModel, let revisions = catalogHost?.revisions else { return nil }
         let catalogRevision = revisions.catalogRevision
         if let memo = likedPodcastIDsOutsideTheModelMemo, memo.catalog == catalogRevision,

@@ -4459,7 +4459,7 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
         await assertShadowMatches(released, "after loading")
     }
 
-    /// CK-b:每一类记录落地要什么。只有音乐源、有待传要合并的歌单与播放记录、不认识的类型一定要模型;云账号什么都
+    /// CK-b:每一类记录落地要什么。只有音乐源、不认识的类型(S7c 之前还有有待传要合并的歌单与播放记录)一定要模型;云账号什么都
     /// 不要;手改标签与它的封面、动态封面要按 id 读;小状态的那几类要小状态落得了盘;歌单与播放记录还带上身份。
     /// 模型放掉之后,按 id 读与小状态这两样此刻都答得了,不占用。
     func testReceivePlanClassifiesEachRecordTypeForTheSongModel() async throws {
@@ -4493,12 +4493,12 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
         let motion = MotionCoverCloudRecordID.bindingPrefix + "a:x"
 
         XCTAssertEqual(summary(fetched(RecordType.playlist)), "small+identities")
-        XCTAssertEqual(summary(fetched(RecordType.playlist, pending: true)), "model")
+        XCTAssertEqual(summary(fetched(RecordType.playlist, pending: true)), "small+identities", "S7c: merged without the model")
         XCTAssertEqual(summary(fetched(RecordType.playlist, artwork)), "small")
         XCTAssertEqual(summary(fetched(RecordType.playlist, artwork, pending: true)), "small")
         XCTAssertEqual(summary(fetched(RecordType.playlist, motion)), "byID")
         XCTAssertEqual(summary(fetched(RecordType.playbackHistory)), "small+identities")
-        XCTAssertEqual(summary(fetched(RecordType.playbackHistory, pending: true)), "model")
+        XCTAssertEqual(summary(fetched(RecordType.playbackHistory, pending: true)), "small+identities", "S7c: merged without the model")
         XCTAssertEqual(summary(fetched(RecordType.musicSource)), "sources")
         XCTAssertEqual(summary(fetched("SomethingNew")), "model")
         XCTAssertEqual(summary(fetched(RecordType.cloudAccount)), "")

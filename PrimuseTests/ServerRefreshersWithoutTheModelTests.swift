@@ -395,6 +395,79 @@ final class ServerRefreshersWithoutTheModelTests: IncomingRowsTwinTestCase {
         assertSame("answered again")
     }
 
+    /// S7c:扫描末尾读回的服务端评分(歌曲与专辑)在歌曲模型不在内存里时从目录的一个完整、一致的版本里认「这个源上有哪几首」,
+    /// 不再要扫描末尾的 `.scan` 占用:三个库采纳的、记下基线的、绑上的都相同(本机移除了的那首两边都不认);目录答不了时没装模型的
+    /// 两个这一次不采纳(不当成「没有」,什么都不改),下一次走查照样采纳。
+    func testScanEndRatingDownloadWithoutTheModelLikeTheLoadedLibrary() async throws {
+        let rated = ["sd-1", "sd-2", "sd-3", "sd-gone"]
+        let extra = rated.enumerated().map { index, id in
+            Self.serverSong(id, album: "Downloads", artist: "Rater", track: index + 1)
+        }
+        let reviewDate = Date(timeIntervalSince1970: 1_710_000_000)
+        let storage = try await fixtureDirectory("sdl", songs: Self.fixture(prefix: "sdl") + extra) { library in
+            library.updateLibraryReview(for: .song("sd-1"), rating: 2, comment: "", updatedAt: reviewDate)
+            try library.removeSongsFromThisDevice([try XCTUnwrap(library.storedSong(id: "sd-gone"))])
+        }
+        let trio = try await launchTrio(storage, "sdl")
+        try await waitUntilSmallStateIsWritable(trio)
+        let source = MusicSource(id: Self.sourceA, name: "Navidrome", type: .navidrome, host: "downloads.invalid", username: "user")
+        var rigs: [RatingTrioRig] = []
+        for library in trio.all { rigs.append(try RatingTrioRig(library: library, source: source)) }
+        defer { rigs.forEach { $0.defaults.removePersistentDomain(forName: $0.suite) } }
+        let albumID = try XCTUnwrap(trio.loaded.visibleAlbums.first { $0.title == "Downloads" }?.id)
+        let songAlbums = Dictionary(uniqueKeysWithValues: rated.map { ($0, "server-album-downloads") })
+
+        // 采纳时的时钟取当下,三个库各不相同:比评分、评论、删没删、绑的条目、是不是从服务端来的。
+        func reviews(_ library: MusicLibrary) -> [String] {
+            library.allLibraryReviews.sorted { $0.subject.storageKey < $1.subject.storageKey }.map {
+                "\($0.subject.storageKey) rating=\($0.rating.map(String.init) ?? "-") comment=\($0.comment) deleted=\($0.isDeleted) "
+                    + "target=\($0.serverRatingTarget.map { "\($0.sourceID)/\($0.itemID)/\($0.isAlbum)" } ?? "-") server=\($0.ratingFromServer.map(String.init) ?? "-")"
+            }
+        }
+        func assertSame(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+            for (index, rig) in rigs.enumerated().dropFirst() {
+                XCTAssertEqual(reviews(rig.library), reviews(rigs[0].library),
+                               "\(name) [\(index)]: the same reviews and targets", file: file, line: line)
+                XCTAssertEqual(rig.server.requests, rigs[0].server.requests, "\(name) [\(index)]: no request", file: file, line: line)
+                XCTAssertEqual(rig.service.hasWorkToResume(sourceID: Self.sourceA),
+                               rigs[0].service.hasWorkToResume(sourceID: Self.sourceA), "\(name) [\(index)]", file: file, line: line)
+            }
+            assertOutsideTheModel(trio, name, file: file, line: line)
+        }
+
+        // 1. 别的客户端打了分:一首本机有评分(服务端不同)、一首没有、一首清掉,本机移除了的那首也有。
+        for rig in rigs {
+            await rig.service.serverRatingsObserved(source: source, ratings: ["sd-1": 5, "sd-2": 4, "sd-3": 0, "sd-gone": 3])
+            await rig.settle()
+        }
+        assertSame("song ratings observed")
+        XCTAssertNil(rigs[0].library.allLibraryReviews.first { $0.subject == .song("sd-gone") }, "the removed song is not adopted")
+
+        // 2. 专辑评分:这个源上的歌落在同一张服务端专辑里,本机专辑采纳它。
+        for rig in rigs {
+            await rig.service.serverAlbumRatingsObserved(source: source, ratedAlbums: ["server-album-downloads": 4], songAlbumIDs: songAlbums)
+            await rig.settle()
+        }
+        assertSame("album ratings observed")
+        XCTAssertEqual(rigs[0].library.libraryReview(for: .album(albumID))?.rating, 4, "the album rating is adopted")
+
+        // 3. 目录答不了:没装模型的两个这一次什么都不改;装着的那个照样采纳。之后答得了,三个一样。
+        MusicLibrary.serverSyncReadsCannotAnswerForTesting = true
+        let before = rigs.dropFirst().map { reviews($0.library) }
+        for rig in rigs {
+            await rig.service.serverRatingsObserved(source: source, ratings: ["sd-2": 1])
+            await rig.service.serverAlbumRatingsObserved(source: source, ratedAlbums: [:], songAlbumIDs: songAlbums)
+        }
+        XCTAssertEqual(rigs.dropFirst().map { reviews($0.library) }, before, "nothing adopted while the catalog cannot answer")
+        MusicLibrary.serverSyncReadsCannotAnswerForTesting = false
+        for rig in rigs.dropFirst() {
+            await rig.service.serverRatingsObserved(source: source, ratings: ["sd-2": 1])
+            await rig.service.serverAlbumRatingsObserved(source: source, ratedAlbums: [:], songAlbumIDs: songAlbums)
+            await rig.settle()
+        }
+        assertSame("observed again once the catalog answers")
+    }
+
     // MARK: - Leftovers
 
     /// 「曲库以外的新歌」:口味、风格候选与「库里已有的不推」从目录读的那一份与装着时读整份音乐数组的逐项相同
