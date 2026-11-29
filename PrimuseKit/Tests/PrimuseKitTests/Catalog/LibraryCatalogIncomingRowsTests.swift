@@ -69,4 +69,74 @@ struct LibraryCatalogIncomingRowsTests {
         #expect(seen.titles == (0..<10).map { "v\($0)" })
         #expect(try catalog.songIDSet(.source("src")) == Set((0..<11).map { "v\($0)" }).subtracting(["v3"]))
     }
+
+    @Test("Sibling candidates filter by confident track matches before enforcing the materialization cap")
+    func siblingCandidatesFilterBeforeCap() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        let coarseKey: (String) -> String = { title in
+            let head = title.prefix { !"([（【［".contains($0) }
+            return String(head.lowercased().filter { !$0.isWhitespace })
+        }
+        var rows: [Song] = []
+        for index in 0..<80 {
+            rows.append(Song(
+                id: String(format: "noise-%03d", index),
+                title: "Morning Light (Session \(index))",
+                artistName: "Artist \(index)",
+                duration: 210,
+                fileFormat: .flac,
+                filePath: "Noise/\(index).flac",
+                sourceID: "other"
+            ))
+        }
+        let removed = Song(
+            id: "removed-copy",
+            title: "Morning Light (Remastered)",
+            artistName: "Target Band",
+            duration: 210,
+            fileFormat: .mp3,
+            filePath: "Old/morning.mp3",
+            sourceID: "pruned"
+        )
+        let sibling1 = Song(
+            id: "kept-copy-1",
+            title: "Morning Light",
+            artistName: "Target Band",
+            duration: 211,
+            fileFormat: .flac,
+            filePath: "New/morning1.flac",
+            sourceID: "other"
+        )
+        let sibling2 = Song(
+            id: "kept-copy-2",
+            title: "Morning Light (Album Version)",
+            artistName: "Target Band",
+            duration: 209,
+            fileFormat: .aac,
+            filePath: "New/morning2.m4a",
+            sourceID: "other"
+        )
+        rows.append(contentsOf: [removed, sibling1, sibling2])
+        try catalog.apply(upserts: rows)
+
+        let subject = ExternalTrackMatchPolicy.Subject(
+            title: removed.title, artists: ExternalTrackMatchPolicy.artists(of: removed), duration: removed.duration
+        )
+        let read = try catalog.readingOneVersion { version in
+            (
+                coarseCapped: try version.songs(titleMatching: { coarseKey($0) == coarseKey(removed.title) }, limit: 10),
+                siblings: try version.siblingCandidates(
+                    for: [subject], coarseTitleKey: coarseKey, excludingIDs: [removed.id], limit: 10
+                ),
+                tightCap: try version.siblingCandidates(
+                    for: [subject], coarseTitleKey: coarseKey, excludingIDs: [removed.id], limit: 1
+                )
+            )
+        }.value
+        #expect(read.coarseCapped == nil, "coarse title hits alone exceed the cap")
+        let siblings = try #require(read.siblings)
+        #expect(siblings.map(\.song.id) == ["kept-copy-1", "kept-copy-2"])
+        #expect(read.tightCap == nil, "true confident hits above the cap still report incomplete")
+    }
 }

@@ -361,8 +361,10 @@ public struct IndexedSongSnapshot: Sendable {
 /// 按路径取光盘镜像的分轨、某目录下的歌。走查自己改过的行(`update`)盖在上面;「原」字头的问题
 /// 一直按扫描开始时的样子答。
 ///
-/// 现在由调用方交来的这个源的歌作答。给了 `shadow` 时,同样的问题再问一遍曲库目录
+/// 歌曲模型在内存里时由调用方交来的这个源的歌作答。给了 `shadow` 时,同样的问题再问一遍曲库目录
 /// (`ScanExistingSongsCatalogShadow`),答案不同的记进 `shadowReport`,不影响走查。
+/// 歌曲模型不在内存里时由曲库目录作答(`init(catalog:)`,S7f):「原」字头的问题与认不认得由目录一个版本里建的紧凑索引答,
+/// 整首歌按目录、按 id 现取;读不出来时 `prepareDirectory`、`compareTerminalDeletions` 抛出,走查按没走完收场。
 /// 只在一次走查里用(一个任务里按顺序调)。
 public final class ScanExistingSongs: @unchecked Sendable {
     // crash-pattern: allow library-array-property 一轮扫描里的局部值,与调用方传进来的这个源已有的歌共用同一份数组,扫描结束即放掉
@@ -371,6 +373,8 @@ public final class ScanExistingSongs: @unchecked Sendable {
     private let sourceID: String
     private var discTracksByPathCache: [String: [Song]]?
     private let shadow: ScanExistingSongsCatalogShadow?
+    /// 目录作答时的那一份;nil 时按 `songs` 答。走查改过的行照旧记在 `snapshot` 里(底是空的)。
+    public let catalog: ScanExistingSongsFromCatalog?
 
     /// - Parameters:
     ///   - songs: 这个源扫描开始时已有的歌(已做过旧根目录修正)。
@@ -385,29 +389,51 @@ public final class ScanExistingSongs: @unchecked Sendable {
         self.sourceID = sourceID
         snapshot = IndexedSongSnapshot(songs, matchingOriginalPathsForSourceID: matchesOriginalPaths ? sourceID : nil)
         self.shadow = shadow
+        catalog = nil
         shadow?.begin(matchesOriginalPaths: matchesOriginalPaths)
     }
 
-    /// 扫描开始时的歌(终态快照的底)。
+    /// 歌曲模型不在内存里:由曲库目录作答(按原路径认不认 id 已经定在 `catalog.start` 里)。
+    public init(catalog: ScanExistingSongsFromCatalog) {
+        songs = []
+        sourceID = catalog.sourceID
+        snapshot = IndexedSongSnapshot([])
+        shadow = nil
+        self.catalog = catalog
+    }
+
+    /// 扫描开始时的歌(终态快照的底);目录作答时没有这一份。
     public var startingSongs: [Song] { songs }
-    public var count: Int { songs.count }
+    public var count: Int { catalog?.start.count ?? songs.count }
 
     public subscript(_ id: String) -> Song? {
+        if let catalog { return snapshot[id] ?? catalog.startSong(id) }
         let song = snapshot[id]
         shadow?.compareSong(id, expected: song)
         return song
     }
 
     public func originalFilePath(forID id: String) -> String? {
+        if let catalog { return catalog.start.originalFilePath(forID: id) }
         let path = snapshot.originalFilePath(forID: id)
         shadow?.compareOriginalFilePath(id, expected: path)
         return path
     }
 
     public func songID(forOriginalPath path: String) -> String? {
+        if let catalog { return catalog.start.songID(forOriginalPath: path) }
         let id = snapshot.songID(forOriginalPath: path)
         shadow?.compareSongID(forOriginalPath: path, expected: id)
         return id
+    }
+
+    /// 扫描开始时每一首的路径(按开始时的先后),不取整首歌。
+    public func forEachStartPath(_ body: (String) throws -> Void) rethrows {
+        if let catalog {
+            for path in catalog.start.paths { try body(path) }
+        } else {
+            for song in songs { try body(song.filePath) }
+        }
     }
 
     /// 走查改过(或新加)了这一行。
@@ -418,6 +444,7 @@ public final class ScanExistingSongs: @unchecked Sendable {
 
     /// 扫描开始时这个路径上的光盘镜像分轨,按开始时的先后。
     public func discTracks(atPath path: String) -> [Song]? {
+        if let catalog { return catalog.discTracks(atPath: path) }
         if discTracksByPathCache == nil {
             discTracksByPathCache = Dictionary(
                 grouping: songs.lazy.filter { $0.sourceID == self.sourceID && $0.isDiscImageTrack }, by: \.filePath
@@ -430,6 +457,7 @@ public final class ScanExistingSongs: @unchecked Sendable {
 
     /// 扫描开始时在 `directory` 下(含各级子文件夹)、路径满足 `contains` 的歌的 id,按开始时的先后。
     public func songIDs(under directory: String, where contains: (String) -> Bool) -> [String] {
+        if let catalog { return catalog.songIDs(where: contains) }
         let result = songs.filter { contains($0.filePath) }.map(\.id)
         shadow?.compareSongIDs(under: directory, where: contains, expected: result)
         return result
@@ -437,15 +465,18 @@ public final class ScanExistingSongs: @unchecked Sendable {
 
     /// 走查完整走完(没有目录失败)时调:扫描开始时有、这一轮没遇到的歌就是要删的。给了影子时目录那边
     /// 按开始时的行减去遇到的再算一遍比对(按目录对比扫描时删除改由目录这样算)。
-    public func compareTerminalDeletions(encountered: Set<String>) {
+    /// 目录作答时这里先确认整轮的读都答上了(没答上就抛,走查按没走完收场)。
+    public func compareTerminalDeletions(encountered: Set<String>) throws {
+        try catalog?.checkFailure()
         guard let shadow else { return }
         shadow.compareTerminalDeletions(
             encountered: encountered, expected: Set(songs.lazy.map(\.id)).subtracting(encountered)
         )
     }
 
-    /// 走查进到这个目录了(目录那边可以先把这个目录的行取来)。
-    public func prepareDirectory(_ directory: String) {
+    /// 走查进到这个目录了(目录那边可以先把这个目录的行取来)。目录作答时取不来就抛(这个目录按失败处理)。
+    public func prepareDirectory(_ directory: String) throws {
+        try catalog?.prepareDirectory(directory)
         shadow?.prepareDirectory(directory)
     }
 

@@ -73,9 +73,9 @@ struct ScanExistingSongsTests {
         )
         let lookup = ScanExistingSongs(array, sourceID: Self.source, matchesOriginalPaths: true, shadow: shadow)
 
-        func askEverything() {
+        func askEverything() throws {
             for directory in Self.directories {
-                lookup.prepareDirectory(directory)
+                try lookup.prepareDirectory(directory)
                 _ = lookup.songIDs(under: directory) { $0.hasPrefix(directory + "/") }
             }
             for song in songs { _ = lookup[song.id] }
@@ -87,7 +87,7 @@ struct ScanExistingSongsTests {
                 _ = lookup.discTracks(atPath: path)
             }
         }
-        askEverything()
+        try askEverything()
         var report = try #require(lookup.shadowReport)
         #expect(report.mismatches == 0, "\(report.logLine)")
         #expect(report.failures == 0)
@@ -102,15 +102,15 @@ struct ScanExistingSongsTests {
                          filePath: sourceSongs[22].filePath, sourceID: Self.source)
         for song in [moved, edited, added] { lookup.update(song) }
         try catalog.apply(upserts: [moved, edited, added])
-        askEverything()
+        try askEverything()
         _ = lookup.songID(forOriginalPath: moved.filePath)
         _ = lookup[moved.id]
         _ = lookup[added.id]
         // 走查走完:遇到的是一部分开始时的歌加新加的那首,其余的要删;目录算出来的与数组的相同。
         var encountered = Set(array.filter { _ in Bool.random() }.map(\.id))
         encountered.insert(added.id)
-        lookup.compareTerminalDeletions(encountered: encountered)
-        lookup.compareTerminalDeletions(encountered: Set(array.map(\.id)))
+        try lookup.compareTerminalDeletions(encountered: encountered)
+        try lookup.compareTerminalDeletions(encountered: Set(array.map(\.id)))
         report = try #require(lookup.shadowReport)
         #expect(report.mismatches == 0, "\(report.logLine)")
         #expect(lookup.originalFilePath(forID: moved.id) == sourceSongs[20].filePath)
@@ -135,7 +135,7 @@ struct ScanExistingSongsTests {
         #expect(lookup.songID(forOriginalPath: "legacy.flac") == nil)
         #expect(lookup.originalFilePath(forID: "legacy") == "/Music/legacy.flac")
         #expect(lookup["legacy"] == repaired)
-        lookup.prepareDirectory("/Music")
+        try lookup.prepareDirectory("/Music")
         #expect(Set(lookup.songIDs(under: "/Music") { $0.hasPrefix("/Music/") }) == ["legacy", "other"])
         #expect(lookup.shadowReport?.mismatches == 0, "\(lookup.shadowReport?.logLine ?? "")")
     }

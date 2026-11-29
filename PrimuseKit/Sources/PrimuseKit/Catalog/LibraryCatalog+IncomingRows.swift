@@ -37,4 +37,49 @@ extension LibraryCatalogVersionRead {
         let byRowid = try LibraryCatalog.songsByRowid(rowids, in: db)
         return rowids.compactMap { rowid in byRowid[rowid].map { (rowid, $0) } }
     }
+
+    /// 被手动歌单引用的要删的歌的「另一份」候选(这个版本,库内顺序):先按 `coarseTitleKey` 粗筛标题一列(含 NUL 替换字符保护),
+    /// 再按 512 行分块解出整首歌,只留不在 `excludingIDs` 里、且与 `referenced` 某一条够得上 `ExternalTrackMatchPolicy`
+    /// `confident` 的行。粗标题相同的歌可以有几万首(带括号副标题的同名曲目),真正够得上自动替代的只有几首;不命中的行不会被
+    /// `PlaylistEntryMatcher` 放进 `confident`,去掉它们结果与整库筛完全一样。命中超过 `limit` 时为 nil。
+    public func siblingCandidates(
+        for referenced: [ExternalTrackMatchPolicy.Subject],
+        coarseTitleKey: (String) -> String,
+        excludingIDs: Set<String> = [],
+        in scope: LibrarySongScope = .everything,
+        limit: Int = LibraryScale.maxMaterializedRows
+    ) throws -> [(rowid: Int32, song: Song)]? {
+        func mayHoldReplacedNUL(_ text: String) -> Bool {
+            text.utf8.contains(0xEF) && text.unicodeScalars.contains("\u{FFFD}")
+        }
+        let coarseKeys = Set(referenced.map { coarseTitleKey($0.title) }.filter { !$0.isEmpty })
+        let keysByCore = Dictionary(grouping: referenced.map { ExternalTrackMatchPolicy.Key($0) }.filter(\.isMatchable), by: \.coreTitle)
+        guard !coarseKeys.isEmpty, !keysByCore.isEmpty else { return [] }
+        let (whereSQL, arguments) = try scope.whereClause(in: db)
+        var titleRowids: [Int32] = []
+        let titles = try Row.fetchCursor(
+            db, sql: "SELECT s.rowid, s.title FROM song s WHERE \(whereSQL) ORDER BY s.rowid", arguments: arguments
+        )
+        while let row = try titles.next() {
+            let title: String = row[1]
+            guard mayHoldReplacedNUL(title) || coarseKeys.contains(coarseTitleKey(title)) else { continue }
+            titleRowids.append(try LibraryCatalog.rowid32(row[0]))
+        }
+        var candidates: [(rowid: Int32, song: Song)] = []
+        for chunk in LibraryCatalog.chunks(of: titleRowids, size: 512) {
+            let byRowid = try LibraryCatalog.songsByRowid(Array(chunk), in: db)
+            for rowid in chunk {
+                guard let song = byRowid[rowid], !excludingIDs.contains(song.id),
+                      coarseKeys.contains(coarseTitleKey(song.title)) else { continue }
+                let key = ExternalTrackMatchPolicy.Key(.init(
+                    title: song.title, artists: ExternalTrackMatchPolicy.artists(of: song), duration: song.duration
+                ))
+                guard key.isMatchable, let asked = keysByCore[key.coreTitle],
+                      asked.contains(where: { ExternalTrackMatchPolicy.verdict($0, key) == .confident }) else { continue }
+                guard candidates.count < limit else { return nil }
+                candidates.append((rowid, song))
+            }
+        }
+        return candidates
+    }
 }

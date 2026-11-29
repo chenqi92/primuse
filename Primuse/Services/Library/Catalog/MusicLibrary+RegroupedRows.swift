@@ -69,7 +69,8 @@ extension MusicLibrary {
     static var regroupInFlightBoundForTesting: Int?
     #endif
 
-    /// `replaceSongsPreparedOffMain` 在模型不在内存里时:分组输入变了、而路上的写多过上限时先等目录跟上 —— 五秒一段地等,
+    /// `replaceSongsPreparedOffMain` 在模型不在内存里时:分组输入变了、而路上还有写时先等目录跟上(S7f:原来只在多过上限时等;
+    /// 扫描的提交刚写下的新行还没进目录时,要读的标题、源的目录权威读不全,这一批只能排队等模型 —— 补读紧跟着扫描时常见)—— 五秒一段地等,
     /// 只要半分钟之内目录确认过一些(路上的条数在减少)就接着等,最多五分钟(目录一次跟写几百行、或者让路给整库的活时,
     /// 好几秒不确认是常事,规模探针量到过);补读是后台的活,等目录比把模型装回来便宜。等的
     /// 这会儿落下的封面 / 歌词 / MV 引用比调用方手里的新,叠回来(同模型在内存里时离主线程准备途中的做法),再按 id 落地;
@@ -78,7 +79,7 @@ extension MusicLibrary {
         _ incoming: [Song], maintenance: LibraryMaintenanceDisposition, lookup: LibraryCatalogSongLookup
     ) async {
         var songs = incoming
-        if lookup.pendingWrites.pendingCount > Self.regroupInFlightBound,
+        if lookup.pendingWrites.pendingCount > 0,
            let before = try? lookup.songs(ids: songs.map(\.id)),
            zip(songs, before).contains(where: { song, stored in
                stored.map { !Self.sharesGroupingInputs($0, song) || Self.changesInferenceInputs($0, song) } ?? false
@@ -87,7 +88,7 @@ extension MusicLibrary {
             let deadline = ContinuousClock.now + .seconds(300)
             var inFlight = writes.pendingCount
             var lastProgress = ContinuousClock.now
-            while inFlight > Self.regroupInFlightBound, ContinuousClock.now < deadline, rowWritesWithoutTheModel != nil {
+            while inFlight > 0, ContinuousClock.now < deadline, rowWritesWithoutTheModel != nil {
                 if await writes.waitUntilAcknowledged(through: writes.lastSequence, timeout: .seconds(5)) { break }
                 let now = writes.pendingCount
                 if now < inFlight {

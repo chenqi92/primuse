@@ -3481,7 +3481,7 @@ final class MusicLibrary {
     private(set) var generatedChaptersRevision = 0
     @ObservationIgnored private var didMigrateLegacyArtistIdentities = false
     @ObservationIgnored
-    private var automaticArtistArtworkCatalogsBySource: [String: SourceArtistArtworkCatalog] = [:]
+    private(set) var automaticArtistArtworkCatalogsBySource: [String: SourceArtistArtworkCatalog] = [:]
     @ObservationIgnored private(set) var automaticArtistArtworkCatalogRevision: UInt64 = 0
     /// Lightweight invalidation token for album, artist, and playlist artwork surfaces.
     /// It is intentionally separate from song and playlist collection
@@ -5573,7 +5573,7 @@ extension MusicLibrary {
         return LibraryStartupSongPages(reader: reader, firstPage: songs)
     }
 
-    private func waitForSourceRemoval() async {
+    func waitForSourceRemoval() async {
         while sourceRemovalInProgress {
             await withCheckedContinuation { sourceRemovalWaiters.append($0) }
         }
@@ -18705,7 +18705,7 @@ extension MusicLibrary {
     }
     #endif
 
-    private func flushIncrementalSongStore() async -> Bool {
+    func flushIncrementalSongStore() async -> Bool {
         pendingSongPersistenceBatch?.seal()
         let pendingSucceeded: Bool
         if let songStoreWriteTask { pendingSucceeded = await songStoreWriteTask.value != nil }

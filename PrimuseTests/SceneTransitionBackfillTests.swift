@@ -32,6 +32,7 @@ final class SceneTransitionBackfillTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(songModelHolds(of: library), [], "nothing asked for the song model")
         XCTAssertFalse(library.songModelHoldReasons.contains(.backfill))
         XCTAssertFalse(library.isReady, "the model stays out")
-        XCTAssertFalse(backfill.isRunning, "no worker without the model")
+        // S7f:目录答得了时工作线程不靠模型照常跑(以前这时不起);要紧的是不占、不装。
+        XCTAssertFalse(library.songModelHoldReasons.contains(.backfill), "the worker takes no hold")
     }
 }

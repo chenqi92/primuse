@@ -14,8 +14,8 @@ actor ConnectorScanner {
     /// the whole walk. Time-based ticks keep a slow remote scan visibly alive.
     private static let progressHeartbeatInterval: TimeInterval = 1
 
-    private let connector: any MusicSourceConnector
-    private let sourceID: String
+    let connector: any MusicSourceConnector
+    let sourceID: String
     private let metadataService = MetadataService()
     private var completedSyncIndex = SourceSyncIndex()
     private var completedReconciliation: SourceSyncReconciliation?
@@ -530,6 +530,8 @@ actor ConnectorScanner {
         identityMissingStableKeys: [String: Int] = [:],
         scanEpoch: Int64 = 0,
         existingLookupShadow: ScanExistingSongsCatalogShadow? = nil,
+        // 歌曲模型不在内存里时「开始时已有的歌」由曲库目录作答(这时 `existingSongs` 只有续扫带回来的行也不用,见 `walkStart`)。
+        existingCatalog: ScanExistingSongsFromCatalog? = nil,
         // 文件走查要不要照旧在开头和最后各交一份整源快照。ScanService 提交文件源只用
         // 「遇到的 id + 改过的行」,传 false;要拿快照对一遍新提交(影子校验)或源类型按服务器目录
         // 提交时才要。服务器目录的扫描(`SongScanningConnector`)不看它,照旧交快照。
@@ -552,13 +554,14 @@ actor ConnectorScanner {
                     plog("🔍 ConnectorScanner.scan source=\(sourceID) dirs=\(directories)")
                     try await connector.connect()
                     plog("🔍 ConnectorScanner.scan connected")
-                    var pendingRootRepairs: Set<String> = []
-                    let existingSongs = SourceFileMovePlan.repairingLegacyRootMoves(
-                        in: existingSongs, root: try await connector.fileMutationRootPath()
-                    ) {
-                        pendingRootRepairs.insert($0.id)
-                        existingLookupShadow?.overrideStartState($0)
-                    }
+                    // 「这个源扫描开始时已有的歌」(旧根目录修正过)都经 `existingByID` 问;给了影子时同样的问题再问一遍曲库目录比对。
+                    // 累积表与已有的歌共用开头那一份,改过的行另记(`ScanSongAccumulator`):原来第一次改一行就写时复制出整个源的
+                    // 歌曲数组,整场扫描两份并存。歌曲模型不在内存里时两样都由曲库目录作答(`walkStart`)。
+                    let start = try await walkStart(existingSongs, catalog: existingCatalog, shadow: existingLookupShadow)
+                    var pendingRootRepairs = start.pendingRootRepairs
+                    let existingSongs = start.songs
+                    var allSongs = start.accumulator
+                    let existingByID = start.existing
                     // Remove redundant child directories when a parent is already selected
                     let dirs = SynologyScanner.deduplicateDirectories(directories)
                     let selectedRoots = Set(dirs)
@@ -569,17 +572,7 @@ actor ConnectorScanner {
                     // avoids walking every directory twice (saved ~50% list-API time
                     // on large cloud trees).
                     let totalCount = 0
-                    // 累积表与已有的歌共用同一份数组,改过的行另记(`ScanSongAccumulator`):
-                    // 原来第一次改一行就写时复制出整个源的歌曲数组,整场扫描两份并存。
-                    var allSongs = ScanSongAccumulator(existingSongs)
-                    // 「这个源扫描开始时已有的歌」都经它问;给了影子时同样的问题再问一遍曲库目录比对。
-                    let existingByID = ScanExistingSongs(
-                        existingSongs,
-                        sourceID: sourceID,
-                        matchesOriginalPaths: !(connector is any SongScanningConnector),
-                        shadow: existingLookupShadow
-                    )
-                    let initialCount = max(existingSongs.count, startingCount)
+                    let initialCount = max(existingByID.count, startingCount)
                     var scannedCount = totalCount > 0 ? min(initialCount, totalCount) : initialCount
                     var addedCount = 0
                     var mutationCount = 0
@@ -610,7 +603,7 @@ actor ConnectorScanner {
                                 try observed.insert(parentLink: (parent: parent, child: entry.path))
                             }
                         }
-                        for song in existingSongs { try observed.insert(path: song.filePath) }
+                        try existingByID.forEachStartPath { try observed.insert(path: $0) }
                         observedChildren = observed
                     } else {
                         observedChildren = nil
@@ -646,7 +639,7 @@ actor ConnectorScanner {
                         : [:]
 
                     let carriesSnapshot = fileWalkCarriesSnapshot || (connector is any SongScanningConnector)
-                    if !existingSongs.isEmpty {
+                    if existingByID.count > 0 {
                         continuation.yield(
                             ScanUpdate(
                                 scannedCount: scannedCount,
@@ -803,7 +796,7 @@ actor ConnectorScanner {
                         }
 
                         if !hadDirectoryFailure {
-                            existingByID.compareTerminalDeletions(encountered: encounteredSongIDs)
+                            try existingByID.compareTerminalDeletions(encountered: encounteredSongIDs)
                             allSongs.removeAll { encounteredSongIDs.contains($0.id) == false }
                             scannedCount = allSongs.count
                         }
@@ -937,7 +930,7 @@ actor ConnectorScanner {
 
                             do {
                                 let siblings = try result.listing.get()
-                                existingByID.prepareDirectory(directory)
+                                try existingByID.prepareDirectory(directory)
                                 let sidecarIndex = await directoryIndex(siblings, of: directory)
                                 for directoryItem in siblings where directoryItem.isDirectory {
                                     try validateStableIdentity(
@@ -1390,7 +1383,7 @@ actor ConnectorScanner {
 
                     if !hadDirectoryFailure {
                         let encounteredSongIDs = walk.songIDSet()
-                        existingByID.compareTerminalDeletions(encountered: encounteredSongIDs)
+                        try existingByID.compareTerminalDeletions(encountered: encounteredSongIDs)
                         // 旧根目录修正过、这一轮遇到了却没有别的改动可记的行(读不出的 STRM、原样留下的
                         // 光盘分轨、缺失子目录下保住的行):原来只随终态快照入库,现在补记成改过的行。
                         for songID in pendingRootRepairs.sorted() where encounteredSongIDs.contains(songID) {
@@ -1401,12 +1394,8 @@ actor ConnectorScanner {
                             allSongs.removeAll { encounteredSongIDs.contains($0.id) == false }
                             scannedCount = allSongs.count
                         } else {
-                            // 不交快照时只数一遍留下的行,不为了一个数拼出整份歌曲表。
-                            var keptCount = 0
-                            for position in allSongs.indices where encounteredSongIDs.contains(allSongs[position].id) {
-                                keptCount += 1
-                            }
-                            scannedCount = keptCount
+                            // 不交快照时只按 id 数一遍留下的行,不为了一个数拼出整份歌曲表(目录作答时也不取整首歌)。
+                            scannedCount = allSongs.countIDs(in: encounteredSongIDs)
                         }
                     }
 
@@ -2122,7 +2111,7 @@ actor ConnectorScanner {
             genre: nil,
             year: nil,
             lastModified: item.modifiedDate,
-            dateAdded: Date(),
+            dateAdded: Self.dateAddedForNewRow(),
             coverArtFileName: item.sidecarHints?.coverPath,
             lyricsFileName: item.sidecarHints?.lyricsPath,
             mvPath: item.sidecarHints?.mvPath,
@@ -2283,7 +2272,7 @@ actor ConnectorScanner {
             genre: metadata.genre,
             year: metadata.year,
             lastModified: item.modifiedDate,
-            dateAdded: Date(),
+            dateAdded: Self.dateAddedForNewRow(),
             coverArtFileName: coverRef,
             lyricsFileName: lyricsRef,
             mvPath: mvRef,

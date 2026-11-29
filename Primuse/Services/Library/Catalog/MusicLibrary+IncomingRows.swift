@@ -129,15 +129,19 @@ extension MusicLibrary {
     /// 另一份的候选(标题粗筛,不在主线程上扫标题)。读完回到主线程核对:曲库、目录与连续段都没变才给;途中有别处的写
     /// 落下来就等它确认后从头再读,最多三次。
     ///
-    /// nil:此刻不这样做(模型在内存里、小状态落不了盘、目录答不了、写等不到确认、要删的行或候选多过物化上限、一直在变)——
-    /// 调用方照旧 `addSongs`(放掉时它排队等模型)。
+    /// nil:此刻不这样做(模型在内存里、小状态落不了盘、目录答不了、写等不到确认、要删的行多过 `removalLimit`、候选多过物化
+    /// 上限、一直在变)—— 调用方照旧 `addSongs`(放掉时它排队等模型)。
+    /// `authoritativeIncomingIDs`:同 `addSongs` 的那个参数(扫描收尾按这一轮遇到的歌剪枝,交来的行只是没提交过的改动);
+    /// `removalLimit`:要删的行至多物化这么多(扫描收尾放宽,见 `MusicLibrary+ScanCommit`)。
     func prepareIncomingSongsWithoutTheModel(
         _ prepared: PreparedIncomingSongs,
         affectedSourceIDs: Set<String>,
         notifyRemovals: Bool,
         pruneMissingSongs: Bool,
+        authoritativeIncomingIDs: Set<String>? = nil,
         mergeServerCatalogRows: Bool,
-        indexMaintenance: LibraryMaintenanceDisposition
+        indexMaintenance: LibraryMaintenanceDisposition,
+        removalLimit: Int = LibraryScale.maxMaterializedRows
     ) async -> IncomingSongsPreparation? {
         guard readiness == .preparing, !songModelAnswersFromMemory else { return nil }
         let started = ContinuousClock.now
@@ -148,7 +152,7 @@ extension MusicLibrary {
                 && prepared.automaticArtworkCatalogRevision == automaticArtistArtworkCatalogRevision
             let batch = IncomingSongBatch(
                 rows: derivationIsCurrent ? prepared.derived : prepared.original, affectedSourceIDs: affectedSourceIDs,
-                notifyRemovals: notifyRemovals, pruneMissingSongs: pruneMissingSongs, authoritativeIncomingIDs: nil,
+                notifyRemovals: notifyRemovals, pruneMissingSongs: pruneMissingSongs, authoritativeIncomingIDs: authoritativeIncomingIDs,
                 mergeServerCatalogRows: mergeServerCatalogRows, indexMaintenance: indexMaintenance,
                 derivedFieldsArePrepared: derivationIsCurrent
             )
@@ -168,7 +172,9 @@ extension MusicLibrary {
             let members = manualPlaylistMemberIDs()
             let catalog = lookup.catalog
             let read = await Task.detached(priority: .utility) {
-                try? IncomingRowsBase(oneVersionOf: catalog, ids: ids, pruning: pruned, keeping: kept, members: members)
+                try? IncomingRowsBase(
+                    oneVersionOf: catalog, ids: ids, pruning: pruned, keeping: kept, members: members, removalLimit: removalLimit
+                )
             }.value
             #if DEBUG
             if let pause = Self.incomingRowsReadDidFinishForTesting { await pause() }
@@ -651,11 +657,12 @@ extension MusicLibrary.IncomingRowsBase {
         }
     }
 
-    /// 要剪枝的一批:路上的写都确认之后,在目录的一个版本里读 —— 交来的 id 存着的行(带行号)、`pruning` 这几个源的全部 id
-    /// 减去 `kept` 就是要删的(读出行,库内顺序),要删的歌在 `members`(手动歌单成员)里时,按它们标题的粗键读另一份的候选。
-    /// 要删的或候选多过物化上限时抛 `unavailable`(答不全就不剪)。在主线程外调。
+    /// 要剪枝的一批:路上的写都确认之后,在目录的一个版本里读 —— 交来的 id 存着的行(带行号)、`pruning` 这几个源里不在
+    /// `kept` 中的就是要删的(按 id 一列流式算,只留要删的;读出行按物化上限分块,库内顺序),要删的歌在 `members`(手动歌单
+    /// 成员)里时,按它们标题的粗键读另一份的候选。要删的多过 `removalLimit`、候选多过物化上限时抛 `unavailable`
+    /// (答不全就不剪)。在主线程外调。
     init(oneVersionOf catalog: LibraryCatalog, ids: [String], pruning sourceIDs: Set<String>, keeping kept: Set<String>,
-         members: Set<String>) throws {
+         members: Set<String>, removalLimit: Int = LibraryScale.maxMaterializedRows) throws {
         let read = try catalog.readingOneVersion { version -> MusicLibrary.IncomingRowsBase in
             var base = MusicLibrary.IncomingRowsBase()
             let batchSize = LibraryScale.maxMaterializedRows / 2
@@ -671,10 +678,20 @@ extension MusicLibrary.IncomingRowsBase {
             guard !sourceIDs.isEmpty else { return base }
             var removedIDs: [String] = []
             for sourceID in sourceIDs.sorted() {
-                for id in try version.songIDSet(.source(sourceID)) where !kept.contains(id) { removedIDs.append(id) }
+                guard let ids = try version.songIDs(.source(sourceID), notIn: kept, limit: removalLimit - removedIDs.count) else {
+                    throw LibraryCatalogReaderError.unavailable
+                }
+                removedIDs += ids
             }
-            guard removedIDs.count <= LibraryScale.maxMaterializedRows else { throw LibraryCatalogReaderError.unavailable }
-            base.removed = try version.songsInLibraryOrder(ids: removedIDs).map(\.song)
+            var removed: [(rowid: Int32, song: Song)] = []
+            removed.reserveCapacity(removedIDs.count)
+            var chunkStart = 0
+            while chunkStart < removedIDs.count {
+                let end = min(removedIDs.count, chunkStart + LibraryScale.maxMaterializedRows)
+                removed += try version.songsInLibraryOrder(ids: Array(removedIDs[chunkStart..<end]))
+                chunkStart = end
+            }
+            base.removed = removed.sorted { $0.rowid < $1.rowid }.map(\.song)
             let referenced = base.removed.filter { members.contains($0.id) }
             guard !referenced.isEmpty else { return base }
             let keys = Set(referenced.map { MusicLibrary.coarseTitleKey($0.title) }.filter { !$0.isEmpty })
@@ -683,7 +700,10 @@ extension MusicLibrary.IncomingRowsBase {
                 base.siblingCandidates = []
                 return base
             }
-            guard let candidates = try version.songs(titleMatching: { keys.contains(MusicLibrary.coarseTitleKey($0)) }) else {
+            let subjects = referenced.map { PlaylistEntryMatcher.subject(of: $0) }
+            guard let candidates = try version.siblingCandidates(
+                for: subjects, coarseTitleKey: MusicLibrary.coarseTitleKey, excludingIDs: Set(removedIDs)
+            ) else {
                 throw LibraryCatalogReaderError.unavailable
             }
             base.siblingCandidates = candidates

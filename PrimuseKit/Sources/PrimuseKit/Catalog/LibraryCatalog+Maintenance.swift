@@ -401,12 +401,14 @@ extension LibraryCatalog {
 
     /// 按库内顺序流式遍历一个范围的整首歌,连同它的记账行(没有行的是 `empty`),每批
     /// `LibraryScale.importBatchSize` 首,内存只占一批。目录追上内存模型之后,补读的计数与选批可以直接走这里。
+    /// `afterRowid`:从这个行号之后开始(补读选批接着上一批往下选,S7f)。
     public func forEachSongMaintenance(
         _ scope: LibrarySongScope,
+        afterRowid: Int32 = 0,
         _ body: (_ rowid: Int32, _ song: Song, _ maintenance: LibraryCatalogMaintenanceRow) throws -> Bool
     ) throws {
         let first = LibraryCatalogSongCodec.Column.extra + 1
-        var lastRowid: Int64 = 0
+        var lastRowid = Int64(afterRowid)
         while true {
             var batch: [(Int32, Song, LibraryCatalogMaintenanceRow)] = []
             try pool.read { db in
