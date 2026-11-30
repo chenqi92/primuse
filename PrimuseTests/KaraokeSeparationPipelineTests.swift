@@ -158,6 +158,19 @@ final class KaraokeSeparationPipelineTests: XCTestCase {
         XCTAssertTrue(result.right.allSatisfy(\.isFinite))
     }
 
+    func testModelAudioReaderTreatsAudioFileEOFAsEndOfStream() throws {
+        let source = try fixture(rate: 44_100, frames: 10_000)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let file = try AVAudioFile(forReading: source)
+        let reader = try KaraokeModelAudioReader(file: file, remaining: 15_000)
+        var totalFrames = 0
+        while let chunk = try reader.read(frames: 4_096) {
+            totalFrames += Int(chunk.frameLength)
+        }
+        XCTAssertEqual(totalFrames, 10_000)
+        XCTAssertNil(try reader.read(frames: 4_096))
+    }
+
     private func fixture(rate: Double, frames: Int) throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("karaoke-fixture-\(UUID()).caf")
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2))
@@ -243,6 +256,114 @@ final class KaraokeRecordingTests: XCTestCase {
             let retained = try AVAudioFile(forReading: source)
             XCTAssertEqual(retained.length, 8_192)
         }
+    }
+
+    func testLocalCaptureChainPreservesInputSampleRateAcrossMonitorNode() throws {
+        for (rate, channels) in [(48_000.0, AVAudioChannelCount(1)), (48_000.0, 2), (96_000.0, 1)] {
+            let engine = AVAudioEngine()
+            let source = AVAudioPlayerNode()
+            let reverb = AVAudioUnitReverb()
+            reverb.loadFactoryPreset(.mediumHall)
+            let monitor = AVAudioMixerNode()
+            engine.attach(source)
+            engine.attach(reverb)
+            engine.attach(monitor)
+            let inputFormat = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: channels))
+            try KaraokeMicrophone.connectLocalCaptureChain(
+                input: source,
+                reverb: reverb,
+                monitor: monitor,
+                inputFormat: inputFormat,
+                in: engine
+            )
+            XCTAssertEqual(reverb.outputFormat(forBus: 0).sampleRate, rate)
+            XCTAssertEqual(monitor.outputFormat(forBus: 0).sampleRate, rate)
+            XCTAssertEqual(engine.mainMixerNode.inputFormat(forBus: 0).sampleRate, rate)
+        }
+    }
+
+    #if os(iOS)
+    func testLiveInputCaptureChainDeliversRingAndRecordingTapAtHardwareRate() async throws {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(
+            .playAndRecord,
+            mode: .default,
+            policy: .default,
+            options: [.defaultToSpeaker, .allowBluetoothA2DP, .allowAirPlay]
+        )
+        try session.setActive(true)
+        defer { try? session.setActive(false) }
+
+        let engine = AVAudioEngine()
+        let input = engine.inputNode
+        let inputFormat = input.outputFormat(forBus: 0)
+        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+            throw XCTSkip("No simulator audio input route available")
+        }
+        let reverb = AVAudioUnitReverb()
+        reverb.loadFactoryPreset(.mediumHall)
+        let monitor = AVAudioMixerNode()
+        engine.attach(reverb)
+        engine.attach(monitor)
+        try KaraokeMicrophone.connectLocalCaptureChain(
+            input: input,
+            reverb: reverb,
+            monitor: monitor,
+            inputFormat: inputFormat,
+            in: engine
+        )
+        monitor.outputVolume = 0
+        engine.mainMixerNode.outputVolume = 0
+
+        let ring = KaraokeSampleRing(capacity: 1 << 16)
+        try KaraokeTap.installRing(on: input, format: inputFormat, ring: ring)
+        engine.prepare()
+        try engine.start()
+        defer {
+            _ = PrimuseRemoveNodeTap(reverb, 0)
+            _ = PrimuseRemoveNodeTap(input, 0)
+            engine.stop()
+        }
+
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let voiceURL = directory.appendingPathComponent("voice.caf")
+        let reverbFormat = reverb.outputFormat(forBus: 0)
+        XCTAssertEqual(reverbFormat.sampleRate, inputFormat.sampleRate)
+        XCTAssertEqual(monitor.outputFormat(forBus: 0).sampleRate, inputFormat.sampleRate)
+
+        let writer = try KaraokeTakeWriter(url: voiceURL, format: reverbFormat)
+        try KaraokeTap.installWriter(on: reverb, format: reverbFormat, writer: writer)
+        try await Task.sleep(for: .milliseconds(600))
+        _ = PrimuseRemoveNodeTap(reverb, 0)
+
+        let firstHost = writer.finish()
+        XCTAssertGreaterThan(ring.totalWritten, 0)
+        XCTAssertNotNil(firstHost)
+        let voiceFile = try AVAudioFile(forReading: voiceURL)
+        XCTAssertGreaterThan(voiceFile.length, 0)
+    }
+    #endif
+
+    func testTakeWriterUsesFallbackHostTimeAndRejectsEmptyTake() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+
+        let emptyWriter = try KaraokeTakeWriter(url: directory.appendingPathComponent("empty.caf"), format: format)
+        let emptyBuffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 64))
+        emptyBuffer.frameLength = 0
+        emptyWriter.append(emptyBuffer, at: AVAudioTime(sampleTime: 0, atRate: 48_000))
+        XCTAssertNil(emptyWriter.finish())
+
+        let url = directory.appendingPathComponent("fallback-host.caf")
+        let writer = try KaraokeTakeWriter(url: url, format: format)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 256))
+        buffer.frameLength = 256
+        writer.append(buffer, at: AVAudioTime(sampleTime: 0, atRate: 48_000))
+        XCTAssertNotNil(writer.finish())
+        let written = try AVAudioFile(forReading: url)
+        XCTAssertEqual(written.length, 256)
     }
 
     private func verifyMix(rate: Double, channels: AVAudioChannelCount, frames: Int) async throws {
