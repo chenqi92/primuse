@@ -85,7 +85,7 @@ struct AlbumMetadataView: View {
             }
         }
         .environment(\.macSheetDismiss, dismiss)
-        .frame(minWidth: 600, idealWidth: 680, minHeight: 560, idealHeight: 680)
+        .frame(minWidth: 680, idealWidth: 820, minHeight: 600, idealHeight: 740)
         #else
         NavigationStack {
             Group {
@@ -194,7 +194,7 @@ private struct AlbumMetadataSearchView: View {
             TextField("", text: $artist, prompt: Text("tag_editor_artist"))
                 .labelsHidden()
                 .macSheetField()
-                .frame(maxWidth: 200)
+                .frame(maxWidth: 260)
                 .onSubmit { search() }
             Button {
                 search()

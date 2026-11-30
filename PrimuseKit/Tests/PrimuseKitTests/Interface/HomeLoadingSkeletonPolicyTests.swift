@@ -60,7 +60,7 @@ struct HomeLoadingSkeletonPolicyTests {
         let order = MacHomeSectionLayout.decodeOrder("")
         let picked = HomeLoadingSkeletonPolicy.sections(
             in: order,
-            isShown: { $0 != .overview },
+            isShown: { $0 != .continueSpaces && $0 != .overview },
             estimatedHeight: { _ in 300 },
             spacing: 24,
             availableHeight: 700

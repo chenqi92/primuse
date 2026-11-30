@@ -1114,3 +1114,10 @@
 "error.fnConnectGateway.twoFactorSetupRequired" = "この NAS では先に Web ポータルで 2 段階認証を設定する必要があります。";
 "error.fnConnectGateway.invalidTwoFactorCode" = "確認コードが無効または期限切れです。もう一度お試しください。";
 "error.fnConnectGateway.entryTokenUnavailable" = "FN Connect ゲートウェイからサービスアクセストークンを取得できませんでした。";
+
+/* Favorites widget */
+"ext.widget.pinned.displayName" = "お気に入り";
+"ext.widget.pinned.description" = "ライブラリのお気に入りをホーム画面に置けます。タップで開きます。";
+"ext.widget.pinned.empty.title" = "お気に入りはまだありません";
+"ext.widget.pinned.empty.short" = "ライブラリでアルバム、アーティスト、プレイリストをお気に入りにすると表示されます";
+"ext.widget.pinned.demo.liked" = "お気に入りの曲";

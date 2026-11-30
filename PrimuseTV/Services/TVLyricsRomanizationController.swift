@@ -98,7 +98,8 @@ extension TVLyricLine {
             generated: generated[id],
             mode: mode
         )
-        let companion = decision.companion ?? ""
+        let rawCompanion = decision.companion ?? ""
+        let companion = rawCompanion == text.trimmingCharacters(in: .whitespacesAndNewlines) ? "" : rawCompanion
         let replacement = decision.replacementText
         let authoredCues = romanization.trimmingCharacters(in: .whitespacesAndNewlines) == replacement ? romanizationSyllables : []
         let displayedBackground = background.map { $0.romanizedForDisplay(generated: generated, mode: mode) }

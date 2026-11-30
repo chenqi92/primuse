@@ -174,7 +174,7 @@ public enum OpenSubsonicLyricsConverter {
                     timestamp: onset ?? 0, text: value, isSynchronized: onset != nil, syllables: syllables,
                     endTimestamp: end.map { Double($0) / 1000 } ?? syllables?.last?.end,
                     voice: voice,
-                    isBackingVocal: agent?.role == "bg"
+                    isBackingVocal: agent?.role.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "bg"
                 )
                 result.append(Row(parentIndex: index, agent: agent, line: LyricTextEntityPolicy.decoded(line)))
             }
@@ -235,7 +235,9 @@ public enum OpenSubsonicLyricsConverter {
             }
             var lines = vocals.map(\.line)
             if !backing.isEmpty {
-                let lead = vocals.firstIndex { $0.agent?.role == "main" } ?? 0
+                let lead = vocals.firstIndex {
+                    $0.agent?.role.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "main"
+                } ?? 0
                 lines[lead].background = backing
             }
             document += lines

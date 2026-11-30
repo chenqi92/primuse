@@ -1505,7 +1505,8 @@ public enum LyricCompanionTextPolicy {
     /// 最后是翻译任务或首选自带译文。保留与正文匹配的逐字时间轴，供界面与原文同步逐字播放。
     public static func items(for line: LyricLine, translatedText: String?) -> [LyricCompanionItem] {
         var companions: [LyricCompanionItem] = []
-        if let romanization = normalized(line.romanization) {
+        if let romanization = normalized(line.romanization),
+           romanization != normalized(line.text) {
             companions.append(LyricCompanionItem(
                 kind: .romanization,
                 text: romanization,
@@ -2809,27 +2810,23 @@ public enum LyricTranslationGroupingPolicy {
         let rawNormalized = raw
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "_", with: "-")
-        let rawParts = rawNormalized.split(separator: "-").map(String.init)
-        if rawParts.first?.lowercased() == "zh" {
-            let lower = rawNormalized.lowercased()
-            if lower.contains("hant") || lower.contains("-tw")
-                || lower.contains("-hk") || lower.contains("-mo") {
-                return "zh-Hant"
-            }
-            if lower.contains("hans") || lower.contains("-cn")
-                || lower.contains("-sg") {
-                return "zh-Hans"
-            }
-        }
-
         let normalized = LyricLanguageCodePolicy.canonicalIdentifier(raw) ?? rawNormalized
         let parts = normalized.split(separator: "-").map(String.init)
         guard let primary = parts.first?.lowercased(), !primary.isEmpty else {
             return normalized.lowercased()
         }
 
+        let explicitScript = parts.dropFirst().first {
+            $0.count == 4 && $0.unicodeScalars.allSatisfy(CharacterSet.letters.contains)
+        }
         if primary == "zh" {
-            let lower = normalized.lowercased()
+            if let explicitScript {
+                let scriptLower = explicitScript.lowercased()
+                if scriptLower != "hans", scriptLower != "hant", scriptLower != "hani" {
+                    return "zh-\(explicitScript.prefix(1).uppercased())\(scriptLower.dropFirst())"
+                }
+            }
+            let lower = rawNormalized.lowercased()
             if lower.contains("hant") || lower.contains("-tw")
                 || lower.contains("-hk") || lower.contains("-mo") {
                 return "zh-Hant"
@@ -2841,8 +2838,8 @@ public enum LyricTranslationGroupingPolicy {
             return "zh"
         }
 
-        if parts.count >= 2, parts[1].count == 4 {
-            let script = parts[1].prefix(1).uppercased() + parts[1].dropFirst().lowercased()
+        if let explicitScript {
+            let script = explicitScript.prefix(1).uppercased() + explicitScript.dropFirst().lowercased()
             return "\(primary)-\(script)"
         }
         return primary

@@ -4,10 +4,10 @@ import Testing
 
 @Suite("Mac home section layout")
 struct MacHomeSectionLayoutTests {
-    @Test("默认顺序:统计卡片、处理管线、开始听、场景推荐在前")
-    func defaultOrderLeadsWithOverviewPipelineStartListeningForYou() {
+    @Test("默认顺序:接着听排在最前,后面依次是统计卡片、处理管线、开始听、场景推荐")
+    func defaultOrderLeadsWithContinueSpacesAndCoreSections() {
         let order = MacHomeSectionLayout.decodeOrder("")
-        #expect(Array(order.prefix(4)) == [.overview, .pipeline, .startListening, .forYou])
+        #expect(Array(order.prefix(5)) == [.continueSpaces, .overview, .pipeline, .startListening, .forYou])
         #expect(Set(order) == Set(MacHomeSection.allCases))
         #expect(order.count == MacHomeSection.allCases.count)
     }
@@ -31,7 +31,7 @@ struct MacHomeSectionLayoutTests {
         let raw = #"["topArtists","removedSection","overview","topArtists","radio"]"#
         let order = MacHomeSectionLayout.decodeOrder(raw)
         #expect(order.count == MacHomeSection.allCases.count)
-        #expect(order.first == .topArtists)
+        #expect(Array(order.prefix(2)) == [.continueSpaces, .topArtists])
         // pipeline 在默认顺序里紧跟 overview,补回时也落在 overview 后面。
         let overviewIndex = order.firstIndex(of: .overview)
         let pipelineIndex = order.firstIndex(of: .pipeline)
@@ -47,14 +47,14 @@ struct MacHomeSectionLayoutTests {
     func reorderingMovesRowDown() {
         let order = MacHomeSectionLayout.defaultOrder
         let moved = MacHomeSectionLayout.reordering(order, fromOffsets: IndexSet(integer: 0), toOffset: 2)
-        #expect(Array(moved.prefix(3)) == [.pipeline, .overview, .startListening])
+        #expect(Array(moved.prefix(3)) == [.overview, .continueSpaces, .pipeline])
     }
 
     @Test("往上拖一行")
     func reorderingMovesRowUp() {
         let order = MacHomeSectionLayout.defaultOrder
-        let moved = MacHomeSectionLayout.reordering(order, fromOffsets: IndexSet(integer: 3), toOffset: 2)
-        #expect(Array(moved.prefix(4)) == [.overview, .pipeline, .forYou, .startListening])
+        let moved = MacHomeSectionLayout.reordering(order, fromOffsets: IndexSet(integer: 4), toOffset: 2)
+        #expect(Array(moved.prefix(5)) == [.continueSpaces, .overview, .forYou, .pipeline, .startListening])
     }
 
     @Test("越界的拖动不改顺序")

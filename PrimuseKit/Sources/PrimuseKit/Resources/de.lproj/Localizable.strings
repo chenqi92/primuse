@@ -1114,3 +1114,10 @@
 "error.fnConnectGateway.twoFactorSetupRequired" = "Dieses NAS erfordert zuerst die Einrichtung der Zwei-Faktor-Authentifizierung im Webportal.";
 "error.fnConnectGateway.invalidTwoFactorCode" = "Der Bestätigungscode ist ungültig oder abgelaufen. Bitte erneut versuchen.";
 "error.fnConnectGateway.entryTokenUnavailable" = "Das FN Connect-Gateway hat kein Dienst-Zugriffstoken ausgestellt.";
+
+/* Favorites widget */
+"ext.widget.pinned.displayName" = "Favoriten";
+"ext.widget.pinned.description" = "Deine Mediathek-Favoriten auf dem Home-Bildschirm. Tippe zum Öffnen.";
+"ext.widget.pinned.empty.title" = "Noch keine Favoriten";
+"ext.widget.pinned.empty.short" = "Markiere ein Album, einen Künstler oder eine Playlist in der Mediathek als Favorit";
+"ext.widget.pinned.demo.liked" = "Favoriten";

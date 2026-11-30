@@ -258,9 +258,68 @@ extension LyricsTrackSelectionStore {
         }
     }
 
-    func selectRomanizationAsPrimary(forSongID songID: String?) {
+    func selectRomanizationAsPrimary(trackID: String? = nil, forSongID songID: String?) {
+        if let trackID {
+            mutateSelection(forSongID: songID) { $0.transliterationTrackID = trackID }
+        }
         LyricsRomanizationSettingsStore.shared.displayMode = .romanizationOnly
-        bumpAndNotify(songID: songID)
+        if trackID == nil {
+            bumpAndNotify(songID: songID)
+        }
+    }
+
+    /// Combines track-selection, romanization display-mode, and bundled-translation
+    /// revisions so secondary player surfaces (desktop lyrics, island, mini-player)
+    /// re-present lyrics whenever any display track setting changes.
+    func displayRevision() -> UInt {
+        _ = LyricsRomanizationSettingsStore.shared.displayMode
+        _ = LyricsTranslationSettingsStore.shared.showsBundledTranslations
+        _ = LyricsTranslationSettingsStore.shared.targetLanguageCode
+        return selectionRevision
+            &+ (LyricsRomanizationSettingsStore.shared.displayMode == .defaultValue ? 0 : 1_000_003 &* UInt(LyricsRomanizationSettingsStore.shared.displayMode.hashValue & 0xFFFF))
+            &+ (LyricsTranslationSettingsStore.shared.showsBundledTranslations ? 0 : 2_000_033)
+    }
+
+    /// Applies per-song track selection (replacement primary track, subtitle track,
+    /// transliteration track) and romanization display mode for secondary surfaces.
+    func presentingDisplayLines(
+        _ lines: [LyricLine],
+        forSongID songID: String?,
+        generatedRomanizations: [String: String] = [:]
+    ) -> [LyricLine] {
+        guard !lines.isEmpty else { return [] }
+        let translation = LyricsTranslationSettingsStore.shared
+        let presented = LyricTrackSelectionPolicy.presenting(
+            lines,
+            selection: selection(forSongID: songID),
+            showsBundledTranslations: translation.showsBundledTranslations,
+            targetLanguageCode: translation.targetLanguageCode,
+            preferredLanguages: Locale.preferredLanguages
+        )
+        return LyricRomanizationDisplayPolicy.displayLines(
+            presented.lines,
+            overlay: LyricRomanizationOverlay(
+                generatedTextByLineID: generatedRomanizations,
+                readingTranslationIDs: presented.readingTranslationIDs
+            ),
+            mode: LyricsRomanizationSettingsStore.shared.displayMode
+        )
+    }
+
+    /// Applies per-song track selection before preparing machine translation.
+    func presentingForTranslation(
+        _ lines: [LyricLine],
+        forSongID songID: String?,
+        showsBundledTranslations: Bool,
+        targetLanguageCode: String
+    ) -> [LyricLine] {
+        LyricTrackSelectionPolicy.presenting(
+            lines,
+            selection: selection(forSongID: songID),
+            showsBundledTranslations: showsBundledTranslations,
+            targetLanguageCode: targetLanguageCode,
+            preferredLanguages: Locale.preferredLanguages
+        ).lines
     }
 
     func selectSubtitle(_ trackID: String?, forSongID songID: String?) {

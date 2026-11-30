@@ -2867,6 +2867,7 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
         let begin: TimeInterval?
         let end: TimeInterval?
         let preservesWhitespace: Bool
+        let isFormattingGap: Bool
         let languageCode: String?
         var rubyReading: [SpanSegment]? = nil
 
@@ -2875,6 +2876,7 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
             begin: TimeInterval?,
             end: TimeInterval?,
             preservesWhitespace: Bool = false,
+            isFormattingGap: Bool = false,
             languageCode: String? = nil,
             rubyReading: [SpanSegment]? = nil
         ) {
@@ -2882,6 +2884,7 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
             self.begin = begin
             self.end = end
             self.preservesWhitespace = preservesWhitespace
+            self.isFormattingGap = isFormattingGap
             self.languageCode = languageCode
             self.rubyReading = rubyReading
         }
@@ -2893,6 +2896,8 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
         let name: String
         let language: String?
         let explicitLanguage: String?
+        let agent: String?
+        let preserveSpace: Bool
         let translationKind: LyricManualTranslationKind?
         var begin: TimeInterval?
         var end: TimeInterval?
@@ -2906,12 +2911,15 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
     private var nextLineOrder = 0
     private var sawTTMLRoot = false
     private var documentLanguageCode: String?
+    private var itunesTimingMode: String?
+    private var bodyHasExplicitBoundarySpaces = false
+    private var trackHasExplicitBoundarySpaces = false
     private var agentTypesByID: [String: String] = [:]
     private var elements: [Element] = []
     private var annotationsByKey: [String: [HeadAnnotation]] = [:]
     private var rubyStyles: [String: (role: RubyRole?, references: [String])] = [:]
     private var ignoredDepth = 0
-    private var timing = TimingParameters()
+    private var timing = TTMLClockParameters()
 
     private var paragraphDepth: Int?
     private var insideParagraph: Bool { paragraphDepth != nil }
@@ -2926,8 +2934,6 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
     private var primaryAgent: String?
     private var currentSegments: [SpanSegment] = []
     private var currentDirectText = ""
-    private var currentUntimedPrefix = ""
-    private var currentSyllables: [PendingSyllable] = []
     private var currentTranslations: [LyricManualTranslation] = []
     private var currentRomanizations: [Reading] = []
     private var currentBackgroundLines: [LyricLine] = []
@@ -2953,6 +2959,7 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
               content.range(of: "<!ENTITY", options: .caseInsensitive) == nil else { return [] }
 
         let delegate = TTMLLyricsParser()
+        delegate.bodyHasExplicitBoundarySpaces = TTMLFormattingWhitespacePolicy.bodyEncodesExplicitBoundarySpaces(in: content)
         // Tag readers have already decoded the bytes. Keep XMLParser from reinterpreting
         // the UTF-8 buffer according to a declaration copied from the original file.
         let xml = content.drop(while: { $0.isWhitespace || $0 == "\u{FEFF}" })
@@ -3028,7 +3035,13 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
         case "tt":
             sawTTMLRoot = true
             documentLanguageCode = languageCode
-            timing = TimingParameters(attributes: attributeDict)
+            itunesTimingMode = Self.attribute("timing", in: attributeDict)?
+                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            timing = TTMLClockParameters(attributes: attributeDict, attributeLookup: Self.attribute)
+        case "body":
+            trackHasExplicitBoundarySpaces = bodyHasExplicitBoundarySpaces
+        case "translation", "transliteration":
+            trackHasExplicitBoundarySpaces = false
         case "agent" where !insideParagraph && !elements.contains(where: { $0.name == "body" }):
             if let id = Self.attribute("id", in: attributeDict)?.trimmingCharacters(in: .whitespacesAndNewlines),
                !id.isEmpty,
@@ -3042,7 +3055,7 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
                                   Self.styleReferences(in: attributeDict))
             }
         case "p" where !insideParagraph && elements.contains(where: { $0.name == "body" }):
-            startParagraph(attributes: attributeDict, languageCode: languageCode)
+            startParagraph(attributes: attributeDict, languageCode: languageCode, isAnnotation: false)
             currentKey = Self.attribute("key", in: attributeDict)
         case "text" where !insideParagraph:
             let path = elements.suffix(6).map(\.name)
@@ -3059,7 +3072,7 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
             guard let key = Self.attribute("for", in: attributeDict), !key.isEmpty else { return }
             let containerLanguage = elements.dropLast().last?.explicitLanguage
             let annotationLanguage = languageAttribute == "" ? nil : (explicitLanguage ?? containerLanguage)
-            startParagraph(attributes: attributeDict, languageCode: annotationLanguage)
+            startParagraph(attributes: attributeDict, languageCode: annotationLanguage, isAnnotation: true)
             currentKey = key
             currentAnnotationKind = kind
         case "span":
@@ -3106,10 +3119,16 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
         attributes: [String: String]
     ) -> Element {
         let parent = elements.last
+        let agentAttr = Self.attribute("agent", in: attributes)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let inheritedAgent = (agentAttr?.isEmpty == false ? agentAttr : nil) ?? parent?.agent
+        let spaceAttr = Self.attribute("space", in: attributes)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let preserveSpace = spaceAttr == "preserve" ? true : (spaceAttr == "default" ? false : (parent?.preserveSpace ?? false))
         var node = Element(
             name: name,
             language: language,
             explicitLanguage: explicitLanguage,
+            agent: inheritedAgent,
+            preserveSpace: preserveSpace,
             translationKind: translationKind,
             begin: parent?.begin,
             usesRelativeChildren: parent?.usesRelativeChildren == true
@@ -3141,7 +3160,8 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
 
     private func startParagraph(
         attributes: [String: String],
-        languageCode: String?
+        languageCode: String?,
+        isAnnotation: Bool
     ) {
         // Malformed nested paragraphs should not leak the outer state into the
         // inner one. XMLParser will still ultimately report the document error.
@@ -3156,7 +3176,7 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
         }
         currentLineLanguageCode = languageCode
 
-        if let agent = Self.attribute("agent", in: attributes) {
+        if !isAnnotation, let agent = node?.agent {
             currentLineVoice = LyricVoiceResolutionPolicy.resolveTTMLVoice(
                 agent: agent,
                 agentTypesByID: agentTypesByID,
@@ -3191,7 +3211,7 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
         if spanStack.isEmpty {
             flushDirectText(beforeSpan: true)
         } else {
-            flushPendingSpanText(at: spanStack.count - 1)
+            flushPendingSpanText(at: spanStack.count - 1, beforeSpan: true)
         }
         let node = elements.last
         spanStack.append(SpanContext(
@@ -3217,15 +3237,8 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
     private func appendLineBreak() {
         guard insideParagraph else { return }
         if spanStack.isEmpty {
-            // Discard formatting indentation accumulated before `<br/>`, then
-            // attach only the semantic break to the surrounding timed token.
             flushDirectText()
-            currentSegments.append(SpanSegment(text: "\n", begin: nil, end: nil))
-            if currentSyllables.isEmpty {
-                currentUntimedPrefix += "\n"
-            } else {
-                currentSyllables[currentSyllables.count - 1].text += "\n"
-            }
+            currentSegments.append(SpanSegment(text: "\n", begin: nil, end: nil, preservesWhitespace: true))
         } else {
             flushPendingSpanText(at: spanStack.count - 1)
             spanStack[spanStack.count - 1].segments.append(SpanSegment(
@@ -3242,7 +3255,8 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
         guard insideParagraph, !spanStack.isEmpty else { return }
         flushPendingSpanText(at: spanStack.count - 1)
         let span = spanStack.removeLast()
-        let segments = span.segments.filter { segment in
+        let resolvedGaps = resolveFormattingGaps(in: span.segments)
+        let segments = resolvedGaps.filter { segment in
             segment.preservesWhitespace
                 || !segment.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || !segment.text.contains(where: \.isNewline)
@@ -3273,6 +3287,8 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
                 )
             }
         } else {
+            let cueBegin = span.role == nil ? span.begin : nil
+            let cueEnd = span.role == nil ? span.end : nil
             let effectiveLanguages = Set(segments.map {
                 ($0.languageCode ?? span.languageCode) ?? ""
             })
@@ -3280,8 +3296,8 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
                 resolvedSegments = segments.map { segment in
                     SpanSegment(
                         text: segment.text,
-                        begin: span.begin,
-                        end: span.end,
+                        begin: cueBegin,
+                        end: cueEnd,
                         preservesWhitespace: segment.preservesWhitespace,
                         languageCode: segment.languageCode ?? span.languageCode,
                         rubyReading: segment.rubyReading
@@ -3293,8 +3309,8 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
                 }
                 resolvedSegments = [SpanSegment(
                     text: text,
-                    begin: span.begin,
-                    end: span.end,
+                    begin: cueBegin,
+                    end: cueEnd,
                     preservesWhitespace: segments.contains(where: \.preservesWhitespace),
                     languageCode: soleLanguage,
                     rubyReading: Self.rubySegments(in: segments)
@@ -3367,7 +3383,7 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
             return
         }
 
-        resolvedSegments.forEach(consumeSpanSegment)
+        currentSegments.append(contentsOf: resolvedSegments)
     }
 
     private static func rubySegments(in segments: [SpanSegment]) -> [SpanSegment]? {
@@ -3467,60 +3483,38 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
         line.background = backing
     }
 
-    private func flushPendingSpanText(at index: Int) {
+    private func flushPendingSpanText(at index: Int, beforeSpan: Bool = false) {
         guard spanStack.indices.contains(index),
               !spanStack[index].pendingText.isEmpty else { return }
-        let text = removingTrailingFormattingIndentation(
-            from: spanStack[index].pendingText
-        )
+        let raw = spanStack[index].pendingText
         spanStack[index].pendingText = ""
-        guard !text.isEmpty else { return }
-        spanStack[index].segments.append(SpanSegment(
-            text: text,
-            begin: nil,
-            end: nil,
-            languageCode: spanStack[index].languageCode
-        ))
-    }
-
-    private func consumeSpanSegment(_ segment: SpanSegment) {
-        currentSegments.append(segment)
-        if let begin = segment.begin, !segment.text.isEmpty {
-            currentSyllables.append(PendingSyllable(
-                text: currentUntimedPrefix + segment.text,
-                start: begin,
-                explicitEnd: segment.end,
-                languageCode: segment.languageCode == currentLineLanguageCode
-                    ? nil
-                    : segment.languageCode
-            ))
-            currentUntimedPrefix = ""
-        } else if !segment.text.isEmpty {
-            if currentSyllables.isEmpty {
-                currentUntimedPrefix += segment.text
-            } else {
-                currentSyllables[currentSyllables.count - 1].text += segment.text
-            }
-        }
+        appendBufferedText(
+            raw,
+            beforeSpan: beforeSpan,
+            languageCode: spanStack[index].languageCode,
+            into: &spanStack[index].segments
+        )
     }
 
     private func endParagraph() {
         guard insideParagraph else { return }
 
-        // A valid document cannot leave spans open here, but clearing them
-        // keeps a partially parsed malformed document from contaminating later
-        // delegate callbacks before XMLParser reports failure.
         spanStack.removeAll(keepingCapacity: true)
         flushDirectText()
 
-        let text = currentSegments.map(\.text).joined()
+        let resolvedSegments = resolveFormattingGaps(in: currentSegments)
+        let text = resolvedSegments.map(\.text).joined()
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty || !currentBackgroundLines.isEmpty {
-            let syllables = normalizedSyllables(currentSyllables, lineEnd: currentLineEnd)
+            let syllables = timedSyllables(
+                in: resolvedSegments,
+                language: currentLineLanguageCode,
+                lineEnd: currentLineEnd
+            ) ?? []
             let timestamp = currentLineBegin ?? syllables.first?.start ?? inheritedLineBegin ?? 0
             let readings = !currentRomanizations.isEmpty
                 ? currentRomanizations
-                : (rubyReading(in: currentSegments, lineEnd: currentLineEnd).map { [$0] } ?? [])
+                : (rubyReading(in: resolvedSegments, lineEnd: currentLineEnd).map { [$0] } ?? [])
             let subtitles = currentTranslations.filter { $0.kind == .subtitle }
             let replacements = currentTranslations.filter { $0.kind == .replacement }
             var line = LyricLine(
@@ -3565,30 +3559,72 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
 
     private func flushDirectText(beforeSpan: Bool = false) {
         guard !currentDirectText.isEmpty else { return }
-        let text: String
-        if currentAnnotationKind == .romanization, beforeSpan, !currentSyllables.isEmpty,
-           currentDirectText.allSatisfy(\.isWhitespace), currentDirectText.contains(where: \.isNewline) {
-            // Some Apple Latin-script tracks separate words with an indented XML newline.
-            text = " "
-        } else {
-            text = removingTrailingFormattingIndentation(from: currentDirectText)
-        }
+        let raw = currentDirectText
         currentDirectText = ""
-        guard !text.isEmpty else { return }
+        appendBufferedText(raw, beforeSpan: beforeSpan, languageCode: nil, into: &currentSegments)
+    }
 
-        // Pretty-printed TTML places indentation between timed spans. It is
-        // markup whitespace rather than lyric content and must not be inserted
-        // between words. Meaningful mixed text is kept verbatim.
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           text.contains(where: { $0.isNewline }) {
+    private func appendBufferedText(
+        _ raw: String,
+        beforeSpan: Bool,
+        languageCode: String?,
+        into segments: inout [SpanSegment]
+    ) {
+        if elements.last?.preserveSpace == true {
+            segments.append(SpanSegment(
+                text: raw,
+                begin: nil,
+                end: nil,
+                preservesWhitespace: true,
+                languageCode: languageCode
+            ))
             return
         }
-        currentSegments.append(SpanSegment(text: text, begin: nil, end: nil))
-        if currentSyllables.isEmpty {
-            currentUntimedPrefix += text
-        } else {
-            currentSyllables[currentSyllables.count - 1].text += text
+        if beforeSpan,
+           raw.allSatisfy(\.isWhitespace),
+           raw.contains(where: \.isNewline),
+           segments.contains(where: { !$0.isFormattingGap && !$0.text.isEmpty }) {
+            if segments.last?.isFormattingGap != true {
+                segments.append(SpanSegment(text: "", begin: nil, end: nil, isFormattingGap: true))
+            }
+            return
         }
+        let text = removingTrailingFormattingIndentation(from: raw)
+        guard !text.isEmpty else { return }
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           text.contains(where: \.isNewline) {
+            return
+        }
+        if TTMLFormattingWhitespacePolicy.containsExplicitBoundarySpace(text) {
+            trackHasExplicitBoundarySpaces = true
+        }
+        segments.append(SpanSegment(text: text, begin: nil, end: nil, languageCode: languageCode))
+    }
+
+    private func resolveFormattingGaps(in segments: [SpanSegment]) -> [SpanSegment] {
+        if segments.contains(where: { !$0.isFormattingGap && TTMLFormattingWhitespacePolicy.containsExplicitBoundarySpace($0.text) }) {
+            trackHasExplicitBoundarySpaces = true
+        }
+        guard segments.contains(where: \.isFormattingGap) else { return segments }
+        let allowSpaces = !trackHasExplicitBoundarySpaces
+            && (currentAnnotationKind != nil || itunesTimingMode != "syllable")
+        var result: [SpanSegment] = []
+        result.reserveCapacity(segments.count)
+        for index in segments.indices {
+            let segment = segments[index]
+            if !segment.isFormattingGap {
+                result.append(segment)
+                continue
+            }
+            guard allowSpaces,
+                  let prev = result.last(where: { !$0.text.isEmpty }),
+                  let next = segments[(index + 1)...].first(where: { !$0.isFormattingGap && !$0.text.isEmpty }),
+                  TTMLFormattingWhitespacePolicy.requiresWordSpace(after: prev.text, before: next.text) else {
+                continue
+            }
+            result.append(SpanSegment(text: " ", begin: nil, end: nil))
+        }
+        return result
     }
 
     private func removingTrailingFormattingIndentation(from text: String) -> String {
@@ -3609,8 +3645,6 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
         currentLineLanguageCode = nil
         currentSegments.removeAll(keepingCapacity: true)
         currentDirectText = ""
-        currentUntimedPrefix = ""
-        currentSyllables.removeAll(keepingCapacity: true)
         currentTranslations.removeAll(keepingCapacity: true)
         currentRomanizations.removeAll(keepingCapacity: true)
         currentBackgroundLines.removeAll(keepingCapacity: true)
@@ -3648,7 +3682,7 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
         _ name: String,
         in attributes: [String: String]
     ) -> TimeInterval? {
-        Self.attribute(name, in: attributes).flatMap(parseTimestamp)
+        Self.attribute(name, in: attributes).flatMap(timing.parseTimestamp)
     }
 
     private static func attribute(
@@ -3663,94 +3697,5 @@ private final class TTMLLyricsParser: NSObject, XMLParserDelegate {
             .last
             .map(String.init)?
             .lowercased() ?? qualifiedName.lowercased()
-    }
-
-    private struct TimingParameters {
-        let nominalFrames: Double
-        let frames: Double
-        let subframes: Double
-        let ticks: Double
-
-        init(attributes: [String: String] = [:]) {
-            func positive(_ key: String) -> Double? {
-                guard let value = TTMLLyricsParser.attribute(key, in: attributes).flatMap(Int.init), value > 0 else { return nil }
-                return Double(value)
-            }
-            let specifiedFrames = positive("frameRate")
-            nominalFrames = specifiedFrames ?? 30
-            subframes = positive("subFrameRate") ?? 1
-            let multiplier = TTMLLyricsParser.attribute("frameRateMultiplier", in: attributes)?
-                .split(whereSeparator: \.isWhitespace)
-            if let multiplier, multiplier.count == 2,
-               let numerator = Int(multiplier[0]), numerator > 0,
-               let denominator = Int(multiplier[1]), denominator > 0 {
-                frames = nominalFrames * Double(numerator) / Double(denominator)
-            } else {
-                frames = nominalFrames
-            }
-            let defaultTicks = specifiedFrames != nil ? frames * subframes : 1
-            ticks = positive("tickRate") ?? defaultTicks
-        }
-    }
-
-    private func parseTimestamp(_ rawValue: String) -> TimeInterval? {
-        let value = rawValue
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-        guard !value.isEmpty else { return nil }
-
-        let units: [(suffix: String, multiplier: Double)] = [
-            ("ms", 0.001),
-            ("h", 3_600),
-            ("m", 60),
-            ("s", 1),
-            ("f", 1 / timing.frames),
-            ("t", 1 / timing.ticks),
-        ]
-        for unit in units where value.hasSuffix(unit.suffix) {
-            guard let amount = Double(value.dropLast(unit.suffix.count)) else { return nil }
-            return Self.validatedTime(amount * unit.multiplier)
-        }
-
-        let components = value
-            .replacingOccurrences(of: ",", with: ".")
-            .split(separator: ":", omittingEmptySubsequences: false)
-        if components.count == 4 {
-            let frameParts = components[3].split(separator: ".", omittingEmptySubsequences: false)
-            guard let hours = Int(components[0]), hours >= 0,
-                  let mins = Int(components[1]), (0..<60).contains(mins),
-                  let secs = Int(components[2]), (0..<60).contains(secs),
-                  (1...2).contains(frameParts.count),
-                  let frame = Int(frameParts[0]), (0..<timing.nominalFrames).contains(Double(frame)) else { return nil }
-            let subframe = frameParts.count == 2 ? Int(frameParts[1]) : 0
-            guard let subframe, (0..<timing.subframes).contains(Double(subframe)) else { return nil }
-            let seconds = Double(hours) * 3600 + Double(mins * 60 + secs)
-            return Self.validatedTime(seconds + (Double(frame) + Double(subframe) / timing.subframes) / timing.frames)
-        }
-        guard (1...3).contains(components.count),
-              let last = components.last.flatMap({ Double($0) }),
-              last >= 0 else { return nil }
-
-        let result: Double
-        switch components.count {
-        case 1:
-            result = last
-        case 2:
-            guard let minutes = Double(components[0]), minutes >= 0, last < 60 else { return nil }
-            result = minutes * 60 + last
-        case 3:
-            guard let hours = Double(components[0]), hours >= 0,
-                  let minutes = Double(components[1]), (0..<60).contains(minutes),
-                  last < 60 else { return nil }
-            result = hours * 3_600 + minutes * 60 + last
-        default:
-            return nil
-        }
-        return Self.validatedTime(result)
-    }
-
-    private static func validatedTime(_ value: TimeInterval) -> TimeInterval? {
-        guard value.isFinite, value >= 0, value <= 7 * 24 * 3_600 else { return nil }
-        return value
     }
 }
