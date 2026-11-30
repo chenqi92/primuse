@@ -22367,15 +22367,19 @@ struct CastDevicePickerSheet: View {
         if text.contains("nas") || text.contains("synology") || text.contains("群晖") { return "externaldrive.fill" }
         return "desktopcomputer"
     }
+    #endif
 
     private func rendererSubtitle(for dev: RemoteRenderer) -> String {
+        let base: String
         if let model = dev.modelName, let maker = dev.manufacturer {
-            return "\(maker) · \(model)"
+            base = "\(maker) · \(model)"
+        } else if let model = dev.modelName {
+            base = model
+        } else {
+            base = dev.host
         }
-        if let model = dev.modelName { return model }
-        return dev.host
+        return dev.supportsNativeDSD ? "\(base) · DSD" : base
     }
-    #endif
 
     private var iosBody: some View {
         NavigationStack {
@@ -22434,16 +22438,10 @@ struct CastDevicePickerSheet: View {
                                         Text(dev.friendlyName)
                                             .font(.body)
                                             .lineLimit(1)
-                                        if let model = dev.modelName {
-                                            Text(dev.manufacturer.map { "\($0) · \(model)" } ?? model)
-                                                .font(.caption2)
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(1)
-                                        } else {
-                                            Text(dev.host)
-                                                .font(.caption2)
-                                                .foregroundStyle(.secondary)
-                                        }
+                                        Text(rendererSubtitle(for: dev))
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
                                     }
                                     Spacer()
                                     if player.castingRenderer?.udn == dev.udn {

@@ -1058,6 +1058,9 @@ final class AudioPlayerService {
     /// 投放模式没有解码器回调, 曲末只能靠轮询看到"设备停了"。刚装上 URI 还
     /// 没起播时设备也回 STOPPED, 所以必须先确认它播过, 那个停止才算曲末。
     var castingObservedRendererPlayback = false
+    @ObservationIgnored var castingSession = DLNACastingSessionState()
+    @ObservationIgnored var castingPreloadTask: Task<Void, Never>?
+    @ObservationIgnored var castingActivityToken: NSObjectProtocol?
 
     /// Replacement Apple Music requests await the same renderer Stop instead
     /// of observing a temporarily detached controller and starting early.
