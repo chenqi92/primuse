@@ -105,7 +105,7 @@ actor GoogleDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDispl
         let existingID: String?
         if let target = expectedLyricsTarget {
             let targetExtension = (target.fileName as NSString).pathExtension.lowercased()
-            let targetBaseName = (target.fileName as NSString).deletingPathExtension
+            let targetBaseName = target.expectedAudioBaseName
             let resolvedBaseName = (resolvedContext.name as NSString).deletingPathExtension
             guard target.targetPath == path,
                   target.containerPath == resolvedContext.parentID,
@@ -310,31 +310,9 @@ actor GoogleDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDispl
         let lrcContext = try await sidecarContext(for: lrcReference)
         let siblings = try await siblingsInFolder(lrcContext.parentID)
         let baseName = (lrcContext.name as NSString).deletingPathExtension
-        let existing = try LyricsSidecarTargetPolicy.uniqueExistingItem(
-            baseName: baseName,
-            in: siblings,
-            request: request
-        )
-        let companion = LyricsSidecarTargetPolicy.translationTrackItem(
-            forPrimary: existing,
-            baseName: baseName,
-            in: siblings
-        )
-        let suffix = existing.map { ".\(($0.name as NSString).pathExtension.lowercased())" }
-            ?? ".lrc"
-        let fileName = existing?.name ?? "\(baseName).lrc"
-        return LyricsSidecarTarget(
-            targetPath: song.filePath + suffix,
-            fileName: fileName,
-            containerPath: lrcContext.parentID,
-            exists: existing != nil,
-            existingPath: existing?.path,
-            existingSize: existing?.size,
-            songBaseName: baseName,
-            translationPath: companion?.path,
-            translationFileName: companion?.name,
-            translationSize: companion?.size,
-            documents: LyricsSidecarTargetPolicy.documents(baseName: baseName, in: siblings)
+        return try await LyricsSidecarTargetPolicy.resolveListing(
+            for: song, songBase: baseName, containerPath: lrcContext.parentID, items: siblings,
+            using: self, request: request, address: { song.filePath + "." + ($0 as NSString).pathExtension.lowercased() }
         )
     }
 

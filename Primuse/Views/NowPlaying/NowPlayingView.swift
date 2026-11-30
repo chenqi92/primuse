@@ -13192,7 +13192,7 @@ struct NowPlayingView: View {
 
         // Tier 2: Check local audio cache for a lyrics sidecar (filesystem only, zero network)
         if !readsPinnedDocument,
-           LyricsLoader.usesAudioCacheSidecar(for: song),
+           !song.isCueTrack,
            let cachedAudioURL = sourceManager.cachedURL(for: song),
            let lrcURL = SidecarMetadataLoader.findLyrics(for: cachedAudioURL),
            let parsed = SidecarMetadataLoader.loadLyrics(at: lrcURL), !parsed.isEmpty,
@@ -13466,11 +13466,9 @@ struct NowPlayingView: View {
 
                 let songDir = (song.filePath as NSString).deletingLastPathComponent
                 let baseName = ((song.filePath as NSString).lastPathComponent as NSString).deletingPathExtension
-                // ID 寻址网盘的歌上记的是歌词文件 id, 下面的路径推断只推得出 `<歌>.lrc`:
-                // 旁边只有 .ttml 等别的格式就读空。这类源照歌词来源页的规则列目录找「使用中」
-                // 那份, 按实际大小读, 播放和来源页读的是同一份文件(#208)。
+                // CUE 分轨和 ID 寻址的源都要从目录定位实际歌词文件。
                 let listedFile: LyricsLoader.AuthoritativeLyricsFile?
-                if needsListedLyricsName, connector is any LyricsSidecarTargetResolving {
+                if song.isCueTrack || (needsListedLyricsName && connector is any LyricsSidecarTargetResolving) {
                     guard let file = try await LyricsLoader.authoritativeLyricsFile(
                         for: song,
                         connector: connector
@@ -13635,7 +13633,9 @@ struct NowPlayingView: View {
                     await LyricsSidecarMissLedger.shared.recordMiss(missKey)
                 }
                 guard isCurrentLyricsLoad(loadRevision, songID: songID) else { return }
-                if isRefresh {
+                if !isRefresh, let offline = await LyricsLoader.offlineCueAlbumLyrics(for: song, sourceManager: capturedSourceManager) {
+                    setLyricsIfCurrent(offline, for: song, loadRevision: loadRevision)
+                } else if isRefresh {
                     // refresh 失败不影响 user, 已经显示了 cache
                     plog(String(format: "📜 lyrics refresh '%@' FAILED in %.0fms (cache still shown): %@", songTitle, Date().timeIntervalSince(tier3Start) * 1000, error.localizedDescription))
                 } else {

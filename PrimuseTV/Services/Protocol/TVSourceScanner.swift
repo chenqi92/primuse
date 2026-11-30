@@ -3306,11 +3306,11 @@ extension TVSourceScanner {
         var result: [String: [CueTrackDescriptor]] = [:]
         var failureMessage: String?
         var failedISOPaths: Set<String> = []
+        let regularSiblings = siblings.filter { !$0.isDir }
+        let siblingNames = regularSiblings.map(\.name)
         var externalSheets: [ISOAlbumMetadataPolicy.Sidecar] = []
-        let ordered = siblings.filter {
-            !$0.isDir && PrimuseConstants.supportedVirtualTrackExtensions.contains(
-                ($0.name as NSString).pathExtension.lowercased()
-            )
+        let ordered = regularSiblings.filter {
+            PrimuseConstants.supportedVirtualTrackExtensions.contains(($0.name as NSString).pathExtension.lowercased())
         }.sorted {
             ($0.name as NSString).pathExtension.lowercased() < ($1.name as NSString).pathExtension.lowercased()
         }
@@ -3324,7 +3324,7 @@ extension TVSourceScanner {
                     }) else { continue }
                     let tagged = try await SACDMetadataXML.loading(
                         into: parsed, imageFileName: cueItem.name,
-                        files: siblings.filter { !$0.isDir }.map { .init(name: $0.name, path: $0.path, size: $0.size) }
+                        files: regularSiblings.map { .init(name: $0.name, path: $0.path, size: $0.size) }
                     ) { file, offset, length in
                         try await readerPool.read(path: file.path, size: file.size, offset: offset, length: length)
                     }
@@ -3333,11 +3333,8 @@ extension TVSourceScanner {
                     guard cueItem.size <= 0 || cueItem.size <= 1024 * 1024 else {
                         throw CocoaError(.fileReadTooLarge)
                     }
-                    // 没变过的 .cue 用上一轮读到的原文,不再下载。
                     let version = CueSheetScanCache.FileVersion(
-                        size: cueItem.size,
-                        modifiedDate: cueItem.modifiedDate,
-                        revision: cueItem.revision
+                        size: cueItem.size, modifiedDate: cueItem.modifiedDate, revision: cueItem.revision
                     )
                     let data: Data
                     if let cached = await cache.sheet(path: cueItem.path, version: version) {
@@ -3368,19 +3365,18 @@ extension TVSourceScanner {
                     externalSheets.append(.init(name: cueItem.name, sheet: parsed))
                 }
                 for cueFile in cue.filesForScanning(sheetFileName: cueItem.name) {
-                    let referencedName = (
-                        cueFile.name.replacingOccurrences(of: "\\", with: "/")
-                            as NSString
-                    ).lastPathComponent
-                    guard let audioItem = siblings.first(where: {
-                        !$0.isDir
-                            && $0.name.caseInsensitiveCompare(referencedName)
-                                == .orderedSame
+                    guard let match = cue.resolveAudioFileName(
+                        for: cueFile, sheetFileName: cueItem.name, siblingFileNames: siblingNames
+                    ), let audioItem = regularSiblings.first(where: {
+                        $0.name.caseInsensitiveCompare(match.fileName) == .orderedSame
                     }), let format = AudioFormat.from(
-                        fileExtension: (audioItem.name as NSString)
-                            .pathExtension.lowercased()
+                        fileExtension: (audioItem.name as NSString).pathExtension.lowercased()
                     ) else {
+                        plog("⚠️ TV CUE: '\(cueItem.name)' references missing file '\(cueFile.name)'")
                         continue
+                    }
+                    if match.usedFallback {
+                        plog("💿 TV CUE: '\(cueItem.name)' matched '\(audioItem.name)' (declared '\(cueFile.name)')")
                     }
                     for track in cueFile.tracks
                         where track.type == "AUDIO" && track.startTime != nil {

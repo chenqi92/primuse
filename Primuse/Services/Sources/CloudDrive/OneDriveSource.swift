@@ -609,30 +609,9 @@ actor OneDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayN
 
         let baseName = (context.name as NSString).deletingPathExtension
         let siblings = try await listFiles(at: context.parentID)
-        let existing = try LyricsSidecarTargetPolicy.uniqueExistingItem(
-            baseName: baseName,
-            in: siblings,
-            request: request
-        )
-        let companion = LyricsSidecarTargetPolicy.translationTrackItem(
-            forPrimary: existing,
-            baseName: baseName,
-            in: siblings
-        )
-        let fileName = existing?.name ?? "\(baseName).lrc"
-        let suffix = ".\((fileName as NSString).pathExtension.lowercased())"
-        return LyricsSidecarTarget(
-            targetPath: song.filePath + suffix,
-            fileName: fileName,
-            containerPath: context.parentID,
-            exists: existing != nil,
-            existingPath: existing?.path,
-            existingSize: existing?.size,
-            songBaseName: baseName,
-            translationPath: companion?.path,
-            translationFileName: companion?.name,
-            translationSize: companion?.size,
-            documents: LyricsSidecarTargetPolicy.documents(baseName: baseName, in: siblings)
+        return try await LyricsSidecarTargetPolicy.resolveListing(
+            for: song, songBase: baseName, containerPath: context.parentID, items: siblings,
+            using: self, request: request, address: { song.filePath + "." + ($0 as NSString).pathExtension.lowercased() }
         )
     }
 
@@ -713,7 +692,7 @@ actor OneDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayN
             let targetExtension = (target.fileName as NSString).pathExtension.lowercased()
             guard target.targetPath == path,
                   target.containerPath == sourceContext.parentID,
-                  (target.fileName as NSString).deletingPathExtension
+                  target.expectedAudioBaseName
                     .caseInsensitiveCompare((derivedName as NSString).deletingPathExtension)
                     == .orderedSame,
                   targetExtension == String(suffix.dropFirst()).lowercased(),
