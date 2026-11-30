@@ -321,7 +321,8 @@ enum LyricsLoader {
         sourceType: MusicSourceType? = nil
     ) async -> [LyricLine] {
         let lines = await load(for: song, sourceManager: sourceManager, sourceType: sourceType)
-        return SpokenWordTranscriptOffsetStore.shared.presenting(lines, for: song)
+        let timed = SpokenWordTranscriptOffsetStore.shared.presenting(lines, for: song)
+        return LyricsTrackSelectionStore.shared.presentingDisplayLines(timed, forSongID: song.id)
     }
 
     /// - Parameter allowsAutomaticOnlineLyrics: 普通源确实没有歌词时是否允许 Tier4 自动在线兜底。

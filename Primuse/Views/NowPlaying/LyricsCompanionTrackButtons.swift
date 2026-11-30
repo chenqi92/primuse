@@ -103,6 +103,17 @@ struct LyricsCompanionTrackButtons: View {
         )
         let activeValueTitle: String = {
             if isRomanizationPrimary {
+                if catalog.transliterationTracks.count > 1,
+                   let activeTranslitID = LyricTrackSelectionPolicy.resolvedTransliterationTrackID(
+                       in: catalog,
+                       selected: selection.transliterationTrackID
+                   ),
+                   let track = catalog.transliterationTracks.first(where: { $0.id == activeTranslitID }) {
+                    return LyricTrackSelectionPolicy.displayName(
+                        forLanguageCode: track.languageCode,
+                        fallback: String(localized: "lyrics_romanization_display_only")
+                    )
+                }
                 return String(localized: "lyrics_romanization_display_only")
             }
             if let activeReplacementID,
@@ -140,9 +151,26 @@ struct LyricsCompanionTrackButtons: View {
             }
             if showsTransliteration {
                 Divider()
-                menuChoice(String(localized: "lyrics_romanization_display_only"), checked: isRomanizationPrimary) {
-                    onInteraction?()
-                    trackStore.selectRomanizationAsPrimary(forSongID: songID)
+                if catalog.transliterationTracks.count > 1 {
+                    let activeTranslitID = LyricTrackSelectionPolicy.resolvedTransliterationTrackID(
+                        in: catalog,
+                        selected: selection.transliterationTrackID
+                    )
+                    ForEach(catalog.transliterationTracks) { track in
+                        let label = LyricTrackSelectionPolicy.displayName(
+                            forLanguageCode: track.languageCode,
+                            fallback: String(localized: "lyrics_romanization_display_only")
+                        )
+                        menuChoice(label, checked: isRomanizationPrimary && activeTranslitID == track.id) {
+                            onInteraction?()
+                            trackStore.selectRomanizationAsPrimary(trackID: track.id, forSongID: songID)
+                        }
+                    }
+                } else {
+                    menuChoice(String(localized: "lyrics_romanization_display_only"), checked: isRomanizationPrimary) {
+                        onInteraction?()
+                        trackStore.selectRomanizationAsPrimary(forSongID: songID)
+                    }
                 }
             }
         }
@@ -155,7 +183,18 @@ struct LyricsCompanionTrackButtons: View {
         settings: LyricsTranslationSettingsStore
     ) -> some View {
         let isOn = settings.showsBundledTranslations
-        if catalog.subtitleTracks.count > 1 {
+        let needsSingleTrackPinMenu: Bool = {
+            guard catalog.subtitleTracks.count == 1,
+                  settings.isEnabled,
+                  let code = catalog.subtitleTracks[0].languageCode else {
+                return false
+            }
+            return !LyricTranslationGroupingPolicy.representsSameTranslationLanguage(
+                code,
+                settings.targetLanguageCode
+            )
+        }()
+        if catalog.subtitleTracks.count > 1 || needsSingleTrackPinMenu {
             let activeSubtitleID = isOn
                 ? LyricTrackSelectionPolicy.resolvedSubtitleTrackID(
                     in: catalog,

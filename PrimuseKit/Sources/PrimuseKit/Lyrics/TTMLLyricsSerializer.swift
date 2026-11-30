@@ -34,7 +34,7 @@ enum TTMLLyricsSerializer {
             .first
         let hasReplacements = lines.contains(where: lineHasReplacement)
 
-        let languageAttribute = declaredLanguageCode.map { " xml:lang=\"\($0)\"" } ?? ""
+        let languageAttribute = declaredLanguageCode.map { " xml:lang=\"\(escapeXMLAttribute($0))\"" } ?? ""
         let itunesNamespace = hasReplacements
             ? " xmlns:itunes=\"http://music.apple.com/lyric-ttml-internal\""
             : ""
@@ -74,7 +74,7 @@ enum TTMLLyricsSerializer {
 
             if let lineLanguageCode = line.languageCode,
                lineLanguageCode != declaredLanguageCode {
-                attributes.append("xml:lang=\"\(lineLanguageCode)\"")
+                attributes.append("xml:lang=\"\(escapeXMLAttribute(lineLanguageCode))\"")
             }
             let attributeText = attributes.isEmpty ? "" : " " + attributes.joined(separator: " ")
 
@@ -93,11 +93,12 @@ enum TTMLLyricsSerializer {
                 return "      <p\(attributeText)>\n\(backing)\n      </p>"
             }
 
-            var children = syllableSpans(
+            let syllableLine = syllableSpans(
                 line.syllables,
                 lineLanguageCode: effectiveLineLanguage,
-                indent: "        "
-            )
+                indent: ""
+            ).joined()
+            var children: [String] = syllableLine.isEmpty ? [] : ["        " + syllableLine]
             children += (line.background ?? []).map { background in
                 backgroundSpan(
                     background,
@@ -214,7 +215,7 @@ enum TTMLLyricsSerializer {
     ) -> String {
         let blocks = order.compactMap { trackKey -> String? in
             guard let rows = rowsByTrack[trackKey], !rows.isEmpty else { return nil }
-            let langAttribute = trackKey.languageCode.map { " xml:lang=\"\($0)\"" } ?? ""
+            let langAttribute = trackKey.languageCode.map { " xml:lang=\"\(escapeXMLAttribute($0))\"" } ?? ""
             let entries = rows.map { row -> String in
                 var parts: [String] = []
                 if !row.text.isEmpty {
@@ -232,7 +233,7 @@ enum TTMLLyricsSerializer {
                 let endAttr = row.syllables?.last.flatMap { last in
                     last.endTiming == .inferred ? " end=\"\(formatTimestamp(last.end))\"" : nil
                 } ?? ""
-                return "            <text for=\"\(row.key)\"\(endAttr)>\(parts.joined())</text>"
+                return "            <text for=\"\(escapeXMLAttribute(row.key))\"\(endAttr)>\(parts.joined())</text>"
             }
             return """
                       <translation type="replacement"\(langAttribute)>
@@ -262,7 +263,7 @@ enum TTMLLyricsSerializer {
             }
             if let syllableLanguageCode = syllable.languageCode,
                syllableLanguageCode != lineLanguageCode {
-                attributes += " xml:lang=\"\(syllableLanguageCode)\""
+                attributes += " xml:lang=\"\(escapeXMLAttribute(syllableLanguageCode))\""
             }
             return "\(indent)<span \(attributes)>\(escapeTTMLText(syllable.text))</span>"
         }
@@ -290,7 +291,7 @@ enum TTMLLyricsSerializer {
             var attributes = "ttm:role=\"x-translation\""
             if let languageCode = translation.languageCode,
                languageCode != lineLanguageCode {
-                attributes += " xml:lang=\"\(languageCode)\""
+                attributes += " xml:lang=\"\(escapeXMLAttribute(languageCode))\""
             } else if translation.languageCode == nil, lineLanguageCode != nil {
                 attributes += " xml:lang=\"\""
             }
@@ -308,7 +309,7 @@ enum TTMLLyricsSerializer {
             guard !text.isEmpty else { return nil }
             var attributes = "ttm:role=\"x-roman\""
             if let languageCode = reading.languageCode, !languageCode.isEmpty {
-                attributes += " xml:lang=\"\(languageCode)\""
+                attributes += " xml:lang=\"\(escapeXMLAttribute(languageCode))\""
             }
             if let last = reading.syllables?.last, last.endTiming == .inferred {
                 attributes += " end=\"\(formatTimestamp(last.end))\""
@@ -332,15 +333,16 @@ enum TTMLLyricsSerializer {
         }
         let languageCode = line.languageCode
         if let languageCode, languageCode != parentLanguageCode {
-            attributes += " xml:lang=\"\(languageCode)\""
+            attributes += " xml:lang=\"\(escapeXMLAttribute(languageCode))\""
         }
 
         let childIndent = indent + "  "
-        var children = syllableSpans(
+        let syllableLine = syllableSpans(
             line.syllables,
             lineLanguageCode: languageCode ?? parentLanguageCode,
-            indent: childIndent
-        )
+            indent: ""
+        ).joined()
+        var children: [String] = syllableLine.isEmpty ? [] : [childIndent + syllableLine]
         children += subtitleTranslationSpans(
             in: line,
             lineLanguageCode: languageCode ?? parentLanguageCode,
@@ -375,9 +377,98 @@ enum TTMLLyricsSerializer {
             .replacingOccurrences(of: ">", with: "&gt;")
     }
 
+    private static func escapeXMLAttribute(_ text: String) -> String {
+        escapeXML(text).replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
     private static func escapeTTMLText(_ text: String) -> String {
         text.split(separator: "\n", omittingEmptySubsequences: false)
             .map { escapeXML(String($0)) }
             .joined(separator: "<br/>")
+    }
+}
+
+/// Parses W3C / Apple Music TTML time expressions (`ms`, `s`, `m`, `h`, `f`, `t`,
+/// `HH:MM:SS.mmm`, and SMPTE `HH:MM:SS:FF.subframe` clocks).
+struct TTMLClockParameters {
+    let nominalFrames: Double
+    let frames: Double
+    let subframes: Double
+    let ticks: Double
+
+    init(attributes: [String: String] = [:], attributeLookup: (String, [String: String]) -> String? = { _, _ in nil }) {
+        func positive(_ key: String) -> Double? {
+            guard let value = attributeLookup(key, attributes).flatMap(Int.init), value > 0 else { return nil }
+            return Double(value)
+        }
+        let specifiedFrames = positive("frameRate")
+        nominalFrames = specifiedFrames ?? 30
+        subframes = positive("subFrameRate") ?? 1
+        let multiplier = attributeLookup("frameRateMultiplier", attributes)?
+            .split(whereSeparator: \.isWhitespace)
+        if let multiplier, multiplier.count == 2,
+           let numerator = Int(multiplier[0]), numerator > 0,
+           let denominator = Int(multiplier[1]), denominator > 0 {
+            frames = nominalFrames * Double(numerator) / Double(denominator)
+        } else {
+            frames = nominalFrames
+        }
+        let defaultTicks = specifiedFrames != nil ? frames * subframes : 1
+        ticks = positive("tickRate") ?? defaultTicks
+    }
+
+    func parseTimestamp(_ rawValue: String) -> TimeInterval? {
+        let value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !value.isEmpty else { return nil }
+
+        let units: [(suffix: String, multiplier: Double)] = [
+            ("ms", 0.001), ("h", 3_600), ("m", 60), ("s", 1),
+            ("f", 1 / frames), ("t", 1 / ticks),
+        ]
+        for unit in units where value.hasSuffix(unit.suffix) {
+            guard let amount = Double(value.dropLast(unit.suffix.count)) else { return nil }
+            return Self.validatedTime(amount * unit.multiplier)
+        }
+
+        let components = value
+            .replacingOccurrences(of: ",", with: ".")
+            .split(separator: ":", omittingEmptySubsequences: false)
+        if components.count == 4 {
+            let frameParts = components[3].split(separator: ".", omittingEmptySubsequences: false)
+            guard let hours = Int(components[0]), hours >= 0,
+                  let mins = Int(components[1]), (0..<60).contains(mins),
+                  let secs = Int(components[2]), (0..<60).contains(secs),
+                  (1...2).contains(frameParts.count),
+                  let frame = Int(frameParts[0]), (0..<nominalFrames).contains(Double(frame)) else { return nil }
+            let subframe = frameParts.count == 2 ? Int(frameParts[1]) : 0
+            guard let subframe, (0..<subframes).contains(Double(subframe)) else { return nil }
+            let seconds = Double(hours) * 3600 + Double(mins * 60 + secs)
+            return Self.validatedTime(seconds + (Double(frame) + Double(subframe) / subframes) / frames)
+        }
+        guard (1...3).contains(components.count),
+              let last = components.last.flatMap({ Double($0) }),
+              last >= 0 else { return nil }
+
+        let result: Double
+        switch components.count {
+        case 1:
+            result = last
+        case 2:
+            guard let minutes = Double(components[0]), minutes >= 0, last < 60 else { return nil }
+            result = minutes * 60 + last
+        case 3:
+            guard let hours = Double(components[0]), hours >= 0,
+                  let minutes = Double(components[1]), (0..<60).contains(minutes),
+                  last < 60 else { return nil }
+            result = hours * 3_600 + minutes * 60 + last
+        default:
+            return nil
+        }
+        return Self.validatedTime(result)
+    }
+
+    private static func validatedTime(_ value: TimeInterval) -> TimeInterval? {
+        guard value.isFinite, value >= 0, value <= 7 * 24 * 3_600 else { return nil }
+        return value
     }
 }

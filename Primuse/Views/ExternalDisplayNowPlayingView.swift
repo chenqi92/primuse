@@ -198,6 +198,16 @@ struct ExternalDisplayNowPlayingView: View {
                         .minimumScaleFactor(0.74)
                         .shadow(color: current ? theme.accentColor.opacity(0.42) : .clear, radius: 18)
 
+                    ForEach(Array(LyricCompanionTextPolicy.texts(for: line, translatedText: nil).enumerated()), id: \.offset) { _, companion in
+                        lyricsTypeface.text(LyricCompanionTextPolicy.displayText(companion), size: current ? 24 : 18, weight: .medium)
+                            .foregroundStyle(
+                                Color.white.opacity(current ? 0.76 : max(0.14, 0.44 - Double(distance) * 0.10))
+                            )
+                            .lineLimit(2)
+                            .multilineTextAlignment(side.textAlignment)
+                            .minimumScaleFactor(0.74)
+                    }
+
                     ForEach(line.background ?? []) { background in
                         let isBackgroundActive = LyricVoiceTimelinePolicy.isActive(
                             background,
@@ -210,6 +220,16 @@ struct ExternalDisplayNowPlayingView: View {
                             .lineLimit(2)
                             .multilineTextAlignment(side.textAlignment)
                             .minimumScaleFactor(0.74)
+
+                        ForEach(Array(LyricCompanionTextPolicy.texts(for: background, translatedText: nil).enumerated()), id: \.offset) { _, bgCompanion in
+                            lyricsTypeface.text(LyricCompanionTextPolicy.displayText(bgCompanion), size: current ? 20 : 16, weight: .regular)
+                                .foregroundStyle(
+                                    Color.white.opacity(isBackgroundActive ? 0.66 : 0.30)
+                                )
+                                .lineLimit(2)
+                                .multilineTextAlignment(side.textAlignment)
+                                .minimumScaleFactor(0.74)
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: side.frameAlignment)
@@ -265,14 +285,15 @@ struct ExternalDisplayNowPlayingView: View {
         let cached = await MetadataAssetStore.shared.cachedLyrics(forSongID: song.id)
         guard !Task.isCancelled, player.currentSong?.id == song.id,
               lyricsLoadRevision == revision else { return }
-        // 和主屏同一份显示时间轴:整轨 CUE 分轨换到这一轨的时间、按这首的偏移平移(#426)。
-        lyrics = SpokenWordTranscriptOffsetStore.shared.presenting(cached ?? [], for: player.currentSong)
+        // 和主屏同一份显示时间轴与轨道选择(主语言 replacement、字幕译文、音译显示模式)。
+        let timed = SpokenWordTranscriptOffsetStore.shared.presenting(cached ?? [], for: player.currentSong)
+        lyrics = LyricsTrackSelectionStore.shared.presentingDisplayLines(timed, forSongID: song.id)
         updateLyricIndex(for: player.currentTime)
     }
 }
 
 /// 外接屏只读主屏取回来写进缓存的歌词。切歌那一刻主屏多半还在取，缓存好了(或在主屏上
-/// 换了一份歌词)再读一次，不然新放的歌在外接屏上一直没有歌词。
+/// 换了一份歌词、切换了多轨语言/译文/音译)再读一次，与主屏保持同步。
 private struct ExternalDisplayLyricsReload: ViewModifier {
     let songID: String?
     let reload: () -> Void
@@ -285,6 +306,18 @@ private struct ExternalDisplayLyricsReload: ViewModifier {
             }
             .onReceive(NotificationCenter.default.publisher(for: .primuseLyricsDidChange).receive(on: DispatchQueue.main)) { note in
                 guard let songID, note.object as? String == songID else { return }
+                reload()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .lyricsTrackSelectionChanged).receive(on: DispatchQueue.main)) { _ in
+                guard songID != nil else { return }
+                reload()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .lyricsTranslationSettingsChanged).receive(on: DispatchQueue.main)) { _ in
+                guard songID != nil else { return }
+                reload()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .lyricsRomanizationSettingsChanged).receive(on: DispatchQueue.main)) { _ in
+                guard songID != nil else { return }
                 reload()
             }
     }
@@ -392,7 +425,8 @@ struct ExternalDisplayImmersiveView: View {
         let cached = await MetadataAssetStore.shared.cachedLyrics(forSongID: songID)
         guard !Task.isCancelled, player.currentSong?.id == songID,
               lyricsLoadRevision == revision else { return }
-        lyrics = SpokenWordTranscriptOffsetStore.shared.presenting(cached ?? [], for: player.currentSong)
+        let timed = SpokenWordTranscriptOffsetStore.shared.presenting(cached ?? [], for: player.currentSong)
+        lyrics = LyricsTrackSelectionStore.shared.presentingDisplayLines(timed, forSongID: songID)
         isResolvingLyrics = false
     }
 }

@@ -257,7 +257,7 @@ struct DesktopLyricsView: View {
             DesktopLyricsTimeObserver { updateIndex(time: $0) }
         }
         .onCachedLyricsChanged(songID: player.isLiveRadio ? nil : player.currentSong?.id) { songID, lines in
-            pendingLyricsOverride = PendingLyricsOverride(songID: songID, lyrics: SpokenWordTranscriptOffsetStore.shared.presenting(lines, for: player.currentSong))
+            pendingLyricsOverride = PendingLyricsOverride(songID: songID, lyrics: LyricsTrackSelectionStore.shared.presentingDisplayLines(SpokenWordTranscriptOffsetStore.shared.presenting(lines, for: player.currentSong), forSongID: songID))
             lyricsLoadRevision &+= 1
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseLyricsDidChange)) { note in
@@ -890,7 +890,7 @@ struct DesktopLyricsView: View {
     private var lyricsLoadTaskIdentity: LyricsLoadTaskIdentity {
         LyricsLoadTaskIdentity(
             songID: player.currentSong?.id,
-            revision: lyricsLoadRevision
+            revision: lyricsLoadRevision &+ LyricsTrackSelectionStore.shared.displayRevision()
         )
     }
 
