@@ -233,6 +233,8 @@ struct MacSongNativeTableView: NSViewRepresentable {
         private var lastSelectionRevision: UInt64 = 0
         private var lastHoveredRow: Int?
         var selectionAnchorRow: Int?
+        var selectionAnchorSongID: String?
+        var rangeSelectionGeneration: UInt64 = 0
         private var lastPreparedRange: Range<Int> = 0..<0
 
         private let ordinalFormatter = NumberFormatter()
@@ -409,8 +411,10 @@ struct MacSongNativeTableView: NSViewRepresentable {
             let pageLanded = lastLoadedGeneration != config.loadedGeneration
 
             let selectionActivated = !lastSelectionActive && config.selectionIsActive
-            if lastSelectionActive && !config.selectionIsActive {
+            if structureChanged || (lastSelectionActive && !config.selectionIsActive) {
                 selectionAnchorRow = nil
+                selectionAnchorSongID = nil
+                rangeSelectionGeneration &+= 1
             }
             lastRowCount = config.rowCount
             lastRowRevision = config.rowRevision

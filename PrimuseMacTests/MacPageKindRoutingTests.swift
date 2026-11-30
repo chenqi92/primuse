@@ -915,6 +915,13 @@ private struct NativeTableFixtureView: View {
                 if let resolveAllSongIDs { resolveAllSongIDs(completion) }
                 else { completion(songs.map(\.id)) }
             },
+            resolveRangeSongIDs: { range, completion in
+                let ids = songs.map(\.id)
+                guard !ids.isEmpty else { return }
+                let lo = max(0, min(range.lowerBound, ids.count - 1))
+                let hi = max(lo, min(range.upperBound, ids.count - 1))
+                completion(Array(ids[lo...hi]))
+            },
             onPrefetchRange: onPrefetchRange,
             onPlay: onPlay,
             onSort: onSort,

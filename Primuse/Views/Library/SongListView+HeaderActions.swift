@@ -254,6 +254,10 @@ final class MacSongArtworkCellView: NSTableCellView {
     private let placeholderView = NSImageView()
     private var loadTask: Task<Void, Never>?
     private(set) var representedSongID: String?
+    var displayedArtworkImage: NSImage? { artworkView.isHidden ? nil : artworkView.image }
+    static var resolveAppleMusicArtwork: @MainActor (Song, Int) async -> NSImage? = { song, pixelSize in
+        await AppleMusicSongArtwork.image(for: song, pixelSize: pixelSize)
+    }
     private static let placeholderSymbol = NSImage(systemSymbolName: "music.note", accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
 
@@ -316,8 +320,9 @@ final class MacSongArtworkCellView: NSTableCellView {
         let sourceID = song.sourceID
         let filePath = song.filePath
         let fileFormat = song.fileFormat
+        let capturedSong = song
         loadTask = Task { @MainActor [weak self] in
-            let image = await CachedArtworkView.resolveImage(
+            var image = await CachedArtworkView.resolveImage(
                 coverRef: coverRef,
                 songID: targetID,
                 size: 28,
@@ -326,6 +331,20 @@ final class MacSongArtworkCellView: NSTableCellView {
                 fileFormat: fileFormat,
                 sourceManager: sourceManager
             )
+            if image == nil, !Task.isCancelled, sourceID == AppleMusicLibraryIdentity.sourceID {
+                if let appleImage = await Self.resolveAppleMusicArtwork(capturedSong, 96) {
+                    CachedArtworkView.cacheMemorySongArtwork(
+                        appleImage,
+                        coverRef: coverRef,
+                        songID: targetID,
+                        size: 28,
+                        sourceID: sourceID,
+                        filePath: filePath,
+                        fileFormat: fileFormat
+                    )
+                    image = appleImage
+                }
+            }
             guard !Task.isCancelled, let self, self.representedSongID == targetID else { return }
             if let image {
                 self.artworkView.image = image
@@ -588,14 +607,59 @@ final class MacSongSourceCellView: NSTableCellView {
 }
 
 extension MacSongNativeTableView.Coordinator {
-    func orderedIDsForRange(from startRow: Int, to endRow: Int) -> [String] {
+    func applyRangeSelection(
+        from anchor: Int,
+        to targetRow: Int,
+        targetSong: Song,
+        activatingIfNeeded: Bool
+    ) {
+        guard config.rowCount > 0 else { return }
+        let lower = max(0, min(anchor, targetRow))
+        let upper = min(config.rowCount - 1, max(anchor, targetRow))
+        guard lower <= upper else { return }
+
+        rangeSelectionGeneration &+= 1
+        let generation = rangeSelectionGeneration
+        let wasInactive = activatingIfNeeded && !config.selection.isActive
+        let anchorSeedID = (anchor == selectionAnchorRow ? selectionAnchorSongID : nil)
+            ?? config.cachedSongAt(anchor)?.id
+
         let ordered = config.orderedSongIDs()
-        if !ordered.isEmpty { return ordered }
-        guard config.rowCount > 0 else { return [] }
-        let lower = max(0, min(startRow, endRow))
-        let upper = min(config.rowCount - 1, max(startRow, endRow))
-        guard lower <= upper else { return [] }
-        return (lower...upper).compactMap { (config.cachedSongAt($0) ?? config.songAt($0))?.id }
+        if !ordered.isEmpty {
+            if wasInactive {
+                let seed = anchorSeedID
+                    ?? (ordered.indices.contains(anchor) ? ordered[anchor] : nil)
+                    ?? targetSong.id
+                config.selection.activate(seed: seed)
+            }
+            config.selection.selectRange(to: targetSong.id, in: ordered)
+            selectionAnchorRow = targetRow
+            selectionAnchorSongID = targetSong.id
+            refreshVisibleRowSelectionStates()
+            return
+        }
+
+        if wasInactive {
+            config.selection.activate(seed: anchorSeedID ?? targetSong.id)
+        }
+        selectionAnchorRow = targetRow
+        selectionAnchorSongID = targetSong.id
+        refreshVisibleRowSelectionStates()
+
+        config.resolveRangeSongIDs(lower...upper) { [weak self] rangeIDs in
+            guard let self,
+                  self.rangeSelectionGeneration == generation,
+                  self.config.selection.isActive,
+                  !rangeIDs.isEmpty else { return }
+            if wasInactive {
+                let resolvedAnchor = anchor <= targetRow ? rangeIDs.first : rangeIDs.last
+                if let resolvedAnchor {
+                    self.config.selection.selectOnly(resolvedAnchor)
+                }
+            }
+            self.config.selection.selectRange(to: targetSong.id, in: rangeIDs)
+            self.refreshVisibleRowSelectionStates()
+        }
     }
 
     func handleRowClick(row: Int, modifiers: NSEvent.ModifierFlags, clickCount: Int) {
@@ -605,34 +669,39 @@ extension MacSongNativeTableView.Coordinator {
                 config.onPlay(song)
             } else if modifiers.contains(.shift) {
                 let anchor = selectionAnchorRow ?? row
-                config.selection.selectRange(to: song.id, in: orderedIDsForRange(from: anchor, to: row))
-                selectionAnchorRow = row
-                refreshVisibleRowSelectionStates()
+                applyRangeSelection(from: anchor, to: row, targetSong: song, activatingIfNeeded: false)
             } else if modifiers.contains(.command) {
+                rangeSelectionGeneration &+= 1
                 config.selection.toggle(song.id)
                 selectionAnchorRow = row
+                selectionAnchorSongID = song.id
                 refreshVisibleRowSelectionStates()
             } else {
+                rangeSelectionGeneration &+= 1
                 config.selection.selectOnly(song.id)
                 selectionAnchorRow = row
+                selectionAnchorSongID = song.id
                 refreshVisibleRowSelectionStates()
             }
         } else if clickCount == 1, modifiers.contains(.command) {
+            rangeSelectionGeneration &+= 1
             config.selection.activate(seed: song.id)
             selectionAnchorRow = row
+            selectionAnchorSongID = song.id
             refreshVisibleRowSelectionStates()
         } else if clickCount == 1, modifiers.contains(.shift) {
-            if let anchor = selectionAnchorRow, anchor != row,
-               let anchorSong = config.cachedSongAt(anchor) ?? config.songAt(anchor) {
-                config.selection.activate(seed: anchorSong.id)
-                config.selection.selectRange(to: song.id, in: orderedIDsForRange(from: anchor, to: row))
+            if let anchor = selectionAnchorRow, anchor != row {
+                applyRangeSelection(from: anchor, to: row, targetSong: song, activatingIfNeeded: true)
             } else {
+                rangeSelectionGeneration &+= 1
                 config.selection.activate(seed: song.id)
+                selectionAnchorRow = row
+                selectionAnchorSongID = song.id
+                refreshVisibleRowSelectionStates()
             }
-            selectionAnchorRow = row
-            refreshVisibleRowSelectionStates()
         } else {
             selectionAnchorRow = row
+            selectionAnchorSongID = song.id
             config.onPlay(song)
         }
     }
@@ -642,23 +711,25 @@ extension MacSongNativeTableView.Coordinator {
         guard let song = config.cachedSongAt(nextRow) ?? config.songAt(nextRow) else { return }
         if modifiers.contains(.shift) {
             if !config.selection.isActive {
-                if let prev = previousRow, prev != nextRow,
-                   let prevSong = config.cachedSongAt(prev) ?? config.songAt(prev) {
-                    config.selection.activate(seed: prevSong.id)
-                    config.selection.selectRange(to: song.id, in: orderedIDsForRange(from: prev, to: nextRow))
+                if let prev = previousRow, prev != nextRow {
+                    applyRangeSelection(from: prev, to: nextRow, targetSong: song, activatingIfNeeded: true)
                 } else {
+                    rangeSelectionGeneration &+= 1
                     config.selection.activate(seed: song.id)
+                    selectionAnchorRow = nextRow
+                    selectionAnchorSongID = song.id
+                    refreshVisibleRowSelectionStates()
                 }
             } else {
                 let anchor = selectionAnchorRow ?? previousRow ?? nextRow
-                config.selection.selectRange(to: song.id, in: orderedIDsForRange(from: anchor, to: nextRow))
+                applyRangeSelection(from: anchor, to: nextRow, targetSong: song, activatingIfNeeded: false)
             }
-            selectionAnchorRow = nextRow
-            refreshVisibleRowSelectionStates()
         } else if config.selection.isActive {
             if !modifiers.contains(.command) {
+                rangeSelectionGeneration &+= 1
                 config.selection.selectOnly(song.id)
                 selectionAnchorRow = nextRow
+                selectionAnchorSongID = song.id
                 refreshVisibleRowSelectionStates()
             }
         }
@@ -667,8 +738,10 @@ extension MacSongNativeTableView.Coordinator {
     func handleKeyActivate(row: Int, isSpace: Bool) {
         guard let song = config.cachedSongAt(row) ?? config.songAt(row) else { return }
         if config.selection.isActive, isSpace {
+            rangeSelectionGeneration &+= 1
             config.selection.toggle(song.id)
             selectionAnchorRow = row
+            selectionAnchorSongID = song.id
             refreshVisibleRowSelectionStates()
         } else {
             config.onPlay(song)

@@ -125,13 +125,14 @@ struct CachedArtworkView: View {
         nonmutating set {
             guard decodedArtworkState.image !== newValue else { return }
             decodedArtworkState.image = newValue
+            decodedArtworkState.cachedIdentity = nil
             decodedArtworkRevision &+= 1
         }
     }
 
     @MainActor
     fileprivate final class DecodedArtworkState {
-        var image: PlatformImage?
+        var image: PlatformImage?; var cachedIdentity: String?
     }
     @State private var isArtworkVisible = true
     @State private var motionArtworkVideoURL: URL?
@@ -679,11 +680,9 @@ struct CachedArtworkView: View {
     /// its first frame, before SwiftUI starts the loading task.
     private var displayedImage: PlatformImage? {
         guard isArtworkVisible else { return nil }
-        if let image, displayedArtworkIdentity == artworkContentIdentity || crossfadesArtwork {
-            return image
-        }
-        return Self.memoryCache.object(forKey: cacheKey as NSString)
-            ?? cachedLowerResolutionImage()
+        if let image, displayedArtworkIdentity == artworkContentIdentity || crossfadesArtwork { return image }
+        if let retained = decodedArtworkState.image, decodedArtworkState.cachedIdentity == artworkContentIdentity { return retained }
+        return Self.memoryCache.object(forKey: cacheKey as NSString) ?? cachedLowerResolutionImage()
     }
 
     private var appleMusicArtworkIdentity: String {
@@ -1711,7 +1710,8 @@ struct CachedArtworkView: View {
         let key = cacheKey
         if !tracksScrollVisibility, !crossfadesArtwork, !holdsPreviousArtwork, !placeholderRevealed,
            decodedArtworkState.image == nil, !key.isEmpty, !hasNoArtworkSource, appleMusicArtwork == nil,
-           Self.memoryCache.object(forKey: key as NSString) != nil {
+           let cached = Self.memoryCache.object(forKey: key as NSString) {
+            decodedArtworkState.image = cached; decodedArtworkState.cachedIdentity = artworkContentIdentity
             onResolutionChange(true)
             return
         }
@@ -2007,26 +2007,19 @@ struct CachedArtworkView: View {
         coverRef: String?, songID: String?, size: CGFloat, sourceID: String?,
         filePath: String?, fileFormat: AudioFormat?, cacheDiscriminator: String = ""
     ) -> PlatformImage? {
-        resolvedSongCacheKey(
-            coverRef: coverRef, songID: songID, size: size, sourceID: sourceID,
-            filePath: filePath, fileFormat: fileFormat, cacheDiscriminator: cacheDiscriminator
-        ).flatMap { memoryCache.object(forKey: $0.key as NSString) }
+        resolvedSongCacheKey(coverRef: coverRef, songID: songID, size: size, sourceID: sourceID, filePath: filePath, fileFormat: fileFormat, cacheDiscriminator: cacheDiscriminator)
+            .flatMap { memoryCache.object(forKey: $0.key as NSString) }
     }
 
-    nonisolated static func resolveImage(
-        coverRef: String?, songID: String?, size: CGFloat, sourceID: String?,
-        filePath: String?, fileFormat: AudioFormat?, sourceManager: SourceManager, cacheDiscriminator: String = ""
-    ) async -> PlatformImage? {
-        guard let resolved = resolvedSongCacheKey(
-            coverRef: coverRef, songID: songID, size: size, sourceID: sourceID,
-            filePath: filePath, fileFormat: fileFormat, cacheDiscriminator: cacheDiscriminator
-        ) else { return nil }
+    nonisolated static func cacheMemorySongArtwork(_ image: PlatformImage, coverRef: String?, songID: String?, size: CGFloat, sourceID: String?, filePath: String?, fileFormat: AudioFormat?, cacheDiscriminator: String = "") {
+        guard let resolved = resolvedSongCacheKey(coverRef: coverRef, songID: songID, size: size, sourceID: sourceID, filePath: filePath, fileFormat: fileFormat, cacheDiscriminator: cacheDiscriminator) else { return }
+        memoryCache.setObject(image, forKey: resolved.key as NSString, cost: imageCost(image))
+    }
+
+    nonisolated static func resolveImage(coverRef: String?, songID: String?, size: CGFloat, sourceID: String?, filePath: String?, fileFormat: AudioFormat?, sourceManager: SourceManager, cacheDiscriminator: String = "") async -> PlatformImage? {
+        guard let resolved = resolvedSongCacheKey(coverRef: coverRef, songID: songID, size: size, sourceID: sourceID, filePath: filePath, fileFormat: fileFormat, cacheDiscriminator: cacheDiscriminator) else { return nil }
         if let cached = memoryCache.object(forKey: resolved.key as NSString) { return cached }
-        return await loadAndDecode(
-            cacheKey: resolved.key, bucket: resolved.bucket, ref: coverRef, songID: songID,
-            albumID: nil, albumTitle: nil, artistID: nil, artistName: nil, sourceID: sourceID,
-            filePath: filePath, fileFormat: fileFormat, sourceManager: sourceManager, fetchDiscriminator: cacheDiscriminator
-        )
+        return await loadAndDecode(cacheKey: resolved.key, bucket: resolved.bucket, ref: coverRef, songID: songID, albumID: nil, albumTitle: nil, artistID: nil, artistName: nil, sourceID: sourceID, filePath: filePath, fileFormat: fileFormat, sourceManager: sourceManager, fetchDiscriminator: cacheDiscriminator)
     }
 
     /// 本机已经有的这首歌封面里最清楚的一份原始数据，只读磁盘、不去音乐源取：锁屏全屏封面拿它合成壁纸，

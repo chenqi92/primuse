@@ -225,6 +225,28 @@ extension SongListCatalogList {
         }
     }
 
+    /// 按行号区间解析歌曲 id（不触发中间未加载分页的物化，支持跨页 Shift 区间多选）。
+    func orderedSongIDs(in range: ClosedRange<Int>) async -> [String]? {
+        guard let entry = current, let reader else { return nil }
+        let model = entry.model
+        guard model.count > 0 else { return [] }
+        let lower = max(0, min(range.lowerBound, model.count - 1))
+        let upper = max(lower, min(range.upperBound, model.count - 1))
+        var rowids = ContiguousArray<Int32>()
+        rowids.reserveCapacity(upper - lower + 1)
+        for index in lower...upper {
+            if let rowid = model.rowid(at: index) { rowids.append(rowid) }
+        }
+        do {
+            let ids = try await reader.songIDs(rowids: rowids, scope: entry.key.scope)
+            guard current?.key == entry.key else { return nil }
+            return ids
+        } catch {
+            plog("📚 catalog song list range ids failed: \(error)")
+            return nil
+        }
+    }
+
     /// 某首歌在眼前这份列表里的位置(定位用)。
     func position(of songID: String) async -> Int? {
         guard let entry = current, let reader else { return nil }
@@ -661,6 +683,7 @@ struct MacSongNativeTableConfig {
     let cachedSongAt: @MainActor (Int) -> Song?
     let orderedSongIDs: @MainActor () -> [String]
     let resolveAllSongIDs: @MainActor (@escaping @MainActor ([String]) -> Void) -> Void
+    let resolveRangeSongIDs: @MainActor (ClosedRange<Int>, @escaping @MainActor ([String]) -> Void) -> Void
     let onPrefetchRange: @MainActor (Range<Int>) -> Void
     let onPlay: @MainActor (Song) -> Void
     let onSort: @MainActor (LibrarySongSortCriterion) -> Void
