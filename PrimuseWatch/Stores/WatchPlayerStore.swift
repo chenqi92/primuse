@@ -108,18 +108,17 @@ final class WatchPlayerStore: NSObject, WCSessionDelegate {
     let offlinePlayer = WatchOfflinePlayer()
     private(set) var offlineFiles: [WatchOfflineFile] = []
     var offlineError: String?
-    private var latestPhoneState: (snapshot: ContextSnapshot, cover: Data?, image: UIImage?)?
+    private var latestPhoneState: (snapshot: ContextSnapshot, cover: Data?)?
     private var phoneQueue: [WatchLibrarySong] = []
     private var phoneQueueTotal = 0
     private var phoneQueueTruncated = false
     private var tickerTask: Task<Void, Never>?
+    /// 正在跑的那个计时任务的间隔(纳秒)。前台↔落腕常亮切换时按新间隔重排。
     @ObservationIgnored private var tickerTaskInterval: UInt64?
+    /// 落腕常亮: 场景 inactive 但表盘上还亮着这一页。
     @ObservationIgnored private var isSceneDimmed = false
     private var lastOfflineCoverIdentity: ObjectIdentifier?
     private var hasDeliveredInitialOfflineCover = false
-    @ObservationIgnored private var offlineReloadTask: Task<Void, Never>?
-    @ObservationIgnored private var complicationTask: Task<Void, Never>?
-    @ObservationIgnored private var pendingComplicationCover: CoverUpdate?
 
 
     override init() {
@@ -436,27 +435,15 @@ extension WatchPlayerStore {
         queue = phoneQueue; queueTotalCount = phoneQueueTotal; queueTruncated = phoneQueueTruncated
         coverImage = nil
         let state = latestPhoneState
-        let update: CoverUpdate = if let data = state?.cover {
-            data.isEmpty ? .clear : .jpeg(data, decoded: state?.image)
-        } else { .unchanged }
-        applyContext(state?.snapshot ?? ContextSnapshot([:]), cover: update)
+        applyContext(state?.snapshot ?? ContextSnapshot([:]), cover: state?.cover)
         requestCurrentState()
     }
 
     func reloadOfflineFiles() {
-        guard let storage = offlineStorage else {
-            offlineFiles = []
-            return
-        }
-        offlineReloadTask?.cancel()
-        offlineReloadTask = Task { [weak self] in
-            let files = await Task.detached(priority: .utility) { storage.files() }.value
-            guard !Task.isCancelled, let self else { return }
-            self.offlineFiles = files
-            if self.isOfflinePlayback {
-                self.offlinePlayer.updateQueue(files.filter(\.isAudio))
-                self.offlinePlayer.reloadCompanions()
-            }
+        offlineFiles = offlineStorage?.files() ?? []
+        if isOfflinePlayback {
+            offlinePlayer.updateQueue(offlineFiles.filter(\.isAudio))
+            offlinePlayer.reloadCompanions()
         }
     }
 
@@ -485,16 +472,16 @@ extension WatchPlayerStore {
             "accentR": 0.078, "accentG": 0.490, "accentB": 0.541,
         ])
         let currentCoverIdentity = offlinePlayer.cover.map(ObjectIdentifier.init)
-        let coverUpdate: CoverUpdate
-        if includeCover, !offlinePlayer.isLoading,
+        let coverData: Data?
+        if includeCover,
            !hasDeliveredInitialOfflineCover || currentCoverIdentity != lastOfflineCoverIdentity {
             lastOfflineCoverIdentity = currentCoverIdentity
             hasDeliveredInitialOfflineCover = true
-            coverUpdate = offlinePlayer.cover.map(CoverUpdate.image) ?? .clear
+            coverData = offlinePlayer.cover?.jpegData(compressionQuality: 0.7) ?? Data()
         } else {
-            coverUpdate = .unchanged
+            coverData = nil
         }
-        applyContext(snapshot, cover: coverUpdate, isOffline: true)
+        applyContext(snapshot, cover: coverData, isOffline: true)
         if queue.count != offlinePlayer.queue.count
             || zip(queue, offlinePlayer.queue).contains(where: { $0.id != $1.id }) {
             queue = offlinePlayer.queue.map { WatchLibrarySong(id: $0.id, title: $0.title, artist: $0.artist) }
@@ -576,7 +563,7 @@ extension WatchPlayerStore {
             return
         }
         let snap = ContextSnapshot(message)
-        let cover = Self.decodeCoverUpdate(message["coverJPEG"] as? Data)
+        let cover = message["coverJPEG"] as? Data
         Task { @MainActor in
             self.applyContext(snap, cover: cover)
         }
@@ -606,17 +593,12 @@ extension WatchPlayerStore {
 
     nonisolated func session(_ session: WCSession,
                              didReceiveApplicationContext applicationContext: [String: Any]) {
+        // Fallback 路径 ── watch 不可达时 iPhone 改用 applicationContext 留快照。
         let snap = ContextSnapshot(applicationContext)
-        let cover = Self.decodeCoverUpdate(applicationContext["coverJPEG"] as? Data)
+        let cover = applicationContext["coverJPEG"] as? Data
         Task { @MainActor in
             self.applyContext(snap, cover: cover)
         }
-    }
-
-    nonisolated private static func decodeCoverUpdate(_ data: Data?) -> CoverUpdate {
-        guard let data else { return .unchanged }
-        if data.isEmpty { return .clear }
-        return .jpeg(data, decoded: UIImage(data: data))
     }
 
     nonisolated func session(_ session: WCSession, didReceive file: WCSessionFile) {
@@ -679,24 +661,11 @@ extension WatchPlayerStore {
         }
     }
 
-    fileprivate enum CoverUpdate: Sendable {
-        case unchanged
-        case clear
-        case jpeg(Data, decoded: UIImage?)
-        case image(UIImage)
-    }
-
     @MainActor
-    private func applyContext(_ snap: ContextSnapshot, cover: CoverUpdate, isOffline: Bool = false) {
+    private func applyContext(_ snap: ContextSnapshot, cover: Data?, isOffline: Bool = false) {
         if !isOffline {
-            let sameSong = latestPhoneState?.snapshot.songID == snap.songID
-            let cachedCover: (Data?, UIImage?) = switch cover {
-            case .unchanged: sameSong ? (latestPhoneState?.cover, latestPhoneState?.image) : (nil, nil)
-            case .clear: (Data(), nil)
-            case .jpeg(let data, let image): (data, image)
-            case .image(let image): (nil, image)
-            }
-            latestPhoneState = (snap, cachedCover.0, cachedCover.1)
+            let previousCover = latestPhoneState?.snapshot.songID == snap.songID ? latestPhoneState?.cover : nil
+            latestPhoneState = (snap, cover ?? previousCover)
             if isOfflinePlayback { return }
         }
         #if DEBUG
@@ -704,6 +673,7 @@ extension WatchPlayerStore {
         #endif
         let now = Date()
         let songChanged = snap.songID != songID
+        // 换歌跨越乐观窗口 ── 用户操作前后是不同曲目, 一切重新跟随 iPhone。
         if songChanged {
             coverImage = nil
             lastUserToggleAt = .distantPast
@@ -712,84 +682,107 @@ extension WatchPlayerStore {
             lastUserModeAt = .distantPast
         }
 
-        songID = snap.songID; title = snap.title; artist = snap.artist; album = snap.album
-        isLoading = snap.isLoading; isLiveStream = snap.isLiveStream; duration = snap.duration
-        queueCount = snap.queueCount; currentLyric = snap.currentLyric; nextLyric = snap.nextLyric
+        songID = snap.songID
+        title = snap.title
+        artist = snap.artist
+        album = snap.album
+        isLoading = snap.isLoading
+        isLiveStream = snap.isLiveStream
+        duration = snap.duration
+        queueCount = snap.queueCount
+        currentLyric = snap.currentLyric
+        nextLyric = snap.nextLyric
         hasLyrics = snap.hasLyrics
         accent = Color(red: snap.accentR, green: snap.accentG, blue: snap.accentB)
         accentIsLight = Self.isLight(r: snap.accentR, g: snap.accentG, b: snap.accentB)
-        canLike = snap.canLike; offersPlaybackModes = snap.offersPlaybackModes
+        canLike = snap.canLike
+        offersPlaybackModes = snap.offersPlaybackModes
         allowsShuffle = snap.allowsShuffle
-        skipBackwardSeconds = snap.skipBackwardSeconds; skipForwardSeconds = snap.skipForwardSeconds
+        skipBackwardSeconds = snap.skipBackwardSeconds
+        skipForwardSeconds = snap.skipForwardSeconds
         if !snap.skipBackwardSymbol.isEmpty { skipBackwardSymbol = snap.skipBackwardSymbol }
         if !snap.skipForwardSymbol.isEmpty { skipForwardSymbol = snap.skipForwardSymbol }
         canSwitchStation = snap.canSwitchStation
-        outputName = snap.outputName; outputKind = snap.outputKind; playbackRate = snap.playbackRate
+        outputName = snap.outputName
+        outputKind = snap.outputKind
+        playbackRate = snap.playbackRate
         if snap.volumeChangedAt > lastVolumeChangedAt {
             lastVolumeChangedAt = snap.volumeChangedAt
-            if abs(now.timeIntervalSince1970 - snap.volumeChangedAt) < 3 { volumeActivity &+= 1 }
+            // 重新连上时补来的是几分钟前的那次, 不算; 只认刚刚发生的。
+            if abs(now.timeIntervalSince1970 - snap.volumeChangedAt) < 3 {
+                volumeActivity &+= 1
+            }
         }
-        if !(now.timeIntervalSince(lastUserLikeAt) < 1.5 && snap.isLiked != isLiked) { isLiked = snap.isLiked }
+
+        // 喜欢偶尔要等 iPhone 曲库就绪才落地, 窗口放宽到 1.5 秒。
+        if !(now.timeIntervalSince(lastUserLikeAt) < 1.5 && snap.isLiked != isLiked) {
+            isLiked = snap.isLiked
+        }
         let snapMode = WatchPlaybackMode(rawValue: snap.playbackMode) ?? .sequential
-        if !(now.timeIntervalSince(lastUserModeAt) < 1.5 && snapMode != playbackMode) { playbackMode = snapMode }
-        if !(now.timeIntervalSince(lastUserToggleAt) < 1.0 && snap.isPlaying != isPlaying) { isPlaying = snap.isPlaying }
-        if !(now.timeIntervalSince(lastUserSeekAt) < 1.0 && abs(snap.currentTime - currentTime) > 2.0) {
-            sentCurrentTime = snap.currentTime; sentTimeAnchor = snap.currentTimeAnchor; currentTime = snap.currentTime
+        if !(now.timeIntervalSince(lastUserModeAt) < 1.5 && snapMode != playbackMode) {
+            playbackMode = snapMode
+        }
+
+        // isPlaying 在 toggle 窗口期内拒绝矛盾值 ── 等 iPhone 处理完命令
+        // 真实状态自然推过来, 否则会 stale 消息覆盖乐观值后又被纠正, 看到
+        // 按钮闪烁。
+        let inToggleWindow = now.timeIntervalSince(lastUserToggleAt) < 1.0
+        if !(inToggleWindow && snap.isPlaying != isPlaying) {
+            isPlaying = snap.isPlaying
+        }
+
+        // currentTime 在 seek 窗口期内拒绝偏离乐观值 >2s 的推送 (stale)。
+        let inSeekWindow = now.timeIntervalSince(lastUserSeekAt) < 1.0
+        let timeDiff = abs(snap.currentTime - currentTime)
+        if !(inSeekWindow && timeDiff > 2.0) {
+            sentCurrentTime = snap.currentTime
+            sentTimeAnchor = snap.currentTimeAnchor
+            currentTime = snap.currentTime
         }
 
         var coverChanged = false
-        switch cover {
-        case .unchanged: break
-        case .clear:
-            coverImage = nil; coverChanged = true
-        case .jpeg(_, let decoded):
-            if let decoded { coverImage = decoded; coverChanged = true }
-        case .image(let img):
-            coverImage = img; coverChanged = true
+        if let cover {
+            if cover.isEmpty {
+                coverImage = nil
+                coverChanged = true
+            } else if let img = UIImage(data: cover) {
+                coverImage = img
+                coverChanged = true
+            }
         }
-        if coverChanged { pendingComplicationCover = cover }
-        if !(isOffline && snap.isLoading) {
-            publishComplicationIfNeeded(accent: (snap.accentR, snap.accentG, snap.accentB), coverChanged: coverChanged)
-        }
-        refreshTicker()
-    }
 
-    private func publishComplicationIfNeeded(accent: (Double, Double, Double), coverChanged: Bool) {
+        // 同步给表盘 Complication ── 写共享 UserDefaults + reload timeline。
+        // 只在表盘显示的东西变了才写 + reload (曲目、播放状态、时长、封面, 以及拖进度
+        // 造成的位置跳变); 歌词等无关字段的频繁推送不触发, 避免耗尽 watchOS 每日刷新预算。
+        // reloadTimelines(ofKind:) 只刷本 Complication, 比 reloadAllTimelines 范围更小。
+        // 当 App Group 没在 dev portal 配好时, UserDefaults(suiteName:) 会
+        // 返回 nil, write 内部静默失败, 不影响 watch app 主体功能。
         let complicationKey = ComplicationKey(
             songID: songID, title: title, artist: artist,
             isPlaying: isPlaying, isLiveStream: isLiveStream,
             durationSeconds: Int(duration.rounded()),
             rateThousandths: Int((playbackRate * 1000).rounded())
         )
-        let position = isPlaying ? Date().timeIntervalSince1970 - currentTime / playbackRate : currentTime
+        // 播放中比的是「这首从哪一刻开始放」, 倍速下要按倍速折回墙钟, 不然每次推送都像跳了进度。
+        let position = isPlaying
+            ? Date().timeIntervalSince1970 - currentTime / playbackRate
+            : currentTime
         let positionJumped = lastComplicationPosition.map { abs($0 - position) > 3 } ?? true
-        guard complicationKey != lastComplicationKey || positionJumped || coverChanged else { return }
-        lastComplicationKey = complicationKey
-        lastComplicationPosition = position
-        let coverToWrite = pendingComplicationCover
-        pendingComplicationCover = nil
-        let previous = complicationTask
-        let snapshot = (songID: songID, title: title, artist: artist, isPlaying: isPlaying,
-                        isLiveStream: isLiveStream, duration: duration, elapsed: currentTime,
-                        rate: playbackRate, accent: accent)
-        complicationTask = Task.detached(priority: .utility) {
-            await previous?.value
-            if let coverToWrite {
-                switch coverToWrite {
-                case .clear: SharedNowPlayingState.writeCover(nil, songID: snapshot.songID)
-                case .jpeg(let data, _): SharedNowPlayingState.writeCover(data, songID: snapshot.songID)
-                case .image(let img): SharedNowPlayingState.writeCover(img.jpegData(compressionQuality: 0.7), songID: snapshot.songID)
-                case .unchanged: break
-                }
-            }
+        if coverChanged {
+            SharedNowPlayingState.writeCover(cover, songID: songID)
+        }
+        if complicationKey != lastComplicationKey || positionJumped || coverChanged {
+            lastComplicationKey = complicationKey
+            lastComplicationPosition = position
             SharedNowPlayingState.write(
-                songID: snapshot.songID, title: snapshot.title, artist: snapshot.artist,
-                isPlaying: snapshot.isPlaying, isLiveStream: snapshot.isLiveStream,
-                duration: snapshot.duration, elapsed: snapshot.elapsed,
-                playbackRate: snapshot.rate, accent: snapshot.accent
+                songID: songID, title: title, artist: artist,
+                isPlaying: isPlaying, isLiveStream: isLiveStream,
+                duration: duration, elapsed: currentTime, playbackRate: playbackRate,
+                accent: (snap.accentR, snap.accentG, snap.accentB)
             )
             WidgetCenter.shared.reloadTimelines(ofKind: SharedNowPlayingState.widgetKind)
         }
+        refreshTicker()
     }
 
     /// Complication 关心的字段 ── 用来去重重复推送, 只有它变了才刷新表盘。
@@ -834,6 +827,49 @@ extension WatchPlayerStore {
         if outputKind == "iphone" || outputName.isEmpty { return "iPhone" }
         return outputName
     }
+}
+
+/// iPhone 队列页「播放方式」那四种, 原始值与 PrimuseKit `PlaybackOrderMode` 一致
+/// (手表不编 PrimuseKit, 这里照抄一份轮换顺序)。
+enum WatchPlaybackMode: String, CaseIterable, Sendable {
+    case sequential
+    case repeatAll
+    case repeatOne
+    case shuffle
+
+    func next(allowsShuffle: Bool) -> WatchPlaybackMode {
+        let order = Self.allCases
+        var index = order.firstIndex(of: self) ?? 0
+        repeat {
+            index = (index + 1) % order.count
+        } while order[index] == .shuffle && !allowsShuffle
+        return order[index]
+    }
+
+    var symbolName: String {
+        switch self {
+        case .sequential: "list.number"
+        case .repeatAll: "repeat"
+        case .repeatOne: "repeat.1"
+        case .shuffle: "shuffle"
+        }
+    }
+
+    var titleKey: String {
+        switch self {
+        case .sequential: "ext.watch.mode.sequential"
+        case .repeatAll: "ext.watch.mode.repeatAll"
+        case .repeatOne: "ext.watch.mode.repeatOne"
+        case .shuffle: "ext.watch.mode.shuffle"
+        }
+    }
+}
+
+/// 简化的歌曲信息 ── 只够 Watch 列表显示和回点 iPhone 播放。
+struct WatchLibrarySong: Identifiable, Hashable, Sendable {
+    let id: String
+    let title: String
+    let artist: String
 }
 
 /// Sendable 状态快照 ── 把 WCSession 传过来的 `[String: Any]` 在 nonisolated
