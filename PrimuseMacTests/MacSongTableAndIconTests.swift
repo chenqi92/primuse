@@ -781,4 +781,161 @@ final class MacPlayerFeedbackLayoutTests: XCTestCase {
             XCTAssertEqual(host.bounds.height, height, accuracy: 1)
         }
     }
+
+    func testMacSongArtworkCellResolvesAppleMusicCatalogArtwork() async throws {
+        let previousResolver = MacSongArtworkCellView.resolveAppleMusicArtwork
+        defer { MacSongArtworkCellView.resolveAppleMusicArtwork = previousResolver }
+
+        let expectedImage = NSImage(size: NSSize(width: 96, height: 96))
+        expectedImage.lockFocus()
+        NSColor.systemPink.setFill()
+        NSRect(x: 0, y: 0, width: 96, height: 96).fill()
+        expectedImage.unlockFocus()
+
+        var resolvedAMIDs: [String] = []
+        MacSongArtworkCellView.resolveAppleMusicArtwork = { song, pixelSize in
+            XCTAssertEqual(pixelSize, 96)
+            resolvedAMIDs.append(song.filePath)
+            return expectedImage
+        }
+
+        let song = Song(
+            id: "am-table-\(UUID().uuidString)",
+            title: "Catalog Track",
+            albumTitle: "Catalog Album",
+            artistName: "Catalog Artist",
+            fileFormat: .m4a,
+            filePath: "i.catalog123",
+            sourceID: AppleMusicLibraryIdentity.sourceID,
+            fileSize: 0
+        )
+        let manager = SourceManager(sourcesProvider: { [] })
+        let cell = MacSongArtworkCellView(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
+        cell.configure(song: song, sourceManager: manager)
+
+        for _ in 0..<50 where cell.displayedArtworkImage == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(resolvedAMIDs, ["i.catalog123"])
+        XCTAssertNotNil(cell.displayedArtworkImage)
+        XCTAssertNotNil(
+            CachedArtworkView.memoryCachedSongArtwork(
+                coverRef: song.coverArtFileName,
+                songID: song.id,
+                size: 28,
+                sourceID: song.sourceID,
+                filePath: song.filePath,
+                fileFormat: song.fileFormat
+            )
+        )
+    }
+
+    func testNativeTableShiftRangeSelectionAcrossEvictedPagedLibraryListModel() async throws {
+        final class Owner: LibraryCatalogOwner {
+            func catalogWorkAllowed() -> Bool { true }
+            func catalogIncrementalApplyAllowed() -> Bool { true }
+            func catalogReadabilityDidChange(_ readable: Bool) {}
+        }
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("PagedRange-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let songs: [Song] = (0..<240).map { i in
+            let code = String(format: "%03d", i)
+            return Song(
+                id: "paged-\(code)",
+                title: "Song \(code)",
+                albumTitle: "Album",
+                artistName: "Artist",
+                fileFormat: .flac,
+                filePath: "/\(code).flac",
+                sourceID: "src-local",
+                fileSize: 4096
+            )
+        }
+        let catalog = try LibraryCatalog(path: dir.appendingPathComponent("library-catalog.sqlite").path)
+        _ = try catalog.apply(upserts: songs)
+        try catalog.markAuthoritative(minimumSongsContentRevision: try catalog.songsContentRevision())
+        let host = LibraryCatalogHost(directory: dir, startDelay: .zero, log: { _ in })
+        let owner = Owner()
+        host.link.owner = owner
+        await host.mirror.waitUntilIdle()
+        for _ in 0..<5 { await Task.yield() }
+        let model = LibraryListModel(
+            query: LibrarySongListQuery(.sorted(.title, .visibleMusic)),
+            reader: host.reader,
+            revisions: host.revisions,
+            pageSize: 20,
+            prefetchDistance: 10,
+            debounce: .milliseconds(10)
+        )
+        let suiteName = "primuse.test.paged.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer {
+            model.deactivate()
+            Task { await host.mirror.stop() }
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        model.activate()
+        for _ in 0..<100 where model.isLoading {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(model.count, 240)
+        _ = await model.waitForItem(at: 0)
+        XCTAssertNotNil(model.cachedItem(at: 0))
+
+        let selection = SongSelectionModel()
+        let library = MusicLibrary(storageDirectory: dir.appendingPathComponent("Lib"))
+        let manager = SourceManager(sourcesProvider: { [] })
+        let layout = MacSongTableLayout(scope: .library, defaults: defaults)
+        var songAtCalls = 0
+        let config = MacSongNativeTableConfig(
+            rowCount: model.count, rowRevision: 1, loadedGeneration: 1, visualRevision: 1,
+            isCompact: false, rowHeight: 40, showsRowNumbers: true, ordinalWidth: 36,
+            showsHeader: true, columns: layout.activeColumns, columnWidths: [:],
+            sortOrder: .title, currentSongID: nil, locatedSongID: nil,
+            selectionIsActive: false, selectionRevision: 0, locale: Locale(identifier: "en"),
+            playCountsBySongID: [:], isSongDownloaded: { _ in false }, sourceLookup: [:],
+            resetKey: "paged", locateRequest: nil, chromeModel: MacSongScrollChromeModel(),
+            tableLayout: layout, library: library, sourceManager: manager, selection: selection,
+            songAt: { idx in songAtCalls += 1; return model.item(at: idx) },
+            cachedSongAt: { model.cachedItem(at: $0) },
+            orderedSongIDs: { [] },
+            resolveAllSongIDs: { _ in },
+            resolveRangeSongIDs: { range, completion in
+                Task { @MainActor in
+                    var rowids = ContiguousArray<Int32>()
+                    for idx in range { if let rid = model.rowid(at: idx) { rowids.append(rid) } }
+                    if let ids = try? await host.reader.songIDs(rowids: rowids, scope: .visibleMusic) {
+                        completion(ids)
+                    }
+                }
+            },
+            onPrefetchRange: { _ in }, onPlay: { _ in }, onSort: { _ in },
+            buildContextMenu: { _ in NSMenu() }, onScrollInteractionChanged: { _ in },
+            onLocateRevealed: { _, _ in }
+        )
+        let coordinator = MacSongNativeTableView.Coordinator(config: config)
+
+        // Click row 0 while selection is inactive, then scroll across enough pages to exceed
+        // LibraryListModel's trim budget so page 0 and intermediate pages are genuinely evicted.
+        coordinator.handleRowClick(row: 0, modifiers: [], clickCount: 1)
+        for index in [40, 80, 120, 160, 210] {
+            _ = await model.waitForItem(at: index)
+        }
+        model.prefetch(around: 210)
+        XCTAssertNil(model.cachedItem(at: 0), "Page 0 must be evicted before testing cross-page Shift range")
+        XCTAssertNil(model.cachedItem(at: 105), "Intermediate pages must also be evicted")
+
+        let callsBeforeShift = songAtCalls
+        coordinator.handleRowClick(row: 210, modifiers: NSEvent.ModifierFlags.shift, clickCount: 1)
+        for _ in 0..<100 where selection.count < 211 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(selection.count, 211)
+        XCTAssertTrue(selection.contains("paged-000"))
+        XCTAssertTrue(selection.contains("paged-105"))
+        XCTAssertTrue(selection.contains("paged-210"))
+        XCTAssertEqual(songAtCalls, callsBeforeShift, "Cross-page Shift range must not walk unloaded pages via songAt")
+    }
 }

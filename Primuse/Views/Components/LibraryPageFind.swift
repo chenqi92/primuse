@@ -242,4 +242,280 @@ struct MacLibraryFindField: View {
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 }
+
+enum MacSongToolbarRole: Sendable, Equatable {
+    case leading
+    case flexibleLeading
+    case trailing
+}
+
+private struct MacSongToolbarRoleKey: LayoutValueKey {
+    static let defaultValue: MacSongToolbarRole = .trailing
+}
+
+extension View {
+    func macSongToolbarRole(_ role: MacSongToolbarRole) -> some View {
+        layoutValue(key: MacSongToolbarRoleKey.self, value: role)
+    }
+}
+
+/// Reflows the macOS songs toolbar without increasing the window's minimum width
+/// when the inline filter count appears or when the window is narrow.
+struct MacSongToolbarLayout: Layout {
+    var horizontalSpacing: CGFloat = 8
+    var verticalSpacing: CGFloat = 8
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        computeLayout(availableWidth: proposal.width, subviews: subviews).size
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        let result = computeLayout(availableWidth: bounds.width, subviews: subviews)
+        for placement in result.placements {
+            subviews[placement.index].place(
+                at: CGPoint(x: bounds.minX + placement.x, y: bounds.minY + placement.y),
+                anchor: .leading,
+                proposal: ProposedViewSize(width: placement.width, height: placement.height)
+            )
+        }
+    }
+
+    private struct Placement {
+        let index: Int
+        let x: CGFloat
+        let y: CGFloat
+        let width: CGFloat
+        let height: CGFloat
+    }
+
+    private struct LayoutResult {
+        let size: CGSize
+        let placements: [Placement]
+    }
+
+    private func computeLayout(availableWidth: CGFloat?, subviews: Subviews) -> LayoutResult {
+        guard !subviews.isEmpty else { return LayoutResult(size: .zero, placements: []) }
+
+        var leadingIndices: [Int] = []
+        var trailingIndices: [Int] = []
+        for index in subviews.indices {
+            switch subviews[index][MacSongToolbarRoleKey.self] {
+            case .leading, .flexibleLeading:
+                leadingIndices.append(index)
+            case .trailing:
+                trailingIndices.append(index)
+            }
+        }
+
+        let idealSizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let minWidths = subviews.indices.map { index -> CGFloat in
+            if subviews[index][MacSongToolbarRoleKey.self] == .flexibleLeading {
+                return subviews[index].sizeThatFits(ProposedViewSize(width: 0, height: nil)).width
+            }
+            return idealSizes[index].width
+        }
+
+        let singleLeadingIdeal = rowWidth(indices: leadingIndices, widths: idealSizes.map(\.width))
+        let singleLeadingMin = rowWidth(indices: leadingIndices, widths: minWidths)
+        let singleTrailingIdeal = rowWidth(indices: trailingIndices, widths: idealSizes.map(\.width))
+        let groupGap: CGFloat = (!leadingIndices.isEmpty && !trailingIndices.isEmpty) ? horizontalSpacing : 0
+
+        guard let proposedWidth = availableWidth else {
+            return placeSingleRow(
+                totalWidth: singleLeadingIdeal + groupGap + singleTrailingIdeal,
+                leadingIndices: leadingIndices,
+                trailingIndices: trailingIndices,
+                idealSizes: idealSizes,
+                minWidths: minWidths,
+                subviews: subviews
+            )
+        }
+
+        if proposedWidth <= 0 {
+            return LayoutResult(
+                size: CGSize(width: minWidths.max() ?? 0, height: idealSizes.map(\.height).max() ?? 0),
+                placements: []
+            )
+        }
+
+        if singleLeadingMin + groupGap + singleTrailingIdeal <= proposedWidth + 0.5 {
+            return placeSingleRow(
+                totalWidth: proposedWidth,
+                leadingIndices: leadingIndices,
+                trailingIndices: trailingIndices,
+                idealSizes: idealSizes,
+                minWidths: minWidths,
+                subviews: subviews
+            )
+        }
+
+        return placeWrappedRows(
+            availableWidth: proposedWidth,
+            leadingIndices: leadingIndices,
+            trailingIndices: trailingIndices,
+            idealSizes: idealSizes,
+            minWidths: minWidths,
+            subviews: subviews
+        )
+    }
+
+    private func rowWidth(indices: [Int], widths: [CGFloat]) -> CGFloat {
+        guard !indices.isEmpty else { return 0 }
+        return indices.reduce(CGFloat(0)) { $0 + widths[$1] } + CGFloat(indices.count - 1) * horizontalSpacing
+    }
+
+    private func placeSingleRow(
+        totalWidth: CGFloat,
+        leadingIndices: [Int],
+        trailingIndices: [Int],
+        idealSizes: [CGSize],
+        minWidths: [CGFloat],
+        subviews: Subviews
+    ) -> LayoutResult {
+        let trailingWidth = rowWidth(indices: trailingIndices, widths: idealSizes.map(\.width))
+        let groupGap: CGFloat = (!leadingIndices.isEmpty && !trailingIndices.isEmpty) ? horizontalSpacing : 0
+        let availableForLeading = max(0, totalWidth - trailingWidth - groupGap)
+        let leadingWidths = resolvedLeadingWidths(
+            indices: leadingIndices,
+            availableWidth: availableForLeading,
+            idealSizes: idealSizes,
+            minWidths: minWidths,
+            subviews: subviews
+        )
+
+        let rowHeight = idealSizes.map(\.height).max() ?? 0
+        let midY = rowHeight / 2
+        var placements: [Placement] = []
+        var cursorX: CGFloat = 0
+        for (offset, index) in leadingIndices.enumerated() {
+            let width = leadingWidths[offset]
+            placements.append(Placement(index: index, x: cursorX, y: midY, width: width, height: idealSizes[index].height))
+            cursorX += width + horizontalSpacing
+        }
+
+        var trailingX = max(cursorX, totalWidth - trailingWidth)
+        for index in trailingIndices {
+            let width = idealSizes[index].width
+            placements.append(Placement(index: index, x: trailingX, y: midY, width: width, height: idealSizes[index].height))
+            trailingX += width + horizontalSpacing
+        }
+
+        return LayoutResult(size: CGSize(width: totalWidth, height: rowHeight), placements: placements)
+    }
+
+    private func placeWrappedRows(
+        availableWidth: CGFloat,
+        leadingIndices: [Int],
+        trailingIndices: [Int],
+        idealSizes: [CGSize],
+        minWidths: [CGFloat],
+        subviews: Subviews
+    ) -> LayoutResult {
+        var placements: [Placement] = []
+        var cursorY: CGFloat = 0
+
+        if !leadingIndices.isEmpty {
+            let leadingWidths = resolvedLeadingWidths(
+                indices: leadingIndices,
+                availableWidth: availableWidth,
+                idealSizes: idealSizes,
+                minWidths: minWidths,
+                subviews: subviews
+            )
+            cursorY = appendWrappedGroup(
+                indices: leadingIndices,
+                widths: leadingWidths,
+                idealSizes: idealSizes,
+                availableWidth: availableWidth,
+                startY: cursorY,
+                placements: &placements
+            )
+            if !trailingIndices.isEmpty { cursorY += verticalSpacing }
+        }
+
+        if !trailingIndices.isEmpty {
+            cursorY = appendWrappedGroup(
+                indices: trailingIndices,
+                widths: trailingIndices.map { idealSizes[$0].width },
+                idealSizes: idealSizes,
+                availableWidth: availableWidth,
+                startY: cursorY,
+                placements: &placements
+            )
+        }
+
+        return LayoutResult(size: CGSize(width: availableWidth, height: cursorY), placements: placements)
+    }
+
+    private func resolvedLeadingWidths(
+        indices: [Int],
+        availableWidth: CGFloat,
+        idealSizes: [CGSize],
+        minWidths: [CGFloat],
+        subviews: Subviews
+    ) -> [CGFloat] {
+        var widths = indices.map { idealSizes[$0].width }
+        let totalIdeal = widths.reduce(0, +) + CGFloat(max(0, indices.count - 1)) * horizontalSpacing
+        guard totalIdeal > availableWidth else { return widths }
+        var overflow = totalIdeal - availableWidth
+        for (offset, index) in indices.enumerated() where subviews[index][MacSongToolbarRoleKey.self] == .flexibleLeading {
+            let shrinkable = max(0, widths[offset] - minWidths[index])
+            let reduction = min(shrinkable, overflow)
+            widths[offset] -= reduction
+            overflow -= reduction
+        }
+        return widths
+    }
+
+    private func appendWrappedGroup(
+        indices: [Int],
+        widths: [CGFloat],
+        idealSizes: [CGSize],
+        availableWidth: CGFloat,
+        startY: CGFloat,
+        placements: inout [Placement]
+    ) -> CGFloat {
+        var rows: [[(index: Int, width: CGFloat, height: CGFloat)]] = []
+        var currentRow: [(index: Int, width: CGFloat, height: CGFloat)] = []
+        var currentWidth: CGFloat = 0
+
+        for (offset, index) in indices.enumerated() {
+            let width = min(widths[offset], availableWidth)
+            let height = idealSizes[index].height
+            let needed = currentRow.isEmpty ? width : currentWidth + horizontalSpacing + width
+            if !currentRow.isEmpty && needed > availableWidth + 0.5 {
+                rows.append(currentRow)
+                currentRow = [(index, width, height)]
+                currentWidth = width
+            } else {
+                currentRow.append((index, width, height))
+                currentWidth = needed
+            }
+        }
+        if !currentRow.isEmpty { rows.append(currentRow) }
+
+        var y = startY
+        for (rowOffset, row) in rows.enumerated() {
+            if rowOffset > 0 { y += verticalSpacing }
+            let rowHeight = row.map(\.height).max() ?? 0
+            let midY = y + rowHeight / 2
+            var x: CGFloat = 0
+            for item in row {
+                placements.append(Placement(index: item.index, x: x, y: midY, width: item.width, height: item.height))
+                x += item.width + horizontalSpacing
+            }
+            y += rowHeight
+        }
+        return y
+    }
+}
 #endif

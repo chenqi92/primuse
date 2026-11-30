@@ -73,7 +73,7 @@ Primuse/Services/Watch/WatchSessionBridge.swift	1045
 Primuse/Utilities/FileLogger.swift	1170
 Primuse/Views/Components/BatchSelection/BatchTagEditorView.swift	1482
 Primuse/Views/Components/BatchSelection/SongBatchActionBar.swift	1089
-Primuse/Views/Components/CachedArtworkView.swift	3016
+Primuse/Views/Components/CachedArtworkView.swift	3000
 Primuse/Views/Components/MediaDetailActionBar.swift	1644
 Primuse/Views/Components/MinimalShell.swift	1256
 Primuse/Views/Components/SongPlaybackRangeEditor.swift	1147
@@ -99,7 +99,7 @@ Primuse/Views/Library/PlaylistDetailView.swift	3374
 Primuse/Views/Library/PlaylistListView.swift	1822
 Primuse/Views/Library/SmartPlaylistDetailView.swift	1162
 Primuse/Views/Library/SmartPlaylistEditorView.swift	1344
-Primuse/Views/Library/SongListView.swift	7900
+Primuse/Views/Library/SongListView.swift	7458
 Primuse/Views/Library/SpokenWordLibraryView.swift	3272
 Primuse/Views/Library/TagEditorView.swift	2747
 Primuse/Views/Mac/DesktopLyricsIslandView.swift	1161
@@ -161,7 +161,7 @@ PrimuseKit/Sources/PrimuseKit/Interface/Immersive/ImmersiveKineticDirectionPolic
 PrimuseKit/Sources/PrimuseKit/Interface/Immersive/ImmersiveTheaterConductor.swift	1080
 PrimuseKit/Sources/PrimuseKit/Interface/Immersive/ImmersiveTheaterPerformer.swift	1004
 PrimuseKit/Sources/PrimuseKit/Library/LibraryFolderIndex.swift	2659
-PrimuseKit/Sources/PrimuseKit/Library/SongListSnapshot.swift	1285
+PrimuseKit/Sources/PrimuseKit/Library/SongListSnapshot.swift	1261
 PrimuseKit/Sources/PrimuseKit/Listening/HomeListeningRanking.swift	1170
 PrimuseKit/Sources/PrimuseKit/Listening/ListeningIntent.swift	1129
 PrimuseKit/Sources/PrimuseKit/Lyrics/AudioWordTimingAligner.swift	1067

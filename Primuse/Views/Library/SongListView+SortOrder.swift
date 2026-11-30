@@ -1,5 +1,9 @@
 import Foundation
 import PrimuseKit
+#if os(macOS)
+import AppKit
+import SwiftUI
+#endif
 
 // 歌曲页的排序选项与各维度的名字(从 `SongListView.swift` 搬出,内容不变)。
 
@@ -147,3 +151,736 @@ extension LibrarySongSortCriterion {
     ]
     #endif
 }
+
+#if os(macOS)
+private enum MacSongNativeColumnID {
+    static let leadingPad = NSUserInterfaceItemIdentifier("pm.col.leadingPad")
+    static let ordinal = NSUserInterfaceItemIdentifier("pm.col.ordinal")
+    static let artwork = NSUserInterfaceItemIdentifier("pm.col.artwork")
+    static let trailingPad = NSUserInterfaceItemIdentifier("pm.col.trailingPad")
+    static let rowView = NSUserInterfaceItemIdentifier("pm.song.row")
+    static let compactColumns: [MacSongsColumn] = [.title, .artist, .format, .duration]
+}
+
+struct MacSongNativeTableView: NSViewRepresentable {
+    let config: MacSongNativeTableConfig
+    let reduceMotion: Bool
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(config: config)
+    }
+
+    func makeNSView(context: Context) -> MacSongNativeScrollView {
+        let scrollView = MacSongNativeScrollView()
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = !config.isCompact
+        scrollView.autohidesScrollers = true
+        scrollView.scrollerStyle = .overlay
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        scrollView.automaticallyAdjustsContentInsets = false
+        scrollView.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 112, right: 0)
+        scrollView.chromeModel = config.chromeModel
+
+        let tableView = MacSongNativeTableNSView()
+        tableView.style = .plain
+        tableView.backgroundColor = .clear
+        tableView.usesAutomaticRowHeights = false
+        tableView.rowHeight = config.rowHeight
+        tableView.intercellSpacing = NSSize(width: MacSongTableLayout.spacing, height: 0)
+        tableView.selectionHighlightStyle = .none
+        tableView.allowsEmptySelection = true
+        tableView.allowsMultipleSelection = false
+        tableView.allowsColumnSelection = false
+        tableView.columnAutoresizingStyle = config.isCompact ? .uniformColumnAutoresizingStyle : .noColumnAutoresizing
+        tableView.gridStyleMask = []
+        tableView.setAccessibilityIdentifier("songList.nativeTable")
+
+        scrollView.documentView = tableView
+        context.coordinator.attach(scrollView: scrollView, tableView: tableView)
+        context.coordinator.apply(config: config, reduceMotion: reduceMotion)
+        return scrollView
+    }
+
+    func updateNSView(_ nsView: MacSongNativeScrollView, context: Context) {
+        nsView.chromeModel = config.chromeModel
+        context.coordinator.apply(config: config, reduceMotion: reduceMotion)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+        var config: MacSongNativeTableConfig
+        weak var scrollView: MacSongNativeScrollView?
+        weak var tableView: MacSongNativeTableNSView?
+
+        private var isSyncingColumns = false
+        private var lastRowCount = -1
+        private var lastRowRevision = -1
+        private var lastLoadedGeneration: UInt64 = 0
+        private var lastVisualRevision = -1
+        private var lastIsCompact: Bool?
+        private var lastRowHeight: CGFloat = 0
+        private var lastResetKey: String?
+        var lastLocateRequestID: UUID?
+        private var lastColumns: [MacSongsColumn] = []
+        private var lastShowsHeader: Bool?
+        private var lastSortOrder: LibrarySongSortOrder?
+        private var lastShowsRowNumbers: Bool?
+        private var lastOrdinalWidth: CGFloat = 0
+        private var lastCurrentSongID: String?
+        private var lastLocatedSongID: String?
+        private var lastSelectionActive = false
+        private var lastSelectionRevision: UInt64 = 0
+        private var lastHoveredRow: Int?
+        var selectionAnchorRow: Int?
+        var selectionAnchorSongID: String?
+        var rangeSelectionGeneration: UInt64 = 0
+        private var lastPreparedRange: Range<Int> = 0..<0
+
+        private let ordinalFormatter = NumberFormatter()
+        private let dateFormatter: DateFormatter = {
+            let formatter = DateFormatter()
+            formatter.dateStyle = .medium
+            formatter.timeStyle = .none
+            return formatter
+        }()
+
+        nonisolated(unsafe) private var liveScrollStartObserver: NSObjectProtocol?
+        nonisolated(unsafe) private var liveScrollEndObserver: NSObjectProtocol?
+        nonisolated(unsafe) private var boundsChangeObserver: NSObjectProtocol?
+        nonisolated(unsafe) private var artworkInvalidationObserver: NSObjectProtocol?
+        nonisolated(unsafe) private var artworkCacheObserver: NSObjectProtocol?
+        nonisolated(unsafe) private var frameChangeObserver: NSObjectProtocol?
+
+        private static let mutedRegularFont = NSFont.systemFont(ofSize: 12.5)
+        private static let compactMutedFont = NSFont.systemFont(ofSize: 12)
+        private static let mono115Font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        private static let mono11Font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        private static let date11Font = NSFont.systemFont(ofSize: 11)
+
+        init(config: MacSongNativeTableConfig) {
+            self.config = config
+            ordinalFormatter.numberStyle = .decimal
+            super.init()
+        }
+
+        deinit {
+            for observer in [
+                liveScrollStartObserver,
+                liveScrollEndObserver,
+                boundsChangeObserver,
+                artworkInvalidationObserver,
+                artworkCacheObserver,
+                frameChangeObserver,
+            ].compactMap({ $0 }) {
+                NotificationCenter.default.removeObserver(observer)
+            }
+        }
+
+        func attach(scrollView: MacSongNativeScrollView, tableView: MacSongNativeTableNSView) {
+            self.scrollView = scrollView
+            self.tableView = tableView
+            tableView.dataSource = self
+            tableView.delegate = self
+
+            tableView.onPreparedRange = { [weak self] range in
+                guard let self, range != self.lastPreparedRange else { return }
+                self.lastPreparedRange = range
+                self.config.onPrefetchRange(range)
+            }
+            tableView.onBuildMenuForRow = { [weak self] row in
+                guard let self, let song = self.config.cachedSongAt(row) ?? self.config.songAt(row) else { return nil }
+                return self.config.buildContextMenu(song)
+            }
+            tableView.onClickRow = { [weak self] row, modifiers, clickCount in
+                self?.handleRowClick(row: row, modifiers: modifiers, clickCount: clickCount)
+            }
+            tableView.onKeyNavigateRow = { [weak self] previousRow, nextRow, modifiers in
+                self?.handleKeyNavigate(previousRow: previousRow, nextRow: nextRow, modifiers: modifiers)
+            }
+            tableView.onKeyActivateRow = { [weak self] row, isSpace in
+                self?.handleKeyActivate(row: row, isSpace: isSpace)
+            }
+            tableView.onSelectAllRows = { [weak self] in
+                self?.handleSelectAll()
+            }
+            tableView.onCancelSelection = { [weak self] in
+                self?.handleCancelSelection()
+            }
+            tableView.onHoverRowChanged = { [weak self] nextRow in
+                self?.updateHoveredRow(nextRow)
+            }
+
+            let center = NotificationCenter.default
+            liveScrollStartObserver = center.addObserver(
+                forName: NSScrollView.willStartLiveScrollNotification, object: scrollView, queue: nil
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.tableView?.isLiveScrolling = true
+                    self?.config.chromeModel.isScrolling = true
+                    self?.config.onScrollInteractionChanged(true)
+                }
+            }
+            liveScrollEndObserver = center.addObserver(
+                forName: NSScrollView.didEndLiveScrollNotification, object: scrollView, queue: nil
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.tableView?.isLiveScrolling = false
+                    self?.config.chromeModel.isScrolling = false
+                    self?.config.onScrollInteractionChanged(false)
+                }
+            }
+            scrollView.contentView.postsBoundsChangedNotifications = true
+            boundsChangeObserver = center.addObserver(
+                forName: NSView.boundsDidChangeNotification, object: scrollView.contentView, queue: nil
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let sv = self.scrollView else { return }
+                    let chrome = self.config.chromeModel
+                    if sv.contentView.bounds.minY > 0.5,
+                       chrome.heroHeight > 0.5,
+                       chrome.clampedVerticalOffset < chrome.heroHeight - 0.5 {
+                        var tx = Transaction(animation: nil)
+                        tx.disablesAnimations = true
+                        withTransaction(tx) { chrome.clampedVerticalOffset = chrome.heroHeight }
+                    }
+                }
+            }
+            scrollView.postsFrameChangedNotifications = true
+            frameChangeObserver = center.addObserver(
+                forName: NSView.frameDidChangeNotification, object: scrollView, queue: nil
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.config.isCompact else { return }
+                    self.layoutCompactColumnWidths()
+                }
+            }
+            artworkInvalidationObserver = center.addObserver(
+                forName: .primuseArtworkDidInvalidate, object: nil, queue: .main
+            ) { [weak self] note in
+                let songID = note.object as? String
+                MainActor.assumeIsolated { self?.reloadVisibleArtworkCells(matching: songID) }
+            }
+            artworkCacheObserver = center.addObserver(
+                forName: .primuseArtworkDidCache, object: nil, queue: .main
+            ) { [weak self] note in
+                let songID = note.object as? String
+                MainActor.assumeIsolated { self?.reloadVisibleArtworkCells(matching: songID) }
+            }
+        }
+
+        func apply(config: MacSongNativeTableConfig, reduceMotion: Bool) {
+            self.config = config
+            ordinalFormatter.locale = config.locale
+            dateFormatter.locale = config.locale
+            guard let scrollView, let tableView else { return }
+
+            config.chromeModel.scrollView = scrollView
+            config.chromeModel.nativeRowVisibilityProvider = { [weak self] songID in
+                self?.isSongVisible(songID) ?? false
+            }
+
+            let modeChanged = lastIsCompact != nil && lastIsCompact != config.isCompact
+            scrollView.hasHorizontalScroller = !config.isCompact
+            tableView.allowsColumnResizing = !config.isCompact
+            tableView.allowsColumnReordering = !config.isCompact
+            tableView.columnAutoresizingStyle = config.isCompact ? .uniformColumnAutoresizingStyle : .noColumnAutoresizing
+            if modeChanged, scrollView.contentView.bounds.origin.x != 0 {
+                scrollView.contentView.setBoundsOrigin(NSPoint(x: 0, y: scrollView.contentView.bounds.origin.y))
+                scrollView.reflectScrolledClipView(scrollView.contentView)
+            }
+
+            if abs(lastRowHeight - config.rowHeight) > 0.5 {
+                lastRowHeight = config.rowHeight
+                tableView.rowHeight = config.rowHeight
+            }
+
+            syncHeaderAndColumnsIfNeeded(tableView: tableView)
+
+            let structureChanged = lastRowCount != config.rowCount
+                || lastRowRevision != config.rowRevision
+                || lastIsCompact != config.isCompact
+
+            let visualChanged = lastCurrentSongID != config.currentSongID
+                || lastLocatedSongID != config.locatedSongID
+                || lastSelectionActive != config.selectionIsActive
+                || lastSelectionRevision != config.selectionRevision
+                || lastShowsRowNumbers != config.showsRowNumbers
+                || lastVisualRevision != config.visualRevision
+
+            let pageLanded = lastLoadedGeneration != config.loadedGeneration
+
+            let selectionActivated = !lastSelectionActive && config.selectionIsActive
+            if structureChanged || (lastSelectionActive && !config.selectionIsActive) {
+                selectionAnchorRow = nil
+                selectionAnchorSongID = nil
+                rangeSelectionGeneration &+= 1
+            }
+            lastRowCount = config.rowCount
+            lastRowRevision = config.rowRevision
+            lastLoadedGeneration = config.loadedGeneration
+            lastVisualRevision = config.visualRevision
+            lastIsCompact = config.isCompact
+            lastCurrentSongID = config.currentSongID
+            lastLocatedSongID = config.locatedSongID
+            lastSelectionActive = config.selectionIsActive
+            lastSelectionRevision = config.selectionRevision
+            lastShowsRowNumbers = config.showsRowNumbers
+
+            if selectionActivated, !(tableView.window?.firstResponder is NSTextView) {
+                tableView.window?.makeFirstResponder(tableView)
+            }
+
+            if structureChanged {
+                lastHoveredRow = nil
+                lastPreparedRange = 0..<0
+                tableView.reloadData()
+            } else if visualChanged || pageLanded {
+                reloadPreparedRows(in: tableView)
+            }
+
+            if lastResetKey != config.resetKey {
+                let hadPrevious = lastResetKey != nil
+                lastResetKey = config.resetKey
+                if hadPrevious && config.locateRequest == nil {
+                    scrollView.contentView.setBoundsOrigin(.zero)
+                    scrollView.reflectScrolledClipView(scrollView.contentView)
+                    config.chromeModel.clampedVerticalOffset = 0
+                }
+            }
+
+            if let locate = config.locateRequest, locate.requestID != lastLocateRequestID {
+                lastLocateRequestID = locate.requestID
+                performLocate(locate, reduceMotion: reduceMotion)
+            } else if config.locateRequest == nil {
+                lastLocateRequestID = nil
+            }
+        }
+
+        private func syncHeaderAndColumnsIfNeeded(tableView: MacSongNativeTableNSView) {
+            let activeColumns = config.isCompact ? MacSongNativeColumnID.compactColumns : config.columns
+            let wantsHeader = !config.isCompact && config.showsHeader
+            if lastShowsHeader != wantsHeader {
+                lastShowsHeader = wantsHeader
+                if wantsHeader {
+                    let header = NSTableHeaderView(frame: NSRect(x: 0, y: 0, width: tableView.bounds.width, height: 30))
+                    tableView.headerView = header
+                } else {
+                    tableView.headerView = nil
+                }
+            }
+
+            let columnsChanged = lastColumns != activeColumns || lastIsCompact != config.isCompact
+            let widthsOrOrderChanged = abs(lastOrdinalWidth - config.ordinalWidth) > 0.5
+                || lastSortOrder != config.sortOrder
+                || lastShowsRowNumbers != config.showsRowNumbers
+
+            guard columnsChanged || widthsOrOrderChanged else {
+                if !config.isCompact { syncColumnWidthsOnly(tableView: tableView, activeColumns: activeColumns) }
+                return
+            }
+
+            isSyncingColumns = true
+            defer { isSyncingColumns = false }
+
+            if columnsChanged {
+                while let existing = tableView.tableColumns.last {
+                    tableView.removeTableColumn(existing)
+                }
+
+                let leadingPad = NSTableColumn(identifier: MacSongNativeColumnID.leadingPad)
+                leadingPad.width = max(0, PMSpace.xxxl - MacSongTableLayout.spacing)
+                leadingPad.minWidth = leadingPad.width
+                leadingPad.maxWidth = leadingPad.width
+                leadingPad.resizingMask = []
+                leadingPad.headerCell = MacSongNativeHeaderCell(textCell: "")
+                tableView.addTableColumn(leadingPad)
+
+                let ordinalCol = NSTableColumn(identifier: MacSongNativeColumnID.ordinal)
+                ordinalCol.width = config.ordinalWidth + 10
+                ordinalCol.minWidth = ordinalCol.width
+                ordinalCol.maxWidth = ordinalCol.width
+                ordinalCol.resizingMask = []
+                let ordHeader = MacSongNativeHeaderCell(textCell: config.showsRowNumbers ? "#" : "")
+                ordHeader.columnAlignment = .left
+                ordinalCol.headerCell = ordHeader
+                tableView.addTableColumn(ordinalCol)
+
+                if !config.isCompact {
+                    let artworkCol = NSTableColumn(identifier: MacSongNativeColumnID.artwork)
+                    artworkCol.width = MacSongTableLayout.artworkWidth
+                    artworkCol.minWidth = MacSongTableLayout.artworkWidth
+                    artworkCol.maxWidth = MacSongTableLayout.artworkWidth
+                    artworkCol.resizingMask = []
+                    artworkCol.headerCell = MacSongNativeHeaderCell(textCell: "")
+                    tableView.addTableColumn(artworkCol)
+                }
+
+                for column in activeColumns {
+                    let tc = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(column.rawValue))
+                    let header = MacSongNativeHeaderCell(textCell: column.title)
+                    header.columnAlignment = textAlignment(for: column)
+                    header.showsDivider = !config.isCompact
+                    tc.headerCell = header
+                    if config.isCompact {
+                        tc.resizingMask = (column == .title || column == .artist) ? .autoresizingMask : []
+                        tc.width = column == .format ? 100 : (column == .duration ? 70 : 200)
+                        tc.minWidth = column == .format ? 100 : (column == .duration ? 70 : 120)
+                    } else {
+                        tc.minWidth = column.minimumWidth
+                        tc.maxWidth = 520
+                        tc.width = config.columnWidths[column] ?? column.defaultWidth
+                        tc.resizingMask = .userResizingMask
+                    }
+                    tableView.addTableColumn(tc)
+                }
+
+                let trailingPad = NSTableColumn(identifier: MacSongNativeColumnID.trailingPad)
+                trailingPad.width = max(0, PMSpace.xxxl - MacSongTableLayout.spacing)
+                trailingPad.minWidth = trailingPad.width
+                trailingPad.maxWidth = trailingPad.width
+                trailingPad.resizingMask = []
+                trailingPad.headerCell = MacSongNativeHeaderCell(textCell: "")
+                tableView.addTableColumn(trailingPad)
+
+                lastColumns = activeColumns
+            }
+
+            if let ordCol = tableView.tableColumn(withIdentifier: MacSongNativeColumnID.ordinal) {
+                let targetWidth = config.ordinalWidth + 10
+                ordCol.minWidth = targetWidth
+                ordCol.maxWidth = targetWidth
+                ordCol.width = targetWidth
+                if let cell = ordCol.headerCell as? MacSongNativeHeaderCell {
+                    cell.stringValue = config.showsRowNumbers ? "#" : ""
+                }
+            }
+
+            for column in activeColumns {
+                guard let tc = tableView.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(column.rawValue)) else { continue }
+                if let header = tc.headerCell as? MacSongNativeHeaderCell {
+                    header.stringValue = column.title
+                    header.columnAlignment = textAlignment(for: column)
+                    header.showsDivider = !config.isCompact
+                    header.sortAscending = column.sortCriterion == config.sortOrder.criterion ? config.sortOrder.isAscending : nil
+                }
+            }
+
+            if config.isCompact {
+                layoutCompactColumnWidths()
+            } else {
+                syncColumnWidthsOnly(tableView: tableView, activeColumns: activeColumns)
+            }
+
+            tableView.headerView?.needsDisplay = true
+            lastOrdinalWidth = config.ordinalWidth
+            lastSortOrder = config.sortOrder
+        }
+
+        private func syncColumnWidthsOnly(tableView: MacSongNativeTableNSView, activeColumns: [MacSongsColumn]) {
+            isSyncingColumns = true
+            defer { isSyncingColumns = false }
+            for column in activeColumns {
+                guard let tc = tableView.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(column.rawValue)) else { continue }
+                let desired = config.columnWidths[column] ?? column.defaultWidth
+                if abs(tc.width - desired) > 0.5 { tc.width = desired }
+            }
+        }
+
+        private func layoutCompactColumnWidths() {
+            guard let scrollView, let tableView, config.isCompact else { return }
+            let viewportWidth = scrollView.contentSize.width
+            guard viewportWidth > 0 else { return }
+            isSyncingColumns = true
+            defer { isSyncingColumns = false }
+            let fixedSum = tableView.tableColumns
+                .filter { $0.identifier != NSUserInterfaceItemIdentifier(MacSongsColumn.title.rawValue)
+                    && $0.identifier != NSUserInterfaceItemIdentifier(MacSongsColumn.artist.rawValue) }
+                .reduce(CGFloat(0)) { $0 + $1.width }
+            let spacing = CGFloat(max(0, tableView.tableColumns.count - 1)) * tableView.intercellSpacing.width
+            let flex = max(160, (viewportWidth - fixedSum - spacing) / 2)
+            tableView.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(MacSongsColumn.title.rawValue))?.width = flex
+            tableView.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(MacSongsColumn.artist.rawValue))?.width = flex
+        }
+
+        // MARK: - NSTableViewDataSource & Delegate
+
+        func numberOfRows(in tableView: NSTableView) -> Int {
+            config.rowCount
+        }
+
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            let rowView = (tableView.makeView(withIdentifier: MacSongNativeColumnID.rowView, owner: nil) as? MacSongNativeRowView)
+                ?? {
+                    let created = MacSongNativeRowView()
+                    created.identifier = MacSongNativeColumnID.rowView
+                    return created
+                }()
+            configureRowView(rowView, forRow: row)
+            return rowView
+        }
+
+        func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+            guard let identifier = tableColumn?.identifier else { return nil }
+            if identifier == MacSongNativeColumnID.leadingPad || identifier == MacSongNativeColumnID.trailingPad {
+                return nil
+            }
+            guard let song = config.songAt(row) else {
+                let placeholder = dequeueTextCell(in: tableView)
+                placeholder.configure(text: "", font: Self.mutedRegularFont, color: NSColor(PMColor.textFaint), alignment: .left)
+                return placeholder
+            }
+
+            let isCurrent = config.currentSongID == song.id
+            let isLocated = config.locatedSongID == song.id
+            let isEmphasized = isCurrent || isLocated
+
+            if identifier == MacSongNativeColumnID.ordinal {
+                let cell = (tableView.makeView(withIdentifier: MacSongTableCellID.ordinal, owner: nil) as? MacSongOrdinalCellView)
+                    ?? { let v = MacSongOrdinalCellView(); v.identifier = MacSongTableCellID.ordinal; return v }()
+                let ordText = config.showsRowNumbers ? ordinalFormatter.string(from: NSNumber(value: row + 1)) : nil
+                cell.configure(ordinalText: ordText, isCurrent: isCurrent, isCompact: config.isCompact)
+                return cell
+            }
+
+            if identifier == MacSongNativeColumnID.artwork {
+                let cell = (tableView.makeView(withIdentifier: MacSongTableCellID.artwork, owner: nil) as? MacSongArtworkCellView)
+                    ?? { let v = MacSongArtworkCellView(); v.identifier = MacSongTableCellID.artwork; return v }()
+                cell.configure(song: song, sourceManager: config.sourceManager)
+                return cell
+            }
+
+            guard let column = MacSongsColumn(rawValue: identifier.rawValue) else { return nil }
+            switch column {
+            case .title:
+                let cell = (tableView.makeView(withIdentifier: MacSongTableCellID.title, owner: nil) as? MacSongTitleCellView)
+                    ?? { let v = MacSongTitleCellView(); v.identifier = MacSongTableCellID.title; return v }()
+                cell.configure(
+                    title: song.title,
+                    isEmphasized: isEmphasized,
+                    isExplicit: song.contentMetadata?.isExplicit == true,
+                    isLiked: config.library.isLiked(songID: song.id),
+                    isCompact: config.isCompact
+                )
+                return cell
+
+            case .artist:
+                let cell = dequeueTextCell(in: tableView)
+                cell.configure(
+                    text: config.library.artistDisplayName(for: song) ?? "—",
+                    font: config.isCompact ? Self.compactMutedFont : Self.mutedRegularFont,
+                    color: NSColor(PMColor.textMuted),
+                    alignment: .left
+                )
+                return cell
+
+            case .album:
+                let cell = dequeueTextCell(in: tableView)
+                cell.configure(
+                    text: song.albumTitle ?? "—",
+                    font: Self.mutedRegularFont,
+                    color: NSColor(PMColor.textMuted),
+                    alignment: .left
+                )
+                return cell
+
+            case .format:
+                let cell = (tableView.makeView(withIdentifier: MacSongTableCellID.format, owner: nil) as? MacSongFormatCellView)
+                    ?? { let v = MacSongFormatCellView(); v.identifier = MacSongTableCellID.format; return v }()
+                cell.configure(
+                    format: song.codecFormat.displayName,
+                    sampleRate: song.formattedSampleRate,
+                    isCompact: config.isCompact
+                )
+                return cell
+
+            case .duration:
+                let cell = dequeueTextCell(in: tableView)
+                cell.configure(
+                    text: song.duration.formattedDuration,
+                    font: config.isCompact ? Self.mono11Font : Self.mono115Font,
+                    color: NSColor(PMColor.textMuted),
+                    alignment: .right
+                )
+                return cell
+
+            case .plays:
+                let count = config.playCountsBySongID[song.id] ?? 0
+                let cell = dequeueTextCell(in: tableView)
+                cell.configure(
+                    text: count > 0 ? "\(count)" : "—",
+                    font: Self.mono115Font,
+                    color: NSColor(count > 0 ? PMColor.textMuted : PMColor.textFaint),
+                    alignment: .right
+                )
+                return cell
+
+            case .sourcePlays:
+                let count = song.serverPlayCount ?? 0
+                let cell = dequeueTextCell(in: tableView)
+                cell.configure(
+                    text: count > 0 ? "\(count)" : "—",
+                    font: Self.mono115Font,
+                    color: NSColor(count > 0 ? PMColor.textMuted : PMColor.textFaint),
+                    alignment: .right
+                )
+                return cell
+
+            case .downloaded:
+                let cell = (tableView.makeView(withIdentifier: MacSongTableCellID.downloaded, owner: nil) as? MacSongDownloadedCellView)
+                    ?? { let v = MacSongDownloadedCellView(); v.identifier = MacSongTableCellID.downloaded; return v }()
+                cell.configure(isDownloaded: config.isSongDownloaded(song.id))
+                return cell
+
+            case .source:
+                let cell = (tableView.makeView(withIdentifier: MacSongTableCellID.source, owner: nil) as? MacSongSourceCellView)
+                    ?? { let v = MacSongSourceCellView(); v.identifier = MacSongTableCellID.source; return v }()
+                let info = config.sourceLookup[song.sourceID]
+                cell.configure(name: info?.name, dotColor: info?.color)
+                return cell
+
+            case .year:
+                let cell = dequeueTextCell(in: tableView)
+                cell.configure(text: song.year.map(String.init) ?? "—", font: Self.mono115Font, color: NSColor(PMColor.textMuted), alignment: .right)
+                return cell
+
+            case .rating:
+                let cell = dequeueTextCell(in: tableView)
+                cell.configure(text: "—", font: Self.mono115Font, color: NSColor(PMColor.textFaint), alignment: .right)
+                return cell
+
+            case .dateAdded:
+                let cell = dequeueTextCell(in: tableView)
+                cell.configure(text: dateFormatter.string(from: song.dateAdded), font: Self.date11Font, color: NSColor(PMColor.textMuted), alignment: .right)
+                return cell
+
+            case .bitRate:
+                let cell = dequeueTextCell(in: tableView)
+                cell.configure(text: song.formattedBitRate ?? "—", font: Self.mono115Font, color: NSColor(PMColor.textMuted), alignment: .right)
+                return cell
+
+            case .bitDepth:
+                let cell = dequeueTextCell(in: tableView)
+                cell.configure(text: song.formattedBitDepth ?? "—", font: Self.mono115Font, color: NSColor(PMColor.textMuted), alignment: .right)
+                return cell
+            }
+        }
+
+        func tableView(_ tableView: NSTableView, shouldReorderColumn columnIndex: Int, toColumn newColumnIndex: Int) -> Bool {
+            guard !config.isCompact else { return false }
+            let lockedPrefix = 3
+            let lastDataIndex = tableView.numberOfColumns - 2
+            return columnIndex >= lockedPrefix && columnIndex <= lastDataIndex
+                && newColumnIndex >= lockedPrefix && newColumnIndex <= lastDataIndex
+        }
+
+        func tableViewColumnDidMove(_ notification: Notification) {
+            guard !isSyncingColumns, !config.isCompact, let tableView,
+                  let oldIdx = notification.userInfo?["NSOldColumn"] as? Int,
+                  let newIdx = notification.userInfo?["NSNewColumn"] as? Int,
+                  oldIdx != newIdx else { return }
+            let movedID = tableView.tableColumns[newIdx].identifier.rawValue
+            guard let moved = MacSongsColumn(rawValue: movedID) else { return }
+            let neighborIdx = newIdx > 3 ? newIdx - 1 : newIdx + 1
+            let after = newIdx > 3
+            guard tableView.tableColumns.indices.contains(neighborIdx),
+                  let target = MacSongsColumn(rawValue: tableView.tableColumns[neighborIdx].identifier.rawValue) else { return }
+            lastColumns = tableView.tableColumns.compactMap { MacSongsColumn(rawValue: $0.identifier.rawValue) }
+            config.tableLayout.move(moved, relativeTo: target, after: after)
+        }
+
+        func tableViewColumnDidResize(_ notification: Notification) {
+            guard !isSyncingColumns, !config.isCompact,
+                  let column = notification.userInfo?["NSTableColumn"] as? NSTableColumn,
+                  let songColumn = MacSongsColumn(rawValue: column.identifier.rawValue) else { return }
+            config.tableLayout.resize(songColumn, to: column.width)
+            config.tableLayout.saveWidths()
+        }
+
+        func tableView(_ tableView: NSTableView, didClick tableColumn: NSTableColumn) {
+            guard !config.isCompact,
+                  let column = MacSongsColumn(rawValue: tableColumn.identifier.rawValue),
+                  let criterion = column.sortCriterion else { return }
+            config.onSort(criterion)
+        }
+
+        // MARK: - Helpers
+
+        private func dequeueTextCell(in tableView: NSTableView) -> MacSongTextCellView {
+            (tableView.makeView(withIdentifier: MacSongTableCellID.text, owner: nil) as? MacSongTextCellView)
+                ?? { let v = MacSongTextCellView(); v.identifier = MacSongTableCellID.text; return v }()
+        }
+
+        private func configureRowView(_ rowView: MacSongNativeRowView, forRow row: Int) {
+            let song = config.cachedSongAt(row)
+            let songID = song?.id
+            let isCurrent = songID != nil && songID == config.currentSongID
+            let isLocated = songID != nil && songID == config.locatedSongID
+            rowView.isEmphasizedRow = isCurrent || isLocated
+            rowView.isLocatedRow = isLocated
+            rowView.isBatchSelectedRow = config.selectionIsActive && songID.map { config.selection.contains($0) } == true
+            rowView.isHoveredRow = row == lastHoveredRow
+            rowView.isCompactStyle = config.isCompact
+        }
+
+        func refreshVisibleRowSelectionStates() {
+            guard let tableView else { return }
+            let nsRange = tableView.rows(in: tableView.preparedContentRect)
+            guard nsRange.location != NSNotFound, nsRange.length > 0 else { return }
+            for row in nsRange.location..<(nsRange.location + nsRange.length) {
+                if let rowView = tableView.rowView(atRow: row, makeIfNecessary: false) as? MacSongNativeRowView {
+                    configureRowView(rowView, forRow: row)
+                }
+            }
+        }
+
+        func updateHoveredRow(_ nextRow: Int?) {
+            let previous = lastHoveredRow
+            lastHoveredRow = nextRow
+            guard let tableView else { return }
+            for row in [previous, nextRow].compactMap({ $0 }) where row >= 0 && row < tableView.numberOfRows {
+                if let rowView = tableView.rowView(atRow: row, makeIfNecessary: false) as? MacSongNativeRowView {
+                    rowView.isHoveredRow = row == nextRow
+                }
+            }
+        }
+
+        private func reloadPreparedRows(in tableView: MacSongNativeTableNSView) {
+            let nsRange = tableView.rows(in: tableView.preparedContentRect)
+            guard nsRange.location != NSNotFound, nsRange.length > 0 else { return }
+            let rowIndexes = IndexSet(integersIn: nsRange.location..<(nsRange.location + nsRange.length))
+            let colIndexes = IndexSet(integersIn: 0..<tableView.numberOfColumns)
+            tableView.reloadData(forRowIndexes: rowIndexes, columnIndexes: colIndexes)
+            for row in rowIndexes {
+                if let rowView = tableView.rowView(atRow: row, makeIfNecessary: false) as? MacSongNativeRowView {
+                    configureRowView(rowView, forRow: row)
+                }
+            }
+        }
+
+        private func reloadVisibleArtworkCells(matching songID: String?) {
+            guard let tableView, !config.isCompact else { return }
+            let colIdx = tableView.column(withIdentifier: MacSongNativeColumnID.artwork)
+            guard colIdx >= 0 else { return }
+            let visible = tableView.rows(in: tableView.visibleRect)
+            guard visible.location != NSNotFound, visible.length > 0 else { return }
+            for row in visible.location..<(visible.location + visible.length) {
+                guard let cell = tableView.view(atColumn: colIdx, row: row, makeIfNecessary: false) as? MacSongArtworkCellView else { continue }
+                if let songID, cell.representedSongID != songID { continue }
+                if let song = config.cachedSongAt(row) {
+                    cell.prepareForReuse()
+                    cell.configure(song: song, sourceManager: config.sourceManager)
+                }
+            }
+        }
+
+        private func textAlignment(for column: MacSongsColumn) -> NSTextAlignment {
+            switch column.alignment {
+            case .trailing: .right
+            case .center: .center
+            default: .left
+            }
+        }
+    }
+}
+#endif

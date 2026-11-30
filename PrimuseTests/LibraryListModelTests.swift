@@ -164,4 +164,31 @@ final class LibraryListModelTests: XCTestCase {
         let firstArtist = await artists.waitForItem(at: 0)
         XCTAssertNotNil(firstArtist)
     }
+
+    func testVisibleRangePrefetchPopulatesAheadWithoutBumpingLoadedGeneration() async throws {
+        let model = LibraryListModel(
+            query: LibrarySongListQuery(.sorted(.title, .visibleMusic)),
+            reader: host.reader,
+            revisions: host.revisions,
+            pageSize: 5,
+            prefetchDistance: 10,
+            debounce: .milliseconds(10)
+        )
+        model.activate()
+        await waitUntil { !model.isLoading }
+        _ = await model.waitForItem(at: 0)
+
+        let baselineGeneration = model.loadedGeneration
+        model.prefetch(visibleRange: 10..<15)
+        await waitUntil { model.cachedItem(at: 20) != nil }
+
+        XCTAssertNotNil(model.cachedItem(at: 12))
+        XCTAssertNotNil(model.cachedItem(at: 20))
+        XCTAssertEqual(model.loadedGeneration, baselineGeneration, "Proactive prefetch must not invalidate already-rendered rows")
+
+        // Jumping far ahead onto an unloaded page records a miss and notifies once that page lands.
+        XCTAssertNil(model.item(at: 50))
+        await waitUntil { model.cachedItem(at: 50) != nil }
+        XCTAssertGreaterThan(model.loadedGeneration, baselineGeneration)
+    }
 }

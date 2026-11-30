@@ -327,3 +327,81 @@ enum SongListMotionCurve {
         return t * t * (3 - 2 * t)
     }
 }
+
+public enum SongListScrollWindow {
+    public static let rowStride = 16
+
+    /// Cover the viewport throughout a quantized scroll step, including a
+    /// partially visible row and a small buffer on either side.
+    public static func range(
+        totalCount: Int,
+        firstVisibleRow: Int,
+        viewportHeight: Double,
+        rowHeight: Double,
+        rowStride: Int = SongListScrollWindow.rowStride,
+        overscan: Int = 8
+    ) -> Range<Int> {
+        guard totalCount > 0 else { return 0..<0 }
+        let height = viewportHeight.isFinite && viewportHeight > 0 ? viewportHeight : 720
+        let rowHeight = rowHeight.isFinite && rowHeight > 0 ? rowHeight : 1
+        let step = max(1, rowStride)
+        let pad = max(0, overscan)
+        let visibleCount = Int(min(Double(totalCount), ceil(height / rowHeight)))
+        let windowCount = min(totalCount, visibleCount + pad * 2 + step + 1)
+        let firstRow = min(max(0, firstVisibleRow), totalCount - 1)
+        let quantizedRow = firstRow / step * step
+        let lowerBound = min(max(0, quantizedRow - pad), totalCount - windowCount)
+        return lowerBound..<(lowerBound + windowCount)
+    }
+
+    /// Returns whether a fixed-height row at `rowIndex` meets the visible-height
+    /// threshold inside the active scroll viewport below any pinned top chrome.
+    public static func isRowVisible(
+        rowIndex: Int,
+        rowCount: Int,
+        rowHeight: Double,
+        rowsOriginY: Double,
+        scrollY: Double,
+        viewportHeight: Double,
+        pinnedTopInset: Double,
+        visibilityThreshold: Double = 0.9
+    ) -> Bool {
+        guard rowIndex >= 0, rowIndex < rowCount,
+              rowHeight.isFinite, rowHeight > 0,
+              viewportHeight.isFinite, viewportHeight > 0 else {
+            return false
+        }
+        let clampedScrollY = scrollY.isFinite ? max(0, scrollY) : 0
+        let originY = rowsOriginY.isFinite ? max(0, rowsOriginY) : 0
+        let topInset = pinnedTopInset.isFinite ? max(0, pinnedTopInset) : 0
+        let rowTop = originY + Double(rowIndex) * rowHeight
+        let rowBottom = rowTop + rowHeight
+        let visibleTop = max(originY, clampedScrollY + topInset)
+        let visibleBottom = clampedScrollY + viewportHeight
+        let overlap = min(rowBottom, visibleBottom) - max(rowTop, visibleTop)
+        return overlap >= rowHeight * visibilityThreshold
+    }
+
+    /// Vertical scroll offset that centers `rowIndex` in the visible area below
+    /// `pinnedTopInset`.
+    public static func centeredScrollOffset(
+        forRow rowIndex: Int,
+        rowCount: Int,
+        rowHeight: Double,
+        rowsOriginY: Double,
+        viewportHeight: Double,
+        pinnedTopInset: Double
+    ) -> Double? {
+        guard rowIndex >= 0, rowIndex < rowCount,
+              rowHeight.isFinite, rowHeight > 0 else {
+            return nil
+        }
+        let originY = rowsOriginY.isFinite ? max(0, rowsOriginY) : 0
+        let topInset = pinnedTopInset.isFinite ? max(0, pinnedTopInset) : 0
+        let height = viewportHeight.isFinite && viewportHeight > 0 ? viewportHeight : 720
+        let usableHeight = max(0, height - topInset)
+        let rowTop = originY + Double(rowIndex) * rowHeight
+        let target = rowTop - topInset - max(0, (usableHeight - rowHeight) / 2)
+        return max(0, target)
+    }
+}
