@@ -5,6 +5,7 @@ struct AlbumCardView: View {
     let album: Album
     var showsSongCount = false
     var isIntelligentRecommendation = false
+    var subtitle: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -18,7 +19,7 @@ struct AlbumCardView: View {
                     .fontWeight(.medium)
                     .lineLimit(1)
 
-                Text(album.artistName ?? String(localized: "unknown_artist"))
+                Text(verbatim: subtitle ?? album.artistName ?? String(localized: "unknown_artist"))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

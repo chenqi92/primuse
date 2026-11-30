@@ -1,5 +1,10 @@
 import Foundation
 import PrimuseKit
+import SwiftUI
+#if os(iOS)
+import UIKit
+import Vision
+#endif
 import XCTest
 @testable import Primuse
 
@@ -121,4 +126,121 @@ final class DetailPagesCatalogTests: LibraryReadyCatalogFixture {
         for artist in expected { try await assertCatalogArtist(artist, in: library, "unloaded launch") }
         assertNoLoadAndNoArrayRead(library, since: stats, "unloaded launch")
     }
+
+    #if os(iOS)
+    func testArtistDetailExpandedShelvesShowYearInsteadOfAlbumArtist() async throws {
+        let songs = [
+            Song(id: "by2-album-1", title: "赛博 2072", albumTitle: "赛博 2072", artistName: "By2",
+                 albumArtistName: "By2", trackNumber: 1, duration: 210, fileFormat: .flac,
+                 filePath: "/Music/By2/赛博 2072/01.flac", sourceID: Self.sourceA, year: 2023),
+            Song(id: "by2-undated-1", title: "Track 1", albumTitle: "未标年专辑", artistName: "By2",
+                 albumArtistName: "By2", trackNumber: 1, duration: 200, fileFormat: .flac,
+                 filePath: "/Music/By2/未标年专辑/01.flac", sourceID: Self.sourceA, year: nil),
+            Song(id: "by2-undated-2", title: "Track 2", albumTitle: "未标年专辑", artistName: "By2",
+                 albumArtistName: "By2", trackNumber: 2, duration: 205, fileFormat: .flac,
+                 filePath: "/Music/By2/未标年专辑/02.flac", sourceID: Self.sourceA, year: nil),
+            Song(id: "by2-single-1", title: "当你望向我", albumTitle: "当你望向我 - Single", artistName: "By2",
+                 albumArtistName: "By2", trackNumber: 1, duration: 198, fileFormat: .flac,
+                 filePath: "/Music/By2/当你望向我/01.flac", sourceID: Self.sourceA, year: 2026),
+        ]
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = MusicLibrary(storageDirectory: root.appendingPathComponent("library"))
+        library.addSongs(songs)
+        await library.waitForPendingIndex()
+        _ = try XCTUnwrap(library.visibleArtists.first { $0.name.caseInsensitiveCompare("By2") == .orderedSame })
+        let datedAlbum = try XCTUnwrap(library.visibleAlbums.first { $0.title == "赛博 2072" })
+        let undatedAlbum = try XCTUnwrap(library.visibleAlbums.first { $0.title == "未标年专辑" })
+        let singleAlbum = try XCTUnwrap(library.visibleAlbums.first { $0.title == "当你望向我 - Single" })
+
+        let albumCategories = ReleaseCategoryCatalog.categories(for: datedAlbum, in: library)
+        let singleCategories = ReleaseCategoryCatalog.categories(for: singleAlbum, in: library)
+        XCTAssertTrue(albumCategories.contains(.album))
+        XCTAssertTrue(singleCategories.contains(.singleEP))
+
+        let services = AppServices.shared
+        let expandedAlbumsImage = try await renderHosted(
+            NavigationStack {
+                ArtistAlbumsGrid(albums: [datedAlbum, undatedAlbum])
+                    .padding(16)
+                    .background(Color.white)
+            }
+            .environment(library)
+            .environment(services.playerService)
+            .environment(SourceManager(sourcesProvider: { [] })),
+            size: CGSize(width: 390, height: 260)
+        )
+        let expandedAlbumsText = try recognizeText(expandedAlbumsImage)
+        XCTAssertTrue(expandedAlbumsText.contains("2023"), "Expected release year 2023, got: \(expandedAlbumsText)")
+        XCTAssertTrue(expandedAlbumsText.contains("2"), "Expected song count fallback, got: \(expandedAlbumsText)")
+        XCTAssertFalse(expandedAlbumsText.localizedCaseInsensitiveContains("By2"),
+                       "Expanded album grid must not render album artist, got: \(expandedAlbumsText)")
+
+        let expandedSinglesImage = try await renderHosted(
+            NavigationStack {
+                ArtistAlbumsGrid(albums: [singleAlbum])
+                    .padding(16)
+                    .background(Color.white)
+            }
+            .environment(library)
+            .environment(services.playerService)
+            .environment(SourceManager(sourcesProvider: { [] })),
+            size: CGSize(width: 390, height: 260)
+        )
+        let expandedSinglesText = try recognizeText(expandedSinglesImage)
+        XCTAssertTrue(expandedSinglesText.contains("2026"), "Expected single/EP year 2026, got: \(expandedSinglesText)")
+        XCTAssertFalse(expandedSinglesText.localizedCaseInsensitiveContains("By2"),
+                       "Expanded single/EP grid must not render album artist, got: \(expandedSinglesText)")
+
+        let defaultCardImage = try await renderHosted(
+            AlbumCardView(album: datedAlbum)
+                .frame(width: 140)
+                .padding(16)
+                .background(Color.white)
+                .environment(library)
+                .environment(SourceManager(sourcesProvider: { [] })),
+            size: CGSize(width: 200, height: 240)
+        )
+        let defaultCardText = try recognizeText(defaultCardImage)
+        XCTAssertTrue(defaultCardText.localizedCaseInsensitiveContains("By2"),
+                      "Default AlbumCardView outside artist page must still render album artist, got: \(defaultCardText)")
+        XCTAssertFalse(defaultCardText.contains("2023"),
+                       "Default AlbumCardView must not replace artist with year, got: \(defaultCardText)")
+    }
+
+    private func renderHosted<V: View>(_ view: V, size: CGSize) async throws -> UIImage {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(
+            rootView: view
+                .environment(\.locale, Locale(identifier: "zh-Hans"))
+                .environment(\.colorScheme, .light)
+        )
+        host.safeAreaRegions = []
+        window.frame = CGRect(origin: .zero, size: size)
+        window.rootViewController = host
+        window.isHidden = false
+        host.view.frame = CGRect(origin: .zero, size: size)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        host.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(250))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        return UIGraphicsImageRenderer(bounds: host.view.bounds, format: format).image { _ in
+            host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+    }
+
+    private func recognizeText(_ image: UIImage) throws -> String {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["zh-Hans", "en-US"]
+        try VNImageRequestHandler(cgImage: XCTUnwrap(image.cgImage)).perform([request])
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+            .joined().filter { !$0.isWhitespace }
+    }
+    #endif
 }
