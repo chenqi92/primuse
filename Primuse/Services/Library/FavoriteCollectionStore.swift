@@ -103,6 +103,10 @@ final class FavoriteCollectionStore {
     func start(library: MusicLibrary, sources: (@MainActor () -> [MusicSource])? = nil) {
         self.library = library
         sourcesProvider = sources
+        #if os(iOS)
+        // 「收藏」小组件跟着 App 的这一份走(测试里另建的不算)。
+        if self === Self.shared { PinnedWidgetPublisher.shared.start(library: library) }
+        #endif
         if observer == nil {
             likedSnapshot = activeLikedIDs()
             observer = NotificationCenter.default.addObserver(

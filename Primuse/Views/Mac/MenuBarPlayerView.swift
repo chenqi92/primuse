@@ -19,7 +19,7 @@ struct MenuBarPlayerView: View {
     @AppStorage(MacMenuBarController.lyricsEnabledKey) private var menuBarLyricsEnabled = false
     @AppStorage(PlayerAppearancePreferences.showsVolumeBarKey)
     private var showsPlayerVolumeBar = PlayerAppearancePreferences.showsVolumeBarByDefault
-    @State private var equalizerPanelShown = false
+    @State private var submenuCoordinator = MacCascadingMenuCoordinator()
     @State private var libraryActions = NowPlayingLibraryActions()
 
     var body: some View {
@@ -102,6 +102,14 @@ struct MenuBarPlayerView: View {
         }
         .padding(12)
         .frame(width: 280)
+        .environment(\.macCascadingMenuCoordinator, submenuCoordinator)
+        .environment(\.macCascadingMenuLevel, 0)
+        .background(MacCascadingMenuRootReader(coordinator: submenuCoordinator) {
+            NSApp.keyWindow?.close()
+        })
+        .onDisappear {
+            submenuCoordinator.closeAll()
+        }
         .background {
             // 设计稿要求 popover 用 rounded 14pt + 玻璃面板。
             RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.ultraThinMaterial)
@@ -319,10 +327,10 @@ struct MenuBarPlayerView: View {
     }
 
     /// 均衡器:和播放器「更多」共用第二层面板,行尾带着当前值。高保真直通的图里没有均衡器,
-    /// 这一行画成灰的、第二行写明原因,但仍然能点,第二层先说明原因并可切到音效输出。
+    /// 这一行画成灰的、第二行写明原因,悬停即侧边展开说明并可切到音效输出。
     private var equalizerRow: some View {
         let isBypassed = player.outputMode(for: player.currentSong) == .highFidelity
-        return Button { equalizerPanelShown.toggle() } label: {
+        return MacCascadingSubmenuTrigger(id: "menuBarEqualizer") { isSubmenuOpen in
             HStack(spacing: 9) {
                 // 和其它行的勾选列对齐。
                 Color.clear.frame(width: 11, height: 1)
@@ -353,24 +361,23 @@ struct MenuBarPlayerView: View {
                 }
                 Image(systemName: "chevron.right")
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(PMColor.textFaint)
+                    .foregroundStyle(isSubmenuOpen ? PMColor.textMuted : PMColor.textFaint)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
+            .pmRowBackground(selected: isSubmenuOpen, cornerRadius: 5)
             .contentShape(Rectangle())
-        }
-        .buttonStyle(MenuBarActionButtonStyle())
-        .pmPointingHand()
-        .popover(isPresented: $equalizerPanelShown, arrowEdge: .leading) {
+        } submenu: {
             MacEqualizerMenuPanel(
                 player: player,
-                onPicked: { equalizerPanelShown = false },
+                onPicked: { submenuCoordinator.closeAll() },
                 onAdjust: {
-                    equalizerPanelShown = false
+                    submenuCoordinator.closeAll()
                     SettingsWindowController.shared.show(tab: .equalizer)
                 }
             )
         }
+        .pmPointingHand()
     }
 
     private func menuRow(icon: String, title: LocalizedStringKey,
@@ -378,7 +385,10 @@ struct MenuBarPlayerView: View {
                          active: Bool = false,
                          accent: Color = PMColor.brand,
                          action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            submenuCoordinator.closeAll()
+            action()
+        } label: {
             HStack(spacing: 9) {
                 Image(systemName: "checkmark")
                     .font(.system(size: 10, weight: .semibold))
@@ -406,6 +416,7 @@ struct MenuBarPlayerView: View {
         }
         .buttonStyle(MenuBarActionButtonStyle())
         .pmPointingHand()
+        .macCascadingSubmenuDismissOnHover()
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 

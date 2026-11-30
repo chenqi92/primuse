@@ -1114,3 +1114,10 @@
 "error.fnConnectGateway.twoFactorSetupRequired" = "Ce NAS exige d’abord la configuration de l’authentification à deux facteurs sur le portail web.";
 "error.fnConnectGateway.invalidTwoFactorCode" = "Le code de vérification est invalide ou expiré. Veuillez réessayer.";
 "error.fnConnectGateway.entryTokenUnavailable" = "La passerelle FN Connect n’a pas émis de jeton d’accès au service.";
+
+/* Favorites widget */
+"ext.widget.pinned.displayName" = "Favoris";
+"ext.widget.pinned.description" = "Vos favoris de la bibliothèque sur l’écran d’accueil. Touchez-en un pour l’ouvrir.";
+"ext.widget.pinned.empty.title" = "Aucun favori";
+"ext.widget.pinned.empty.short" = "Ajoutez un album, un artiste ou une playlist aux favoris dans la bibliothèque";
+"ext.widget.pinned.demo.liked" = "Titres aimés";

@@ -380,16 +380,23 @@ struct MacHomeView: View {
             emptyState
                 .pmAppearFade(.contentAppear)
         }
-        if showContinueSpaces { QueueBookmarksSection(horizontalInset: 0) }
         ForEach(MacHomeSectionLayout.decodeOrder(sectionOrderRawValue)) { section in
             dashboardSection(section, hasContent: hasContent)
         }
     }
 
-    /// 主卡下面的一块。曲库还空着时只画电台、书、播客这些不靠曲库的。
+    /// 主卡下面的一块。曲库还空着时只画接着听、电台、书、播客这些不靠曲库的。
     @ViewBuilder
     private func dashboardSection(_ section: MacHomeSection, hasContent: Bool) -> some View {
         switch section {
+        case .continueSpaces:
+            if showContinueSpaces {
+                MacHomeResumeSection(
+                    books: spokenWordBooks,
+                    onTuneIn: { station in tuneIn(station) }
+                )
+                QueueBookmarksSection(horizontalInset: 0)
+            }
         case .overview:
             if hasContent, showOverview {
                 statsRow
@@ -520,6 +527,11 @@ struct MacHomeView: View {
 
     private func showsInSkeleton(_ section: MacHomeSection) -> Bool {
         switch section {
+        case .continueSpaces:
+            showContinueSpaces && (
+                player.hasPlayableRememberedMusicSession
+                    || radioStationsStore.stations.contains { $0.lastPlayedAt != nil }
+            )
         case .overview: showOverview
         case .pipeline: showPipeline
         case .startListening: showStartListening
@@ -538,6 +550,7 @@ struct MacHomeView: View {
     /// 各块骨架的高度,和下面画出来的一致,也用来估一屏画到第几块。
     private static func skeletonHeight(for section: MacHomeSection) -> CGFloat {
         switch section {
+        case .continueSpaces: skeletonHeaderHeight + 72
         case .overview: 188
         case .pipeline: 150
         case .startListening: skeletonHeaderHeight + 84 * 2 + PMSpace.m
@@ -554,6 +567,14 @@ struct MacHomeView: View {
     @ViewBuilder
     private func skeletonSection(_ section: MacHomeSection) -> some View {
         switch section {
+        case .continueSpaces:
+            skeletonSectionBody {
+                HStack(spacing: PMSpace.m) {
+                    ForEach(0..<3, id: \.self) { _ in
+                        skeletonCard { Color.clear.frame(height: 72) }
+                    }
+                }
+            }
         case .overview:
             HStack(alignment: .top, spacing: PMSpace.m16) {
                 ForEach(0..<2, id: \.self) { _ in
@@ -950,25 +971,13 @@ struct MacHomeView: View {
                 onAddToQueue: { player.appendToQueue(picks.songsInTrackOrder(albumID: pick.albumID, library: library)) },
                 onAnother: { pmWithAnimation(.contentAppear) { picks.showAnother() } },
                 onDismiss: { pmWithAnimation(.contentAppear) { picks.dismiss(albumID: pick.albumID) } },
-                onShuffleLibrary: { playLibrary(shuffled: true) },
-                resume: { resumeShelf($0) }
+                onShuffleLibrary: { playLibrary(shuffled: true) }
             )
             .pmAppearFade(.contentAppear)
         } else {
             heroSection
                 .pmAppearFade(.contentAppear)
         }
-    }
-
-    /// 主卡里的「接着听」: 有声书、播客、电台各最多一张, 最新的在前, 正在播的那类不出现,
-    /// 哪类都没有可接着听的就整块不画。音乐的「接着上次」在「开始听」里, 主卡本身也是音乐。
-    private func resumeShelf(_ placement: MacHomeResumePlacement) -> some View {
-        MacHomeResumeShelf(
-            placement: placement,
-            isEnabled: showContinueSpaces,
-            books: spokenWordBooks,
-            onTuneIn: { station in tuneIn(station) }
-        )
     }
 
     /// 整张播放:按碟号、轨号的原曲序排队,随机先关掉。
@@ -1025,7 +1034,7 @@ struct MacHomeView: View {
     }
 
     private var heroSection: some View {
-        MacHomeHeroCard(resume: { resumeShelf($0) }) {
+        MacHomeHeroCard {
             // 卡片底色 — 暗色模式必须明显高于窗口 bg, 否则跟背景融在一起。
             // 整张卡空白处点一下进歌曲列表。
             PMScrollingButton(action: openLibrarySongs) {
@@ -2129,363 +2138,6 @@ private final class WindowSafeNSButton: NSButton {
     }
 }
 
-// MARK: - Continue listening (inside the hero card)
-
-/// 主卡里的「接着听」: 音乐队列、有声书、播客、电台各最多一张, 最新的在前。
-/// 单独成一个视图: 它要盯播放器、电台库和听书位置, 这些都比首页其余部分变得勤,
-/// 放在这里只重算这一小块。
-///
-/// 主卡宽时排在卡内右侧一列, 窄时排在主内容下面一行。卡底是深色的暖色背板,
-/// 这一块按深色外观画, 各类的颜色取亮的那一版。
-private struct MacHomeResumeShelf: View {
-    let placement: MacHomeResumePlacement
-    let isEnabled: Bool
-    let books: SpokenWordBooksModel
-    let onTuneIn: (RadioStation) -> Void
-
-    @Environment(AudioPlayerService.self) private var player
-    @Environment(MusicLibrary.self) private var library
-    @Environment(RadioStationsStore.self) private var radioStationsStore
-    @State private var bandWidth: CGFloat = 0
-
-    private enum Card: Identifiable {
-        case music(MusicSessionMemoryStore.Memory)
-        case radio(RadioStation, lastPlayedAt: Date)
-        case book(SpokenWordBook, songs: [Song])
-        case podcast(PodcastResumeItem)
-
-        var id: ListeningSpace {
-            switch self {
-            case .music: return .music
-            case .radio: return .radio
-            case .book: return .spokenWord
-            case .podcast: return .podcast
-            }
-        }
-    }
-
-    /// 窄排法下一张的理想宽度: 一行放不下就两张一行, 再放不下一张一行。
-    private static var bandTileWidth: CGFloat { 220 }
-
-    var body: some View {
-        let cards = isEnabled ? resumeCards : []
-        if !cards.isEmpty {
-            VStack(alignment: .leading, spacing: PMSpace.s8) {
-                Text("home_continue_spaces_title")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.78))
-                    .padding(.leading, 2)
-                switch placement {
-                case .column(let width):
-                    ForEach(cards) { tile(for: $0) }
-                        .frame(width: width)
-                case .band:
-                    let singleRowRequired = CGFloat(cards.count) * Self.bandTileWidth
-                        + CGFloat(max(cards.count - 1, 0)) * PMSpace.s10
-                    let twoColumnRequired = 2 * Self.bandTileWidth + PMSpace.s10
-                    Group {
-                        if bandWidth == 0 || bandWidth >= singleRowRequired {
-                            HStack(spacing: PMSpace.s10) {
-                                ForEach(cards) { bandTile($0) }
-                            }
-                        } else if cards.count > 2, bandWidth >= twoColumnRequired {
-                            // 两张一行; 落单的最后一张占满整行, 不缩在左半边。
-                            VStack(spacing: PMSpace.s8) {
-                                ForEach(Array(stride(from: 0, to: cards.count, by: 2)), id: \.self) { start in
-                                    HStack(spacing: PMSpace.s10) {
-                                        ForEach(cards[start..<min(start + 2, cards.count)]) { bandTile($0) }
-                                    }
-                                }
-                            }
-                        } else {
-                            VStack(spacing: PMSpace.s8) {
-                                ForEach(cards) { tile(for: $0) }
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-                        guard abs(bandWidth - width) > 0.5 else { return }
-                        bandWidth = width
-                    }
-                }
-            }
-            .environment(\.colorScheme, .dark)
-            .pmAppearFade(.contentAppear)
-        }
-    }
-
-    /// 理想宽度定成 `bandTileWidth`: `ViewThatFits` 按它判断一行放不放得下, 放得下时再平分整行。
-    private func bandTile(_ card: Card) -> some View {
-        tile(for: card)
-            .frame(minWidth: 0, idealWidth: Self.bandTileWidth, maxWidth: .infinity)
-    }
-
-    private var resumeCards: [Card] {
-        #if DEBUG
-        if let cards = debugResumeCards { return cards }
-        #endif
-        var candidates: [ListeningResumeCandidate] = []
-        var cardsBySpace: [ListeningSpace: Card] = [:]
-
-        if let memory = player.musicSessionMemoryStore.memory,
-           player.hasPlayableRememberedMusicSession {
-            candidates.append(ListeningResumeCandidate(space: .music, lastListenedAt: memory.savedAt))
-            cardsBySpace[.music] = .music(memory)
-        }
-
-        // 电台: 最后收听的那个台。
-        if let station = radioStationsStore.stations
-            .filter({ $0.lastPlayedAt != nil })
-            .max(by: { ($0.lastPlayedAt ?? .distantPast) < ($1.lastPlayedAt ?? .distantPast) }),
-           let lastPlayedAt = station.lastPlayedAt {
-            candidates.append(ListeningResumeCandidate(space: .radio, lastListenedAt: lastPlayedAt))
-            cardsBySpace[.radio] = .radio(station, lastPlayedAt: lastPlayedAt)
-        }
-
-        // 有声: 最近在听、还没听完的那本; 归档的书不算。
-        if let entry = books.snapshot.nowListening,
-           let lastListenedAt = entry.book.lastListenedAt,
-           !entry.songs.isEmpty {
-            candidates.append(ListeningResumeCandidate(space: .spokenWord, lastListenedAt: lastListenedAt))
-            cardsBySpace[.spokenWord] = .book(entry.book, songs: entry.songs)
-        }
-
-        // 播客: 最近听到一半的那一集。
-        if let recent = PodcastResumeItem.recent(in: library, limit: 1).first {
-            candidates.append(ListeningResumeCandidate(space: .podcast, lastListenedAt: recent.position.updatedAt))
-            cardsBySpace[.podcast] = .podcast(recent)
-        }
-
-        let playingSpace = MacListeningSpaceStyle.playingSpace(of: player)
-        return ListeningResumePolicy.cards(
-            from: candidates,
-            playingSpace: playingSpace == .music ? nil : playingSpace,
-            now: Date()
-        )
-        .compactMap { cardsBySpace[$0.space] }
-    }
-
-    #if DEBUG
-    /// 截图钩子 `PRIMUSE_DEBUG_RESUME_CARDS=podcast,radio,book`: 按列出的顺序摆演示卡片,
-    /// 不看播放记录 —— 编译机上的测试曲库没有可接着听的东西。
-    private var debugResumeCards: [Card]? {
-        guard let raw = ProcessInfo.processInfo.environment["PRIMUSE_DEBUG_RESUME_CARDS"],
-              !raw.isEmpty else { return nil }
-        let song = library.catalogScopedSongs(.visibleMusic, limit: 1).first
-        return raw.split(separator: ",").compactMap { name -> Card? in
-            switch name.trimmingCharacters(in: .whitespaces) {
-            case "radio":
-                let station = RadioStation(id: "debug-radio", name: "Jazz FM 102.2", streamURL: "https://example.invalid/jazz")
-                return .radio(station, lastPlayedAt: Date().addingTimeInterval(-2 * 3600))
-            case "book":
-                guard let song else { return nil }
-                let item = SpokenWordBookItem(
-                    id: song.id, title: "第三章", albumTitle: "三体 II：黑暗森林", artist: "刘慈欣",
-                    duration: 3600, position: 1500, positionUpdatedAt: Date()
-                )
-                return SpokenWordBookGrouping.books(from: [item]).first.map { .book($0, songs: [song]) }
-            case "podcast":
-                guard let feed = URL(string: "https://example.invalid/feed"),
-                      let enclosure = URL(string: "https://example.invalid/episode.mp3") else { return nil }
-                let show = PodcastShow(id: "debug-show", feedURL: feed, title: "The Daily", subscribedAt: Date())
-                let episode = PodcastEpisode(
-                    id: "debug-episode", showID: show.id, guid: "debug-episode",
-                    title: "The Firestorm Over a Rape Allegation at a Boarding School",
-                    duration: 1800, enclosureURL: enclosure, firstSeenAt: Date()
-                )
-                return .podcast(PodcastResumeItem(
-                    source: .subscription(episode, show),
-                    position: .init(position: 0, duration: episode.duration ?? 0, updatedAt: Date())
-                ))
-            default:
-                return nil
-            }
-        }
-    }
-    #endif
-
-    @ViewBuilder
-    private func tile(for card: Card) -> some View {
-        let size = MacHomeResumeTileMetrics.artworkSize
-        switch card {
-        case .music(let memory):
-            MacHomeResumeTile(
-                space: .music,
-                title: memory.title,
-                subtitle: String(localized: "home_continue_music_queue"),
-                progress: nil,
-                action: { Task { await player.resumeMusicSession() } }
-            ) {
-                CachedArtworkView(
-                    coverRef: memory.coverRef, songID: memory.songID,
-                    size: size, cornerRadius: PMRadius.m, sourceID: memory.sourceID
-                )
-            }
-        case .radio(let station, let lastPlayedAt):
-            MacHomeResumeTile(
-                space: .radio,
-                title: station.name,
-                subtitle: radioDetail(station, lastPlayedAt: lastPlayedAt),
-                progress: nil,
-                action: { onTuneIn(station) }
-            ) {
-                RadioStationArtworkContent(station: station, decodeSize: size)
-                    .frame(width: size, height: size)
-                    .clipShape(RoundedRectangle(cornerRadius: PMRadius.m, style: .continuous))
-            }
-        case .book(let book, let songs):
-            let cover = songs.first { $0.id == book.resumeItemID } ?? songs[0]
-            MacHomeResumeTile(
-                space: .spokenWord,
-                title: book.title,
-                subtitle: MacHomeBookText.detail(book),
-                progress: book.fractionComplete,
-                action: {
-                    SpokenWordBookSupport.play(book, songs: songs, from: nil, player: player)
-                }
-            ) {
-                // 书的形状, 高度顶满封面槽、在方槽里居中, 标题跟别的卡对齐。
-                SpokenWordBookCover(
-                    song: cover,
-                    width: SpokenWordCoverLayout.width(forHeight: size),
-                    cornerRadius: PMRadius.xs
-                )
-                .frame(width: size, height: size)
-            }
-        case .podcast(let recent):
-            let position = recent.position.position
-            let total = recent.position.duration
-            MacHomeResumeTile(
-                space: .podcast,
-                title: recent.title,
-                subtitle: podcastDetail(showTitle: recent.showTitle, position: position, total: total),
-                progress: total > 0 ? min(1, position / total) : nil,
-                action: {
-                    recent.resume(player: player) { _ in
-                        NotificationCenter.default.post(name: .primuseSelectSpokenWord, object: LibrarySection.podcasts)
-                    }
-                }
-            ) {
-                recent.artwork(size: size, cornerRadius: PMRadius.m)
-            }
-        }
-    }
-
-    /// 电台第二行: 上次听是什么时候, 有分组时带上分组。
-    private func radioDetail(_ station: RadioStation, lastPlayedAt: Date) -> String {
-        let group = [station.folderName, station.tagNames?.first, station.sourceName]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .first { !$0.isEmpty }
-        return [lastPlayedAt.formatted(.relative(presentation: .named)), group]
-            .compactMap { $0 }
-            .joined(separator: " · ")
-    }
-
-    /// 播客第二行: 节目名 + 这一集还剩多久。
-    private func podcastDetail(showTitle: String, position: Double, total: Double) -> String {
-        var parts = [showTitle]
-        if total > 0, position > 0, total - position > 0 {
-            parts.append(String(
-                format: String(localized: "spoken_word_remaining_format"),
-                ChapterTimeFormatter.string(from: total - position)
-            ))
-        }
-        return parts.joined(separator: " · ")
-    }
-}
-
-private enum MacHomeResumeTileMetrics {
-    static let artworkSize: CGFloat = 44
-    static let playButtonSize: CGFloat = 30
-}
-
-/// 「接着听」里的一张: 封面、类别、标题和一行说明, 右边一颗播放钮, 有进度时外面一圈进度环。
-/// 画在主卡的深色背板上: 半透明白底、悬停提亮, 播放钮悬停时染上这一类的颜色。
-private struct MacHomeResumeTile<Artwork: View>: View {
-    let space: ListeningSpace
-    let title: String
-    let subtitle: String
-    let progress: Double?
-    let action: () -> Void
-    @ViewBuilder let artwork: Artwork
-
-    @State private var isHovered = false
-
-    var body: some View {
-        let tint = MacListeningSpaceStyle.color(for: space)
-        let shape = RoundedRectangle(cornerRadius: PMRadius.l, style: .continuous)
-        PMScrollingButton(action: action) {
-            HStack(spacing: PMSpace.s10) {
-                artwork
-                    .frame(width: MacHomeResumeTileMetrics.artworkSize, height: MacHomeResumeTileMetrics.artworkSize)
-                VStack(alignment: .leading, spacing: 2) {
-                    // 类别: 图标染这一类的颜色, 字用白色 —— 彩色小字在暖色背板上看不清。
-                    HStack(spacing: 4) {
-                        Image(systemName: space.systemImage)
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(tint)
-                        Text(space.titleKey)
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .tracking(0.3)
-                            .foregroundStyle(.white.opacity(0.72))
-                    }
-                    .lineLimit(1)
-                    Text(verbatim: title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    if !subtitle.isEmpty {
-                        Text(verbatim: subtitle)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.62))
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 0)
-                playGlyph(tint: tint)
-            }
-            .padding(.vertical, PMSpace.s8)
-            .padding(.leading, PMSpace.s8)
-            .padding(.trailing, PMSpace.s10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.white.opacity(isHovered ? 0.15 : 0.08), in: shape)
-            .overlay { shape.strokeBorder(Color.white.opacity(isHovered ? 0.2 : 0.1), lineWidth: 0.5) }
-            .contentShape(shape)
-        }
-        .pmScrollingOnHover { hovering in
-            pmWithAnimation(.hover) { isHovered = hovering }
-        }
-        .pmScrollingHelp(Text("home_continue_spaces_hint"))
-        .accessibilityElement(children: .combine)
-        .accessibilityHint(Text("home_continue_spaces_hint"))
-    }
-
-    private func playGlyph(tint: Color) -> some View {
-        ZStack {
-            Circle()
-                .fill(isHovered ? tint : Color.white.opacity(0.16))
-                .padding(3)
-            if let progress {
-                Circle()
-                    .inset(by: 1)
-                    .stroke(Color.white.opacity(0.18), lineWidth: 2)
-                Circle()
-                    .inset(by: 1)
-                    .trim(from: 0, to: max(0.02, min(1, progress)))
-                    .stroke(tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-            }
-            Image(systemName: "play.fill")
-                .font(.system(size: 9.5, weight: .bold))
-                .foregroundStyle(.white)
-                .offset(x: 1)
-        }
-        .frame(width: MacHomeResumeTileMetrics.playButtonSize, height: MacHomeResumeTileMetrics.playButtonSize)
-        .accessibilityHidden(true)
-    }
-}
-
 // MARK: - Books in progress
 
 /// Mac 首页横排封面卡(在听的书、有声书、播客单集)的边长与圆角,骨架也照它画。
@@ -2618,7 +2270,7 @@ struct MacBookProgressBar: View {
     }
 }
 
-private enum MacHomeBookText {
+enum MacHomeBookText {
     /// 书的第二行: 在听的那一章 (多章时) + 还剩多久。
     static func detail(_ book: SpokenWordBook) -> String {
         var parts: [String] = []

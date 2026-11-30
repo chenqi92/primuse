@@ -992,10 +992,9 @@ final class LyricsTranslationPrefetcher {
                   !lyrics.isEmpty,
                   // 和播放页同一份:自带译文藏起来时,那些行也要预先译好。
                   let prepared = try? await LyricsTranslationPreparer.shared.prepare(
-                      lyrics: LyricBundledTranslationPolicy.presentation(
-                          of: lyrics,
-                          showsBundledTranslations: showsBundledTranslations
-                      ).lines,
+                      lyrics: LyricsTrackSelectionStore.shared.presentingForTranslation(
+                          lyrics, forSongID: song.id, showsBundledTranslations: showsBundledTranslations, targetLanguageCode: targetLanguageCode
+                      ),
                       targetLanguageCode: targetLanguageCode,
                       skippedSourceLanguageCodes: skippedSourceLanguageCodes,
                       enabled: true,

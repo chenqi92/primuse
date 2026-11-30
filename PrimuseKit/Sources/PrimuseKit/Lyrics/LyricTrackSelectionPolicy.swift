@@ -217,11 +217,19 @@ public enum LyricTrackSelectionPolicy {
     private static let untaggedTrackID = "untagged"
 
     public static func trackID(forLanguageCode raw: String?) -> String {
-        guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return untaggedTrackID
+        guard let raw else { return untaggedTrackID }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return untaggedTrackID }
+        let canonical = (LyricLanguageCodePolicy.canonicalIdentifier(trimmed)
+            ?? trimmed.replacingOccurrences(of: "_", with: "-")).lowercased()
+        switch canonical {
+        case "zh-cn", "zh-sg":
+            return "lang:zh-hans"
+        case "zh-tw", "zh-mo":
+            return "lang:zh-hant"
+        default:
+            return "lang:\(canonical)"
         }
-        let identity = LyricTranslationGroupingPolicy.languageIdentity(raw)
-        return identity.isEmpty ? untaggedTrackID : "lang:\(identity.lowercased())"
     }
 
     /// Inspects a raw lyric document (including nested backing vocals) and
@@ -496,6 +504,10 @@ public enum LyricTrackSelectionPolicy {
         in tracks: [LyricTrackOption],
         languageCode: String
     ) -> LyricTrackOption? {
+        let requestedTrackID = trackID(forLanguageCode: languageCode)
+        if let exactTrack = tracks.first(where: { $0.id == requestedTrackID }) {
+            return exactTrack
+        }
         if let exact = tracks.first(where: { track in
             guard let code = track.languageCode else { return false }
             return LyricTranslationGroupingPolicy.representsSameTranslationLanguage(code, languageCode)

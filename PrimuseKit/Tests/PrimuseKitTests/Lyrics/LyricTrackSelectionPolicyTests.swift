@@ -421,4 +421,360 @@ struct LyricTrackSelectionPolicyTests {
         let encoded = String(decoding: try JSONEncoder().encode(anchor), as: UTF8.self)
         #expect(!encoded.contains("\"group\""))
     }
+
+    // MARK: - Issue #456 Real-World Apple Music TTML Scenarios
+
+    @Test("Pretty-printed word-level TTML restores Korean/Latin word spaces while keeping CJK and syllable-split spans tight")
+    func handlesPrettyPrintedInterSpanWhitespaceAndDivAgentInheritance() throws {
+        // Mirrors Issue #456 sample 02 (`Everytime.ttml`): pretty-printed spans without intra-span spaces,
+        // `div`-level `ttm:agent` inheritance + `<p>` override, `v1`/`v2`/`v1000`, and English lines
+        // whose head `<translation>` and `<transliteration>` repeat the English text verbatim.
+        let everytimeTTML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <tt xmlns="http://www.w3.org/ns/ttml"
+            xmlns:itunes="http://music.apple.com/lyric-ttml-internal"
+            xmlns:ttm="http://www.w3.org/ns/ttml#metadata"
+            itunes:timing="Word"
+            xml:lang="ko">
+          <head>
+            <metadata>
+              <ttm:agent type="person" xml:id="v1"/>
+              <ttm:agent type="person" xml:id="v2"/>
+              <ttm:agent type="group" xml:id="v1000"/>
+              <iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">
+                <translations>
+                  <translation type="subtitle" xml:lang="zh-Hans">
+                    <text for="L1">Oh, every time I see you</text>
+                    <text for="L2">每当我凝视你的眼睛</text>
+                    <text for="L3">我们永远都会在一起</text>
+                    <text for="L4">请记住 Oh, oh, oh, oh</text>
+                  </translation>
+                </translations>
+                <transliterations>
+                  <transliteration automaticallyCreated="true" xml:lang="ko-Latn">
+                    <text for="L1">
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="0.515" end="1.323">Oh,</span>
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="1.323" end="2.555">every</span>
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="2.555" end="3.213">time</span>
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="3.213" end="3.570">I</span>
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="3.570" end="4.874">see</span>
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="4.874" end="5.664">you</span>
+                    </text>
+                    <text for="L2">
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="5.848" end="6.555">geu dae</span>
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="6.555" end="7.067">nu neul</span>
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="7.067" end="7.401">bol</span>
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="7.401" end="8.800">ttae myeon</span>
+                    </text>
+                    <text for="L3">
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="10.000" end="11.000">eon je na</span>
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="11.000" end="12.000">u ri</span>
+                    </text>
+                    <text for="L4">
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="12.500" end="13.500">gi eok hae</span>
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="13.500" end="14.500">Oh,</span>
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="14.500" end="15.500">oh</span>
+                    </text>
+                  </transliteration>
+                </transliterations>
+              </iTunesMetadata>
+            </metadata>
+          </head>
+          <body dur="0:20.000">
+            <div begin="0.515" end="8.800" itunes:songPart="Chorus" ttm:agent="v2">
+              <p begin="0.515" end="5.664" itunes:key="L1">
+                <span begin="0.515" end="1.323">Oh,</span>
+                <span begin="1.323" end="2.555">every</span>
+                <span begin="2.555" end="3.213">time</span>
+                <span begin="3.213" end="3.570">I</span>
+                <span begin="3.570" end="4.874">see</span>
+                <span begin="4.874" end="5.664">you</span>
+              </p>
+              <p begin="5.848" end="8.800" itunes:key="L2">
+                <span begin="5.848" end="6.555">그대</span>
+                <span begin="6.555" end="7.067">눈을</span>
+                <span begin="7.067" end="7.401">볼</span>
+                <span begin="7.401" end="8.800">때면</span>
+              </p>
+            </div>
+            <div begin="10.000" end="15.500" itunes:songPart="Chorus" ttm:agent="v1000">
+              <p begin="10.000" end="12.000" itunes:key="L3">
+                <span begin="10.000" end="11.000">언제나</span>
+                <span begin="11.000" end="12.000">우리</span>
+              </p>
+              <p begin="12.500" end="15.500" itunes:key="L4" ttm:agent="v1">
+                <span begin="12.500" end="13.500">기억해</span>
+                <span begin="13.500" end="14.500">Oh,</span>
+                <span begin="14.500" end="15.500">oh</span>
+              </p>
+            </div>
+          </body>
+        </tt>
+        """
+
+        let lines = LyricsContentParser.parseText(everytimeTTML)
+        #expect(lines.count == 4)
+        #expect(lines.map(\.voice) == [.secondary, .secondary, .group, .primary])
+        #expect(lines[0].text == "Oh, every time I see you")
+        #expect(lines[0].syllables?.map(\.text) == ["Oh, ", "every ", "time ", "I ", "see ", "you"])
+        #expect(lines[1].text == "그대 눈을 볼 때면")
+        #expect(lines[1].syllables?.map(\.text) == ["그대 ", "눈을 ", "볼 ", "때면"])
+        #expect(lines[1].romanization == "geu dae nu neul bol ttae myeon")
+        #expect(lines[1].romanizationSyllables?.map(\.text) == ["geu dae ", "nu neul ", "bol ", "ttae myeon"])
+        #expect(lines[2].text == "언제나 우리")
+        #expect(lines[3].text == "기억해 Oh, oh")
+
+        // Duplicate English transliteration and translation on English-only lines stay hidden on screen.
+        let line0Items = LyricCompanionTextPolicy.items(for: lines[0], translatedText: lines[0].manualTranslation?.text)
+        #expect(line0Items.isEmpty)
+        let line2Items = LyricCompanionTextPolicy.items(for: lines[1], translatedText: lines[1].manualTranslation?.text)
+        #expect(line2Items.map(\.text) == ["geu dae nu neul bol ttae myeon", "每当我凝视你的眼睛"])
+        #expect(line2Items[0].isWordLevel)
+
+        // Pretty-printed CJK Han/Kana never receives spaces across XML newlines.
+        let cjkPretty = """
+        <tt xmlns="http://www.w3.org/ns/ttml" xml:lang="ja">
+          <body><div>
+            <p begin="1s" end="3s">
+              <span begin="1s" end="2s">君</span>
+              <span begin="2s" end="2.5s">と</span>
+              <span begin="2.5s" end="3s">歩く</span>
+            </p>
+          </div></body>
+        </tt>
+        """
+        let cjkLine = try #require(LyricsContentParser.parseText(cjkPretty).first)
+        #expect(cjkLine.text == "君と歩く")
+        #expect(cjkLine.syllables?.map(\.text) == ["君", "と", "歩く"])
+
+        // Syllable-timed TTML (either via intra-span spaces elsewhere in body or itunes:timing="Syllable")
+        // keeps single-word syllable splits tight across XML newlines, and survives TTML round-trip.
+        let syllableTTML = """
+        <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Syllable">
+          <body><div>
+            <p begin="1s" end="2s">
+              <span begin="1s" end="1.5s">BA</span>
+              <span begin="1.5s" end="2s">BY</span>
+            </p>
+          </div></body>
+        </tt>
+        """
+        let syllableParsed = LyricsContentParser.parseText(syllableTTML)
+        #expect(syllableParsed.first?.text == "BABY")
+        let syllableRoundTrip = LyricsContentParser.parseText(LyricsContentParser.serializeTTML(syllableParsed))
+        #expect(syllableRoundTrip.first?.text == "BABY")
+        #expect(syllableRoundTrip.first?.syllables?.map(\.text) == ["BA", "BY"])
+    }
+
+    @Test("Cantonese TTML resolves v2000 type=other overlapping vocals, out-of-order Jyutping, and x-bg replacements")
+    func parsesCantoneseV2000OverlapAndJyutpingReplacementTracks() throws {
+        // Mirrors Issue #456 sample 03 (`海阔天空.ttml`): `v1` + `v2000` (`type="other"`),
+        // NBSP between phrases, untimed outer `x-bg` with timed inner syllables, out-of-order
+        // `zh-Latn-jyutping` transliteration, and overlapping climax lines L27 (`v1`) + L28 (`v2000`).
+        let cantoneseTTML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <tt xmlns="http://www.w3.org/ns/ttml"
+            xmlns:itunes="http://music.apple.com/lyric-ttml-internal"
+            xmlns:ttm="http://www.w3.org/ns/ttml#metadata"
+            itunes:timing="Word"
+            xml:lang="zh-Hant">
+          <head>
+            <metadata>
+              <ttm:agent type="person" xml:id="v1"/>
+              <ttm:agent type="other" xml:id="v2000"/>
+              <iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">
+                <translations>
+                  <translation type="replacement" xml:lang="zh-Hans">
+                    <text for="L4"><span begin="33.920" end="36.636">天空海阔你与我</span>\u{00A0}<span begin="37.047" end="38.824">可会变</span> <span ttm:role="x-bg"><span begin="38.256" end="39.099">(谁没</span><span begin="39.099" end="40.184">在变)</span></span></text>
+                    <text for="L27"><span begin="205.621" end="210.134">只你共我</span> <span begin="210.134" end="211.856">Oh, yeah</span></text>
+                    <text for="L28"><span begin="211.067" end="216.676">原谅我这一生不羁放纵爱自由</span></text>
+                  </translation>
+                </translations>
+                <transliterations>
+                  <transliteration xml:lang="zh-Latn-jyutping">
+                    <text for="L28"><span begin="211.067" end="216.676">jyun loeng ngo ze jat sang bat gei fong zung oi zi jau</span></text>
+                    <text for="L4"><span begin="33.920" end="36.636">tin hung hoi fut nei jyu ngo</span> <span begin="37.047" end="38.824">ho wui bin</span> <span ttm:role="x-bg"><span begin="38.256" end="39.099">(seoi mut</span> <span begin="39.099" end="40.184">zoi bin)</span></span></text>
+                    <text for="L27"><span begin="205.621" end="210.134">zi nei gung ngo</span> <span begin="210.134" end="211.856">Oh, yeah</span></text>
+                  </transliteration>
+                </transliterations>
+              </iTunesMetadata>
+            </metadata>
+          </head>
+          <body>
+            <div>
+              <p begin="33.920" end="40.184" itunes:key="L4" ttm:agent="v1"><span begin="33.920" end="36.636">天空海闊你與我</span> <span begin="37.047" end="38.824">可會變</span> <span ttm:role="x-bg"><span begin="38.256" end="39.099">(誰沒</span><span begin="39.099" end="40.184">在變)</span></span></p>
+              <p begin="205.621" end="211.856" itunes:key="L27" ttm:agent="v1"><span begin="205.621" end="210.134">只你共我</span> <span begin="210.134" end="211.856">Oh, yeah</span></p>
+            </div>
+            <div begin="211.067" end="216.676" ttm:agent="v2000">
+              <p begin="211.067" end="216.676" itunes:key="L28"><span begin="211.067" end="216.676">原諒我這一生不羈放縱愛自由</span></p>
+            </div>
+          </body>
+        </tt>
+        """
+
+        let lines = LyricsContentParser.parseText(cantoneseTTML)
+        #expect(lines.count == 3)
+        #expect(lines.map(\.voice) == [.primary, .primary, .secondary])
+        #expect(KaraokeDuetGatePolicy.hasDuetParts(lines))
+
+        // At 211.4s, L27 (v1) and L28 (v2000) overlap and highlight concurrently!
+        let active = try #require(LyricConcurrentVoicePolicy.activeRows(in: lines, at: 211.4))
+        #expect(active.rows == [1, 2])
+        #expect(active.isConcurrent)
+
+        // Language identity for zh-Latn-jyutping stays Latin (`zh-Latn`), never collapsing into Han `zh`.
+        #expect(LyricTranslationGroupingPolicy.languageIdentity("zh-Latn-jyutping") == "zh-Latn")
+
+        let catalog = LyricTrackSelectionPolicy.catalog(for: lines)
+        #expect(catalog.replacementTracks.map(\.languageCode) == ["zh-Hans"])
+        #expect(catalog.transliterationTracks.map(\.languageCode) == ["zh-Latn-jyutping"])
+
+        let zhHansID = try #require(catalog.replacementTracks.first?.id)
+        let presented = LyricTrackSelectionPolicy.presenting(
+            lines,
+            selection: LyricTrackSelection(replacementTrackID: zhHansID),
+            showsBundledTranslations: true
+        )
+        #expect(presented.lines[0].text == "天空海阔你与我\u{00A0}可会变")
+        #expect(presented.lines[0].syllables?.count == 2)
+        #expect(presented.lines[0].background?.first?.text == "(谁没在变)")
+        #expect(presented.lines[0].background?.first?.syllables?.map(\.text) == ["(谁没", "在变)"])
+        #expect(presented.lines[0].background?.first?.romanization == "(seoi mut zoi bin)")
+        #expect(presented.lines[0].background?.first?.romanizationSyllables?.count == 2)
+        #expect(presented.lines[2].text == "原谅我这一生不羁放纵爱自由")
+
+        // Round-trip through TTML serializer preserves replacement, Jyutping, backing vocals, and voice roles.
+        let serialized = LyricsContentParser.serializeTTML(lines)
+        let reparsed = LyricsContentParser.parseText(serialized)
+        #expect(LyricsContentParser.areSemanticallyEquivalent(lines, reparsed))
+        #expect(reparsed.map(\.voice) == [.primary, .primary, .secondary])
+    }
+
+    @Test("Distinct transliteration variants (zh-Latn-jyutping vs zh-Latn-pinyin) and regional subtitle tracks stay selectable")
+    func preservesDistinctVariantAndRegionalTracks() throws {
+        let ttml = """
+        <tt xmlns="http://www.w3.org/ns/ttml"
+            xmlns:itunes="http://music.apple.com/lyric-ttml-internal"
+            xml:lang="zh-Hant">
+          <head><metadata><itunes:iTunesMetadata>
+            <itunes:translations>
+              <itunes:translation type="subtitle" xml:lang="en-US">
+                <itunes:text for="L1">Color</itunes:text>
+              </itunes:translation>
+              <itunes:translation type="subtitle" xml:lang="en-GB">
+                <itunes:text for="L1">Colour</itunes:text>
+              </itunes:translation>
+            </itunes:translations>
+            <itunes:transliterations>
+              <itunes:transliteration xml:lang="zh-Latn-jyutping">
+                <itunes:text for="L1">sik1 coi2</itunes:text>
+              </itunes:transliteration>
+              <itunes:transliteration xml:lang="zh-Latn-pinyin">
+                <itunes:text for="L1">sè cǎi</itunes:text>
+              </itunes:transliteration>
+            </itunes:transliterations>
+          </itunes:iTunesMetadata></metadata></head>
+          <body><div><p itunes:key="L1" begin="1s" end="3s">色彩</p></div></body>
+        </tt>
+        """
+
+        let lines = LyricsContentParser.parseText(ttml)
+        let catalog = LyricTrackSelectionPolicy.catalog(for: lines)
+        #expect(catalog.transliterationTracks.count == 2)
+        #expect(catalog.transliterationTracks.map(\.languageCode) == ["zh-Latn-jyutping", "zh-Latn-pinyin"])
+        #expect(catalog.subtitleTracks.count == 2)
+        #expect(catalog.subtitleTracks.map(\.languageCode) == ["en-US", "en-GB"])
+
+        let zhLocale = Locale(identifier: "zh-Hans")
+        let jyutpingLabel = LyricTrackSelectionPolicy.displayName(forLanguageCode: "zh-Latn-jyutping", fallback: "", locale: zhLocale)
+        let pinyinLabel = LyricTrackSelectionPolicy.displayName(forLanguageCode: "zh-Latn-pinyin", fallback: "", locale: zhLocale)
+        #expect(jyutpingLabel != pinyinLabel)
+
+        // Automatic subtitle matching prefers exact regional tag `en-GB` over `en-US`.
+        let autoGB = LyricTrackSelectionPolicy.presenting(
+            lines,
+            selection: .automatic,
+            showsBundledTranslations: true,
+            targetLanguageCode: "en-GB"
+        )
+        #expect(autoGB.lines[0].manualTranslation?.text == "Colour")
+
+        // Selecting Pinyin switches active romanization away from Jyutping.
+        let pinyinID = try #require(catalog.transliterationTracks.last?.id)
+        let pinyinPresented = LyricTrackSelectionPolicy.presenting(
+            lines,
+            selection: LyricTrackSelection(transliterationTrackID: pinyinID),
+            showsBundledTranslations: true
+        )
+        #expect(pinyinPresented.lines[0].romanization == "sè cǎi")
+        #expect(pinyinPresented.lines[0].romanizationLanguageCode == "zh-Latn-pinyin")
+    }
+
+    @Test("xml:space=preserve and OpenSubsonic v2000/other/organization agents + TTML sourceText export work end-to-end")
+    func preservesXMLSpaceAndExportsOpenSubsonicMultiTrackTTML() throws {
+        let preserved = """
+        <tt xmlns="http://www.w3.org/ns/ttml" xml:space="preserve">
+          <body><div><p begin="1s" end="3s"><span begin="1s" end="2s">A</span>  <span begin="2s" end="3s">B</span></p></div></body>
+        </tt>
+        """
+        let preservedLine = try #require(LyricsContentParser.parseText(preserved).first)
+        #expect(preservedLine.text == "A  B")
+
+        let json = #"""
+        [
+          {
+            "kind": "main",
+            "lang": "zh-Hant",
+            "synced": true,
+            "agents": [
+              {"id": "v1", "role": " main "},
+              {"id": "v2000", "role": "other"},
+              {"id": "choir", "role": "organization"},
+              {"id": "echo", "role": " BG "}
+            ],
+            "line": [
+              {"start": 1000, "end": 4000, "value": "主唱"},
+              {"start": 3500, "end": 6000, "value": "副聲部"},
+              {"start": 6500, "end": 9000, "value": "大合唱"}
+            ],
+            "cueLine": [
+              {"index": 0, "agentId": "v1", "start": 1000, "end": 4000, "value": "主唱"},
+              {"index": 0, "agentId": "echo", "start": 2500, "end": 3800, "value": "(回音)"},
+              {"index": 1, "agentId": "v2000", "start": 3500, "end": 6000, "value": "副聲部"},
+              {"index": 2, "agentId": "choir", "start": 6500, "end": 9000, "value": "大合唱"}
+            ]
+          },
+          {
+            "kind": "translation",
+            "type": "replacement",
+            "lang": "zh-Hans",
+            "synced": true,
+            "line": [
+              {"start": 1000, "end": 4000, "value": "主唱简体"},
+              {"start": 3500, "end": 6000, "value": "副声部"},
+              {"start": 6500, "end": 9000, "value": "大合唱"}
+            ]
+          },
+          {
+            "kind": "pronunciation",
+            "lang": "zh-Latn-jyutping",
+            "synced": true,
+            "line": [
+              {"start": 1000, "end": 4000, "value": "zyu2 coeng3"}
+            ]
+          }
+        ]
+        """#
+
+        let tracks = try JSONDecoder().decode([OpenSubsonicLyricsConverter.Track].self, from: Data(json.utf8))
+        let result = OpenSubsonicLyricsConverter.read(from: tracks)
+        #expect(result.lines.map(\.voice) == [.primary, .secondary, .group])
+        #expect(result.lines[0].background?.first?.text == "(回音)")
+        #expect(result.lines[0].romanizationLanguageCode == "zh-Latn-jyutping")
+
+        let exportedTTML = try #require(result.sourceText)
+        let reparsed = LyricsContentParser.parseText(exportedTTML)
+        #expect(LyricsContentParser.areSemanticallyEquivalent(result.lines, reparsed))
+        #expect(reparsed.map(\.voice) == [.primary, .secondary, .group])
+    }
 }
