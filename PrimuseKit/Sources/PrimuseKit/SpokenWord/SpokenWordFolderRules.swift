@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// A folder the listener marked as spoken word or podcast when choosing what to scan.
@@ -320,6 +321,7 @@ public struct SpokenWordFolderTopology: Equatable, Sendable {
 public struct SpokenWordFolderRules: Equatable, Sendable {
     public static let empty = SpokenWordFolderRules(folders: [:], sources: [])
 
+    public let fingerprint: String
     private let policies: [String: LibraryFolderPathPolicy]
     private let rootKinds: [String: [String: ListeningContentKind]]
     private let wholeSources: [String: ListeningContentKind]
@@ -378,12 +380,78 @@ public struct SpokenWordFolderRules: Equatable, Sendable {
                 }
             }
         }
+        let filteredTaggedFiles = taggedFileKinds.filter { !$0.value.isEmpty }
         self.policies = policies
         self.rootKinds = rootKinds
         self.wholeSources = wholeSources
         self.audiobookshelfSourceIDs = audiobookshelfSourceIDs
         self.libraryKinds = libraryKinds
-        self.taggedFileKinds = taggedFileKinds.filter { !$0.value.isEmpty }
+        self.taggedFileKinds = filteredTaggedFiles
+        self.fingerprint = Self.makeFingerprint(
+            policies: policies,
+            rootKinds: rootKinds,
+            wholeSources: wholeSources,
+            audiobookshelfSourceIDs: audiobookshelfSourceIDs,
+            libraryKinds: libraryKinds,
+            taggedFileKinds: filteredTaggedFiles
+        )
+    }
+
+    private static func makeFingerprint(
+        policies: [String: LibraryFolderPathPolicy],
+        rootKinds: [String: [String: ListeningContentKind]],
+        wholeSources: [String: ListeningContentKind],
+        audiobookshelfSourceIDs: Set<String>,
+        libraryKinds: [String: [String: ListeningContentKind]],
+        taggedFileKinds: [String: [String: ListeningContentKind]]
+    ) -> String {
+        guard !policies.isEmpty || !wholeSources.isEmpty || !audiobookshelfSourceIDs.isEmpty
+                || !libraryKinds.isEmpty || !taggedFileKinds.isEmpty else {
+            return "empty"
+        }
+        var hasher = SHA256()
+        func write(_ text: String) { hasher.update(data: Data(text.utf8)) }
+        write("P:")
+        for sourceID in policies.keys.sorted(by: { $0.utf8.lexicographicallyPrecedes($1.utf8) }) {
+            guard let policy = policies[sourceID] else { continue }
+            write("\u{1}\(sourceID)\u{2}\(policy.semantics)\u{2}\(policy.encoding)")
+            for root in policy.scanRoots {
+                write("\u{3}\(root.normalizedPath)\u{4}\(root.identityPath)")
+            }
+        }
+        write("\u{0}R:")
+        for sourceID in rootKinds.keys.sorted(by: { $0.utf8.lexicographicallyPrecedes($1.utf8) }) {
+            guard let roots = rootKinds[sourceID] else { continue }
+            write("\u{1}\(sourceID)")
+            for path in roots.keys.sorted(by: { $0.utf8.lexicographicallyPrecedes($1.utf8) }) {
+                if let kind = roots[path] { write("\u{2}\(path)=\(kind.rawValue)") }
+            }
+        }
+        write("\u{0}W:")
+        for sourceID in wholeSources.keys.sorted(by: { $0.utf8.lexicographicallyPrecedes($1.utf8) }) {
+            if let kind = wholeSources[sourceID] { write("\u{1}\(sourceID)=\(kind.rawValue)") }
+        }
+        write("\u{0}A:")
+        for sourceID in audiobookshelfSourceIDs.sorted(by: { $0.utf8.lexicographicallyPrecedes($1.utf8) }) {
+            write("\u{1}\(sourceID)")
+        }
+        write("\u{0}L:")
+        for sourceID in libraryKinds.keys.sorted(by: { $0.utf8.lexicographicallyPrecedes($1.utf8) }) {
+            guard let libs = libraryKinds[sourceID] else { continue }
+            write("\u{1}\(sourceID)")
+            for libID in libs.keys.sorted(by: { $0.utf8.lexicographicallyPrecedes($1.utf8) }) {
+                if let kind = libs[libID] { write("\u{2}\(libID)=\(kind.rawValue)") }
+            }
+        }
+        write("\u{0}F:")
+        for sourceID in taggedFileKinds.keys.sorted(by: { $0.utf8.lexicographicallyPrecedes($1.utf8) }) {
+            guard let files = taggedFileKinds[sourceID] else { continue }
+            write("\u{1}\(sourceID)")
+            for file in files.keys.sorted(by: { $0.utf8.lexicographicallyPrecedes($1.utf8) }) {
+                if let kind = files[file] { write("\u{2}\(file)=\(kind.rawValue)") }
+            }
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     public var isEmpty: Bool {
@@ -435,6 +503,8 @@ public struct SpokenWordClassificationInputs: Equatable, Sendable {
     /// `SpokenWordBookSourcePaths.itemFoldersRevision`: the folders of item-id
     /// cloud drives the books are grouped by. Not read either, for the same reason.
     public var itemFoldersRevision: Int
+    /// Cross-launch deterministic digest of `SpokenWordBookSourcePaths` item folders.
+    public var itemFoldersFingerprint: String
     /// 设置里的「单独归类环境音」。关掉时不做任何环境音识别:手动归属、目录标签、流派说是环境音的
     /// 一律按普通音乐算(手动归属与标签照旧记着,重新打开后恢复)。
     public var separatesAmbient: Bool
@@ -445,6 +515,7 @@ public struct SpokenWordClassificationInputs: Equatable, Sendable {
         collectionOnlySongIDs: Set<String> = [],
         catalogPathSourceIDs: Set<String> = [],
         itemFoldersRevision: Int = 0,
+        itemFoldersFingerprint: String? = nil,
         separatesAmbient: Bool = true
     ) {
         self.overrides = overrides
@@ -452,6 +523,8 @@ public struct SpokenWordClassificationInputs: Equatable, Sendable {
         self.collectionOnlySongIDs = collectionOnlySongIDs
         self.catalogPathSourceIDs = catalogPathSourceIDs
         self.itemFoldersRevision = itemFoldersRevision
+        self.itemFoldersFingerprint = itemFoldersFingerprint
+            ?? SpokenWordBookSourcePaths.itemFoldersFingerprint(forRevision: itemFoldersRevision)
         self.separatesAmbient = separatesAmbient
     }
 

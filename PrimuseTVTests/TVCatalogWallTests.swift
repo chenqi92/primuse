@@ -125,4 +125,80 @@ final class TVCatalogWallTests: XCTestCase {
         XCTAssertEqual(queue, ids, "tapping a song queues the whole page in its order")
         await library.stopCatalogMirror()
     }
+
+    func testTVStoreColdLaunchPreservesClassificationAndDoesNotIncrementGroupingGeneration() async throws {
+        defer {
+            SpokenWordStore.shared.updateFolderTagSources([], pruningStaleTags: false)
+            SpokenWordStore.shared.updateFolderTopologies([:])
+        }
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TVCatalogColdLaunch-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let defaultsName = "TVCatalogColdLaunch.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsName))
+        defer {
+            defaults.removePersistentDomain(forName: defaultsName)
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let sources = SourcesStore(storageDirectoryURL: directory)
+        let smb = MusicSource(id: "tv-smb", name: "Living Room NAS", type: .smb)
+        let nav = MusicSource(id: "tv-nav", name: "Navidrome", type: .navidrome)
+        let abs = MusicSource(id: "tv-abs", name: "Audiobooks", type: .audiobookshelf)
+        let disabled = MusicSource(id: "tv-off", name: "Disabled SMB", type: .smb, isEnabled: false)
+        for source in [smb, nav, abs, disabled] { try sources.addDurably(source) }
+
+        SpokenWordStore.shared.updateFolderTagSources(sources.allSources, pruningStaleTags: false)
+        let generationBeforeColdLaunch: Int64
+        do {
+            let seed = MusicLibrary(
+                disabledSourceIDs: ["tv-off"],
+                storageDirectory: directory,
+                deferredMaintenanceAllowed: { true },
+                catalogMirroring: .enabled(startDelay: .zero)
+            )
+            seed.updateCatalogSourceNames(["tv-smb": "Living Room NAS", "tv-nav": "Navidrome", "tv-abs": "Audiobooks"])
+            seed.addSongs([
+                Song(id: "s-1", title: "Track 1", albumTitle: "A", artistName: "Artist", duration: 180,
+                     fileFormat: .flac, filePath: "/Music/A/01.flac", sourceID: "tv-smb"),
+                Song(id: "s-2", title: "Track 2", albumTitle: "A", artistName: "Artist", duration: 200,
+                     fileFormat: .flac, filePath: "/Music/B/02.flac", sourceID: "tv-smb"),
+                Song(id: "s-3", title: "Subsonic Song", albumTitle: "Nav", artistName: "Band", duration: 210,
+                     fileFormat: .mp3, filePath: "/songs/3", sourceID: "tv-nav"),
+                Song(id: "b-1", title: "Chapter 1", albumTitle: "Dune", artistName: "Reader", duration: 900,
+                     fileFormat: .m4a, filePath: "/items/dune/01.m4b", sourceID: "tv-abs"),
+            ], affectedSourceIDs: ["tv-smb", "tv-nav", "tv-abs"])
+            guard case .success = await seed.persistNowAndWait() else {
+                return XCTFail("Failed to persist TV seed library")
+            }
+            await seed.waitForCatalogMirror()
+            let seedCatalog = try XCTUnwrap(seed.catalogHost?.mirror.readableCatalog)
+            generationBeforeColdLaunch = try seedCatalog.groupingGeneration()
+            await seed.stopCatalogMirror()
+        }
+
+        // Simulate cold start of TVStore where library == nil triggers prepareStartup -> publish(prepared).
+        SpokenWordStore.shared.updateFolderTagSources([], pruningStaleTags: false)
+        let coldSources = SourcesStore(storageDirectoryURL: directory)
+        let store = TVStore(
+            sourcesStore: coldSources,
+            library: nil,
+            libraryStorageDirectory: directory,
+            defaults: defaults,
+            sessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")),
+            snapshotRecovery: { false }
+        )
+        let ready = await store.library.whenReady(timeout: .seconds(5))
+        XCTAssertTrue(ready)
+        // Wait past SpokenWordStore's 600ms folder-tag reclassification debounce window.
+        try await Task.sleep(for: .milliseconds(750))
+        await store.library.waitForCatalogMirror()
+
+        let host = try XCTUnwrap(store.library.catalogHost)
+        let catalog = try XCTUnwrap(host.mirror.readableCatalog)
+        XCTAssertEqual(try catalog.groupingGeneration(), generationBeforeColdLaunch)
+        XCTAssertEqual(host.mirror.statistics.groupingRebuilds, 0)
+        XCTAssertEqual(store.library.spokenWordSongIDs, ["b-1"])
+        await store.library.stopCatalogMirror()
+    }
 }

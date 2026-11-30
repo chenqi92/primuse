@@ -111,7 +111,6 @@ Primuse/Views/Settings/SettingsView.swift	CompanionAssetDownloadFlow	11
 Primuse/Views/Sources/AddSourceView.swift	AddSourceDraftRestoration	4
 Primuse/Views/Sources/PlexAccountSignIn.swift	PlexAccountSignInModel	15
 Primuse/Views/Sources/SourceAddressForm.swift	SourceAddressProbeController	7
-Primuse/Views/Sources/SourceFilesView.swift	SourceFilesModel	6
 Primuse/Views/Sources/SourceRouteLabels.swift	SourceRouteLabelStore	4
 Primuse/Views/Sources/SourceStorageSection.swift	SourceStorageUsageModel	2
 PrimuseKit/Sources/PrimuseKit/Library/AlbumReleaseClassification.swift	AlbumReleaseCategoryStore	18

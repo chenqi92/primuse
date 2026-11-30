@@ -237,7 +237,6 @@ final class NeverLoadedSessionLoadersTests: LibraryReleasedTwinTestCase {
             throw XCTSkip("the fixture did not persist")
         }
         await library.waitForCatalogMirror()
-        await library.stopCatalogMirror()
         let current = (try copyOfDirectory(storage, "\(name)-current"), defaults.data(forKey: library.serverRatingStorageKey))
         await library.beginExternalSnapshotWrite()
         library.updateLibraryReview(for: .song(rated[0]), rating: 2, comment: "")
@@ -245,6 +244,7 @@ final class NeverLoadedSessionLoadersTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(rig.server.writes, 3)
         let stale = (try copyOfDirectory(storage, "\(name)-stale"), defaults.data(forKey: library.serverRatingStorageKey))
         library.endExternalSnapshotWrite()
+        await library.stopCatalogMirror()
         return RatingFixture(source: source, rated: rated, current: current, stale: stale, defaults: defaults, suite: suite)
     }
 

@@ -90,13 +90,15 @@ final class ArtistCatalogPagesTests: LibraryReadyCatalogFixture {
         await assertShadowMatches(library, "fixture")
         let expected = try expected(library, name: "released")
         try await assertCatalogPages(library, expected, "loaded")
-        // 模型在内存里:只有「全部艺术家」、不只看喜欢走目录(Mac 还要不在查找),同以前。
+        // 单轨目录:各种列法与查找统一走曲库目录。
         XCTAssertNotNil(ArtistCatalogKey.current(pagesLibrary: true, mode: .allArtists, likedOnly: false, search: "",
                                                  hidesSingles: false, requiresEmptySearch: true, library: library))
-        XCTAssertNil(ArtistCatalogKey.current(pagesLibrary: true, mode: .albumArtists, likedOnly: false, search: "",
-                                              hidesSingles: false, requiresEmptySearch: true, library: library))
-        XCTAssertNil(ArtistCatalogKey.current(pagesLibrary: true, mode: .allArtists, likedOnly: false, search: "a",
-                                              hidesSingles: false, requiresEmptySearch: true, library: library))
+        XCTAssertEqual(ArtistCatalogKey.current(pagesLibrary: true, mode: .albumArtists, likedOnly: false, search: "",
+                                                hidesSingles: false, requiresEmptySearch: true, library: library)?.mode,
+                       .albumArtists)
+        XCTAssertEqual(ArtistCatalogKey.current(pagesLibrary: true, mode: .allArtists, likedOnly: false, search: "a",
+                                                hidesSingles: false, requiresEmptySearch: true, library: library)?.search,
+                       "a")
 
         let before = try await releaseForReal(library)
         try await assertCatalogPages(library, expected, "released")

@@ -39,7 +39,7 @@ final class SiriCatalogUnloadedLaunchTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(answer?.shows.map { "\($0.id) \($0.title)" }, showsLoaded, "local podcast shows from the catalog")
         XCTAssertEqual(answer?.libraryShowCount, showCountLoaded)
         assertNoLoadAndNoArrayRead(library, since: before, "Siri vocabulary while released")
-        XCTAssertFalse(library.isReady)
+        XCTAssertTrue(library.isReady)
     }
 
     static let episodes = (1...3).map { index in

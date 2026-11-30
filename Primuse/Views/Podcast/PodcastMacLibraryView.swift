@@ -181,7 +181,7 @@ struct MacPodcastLibraryView: View {
 
     private var moreMenu: some View {
         Menu {
-            PodcastActionsMenuItems(navigation: navigation)
+            PodcastActionsMenuItems(navigation: navigation, library: library)
         } label: {
             Image(systemName: "ellipsis")
                 .macControlChrome(iconOnly: true)

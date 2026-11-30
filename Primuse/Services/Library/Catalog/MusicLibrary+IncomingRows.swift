@@ -508,6 +508,9 @@ extension MusicLibrary {
             return left != right ? left < right : lhs.offset < rhs.offset
         }.map(\.element)
         let upserts = (existingInLibraryOrder + appendedOrder).compactMap { current[$0] }
+        for removedSong in removed {
+            noteDirtyAlbumInferenceTitle(removedSong.albumTitle)
+        }
         persistSongChanges(upserts: upserts, deletingIDs: removedIDs, withoutTheModel: true)
 
         let referenced = removedSongsReferencedByManualPlaylists(removed)
@@ -517,9 +520,11 @@ extension MusicLibrary {
         )
         reassignPlaylistMembers(ofRemoved: removed, leavingPlaceholders: true, preparedReplacements: replacements)
         recordCarriedMarks(of: removed, origin: .removedSource)
-        // 剪掉了行:模型在内存里时这时歌单成员整遍核对(行少了,核对过的记号作废)。核对过的记号此刻还作数时,不在的只会是
-        // 剪掉的那几首,直接去掉它们(与整遍核对的结果相同);没核对过的照常整遍核对(按 id 问目录)。
-        if !removed.isEmpty, playlistCleanupWasVerified { dropRemovedSongsFromPlaylistsAndHistory(removedIDs) }
+        if removed.isEmpty {
+            carryPlaylistCleanupVerification(playlistCleanupWasVerified)
+        } else if playlistCleanupWasVerified {
+            dropRemovedSongsFromPlaylistsAndHistory(removedIDs)
+        }
         cleanPlaylistEntries()
         cleanPlaybackHistoryEntries()
         // 新来的歌可能认得出 iCloud 先到的歌单成员与播放记录(目录候选先答,答不了才占用,同 DL5)。
@@ -629,6 +634,209 @@ extension MusicLibrary {
         #endif
         plog("🧠 S7a: incoming rows not applied without the song model (\(why)) songs=\(batch.rows.count) "
              + "prune=\(batch.pruneMissingSongs)")
+    }
+
+    // MARK: - Fallback row replacements & collaborative albumID writeback
+
+    func replaceSongsFallbackInCatalog(
+        _ incoming: [Song],
+        choosingCover selectedCover: String?,
+        entry: RowReplacementEntry
+    ) -> Bool {
+        guard let host = catalogHost, hasAuthoritativeCatalog else { return false }
+        host.flushAuthoritativeWritesSync()
+        guard rowWritesWithoutTheModel != nil else { return false }
+        let playlistCleanupWasVerified = playlistCleanupIsVerified
+        let updatedSongs = flushPendingAssetReferencePatches(overlaying: incoming)
+        guard let lookup = rowWritesWithoutTheModel,
+              var current = rowsForWritingWithoutTheModel(updatedSongs.map(\.id), lookup: lookup) else { return false }
+        let memo = DerivedIDMemo()
+        var order: [String] = []
+        var appliedIDs: Set<String> = []
+        var lastApplied: Song?
+        var artworkChanges: [(songID: String, oldRef: String?, newRef: String?)] = []
+        var editTransitions: [(previous: Song, updated: Song)] = []
+        var songListSnapshotChanged = false
+        var sourceChanged = false
+        for updated in updatedSongs {
+            guard let previous = current[updated.id] else { continue }
+            let oldCoverRef = previous.coverArtFileName
+            var s = updated
+            if let selectedCover { s.coverArtFileName = selectedCover }
+            if Self.sharesGroupingInputs(previous, s) {
+                s.albumID = previous.albumID
+                s.artistID = previous.artistID
+            } else {
+                noteDirtyAlbumInferenceTitle(previous.albumTitle)
+                Self.fillDerivedIDs(&s, configuration: artistNameConfiguration, memo: memo)
+                noteDirtyAlbumInferenceTitle(s.albumTitle)
+            }
+            applyAutomaticArtistArtwork(to: &s)
+            if previous.sourceID != s.sourceID {
+                sourceChanged = true
+                songListSnapshotChanged = true
+            } else if previous.isPlayable != s.isPlayable {
+                songListSnapshotChanged = true
+            }
+            if previous.userMetadataEditedAt != s.userMetadataEditedAt {
+                editTransitions.append((previous, s))
+            }
+            if oldCoverRef != s.coverArtFileName {
+                artworkChanges.append((s.id, oldCoverRef, s.coverArtFileName))
+            }
+            current[s.id] = s
+            lastApplied = s
+            if appliedIDs.insert(s.id).inserted { order.append(s.id) }
+        }
+        guard let lastApplied else { return true }
+        lastReplacedSong = lastApplied
+        lastReplacedSongIDs = appliedIDs
+        if songListSnapshotChanged { songListSnapshotInvalidationRevision &+= 1 }
+        songReplacementToken = UUID()
+        if entry.isBatch {
+            if !artworkChanges.isEmpty { postArtworkInvalidations(ArtworkInvalidationNotice(artworkChanges)) }
+        } else if let change = artworkChanges.first {
+            postArtworkInvalidation(songID: change.songID, oldRef: change.oldRef, newRef: change.newRef)
+        }
+        invalidateSearchCaches()
+        if !deferredDerivedIndexMaintenancePending {
+            requestLibraryIndexMaintenance(entry.maintenance, rebuildDerivedCollections: false)
+        }
+        persistSongChanges(upserts: order.compactMap { current[$0] }, withoutTheModel: true)
+        carryPlaylistCleanupVerification(playlistCleanupWasVerified)
+        if !entry.isPreparedOffMain {
+            cleanPlaylistEntries()
+            cleanPlaybackHistoryEntries()
+        }
+        schedulePendingIdentityFlush()
+        if sourceChanged {
+            host.flushAuthoritativeWritesSync()
+            catalogCollectionLookups = CatalogCollectionLookups()
+        }
+        if !entry.isPreparedOffMain, !editTransitions.isEmpty {
+            userMetadataEditHandler?(editTransitions)
+        }
+        return true
+    }
+
+    func noteDirtyAlbumInferenceTitle(_ rawTitle: String?) {
+        var repaired = Song(id: "t", title: "t", albumTitle: rawTitle, fileFormat: .mp3, filePath: "t", sourceID: "s")
+        MediaMetadataTextRepair.repairFileBackedMetadata(in: &repaired)
+        for candidate in [rawTitle, repaired.albumTitle] {
+            if let title = LibraryGroupingReference.albumArtistInferenceTitle(candidate) {
+                dirtyAlbumInferenceTitles.insert(title)
+            }
+        }
+    }
+
+    func reconcileDirtyAlbumIDsInCatalog() async {
+        albumIDReconcileTask?.cancel()
+        albumIDReconcileTask = nil
+        guard !dirtyAlbumInferenceTitles.isEmpty, let host = catalogHost, hasAuthoritativeCatalog else { return }
+        _ = await host.waitUntilAuthoritativeWritesCommitted()
+        guard let catalog = host.mirror.caughtUpCatalog, host.pendingWrites.pendingCount == 0 else { return }
+        let titles = Array(dirtyAlbumInferenceTitles).sorted()
+        dirtyAlbumInferenceTitles.removeAll(keepingCapacity: false)
+        let config = artistNameConfiguration
+        let unknown = String(localized: "unknown_artist")
+        var start = 0
+        let titleChunkSize = 64
+        var anyCorrected = false
+        while start < titles.count {
+            let chunk = Set(titles[start..<min(titles.count, start + titleChunkSize)])
+            start += titleChunkSize
+            guard let (rows, authority) = try? catalog.readingOneVersion({ version -> ([LibraryCatalogRegroupRow], Set<String>)? in
+                guard let fetched = try version.regroupRows(albumTitles: chunk, limit: LibraryScale.maxMaterializedRows) else {
+                    return nil
+                }
+                let sources = Set(fetched.map(\.song.sourceID))
+                return (fetched, try version.directoryAuthoritativeSourceIDs(among: sources))
+            }).value else { continue }
+            let admitted = deviceLocalExcludedSongIdentities.isEmpty
+                ? rows : rows.filter { admittedOutsideTheModel($0.song) != nil }
+            guard admitted.count > 1 else { continue }
+            let expected = LibraryGroupingReference.expectedAlbumIDs(
+                songs: admitted.map(\.song),
+                tracks: admitted.map { AlbumArtistInferencePolicy.Track(song: $0.song, directory: $0.directory) },
+                directoryAuthoritativeSourceIDs: authority,
+                configuration: config,
+                unknownArtist: unknown
+            )
+            var corrections: [Song] = []
+            for (row, albumID) in zip(admitted, expected) {
+                guard let albumID, row.song.albumID != albumID else { continue }
+                var corrected = row.song
+                corrected.albumID = albumID
+                corrections.append(corrected)
+            }
+            if !corrections.isEmpty {
+                anyCorrected = true
+                persistSongChanges(upserts: corrections, withoutTheModel: true)
+            }
+        }
+        if anyCorrected {
+            _ = await host.waitUntilAuthoritativeWritesCommitted()
+            catalogCollectionLookups = CatalogCollectionLookups()
+        }
+    }
+
+    func catalogCollectionAlbumRevision(_ host: LibraryCatalogHost) -> UInt64 {
+        var hasher = Hasher()
+        hasher.combine(host.revisions.albums)
+        hasher.combine(host.mirror.mirroredStoreRevision)
+        let stats = host.mirror.statistics
+        hasher.combine(stats.appliedOperations)
+        hasher.combine(stats.groupingRebuilds)
+        hasher.combine(stats.importRuns)
+        hasher.combine(visibleAlbumsRevision)
+        hasher.combine(songMutationGeneration)
+        hasher.combine(disabledSourceIDs)
+        return UInt64(bitPattern: Int64(hasher.finalize()))
+    }
+
+    func catalogCollectionArtistRevision(_ host: LibraryCatalogHost) -> UInt64 {
+        var hasher = Hasher()
+        hasher.combine(host.revisions.artists)
+        hasher.combine(host.mirror.mirroredStoreRevision)
+        let stats = host.mirror.statistics
+        hasher.combine(stats.appliedOperations)
+        hasher.combine(stats.groupingRebuilds)
+        hasher.combine(stats.importRuns)
+        hasher.combine(albumArtistCreditsRevision)
+        hasher.combine(songMutationGeneration)
+        hasher.combine(disabledSourceIDs)
+        hasher.combine(artistNameConfiguration)
+        return UInt64(bitPattern: Int64(hasher.finalize()))
+    }
+
+    func genreAlbumsOutsideTheModel(_ genreID: String) -> [Album]? {
+        guard let host = catalogHost, host.revisions.isReadable,
+              host.pendingWrites.answersLikeMemory, let catalog = host.mirror.caughtUpCatalog else { return nil }
+        _ = host.revisions.songs
+        _ = host.revisions.membership
+        _ = host.revisions.everything
+        _ = host.revisions.albums
+        let page = LibraryScale.maxMaterializedRows
+        do {
+            let rowids = Array(try catalog.genreSongRowList(genreID: genreID).rowids)
+            var seen = Set<String>()
+            var albumIDs: [String] = []
+            for start in stride(from: 0, to: rowids.count, by: page) {
+                for raw in try catalog.albumIDs(atRowids: Array(rowids[start..<min(rowids.count, start + page)])) {
+                    guard let albumID = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          !albumID.isEmpty, seen.insert(albumID).inserted else { continue }
+                    albumIDs.append(albumID)
+                }
+            }
+            var albums: [Album] = []
+            for start in stride(from: 0, to: albumIDs.count, by: page) {
+                albums += try catalog.albums(visibleIDs: albumIDs[start..<min(albumIDs.count, start + page)])
+            }
+            return albums
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return nil
+        }
     }
 }
 

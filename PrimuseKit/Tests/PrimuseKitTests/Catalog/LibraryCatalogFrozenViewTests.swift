@@ -74,4 +74,101 @@ struct LibraryCatalogFrozenViewTests {
         #expect(try !catalog.groupingRebuildInProgress)
         #expect(try !catalog.groupingNeedsRebuild)
     }
+
+    @Test("Grouping fingerprint is deterministic across folder rule ordering and item-folder revision counter")
+    func groupingFingerprintDeterministicAcrossLaunches() throws {
+        defer { SpokenWordBookSourcePaths.update(itemFolders: [:]) }
+
+        let sourcesForward: [LibraryFolderSourceDescriptor] = [
+            .init(source: MusicSource(id: "src-webdav-a", name: "A", type: .webdav)),
+            .init(source: MusicSource(id: "src-smb-b", name: "B", type: .smb)),
+            .init(source: MusicSource(id: "src-jellyfin", name: "J", type: .jellyfin)),
+        ]
+        let rules1 = SpokenWordFolderRules(
+            folderTags: [
+                "src-webdav-a": ["/Books": .spokenWord, "/Books/Music": .music],
+                "src-smb-b": ["/Podcasts": .podcast],
+                "src-jellyfin": [SpokenWordFolderTag.libraryPath(libraryID: "lib-1"): .spokenWord,
+                                 SpokenWordFolderTag.libraryPath(libraryID: "lib-2"): .podcast],
+            ],
+            sources: sourcesForward,
+            declaredSpokenWordSourceIDs: ["abs-1", "abs-2", "ting-1"],
+            audiobookshelfSourceIDs: ["abs-2", "abs-1"],
+            taggedFileKinds: ["cloud-1": ["f2": .podcast, "f1": .spokenWord]]
+        )
+        let rules2 = SpokenWordFolderRules(
+            folderTags: [
+                "src-jellyfin": [SpokenWordFolderTag.libraryPath(libraryID: "lib-2"): .podcast,
+                                 SpokenWordFolderTag.libraryPath(libraryID: "lib-1"): .spokenWord],
+                "src-smb-b": ["/Podcasts": .podcast],
+                "src-webdav-a": ["/Books/Music": .music, "/Books": .spokenWord],
+            ],
+            sources: Array(sourcesForward.reversed()),
+            declaredSpokenWordSourceIDs: ["ting-1", "abs-2", "abs-1"],
+            audiobookshelfSourceIDs: ["abs-1", "abs-2"],
+            taggedFileKinds: ["cloud-1": ["f1": .spokenWord, "f2": .podcast]]
+        )
+        #expect(rules1.fingerprint == rules2.fingerprint)
+
+        let foldersTarget: [String: SpokenWordBookItemFolders] = [
+            "drive-1": SpokenWordBookItemFolders(
+                fileParents: ["file-1": "dir-a", "file-2": "dir-a"],
+                directoryParents: ["dir-a": "root"],
+                names: ["dir-a": "Dune", "file-1": "01.m4b", "file-2": "02.m4b"],
+                rootNames: ["root": "Audiobooks"]
+            )
+        ]
+        let foldersOther: [String: SpokenWordBookItemFolders] = [
+            "drive-1": SpokenWordBookItemFolders(
+                fileParents: ["file-1": "dir-b"],
+                directoryParents: [:],
+                names: ["dir-b": "Other"]
+            )
+        ]
+        SpokenWordBookSourcePaths.update(itemFolders: foldersOther)
+        SpokenWordBookSourcePaths.update(itemFolders: [:])
+        SpokenWordBookSourcePaths.update(itemFolders: foldersTarget)
+        let sessionOneRev = SpokenWordBookSourcePaths.itemFoldersRevision
+        let configSessionOne = LibraryGroupingConfiguration(
+            unknownArtist: "未知艺术家",
+            classification: SpokenWordClassificationInputs(
+                overrides: ["s-2": .podcast, "s-1": .spokenWord],
+                folderRules: rules1,
+                collectionOnlySongIDs: ["c-2", "c-1"],
+                catalogPathSourceIDs: ["nav-2", "nav-1"],
+                itemFoldersRevision: sessionOneRev
+            ),
+            genreSeparators: [.slash]
+        )
+
+        // Simulate a new launch that sets the exact same itemFolders at a different revision number.
+        SpokenWordBookSourcePaths.update(itemFolders: foldersOther)
+        SpokenWordBookSourcePaths.update(itemFolders: foldersTarget)
+        let sessionTwoRev = SpokenWordBookSourcePaths.itemFoldersRevision
+        #expect(sessionTwoRev != sessionOneRev)
+        let configSessionTwo = LibraryGroupingConfiguration(
+            unknownArtist: "未知艺术家",
+            classification: SpokenWordClassificationInputs(
+                overrides: ["s-1": .spokenWord, "s-2": .podcast],
+                folderRules: rules2,
+                collectionOnlySongIDs: ["c-1", "c-2"],
+                catalogPathSourceIDs: ["nav-1", "nav-2"],
+                itemFoldersRevision: sessionTwoRev
+            ),
+            genreSeparators: [.slash]
+        )
+        #expect(configSessionOne.fingerprint == configSessionTwo.fingerprint)
+
+        let temporary = try TemporaryCatalog()
+        try temporary.catalog.apply(upserts: Self.songs(count: 40))
+        try temporary.catalog.setGroupingConfiguration(configSessionOne)
+        let generationAfterSetup = try temporary.catalog.groupingGeneration()
+        #expect(generationAfterSetup == 1)
+
+        let reopened = try LibraryCatalog(path: temporary.catalog.path)
+        defer { reopened.close() }
+        #expect(try reopened.adoptGroupingConfigurationIfCurrent(configSessionTwo))
+        #expect(try !reopened.groupingNeedsRebuild)
+        #expect(try reopened.groupingGeneration() == generationAfterSetup)
+    }
 }

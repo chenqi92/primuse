@@ -47,11 +47,11 @@ final class SourceOfflineCacheCatalogTests: LibraryReadyCatalogFixture {
         let songs = SourceManager.offlineBatchCandidates(playable)
         XCTAssertGreaterThan(songs.count, OfflineSourceCachePages.pageSize * 2, "several pages")
         XCTAssertFalse(songs.contains { $0.filePath.isEmpty }, "the unplayable song is left out")
-        guard case .songs(let loaded) = SourceCacheSongs.forSource(Self.sourceA, library: library) else {
-            XCTFail("loaded: the source's songs as before")
+        guard case .catalog(let sourceID) = SourceCacheSongs.forSource(Self.sourceA, library: library) else {
+            XCTFail("single-track: source cache songs come from the catalog")
             throw CancellationError()
         }
-        XCTAssertEqual(loaded.map(\.id), playable.map(\.id))
+        XCTAssertEqual(sourceID, Self.sourceA)
         let estimate = await manager.offlineSourceCacheEstimate(for: playable)
         XCTAssertEqual(estimate.totalCount, songs.count)
         return Expected(

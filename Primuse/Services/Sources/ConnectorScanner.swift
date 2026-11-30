@@ -481,7 +481,7 @@ actor ConnectorScanner {
         scanEpoch: Int64 = 0,
         existingLookupShadow: ScanExistingSongsCatalogShadow? = nil,
         existingCatalog: ScanExistingSongsFromCatalog? = nil,
-        fileWalkCarriesSnapshot: Bool = false
+        fileWalkCarriesSnapshot: Bool = true
     ) -> AsyncThrowingStream<ScanUpdate, Error> {
         completedSyncIndex = SourceSyncIndex()
         completedReconciliation = nil

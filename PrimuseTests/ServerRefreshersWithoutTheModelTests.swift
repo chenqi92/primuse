@@ -141,26 +141,25 @@ final class ServerRefreshersWithoutTheModelTests: IncomingRowsTwinTestCase {
         assertSame(requests, "unchanged after the push")
         XCTAssertEqual(requests[0], ["fetch"])
 
-        // 6. 目录答不了(只对没装模型的两个):本机又喜欢「Gone」—— 不推、不当成「这个源上没有」,只要占用;下一轮推上去。
+        // 6. 目录答不了:本机又喜欢「Gone」—— 三个库都走目录,不推、不当成「这个源上没有」,只要占用;下一轮推上去。
+        let baselineBeforeUnanswerable = rigs.map(\.baseline)
         MusicLibrary.serverSyncReadsCannotAnswerForTesting = true
         requests = await round("the catalog cannot answer", outsideTheModel: false) { rig in
             try? await Task.sleep(for: .milliseconds(5))
             rig.favorites.setLiked(true, album: Album(id: "x-gone", title: "Gone", artistName: "Ghost"))
         }
         MusicLibrary.serverSyncReadsCannotAnswerForTesting = false
-        XCTAssertEqual(requests[0], ["fetch", "membership gone-1", "set album server-album-of-gone-1 true"], "loaded: pushed at once")
-        for index in 1...2 {
+        for index in 0...2 {
             XCTAssertEqual(requests[index], ["fetch"], "[\(index)]: nothing sent while the catalog cannot answer")
             XCTAssertEqual(rigs[index].acquired, ["local likes to push and the catalog cannot answer n=1"], "[\(index)]")
-            XCTAssertNotEqual(rigs[index].baseline, rigs[0].baseline, "[\(index)]: the like is still owed")
+            XCTAssertEqual(rigs[index].baseline, baselineBeforeUnanswerable[index], "[\(index)]: the like is still owed")
             rigs[index].acquired = []
         }
         requests = await round("the next round pushes what was owed")
-        XCTAssertEqual(requests[0], ["fetch"])
-        for index in 1...2 {
+        for index in 0...2 {
             XCTAssertEqual(requests[index], ["fetch", "membership gone-1", "set album server-album-of-gone-1 true"], "[\(index)]")
         }
-        assertSame([requests[0], requests[0], requests[0]], "after the owed push")
+        assertSame(requests, "after the owed push")
         let serverState = await rigs[0].connector.favoriteIDs
         for rig in rigs.dropFirst() {
             let state = await rig.connector.favoriteIDs
@@ -248,13 +247,13 @@ final class ServerRefreshersWithoutTheModelTests: IncomingRowsTwinTestCase {
         await assertSame(requests, "unchanged after the push")
         XCTAssertEqual(requests[0], ["fetch"])
 
-        // 目录答不了(没装模型的两个):书架列不出来就占用(假的占用不装模型):这一轮什么都不动、不发,基线不变。
+        // 目录答不了:书架列不出来就占用(假的占用不装模型):这一轮什么都不动、不发,基线不变。
         MusicLibrary.serverSyncReadsCannotAnswerForTesting = true
         let baselineBefore = rigs.map { $0.defaults.data(forKey: ServerBookFavoriteSyncService.baselinesDefaultsKey) }
         for rig in rigs { await rig.connector.setFavorites([]) }
         requests = await round("the catalog cannot answer", outsideTheModel: false)
         MusicLibrary.serverSyncReadsCannotAnswerForTesting = false
-        for index in 1...2 {
+        for index in 0...2 {
             XCTAssertEqual(requests[index], [], "[\(index)]: nothing fetched or sent")
             XCTAssertEqual(rigs[index].acquired, ["the catalog cannot list the shelf"], "[\(index)]")
             XCTAssertEqual(rigs[index].defaults.data(forKey: ServerBookFavoriteSyncService.baselinesDefaultsKey), baselineBefore[index])
@@ -374,23 +373,23 @@ final class ServerRefreshersWithoutTheModelTests: IncomingRowsTwinTestCase {
         assertSame("unchanged")
         XCTAssertEqual(rigs.map(\.server.requests.count), quiet, "no request")
 
-        // 7. 目录答不了(没装模型的两个):本机改的评分不上传、不了结;答得了之后照常上传(装着的那个当场传)。
+        // 7. 目录答不了:三个库都走目录,本机改的评分不上传、不了结;答得了之后照常上传。
         MusicLibrary.serverSyncReadsCannotAnswerForTesting = true
         await step("the catalog cannot answer", outsideTheModel: false) { rig in
             rig.library.updateLibraryReview(for: .song("rt-1"), rating: 3, comment: "", updatedAt: reviewDate.addingTimeInterval(50))
             await rig.service.resumeInMirrorRound(sourceID: Self.sourceA) { rig.acquired.append($0) }
         }
-        for index in 1...2 {
+        for index in 0...2 {
             XCTAssertEqual(rigs[index].server.requestsByTarget["rt-1"]?.last, "set rt-1 5", "[\(index)]: not uploaded while unanswerable")
             XCTAssertTrue(rigs[index].service.hasWorkToResume(sourceID: Self.sourceA), "[\(index)]: still owed")
         }
-        XCTAssertEqual(rigs[0].server.requestsByTarget["rt-1"]?.last, "set rt-1 3", "loaded: uploaded at once")
         MusicLibrary.serverSyncReadsCannotAnswerForTesting = false
-        for rig in rigs.dropFirst() {
+        for rig in rigs {
             rig.service.resume(sourceID: Self.sourceA)
             await rig.service.waitForResumeWithoutTheSongModel()
             await rig.settle()
         }
+        XCTAssertEqual(rigs[0].server.requestsByTarget["rt-1"]?.last, "set rt-1 3", "uploaded once the catalog answers")
         assertOutsideTheModel(trio, "answered again")
         assertSame("answered again")
     }
@@ -451,21 +450,23 @@ final class ServerRefreshersWithoutTheModelTests: IncomingRowsTwinTestCase {
         assertSame("album ratings observed")
         XCTAssertEqual(rigs[0].library.libraryReview(for: .album(albumID))?.rating, 4, "the album rating is adopted")
 
-        // 3. 目录答不了:没装模型的两个这一次什么都不改;装着的那个照样采纳。之后答得了,三个一样。
+        // 3. 目录答不了:三个库都走目录,这一次什么都不改;之后答得了,三个一样采纳。
         MusicLibrary.serverSyncReadsCannotAnswerForTesting = true
-        let before = rigs.dropFirst().map { reviews($0.library) }
+        let before = rigs.map { reviews($0.library) }
         for rig in rigs {
             await rig.service.serverRatingsObserved(source: source, ratings: ["sd-2": 1])
             await rig.service.serverAlbumRatingsObserved(source: source, ratedAlbums: [:], songAlbumIDs: songAlbums)
         }
-        XCTAssertEqual(rigs.dropFirst().map { reviews($0.library) }, before, "nothing adopted while the catalog cannot answer")
+        XCTAssertEqual(rigs.map { reviews($0.library) }, before, "nothing adopted while the catalog cannot answer")
         MusicLibrary.serverSyncReadsCannotAnswerForTesting = false
-        for rig in rigs.dropFirst() {
+        for rig in rigs {
             await rig.service.serverRatingsObserved(source: source, ratings: ["sd-2": 1])
             await rig.service.serverAlbumRatingsObserved(source: source, ratedAlbums: [:], songAlbumIDs: songAlbums)
             await rig.settle()
         }
         assertSame("observed again once the catalog answers")
+        XCTAssertEqual(rigs[0].library.libraryReview(for: .song("sd-2"))?.rating, 1)
+        XCTAssertNil(rigs[0].library.libraryReview(for: .album(albumID))?.rating)
     }
 
     // MARK: - Leftovers
@@ -578,7 +579,7 @@ private final class CollectionRig {
             songProvider: { entry, sourceID in
                 ServerCollectionFavoriteSyncService.librarySong(for: entry, sourceID: sourceID, library: library, favorites: favorites)
             },
-            libraryCanAnswer: { library.isReady },
+            libraryCanAnswer: { false },
             catalogSongProvider: ServerCollectionFavoriteSyncService.catalogSongProvider(library: library),
             favorites: favorites, defaults: defaults, localChangeDelay: .seconds(3600)
         )

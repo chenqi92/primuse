@@ -153,6 +153,9 @@ extension MusicLibrary {
         if !deferredDerivedIndexMaintenancePending {
             requestLibraryIndexMaintenance(entry.maintenance, rebuildDerivedCollections: false)
         }
+        persistSongChanges(upserts: plan.upserts, withoutTheModel: true)
+        // 模型在内存里时随后的整库重新分组写回的纠正,这里紧接着写(同一份读算的)。
+        if !plan.corrections.isEmpty { persistSongChanges(upserts: plan.corrections, withoutTheModel: true) }
         // id 一个没动:开头成立的歌单核对此刻仍成立。逐首口径的那一批在模型在内存里时也不清(什么都清不掉)。
         carryPlaylistCleanupVerification(playlistCleanupWasVerified)
         if !entry.isPreparedOffMain {
@@ -161,9 +164,6 @@ extension MusicLibrary {
         }
         // 补上的标题 / 艺人可能让 iCloud 先到的待认领身份认得出来(目录候选先答,同 DL5)。
         schedulePendingIdentityFlush()
-        persistSongChanges(upserts: plan.upserts, withoutTheModel: true)
-        // 模型在内存里时随后的整库重新分组写回的纠正,这里紧接着写(同一份读算的)。
-        if !plan.corrections.isEmpty { persistSongChanges(upserts: plan.corrections, withoutTheModel: true) }
         if !entry.isPreparedOffMain, !plan.editTransitions.isEmpty {
             userMetadataEditHandler?(plan.editTransitions)
         }

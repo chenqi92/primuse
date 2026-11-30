@@ -207,7 +207,7 @@ final class LibraryCatalogEventRelay: @unchecked Sendable {
     }
 
     @MainActor
-    private func drain() {
+    func drain() {
         let (changes, readable) = lock.withLock { () -> ([LibraryCatalogChange], Bool?) in
             let changes = pending
             let readable = pendingReadable

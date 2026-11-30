@@ -114,6 +114,7 @@ final class AppleMusicLibraryService {
     /// 同一套索引，但建自曲库里存着的行(见 `librarySongIdentityIndex()`)。
     @ObservationIgnored private var librarySongIdentityCache: (
         generation: UInt64,
+        catalogRevision: Int64,
         identities: [AppleMusicTrackIdentity],
         index: AppleMusicTrackIdentityIndex
     )?
@@ -1406,30 +1407,64 @@ extension AppleMusicLibraryService {
         return library.song(id: canonicalID) ?? song
     }
 
-    /// 曲库里 Apple Music 各行的身份索引:按曲库代数缓存,从曲库目录流式读取该源曲目身份。
+    /// 曲库里 Apple Music 各行的身份索引:按曲库代数与目录修订号缓存,合并待提交写缓冲。
     private func librarySongIdentityIndex() -> AppleMusicTrackIdentityIndex {
         let generation = library.songMutationGenerationForMaintenance
-        if let cached = librarySongIdentityCache, cached.generation == generation {
+        let catalogRevision = library.catalogHost?.revisions.catalogRevision ?? -1
+        let pending = library.catalogHost?.pendingWrites.pendingLookups() ?? [:]
+        let hasPendingWrites = !pending.isEmpty || (library.catalogHost?.pendingWrites.pendingCount ?? 0) > 0
+        if !hasPendingWrites,
+           let cached = librarySongIdentityCache,
+           cached.generation == generation,
+           cached.catalogRevision == catalogRevision {
             return cached.index
         }
         guard let catalog = library.authoritativeCatalogLookup?.catalog
                 ?? library.lookupOutsideTheModel?.catalog
                 ?? library.catalogHost?.mirror.caughtUpCatalog else {
+            if !pending.isEmpty {
+                let pendingIdentities = pending.values.compactMap { entry -> AppleMusicTrackIdentity? in
+                    guard case .present(let song) = entry, song.sourceID == Self.systemSourceID else { return nil }
+                    return Self.trackIdentity(song)
+                }
+                return AppleMusicTrackIdentityIndex(pendingIdentities)
+            }
             return librarySongIdentityCache?.index ?? AppleMusicTrackIdentityIndex([])
         }
+        var seenIDs = Set<String>()
         var identities: [AppleMusicTrackIdentity] = []
         do {
             try catalog.forEachSong(.source(Self.systemSourceID)) { _, song in
-                identities.append(Self.trackIdentity(song))
-                return true
+                switch pending[song.id] ?? .unknown {
+                case .deleted:
+                    seenIDs.insert(song.id)
+                    return true
+                case .present(let updated):
+                    seenIDs.insert(song.id)
+                    if updated.sourceID == Self.systemSourceID {
+                        identities.append(Self.trackIdentity(updated))
+                    }
+                    return true
+                case .unknown, .renamed:
+                    seenIDs.insert(song.id)
+                    identities.append(Self.trackIdentity(song))
+                    return true
+                }
             }
         } catch {
             return librarySongIdentityCache?.index ?? AppleMusicTrackIdentityIndex([])
         }
+        for (id, entry) in pending where !seenIDs.contains(id) {
+            if case .present(let song) = entry, song.sourceID == Self.systemSourceID {
+                identities.append(Self.trackIdentity(song))
+            }
+        }
         let index = librarySongIdentityCache.flatMap {
             $0.identities == identities ? $0.index : nil
         } ?? AppleMusicTrackIdentityIndex(identities)
-        librarySongIdentityCache = (generation, identities, index)
+        if !hasPendingWrites {
+            librarySongIdentityCache = (generation, catalogRevision, identities, index)
+        }
         return index
     }
 

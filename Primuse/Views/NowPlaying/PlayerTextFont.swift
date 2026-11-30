@@ -824,10 +824,8 @@ struct LyricsLanguageFontPicker: View {
     /// 导入完才写选中值,那时这一页的状态已经不在了。
     private var selection: Binding<String> {
         let language = self.language
-        return Binding(get: {
-            guard let language else { return defaultFont }
-            return LyricsLanguageFontPreferences(rawValue: languageFonts)[language] ?? defaultFont
-        }, set: { value in
+        let current = language.flatMap { LyricsLanguageFontPreferences(rawValue: languageFonts)[$0] } ?? defaultFont
+        return Binding(snapshot: current) { value in
             if let language {
                 var preferences = LyricsLanguageFontPreferences(rawValue: languageFonts)
                 preferences[language] = value
@@ -837,13 +835,13 @@ struct LyricsLanguageFontPicker: View {
                 defaultFont = value
                 CloudKVSSync.shared.markChanged(key: PlayerAppearancePreferences.lyricsFontKey)
             }
-        })
+        }
     }
 
     var body: some View {
         let preferences = LyricsLanguageFontPreferences(rawValue: languageFonts)
         VStack(alignment: .leading, spacing: 12) {
-            Picker("lyrics_font_language", selection: $language) {
+            Picker("lyrics_font_language", selection: Binding(snapshot: language) { language = $0 }) {
                 Text("lyrics_font_default").tag(nil as LyricsFontLanguage?)
                 ForEach(LyricsFontLanguage.allCases, id: \.self) { language in
                     Text(verbatim: Self.title(of: language, in: preferences)).tag(Optional(language))
@@ -851,14 +849,12 @@ struct LyricsLanguageFontPicker: View {
             }
             .pickerStyle(.menu)
             if let language {
-                Toggle("lyrics_font_follow_default", isOn: Binding(get: {
-                    LyricsLanguageFontPreferences(rawValue: languageFonts)[language] == nil
-                }, set: { follows in
+                Toggle("lyrics_font_follow_default", isOn: Binding(snapshot: preferences[language] == nil) { follows in
                     var preferences = LyricsLanguageFontPreferences(rawValue: languageFonts)
                     preferences[language] = follows ? nil : defaultFont
                     languageFonts = preferences.rawValue
                     CloudKVSSync.shared.markChanged(key: LyricsFontLanguage.preferencesKey)
-                }))
+                })
             }
             PlayerTextFontPicker(selection: selection, sampleWeight: PlayerLyricsWeight.resolved(weight).resolve(.semibold))
             if let message = PlayerTextFontLibrary.shared.failureMessage(
@@ -932,16 +928,16 @@ struct LyricsWeightPicker: View {
     private var rawValue = PlayerLyricsWeight.automatic.rawValue
 
     var body: some View {
-        Picker(selection: Binding(
-            get: { PlayerLyricsWeight.resolved(rawValue) },
-            set: { rawValue = $0.rawValue }
-        )) {
+        #if os(macOS)
+        let selection = Binding(snapshot: PlayerLyricsWeight.resolved(rawValue)) { rawValue = $0.rawValue }
+        #else
+        let selection = Binding(get: { PlayerLyricsWeight.resolved(rawValue) }, set: { rawValue = $0.rawValue })
+        #endif
+        Picker(selection: selection) {
             ForEach(PlayerLyricsWeight.allCases) { weight in
                 Text(LocalizedStringKey(weight.titleKey)).tag(weight)
             }
-        } label: {
-            Label("lyrics_weight", systemImage: "bold")
-        }
+        } label: { Label("lyrics_weight", systemImage: "bold") }
         .onChange(of: rawValue) { _, _ in
             CloudKVSSync.shared.markChanged(key: PlayerAppearancePreferences.lyricsWeightKey)
         }

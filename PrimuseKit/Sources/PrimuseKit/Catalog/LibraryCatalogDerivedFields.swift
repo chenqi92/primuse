@@ -29,6 +29,23 @@ struct LibraryCatalogDerivedFields {
          .optionalText(inferenceDirectory), folderKey.map(CatalogValue.int) ?? .null]
     }
 
+    func bind(to handle: OpaquePointer?, startingAt offset: Int32) {
+        CatalogStatement.bindText(fileNameKey, handle: handle, index: offset)
+        CatalogStatement.bindOptionalText(fileNameOverride, handle: handle, index: offset + 1)
+        CatalogStatement.bindBlob(titleKey, handle: handle, index: offset + 2)
+        CatalogStatement.bindInt(Int64(sectionBucket), handle: handle, index: offset + 3)
+        CatalogStatement.bindReal(durationKey, handle: handle, index: offset + 4)
+        CatalogStatement.bindInt(Int64(discKey), handle: handle, index: offset + 5)
+        CatalogStatement.bindInt(Int64(trackKey), handle: handle, index: offset + 6)
+        CatalogStatement.bindInt(Int64(kind), handle: handle, index: offset + 7)
+        CatalogStatement.bindInt(Int64(flags), handle: handle, index: offset + 8)
+        CatalogStatement.bindText(matchKey, handle: handle, index: offset + 9)
+        CatalogStatement.bindInt(pathHash, handle: handle, index: offset + 10)
+        CatalogStatement.bindOptionalInt64(titleHash, handle: handle, index: offset + 11)
+        CatalogStatement.bindOptionalText(inferenceDirectory, handle: handle, index: offset + 12)
+        CatalogStatement.bindOptionalInt64(folderKey, handle: handle, index: offset + 13)
+    }
+
     static let columnNames = [
         "fileNameKey", "fileNameOverride", "titleKey", "sectionBucket", "durationKey", "discKey", "trackKey",
         "kind", "flags", "matchKey", "pathHash", "titleHash", "inferenceDirectory", "folderKey",
@@ -40,20 +57,51 @@ struct LibraryCatalogDerivedFields {
         var usesFolderParents = false
     }
 
+    /// 同一分片内连续同专辑/同艺人的读音桶与标题哈希复用。
+    struct SliceMemo {
+        private var lastArtist: (raw: String, bucket: Int)?
+        private var lastAlbum: (raw: String, bucket: Int, hash: Int64?)?
+
+        mutating func artistBucket(for artistName: String?) -> Int {
+            let raw = artistName ?? ""
+            if let last = lastArtist, last.raw.utf8.elementsEqual(raw.utf8) { return last.bucket }
+            let bucket = LibraryCollationPolicy.key(for: raw).bucketIndex
+            lastArtist = (raw, bucket)
+            return bucket
+        }
+
+        mutating func albumBucketAndHash(for albumTitle: String?) -> (bucket: Int, hash: Int64?) {
+            let raw = albumTitle ?? ""
+            if let last = lastAlbum, last.raw.utf8.elementsEqual(raw.utf8) { return (last.bucket, last.hash) }
+            let bucket = LibraryCollationPolicy.key(for: raw).bucketIndex
+            let hash = LibraryCatalogDerivedFields.titleHash(albumTitle: albumTitle)
+            lastAlbum = (raw, bucket, hash)
+            return (bucket, hash)
+        }
+    }
+
     /// 纯函数,可以多核并行算。`inferenceDirectory`、`kind`、`folderKey` 由调用方在写事务里补。
     static func make(
         for song: Song,
         source: SourceTraits,
         fileNameOverride: String?
     ) -> LibraryCatalogDerivedFields {
+        var memo = SliceMemo()
+        return make(for: song, source: source, fileNameOverride: fileNameOverride, memo: &memo)
+    }
+
+    static func make(
+        for song: Song,
+        source: SourceTraits,
+        fileNameOverride: String?,
+        memo: inout SliceMemo
+    ) -> LibraryCatalogDerivedFields {
         let duration = song.appliedPlaybackRange?.songDuration ?? song.duration
         // 读音键的首字母下标就是字母索引(与 `indexLetter(for:)` 同一个函数,空名字归 "#")。
         let titleKey = LibraryCollationPolicy.songTitleKey(for: song.title)
-        let artistKey = LibraryCollationPolicy.key(for: song.artistName ?? "")
-        let albumKey = LibraryCollationPolicy.key(for: song.albumTitle ?? "")
         let titleBucket = titleKey.bucketIndex
-        let artistBucket = artistKey.bucketIndex
-        let albumBucket = albumKey.bucketIndex
+        let artistBucket = memo.artistBucket(for: song.artistName)
+        let (albumBucket, albumTitleHash) = memo.albumBucketAndHash(for: song.albumTitle)
         return LibraryCatalogDerivedFields(
             fileNameKey: columnText(fileNameOverride ?? fileName(for: song, fromIndex: source.fileNamesFromIndex)),
             fileNameOverride: fileNameOverride.map(columnText),
@@ -66,7 +114,7 @@ struct LibraryCatalogDerivedFields {
             flags: flags(for: song, duration: duration),
             matchKey: columnText(ExternalTrackMatchPolicy.normalizedCoreTitle(song.title)),
             pathHash: pathHash(song.filePath),
-            titleHash: titleHash(albumTitle: song.albumTitle),
+            titleHash: albumTitleHash,
             inferenceDirectory: nil,
             folderKey: nil
         )

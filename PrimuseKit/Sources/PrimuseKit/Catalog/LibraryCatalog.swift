@@ -177,6 +177,21 @@ public final class LibraryCatalog: @unchecked Sendable {
         live.pointReaderLock.withLock { live.pointReader }?.releaseMemory()
     }
 
+    /// 关闭底层数据库连接池与按 id 专用读连接,供目录停止或临时读取结束时立即释放文件句柄。
+    public func close() {
+        songListCache.removeAll()
+        let point = live.pointReaderLock.withLock { () -> DatabaseQueue? in
+            let current = live.pointReader
+            live.pointReader = nil
+            return current
+        }
+        try? point?.close()
+        try? reader.close()
+        if !isFrozenView {
+            try? pool.close()
+        }
+    }
+
     /// 在按 id 读专用的那个连接上读实时目录。主线程上按 id 读一首不排在连接池后面:池里的读连接
     /// (`maximumReaderCount` 个)都被整库排序、遍历占着时,排队要等上一整趟查询。
     /// 只给读歌曲行本身(`song` 与 `source` 两张表)的查询用:冻结视图存在期间这里读到的仍是实时目录,

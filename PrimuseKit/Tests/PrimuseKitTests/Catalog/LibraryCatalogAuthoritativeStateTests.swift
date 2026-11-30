@@ -63,14 +63,16 @@ struct LibraryCatalogAuthoritativeStateTests {
         #expect(try catalog.songsContentRevision() == 0)
         #expect(try !catalog.isAuthoritative())
         #expect(LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogPath) == nil)
+        #expect(LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogPath, includeZeroRevision: true) == nil)
 
-        // 空目录标成权威但修订号仍为 0 时,authoritativeSongsContentRevision 返回 nil。
+        // 空目录标成权威但修订号仍为 0 时,默认返回 nil,允许零修订号时返回 0。
         let emptyAuthPath = directory.appendingPathComponent("empty-auth.sqlite").path
         let emptyAuth = try LibraryCatalog(path: emptyAuthPath)
         try emptyAuth.markAuthoritative()
         #expect(try emptyAuth.isAuthoritative())
         #expect(try emptyAuth.songsContentRevision() == 0)
         #expect(LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: emptyAuthPath) == nil)
+        #expect(LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: emptyAuthPath, includeZeroRevision: true) == 0)
 
         let s1 = Self.makeSong(id: "s1", title: "One")
         let s2 = Self.makeSong(id: "s2", title: "Two")

@@ -113,7 +113,7 @@ final class HomeFolderBrowserReleasedTests: LibraryReadyCatalogFixture {
         await assertShadowMatches(library, "fixture")
         let memoryIndex = LibraryHubPinsReleasedTests.memoryFolderIndex(library)
         let nodes = try probeNodes(memoryIndex, prefix: prefix)
-        let loaded = try await picture(library, index: memoryIndex, nodes: nodes, expectRowids: false)
+        let loaded = try await picture(library, index: memoryIndex, nodes: nodes, expectRowids: true)
         XCTAssertGreaterThan(loaded.orders.values.map(\.count).reduce(0, +), 50)
         let leafKey = "\(nodes[0].normalizedRelativePath)|\(nodes[0].kind)|displayed|"
         XCTAssertNotEqual(loaded.orders[leafKey + "\(HomeFolderSongOrder.trackOrder)"],
@@ -121,7 +121,8 @@ final class HomeFolderBrowserReleasedTests: LibraryReadyCatalogFixture {
         XCTAssertFalse(loaded.offline.isEmpty, "something to download")
         let loadedSongs = Dictionary(library.visibleSongs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let loadedKey = HomeFolderSongList.key(nodeID: nodes[0], order: .trackOrder, model: HomeDiscoveryModel(), library: library)
-        XCTAssertNotNil(loadedKey.revision, "with the model loaded the list is keyed on the model revision, as before")
+        XCTAssertNil(loadedKey.revision, "single-track: folder list is keyed on catalog source token, not model revision")
+        XCTAssertNotNil(loadedKey.catalogToken)
 
         let before = try await releaseForReal(library)
         let catalogIndex = try await LibraryHubPinsReleasedTests.catalogFolderIndex(library)
