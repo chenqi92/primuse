@@ -1535,16 +1535,15 @@ private struct TVSettingsButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "gearshape.fill")
-                .font(.system(size: 24, weight: .semibold))
+            Image(systemName: "gearshape.fill").font(.system(size: 24, weight: .semibold))
                 .foregroundStyle(isFocused ? TVColor.onBrand : TVColor.text)
                 .frame(width: 56, height: 56)
-                .background(isFocused ? AnyShapeStyle(TVColor.brand)
-                                      : AnyShapeStyle(TVColor.surfaceStrong), in: Circle())
+                .background(isFocused ? AnyShapeStyle(TVColor.brand) : AnyShapeStyle(TVColor.surfaceStrong), in: Circle())
                 .tvFocusRing(isFocused, radius: 28, scale: 1.08, lift: 0)
         }
         .buttonStyle(TVBareButtonStyle())
         .focusEffectDisabled()
+        .accessibilityLabel(Text("settings_title"))
     }
 }
 

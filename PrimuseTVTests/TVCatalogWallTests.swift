@@ -1,5 +1,7 @@
 import Foundation
 import PrimuseKit
+import SwiftUI
+import UIKit
 import XCTest
 @testable import PrimuseTV
 
@@ -124,5 +126,29 @@ final class TVCatalogWallTests: XCTestCase {
         let queue = await store.catalogSongsPageQueue()
         XCTAssertEqual(queue, ids, "tapping a song queues the whole page in its order")
         await library.stopCatalogMirror()
+    }
+
+    func testDecodedArtworkCacheAndDeferredMenuContentAvoidEagerWork() {
+        let cache = TVDecodedArtworkCache.shared
+        cache.clear()
+        let key = "tv-cache-test-\(UUID().uuidString)"
+        XCTAssertNil(cache.image(forKey: key))
+        let img = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image { ctx in
+            UIColor.red.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+        }
+        cache.store(img, forKey: key)
+        XCTAssertNotNil(cache.image(forKey: key))
+        cache.clear()
+        XCTAssertNil(cache.image(forKey: key))
+
+        var menuBuilds = 0
+        let deferred = TVDeferredMenuContent {
+            menuBuilds += 1
+            return Text("item")
+        }
+        XCTAssertEqual(menuBuilds, 0)
+        _ = deferred.body
+        XCTAssertEqual(menuBuilds, 1)
     }
 }

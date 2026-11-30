@@ -2542,25 +2542,20 @@ struct TVSongRow: View {
                 }
                 Spacer(minLength: 0)
                 if store.isLiked(song.id) {
-                    Image(systemName: "heart.fill").font(.system(size: 22))
-                        .foregroundStyle(TVColor.brand)
+                    Image(systemName: "heart.fill").font(.system(size: 22)).foregroundStyle(TVColor.brand).accessibilityLabel(Text("liked_songs"))
                 }
-                Text(song.format).tvFont(.meta, weight: .semibold)
-                    .foregroundStyle(TVColor.textGhost)
-                Text(TVFmt.time(song.duration)).tvFont(.caption, design: .monospaced)
-                    .foregroundStyle(TVColor.textFaint)
+                Text(song.format).tvFont(.meta, weight: .semibold).foregroundStyle(TVColor.textGhost)
+                Text(TVFmt.time(song.duration)).tvFont(.caption, design: .monospaced).foregroundStyle(TVColor.textFaint)
             }
             .padding(.horizontal, 22).padding(.vertical, 16)
             .frame(maxWidth: .infinity)
             .background(focused ? TVColor.surfaceStrong : TVColor.card)
         }
         .contextMenu {
-            TVSongLikeMenuItem(store: store, songID: song.id)
-            Button("add_to_playlist", systemImage: "text.badge.plus") {
-                pendingPlaylistAdd = TVAddToPlaylistRequest(title: song.title, songIDs: [song.id])
-            }
-            Button("song_remove_from_device", systemImage: "minus.circle", role: .destructive) {
-                pendingRemoval = TVLibraryRemovalRequest(title: song.title, songIDs: [song.id])
+            TVDeferredMenuContent {
+                TVSongLikeMenuItem(store: store, songID: song.id)
+                Button("add_to_playlist", systemImage: "text.badge.plus") { pendingPlaylistAdd = TVAddToPlaylistRequest(title: song.title, songIDs: [song.id]) }
+                Button("song_remove_from_device", systemImage: "minus.circle", role: .destructive) { pendingRemoval = TVLibraryRemovalRequest(title: song.title, songIDs: [song.id]) }
             }
         }
         .modifier(TVLibraryRemovalConfirmation(request: $pendingRemoval))

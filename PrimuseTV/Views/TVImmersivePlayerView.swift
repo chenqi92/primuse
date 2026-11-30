@@ -374,20 +374,17 @@ struct TVImmersivePlayerView: View {
                 // 常驻的透明唤醒层避免焦点树在淡出时被重建；显示控件时禁用，
                 // 隐藏控件时承接选择键且关闭系统焦点特效。
                 Button {
-                    // 封面流里停在别的唱片上：确认键播放它。
                     if presentationEffect == .albumFlow, flowBrowser.isBrowsing, !isLowPower {
                         playBrowsedAlbumFlowCard()
                     } else {
                         revealChrome()
                     }
-                } label: {
-                    Color.clear
-                        .contentShape(Rectangle())
-                }
+                } label: { Color.clear.contentShape(Rectangle()) }
                 .buttonStyle(TVBareButtonStyle())
                 .focused($wakesChrome)
                 .focusEffectDisabled()
                 .disabled(showsDiscPosition || showsKaraoke || (showsChrome && !chromeYieldsFocus) || (showsModePicker && !modePickerYieldsFocus))
+                .accessibilityLabel(Text("playback"))
                 .accessibilityHidden(showsChrome || showsModePicker || showsKaraoke)
 
                 if showsChrome {

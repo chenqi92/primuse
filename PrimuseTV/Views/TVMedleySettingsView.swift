@@ -65,15 +65,36 @@ struct TVMedleySettingsView: View {
 struct TVMedleyButton: View {
     @Environment(TVStore.self) private var store
     // crash-pattern: allow song-id-collection-property 单张专辑/歌单/流派详情页触发串烧的有界 ID
-    let songIDs: [String]
+    private let staticSongIDs: [String]?
+    private let resolveSongIDs: (() -> [String])?
+    private let explicitAvailability: Bool?
     var onStarted: () -> Void = {}
     @State private var pendingIDs: [String]?
 
+    init(songIDs: [String], onStarted: @escaping () -> Void = {}) {
+        self.staticSongIDs = songIDs
+        self.resolveSongIDs = nil
+        self.explicitAvailability = nil
+        self.onStarted = onStarted
+    }
+
+    init(isAvailable: Bool, resolveSongIDs: @escaping () -> [String], onStarted: @escaping () -> Void = {}) {
+        self.staticSongIDs = nil
+        self.resolveSongIDs = resolveSongIDs
+        self.explicitAvailability = isAvailable
+        self.onStarted = onStarted
+    }
+
+    private var canStart: Bool {
+        if let explicitAvailability { return explicitAvailability }
+        return store.canPlayMedley(songIDs: staticSongIDs ?? [])
+    }
+
     var body: some View {
         TVPillButton(title: String(localized: "medley_play_selection"), systemImage: "rectangle.stack.badge.play") {
-            pendingIDs = songIDs
+            pendingIDs = resolveSongIDs?() ?? staticSongIDs ?? []
         }
-        .disabled(!store.canPlayMedley(songIDs: songIDs))
+        .disabled(!canStart)
         .accessibilityIdentifier("tv.medley.start")
         .modifier(TVMedleyConfirmation(pendingIDs: $pendingIDs, onStarted: onStarted))
     }

@@ -145,14 +145,19 @@ struct TVPlayerShelfContext: Equatable {
             return Self.pinned(store.library.catalogGenres(), first: { $0.id == genreID })
                 .map(TVPlayerShelfItem.genre)
         case .albums:
-            return Self.pinned(store.albums, first: { $0.id == albumID }).map(TVPlayerShelfItem.album)
+            let sample = Array(store.albums.prefix(120))
+            let currentAlbum = albumID.isEmpty ? nil : store.album(albumID)
+            return Self.pinned(sample, prepending: currentAlbum, first: { $0.id == albumID })
+                .map(TVPlayerShelfItem.album)
         case .artists:
-            return Self.pinned(store.artists, first: { artistIDs.contains($0.id) })
+            let sample = Array(store.artists.prefix(120))
+            let currentArtist = artistIDs.first.flatMap { store.library.visibleArtist(id: $0).map(TVArtistMapper().map) }
+            return Self.pinned(sample, prepending: currentArtist, first: { artistIDs.contains($0.id) })
                 .map(TVPlayerShelfItem.artist)
         case .recent:
             return store.recentlyPlayed.map(TVPlayerShelfItem.song)
         case .liked:
-            return store.library.playlistSongs(MusicLibrary.likedSongsPlaylistID)
+            return store.library.playlistSongs(MusicLibrary.likedSongsPlaylistID, limit: 120)
                 .compactMap { store.song($0.id) }
                 .map(TVPlayerShelfItem.song)
         }
@@ -160,12 +165,18 @@ struct TVPlayerShelfContext: Equatable {
 
     private static func pinned<Elements: RandomAccessCollection>(
         _ elements: Elements,
+        prepending fallback: Elements.Element? = nil,
         first isCurrent: (Elements.Element) -> Bool
     ) -> [Elements.Element] {
         var reordered = Array(elements)
-        guard let index = reordered.firstIndex(where: isCurrent), index > 0 else { return reordered }
-        let current = reordered.remove(at: index)
-        reordered.insert(current, at: 0)
+        if let index = reordered.firstIndex(where: isCurrent) {
+            if index > 0 {
+                let current = reordered.remove(at: index)
+                reordered.insert(current, at: 0)
+            }
+        } else if let fallback {
+            reordered.insert(fallback, at: 0)
+        }
         return reordered
     }
 }

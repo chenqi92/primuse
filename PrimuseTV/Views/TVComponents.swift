@@ -514,42 +514,26 @@ struct TVAlbumCard: View {
             .frame(width: width, alignment: .leading)
         }
         .contextMenu {
-            if let showsExternalAlbums {
-                Toggle("home_show_preview_albums", isOn: showsExternalAlbums)
-                Divider()
-            }
-            if onOpen != nil {
-                // 整张播放:按碟号、曲目号排队,不管当前开没开随机。
-                Button("album_play_whole", systemImage: "play.fill") {
-                    guard store.playResolvedQueue(
-                        songIDs: store.songIDs(forAlbum: album.id),
-                        shuffled: false
-                    ) else { return }
-                    action()
+            TVDeferredMenuContent {
+                if let showsExternalAlbums { Toggle("home_show_preview_albums", isOn: showsExternalAlbums); Divider() }
+                if onOpen != nil {
+                    Button("album_play_whole", systemImage: "play.fill") {
+                        guard store.playResolvedQueue(songIDs: store.songIDs(forAlbum: album.id), shuffled: false) else { return }
+                        action()
+                    }
+                    Button("shuffle", systemImage: "shuffle") {
+                        guard store.playResolvedQueue(songIDs: store.songIDs(forAlbum: album.id), shuffled: true) else { return }
+                        action()
+                    }
                 }
-                Button("shuffle", systemImage: "shuffle") {
-                    guard store.playResolvedQueue(
-                        songIDs: store.songIDs(forAlbum: album.id),
-                        shuffled: true
-                    ) else { return }
-                    action()
+                Button("medley_play_selection", systemImage: "shuffle") { pendingMedleyIDs = store.songIDs(forAlbum: album.id) }
+                    .disabled(!store.canPlayMedley(songIDs: store.songIDs(forAlbum: album.id)))
+                Button("add_to_playlist", systemImage: "text.badge.plus") {
+                    pendingPlaylistAdd = TVAddToPlaylistRequest(title: titleOverride ?? album.title, songIDs: store.songIDs(forAlbum: album.id))
                 }
-            }
-            Button("medley_play_selection", systemImage: "shuffle") {
-                pendingMedleyIDs = store.songIDs(forAlbum: album.id)
-            }
-            .disabled(!store.canPlayMedley(songIDs: store.songIDs(forAlbum: album.id)))
-            Button("add_to_playlist", systemImage: "text.badge.plus") {
-                pendingPlaylistAdd = TVAddToPlaylistRequest(
-                    title: titleOverride ?? album.title,
-                    songIDs: store.songIDs(forAlbum: album.id)
-                )
-            }
-            Button("song_remove_from_device", systemImage: "minus.circle", role: .destructive) {
-                pendingRemoval = TVLibraryRemovalRequest(
-                    title: titleOverride ?? album.title,
-                    songIDs: store.songIDs(forAlbum: album.id)
-                )
+                Button("song_remove_from_device", systemImage: "minus.circle", role: .destructive) {
+                    pendingRemoval = TVLibraryRemovalRequest(title: titleOverride ?? album.title, songIDs: store.songIDs(forAlbum: album.id))
+                }
             }
         }
         .modifier(TVAddToPlaylistDialog(request: $pendingPlaylistAdd))

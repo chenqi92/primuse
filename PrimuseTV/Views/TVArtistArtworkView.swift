@@ -3,6 +3,49 @@ import ImageIO
 import SwiftUI
 import PrimuseKit
 
+@MainActor
+final class TVDecodedArtworkCache {
+    static let shared = TVDecodedArtworkCache()
+    private let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.totalCostLimit = 32 * 1024 * 1024
+        c.countLimit = 400
+        return c
+    }()
+
+    func image(forKey key: String) -> UIImage? {
+        guard !key.isEmpty else { return nil }
+        return cache.object(forKey: key as NSString)
+    }
+
+    func store(_ image: UIImage, forKey key: String) {
+        guard !key.isEmpty else { return }
+        let cost = Int(image.size.width * image.scale * image.size.height * image.scale * 4)
+        cache.setObject(image, forKey: key as NSString, cost: max(1, cost))
+    }
+
+    func applyBudget(_ bytes: Int, purge: Bool) {
+        if purge { cache.removeAllObjects() }
+        cache.totalCostLimit = max(4 * 1024 * 1024, bytes)
+    }
+
+    func clear() {
+        cache.removeAllObjects()
+    }
+}
+
+struct TVDeferredMenuContent<Content: View>: View {
+    private let build: () -> Content
+
+    init(@ViewBuilder content: @escaping () -> Content) {
+        self.build = content
+    }
+
+    var body: some View {
+        build()
+    }
+}
+
 struct TVArtistArtworkView: View {
     @Environment(TVStore.self) private var store
     let artist: TVArtist
@@ -23,21 +66,24 @@ struct TVArtistArtworkView: View {
     /// 没有专属头像、或头像读不到时用这首歌的封面,与 iPhone、Mac 的艺人卡片一致。
     /// 只当专辑艺人出现的艺人(群星这类)也由它兜底。
     private var fallbackSong: Song? { store.library.scopedPreferredArtworkSong(forArtistID: artist.id) }
+    private var maxPixelSize: Int { max(256, Int((size * 2).rounded(.up))) }
     private var identity: String {
         let fallback = fallbackSong.map { "\($0.id)|\($0.coverArtFileName ?? "")" } ?? ""
         return "\(artist.id)#\(reference ?? "")#\(fallback)#\(resolution)#\(store.library.artworkOverrideRevision)"
-            + "#\(store.recommendationRevision)#\(cacheRevision)#\(SubsonicArtistArtworkRequest.refreshToken(reference: reference))"
+            + "#\(cacheRevision)#\(SubsonicArtistArtworkRequest.refreshToken(reference: reference))"
     }
+    private var decodedCacheKey: String { "artist:\(identity)@\(maxPixelSize)" }
 
     var body: some View {
+        let displayed = image ?? TVDecodedArtworkCache.shared.image(forKey: decodedCacheKey)
         ZStack {
             TVCoverArt(tint: artist.tint, tint2: artist.tint2, glyph: artist.glyph, size: size, radius: size / 2)
-            if let image {
+            if let displayed {
                 UploadedArtworkAnimation(
                     contentID: store.library.artworkPresentation(for: .init(kind: .artist, id: artist.id)).uploadedContentID,
                     presentationRole: presentationRole
                 ) {
-                    Image(uiImage: image).resizable().scaledToFill()
+                    Image(uiImage: displayed).resizable().scaledToFill()
                 }
                     .frame(width: size, height: size)
             }
@@ -45,14 +91,20 @@ struct TVArtistArtworkView: View {
         .frame(width: size, height: size).clipShape(Circle())
         .task(id: identity) {
             let requestIdentity = identity
+            let cacheKey = decodedCacheKey
+            if let cached = TVDecodedArtworkCache.shared.image(forKey: cacheKey) {
+                image = cached
+                return
+            }
             image = nil
             let data = await artworkData()
             guard !Task.isCancelled, identity == requestIdentity, let data else { return }
-            let maxPixelSize = max(256, Int((size * 2).rounded(.up)))
+            let targetPixels = maxPixelSize
             let decoded = await Task.detached(priority: .utility) {
-                Self.decodeThumbnail(data, maxPixelSize: maxPixelSize)
+                Self.decodeThumbnail(data, maxPixelSize: targetPixels)
             }.value
             guard !Task.isCancelled, identity == requestIdentity else { return }
+            if let decoded { TVDecodedArtworkCache.shared.store(decoded, forKey: cacheKey) }
             image = decoded
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidCache)) { note in
@@ -65,15 +117,21 @@ struct TVArtistArtworkView: View {
                 cacheRevision &+= 1
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidInvalidate)) { _ in
-            cacheRevision &+= 1
+        .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidInvalidate)) { note in
+            let targetSongID = note.object as? String
+            let targetArtistID = note.userInfo?["artistID"] as? String
+            if targetSongID == nil && targetArtistID == nil {
+                cacheRevision &+= 1
+            } else if targetArtistID == artist.id || (targetSongID != nil && targetSongID == fallbackSong?.id) {
+                cacheRevision &+= 1
+            }
         }
     }
 
     private func artworkData() async -> Data? {
         if let data = await artistImageData() { return data }
         guard let song = fallbackSong else { return nil }
-        return await store.songArtworkData(songID: song.id, coverRef: song.coverArtFileName)
+        return await store.songArtworkData(songID: song.id, coverRef: song.coverArtFileName, maximumPixels: maxPixelSize)
     }
 
     private func artistImageData() async -> Data? {
@@ -83,7 +141,7 @@ struct TVArtistArtworkView: View {
         case .selectedSong(let songID):
             if let song = store.library.song(id: songID),
                let data = await store.songArtworkData(
-                songID: song.id, coverRef: song.coverArtFileName
+                songID: song.id, coverRef: song.coverArtFileName, maximumPixels: maxPixelSize
                ) { return data }
         case .automatic: break
         }
