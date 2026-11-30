@@ -1068,3 +1068,11 @@
 "ext.widget.pinned.empty.title" = "ยังไม่มีรายการโปรด";
 "ext.widget.pinned.empty.short" = "เพิ่มอัลบั้ม ศิลปิน หรือเพลย์ลิสต์เป็นรายการโปรดในคลังเพลง";
 "ext.widget.pinned.demo.liked" = "เพลงที่ชอบ";
+
+"listeningShare.error.invalidPackage" = "ไฟล์ที่แชร์นี้ไม่ถูกต้องหรือมีเนื้อหาที่ไม่รองรับ";
+"listeningShare.error.unsupportedVersion" = "อัปเดต Primuse เพื่อเปิดไฟล์ที่แชร์นี้";
+"listeningShare.error.unsafeURL" = "ที่อยู่นี้ต้องได้รับอนุญาตหรือไม่สามารถแชร์ได้ ใช้ลิงก์สาธารณะหรือแชร์ไฟล์เสียง";
+"listeningShare.error.privateURL" = "ไม่สามารถแชร์ที่อยู่เครือข่ายภายในผ่านลิงก์สาธารณะได้ ให้ใช้การแชร์กับอุปกรณ์ใกล้เคียง";
+"listeningShare.error.invalidSettings" = "การตั้งค่าที่แนบมาไม่ถูกต้องหรือไม่สามารถแชร์ได้";
+"listeningShare.error.tooLarge" = "เนื้อหาที่แชร์มีขนาดเกินกำหนดหรือมีเสียงที่ไม่สามารถส่งออกได้";
+"listeningShare.error.incompleteFile" = "ไฟล์ไม่สมบูรณ์ โปรดแชร์อีกครั้ง";

@@ -1121,3 +1121,11 @@
 "ext.widget.pinned.empty.title" = "아직 즐겨찾기 없음";
 "ext.widget.pinned.empty.short" = "라이브러리에서 앨범, 아티스트 또는 플레이리스트를 즐겨찾기하면 표시됩니다";
 "ext.widget.pinned.demo.liked" = "좋아요 표시한 곡";
+
+"listeningShare.error.invalidPackage" = "이 공유 파일이 올바르지 않거나 지원되지 않는 콘텐츠가 포함되어 있습니다.";
+"listeningShare.error.unsupportedVersion" = "이 공유 파일을 열려면 Primuse를 업데이트하세요.";
+"listeningShare.error.unsafeURL" = "이 주소는 접근 권한이 필요하거나 공유할 수 없습니다. 공개 링크를 사용하거나 오디오 파일을 공유하세요.";
+"listeningShare.error.privateURL" = "로컬 네트워크 주소는 공개 링크로 공유할 수 없습니다. 주변 기기 공유를 사용하세요.";
+"listeningShare.error.invalidSettings" = "포함된 설정이 올바르지 않거나 공유할 수 없습니다.";
+"listeningShare.error.tooLarge" = "공유 콘텐츠가 크기 제한을 초과했거나 내보낼 수 없는 오디오가 포함되어 있습니다.";
+"listeningShare.error.incompleteFile" = "파일이 완전하지 않습니다. 다시 공유해 주세요.";

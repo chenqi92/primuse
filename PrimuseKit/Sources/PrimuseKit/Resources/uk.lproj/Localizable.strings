@@ -1068,3 +1068,11 @@
 "ext.widget.pinned.empty.title" = "Обраного поки немає";
 "ext.widget.pinned.empty.short" = "Додайте альбом, виконавця або плейлист до обраного в медіатеці";
 "ext.widget.pinned.demo.liked" = "Сподобалися пісні";
+
+"listeningShare.error.invalidPackage" = "Цей файл спільного доступу недійсний або містить непідтримувані дані.";
+"listeningShare.error.unsupportedVersion" = "Оновіть Primuse, щоб відкрити цей файл спільного доступу.";
+"listeningShare.error.unsafeURL" = "Ця адреса потребує авторизації або нею не можна поділитися. Скористайтеся загальнодоступним посиланням або поділіться аудіофайлами.";
+"listeningShare.error.privateURL" = "Адресами локальної мережі не можна ділитися через загальнодоступне посилання. Скористайтеся обміном із пристроями поблизу.";
+"listeningShare.error.invalidSettings" = "Додані налаштування недійсні або ними не можна поділитися.";
+"listeningShare.error.tooLarge" = "Поширений вміст перевищує обмеження розміру або містить аудіо, яке неможливо експортувати.";
+"listeningShare.error.incompleteFile" = "Файл неповний. Поділіться ним знову.";

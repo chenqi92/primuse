@@ -172,6 +172,7 @@ struct HeadphonePresetRow<UserPresetMenu: View>: View {
 }
 
 struct AudioCalibrationLibraryView: View {
+    private static let licenseTitle = "AutoEq · MIT"
     @Environment(EqualizerService.self) private var eq
     @Environment(\.dismiss) private var dismiss
     enum Purpose {
@@ -253,7 +254,9 @@ struct AudioCalibrationLibraryView: View {
                     ProgressView()
                 }
                 Section {
-                    Button("AutoEq · MIT") { showingLicense = true }
+                    Button { showingLicense = true } label: {
+                        Text(verbatim: Self.licenseTitle)
+                    }
                 }
             }
             .searchable(text: $query, prompt: EQText("search"))
@@ -296,7 +299,7 @@ struct AudioCalibrationLibraryView: View {
             .sheet(isPresented: $showingLicense) {
                 NavigationStack {
                     ScrollView { Text(license).font(.caption).textSelection(.enabled).padding() }
-                        .navigationTitle("AutoEq · MIT")
+                        .navigationTitle(Text(verbatim: Self.licenseTitle))
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button(EQText("done")) { showingLicense = false } } }
                 }
                 .frame(minWidth: 300, minHeight: 320)
@@ -478,10 +481,18 @@ struct CalibrationTestHost: View {
         }
         .safeAreaInset(edge: .bottom) {
             HStack(spacing: 24) {
-                Button("Sony") { eq.outputDeviceDidChange(EQOutputDevice(id: "test.sony", name: "WH-1000XM5", kind: .bluetooth)) }
-                    .accessibilityIdentifier("eq.test.connect")
-                Button("DAC") { eq.outputDeviceDidChange(EQOutputDevice(id: "test.dac", name: "USB DAC", kind: .usb)) }
-                    .accessibilityIdentifier("eq.test.dac")
+                Button {
+                    eq.outputDeviceDidChange(EQOutputDevice(id: "test.sony", name: "WH-1000XM5", kind: .bluetooth))
+                } label: {
+                    Text(verbatim: "Sony")
+                }
+                .accessibilityIdentifier("eq.test.connect")
+                Button {
+                    eq.outputDeviceDidChange(EQOutputDevice(id: "test.dac", name: "USB DAC", kind: .usb))
+                } label: {
+                    Text(verbatim: "DAC")
+                }
+                .accessibilityIdentifier("eq.test.dac")
                 Button("Off") { eq.outputDeviceDidChange(EQOutputDevice(id: "builtin", name: "Speaker", kind: .builtInSpeaker)) }
                     .accessibilityIdentifier("eq.test.disconnect")
             }

@@ -1118,3 +1118,11 @@
 "ext.widget.pinned.empty.title" = "還沒有收藏";
 "ext.widget.pinned.empty.short" = "在資料庫裡收藏專輯、藝人或歌單後出現";
 "ext.widget.pinned.demo.liked" = "我喜歡的";
+
+"listeningShare.error.invalidPackage" = "分享檔案無效或包含不支援的內容。";
+"listeningShare.error.unsupportedVersion" = "請更新 Primuse 後開啟此分享檔案。";
+"listeningShare.error.unsafeURL" = "該位址需要授權或不支援分享，請使用公開連結或分享音訊檔案。";
+"listeningShare.error.privateURL" = "區域網路位址無法透過網際網路連結分享，請使用附近分享。";
+"listeningShare.error.invalidSettings" = "附帶的設定無效或不支援分享。";
+"listeningShare.error.tooLarge" = "分享內容超過大小限制，或包含無法匯出的音訊。";
+"listeningShare.error.incompleteFile" = "檔案不完整，請重新分享。";

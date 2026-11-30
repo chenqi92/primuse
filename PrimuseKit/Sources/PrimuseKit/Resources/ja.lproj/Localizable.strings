@@ -1121,3 +1121,11 @@
 "ext.widget.pinned.empty.title" = "お気に入りはまだありません";
 "ext.widget.pinned.empty.short" = "ライブラリでアルバム、アーティスト、プレイリストをお気に入りにすると表示されます";
 "ext.widget.pinned.demo.liked" = "お気に入りの曲";
+
+"listeningShare.error.invalidPackage" = "この共有ファイルは無効か、対応していない内容が含まれています。";
+"listeningShare.error.unsupportedVersion" = "この共有ファイルを開くには、Primuseをアップデートしてください。";
+"listeningShare.error.unsafeURL" = "このアドレスは認証が必要か、共有できません。公開リンクを使うか、音声ファイルを共有してください。";
+"listeningShare.error.privateURL" = "ローカルネットワークのアドレスは公開リンクでは共有できません。近くのデバイスとの共有を使ってください。";
+"listeningShare.error.invalidSettings" = "含まれている設定は無効か、共有できません。";
+"listeningShare.error.tooLarge" = "共有する内容がサイズの上限を超えているか、書き出せない音声が含まれています。";
+"listeningShare.error.incompleteFile" = "ファイルが不完全です。もう一度共有してください。";
