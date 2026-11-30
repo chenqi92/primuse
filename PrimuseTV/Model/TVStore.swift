@@ -2355,30 +2355,27 @@ extension TVStore {
 
     private func map(_ a: Album) -> TVAlbum { albumMapper.map(a) }
 
-    /// TVArtworkView 载入真实封面后回写主题色。专辑值是读取时按 `artworkPalettes`
-    /// 现转的,记下调色板再推进修订号,所有用到 album.tint / nowPlaying.tint 的页面就会重绘。
+    func clearArtworkPalettes() { artworkPalettes.removeAll(keepingCapacity: false) }
+
     func applyArtworkPalette(_ palette: TVArtworkPalette, forAlbumID albumID: String) {
         guard !albumID.isEmpty, artworkPalettes[albumID] != palette else { return }
+        if artworkPalettes.count >= 512 { artworkPalettes.removeAll(keepingCapacity: true) }
         artworkPalettes[albumID] = palette
         if nowPlaying.albumID == albumID {
-            nowPlaying.tint = palette.primary.color
-            nowPlaying.tint2 = palette.secondary.color
+            nowPlaying.tint = palette.primary.color; nowPlaying.tint2 = palette.secondary.color
             updateAutomaticThemePalette(palette)
         }
         scheduleArtworkPaletteInvalidation(.album)
     }
 
-    /// 歌曲级真实封面的调色板按 Song.id 独立缓存；播放器和歌曲卡片都
-    /// 通过同一 revision 立即重绘。
-    /// key 加命名空间，避免极端情况下歌曲 ID 与专辑 ID 相同而串色。
     func applyArtworkPalette(_ palette: TVArtworkPalette, forSongID songID: String) {
         guard !songID.isEmpty else { return }
         let key = Self.songArtworkPaletteKey(songID)
         guard artworkPalettes[key] != palette else { return }
+        if artworkPalettes.count >= 512 { artworkPalettes.removeAll(keepingCapacity: true) }
         artworkPalettes[key] = palette
         if nowPlaying.songID == songID {
-            nowPlaying.tint = palette.primary.color
-            nowPlaying.tint2 = palette.secondary.color
+            nowPlaying.tint = palette.primary.color; nowPlaying.tint2 = palette.secondary.color
             updateAutomaticThemePalette(palette)
         }
         scheduleArtworkPaletteInvalidation(.song)

@@ -82,8 +82,7 @@ actor TVArtworkPaletteLoader {
     private var inFlight: [String: Task<TVArtworkPalette?, Never>] = [:]
 
     func clearMemoryCache() {
-        memoryCache.removeAll()
-        checkedDiskKeys.removeAll()
+        memoryCache.removeAll(); checkedDiskKeys.removeAll(); latestSignature.removeAll()
     }
 
     private var cacheDir: URL {
@@ -138,6 +137,7 @@ actor TVArtworkPaletteLoader {
         guard let result else { return nil }
 
         let entry = CacheEntry(signature: signature, palette: result)
+        if memoryCache.count >= 512 { memoryCache.removeAll(keepingCapacity: true); checkedDiskKeys.removeAll(keepingCapacity: true); latestSignature.removeAll(keepingCapacity: true) }
         memoryCache[artworkKey] = entry
         if let encoded = try? JSONEncoder().encode(entry) {
             try? encoded.write(to: diskURL(for: artworkKey), options: .atomic)
@@ -1351,74 +1351,53 @@ struct TVArtworkView: View {
         guard let albumArtworkOverride else { return nil }
         switch albumArtworkOverride {
         case .automatic: return "automatic:\(store.library.artworkOverrideRevision)"
-        case .selectedSong(let songID):
-            return "song:\(songID):\(store.library.artworkOverrideRevision)"
-        case .uploaded(let contentID):
-            return "upload:\(contentID):\(store.library.artworkOverrideRevision)"
+        case .selectedSong(let songID): return "song:\(songID):\(store.library.artworkOverrideRevision)"
+        case .uploaded(let contentID): return "upload:\(contentID):\(store.library.artworkOverrideRevision)"
         }
     }
 
     var body: some View {
         let h = height ?? size
+        let maxPixels = min(1_536, max(1, Int((max(size, h) * 2).rounded(.up))))
+        let decodedKey = TVDecodedArtworkCache.shared.songDecodedKey(identity: artworkIdentity, songID: songID, coverRef: coverRef, coverKey: coverKey, override: albumArtworkOverride, maxPixels: maxPixels)
+        let displayed = image ?? TVDecodedArtworkCache.shared.image(forKey: decodedKey)
         ZStack {
-            if let image, fitsWholeArtwork {
-                // 整张封面等比放进书框,空出的边用同一张图的模糊放大版垫底。
-                // 背景钉在框内(Color.clear.overlay),不让 aspect-fill 的图撑大容器。
-                Color.clear
-                    .overlay { Image(uiImage: image).resizable().scaledToFill() }
-                    .clipped()
-                    .blur(radius: max(10, size * 0.08), opaque: true)
-                    .overlay(Color.black.opacity(0.18))
-                Image(uiImage: image).resizable().scaledToFit()
-                    .shadow(color: .black.opacity(0.3), radius: 6, y: 2)
-            } else if let image {
+            if let displayed, fitsWholeArtwork {
+                Color.clear.overlay { Image(uiImage: displayed).resizable().scaledToFill() }.clipped()
+                    .blur(radius: max(10, size * 0.08), opaque: true).overlay(Color.black.opacity(0.18))
+                Image(uiImage: displayed).resizable().scaledToFit().shadow(color: .black.opacity(0.3), radius: 6, y: 2)
+            } else if let displayed {
                 if let animatedArtworkData, let animatedArtworkDescriptor {
                     AnimatedArtworkDataView(
-                        data: animatedArtworkData,
-                        descriptor: animatedArtworkDescriptor,
+                        data: animatedArtworkData, descriptor: animatedArtworkDescriptor,
                         cacheKey: animatedArtworkContentKey ?? artworkIdentity,
-                        presentationRole: presentationRole,
-                        isVisible: isAnimationVisible,
-                        requiresPlayback: animationRequiresPlayback,
-                        isPlaying: isPlaying,
-                        maximumPixelSize: min(1_536, max(1, Int(max(size, h) * 2)))
-                    ) {
-                        Image(uiImage: image).resizable().scaledToFill()
-                    }
+                        presentationRole: presentationRole, isVisible: isAnimationVisible,
+                        requiresPlayback: animationRequiresPlayback, isPlaying: isPlaying,
+                        maximumPixelSize: maxPixels
+                    ) { Image(uiImage: displayed).resizable().scaledToFill() }
                 } else {
-                    Image(uiImage: image).resizable().scaledToFill()
+                    Image(uiImage: displayed).resizable().scaledToFill()
                 }
             } else {
-                TVMusicPlaceholder(
-                    tint: tint,
-                    tint2: tint2,
-                    kind: placeholderKind,
-                    size: size,
-                    height: h
-                )
+                TVMusicPlaceholder(tint: tint, tint2: tint2, kind: placeholderKind, size: size, height: h)
             }
         }
         .frame(width: size, height: h)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(TVColor.cardBorder, lineWidth: 1)
-        }
+        .overlay { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(TVColor.cardBorder, lineWidth: 1) }
         .task(id: artworkTaskIdentity) {
             let taskIdentity = artworkTaskIdentity
             let identity = artworkIdentity
             let currentAnimationKey = preferredAnimationDiskKey
-            if !animationPlaybackPolicy.displayMode.preservesDynamicArtwork {
-                clearAnimatedArtworkState()
-            }
+            if !animationPlaybackPolicy.displayMode.preservesDynamicArtwork { clearAnimatedArtworkState() }
             guard !identity.isEmpty else {
-                activeIdentity = nil
-                loadedIdentity = nil
-                paletteAppliedIdentity = nil
-                image = nil
-                loadedArtworkAnimationDiskKey = nil
-                clearAnimatedArtworkState()
-                onResolutionChange(false)
+                activeIdentity = nil; loadedIdentity = nil; paletteAppliedIdentity = nil
+                image = nil; loadedArtworkAnimationDiskKey = nil; clearAnimatedArtworkState(); onResolutionChange(false)
+                return
+            }
+            if !animationPlaybackPolicy.shouldAnimate, size < 220, presentationRole == .staticFirstFrame,
+               let cached = TVDecodedArtworkCache.shared.image(forKey: decodedKey) {
+                activeIdentity = identity; loadedIdentity = identity; image = cached; onResolutionChange(true)
                 return
             }
             if loadedIdentity == identity,
@@ -1745,7 +1724,9 @@ struct TVArtworkView: View {
         guard let decoded, activeIdentity == identity,
               artworkTaskIdentity == taskIdentity,
               !Task.isCancelled else { return false }
-        image = UIImage(cgImage: decoded)
+        let rendered = UIImage(cgImage: decoded)
+        TVDecodedArtworkCache.shared.store(rendered, forKey: TVDecodedArtworkCache.shared.songDecodedKey(identity: identity, songID: songID, coverRef: coverRef, coverKey: coverKey, override: albumArtworkOverride, maxPixels: maximumPixelSize))
+        image = rendered
         loadedIdentity = identity
         loadedArtworkAnimationDiskKey = animationDiskKey
         _ = await resolveAnimatedArtwork(
@@ -1759,6 +1740,10 @@ struct TVArtworkView: View {
         guard activeIdentity == identity,
               artworkTaskIdentity == taskIdentity,
               !Task.isCancelled else { return false }
+        guard size >= 220 || presentationRole != .staticFirstFrame else {
+            paletteAppliedIdentity = identity
+            return true
+        }
         guard let palette = await TVArtworkPaletteLoader.shared.palette(
             for: data,
             artworkKey: paletteKey
