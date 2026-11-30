@@ -345,7 +345,8 @@ final class TVCatalogWallTests: XCTestCase {
         // Apple Music system-player-only library: musicSongCount > 0, yet medley must stay disabled.
         XCTAssertEqual(store.musicSongCount, 1)
         XCTAssertFalse(store.canPlayMedley(songIDs: store.songIDs))
-        XCTAssertFalse(store.canPlayLibraryMedley)
+        let amOnlyEligible = await store.refreshLibraryMedleyEligibility()
+        XCTAssertFalse(amOnlyEligible)
 
         // Add an enabled local source with only an ineligible standalone music video: still disabled.
         let localSource = MusicSource(id: "local-medley", name: "Local", type: .local)
@@ -365,9 +366,10 @@ final class TVCatalogWallTests: XCTestCase {
         ], affectedSourceIDs: [localSource.id])
         await library.waitForCatalogMirror()
         XCTAssertFalse(store.canPlayMedley(songIDs: store.songIDs))
-        XCTAssertFalse(store.canPlayLibraryMedley)
+        let mvOnlyEligible = await store.refreshLibraryMedleyEligibility()
+        XCTAssertFalse(mvOnlyEligible)
 
-        // Add one eligible local audio track: immediately becomes eligible.
+        // Add one eligible local audio track: off-main catalog check makes it eligible.
         library.addSongs([
             Song(
                 id: "local-1",
@@ -382,8 +384,90 @@ final class TVCatalogWallTests: XCTestCase {
         ], affectedSourceIDs: [localSource.id])
         await library.waitForCatalogMirror()
         XCTAssertTrue(store.canPlayMedley(songIDs: store.songIDs))
-        XCTAssertTrue(store.canPlayLibraryMedley)
+        let localEligible = await store.refreshLibraryMedleyEligibility()
+        XCTAssertTrue(localEligible)
+
+        // Equal-count spoken-word classification swap invalidates cached medley eligibility.
+        library.spokenWordSongIDs = ["mv-1"]
+        let withMVSpoken = await store.refreshLibraryMedleyEligibility()
+        XCTAssertTrue(withMVSpoken)
+        library.spokenWordSongIDs = ["local-1"]
+        let withLocalSpoken = await store.refreshLibraryMedleyEligibility()
+        XCTAssertFalse(withLocalSpoken)
 
         await library.stopCatalogMirror()
+    }
+
+    func testDecodedArtworkCacheAndArtistFiltersHandleScrapeAndAlbumOverrides() {
+        let cache = TVDecodedArtworkCache()
+        let beforeSongIDs = cache.songDecodedKey(
+            identity: "album:a1", songID: "s1", coverRef: "ref1",
+            coverKey: "a1", override: .selectedSong("s2"), maxPixels: 200
+        )
+        cache.handleArtworkNotification(Notification(
+            name: .primuseArtworkDidCache,
+            object: nil,
+            userInfo: ["songIDs": ["s1"]]
+        ))
+        let afterSongIDs = cache.songDecodedKey(
+            identity: "album:a1", songID: "s1", coverRef: "ref1",
+            coverKey: "a1", override: .selectedSong("s2"), maxPixels: 200
+        )
+        XCTAssertNotEqual(beforeSongIDs, afterSongIDs)
+
+        cache.handleArtworkNotification(Notification(
+            name: .primuseArtworkDidInvalidate,
+            object: nil,
+            userInfo: ["tokens": ["a1"]]
+        ))
+        let afterAlbumToken = cache.songDecodedKey(
+            identity: "album:a1", songID: "s1", coverRef: "ref1",
+            coverKey: "a1", override: .selectedSong("s2"), maxPixels: 200
+        )
+        XCTAssertNotEqual(afterSongIDs, afterAlbumToken)
+
+        cache.handleArtworkNotification(Notification(
+            name: .primuseArtworkDidCache,
+            object: nil,
+            userInfo: ["songID": "s2"]
+        ))
+        let afterOverrideSong = cache.songDecodedKey(
+            identity: "album:a1", songID: "s1", coverRef: "ref1",
+            coverKey: "a1", override: .selectedSong("s2"), maxPixels: 200
+        )
+        XCTAssertNotEqual(afterAlbumToken, afterOverrideSong)
+
+        let batchNote = Notification(
+            name: .primuseArtworkDidInvalidate,
+            object: nil,
+            userInfo: [ArtworkInvalidationBatch.userInfoKey: ArtworkInvalidationBatch(songIDs: ["s9"], references: ["a1"])]
+        )
+        cache.handleArtworkNotification(batchNote)
+        let afterBatch = cache.songDecodedKey(
+            identity: "album:a1", songID: "s1", coverRef: "ref1",
+            coverKey: "a1", override: .selectedSong("s2"), maxPixels: 200
+        )
+        XCTAssertNotEqual(afterOverrideSong, afterBatch)
+
+        XCTAssertTrue(TVArtistArtworkView.matchesArtworkNotification(
+            Notification(name: .primuseArtworkDidCache, object: "fallback-1"),
+            artistID: "art-1", reference: nil, fallbackSongID: "fallback-1", resolution: .automatic
+        ))
+        XCTAssertTrue(TVArtistArtworkView.matchesArtworkNotification(
+            Notification(name: .primuseArtworkDidCache, object: nil, userInfo: ["songIDs": ["override-1"]]),
+            artistID: "art-1", reference: nil, fallbackSongID: nil, resolution: .selectedSong("override-1")
+        ))
+        XCTAssertTrue(TVArtistArtworkView.matchesArtworkNotification(
+            Notification(
+                name: .primuseArtworkDidInvalidate,
+                object: nil,
+                userInfo: [ArtworkInvalidationBatch.userInfoKey: ArtworkInvalidationBatch(songIDs: [], references: ["upload-1"])]
+            ),
+            artistID: "art-1", reference: nil, fallbackSongID: nil, resolution: .uploaded("upload-1")
+        ))
+        XCTAssertFalse(TVArtistArtworkView.matchesArtworkNotification(
+            Notification(name: .primuseArtworkDidCache, object: nil, userInfo: ["songIDs": ["unrelated"]]),
+            artistID: "art-1", reference: nil, fallbackSongID: "fallback-1", resolution: .automatic
+        ))
     }
 }

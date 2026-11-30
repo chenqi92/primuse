@@ -1351,17 +1351,15 @@ struct TVArtworkView: View {
         guard let albumArtworkOverride else { return nil }
         switch albumArtworkOverride {
         case .automatic: return "automatic:\(store.library.artworkOverrideRevision)"
-        case .selectedSong(let songID):
-            return "song:\(songID):\(store.library.artworkOverrideRevision)"
-        case .uploaded(let contentID):
-            return "upload:\(contentID):\(store.library.artworkOverrideRevision)"
+        case .selectedSong(let songID): return "song:\(songID):\(store.library.artworkOverrideRevision)"
+        case .uploaded(let contentID): return "upload:\(contentID):\(store.library.artworkOverrideRevision)"
         }
     }
 
     var body: some View {
         let h = height ?? size
         let maxPixels = min(1_536, max(1, Int((max(size, h) * 2).rounded(.up))))
-        let decodedKey = "\(artworkIdentity)#v\(TVDecodedArtworkCache.shared.songVersionTag(songID: songID, coverRef: coverRef))@\(maxPixels)"
+        let decodedKey = TVDecodedArtworkCache.shared.songDecodedKey(identity: artworkIdentity, songID: songID, coverRef: coverRef, coverKey: coverKey, override: albumArtworkOverride, maxPixels: maxPixels)
         let displayed = image ?? TVDecodedArtworkCache.shared.image(forKey: decodedKey)
         ZStack {
             if let displayed, fitsWholeArtwork {
@@ -1727,7 +1725,7 @@ struct TVArtworkView: View {
               artworkTaskIdentity == taskIdentity,
               !Task.isCancelled else { return false }
         let rendered = UIImage(cgImage: decoded)
-        TVDecodedArtworkCache.shared.store(rendered, forKey: "\(identity)#v\(TVDecodedArtworkCache.shared.songVersionTag(songID: songID, coverRef: coverRef))@\(maximumPixelSize)")
+        TVDecodedArtworkCache.shared.store(rendered, forKey: TVDecodedArtworkCache.shared.songDecodedKey(identity: identity, songID: songID, coverRef: coverRef, coverKey: coverKey, override: albumArtworkOverride, maxPixels: maximumPixelSize))
         image = rendered
         loadedIdentity = identity
         loadedArtworkAnimationDiskKey = animationDiskKey

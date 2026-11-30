@@ -52,16 +52,19 @@ final class TVDecodedArtworkCache {
             }
             return
         }
-        let targetSongID = note.object as? String
         let targetArtistID = note.userInfo?["artistID"] as? String
         let tokens = note.userInfo?["tokens"] as? [String] ?? []
-        if targetSongID == nil && targetArtistID == nil && tokens.isEmpty {
+        var songIDs: [String] = []
+        if let objectID = note.object as? String { songIDs.append(objectID) }
+        if let singleID = note.userInfo?["songID"] as? String { songIDs.append(singleID) }
+        if let manyIDs = note.userInfo?["songIDs"] as? [String] { songIDs.append(contentsOf: manyIDs) }
+        if songIDs.isEmpty && targetArtistID == nil && tokens.isEmpty {
             resetAllRevisions()
             return
         }
         if let targetArtistID { artistRevisions[targetArtistID, default: 0] &+= 1 }
-        if let targetSongID {
-            entityRevisions[targetSongID, default: 0] &+= 1
+        if !songIDs.isEmpty {
+            for id in songIDs { entityRevisions[id, default: 0] &+= 1 }
             playlistRevision &+= 1
         }
         if !tokens.isEmpty {
@@ -78,11 +81,40 @@ final class TVDecodedArtworkCache {
         return parts.joined(separator: ":")
     }
 
-    func songVersionTag(songID: String?, coverRef: String?, uploadedContentID: String? = nil) -> String {
+    func songVersionTag(
+        songID: String?,
+        coverRef: String?,
+        coverKey: String? = nil,
+        overrideSongID: String? = nil,
+        uploadedContentID: String? = nil
+    ) -> String {
         let sRev = songID.flatMap { entityRevisions[$0] } ?? 0
         let cRev = coverRef.flatMap { entityRevisions[$0] } ?? 0
+        let kRev = coverKey.flatMap { entityRevisions[$0] } ?? 0
+        let oRev = overrideSongID.flatMap { entityRevisions[$0] } ?? 0
         let uRev = uploadedContentID.flatMap { entityRevisions[$0] } ?? 0
-        return "\(globalRevision):\(sRev):\(cRev):\(uRev)"
+        return "\(globalRevision):\(sRev):\(cRev):\(kRev):\(oRev):\(uRev)"
+    }
+
+    func songDecodedKey(
+        identity: String,
+        songID: String?,
+        coverRef: String?,
+        coverKey: String?,
+        override: LibraryArtworkOverrideResolution?,
+        maxPixels: Int
+    ) -> String {
+        let overrideSongID: String? = if case .selectedSong(let id) = override { id } else { nil }
+        let uploadedID: String? = if case .uploaded(let id) = override { id } else { nil }
+        let normalizedCoverKey = coverKey?.isEmpty == false ? coverKey : nil
+        let tag = songVersionTag(
+            songID: songID,
+            coverRef: coverRef,
+            coverKey: normalizedCoverKey,
+            overrideSongID: overrideSongID,
+            uploadedContentID: uploadedID
+        )
+        return "\(identity)#v\(tag)@\(maxPixels)"
     }
 
     func playlistVersionTag() -> String {
@@ -209,24 +241,57 @@ struct TVArtistArtworkView: View {
             image = decoded
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidCache)) { note in
-            if note.userInfo?["all"] as? Bool == true || note.userInfo?["artistID"] as? String == artist.id {
-                cacheRevision &+= 1
-            } else if case .uploaded(let contentID) = resolution,
-                      (note.userInfo?["tokens"] as? [String])?.contains(contentID) == true {
-                cacheRevision &+= 1
-            } else if case .selectedSong(let songID) = resolution, note.object as? String == songID {
+            if Self.matchesArtworkNotification(
+                note, artistID: artist.id, reference: reference,
+                fallbackSongID: fallbackSong?.id, resolution: resolution
+            ) {
                 cacheRevision &+= 1
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidInvalidate)) { note in
-            let targetSongID = note.object as? String
-            let targetArtistID = note.userInfo?["artistID"] as? String
-            if targetSongID == nil && targetArtistID == nil {
-                cacheRevision &+= 1
-            } else if targetArtistID == artist.id || (targetSongID != nil && targetSongID == fallbackSong?.id) {
+            if Self.matchesArtworkNotification(
+                note, artistID: artist.id, reference: reference,
+                fallbackSongID: fallbackSong?.id, resolution: resolution
+            ) {
                 cacheRevision &+= 1
             }
         }
+    }
+
+    static func matchesArtworkNotification(
+        _ note: Notification,
+        artistID: String,
+        reference: String?,
+        fallbackSongID: String?,
+        resolution: LibraryArtworkOverrideResolution
+    ) -> Bool {
+        if note.userInfo?["all"] as? Bool == true || (note.userInfo?["sourceID"] as? String) != nil {
+            return true
+        }
+        var localSongIDs: Set<String> = []
+        var localTokens: Set<String> = [artistID]
+        if let fallbackSongID { localSongIDs.insert(fallbackSongID) }
+        if let reference, !reference.isEmpty { localTokens.insert(reference) }
+        switch resolution {
+        case .selectedSong(let songID): localSongIDs.insert(songID)
+        case .uploaded(let contentID): localTokens.insert(contentID)
+        case .automatic: break
+        }
+        if let batch = ArtworkInvalidationBatch.from(note) {
+            if batch.songIDs.isEmpty && batch.references.isEmpty { return true }
+            return batch.songIDs.contains { localSongIDs.contains($0) }
+                || batch.references.contains { localTokens.contains($0) }
+        }
+        let targetArtistID = note.userInfo?["artistID"] as? String
+        let tokens = note.userInfo?["tokens"] as? [String] ?? []
+        var songIDs: [String] = []
+        if let objectID = note.object as? String { songIDs.append(objectID) }
+        if let singleID = note.userInfo?["songID"] as? String { songIDs.append(singleID) }
+        if let manyIDs = note.userInfo?["songIDs"] as? [String] { songIDs.append(contentsOf: manyIDs) }
+        if targetArtistID == nil && songIDs.isEmpty && tokens.isEmpty { return true }
+        if targetArtistID == artistID { return true }
+        if songIDs.contains(where: { localSongIDs.contains($0) }) { return true }
+        return tokens.contains(where: { localTokens.contains($0) })
     }
 
     private func artworkData() async -> Data? {

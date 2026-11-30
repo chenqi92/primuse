@@ -132,36 +132,82 @@ struct TVMedleyConfirmation: ViewModifier {
 }
 
 @MainActor
-private enum TVLibraryMedleyEligibilityCache {
-    struct Key: Equatable {
+@Observable
+final class TVLibraryMedleyEligibilityState {
+    var revision: UInt64 = 0
+    @ObservationIgnored var entries: [ObjectIdentifier: (key: Key, value: Bool)] = [:]
+    @ObservationIgnored var tasks: [ObjectIdentifier: (key: Key, task: Task<Void, Never>)] = [:]
+
+    init() {}
+}
+
+extension TVLibraryMedleyEligibilityState {
+    static let shared = TVLibraryMedleyEligibilityState()
+
+    struct Key: Equatable, Sendable {
         let storeID: ObjectIdentifier
         let contentRevision: Int
         let catalogSongsRevision: UInt64
         let songReplacementToken: UUID
-        let nonMusicCount: Int
+        let spokenWordRevision: Int
+        let ambientRevision: UInt64
         let eligibleSources: [String]
     }
 
-    private static var entries: [ObjectIdentifier: (key: Key, value: Bool)] = [:]
-
-    static func lookup(_ key: Key) -> Bool? {
+    func lookup(_ key: Key) -> Bool? {
         guard let entry = entries[key.storeID], entry.key == key else { return nil }
         return entry.value
     }
 
-    static func store(_ value: Bool, for key: Key) {
+    func lastKnownValue(for storeID: ObjectIdentifier) -> Bool {
+        entries[storeID]?.value ?? false
+    }
+
+    func store(_ value: Bool, for key: Key) {
         if entries.count >= 8 { entries.removeAll(keepingCapacity: true) }
         entries[key.storeID] = (key, value)
+    }
+
+    func scheduleCatalogCheck(
+        for key: Key,
+        reader: LibraryCatalogReader,
+        eligibleSourceIDs: Set<String>,
+        nonMusicSongIDs: Set<String>
+    ) {
+        if let existing = tasks[key.storeID], existing.key == key { return }
+        tasks[key.storeID]?.task.cancel()
+        let task = Task { [weak self] in
+            let eligible = (try? await reader.read { catalog -> Bool in
+                var found = false
+                try catalog.forEachSong(.visibleMusic) { _, song in
+                    if !song.isCueTrack, song.mvPath == nil, !song.isStandaloneMusicVideo,
+                       eligibleSourceIDs.contains(song.sourceID),
+                       !nonMusicSongIDs.contains(song.id) {
+                        found = true
+                        return false
+                    }
+                    return true
+                }
+                return found
+            }) ?? false
+            guard !Task.isCancelled, let self, self.tasks[key.storeID]?.key == key else { return }
+            self.tasks[key.storeID] = nil
+            let previous = self.entries[key.storeID]?.value
+            self.store(eligible, for: key)
+            if previous != eligible {
+                self.revision &+= 1
+            }
+        }
+        tasks[key.storeID] = (key, task)
+    }
+
+    func waitForPendingCheck(for storeID: ObjectIdentifier) async {
+        await tasks[storeID]?.task.value
     }
 }
 
 extension TVStore {
-    /// Preserves the exact `canIncludeInMedley` eligibility rule for Home's
-    /// full-library Medley button without materializing all song IDs on render.
-    var canPlayLibraryMedley: Bool {
-        let contentRevision = libraryContentRevision
-        let catalogSongsRevision = library.catalogHost?.revisions.songs ?? 0
-        let songReplacementToken = library.songReplacementToken
+    private func libraryMedleyEligibilityContext() -> (key: TVLibraryMedleyEligibilityState.Key, eligibleSources: Set<String>)? {
         var eligibleSourceIDs: Set<String> = []
         for source in sourcesStore.allSources {
             if source.isEnabled, !source.isDeleted,
@@ -169,43 +215,50 @@ extension TVStore {
                 eligibleSourceIDs.insert(source.id)
             }
         }
-        guard !eligibleSourceIDs.isEmpty, musicSongCount > 0 else { return false }
-
-        let cacheKey = TVLibraryMedleyEligibilityCache.Key(
+        guard !eligibleSourceIDs.isEmpty, musicSongCount > 0 else { return nil }
+        let key = TVLibraryMedleyEligibilityState.Key(
             storeID: ObjectIdentifier(self),
-            contentRevision: contentRevision,
-            catalogSongsRevision: catalogSongsRevision,
-            songReplacementToken: songReplacementToken,
-            nonMusicCount: library.nonMusicSongIDs.count,
+            contentRevision: libraryContentRevision,
+            catalogSongsRevision: library.catalogHost?.revisions.songs ?? 0,
+            songReplacementToken: library.songReplacementToken,
+            spokenWordRevision: library.spokenWordClassificationRevision,
+            ambientRevision: library.ambientContentRevision,
             eligibleSources: eligibleSourceIDs.sorted()
         )
-        if let cached = TVLibraryMedleyEligibilityCache.lookup(cacheKey) {
+        return (key, eligibleSourceIDs)
+    }
+
+    /// Preserves the exact `canIncludeInMedley` eligibility rule for Home's
+    /// full-library Medley button without scanning the catalog synchronously on `@MainActor`.
+    var canPlayLibraryMedley: Bool {
+        _ = TVLibraryMedleyEligibilityState.shared.revision
+        guard let context = libraryMedleyEligibilityContext() else { return false }
+        let state = TVLibraryMedleyEligibilityState.shared
+        if let cached = state.lookup(context.key) {
             return cached
         }
-
-        let eligible: Bool
-        if let catalog = caughtUpCatalog {
-            var found = false
-            try? catalog.forEachSong(.visibleMusic) { _, song in
-                if !song.isCueTrack, song.mvPath == nil, !song.isStandaloneMusicVideo,
-                   eligibleSourceIDs.contains(song.sourceID),
-                   !self.library.nonMusicSongIDs.contains(song.id) {
-                    found = true
-                    return false
-                }
-                return true
-            }
-            eligible = found
-        } else {
-            eligible = library.catalogScopedSongs(.visibleMusic).contains { song in
-                !song.isCueTrack && song.mvPath == nil && !song.isStandaloneMusicVideo
-                    && eligibleSourceIDs.contains(song.sourceID)
-                    && !library.nonMusicSongIDs.contains(song.id)
-            }
+        if let host = library.catalogHost, host.revisions.isReadable {
+            state.scheduleCatalogCheck(
+                for: context.key,
+                reader: host.reader,
+                eligibleSourceIDs: context.eligibleSources,
+                nonMusicSongIDs: library.nonMusicSongIDs
+            )
+            return state.lastKnownValue(for: context.key.storeID)
         }
-
-        TVLibraryMedleyEligibilityCache.store(eligible, for: cacheKey)
+        let eligible = library.catalogScopedSongs(.visibleMusic).contains { song in
+            !song.isCueTrack && song.mvPath == nil && !song.isStandaloneMusicVideo
+                && context.eligibleSources.contains(song.sourceID)
+                && !library.nonMusicSongIDs.contains(song.id)
+        }
+        state.store(eligible, for: context.key)
         return eligible
+    }
+
+    func refreshLibraryMedleyEligibility() async -> Bool {
+        _ = canPlayLibraryMedley
+        await TVLibraryMedleyEligibilityState.shared.waitForPendingCheck(for: ObjectIdentifier(self))
+        return canPlayLibraryMedley
     }
 }
 #endif
