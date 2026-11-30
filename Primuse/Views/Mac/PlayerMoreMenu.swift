@@ -14,15 +14,6 @@ enum PlayerMoreMenuSurface: Equatable {
     }
 }
 
-/// 单浮层内的子页面路由,避免多层 Popover 套娃。
-enum PlayerMoreMenuSubpage: Equatable {
-    case root
-    case playbackOrder
-    case lyricsDisplay
-    case audioEffects
-    case editing
-}
-
 enum PlayerMoreMenuPolicy {
     static func repeatTitleKey(for mode: RepeatMode) -> String {
         switch mode {
@@ -105,7 +96,6 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
 
     init(
         surface: PlayerMoreMenuSurface = .playerBar,
-        initialSubpage: PlayerMoreMenuSubpage = .root,
         maxPopoverHeightOverride: CGFloat? = nil,
         rendersInlineForTesting: Bool = false,
         @ViewBuilder label: @escaping () -> MenuLabel
@@ -114,7 +104,6 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         self.maxPopoverHeightOverride = maxPopoverHeightOverride
         self.rendersInlineForTesting = rendersInlineForTesting
         self.label = label
-        self._subpage = State(initialValue: initialSubpage)
     }
 
     @Environment(AudioPlayerService.self) private var player
@@ -126,14 +115,6 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     @Environment(SourcesStore.self) private var sourcesStore
     /// 迷你播放器在独立窗口里,环境里不一定有它;没有时菜单不给「智能翻译」。
     @Environment(MusicIntelligenceService.self) private var intelligence: MusicIntelligenceService?
-
-    @AppStorage("lyricsFontScale") private var lyricsFontScale: Double = 1.0
-    @AppStorage(CloudKVSKey.lyricsTranslationFontScale) private var lyricsTranslationFontScale: Double = 0
-    /// 歌词字体(#332),和设置里同一个键。
-    @AppStorage(ImmersiveLyricsMotionSettings.storageKey)
-    private var lyricsMotionEnabled = ImmersiveLyricsMotionSettings.defaultValue
-    @AppStorage(FullscreenPlayerEffect.storageKey)
-    private var fullscreenEffectRawValue = FullscreenPlayerEffect.defaultValue.rawValue
 
     /// 「加入歌单」:搜索里点播的 Apple Music 歌要先加进资料库、同步进曲库,拿到那一行再弹歌单。
     @State private var libraryActions = NowPlayingLibraryActions()
@@ -147,8 +128,6 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     @State private var lyricsEditorTargetSong: Song?
     /// 「生成文稿」(#314):打开给哪一集的面板;这一集现在有没有文稿(读缓存得出)。
     @State private var transcriptGenerationSong: Song?
-    @State private var currentHasTranscript: Bool?
-    @State private var showSimilarSongs = false
     @State private var commentServerStore = CommentAPIServerStore.shared
     @State private var showComments = false
     @State private var showSleepTimer = false
@@ -161,9 +140,8 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     @State private var deleteErrorMessage: String?
     @State private var scrapeAlertMessage: String?
     @State private var pendingMedleySongs: [Song]? // crash-pattern: allow library-array-property bounded medley confirmation queue songs
-    @State private var isScrapingCurrentSong = false
     @State private var sourceLyricsReloadAlertMessage: String?
-    @State private var sourceLyricsReloadingSongID: String?
+    @State private var transientState = PlayerMoreMenuTransientState()
     /// 「重新读取服务器文字稿」碰上用户自己编辑、导入的那份时问一句;「导入文字稿」给哪本书(#461)。
     @State private var serverTranscriptReplaceSong: Song?
     @State private var transcriptImportRequest: SpokenTranscriptImportRequest?
@@ -172,17 +150,8 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     /// 它的 hit test 只覆盖可见图标,玻璃圆环空白区会穿透到下层(歌词)。
     /// Button 是真 Button,整个 frame 都是 hit-testable。
     @State private var menuShown = false
-    @State private var subpage: PlayerMoreMenuSubpage
-    @State private var fontPickerShown = false
-    @State private var lyricsFontPickerShown = false
-    /// 「导出歌词 / 文字稿」选格式的那一层,和点了之后要导出的那一份(#362)。
-    @State private var textExportPickerShown = false
+    @State private var submenuCoordinator = MacCascadingMenuCoordinator()
     @State private var lyricsExportRequest: LyricsExportRequest?
-    @State private var equalizerPickerShown = false
-    @State private var playbackRatePickerShown = false
-    @State private var pitchPickerShown = false
-    /// 「伴唱」(#377)的第二层。
-    @State private var singAlongPanelShown = false
     /// 播客单集的详情(「转到这本书」对单集是空页, 换成这一页)。
     @State private var podcastSheet: PodcastPlayerSheetTarget?
 
@@ -218,13 +187,12 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         }
         .onChange(of: menuShown) { _, shown in
             if !shown {
-                closeChildPopovers()
-                subpage = .root
+                submenuCoordinator.closeAll()
             }
         }
-        // 开着菜单时换成有声内容(或反过来)回到第一层:播放顺序那一页只给音乐,各页标题也跟着换。
+        // 开着菜单时换成有声内容(或反过来)收起已展开的子菜单:播放顺序等子菜单只给音乐。
         .onChange(of: isSpokenWord) { _, _ in
-            openSubpage(.root)
+            submenuCoordinator.closeAll()
         }
         .sheet(item: $libraryActions.playlistSong) { song in
             AddToPlaylistSheet(song: song)
@@ -283,7 +251,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         .modifier(PlayerMoreMenuTranscriptGeneration(
             songID: player.currentSong?.id,
             transcriptGenerationSong: $transcriptGenerationSong,
-            currentHasTranscript: $currentHasTranscript,
+            transientState: transientState,
             lyricsExportRequest: $lyricsExportRequest
         ))
         .sheet(item: $lyricsEditorTargetSong) { song in
@@ -333,20 +301,9 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         }
     }
 
-    private func closeChildPopovers() {
-        fontPickerShown = false
-        lyricsFontPickerShown = false
-        textExportPickerShown = false
-        equalizerPickerShown = false
-        playbackRatePickerShown = false
-        pitchPickerShown = false
-        singAlongPanelShown = false
-        showSimilarSongs = false
-    }
-
-    private func openSubpage(_ target: PlayerMoreMenuSubpage) {
-        closeChildPopovers()
-        subpage = target
+    private func dismissEntireMenu() {
+        submenuCoordinator.closeAll()
+        menuShown = false
     }
 
     private var maximumPopoverHeight: CGFloat {
@@ -373,7 +330,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         if generator.records[song.id] != nil {
             return String(localized: "transcript_generation_regenerate")
         }
-        return currentHasTranscript == false ? String(localized: "transcript_generation_action") : nil
+        return transientState.currentHasTranscript == false ? String(localized: "transcript_generation_action") : nil
     }
 
     /// 「导入文字稿」:资料库里的有声书(本机下载的播客节目也算);订阅里的播客单集不在资料库里(#461)。
@@ -384,7 +341,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
 
     /// 这一首有歌词(有声内容是文字稿)时才能导出成文件(#362)。
     private var canExportText: Bool {
-        player.currentSong != nil && !player.isLiveRadio && currentHasTranscript == true
+        player.currentSong != nil && !player.isLiveRadio && transientState.currentHasTranscript == true
     }
 
     private var hasEditingItems: Bool {
@@ -402,19 +359,15 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     }
 
     private var textExportRow: some View {
-        flyoutRow(
+        submenuRow(
+            id: "textExport",
             symbol: "doc.text",
             title: isSpokenWord ? "transcript_export_menu" : "lyrics_export_menu"
         ) {
-            closeChildPopovers()
-            textExportPickerShown = true
-        }
-        .popover(isPresented: $textExportPickerShown, arrowEdge: .leading) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(LyricsExportFormat.allCases) { format in
                     Button {
-                        textExportPickerShown = false
-                        menuShown = false
+                        dismissEntireMenu()
                         guard let song = player.currentSong else { return }
                         lyricsExportRequest = LyricsExportRequest(
                             song: song,
@@ -483,23 +436,17 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     private var popoverMenuContent: some View {
         PlayerMoreMenuBoundedScroll(maxHeight: maximumPopoverHeight) {
             VStack(alignment: .leading, spacing: 0) {
-                switch subpage {
-                case .root:
-                    rootMenuRows
-                case .playbackOrder:
-                    playbackOrderSubpage
-                case .lyricsDisplay:
-                    lyricsDisplaySubpage
-                case .audioEffects:
-                    audioEffectsSubpage
-                case .editing:
-                    editingSubpage
-                }
+                rootMenuRows
             }
             .padding(.vertical, 6)
             .frame(width: 260)
         }
         .frame(width: 260)
+        .environment(\.macCascadingMenuCoordinator, submenuCoordinator)
+        .environment(\.macCascadingMenuLevel, 0)
+        .background(MacCascadingMenuRootReader(coordinator: submenuCoordinator) {
+            menuShown = false
+        })
         // 迷你播放器是深色面板, 系统 popover 的半透材质叠在它上面会把菜单染得发灰/
         // 发白、文字对比度很低。铺一层 flat 不透明 bg (不画圆角描边 —— 系统 chrome
         // 已经裁圆角带边框, 自己再画会变双框)。
@@ -590,6 +537,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .macCascadingSubmenuDismissOnHover()
             }
         } else {
             menuRow(
@@ -621,22 +569,16 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
                     }
                 }
             }
-            // 相似歌曲 —— 飞出二级浮层 (和字号子菜单一致),点外部自动消失,
-            // 不是之前那个没关闭按钮的固定 sheet。整行 hit-testable。
-            flyoutRow(
+            // 相似歌曲 —— 悬停侧边展开二级浮层,点外部自动消失。
+            submenuRow(
+                id: "similarSongs",
                 symbol: "sparkles",
                 title: "similar_songs",
                 disabled: player.currentSong == nil
             ) {
-                guard player.currentSong != nil else { return }
-                closeChildPopovers()
-                showSimilarSongs = true
-            }
-            .popover(isPresented: $showSimilarSongs, arrowEdge: .leading) {
                 if let song = player.currentSong {
                     MacSimilarSongsPopover(seed: song) {
-                        showSimilarSongs = false
-                        menuShown = false
+                        dismissEntireMenu()
                     }
                     .focusEffectDisabled()
                 }
@@ -691,12 +633,14 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     private var rootPlaybackAndSessionSection: some View {
         // 有声内容按书的顺序听, 随机与列表循环只会打乱章节；有声书单独支持单章循环。
         if !isSpokenWord {
-            subpageRow(
+            submenuRow(
+                id: "playbackOrder",
                 symbol: playbackOrderSymbol,
                 title: "player_menu_playback_order",
-                value: playbackOrderSummary,
-                target: .playbackOrder
-            )
+                value: playbackOrderSummary
+            ) {
+                submenuContainer { playbackOrderSubmenu }
+            }
         } else if player.currentItemIsAudiobook {
             checkRow(title: "spoken_word_repeat_chapter",
                      symbol: "repeat.1",
@@ -738,25 +682,31 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
 
     @ViewBuilder
     private var rootSubpagesSection: some View {
-        subpageRow(
+        submenuRow(
+            id: "lyricsDisplay",
             symbol: "textformat.size",
             title: isSpokenWord ? "player_menu_transcript_display" : "player_menu_lyrics_display",
-            value: lyricsDisplaySummary,
-            target: .lyricsDisplay
-        )
-        subpageRow(
+            value: lyricsDisplaySummary
+        ) {
+            submenuContainer { lyricsDisplaySubmenu }
+        }
+        submenuRow(
+            id: "audioEffects",
             symbol: "slider.vertical.3",
             title: offersSingAlongRow ? "player_menu_audio_and_sing_along" : "audio_effects",
-            value: audioEffectsSummary,
-            target: .audioEffects
-        )
+            value: audioEffectsSummary
+        ) {
+            submenuContainer { audioEffectsSubmenu }
+        }
         if hasEditingItems {
-            subpageRow(
+            submenuRow(
+                id: "editing",
                 symbol: "square.and.pencil",
                 title: isSpokenWord ? "player_menu_transcript_and_edit" : "player_menu_edit_and_clips",
-                value: editingSummary,
-                target: .editing
-            )
+                value: editingSummary
+            ) {
+                submenuContainer { editingSubmenu }
+            }
         }
     }
 
@@ -789,12 +739,21 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         }
     }
 
-    // MARK: - Subpages
+    // MARK: - Cascading Submenus
+
+    private func submenuContainer<Content: View>(@ViewBuilder content: @escaping () -> Content) -> some View {
+        PlayerMoreMenuBoundedScroll(maxHeight: maximumPopoverHeight) {
+            VStack(alignment: .leading, spacing: 0) {
+                content()
+            }
+            .padding(.vertical, 6)
+            .frame(width: 250)
+        }
+        .frame(width: 250)
+    }
 
     @ViewBuilder
-    private var playbackOrderSubpage: some View {
-        subpageHeader(title: "player_menu_playback_order")
-        divider()
+    private var playbackOrderSubmenu: some View {
         toggleRow(title: "shuffle", symbol: "shuffle",
                   isOn: Binding(get: { player.shuffleEnabled },
                                 set: { player.shuffleEnabled = $0 }))
@@ -848,23 +807,15 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     }
 
     @ViewBuilder
-    private var lyricsDisplaySubpage: some View {
-        subpageHeader(title: isSpokenWord ? "player_menu_transcript_display" : "player_menu_lyrics_display")
-        divider()
-        // 字号子菜单 —— 用 popover 打开第二层。
-        flyoutRow(symbol: "textformat.size", title: "lyrics_font_size") {
-            closeChildPopovers()
-            fontPickerShown = true
-        }
-        .popover(isPresented: $fontPickerShown, arrowEdge: .leading) {
-            fontPickerPopover
+    private var lyricsDisplaySubmenu: some View {
+        // 字号三级菜单 —— 悬停侧边展开。
+        submenuRow(id: "fontSize", symbol: "textformat.size", title: "lyrics_font_size") {
+            PlayerMoreMenuFontSizePanel {
+                submenuCoordinator.closeSubmenus(from: 1)
+            }
         }
         // 歌词字体:每一种用它自己写个样字,要下载的选了就开始下。
-        flyoutRow(symbol: "textformat", title: "transcript_font") {
-            closeChildPopovers()
-            lyricsFontPickerShown = true
-        }
-        .popover(isPresented: $lyricsFontPickerShown, arrowEdge: .leading) {
+        submenuRow(id: "lyricsFont", symbol: "textformat", title: "transcript_font") {
             lyricsFontPickerPopover
         }
         // 有文稿的有声内容:这一集 / 这本书的文稿往前、往后挪(#320)。
@@ -875,6 +826,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
                 .foregroundStyle(PMColor.text)
                 .padding(.leading, 12)
                 .padding(.trailing, 2)
+                .macCascadingSubmenuDismissOnHover()
         }
         // 歌词翻译:关闭 / 系统翻译 / 智能翻译直接在这里选,和 iPhone 播放页菜单一致。
         if !isSpokenWord {
@@ -903,15 +855,13 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
             }
             .help(Text("lyrics_bundled_translation_shown_footer"))
             divider()
-            lyricsMotionRow
+            PlayerMoreMenuLyricsMotionRow()
         }
     }
 
     @ViewBuilder
-    private var audioEffectsSubpage: some View {
-        subpageHeader(title: offersSingAlongRow ? "player_menu_audio_and_sing_along" : "audio_effects")
-        divider()
-        // 伴唱 Apple Music 时也给:画灰、写原因,点开说明为什么只能放原唱。
+    private var audioEffectsSubmenu: some View {
+        // 伴唱 Apple Music 时也给:画灰、写原因,悬停说明为什么只能放原唱。
         if offersSingAlongRow {
             singAlongRow
         }
@@ -934,9 +884,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     }
 
     @ViewBuilder
-    private var editingSubpage: some View {
-        subpageHeader(title: isSpokenWord ? "player_menu_transcript_and_edit" : "player_menu_edit_and_clips")
-        divider()
+    private var editingSubmenu: some View {
         if let rangeSong = playbackRangeSong {
             // 播放时间段:设过时这一行就是开关(行尾写着时间段,开着打勾),
             // 下面一行编辑;没设过时只有「设置播放时间段…」。
@@ -983,7 +931,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         // 在线刮削查的是音乐资料库, 拿有声内容的章节名去搜只会配错。
         if !isSpokenWord {
             menuRow(title: "scrape_song", symbol: "wand.and.stars",
-                    disabled: player.currentSong == nil || isScrapingCurrentSong) {
+                    disabled: player.currentSong == nil || transientState.isScrapingCurrentSong) {
                 requestScrapeOptions()
             }
         }
@@ -1058,59 +1006,27 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         return SongPlaybackRangePolicy.rangeLabel(range)
     }
 
-    private func subpageHeader(title: LocalizedStringKey) -> some View {
-        Button { openSubpage(.root) } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "chevron.left")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(PMColor.textMuted)
-                Text(title)
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(PMColor.text)
-                Spacer()
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .pmRowBackground(cornerRadius: 6)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text("back"))
-        // 读屏先读到这一行:「返回」之外还要说清楚现在在哪一页。
-        .accessibilityValue(Text(title))
-    }
-
     private func sectionCaption(_ title: LocalizedStringKey) -> some View {
         Text(title)
             .font(.caption)
             .foregroundStyle(PMColor.textMuted)
             .padding(.horizontal, 12)
             .padding(.vertical, 4)
+            .macCascadingSubmenuDismissOnHover()
     }
 
-    private func subpageRow(
-        symbol: String,
-        title: LocalizedStringKey,
-        value: String,
-        target: PlayerMoreMenuSubpage
-    ) -> some View {
-        flyoutRow(symbol: symbol, title: title, value: value) {
-            openSubpage(target)
-        }
-    }
-
-    /// 打开第二层(或子页)的行,与均衡器那一行同一画法。用不了时画灰、第二行写原因,不显示当前值,
-    /// 仍然能点开看说明。
-    private func flyoutRow(
+    /// 悬停即在侧边展开下一级菜单的行。用不了时画灰、第二行写原因,不显示当前值,悬停仍可展开看说明。
+    private func submenuRow<Submenu: View>(
+        id: String,
         symbol: String,
         title: LocalizedStringKey,
         value: String = "",
         unavailableReason: String? = nil,
         disabled: Bool = false,
-        action: @escaping () -> Void
+        @ViewBuilder submenu: @escaping () -> Submenu
     ) -> some View {
         let isUnavailable = unavailableReason != nil
-        return Button(action: action) {
+        return MacCascadingSubmenuTrigger(id: id, disabled: disabled) { isSubmenuOpen in
             HStack(spacing: 10) {
                 Image(systemName: symbol)
                     .frame(width: 18)
@@ -1138,15 +1054,15 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
                 }
                 Image(systemName: "chevron.right")
                     .font(.caption2)
-                    .foregroundStyle(PMColor.textFaint)
+                    .foregroundStyle(isSubmenuOpen ? PMColor.textMuted : PMColor.textFaint)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .pmRowBackground(cornerRadius: 6)
+            .pmRowBackground(selected: isSubmenuOpen, cornerRadius: 6)
             .contentShape(Rectangle())
+        } submenu: {
+            submenu()
         }
-        .buttonStyle(.plain)
-        .disabled(disabled)
         .accessibilityLabel(Text(title))
         .accessibilityValue(Text(verbatim: unavailableReason ?? value))
     }
@@ -1187,7 +1103,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
                          role: ButtonRole? = nil, disabled: Bool = false,
                          action: @escaping () -> Void) -> some View {
         Button(role: role) {
-            menuShown = false
+            dismissEntireMenu()
             action()
         } label: {
             HStack(spacing: 10) {
@@ -1206,13 +1122,14 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         }
         .buttonStyle(.plain)
         .disabled(disabled)
+        .macCascadingSubmenuDismissOnHover()
     }
 
     private func menuRow(titleText: String, symbol: String,
                          role: ButtonRole? = nil, disabled: Bool = false,
                          action: @escaping () -> Void) -> some View {
         Button(role: role) {
-            menuShown = false
+            dismissEntireMenu()
             action()
         } label: {
             HStack(spacing: 10) {
@@ -1232,45 +1149,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         }
         .buttonStyle(.plain)
         .disabled(disabled)
-    }
-
-    /// 开关项:和其它行同一套图标、字号、行高,开着时行尾打勾 —— Mac 菜单表示开关
-    /// 状态的方式,与字号子菜单的勾同一画法。不用 `.switch` 开关:它的尺寸不跟行走,
-    /// 放在这列里会顶出面板右缘。图标固定不换,勾只占位不增删,行宽不跳。
-    /// 原生全屏是播放页本身，不用「歌词动效」。选着原生时整行画灰、第二行写明，
-    /// 但仍然能拨 —— 换成别的全屏效果就按这里的设置来。
-    private var lyricsMotionRow: some View {
-        let isNative = (FullscreenPlayerEffect(rawValue: fullscreenEffectRawValue) ?? .defaultValue).isNative
-        return Button { lyricsMotionEnabled.toggle() } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "text.line.first.and.arrowtriangle.forward")
-                    .frame(width: 18)
-                    .foregroundStyle(isNative ? PMColor.textFaint : PMColor.textMuted)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("immersive_lyrics_motion_title")
-                        .font(.callout)
-                        .foregroundStyle(isNative ? PMColor.textMuted : PMColor.text)
-                    if isNative {
-                        Text("immersive_lyrics_motion_native_note")
-                            .font(.caption2)
-                            .foregroundStyle(PMColor.textFaint)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                Spacer()
-                Image(systemName: "checkmark")
-                    .font(.caption)
-                    .foregroundStyle(PMColor.brand)
-                    .opacity(lyricsMotionEnabled ? 1 : 0)
-            }
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .pmRowBackground(cornerRadius: 6)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(Text("immersive_lyrics_motion_subtitle"))
-        .accessibilityAddTraits(lyricsMotionEnabled ? [.isToggle, .isSelected] : .isToggle)
+        .macCascadingSubmenuDismissOnHover()
     }
 
     private func toggleRow(title: LocalizedStringKey, symbol: String,
@@ -1305,6 +1184,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .macCascadingSubmenuDismissOnHover()
         .accessibilityAddTraits(isChecked ? [.isToggle, .isSelected] : .isToggle)
     }
 
@@ -1325,6 +1205,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .macCascadingSubmenuDismissOnHover()
         .accessibilityAddTraits(isChecked ? [.isToggle, .isSelected] : .isToggle)
     }
 
@@ -1371,6 +1252,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .macCascadingSubmenuDismissOnHover()
         .accessibilityLabel(Text("playback_range_title"))
         .accessibilityValue(Text(verbatim: SongPlaybackRangePolicy.rangeLabel(range)))
         .accessibilityAddTraits(range.isEnabled ? [.isToggle, .isSelected] : .isToggle)
@@ -1384,80 +1266,67 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
             .padding(.horizontal, 8)
     }
 
-    /// 均衡器 —— 和字号一样用 popover 打开第二层,行尾带着当前值。高保真直通的图里
-    /// 没有均衡器:整行画成灰的、第二行写明原因,但仍然能点,第二层先说明原因。
+    /// 均衡器 —— 悬停侧边展开预设面板,行尾带着当前值。高保真直通下整行画灰、写明原因,悬停仍可查看说明。
     private var equalizerRow: some View {
         let isBypassed = player.outputMode(for: player.currentSong) == .highFidelity
-        return flyoutRow(
+        return submenuRow(
+            id: "equalizer",
             symbol: "slider.vertical.3",
             title: "equalizer",
             value: player.equalizerService.menuSelectionTitle,
             unavailableReason: isBypassed ? String(localized: "eq_menu_high_fidelity_unavailable") : nil
         ) {
-            closeChildPopovers()
-            equalizerPickerShown = true
-        }
-        .popover(isPresented: $equalizerPickerShown, arrowEdge: .leading) {
             MacEqualizerMenuPanel(
                 player: player,
-                onPicked: { equalizerPickerShown = false },
+                onPicked: { submenuCoordinator.closeSubmenus(from: 1) },
                 onAdjust: {
-                    equalizerPickerShown = false
-                    menuShown = false
+                    dismissEntireMenu()
                     SettingsWindowController.shared.show(tab: .equalizer)
                 }
             )
         }
     }
 
-    /// 播放速度 —— 和均衡器一样用 popover 打开第二层,行尾带着当前值。高保真直通下音乐
-    /// 不能变速:整行画灰、第二行写原因,仍然能点,第二层先说明原因并能一键切到音效输出。
+    /// 播放速度 —— 悬停侧边展开速度面板,行尾带着当前值。高保真直通下画灰、写明原因,悬停可一键切到音效输出。
     private var playbackRateRow: some View {
         let isUnavailable = !MacPlaybackRatePanel.canChangeRate(player)
-        return flyoutRow(
+        return submenuRow(
+            id: "playbackRate",
             symbol: "speedometer",
             title: "playback_rate",
             value: MacPlaybackRatePanel.valueLabel(MacPlaybackRatePanel.currentRate(player)),
             unavailableReason: isUnavailable ? String(localized: "eq_menu_high_fidelity_unavailable") : nil
         ) {
-            closeChildPopovers()
-            playbackRatePickerShown = true
-        }
-        .popover(isPresented: $playbackRatePickerShown, arrowEdge: .leading) {
-            MacPlaybackRatePanel(player: player) { playbackRatePickerShown = false }
+            MacPlaybackRatePanel(player: player) {
+                submenuCoordinator.closeSubmenus(from: 1)
+            }
         }
     }
 
-    /// 伴唱:行尾是原唱留多少或在准备什么;放不了时画灰、第二行写原因,仍能点开看说明。
+    /// 伴唱:行尾是原唱留多少或在准备什么;放不了时画灰、第二行写原因,悬停仍可查看说明。
     private var singAlongRow: some View {
         let singAlong = KaraokeSingAlong.shared
-        return flyoutRow(
+        return submenuRow(
+            id: "singAlong",
             symbol: KaraokeSingAlongText.symbol,
             title: "sing_along_title",
             value: KaraokeSingAlongText.summary(singAlong.phase, level: singAlong.level, showsProgress: true),
             unavailableReason: KaraokeSingAlongText.unavailableReason(singAlong.phase)
         ) {
-            closeChildPopovers()
-            singAlongPanelShown = true
-        }
-        .popover(isPresented: $singAlongPanelShown, arrowEdge: .leading) {
             MacSingAlongPanel(player: player)
         }
     }
 
-    /// 升降调:第二层是 降调 / 当前调 / 升调 三个键,点了不收起,能连着调。
+    /// 升降调:下一级是 降调 / 当前调 / 升调 三个键,点了不收起,能连着调。
     private var pitchRow: some View {
         let availability = MacPlaybackPitchPanel.availability(player)
-        return flyoutRow(
+        return submenuRow(
+            id: "pitch",
             symbol: PlaybackPitchText.symbol,
             title: "karaoke_key",
             value: PlaybackPitchText.valueLabel(player.playbackSettings.pitchSemitones),
             unavailableReason: PlaybackPitchText.shortReason(availability)
         ) {
-            closeChildPopovers()
-            pitchPickerShown = true
-        }
-        .popover(isPresented: $pitchPickerShown, arrowEdge: .leading) {
             MacPlaybackPitchPanel(player: player)
         }
     }
@@ -1503,30 +1372,6 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         }
     }
 
-    private var fontPickerPopover: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            fontPickerRow("lyrics_font_small", value: 0.85)
-            fontPickerRow("lyrics_font_medium", value: 1.0)
-            fontPickerRow("lyrics_font_large", value: 1.2)
-            fontPickerRow("lyrics_font_xlarge", value: 1.5)
-            // 译文(和注音)行单独的字号(#320)。
-            divider()
-            Text("lyrics_translation_font_size")
-                .font(.caption)
-                .foregroundStyle(PMColor.textMuted)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 4)
-            fontPickerRow("lyrics_translation_font_follow", value: 0, translation: true)
-            fontPickerRow("lyrics_font_small", value: 0.85, translation: true)
-            fontPickerRow("lyrics_font_medium", value: 1.0, translation: true)
-            fontPickerRow("lyrics_font_large", value: 1.2, translation: true)
-            fontPickerRow("lyrics_font_xlarge", value: 1.5, translation: true)
-        }
-        .padding(.vertical, 6)
-        .frame(width: 180)
-        .focusEffectDisabled()
-    }
-
     private var lyricsFontPickerPopover: some View {
         // 字体块按宽度折行,一排四块。
         ScrollView {
@@ -1535,37 +1380,6 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         }
         .frame(width: 460, height: 520)
         .focusEffectDisabled()
-    }
-
-    private func fontPickerRow(_ title: LocalizedStringKey, value: Double, translation: Bool = false) -> some View {
-        let current = translation ? lyricsTranslationFontScale : lyricsFontScale
-        return Button {
-            // 播放页没打开时(底栏、迷你播放器的「更多」)没有别处替它推上 iCloud。
-            if translation {
-                lyricsTranslationFontScale = value
-                CloudKVSSync.shared.markChanged(key: CloudKVSKey.lyricsTranslationFontScale)
-            } else {
-                lyricsFontScale = value
-                CloudKVSSync.shared.markChanged(key: CloudKVSKey.lyricsFontScale)
-            }
-            fontPickerShown = false
-        } label: {
-            HStack {
-                Text(title)
-                    .font(.callout)
-                    .foregroundStyle(PMColor.text)
-                Spacer()
-                if abs(current - value) < 0.001 {
-                    Image(systemName: "checkmark")
-                        .font(.caption)
-                        .foregroundStyle(PMColor.brand)
-                }
-            }
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .pmRowBackground(cornerRadius: 6)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     private func requestScrapeOptions() {
@@ -1584,14 +1398,14 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     }
 
     private var isReloadingLyricsFromSource: Bool {
-        sourceLyricsReloadingSongID == player.currentSong?.id
+        transientState.sourceLyricsReloadingSongID == player.currentSong?.id
     }
 
     /// 有声内容的「重新读取服务器文字稿」(#461):没登记的请服务端扫描,用户自己的那份问过再换。
     private func reloadServerTranscript(song: Song, replacingUserTranscript: Bool) {
-        guard sourceLyricsReloadingSongID != song.id else { return }
+        guard transientState.sourceLyricsReloadingSongID != song.id else { return }
         let sourceType = sourcesStore.source(id: song.sourceID)?.type
-        sourceLyricsReloadingSongID = song.id
+        transientState.sourceLyricsReloadingSongID = song.id
         Task { @MainActor in
             let outcome = await ServerTranscriptReload.run(
                 for: song,
@@ -1600,8 +1414,8 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
                 cachedDocument: nil,
                 replacingUserTranscript: replacingUserTranscript
             )
-            if sourceLyricsReloadingSongID == song.id {
-                sourceLyricsReloadingSongID = nil
+            if transientState.sourceLyricsReloadingSongID == song.id {
+                transientState.sourceLyricsReloadingSongID = nil
             }
             guard LyricsAuthoritativeSourcePolicy.shouldApply(
                 responseForSongID: song.id,
@@ -1630,7 +1444,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
             return
         }
 
-        sourceLyricsReloadingSongID = song.id
+        transientState.sourceLyricsReloadingSongID = song.id
         Task { @MainActor in
             let result = await LyricsLoader.refreshFromSource(
                 for: song,
@@ -1638,8 +1452,8 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
                 sourceManager: sourceManager,
                 trigger: .explicit
             )
-            if sourceLyricsReloadingSongID == song.id {
-                sourceLyricsReloadingSongID = nil
+            if transientState.sourceLyricsReloadingSongID == song.id {
+                transientState.sourceLyricsReloadingSongID = nil
             }
             guard LyricsAuthoritativeSourcePolicy.shouldApply(
                 responseForSongID: song.id,
@@ -2438,7 +2252,7 @@ struct MacSimilarSongsPopover: View {
 private struct PlayerMoreMenuTranscriptGeneration: ViewModifier {
     let songID: String?
     @Binding var transcriptGenerationSong: Song?
-    @Binding var currentHasTranscript: Bool?
+    let transientState: PlayerMoreMenuTransientState
     /// 「导出歌词 / 文字稿」(#362)。
     @Binding var lyricsExportRequest: LyricsExportRequest?
 
@@ -2458,11 +2272,11 @@ private struct PlayerMoreMenuTranscriptGeneration: ViewModifier {
 
     private func refresh(_ songID: String?) async {
         guard let songID else {
-            currentHasTranscript = nil
+            transientState.currentHasTranscript = nil
             return
         }
         let cached = await MetadataAssetStore.shared.cachedLyrics(forSongID: songID)
-        currentHasTranscript = cached?.isEmpty == false
+        transientState.currentHasTranscript = cached?.isEmpty == false
     }
 }
 #endif

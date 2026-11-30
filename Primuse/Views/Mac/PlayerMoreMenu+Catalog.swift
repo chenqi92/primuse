@@ -66,3 +66,782 @@ enum MacSimilarSongsPopoverRows {
         }
     }
 }
+
+#if os(macOS)
+import AppKit
+import SwiftUI
+
+private final class MacCascadingEventMonitors {
+    var localMouseMonitor: Any?
+    var localKeyMonitor: Any?
+    var resignObserver: NSObjectProtocol?
+
+    init() {}
+
+    deinit {
+        if let localMouseMonitor { NSEvent.removeMonitor(localMouseMonitor) }
+        if let localKeyMonitor { NSEvent.removeMonitor(localKeyMonitor) }
+        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+    }
+}
+
+/// 管理 Mac 自定义浮层菜单的级联悬停子菜单(支持一级 → 二级 → 三级)。
+/// 子菜单使用无边框非激活 `NSPanel` 挂载为父菜单窗口的 `childWindow`,
+/// 悬停进入带短暂防抖与斜向移动保护,移到同级普通行或离开菜单区域时自动收起。
+@MainActor
+@Observable
+final class MacCascadingMenuCoordinator {
+    var openIDsByLevel: [Int: String] = [:]
+    @ObservationIgnored private var recordsByLevel: [Int: PanelRecord] = [:]
+    @ObservationIgnored private var pendingTimersByLevel: [Int: DispatchWorkItem] = [:]
+    @ObservationIgnored private weak var rootWindow: NSWindow?
+    @ObservationIgnored private var onDismissRoot: (() -> Void)?
+    @ObservationIgnored private let monitors = MacCascadingEventMonitors()
+    @ObservationIgnored var hoverOpenDelay: TimeInterval = 0.065
+    @ObservationIgnored var hoverSwitchDelay: TimeInterval = 0.13
+    @ObservationIgnored var hoverCloseDelay: TimeInterval = 0.15
+
+    init(onDismissRoot: (() -> Void)? = nil) {
+        self.onDismissRoot = onDismissRoot
+    }
+}
+
+extension MacCascadingMenuCoordinator {
+    enum HorizontalDirection: Equatable {
+        case trailing
+        case leading
+    }
+
+    fileprivate struct PanelRecord {
+        let id: String
+        let panel: MacCascadingSubmenuPanel
+        let direction: HorizontalDirection
+        weak var anchorView: NSView?
+    }
+
+    func isOpen(id: String, at level: Int) -> Bool {
+        openIDsByLevel[level] == id
+    }
+
+    var openLevelCount: Int {
+        recordsByLevel.count
+    }
+
+    func submenuPanel(at level: Int) -> NSPanel? {
+        recordsByLevel[level]?.panel
+    }
+
+    func attachRoot(window: NSWindow?, onDismissRoot: (() -> Void)?) {
+        self.rootWindow = window
+        if let onDismissRoot {
+            self.onDismissRoot = onDismissRoot
+        }
+    }
+
+    func dismissEntireMenu() {
+        closeAll()
+        onDismissRoot?()
+    }
+
+    func closeAll() {
+        for (_, timer) in pendingTimersByLevel {
+            timer.cancel()
+        }
+        pendingTimersByLevel.removeAll()
+        closeSubmenus(from: 0)
+        uninstallMonitors()
+    }
+
+    func closeSubmenus(from startLevel: Int) {
+        for level in pendingTimersByLevel.keys where level >= startLevel {
+            pendingTimersByLevel[level]?.cancel()
+            pendingTimersByLevel.removeValue(forKey: level)
+        }
+        let levels = recordsByLevel.keys.filter { $0 >= startLevel }.sorted(by: >)
+        for level in levels {
+            if let record = recordsByLevel.removeValue(forKey: level) {
+                record.panel.onFittingSizeChange = nil
+                record.panel.parent?.removeChildWindow(record.panel)
+                record.panel.orderOut(nil)
+                record.panel.contentViewController = nil
+            }
+            openIDsByLevel.removeValue(forKey: level)
+        }
+        if recordsByLevel.isEmpty {
+            uninstallMonitors()
+        }
+    }
+
+    func hoverNonSubmenuRow(at level: Int) {
+        cancelTimer(at: level)
+        guard recordsByLevel[level] != nil else { return }
+        scheduleClose(from: level, delay: effectiveCloseDelay(for: level))
+    }
+
+    func scheduleCloseIfOutside(from level: Int) {
+        guard recordsByLevel[level] != nil else { return }
+        scheduleClose(from: level, delay: effectiveCloseDelay(for: level))
+    }
+
+    func scheduleOpenSubmenu<Content: View>(
+        id: String,
+        level: Int,
+        anchorView: NSView?,
+        colorScheme: ColorScheme,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        cancelTimer(at: level)
+        if openIDsByLevel[level] == id, recordsByLevel[level] != nil {
+            closeSubmenus(from: level + 1)
+            return
+        }
+        let hasSiblingOpen = recordsByLevel[level] != nil
+        let delay = hasSiblingOpen ? effectiveCloseDelay(for: level, base: hoverSwitchDelay) : hoverOpenDelay
+        let work = DispatchWorkItem { [weak self, weak anchorView] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.pendingTimersByLevel.removeValue(forKey: level)
+                let mouse = NSEvent.mouseLocation
+                if hasSiblingOpen, self.isMouseInsideOpenPanels(from: level, point: mouse) {
+                    return
+                }
+                if let rect = Self.screenRect(of: anchorView),
+                   !rect.insetBy(dx: -4, dy: -4).contains(mouse) {
+                    return
+                }
+                self.presentSubmenu(
+                    id: id,
+                    level: level,
+                    anchorView: anchorView,
+                    colorScheme: colorScheme,
+                    content: content
+                )
+            }
+        }
+        pendingTimersByLevel[level] = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    func openSubmenuImmediately<Content: View>(
+        id: String,
+        level: Int,
+        anchorView: NSView?,
+        colorScheme: ColorScheme,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        cancelTimer(at: level)
+        presentSubmenu(
+            id: id,
+            level: level,
+            anchorView: anchorView,
+            colorScheme: colorScheme,
+            content: content
+        )
+    }
+
+    private func presentSubmenu<Content: View>(
+        id: String,
+        level: Int,
+        anchorView: NSView?,
+        colorScheme: ColorScheme,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        guard let anchorView,
+              let parentWindow = anchorView.window ?? (level == 0 ? rootWindow : recordsByLevel[level - 1]?.panel),
+              let rowScreenRect = Self.screenRect(of: anchorView) else {
+            return
+        }
+        if level == 0, rootWindow == nil {
+            rootWindow = parentWindow
+        }
+        if openIDsByLevel[level] == id, let existing = recordsByLevel[level] {
+            closeSubmenus(from: level + 1)
+            reposition(record: existing, parentWindow: parentWindow, rowScreenRect: rowScreenRect)
+            return
+        }
+
+        closeSubmenus(from: level)
+
+        let inheritedDirection: HorizontalDirection = level > 0
+            ? (recordsByLevel[level - 1]?.direction ?? .trailing)
+            : .trailing
+
+        let panel = MacCascadingSubmenuPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 240, height: 120),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.level = NSWindow.Level(rawValue: max(parentWindow.level.rawValue + 1, NSWindow.Level.popUpMenu.rawValue))
+        panel.appearance = parentWindow.effectiveAppearance
+
+        let wrapped = MacCascadingSubmenuShell(
+            coordinator: self,
+            level: level + 1,
+            colorScheme: colorScheme,
+            content: content
+        )
+        .applyPrimuseEnvironments()
+
+        let host = MacSizingHostingController(rootView: wrapped)
+        panel.contentViewController = host
+        host.view.layoutSubtreeIfNeeded()
+        let fitting = host.view.fittingSize
+        let visibleFrame = (parentWindow.screen ?? NSScreen.main)?.visibleFrame.insetBy(dx: 8, dy: 8)
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let placement = Self.computePanelFrame(
+            size: fitting,
+            rowScreenRect: rowScreenRect,
+            parentWindowFrame: parentWindow.frame,
+            visibleFrame: visibleFrame,
+            preferredDirection: inheritedDirection
+        )
+        panel.setFrame(placement.frame, display: true)
+
+        let record = PanelRecord(id: id, panel: panel, direction: placement.direction, anchorView: anchorView)
+        recordsByLevel[level] = record
+        openIDsByLevel[level] = id
+
+        panel.onFittingSizeChange = { [weak self, weak panel, weak parentWindow, weak anchorView] newSize in
+            guard let self,
+                  let panel,
+                  let parentWindow,
+                  self.recordsByLevel[level]?.panel === panel else { return }
+            let rowRect = Self.screenRect(of: anchorView) ?? rowScreenRect
+            let screenFrame = (parentWindow.screen ?? NSScreen.main)?.visibleFrame.insetBy(dx: 8, dy: 8)
+                ?? visibleFrame
+            let updated = Self.computePanelFrame(
+                size: newSize,
+                rowScreenRect: rowRect,
+                parentWindowFrame: parentWindow.frame,
+                visibleFrame: screenFrame,
+                preferredDirection: record.direction
+            )
+            if abs(panel.frame.width - updated.frame.width) > 0.5
+                || abs(panel.frame.height - updated.frame.height) > 0.5
+                || abs(panel.frame.origin.x - updated.frame.origin.x) > 0.5
+                || abs(panel.frame.origin.y - updated.frame.origin.y) > 0.5 {
+                panel.setFrame(updated.frame, display: true)
+            }
+        }
+
+        parentWindow.addChildWindow(panel, ordered: .above)
+        panel.orderFront(nil)
+        installMonitorsIfNeeded()
+    }
+
+    private func reposition(record: PanelRecord, parentWindow: NSWindow, rowScreenRect: NSRect) {
+        guard let view = record.panel.contentViewController?.view else { return }
+        view.layoutSubtreeIfNeeded()
+        let visibleFrame = (parentWindow.screen ?? NSScreen.main)?.visibleFrame.insetBy(dx: 8, dy: 8)
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let placement = Self.computePanelFrame(
+            size: view.fittingSize,
+            rowScreenRect: rowScreenRect,
+            parentWindowFrame: parentWindow.frame,
+            visibleFrame: visibleFrame,
+            preferredDirection: record.direction
+        )
+        record.panel.setFrame(placement.frame, display: true)
+    }
+
+    static func computePanelFrame(
+        size: NSSize,
+        rowScreenRect: NSRect,
+        parentWindowFrame: NSRect,
+        visibleFrame: NSRect,
+        preferredDirection: HorizontalDirection = .trailing
+    ) -> (frame: NSRect, direction: HorizontalDirection) {
+        let gap: CGFloat = 4
+        let width = max(140, min(size.width.rounded(.up), visibleFrame.width))
+        let height = max(32, min(size.height.rounded(.up), visibleFrame.height))
+
+        let trailingX = parentWindowFrame.maxX + gap
+        let leadingX = parentWindowFrame.minX - gap - width
+        let fitsTrailing = trailingX + width <= visibleFrame.maxX
+        let fitsLeading = leadingX >= visibleFrame.minX
+
+        let resolvedDirection: HorizontalDirection
+        let rawX: CGFloat
+        switch preferredDirection {
+        case .trailing:
+            if fitsTrailing || !fitsLeading {
+                resolvedDirection = .trailing
+                rawX = trailingX
+            } else {
+                resolvedDirection = .leading
+                rawX = leadingX
+            }
+        case .leading:
+            if fitsLeading || !fitsTrailing {
+                resolvedDirection = .leading
+                rawX = leadingX
+            } else {
+                resolvedDirection = .trailing
+                rawX = trailingX
+            }
+        }
+
+        let x = min(max(rawX, visibleFrame.minX), max(visibleFrame.minX, visibleFrame.maxX - width))
+        let idealTopY = rowScreenRect.maxY + 6
+        let rawY = idealTopY - height
+        let y = min(max(rawY, visibleFrame.minY), max(visibleFrame.minY, visibleFrame.maxY - height))
+        return (NSRect(x: x.rounded(), y: y.rounded(), width: width, height: height), resolvedDirection)
+    }
+
+    private func scheduleClose(from level: Int, delay: TimeInterval) {
+        cancelTimer(at: level)
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.pendingTimersByLevel.removeValue(forKey: level)
+                let mouse = NSEvent.mouseLocation
+                if self.isMouseInsideOpenPanels(from: level, point: mouse) {
+                    return
+                }
+                if let anchor = self.recordsByLevel[level]?.anchorView,
+                   let rect = Self.screenRect(of: anchor),
+                   rect.insetBy(dx: -2, dy: -2).contains(mouse) {
+                    return
+                }
+                self.closeSubmenus(from: level)
+            }
+        }
+        pendingTimersByLevel[level] = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func effectiveCloseDelay(for level: Int, base: TimeInterval? = nil) -> TimeInterval {
+        let baseDelay = base ?? hoverCloseDelay
+        guard let record = recordsByLevel[level] else { return baseDelay }
+        let mouse = NSEvent.mouseLocation
+        let panelFrame = record.panel.frame
+        if mouse.y >= panelFrame.minY - 24 && mouse.y <= panelFrame.maxY + 24 {
+            return max(baseDelay, 0.20)
+        }
+        return baseDelay
+    }
+
+    private func isMouseInsideOpenPanels(from startLevel: Int, point: NSPoint) -> Bool {
+        for (level, record) in recordsByLevel where level >= startLevel {
+            if record.panel.frame.insetBy(dx: -3, dy: -3).contains(point) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func cancelTimer(at level: Int) {
+        pendingTimersByLevel[level]?.cancel()
+        pendingTimersByLevel.removeValue(forKey: level)
+    }
+
+    static func screenRect(of view: NSView?) -> NSRect? {
+        guard let view, let window = view.window else { return nil }
+        let rectInWindow = view.convert(view.bounds, to: nil)
+        return window.convertToScreen(rectInWindow)
+    }
+
+    private func installMonitorsIfNeeded() {
+        if monitors.localMouseMonitor == nil {
+            monitors.localMouseMonitor = NSEvent.addLocalMonitorForEvents(
+                matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+            ) { [weak self] event in
+                let windowNumber = event.windowNumber
+                MainActor.assumeIsolated {
+                    guard let self, !self.recordsByLevel.isEmpty else { return }
+                    let targetWindow = NSApp.window(withWindowNumber: windowNumber)
+                    if !self.belongsToMenuHierarchy(window: targetWindow) {
+                        self.dismissEntireMenu()
+                    }
+                }
+                return event
+            }
+        }
+        if monitors.localKeyMonitor == nil {
+            monitors.localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+                let keyCode = event.keyCode
+                let consumed = MainActor.assumeIsolated { () -> Bool in
+                    guard let self, !self.recordsByLevel.isEmpty, keyCode == 53 else { return false }
+                    if let deepest = self.recordsByLevel.keys.max() {
+                        self.closeSubmenus(from: deepest)
+                        return true
+                    }
+                    return false
+                }
+                return consumed ? nil : event
+            }
+        }
+        if monitors.resignObserver == nil {
+            monitors.resignObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didResignActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.closeAll()
+                }
+            }
+        }
+    }
+
+    private func uninstallMonitors() {
+        if let localMouseMonitor = monitors.localMouseMonitor {
+            NSEvent.removeMonitor(localMouseMonitor)
+            monitors.localMouseMonitor = nil
+        }
+        if let localKeyMonitor = monitors.localKeyMonitor {
+            NSEvent.removeMonitor(localKeyMonitor)
+            monitors.localKeyMonitor = nil
+        }
+        if let resignObserver = monitors.resignObserver {
+            NotificationCenter.default.removeObserver(resignObserver)
+            monitors.resignObserver = nil
+        }
+    }
+
+    private func belongsToMenuHierarchy(window: NSWindow?) -> Bool {
+        guard let window else { return true }
+        if window === rootWindow { return true }
+        for record in recordsByLevel.values where record.panel === window {
+            return true
+        }
+        let className = NSStringFromClass(type(of: window))
+        if className.contains("Menu") || className.contains("Popup") {
+            return true
+        }
+        var parent = window.parent
+        while let current = parent {
+            if current === rootWindow { return true }
+            if recordsByLevel.values.contains(where: { $0.panel === current }) { return true }
+            parent = current.parent
+        }
+        return false
+    }
+}
+
+final class MacCascadingSubmenuPanel: NSPanel {
+    var onFittingSizeChange: ((NSSize) -> Void)?
+
+    override init(
+        contentRect: NSRect,
+        styleMask style: NSWindow.StyleMask,
+        backing backingStoreType: NSWindow.BackingStoreType,
+        defer flag: Bool
+    ) {
+        super.init(contentRect: contentRect, styleMask: style, backing: backingStoreType, defer: flag)
+        isFloatingPanel = true
+        becomesKeyOnlyIfNeeded = true
+        hidesOnDeactivate = true
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        animationBehavior = .utilityWindow
+    }
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+private final class MacSizingHostingView<Content: View>: NSHostingView<Content> {
+    var onFittingSizeChange: ((NSSize) -> Void)?
+    private var lastReportedSize: NSSize = .zero
+
+    override func layout() {
+        super.layout()
+        let current = fittingSize
+        if abs(current.width - lastReportedSize.width) > 0.5
+            || abs(current.height - lastReportedSize.height) > 0.5 {
+            lastReportedSize = current
+            onFittingSizeChange?(current)
+        }
+    }
+}
+
+private final class MacSizingHostingController<Content: View>: NSViewController {
+    private let rootView: Content
+
+    init(rootView: Content) {
+        self.rootView = rootView
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func loadView() {
+        let host = MacSizingHostingView(rootView: rootView)
+        host.onFittingSizeChange = { [weak self] size in
+            (self?.view.window as? MacCascadingSubmenuPanel)?.onFittingSizeChange?(size)
+        }
+        self.view = host
+    }
+}
+
+private struct MacCascadingMenuCoordinatorKey: EnvironmentKey {
+    static let defaultValue: MacCascadingMenuCoordinator? = nil
+}
+
+private struct MacCascadingMenuLevelKey: EnvironmentKey {
+    static let defaultValue: Int = 0
+}
+
+extension EnvironmentValues {
+    var macCascadingMenuCoordinator: MacCascadingMenuCoordinator? {
+        get { self[MacCascadingMenuCoordinatorKey.self] }
+        set { self[MacCascadingMenuCoordinatorKey.self] = newValue }
+    }
+
+    var macCascadingMenuLevel: Int {
+        get { self[MacCascadingMenuLevelKey.self] }
+        set { self[MacCascadingMenuLevelKey.self] = newValue }
+    }
+}
+
+private struct MacCascadingSubmenuShell<Content: View>: View {
+    let coordinator: MacCascadingMenuCoordinator
+    let level: Int
+    let colorScheme: ColorScheme
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        content()
+            .environment(\.macCascadingMenuCoordinator, coordinator)
+            .environment(\.macCascadingMenuLevel, level)
+            .environment(\.colorScheme, colorScheme)
+            .background(PMColor.bg)
+            .clipShape(shape)
+            .overlay {
+                shape.strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
+            }
+            .focusEffectDisabled()
+    }
+}
+
+@MainActor
+final class MacSubmenuAnchorBox {
+    weak var view: NSView?
+}
+
+private final class MacPassthroughAnchorNSView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+struct MacSubmenuAnchorReader: NSViewRepresentable {
+    let box: MacSubmenuAnchorBox
+
+    func makeNSView(context: Context) -> NSView {
+        let view = MacPassthroughAnchorNSView(frame: .zero)
+        box.view = view
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        box.view = nsView
+    }
+}
+
+struct MacCascadingMenuRootReader: NSViewRepresentable {
+    let coordinator: MacCascadingMenuCoordinator
+    var onDismissRoot: (() -> Void)? = nil
+
+    func makeNSView(context: Context) -> NSView {
+        let view = MacPassthroughAnchorNSView(frame: .zero)
+        DispatchQueue.main.async { [weak view] in
+            coordinator.attachRoot(window: view?.window, onDismissRoot: onDismissRoot)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        coordinator.attachRoot(window: nsView.window, onDismissRoot: onDismissRoot)
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: ()) {}
+}
+
+@MainActor
+@Observable
+final class PlayerMoreMenuTransientState {
+    var currentHasTranscript: Bool?
+    var sourceLyricsReloadingSongID: String?
+    var isScrapingCurrentSong = false
+
+    init() {}
+}
+
+struct PlayerMoreMenuFontSizePanel: View {
+    let onPicked: () -> Void
+    @AppStorage("lyricsFontScale") private var lyricsFontScale: Double = 1.0
+    @AppStorage(CloudKVSKey.lyricsTranslationFontScale) private var lyricsTranslationFontScale: Double = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            fontPickerRow("lyrics_font_small", value: 0.85)
+            fontPickerRow("lyrics_font_medium", value: 1.0)
+            fontPickerRow("lyrics_font_large", value: 1.2)
+            fontPickerRow("lyrics_font_xlarge", value: 1.5)
+            Rectangle()
+                .fill(PMColor.divider)
+                .frame(height: 0.5)
+                .padding(.vertical, 4)
+                .padding(.horizontal, 8)
+            Text("lyrics_translation_font_size")
+                .font(.caption)
+                .foregroundStyle(PMColor.textMuted)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+            fontPickerRow("lyrics_translation_font_follow", value: 0, translation: true)
+            fontPickerRow("lyrics_font_small", value: 0.85, translation: true)
+            fontPickerRow("lyrics_font_medium", value: 1.0, translation: true)
+            fontPickerRow("lyrics_font_large", value: 1.2, translation: true)
+            fontPickerRow("lyrics_font_xlarge", value: 1.5, translation: true)
+        }
+        .padding(.vertical, 6)
+        .frame(width: 180)
+        .focusEffectDisabled()
+    }
+
+    private func fontPickerRow(_ title: LocalizedStringKey, value: Double, translation: Bool = false) -> some View {
+        let current = translation ? lyricsTranslationFontScale : lyricsFontScale
+        return Button {
+            if translation {
+                lyricsTranslationFontScale = value
+                CloudKVSSync.shared.markChanged(key: CloudKVSKey.lyricsTranslationFontScale)
+            } else {
+                lyricsFontScale = value
+                CloudKVSSync.shared.markChanged(key: CloudKVSKey.lyricsFontScale)
+            }
+            onPicked()
+        } label: {
+            HStack {
+                Text(title)
+                    .font(.callout)
+                    .foregroundStyle(PMColor.text)
+                Spacer()
+                if abs(current - value) < 0.001 {
+                    Image(systemName: "checkmark")
+                        .font(.caption)
+                        .foregroundStyle(PMColor.brand)
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .pmRowBackground(cornerRadius: 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct PlayerMoreMenuLyricsMotionRow: View {
+    @AppStorage(ImmersiveLyricsMotionSettings.storageKey)
+    private var lyricsMotionEnabled = ImmersiveLyricsMotionSettings.defaultValue
+    @AppStorage(FullscreenPlayerEffect.storageKey)
+    private var fullscreenEffectRawValue = FullscreenPlayerEffect.defaultValue.rawValue
+
+    var body: some View {
+        let isNative = (FullscreenPlayerEffect(rawValue: fullscreenEffectRawValue) ?? .defaultValue).isNative
+        Button { lyricsMotionEnabled.toggle() } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "text.line.first.and.arrowtriangle.forward")
+                    .frame(width: 18)
+                    .foregroundStyle(isNative ? PMColor.textFaint : PMColor.textMuted)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("immersive_lyrics_motion_title")
+                        .font(.callout)
+                        .foregroundStyle(isNative ? PMColor.textMuted : PMColor.text)
+                    if isNative {
+                        Text("immersive_lyrics_motion_native_note")
+                            .font(.caption2)
+                            .foregroundStyle(PMColor.textFaint)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer()
+                Image(systemName: "checkmark")
+                    .font(.caption)
+                    .foregroundStyle(PMColor.brand)
+                    .opacity(lyricsMotionEnabled ? 1 : 0)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .pmRowBackground(cornerRadius: 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .macCascadingSubmenuDismissOnHover()
+        .help(Text("immersive_lyrics_motion_subtitle"))
+        .accessibilityAddTraits(lyricsMotionEnabled ? [.isToggle, .isSelected] : .isToggle)
+    }
+}
+
+struct MacCascadingSubmenuTrigger<RowLabel: View, SubmenuContent: View>: View {
+    let id: String
+    var disabled: Bool = false
+    @ViewBuilder let label: (_ isSubmenuOpen: Bool) -> RowLabel
+    @ViewBuilder let submenu: () -> SubmenuContent
+
+    @Environment(\.macCascadingMenuCoordinator) private var coordinator
+    @Environment(\.macCascadingMenuLevel) private var level
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var anchorBox = MacSubmenuAnchorBox()
+
+    var body: some View {
+        let isOpen = coordinator?.isOpen(id: id, at: level) == true
+        Button {
+            guard !disabled else { return }
+            coordinator?.openSubmenuImmediately(
+                id: id,
+                level: level,
+                anchorView: anchorBox.view,
+                colorScheme: colorScheme,
+                content: submenu
+            )
+        } label: {
+            label(isOpen)
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .background(MacSubmenuAnchorReader(box: anchorBox))
+        .onHover { hovering in
+            guard let coordinator, !disabled else {
+                if hovering { coordinator?.hoverNonSubmenuRow(at: level) }
+                return
+            }
+            if hovering {
+                coordinator.scheduleOpenSubmenu(
+                    id: id,
+                    level: level,
+                    anchorView: anchorBox.view,
+                    colorScheme: colorScheme,
+                    content: submenu
+                )
+            } else {
+                coordinator.scheduleCloseIfOutside(from: level)
+            }
+        }
+    }
+}
+
+extension View {
+    func macCascadingSubmenuDismissOnHover() -> some View {
+        modifier(MacCascadingNonSubmenuHoverModifier())
+    }
+}
+
+private struct MacCascadingNonSubmenuHoverModifier: ViewModifier {
+    @Environment(\.macCascadingMenuCoordinator) private var coordinator
+    @Environment(\.macCascadingMenuLevel) private var level
+
+    func body(content: Content) -> some View {
+        content.onHover { hovering in
+            if hovering {
+                coordinator?.hoverNonSubmenuRow(at: level)
+            }
+        }
+    }
+}
+#endif
