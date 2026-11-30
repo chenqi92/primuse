@@ -29,10 +29,10 @@ final class WatchOfflinePlayer: NSObject, AVAudioPlayerDelegate {
     private(set) var lyrics: [WatchOfflineLyric] = []
     private var artwork: MPMediaItemArtwork?
     private var player: AVAudioPlayer?
-    private var playTask: Task<Void, Never>?
-    private var prepareTask: Task<WatchPreparedOfflineTrack, Error>?
-    private var companionTask: Task<Void, Never>?
-    private var companionLoadTask: Task<WatchLoadedOfflineCompanions, Never>?
+    @ObservationIgnored private var playTask: Task<Void, Never>?
+    @ObservationIgnored private var prepareTask: Task<WatchPreparedOfflineTrack, Error>?
+    @ObservationIgnored private var companionTask: Task<Void, Never>?
+    @ObservationIgnored private var companionLoadTask: Task<WatchLoadedOfflineCompanions, Never>?
     private var interruptionObserver: NSObjectProtocol?
     private var routeObserver: NSObjectProtocol?
     private var volumeObserver: NSKeyValueObservation?

@@ -456,7 +456,7 @@ extension WatchPlayerStore {
             self.offlineFiles = files
             if self.isOfflinePlayback {
                 self.offlinePlayer.updateQueue(files.filter(\.isAudio))
-                self.offlinePlayer.reloadCompanions()
+                if !self.offlinePlayer.isLoading { self.offlinePlayer.reloadCompanions() }
             }
         }
     }
