@@ -1068,3 +1068,11 @@
 "ext.widget.pinned.empty.title" = "Henüz Favori Yok";
 "ext.widget.pinned.empty.short" = "Arşivde bir albümü, sanatçıyı veya çalma listesini favorilere ekleyin";
 "ext.widget.pinned.demo.liked" = "Beğenilen Şarkılar";
+
+"listeningShare.error.invalidPackage" = "Bu paylaşım dosyası geçersiz veya desteklenmeyen içerik barındırıyor.";
+"listeningShare.error.unsupportedVersion" = "Bu paylaşım dosyasını açmak için Primuse’u güncelleyin.";
+"listeningShare.error.unsafeURL" = "Bu adres yetkilendirme gerektiriyor veya paylaşılamıyor. Herkese açık bir bağlantı kullanın ya da ses dosyalarını paylaşın.";
+"listeningShare.error.privateURL" = "Yerel ağ adresleri herkese açık bir bağlantıyla paylaşılamaz. Yakındaki aygıtlarla paylaşmayı kullanın.";
+"listeningShare.error.invalidSettings" = "Eklenen ayarlar geçersiz veya paylaşılamıyor.";
+"listeningShare.error.tooLarge" = "Paylaşılan içerik boyut sınırını aşıyor veya dışa aktarılamayan ses içeriyor.";
+"listeningShare.error.incompleteFile" = "Dosya eksik. Lütfen yeniden paylaşın.";

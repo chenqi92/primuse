@@ -1,5 +1,7 @@
 import Foundation
 import PrimuseKit
+import SwiftUI
+import UIKit
 import XCTest
 @testable import PrimuseTV
 
@@ -246,5 +248,226 @@ final class TVCatalogWallTests: XCTestCase {
         XCTAssertEqual(host.mirror.statistics.groupingRebuilds, 0)
         XCTAssertEqual(store.library.spokenWordSongIDs, ["b-1"])
         await store.library.stopCatalogMirror()
+    }
+
+    func testDecodedArtworkCacheInvalidatesAcrossRecreatedArtistPlaylistAndSongCards() {
+        let cache = TVDecodedArtworkCache.shared
+        cache.clear()
+        let imgOld = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image { ctx in
+            UIColor.red.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+        }
+        let imgNew = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { ctx in
+            UIColor.blue.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 24, height: 24))
+        }
+
+        // Artist card #1 caches image under current global artist version tag.
+        let v1 = cache.versionTag(artistID: "artist-1", songIDs: ["song-fallback"])
+        let key1 = "artist:artist-1#v\(v1)@512"
+        cache.store(imgOld, forKey: key1)
+        XCTAssertNotNil(cache.image(forKey: key1))
+
+        // Artist artwork update notification bumps global artist revision so leaving & reopening
+        // (creating a brand-new card with fresh @State) cannot hit the stale entry.
+        cache.handleArtworkNotification(
+            Notification(name: .primuseArtworkDidCache, object: nil, userInfo: ["artistID": "artist-1"])
+        )
+        let v2 = cache.versionTag(artistID: "artist-1", songIDs: ["song-fallback"])
+        let key2 = "artist:artist-1#v\(v2)@512"
+        XCTAssertNotEqual(key2, key1)
+        XCTAssertNil(cache.image(forKey: key2))
+        cache.store(imgNew, forKey: key2)
+        XCTAssertEqual(cache.image(forKey: key2)?.size, imgNew.size)
+
+        // Fallback song invalidation also advances artist, song, and playlist version tags.
+        let playlistV1 = cache.playlistVersionTag()
+        let songV1 = cache.songVersionTag(songID: "song-fallback", coverRef: "ref-1")
+        cache.handleArtworkNotification(
+            Notification(name: .primuseArtworkDidInvalidate, object: "song-fallback")
+        )
+        XCTAssertNotEqual(cache.versionTag(artistID: "artist-1", songIDs: ["song-fallback"]), v2)
+        XCTAssertNotEqual(cache.playlistVersionTag(), playlistV1)
+        XCTAssertNotEqual(cache.songVersionTag(songID: "song-fallback", coverRef: "ref-1"), songV1)
+
+        var menuBuilds = 0
+        let deferred = TVDeferredMenuContent {
+            menuBuilds += 1
+            return Text("item")
+        }
+        XCTAssertEqual(menuBuilds, 0)
+        _ = deferred.body
+        XCTAssertEqual(menuBuilds, 1)
+    }
+
+    func testHomeLibraryMedleyEligibilityMatchesExactRuleForAppleMusicAndIneligibleTracks() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TVMedleyEligibility-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let defaultsName = "TVMedleyEligibility.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsName))
+        defer {
+            defaults.removePersistentDomain(forName: defaultsName)
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let sources = SourcesStore(storageDirectoryURL: directory)
+        let appleSource = MusicSource(id: "apple-music-system", name: "Apple Music", type: .appleMusic)
+        try sources.addDurably(appleSource)
+        let library = MusicLibrary(
+            storageDirectory: directory,
+            deferredMaintenanceAllowed: { true },
+            catalogMirroring: .enabled(startDelay: .zero)
+        )
+        library.addSongs([
+            Song(
+                id: "am-1",
+                title: "Apple Track",
+                albumTitle: "AM Album",
+                artistName: "AM Artist",
+                duration: 200,
+                fileFormat: .aac,
+                filePath: "applemusic://am-1",
+                sourceID: appleSource.id
+            ),
+        ], affectedSourceIDs: [appleSource.id])
+        await library.waitForCatalogMirror()
+
+        let store = TVStore(
+            sourcesStore: sources,
+            library: library,
+            libraryStorageDirectory: directory,
+            defaults: defaults,
+            sessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")),
+            snapshotRecovery: { false }
+        )
+
+        // Apple Music system-player-only library: musicSongCount > 0, yet medley must stay disabled.
+        XCTAssertEqual(store.musicSongCount, 1)
+        XCTAssertFalse(store.canPlayMedley(songIDs: store.songIDs))
+        let amOnlyEligible = await store.refreshLibraryMedleyEligibility()
+        XCTAssertFalse(amOnlyEligible)
+
+        // Add an enabled local source with only an ineligible standalone music video: still disabled.
+        let localSource = MusicSource(id: "local-medley", name: "Local", type: .local)
+        try sources.addDurably(localSource)
+        library.addSongs([
+            Song(
+                id: "mv-1",
+                title: "Music Video",
+                albumTitle: "Videos",
+                artistName: "Artist",
+                duration: 210,
+                fileFormat: .mp4,
+                filePath: "/Music/mv-1.mp4",
+                sourceID: localSource.id,
+                mvPath: "/Music/mv-1.mp4"
+            ),
+        ], affectedSourceIDs: [localSource.id])
+        await library.waitForCatalogMirror()
+        XCTAssertFalse(store.canPlayMedley(songIDs: store.songIDs))
+        let mvOnlyEligible = await store.refreshLibraryMedleyEligibility()
+        XCTAssertFalse(mvOnlyEligible)
+
+        // Add one eligible local audio track: off-main catalog check makes it eligible.
+        library.addSongs([
+            Song(
+                id: "local-1",
+                title: "Eligible Track",
+                albumTitle: "Local Album",
+                artistName: "Artist",
+                duration: 195,
+                fileFormat: .flac,
+                filePath: "/Music/local-1.flac",
+                sourceID: localSource.id
+            ),
+        ], affectedSourceIDs: [localSource.id])
+        await library.waitForCatalogMirror()
+        XCTAssertTrue(store.canPlayMedley(songIDs: store.songIDs))
+        let localEligible = await store.refreshLibraryMedleyEligibility()
+        XCTAssertTrue(localEligible)
+
+        // Equal-count spoken-word classification swap invalidates cached medley eligibility.
+        library.spokenWordSongIDs = ["mv-1"]
+        let withMVSpoken = await store.refreshLibraryMedleyEligibility()
+        XCTAssertTrue(withMVSpoken)
+        library.spokenWordSongIDs = ["local-1"]
+        let withLocalSpoken = await store.refreshLibraryMedleyEligibility()
+        XCTAssertFalse(withLocalSpoken)
+
+        await library.stopCatalogMirror()
+    }
+
+    func testDecodedArtworkCacheAndArtistFiltersHandleScrapeAndAlbumOverrides() {
+        let cache = TVDecodedArtworkCache()
+        let beforeSongIDs = cache.songDecodedKey(
+            identity: "album:a1", songID: "s1", coverRef: "ref1",
+            coverKey: "a1", override: .selectedSong("s2"), maxPixels: 200
+        )
+        cache.handleArtworkNotification(Notification(
+            name: .primuseArtworkDidCache,
+            object: nil,
+            userInfo: ["songIDs": ["s1"]]
+        ))
+        let afterSongIDs = cache.songDecodedKey(
+            identity: "album:a1", songID: "s1", coverRef: "ref1",
+            coverKey: "a1", override: .selectedSong("s2"), maxPixels: 200
+        )
+        XCTAssertNotEqual(beforeSongIDs, afterSongIDs)
+
+        cache.handleArtworkNotification(Notification(
+            name: .primuseArtworkDidInvalidate,
+            object: nil,
+            userInfo: ["tokens": ["a1"]]
+        ))
+        let afterAlbumToken = cache.songDecodedKey(
+            identity: "album:a1", songID: "s1", coverRef: "ref1",
+            coverKey: "a1", override: .selectedSong("s2"), maxPixels: 200
+        )
+        XCTAssertNotEqual(afterSongIDs, afterAlbumToken)
+
+        cache.handleArtworkNotification(Notification(
+            name: .primuseArtworkDidCache,
+            object: nil,
+            userInfo: ["songID": "s2"]
+        ))
+        let afterOverrideSong = cache.songDecodedKey(
+            identity: "album:a1", songID: "s1", coverRef: "ref1",
+            coverKey: "a1", override: .selectedSong("s2"), maxPixels: 200
+        )
+        XCTAssertNotEqual(afterAlbumToken, afterOverrideSong)
+
+        let batchNote = Notification(
+            name: .primuseArtworkDidInvalidate,
+            object: nil,
+            userInfo: [ArtworkInvalidationBatch.userInfoKey: ArtworkInvalidationBatch(songIDs: ["s9"], references: ["a1"])]
+        )
+        cache.handleArtworkNotification(batchNote)
+        let afterBatch = cache.songDecodedKey(
+            identity: "album:a1", songID: "s1", coverRef: "ref1",
+            coverKey: "a1", override: .selectedSong("s2"), maxPixels: 200
+        )
+        XCTAssertNotEqual(afterOverrideSong, afterBatch)
+
+        XCTAssertTrue(TVArtistArtworkView.matchesArtworkNotification(
+            Notification(name: .primuseArtworkDidCache, object: "fallback-1"),
+            artistID: "art-1", reference: nil, fallbackSongID: "fallback-1", resolution: .automatic
+        ))
+        XCTAssertTrue(TVArtistArtworkView.matchesArtworkNotification(
+            Notification(name: .primuseArtworkDidCache, object: nil, userInfo: ["songIDs": ["override-1"]]),
+            artistID: "art-1", reference: nil, fallbackSongID: nil, resolution: .selectedSong("override-1")
+        ))
+        XCTAssertTrue(TVArtistArtworkView.matchesArtworkNotification(
+            Notification(
+                name: .primuseArtworkDidInvalidate,
+                object: nil,
+                userInfo: [ArtworkInvalidationBatch.userInfoKey: ArtworkInvalidationBatch(songIDs: [], references: ["upload-1"])]
+            ),
+            artistID: "art-1", reference: nil, fallbackSongID: nil, resolution: .uploaded("upload-1")
+        ))
+        XCTAssertFalse(TVArtistArtworkView.matchesArtworkNotification(
+            Notification(name: .primuseArtworkDidCache, object: nil, userInfo: ["songIDs": ["unrelated"]]),
+            artistID: "art-1", reference: nil, fallbackSongID: "fallback-1", resolution: .automatic
+        ))
     }
 }

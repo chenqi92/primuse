@@ -165,6 +165,8 @@ final class PrimuseTVAppDelegate: NSObject, UIApplicationDelegate {
         plog("TV memory pressure: dropping rebuildable caches")
         store.library.releaseRebuildableCaches()
         store.releaseSearchCache()
+        store.clearArtworkPalettes()
+        TVDecodedArtworkCache.shared.clear()
         // 上限不变(前台仍是前台那一档),只清空。
         applyDecodedImageBudget(inBackground: isDecodedImageBudgetLowered, purge: true)
         URLCache.shared.removeAllCachedResponses()

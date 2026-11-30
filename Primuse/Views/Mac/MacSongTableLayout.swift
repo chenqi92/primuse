@@ -355,4 +355,429 @@ struct MacSongTableDownloadIndicator: View {
         .task(id: song) { await sourceManager.ensureOfflineAudioSnapshot(for: song) }
     }
 }
+
+// MARK: - Song scroll chrome, hover, and on-demand context menu
+
+@MainActor
+@Observable
+final class MacSongScrollChromeModel {
+    var heroHeight: CGFloat = 0
+    var stickyBarHeight: CGFloat = 0
+    var clampedVerticalOffset: CGFloat = 0
+    var horizontalOffset: CGFloat = 0
+
+    @ObservationIgnored weak var scrollView: NSScrollView?
+    @ObservationIgnored var isScrolling = false
+    @ObservationIgnored var lastKnownScrollY: CGFloat = 0
+    @ObservationIgnored var lastKnownViewportHeight: CGFloat = 0
+    @ObservationIgnored var nativeRowVisibilityProvider: (@MainActor (String) -> Bool)?
+
+    init() {}
+}
+
+extension MacSongScrollChromeModel {
+    var rowsOriginY: CGFloat { heroHeight + stickyBarHeight }
+
+    var currentScrollY: CGFloat {
+        if let scrollView { return max(0, scrollView.contentView.bounds.minY) }
+        return lastKnownScrollY
+    }
+
+    var currentViewportHeight: CGFloat {
+        if let scrollView { return max(0, scrollView.contentSize.height) }
+        return lastKnownViewportHeight
+    }
+
+    var stickyTopCoverage: CGFloat {
+        max(0, heroHeight - clampedVerticalOffset) + stickyBarHeight
+    }
+
+    func syncFromScrollView(allowsHorizontal: Bool) {
+        guard let scrollView else { return }
+        let origin = scrollView.contentView.bounds.origin
+        let liveY = max(0, origin.y)
+        let liveX = allowsHorizontal ? max(0, origin.x) : 0
+        lastKnownScrollY = liveY
+        let visibleHeight = scrollView.contentSize.height
+        if visibleHeight > 0 { lastKnownViewportHeight = visibleHeight }
+
+        let targetClampedY = heroHeight > 0 ? min(liveY, heroHeight).rounded() : 0
+        let verticalChanged = abs(clampedVerticalOffset - targetClampedY) > 0.5
+        let horizontalChanged = abs(horizontalOffset - liveX) > 0.5
+        guard verticalChanged || horizontalChanged else { return }
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            if verticalChanged { clampedVerticalOffset = targetClampedY }
+            if horizontalChanged { horizontalOffset = liveX }
+        }
+    }
+
+    func isRowVisible(rowIndex: Int, rowCount: Int, rowHeight: CGFloat) -> Bool {
+        SongListScrollWindow.isRowVisible(
+            rowIndex: rowIndex,
+            rowCount: rowCount,
+            rowHeight: Double(rowHeight),
+            rowsOriginY: Double(rowsOriginY),
+            scrollY: Double(currentScrollY),
+            viewportHeight: Double(currentViewportHeight),
+            pinnedTopInset: Double(stickyBarHeight)
+        )
+    }
+
+    func centeredScrollOffset(forRow rowIndex: Int, rowCount: Int, rowHeight: CGFloat) -> CGFloat? {
+        SongListScrollWindow.centeredScrollOffset(
+            forRow: rowIndex,
+            rowCount: rowCount,
+            rowHeight: Double(rowHeight),
+            rowsOriginY: Double(rowsOriginY),
+            viewportHeight: Double(currentViewportHeight),
+            pinnedTopInset: Double(stickyBarHeight)
+        ).map { CGFloat($0) }
+    }
+
+    func scrollTo(
+        y targetY: CGFloat,
+        reduceMotion: Bool,
+        allowsHorizontal: Bool,
+        onComplete: @escaping @MainActor () -> Void
+    ) -> Bool {
+        guard let scrollView, let documentView = scrollView.documentView else { return false }
+        let maxY = max(0, documentView.frame.height - scrollView.contentSize.height)
+        let clampedY = min(max(0, targetY), maxY)
+        let currentOrigin = scrollView.contentView.bounds.origin
+        let distance = abs(clampedY - currentOrigin.y)
+        let viewport = max(1, scrollView.contentSize.height)
+        let destination = NSPoint(x: currentOrigin.x, y: clampedY)
+
+        if !reduceMotion && distance > 1 && distance <= viewport * 3 {
+            let duration = min(0.30, max(0.16, Double(distance / 3200)))
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = duration
+                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                context.allowsImplicitAnimation = true
+                scrollView.contentView.animator().setBoundsOrigin(destination)
+            } completionHandler: { [weak self, weak scrollView] in
+                Task { @MainActor in
+                    if let scrollView {
+                        scrollView.reflectScrolledClipView(scrollView.contentView)
+                    }
+                    self?.syncFromScrollView(allowsHorizontal: allowsHorizontal)
+                    onComplete()
+                }
+            }
+        } else {
+            scrollView.contentView.setBoundsOrigin(destination)
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+            syncFromScrollView(allowsHorizontal: allowsHorizontal)
+            onComplete()
+        }
+        return true
+    }
+}
+
+/// On-demand right-click / Control-click menu overlay for individual grid tiles.
+struct MacSongTileContextMenuOverlay: NSViewRepresentable {
+    let buildMenu: @MainActor () -> NSMenu?
+
+    func makeNSView(context: Context) -> TileMenuNSView {
+        let view = TileMenuNSView()
+        view.buildMenu = buildMenu
+        return view
+    }
+
+    func updateNSView(_ nsView: TileMenuNSView, context: Context) {
+        nsView.buildMenu = buildMenu
+    }
+
+    final class TileMenuNSView: NSView {
+        var buildMenu: (@MainActor () -> NSMenu?)?
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let event = NSApp.currentEvent,
+                  event.type == .rightMouseDown
+                    || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) else {
+                return nil
+            }
+            return super.hitTest(point)
+        }
+
+        override func menu(for event: NSEvent) -> NSMenu? {
+            buildMenu?()
+        }
+    }
+}
+
+@MainActor
+struct MacSongContextMenuActions {
+    let play: (Song) -> Void
+    let showInfo: (Song) -> Void
+    let scrape: (Song) -> Void
+    let editTags: (Song) -> Void
+    let editLyrics: (Song) -> Void
+    let addToPlaylist: (Song) -> Void
+    let rereadTags: (Song) -> Void
+    let openPlaybackRange: (Song, SongPlaybackRangeEditor.Purpose) -> Void
+    let share: (Song) -> Void
+}
+
+/// Constructs the native macOS song context menu strictly on invocation so
+/// mounting or scrolling song rows never evaluates menu queries or tasks.
+@MainActor
+enum MacSongContextMenuBuilder {
+    @MainActor
+    private final class ActionTrampoline: NSObject {
+        let handler: @MainActor () -> Void
+        init(_ handler: @escaping @MainActor () -> Void) { self.handler = handler }
+        @objc func invoke(_ sender: Any?) { handler() }
+    }
+
+    static func buildMenu(
+        for song: Song,
+        library: MusicLibrary,
+        player: AudioPlayerService,
+        sourceManager: SourceManager,
+        sourcesStore: SourcesStore,
+        backfill: MetadataBackfillService,
+        actions: MacSongContextMenuActions
+    ) -> NSMenu {
+        let latest = library.song(id: song.id) ?? song
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+
+        // Section 1: Playback
+        menu.addItem(item(String(localized: "play"), symbol: "play.fill", enabled: song.isPlayable) {
+            actions.play(song)
+        })
+        menu.addItem(item(String(localized: "insert_next"), symbol: "text.line.first.and.arrowtriangle.forward", enabled: song.isPlayable) {
+            player.insertNextInQueue([song])
+        })
+        menu.addItem(item(String(localized: "add_to_queue"), symbol: "text.badge.plus", enabled: song.isPlayable) {
+            player.appendToQueue([song])
+        })
+
+        // Section 2: Metadata, playlist, classification, range, shuffle links
+        menu.addItem(.separator())
+        menu.addItem(item(String(localized: "song_info"), symbol: "info.circle") { actions.showInfo(song) })
+        menu.addItem(item(String(localized: "song_copy_title"), symbol: "doc.on.doc") {
+            SongTextPasteboard.copy(library.displayTitle(for: latest))
+        })
+        menu.addItem(item(String(localized: "scrape_song"), symbol: "wand.and.stars") { actions.scrape(song) })
+        menu.addItem(item(String(localized: "tag_editor_menu"), symbol: "tag") { actions.editTags(song) })
+        menu.addItem(item(String(localized: "lyrics_editor_menu"), symbol: "quote.bubble") { actions.editLyrics(latest) })
+        menu.addItem(item(String(localized: "add_to_playlist"), symbol: "text.badge.plus") { actions.addToPlaylist(song) })
+
+        let currentKind = SpokenWordStore.shared.kind(for: song)
+        for kind in ListeningKindMoveButtons.targets(from: currentKind, separatesAmbient: SpokenWordStore.shared.separatesAmbient) {
+            let label = ListeningKindMoveButtons.label(for: kind)
+            menu.addItem(item(label.title, symbol: label.systemImage) {
+                SpokenWordStore.shared.move([library.song(id: song.id) ?? song], to: kind)
+                library.refreshContentClassification()
+            })
+        }
+
+        if backfill.canRereadTags(for: song) {
+            let isReading = backfill.isRereadingTags(songID: song.id)
+            menu.addItem(item(
+                String(localized: isReading ? "reread_song_tags_in_progress" : "reread_song_tags"),
+                symbol: "arrow.clockwise",
+                enabled: !isReading
+            ) { actions.rereadTags(latest) })
+        }
+
+        if SongPlaybackRangeAvailability.supports(latest) {
+            let store = SongPlaybackRangeStore.shared
+            if let range = store.range(for: latest) {
+                let toggleItem = item(
+                    String(localized: "playback_range_title"),
+                    subtitle: SongPlaybackRangePolicy.rangeLabel(range),
+                    symbol: "selection.pin.in.out",
+                    state: range.isEnabled ? .on : .off
+                ) {
+                    store.setEnabled(!range.isEnabled, for: latest)
+                }
+                menu.addItem(toggleItem)
+                menu.addItem(item(String(localized: "playback_range_edit"), symbol: "slider.horizontal.3") {
+                    actions.openPlaybackRange(latest, .playbackRange)
+                })
+            } else {
+                menu.addItem(item(String(localized: "playback_range_set"), symbol: "selection.pin.in.out") {
+                    actions.openPlaybackRange(latest, .playbackRange)
+                })
+            }
+            menu.addItem(item(SongPlaybackRangeEditor.clipMenuTitle, symbol: SongPlaybackRangeEditor.clipSymbol) {
+                actions.openPlaybackRange(latest, .clip)
+            })
+        }
+
+        if let linkState = ShuffleLinkMenuState(songID: song.id, library: library) {
+            let submenu = NSMenu()
+            submenu.autoenablesItems = false
+            submenu.addItem(.sectionHeader(title: String(localized: "shuffle_link_menu_header")))
+            if let nextTitle = linkState.nextTitle {
+                submenu.addItem(item(
+                    String(localized: "shuffle_link_next"),
+                    subtitle: nextTitle,
+                    symbol: "forward.end",
+                    state: linkState.linksNext ? .on : .off
+                ) {
+                    library.setShuffleLinked(songID: song.id, direction: .next, isLinked: !linkState.linksNext)
+                })
+            }
+            if let previousTitle = linkState.previousTitle {
+                submenu.addItem(item(
+                    String(localized: "shuffle_link_previous"),
+                    subtitle: previousTitle,
+                    symbol: "backward.end",
+                    state: linkState.linksPrevious ? .on : .off
+                ) {
+                    library.setShuffleLinked(songID: song.id, direction: .previous, isLinked: !linkState.linksPrevious)
+                })
+            }
+            let parent = NSMenuItem(title: String(localized: "shuffle_link_menu"), action: nil, keyEquivalent: "")
+            parent.image = NSImage(systemSymbolName: "link", accessibilityDescription: nil)
+            parent.submenu = submenu
+            menu.addItem(parent)
+        }
+
+        // Section 3: Offline download / cache actions
+        if song.sourceID != AppleMusicLibraryService.systemSourceID {
+            let allowsDownload = sourcesStore.allowsOfflineDownload(for: song)
+            let initialSnapshot = sourceManager.offlineAudioSnapshotEntry(for: song).snapshot
+            let offlineSectionStart = menu.items.count
+            let offlineSeparator = NSMenuItem.separator()
+            let initialItems = makeOfflineItems(
+                song: song,
+                snapshot: initialSnapshot,
+                allowsDownload: allowsDownload,
+                sourceManager: sourceManager
+            )
+            var insertedCount = 0
+            if !initialItems.isEmpty {
+                menu.addItem(offlineSeparator)
+                initialItems.forEach(menu.addItem)
+                insertedCount = 1 + initialItems.count
+            }
+            Task { @MainActor [weak menu] in
+                await sourceManager.ensureOfflineAudioSnapshot(for: song)
+                guard let menu else { return }
+                let refreshed = sourceManager.offlineAudioSnapshotEntry(for: song).snapshot
+                guard refreshed != initialSnapshot else { return }
+                let refreshedItems = makeOfflineItems(
+                    song: song,
+                    snapshot: refreshed,
+                    allowsDownload: allowsDownload,
+                    sourceManager: sourceManager
+                )
+                for _ in 0..<insertedCount where offlineSectionStart < menu.items.count {
+                    menu.removeItem(at: offlineSectionStart)
+                }
+                if !refreshedItems.isEmpty {
+                    menu.insertItem(.separator(), at: offlineSectionStart)
+                    for (offset, menuItem) in refreshedItems.enumerated() {
+                        menu.insertItem(menuItem, at: offlineSectionStart + 1 + offset)
+                    }
+                }
+                menu.update()
+            }
+        }
+
+        // Section 4: Feedback & share
+        menu.addItem(.separator())
+        let isLiked = library.isLiked(songID: song.id)
+        menu.addItem(item(
+            String(localized: isLiked ? "a11y_unlike" : "a11y_like"),
+            symbol: isLiked ? "heart.fill" : "heart"
+        ) {
+            PMHaptics.likeToggled(isLiked: !isLiked)
+            library.toggleLiked(songID: song.id)
+        })
+        if !library.nonMusicSongIDs.contains(song.id) {
+            let isDisliked = library.isDisliked(songID: song.id)
+            menu.addItem(item(
+                String(localized: isDisliked ? "song_undislike" : "song_dislike"),
+                symbol: isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown"
+            ) {
+                library.toggleDisliked(songID: song.id)
+            })
+        }
+        menu.addItem(item(String(localized: "share"), symbol: "square.and.arrow.up") { actions.share(latest) })
+        return menu
+    }
+
+    static func popUpMenuForAccessibility(
+        _ menu: NSMenu,
+        in scrollView: NSScrollView?
+    ) {
+        let anchorView = scrollView ?? NSApp.keyWindow?.contentView
+        guard let anchorView else { return }
+        let point = NSPoint(x: anchorView.bounds.midX, y: anchorView.bounds.midY)
+        menu.popUp(positioning: nil, at: point, in: anchorView)
+    }
+
+    private static func makeOfflineItems(
+        song: Song,
+        snapshot: OfflineAudioCacheSnapshot,
+        allowsDownload: Bool,
+        sourceManager: SourceManager
+    ) -> [NSMenuItem] {
+        var items: [NSMenuItem] = []
+        switch snapshot.state {
+        case .downloading:
+            items.append(item(String(localized: "offline_downloading"), symbol: "arrow.down.circle", enabled: false) {})
+        case .pinned:
+            items.append(item(String(localized: "offline_remove_download"), symbol: "trash") {
+                sourceManager.removeOfflineDownload(song: song)
+            })
+        case .cached:
+            if allowsDownload {
+                items.append(item(String(localized: "offline_download"), symbol: "arrow.down.circle") {
+                    sourceManager.downloadForOffline(song: song)
+                })
+            }
+            items.append(item(String(localized: "offline_remove_cache"), symbol: "trash") {
+                sourceManager.removeOfflineDownload(song: song)
+            })
+        case .failed:
+            if allowsDownload {
+                items.append(item(String(localized: "offline_retry_download"), symbol: "arrow.clockwise") {
+                    sourceManager.downloadForOffline(song: song)
+                })
+            }
+            items.append(item(String(localized: "offline_clear_failed_download"), symbol: "trash") {
+                sourceManager.removeOfflineDownload(song: song)
+            })
+        case .notCached:
+            if allowsDownload {
+                items.append(item(String(localized: "offline_download"), symbol: "arrow.down.circle") {
+                    sourceManager.downloadForOffline(song: song)
+                })
+            }
+        }
+        return items
+    }
+
+    private static func item(
+        _ title: String,
+        subtitle: String? = nil,
+        symbol: String,
+        enabled: Bool = true,
+        state: NSControl.StateValue = .off,
+        action: @escaping @MainActor () -> Void
+    ) -> NSMenuItem {
+        let trampoline = ActionTrampoline(action)
+        let menuItem = NSMenuItem(
+            title: title,
+            action: #selector(ActionTrampoline.invoke(_:)),
+            keyEquivalent: ""
+        )
+        menuItem.target = trampoline
+        menuItem.representedObject = trampoline
+        menuItem.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        menuItem.isEnabled = enabled
+        menuItem.state = state
+        if let subtitle { menuItem.subtitle = subtitle }
+        return menuItem
+    }
+}
 #endif

@@ -2585,13 +2585,12 @@ struct AddSourceView: View {
 
         // S3 special mapping: host=endpoint, basePath=bucket, shareName→basePath,
         // extraConfig=JSON{region, dirs} (region + scanned-directory list).
-        let finalHost: String?
-        let finalBasePath: String?
-        let finalShareName: String?
-        let finalUsername: String?
+        let finalHost: String?, finalBasePath: String?, finalShareName: String?, finalUsername: String?
         let adaptiveConfiguration = supportsAdaptiveConnections ? resolvedConfiguration : nil
         var extraConfig = editingSource?.extraConfig
-
+        if sourceType == .local, MusicSource.decodeScannedDirectories(extraConfig, type: .local).isEmpty {
+            extraConfig = MusicSource.encodeScannedDirectories(["/"], into: extraConfig, type: .local)
+        }
         if sourceType == .s3 {
             finalHost = host.isEmpty ? "s3.amazonaws.com" : host
             finalBasePath = shareName  // bucket name

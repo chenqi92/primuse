@@ -226,6 +226,7 @@ final class SongSelectionModel {
 
     private(set) var isActive = false
     private(set) var count = 0
+    private(set) var selectionRevision: UInt64 = 0
 
     @ObservationIgnored private var selectedIDsStorage: Set<String> = []
     @ObservationIgnored private var membershipsByID: [String: SongSelectionMembership] = [:]
@@ -334,6 +335,7 @@ extension SongSelectionModel {
     private func publishSelectionChange(changedSongIDs: Set<String>) {
         guard !changedSongIDs.isEmpty else { return }
         count = selectedIDsStorage.count
+        selectionRevision &+= 1
         for songID in changedSongIDs {
             membershipsByID[songID]?.setSelected(selectedIDsStorage.contains(songID))
         }

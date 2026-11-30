@@ -250,7 +250,18 @@ public struct ListeningSharePackage: Codable, Sendable, Equatable {
 
 public enum ListeningShareError: Error, LocalizedError, Equatable {
     case invalidPackage, unsupportedVersion, unsafeURL, privateURL, invalidSettings, tooLarge, incompleteFile
-    public var errorDescription: String? { "listeningShare.error.\(self)" }
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidPackage: PMString("listeningShare.error.invalidPackage")
+        case .unsupportedVersion: PMString("listeningShare.error.unsupportedVersion")
+        case .unsafeURL: PMString("listeningShare.error.unsafeURL")
+        case .privateURL: PMString("listeningShare.error.privateURL")
+        case .invalidSettings: PMString("listeningShare.error.invalidSettings")
+        case .tooLarge: PMString("listeningShare.error.tooLarge")
+        case .incompleteFile: PMString("listeningShare.error.incompleteFile")
+        }
+    }
 }
 
 public enum ListeningShareURLPolicy {

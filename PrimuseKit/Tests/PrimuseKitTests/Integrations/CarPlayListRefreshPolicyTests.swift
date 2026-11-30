@@ -80,4 +80,14 @@ struct CarPlayListRefreshPolicyTests {
         #expect(selected == Array((count - 5_000..<count).reversed()))
     }
 
+    @Test func artworkCacheKeyIncorporatesContentRevision() {
+        let base = CarPlayArtworkCacheKey.make(identity: "playlist:p1", pixelSize: 88, overrideRevision: 2)
+        let same = CarPlayArtworkCacheKey.make(identity: "playlist:p1", pixelSize: 88, overrideRevision: 2, contentRevision: "")
+        let rev1 = CarPlayArtworkCacheKey.make(identity: "playlist:p1", pixelSize: 88, overrideRevision: 2, contentRevision: "i:0:m:1")
+        let rev2 = CarPlayArtworkCacheKey.make(identity: "playlist:p1", pixelSize: 88, overrideRevision: 2, contentRevision: "i:0:m:2")
+        #expect(base == same)
+        #expect(rev1 != base)
+        #expect(rev1 != rev2)
+    }
+
 }

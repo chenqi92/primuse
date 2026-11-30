@@ -1068,3 +1068,11 @@
 "ext.widget.pinned.empty.title" = "Nenhum favorito ainda";
 "ext.widget.pinned.empty.short" = "Favorite um álbum, artista ou playlist na biblioteca";
 "ext.widget.pinned.demo.liked" = "Músicas curtidas";
+
+"listeningShare.error.invalidPackage" = "Este arquivo compartilhado é inválido ou contém conteúdo incompatível.";
+"listeningShare.error.unsupportedVersion" = "Atualize o Primuse para abrir este arquivo compartilhado.";
+"listeningShare.error.unsafeURL" = "Este endereço requer autorização ou não pode ser compartilhado. Use um link público ou compartilhe os arquivos de áudio.";
+"listeningShare.error.privateURL" = "Endereços de rede local não podem ser compartilhados por um link público. Use o compartilhamento com dispositivos próximos.";
+"listeningShare.error.invalidSettings" = "Os ajustes incluídos são inválidos ou não podem ser compartilhados.";
+"listeningShare.error.tooLarge" = "O conteúdo compartilhado excede o limite de tamanho ou contém áudio que não pode ser exportado.";
+"listeningShare.error.incompleteFile" = "O arquivo está incompleto. Compartilhe-o novamente.";

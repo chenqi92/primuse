@@ -65,15 +65,36 @@ struct TVMedleySettingsView: View {
 struct TVMedleyButton: View {
     @Environment(TVStore.self) private var store
     // crash-pattern: allow song-id-collection-property 单张专辑/歌单/流派详情页触发串烧的有界 ID
-    let songIDs: [String]
+    private let staticSongIDs: [String]?
+    private let resolveSongIDs: (() -> [String])?
+    private let explicitAvailability: Bool?
     var onStarted: () -> Void = {}
     @State private var pendingIDs: [String]?
 
+    init(songIDs: [String], onStarted: @escaping () -> Void = {}) {
+        self.staticSongIDs = songIDs
+        self.resolveSongIDs = nil
+        self.explicitAvailability = nil
+        self.onStarted = onStarted
+    }
+
+    init(isAvailable: Bool, resolveSongIDs: @escaping () -> [String], onStarted: @escaping () -> Void = {}) {
+        self.staticSongIDs = nil
+        self.resolveSongIDs = resolveSongIDs
+        self.explicitAvailability = isAvailable
+        self.onStarted = onStarted
+    }
+
+    private var canStart: Bool {
+        if let explicitAvailability { return explicitAvailability }
+        return store.canPlayMedley(songIDs: staticSongIDs ?? [])
+    }
+
     var body: some View {
         TVPillButton(title: String(localized: "medley_play_selection"), systemImage: "rectangle.stack.badge.play") {
-            pendingIDs = songIDs
+            pendingIDs = resolveSongIDs?() ?? staticSongIDs ?? []
         }
-        .disabled(!store.canPlayMedley(songIDs: songIDs))
+        .disabled(!canStart)
         .accessibilityIdentifier("tv.medley.start")
         .modifier(TVMedleyConfirmation(pendingIDs: $pendingIDs, onStarted: onStarted))
     }
@@ -107,6 +128,137 @@ struct TVMedleyConfirmation: ViewModifier {
         guard let ids = pendingIDs else { return }
         pendingIDs = nil
         if store.playMedley(songIDs: ids) { onStarted() }
+    }
+}
+
+@MainActor
+@Observable
+final class TVLibraryMedleyEligibilityState {
+    var revision: UInt64 = 0
+    @ObservationIgnored var entries: [ObjectIdentifier: (key: Key, value: Bool)] = [:]
+    @ObservationIgnored var tasks: [ObjectIdentifier: (key: Key, task: Task<Void, Never>)] = [:]
+
+    init() {}
+}
+
+extension TVLibraryMedleyEligibilityState {
+    static let shared = TVLibraryMedleyEligibilityState()
+
+    struct Key: Equatable, Sendable {
+        let storeID: ObjectIdentifier
+        let contentRevision: Int
+        let catalogSongsRevision: UInt64
+        let songReplacementToken: UUID
+        let spokenWordRevision: Int
+        let ambientRevision: UInt64
+        let eligibleSources: [String]
+    }
+
+    func lookup(_ key: Key) -> Bool? {
+        guard let entry = entries[key.storeID], entry.key == key else { return nil }
+        return entry.value
+    }
+
+    func lastKnownValue(for storeID: ObjectIdentifier) -> Bool {
+        entries[storeID]?.value ?? false
+    }
+
+    func store(_ value: Bool, for key: Key) {
+        if entries.count >= 8 { entries.removeAll(keepingCapacity: true) }
+        entries[key.storeID] = (key, value)
+    }
+
+    func scheduleCatalogCheck(
+        for key: Key,
+        reader: LibraryCatalogReader,
+        eligibleSourceIDs: Set<String>,
+        nonMusicSongIDs: Set<String>
+    ) {
+        if let existing = tasks[key.storeID], existing.key == key { return }
+        tasks[key.storeID]?.task.cancel()
+        let task = Task { [weak self] in
+            let eligible = (try? await reader.read { catalog -> Bool in
+                var found = false
+                try catalog.forEachSong(.visibleMusic) { _, song in
+                    if !song.isCueTrack, song.mvPath == nil, !song.isStandaloneMusicVideo,
+                       eligibleSourceIDs.contains(song.sourceID),
+                       !nonMusicSongIDs.contains(song.id) {
+                        found = true
+                        return false
+                    }
+                    return true
+                }
+                return found
+            }) ?? false
+            guard !Task.isCancelled, let self, self.tasks[key.storeID]?.key == key else { return }
+            self.tasks[key.storeID] = nil
+            let previous = self.entries[key.storeID]?.value
+            self.store(eligible, for: key)
+            if previous != eligible {
+                self.revision &+= 1
+            }
+        }
+        tasks[key.storeID] = (key, task)
+    }
+
+    func waitForPendingCheck(for storeID: ObjectIdentifier) async {
+        await tasks[storeID]?.task.value
+    }
+}
+
+extension TVStore {
+    private func libraryMedleyEligibilityContext() -> (key: TVLibraryMedleyEligibilityState.Key, eligibleSources: Set<String>)? {
+        var eligibleSourceIDs: Set<String> = []
+        for source in sourcesStore.allSources {
+            if source.isEnabled, !source.isDeleted,
+               !AppleMusicTVPlaybackPolicy.usesSystemPlayer(sourceType: source.type, sourceID: source.id) {
+                eligibleSourceIDs.insert(source.id)
+            }
+        }
+        guard !eligibleSourceIDs.isEmpty, musicSongCount > 0 else { return nil }
+        let key = TVLibraryMedleyEligibilityState.Key(
+            storeID: ObjectIdentifier(self),
+            contentRevision: libraryContentRevision,
+            catalogSongsRevision: library.catalogHost?.revisions.songs ?? 0,
+            songReplacementToken: library.songReplacementToken,
+            spokenWordRevision: library.spokenWordClassificationRevision,
+            ambientRevision: library.ambientContentRevision,
+            eligibleSources: eligibleSourceIDs.sorted()
+        )
+        return (key, eligibleSourceIDs)
+    }
+
+    /// Preserves the exact `canIncludeInMedley` eligibility rule for Home's
+    /// full-library Medley button without scanning the catalog synchronously on `@MainActor`.
+    var canPlayLibraryMedley: Bool {
+        _ = TVLibraryMedleyEligibilityState.shared.revision
+        guard let context = libraryMedleyEligibilityContext() else { return false }
+        let state = TVLibraryMedleyEligibilityState.shared
+        if let cached = state.lookup(context.key) {
+            return cached
+        }
+        if let host = library.catalogHost, host.revisions.isReadable {
+            state.scheduleCatalogCheck(
+                for: context.key,
+                reader: host.reader,
+                eligibleSourceIDs: context.eligibleSources,
+                nonMusicSongIDs: library.nonMusicSongIDs
+            )
+            return state.lastKnownValue(for: context.key.storeID)
+        }
+        let eligible = library.catalogScopedSongs(.visibleMusic).contains { song in
+            !song.isCueTrack && song.mvPath == nil && !song.isStandaloneMusicVideo
+                && context.eligibleSources.contains(song.sourceID)
+                && !library.nonMusicSongIDs.contains(song.id)
+        }
+        state.store(eligible, for: context.key)
+        return eligible
+    }
+
+    func refreshLibraryMedleyEligibility() async -> Bool {
+        _ = canPlayLibraryMedley
+        await TVLibraryMedleyEligibilityState.shared.waitForPendingCheck(for: ObjectIdentifier(self))
+        return canPlayLibraryMedley
     }
 }
 #endif

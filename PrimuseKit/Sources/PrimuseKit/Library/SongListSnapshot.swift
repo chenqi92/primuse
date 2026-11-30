@@ -254,30 +254,6 @@ public struct SongListSectionIndexEntry: Identifiable, Equatable, Hashable, Send
     }
 }
 
-public enum SongListScrollWindow {
-    public static let rowStride = 16
-
-    /// Cover the viewport throughout a quantized scroll step, including a
-    /// partially visible row and a small buffer on either side.
-    public static func range(
-        totalCount: Int,
-        firstVisibleRow: Int,
-        viewportHeight: Double,
-        rowHeight: Double
-    ) -> Range<Int> {
-        guard totalCount > 0 else { return 0..<0 }
-        let height = viewportHeight.isFinite && viewportHeight > 0 ? viewportHeight : 720
-        let rowHeight = rowHeight.isFinite && rowHeight > 0 ? rowHeight : 1
-        let visibleCount = Int(min(Double(totalCount), ceil(height / rowHeight)))
-        let overscan = 8
-        let windowCount = min(totalCount, visibleCount + overscan * 2 + rowStride + 1)
-        let firstRow = min(max(0, firstVisibleRow), totalCount - 1)
-        let quantizedRow = firstRow / rowStride * rowStride
-        let lowerBound = min(max(0, quantizedRow - overscan), totalCount - windowCount)
-        return lowerBound..<(lowerBound + windowCount)
-    }
-}
-
 /// Mac 表格最左边的序号列(第几首、第几张)。序号用等宽字体画, 列宽按格式化后的
 /// 字符直接算, 不排版量字: macOS 15.7 上用 `NSString.size(withAttributes:)` 量这串
 /// 数字时在 CoreText 里崩过(往字典里插 nil, 主线程 SIGABRT), 而列表每次重画都要量。

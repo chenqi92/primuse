@@ -324,20 +324,21 @@ struct TVPlaylistCard: View {
             .frame(width: width, alignment: .leading)
         }
         .contextMenu {
-            Button("medley_play_selection", systemImage: "shuffle") {
-                pendingMedleyIDs = store.medleyPlaylistSongIDs(playlist)
-            }
-            .disabled(!store.canPlayMedley(playlist: playlist))
-            if store.canEditPlaylistDescription(playlist)
-                || !(store.library.playlist(id: playlist.id)?.descriptionText ?? "").isEmpty {
-                Button("library_insight_editor_summary", systemImage: "text.alignleft") {
-                    showsDescription = true
+            TVDeferredMenuContent {
+                Button("medley_play_selection", systemImage: "shuffle") {
+                    pendingMedleyIDs = store.medleyPlaylistSongIDs(playlist)
                 }
-            }
-            // 自己建的歌单能改名(看板 PRIM-35);镜像、文件夹歌单和「我喜欢」的名字不归这里管。
-            if store.canRename(playlist) {
-                Button("playlist_rename", systemImage: "pencil") {
-                    showsRename = true
+                .disabled(!store.canPlayMedley(playlist: playlist))
+                if store.canEditPlaylistDescription(playlist)
+                    || !(store.library.playlist(id: playlist.id)?.descriptionText ?? "").isEmpty {
+                    Button("library_insight_editor_summary", systemImage: "text.alignleft") {
+                        showsDescription = true
+                    }
+                }
+                if store.canRename(playlist) {
+                    Button("playlist_rename", systemImage: "pencil") {
+                        showsRename = true
+                    }
                 }
             }
         }
@@ -476,11 +477,18 @@ private struct TVPlaylistArtworkView: View {
         }
     }
 
+    private var cacheIdentity: String {
+        "\(playlist.artworkSignature)#\(overrideIdentity)#\(store.library.artworkOverrideRevision)#v\(TVDecodedArtworkCache.shared.playlistVersionTag())"
+    }
+
     private var loadIdentity: String {
-        "\(playlist.artworkSignature)#\(overrideIdentity)#\(store.library.artworkOverrideRevision)#\(reloadRevision)"
+        "\(cacheIdentity)#\(reloadRevision)"
     }
 
     var body: some View {
+        let maxPixelSize = max(320, Int((max(size, height) * 2).rounded(.up)))
+        let cacheKey = "playlist:\(cacheIdentity)@\(maxPixelSize)"
+        let displayed = image ?? TVDecodedArtworkCache.shared.image(forKey: cacheKey)
         ZStack {
             TVMusicPlaceholder(
                 tint: TVColor.brand,
@@ -489,8 +497,8 @@ private struct TVPlaylistArtworkView: View {
                 size: size,
                 height: height
             )
-            if let image {
-                Image(uiImage: image)
+            if let displayed {
+                Image(uiImage: displayed)
                     .resizable()
                     .scaledToFill()
                     .frame(width: size, height: height)
@@ -500,13 +508,18 @@ private struct TVPlaylistArtworkView: View {
         .frame(width: size, height: height)
         .task(id: loadIdentity) {
             let identity = loadIdentity
-            let maxPixelSize = max(320, Int((max(size, height) * 2).rounded(.up)))
+            let targetKey = "playlist:\(cacheIdentity)@\(maxPixelSize)"
+            if let cached = TVDecodedArtworkCache.shared.image(forKey: targetKey) {
+                image = cached
+                return
+            }
             image = nil
             switch overrideResolution {
             case .uploaded(let contentID):
                 if let data = MetadataAssetStore.shared.customArtworkData(contentID: contentID),
                    let customImage = await Self.decodeImage(data, maxPixelSize: maxPixelSize) {
                     guard !Task.isCancelled, loadIdentity == identity else { return }
+                    TVDecodedArtworkCache.shared.store(customImage, forKey: targetKey)
                     image = customImage
                     return
                 }
@@ -514,9 +527,11 @@ private struct TVPlaylistArtworkView: View {
                 if let song = store.library.song(id: songID) {
                     if let data = await store.songArtworkData(
                         songID: song.id,
-                        coverRef: song.coverArtFileName
+                        coverRef: song.coverArtFileName,
+                        maximumPixels: maxPixelSize
                     ), let selectedImage = await Self.decodeImage(data, maxPixelSize: maxPixelSize) {
                         guard !Task.isCancelled, loadIdentity == identity else { return }
+                        TVDecodedArtworkCache.shared.store(selectedImage, forKey: targetKey)
                         image = selectedImage
                         return
                     }
@@ -542,11 +557,15 @@ private struct TVPlaylistArtworkView: View {
                 guard let data = await store.songArtworkData(
                     songID: songID,
                     coverRef: candidate.artworkReference,
-                    sourceID: candidate.kind == .dedicated ? dedicatedSourceID : nil
+                    sourceID: candidate.kind == .dedicated ? dedicatedSourceID : nil,
+                    maximumPixels: maxPixelSize
                 ) else { return nil }
                 return await Self.decodeImage(data, maxPixelSize: maxPixelSize)
             }
             guard !Task.isCancelled, loadIdentity == identity else { return }
+            if let value = resolved?.value {
+                TVDecodedArtworkCache.shared.store(value, forKey: targetKey)
+            }
             image = resolved?.value
             if image == nil {
                 try? await Task.sleep(

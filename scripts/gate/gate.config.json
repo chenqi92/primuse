@@ -127,8 +127,7 @@
       "timeout": 120
     },
     "localization-full": {
-      "severity": "warn",
-      "note": "2026-11-27 在 main 上报 78 行（Kit 归目录后放行名单的路径过时、新的未本地化字面量），修好后改成 error",
+      "severity": "error",
       "optional": true,
       "script": "scripts/check-localizations.rb",
       "command": ["ruby", "{script}"],

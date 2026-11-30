@@ -10,7 +10,6 @@ enum ListeningShareText {
         NSLocalizedString(key, tableName: "ListeningShare", bundle: .main, value: key, comment: "")
     }
     static func error(_ error: Error) -> String {
-        if let error = error as? ListeningShareError { return string("error.\(error)") }
         if let error = error as? ListeningShareCodeError { return string("codeError.\(error)") }
         if let error = error as? ListeningShareCodeResolver.Failure { return string("codeError.\(error)") }
         if error is CancellationError { return string("cancelled") }

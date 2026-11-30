@@ -210,6 +210,7 @@ struct CarPlaySettingsView: View {
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
+                .accessibilityLabel(Text("more"))
                 .accessibilityIdentifier("carplay.actions")
             }
         }

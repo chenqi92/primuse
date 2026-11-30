@@ -71,30 +71,14 @@ struct CachedArtworkView: View {
     var animationRequiresPlayback = false
     var isPlaying = true
     var isAnimationVisible = true
-    /// Large presentation surfaces can mount before their entrance animation.
-    /// While disabled, reuse an already-decoded cache entry without starting
-    /// disk/source IO; the requested bucket is upgraded once the transition
-    /// has settled.
     var loadsHighResolution = true
-    /// Let the caller own the frame: `size` still selects the decode bucket,
-    /// but no fixed frame is applied inside the body. Required when a
-    /// matched-geometry frame outside this view has to resize the content
-    /// continuously during a transition.
     var fillsProposedSize: Bool = false
-    /// 当外部数据源 (e.g. AudioPlayerService.coverRevision) 想强制 view 重新加载,
-    /// 但 coverRef / songID 这些 key 字段没变, onChange 不会触发时使用。
-    /// 调用方传 player.coverRevision, 任意 bump 都会让本 view 重 loadImage。
     var revisionToken: Int = 0
     var onResolutionChange: (Bool) -> Void = { _ in }
-    /// 常驻的「当前歌曲封面」位专用，见 `artworkCrossfade(_:)`。列表、网格里的封面
-    /// 不要开：缓存命中的图必须瞬间显示。
     private var crossfadesArtwork = false
-    /// 书籍封面位专用，见 `bookCoverLayout(_:)`：不强制方形，整张图等比放进
-    /// 调用方给的框，空出的边用同一张图的模糊放大版垫底。
     private var fitsWholeArtwork = false
-    /// 书籍封面位的框是什么比例（宽 ÷ 高）。图本身就是这个比例时，整张图已经铺满框，
-    /// 垫底那层模糊一像素都露不出来，干脆不画。
     private var wholeArtworkFrameAspectRatio: CGFloat?
+    private var tracksScrollVisibility = true
 
     @Environment(SourceManager.self) private var sourceManager
     @Environment(MusicLibrary.self) private var library
@@ -141,13 +125,14 @@ struct CachedArtworkView: View {
         nonmutating set {
             guard decodedArtworkState.image !== newValue else { return }
             decodedArtworkState.image = newValue
+            decodedArtworkState.cachedIdentity = nil
             decodedArtworkRevision &+= 1
         }
     }
 
     @MainActor
     fileprivate final class DecodedArtworkState {
-        var image: PlatformImage?
+        var image: PlatformImage?; var cachedIdentity: String?
     }
     @State private var isArtworkVisible = true
     @State private var motionArtworkVideoURL: URL?
@@ -451,7 +436,9 @@ struct CachedArtworkView: View {
             if artistID != nil { artistAuthorization = MusicAuthorization.currentStatus == .authorized }
         }
         .onChange(of: scenePhase) { _, phase in
-            if artistID != nil, phase == .active { artistAuthorization = MusicAuthorization.currentStatus == .authorized }
+            guard phase == .active else { return }
+            if artistID != nil { artistAuthorization = MusicAuthorization.currentStatus == .authorized }
+            if !tracksScrollVisibility, displayedImage == nil, !hasNoArtworkSource { cacheInvalidationRevision &+= 1 }
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidInvalidate)) { note in
             guard shouldReload(after: note) else { return }
@@ -467,16 +454,13 @@ struct CachedArtworkView: View {
             guard ArtworkCacheReloadPolicy.shouldReload(
                 cachedSongID: note.object as? String,
                 displayedSongID: songID,
-                hasResolvedImage: image != nil
+                hasResolvedImage: displayedImage != nil
             ) else { return }
             Self.failedLoadCache.removeObject(forKey: loadIdentity as NSString)
             clearAnimatedArtworkCache()
             cacheInvalidationRevision &+= 1
         }
         .onChange(of: NetworkMonitor.shared.pathGeneration) { _, _ in
-            // A failed LAN URL belongs to the previous network context. Let
-            // visible covers retry immediately through the newly selected route
-            // instead of honoring the normal five-minute failure suppression.
             Self.failedLoadCache.removeObject(forKey: loadIdentity as NSString)
             let diskKeys = ([sourceAnimationDiskKey] + motionArtworkDiskKeys).filter { !$0.isEmpty }
             performAnimationCacheMaintenance(
@@ -486,11 +470,13 @@ struct CachedArtworkView: View {
         }
         .onAppear { isArtworkVisible = true }
         #if os(macOS)
-        .onScrollVisibilityChange(threshold: 0.01) { visible in
-            if visible {
-                isArtworkVisible = true
-            } else {
-                releaseStaticArtwork()
+        .if(tracksScrollVisibility) { view in
+            view.onScrollVisibilityChange(threshold: 0.01) { visible in
+                if visible {
+                    isArtworkVisible = true
+                } else {
+                    releaseStaticArtwork()
+                }
             }
         }
         #endif
@@ -500,13 +486,14 @@ struct CachedArtworkView: View {
         }
     }
 
-    /// 先由调用方的尺寸确定裁剪边界，再把封面叠进去。aspect-fill 的非方形图会
-    /// 超出提议尺寸，直接放进 ZStack 会把容器和圆角裁剪一起撑大，越界到相邻栏。
-    /// 淡入期间并存的占位与封面也必须共用这个固定尺寸与中心。
+    @ViewBuilder
     private var coverContent: some View {
-        GeometryReader { geometry in
-            coverLayer
-                .frame(width: geometry.size.width, height: geometry.size.height)
+        if let size, !fillsProposedSize {
+            coverLayer.frame(width: size, height: size)
+        } else {
+            GeometryReader { geometry in
+                coverLayer.frame(width: geometry.size.width, height: geometry.size.height)
+            }
         }
     }
 
@@ -550,14 +537,13 @@ struct CachedArtworkView: View {
                 appleMusicArtworkView(artwork)
             }
         } else if let image = displayedImage {
-            decodedArtwork(image)
-                .id(artworkGeneration)
-                .pmFadeTransition()
+            if tracksScrollVisibility {
+                decodedArtwork(image).id(artworkGeneration).pmFadeTransition()
+            } else {
+                decodedArtwork(image)
+            }
         } else if showsPlaceholder && (placeholderRevealed || hasNoArtworkSource) {
-            // 没有任何封面来源（艺人卡垫底那层、空歌曲）第一帧就画占位：它不会
-            // 变成封面，等宽限期或淡入都只是在每次挂载时白白多一段动画。
-            placeholderView
-                .pmFadeTransition()
+            if tracksScrollVisibility { placeholderView.pmFadeTransition() } else { placeholderView }
         } else {
             Color.clear
         }
@@ -694,11 +680,9 @@ struct CachedArtworkView: View {
     /// its first frame, before SwiftUI starts the loading task.
     private var displayedImage: PlatformImage? {
         guard isArtworkVisible else { return nil }
-        if let image, displayedArtworkIdentity == artworkContentIdentity || crossfadesArtwork {
-            return image
-        }
-        return Self.memoryCache.object(forKey: cacheKey as NSString)
-            ?? cachedLowerResolutionImage()
+        if let image, displayedArtworkIdentity == artworkContentIdentity || crossfadesArtwork { return image }
+        if let retained = decodedArtworkState.image, decodedArtworkState.cachedIdentity == artworkContentIdentity { return retained }
+        return Self.memoryCache.object(forKey: cacheKey as NSString) ?? cachedLowerResolutionImage()
     }
 
     private var appleMusicArtworkIdentity: String {
@@ -1724,6 +1708,13 @@ struct CachedArtworkView: View {
     private func loadImage(for identity: String, taskIdentity: String) async {
         guard isArtworkVisible, !Task.isCancelled else { return }
         let key = cacheKey
+        if !tracksScrollVisibility, !crossfadesArtwork, !holdsPreviousArtwork, !placeholderRevealed,
+           decodedArtworkState.image == nil, !key.isEmpty, !hasNoArtworkSource, appleMusicArtwork == nil,
+           let cached = Self.memoryCache.object(forKey: key as NSString) {
+            decodedArtworkState.image = cached; decodedArtworkState.cachedIdentity = artworkContentIdentity
+            onResolutionChange(true)
+            return
+        }
         let contentIdentity = artworkContentIdentity
         if displayedArtworkIdentity != contentIdentity {
             displayedArtworkIdentity = contentIdentity
@@ -1999,49 +1990,36 @@ struct CachedArtworkView: View {
         return data.flatMap { decode($0, bucket: bucket) }
     }
 
-    /// Shared app-layer image resolver used by playlist artwork. It intentionally
-    /// goes through the same memory cache, MetadataAssetStore mirror, connector
-    /// routing, bounded remote fetch, embedded extraction, and decode validation
-    /// as an ordinary `CachedArtworkView`.
-    nonisolated static func resolveImage(
-        coverRef: String?,
-        songID: String?,
-        size: CGFloat,
-        sourceID: String?,
-        filePath: String?,
-        fileFormat: AudioFormat?,
-        sourceManager: SourceManager,
-        cacheDiscriminator: String = ""
-    ) async -> PlatformImage? {
+    private nonisolated static func resolvedSongCacheKey(
+        coverRef: String?, songID: String?, size: CGFloat, sourceID: String?,
+        filePath: String?, fileFormat: AudioFormat?, cacheDiscriminator: String = ""
+    ) -> (key: String, bucket: Bucket)? {
+        let parts = [songID ?? "", coverRef ?? "", sourceID ?? "", filePath ?? "", fileFormat?.rawValue ?? ""]
+        guard parts.contains(where: { !$0.isEmpty }) else { return nil }
         let bucket = bucket(for: size)
-        let identityComponents = [
-            songID ?? "",
-            coverRef ?? "",
-            sourceID ?? "",
-            filePath ?? "",
-            fileFormat?.rawValue ?? "",
-        ]
-        guard identityComponents.contains(where: { !$0.isEmpty }) else { return nil }
-        let identity = identityComponents.joined(separator: "\u{1F}")
-        let key = identity + memoryRevisions.key(songID: songID, reference: coverRef) + "@playlist-\(bucket.rawValue)#\(cacheDiscriminator)#fresh" + MetadataAssetStore.shared.artworkFreshnessToken(sourceID: sourceID, reference: coverRef)
-        if let cached = memoryCache.object(forKey: key as NSString) {
-            return cached
-        }
-        return await loadAndDecode(
-            cacheKey: key,
-            bucket: bucket,
-            ref: coverRef,
-            songID: songID,
-            albumID: nil,
-            albumTitle: nil,
-            artistID: nil,
-            artistName: nil,
-            sourceID: sourceID,
-            filePath: filePath,
-            fileFormat: fileFormat,
-            sourceManager: sourceManager,
-            fetchDiscriminator: cacheDiscriminator
-        )
+        let key = parts.joined(separator: "\u{1F}") + memoryRevisions.key(songID: songID, reference: coverRef)
+            + "@playlist-\(bucket.rawValue)#\(cacheDiscriminator)#fresh"
+            + MetadataAssetStore.shared.artworkFreshnessToken(sourceID: sourceID, reference: coverRef)
+        return (key, bucket)
+    }
+
+    nonisolated static func memoryCachedSongArtwork(
+        coverRef: String?, songID: String?, size: CGFloat, sourceID: String?,
+        filePath: String?, fileFormat: AudioFormat?, cacheDiscriminator: String = ""
+    ) -> PlatformImage? {
+        resolvedSongCacheKey(coverRef: coverRef, songID: songID, size: size, sourceID: sourceID, filePath: filePath, fileFormat: fileFormat, cacheDiscriminator: cacheDiscriminator)
+            .flatMap { memoryCache.object(forKey: $0.key as NSString) }
+    }
+
+    nonisolated static func cacheMemorySongArtwork(_ image: PlatformImage, coverRef: String?, songID: String?, size: CGFloat, sourceID: String?, filePath: String?, fileFormat: AudioFormat?, cacheDiscriminator: String = "") {
+        guard let resolved = resolvedSongCacheKey(coverRef: coverRef, songID: songID, size: size, sourceID: sourceID, filePath: filePath, fileFormat: fileFormat, cacheDiscriminator: cacheDiscriminator) else { return }
+        memoryCache.setObject(image, forKey: resolved.key as NSString, cost: imageCost(image))
+    }
+
+    nonisolated static func resolveImage(coverRef: String?, songID: String?, size: CGFloat, sourceID: String?, filePath: String?, fileFormat: AudioFormat?, sourceManager: SourceManager, cacheDiscriminator: String = "") async -> PlatformImage? {
+        guard let resolved = resolvedSongCacheKey(coverRef: coverRef, songID: songID, size: size, sourceID: sourceID, filePath: filePath, fileFormat: fileFormat, cacheDiscriminator: cacheDiscriminator) else { return nil }
+        if let cached = memoryCache.object(forKey: resolved.key as NSString) { return cached }
+        return await loadAndDecode(cacheKey: resolved.key, bucket: resolved.bucket, ref: coverRef, songID: songID, albumID: nil, albumTitle: nil, artistID: nil, artistName: nil, sourceID: sourceID, filePath: filePath, fileFormat: fileFormat, sourceManager: sourceManager, fetchDiscriminator: cacheDiscriminator)
     }
 
     /// 本机已经有的这首歌封面里最清楚的一份原始数据，只读磁盘、不去音乐源取：锁屏全屏封面拿它合成壁纸，
@@ -2836,6 +2814,12 @@ extension CachedArtworkView {
         var copy = self
         copy.fitsWholeArtwork = enabled
         copy.wholeArtworkFrameAspectRatio = frameAspectRatio
+        return copy
+    }
+
+    func tracksScrollVisibility(_ enabled: Bool) -> CachedArtworkView {
+        var copy = self
+        copy.tracksScrollVisibility = enabled
         return copy
     }
 }

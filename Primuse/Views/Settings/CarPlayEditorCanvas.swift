@@ -306,13 +306,16 @@ struct CarPlayEditorCanvas: View {
                 else if artist != nil { artist = nil }
                 else { browseKind = nil }
             } label: { Image(systemName: "chevron.left").padding(12) }
+                .accessibilityLabel(Text("back"))
             Text(title).font(.system(size: 19, weight: .semibold)).lineLimit(1)
             Spacer()
             if !searchPage {
                 Button { searchPage = true } label: { Image(systemName: "magnifyingglass").padding(12) }
+                    .accessibilityLabel(Text("carplay_search_title"))
             }
             if configuration.showsSiri && compactSiri && !assistantPage {
                 Button { assistantPage = true } label: { Image(systemName: "mic").padding(12) }
+                    .accessibilityLabel(Text("Siri"))
             }
         }
     }
@@ -580,7 +583,10 @@ struct CarPlayEditorCanvas: View {
         )
         return VStack(spacing: 12) {
             HStack {
-                if localPlayer != nil { Button { localPlayer = nil } label: { Image(systemName: "chevron.left") } }
+                if localPlayer != nil {
+                    Button { localPlayer = nil } label: { Image(systemName: "chevron.left") }
+                        .accessibilityLabel(Text("back"))
+                }
                 Text("carplay_now_playing").font(.system(size: 16, weight: .semibold))
                 Spacer()
                 if configuration.topRightAction != .hidden {
