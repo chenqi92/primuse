@@ -251,20 +251,21 @@ extension ShufflePlayCountStore {
         for preference: ShufflePreference, library: MusicLibrary, catalog: LibraryCatalog
     ) async -> ShuffleWeighting? {
         guard preference != .uniform else { return nil }
-        await readCatalogServerCounts(library: library, catalog: catalog)
+        await readCatalogServerCounts(weakLibrary: WeakLibrary(value: library), catalog: catalog)
         return weighting(for: preference, library: library)
     }
 
     /// 服务器上有播放次数的歌从曲库目录读一遍(主线程外,一条只读四列的语句);目录的修订号没变就用上次读的。
-    private func readCatalogServerCounts(library: MusicLibrary, catalog: LibraryCatalog) async {
-        let known = catalogServerCounts(for: library)
+    /// 只持弱引用跨过后台读取边界,避免悬空预热任务阻止曲库实例及时析构。
+    private func readCatalogServerCounts(weakLibrary: WeakLibrary, catalog: LibraryCatalog) async {
+        let known = weakLibrary.value.flatMap { catalogServerCounts(for: $0) }
         let read = await Task.detached(priority: .userInitiated) { () -> (revision: Int64, songs: [ShuffleCandidate])? in
             guard let revision = try? catalog.revision() else { return nil }
             if let known, known.revision == revision { return (revision, known.songs) }
             guard let fresh = try? catalog.readingOneVersion({ try $0.serverCountedShuffleCandidates() }) else { return nil }
             return (fresh.revision, fresh.value)
         }.value
-        if let read {
+        if let read, let library = weakLibrary.value {
             storeCatalogServerCounts(library: library, revision: read.revision, songs: read.songs)
         }
     }
@@ -348,31 +349,34 @@ extension ShufflePlayCountStore {
         if let known = catalogServerCounts(for: library), targetRevision > 0, known.revision >= targetRevision {
             return
         }
-        let task = Task { @MainActor [weak self, weak library] in
+        let weakRef = WeakLibrary(value: library)
+        let task = Task { @MainActor [weak self] in
             defer {
                 if let self, let current = self.catalogServerCountsRefresh[identity],
-                   current.library.value == nil || current.library.value === library {
+                   current.library.value == nil || current.library.value === weakRef.value {
                     self.catalogServerCountsRefresh.removeValue(forKey: identity)
                 }
             }
-            guard let self, let library, let host = library.catalogHost else { return }
+            guard let self, weakRef.value?.catalogHost != nil else { return }
             let deadline = ContinuousClock.now + .seconds(2)
-            while (!host.revisions.isReadable || host.songLookup() == nil),
+            while let host = weakRef.value?.catalogHost,
+                  (!host.revisions.isReadable || host.songLookup() == nil),
                   !host.mirror.readsAreFrozen,
                   ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(25))
                 if Task.isCancelled { return }
             }
-            if host.pendingWrites.pendingCount > 0 {
-                _ = await host.pendingWrites.waitUntilAcknowledged(
-                    through: host.pendingWrites.lastSequence, timeout: .seconds(2)
+            if let writes = weakRef.value?.catalogHost?.pendingWrites, writes.pendingCount > 0 {
+                _ = await writes.waitUntilAcknowledged(
+                    through: writes.lastSequence, timeout: .seconds(2)
                 )
             }
             guard !Task.isCancelled,
+                  let host = weakRef.value?.catalogHost,
                   host.revisions.isReadable, let catalog = host.songLookup()?.catalog else { return }
-            await self.readCatalogServerCounts(library: library, catalog: catalog)
+            await self.readCatalogServerCounts(weakLibrary: weakRef, catalog: catalog)
         }
-        catalogServerCountsRefresh[identity] = (WeakLibrary(value: library), task)
+        catalogServerCountsRefresh[identity] = (weakRef, task)
     }
 
     fileprivate func catalogServerCounts(

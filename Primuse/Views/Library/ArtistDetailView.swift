@@ -288,7 +288,7 @@ struct ArtistDetailView: View {
 
     private var locateCurrentButton: some View {
         LocateCurrentSongButton(
-            isEditing: selection.isActive,
+            player: player, library: library, isEditing: selection.isActive,
             contains: { id in songs.contains { $0.id == id } }
         ) { songID, _ in
             if topSongs.contains(where: { $0.id == songID }) {

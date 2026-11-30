@@ -234,6 +234,9 @@ final class BaiduMetadataTransportTests: XCTestCase {
         for index in 2...7 {
             clock.advance(4)
             await source.prefetchMetadata(paths: [fixture.path(index)])
+            if index == 2 {
+                try await eventually { clock.hasWaiter }
+            }
             let writes = await source.dlinkPersistWriteCount
             XCTAssertEqual(writes, 1, "A slow continuous stream must not save once per song")
         }

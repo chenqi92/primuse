@@ -148,7 +148,8 @@ extension MusicLibrary {
     /// 时按目录修订号与成员修订号记住。只在模型已在内存里、或目录本身不可读 / 正在对账重分组时返回 nil。
     func likedPodcastIDsOutsideTheModel() -> Set<String>? {
         guard let lookup = lookupOutsideTheModel, let host = catalogHost, !host.mirror.readsAreFrozen else { return nil }
-        let catalogRevision = host.revisions.catalogRevision
+        let catalogRevision = (host.mirror.mirroredStoreRevision ?? host.revisions.catalogRevision)
+            &+ Int64(bitPattern: localPodcastContentRevision)
         let canMemoize = lookup.pendingWrites.pendingCount == 0
             && queuedSongFieldEdits.isEmpty
             && preparingDisabledSourceIDs == nil
@@ -501,6 +502,442 @@ extension MusicLibrary {
         while let task = carriedSongMarksResolutionTask { await task.value }
     }
     #endif
+
+    // MARK: - Disabled source visibility & targeted mutation revisions
+
+    func resetDisabledSourceCaches() {
+        disabledSourcePlaylistCache = nil
+        playlistVisibleSummaries.removeAll(keepingCapacity: true)
+        likedPodcastIDsOutsideTheModelMemo = nil
+    }
+
+    private func catalogHasSongs(inSources sources: Set<String>) -> Bool {
+        guard !sources.isEmpty else { return false }
+        if let lookup = authoritativeCatalogLookup ?? lookupOutsideTheModel,
+           let counts = try? lookup.songCountsBySource() {
+            return sources.contains { (counts[$0] ?? 0) > 0 }
+        }
+        let cached = songCountsBySourceID()
+        return sources.contains { (cached[$0] ?? 0) > 0 }
+    }
+
+    func updateDisabledSourceIDs(_ ids: Set<String>) {
+        if isPreparing {
+            preparingDisabledSourceIDs = ids
+            return
+        }
+        if deferringUntilReady({ [weak self] in self?.updateDisabledSourceIDs(ids) }) {
+            return
+        }
+        disabledSourceIDsRequestGeneration &+= 1
+        guard ids != disabledSourceIDs else { return }
+        let changedSources = ids.symmetricDifference(disabledSourceIDs)
+        let affectsStoredSongs = catalogHasSongs(inSources: changedSources)
+        disabledSourceIDs = ids
+        resetDisabledSourceCaches()
+        syncCatalogInputs()
+        catalogHost?.flushAuthoritativeWritesSync()
+        catalogCollectionLookups = CatalogCollectionLookups()
+        playlistCollectionRevision &+= 1
+        spotlightIndexRevision &+= 1
+        if affectsStoredSongs {
+            visibleCacheGeneration &+= 1
+            visibleLookupGeneration &+= 1
+            musicSongsRevision &+= 1
+            visibleSongIndexGeneration &+= 1
+            visibleSongCollectionRevision &+= 1
+            visibleAlbumsRevision &+= 1
+            albumArtistCreditsRevision &+= 1
+            releaseCategoryRevision &+= 1
+            releaseCategoryMembershipRevision &+= 1
+            albumArtworkLookupRevision &+= 1
+            smartPlaylistCatalogMatchRevision &+= 1
+            for sourceID in changedSources {
+                sourceSongListStates[sourceID]?.publish(replacedIDs: nil, invalidatesSort: true)
+            }
+        }
+        let syntheticChange = LibraryCatalogChange(
+            insertedRowids: [], updatedRowids: [], deletedRowids: [],
+            touchedSourceIDs: changedSources, invalidatesEverything: affectsStoredSongs, catalogRevision: 0
+        )
+        catalogDidChangeWhileTheModelIsOut(syntheticChange)
+        invalidateSearchCaches()
+        schedulePlaylistPendingResolution()
+        scheduleCarriedMarksResolution()
+    }
+
+    func updateDisabledSourceIDsInBackground(_ ids: Set<String>) async {
+        guard !Task.isCancelled else { return }
+        if isPreparing {
+            preparingDisabledSourceIDs = ids
+            return
+        }
+        disabledSourceIDsRequestGeneration &+= 1
+        let request = disabledSourceIDsRequestGeneration
+        guard ids != disabledSourceIDs else { return }
+        await Task.detached(priority: .userInitiated) {}.value
+        guard !Task.isCancelled, request == disabledSourceIDsRequestGeneration else { return }
+        await waitForSourceRemoval()
+        guard !Task.isCancelled, request == disabledSourceIDsRequestGeneration else { return }
+        if isPreparing {
+            preparingDisabledSourceIDs = ids
+            return
+        }
+        guard ids != disabledSourceIDs else { return }
+        let changedSources = ids.symmetricDifference(disabledSourceIDs)
+        let affectsStoredSongs = catalogHasSongs(inSources: changedSources)
+        disabledSourceIDs = ids
+        resetDisabledSourceCaches()
+        syncCatalogInputs()
+        if let host = catalogHost {
+            if let count = try? host.mirror.caughtUpCatalog?.songCount(.everything),
+               count <= LibraryScale.maxMaterializedRows {
+                host.flushAuthoritativeWritesSync()
+            } else {
+                _ = await host.waitUntilAuthoritativeWritesCommitted()
+                await host.mirror.waitUntilIdle()
+            }
+        }
+        catalogCollectionLookups = CatalogCollectionLookups()
+        playlistCollectionRevision &+= 1
+        spotlightIndexRevision &+= 1
+        if affectsStoredSongs {
+            visibleCacheGeneration &+= 1
+            visibleLookupGeneration &+= 1
+            musicSongsRevision &+= 1
+            visibleSongIndexGeneration &+= 1
+            visibleSongCollectionRevision &+= 1
+            visibleAlbumsRevision &+= 1
+            albumArtistCreditsRevision &+= 1
+            releaseCategoryRevision &+= 1
+            releaseCategoryMembershipRevision &+= 1
+            albumArtworkLookupRevision &+= 1
+            smartPlaylistCatalogMatchRevision &+= 1
+            for sourceID in changedSources {
+                sourceSongListStates[sourceID]?.publish(replacedIDs: nil, invalidatesSort: true)
+            }
+            if let catalog = catalogHost?.mirror.caughtUpCatalog,
+               ((try? catalog.songCount(.everything)) ?? .max) <= LibraryScale.maxMaterializedRows {
+                applySmallCatalogClassificationAndCountsSync(catalog: catalog, structuralChange: true)
+            } else {
+                await refreshClassificationAndCountsFromTheCatalog()
+            }
+        } else {
+            refreshSourceIDsWithPlayableSongs()
+        }
+        invalidateSearchCaches()
+        schedulePlaylistPendingResolution()
+        scheduleCarriedMarksResolution()
+    }
+
+    struct PrePersistSongChangeDelta {
+        var structuralMembership = false
+        var albums = false
+        var artistCredits = false
+        var releaseCategoryInputs = false
+        var releaseCategoryMembership = false
+        var artwork = false
+        var smartPlaylists = false
+        var spokenChanged = false
+        var podcastChanged = false
+        var ambientChanged = false
+        var musicVideoChanged = false
+        var musicVideoBecamePresent = false
+        var spokenDelta = 0
+        // crash-pattern: allow song-id-collection-property 单批写入同步分类增量集
+        var spokenInserted: Set<String> = []
+        // crash-pattern: allow song-id-collection-property 单批写入同步分类移除集
+        var spokenRemoved: Set<String> = []
+        // crash-pattern: allow song-id-collection-property 单批写入同步环境音增量集
+        var ambientInserted: Set<String> = []
+        // crash-pattern: allow song-id-collection-property 单批写入同步环境音移除集
+        var ambientRemoved: Set<String> = []
+        var structuralSources: Set<String> = []
+        var broadcastAllSources = false
+        // crash-pattern: allow song-id-collection-property 单批按源就地替换通知 id 集
+        var inPlaceBySource: [String: (ids: Set<String>, invalidatesSort: Bool)] = [:]
+    }
+
+    func capturePrePersistSongChangeDelta(
+        upserts: [Song],
+        deletingIDs: Set<String>,
+        renaming: [String: String]
+    ) -> PrePersistSongChangeDelta {
+        var delta = PrePersistSongChangeDelta()
+        let disabled = disabledSourceIDs
+        let classification = visibleContentClassification
+        var genreVerdicts: [String: ListeningContentKind] = [:]
+        func visibleKind(_ song: Song) -> ListeningContentKind? {
+            guard !disabled.contains(song.sourceID),
+                  !classification.collectionOnlySongIDs.contains(song.id),
+                  admittedOutsideTheModel(song) != nil else { return nil }
+            return classification.kind(
+                songID: song.id, sourceID: song.sourceID, filePath: song.filePath,
+                genre: song.genre, serverLibraryID: song.serverLibraryID, genreVerdicts: &genreVerdicts
+            )
+        }
+
+        guard upserts.count <= LibraryScale.maxMaterializedRows,
+              deletingIDs.count <= LibraryScale.maxMaterializedRows,
+              let lookup = authoritativeCatalogLookup ?? lookupOutsideTheModel else {
+            delta.structuralMembership = true
+            delta.albums = true
+            delta.artistCredits = true
+            delta.releaseCategoryInputs = true
+            delta.releaseCategoryMembership = true
+            delta.artwork = true
+            delta.smartPlaylists = true
+            delta.broadcastAllSources = !deletingIDs.isEmpty || !renaming.isEmpty
+            for song in upserts { delta.structuralSources.insert(song.sourceID) }
+            return delta
+        }
+
+        if !deletingIDs.isEmpty {
+            delta.structuralMembership = true
+            delta.albums = true
+            delta.artistCredits = true
+            delta.releaseCategoryInputs = true
+            delta.releaseCategoryMembership = true
+            delta.artwork = true
+            delta.smartPlaylists = true
+            let deletedList = (try? lookup.songs(ids: Array(deletingIDs)))?.compactMap { $0 } ?? []
+            if deletedList.count < deletingIDs.count { delta.broadcastAllSources = true }
+            for del in deletedList {
+                delta.structuralSources.insert(del.sourceID)
+                delta.spokenRemoved.insert(del.id)
+                delta.ambientRemoved.insert(del.id)
+                switch visibleKind(del) {
+                case .spokenWord?:
+                    delta.spokenDelta -= 1
+                    delta.spokenChanged = true
+                case .podcast?:
+                    delta.podcastChanged = true
+                case .ambient?:
+                    delta.ambientChanged = true
+                default:
+                    break
+                }
+                if !disabled.contains(del.sourceID), del.referencedMusicVideoPath != nil {
+                    delta.musicVideoChanged = true
+                }
+            }
+            for id in deletingIDs {
+                if spokenWordSongIDs.contains(id) { delta.spokenRemoved.insert(id) }
+                if ambientSongIDs.contains(id) {
+                    delta.ambientRemoved.insert(id)
+                    delta.ambientChanged = true
+                }
+            }
+        }
+
+        if !renaming.isEmpty {
+            delta.structuralMembership = true
+            delta.albums = true
+            delta.artistCredits = true
+            delta.releaseCategoryInputs = true
+            delta.releaseCategoryMembership = true
+            delta.artwork = true
+            delta.smartPlaylists = true
+            delta.broadcastAllSources = true
+            for (oldID, newID) in renaming where oldID != newID {
+                if spokenWordSongIDs.contains(oldID) {
+                    delta.spokenRemoved.insert(oldID)
+                    delta.spokenInserted.insert(newID)
+                }
+                if ambientSongIDs.contains(oldID) {
+                    delta.ambientRemoved.insert(oldID)
+                    delta.ambientInserted.insert(newID)
+                }
+            }
+        }
+
+        let previousRows = upserts.isEmpty ? [] : ((try? lookup.songs(ids: upserts.map(\.id))) ?? Array(repeating: nil, count: upserts.count))
+        for (song, prev) in zip(upserts, previousRows) {
+            let oldKind = prev.flatMap(visibleKind)
+            let newKind = visibleKind(song)
+            let prevVisible = prev.map { !disabled.contains($0.sourceID) && !classification.collectionOnlySongIDs.contains($0.id) && admittedOutsideTheModel($0) != nil } ?? false
+            let nowVisible = !disabled.contains(song.sourceID) && !classification.collectionOnlySongIDs.contains(song.id) && admittedOutsideTheModel(song) != nil
+
+            if oldKind != .spokenWord && newKind == .spokenWord {
+                delta.spokenDelta += 1
+                delta.spokenChanged = true
+                delta.spokenInserted.insert(song.id)
+            } else if oldKind == .spokenWord && newKind != .spokenWord {
+                delta.spokenDelta -= 1
+                delta.spokenChanged = true
+                if newKind != .podcast { delta.spokenRemoved.insert(song.id) }
+            } else if oldKind == .spokenWord && newKind == .spokenWord,
+                      let prev,
+                      prev.albumTitle != song.albumTitle || prev.artistName != song.artistName
+                        || prev.albumArtistName != song.albumArtistName || prev.title != song.title
+                        || prev.contentMetadata?.embeddedChapterCount != song.contentMetadata?.embeddedChapterCount {
+                delta.spokenChanged = true
+            }
+
+            if oldKind != .podcast && newKind == .podcast {
+                delta.podcastChanged = true
+                delta.spokenInserted.insert(song.id)
+            } else if oldKind == .podcast && newKind != .podcast {
+                delta.podcastChanged = true
+                if newKind != .spokenWord { delta.spokenRemoved.insert(song.id) }
+            } else if oldKind == .podcast && newKind == .podcast,
+                      let prev,
+                      prev.albumTitle != song.albumTitle || prev.artistName != song.artistName
+                        || prev.albumArtistName != song.albumArtistName || prev.filePath != song.filePath {
+                delta.podcastChanged = true
+            }
+
+            if oldKind != .ambient && newKind == .ambient {
+                delta.ambientChanged = true
+                delta.ambientInserted.insert(song.id)
+            } else if oldKind == .ambient && newKind != .ambient {
+                delta.ambientChanged = true
+                delta.ambientRemoved.insert(song.id)
+            }
+
+            let oldMV = prevVisible && prev?.referencedMusicVideoPath != nil
+            let newMV = nowVisible && song.referencedMusicVideoPath != nil
+            if oldMV != newMV {
+                delta.musicVideoChanged = true
+                if newMV { delta.musicVideoBecamePresent = true }
+            }
+
+            guard let prev else {
+                noteDirtyAlbumInferenceTitle(song.albumTitle)
+                delta.structuralMembership = true
+                delta.albums = true
+                delta.artistCredits = true
+                delta.releaseCategoryInputs = true
+                delta.releaseCategoryMembership = true
+                delta.artwork = true
+                delta.smartPlaylists = true
+                delta.structuralSources.insert(song.sourceID)
+                continue
+            }
+
+            if prev.sourceID != song.sourceID || prevVisible != nowVisible {
+                delta.structuralSources.insert(prev.sourceID)
+                delta.structuralSources.insert(song.sourceID)
+                if prevVisible != nowVisible { delta.structuralMembership = true }
+            } else {
+                let sortChanged = prev.title != song.title || prev.artistName != song.artistName
+                    || prev.albumTitle != song.albumTitle || prev.duration != song.duration
+                    || prev.dateAdded != song.dateAdded || prev.year != song.year
+                    || prev.trackNumber != song.trackNumber || prev.discNumber != song.discNumber
+                var entry = delta.inPlaceBySource[song.sourceID] ?? ([], false)
+                entry.ids.insert(song.id)
+                if sortChanged { entry.invalidatesSort = true }
+                delta.inPlaceBySource[song.sourceID] = entry
+            }
+
+            if prev.coverArtFileName != song.coverArtFileName || prev.artistArtworkFileName != song.artistArtworkFileName
+                || prev.albumID != song.albumID || prev.artistID != song.artistID || prevVisible != nowVisible {
+                delta.artwork = true
+            }
+            if prev.albumID != song.albumID || prev.albumTitle != song.albumTitle
+                || prev.artistID != song.artistID || prev.artistName != song.artistName
+                || prev.albumArtistName != song.albumArtistName || prev.sourceArtistNames != song.sourceArtistNames
+                || prev.year != song.year || prev.genre != song.genre || prev.coverArtFileName != song.coverArtFileName
+                || prev.dateAdded != song.dateAdded || prev.isExternal != song.isExternal || prevVisible != nowVisible
+                || (prev.duration != song.duration && (!(song.albumID ?? "").isEmpty || !(song.albumTitle ?? "").isEmpty)) {
+                delta.albums = true
+            }
+            if prev.artistID != song.artistID || prev.artistName != song.artistName
+                || prev.albumArtistName != song.albumArtistName || prev.sourceArtistNames != song.sourceArtistNames
+                || prev.albumID != song.albumID || prevVisible != nowVisible {
+                delta.artistCredits = true
+            }
+            if prev.albumID != song.albumID || prevVisible != nowVisible {
+                delta.releaseCategoryInputs = true
+                delta.releaseCategoryMembership = true
+            } else if prev.contentMetadata?.releaseType != song.contentMetadata?.releaseType
+                || prev.albumTitle != song.albumTitle || prev.title != song.title
+                || prev.genre != song.genre || prev.duration != song.duration {
+                delta.releaseCategoryInputs = true
+            }
+            if prev.title != song.title || prev.artistName != song.artistName || prev.albumTitle != song.albumTitle
+                || prev.genre != song.genre || prev.year != song.year || prev.duration != song.duration
+                || prev.bitRate != song.bitRate || prev.fileFormat != song.fileFormat || prev.sourceID != song.sourceID {
+                delta.smartPlaylists = true
+            }
+        }
+        return delta
+    }
+
+    func applyPostPersistSongChangeDelta(_ delta: PrePersistSongChangeDelta) {
+        releasedChapterTitles.removeAll(keepingCapacity: true)
+        catalogCollectionLookups = CatalogCollectionLookups()
+        visibleLookupGeneration &+= 1
+        if delta.structuralMembership {
+            visibleCacheGeneration &+= 1
+            visibleSongIndexGeneration &+= 1
+            visibleSongCollectionRevision &+= 1
+        }
+        if delta.albums { visibleAlbumsRevision &+= 1 }
+        if delta.artistCredits { albumArtistCreditsRevision &+= 1 }
+        if delta.releaseCategoryInputs { releaseCategoryRevision &+= 1 }
+        if delta.releaseCategoryMembership { releaseCategoryMembershipRevision &+= 1 }
+        if delta.artwork { albumArtworkLookupRevision &+= 1 }
+        if delta.smartPlaylists { smartPlaylistCatalogMatchRevision &+= 1 }
+
+        var classificationSetsChanged = false
+        if !delta.spokenInserted.isEmpty || !delta.spokenRemoved.isEmpty {
+            var next = spokenWordSongIDs
+            next.subtract(delta.spokenRemoved)
+            next.formUnion(delta.spokenInserted)
+            if next != spokenWordSongIDs {
+                spokenWordSongIDs = next
+                classificationSetsChanged = true
+            }
+        }
+        if !delta.ambientInserted.isEmpty || !delta.ambientRemoved.isEmpty {
+            var next = ambientSongIDs
+            next.subtract(delta.ambientRemoved)
+            next.formUnion(delta.ambientInserted)
+            if next != ambientSongIDs {
+                ambientSongIDs = next
+                classificationSetsChanged = true
+            }
+            if hasAmbientContent != !next.isEmpty { hasAmbientContent = !next.isEmpty }
+        }
+        if delta.spokenDelta != 0 {
+            let nextCount = max(0, spokenWordSongCount + delta.spokenDelta)
+            if spokenWordSongCount != nextCount { spokenWordSongCount = nextCount }
+            if hasSpokenWordContent != (nextCount > 0) { hasSpokenWordContent = nextCount > 0 }
+        }
+        if delta.spokenChanged { spokenWordContentRevision &+= 1 }
+        if delta.podcastChanged {
+            likedPodcastIDsOutsideTheModelMemo = nil
+            localPodcastContentRevision &+= 1
+        }
+        if delta.ambientChanged { ambientContentRevision &+= 1 }
+        if delta.musicVideoChanged {
+            if delta.musicVideoBecamePresent && !hasMusicVideoContent { hasMusicVideoContent = true }
+            musicVideoContentRevision &+= 1
+        }
+
+        if delta.broadcastAllSources {
+            for state in sourceSongListStates.values {
+                state.publish(replacedIDs: nil, invalidatesSort: true)
+            }
+        } else {
+            for sourceID in delta.structuralSources {
+                sourceSongListStates[sourceID]?.publish(replacedIDs: nil, invalidatesSort: true)
+            }
+            for (sourceID, update) in delta.inPlaceBySource where !delta.structuralSources.contains(sourceID) {
+                sourceSongListStates[sourceID]?.publish(replacedIDs: update.ids, invalidatesSort: update.invalidatesSort)
+            }
+        }
+
+        if let lookup = authoritativeCatalogLookup ?? lookupOutsideTheModel,
+           let counts = try? lookup.songCountsBySource() {
+            songCountBySourceID = counts
+        }
+        refreshSourceIDsWithPlayableSongs()
+        if delta.structuralMembership || classificationSetsChanged {
+            PlayHistoryStore.shared.refreshClassification(library: self)
+        }
+    }
 }
 
 extension MusicLibrary.SmallStateSongAccess {

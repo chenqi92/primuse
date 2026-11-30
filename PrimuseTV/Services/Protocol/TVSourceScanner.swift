@@ -2172,13 +2172,14 @@ extension TVSourceScanner {
             if metadataScheduler === scheduler { metadataScheduler = nil }
         }
         var deliveryError: (any Error)?
+        var recentProcessingDuration: TimeInterval?
         let metadataLimits: @MainActor () -> MetadataBackfillExecutionLimits = { [self] in
             MetadataBackfillExecutionPolicy.limits(
                 for: UIApplication.shared.applicationState == .background ? .background : .standard,
-                // 扫描的标签富集是用户刚点下的工作, 不能被"暂停自动
-                // 读取"停在零并发上。
+                // 扫描的标签富集是用户刚点下的工作, 不能被"暂停自动读取"停在零并发上。
                 preference: readingMode().resolvedForExplicitWork,
-                environment: readingEnvironment(source.type == .local)
+                environment: readingEnvironment(source.type == .local),
+                recentProcessingDuration: recentProcessingDuration
             )
         }
         // 列目录阶段读 CUE 的请求不算进读标签的窗口。
@@ -2208,16 +2209,20 @@ extension TVSourceScanner {
                 read: { [self] position in
                     let item = metadataItems[position]
                     let startedAt = ProcessInfo.processInfo.systemUptime
-                    // 骨架沿用库里已缓存的歌词引用;CUE 分轨按曲目挑中的歌词文件
-                    // 只在这次列目录的候选里,读的时候要交给富集,否则后来补进
-                    // 目录的 `01 标题.lrc` 永远读不到。
+                    let cpuBefore = Self.processCPUTime()
+                    // 骨架沿用库里已缓存的歌词引用;CUE 分轨按曲目挑中的歌词文件只在这次列目录的候选里,读的时候要交给富集。
                     var readSong = item.song
                     if item.candidate.isCueTrack, let hinted = item.candidate.lyricsFileName {
                         readSong.lyricsFileName = hinted
                     }
                     let result = await readMetadata(readSong, item.sidecars, readerPool)
-                    scanReadWindow.recordSong(seconds: ProcessInfo.processInfo.systemUptime - startedAt,
-                                              reused: false)
+                    let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
+                    let cost = MetadataBackfillExecutionPolicy.processingDuration(
+                        cpuTimeBefore: cpuBefore, cpuTimeAfter: Self.processCPUTime(),
+                        fallback: elapsed, concurrentReads: max(1, scheduler.inFlightCount)
+                    )
+                    recentProcessingDuration = recentProcessingDuration.map { max(cost, $0 * 0.8 + cost * 0.2) } ?? cost
+                    scanReadWindow.recordSong(seconds: elapsed, reused: false)
                     return result
                 }
             ) { [self] position, result in
@@ -3481,13 +3486,15 @@ extension TVSourceScanner {
         return TVSourceErrorText.message(error: error)
     }
 
-    private static func existingSongsByCanonicalID(
-        _ songs: [Song]
-    ) -> [String: Song] {
-        Dictionary(
-            songs.map { (TVScanPipelinePolicy.canonicalSongID($0.id), $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
+    private static func existingSongsByCanonicalID(_ songs: [Song]) -> [String: Song] {
+        Dictionary(songs.map { (TVScanPipelinePolicy.canonicalSongID($0.id), $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private nonisolated static func processCPUTime() -> TimeInterval? {
+        var usage = rusage()
+        guard getrusage(RUSAGE_SELF, &usage) == 0 else { return nil }
+        return Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec)
+            + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1_000_000
     }
 
     static func reconciledResumeState(_ checkpoint: SourceScanResumeState) -> SourceScanResumeState {
@@ -3507,22 +3514,13 @@ extension TVSourceScanner {
         return state
     }
 
-    private static func existingSongsByLocation(
-        _ songs: [Song]
-    ) -> [String: Song] {
-        Dictionary(
-            songs.map { (locationKey($0), $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
+    private static func existingSongsByLocation(_ songs: [Song]) -> [String: Song] {
+        Dictionary(songs.map { (locationKey($0), $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     private static func locationKey(_ song: Song) -> String {
-        [
-            song.sourceID,
-            song.filePath,
-            song.cueSheetPath ?? "",
-            song.isCueTrack ? song.trackNumber.map(String.init) ?? "" : "",
-        ].joined(separator: "\u{1F}")
+        [song.sourceID, song.filePath, song.cueSheetPath ?? "",
+         song.isCueTrack ? song.trackNumber.map(String.init) ?? "" : ""].joined(separator: "\u{1F}")
     }
 
     private static func recordIndexedItem(

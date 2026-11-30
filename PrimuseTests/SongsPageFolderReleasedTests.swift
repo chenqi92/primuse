@@ -249,7 +249,7 @@ final class SongsPageFolderReleasedTests: LibraryReadyCatalogFixture {
         XCTAssertNil(loaded[3])
         let rows = SearchCollectionRows()
         await rows.refresh(ids: ids, library: library)
-        XCTAssertNil(rows.rows, "with the model loaded the rows come from memory, as before")
+        XCTAssertNotNil(rows.rows, "single-track: rows are paged from the catalog")
 
         let before = try await releaseForReal(library)
         await rows.refresh(ids: ids, library: library)

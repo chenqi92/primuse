@@ -46,13 +46,14 @@ final class DeviceTransferCatalogTests: LibraryReadyCatalogFixture {
 
         let asked = await TransferLibraryLoad.input(library: library, sources: sources(), selected: selected)
         let input = try XCTUnwrap(asked)
-        guard case .snapshot(let snapshot) = input.songs else {
-            XCTFail("loaded: the library's slices")
+        guard case .catalog = input.songs else {
+            XCTFail("single-track: input comes from the catalog")
             throw CancellationError()
         }
-        XCTAssertFalse(TransferLibraryLoad.readsTheCatalog(input.version))
+        XCTAssertTrue(TransferLibraryLoad.readsTheCatalog(input.version))
+        let sourceASongs = library.visibleSongs.filter { $0.sourceID == Self.sourceA }
         let index = try await WiFiTransferLibraryIndex.build(
-            sourceID: Self.sourceA, sourceType: .smb, songs: snapshot(Self.sourceA), query: ""
+            sourceID: Self.sourceA, sourceType: .smb, songs: sourceASongs, query: ""
         )
         XCTAssertGreaterThan(index.albums.count, 4)
         var ordered: [WiFiTransferLibraryGroupID: [String]] = [:]
@@ -188,10 +189,9 @@ final class DeviceTransferCatalogTests: LibraryReadyCatalogFixture {
         let prefix = "transfer-wait"
         let (library, _) = try makeLaunchedTwin(prefix, songs: Self.catalogFixture(prefix: prefix))
         await assertShadowMatches(library, "fixture")
-        XCTAssertEqual(
-            TransferLibraryLoad.version(library, sourceIDs: [Self.sourceA]),
-            .init(collectionRevision: library.visibleSongCollectionRevision, replacementToken: library.songReplacementToken),
-            "loaded: the old key"
+        XCTAssertTrue(
+            TransferLibraryLoad.readsTheCatalog(TransferLibraryLoad.version(library, sourceIDs: [Self.sourceA])),
+            "single-track: keyed on catalog source revisions"
         )
         let model = TransferLibraryTreeModel()
         XCTAssertTrue(model.awaitingLibrary, "nothing answered yet: a spinner, not 'no songs'")

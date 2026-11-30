@@ -275,7 +275,7 @@ extension AudioPlayerService {
             let request = continuation
             let repeatsAll = repeatMode == .all
             queueContinuationReadTask = Task { [weak self] in
-                if let page = await library.prepareStartupContinuation(request, repeatsAll: repeatsAll) {
+                if let page = await self?.prepareColdStartupContinuation(request, repeatsAll: repeatsAll, library: library) {
                     guard !Task.isCancelled, let self else { return }
                     self.appendContinuation(page.items, remainder: page.continuation)
                     return

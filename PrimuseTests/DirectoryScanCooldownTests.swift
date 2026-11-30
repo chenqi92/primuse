@@ -382,7 +382,7 @@ final class DirectoryScanCooldownTests: XCTestCase {
             song.artistName = "Existing artist"
             return song
         }
-        library.addSongs(tagged)
+        library.addSongs(tagged); await library.waitForCatalogMirror()
         let before = library.musicSongsRevision
         let stored = library.songs
         try await run()

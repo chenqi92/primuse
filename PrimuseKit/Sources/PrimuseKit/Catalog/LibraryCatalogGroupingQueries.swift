@@ -100,7 +100,8 @@ extension LibraryCatalog {
     /// 只看前 24 个码位),所以这里给的是一个超集,调用方再按自己的规则逐个比。整张专辑表比一列二进制,
     /// 不回调 Swift。
     public func visibleAlbumCandidates(titled title: String) throws -> [Album] {
-        let key = LibraryCatalogDerivedFields.keyData(LibraryCollationPolicy.key(for: title))
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = LibraryCatalogDerivedFields.keyData(LibraryCollationPolicy.key(for: trimmed))
         return try reader.read { db in
             let splits = try Self.visibleSplitsLibrary(in: db)
             let filter = splits
@@ -463,7 +464,8 @@ extension LibraryCatalog {
     /// 名字可能与 `name` 相同(不分大小写)的可见艺人,按艺人列表的先后(`artistKeys`)。同
     /// `visibleAlbumCandidates(titled:)`:按排序键 `nameKey` 圈出的超集,调用方再逐个比。
     public func visibleArtistCandidates(named name: String) throws -> [Artist] {
-        let key = LibraryCatalogDerivedFields.keyData(LibraryCollationPolicy.key(for: name))
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = LibraryCatalogDerivedFields.keyData(LibraryCollationPolicy.key(for: trimmed))
         return try reader.read { db in
             let splits = try Self.visibleSplitsLibrary(in: db)
             let filter = splits

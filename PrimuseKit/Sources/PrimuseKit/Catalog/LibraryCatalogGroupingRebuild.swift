@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import SQLite3
 
 extension LibraryCatalog {
     /// 换分组输入。与上次重建时的指纹相同就什么也不做,否则整库重建(可取消、可续)。
@@ -34,6 +35,13 @@ extension LibraryCatalog {
                 try Self.metaValue(MetaKey.groupingRebuildPhase, in: db) != nil
                     || Self.metaValue(MetaKey.groupingFingerprint, in: db) != groupingConfiguration.fingerprint
             }
+        }
+    }
+
+    /// 整库分组重建完成的代数(`grouping.generation`),未整库重建过时为 0。
+    public func groupingGeneration() throws -> Int64 {
+        try reader.read { db in
+            try Self.metaValue(MetaKey.groupingGeneration, in: db).flatMap(Int64.init) ?? 0
         }
     }
 
@@ -77,9 +85,21 @@ extension LibraryCatalog {
 
         let refs = CatalogRefCache()
         let memo = GroupingMaintenance.RowValueMemo()
+        let cancelLock = NSLock()
+        var cancelledLatched = false
+        func checkCancelled() -> Bool {
+            cancelLock.withLock {
+                if cancelledLatched { return true }
+                if isCancelled() {
+                    cancelledLatched = true
+                    return true
+                }
+                return false
+            }
+        }
         typealias Profile = LibraryCatalogImportProfile
         while true {
-            if isCancelled() { throw LibraryCatalogError.cancelled }
+            if checkCancelled() { throw LibraryCatalogError.cancelled }
             switch phase {
             case .rows:
                 try Profile.measure("grouping.rows") { try pool.write { db in
@@ -143,7 +163,9 @@ extension LibraryCatalog {
                 try Profile.measure("grouping.titles") { try pool.write { db in
                     var grouping = GroupingMaintenance(db: db, configuration: configuration, refs: refs)
                     grouping.tracksDirty = false
-                    guard try rebuildTitleBatch(after: Int64(cursor), grouping: &grouping, cursor: &cursor) else {
+                    guard try rebuildTitleBatch(
+                        after: Int64(cursor), grouping: &grouping, cursor: &cursor, isCancelled: checkCancelled
+                    ) else {
                         return try advance(to: .assign, in: db)
                     }
                     try Self.setMeta(MetaKey.groupingRebuildCursor, cursor, in: db)
@@ -179,7 +201,7 @@ extension LibraryCatalog {
                     var grouping = GroupingMaintenance(db: db, configuration: configuration, refs: refs)
                     try grouping.rebuildAllArtistStats()
                     grouping.dirty.allBooks = true
-                    try grouping.rebuildBooks()
+                    try grouping.rebuildBooks(isCancelled: checkCancelled)
                     try Self.setMeta(MetaKey.groupingFingerprint, fingerprint, in: db)
                     // 整库重建把每张专辑连同发行类别重新写了一遍:不再欠补算。
                     try Self.setMeta(MetaKey.releaseCategories, ReleaseCategoryState.complete.metaValue, in: db)
@@ -195,13 +217,15 @@ extension LibraryCatalog {
     }
 
     static let assignmentBatchSize = 50_000
+    static let titleBatchSize = LibraryScale.importBatchSize
 
     /// 一批完整的标题(按标题哈希,批尾那个标题整个带上):推断专辑艺人(按标题多核分片)、建专辑行、
     /// 从这批的行直接聚合专辑(一张专辑的歌必在同一个标题里)、记下每首的专辑。没有更多标题时返回 false。
     private func rebuildTitleBatch(
         after previous: Int64?,
         grouping: inout GroupingMaintenance,
-        cursor: inout String
+        cursor: inout String,
+        isCancelled: () -> Bool = { false }
     ) throws -> Bool {
         typealias Profile = LibraryCatalogImportProfile
         let db = grouping.db
@@ -209,21 +233,18 @@ extension LibraryCatalog {
         let lowerArguments = previous.map { StatementArguments([$0]) } ?? StatementArguments()
         // 用游标边读边解码:不先把整批行复制成 `Row`(未优化的编译里逐行复制是这一步的大头)。
         var fields: [LibraryCatalogSongCodec.GroupingFields] = []
-        var credits: [Set<Int64>] = []
+        fields.reserveCapacity(Self.titleBatchSize)
         try Profile.measure("titles.read") {
             let end = try Int64.fetchOne(db, sql: """
                 SELECT s.titleHash FROM song s WHERE \(lower) ORDER BY s.titleHash LIMIT 1 OFFSET ?
-                """, arguments: lowerArguments + StatementArguments([LibraryScale.importBatchSize]))
+                """, arguments: lowerArguments + StatementArguments([Self.titleBatchSize]))
             let upper = end == nil ? "" : " AND s.titleHash <= ?"
             let batchRows = try Row.fetchCursor(db, sql: """
-                SELECT \(LibraryCatalogSongCodec.groupingColumns),
-                       (SELECT group_concat(sa.artistRef) FROM songArtist sa WHERE sa.songRowid = s.rowid)
+                SELECT \(LibraryCatalogSongCodec.groupingColumns)
                 FROM song s WHERE \(lower)\(upper) ORDER BY s.titleHash, s.rowid
                 """, arguments: lowerArguments + (end.map { StatementArguments([$0]) } ?? StatementArguments()))
             while let row = try batchRows.next() {
                 fields.append(try LibraryCatalogSongCodec.decodeGroupingFields(row))
-                let text: String? = row[LibraryCatalogSongCodec.groupingColumnCount]
-                credits.append(text.map { Set($0.split(separator: ",").compactMap { Int64($0) }) } ?? [])
             }
         }
         guard !fields.isEmpty else { return false }
@@ -235,26 +256,40 @@ extension LibraryCatalog {
         boundaries.append(fields.count)
         let sources = try grouping.allSources()
         let configuration = grouping.configuration
-        let chunkCount = min(max(1, ProcessInfo.processInfo.activeProcessorCount * 2), boundaries.count - 1)
-        let groupsPerChunk = (boundaries.count - 1 + chunkCount - 1) / chunkCount
-        let chunks: [Range<Int>] = stride(from: 0, to: boundaries.count - 1, by: groupsPerChunk).map {
-            boundaries[$0]..<boundaries[min($0 + groupsPerChunk, boundaries.count - 1)]
+        let targetSlice = max(64, (fields.count + max(1, ProcessInfo.processInfo.activeProcessorCount * 4) - 1)
+            / max(1, ProcessInfo.processInfo.activeProcessorCount * 4))
+        var chunks: [Range<Int>] = []
+        var chunkStart = 0
+        for boundary in boundaries.dropFirst() where boundary - chunkStart >= targetSlice || boundary == fields.count {
+            chunks.append(chunkStart..<boundary)
+            chunkStart = boundary
         }
         let identities = Profile.measure("titles.identities") {
             ParallelSlots<[AlbumGroupingIdentity?]>.map(count: chunks.count, minimumSlice: 1) { range, out in
                 for chunk in range {
+                    if isCancelled() {
+                        out.set(chunk, [])
+                        continue
+                    }
                     out.set(chunk, GroupingMaintenance.albumIdentities(
-                        for: Array(fields[chunks[chunk]]), sources: sources, configuration: configuration
+                        for: fields[chunks[chunk]], sources: sources, configuration: configuration
                     ))
                 }
             }.flatMap { $0 }
         }
+        if isCancelled() { throw LibraryCatalogError.cancelled }
 
         let assign = try db.cachedStatement(sql: "INSERT INTO \(Self.albumAssignmentTable) (songRowid, albumRef) VALUES (?, ?)")
+        let assignHandle = assign.sqliteStatement
+        let hasCredit = try db.cachedStatement(
+            sql: "SELECT 1 FROM songArtist WHERE songRowid = ? AND artistRef = ? LIMIT 1"
+        )
+        let creditHandle = hasCredit.sqliteStatement
         var albumOrder: [Int64] = []
         var albumIdentitiesByKey: [Int64: AlbumGroupingIdentity] = [:]
         var members: [Int64: [AlbumMember]] = [:]
         var firstFields: [Int64: LibraryCatalogSongCodec.GroupingFields] = [:]
+        var creditedAlbums = Set<Int64>()
         // 一张专辑的歌共用同一个身份:专辑键与专辑艺人引用每个身份只算一次(各要一次 SHA-256)。
         // 键按 UTF-8 字节比,不用 `AlbumGroupingIdentity` 的 `==`(Swift 字符串按规范等价比,
         // 而专辑 id 哈希的是字节:NFC/NFD 两种写法是两张专辑)。首次出现时的写入与原来同序。
@@ -268,18 +303,35 @@ extension LibraryCatalog {
                 if let resolved = resolvedIdentities[identityKey] {
                     (albumKey, artistRef) = resolved
                 } else {
-                    albumKey = try grouping.albumKey(for: identity)
-                    artistRef = try grouping.refs.artistRef(
-                        LibraryGroupingReference.hashID(ArtistIdentityPolicy.groupingKey(identity.artistName)), in: db
-                    )
-                    resolvedIdentities[identityKey] = (albumKey, artistRef)
+                    let created = try grouping.albumKeyAndArtistRef(for: identity)
+                    (albumKey, artistRef) = created
+                    resolvedIdentities[identityKey] = created
                 }
-                CatalogStatement.bind([.int(row.rowid), .int(albumKey)], to: assign)
+                CatalogStatement.bindInt(row.rowid, handle: assignHandle, index: 1)
+                CatalogStatement.bindInt(albumKey, handle: assignHandle, index: 2)
                 try CatalogStatement.execute(assign, in: db)
                 if members[albumKey] == nil {
                     albumOrder.append(albumKey)
                     albumIdentitiesByKey[albumKey] = identity
                     firstFields[albumKey] = row
+                }
+                let isCredited: Bool
+                if creditedAlbums.contains(albumKey) {
+                    isCredited = true
+                } else {
+                    sqlite3_bind_int64(creditHandle, 1, row.rowid)
+                    sqlite3_bind_int64(creditHandle, 2, artistRef)
+                    let code = sqlite3_step(creditHandle)
+                    sqlite3_reset(creditHandle)
+                    guard code == SQLITE_ROW || code == SQLITE_DONE else {
+                        throw DatabaseError(
+                            resultCode: ResultCode(rawValue: code),
+                            message: String(cString: sqlite3_errmsg(db.sqliteConnection)),
+                            sql: hasCredit.sql
+                        )
+                    }
+                    isCredited = code == SQLITE_ROW
+                    if isCredited { creditedAlbums.insert(albumKey) }
                 }
                 let validatedSourceAlbumArtists = AlbumArtistCreditPolicy.validatedSourceArtistNames(
                     songAlbumArtistName: row.albumArtistName,
@@ -288,7 +340,7 @@ extension LibraryCatalog {
                 )
                 members[albumKey, default: []].append(AlbumMember(
                     rowid: row.rowid, year: row.year, sourceKey: row.sourceKey, kind: row.kind, duration: row.durationKey,
-                    dateAdded: row.dateAdded, credited: credits[index].contains(artistRef),
+                    dateAdded: row.dateAdded, credited: isCredited,
                     sourceAlbumArtistNames: validatedSourceAlbumArtists,
                     releaseFlags: grouping.releaseFlags(releaseType: row.releaseType)
                 ))
@@ -390,11 +442,11 @@ extension LibraryCatalog {
 
 /// 专辑身份按 UTF-8 字节比较的字典键(专辑 id、艺人 id 都哈希字节)。
 private struct AlbumIdentityBytes: Hashable {
-    let albumTitle: [UInt8]
-    let artistName: [UInt8]
+    let albumTitle: Data
+    let artistName: Data
 
     init(_ identity: AlbumGroupingIdentity) {
-        albumTitle = Array(identity.albumTitle.utf8)
-        artistName = Array(identity.artistName.utf8)
+        albumTitle = Data(identity.albumTitle.utf8)
+        artistName = Data(identity.artistName.utf8)
     }
 }

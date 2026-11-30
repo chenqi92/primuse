@@ -122,7 +122,24 @@ extension MusicLibrary {
     }
 
     var localPodcastPreviewSongs: [Song] {
-        catalogLocalPodcastSongs(limit: 4)
+        guard let host = catalogHost, let catalog = host.mirror.caughtUpCatalog else { return [] }
+        _ = host.revisions.books
+        _ = host.revisions.isReadable
+        guard let ids = try? catalog.firstSongIDs(LibrarySongScope(kinds: [.podcast]), limit: LibraryScale.maxMaterializedRows),
+              !ids.isEmpty,
+              let placements = try? catalog.visiblePodcastShowPlacements(songIDs: ids) else { return [] }
+        var seenShows = Set<String>()
+        var previewIDs: [String] = []
+        previewIDs.reserveCapacity(3)
+        for id in ids {
+            guard let showID = placements[id]?.showID, seenShows.insert(showID).inserted else { continue }
+            previewIDs.append(id)
+            if previewIDs.count >= 3 { break }
+        }
+        guard !previewIDs.isEmpty,
+              let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel,
+              let songs = visibleSongsOutsideTheModel(ids: previewIDs, lookup: lookup) else { return [] }
+        return songs
     }
 
     var localPodcastBookIDs: [String: String] {

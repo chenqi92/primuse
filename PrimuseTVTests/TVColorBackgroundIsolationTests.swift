@@ -18,7 +18,7 @@ final class TVColorBackgroundIsolationTests: XCTestCase {
 
     func testDynamicColorResolvesOutsideMainActor() async {
         let result = await Task.detached {
-            let dynamicColor = UIColor(TVColor.bg)
+            let dynamicColor = TVColor.uiColor(TVColor.bg)
             let light = dynamicColor.resolvedColor(
                 with: UITraitCollection(userInterfaceStyle: .light)
             )

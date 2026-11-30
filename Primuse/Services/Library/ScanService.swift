@@ -563,7 +563,7 @@ final class ScanService {
     @ObservationIgnored private let diagnosticProvider: ((MusicSource, [String]) async -> SourceDiagnosticReport)?
     @ObservationIgnored var automaticScansAllowed: () -> Bool = {
         #if os(iOS)
-        !LaunchDiagnostics.isSafeModeActive
+        !LaunchDiagnostics.isSafeModeActive || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         #else
         true
         #endif

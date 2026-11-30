@@ -53,6 +53,7 @@ final class ServerRatingSyncService {
     private var songItemIDsBySource: [String: (sourceType: MusicSourceType, itemIDs: Set<String>)] = [:]
     /// 歌曲模型不在内存里时的续传(S7e)一次只跑一份:后来的接在前一份后面。
     private var resumeWithoutTheModelTask: Task<Void, Never>?
+    private var resumeWithoutTheModelGeneration: UInt64 = 0
 
     init(
         sourceManager: any ServerRatingManaging,
@@ -154,27 +155,11 @@ final class ServerRatingSyncService {
         // 这个源上的歌:(此刻所在的本机专辑, 服务端条目 id),库内顺序。S7c: 歌曲模型不在内存里时从目录一个完整、一致的版本里读
         // (`serverRatedSongsOutsideTheModel`),不再要扫描末尾的 `.scan` 占用;答不了就这一次不采纳(同以前没就绪时)。
         let sourceSongs: [(albumID: String?, itemID: String)]
-        if let found = await library.serverRatedSongsOutsideTheModel(
-            sourceID: source.id, sourceType: source.type, itemIDs: Set(songAlbumIDs.keys), withAlbumIDs: true
-        ), !library.isExternalSnapshotWriteOwned {
+        if (library.appliesSmallStateWithoutTheModel || library.isReady),
+           let found = await library.serverRatedSongsOutsideTheModel(
+               sourceID: source.id, sourceType: source.type, itemIDs: Set(songAlbumIDs.keys), withAlbumIDs: true
+           ), !library.isExternalSnapshotWriteOwned {
             sourceSongs = found.map { ($0.albumID, $0.itemID) }
-        } else if let catalog = await library.catalogHost?.mirror.caughtUpCatalog {
-            let itemKeys = Set(songAlbumIDs.keys)
-            let sourceID = source.id
-            let sourceType = source.type
-            guard let scanned = try? await Task.detached(priority: .utility, operation: {
-                () throws -> [(albumID: String?, itemID: String)] in
-                var rows: [(albumID: String?, itemID: String)] = []
-                try catalog.forEachSong(.source(sourceID)) { _, song in
-                    guard !song.isCueTrack, !song.isStreamDescriptor,
-                          let itemID = ServerRatingWritebackPolicy.songID(fromConnectorPath: song.filePath, sourceType: sourceType),
-                          itemKeys.contains(itemID) else { return true }
-                    rows.append((song.albumID, itemID))
-                    return true
-                }
-                return rows
-            }).value else { return }
-            sourceSongs = scanned
         } else {
             plog("⭐️ \(source.name): album ratings not checked now (the catalog cannot answer); the next walk sees them again")
             return
@@ -252,27 +237,11 @@ final class ServerRatingSyncService {
         // 这个源上服务端打过分的那几首,库内顺序。S7c: 歌曲模型不在内存里时从目录一个完整、一致的版本里读
         // (`serverRatedSongsOutsideTheModel`),不再要扫描末尾的 `.scan` 占用;答不了就这一次不采纳(同以前没就绪时)。
         let rated: [(songID: String, target: ServerSongRatingTarget)]
-        if let found = await library.serverRatedSongsOutsideTheModel(
-            sourceID: source.id, sourceType: source.type, itemIDs: Set(ratings.keys), withAlbumIDs: false
-        ), !library.isExternalSnapshotWriteOwned {
+        if (library.appliesSmallStateWithoutTheModel || library.isReady),
+           let found = await library.serverRatedSongsOutsideTheModel(
+               sourceID: source.id, sourceType: source.type, itemIDs: Set(ratings.keys), withAlbumIDs: false
+           ), !library.isExternalSnapshotWriteOwned {
             rated = found.map { ($0.songID, ServerSongRatingTarget(sourceID: source.id, itemID: $0.itemID, accountFingerprint: accountFingerprint)) }
-        } else if let catalog = await library.catalogHost?.mirror.caughtUpCatalog {
-            let itemKeys = Set(ratings.keys)
-            let sourceID = source.id
-            let sourceType = source.type
-            guard let scanned = try? await Task.detached(priority: .utility, operation: {
-                () throws -> [(songID: String, target: ServerSongRatingTarget)] in
-                var rows: [(songID: String, target: ServerSongRatingTarget)] = []
-                try catalog.forEachSongPathAndCueFlag(.source(sourceID)) { songID, filePath, isCueTrack in
-                    guard !isCueTrack,
-                          let itemID = ServerRatingWritebackPolicy.songID(fromConnectorPath: filePath, sourceType: sourceType),
-                          itemKeys.contains(itemID) else { return true }
-                    rows.append((songID, ServerSongRatingTarget(sourceID: sourceID, itemID: itemID, accountFingerprint: accountFingerprint)))
-                    return true
-                }
-                return rows
-            }).value else { return }
-            rated = scanned
         } else {
             plog("⭐️ \(source.name): ratings not checked now (the catalog cannot answer); the next walk sees them again")
             return
@@ -402,7 +371,17 @@ final class ServerRatingSyncService {
     }
 
     func waitForPendingMutations(sourceID: String) async {
-        while let task = tasks[sourceID] { await task.value }
+        while true {
+            if let resumeTask = resumeWithoutTheModelTask {
+                await resumeTask.value
+                continue
+            }
+            if let task = tasks[sourceID] {
+                await task.value
+                continue
+            }
+            break
+        }
     }
 
     func waitForAlbumTargetResolutions() async {
@@ -445,7 +424,9 @@ final class ServerRatingSyncService {
         // S7e:「答不了」的那一条留着、停下,等装好(或下一次续传)再排 —— 不当成作废了结,也不上传。
         func park(_ entry: Entry, fresh: Bool) {
             if fresh { freshMutations.insert(entry.id) }
-            library.onReady { [weak self] in self?.resume(sourceID: sourceID) }
+            if !library.isReady {
+                library.onReady { [weak self] in self?.resume(sourceID: sourceID) }
+            }
         }
         drainLoop: while let entry = entries.values.first(where: {
             $0.target.sourceID == sourceID && $0.pending && !$0.blockedByConflict
@@ -625,11 +606,18 @@ extension ServerRatingSyncService {
         guard hasWorkToResume(sourceID: sourceID) else { return }
         // 启动、回前台排着的那一份先做完,这一份也排进去:同一份 outbox 不并着改。
         let previous = resumeWithoutTheModelTask
+        resumeWithoutTheModelGeneration &+= 1
+        let generation = resumeWithoutTheModelGeneration
         let run = Task { @MainActor [weak self] () -> ResumeWithoutTheModel in
             await previous?.value
             return await self?.resumeWithoutTheSongModel(sourceID: sourceID) ?? .done
         }
-        resumeWithoutTheModelTask = Task { _ = await run.value }
+        resumeWithoutTheModelTask = Task { @MainActor [weak self] in
+            _ = await run.value
+            if self?.resumeWithoutTheModelGeneration == generation {
+                self?.resumeWithoutTheModelTask = nil
+            }
+        }
         switch await run.value {
         case .done:
             return
@@ -641,14 +629,25 @@ extension ServerRatingSyncService {
 
     /// 启动、回前台排着的那一份续传做完为止;测试与诊断用。
     func waitForResumeWithoutTheSongModel() async {
-        await resumeWithoutTheModelTask?.value
+        while let task = resumeWithoutTheModelTask { await task.value }
     }
 
     private func resumeWithoutTheSongModelInBackground(sourceID: String?) {
-        guard !library.isExternalSnapshotWriteOwned, library.isUsable else { return }
+        guard !library.isExternalSnapshotWriteOwned else { return }
+        guard library.isUsable else {
+            library.onUsable { [weak self] in self?.resume(sourceID: sourceID) }
+            return
+        }
         let previous = resumeWithoutTheModelTask
+        resumeWithoutTheModelGeneration &+= 1
+        let generation = resumeWithoutTheModelGeneration
         resumeWithoutTheModelTask = Task { @MainActor [weak self] in
             await previous?.value
+            defer {
+                if self?.resumeWithoutTheModelGeneration == generation {
+                    self?.resumeWithoutTheModelTask = nil
+                }
+            }
             guard let self else { return }
             if case .needsTheSongModel(let reason) = await self.resumeWithoutTheSongModel(sourceID: sourceID) {
                 plog("⭐️ server ratings resume deferred: \(reason)")

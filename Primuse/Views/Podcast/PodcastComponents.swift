@@ -1356,14 +1356,13 @@ struct PodcastInlineBackButton: View {
 /// 「…」菜单里的几项:刷新、按地址添加、导入导出、设置。页内的操作条和 Mac 播客页共用。
 struct PodcastActionsMenuItems: View {
     let navigation: PodcastNavigationModel
+    let library: MusicLibrary
 
     private var store: PodcastStore { PodcastStore.shared }
     private var availability: PodcastAvailabilityService { PodcastAvailabilityService.shared }
 
     var body: some View {
-        Button {
-            Task { await store.refreshAll() }
-        } label: {
+        Button { Task { await store.refreshAll() } } label: {
             Label("podcast_refresh_all", systemImage: "arrow.clockwise")
         }
         .disabled(store.shows.isEmpty || store.isRefreshingAll)
@@ -1385,7 +1384,7 @@ struct PodcastActionsMenuItems: View {
             }
         }
         Divider()
-        PodcastSectionsEditorButton(navigation: navigation)
+        PodcastSectionsEditorButton(navigation: navigation, library: library)
         Button {
             navigation.showsSettings = true
         } label: {

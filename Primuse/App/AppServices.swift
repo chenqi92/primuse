@@ -1742,7 +1742,7 @@ final class AppServices {
             #endif
         }
         scanService.folderHierarchyChangeHandler = publishAlbumArtistFolders
-        publishAlbumArtistFolders()
+        if scanService.isStartupStateReady { publishAlbumArtistFolders() }
         // 扫描收尾之外的那一轮镜像刷新。顺序与收尾一致: 歌单 →「喜欢」/ 评分 →
         // 电台, 每一步之前重新过闸, 源在半路被停用或被扫描接手就停下。
         let serverMirrorRefresh = ServerMirrorRefreshCoordinator(

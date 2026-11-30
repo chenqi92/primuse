@@ -71,7 +71,7 @@ func warmArtworkShadow(side: CGFloat, cornerRadius: CGFloat) {
 PY
 
 {
-    git -C "$ARTWORK_ROOT" rev-parse HEAD
+    git -C "$ARTWORK_ROOT" rev-parse HEAD 2>/dev/null || echo "non-git"
     shasum -a 256 "$ARTWORK_SOURCE" "$ARTWORK_PLAYER_SOURCE"
     xcrun swiftc --version
     sw_vers

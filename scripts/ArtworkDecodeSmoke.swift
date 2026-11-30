@@ -26,6 +26,8 @@ struct DecodeProbe {
 enum PrimuseKit { struct Song { let id: String; let coverArtFileName: String? } }
 @MainActor struct CacheProbe {
     /* PRODUCTION_BUCKET */
+    struct SmokeMemoryRevisions { func invalidate(_ key: String) {} }
+    static let memoryRevisions = SmokeMemoryRevisions()
     static let memoryCache = NSCache<NSString, NSImage>()
     static let failedLoadCache = NSCache<NSString, NSDate>()
     let bucket: Bucket

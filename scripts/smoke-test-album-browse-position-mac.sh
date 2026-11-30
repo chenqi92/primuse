@@ -38,10 +38,12 @@ struct AlbumGridNavigationFixture: View {
 '''
 fixture += source[start:end] + '\n' + source[actions_start:actions_end] + '\n}\n'
 (output / 'AlbumGridNavigationFixture.swift').write_text(fixture)
+motion = (source_path.parent.parent / 'Components/PMMotion.swift').read_text().replace('import PrimuseKit\n', '')
+(output / 'PMMotion.swift').write_text(motion)
 PY
 
 {
-    git -C "$BROWSE_ROOT" rev-parse HEAD
+    git -C "$BROWSE_ROOT" rev-parse HEAD 2>/dev/null || echo "non-git"
     shasum -a 256 "$BROWSE_SOURCE"
     xcrun swiftc --version
     sw_vers
@@ -49,7 +51,8 @@ PY
 
 xcrun swiftc -swift-version 6 \
     "$BROWSE_OUTPUT/AlbumGridNavigationFixture.swift" \
-    "$BROWSE_ROOT/Primuse/Views/Components/PMMotion.swift" \
+    "$BROWSE_ROOT/PrimuseKit/Sources/PrimuseKit/Interface/ScrollingControlSurfacePolicy.swift" \
+    "$BROWSE_OUTPUT/PMMotion.swift" \
     "$BROWSE_ROOT/scripts/AlbumBrowsePositionSmoke.swift" \
     -o "$BROWSE_OUTPUT/album-browse-position-smoke"
 "$BROWSE_OUTPUT/album-browse-position-smoke" "$BROWSE_OUTPUT"
