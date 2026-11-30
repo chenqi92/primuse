@@ -8671,7 +8671,7 @@ private struct MacSTThemeView: View {
         .settingsAnchor("appearance.appIcon")
 
         MacSTSection(String(localized: "home_settings_title")) {
-            // 主卡固定在最上面:情景推荐专辑(今晚听)和接着听排在一起,不参与排序。
+            // 主卡固定在最上面:情景推荐专辑(今晚听),不参与下方区块排序。
             MacSTGroup {
                 MacSTRow(
                     String(localized: "home_section_album_pick"),
@@ -8681,10 +8681,6 @@ private struct MacSTThemeView: View {
                     MacSTToggle(isOn: $showAlbumPickOnHome)
                 }
                 .settingsAnchor("home.albumPick")
-                MacSTRow(String(localized: "home_continue_spaces_title")) {
-                    MacSTToggle(isOn: $showContinueSpacesOnHome)
-                }
-                .settingsAnchor("home.continueSpaces")
             }
 
             MacSTGroup {
@@ -8894,6 +8890,7 @@ private struct MacSTThemeView: View {
     /// 列表里的名字照首页上看到的叫:统计卡片就写两张卡的标题,管线写出四个节点。
     private func homeSectionTitle(_ section: MacHomeSection) -> String {
         switch section {
+        case .continueSpaces: return String(localized: "home_continue_spaces_title")
         case .overview:
             return [String(localized: "home_health_title"), Lz("Source Status")].joined(separator: " · ")
         case .pipeline:
@@ -8917,6 +8914,7 @@ private struct MacSTThemeView: View {
     /// 设置搜索跳转用的锚点;原来就有的几项沿用原来的名字。
     private func homeSectionAnchor(_ section: MacHomeSection) -> String {
         switch section {
+        case .continueSpaces: return "home.continueSpaces"
         case .overview: return "home.macOverview"
         case .pipeline: return "home.macPipeline"
         case .startListening: return "home.startListening"
@@ -8932,6 +8930,7 @@ private struct MacSTThemeView: View {
 
     private func homeSectionVisibilityBinding(for section: MacHomeSection) -> Binding<Bool> {
         switch section {
+        case .continueSpaces: return $showContinueSpacesOnHome
         case .overview: return $showOverviewOnHome
         case .pipeline: return $showPipelineOnHome
         case .startListening: return $showStartListeningOnHome

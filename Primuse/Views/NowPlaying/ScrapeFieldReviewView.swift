@@ -142,7 +142,7 @@ struct ScrapeFieldReviewView<OriginalCover: View>: View {
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("done") { fullLyrics = nil } } }
             }
             #if os(macOS)
-            .frame(minWidth: 420, minHeight: 360)
+            .frame(minWidth: 480, idealWidth: 580, minHeight: 420, idealHeight: 540)
             #elseif os(tvOS)
             .onExitCommand { fullLyrics = nil }
             #endif

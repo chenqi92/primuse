@@ -1061,3 +1061,10 @@
 "error.fnConnectGateway.twoFactorSetupRequired" = "Ten NAS wymaga najpierw skonfigurowania weryfikacji dwuetapowej w portalu WWW.";
 "error.fnConnectGateway.invalidTwoFactorCode" = "Kod weryfikacyjny jest nieprawidłowy lub wygasł. Spróbuj ponownie.";
 "error.fnConnectGateway.entryTokenUnavailable" = "Brama FN Connect nie wydała tokenu dostępu do usługi.";
+
+/* Favorites widget */
+"ext.widget.pinned.displayName" = "Ulubione";
+"ext.widget.pinned.description" = "Ulubione z biblioteki na ekranie początkowym. Stuknij, aby otworzyć.";
+"ext.widget.pinned.empty.title" = "Brak ulubionych";
+"ext.widget.pinned.empty.short" = "Dodaj album, wykonawcę lub playlistę do ulubionych w bibliotece";
+"ext.widget.pinned.demo.liked" = "Polubione utwory";

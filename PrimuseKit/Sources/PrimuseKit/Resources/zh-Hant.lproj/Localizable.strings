@@ -1111,3 +1111,10 @@
 "error.fnConnectGateway.twoFactorSetupRequired" = "此 NAS 要求先在網頁端綁定兩步驟驗證後才能登入。";
 "error.fnConnectGateway.invalidTwoFactorCode" = "驗證碼無效或已過期，請重試。";
 "error.fnConnectGateway.entryTokenUnavailable" = "FN Connect 閘道未能簽發服務存取權杖。";
+
+/* Favorites widget */
+"ext.widget.pinned.displayName" = "收藏";
+"ext.widget.pinned.description" = "把資料庫裡的收藏放到主畫面上，輕點即可打開。";
+"ext.widget.pinned.empty.title" = "還沒有收藏";
+"ext.widget.pinned.empty.short" = "在資料庫裡收藏專輯、藝人或歌單後出現";
+"ext.widget.pinned.demo.liked" = "我喜歡的";

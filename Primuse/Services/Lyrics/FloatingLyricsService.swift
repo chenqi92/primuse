@@ -26,6 +26,7 @@ final class FloatingLyricsService {
     @ObservationIgnored private var observing = false
     @ObservationIgnored private var lyricsObserver: NSObjectProtocol?
     @ObservationIgnored private var lyricsCacheObserver: NSObjectProtocol?
+    @ObservationIgnored private var displaySettingsObservers: [NSObjectProtocol] = []
     @ObservationIgnored var onPresentationChange: (() -> Void)?
     @ObservationIgnored private let loader: @MainActor (Song) async -> [LyricLine]
     @ObservationIgnored private let cachedLyricsLoader: @MainActor (String) async -> [LyricLine]?
@@ -56,6 +57,15 @@ final class FloatingLyricsService {
                 self?.reloadCachedLyrics(songID: songID)
             }
         }
+        for name in [Notification.Name.lyricsTrackSelectionChanged, .lyricsTranslationSettingsChanged, .lyricsRomanizationSettingsChanged] {
+            displaySettingsObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.hasDemand else { return }
+                    self.identity = nil
+                    self.refresh()
+                }
+            })
+        }
     }
 
     isolated deinit {
@@ -63,6 +73,7 @@ final class FloatingLyricsService {
         cacheReloadTask?.cancel()
         if let lyricsObserver { NotificationCenter.default.removeObserver(lyricsObserver) }
         if let lyricsCacheObserver { NotificationCenter.default.removeObserver(lyricsCacheObserver) }
+        for observer in displaySettingsObservers { NotificationCenter.default.removeObserver(observer) }
     }
 }
 
@@ -75,8 +86,13 @@ extension FloatingLyricsService {
 
     private static func loadLyrics(_ song: Song) async -> [LyricLine] {
         if song.sourceID == AppleMusicLibraryService.systemSourceID {
-            if let cached = await MetadataAssetStore.shared.cachedLyrics(forSongID: song.id) { return cached }
-            return await AppServices.shared.appleMusicLibrary.fetchLyrics(for: song) ?? []
+            let raw: [LyricLine]
+            if let cached = await MetadataAssetStore.shared.cachedLyrics(forSongID: song.id) {
+                raw = cached
+            } else {
+                raw = await AppServices.shared.appleMusicLibrary.fetchLyrics(for: song) ?? []
+            }
+            return LyricsTrackSelectionStore.shared.presentingDisplayLines(raw, forSongID: song.id)
         }
         return await LyricsLoader.loadForDisplay(for: song, sourceManager: AppServices.shared.sourceManager)
     }
@@ -176,7 +192,8 @@ extension FloatingLyricsService {
                   let cached, !cached.isEmpty else { return }
             self.cancelLoad()
             // 和首次加载(loadForDisplay)同一份显示时间轴:CUE 分轨、按这首的偏移(#426)。
-            self.accept(SpokenWordTranscriptOffsetStore.shared.presenting(cached, for: self.player?.currentSong))
+            let timed = SpokenWordTranscriptOffsetStore.shared.presenting(cached, for: self.player?.currentSong)
+            self.accept(LyricsTrackSelectionStore.shared.presentingDisplayLines(timed, forSongID: songID))
         }
     }
 

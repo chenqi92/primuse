@@ -82,8 +82,13 @@ private struct OfflineFilePreview: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
-                if let image { Image(uiImage: image).resizable().scaledToFit() }
+            LazyVStack(alignment: .leading, spacing: 8) {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .accessibilityLabel(file.displayPath)
+                }
                 ForEach(Array(lyrics.enumerated()), id: \.offset) { _, line in
                     Text(line.text).font(.body)
                 }
@@ -93,13 +98,24 @@ private struct OfflineFilePreview: View {
             }
         }
         .navigationTitle(WatchString("ext.watch.offline.companions"))
-        .task {
-            guard let url = try? store.offlineStorage?.resolve(file.path) else { return }
-            if file.path.hasSuffix(".watchlyrics") {
-                if let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count <= 8 * 1024 * 1024 {
-                    lyrics = (try? JSONDecoder().decode([WatchOfflineLyric].self, from: data)) ?? []
+        .task(id: file.id) {
+            let storage = store.offlineStorage
+            let path = file.path
+            let loaded = await Task.detached(priority: .userInitiated) { () -> (UIImage?, [WatchOfflineLyric]) in
+                guard let url = try? storage?.resolve(path) else { return (nil, []) }
+                if path.hasSuffix(".watchlyrics") {
+                    guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+                          data.count <= 8 * 1024 * 1024,
+                          let decoded = try? JSONDecoder().decode([WatchOfflineLyric].self, from: data) else {
+                        return (nil, [])
+                    }
+                    return (nil, decoded)
                 }
-            } else { image = WatchOfflinePlayer.thumbnail(at: url) }
+                return (WatchOfflinePlayer.thumbnail(at: url), [])
+            }.value
+            guard !Task.isCancelled else { return }
+            image = loaded.0
+            lyrics = loaded.1
         }
     }
 }

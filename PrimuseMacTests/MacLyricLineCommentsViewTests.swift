@@ -126,7 +126,6 @@ final class PlayerMoreMenuRegressionTests: XCTestCase {
         let cappedHost = NSHostingView(
             rootView: PlayerMoreMenu(
                 surface: .queuePanel,
-                initialSubpage: .playbackOrder,
                 maxPopoverHeightOverride: 180,
                 rendersInlineForTesting: true
             ) {
@@ -138,6 +137,103 @@ final class PlayerMoreMenuRegressionTests: XCTestCase {
         cappedHost.layoutSubtreeIfNeeded()
         XCTAssertLessThanOrEqual(cappedHost.fittingSize.height, 181)
         XCTAssertFalse(scrollViews(in: cappedHost).isEmpty)
+    }
+
+    func testCascadingMenuFlipsDirectionAtScreenEdgeAndManagesSubmenuPanels() {
+        let visible = NSRect(x: 0, y: 0, width: 1440, height: 900).insetBy(dx: 8, dy: 8)
+        let centerParent = NSRect(x: 400, y: 300, width: 260, height: 320)
+        let rowRect = NSRect(x: 408, y: 520, width: 244, height: 28)
+
+        let trailing = MacCascadingMenuCoordinator.computePanelFrame(
+            size: NSSize(width: 250, height: 200),
+            rowScreenRect: rowRect,
+            parentWindowFrame: centerParent,
+            visibleFrame: visible,
+            preferredDirection: .trailing
+        )
+        XCTAssertEqual(trailing.direction, .trailing)
+        XCTAssertEqual(trailing.frame.minX, centerParent.maxX + 4)
+
+        let rightEdgeParent = NSRect(x: 1180, y: 300, width: 250, height: 320)
+        let rightEdgeRow = NSRect(x: 1188, y: 520, width: 234, height: 28)
+        let flipped = MacCascadingMenuCoordinator.computePanelFrame(
+            size: NSSize(width: 250, height: 200),
+            rowScreenRect: rightEdgeRow,
+            parentWindowFrame: rightEdgeParent,
+            visibleFrame: visible,
+            preferredDirection: .trailing
+        )
+        XCTAssertEqual(flipped.direction, .leading)
+        XCTAssertEqual(flipped.frame.maxX, rightEdgeParent.minX - 4)
+
+        let level3 = MacCascadingMenuCoordinator.computePanelFrame(
+            size: NSSize(width: 210, height: 180),
+            rowScreenRect: NSRect(x: flipped.frame.minX + 8, y: flipped.frame.maxY - 34, width: 234, height: 28),
+            parentWindowFrame: flipped.frame,
+            visibleFrame: visible,
+            preferredDirection: flipped.direction
+        )
+        XCTAssertEqual(level3.direction, .leading)
+        XCTAssertEqual(level3.frame.maxX, flipped.frame.minX - 4)
+
+        let rootWindow = NSWindow(
+            contentRect: NSRect(x: 200, y: 200, width: 260, height: 300),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        let anchorA = NSView(frame: NSRect(x: 8, y: 220, width: 244, height: 28))
+        let anchorB = NSView(frame: NSRect(x: 8, y: 180, width: 244, height: 28))
+        rootWindow.contentView?.addSubview(anchorA)
+        rootWindow.contentView?.addSubview(anchorB)
+        rootWindow.orderFront(nil)
+        defer { rootWindow.orderOut(nil) }
+
+        let coordinator = MacCascadingMenuCoordinator()
+        defer { coordinator.closeAll() }
+        coordinator.attachRoot(window: rootWindow, onDismissRoot: nil)
+
+        let childAnchorBox = MacSubmenuAnchorBox()
+        coordinator.openSubmenuImmediately(id: "audioEffects", level: 0, anchorView: anchorA, colorScheme: .dark) {
+            Text("Audio Effects")
+                .frame(width: 220, height: 120)
+                .background(MacSubmenuAnchorReader(box: childAnchorBox))
+        }
+        XCTAssertTrue(coordinator.isOpen(id: "audioEffects", at: 0))
+        XCTAssertEqual(coordinator.openLevelCount, 1)
+        guard let level1Panel = coordinator.submenuPanel(at: 0) else {
+            return XCTFail("Expected level-1 submenu panel")
+        }
+        XCTAssertTrue(level1Panel.parent === rootWindow)
+        level1Panel.contentView?.layoutSubtreeIfNeeded()
+
+        coordinator.openSubmenuImmediately(id: "equalizer", level: 1, anchorView: childAnchorBox.view, colorScheme: .dark) {
+            Text("Equalizer").frame(width: 210, height: 140)
+        }
+        XCTAssertTrue(coordinator.isOpen(id: "equalizer", at: 1))
+        XCTAssertEqual(coordinator.openLevelCount, 2)
+        XCTAssertTrue(coordinator.submenuPanel(at: 1)?.parent === level1Panel)
+
+        coordinator.openSubmenuImmediately(id: "editing", level: 0, anchorView: anchorB, colorScheme: .dark) {
+            Text("Editing").frame(width: 220, height: 100)
+        }
+        XCTAssertTrue(coordinator.isOpen(id: "editing", at: 0))
+        XCTAssertFalse(coordinator.isOpen(id: "equalizer", at: 1))
+        XCTAssertEqual(coordinator.openLevelCount, 1)
+
+        coordinator.closeAll()
+        XCTAssertEqual(coordinator.openLevelCount, 0)
+        XCTAssertTrue((rootWindow.childWindows ?? []).isEmpty)
+    }
+
+    func testScrapeWindowDefaultContentSizeScalesUpAndClampsToScreen() {
+        let roomy = ScrapeWindowController.defaultContentSize(for: NSSize(width: 1512, height: 940))
+        XCTAssertEqual(roomy, NSSize(width: 880, height: 800))
+
+        let compact = ScrapeWindowController.defaultContentSize(for: NSSize(width: 1280, height: 720))
+        XCTAssertEqual(compact.width, 880)
+        XCTAssertLessThanOrEqual(compact.height, 720)
+        XCTAssertGreaterThanOrEqual(compact.height, 560)
     }
 
     private func scrollViews(in view: NSView) -> [NSScrollView] {

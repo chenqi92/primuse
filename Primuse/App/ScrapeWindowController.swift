@@ -13,6 +13,14 @@ import PrimuseKit
 @MainActor
 final class ScrapeWindowController: NSObject, NSWindowDelegate {
     static let shared = ScrapeWindowController()
+    static let frameAutosaveName = "PrimuseScrapeOptions.v2"
+
+    static func defaultContentSize(for visibleSize: NSSize) -> NSSize {
+        NSSize(
+            width: min(880, max(640, (visibleSize.width * 0.75).rounded())),
+            height: min(800, max(560, (visibleSize.height * 0.88).rounded()))
+        )
+    }
 
     private var window: NSWindow?
     private var actions: ScrapeReviewWindowActions?
@@ -43,8 +51,11 @@ final class ScrapeWindowController: NSObject, NSWindowDelegate {
             return
         }
 
+        let visibleSize = (NSApp.keyWindow?.screen ?? NSScreen.main)?.visibleFrame.size
+            ?? NSSize(width: 1440, height: 900)
+        let defaultSize = Self.defaultContentSize(for: visibleSize)
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 660, height: 710),
+            contentRect: NSRect(origin: .zero, size: defaultSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -54,9 +65,9 @@ final class ScrapeWindowController: NSObject, NSWindowDelegate {
         win.titlebarAppearsTransparent = true
         win.toolbar = nil
         win.backgroundColor = .clear
-        win.minSize = NSSize(width: 480, height: 440)
+        win.minSize = NSSize(width: 640, height: 520)
         win.center()
-        win.setFrameAutosaveName("PrimuseScrapeOptions")
+        win.setFrameAutosaveName(Self.frameAutosaveName)
         // isReleasedWhenClosed=false + delegate.windowShouldClose 让窗口
         // 在用户点红灯后只 hide 不释放,保留 window 引用以便下次复用。
         win.isReleasedWhenClosed = false

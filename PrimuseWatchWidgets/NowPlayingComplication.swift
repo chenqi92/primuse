@@ -122,6 +122,8 @@ struct NowPlayingComplicationView: View {
                 .font(.title3)
                 .widgetAccentable()
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(complicationAccessibilityLabel)
     }
 
     @ViewBuilder
@@ -144,6 +146,7 @@ struct NowPlayingComplicationView: View {
     private var rectangular: some View {
         HStack(spacing: 6) {
             artwork
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(snapshot.hasSong ? snapshot.title : WatchString("ext.watch.nowPlaying.none"))
                     .font(.headline)
@@ -161,6 +164,8 @@ struct NowPlayingComplicationView: View {
             }
             Spacer(minLength: 0)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(complicationAccessibilityLabel)
     }
 
     @ViewBuilder
@@ -236,6 +241,18 @@ struct NowPlayingComplicationView: View {
         } else {
             return Text("\(Image(systemName: "music.note")) \(WatchString("ext.watch.appName"))")
         }
+    }
+
+    private var complicationAccessibilityLabel: String {
+        guard snapshot.hasSong else { return WatchString("ext.watch.nowPlaying.none") }
+        var parts = [snapshot.title]
+        if !snapshot.artist.isEmpty { parts.append(snapshot.artist) }
+        if snapshot.isLiveStream {
+            parts.append(WatchString("ext.watch.radio.live"))
+        } else {
+            parts.append(WatchString(snapshot.isPlaying ? "ext.watch.transport.play" : "ext.watch.transport.pause"))
+        }
+        return parts.joined(separator: ", ")
     }
 
     private var iconName: String {

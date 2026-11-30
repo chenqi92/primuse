@@ -4,13 +4,14 @@ import WatchKit
 /// 正在播放底部那一排: 上一首 · 播放暂停 · 下一首。
 /// 有声内容换成快退 / 快进 (秒数跟 iPhone 设置走), 电台只有收藏了不止一台时才有两侧的换台键。
 struct WatchTransportControls: View {
+    var isOnScreen: Bool = true
     @Environment(WatchPlayerStore.self) private var store
 
     var body: some View {
         HStack(spacing: 0) {
             leadingButton
             Spacer(minLength: 4)
-            WatchPlayPauseButton()
+            WatchPlayPauseButton(isOnScreen: isOnScreen)
             Spacer(minLength: 4)
             trailingButton
         }
@@ -79,6 +80,7 @@ struct WatchTransportSideButton: View {
 
 /// 播放暂停。实心圆是主色, 外面一圈是播放进度; 电台没有进度, 只留实心圆。
 struct WatchPlayPauseButton: View {
+    var isOnScreen: Bool = true
     @Environment(WatchPlayerStore.self) private var store
 
     var body: some View {
@@ -91,7 +93,7 @@ struct WatchPlayPauseButton: View {
                     .fill(store.accent)
                     .padding(store.isLiveStream ? 0 : 6)
                 if !store.isLiveStream {
-                    WatchProgressRing(lineWidth: 3)
+                    WatchProgressRing(lineWidth: 3, isOnScreen: isOnScreen)
                 }
                 icon(diameter: diameter)
             }
@@ -99,6 +101,7 @@ struct WatchPlayPauseButton: View {
         }
         .buttonStyle(WatchPressableButtonStyle())
         .accessibilityLabel(WatchString(accessibilityKey))
+        .accessibilityValue(store.isLiveStream && isLiveConnected ? WatchString("ext.watch.radio.live") : "")
     }
 
     private var iconColor: Color {
@@ -114,11 +117,13 @@ struct WatchPlayPauseButton: View {
         if store.isLoading, !store.isLiveStream {
             ProgressView()
                 .tint(iconColor)
+                .accessibilityHidden(true)
         } else {
             Image(systemName: symbol)
                 .font(.system(size: diameter * 0.34, weight: .bold))
                 .foregroundStyle(iconColor)
                 .contentTransition(.symbolEffect(.replace))
+                .accessibilityHidden(true)
         }
     }
 
@@ -133,21 +138,27 @@ struct WatchPlayPauseButton: View {
     }
 }
 
-/// 播放键外圈的进度。单独成一个视图: 进度 100ms 一跳, 只让这一圈跟着重画。
+/// 播放键外圈的进度。单独成一个视图: 进度 100ms 一跳, 仅在屏时追踪进度。
 struct WatchProgressRing: View {
     @Environment(WatchPlayerStore.self) private var store
     let lineWidth: CGFloat
+    var isOnScreen: Bool = true
+    @State private var frozenProgress: Double = 0
 
     var body: some View {
+        let value = isOnScreen ? store.progress : frozenProgress
         ZStack {
             Circle()
                 .stroke(.white.opacity(0.2), lineWidth: lineWidth)
             Circle()
-                .trim(from: 0, to: store.progress)
+                .trim(from: 0, to: value)
                 .stroke(.white, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
         }
         .padding(lineWidth / 2)
+        .onChange(of: isOnScreen) { _, visible in
+            if !visible { frozenProgress = store.progress }
+        }
         .accessibilityHidden(true)
     }
 }

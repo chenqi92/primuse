@@ -1061,3 +1061,10 @@
 "error.fnConnectGateway.twoFactorSetupRequired" = "NAS นี้ต้องตั้งค่าการยืนยันตัวตนแบบสองขั้นตอนบนเว็บก่อน";
 "error.fnConnectGateway.invalidTwoFactorCode" = "รหัสยืนยันไม่ถูกต้องหรือหมดอายุแล้ว โปรดลองอีกครั้ง";
 "error.fnConnectGateway.entryTokenUnavailable" = "เกตเวย์ FN Connect ไม่สามารถออกโทเค็นเข้าถึงบริการได้";
+
+/* Favorites widget */
+"ext.widget.pinned.displayName" = "รายการโปรด";
+"ext.widget.pinned.description" = "รายการโปรดในคลังเพลงบนหน้าจอโฮม แตะเพื่อเปิด";
+"ext.widget.pinned.empty.title" = "ยังไม่มีรายการโปรด";
+"ext.widget.pinned.empty.short" = "เพิ่มอัลบั้ม ศิลปิน หรือเพลย์ลิสต์เป็นรายการโปรดในคลังเพลง";
+"ext.widget.pinned.demo.liked" = "เพลงที่ชอบ";

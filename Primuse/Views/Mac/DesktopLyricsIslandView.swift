@@ -51,7 +51,7 @@ struct DesktopLyricsIslandView: View {
                 DesktopLyricsTimeObserver { updateIndex(time: $0) }
             }
             .onCachedLyricsChanged(songID: player.isLiveRadio ? nil : player.currentSong?.id) { songID, lines in
-            pendingLyricsOverride = PendingLyricsOverride(songID: songID, lyrics: SpokenWordTranscriptOffsetStore.shared.presenting(lines, for: player.currentSong))
+            pendingLyricsOverride = PendingLyricsOverride(songID: songID, lyrics: LyricsTrackSelectionStore.shared.presentingDisplayLines(SpokenWordTranscriptOffsetStore.shared.presenting(lines, for: player.currentSong), forSongID: songID))
             lyricsLoadRevision &+= 1
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseLyricsDidChange)) { note in
@@ -797,7 +797,7 @@ struct DesktopLyricsIslandView: View {
         LyricsLoadTaskIdentity(
             songID: player.currentSong?.id,
             isLiveRadio: player.isLiveRadio,
-            revision: lyricsLoadRevision
+            revision: lyricsLoadRevision &+ LyricsTrackSelectionStore.shared.displayRevision()
         )
     }
 
@@ -813,7 +813,7 @@ struct DesktopLyricsIslandView: View {
         pendingLyricsOverride = nil
         // 面板重建（再次上岛）时同一首歌的歌词已经在状态里，不必清空重读 ——
         // 否则会先闪一下歌名再换回歌词。歌词被改过会带着新的修订号进来，照常重读。
-        if lyricsLoadRevision == 0,
+        if lyricsLoadTaskIdentity.revision == 0,
            let songID = player.currentSong?.id,
            state.lyricsSongID == songID,
            !player.isLiveRadio {

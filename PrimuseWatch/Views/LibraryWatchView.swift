@@ -2,6 +2,7 @@ import SwiftUI
 
 /// 当前播放设备的队列，点选后在该设备播放。
 struct LibraryWatchView: View {
+    var isActive: Bool = true
     @Environment(WatchPlayerStore.self) private var store
 
     var body: some View {
@@ -28,7 +29,7 @@ struct LibraryWatchView: View {
                             song: song,
                             position: index + 1,
                             isCurrent: isCurrent,
-                            isPlaying: isCurrent && store.isPlaying,
+                            isPlaying: isCurrent && store.isPlaying && isActive,
                             isPast: currentIndex.map { index < $0 } ?? false,
                             accent: store.accent
                         )
@@ -53,6 +54,9 @@ struct LibraryWatchView: View {
             .onAppear {
                 if let currentIndex { proxy.scrollTo(currentIndex, anchor: .center) }
             }
+            .onChange(of: isActive) { _, active in
+                if active, let currentIndex { proxy.scrollTo(currentIndex, anchor: .center) }
+            }
         }
     }
 
@@ -63,6 +67,7 @@ struct LibraryWatchView: View {
                     .font(.system(size: 30))
                     .foregroundStyle(.secondary)
                     .padding(.top, 12)
+                    .accessibilityHidden(true)
                 Text(WatchString("ext.watch.queue.empty.title"))
                     .font(.headline)
                 Text(WatchString("ext.watch.queue.empty.subtitle"))
@@ -109,6 +114,7 @@ struct WatchQueueRow: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.white)
                         .symbolEffect(.variableColor.iterative, isActive: isPlaying)
+                        .accessibilityHidden(true)
                 } else {
                     Text("\(position)")
                         .font(.footnote.monospacedDigit())

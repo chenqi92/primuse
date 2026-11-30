@@ -7,9 +7,10 @@ struct PrimuseWidgetBundle: WidgetBundle {
         NowPlayingWidget()
         // 1.11.3(98) 之前那版正在播放: 方封面、渐变画布, 和现在的唱片套样式并列。
         NowPlayingClassicWidget()
-        // 大封面版的正在播放(#143), 目前只上 iPhone / iPad。
+        // 大封面版的正在播放(#143)与资料库「收藏」, 目前只上 iPhone / iPad。
         #if os(iOS)
         CoverPlayerWidget()
+        PinnedFavoritesWidget()
         #endif
         QuickAccessWidget()
         ListeningWidgetsBundle().body

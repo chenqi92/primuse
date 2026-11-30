@@ -1114,3 +1114,10 @@
 "error.fnConnectGateway.twoFactorSetupRequired" = "이 NAS는 먼저 웹 포털에서 2단계 인증을 설정해야 합니다.";
 "error.fnConnectGateway.invalidTwoFactorCode" = "인증 코드가 잘못되었거나 만료되었습니다. 다시 시도하세요.";
 "error.fnConnectGateway.entryTokenUnavailable" = "FN Connect 게이트웨이에서 서비스 액세스 토큰을 발급하지 못했습니다.";
+
+/* Favorites widget */
+"ext.widget.pinned.displayName" = "즐겨찾기";
+"ext.widget.pinned.description" = "라이브러리의 즐겨찾기를 홈 화면에 둡니다. 탭하면 열립니다.";
+"ext.widget.pinned.empty.title" = "아직 즐겨찾기 없음";
+"ext.widget.pinned.empty.short" = "라이브러리에서 앨범, 아티스트 또는 플레이리스트를 즐겨찾기하면 표시됩니다";
+"ext.widget.pinned.demo.liked" = "좋아요 표시한 곡";

@@ -335,6 +335,28 @@ final class SystemActivityRouter {
     }
 }
 
+extension SystemActivityRouter {
+    /// 「收藏」小组件上点的一项：专辑、艺人、歌单（含「我喜欢」）推到详情页；找不到这一项、
+    /// 或点的是小组件别处时打开「收藏」页。只等「可用」，按 id 取，不为它装歌曲模型。
+    func openPinnedWidgetTarget(_ target: PinnedWidgetLink.Target) async {
+        guard case .item(let kind, let id) = target else {
+            pendingDestination = .library(.section(.favorites))
+            return
+        }
+        let library = AppServices.shared.musicLibrary
+        await library.whenUsable()
+        let link: LibraryDeepLink? = switch kind {
+        case .album: library.visibleAlbum(id: id).map(LibraryDeepLink.album)
+        case .artist: library.favoriteArtist(id: id).map(LibraryDeepLink.artist)
+        case .playlist: library.playlists.first(where: { $0.id == id }).map(LibraryDeepLink.playlist)
+        case .likedSongs: .playlist(FavoriteCollectionResolver.likedSongsPlaylist(in: library))
+        case .book: .section(.spokenWord)
+        }
+        if link == nil { plog("⭐️ Favorites widget \(kind.rawValue) \(id.prefix(12)) is not in the visible library") }
+        pendingDestination = .library(link ?? .section(.favorites))
+    }
+}
+
 /// 主窗口场景的代理,接住 App 已在后台时点的快捷菜单和 Spotlight 结果。窗口仍由 SwiftUI 管。
 @MainActor
 final class PrimuseWindowSceneDelegate: UIResponder, UIWindowSceneDelegate {

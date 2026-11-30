@@ -93,6 +93,7 @@ struct WatchPlaybackOptionsView: View {
 /// 两侧键一次挪一小段 (有声内容按 iPhone 设置的快退 / 快进秒数)。
 struct WatchSeekView: View {
     let isActive: Bool
+    var isOnScreen: Bool = true
     let onDialDraggingChanged: (Bool) -> Void
     @Environment(WatchPlayerStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
@@ -110,7 +111,9 @@ struct WatchSeekView: View {
     @FocusState private var isCrownFocused: Bool
 
     private var isAdjusting: Bool { seekDebounceTask != nil }
-    private var displayTime: Double { dialDrag?.time ?? (isAdjusting ? crownTime : store.currentTime) }
+    private var displayTime: Double {
+        dialDrag?.time ?? (isAdjusting || !isOnScreen ? crownTime : store.currentTime)
+    }
     private var backwardStep: Int { store.usesSkipIntervals ? store.skipBackwardSeconds : 15 }
     private var forwardStep: Int { store.usesSkipIntervals ? store.skipForwardSeconds : 15 }
     /// 很长的有声书一格 1 秒转不动, 半小时以上改成一格 10 秒。
@@ -169,6 +172,12 @@ struct WatchSeekView: View {
         )
         .onAppear {
             isVisible = true
+            if isOnScreen { syncCrown(to: store.currentTime) }
+        }
+        .onChange(of: isOnScreen) { _, visible in
+            if visible, seekDebounceTask == nil, dialDrag == nil {
+                syncCrown(to: store.currentTime)
+            }
         }
         .onChange(of: acceptsInput) { _, active in
             if active {
@@ -197,17 +206,20 @@ struct WatchSeekView: View {
                 pendingSeekSongID = nil
             }
         }
-        // 换歌或空闲时让表冠跟着播放进度走, 否则轻转一格会从几分钟前的旧值起跳。
         .onChange(of: store.songID) { _, _ in
             finishDialDrag(commit: false)
             seekDebounceTask?.cancel()
             seekDebounceTask = nil
             pendingSeekSongID = nil
-            syncCrown(to: store.currentTime)
+            if isOnScreen { syncCrown(to: store.currentTime) }
         }
-        .onChange(of: store.currentTime) { _, newTime in
-            guard seekDebounceTask == nil, dialDrag == nil else { return }
-            if abs(newTime - crownTime) > crownStep { syncCrown(to: newTime) }
+        .background {
+            if isOnScreen {
+                WatchSeekLiveTimeObserver { newTime in
+                    guard seekDebounceTask == nil, dialDrag == nil else { return }
+                    if abs(newTime - crownTime) > crownStep { syncCrown(to: newTime) }
+                }
+            }
         }
         .onChange(of: store.duration) { _, _ in
             finishDialDrag(commit: false)
@@ -379,5 +391,17 @@ struct WatchSeekView: View {
             return String(format: "%d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
         }
         return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+private struct WatchSeekLiveTimeObserver: View {
+    @Environment(WatchPlayerStore.self) private var store
+    let onChange: (Double) -> Void
+
+    var body: some View {
+        Color.clear
+            .onChange(of: store.currentTime) { _, newTime in
+                onChange(newTime)
+            }
     }
 }
