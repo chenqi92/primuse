@@ -795,7 +795,7 @@ struct TVHomeView: View {
             }
             TVPillButton(title: PMString("ext.tv.home.shuffle"), systemImage: "shuffle",
                          action: { playHero(shuffle: true) })
-            TVMedleyButton(isAvailable: store.musicSongCount > 0, resolveSongIDs: { store.songIDs }, onStarted: openPlayer)
+            TVMedleyButton(isAvailable: store.canPlayLibraryMedley, resolveSongIDs: { store.songIDs }, onStarted: openPlayer)
         }
     }
 

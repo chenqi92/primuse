@@ -12,6 +12,82 @@ final class TVDecodedArtworkCache {
         c.countLimit = 400
         return c
     }()
+    private var globalRevision: UInt64 = 0
+    private var playlistRevision: UInt64 = 0
+    private var artistRevisions: [String: UInt64] = [:]
+    private var entityRevisions: [String: UInt64] = [:]
+    nonisolated(unsafe) private var cacheObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var invalidateObserver: NSObjectProtocol?
+
+    init() {
+        let center = NotificationCenter.default
+        cacheObserver = center.addObserver(forName: .primuseArtworkDidCache, object: nil, queue: .main) { [weak self] note in
+            nonisolated(unsafe) let notification = note
+            MainActor.assumeIsolated { self?.handleArtworkNotification(notification) }
+        }
+        invalidateObserver = center.addObserver(forName: .primuseArtworkDidInvalidate, object: nil, queue: .main) { [weak self] note in
+            nonisolated(unsafe) let notification = note
+            MainActor.assumeIsolated { self?.handleArtworkNotification(notification) }
+        }
+    }
+
+    deinit {
+        if let cacheObserver { NotificationCenter.default.removeObserver(cacheObserver) }
+        if let invalidateObserver { NotificationCenter.default.removeObserver(invalidateObserver) }
+    }
+
+    func handleArtworkNotification(_ note: Notification) {
+        if note.userInfo?["all"] as? Bool == true || (note.userInfo?["sourceID"] as? String) != nil {
+            resetAllRevisions()
+            return
+        }
+        if let batch = ArtworkInvalidationBatch.from(note) {
+            if batch.songIDs.isEmpty && batch.references.isEmpty {
+                resetAllRevisions()
+            } else {
+                for id in batch.songIDs { entityRevisions[id, default: 0] &+= 1 }
+                for ref in batch.references { entityRevisions[ref, default: 0] &+= 1 }
+                playlistRevision &+= 1
+                trimRevisionTablesIfNeeded()
+            }
+            return
+        }
+        let targetSongID = note.object as? String
+        let targetArtistID = note.userInfo?["artistID"] as? String
+        let tokens = note.userInfo?["tokens"] as? [String] ?? []
+        if targetSongID == nil && targetArtistID == nil && tokens.isEmpty {
+            resetAllRevisions()
+            return
+        }
+        if let targetArtistID { artistRevisions[targetArtistID, default: 0] &+= 1 }
+        if let targetSongID {
+            entityRevisions[targetSongID, default: 0] &+= 1
+            playlistRevision &+= 1
+        }
+        if !tokens.isEmpty {
+            for token in tokens { entityRevisions[token, default: 0] &+= 1 }
+            playlistRevision &+= 1
+        }
+        trimRevisionTablesIfNeeded()
+    }
+
+    func versionTag(artistID: String, songIDs: [String] = [], tokens: [String] = []) -> String {
+        var parts = ["\(globalRevision)", "\(artistRevisions[artistID] ?? 0)"]
+        for id in songIDs { parts.append("\(entityRevisions[id] ?? 0)") }
+        for token in tokens { parts.append("\(entityRevisions[token] ?? 0)") }
+        return parts.joined(separator: ":")
+    }
+
+    func songVersionTag(songID: String?, coverRef: String?, uploadedContentID: String? = nil) -> String {
+        let sRev = songID.flatMap { entityRevisions[$0] } ?? 0
+        let cRev = coverRef.flatMap { entityRevisions[$0] } ?? 0
+        let uRev = uploadedContentID.flatMap { entityRevisions[$0] } ?? 0
+        return "\(globalRevision):\(sRev):\(cRev):\(uRev)"
+    }
+
+    func playlistVersionTag() -> String {
+        "\(globalRevision):\(playlistRevision)"
+    }
 
     func image(forKey key: String) -> UIImage? {
         guard !key.isEmpty else { return nil }
@@ -25,12 +101,26 @@ final class TVDecodedArtworkCache {
     }
 
     func applyBudget(_ bytes: Int, purge: Bool) {
-        if purge { cache.removeAllObjects() }
+        if purge { clear() }
         cache.totalCostLimit = max(4 * 1024 * 1024, bytes)
     }
 
     func clear() {
+        resetAllRevisions()
+    }
+
+    private func resetAllRevisions() {
         cache.removeAllObjects()
+        globalRevision &+= 1
+        playlistRevision &+= 1
+        artistRevisions.removeAll(keepingCapacity: false)
+        entityRevisions.removeAll(keepingCapacity: false)
+    }
+
+    private func trimRevisionTablesIfNeeded() {
+        if artistRevisions.count > 2_000 || entityRevisions.count > 4_000 {
+            resetAllRevisions()
+        }
     }
 }
 
@@ -67,12 +157,23 @@ struct TVArtistArtworkView: View {
     /// 只当专辑艺人出现的艺人(群星这类)也由它兜底。
     private var fallbackSong: Song? { store.library.scopedPreferredArtworkSong(forArtistID: artist.id) }
     private var maxPixelSize: Int { max(256, Int((size * 2).rounded(.up))) }
-    private var identity: String {
-        let fallback = fallbackSong.map { "\($0.id)|\($0.coverArtFileName ?? "")" } ?? ""
-        return "\(artist.id)#\(reference ?? "")#\(fallback)#\(resolution)#\(store.library.artworkOverrideRevision)"
-            + "#\(cacheRevision)#\(SubsonicArtistArtworkRequest.refreshToken(reference: reference))"
+    private var cacheVersionTag: String {
+        var songIDs: [String] = []
+        var tokens: [String] = []
+        if let fallbackID = fallbackSong?.id { songIDs.append(fallbackID) }
+        switch resolution {
+        case .selectedSong(let songID): songIDs.append(songID)
+        case .uploaded(let contentID): tokens.append(contentID)
+        case .automatic: break
+        }
+        return TVDecodedArtworkCache.shared.versionTag(artistID: artist.id, songIDs: songIDs, tokens: tokens)
     }
-    private var decodedCacheKey: String { "artist:\(identity)@\(maxPixelSize)" }
+    private var decodedCacheKey: String {
+        let fallback = fallbackSong.map { "\($0.id)|\($0.coverArtFileName ?? "")" } ?? ""
+        return "artist:\(artist.id)#\(reference ?? "")#\(fallback)#\(resolution)#\(store.library.artworkOverrideRevision)"
+            + "#v\(cacheVersionTag)#\(SubsonicArtistArtworkRequest.refreshToken(reference: reference))@\(maxPixelSize)"
+    }
+    private var taskIdentity: String { "\(decodedCacheKey)#\(cacheRevision)" }
 
     var body: some View {
         let displayed = image ?? TVDecodedArtworkCache.shared.image(forKey: decodedCacheKey)
@@ -89,8 +190,8 @@ struct TVArtistArtworkView: View {
             }
         }
         .frame(width: size, height: size).clipShape(Circle())
-        .task(id: identity) {
-            let requestIdentity = identity
+        .task(id: taskIdentity) {
+            let requestIdentity = taskIdentity
             let cacheKey = decodedCacheKey
             if let cached = TVDecodedArtworkCache.shared.image(forKey: cacheKey) {
                 image = cached
@@ -98,12 +199,12 @@ struct TVArtistArtworkView: View {
             }
             image = nil
             let data = await artworkData()
-            guard !Task.isCancelled, identity == requestIdentity, let data else { return }
+            guard !Task.isCancelled, taskIdentity == requestIdentity, let data else { return }
             let targetPixels = maxPixelSize
             let decoded = await Task.detached(priority: .utility) {
                 Self.decodeThumbnail(data, maxPixelSize: targetPixels)
             }.value
-            guard !Task.isCancelled, identity == requestIdentity else { return }
+            guard !Task.isCancelled, taskIdentity == requestIdentity else { return }
             if let decoded { TVDecodedArtworkCache.shared.store(decoded, forKey: cacheKey) }
             image = decoded
         }

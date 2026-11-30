@@ -1361,7 +1361,7 @@ struct TVArtworkView: View {
     var body: some View {
         let h = height ?? size
         let maxPixels = min(1_536, max(1, Int((max(size, h) * 2).rounded(.up))))
-        let decodedKey = "\(artworkIdentity)@\(maxPixels)"
+        let decodedKey = "\(artworkIdentity)#v\(TVDecodedArtworkCache.shared.songVersionTag(songID: songID, coverRef: coverRef))@\(maxPixels)"
         let displayed = image ?? TVDecodedArtworkCache.shared.image(forKey: decodedKey)
         ZStack {
             if let displayed, fitsWholeArtwork {
@@ -1398,7 +1398,7 @@ struct TVArtworkView: View {
                 return
             }
             if !animationPlaybackPolicy.shouldAnimate, size < 220, presentationRole == .staticFirstFrame,
-               let cached = TVDecodedArtworkCache.shared.image(forKey: "\(identity)@\(maxPixels)") {
+               let cached = TVDecodedArtworkCache.shared.image(forKey: decodedKey) {
                 activeIdentity = identity; loadedIdentity = identity; image = cached; onResolutionChange(true)
                 return
             }
@@ -1727,7 +1727,7 @@ struct TVArtworkView: View {
               artworkTaskIdentity == taskIdentity,
               !Task.isCancelled else { return false }
         let rendered = UIImage(cgImage: decoded)
-        TVDecodedArtworkCache.shared.store(rendered, forKey: "\(identity)@\(maximumPixelSize)")
+        TVDecodedArtworkCache.shared.store(rendered, forKey: "\(identity)#v\(TVDecodedArtworkCache.shared.songVersionTag(songID: songID, coverRef: coverRef))@\(maximumPixelSize)")
         image = rendered
         loadedIdentity = identity
         loadedArtworkAnimationDiskKey = animationDiskKey

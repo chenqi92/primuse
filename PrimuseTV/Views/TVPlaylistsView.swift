@@ -477,13 +477,17 @@ private struct TVPlaylistArtworkView: View {
         }
     }
 
+    private var cacheIdentity: String {
+        "\(playlist.artworkSignature)#\(overrideIdentity)#\(store.library.artworkOverrideRevision)#v\(TVDecodedArtworkCache.shared.playlistVersionTag())"
+    }
+
     private var loadIdentity: String {
-        "\(playlist.artworkSignature)#\(overrideIdentity)#\(store.library.artworkOverrideRevision)#\(reloadRevision)"
+        "\(cacheIdentity)#\(reloadRevision)"
     }
 
     var body: some View {
         let maxPixelSize = max(320, Int((max(size, height) * 2).rounded(.up)))
-        let cacheKey = "playlist:\(loadIdentity)@\(maxPixelSize)"
+        let cacheKey = "playlist:\(cacheIdentity)@\(maxPixelSize)"
         let displayed = image ?? TVDecodedArtworkCache.shared.image(forKey: cacheKey)
         ZStack {
             TVMusicPlaceholder(
@@ -504,7 +508,7 @@ private struct TVPlaylistArtworkView: View {
         .frame(width: size, height: height)
         .task(id: loadIdentity) {
             let identity = loadIdentity
-            let targetKey = "playlist:\(identity)@\(maxPixelSize)"
+            let targetKey = "playlist:\(cacheIdentity)@\(maxPixelSize)"
             if let cached = TVDecodedArtworkCache.shared.image(forKey: targetKey) {
                 image = cached
                 return
