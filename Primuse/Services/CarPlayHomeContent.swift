@@ -154,13 +154,29 @@ final class CarPlayArtworkUpdates {
         var entries: [(Set<String>, @MainActor () -> Void)] = []
     }
     private let owners = NSMapTable<AnyObject, Bindings>(keyOptions: .weakMemory, valueOptions: .strongMemory)
-    private var subscription: AnyCancellable?
+    private var subscriptions: [AnyCancellable] = []
 
     init(center: NotificationCenter = .default) {
-        subscription = center.publisher(for: .primuseArtworkDidCache).sink { [weak self] notification in
-            guard let songID = notification.object as? String else { return }
-            Task { @MainActor [weak self] in self?.refresh(songID: songID) }
-        }
+        subscriptions = [
+            center.publisher(for: .primuseArtworkDidCache).sink { [weak self] notification in
+                let tokens = Self.cacheTokens(from: notification)
+                guard !tokens.isEmpty else { return }
+                Task { @MainActor [weak self] in self?.refresh(tokens: tokens) }
+            },
+            center.publisher(for: .primuseArtworkDidInvalidate).sink { [weak self] notification in
+                if notification.userInfo?["all"] as? Bool == true || notification.userInfo?["sourceID"] != nil {
+                    Task { @MainActor [weak self] in self?.refreshAll() }
+                    return
+                }
+                if let batch = ArtworkInvalidationBatch.from(notification) {
+                    Task { @MainActor [weak self] in self?.refresh(batch: batch) }
+                    return
+                }
+                let tokens = Self.invalidationTokens(from: notification)
+                guard !tokens.isEmpty else { return }
+                Task { @MainActor [weak self] in self?.refresh(tokens: tokens) }
+            },
+        ]
     }
 
     func bind(owner: AnyObject, songIDs: Set<String>, refresh: @escaping @MainActor () -> Void) {
@@ -170,11 +186,46 @@ final class CarPlayArtworkUpdates {
         owners.setObject(bindings, forKey: owner)
     }
 
-    private func refresh(songID: String) {
+    private func refresh(tokens: Set<String>) {
         guard let bindings = owners.objectEnumerator()?.allObjects as? [Bindings] else { return }
         for group in bindings {
-            for (songIDs, refresh) in group.entries where songIDs.contains(songID) { refresh() }
+            for (bound, refresh) in group.entries where !bound.isDisjoint(with: tokens) { refresh() }
         }
+    }
+
+    private func refresh(batch: ArtworkInvalidationBatch) {
+        guard let bindings = owners.objectEnumerator()?.allObjects as? [Bindings] else { return }
+        for group in bindings {
+            for (bound, refresh) in group.entries where bound.contains(where: batch.contains) { refresh() }
+        }
+    }
+
+    private func refreshAll() {
+        guard let bindings = owners.objectEnumerator()?.allObjects as? [Bindings] else { return }
+        for group in bindings {
+            for (_, refresh) in group.entries { refresh() }
+        }
+    }
+
+    nonisolated private static func cacheTokens(from note: Notification) -> Set<String> {
+        var tokens: Set<String> = []
+        if let id = note.object as? String, !id.isEmpty { tokens.insert(id) }
+        if let id = note.userInfo?["songID"] as? String, !id.isEmpty { tokens.insert(id) }
+        if let ids = note.userInfo?["songIDs"] as? [String] {
+            for id in ids where !id.isEmpty { tokens.insert(id) }
+        }
+        return tokens
+    }
+
+    nonisolated private static func invalidationTokens(from note: Notification) -> Set<String> {
+        var tokens = cacheTokens(from: note)
+        for key in ["oldRef", "newRef", "albumID", "artistID"] {
+            if let token = note.userInfo?[key] as? String, !token.isEmpty { tokens.insert(token) }
+        }
+        if let extra = note.userInfo?["tokens"] as? [String] {
+            for token in extra where !token.isEmpty { tokens.insert(token) }
+        }
+        return tokens
     }
 
     func removeAll() { owners.removeAllObjects() }
@@ -300,16 +351,45 @@ enum CarPlayRenderedArtwork {
         cache.countLimit = 256
         return cache
     }()
+    private static var invalidationObserver: NSObjectProtocol?
+    private(set) static var invalidationRevision: UInt64 = 0
+
+    static var currentInvalidationRevision: UInt64 {
+        ensureInvalidationObserver()
+        return invalidationRevision
+    }
 
     static func image(forKey key: String) -> UIImage? {
-        images.object(forKey: key as NSString)
+        ensureInvalidationObserver()
+        return images.object(forKey: key as NSString)
     }
 
     static func store(_ image: UIImage, forKey key: String) {
+        ensureInvalidationObserver()
         images.setObject(image, forKey: key as NSString)
     }
 
+    static func handleArtworkInvalidation() {
+        invalidationRevision &+= 1
+        images.removeAllObjects()
+    }
+
     static func removeAll() { images.removeAllObjects() }
+
+    private static func ensureInvalidationObserver() {
+        guard invalidationObserver == nil else { return }
+        invalidationObserver = NotificationCenter.default.addObserver(
+            forName: .primuseArtworkDidInvalidate,
+            object: nil,
+            queue: nil
+        ) { _ in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { Self.handleArtworkInvalidation() }
+            } else {
+                Task { @MainActor in Self.handleArtworkInvalidation() }
+            }
+        }
+    }
 }
 
 struct CarPlayHomeItem: Identifiable, Sendable {
@@ -450,12 +530,110 @@ enum CarPlayHomeContent {
         }
     }
 
+    static func artworkCacheKey(
+        _ artwork: CarPlayContentArtwork,
+        pixelSize: Int,
+        library: MusicLibrary = AppServices.shared.musicLibrary
+    ) -> String {
+        let inv = CarPlayRenderedArtwork.currentInvalidationRevision
+        let vis = library.visibleSongCollectionRevision
+        let dis = library.disabledSourceIDsRequestGeneration
+        let cat = library.catalogHost?.revisions.songs ?? 0
+        let rep = library.songReplacementToken.uuidString
+        let contentRevision: String
+        switch artwork {
+        case .song:
+            contentRevision = "i:\(inv)"
+        case .songReference:
+            contentRevision = "i:\(inv):v:\(vis):d:\(dis):c:\(cat):r:\(rep)"
+        case .album:
+            contentRevision = "i:\(inv):a:\(library.albumArtworkLookupRevision):v:\(vis):d:\(dis):c:\(cat):r:\(rep)"
+        case .playlist(let playlist):
+            let updated = playlist.updatedAt.timeIntervalSinceReferenceDate.bitPattern
+            let pins = library.pinnedSongIDs(forPlaylist: playlist.id).joined(separator: ",")
+            contentRevision = "i:\(inv):m:\(library.playlistMembershipRevision):p:\(library.localPodcastContentRevision):u:\(updated):pin:\(pins):v:\(vis):d:\(dis):c:\(cat):r:\(rep)"
+        }
+        return CarPlayArtworkCacheKey.make(
+            identity: artwork.cacheIdentity,
+            pixelSize: pixelSize,
+            overrideRevision: library.artworkOverrideRevision,
+            contentRevision: contentRevision
+        )
+    }
+
+    static func artworkObservationTokens(_ artwork: CarPlayContentArtwork, songIDs: Set<String>) -> Set<String> {
+        var tokens = songIDs
+        switch artwork {
+        case .album(let album): tokens.insert(album.id)
+        case .playlist(let playlist): tokens.insert(playlist.id)
+        case .song(let song):
+            if let ref = song.coverArtFileName, !ref.isEmpty { tokens.insert(ref) }
+        case .songReference(_, let coverRef):
+            if let ref = coverRef, !ref.isEmpty { tokens.insert(ref) }
+        }
+        return tokens
+    }
+
+    static func resolveVisibleSong(id: String, in library: MusicLibrary) async -> Song? {
+        let lookup = library.authoritativeCatalogLookup ?? library.lookupOutsideTheModel
+        let disabled = library.disabledSourceIDs
+        if let host = library.catalogHost, host.revisions.isReadable {
+            return try? await host.reader.read { catalog -> Song? in
+                if let lookup {
+                    do {
+                        guard let song = try lookup.song(id: id) else { return nil }
+                        return disabled.contains(song.sourceID) ? nil : song
+                    } catch {}
+                }
+                return try catalog.songs(ids: [id], scope: LibrarySongScope(includesDisabledSources: false)).first
+            }
+        }
+        if let lookup {
+            let outcome: Result<Song?, Error> = await Task.detached(priority: .userInitiated) {
+                Result {
+                    guard let song = try lookup.song(id: id) else { return nil }
+                    return disabled.contains(song.sourceID) ? nil : song
+                }
+            }.value
+            if case .success(let song) = outcome { return song }
+        }
+        return library.unobservedVisibleSong(id: id)
+    }
+
+    static func resolvePreferredAlbumArtworkSong(albumID: String, in library: MusicLibrary) async -> Song? {
+        if PlaybackCatalogAccess.reader(for: library) != nil {
+            guard let songID = await ArtworkSongCatalogMemo.shared.preferredSongID(for: .album(albumID), library: library) else {
+                return nil
+            }
+            return await resolveVisibleSong(id: songID, in: library)
+        }
+        if let lookup = library.authoritativeCatalogLookup ?? library.lookupOutsideTheModel {
+            let disabled = library.disabledSourceIDs
+            let outcome: Result<Song?, Error> = await Task.detached(priority: .userInitiated) {
+                Result {
+                    guard let songID = try lookup.catalog.preferredArtworkSongID(albumID: albumID),
+                          let song = try lookup.song(id: songID) else { return nil }
+                    return disabled.contains(song.sourceID) ? nil : song
+                }
+            }.value
+            if case .success(let song) = outcome { return song }
+        }
+        return library.preferredArtworkSong(forAlbumID: albumID)
+    }
+
     static func artwork(_ artwork: CarPlayContentArtwork, pixelSize: Int) async -> UIImage? {
-        let library = AppServices.shared.musicLibrary
+        await self.artwork(artwork, pixelSize: pixelSize, library: AppServices.shared.musicLibrary)
+    }
+
+    static func artwork(
+        _ artwork: CarPlayContentArtwork,
+        pixelSize: Int,
+        library: MusicLibrary
+    ) async -> UIImage? {
         let owner: LibraryArtworkOwner
         switch artwork {
         case .songReference(let id, let coverRef):
-            if let song = library.unobservedVisibleSong(id: id) { return await songArtwork(song, pixelSize: pixelSize) }
+            if let song = await resolveVisibleSong(id: id, in: library) { return await songArtwork(song, pixelSize: pixelSize) }
             return await CarPlayArtworkDecoder.shared.thumbnail(forSongID: id, coverRef: coverRef, maximumPixelSize: pixelSize)
         case .song(let song):
             return await songArtwork(song, pixelSize: pixelSize)
@@ -464,59 +642,73 @@ enum CarPlayHomeContent {
         case .playlist(let playlist):
             owner = LibraryArtworkOwner(kind: .playlist, id: playlist.id)
         }
-        let presentation = library.artworkPresentation(for: owner)
-        switch presentation.resolution {
-        case .uploaded(let contentID):
-            return await Task.detached(priority: .utility) {
-                guard let data = MetadataAssetStore.shared.customArtworkData(contentID: contentID),
-                      data.count <= 16 * 1_024 * 1_024,
-                      let source = CGImageSourceCreateWithData(data as CFData, [
-                        kCGImageSourceShouldCache: false
-                      ] as CFDictionary),
-                      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                        kCGImageSourceCreateThumbnailFromImageAlways: true,
-                        kCGImageSourceCreateThumbnailWithTransform: true,
-                        kCGImageSourceShouldCacheImmediately: true,
-                        kCGImageSourceThumbnailMaxPixelSize: pixelSize
-                      ] as CFDictionary) else { return nil as UIImage? }
-                return UIImage(cgImage: image)
-            }.value
-        case .selectedSong:
-            guard let song = presentation.selectedSong else { return nil }
-            return await songArtwork(song, pixelSize: pixelSize)
-        case .automatic:
-            if case .playlist(let playlist) = artwork {
-                let songs = library.playlistSongs(playlist.id, limit: 12)
-                CarPlayPlaylistArtworkMemberCache.store(Set(songs.map(\.id)), forPlaylistID: playlist.id, in: library)
-                let plan = PlaylistArtworkResolutionPolicy.makePlan(playlist: playlist, songs: songs)
-                let sourceID = MirrorPlaylistSuppressionPolicy.key(forPlaylistID: playlist.id)?.sourceID
-                let songsByID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-                let result = await PlaylistArtworkResolver.resolve(plan: plan) { candidate -> UIImage? in
-                    if candidate.kind == .song {
-                        guard let id = candidate.songID, let song = songsByID[id] else { return nil }
+        if let override = library.artworkOverride(for: owner) {
+            if override.mode == .uploaded,
+               let contentID = override.uploadedContentID,
+               LibraryArtworkContentIDPolicy.isValid(contentID) {
+                return await Task.detached(priority: .utility) {
+                    guard let data = MetadataAssetStore.shared.customArtworkData(contentID: contentID),
+                          data.count <= 16 * 1_024 * 1_024,
+                          let source = CGImageSourceCreateWithData(data as CFData, [
+                            kCGImageSourceShouldCache: false
+                          ] as CFDictionary),
+                          let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                            kCGImageSourceCreateThumbnailFromImageAlways: true,
+                            kCGImageSourceCreateThumbnailWithTransform: true,
+                            kCGImageSourceShouldCacheImmediately: true,
+                            kCGImageSourceThumbnailMaxPixelSize: pixelSize
+                          ] as CFDictionary) else { return nil as UIImage? }
+                    return UIImage(cgImage: image)
+                }.value
+            }
+            if override.mode == .selectedSong, let identity = override.selectedSongIdentity {
+                if let song = await resolveVisibleSong(id: identity.songID, in: library) {
+                    let isEligible = owner.kind == .album
+                        ? song.albumID == owner.id
+                        : library.rawSongIDs(forPlaylist: owner.id).contains(song.id)
+                    if isEligible { return await songArtwork(song, pixelSize: pixelSize) }
+                } else if library.catalogHost?.revisions.isReadable != true,
+                          library.authoritativeCatalogLookup == nil,
+                          library.lookupOutsideTheModel == nil {
+                    let presentation = library.artworkPresentation(for: owner)
+                    if case .selectedSong = presentation.resolution, let song = presentation.selectedSong {
                         return await songArtwork(song, pixelSize: pixelSize)
                     }
-                    if sourceID == AppleMusicLibraryIdentity.sourceID {
-                        let reference = AppServices.shared.appleMusicLibrary.cachedMusicKitPlaylistArtwork(playlistID: playlist.id)?
-                            .url(width: pixelSize, height: pixelSize)?.absoluteString
-                        if let image = await AppleMusicSongArtwork.bitmap(references: [reference, candidate.artworkReference], pixelSize: pixelSize) { return image }
-                        guard let id = MirrorPlaylistSuppressionPolicy.key(forPlaylistID: playlist.id)?.remotePlaylistID else { return nil }
-                        let libraryReference = await CarPlayAppleMusicArtwork.shared.reference(kind: .playlists, id: id, pixelSize: pixelSize)
-                        return await AppleMusicSongArtwork.bitmap(references: [libraryReference], pixelSize: pixelSize)
-                    }
-                    return await CachedArtworkView.resolveImage(coverRef: candidate.artworkReference, songID: nil,
-                        size: CGFloat(pixelSize), sourceID: sourceID, filePath: nil, fileFormat: nil,
-                        sourceManager: AppServices.shared.sourceManager,
-                        cacheDiscriminator: "carplay:\(playlist.updatedAt.timeIntervalSinceReferenceDate)")
                 }
-                return result?.value
             }
-            guard case .album(let album) = artwork else { return nil }
-            let song = await ArtworkSongCatalogMemo.shared.preferredSong(for: .album(album.id), library: library)
-                ?? library.preferredArtworkSong(forAlbumID: album.id)
-            guard let song else { return nil }
-            return await songArtwork(song, pixelSize: pixelSize)
         }
+        if case .playlist(let playlist) = artwork {
+            let songs = await CarPlayPlaylistArtworkMemberCache.resolveVisibleSongs(
+                forPlaylistID: playlist.id,
+                limit: 12,
+                in: library
+            )
+            let plan = PlaylistArtworkResolutionPolicy.makePlan(playlist: playlist, songs: songs)
+            let sourceID = MirrorPlaylistSuppressionPolicy.key(forPlaylistID: playlist.id)?.sourceID
+            let songsByID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let result = await PlaylistArtworkResolver.resolve(plan: plan) { candidate -> UIImage? in
+                if candidate.kind == .song {
+                    guard let id = candidate.songID, let song = songsByID[id] else { return nil }
+                    return await songArtwork(song, pixelSize: pixelSize)
+                }
+                if sourceID == AppleMusicLibraryIdentity.sourceID {
+                    let reference = AppServices.shared.appleMusicLibrary.cachedMusicKitPlaylistArtwork(playlistID: playlist.id)?
+                        .url(width: pixelSize, height: pixelSize)?.absoluteString
+                    if let image = await AppleMusicSongArtwork.bitmap(references: [reference, candidate.artworkReference], pixelSize: pixelSize) { return image }
+                    guard let id = MirrorPlaylistSuppressionPolicy.key(forPlaylistID: playlist.id)?.remotePlaylistID else { return nil }
+                    let libraryReference = await CarPlayAppleMusicArtwork.shared.reference(kind: .playlists, id: id, pixelSize: pixelSize)
+                    return await AppleMusicSongArtwork.bitmap(references: [libraryReference], pixelSize: pixelSize)
+                }
+                return await CachedArtworkView.resolveImage(coverRef: candidate.artworkReference, songID: nil,
+                    size: CGFloat(pixelSize), sourceID: sourceID, filePath: nil, fileFormat: nil,
+                    sourceManager: AppServices.shared.sourceManager,
+                    cacheDiscriminator: "carplay:\(playlist.updatedAt.timeIntervalSinceReferenceDate)")
+            }
+            return result?.value
+        }
+        guard case .album(let album) = artwork else { return nil }
+        guard let song = await resolvePreferredAlbumArtworkSong(albumID: album.id, in: library) else { return nil }
+        return await songArtwork(song, pixelSize: pixelSize)
     }
 
     static func songArtwork(_ song: Song, pixelSize: Int, sourceManager: SourceManager = AppServices.shared.sourceManager) async -> UIImage? {
@@ -541,22 +733,29 @@ enum CarPlayHomeContent {
         case .playlist(let playlist): owner = LibraryArtworkOwner(kind: .playlist, id: playlist.id)
         case .album(let album): owner = LibraryArtworkOwner(kind: .album, id: album.id)
         }
-        let presentation = library.artworkPresentation(for: owner)
-        switch presentation.resolution {
-        case .uploaded: return []
-        case .selectedSong: return Set(presentation.selectedSong.map { [$0.id] } ?? [])
-        case .automatic:
-            switch artwork {
-            case .playlist(let playlist):
-                return CarPlayPlaylistArtworkMemberCache.cachedVisibleSongIDs(forPlaylistID: playlist.id, in: library) ?? []
-            case .album(let album):
-                if let cached = ArtworkSongCatalogMemo.shared.cachedSongID(for: .album(album.id), library: library) {
-                    return [cached]
-                }
-                guard library.catalogHost?.revisions.isReadable != true, library.isReady else { return [] }
-                return Set(library.preferredArtworkSong(forAlbumID: album.id).map { [$0.id] } ?? [])
-            default: return []
+        if let override = library.artworkOverride(for: owner) {
+            if override.mode == .uploaded,
+               let contentID = override.uploadedContentID,
+               LibraryArtworkContentIDPolicy.isValid(contentID) {
+                return []
             }
+            if override.mode == .selectedSong, let id = override.selectedSongIdentity?.songID, !id.isEmpty {
+                return [id]
+            }
+        }
+        switch artwork {
+        case .playlist(let playlist):
+            return CarPlayPlaylistArtworkMemberCache.cachedVisibleSongIDs(forPlaylistID: playlist.id, in: library) ?? []
+        case .album(let album):
+            if let cached = ArtworkSongCatalogMemo.shared.cachedSongID(for: .album(album.id), library: library) {
+                return [cached]
+            }
+            guard library.catalogHost?.revisions.isReadable != true,
+                  library.authoritativeCatalogLookup == nil,
+                  library.lookupOutsideTheModel == nil,
+                  library.isReady else { return [] }
+            return Set(library.preferredArtworkSong(forAlbumID: album.id).map { [$0.id] } ?? [])
+        default: return []
         }
     }
 
@@ -568,20 +767,20 @@ enum CarPlayHomeContent {
         if !immediate.isEmpty { return immediate }
         switch artwork {
         case .playlist(let playlist):
-            let presentation = library.artworkPresentation(for: LibraryArtworkOwner(kind: .playlist, id: playlist.id))
-            guard case .automatic = presentation.resolution else { return [] }
+            let override = library.artworkOverride(for: LibraryArtworkOwner(kind: .playlist, id: playlist.id))
+            if override?.mode == .uploaded, override?.uploadedContentID.map(LibraryArtworkContentIDPolicy.isValid) == true { return [] }
             return await CarPlayPlaylistArtworkMemberCache.resolveVisibleSongIDs(
                 forPlaylistID: playlist.id,
                 limit: 12,
                 in: library
             )
         case .album(let album):
-            let presentation = library.artworkPresentation(for: LibraryArtworkOwner(kind: .album, id: album.id))
-            guard case .automatic = presentation.resolution else { return [] }
-            guard let song = await ArtworkSongCatalogMemo.shared.preferredSong(for: .album(album.id), library: library) else {
+            let override = library.artworkOverride(for: LibraryArtworkOwner(kind: .album, id: album.id))
+            if override?.mode == .uploaded, override?.uploadedContentID.map(LibraryArtworkContentIDPolicy.isValid) == true { return [] }
+            guard let songID = await ArtworkSongCatalogMemo.shared.preferredSongID(for: .album(album.id), library: library) else {
                 return []
             }
-            return [song.id]
+            return [songID]
         case .song, .songReference:
             return immediate
         }
@@ -766,93 +965,4 @@ actor CarPlayArtworkDecoder {
     }
 }
 
-/// Caches the first N visible member song IDs per playlist so CarPlay automatic
-/// playlist artwork subscriptions skip disabled-source members without running
-/// synchronous catalog lookups on `@MainActor`.
-@MainActor
-enum CarPlayPlaylistArtworkMemberCache {
-    private struct Key: Equatable {
-        let libraryID: ObjectIdentifier
-        let playlistID: String
-        let playlistRevision: UInt64
-        let songRevision: Int
-        let catalogSongsRevision: UInt64
-        let disabledSources: Set<String>
-    }
-
-    private static var entries: [String: (key: Key, songIDs: Set<String>)] = [:]
-
-    private static func makeKey(playlistID: String, in library: MusicLibrary) -> Key {
-        Key(
-            libraryID: ObjectIdentifier(library),
-            playlistID: playlistID,
-            playlistRevision: library.playlistMembershipRevision,
-            songRevision: library.visibleSongCollectionRevision,
-            catalogSongsRevision: library.catalogHost?.revisions.songs ?? 0,
-            disabledSources: library.disabledSourceIDs
-        )
-    }
-
-    static func cachedVisibleSongIDs(forPlaylistID playlistID: String, in library: MusicLibrary) -> Set<String>? {
-        let key = makeKey(playlistID: playlistID, in: library)
-        guard let entry = entries[playlistID], entry.key == key else { return nil }
-        return entry.songIDs
-    }
-
-    static func store(_ songIDs: Set<String>, forPlaylistID playlistID: String, in library: MusicLibrary) {
-        if entries.count >= 256 { entries.removeAll(keepingCapacity: true) }
-        entries[playlistID] = (makeKey(playlistID: playlistID, in: library), songIDs)
-    }
-
-    static func removeAll() {
-        entries.removeAll(keepingCapacity: false)
-    }
-
-    static func resolveVisibleSongIDs(
-        forPlaylistID playlistID: String,
-        limit: Int = 12,
-        in library: MusicLibrary
-    ) async -> Set<String> {
-        guard limit > 0 else { return [] }
-        let key = makeKey(playlistID: playlistID, in: library)
-        if let entry = entries[playlistID], entry.key == key {
-            return entry.songIDs
-        }
-        let rawIDs = library.rawSongIDs(forPlaylist: playlistID)
-        guard !rawIDs.isEmpty else {
-            store([], forPlaylistID: playlistID, in: library)
-            return []
-        }
-
-        let resolved: Set<String>
-        if let host = library.catalogHost, host.revisions.isReadable {
-            let picked = (try? await host.reader.read { catalog -> [String] in
-                var visibleOrdered: [String] = []
-                visibleOrdered.reserveCapacity(limit)
-                var start = 0
-                let batchSize = 128
-                let scope = LibrarySongScope(includesDisabledSources: false)
-                while start < rawIDs.count, visibleOrdered.count < limit {
-                    let end = min(rawIDs.count, start + batchSize)
-                    let slice = rawIDs[start..<end]
-                    let visibleSet = try catalog.songIDs(slice, inScope: scope)
-                    for id in slice where visibleSet.contains(id) {
-                        visibleOrdered.append(id)
-                        if visibleOrdered.count >= limit { break }
-                    }
-                    start = end
-                }
-                return visibleOrdered
-            }) ?? []
-            resolved = Set(picked)
-        } else {
-            resolved = Set(library.playlistSongs(playlistID, limit: limit).map(\.id))
-        }
-
-        if makeKey(playlistID: playlistID, in: library) == key {
-            store(resolved, forPlaylistID: playlistID, in: library)
-        }
-        return resolved
-    }
-}
 #endif

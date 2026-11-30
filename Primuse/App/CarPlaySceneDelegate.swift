@@ -1194,11 +1194,7 @@ extension CarPlaySceneDelegate {
     }
 
     private func artworkCacheKey(_ artwork: CarPlayContentArtwork, pixelSize: Int) -> String {
-        CarPlayArtworkCacheKey.make(
-            identity: artwork.cacheIdentity,
-            pixelSize: pixelSize,
-            overrideRevision: AppServices.shared.musicLibrary.artworkOverrideRevision
-        )
+        CarPlayHomeContent.artworkCacheKey(artwork, pixelSize: pixelSize)
     }
 
     /// 建行时就把缓存里已渲染好的封面交给构造器。
@@ -1216,7 +1212,6 @@ extension CarPlaySceneDelegate {
                                      skipInitialLoad: Bool = false,
                                      render: @escaping @MainActor (UIImage) -> UIImage,
                                      apply: @escaping @MainActor (UIImage) -> Void) {
-        let key = artworkCacheKey(artwork, pixelSize: pixelSize)
         let id = UUID()
         var pendingRefresh = false
         let load: @MainActor () -> Void = { [weak self, weak owner] in
@@ -1229,7 +1224,7 @@ extension CarPlaySceneDelegate {
                     let outcome = await CarPlayArtworkScheduler.shared.attempt {
                         await CarPlayHomeContent.artwork(artwork, pixelSize: pixelSize)
                     }
-                    guard !Task.isCancelled, owner != nil else { return }
+                    guard !Task.isCancelled, let self, owner != nil else { return }
                     switch outcome {
                     case .throttled:
                         try? await Task.sleep(for: CarPlayArtworkScheduler.thermalRetryDelay)
@@ -1238,7 +1233,7 @@ extension CarPlaySceneDelegate {
                     case .image(let image):
                         if let image {
                             let rendered = render(image)
-                            CarPlayRenderedArtwork.store(rendered, forKey: key)
+                            CarPlayRenderedArtwork.store(rendered, forKey: self.artworkCacheKey(artwork, pixelSize: pixelSize))
                             apply(rendered)
                         }
                     }
@@ -1247,7 +1242,7 @@ extension CarPlaySceneDelegate {
         }
         let immediateIDs = CarPlayHomeContent.artworkSongIDs(artwork)
         if !immediateIDs.isEmpty {
-            artworkUpdates.bind(owner: owner, songIDs: immediateIDs, refresh: load)
+            artworkUpdates.bind(owner: owner, songIDs: CarPlayHomeContent.artworkObservationTokens(artwork, songIDs: immediateIDs), refresh: load)
         } else if case .playlist = artwork {
             bindDeferredArtworkSongIDs(artwork, owner: owner, refresh: load)
         } else if case .album = artwork {
@@ -1265,8 +1260,10 @@ extension CarPlaySceneDelegate {
         artworkTasks[taskID] = Task { @MainActor [weak self, weak owner] in
             defer { self?.artworkTasks[taskID] = nil }
             let songIDs = await CarPlayHomeContent.resolveArtworkSongIDs(artwork)
-            guard !Task.isCancelled, let self, let owner, !songIDs.isEmpty else { return }
-            self.artworkUpdates.bind(owner: owner, songIDs: songIDs, refresh: refresh)
+            guard !Task.isCancelled, let self, let owner else { return }
+            let tokens = CarPlayHomeContent.artworkObservationTokens(artwork, songIDs: songIDs)
+            guard !tokens.isEmpty else { return }
+            self.artworkUpdates.bind(owner: owner, songIDs: tokens, refresh: refresh)
         }
     }
 

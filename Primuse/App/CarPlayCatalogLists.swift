@@ -452,4 +452,199 @@ final class CarPlayNowPlayingNavigationCache {
         return result
     }
 }
+
+/// Caches the first N visible member song IDs per playlist and resolves the
+/// first N visible songs off `@MainActor` so CarPlay automatic playlist covers
+/// and artwork subscriptions skip disabled-source members without synchronous
+/// SQLite queries on the main actor.
+@MainActor
+enum CarPlayPlaylistArtworkMemberCache {
+    private struct Key: Equatable {
+        let libraryID: ObjectIdentifier
+        let playlistID: String
+        let playlistRevision: UInt64
+        let localPodcastRevision: UInt64
+        let pinnedOrderSignature: String
+        let songRevision: Int
+        let catalogSongsRevision: UInt64
+        let disabledSources: Set<String>
+    }
+
+    private static var entries: [String: (key: Key, songIDs: Set<String>)] = [:]
+    private static let nonPodcastKinds = Set(LibraryCatalogContentKind.allCases).subtracting([.podcast])
+
+    private static func makeKey(playlistID: String, in library: MusicLibrary) -> Key {
+        Key(
+            libraryID: ObjectIdentifier(library),
+            playlistID: playlistID,
+            playlistRevision: library.playlistMembershipRevision,
+            localPodcastRevision: library.localPodcastContentRevision,
+            pinnedOrderSignature: library.pinnedSongIDs(forPlaylist: playlistID).joined(separator: ","),
+            songRevision: library.visibleSongCollectionRevision,
+            catalogSongsRevision: library.catalogHost?.revisions.songs ?? 0,
+            disabledSources: library.disabledSourceIDs
+        )
+    }
+
+    private static func orderedMemberIDs(forPlaylistID playlistID: String, in library: MusicLibrary) -> [String] {
+        if playlistID != MusicLibrary.likedSongsPlaylistID {
+            return library.playlistMemberIDs(playlistID)
+        }
+        let raw = library.rawSongIDs(forPlaylist: playlistID)
+        let pinned = library.pinnedSongIDs(forPlaylist: playlistID)
+        return pinned.isEmpty ? raw : PlaylistPinnedSongsPolicy.pinnedFirst(raw, pinned: pinned) { $0 }
+    }
+
+    static func cachedVisibleSongIDs(forPlaylistID playlistID: String, in library: MusicLibrary) -> Set<String>? {
+        let key = makeKey(playlistID: playlistID, in: library)
+        guard let entry = entries[playlistID], entry.key == key else { return nil }
+        return entry.songIDs
+    }
+
+    static func store(_ songIDs: Set<String>, forPlaylistID playlistID: String, in library: MusicLibrary) {
+        if entries.count >= 256 { entries.removeAll(keepingCapacity: true) }
+        entries[playlistID] = (makeKey(playlistID: playlistID, in: library), songIDs)
+    }
+
+    static func removeAll() {
+        entries.removeAll(keepingCapacity: false)
+    }
+
+    static func resolveVisibleSongs(
+        forPlaylistID playlistID: String,
+        limit: Int = 12,
+        in library: MusicLibrary
+    ) async -> [Song] {
+        guard limit > 0 else { return [] }
+        let key = makeKey(playlistID: playlistID, in: library)
+        let orderedIDs = orderedMemberIDs(forPlaylistID: playlistID, in: library)
+        guard !orderedIDs.isEmpty else {
+            store([], forPlaylistID: playlistID, in: library)
+            return []
+        }
+
+        let isLikedSongs = playlistID == MusicLibrary.likedSongsPlaylistID
+        let scope = isLikedSongs
+            ? LibrarySongScope(kinds: nonPodcastKinds, includesDisabledSources: false)
+            : LibrarySongScope(includesDisabledSources: false)
+        let lookup = library.authoritativeCatalogLookup ?? library.lookupOutsideTheModel
+        let disabled = library.disabledSourceIDs
+        let songs: [Song]
+        if let host = library.catalogHost, host.revisions.isReadable {
+            songs = (try? await host.reader.read { catalog -> [Song] in
+                try Self.collectVisibleSongs(
+                    orderedIDs: orderedIDs,
+                    limit: limit,
+                    scope: scope,
+                    isLikedSongs: isLikedSongs,
+                    lookup: lookup,
+                    disabledSources: disabled,
+                    catalog: catalog
+                )
+            }) ?? []
+        } else if let lookup {
+            songs = (try? await Task.detached(priority: .userInitiated) {
+                try Self.collectVisibleSongs(
+                    orderedIDs: orderedIDs,
+                    limit: limit,
+                    scope: scope,
+                    isLikedSongs: isLikedSongs,
+                    lookup: lookup,
+                    disabledSources: disabled,
+                    catalog: lookup.catalog
+                )
+            }.value) ?? []
+        } else {
+            songs = library.playlistSongs(playlistID, limit: limit)
+        }
+
+        if makeKey(playlistID: playlistID, in: library) == key {
+            store(Set(songs.map(\.id)), forPlaylistID: playlistID, in: library)
+        }
+        return songs
+    }
+
+    static func resolveVisibleSongIDs(
+        forPlaylistID playlistID: String,
+        limit: Int = 12,
+        in library: MusicLibrary
+    ) async -> Set<String> {
+        guard limit > 0 else { return [] }
+        let key = makeKey(playlistID: playlistID, in: library)
+        if let entry = entries[playlistID], entry.key == key {
+            return entry.songIDs
+        }
+        let orderedIDs = orderedMemberIDs(forPlaylistID: playlistID, in: library)
+        guard !orderedIDs.isEmpty else {
+            store([], forPlaylistID: playlistID, in: library)
+            return []
+        }
+
+        let scope = playlistID == MusicLibrary.likedSongsPlaylistID
+            ? LibrarySongScope(kinds: nonPodcastKinds, includesDisabledSources: false)
+            : LibrarySongScope(includesDisabledSources: false)
+        let resolved: Set<String>
+        if let host = library.catalogHost, host.revisions.isReadable {
+            let picked = (try? await host.reader.read { catalog -> [String] in
+                var visibleOrdered: [String] = []
+                visibleOrdered.reserveCapacity(limit)
+                var start = 0
+                let batchSize = 128
+                while start < orderedIDs.count, visibleOrdered.count < limit {
+                    let end = min(orderedIDs.count, start + batchSize)
+                    let slice = orderedIDs[start..<end]
+                    let visibleSet = try catalog.songIDs(slice, inScope: scope)
+                    for id in slice where visibleSet.contains(id) {
+                        visibleOrdered.append(id)
+                        if visibleOrdered.count >= limit { break }
+                    }
+                    start = end
+                }
+                return visibleOrdered
+            }) ?? []
+            resolved = Set(picked)
+        } else {
+            resolved = Set((await resolveVisibleSongs(forPlaylistID: playlistID, limit: limit, in: library)).map(\.id))
+        }
+
+        if makeKey(playlistID: playlistID, in: library) == key {
+            store(resolved, forPlaylistID: playlistID, in: library)
+        }
+        return resolved
+    }
+
+    nonisolated private static func collectVisibleSongs(
+        orderedIDs: [String],
+        limit: Int,
+        scope: LibrarySongScope,
+        isLikedSongs: Bool,
+        lookup: LibraryCatalogSongLookup?,
+        disabledSources: Set<String>,
+        catalog: LibraryCatalog
+    ) throws -> [Song] {
+        var picked: [Song] = []
+        picked.reserveCapacity(limit)
+        var start = 0
+        let batchSize = 128
+        while start < orderedIDs.count, picked.count < limit {
+            let end = min(orderedIDs.count, start + batchSize)
+            let slice = Array(orderedIDs[start..<end])
+            let batch: [Song]
+            if !isLikedSongs, let lookup, let resolved = try? lookup.songs(ids: slice) {
+                batch = resolved.compactMap { song in
+                    guard let song, !disabledSources.contains(song.sourceID) else { return nil }
+                    return song
+                }
+            } else {
+                batch = try catalog.songs(ids: slice, scope: scope)
+            }
+            for song in batch {
+                picked.append(song)
+                if picked.count >= limit { break }
+            }
+            start = end
+        }
+        return picked
+    }
+}
 #endif

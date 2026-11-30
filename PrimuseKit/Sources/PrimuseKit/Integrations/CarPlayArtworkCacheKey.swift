@@ -10,7 +10,15 @@ import Foundation
 /// 键里必须带上封面覆盖版本号:专辑/歌单的封面可以被用户手动换掉，只按 ID 缓存
 /// 会一直返回旧图 —— 那是把闪烁换成了不刷新，更糟。
 public enum CarPlayArtworkCacheKey {
-    public static func make(identity: String, pixelSize: Int, overrideRevision: Int) -> String {
-        "\(identity)|\(pixelSize)|\(overrideRevision)"
+    public static func make(
+        identity: String,
+        pixelSize: Int,
+        overrideRevision: Int,
+        contentRevision: String = ""
+    ) -> String {
+        if contentRevision.isEmpty {
+            return "\(identity)|\(pixelSize)|\(overrideRevision)"
+        }
+        return "\(identity)|\(pixelSize)|\(overrideRevision)|\(contentRevision)"
     }
 }

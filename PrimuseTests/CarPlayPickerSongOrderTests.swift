@@ -253,5 +253,154 @@ final class CarPlayPickerSongOrderTests: XCTestCase {
             XCTAssertEqual(list.trailingNavigationBarButtons[1].accessibilityLabel, "Siri")
         }
     }
+
+    func testArtworkCacheKeyInvalidatesOnSourceDisablePlaylistReorderAndInPlaceRescrape() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CarPlayArtworkCacheKey-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        CarPlayRenderedArtwork.removeAll()
+        let library = MusicLibrary(
+            storageDirectory: directory,
+            deferredMaintenanceAllowed: { true },
+            catalogMirroring: .enabled(startDelay: .zero)
+        )
+        let songA = Song(
+            id: "cp-key-a",
+            title: "First",
+            albumTitle: "Shared Album",
+            artistName: "Band",
+            fileFormat: .flac,
+            filePath: "/a.flac",
+            sourceID: "src-a"
+        )
+        let songB = Song(
+            id: "cp-key-b",
+            title: "Second",
+            albumTitle: "Shared Album",
+            artistName: "Band",
+            fileFormat: .flac,
+            filePath: "/b.flac",
+            sourceID: "src-b"
+        )
+        library.addSongs([songA, songB], affectedSourceIDs: ["src-a", "src-b"])
+        let playlist = library.createPlaylist(name: "Roadtrip", songIDs: [songA.id, songB.id])
+        await library.waitForCatalogMirror()
+        let album = try XCTUnwrap(library.visibleAlbum(id: songA.albumID ?? ""))
+
+        let initialPlaylistKey = CarPlayHomeContent.artworkCacheKey(.playlist(playlist), pixelSize: 88, library: library)
+        let initialAlbumKey = CarPlayHomeContent.artworkCacheKey(.album(album), pixelSize: 88, library: library)
+        CarPlayRenderedArtwork.store(UIImage(), forKey: initialPlaylistKey)
+        XCTAssertNotNil(CarPlayRenderedArtwork.image(forKey: initialPlaylistKey))
+
+        // Reordering playlist members invalidates the rendered playlist cache key.
+        library.reorderPlaylistSongs(playlistID: playlist.id, listedOrder: [songB.id, songA.id])
+        let reorderedPlaylist = library.playlists.first(where: { $0.id == playlist.id }) ?? playlist
+        let afterReorderKey = CarPlayHomeContent.artworkCacheKey(.playlist(reorderedPlaylist), pixelSize: 88, library: library)
+        XCTAssertNotEqual(afterReorderKey, initialPlaylistKey)
+
+        // Disabling a source invalidates both playlist and album keys.
+        library.updateDisabledSourceIDs(["src-a"])
+        await library.waitForCatalogMirror()
+        let afterDisablePlaylistKey = CarPlayHomeContent.artworkCacheKey(.playlist(reorderedPlaylist), pixelSize: 88, library: library)
+        let afterDisableAlbumKey = CarPlayHomeContent.artworkCacheKey(.album(album), pixelSize: 88, library: library)
+        XCTAssertNotEqual(afterDisablePlaylistKey, afterReorderKey)
+        XCTAssertNotEqual(afterDisableAlbumKey, initialAlbumKey)
+
+        // In-place re-scrape (.primuseArtworkDidInvalidate) clears cached renders and bumps the key.
+        CarPlayRenderedArtwork.store(UIImage(), forKey: afterDisableAlbumKey)
+        NotificationCenter.default.post(
+            name: .primuseArtworkDidInvalidate,
+            object: nil,
+            userInfo: ["tokens": [album.id]]
+        )
+        XCTAssertNil(CarPlayRenderedArtwork.image(forKey: afterDisableAlbumKey))
+        let afterInvalidateAlbumKey = CarPlayHomeContent.artworkCacheKey(.album(album), pixelSize: 88, library: library)
+        XCTAssertNotEqual(afterInvalidateAlbumKey, afterDisableAlbumKey)
+
+        // Live CarPlayArtworkUpdates refreshes on .primuseArtworkDidInvalidate token and batch payloads.
+        let center = NotificationCenter()
+        let updates = CarPlayArtworkUpdates(center: center)
+        let owner = NSObject()
+        var refreshCount = 0
+        updates.bind(
+            owner: owner,
+            songIDs: CarPlayHomeContent.artworkObservationTokens(.album(album), songIDs: [songB.id])
+        ) {
+            refreshCount += 1
+        }
+        center.post(name: .primuseArtworkDidInvalidate, object: nil, userInfo: ["tokens": [album.id]])
+        let tokenDeadline = ContinuousClock.now + .seconds(1)
+        while refreshCount < 1, ContinuousClock.now < tokenDeadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(refreshCount, 1)
+
+        center.post(
+            name: .primuseArtworkDidInvalidate,
+            object: nil,
+            userInfo: [ArtworkInvalidationBatch.userInfoKey: ArtworkInvalidationBatch(songIDs: [songB.id], references: [])]
+        )
+        let batchDeadline = ContinuousClock.now + .seconds(1)
+        while refreshCount < 2, ContinuousClock.now < batchDeadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(refreshCount, 2)
+        await library.stopCatalogMirror()
+    }
+
+    func testCarPlayArtworkResolvesVisibleSongsOffMainCatalogReader() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CarPlayOffMainArtwork-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        CarPlayPlaylistArtworkMemberCache.removeAll()
+        let library = MusicLibrary(
+            disabledSourceIDs: ["src-disabled"],
+            storageDirectory: directory,
+            deferredMaintenanceAllowed: { true },
+            catalogMirroring: .enabled(startDelay: .zero)
+        )
+        let hidden = Song(
+            id: "offmain-hidden",
+            title: "Hidden",
+            albumTitle: "Album OffMain",
+            artistName: "Artist",
+            fileFormat: .flac,
+            filePath: "/hidden.flac",
+            sourceID: "src-disabled"
+        )
+        let visible = Song(
+            id: "offmain-visible",
+            title: "Visible",
+            albumTitle: "Album OffMain",
+            artistName: "Artist",
+            fileFormat: .flac,
+            filePath: "/visible.flac",
+            sourceID: "src-visible"
+        )
+        library.addSongs([hidden, visible], affectedSourceIDs: ["src-disabled", "src-visible"])
+        let playlist = library.createPlaylist(name: "OffMain List", songIDs: [hidden.id, visible.id])
+        await library.waitForCatalogMirror()
+
+        let resolvedPlaylistSongs = await CarPlayPlaylistArtworkMemberCache.resolveVisibleSongs(
+            forPlaylistID: playlist.id,
+            limit: 12,
+            in: library
+        )
+        XCTAssertEqual(resolvedPlaylistSongs.map(\.id), [visible.id])
+
+        let resolvedSong = await CarPlayHomeContent.resolveVisibleSong(id: visible.id, in: library)
+        XCTAssertEqual(resolvedSong?.id, visible.id)
+        let hiddenSong = await CarPlayHomeContent.resolveVisibleSong(id: hidden.id, in: library)
+        XCTAssertNil(hiddenSong)
+
+        let albumID = try XCTUnwrap(visible.albumID)
+        let preferredAlbumSong = await CarPlayHomeContent.resolvePreferredAlbumArtworkSong(albumID: albumID, in: library)
+        XCTAssertEqual(preferredAlbumSong?.id, visible.id)
+        await library.stopCatalogMirror()
+    }
     #endif
 }
