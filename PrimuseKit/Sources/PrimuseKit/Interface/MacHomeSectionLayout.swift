@@ -2,10 +2,12 @@ import Foundation
 
 /// Mac 首页主卡下面的区块。
 ///
-/// 主卡(今晚听、接着听)固定在最上面,不参与排序。区块和 iPhone 首页不是一回事 ——
+/// 主卡(情景推荐专辑 / 曲库叙事)固定在最上面,不参与排序。区块和 iPhone 首页不是一回事 ——
 /// 资料库健康度、处理管线只有 Mac 有,所以单开一个枚举,不往 `HomeSectionKind` 里塞。
 /// 顺序按 rawValue 存盘,和 `HomeSectionKind` 一样留在 Kit 里。
 public enum MacHomeSection: String, CaseIterable, Codable, Identifiable, Sendable {
+    /// 接着听(音乐队列、有声书、播客、电台)。
+    case continueSpaces
     /// 资料库健康度 + 音乐源状态两张卡。
     case overview
     /// 音乐源 → 扫描 → 元数据 → 聆听。
@@ -32,6 +34,7 @@ public enum MacHomeSectionLayout {
     public static let showsBooksKey = "primuse.home.mac.showBooks"
 
     public static let defaultOrder: [MacHomeSection] = [
+        .continueSpaces,
         .overview,
         .pipeline,
         .startListening,
