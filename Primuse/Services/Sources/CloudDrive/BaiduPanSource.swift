@@ -17,6 +17,7 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
     private let session: URLSession
     private let cdnResolutionSession: URLSession
     private let rangeSession: URLSession
+    private let downloadSession: URLSession
     private let requests: CloudRequestScheduler
     private let tokenProvider: (@Sendable () async throws -> String)?
 
@@ -280,6 +281,7 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
         tokenProvider: (@Sendable () async throws -> String)? = nil,
         requests: CloudRequestScheduler = .shared,
         rangeSession: URLSession = CloudDriveHelper.rangeSession,
+        downloadSession: URLSession = CloudDriveHelper.downloadSession,
         dlinkPersistInterval: TimeInterval = 30,
         dlinkPersistTiming: RequestExecutor.Timing = .init()
     ) {
@@ -287,6 +289,7 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
         self.helper = CloudDriveHelper(sourceID: sourceID, requests: requests, session: session)
         self.session = session
         self.rangeSession = rangeSession
+        self.downloadSession = downloadSession
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = session.configuration.protocolClasses
         configuration.httpAdditionalHeaders = session.configuration.httpAdditionalHeaders
@@ -519,16 +522,11 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
 
     func localURL(for path: String) async throws -> URL {
         if helper.hasCached(path: path) { return helper.cachedURL(for: path) }
-        let token = try await getToken()
-        let dlink = try await getDlink(for: path)
-        return try await helper.withTokenRetry(initialToken: token, refresh: refreshToken) { @Sendable tok in
-            guard let url = Self.appendingAccessToken(to: dlink, token: tok) else {
-                throw CloudDriveError.invalidResponse
-            }
-            var request = URLRequest(url: url)
+        return try await withCdnURLRetry(path: path, label: "localURL") { cdnURL in
+            var request = URLRequest(url: cdnURL)
             request.setValue(Self.dlinkUserAgent, forHTTPHeaderField: "User-Agent")
             request.setValue(Self.dlinkReferer, forHTTPHeaderField: "Referer")
-            return try await self.helper.downloadToCache(request: request, for: path)
+            return try await self.helper.downloadToCache(request: request, for: path, session: self.downloadSession)
         }
     }
 
@@ -830,66 +828,61 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
     }
 
     func fetchRange(path: String, offset: Int64, length: Int64) async throws -> Data {
-        // Pre-check cooldown BEFORE any network I/O. Without this, every
-        // serve()/prefetch hammers Baidu with a fresh HTTP request just to
-        // catch the 403 inside the do/catch — observed as 100+ HTTP
-        // requests / 500ms when SFB drives parallel reads on a bad path.
-        if let cooldownUntil = dlinkRetryCooldownUntil[path], cooldownUntil > Date() {
-            throw CloudDriveError.apiError(403, "Range request failed (cooldown)")
-        }
-        do {
-            let data = try await rangeRequestUsingCachedCdnURL(path: path, offset: offset, length: length)
-            clearRetryCooldown(for: path)
+        try await withCdnURLRetry(path: path, label: "fetchRange") { cdnURL in
+            plog("☁️ Baidu fetchRange got CDN URL for \(path) → \(cdnURL.host ?? "?")\(cdnURL.path.prefix(80))")
+            let data = try await self.helper.rangeRequest(
+                url: cdnURL, offset: offset, length: length,
+                userAgent: Self.dlinkUserAgent, referer: Self.dlinkReferer,
+                resourceTimeoutSeconds: 600, session: self.rangeSession
+            )
+            plog("☁️ Baidu fetchRange got \(data.count) bytes for \(path) [offset=\(offset)]")
             return data
-        } catch CloudDriveError.apiError(let code, _) where code == 401 || code == 403 || code == 404 || code == 410 {
-            // Re-check: another suspended task may have set the cooldown
-            // while we were in flight. If so, fail fast — don't burn a
-            // second HTTP request on a known-bad path.
-            if let cooldownUntil = dlinkRetryCooldownUntil[path], cooldownUntil > Date() {
-                throw CloudDriveError.apiError(code, "Range request failed (cooldown)")
-            }
-            plog("⚠️ Baidu fetchRange got HTTP \(code) for \(path) — invalidating CDN+dlink, retrying once (then 30s cooldown)")
-            invalidateCdnURL(for: path)
-            invalidateDlink(for: path)
-            dlinkRetryCooldownUntil[path] = Date().addingTimeInterval(Self.dlinkRetryCooldown)
-            return try await rangeRequestUsingCachedCdnURL(path: path, offset: offset, length: length)
         }
     }
 
-    /// Range GET via the cached CDN URL (the 302 destination of the
-    /// `pan.baidu.com` dlink). Resolving once and pinning the resolved CDN
-    /// URL avoids relying on URLSession to preserve `User-Agent` across the
-    /// cross-origin redirect — which it does NOT do reliably for
-    /// `pan.baidu.com → d.pcs.baidu.com`, leaving the redirected GET with
-    /// the default `CFNetwork/...` UA and a 403 from Baidu's CDN.
-    /// This mirrors alist's `linkOfficial`: HEAD with no-redirect, ship
-    /// the Location to the client, range GET it directly with the UA.
-    private func rangeRequestUsingCachedCdnURL(path: String, offset: Int64, length: Int64) async throws -> Data {
-        plog("☁️ Baidu fetchRange entry path=\(path) offset=\(offset) length=\(length)")
-        let resolveStartedAt = Date()
-        let cdnURL: URL
-        do {
-            cdnURL = try await getCdnURL(for: path)
-        } catch {
-            // How long a failed link lookup took tells a dead network (fails
-            // at once) from one that stalls inside the lookup's own retries.
-            let failure = error as NSError
-            plog(String(format: "⚠️ Baidu fetchRange link lookup failed after %.2fs path=%@ error=%@/%ld",
-                        Date().timeIntervalSince(resolveStartedAt), path, failure.domain, failure.code))
-            throw error
+    /// Resolve the 302 CDN target once and run `operation` against it so
+    /// `User-Agent: pan.baidu.com` is never stripped across the cross-origin
+    /// redirect. On 401/403/404/410 (or token expiration), invalidate cached
+    /// CDN+dlink, refresh the OAuth token if needed, and retry once under cooldown.
+    private func withCdnURLRetry<T>(
+        path: String, label: String, operation: (URL) async throws -> T
+    ) async throws -> T {
+        if let cooldownUntil = dlinkRetryCooldownUntil[path], cooldownUntil > Date() {
+            throw CloudDriveError.apiError(403, "\(label) failed (cooldown)")
         }
-        plog("☁️ Baidu fetchRange got CDN URL for \(path) → \(cdnURL.host ?? "?")\(cdnURL.path.prefix(80))")
-        let data = try await helper.rangeRequest(
-            url: cdnURL,
-            offset: offset,
-            length: length,
-            userAgent: Self.dlinkUserAgent,
-            referer: Self.dlinkReferer,
-            resourceTimeoutSeconds: 600,
-            session: rangeSession
-        )
-        plog("☁️ Baidu fetchRange got \(data.count) bytes for \(path) [offset=\(offset)]")
-        return data
+        func executeOnce() async throws -> T {
+            let resolveStartedAt = Date()
+            let cdnURL: URL
+            do { cdnURL = try await getCdnURL(for: path) } catch {
+                let failure = error as NSError
+                plog(String(format: "⚠️ Baidu %@ link lookup failed after %.2fs path=%@ error=%@/%ld",
+                            label, Date().timeIntervalSince(resolveStartedAt), path, failure.domain, failure.code))
+                throw error
+            }
+            return try await operation(cdnURL)
+        }
+        do {
+            let result = try await executeOnce()
+            clearRetryCooldown(for: path)
+            return result
+        } catch CloudDriveError.tokenExpired {
+            if tokenProvider == nil { _ = try await helper.forceRefreshToken(refresh: refreshToken) }
+            invalidateCdnURL(for: path); invalidateDlink(for: path)
+            let result = try await executeOnce()
+            clearRetryCooldown(for: path)
+            return result
+        } catch CloudDriveError.apiError(let code, _) where code == 401 || code == 403 || code == 404 || code == 410 {
+            if let cooldownUntil = dlinkRetryCooldownUntil[path], cooldownUntil > Date() {
+                throw CloudDriveError.apiError(code, "\(label) failed (cooldown)")
+            }
+            plog("⚠️ Baidu \(label) got HTTP \(code) for \(path) — invalidating CDN+dlink, retrying once (then 30s cooldown)")
+            if code == 401, tokenProvider == nil { _ = try await helper.forceRefreshToken(refresh: refreshToken) }
+            invalidateCdnURL(for: path); invalidateDlink(for: path)
+            dlinkRetryCooldownUntil[path] = Date().addingTimeInterval(Self.dlinkRetryCooldown)
+            let result = try await executeOnce()
+            clearRetryCooldown(for: path)
+            return result
+        }
     }
 
     /// 作废前先把磁盘上的持久化缓存读进来。否则一个还没读过盘的实例
