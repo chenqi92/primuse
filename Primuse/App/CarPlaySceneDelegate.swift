@@ -14,37 +14,6 @@ private struct CarPlaySendableBox<T>: @unchecked Sendable {
     let value: T
 }
 
-/// CarPlay allows at most five levels for audio apps. The framework can raise
-/// an Objective-C exception before its completion handler reports an error, so
-/// callers must make room before issuing the push.
-enum CarPlayNavigationStackPolicy {
-    static let maximumDepth = 5
-
-    enum Action: Equatable {
-        case push
-        case replaceTop
-        case resetToRoot
-    }
-
-    static func action(currentDepth: Int) -> Action {
-        if currentDepth > maximumDepth { return .resetToRoot }
-        if currentDepth == maximumDepth { return .replaceTop }
-        return .push
-    }
-}
-
-/// A full CarPlay list may contain hundreds of rows, but CarPlay does not
-/// expose row-visibility callbacks. Keep the useful first screenfuls rich and
-/// leave later rows on lightweight placeholders instead of retaining tens of
-/// megabytes of backing bitmaps in both the app and the template host.
-enum CarPlayArtworkLoadPolicy {
-    static let maximumEagerArtworkCount = 64
-
-    static func shouldLoad(index: Int, budget: Int = maximumEagerArtworkCount) -> Bool {
-        index >= 0 && index < max(0, budget)
-    }
-}
-
 @MainActor
 final class CarPlaySceneDelegate: UIResponder {
     private var interfaceController: CPInterfaceController?
@@ -96,6 +65,7 @@ final class CarPlaySceneDelegate: UIResponder {
     private var lastPlayerState: CarPlayPlayerState?
     private var lastObservedLiveRadio = false
     private var lastNowPlayingSignature: NowPlayingButtonSignature?
+    private let nowPlayingNavigationCache = CarPlayNowPlayingNavigationCache()
 
     /// Only the newest row selection may finish the asynchronous playback wait
     /// and present the shared Now Playing template. Without this ownership, a
@@ -248,6 +218,7 @@ extension CarPlaySceneDelegate: CPTemplateApplicationSceneDelegate {
             self.libraryRefreshTask = nil
             self.songRadioTask?.cancel()
             self.songRadioTask = nil
+            self.nowPlayingNavigationCache.cancel()
             self.nowPlayingPresentationTask?.cancel()
             self.nowPlayingPresentationTask = nil
             self.nowPlayingPresentationRequestID = nil
@@ -1274,8 +1245,29 @@ extension CarPlaySceneDelegate {
                 } while pendingRefresh
             }
         }
-        artworkUpdates.bind(owner: owner, songIDs: CarPlayHomeContent.artworkSongIDs(artwork), refresh: load)
+        let immediateIDs = CarPlayHomeContent.artworkSongIDs(artwork)
+        if !immediateIDs.isEmpty {
+            artworkUpdates.bind(owner: owner, songIDs: immediateIDs, refresh: load)
+        } else if case .playlist = artwork {
+            bindDeferredArtworkSongIDs(artwork, owner: owner, refresh: load)
+        } else if case .album = artwork {
+            bindDeferredArtworkSongIDs(artwork, owner: owner, refresh: load)
+        }
         if !skipInitialLoad { load() }
+    }
+
+    private func bindDeferredArtworkSongIDs(
+        _ artwork: CarPlayContentArtwork,
+        owner: AnyObject,
+        refresh: @escaping @MainActor () -> Void
+    ) {
+        let taskID = UUID()
+        artworkTasks[taskID] = Task { @MainActor [weak self, weak owner] in
+            defer { self?.artworkTasks[taskID] = nil }
+            let songIDs = await CarPlayHomeContent.resolveArtworkSongIDs(artwork)
+            guard !Task.isCancelled, let self, let owner, !songIDs.isEmpty else { return }
+            self.artworkUpdates.bind(owner: owner, songIDs: songIDs, refresh: refresh)
+        }
     }
 
     /// `donating`: a whole album or playlist tells Siri what is playing, so
@@ -2223,14 +2215,14 @@ extension CarPlaySceneDelegate {
 
     private func currentNowPlayingSignature() -> NowPlayingButtonSignature {
         let player = AppServices.shared.playerService
-        let library = AppServices.shared.musicLibrary
         let song = player.currentSong
         let actions = layout.visibleNowPlayingButtons(
             isSpokenWord: player.currentItemIsSpokenWord, isLiveRadio: player.isLiveRadio,
             supportsPlaybackRate: offersPlaybackRateControls
         )
-        let hasAlbum = song?.albumID.map { library.visibleAlbum(id: $0) != nil } ?? false
-        let hasArtist = song?.artistID.map { library.visibleArtist(id: $0) != nil } ?? false
+        let nav = nowPlayingNavigationCache.availability(for: song, in: AppServices.shared.musicLibrary) { [weak self] in
+            self?.refreshNowPlayingButtonsIfNeeded()
+        }
         return NowPlayingButtonSignature(
             topAction: layout.topRightAction,
             topRightAudioInfoStyle: layout.topRightAudioInfoStyle,
@@ -2246,9 +2238,9 @@ extension CarPlaySceneDelegate {
             skipBackward: player.spokenWordSkipBackwardSeconds,
             skipForward: player.spokenWordSkipForwardSeconds,
             qualityDetails: song.map { CarPlayAudioQualityText(song: $0, transcodePlan: player.activeTranscodePlan).details },
-            hasAlbum: hasAlbum,
-            hasArtist: hasArtist,
-            hasLinkedArtists: actions.contains(.artist) || openNowPlayingMoreTemplate != nil ? !currentSongArtists.isEmpty : false,
+            hasAlbum: nav.hasAlbum,
+            hasArtist: nav.hasArtist,
+            hasLinkedArtists: actions.contains(.artist) || openNowPlayingMoreTemplate != nil ? nav.hasLinkedArtists : false,
             scale: artworkScale
         )
     }
@@ -2316,16 +2308,17 @@ extension CarPlaySceneDelegate {
     private func isNowPlayingActionEnabled(_ action: CarPlayNowPlayingAction) -> Bool {
         let player = AppServices.shared.playerService
         guard let song = player.currentSong else { return false }
+        let nav = nowPlayingNavigationCache.availability(for: song, in: AppServices.shared.musicLibrary) { [weak self] in
+            self?.refreshNowPlayingButtonsIfNeeded()
+        }
         switch action {
-        case .artist: return !currentSongArtists.isEmpty
+        case .artist: return nav.hasLinkedArtists
         case .slowerPlaybackRate, .fasterPlaybackRate:
             return SpokenWordPlaybackRatePolicy.adjacentPreset(
                 to: player.currentSpokenWordRate, faster: action == .fasterPlaybackRate
             ) != nil
         case .album:
-            let library = AppServices.shared.musicLibrary
-            return (song.albumID.flatMap { library.visibleAlbum(id: $0) } != nil)
-                || (song.artistID.flatMap { library.visibleArtist(id: $0) } != nil)
+            return nav.hasAlbum || nav.hasArtist
         default: return true
         }
     }

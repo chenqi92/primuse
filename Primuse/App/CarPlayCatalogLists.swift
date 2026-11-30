@@ -3,6 +3,30 @@ import Foundation
 import Observation
 import PrimuseKit
 
+enum CarPlayNavigationStackPolicy {
+    static let maximumDepth = 5
+
+    enum Action: Equatable {
+        case push
+        case replaceTop
+        case resetToRoot
+    }
+
+    static func action(currentDepth: Int) -> Action {
+        if currentDepth > maximumDepth { return .resetToRoot }
+        if currentDepth == maximumDepth { return .replaceTop }
+        return .push
+    }
+}
+
+enum CarPlayArtworkLoadPolicy {
+    static let maximumEagerArtworkCount = 64
+
+    static func shouldLoad(index: Int, budget: Int = maximumEagerArtworkCount) -> Bool {
+        index >= 0 && index < max(0, budget)
+    }
+}
+
 /// 车机上那几份按内容列的表 —— 专辑 A–Z、歌曲 A–Z、喜欢的专辑、环境音、有声书架与本机播客节目的歌、打开的文件夹
 /// 这一层的歌 —— 在歌曲模型不在内存里时从曲库目录取(C2;两份艺人列表见 `CarPlayArtistLists`,写法相同)。
 ///
@@ -270,6 +294,162 @@ extension CarPlayCatalogLists {
             return songs.count < limit
         }
         return songs
+    }
+}
+
+struct CarPlayNowPlayingNavigationAvailability: Equatable, Sendable {
+    let hasAlbum: Bool
+    let hasArtist: Bool
+    let hasLinkedArtists: Bool
+
+    static let empty = Self(hasAlbum: false, hasArtist: false, hasLinkedArtists: false)
+}
+
+/// Resolves Now Playing album/artist navigation availability off the main actor
+/// and caches by song + catalog revision so `currentNowPlayingSignature()` never
+/// performs synchronous SQLite lookups on `@MainActor`.
+@MainActor
+final class CarPlayNowPlayingNavigationCache {
+    struct Key: Equatable, Sendable {
+        let songID: String
+        let albumID: String?
+        let artistID: String?
+        let artistName: String?
+        let albumsRevision: UInt64
+        let artistsRevision: UInt64
+        let everythingRevision: UInt64
+        let songReplacementToken: UUID
+        let disabledSources: Set<String>
+    }
+
+    private var cachedKey: Key?
+    private var cachedValue: CarPlayNowPlayingNavigationAvailability = .empty
+    private var inFlightKey: Key?
+    private var resolveTask: Task<Void, Never>?
+
+    func key(for song: Song, in library: MusicLibrary) -> Key {
+        let revisions = library.catalogHost?.revisions
+        return Key(
+            songID: song.id,
+            albumID: song.albumID,
+            artistID: song.artistID,
+            artistName: song.artistName,
+            albumsRevision: revisions?.albums ?? 0,
+            artistsRevision: revisions?.artists ?? 0,
+            everythingRevision: revisions?.everything ?? 0,
+            songReplacementToken: library.songReplacementToken,
+            disabledSources: library.disabledSourceIDs
+        )
+    }
+
+    func availability(
+        for song: Song?,
+        in library: MusicLibrary,
+        onResolved: @escaping @MainActor () -> Void
+    ) -> CarPlayNowPlayingNavigationAvailability {
+        guard let song else {
+            cancel()
+            cachedKey = nil
+            cachedValue = .empty
+            return .empty
+        }
+        let targetKey = key(for: song, in: library)
+        if cachedKey == targetKey {
+            return cachedValue
+        }
+        if inFlightKey != targetKey {
+            resolveTask?.cancel()
+            inFlightKey = targetKey
+            let candidateNames = library.artistNames(for: song)
+            let candidateIDs = Self.candidateArtistIDs(from: candidateNames)
+            resolveTask = Task { @MainActor [weak self, weak library] in
+                guard let self, let library else { return }
+                let resolved = await Self.resolve(
+                    song: song,
+                    candidateNames: candidateNames,
+                    candidateIDs: candidateIDs,
+                    in: library
+                )
+                guard !Task.isCancelled, self.inFlightKey == targetKey else { return }
+                self.inFlightKey = nil
+                self.resolveTask = nil
+                let changed = self.cachedKey != targetKey || self.cachedValue != resolved
+                self.cachedKey = targetKey
+                self.cachedValue = resolved
+                if changed { onResolved() }
+            }
+        }
+        return cachedKey?.songID == song.id ? cachedValue : .empty
+    }
+
+    func cancel() {
+        resolveTask?.cancel()
+        resolveTask = nil
+        inFlightKey = nil
+    }
+
+    static func resolve(
+        song: Song,
+        candidateNames: [String]? = nil,
+        candidateIDs: [String]? = nil,
+        in library: MusicLibrary
+    ) async -> CarPlayNowPlayingNavigationAvailability {
+        let names = candidateNames ?? library.artistNames(for: song)
+        let ids = candidateIDs ?? Self.candidateArtistIDs(from: names)
+        if let host = library.catalogHost, host.revisions.isReadable {
+            let albumID = song.albumID
+            let artistID = song.artistID
+            if let resolved = try? await host.reader.read({ catalog -> CarPlayNowPlayingNavigationAvailability in
+                let hasAlbum = albumID.flatMap { try? catalog.visibleAlbum(id: $0) } != nil
+                let hasArtist = artistID.flatMap { try? catalog.visibleArtist(id: $0) } != nil
+                var hasLinked = hasArtist
+                if !hasLinked {
+                    for id in ids {
+                        if (try? catalog.visibleArtist(id: id)) != nil {
+                            hasLinked = true
+                            break
+                        }
+                    }
+                }
+                if !hasLinked {
+                    for name in names {
+                        if let matches = try? catalog.visibleArtistCandidates(named: name), !matches.isEmpty {
+                            hasLinked = true
+                            break
+                        }
+                    }
+                }
+                return CarPlayNowPlayingNavigationAvailability(
+                    hasAlbum: hasAlbum,
+                    hasArtist: hasArtist,
+                    hasLinkedArtists: hasLinked
+                )
+            }) {
+                return resolved
+            }
+        }
+        let hasAlbum = song.albumID.flatMap { library.visibleAlbum(id: $0) } != nil
+        let hasArtist = song.artistID.flatMap { library.visibleArtist(id: $0) } != nil
+        let hasLinked = hasArtist || !library.linkedArtists(for: song).isEmpty
+        return CarPlayNowPlayingNavigationAvailability(
+            hasAlbum: hasAlbum,
+            hasArtist: hasArtist,
+            hasLinkedArtists: hasLinked
+        )
+    }
+
+    private static func candidateArtistIDs(from names: [String]) -> [String] {
+        var result: [String] = []
+        var seen: Set<String> = []
+        for name in names {
+            let primary = MusicLibrary.hashID(ArtistIdentityPolicy.groupingKey(name))
+            if seen.insert(primary).inserted { result.append(primary) }
+            for piece in ArtistLinkResolutionPolicy.fallbackPieces(of: name) {
+                let id = MusicLibrary.hashID(ArtistIdentityPolicy.groupingKey(piece))
+                if seen.insert(id).inserted { result.append(id) }
+            }
+        }
+        return result
     }
 }
 #endif

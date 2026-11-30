@@ -486,9 +486,8 @@ enum CarPlayHomeContent {
             return await songArtwork(song, pixelSize: pixelSize)
         case .automatic:
             if case .playlist(let playlist) = artwork {
-                let candidates = library.rawSongIDs(forPlaylist: playlist.id).lazy
-                    .compactMap { library.unobservedVisibleSong(id: $0) }.prefix(12)
-                let songs = Array(candidates)
+                let songs = library.playlistSongs(playlist.id, limit: 12)
+                CarPlayPlaylistArtworkMemberCache.store(Set(songs.map(\.id)), forPlaylistID: playlist.id, in: library)
                 let plan = PlaylistArtworkResolutionPolicy.makePlan(playlist: playlist, songs: songs)
                 let sourceID = MirrorPlaylistSuppressionPolicy.key(forPlaylistID: playlist.id)?.sourceID
                 let songsByID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -549,7 +548,7 @@ enum CarPlayHomeContent {
         case .automatic:
             switch artwork {
             case .playlist(let playlist):
-                return Set(library.rawSongIDs(forPlaylist: playlist.id).prefix(12))
+                return CarPlayPlaylistArtworkMemberCache.cachedVisibleSongIDs(forPlaylistID: playlist.id, in: library) ?? []
             case .album(let album):
                 if let cached = ArtworkSongCatalogMemo.shared.cachedSongID(for: .album(album.id), library: library) {
                     return [cached]
@@ -558,6 +557,33 @@ enum CarPlayHomeContent {
                 return Set(library.preferredArtworkSong(forAlbumID: album.id).map { [$0.id] } ?? [])
             default: return []
             }
+        }
+    }
+
+    static func resolveArtworkSongIDs(
+        _ artwork: CarPlayContentArtwork,
+        library: MusicLibrary = AppServices.shared.musicLibrary
+    ) async -> Set<String> {
+        let immediate = artworkSongIDs(artwork, library: library)
+        if !immediate.isEmpty { return immediate }
+        switch artwork {
+        case .playlist(let playlist):
+            let presentation = library.artworkPresentation(for: LibraryArtworkOwner(kind: .playlist, id: playlist.id))
+            guard case .automatic = presentation.resolution else { return [] }
+            return await CarPlayPlaylistArtworkMemberCache.resolveVisibleSongIDs(
+                forPlaylistID: playlist.id,
+                limit: 12,
+                in: library
+            )
+        case .album(let album):
+            let presentation = library.artworkPresentation(for: LibraryArtworkOwner(kind: .album, id: album.id))
+            guard case .automatic = presentation.resolution else { return [] }
+            guard let song = await ArtworkSongCatalogMemo.shared.preferredSong(for: .album(album.id), library: library) else {
+                return []
+            }
+            return [song.id]
+        case .song, .songReference:
+            return immediate
         }
     }
 
@@ -737,6 +763,96 @@ actor CarPlayArtworkDecoder {
               (200..<300).contains(http.statusCode),
               data.starts(with: [0x89, 0x50, 0x4E, 0x47]) else { return nil }
         return data
+    }
+}
+
+/// Caches the first N visible member song IDs per playlist so CarPlay automatic
+/// playlist artwork subscriptions skip disabled-source members without running
+/// synchronous catalog lookups on `@MainActor`.
+@MainActor
+enum CarPlayPlaylistArtworkMemberCache {
+    private struct Key: Equatable {
+        let libraryID: ObjectIdentifier
+        let playlistID: String
+        let playlistRevision: UInt64
+        let songRevision: Int
+        let catalogSongsRevision: UInt64
+        let disabledSources: Set<String>
+    }
+
+    private static var entries: [String: (key: Key, songIDs: Set<String>)] = [:]
+
+    private static func makeKey(playlistID: String, in library: MusicLibrary) -> Key {
+        Key(
+            libraryID: ObjectIdentifier(library),
+            playlistID: playlistID,
+            playlistRevision: library.playlistMembershipRevision,
+            songRevision: library.visibleSongCollectionRevision,
+            catalogSongsRevision: library.catalogHost?.revisions.songs ?? 0,
+            disabledSources: library.disabledSourceIDs
+        )
+    }
+
+    static func cachedVisibleSongIDs(forPlaylistID playlistID: String, in library: MusicLibrary) -> Set<String>? {
+        let key = makeKey(playlistID: playlistID, in: library)
+        guard let entry = entries[playlistID], entry.key == key else { return nil }
+        return entry.songIDs
+    }
+
+    static func store(_ songIDs: Set<String>, forPlaylistID playlistID: String, in library: MusicLibrary) {
+        if entries.count >= 256 { entries.removeAll(keepingCapacity: true) }
+        entries[playlistID] = (makeKey(playlistID: playlistID, in: library), songIDs)
+    }
+
+    static func removeAll() {
+        entries.removeAll(keepingCapacity: false)
+    }
+
+    static func resolveVisibleSongIDs(
+        forPlaylistID playlistID: String,
+        limit: Int = 12,
+        in library: MusicLibrary
+    ) async -> Set<String> {
+        guard limit > 0 else { return [] }
+        let key = makeKey(playlistID: playlistID, in: library)
+        if let entry = entries[playlistID], entry.key == key {
+            return entry.songIDs
+        }
+        let rawIDs = library.rawSongIDs(forPlaylist: playlistID)
+        guard !rawIDs.isEmpty else {
+            store([], forPlaylistID: playlistID, in: library)
+            return []
+        }
+
+        let resolved: Set<String>
+        if let host = library.catalogHost, host.revisions.isReadable {
+            let picked = (try? await host.reader.read { catalog -> [String] in
+                var visibleOrdered: [String] = []
+                visibleOrdered.reserveCapacity(limit)
+                var start = 0
+                let batchSize = 128
+                let scope = LibrarySongScope(includesDisabledSources: false)
+                while start < rawIDs.count, visibleOrdered.count < limit {
+                    let end = min(rawIDs.count, start + batchSize)
+                    let slice = rawIDs[start..<end]
+                    let visibleSet = try catalog.songIDs(slice, inScope: scope)
+                    for id in slice where visibleSet.contains(id) {
+                        visibleOrdered.append(id)
+                        if visibleOrdered.count >= limit { break }
+                    }
+                    start = end
+                }
+                return visibleOrdered
+            }) ?? []
+            resolved = Set(picked)
+        } else {
+            resolved = Set(library.playlistSongs(playlistID, limit: limit).map(\.id))
+        }
+
+        if makeKey(playlistID: playlistID, in: library) == key {
+            store(resolved, forPlaylistID: playlistID, in: library)
+        }
+        return resolved
     }
 }
 #endif

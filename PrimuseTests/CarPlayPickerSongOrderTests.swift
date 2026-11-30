@@ -73,6 +73,145 @@ final class CarPlayPickerSongOrderTests: XCTestCase {
         XCTAssertEqual(seenIndices.first?.1, 0)
         XCTAssertTrue(CarPlayArtworkLoadPolicy.shouldLoad(index: seenIndices[0].1))
         XCTAssertEqual(sections.last?.header, "D–#")
+
+        let singleSection = CarPlaySceneDelegate.sectionedByIndexLetter(
+            letters,
+            titleKey: { $0 },
+            maxItems: 3,
+            maxSections: 1
+        ) { title, _ in CPListItem(text: title, detailText: nil) }
+        XCTAssertEqual(singleSection.count, 1)
+        XCTAssertEqual(singleSection.first?.items.count, 3)
+    }
+
+    func testPlaylistArtworkSubscriptionSkipsDisabledSourcesAndRefreshesCover() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CarPlayPlaylistArtworkSub-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        CarPlayPlaylistArtworkMemberCache.removeAll()
+        let library = MusicLibrary(
+            disabledSourceIDs: ["src-disabled"],
+            storageDirectory: directory,
+            deferredMaintenanceAllowed: { true },
+            catalogMirroring: .enabled(startDelay: .zero)
+        )
+        let disabledSongs = (0..<15).map { idx in
+            Song(
+                id: "dis-\(idx)",
+                title: "Disabled \(idx)",
+                albumTitle: "Hidden Album",
+                artistName: "Hidden Artist",
+                duration: 180,
+                fileFormat: .mp3,
+                filePath: "/disabled/\(idx).mp3",
+                sourceID: "src-disabled"
+            )
+        }
+        let visibleSongs = (0..<3).map { idx in
+            Song(
+                id: "vis-\(idx)",
+                title: "Visible \(idx)",
+                albumTitle: "Visible Album",
+                artistName: "Visible Artist",
+                duration: 200,
+                fileFormat: .flac,
+                filePath: "/visible/\(idx).flac",
+                sourceID: "src-enabled"
+            )
+        }
+        library.addSongs(disabledSongs + visibleSongs, affectedSourceIDs: ["src-disabled", "src-enabled"])
+        let playlist = library.createPlaylist(
+            name: "Mixed Sources",
+            songIDs: disabledSongs.map(\.id) + visibleSongs.map(\.id)
+        )
+        await library.waitForCatalogMirror()
+
+        // Synchronous path stays off SQLite on cold cache instead of returning raw disabled IDs.
+        let coldSync = CarPlayHomeContent.artworkSongIDs(.playlist(playlist), library: library)
+        XCTAssertTrue(coldSync.isEmpty)
+
+        // Off-main resolution skips the 15 disabled-source tracks and captures the visible members.
+        let resolved = await CarPlayHomeContent.resolveArtworkSongIDs(.playlist(playlist), library: library)
+        XCTAssertEqual(resolved, Set(["vis-0", "vis-1", "vis-2"]))
+        XCTAssertEqual(CarPlayHomeContent.artworkSongIDs(.playlist(playlist), library: library), resolved)
+
+        // Caching artwork for a visible member after the disabled prefix triggers playlist cover refresh.
+        let center = NotificationCenter()
+        let updates = CarPlayArtworkUpdates(center: center)
+        let owner = NSObject()
+        var refreshCount = 0
+        updates.bind(owner: owner, songIDs: resolved) {
+            refreshCount += 1
+        }
+        center.post(name: .primuseArtworkDidCache, object: "dis-0")
+        try await Task.sleep(for: .milliseconds(40))
+        XCTAssertEqual(refreshCount, 0)
+
+        center.post(name: .primuseArtworkDidCache, object: "vis-1")
+        let deadline = ContinuousClock.now + .seconds(1)
+        while refreshCount == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(refreshCount, 1)
+        await library.stopCatalogMirror()
+    }
+
+    func testNowPlayingNavigationCacheResolvesOffMainAndInvalidatesOnSourceDisable() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CarPlayNowPlayingNav-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let library = MusicLibrary(
+            storageDirectory: directory,
+            deferredMaintenanceAllowed: { true },
+            catalogMirroring: .enabled(startDelay: .zero)
+        )
+        let song = Song(
+            id: "nav-song-1",
+            title: "Night Drive",
+            albumTitle: "Midnight",
+            artistName: "Synth Band",
+            duration: 220,
+            fileFormat: .flac,
+            filePath: "/music/night-drive.flac",
+            sourceID: "src-nav"
+        )
+        library.addSongs([song], affectedSourceIDs: ["src-nav"])
+        await library.waitForCatalogMirror()
+
+        let cache = CarPlayNowPlayingNavigationCache()
+        var resolvedCallbacks = 0
+        let initial = cache.availability(for: song, in: library) {
+            resolvedCallbacks += 1
+        }
+        XCTAssertEqual(initial, .empty, "Cold lookup returns synchronously without blocking on SQLite")
+
+        let deadline = ContinuousClock.now + .seconds(2)
+        while resolvedCallbacks == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(resolvedCallbacks, 1)
+        let warm = cache.availability(for: song, in: library) { resolvedCallbacks += 1 }
+        XCTAssertTrue(warm.hasAlbum)
+        XCTAssertTrue(warm.hasArtist)
+        XCTAssertTrue(warm.hasLinkedArtists)
+        XCTAssertEqual(resolvedCallbacks, 1, "Warm hit must not schedule another resolution")
+
+        library.updateDisabledSourceIDs(["src-nav"])
+        await library.waitForCatalogMirror()
+        _ = cache.availability(for: song, in: library) { resolvedCallbacks += 1 }
+        let disableDeadline = ContinuousClock.now + .seconds(2)
+        while resolvedCallbacks < 2, ContinuousClock.now < disableDeadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let afterDisable = cache.availability(for: song, in: library) { resolvedCallbacks += 1 }
+        XCTAssertFalse(afterDisable.hasAlbum)
+        XCTAssertFalse(afterDisable.hasArtist)
+        XCTAssertFalse(afterDisable.hasLinkedArtists)
+        await library.stopCatalogMirror()
     }
 
     func testCarPlayNowPlayingButtonsExposeSelectedStateAndAccessibilityLabels() throws {
