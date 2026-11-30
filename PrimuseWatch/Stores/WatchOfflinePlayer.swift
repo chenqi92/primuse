@@ -4,6 +4,19 @@ import Observation
 import WatchKit
 import ImageIO
 
+private struct WatchPreparedOfflineTrack: @unchecked Sendable {
+    let audio: AVAudioPlayer
+    let cover: UIImage?
+    let artwork: MPMediaItemArtwork?
+    let lyrics: [WatchOfflineLyric]
+}
+
+private struct WatchLoadedOfflineCompanions: @unchecked Sendable {
+    let cover: UIImage?
+    let artwork: MPMediaItemArtwork?
+    let lyrics: [WatchOfflineLyric]
+}
+
 @MainActor @Observable
 final class WatchOfflinePlayer: NSObject, AVAudioPlayerDelegate {
     private(set) var current: WatchOfflineFile?
@@ -17,6 +30,9 @@ final class WatchOfflinePlayer: NSObject, AVAudioPlayerDelegate {
     private var artwork: MPMediaItemArtwork?
     private var player: AVAudioPlayer?
     private var playTask: Task<Void, Never>?
+    private var prepareTask: Task<WatchPreparedOfflineTrack, Error>?
+    private var companionTask: Task<Void, Never>?
+    private var companionLoadTask: Task<WatchLoadedOfflineCompanions, Never>?
     private var interruptionObserver: NSObjectProtocol?
     private var routeObserver: NSObjectProtocol?
     private var volumeObserver: NSKeyValueObservation?
@@ -57,8 +73,23 @@ extension WatchOfflinePlayer {
     var currentTime: TimeInterval { player?.currentTime ?? 0 }
     var duration: TimeInterval { player?.duration ?? 0 }
 
-    func play(_ track: WatchOfflineFile, in queue: [WatchOfflineFile], storage: WatchOfflineStorage) {
+    private func cancelInFlightPreparation() {
         playTask?.cancel()
+        playTask = nil
+        prepareTask?.cancel()
+        prepareTask = nil
+    }
+
+    private func cancelInFlightCompanions() {
+        companionTask?.cancel()
+        companionTask = nil
+        companionLoadTask?.cancel()
+        companionLoadTask = nil
+    }
+
+    func play(_ track: WatchOfflineFile, in queue: [WatchOfflineFile], storage: WatchOfflineStorage) {
+        cancelInFlightPreparation()
+        cancelInFlightCompanions()
         generation = UUID()
         let token = generation
         self.storage = storage
@@ -72,25 +103,57 @@ extension WatchOfflinePlayer {
         error = nil
         isLoading = true
         onChange?()
+        let path = track.path
+        let prepare = Task.detached(priority: .userInitiated) { () throws -> WatchPreparedOfflineTrack in
+            try Task.checkCancellation()
+            let url = try storage.resolve(path)
+            try Task.checkCancellation()
+            let audio = try AVAudioPlayer(contentsOf: url)
+            if Task.isCancelled { audio.stop(); throw CancellationError() }
+            audio.prepareToPlay()
+            if Task.isCancelled { audio.stop(); throw CancellationError() }
+            let companions = Self.loadCompanions(path: path, storage: storage)
+            if Task.isCancelled { audio.stop(); throw CancellationError() }
+            return WatchPreparedOfflineTrack(
+                audio: audio,
+                cover: companions.cover,
+                artwork: companions.artwork,
+                lyrics: companions.lyrics
+            )
+        }
+        prepareTask = prepare
         playTask = Task { [weak self] in
-            guard let self else { return }
+            guard let self else { prepare.cancel(); return }
             do {
-                let url = try storage.resolve(track.path)
-                let audio = try AVAudioPlayer(contentsOf: url)
-                audio.delegate = self
-                audio.prepareToPlay()
-                self.player = audio
-                self.reloadCompanions()
+                let prepared = try await withTaskCancellationHandler {
+                    try await prepare.value
+                } onCancel: {
+                    prepare.cancel()
+                }
+                guard !Task.isCancelled, self.generation == token else {
+                    prepared.audio.stop()
+                    return
+                }
+                self.prepareTask = nil
+                prepared.audio.delegate = self
+                self.player = prepared.audio
+                self.cover = prepared.cover
+                self.artwork = prepared.artwork
+                self.lyrics = prepared.lyrics
                 let session = AVAudioSession.sharedInstance()
                 try session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])
                 try await session.activate()
-                guard !Task.isCancelled, self.generation == token else { return }
-                guard audio.play() else { throw CocoaError(.fileReadCorruptFile) }
+                guard !Task.isCancelled, self.generation == token else {
+                    prepared.audio.stop()
+                    return
+                }
+                guard prepared.audio.play() else { throw CocoaError(.fileReadCorruptFile) }
                 self.isLoading = false
                 self.playTask = nil
                 self.publish()
             } catch {
                 guard !Task.isCancelled, self.generation == token else { return }
+                self.prepareTask = nil
                 self.isLoading = false
                 self.playTask = nil
                 self.error = WatchString("ext.watch.offline.playFailed") + "\n" + error.localizedDescription
@@ -107,7 +170,7 @@ extension WatchOfflinePlayer {
     }
 
     private func activateAndResume() {
-        playTask?.cancel()
+        cancelInFlightPreparation()
         let token = UUID(); generation = token
         isLoading = true; onChange?()
         playTask = Task { [weak self] in
@@ -125,7 +188,8 @@ extension WatchOfflinePlayer {
     }
 
     func pause() {
-        generation = UUID(); playTask?.cancel(); playTask = nil
+        generation = UUID()
+        cancelInFlightPreparation()
         player?.pause(); isLoading = false; resumeAfterInterruption = false
         publish()
     }
@@ -153,7 +217,9 @@ extension WatchOfflinePlayer {
     }
 
     func stop() {
-        generation = UUID(); playTask?.cancel(); playTask = nil
+        generation = UUID()
+        cancelInFlightPreparation()
+        cancelInFlightCompanions()
         player?.stop(); player = nil; current = nil; isLoading = false
         lyrics = []; cover = nil; artwork = nil; error = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -164,28 +230,59 @@ extension WatchOfflinePlayer {
 
     func reloadCompanions() {
         guard let current, let storage else { return }
-        cover = nil
-        artwork = nil
-        lyrics = []
-        if let url = storage.companionURL(for: current.path, extensions: ["jpg", "jpeg", "png", "heic", "webp"]),
+        cancelInFlightCompanions()
+        let token = generation
+        let path = current.path
+        let loader = Task.detached(priority: .utility) {
+            Self.loadCompanions(path: path, storage: storage)
+        }
+        companionLoadTask = loader
+        companionTask = Task { [weak self] in
+            let loaded = await withTaskCancellationHandler {
+                await loader.value
+            } onCancel: {
+                loader.cancel()
+            }
+            guard !Task.isCancelled, let self, self.generation == token, self.current?.path == path else { return }
+            self.companionLoadTask = nil
+            self.cover = loaded.cover
+            self.artwork = loaded.artwork
+            self.lyrics = loaded.lyrics
+            self.companionTask = nil
+            self.publish()
+        }
+    }
+
+    nonisolated private static func loadCompanions(path: String, storage: WatchOfflineStorage) -> WatchLoadedOfflineCompanions {
+        guard !Task.isCancelled else { return WatchLoadedOfflineCompanions(cover: nil, artwork: nil, lyrics: []) }
+        var cover: UIImage?
+        var artwork: MPMediaItemArtwork?
+        if let url = storage.companionURL(for: path, extensions: ["jpg", "jpeg", "png", "heic", "webp"]),
+           !Task.isCancelled,
            let image = Self.thumbnail(at: url) {
             cover = image
             artwork = Self.makeArtwork(image)
         }
-        if let url = storage.companionURL(for: current.path, extensions: ["watchlyrics"]),
+        guard !Task.isCancelled else { return WatchLoadedOfflineCompanions(cover: nil, artwork: nil, lyrics: []) }
+        var lyrics: [WatchOfflineLyric] = []
+        if let url = storage.companionURL(for: path, extensions: ["watchlyrics"]),
            let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count <= 8 * 1024 * 1024,
+           !Task.isCancelled,
            let decoded = try? JSONDecoder().decode([WatchOfflineLyric].self, from: data) {
             lyrics = decoded.filter { $0.time.isFinite && $0.time >= 0 }.sorted { $0.time < $1.time }
         }
-        publish()
+        return WatchLoadedOfflineCompanions(cover: cover, artwork: artwork, lyrics: lyrics)
     }
 
-    static func thumbnail(at url: URL) -> UIImage? {
-        autoreleasepool {
-            guard let source = CGImageSourceCreateWithURL(
-                url as CFURL,
-                [kCGImageSourceShouldCache: false] as CFDictionary
-            ),
+    nonisolated static func thumbnail(at url: URL) -> UIImage? {
+        guard !Task.isCancelled else { return nil }
+        return autoreleasepool {
+            guard !Task.isCancelled,
+                  let source = CGImageSourceCreateWithURL(
+                    url as CFURL,
+                    [kCGImageSourceShouldCache: false] as CFDictionary
+                  ),
+                  !Task.isCancelled,
                   let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
                     kCGImageSourceCreateThumbnailWithTransform: true,
@@ -261,4 +358,44 @@ extension WatchOfflinePlayer {
             Task { @MainActor in self?.seek(position) }; return .success
         }
     }
+}
+
+enum WatchPlaybackMode: String, CaseIterable, Sendable {
+    case sequential
+    case repeatAll
+    case repeatOne
+    case shuffle
+
+    func next(allowsShuffle: Bool) -> WatchPlaybackMode {
+        let order = Self.allCases
+        var index = order.firstIndex(of: self) ?? 0
+        repeat {
+            index = (index + 1) % order.count
+        } while order[index] == .shuffle && !allowsShuffle
+        return order[index]
+    }
+
+    var symbolName: String {
+        switch self {
+        case .sequential: "list.number"
+        case .repeatAll: "repeat"
+        case .repeatOne: "repeat.1"
+        case .shuffle: "shuffle"
+        }
+    }
+
+    var titleKey: String {
+        switch self {
+        case .sequential: "ext.watch.mode.sequential"
+        case .repeatAll: "ext.watch.mode.repeatAll"
+        case .repeatOne: "ext.watch.mode.repeatOne"
+        case .shuffle: "ext.watch.mode.shuffle"
+        }
+    }
+}
+
+struct WatchLibrarySong: Identifiable, Hashable, Sendable {
+    let id: String
+    let title: String
+    let artist: String
 }
