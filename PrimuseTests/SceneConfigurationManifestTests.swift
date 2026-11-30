@@ -23,6 +23,37 @@ final class SceneConfigurationManifestTests: XCTestCase {
         XCTAssertNil(PrimuseAppDelegate.manifestConfigurationName(for: .windowApplication))
     }
 
+    func testWatchOfflineLyricVisibleLinesBinarySearch() {
+        XCTAssertEqual(WatchOfflineLyric.visibleLines([], at: 0).current, "")
+        XCTAssertEqual(WatchOfflineLyric.visibleLines([], at: 0).next, "")
+
+        let lines = [
+            WatchOfflineLyric(time: 5, text: "First"),
+            WatchOfflineLyric(time: 10, text: "SecondA"),
+            WatchOfflineLyric(time: 10, text: "SecondB"),
+            WatchOfflineLyric(time: 20, text: "Third"),
+        ]
+        let before = WatchOfflineLyric.visibleLines(lines, at: 2)
+        XCTAssertEqual(before.current, "")
+        XCTAssertEqual(before.next, "First")
+
+        let exactFirst = WatchOfflineLyric.visibleLines(lines, at: 5)
+        XCTAssertEqual(exactFirst.current, "First")
+        XCTAssertEqual(exactFirst.next, "SecondA")
+
+        let duplicate = WatchOfflineLyric.visibleLines(lines, at: 10)
+        XCTAssertEqual(duplicate.current, "SecondB")
+        XCTAssertEqual(duplicate.next, "Third")
+
+        let middle = WatchOfflineLyric.visibleLines(lines, at: 15)
+        XCTAssertEqual(middle.current, "SecondB")
+        XCTAssertEqual(middle.next, "Third")
+
+        let tail = WatchOfflineLyric.visibleLines(lines, at: 25)
+        XCTAssertEqual(tail.current, "Third")
+        XCTAssertEqual(tail.next, "")
+    }
+
     func testExternalDisplayNowPlayingRendersInIndependentWindow() async throws {
         try await renderExternalDisplay(mode: .nowPlaying)
     }

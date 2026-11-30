@@ -264,5 +264,4 @@ PrimuseTests/ServerListeningStatsConnectorTests.swift	2058
 PrimuseTests/SharedScraperRequestTests.swift	2902
 PrimuseTests/SubsonicFavoriteWritebackTests.swift	1594
 PrimuseTests/SubsonicRatingTests.swift	1389
-PrimuseWatch/Stores/WatchPlayerStore.swift	1034
 PrimuseWidgetExtension/NowPlayingWidget.swift	1988

@@ -12,6 +12,7 @@ import WatchKit
 /// 左滑或从「更多 → 调整进度」进入进度页, 在那一页里表冠调进度。
 struct NowPlayingWatchView: View {
     let isActive: Bool
+    var isOnScreen: Bool = true
     @Binding var showsOptions: Bool
     let onShowSeek: () -> Void
     @Environment(WatchPlayerStore.self) private var store
@@ -82,7 +83,7 @@ struct NowPlayingWatchView: View {
                     navigationBarHeight: proxy.safeAreaInsets.top
                 ))
                 titleBlock
-                WatchTransportControls()
+                WatchTransportControls(isOnScreen: isOnScreen)
                     .padding(.top, 2)
                     .opacity(store.showsPhoneDisconnected ? 0.45 : 1)
             }
@@ -103,7 +104,7 @@ struct NowPlayingWatchView: View {
     private func stage(topReach: CGFloat) -> some View {
         ZStack {
             if showsLyricsFace {
-                WatchLyricsPanel()
+                WatchLyricsPanel(isActive: isActive)
                     .padding(.horizontal, 4)
                     .padding(.top, topReach)
                     .transition(.opacity)
@@ -121,7 +122,8 @@ struct NowPlayingWatchView: View {
             guard store.hasLyrics, !store.isLiveStream else { return }
             withAnimation(.easeInOut(duration: 0.25)) { prefersLyrics.toggle() }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(stageAccessibilityLabel)
         .accessibilityAddTraits(store.hasLyrics && !store.isLiveStream ? .isButton : [])
         .accessibilityHint(store.hasLyrics && !store.isLiveStream
             ? WatchString(showsLyricsFace ? "ext.watch.lyrics.hide" : "ext.watch.lyrics.show")
@@ -147,6 +149,16 @@ struct NowPlayingWatchView: View {
                 WatchUnreachableBadge()
             }
         }
+    }
+
+    private var stageAccessibilityLabel: String {
+        if showsLyricsFace {
+            if !store.currentLyric.isEmpty {
+                return store.nextLyric.isEmpty ? store.currentLyric : "\(store.currentLyric), \(store.nextLyric)"
+            }
+            return store.title
+        }
+        return store.artist.isEmpty ? store.title : "\(store.title), \(store.artist)"
     }
 
     private var titleBlock: some View {
@@ -253,6 +265,7 @@ struct WatchArtworkView: View {
                     Image(uiImage: cover)
                         .resizable()
                         .scaledToFill()
+                        .accessibilityHidden(true)
                 } else {
                     LinearGradient(
                         colors: [store.accent.opacity(0.85), store.accent.opacity(0.35)],
@@ -263,6 +276,7 @@ struct WatchArtworkView: View {
                         Image(systemName: placeholderSymbol)
                             .font(.title2)
                             .foregroundStyle(.white.opacity(0.8))
+                            .accessibilityHidden(true)
                     }
                 }
             }
@@ -293,6 +307,7 @@ struct WatchArtworkView: View {
 
 /// 歌词那一面: 当前这句大字, 下一句淡显在下面; 间奏时显示省略号。
 struct WatchLyricsPanel: View {
+    var isActive: Bool = true
     @Environment(WatchPlayerStore.self) private var store
 
     var body: some View {
@@ -302,7 +317,8 @@ struct WatchLyricsPanel: View {
                     Image(systemName: "ellipsis")
                         .font(.title2.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.6))
-                        .symbolEffect(.variableColor.iterative, isActive: store.isPlaying)
+                        .symbolEffect(.variableColor.iterative, isActive: store.isPlaying && isActive)
+                        .accessibilityHidden(true)
                 } else {
                     // 小表盘上高度只够两三行: 放不下就先缩字, 再省掉下一句。
                     // 候选里当前这句不能限行数: 限了就被截成那几行, 量出来永远「放得下」,
@@ -402,6 +418,7 @@ struct WatchEmptyStateView: View {
                     .font(.system(size: 34))
                     .foregroundStyle(!store.showsPhoneDisconnected ? store.accent : .secondary)
                     .padding(.top, 8)
+                    .accessibilityHidden(true)
                 Text(WatchString(!store.showsPhoneDisconnected
                                  ? "ext.watch.nowPlaying.empty.title"
                                  : "ext.watch.nowPlaying.empty.unreachableTitle"))

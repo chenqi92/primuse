@@ -149,18 +149,23 @@ private struct WatchPlaybackPager: View {
 
     @ViewBuilder
     private func content(for page: Page, width: CGFloat) -> some View {
+        let moving = isTransitioning || offset != 0
         switch page {
         case .queue:
-            LibraryWatchView()
+            LibraryWatchView(isActive: selection == .queue && !moving)
         case .playing:
             NowPlayingWatchView(
-                isActive: selection == .playing && !isTransitioning && offset == 0,
+                isActive: selection == .playing && !moving,
+                isOnScreen: selection == .playing || moving,
                 showsOptions: $showsOptions,
                 onShowSeek: { turn(direction: 1, width: width) }
             )
         case .seek:
-            WatchSeekView(isActive: selection == .seek && !isTransitioning && offset == 0,
-                          onDialDraggingChanged: { isDraggingSeek = $0 })
+            WatchSeekView(
+                isActive: selection == .seek && !moving,
+                isOnScreen: selection == .seek || moving,
+                onDialDraggingChanged: { isDraggingSeek = $0 }
+            )
         }
     }
 

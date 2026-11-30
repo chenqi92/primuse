@@ -113,7 +113,6 @@ struct NowPlayingComplicationView: View {
         return Color(red: rgb[0], green: rgb[1], blue: rgb[2])
     }
 
-    /// 圆形: 播放状态图标, 外圈是这首的进度 (播放中自己走, 不用刷新时间线)。
     private var circular: some View {
         ZStack {
             AccessoryWidgetBackground()
@@ -122,6 +121,8 @@ struct NowPlayingComplicationView: View {
                 .font(.title3)
                 .widgetAccentable()
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(complicationAccessibilityLabel)
     }
 
     @ViewBuilder
@@ -144,6 +145,7 @@ struct NowPlayingComplicationView: View {
     private var rectangular: some View {
         HStack(spacing: 6) {
             artwork
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(snapshot.hasSong ? snapshot.title : WatchString("ext.watch.nowPlaying.none"))
                     .font(.headline)
@@ -161,6 +163,8 @@ struct NowPlayingComplicationView: View {
             }
             Spacer(minLength: 0)
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(complicationAccessibilityLabel)
     }
 
     @ViewBuilder
@@ -236,6 +240,18 @@ struct NowPlayingComplicationView: View {
         } else {
             return Text("\(Image(systemName: "music.note")) \(WatchString("ext.watch.appName"))")
         }
+    }
+
+    private var complicationAccessibilityLabel: String {
+        guard snapshot.hasSong else { return WatchString("ext.watch.nowPlaying.none") }
+        var parts = [snapshot.title]
+        if !snapshot.artist.isEmpty { parts.append(snapshot.artist) }
+        if snapshot.isLiveStream {
+            parts.append(WatchString("ext.watch.radio.live"))
+        } else {
+            parts.append(WatchString(snapshot.isPlaying ? "ext.watch.transport.play" : "ext.watch.transport.pause"))
+        }
+        return parts.joined(separator: ", ")
     }
 
     private var iconName: String {

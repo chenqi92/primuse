@@ -17,6 +17,7 @@ final class WatchOfflinePlayer: NSObject, AVAudioPlayerDelegate {
     private var artwork: MPMediaItemArtwork?
     private var player: AVAudioPlayer?
     private var playTask: Task<Void, Never>?
+    private var companionTask: Task<Void, Never>?
     private var interruptionObserver: NSObjectProtocol?
     private var routeObserver: NSObjectProtocol?
     private var volumeObserver: NSKeyValueObservation?
@@ -57,8 +58,23 @@ extension WatchOfflinePlayer {
     var currentTime: TimeInterval { player?.currentTime ?? 0 }
     var duration: TimeInterval { player?.duration ?? 0 }
 
+    private struct PreparedTrack: @unchecked Sendable {
+        let audio: AVAudioPlayer
+        let cover: UIImage?
+        let artwork: MPMediaItemArtwork?
+        let lyrics: [WatchOfflineLyric]
+    }
+
+    private struct LoadedCompanions: @unchecked Sendable {
+        let cover: UIImage?
+        let artwork: MPMediaItemArtwork?
+        let lyrics: [WatchOfflineLyric]
+    }
+
     func play(_ track: WatchOfflineFile, in queue: [WatchOfflineFile], storage: WatchOfflineStorage) {
         playTask?.cancel()
+        companionTask?.cancel()
+        companionTask = nil
         generation = UUID()
         let token = generation
         self.storage = storage
@@ -75,17 +91,30 @@ extension WatchOfflinePlayer {
         playTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let url = try storage.resolve(track.path)
-                let audio = try AVAudioPlayer(contentsOf: url)
-                audio.delegate = self
-                audio.prepareToPlay()
-                self.player = audio
-                self.reloadCompanions()
+                let path = track.path
+                let prepared = try await Task.detached(priority: .userInitiated) { () throws -> PreparedTrack in
+                    let url = try storage.resolve(path)
+                    let audio = try AVAudioPlayer(contentsOf: url)
+                    audio.prepareToPlay()
+                    let companions = Self.loadCompanions(path: path, storage: storage)
+                    return PreparedTrack(
+                        audio: audio,
+                        cover: companions.cover,
+                        artwork: companions.artwork,
+                        lyrics: companions.lyrics
+                    )
+                }.value
+                guard !Task.isCancelled, self.generation == token else { return }
+                prepared.audio.delegate = self
+                self.player = prepared.audio
+                self.cover = prepared.cover
+                self.artwork = prepared.artwork
+                self.lyrics = prepared.lyrics
                 let session = AVAudioSession.sharedInstance()
                 try session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])
                 try await session.activate()
                 guard !Task.isCancelled, self.generation == token else { return }
-                guard audio.play() else { throw CocoaError(.fileReadCorruptFile) }
+                guard prepared.audio.play() else { throw CocoaError(.fileReadCorruptFile) }
                 self.isLoading = false
                 self.playTask = nil
                 self.publish()
@@ -154,6 +183,7 @@ extension WatchOfflinePlayer {
 
     func stop() {
         generation = UUID(); playTask?.cancel(); playTask = nil
+        companionTask?.cancel(); companionTask = nil
         player?.stop(); player = nil; current = nil; isLoading = false
         lyrics = []; cover = nil; artwork = nil; error = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -164,23 +194,40 @@ extension WatchOfflinePlayer {
 
     func reloadCompanions() {
         guard let current, let storage else { return }
-        cover = nil
-        artwork = nil
-        lyrics = []
-        if let url = storage.companionURL(for: current.path, extensions: ["jpg", "jpeg", "png", "heic", "webp"]),
+        companionTask?.cancel()
+        let token = generation
+        let path = current.path
+        companionTask = Task { [weak self] in
+            let loaded = await Task.detached(priority: .utility) {
+                Self.loadCompanions(path: path, storage: storage)
+            }.value
+            guard !Task.isCancelled, let self, self.generation == token, self.current?.path == path else { return }
+            self.cover = loaded.cover
+            self.artwork = loaded.artwork
+            self.lyrics = loaded.lyrics
+            self.companionTask = nil
+            self.publish()
+        }
+    }
+
+    nonisolated private static func loadCompanions(path: String, storage: WatchOfflineStorage) -> LoadedCompanions {
+        var cover: UIImage?
+        var artwork: MPMediaItemArtwork?
+        if let url = storage.companionURL(for: path, extensions: ["jpg", "jpeg", "png", "heic", "webp"]),
            let image = Self.thumbnail(at: url) {
             cover = image
             artwork = Self.makeArtwork(image)
         }
-        if let url = storage.companionURL(for: current.path, extensions: ["watchlyrics"]),
+        var lyrics: [WatchOfflineLyric] = []
+        if let url = storage.companionURL(for: path, extensions: ["watchlyrics"]),
            let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count <= 8 * 1024 * 1024,
            let decoded = try? JSONDecoder().decode([WatchOfflineLyric].self, from: data) {
             lyrics = decoded.filter { $0.time.isFinite && $0.time >= 0 }.sorted { $0.time < $1.time }
         }
-        publish()
+        return LoadedCompanions(cover: cover, artwork: artwork, lyrics: lyrics)
     }
 
-    static func thumbnail(at url: URL) -> UIImage? {
+    nonisolated static func thumbnail(at url: URL) -> UIImage? {
         autoreleasepool {
             guard let source = CGImageSourceCreateWithURL(
                 url as CFURL,
@@ -261,4 +308,44 @@ extension WatchOfflinePlayer {
             Task { @MainActor in self?.seek(position) }; return .success
         }
     }
+}
+
+enum WatchPlaybackMode: String, CaseIterable, Sendable {
+    case sequential
+    case repeatAll
+    case repeatOne
+    case shuffle
+
+    func next(allowsShuffle: Bool) -> WatchPlaybackMode {
+        let order = Self.allCases
+        var index = order.firstIndex(of: self) ?? 0
+        repeat {
+            index = (index + 1) % order.count
+        } while order[index] == .shuffle && !allowsShuffle
+        return order[index]
+    }
+
+    var symbolName: String {
+        switch self {
+        case .sequential: "list.number"
+        case .repeatAll: "repeat"
+        case .repeatOne: "repeat.1"
+        case .shuffle: "shuffle"
+        }
+    }
+
+    var titleKey: String {
+        switch self {
+        case .sequential: "ext.watch.mode.sequential"
+        case .repeatAll: "ext.watch.mode.repeatAll"
+        case .repeatOne: "ext.watch.mode.repeatOne"
+        case .shuffle: "ext.watch.mode.shuffle"
+        }
+    }
+}
+
+struct WatchLibrarySong: Identifiable, Hashable, Sendable {
+    let id: String
+    let title: String
+    let artist: String
 }

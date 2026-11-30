@@ -16,8 +16,17 @@ struct WatchOfflineLyric: Codable, Equatable, Sendable {
     let text: String
 
     static func visibleLines(_ lines: [Self], at time: TimeInterval) -> (current: String, next: String) {
-        let next = lines.firstIndex { $0.time > time } ?? lines.count
-        return (next > 0 ? lines[next - 1].text : "", next < lines.count ? lines[next].text : "")
+        var low = 0
+        var high = lines.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if lines[mid].time <= time {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        return (low > 0 ? lines[low - 1].text : "", low < lines.count ? lines[low].text : "")
     }
 }
 
