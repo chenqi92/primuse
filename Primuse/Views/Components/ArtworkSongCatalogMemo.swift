@@ -30,6 +30,13 @@ final class ArtworkSongCatalogMemo {
         }
     }
 
+    func cachedSongID(for owner: Owner, library: MusicLibrary) -> String? {
+        guard generation == library.songModelGenerationForArtworkMemo,
+              libraryIdentity == ObjectIdentifier(library),
+              let known = answers[owner.key] else { return nil }
+        return known
+    }
+
     /// 这张卡片借的那首(模型不在内存里时用)。目录答不了或没有这样的歌时为 nil。
     func preferredSong(for owner: Owner, library: MusicLibrary) async -> Song? {
         guard let songID = await preferredSongID(for: owner, library: library) else { return nil }

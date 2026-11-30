@@ -3,6 +3,30 @@ import Foundation
 import Observation
 import PrimuseKit
 
+enum CarPlayNavigationStackPolicy {
+    static let maximumDepth = 5
+
+    enum Action: Equatable {
+        case push
+        case replaceTop
+        case resetToRoot
+    }
+
+    static func action(currentDepth: Int) -> Action {
+        if currentDepth > maximumDepth { return .resetToRoot }
+        if currentDepth == maximumDepth { return .replaceTop }
+        return .push
+    }
+}
+
+enum CarPlayArtworkLoadPolicy {
+    static let maximumEagerArtworkCount = 64
+
+    static func shouldLoad(index: Int, budget: Int = maximumEagerArtworkCount) -> Bool {
+        index >= 0 && index < max(0, budget)
+    }
+}
+
 /// 车机上那几份按内容列的表 —— 专辑 A–Z、歌曲 A–Z、喜欢的专辑、环境音、有声书架与本机播客节目的歌、打开的文件夹
 /// 这一层的歌 —— 在歌曲模型不在内存里时从曲库目录取(C2;两份艺人列表见 `CarPlayArtistLists`,写法相同)。
 ///
@@ -119,14 +143,15 @@ extension CarPlayCatalogLists {
         }
     }
 
-    /// 有声书架(或本机播客)的歌:这一类的可见歌,库内顺序(`SpokenWordCatalogShelf.scope`)。
+    /// 有声书架(或本机播客)的歌:这一类的可见歌,库内顺序(`SpokenWordCatalogShelf.scope`),受上限约束。
     func shelfSongs(_ collection: SpokenWordCollection, in library: MusicLibrary) -> [Song]? {
         let scope = SpokenWordCatalogShelf.scope(collection)
+        let limit = LibraryScale.maxMaterializedRows
         return songs(.spokenWord(collection), in: library,
                      revisions: { [$0.books, $0.songs, $0.membership, $0.everything] }) { reader in
             .songs(try await reader.reduceSongs(scope, into: [Song]()) { songs, song in
                 songs.append(song)
-                return true
+                return songs.count < limit
             })
         }
     }
@@ -269,6 +294,357 @@ extension CarPlayCatalogLists {
             return songs.count < limit
         }
         return songs
+    }
+}
+
+struct CarPlayNowPlayingNavigationAvailability: Equatable, Sendable {
+    let hasAlbum: Bool
+    let hasArtist: Bool
+    let hasLinkedArtists: Bool
+
+    static let empty = Self(hasAlbum: false, hasArtist: false, hasLinkedArtists: false)
+}
+
+/// Resolves Now Playing album/artist navigation availability off the main actor
+/// and caches by song + catalog revision so `currentNowPlayingSignature()` never
+/// performs synchronous SQLite lookups on `@MainActor`.
+@MainActor
+final class CarPlayNowPlayingNavigationCache {
+    struct Key: Equatable, Sendable {
+        let songID: String
+        let albumID: String?
+        let artistID: String?
+        let artistName: String?
+        let albumsRevision: UInt64
+        let artistsRevision: UInt64
+        let everythingRevision: UInt64
+        let songReplacementToken: UUID
+        let disabledSources: Set<String>
+    }
+
+    private var cachedKey: Key?
+    private var cachedValue: CarPlayNowPlayingNavigationAvailability = .empty
+    private var inFlightKey: Key?
+    private var resolveTask: Task<Void, Never>?
+
+    func key(for song: Song, in library: MusicLibrary) -> Key {
+        let revisions = library.catalogHost?.revisions
+        return Key(
+            songID: song.id,
+            albumID: song.albumID,
+            artistID: song.artistID,
+            artistName: song.artistName,
+            albumsRevision: revisions?.albums ?? 0,
+            artistsRevision: revisions?.artists ?? 0,
+            everythingRevision: revisions?.everything ?? 0,
+            songReplacementToken: library.songReplacementToken,
+            disabledSources: library.disabledSourceIDs
+        )
+    }
+
+    func availability(
+        for song: Song?,
+        in library: MusicLibrary,
+        onResolved: @escaping @MainActor () -> Void
+    ) -> CarPlayNowPlayingNavigationAvailability {
+        guard let song else {
+            cancel()
+            cachedKey = nil
+            cachedValue = .empty
+            return .empty
+        }
+        let targetKey = key(for: song, in: library)
+        if cachedKey == targetKey {
+            return cachedValue
+        }
+        if inFlightKey != targetKey {
+            resolveTask?.cancel()
+            inFlightKey = targetKey
+            let candidateNames = library.artistNames(for: song)
+            let candidateIDs = Self.candidateArtistIDs(from: candidateNames)
+            resolveTask = Task { @MainActor [weak self, weak library] in
+                guard let self, let library else { return }
+                let resolved = await Self.resolve(
+                    song: song,
+                    candidateNames: candidateNames,
+                    candidateIDs: candidateIDs,
+                    in: library
+                )
+                guard !Task.isCancelled, self.inFlightKey == targetKey else { return }
+                self.inFlightKey = nil
+                self.resolveTask = nil
+                let changed = self.cachedKey != targetKey || self.cachedValue != resolved
+                self.cachedKey = targetKey
+                self.cachedValue = resolved
+                if changed { onResolved() }
+            }
+        }
+        return cachedKey?.songID == song.id ? cachedValue : .empty
+    }
+
+    func cancel() {
+        resolveTask?.cancel()
+        resolveTask = nil
+        inFlightKey = nil
+    }
+
+    static func resolve(
+        song: Song,
+        candidateNames: [String]? = nil,
+        candidateIDs: [String]? = nil,
+        in library: MusicLibrary
+    ) async -> CarPlayNowPlayingNavigationAvailability {
+        let names = candidateNames ?? library.artistNames(for: song)
+        let ids = candidateIDs ?? Self.candidateArtistIDs(from: names)
+        if let host = library.catalogHost, host.revisions.isReadable {
+            let albumID = song.albumID
+            let artistID = song.artistID
+            if let resolved = try? await host.reader.read({ catalog -> CarPlayNowPlayingNavigationAvailability in
+                let hasAlbum = albumID.flatMap { try? catalog.visibleAlbum(id: $0) } != nil
+                let hasArtist = artistID.flatMap { try? catalog.visibleArtist(id: $0) } != nil
+                var hasLinked = hasArtist
+                if !hasLinked {
+                    for id in ids {
+                        if (try? catalog.visibleArtist(id: id)) != nil {
+                            hasLinked = true
+                            break
+                        }
+                    }
+                }
+                if !hasLinked {
+                    for name in names {
+                        if let matches = try? catalog.visibleArtistCandidates(named: name), !matches.isEmpty {
+                            hasLinked = true
+                            break
+                        }
+                    }
+                }
+                return CarPlayNowPlayingNavigationAvailability(
+                    hasAlbum: hasAlbum,
+                    hasArtist: hasArtist,
+                    hasLinkedArtists: hasLinked
+                )
+            }) {
+                return resolved
+            }
+        }
+        let hasAlbum = song.albumID.flatMap { library.visibleAlbum(id: $0) } != nil
+        let hasArtist = song.artistID.flatMap { library.visibleArtist(id: $0) } != nil
+        let hasLinked = hasArtist || !library.linkedArtists(for: song).isEmpty
+        return CarPlayNowPlayingNavigationAvailability(
+            hasAlbum: hasAlbum,
+            hasArtist: hasArtist,
+            hasLinkedArtists: hasLinked
+        )
+    }
+
+    private static func candidateArtistIDs(from names: [String]) -> [String] {
+        var result: [String] = []
+        var seen: Set<String> = []
+        for name in names {
+            let primary = MusicLibrary.hashID(ArtistIdentityPolicy.groupingKey(name))
+            if seen.insert(primary).inserted { result.append(primary) }
+            for piece in ArtistLinkResolutionPolicy.fallbackPieces(of: name) {
+                let id = MusicLibrary.hashID(ArtistIdentityPolicy.groupingKey(piece))
+                if seen.insert(id).inserted { result.append(id) }
+            }
+        }
+        return result
+    }
+}
+
+/// Caches the first N visible member song IDs per playlist and resolves the
+/// first N visible songs off `@MainActor` so CarPlay automatic playlist covers
+/// and artwork subscriptions skip disabled-source members without synchronous
+/// SQLite queries on the main actor.
+@MainActor
+enum CarPlayPlaylistArtworkMemberCache {
+    private struct Key: Equatable {
+        let libraryID: ObjectIdentifier
+        let playlistID: String
+        let playlistRevision: UInt64
+        let localPodcastRevision: UInt64
+        let pinnedOrderSignature: String
+        let songRevision: Int
+        let catalogSongsRevision: UInt64
+        let disabledSources: Set<String>
+    }
+
+    private static var entries: [String: (key: Key, songIDs: Set<String>)] = [:]
+    private static let nonPodcastKinds = Set(LibraryCatalogContentKind.allCases).subtracting([.podcast])
+
+    private static func makeKey(playlistID: String, in library: MusicLibrary) -> Key {
+        Key(
+            libraryID: ObjectIdentifier(library),
+            playlistID: playlistID,
+            playlistRevision: library.playlistMembershipRevision,
+            localPodcastRevision: library.localPodcastContentRevision,
+            pinnedOrderSignature: library.pinnedSongIDs(forPlaylist: playlistID).joined(separator: ","),
+            songRevision: library.visibleSongCollectionRevision,
+            catalogSongsRevision: library.catalogHost?.revisions.songs ?? 0,
+            disabledSources: library.disabledSourceIDs
+        )
+    }
+
+    private static func orderedMemberIDs(forPlaylistID playlistID: String, in library: MusicLibrary) -> [String] {
+        if playlistID != MusicLibrary.likedSongsPlaylistID {
+            return library.playlistMemberIDs(playlistID)
+        }
+        let raw = library.rawSongIDs(forPlaylist: playlistID)
+        let pinned = library.pinnedSongIDs(forPlaylist: playlistID)
+        return pinned.isEmpty ? raw : PlaylistPinnedSongsPolicy.pinnedFirst(raw, pinned: pinned) { $0 }
+    }
+
+    static func cachedVisibleSongIDs(forPlaylistID playlistID: String, in library: MusicLibrary) -> Set<String>? {
+        let key = makeKey(playlistID: playlistID, in: library)
+        guard let entry = entries[playlistID], entry.key == key else { return nil }
+        return entry.songIDs
+    }
+
+    static func store(_ songIDs: Set<String>, forPlaylistID playlistID: String, in library: MusicLibrary) {
+        if entries.count >= 256 { entries.removeAll(keepingCapacity: true) }
+        entries[playlistID] = (makeKey(playlistID: playlistID, in: library), songIDs)
+    }
+
+    static func removeAll() {
+        entries.removeAll(keepingCapacity: false)
+    }
+
+    static func resolveVisibleSongs(
+        forPlaylistID playlistID: String,
+        limit: Int = 12,
+        in library: MusicLibrary
+    ) async -> [Song] {
+        guard limit > 0 else { return [] }
+        let key = makeKey(playlistID: playlistID, in: library)
+        let orderedIDs = orderedMemberIDs(forPlaylistID: playlistID, in: library)
+        guard !orderedIDs.isEmpty else {
+            store([], forPlaylistID: playlistID, in: library)
+            return []
+        }
+
+        let isLikedSongs = playlistID == MusicLibrary.likedSongsPlaylistID
+        let scope = isLikedSongs
+            ? LibrarySongScope(kinds: nonPodcastKinds, includesDisabledSources: false)
+            : LibrarySongScope(includesDisabledSources: false)
+        let lookup = library.authoritativeCatalogLookup ?? library.lookupOutsideTheModel
+        let disabled = library.disabledSourceIDs
+        let songs: [Song]
+        if let host = library.catalogHost, host.revisions.isReadable {
+            songs = (try? await host.reader.read { catalog -> [Song] in
+                try Self.collectVisibleSongs(
+                    orderedIDs: orderedIDs,
+                    limit: limit,
+                    scope: scope,
+                    isLikedSongs: isLikedSongs,
+                    lookup: lookup,
+                    disabledSources: disabled,
+                    catalog: catalog
+                )
+            }) ?? []
+        } else if let lookup {
+            songs = (try? await Task.detached(priority: .userInitiated) {
+                try Self.collectVisibleSongs(
+                    orderedIDs: orderedIDs,
+                    limit: limit,
+                    scope: scope,
+                    isLikedSongs: isLikedSongs,
+                    lookup: lookup,
+                    disabledSources: disabled,
+                    catalog: lookup.catalog
+                )
+            }.value) ?? []
+        } else {
+            songs = library.playlistSongs(playlistID, limit: limit)
+        }
+
+        if makeKey(playlistID: playlistID, in: library) == key {
+            store(Set(songs.map(\.id)), forPlaylistID: playlistID, in: library)
+        }
+        return songs
+    }
+
+    static func resolveVisibleSongIDs(
+        forPlaylistID playlistID: String,
+        limit: Int = 12,
+        in library: MusicLibrary
+    ) async -> Set<String> {
+        guard limit > 0 else { return [] }
+        let key = makeKey(playlistID: playlistID, in: library)
+        if let entry = entries[playlistID], entry.key == key {
+            return entry.songIDs
+        }
+        let orderedIDs = orderedMemberIDs(forPlaylistID: playlistID, in: library)
+        guard !orderedIDs.isEmpty else {
+            store([], forPlaylistID: playlistID, in: library)
+            return []
+        }
+
+        let scope = playlistID == MusicLibrary.likedSongsPlaylistID
+            ? LibrarySongScope(kinds: nonPodcastKinds, includesDisabledSources: false)
+            : LibrarySongScope(includesDisabledSources: false)
+        let resolved: Set<String>
+        if let host = library.catalogHost, host.revisions.isReadable {
+            let picked = (try? await host.reader.read { catalog -> [String] in
+                var visibleOrdered: [String] = []
+                visibleOrdered.reserveCapacity(limit)
+                var start = 0
+                let batchSize = 128
+                while start < orderedIDs.count, visibleOrdered.count < limit {
+                    let end = min(orderedIDs.count, start + batchSize)
+                    let slice = orderedIDs[start..<end]
+                    let visibleSet = try catalog.songIDs(slice, inScope: scope)
+                    for id in slice where visibleSet.contains(id) {
+                        visibleOrdered.append(id)
+                        if visibleOrdered.count >= limit { break }
+                    }
+                    start = end
+                }
+                return visibleOrdered
+            }) ?? []
+            resolved = Set(picked)
+        } else {
+            resolved = Set((await resolveVisibleSongs(forPlaylistID: playlistID, limit: limit, in: library)).map(\.id))
+        }
+
+        if makeKey(playlistID: playlistID, in: library) == key {
+            store(resolved, forPlaylistID: playlistID, in: library)
+        }
+        return resolved
+    }
+
+    nonisolated private static func collectVisibleSongs(
+        orderedIDs: [String],
+        limit: Int,
+        scope: LibrarySongScope,
+        isLikedSongs: Bool,
+        lookup: LibraryCatalogSongLookup?,
+        disabledSources: Set<String>,
+        catalog: LibraryCatalog
+    ) throws -> [Song] {
+        var picked: [Song] = []
+        picked.reserveCapacity(limit)
+        var start = 0
+        let batchSize = 128
+        while start < orderedIDs.count, picked.count < limit {
+            let end = min(orderedIDs.count, start + batchSize)
+            let slice = Array(orderedIDs[start..<end])
+            let batch: [Song]
+            if !isLikedSongs, let lookup, let resolved = try? lookup.songs(ids: slice) {
+                batch = resolved.compactMap { song in
+                    guard let song, !disabledSources.contains(song.sourceID) else { return nil }
+                    return song
+                }
+            } else {
+                batch = try catalog.songs(ids: slice, scope: scope)
+            }
+            for song in batch {
+                picked.append(song)
+                if picked.count >= limit { break }
+            }
+            start = end
+        }
+        return picked
     }
 }
 #endif

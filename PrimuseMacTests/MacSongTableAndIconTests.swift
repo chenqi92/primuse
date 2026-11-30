@@ -938,4 +938,32 @@ final class MacPlayerFeedbackLayoutTests: XCTestCase {
         XCTAssertTrue(selection.contains("paged-210"))
         XCTAssertEqual(songAtCalls, callsBeforeShift, "Cross-page Shift range must not walk unloaded pages via songAt")
     }
+
+    func testPlaylistSongsHonorsLimitAcrossMixedEnabledAndDisabledSources() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PlaylistBounded-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = MusicLibrary(storageDirectory: directory)
+        await library.whenReady()
+
+        let songs = (0..<260).map { idx in
+            Song(
+                id: "pl-song-\(idx)",
+                title: "Song \(idx)",
+                fileFormat: .flac,
+                filePath: "/Music/\(idx).flac",
+                sourceID: idx.isMultiple(of: 3) ? "disabled-src" : "enabled-src"
+            )
+        }
+        library.addSongs(songs)
+        await library.updateDisabledSourceIDsInBackground(["disabled-src"])
+        await library.waitForPendingIndex()
+        let playlist = library.createPlaylist(name: "Large", songIDs: songs.map(\.id))
+
+        let bounded = library.playlistSongs(playlist.id, limit: 25)
+        let expected = songs.filter { $0.sourceID == "enabled-src" }.prefix(25).map(\.id)
+        XCTAssertEqual(bounded.map(\.id), Array(expected))
+        XCTAssertTrue(library.playlistSongs(playlist.id, limit: 0).isEmpty)
+    }
 }
