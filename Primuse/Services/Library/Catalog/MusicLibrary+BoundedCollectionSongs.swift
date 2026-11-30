@@ -41,12 +41,32 @@ extension MusicLibrary {
 
     /// 一张歌单的可见成员歌曲(按歌单成员顺序)。
     func playlistSongs(_ playlistID: String, limit: Int = LibraryScale.maxMaterializedRows) -> [Song] {
-        guard limit > 0 else { return [] }
+        let capped = max(0, min(limit, LibraryScale.maxMaterializedRows))
+        guard capped > 0 else { return [] }
         let ids = playlistMemberIDs(playlistID)
         guard !ids.isEmpty,
-              let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel,
-              let resolved = visibleSongsOutsideTheModel(ids: ids, lookup: lookup) else { return [] }
-        return resolved.count > limit ? Array(resolved.prefix(limit)) : resolved
+              let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return [] }
+        if ids.count <= capped {
+            return visibleSongsOutsideTheModel(ids: ids, lookup: lookup) ?? []
+        }
+        var collected: [Song] = []
+        collected.reserveCapacity(capped)
+        var cursor = 0
+        while cursor < ids.count, collected.count < capped {
+            let remaining = capped - collected.count
+            let batchSize = min(ids.count - cursor, max(remaining, 128))
+            guard let batch = visibleSongsOutsideTheModel(
+                ids: Array(ids[cursor..<(cursor + batchSize)]),
+                lookup: lookup
+            ) else { return [] }
+            if batch.count <= remaining {
+                collected.append(contentsOf: batch)
+            } else {
+                collected.append(contentsOf: batch.prefix(remaining))
+            }
+            cursor += batchSize
+        }
+        return collected
     }
 
     /// 一张歌单的全部已存成员歌曲(含停用源,按歌单成员顺序)。

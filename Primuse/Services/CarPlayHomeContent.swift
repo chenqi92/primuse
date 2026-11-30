@@ -531,8 +531,10 @@ enum CarPlayHomeContent {
             sourceManager: sourceManager)
     }
 
-    static func artworkSongIDs(_ artwork: CarPlayContentArtwork) -> Set<String> {
-        let library = AppServices.shared.musicLibrary
+    static func artworkSongIDs(
+        _ artwork: CarPlayContentArtwork,
+        library: MusicLibrary = AppServices.shared.musicLibrary
+    ) -> Set<String> {
         let owner: LibraryArtworkOwner
         switch artwork {
         case .song(let song): return [song.id]
@@ -546,11 +548,13 @@ enum CarPlayHomeContent {
         case .selectedSong: return Set(presentation.selectedSong.map { [$0.id] } ?? [])
         case .automatic:
             switch artwork {
-            case .playlist(let playlist): return Set(library.rawSongIDs(forPlaylist: playlist.id).lazy
-                .compactMap { library.unobservedVisibleSong(id: $0)?.id }.prefix(12))
-            // 模型不在内存里时不读那张表:借的歌换了封面这一行不跟着刷新,下一次重建列表时再取。
+            case .playlist(let playlist):
+                return Set(library.rawSongIDs(forPlaylist: playlist.id).prefix(12))
             case .album(let album):
-                guard library.isReady else { return [] }
+                if let cached = ArtworkSongCatalogMemo.shared.cachedSongID(for: .album(album.id), library: library) {
+                    return [cached]
+                }
+                guard library.catalogHost?.revisions.isReadable != true, library.isReady else { return [] }
                 return Set(library.preferredArtworkSong(forAlbumID: album.id).map { [$0.id] } ?? [])
             default: return []
             }
@@ -583,6 +587,156 @@ enum CarPlayHomeContent {
 
     private static func count(_ count: Int) -> String {
         String(format: String(localized: "carplay_playlist_song_count_format"), count)
+    }
+}
+
+/// Serializes and spaces out CarPlay artwork work off the main actor.
+actor CarPlayArtworkScheduler {
+    static let shared = CarPlayArtworkScheduler()
+
+    private let slot = AsyncSlotGate()
+    private var nextStart = Date.distantPast
+    private let minimumCooldown: TimeInterval
+    private let maximumCooldown: TimeInterval
+    private let dynamicCooldownMultiplier: Double
+
+    init(
+        minimumCooldown: TimeInterval = 0.075,
+        maximumCooldown: TimeInterval = 0.75,
+        dynamicCooldownMultiplier: Double = 1.5
+    ) {
+        self.minimumCooldown = max(0, minimumCooldown)
+        self.maximumCooldown = max(self.minimumCooldown, maximumCooldown)
+        self.dynamicCooldownMultiplier = max(0, dynamicCooldownMultiplier)
+    }
+
+    enum Outcome: Sendable {
+        case image(UIImage?)
+        case throttled
+    }
+
+    static let thermalRetryDelay: Duration = .seconds(20)
+
+    func image(_ operation: @escaping @Sendable () async -> UIImage?) async -> UIImage? {
+        if case .image(let image) = await attempt(operation) { return image }
+        return nil
+    }
+
+    func attempt(_ operation: @escaping @Sendable () async -> UIImage?) async -> Outcome {
+        let acquired = await slot.acquire()
+        guard acquired, !Task.isCancelled else {
+            if acquired { slot.release() }
+            return .image(nil)
+        }
+        defer { slot.release() }
+
+        let wait = nextStart.timeIntervalSinceNow
+        if wait > 0 {
+            do {
+                try await Task.sleep(for: .milliseconds(Int64((wait * 1_000).rounded(.up))))
+            } catch {
+                return .image(nil)
+            }
+        }
+        guard !Task.isCancelled else { return .image(nil) }
+        switch ProcessInfo.processInfo.thermalState {
+        case .serious, .critical:
+            return .throttled
+        default:
+            break
+        }
+
+        let started = Date()
+        let image = await operation()
+        let elapsed = Date().timeIntervalSince(started)
+        var cooldown = max(minimumCooldown, elapsed * dynamicCooldownMultiplier)
+        if ProcessInfo.processInfo.isLowPowerModeEnabled
+            || ProcessInfo.processInfo.thermalState == .fair {
+            cooldown *= 2
+        }
+        nextStart = Date().addingTimeInterval(min(maximumCooldown, cooldown))
+        return .image(Task.isCancelled ? nil : image)
+    }
+}
+
+/// Decodes and caches CarPlay artwork thumbnails off the main actor.
+actor CarPlayArtworkDecoder {
+    static let shared = CarPlayArtworkDecoder()
+
+    private let thumbnails: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 512
+        cache.totalCostLimit = 16 * 1_024 * 1_024
+        return cache
+    }()
+
+    func removeAllThumbnails() {
+        thumbnails.removeAllObjects()
+    }
+
+    func thumbnail(forSongID songID: String, coverRef: String?, maximumPixelSize: Int = 88) async -> UIImage? {
+        let content = MetadataAssetStore.shared.displayCoverIdentity(songID: songID, reference: coverRef) ?? ""
+        let cacheKey = "\(songID):\(coverRef ?? ""):\(content):\(maximumPixelSize)" as NSString
+        if let cached = thumbnails.object(forKey: cacheKey) {
+            return cached
+        }
+        guard var data = MetadataAssetStore.shared.displayCoverData(songID: songID, reference: coverRef) else {
+            return nil
+        }
+        if ArtworkImageCompatibility.hasRedundantJPEGSampling(data) {
+            guard let repaired = await Self.fetchPNGVariant(from: coverRef) else { return nil }
+            data = repaired
+            await MetadataAssetStore.shared.cacheCover(repaired, forSongID: songID)
+        }
+        guard data.count <= 16 * 1_024 * 1_024,
+              let source = CGImageSourceCreateWithData(data as CFData, [
+                kCGImageSourceShouldCache: false
+              ] as CFDictionary) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maximumPixelSize
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let thumbnail = UIImage(cgImage: cgImage)
+        thumbnails.setObject(thumbnail, forKey: cacheKey, cost: cgImage.bytesPerRow * cgImage.height)
+        return thumbnail
+    }
+
+    func thumbnail(forRadioID radioID: String, data: Data) -> UIImage? {
+        let key = "radio:\(radioID)" as NSString
+        if let cached = thumbnails.object(forKey: key) { return cached }
+        guard data.count <= 16 * 1_024 * 1_024,
+              let source = CGImageSourceCreateWithData(data as CFData, [
+                kCGImageSourceShouldCache: false
+              ] as CFDictionary) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: 88
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let thumbnail = UIImage(cgImage: cgImage)
+        thumbnails.setObject(thumbnail, forKey: key, cost: cgImage.bytesPerRow * cgImage.height)
+        return thumbnail
+    }
+
+    private static func fetchPNGVariant(from coverRef: String?) async -> Data? {
+        guard let coverRef,
+              var components = URLComponents(string: coverRef),
+              components.url?.path.localizedCaseInsensitiveContains("/Images/") == true else { return nil }
+        var queryItems = components.queryItems ?? []
+        queryItems.removeAll { $0.name.caseInsensitiveCompare("format") == .orderedSame }
+        queryItems.append(URLQueryItem(name: "format", value: "png"))
+        components.queryItems = queryItems
+        guard let url = components.url,
+              let (data, response) = try? await URLSession.shared.data(from: url),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              data.starts(with: [0x89, 0x50, 0x4E, 0x47]) else { return nil }
+        return data
     }
 }
 #endif

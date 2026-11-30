@@ -119,14 +119,15 @@ extension CarPlayCatalogLists {
         }
     }
 
-    /// 有声书架(或本机播客)的歌:这一类的可见歌,库内顺序(`SpokenWordCatalogShelf.scope`)。
+    /// 有声书架(或本机播客)的歌:这一类的可见歌,库内顺序(`SpokenWordCatalogShelf.scope`),受上限约束。
     func shelfSongs(_ collection: SpokenWordCollection, in library: MusicLibrary) -> [Song]? {
         let scope = SpokenWordCatalogShelf.scope(collection)
+        let limit = LibraryScale.maxMaterializedRows
         return songs(.spokenWord(collection), in: library,
                      revisions: { [$0.books, $0.songs, $0.membership, $0.everything] }) { reader in
             .songs(try await reader.reduceSongs(scope, into: [Song]()) { songs, song in
                 songs.append(song)
-                return true
+                return songs.count < limit
             })
         }
     }

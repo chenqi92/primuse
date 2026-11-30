@@ -1,3 +1,6 @@
+#if os(iOS)
+@preconcurrency import CarPlay
+#endif
 import Foundation
 import PrimuseKit
 import XCTest
@@ -47,6 +50,69 @@ final class CarPlayPickerSongOrderTests: XCTestCase {
         XCTAssertEqual(afterDisable, try catalog.songKeysByStandardTitle(), "a disabled source drops out")
         XCTAssertLessThan(afterDisable.count, afterAdd.count)
         XCTAssertEqual(order.sorts, 3)
+    }
+
+    func testSectionedByIndexLetterEnforcesLimitsAndOrdersDisplayIndexFromA() {
+        let numeric = (0..<80).map { "00\($0) Track" }
+        let letters = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"]
+        let input = numeric + letters
+        var seenIndices: [(String, Int)] = []
+        let sections = CarPlaySceneDelegate.sectionedByIndexLetter(
+            input,
+            titleKey: { $0 },
+            maxItems: 10,
+            maxSections: 4
+        ) { title, displayIndex in
+            seenIndices.append((title, displayIndex))
+            return CPListItem(text: title, detailText: nil)
+        }
+        XCTAssertLessThanOrEqual(sections.count, 4)
+        XCTAssertEqual(sections.reduce(0) { $0 + $1.items.count }, 10)
+        XCTAssertEqual(sections.first?.header, "A")
+        XCTAssertEqual(seenIndices.first?.0, "Alpha")
+        XCTAssertEqual(seenIndices.first?.1, 0)
+        XCTAssertTrue(CarPlayArtworkLoadPolicy.shouldLoad(index: seenIndices[0].1))
+        XCTAssertEqual(sections.last?.header, "D–#")
+    }
+
+    func testCarPlayNowPlayingButtonsExposeSelectedStateAndAccessibilityLabels() throws {
+        let player = AppServices.shared.playerService
+        let delegate = CarPlaySceneDelegate()
+        let originalSong = player.currentSong
+        let originalShuffle = player.shuffleEnabled
+        let originalRepeat = player.repeatMode
+        defer {
+            player.currentSong = originalSong
+            player.shuffleEnabled = originalShuffle
+            player.repeatMode = originalRepeat
+            delegate.refreshNowPlayingButtons()
+        }
+        player.currentSong = nil
+        let emptyQuality = delegate.makeNowPlayingButton(.audioQuality)
+        XCTAssertEqual(emptyQuality.accessibilityLabel, NSLocalizedString(CarPlayNowPlayingAction.audioQuality.titleKey, comment: ""))
+        XCTAssertFalse(emptyQuality.isEnabled)
+
+        player.currentSong = Song(id: "cp-a11y-song", title: "Highway", artistName: "Band",
+                                  fileFormat: .flac, filePath: "/highway.flac", sourceID: "fixture")
+        player.shuffleEnabled = true
+        player.repeatMode = .one
+        let shuffle = delegate.makeNowPlayingButton(.shuffle)
+        XCTAssertTrue(shuffle.isSelected)
+        XCTAssertTrue(shuffle.accessibilityLabel?.contains(String(localized: "a11y_value_on")) == true)
+        let repeatButton = delegate.makeNowPlayingButton(.repeatMode)
+        XCTAssertTrue(repeatButton.isSelected)
+        XCTAssertEqual(repeatButton.accessibilityLabel, String(localized: "play_mode_repeat_one"))
+        let skipBack = delegate.makeNowPlayingButton(.skipBackward)
+        XCTAssertTrue(skipBack.accessibilityLabel?.contains("\(player.spokenWordSkipBackwardSeconds)") == true)
+
+        let list = CPListTemplate(title: "Test", sections: [])
+        var configuration = CarPlayLayoutConfiguration()
+        configuration.blocks.append(.init(id: "siri-a11y", kind: .siri))
+        delegate.configureNavigation(on: list, configuration: configuration, isTabRoot: false)
+        XCTAssertEqual(list.trailingNavigationBarButtons.first?.accessibilityLabel, String(localized: "carplay_search_title"))
+        if list.trailingNavigationBarButtons.count > 1 {
+            XCTAssertEqual(list.trailingNavigationBarButtons[1].accessibilityLabel, "Siri")
+        }
     }
     #endif
 }
