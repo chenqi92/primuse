@@ -126,7 +126,9 @@ final class ServerBookFavoriteSyncService {
               let library else { return }
         func currentLocalBooks() async -> [String: String]? {
             if let books = await Self.currentLocalBooks(sourceID: sourceID, library: library)?.books { return books }
-            return Self.localBooks(sourceID: sourceID, library: library)
+            guard let acquireSongModel else { return nil }
+            await acquireSongModel("the catalog cannot list the shelf")
+            return await Self.currentLocalBooks(sourceID: sourceID, library: library)?.books
         }
         guard let initialBooks = await currentLocalBooks(), !initialBooks.isEmpty else { return }
         let sourceTag = LogRedactionPolicy.digest(source.id)
@@ -144,11 +146,22 @@ final class ServerBookFavoriteSyncService {
                 baseline: previous
             )
             if !plan.collectLocally.isEmpty {
-                guard let answered = await collectionPlanWithoutTheModel(
+                if let answered = await collectionPlanWithoutTheModel(
                     sourceID: sourceID, server: server, baseline: previous, library: library
-                ), !answered.books.isEmpty else { return }
-                localBooks = answered.books
-                plan = answered.plan
+                ) {
+                    guard !answered.books.isEmpty else { return }
+                    localBooks = answered.books
+                    plan = answered.plan
+                } else if let acquireSongModel {
+                    await acquireSongModel("server books to collect n=\(plan.collectLocally.count)")
+                    guard let answered = await collectionPlanWithoutTheModel(
+                        sourceID: sourceID, server: server, baseline: previous, library: library
+                    ), !answered.books.isEmpty else { return }
+                    localBooks = answered.books
+                    plan = answered.plan
+                } else {
+                    return
+                }
             }
             collection.applyServerBookChanges(
                 collect: plan.collectLocally,
@@ -205,7 +218,7 @@ final class ServerBookFavoriteSyncService {
         }) {
             return (books: shelf.books, token: shelf.token)
         }
-        guard let books = localBooks(sourceID: sourceID, library: library) else { return nil }
+        guard library.catalogHost == nil, let books = localBooks(sourceID: sourceID, library: library) else { return nil }
         return (books: books, token: nil)
     }
 

@@ -61,6 +61,7 @@ extension AudioPlayerService {
         let stopped = await handoffTask.value
         guard appleMusicCastingHandoffID == handoffID else { return false }
         if stopped {
+            resetCastingSessionState()
             appleMusicCastingHandoffTask = nil
             appleMusicCastingHandoffController = nil
             appleMusicCastingHandoffRenderer = nil
@@ -169,10 +170,8 @@ extension AudioPlayerService {
         }
     }
 
-    /// 开始投屏到远端 renderer ── 本地立刻停, 把当前歌推过去续播 (从当前
-    /// 进度起 seek)。后续 togglePlayPause / next / previous / seek 全部路由到
-    /// RemoteRendererController。Apple Music DRM 歌无法投屏, 调用前 caller 应
-    /// 自己 disable 按钮。
+    /// 开始投屏到远端 renderer：停本机引擎、按设备能力协商格式（支持原生 DSD64–DSD512），
+    /// 并从当前进度续播。
     func startCasting(to renderer: RemoteRenderer) async {
         invalidateInterruptionResumePreservingIntent()
         castingCommandGeneration &+= 1
@@ -187,11 +186,7 @@ extension AudioPlayerService {
             plog("⚠️ Cast: Apple Music playback ownership is active or pending, ignored")
             return
         }
-        // 投放的设备自己放,跳不回 A;A-B 在这里结束,不然放到曲尾还会一直回到 A。
         clearABRepeat()
-        // During a committed fade currentSong already names the incoming
-        // track while the primary node still names the outgoing one. Complete
-        // the node swap before handing the incoming track and time to casting.
         stopTimeUpdater()
         syncPlaybackProgressFromEngine()
         cancelCrossfadeAttempt(
@@ -202,7 +197,6 @@ extension AudioPlayerService {
         let resumeTime = currentTime
         let wasPlaying = isPlaying
 
-        // 1. 本地停 (audioEngine + decoding task), audio session 让出去
         appleMusicCastingHandoffID = UUID()
         appleMusicCastingHandoffTask = nil
         appleMusicCastingHandoffController = nil
@@ -214,9 +208,7 @@ extension AudioPlayerService {
         decodingTask?.cancel(); decodingTask = nil
         cancelGaplessTasks()
         cancelCrossfadeAttempt()
-        // A stopped player node can leave AVAudioEngine's output unit running.
-        // Stop the complete local render path before yielding the session so
-        // playback on the remote renderer does not occupy this device's audio.
+        resetCastingSessionState()
         audioEngine.stopSilenceKeepAlive()
         audioEngine.stop()
         hasPreparedLocalPlayback = false
@@ -226,12 +218,23 @@ extension AudioPlayerService {
         updateNowPlayingInfo()
         updatePlaybackState()
 
-        // 2. 切换 cast 状态 + 启动 controller
-        castingRenderer = renderer
-        castingController = RemoteRendererController(renderer: renderer)
-        plog("📡 Cast: started → \(renderer.friendlyName)")
+        var resolvedRenderer = renderer
+        let controller = RemoteRendererController(renderer: resolvedRenderer)
+        castingRenderer = resolvedRenderer
+        castingController = controller
+        plog("📡 Cast: started → \(resolvedRenderer.friendlyName)")
 
-        // 3. 推当前歌到 renderer + seek 到 resumeTime + 自动 play
+        if resolvedRenderer.sinkProtocolInfo.isEmpty, resolvedRenderer.connectionManagerControlURL != nil {
+            if let sinks = try? await controller.getProtocolInfo(), !sinks.isEmpty {
+                guard castingCommandGeneration == operationGeneration,
+                      castingController === controller else { return }
+                resolvedRenderer.sinkProtocolInfo = sinks
+                controller.renderer = resolvedRenderer
+                castingRenderer = resolvedRenderer
+                plog("📡 Cast: negotiated \(sinks.count) sink profiles (DSD=\(resolvedRenderer.supportsNativeDSD))")
+            }
+        }
+
         if let song = resumeSong {
             await castSong(
                 song,
@@ -240,12 +243,10 @@ extension AudioPlayerService {
                 expectedCastingGeneration: operationGeneration
             )
         }
-        // 4. 启动 1Hz 状态轮询
         startCastingPolling()
     }
 
-    /// 停投屏 ── controller stop + 本地从同一首歌当前进度续播 (用户期望)。
-    /// 如果 controller 已经断 / 出错, 也强制清状态。
+    /// 停投屏：停远端并从同一首歌当前进度切回本机续播。
     func stopCasting() async {
         invalidateInterruptionResumePreservingIntent()
         castingCommandGeneration &+= 1
@@ -258,6 +259,7 @@ extension AudioPlayerService {
         let shouldResumeLocally = isPlaying
         castingRenderer = nil
         castingController = nil
+        resetCastingSessionState()
         isPlaying = false
         if let resumeSong {
             currentSong = resumeSong
@@ -270,24 +272,18 @@ extension AudioPlayerService {
             updateNowPlayingInfo()
             updatePlaybackState()
         }
-
-        if let controller {
-            try? await controller.stop()
-        }
+        if let controller { try? await controller.stop() }
         plog("📡 Cast: stopped, resuming local from \(resumeTime)s")
 
         guard let song = resumeSong,
               castingCommandGeneration == operationGeneration,
               currentSong?.id == song.id else { return }
         if shouldResumeLocally, interruptionResumePolicy.playbackIsIntended {
-            // Build at the renderer's last position. Starting at zero and
-            // seeking later can leak a short burst from the beginning.
             seek(to: max(0, resumeTime), startPlaying: true, isRecovery: true)
         }
     }
 
-    /// cast 模式下播指定歌 ── 解析 URL → 推 SetAVTransportURI → Play → 可选 Seek。
-    /// 失败不抛错, 只 log + 保持 cast 状态让用户能手动重试。
+    /// cast 模式下播指定歌：解析源码直通媒体 → 推完整 DIDL-Lite → Play → 可选 Seek → 预装下一首。
     func castSong(
         _ song: Song,
         startAt seconds: TimeInterval = 0,
@@ -300,42 +296,46 @@ extension AudioPlayerService {
         if let expectedTicket {
             guard let id = playID,
                   isPendingTransportStartAuthorized(
-                playID: id,
-                itemID: song.id,
-                trigger: "cast-song-start",
-                expectedTicket: expectedTicket
-            ) else { return }
+                    playID: id, itemID: song.id,
+                    trigger: "cast-song-start", expectedTicket: expectedTicket
+                  ) else { return }
         }
+        castingPreloadTask?.cancel()
+        castingPreloadTask = nil
+        castingSession.clearPreloadedNext()
         currentSong = song
         currentTime = seconds
         duration = song.duration.sanitizedDuration
         castingObservedRendererPlayback = false
-        // 投放模式的曲末只有轮询看得见, 靠这张票据授权它接下一首。
-        // startCasting 会先作废本机那一张, 这里给续播的这首补上。
         if autoPlay, playbackAdvancePolicy.activeTicket?.itemID != song.id {
             beginAutomaticAdvanceTransport(itemID: song.id, reason: "cast-song")
         }
         do {
-            let uri = try await resolveCastURI(for: song)
+            let media = try await resolveCastMedia(for: song, renderer: controller.renderer)
             guard castingCommandGeneration == operationGeneration,
                   castingController === controller,
                   currentSong?.id == song.id,
                   !autoPlay || interruptionResumePolicy.playbackIsIntended else { return }
+
+            castingSession.activeURI = media.metadata.uri
+            castingSession.activeMediaToken = media.mediaToken
+            castingSession.activeArtworkToken = media.artworkToken
+            castingSession.activeUsesLocalServer = media.usesLocalServer
+            castingSession.cueStartOffset = song.cueStartTime ?? 0
+            castingSession.cueEndTime = song.cueEndTime
+            DLNAMediaServer.shared.setPinnedTokens(castingSession.pinnedMediaTokens)
+
             let loaded = try await loadCastTrack(
-                uri.absoluteString,
-                for: song,
-                on: controller,
-                generation: operationGeneration
+                media.metadata, on: controller, generation: operationGeneration
             )
             guard castingCommandGeneration == operationGeneration,
                   castingController === controller,
                   currentSong?.id == song.id,
                   !autoPlay || interruptionResumePolicy.playbackIsIntended else { return }
             guard loaded else {
-                // 两遍都没换过去。让设备停下来 —— 继续放着界面上已经翻过去的
-                // 那一首, 比没声音更难理解。
                 try? await controller.stop()
                 isPlaying = false
+                syncCastingRuntimeKeepAlive()
                 plog("⚠️ Cast: \(controller.renderer.friendlyName) refused to switch to '\(song.title)'")
                 showPlaybackError(String(localized: "cast_error_track_change_rejected"))
                 updateNowPlayingInfo()
@@ -352,24 +352,35 @@ extension AudioPlayerService {
                 }
                 isPlaying = true
             }
-            if seconds > 0 {
+            let physicalStart = castingSession.cueStartOffset + max(0, seconds)
+            if physicalStart > 0 {
                 try? await Task.sleep(for: .milliseconds(200))
                 guard castingCommandGeneration == operationGeneration,
                       castingController === controller,
                       currentSong?.id == song.id,
                       !autoPlay || interruptionResumePolicy.playbackIsIntended else { return }
-                try? await controller.seek(toSeconds: seconds)
+                try? await controller.seek(toSeconds: physicalStart)
             }
             guard castingCommandGeneration == operationGeneration,
                   castingController === controller,
                   currentSong?.id == song.id else { return }
-            plog("📡 Cast: '\(song.title)' → \(controller.renderer.friendlyName)")
+            syncCastingRuntimeKeepAlive()
+            plog("📡 Cast: '\(song.title)' [\(media.metadata.mimeType), relay=\(media.usesLocalServer)] → \(controller.renderer.friendlyName)")
+            if autoPlay {
+                scheduleCastingNextTrackPreload(
+                    currentSong: song,
+                    controller: controller,
+                    generation: operationGeneration
+                )
+            }
         } catch {
             guard castingCommandGeneration == operationGeneration,
                   castingController === controller,
                   currentSong?.id == song.id else { return }
             plog("⚠️ Cast playback failed for '\(song.title)': \(error.localizedDescription)")
             isPlaying = false
+            syncCastingRuntimeKeepAlive()
+            showPlaybackError(error.localizedDescription)
         }
         guard castingCommandGeneration == operationGeneration,
               castingController === controller,
@@ -378,81 +389,6 @@ extension AudioPlayerService {
         updatePlaybackState()
     }
 
-    /// 把一条 URI 装进渲染器, 必要时先把它停下来, 装完回读确认。
-    ///
-    /// 返回设备是否确认换到了这一条。UPnP 规范允许在播放中直接
-    /// SetAVTransportURI, 但很多音箱固件做不到 —— 见
-    /// `RemoteRendererTransportPolicy.requiresStopBeforeLoading`。
-    private func loadCastTrack(
-        _ uri: String,
-        for song: Song,
-        on controller: RemoteRendererController,
-        generation: UInt64
-    ) async throws -> Bool {
-        for attempt in 1...RemoteRendererTransportPolicy.maximumLoadAttempts {
-            // 重试这一遍不再问设备状态: 上一遍已经证明它没换过去。
-            let state = attempt == 1
-                ? await controller.currentTransportState()
-                : RemoteRendererTransportState.unknown
-            guard castingCommandGeneration == generation,
-                  castingController === controller else { return false }
-            if RemoteRendererTransportPolicy.requiresStopBeforeLoading(state) {
-                do {
-                    try await controller.stop()
-                } catch {
-                    plog("⚠️ Cast: stop before loading failed: \(error.localizedDescription)")
-                }
-                try? await Task.sleep(
-                    for: .milliseconds(RemoteRendererTransportPolicy.stopSettleMilliseconds)
-                )
-                guard castingCommandGeneration == generation,
-                      castingController === controller else { return false }
-            }
-            try await controller.setAVTransportURI(uri: uri,
-                                                    title: song.title,
-                                                    artist: song.artistName)
-            guard castingCommandGeneration == generation,
-                  castingController === controller else { return false }
-            if await castTrackIsLoaded(uri, on: controller) { return true }
-            plog("⚠️ Cast: \(controller.renderer.friendlyName) still reports the previous track (attempt \(attempt))")
-        }
-        return false
-    }
-
-    /// 回读渲染器装载的 URI 做确认。
-    ///
-    /// 第一次不符不下结论 —— 少数固件的状态变量慢一拍才更新, 误判会把一首
-    /// 本来放得好好的歌当成"设备拒绝换曲"停掉。
-    private func castTrackIsLoaded(
-        _ uri: String,
-        on controller: RemoteRendererController
-    ) async -> Bool {
-        for confirmation in 1...2 {
-            do {
-                let reported = try await controller.getCurrentURI()
-                if RemoteRendererTransportPolicy.didLoadRequestedURI(
-                    reported: reported,
-                    requested: uri
-                ) {
-                    return true
-                }
-            } catch {
-                // 设备不实现 GetMediaInfo 就没法确认, 也不能当成装载失败。
-                return true
-            }
-            if confirmation == 1 {
-                try? await Task.sleep(
-                    for: .milliseconds(RemoteRendererTransportPolicy.uriReadbackRetryMilliseconds)
-                )
-            }
-        }
-        return false
-    }
-
-    /// 渲染器把一首放完了 —— 队列往下走。
-    ///
-    /// 本机播放由解码回调触发 handleTrackEnd, 投放模式只有轮询看得见曲末,
-    /// 这里接回同一条路径, 重复 / 随机 / 睡眠定时的规则才跟本机一致。
     private func advanceAfterCastingTrackEnd() async {
         guard isCastingMode,
               let ticket = playbackAdvancePolicy.activeTicket else { return }
@@ -464,41 +400,11 @@ extension AudioPlayerService {
         )
     }
 
-    /// 给 renderer 拿一个它能 HTTP GET 的 URL:
-    /// - file:// (本地 / cached): 注册到 DLNAMediaServer, 返回 http://<iphone>:49160/<token>/...
-    /// - https / http (NAS / Cloud HTTP source): 直接给, renderer 拉 (前提同 LAN 或公网可达)
-    /// - primuse-stream:// (range-fetch cloud): 当前不支持 cast, 抛错让 caller 提示用户先离线下载
-    private func resolveCastURI(for song: Song) async throws -> URL {
-        let url = try await resolvedURL(for: song)
-        if url.isFileURL {
-            if await UbiquitousPlaybackFile.needsDownload(url) {
-                try await UbiquitousPlaybackFile.download(
-                    url,
-                    isOffline: { @MainActor in
-                        NetworkMonitor.shared.hasDeterminedPath && !NetworkMonitor.shared.isReachable
-                    },
-                    isCurrent: { !Task.isCancelled }
-                )
-            }
-            let name = (song.title.isEmpty ? "track" : song.title) + "." + (url.pathExtension.isEmpty ? "mp3" : url.pathExtension)
-            return try DLNAMediaServer.shared.registerFile(localURL: url, suggestedName: name)
-        }
-        if url.scheme == "http" || url.scheme == "https" {
-            return url
-        }
-        throw NSError(domain: "Primuse.DLNA", code: -10,
-                      userInfo: [NSLocalizedDescriptionKey: "Source \"\(song.title)\" needs offline download before casting (scheme=\(url.scheme ?? "?"))"])
-    }
-
     private func startCastingPolling() {
         castingPositionTask?.cancel()
         castingPositionTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                do {
-                    try await Task.sleep(for: .seconds(1))
-                } catch {
-                    break
-                }
+                do { try await Task.sleep(for: .seconds(1)) } catch { break }
                 guard let self, let controller = self.castingController else { break }
                 let sampleGeneration = self.castingCommandGeneration
                 do {
@@ -508,11 +414,32 @@ extension AudioPlayerService {
                     )
                     guard !Task.isCancelled,
                           self.castingController === controller,
-                          self.castingCommandGeneration == sampleGeneration else {
+                          self.castingCommandGeneration == sampleGeneration else { continue }
+
+                    if RemoteRendererTransportPolicy.didAdvanceToPreloadedTrack(
+                        reportedTrackURI: pos.trackURI,
+                        currentURI: self.castingSession.activeURI,
+                        preloadedNextURI: self.castingSession.preloadedNext?.uri
+                    ) {
+                        self.commitPreloadedCastAdvance(
+                            controller: controller,
+                            generation: sampleGeneration,
+                            reportedTime: pos.currentTime,
+                            reportedDuration: pos.duration
+                        )
                         continue
                     }
-                    // 曲末要拿停止之前的进度判断: 设备一停, RelTime 常常直接
-                    // 回 0, 先写进新采样就再也看不出它播到哪儿了。
+
+                    if RemoteRendererTransportPolicy.shouldAdvanceAtCueBoundary(
+                        physicalTime: pos.currentTime,
+                        cueEndTime: self.castingSession.cueEndTime,
+                        hasObservedPlayback: self.castingObservedRendererPlayback
+                    ) {
+                        self.castingObservedRendererPlayback = false
+                        await self.advanceAfterCastingTrackEnd()
+                        continue
+                    }
+
                     if RemoteRendererTransportPolicy.shouldAdvanceAfterTrackEnd(
                         state: state,
                         hasObservedPlayback: self.castingObservedRendererPlayback,
@@ -523,25 +450,24 @@ extension AudioPlayerService {
                         await self.advanceAfterCastingTrackEnd()
                         continue
                     }
-                    if pos.currentTime >= 0 { self.currentTime = pos.currentTime }
-                    if pos.duration > 0 { self.duration = pos.duration }
-                    // 状态读不懂就只更新进度: 凭一个不认识的字符串翻转播放
-                    // 状态, 界面会无缘无故显示暂停。
-                    guard let isRendererPlaying = RemoteRendererTransportPolicy
-                        .isRenderingAudio(state) else { continue }
+                    if pos.currentTime >= 0 {
+                        self.currentTime = max(0, pos.currentTime - self.castingSession.cueStartOffset)
+                    }
+                    if self.castingSession.cueEndTime == nil, pos.duration > 0 {
+                        self.duration = pos.duration
+                    }
+                    guard let isRendererPlaying = RemoteRendererTransportPolicy.isRenderingAudio(state) else { continue }
                     if isRendererPlaying { self.castingObservedRendererPlayback = true }
                     if self.isPlaying != isRendererPlaying {
                         self.isPlaying = isRendererPlaying
+                        self.syncCastingRuntimeKeepAlive()
                         self.updateNowPlayingInfo()
                         self.updatePlaybackState()
                     }
                 } catch {
                     guard !Task.isCancelled,
                           self.castingController === controller,
-                          self.castingCommandGeneration == sampleGeneration else {
-                        continue
-                    }
-                    // 轮询失败 (renderer 断网 / 关机) 不立刻退出 cast, 给 3 次重试机会
+                          self.castingCommandGeneration == sampleGeneration else { continue }
                     plog("⚠️ Cast polling error: \(error.localizedDescription)")
                 }
             }
@@ -570,8 +496,6 @@ extension AudioPlayerService {
 
     func setCastingPlayback(shouldPlay: Bool) {
         guard let controller = castingController else { return }
-        // 暂停会作废曲末票据, 重新播放要补一张回来 —— 否则这一首放完,
-        // 队列就停在这儿不往下走了。
         if shouldPlay,
            let song = currentSong,
            playbackAdvancePolicy.activeTicket?.itemID != song.id {
@@ -584,11 +508,7 @@ extension AudioPlayerService {
                   self.castingCommandGeneration == commandGeneration,
                   self.castingController === controller else { return }
             do {
-                if shouldPlay {
-                    try await controller.play()
-                } else {
-                    try await controller.pause()
-                }
+                if shouldPlay { try await controller.play() } else { try await controller.pause() }
             } catch {
                 plog("⚠️ Cast \(shouldPlay ? "play" : "pause") failed: \(error.localizedDescription)")
                 return
@@ -605,6 +525,7 @@ extension AudioPlayerService {
                 return
             }
             self.isPlaying = shouldPlay
+            self.syncCastingRuntimeKeepAlive()
             self.updateNowPlayingInfo()
             self.updatePlaybackState()
         }
@@ -645,6 +566,7 @@ extension AudioPlayerService {
         // 投放时停止只清了本机状态, 远端还在放 —— 界面已经空了音箱却还在出声。
         if let controller = castingController {
             castingObservedRendererPlayback = false
+            resetCastingSessionState()
             Task { @MainActor in
                 do {
                     try await controller.stop()
@@ -1098,8 +1020,9 @@ extension AudioPlayerService {
         if isCastingMode, let controller = castingController {
             let target = TimeInterval.sanitized(time)
             currentTime = target
+            let physicalTarget = castingSession.cueStartOffset + target
             Task {
-                do { try await controller.seek(toSeconds: target) } catch {
+                do { try await controller.seek(toSeconds: physicalTarget) } catch {
                     plog("⚠️ Cast seek failed: \(error.localizedDescription)")
                 }
             }
@@ -1784,7 +1707,7 @@ extension AudioPlayerService {
                     return
                 }
                 let gate = DecodedBufferGate(
-                    maxBufferedDuration: Self.decodedAudioLookahead,
+                    maxBufferedDuration: activeDecodedAudioLookahead,
                     maxBufferedBytes: Self.maxInFlightDecodedBytes,
                     maxBufferCount: Self.maxInFlightDecodedBufferCount
                 )

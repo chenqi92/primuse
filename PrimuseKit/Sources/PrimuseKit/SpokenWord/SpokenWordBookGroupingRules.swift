@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// How spoken-word items are told apart into books.
@@ -1116,14 +1117,9 @@ public enum SpokenWordBookItemFoldersArchive {
 /// source list changes (`SpokenWordStore.updateFolderTagSources`), before the
 /// library is first grouped.
 ///
-/// Item-id cloud drives name no folder either, but their scan saw the
-/// folders: the app reports those (`SpokenWordStore.updateFolderTopologies`)
-/// and `groupingPath` spells each item's path out of them. So does a UPnP /
-/// DLNA server: its paths are resource URLs ("http://…/MediaItems/123.mp3",
-/// the same made-up folder for every item), and its scan records the
-/// containers each item was listed in. Such a source is reported among the
-/// catalogue sources and among the folders both; while its folders are
-/// known it is judged by them, and until then by its tags alone.
+/// Item-id cloud drives and UPnP servers report scanned folders through
+/// `SpokenWordStore.updateFolderTopologies`; `groupingPath` spells each item's
+/// path from them while known, falling back to tags otherwise.
 public enum SpokenWordBookSourcePaths {
     private final class Storage: @unchecked Sendable {
         let lock = NSLock()
@@ -1131,6 +1127,7 @@ public enum SpokenWordBookSourcePaths {
         var itemFolders: [String: SpokenWordBookItemFolders] = [:]
         var directoryPaths: [String: [String: String]] = [:]
         var itemFoldersRevision = 0
+        var itemFoldersFingerprint = ""
     }
 
     private static let storage = Storage()
@@ -1149,10 +1146,6 @@ public enum SpokenWordBookSourcePaths {
         )
     }
 
-    /// `groupingPath` for a source whose scan recorded its folders. A file
-    /// the scan never placed keeps its own path; when that path names no
-    /// folder (`pathNamesFolders` false: a UPnP resource URL, whose "folders"
-    /// are the server's address), it is read as one name, a file of no folder.
     static func groupingPath(
         filePath: String,
         folders: SpokenWordBookItemFolders,
@@ -1163,8 +1156,6 @@ public enum SpokenWordBookSourcePaths {
         return pathNamesFolders ? filePath : filePath.replacingOccurrences(of: "/", with: "\u{2215}")
     }
 
-    /// The catalogue sources as the rules read them: those judged by their
-    /// scanned folders (`itemFolders`) are judged by those instead.
     static func catalogSourceIDs(
         reported ids: Set<String>,
         itemFolders: [String: SpokenWordBookItemFolders]
@@ -1173,19 +1164,27 @@ public enum SpokenWordBookSourcePaths {
         return ids.filter { itemFolders[$0] == nil }
     }
 
-    /// Changes whenever the reported item-id drive folders do, so a library
-    /// comparing its inputs knows the books need grouping again.
     public static var itemFoldersRevision: Int {
         storage.lock.lock()
         defer { storage.lock.unlock() }
         return storage.itemFoldersRevision
     }
 
+    /// Stable cross-launch digest of `itemFolders` matching `revision`.
+    public static func itemFoldersFingerprint(forRevision revision: Int) -> String {
+        storage.lock.lock()
+        defer { storage.lock.unlock() }
+        if revision == storage.itemFoldersRevision { return storage.itemFoldersFingerprint }
+        return revision == 0 ? "" : "rev:\(revision)"
+    }
+
+    private static func makeFingerprint(_ itemFolders: [String: SpokenWordBookItemFolders]) -> String {
+        guard !itemFolders.isEmpty else { return "" }
+        let encoded = SpokenWordBookItemFoldersArchive.encode(itemFolders)
+        return SHA256.hash(data: encoded).map { String(format: "%02x", $0) }.joined()
+    }
+
     /// Replaces the item-id drive folders. True when that changed them.
-    /// Equal folders are taken all the same, without a regrouping: the copy
-    /// restored at launch (`SpokenWordBookItemFoldersArchive`) then gives way
-    /// to the one the scan index shares with the rest of the app, and only
-    /// one stays in memory.
     @discardableResult
     public static func update(itemFolders: [String: SpokenWordBookItemFolders]) -> Bool {
         storage.lock.lock()
@@ -1195,19 +1194,16 @@ public enum SpokenWordBookSourcePaths {
         guard changed else { return false }
         storage.directoryPaths = [:]
         storage.itemFoldersRevision &+= 1
+        storage.itemFoldersFingerprint = makeFingerprint(itemFolders)
         return true
     }
 
-    /// The ids of sources whose paths name no folder, leaving out those
-    /// judged by their scanned folders (UPnP while its folders are known).
     public static var catalogSourceIDs: Set<String> {
         storage.lock.lock()
         defer { storage.lock.unlock() }
         return catalogSourceIDs(reported: storage.ids, itemFolders: storage.itemFolders)
     }
 
-    /// Replaces the reported sources. True when that changed them, so the
-    /// caller knows the books need grouping again.
     @discardableResult
     public static func update(catalogSourceIDs ids: Set<String>) -> Bool {
         storage.lock.lock()

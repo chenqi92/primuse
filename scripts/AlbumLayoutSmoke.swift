@@ -32,14 +32,29 @@ struct AlbumArtworkView: View {
     let album: Album; let size: CGFloat; let cornerRadius: CGFloat
     var body: some View { MeasuredBox(id: "cover-\(album.id)").frame(width: size, height: size) }
 }
+struct PMScrollingButton<Label: View>: View {
+    let action: () -> Void
+    let label: Label
+    init(action: @escaping () -> Void, @ViewBuilder label: () -> Label) {
+        self.action = action; self.label = label()
+    }
+    var body: some View { Button(action: action) { label }.buttonStyle(.plain) }
+}
 
 /* PRODUCTION_METRICS */
 
 struct AlbumLayoutFixture: View {
     enum Mode { case grid, list }
+    struct SmokeCatalogModel {
+        let count = 0
+        func item(at index: Int) -> Album? { nil }
+    }
     let albumViewMode: Mode
     let filteredAlbums = (0..<120).map { Album(id: $0) }
     var sortedAlbums: [Album]? { filteredAlbums }
+    let catalogKey: Int? = nil
+    let catalogModel: SmokeCatalogModel? = nil
+    let isPreparing = false
     let albumFilter = ""
     var body: some View { macAlbumOverview }
     func albumsHeader(displayedCount: Int) -> some View { MeasuredBox(id: "header").frame(height: 44) }
@@ -47,6 +62,7 @@ struct AlbumLayoutFixture: View {
     func albumMenu(_ album: Album) -> some View { EmptyView() }
     func albumMetaLine(_ album: Album) -> String { "2026 · 12 songs" }
     /* PRODUCTION_OVERVIEW */
+    /* PRODUCTION_BUTTONS */
     /* PRODUCTION_TILE */
     /* PRODUCTION_ROW */
 }

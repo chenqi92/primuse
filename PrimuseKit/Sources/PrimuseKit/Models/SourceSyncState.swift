@@ -2121,7 +2121,7 @@ public enum SourceSyncSubtreePolicy {
                 var key = BaiduSnapshotIdentity.legacyPathKey(path)
                 if result[key] != nil { key += "#directory:\(path)" }
                 result[key] = SourceSyncIndexedItem(
-                    stableKey: key, path: path, parentPath: parent, isDirectory: true,
+                    stableKey: key, path: path, displayName: (path as NSString).lastPathComponent, parentPath: parent, isDirectory: true,
                     songIDs: [], size: 0, modifiedDate: nil, revision: nil, seenEpoch: entry.seenEpoch
                 )
                 path = parent

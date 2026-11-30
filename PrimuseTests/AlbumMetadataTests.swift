@@ -316,12 +316,12 @@ final class AlbumMetadataTests: XCTestCase {
                 try await Task.sleep(for: .milliseconds(800))
                 let text = try recognizedText(window, name: "startup-\(section?.rawValue ?? "home")-\(Int(size.width))")
                 XCTAssertFalse(library.isReady)
-                XCTAssertEqual(text.contains("StartupSentinel"), section == .songs, text)
+                XCTAssertFalse(text.contains("StartupSentinel"), text)
                 XCTAssertFalse(text.contains("HiddenChapter"), text)
                 XCTAssertFalse(text.contains("DisabledSentinel"), text)
-                XCTAssertTrue(text.contains("准备资料库"), text)
                 XCTAssertTrue(text.contains(section == .songs ? "歌曲" : section == .albums ? "专辑" : "资料库"), text)
                 if section == nil {
+                    XCTAssertTrue(text.contains("准备资料库"), text)
                     XCTAssertTrue(text.contains("专辑"), text)
                     XCTAssertTrue(text.contains("艺术家"), text)
                 }

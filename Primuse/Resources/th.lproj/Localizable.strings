@@ -2768,6 +2768,7 @@
 "player_audio_info_mac_hint" = "รูปแบบ บิตเรต และอัตราสุ่มตัวอย่างเหนือชื่อเพลง";
 "now_playing_audio_output_matched" = "เอาต์พุต %@ · ตรงกับต้นฉบับ";
 "now_playing_audio_output_resampled" = "เอาต์พุต %@ · สุ่มตัวอย่างใหม่";
+"now_playing_audio_output_device_managed" = "เอาต์พุต %@ · กำหนดโดยอุปกรณ์เอาต์พุต";
 "now_playing_audio_output_plain" = "เอาต์พุต %@";
 "now_playing_audio_transcoded" = "แปลงรหัสโดยเซิร์ฟเวอร์";
 "now_playing_audio_original_file" = "ต้นฉบับ %@";
@@ -4433,6 +4434,9 @@
 "carplay_top_audioInfo" = "ข้อมูลเสียง";
 "carplay_top_hidden" = "ซ่อน";
 "carplay_audio_summary" = "สรุปข้อมูลเสียง";
+"carplay_top_audioInfo_style" = "รูปแบบข้อมูลเสียง";
+"carplay_audio_badge" = "ป้ายคุณภาพเสียง";
+"carplay_audio_badge_and_specs" = "คุณภาพและสเปก";
 "carplay_song_actions" = "ตัวเลือกเพลง";
 "carplay_radio_and_recommendations" = "วิทยุและเพลงแนะนำ";
 "carplay_suggest_less" = "แนะนำให้น้อยลง";

@@ -71,6 +71,8 @@ enum TVPlayerShelfItem: Identifiable {
 
 /// 正在播放的这首在曲库里的位置:专辑、艺术家、流派。换歌时算一次。
 struct TVPlayerShelfContext: Equatable {
+    private static let collectionLimit = 120
+
     var songID = ""
     var albumID = ""
     var artistIDs: Set<String> = []
@@ -108,8 +110,7 @@ struct TVPlayerShelfContext: Equatable {
         }
     }
 
-    /// 一栏的卡片。整库的专辑 / 艺术家 / 流派把正在播放的那一项挪到最前面:打开就
-    /// 看得到、焦点直接落上去,不用为了找到它把前面几千张卡片都建出来。
+    /// 一栏的卡片。专辑和艺术家最多取前 120 项，当前项在范围外时按 ID 单独取出并放在最前。
     @MainActor
     func items(for tab: TVPlayerShelfTab, store: TVStore) -> [TVPlayerShelfItem] {
         switch tab {
@@ -145,27 +146,43 @@ struct TVPlayerShelfContext: Equatable {
             return Self.pinned(store.library.catalogGenres(), first: { $0.id == genreID })
                 .map(TVPlayerShelfItem.genre)
         case .albums:
-            return Self.pinned(store.albums, first: { $0.id == albumID }).map(TVPlayerShelfItem.album)
+            return Self.pinned(store.albums, limit: Self.collectionLimit, first: { $0.id == albumID }) {
+                albumID.isEmpty ? nil : store.album(albumID)
+            }.map(TVPlayerShelfItem.album)
         case .artists:
-            return Self.pinned(store.artists, first: { artistIDs.contains($0.id) })
-                .map(TVPlayerShelfItem.artist)
+            return Self.pinned(store.artists, limit: Self.collectionLimit, first: { artistIDs.contains($0.id) }) {
+                for id in artistIDs.sorted() {
+                    if let artist = store.library.visibleArtist(id: id) {
+                        return TVArtistMapper().map(artist)
+                    }
+                }
+                return nil
+            }.map(TVPlayerShelfItem.artist)
         case .recent:
             return store.recentlyPlayed.map(TVPlayerShelfItem.song)
         case .liked:
-            return store.library.playlistSongs(MusicLibrary.likedSongsPlaylistID)
-                .compactMap { store.song($0.id) }
-                .map(TVPlayerShelfItem.song)
+            let mapper = store.songMapper
+            return store.library.playlistSongs(MusicLibrary.likedSongsPlaylistID, limit: Self.collectionLimit)
+                .map { TVPlayerShelfItem.song(mapper.map($0)) }
         }
     }
 
     private static func pinned<Elements: RandomAccessCollection>(
         _ elements: Elements,
-        first isCurrent: (Elements.Element) -> Bool
+        limit: Int = .max,
+        first isCurrent: (Elements.Element) -> Bool,
+        resolveCurrent: () -> Elements.Element? = { nil }
     ) -> [Elements.Element] {
-        var reordered = Array(elements)
-        guard let index = reordered.firstIndex(where: isCurrent), index > 0 else { return reordered }
-        let current = reordered.remove(at: index)
-        reordered.insert(current, at: 0)
+        var reordered = Array(elements.prefix(limit))
+        if let index = reordered.firstIndex(where: isCurrent) {
+            if index > 0 {
+                let current = reordered.remove(at: index)
+                reordered.insert(current, at: 0)
+            }
+        } else if let current = resolveCurrent() {
+            if reordered.count == limit { reordered.removeLast() }
+            reordered.insert(current, at: 0)
+        }
         return reordered
     }
 }

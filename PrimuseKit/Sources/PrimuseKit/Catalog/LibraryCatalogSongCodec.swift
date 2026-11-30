@@ -85,6 +85,40 @@ enum LibraryCatalogSongCodec {
              extra.map(CatalogValue.blob) ?? .null]
         }
 
+        /// 直接把 30 个存储列绑定到 `sqlite3_stmt*`,省去逐行分配 `[CatalogValue]` 数组。
+        func bind(to handle: OpaquePointer?, startingAt offset: Int32) {
+            CatalogStatement.bindText(title, handle: handle, index: offset)
+            CatalogStatement.bindOptionalText(artistName, handle: handle, index: offset + 1)
+            CatalogStatement.bindOptionalText(albumTitle, handle: handle, index: offset + 2)
+            CatalogStatement.bindOptionalText(albumArtistName, handle: handle, index: offset + 3)
+            CatalogStatement.bindOptionalText(albumID, handle: handle, index: offset + 4)
+            CatalogStatement.bindOptionalText(artistID, handle: handle, index: offset + 5)
+            CatalogStatement.bindOptionalInt(trackNumber, handle: handle, index: offset + 6)
+            CatalogStatement.bindOptionalInt(discNumber, handle: handle, index: offset + 7)
+            CatalogStatement.bindOptionalInt(year, handle: handle, index: offset + 8)
+            CatalogStatement.bindReal(duration ?? 0, handle: handle, index: offset + 9)
+            CatalogStatement.bindText(fileFormat, handle: handle, index: offset + 10)
+            CatalogStatement.bindOptionalText(audioCodec, handle: handle, index: offset + 11)
+            CatalogStatement.bindText(filePath, handle: handle, index: offset + 12)
+            CatalogStatement.bindOptionalText(serverFilePath.map(LibraryCatalogDerivedFields.columnText), handle: handle, index: offset + 13)
+            CatalogStatement.bindInt(fileSize, handle: handle, index: offset + 14)
+            CatalogStatement.bindOptionalInt(bitRate, handle: handle, index: offset + 15)
+            CatalogStatement.bindOptionalInt(sampleRate, handle: handle, index: offset + 16)
+            CatalogStatement.bindOptionalInt(bitDepth, handle: handle, index: offset + 17)
+            CatalogStatement.bindOptionalInt(effectiveBitDepth, handle: handle, index: offset + 18)
+            CatalogStatement.bindOptionalText(genre, handle: handle, index: offset + 19)
+            CatalogStatement.bindReal(dateAdded ?? 0, handle: handle, index: offset + 20)
+            CatalogStatement.bindOptionalReal(serverDateAdded, handle: handle, index: offset + 21)
+            CatalogStatement.bindOptionalReal(lastModified, handle: handle, index: offset + 22)
+            CatalogStatement.bindOptionalInt(serverPlayCount, handle: handle, index: offset + 23)
+            CatalogStatement.bindOptionalText(coverArtFileName, handle: handle, index: offset + 24)
+            CatalogStatement.bindOptionalText(artistArtworkFileName, handle: handle, index: offset + 25)
+            CatalogStatement.bindOptionalText(lyricsFileName, handle: handle, index: offset + 26)
+            CatalogStatement.bindOptionalText(revision, handle: handle, index: offset + 27)
+            CatalogStatement.bindOptionalText(lyricsText, handle: handle, index: offset + 28)
+            CatalogStatement.bindBlob(extra, handle: handle, index: offset + 29)
+        }
+
         static let columnNames = [
             "title", "artistName", "albumTitle", "albumArtistName", "albumID", "artistID", "trackNumber",
             "discNumber", "year", "duration", "fileFormat", "audioCodec", "filePath", "serverFilePath",
@@ -453,13 +487,35 @@ enum LibraryCatalogSongCodec {
     }
 
     static func decodeGroupingFields(_ row: Row) throws -> GroupingFields {
+        guard let blob = row.dataNoCopy(atIndex: 8) else {
+            return GroupingFields(
+                rowid: row[0],
+                sourceKey: row[1],
+                artistName: row[2],
+                albumTitle: row[3],
+                albumArtistName: row[4],
+                sourceAlbumArtistNames: nil,
+                year: row[5],
+                discNumber: row[6],
+                trackNumber: row[7],
+                serverCatalogAlbum: nil,
+                userEdited: false,
+                folderKey: row[9],
+                inferenceDirectory: row[10],
+                kind: row[11],
+                durationKey: row[12],
+                dateAdded: row[13],
+                titleHash: row[14],
+                effectiveAlbumRef: row[15],
+                genre: row[16],
+                releaseType: nil
+            )
+        }
         var strings: [Int: String] = [:]
         var rare = RareFields()
-        if let blob = row.dataNoCopy(atIndex: 8) {
-            var reader = ExtraReader(blob)
-            var doubles: [Int: UInt64] = [:]
-            try decodeRareFields(&reader, into: &rare, strings: &strings, doubles: &doubles)
-        }
+        var reader = ExtraReader(blob)
+        var doubles: [Int: UInt64] = [:]
+        try decodeRareFields(&reader, into: &rare, strings: &strings, doubles: &doubles)
         return GroupingFields(
             rowid: row[0],
             sourceKey: row[1],

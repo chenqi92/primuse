@@ -25,8 +25,8 @@ enum SongTagEditorQueue {
     static var catalogSongLimit = LibraryScale.maxMaterializedRows
 
     static func queue(for song: Song, library: MusicLibrary) async -> [Song]? {
-        guard let prefix = directoryPrefix(of: song),
-              let reader = library.readableCatalogReader else { return nil }
+        guard let prefix = directoryPrefix(of: song) else { return [] }
+        guard let reader = library.readableCatalogReader else { return nil }
         let sourceID = song.sourceID
         let directory = AlbumArtistInferencePolicy.directory(ofPath: song.filePath)
         let limit = max(1, min(catalogSongLimit, LibraryScale.maxMaterializedRows))

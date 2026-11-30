@@ -33,6 +33,57 @@ final class LocalReferenceFileChangeTests: XCTestCase {
         return songs
     }
 
+    func testCueLyricsWritebackKeepsEachTrackAndTheAlbumDocument() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try write("Disc", to: root.appendingPathComponent("Disc.mp3"))
+        let cue = root.appendingPathComponent("Disc.cue")
+        try Data("""
+            FILE "Disc.mp3" MP3
+              TRACK 01 AUDIO
+                TITLE "North Window"
+                INDEX 01 00:00:00
+              TRACK 02 AUDIO
+                TITLE "Quiet Pier"
+                INDEX 01 00:01:00
+            """.utf8).write(to: cue)
+        let shared = root.appendingPathComponent("Disc.lrc")
+        let albumLyrics = Data("[00:00.00]All the lamps along the quay".utf8)
+        try albumLyrics.write(to: shared)
+        let source = LocalFileSource(sourceID: UUID().uuidString, basePath: root)
+        let songs = try await scanned(source)
+        let first = try XCTUnwrap(songs.first { $0.trackNumber == 1 })
+        var second = try XCTUnwrap(songs.first { $0.trackNumber == 2 })
+        // Older rows can carry a scraped track number and the shared image reference.
+        second.trackNumber = 1
+        second.lyricsFileName = "/Disc.lrc"
+        let writer = SidecarWriteService.shared
+        func save(_ text: String, for song: Song, fillOnly: Bool = false) async -> SidecarWriteService.WriteResult {
+            await writer.writeSidecars(for: song, using: source, coverData: nil,
+                lyricsLines: LyricsParser.parse(text), lyricsContent: text, keepsExistingFiles: fillOnly)
+        }
+        let north = "[00:00.00]The north window keeps the amber light"
+        let pier = "[00:00.00]Three quiet boats wait here"
+        let revised = "[00:00.00]Four quiet boats wait here"
+        let a = await save(north, for: first, fillOnly: true)
+        let b = await save(pier, for: second)
+        let c = await save(revised, for: second)
+        XCTAssertEqual(a.verifiedLyricsWrite?.target.fileName, "01 North Window.lrc", a.errors.joined())
+        XCTAssertEqual(b.verifiedLyricsWrite?.target.fileName, "02 Quiet Pier.lrc", b.errors.joined())
+        XCTAssertEqual(c.verifiedLyricsWrite?.target.replacesExistingFile, true, c.errors.joined())
+        for (song, expected) in [(first, north), (second, revised)] {
+            let document = try await LyricsLoader.authoritativeLyricsFile(for: song, connector: source)
+            let file = try XCTUnwrap(document)
+            let bytes = try await source.fetchRange(path: file.path, offset: 0, length: file.size)
+            XCTAssertEqual(bytes, Data(expected.utf8))
+        }
+        try Data("unreadable".utf8).write(to: cue)
+        let failed = await save(pier, for: second)
+        XCTAssertFalse(failed.lyricsWritten)
+        XCTAssertFalse(failed.errors.isEmpty)
+        XCTAssertEqual(try Data(contentsOf: shared), albumLyrics)
+    }
+
     func testExternalEmbeddedReplacementUpdatesDefaultAndRetainsExplicitSavedCopy() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let file = root.appendingPathComponent("Album/Track.mp3")

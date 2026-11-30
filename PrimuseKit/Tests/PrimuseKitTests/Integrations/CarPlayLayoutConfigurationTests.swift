@@ -65,17 +65,22 @@ struct CarPlayLayoutConfigurationTests {
         let old = try JSONDecoder().decode(CarPlayLayoutConfiguration.self, from: Data("{}".utf8))
         #expect(old.lyricsPosition == .followPhone)
         #expect(old.topRightAction == .queue)
+        #expect(old.topRightAudioInfoStyle == .specs)
         #expect(!old.lyricsPosition.isEnabled(phoneEnabled: false))
         #expect(old.lyricsPosition.isEnabled(phoneEnabled: true))
         var config = old
         config.lyricsPosition = .title
         config.topRightAction = .audioInfo
-        config.customNowPlayingButtons = [.audioFormat, .audioBitRate, .audioResolution, .queue]
+        config.topRightAudioInfoStyle = .badgeAndSpecs
+        config.customNowPlayingButtons = [.audioBadge, .audioFormat, .audioBitRate, .audioResolution, .queue]
         #expect(try JSONDecoder().decode(CarPlayLayoutConfiguration.self, from: JSONEncoder().encode(config)) == config)
         let unknown = try JSONDecoder().decode(CarPlayLayoutConfiguration.self,
-            from: Data(#"{"lyricsPosition":"future","topRightAction":"future"}"#.utf8))
+            from: Data(#"{"lyricsPosition":"future","topRightAction":"future","topRightAudioInfoStyle":"future"}"#.utf8))
         #expect(unknown.lyricsPosition == .followPhone)
         #expect(unknown.topRightAction == .queue)
+        #expect(unknown.topRightAudioInfoStyle == .specs)
+        #expect(CarPlayNowPlayingAction.available(isSpokenWord: false).contains(.audioBadge))
+        #expect(CarPlayNowPlayingAction.available(isSpokenWord: true).contains(.audioBadge))
     }
 
     @Test func queueDeduplicationPreservesSavedChoiceForOtherTopRightActions() {

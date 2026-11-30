@@ -82,9 +82,9 @@ final class PlaylistsPageReleasedTests: LibraryReadyCatalogFixture {
         let loadedAIAnswer = await PlaylistListCatalog.matchedSongIDs(ai, library: library)
         let loadedAI = try XCTUnwrap(loadedAIAnswer)
         XCTAssertEqual(loadedAI, picks.map(\.id))
-        let loadedTarget = try XCTUnwrap(PlaylistShareTargets().target(for: server, library: library, sourcesStore: sources))
+        let loadedTarget = try XCTUnwrap(PlaylistShareTargets.make(for: server, library: library, sourcesStore: sources))
         XCTAssertEqual(loadedTarget.itemIDs, ["item-1", "item-2", "item-3"])
-        XCTAssertNil(PlaylistShareTargets().target(for: mixed, library: library, sourcesStore: sources))
+        XCTAssertNil(PlaylistShareTargets.make(for: mixed, library: library, sourcesStore: sources))
 
         let before = try await releaseForReal(library)
         let released = try await picture(library, playlists: [mixed, server], smarts: [rule])

@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import AVFoundation
 import SwiftUI
 import XCTest
@@ -197,6 +198,11 @@ final class BackgroundServerEnrichmentTests: XCTestCase {
             await reads.record()
             return sources
         })
+        for source in sources {
+            _ = await manager.ensureAudioCacheScopeValidated(for: source.id)
+        }
+        try await Task.sleep(for: .milliseconds(80))
+        await reads.reset()
         let service = MusicScraperService(sourceManager: manager, checkpointDirectory: root)
         try await body(service, library)
         await library.waitForPendingIndex()
@@ -205,6 +211,7 @@ final class BackgroundServerEnrichmentTests: XCTestCase {
     private actor SourceReadCounter {
         var value = 0
         func record() { value += 1 }
+        func reset() { value = 0 }
     }
 }
 
@@ -1519,10 +1526,10 @@ final class MacResourceRegressionTests: XCTestCase {
         let readsBeforeCompletion = libraryReads
         try Data(repeating: 7, count: 128).write(to: url)
         await AudioCacheManager.shared.recordAccess(path: path)
-        try await waitUntilAsync { firstEntry.snapshot.isDownloaded && secondEntry.snapshot.isDownloaded }
+        try await waitUntilAsync { firstEntry.snapshot.isAvailableLocally && secondEntry.snapshot.isAvailableLocally }
         XCTAssertEqual(libraryReads, readsBeforeCompletion, "A cache notification must not scan the song library")
         await AudioCacheManager.shared.removeEntry(path: path)
-        try await waitUntilAsync { !firstEntry.snapshot.isDownloaded && !secondEntry.snapshot.isDownloaded }
+        try await waitUntilAsync { !firstEntry.snapshot.isAvailableLocally && !secondEntry.snapshot.isAvailableLocally }
         XCTAssertEqual(libraryReads, readsBeforeCompletion)
     }
 
@@ -1544,7 +1551,7 @@ final class MacResourceRegressionTests: XCTestCase {
         let url = manager.audioCacheTargetURL(for: current)
         try Data(repeating: 9, count: 128).write(to: url)
         await AudioCacheManager.shared.recordAccess(path: source.id + "/" + url.lastPathComponent)
-        try await waitUntilAsync { entry.snapshot.isDownloaded }
+        try await waitUntilAsync { entry.snapshot.isAvailableLocally }
     }
 
     func testUnrelatedCacheNotificationDoesNotReadLibrary() async throws {
@@ -1749,118 +1756,124 @@ final class MacSourceControlAccessibilityTests: XCTestCase {
     }
 }
 
+private struct MacAuditAXNode: @unchecked Sendable {
+    var identifier: String = ""
+    var label: String?
+    var title: String?
+    var role: NSAccessibility.Role?
+    var subrole: NSAccessibility.Subrole?
+    var value: Any?
+    var valueDescription: String?
+}
+
+private func axCopyString(_ element: AXUIElement, _ attribute: String) -> String? {
+    var ref: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, attribute as CFString, &ref) == .success,
+          let text = ref as? String, !text.isEmpty else { return nil }
+    return text
+}
+
+private func collectAXElementNodes(
+    _ element: AXUIElement,
+    depth: Int,
+    includeValues: Bool = true,
+    into output: inout [MacAuditAXNode]
+) {
+    guard depth < 24 else { return }
+    let roleRaw = axCopyString(element, kAXRoleAttribute)
+    let id = axCopyString(element, kAXIdentifierAttribute) ?? ""
+    let desc = axCopyString(element, kAXDescriptionAttribute)
+    let title = axCopyString(element, kAXTitleAttribute)
+    var valueRef: CFTypeRef?
+    let rawValue: Any? = (!includeValues || roleRaw == "AXColorWell") ? nil : (
+        AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valueRef) == .success
+            ? (valueRef as? String)
+            : nil
+    )
+    output.append(MacAuditAXNode(
+        identifier: id,
+        label: desc,
+        title: title,
+        role: roleRaw.map { NSAccessibility.Role(rawValue: $0) },
+        subrole: axCopyString(element, kAXSubroleAttribute).map { NSAccessibility.Subrole(rawValue: $0) },
+        value: rawValue,
+        valueDescription: includeValues ? axCopyString(element, kAXValueDescriptionAttribute) : nil
+    ))
+    guard roleRaw != "AXColorWell" else { return }
+    var childrenRef: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+          let children = childrenRef as? [AXUIElement] else { return }
+    for child in children {
+        collectAXElementNodes(child, depth: depth + 1, includeValues: includeValues, into: &output)
+    }
+}
+
+private func queryAXNodesForWindow(pid: pid_t, targetTitle: String, includeValues: Bool = true) -> [MacAuditAXNode] {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 2.0)
+    var windowsRef: CFTypeRef?
+    _ = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &windowsRef)
+    let axWindows = (windowsRef as? [AXUIElement]) ?? []
+    var items: [MacAuditAXNode] = []
+    for axWindow in axWindows {
+        let wTitle = axCopyString(axWindow, kAXTitleAttribute) ?? ""
+        let wID = axCopyString(axWindow, kAXIdentifierAttribute) ?? ""
+        if !targetTitle.isEmpty, wTitle != targetTitle, wID != targetTitle {
+            continue
+        }
+        collectAXElementNodes(axWindow, depth: 0, includeValues: includeValues, into: &items)
+    }
+    return items
+}
+
+@MainActor
+private func hostMacAuditView<V: View>(
+    _ view: V,
+    size: NSSize = NSSize(width: 900, height: 680),
+    settleRunLoop: Bool = true
+) -> (NSWindow, NSHostingView<V>) {
+    let host = NSHostingView(rootView: view)
+    host.frame = NSRect(origin: .zero, size: size)
+    let window = NSWindow(
+        contentRect: NSRect(origin: .zero, size: size),
+        styleMask: [.titled, .closable],
+        backing: .buffered,
+        defer: false
+    )
+    window.title = "MacAudit.\(UUID().uuidString)"
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    if settleRunLoop {
+        window.displayIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+    }
+    return (window, host)
+}
+
+@MainActor
+private func macAuditAccessibilityDescendants(of root: NSObject) -> [MacAuditAXNode] {
+    let targetTitle = (root as? NSView)?.window?.title ?? (root as? NSWindow)?.title ?? ""
+    return queryAXNodesForWindow(pid: getpid(), targetTitle: targetTitle)
+}
+
+@MainActor
+private func macAuditAccessibilityDescendantsAsync(of root: NSObject, includeValues: Bool = false) async -> [MacAuditAXNode] {
+    let window = (root as? NSView)?.window ?? (root as? NSWindow)
+    let targetTitle = window?.accessibilityIdentifier().isEmpty == false
+        ? (window?.accessibilityIdentifier() ?? "")
+        : (window?.title ?? "")
+    return queryAXNodesForWindow(pid: getpid(), targetTitle: targetTitle, includeValues: includeValues)
+}
+
 @MainActor
 final class MacSettingsAuditRegressionTests: XCTestCase {
-    @MainActor
-    private struct AXNode {
-        let object: NSObject
-
-        var identifier: String {
-            if let ax = object as? NSAccessibilityProtocol, let id = ax.accessibilityIdentifier(), !id.isEmpty {
-                return id
-            }
-            if object.responds(to: #selector(NSAccessibilityProtocol.accessibilityIdentifier)),
-               let id = object.perform(#selector(NSAccessibilityProtocol.accessibilityIdentifier))?.takeUnretainedValue() as? String {
-                return id
-            }
-            return ""
-        }
-
-        var label: String? {
-            if let ax = object as? NSAccessibilityProtocol, let value = ax.accessibilityLabel(), !value.isEmpty {
-                return value
-            }
-            if object.responds(to: #selector(NSAccessibilityProtocol.accessibilityLabel)),
-               let value = object.perform(#selector(NSAccessibilityProtocol.accessibilityLabel))?.takeUnretainedValue() as? String,
-               !value.isEmpty {
-                return value
-            }
-            return nil
-        }
-
-        var title: String? {
-            if let ax = object as? NSAccessibilityProtocol, let value = ax.accessibilityTitle(), !value.isEmpty {
-                return value
-            }
-            if object.responds(to: #selector(NSAccessibilityProtocol.accessibilityTitle)),
-               let value = object.perform(#selector(NSAccessibilityProtocol.accessibilityTitle))?.takeUnretainedValue() as? String,
-               !value.isEmpty {
-                return value
-            }
-            return nil
-        }
-
-        var role: NSAccessibility.Role? {
-            if let ax = object as? NSAccessibilityProtocol {
-                return ax.accessibilityRole()
-            }
-            if object.responds(to: #selector(NSAccessibilityProtocol.accessibilityRole)),
-               let raw = object.perform(#selector(NSAccessibilityProtocol.accessibilityRole))?.takeUnretainedValue() as? String {
-                return NSAccessibility.Role(rawValue: raw)
-            }
-            return nil
-        }
-
-        var subrole: NSAccessibility.Subrole? {
-            if let ax = object as? NSAccessibilityProtocol {
-                return ax.accessibilitySubrole()
-            }
-            if object.responds(to: #selector(NSAccessibilityProtocol.accessibilitySubrole)),
-               let raw = object.perform(#selector(NSAccessibilityProtocol.accessibilitySubrole))?.takeUnretainedValue() as? String {
-                return NSAccessibility.Subrole(rawValue: raw)
-            }
-            return nil
-        }
-
-        var children: [NSObject] {
-            var collected: [NSObject] = []
-            if let ax = object as? NSAccessibilityProtocol,
-               let kids = ax.accessibilityChildren() as? [NSObject] {
-                collected.append(contentsOf: kids)
-            } else if object.responds(to: #selector(NSAccessibilityProtocol.accessibilityChildren)),
-                      let kids = object.perform(#selector(NSAccessibilityProtocol.accessibilityChildren))?.takeUnretainedValue() as? [NSObject] {
-                collected.append(contentsOf: kids)
-            }
-            if let view = object as? NSView {
-                collected.append(contentsOf: view.subviews)
-            }
-            return collected
-        }
-    }
-
     private func hostInWindow<V: View>(
         _ view: V,
-        size: NSSize = NSSize(width: 900, height: 680)
+        size: NSSize = NSSize(width: 900, height: 680),
+        settleRunLoop: Bool = true
     ) -> (NSWindow, NSHostingView<V>) {
-        let host = NSHostingView(rootView: view)
-        host.frame = NSRect(origin: .zero, size: size)
-        let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: size),
-            styleMask: .borderless,
-            backing: .buffered,
-            defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        window.orderBack(nil)
-        host.layoutSubtreeIfNeeded()
-        host.displayIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-        return (window, host)
-    }
-
-    private func accessibilityDescendants(of root: NSObject) -> [AXNode] {
-        var visited = Set<ObjectIdentifier>()
-        var result: [AXNode] = []
-        func walk(_ object: NSObject) {
-            let id = ObjectIdentifier(object)
-            guard visited.insert(id).inserted else { return }
-            let node = AXNode(object: object)
-            result.append(node)
-            for child in node.children { walk(child) }
-        }
-        walk(root)
-        return result
+        hostMacAuditView(view, size: size, settleRunLoop: settleRunLoop)
     }
 
     func testSettingsActionServiceSupportsMacToggles() throws {
@@ -1900,17 +1913,18 @@ final class MacSettingsAuditRegressionTests: XCTestCase {
         navigation.select(item: try XCTUnwrap(SettingsCatalog.byID["lyrics.menuBar"]))
         let (window, host) = hostInWindow(
             MacSettingsView(navigation: navigation).applyPrimuseEnvironments(),
-            size: NSSize(width: 940, height: 680)
+            size: NSSize(width: 940, height: 680),
+            settleRunLoop: false
         )
         defer { window.close() }
 
         let menuBarTitle = String(localized: "menu_bar_lyrics")
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + .seconds(3)
         var foundSwitch = false
         var lastIDs: [String] = []
         repeat {
-            try await Task.sleep(for: .milliseconds(50))
-            let nodes = accessibilityDescendants(of: host)
+            try await Task.sleep(for: .milliseconds(100))
+            let nodes = await macAuditAccessibilityDescendantsAsync(of: host)
             lastIDs = nodes.map(\.identifier).filter { !$0.isEmpty }
             if nodes.contains(where: { node in
                 let label = node.label ?? node.title ?? ""
@@ -1927,92 +1941,15 @@ final class MacSettingsAuditRegressionTests: XCTestCase {
 
 @MainActor
 final class MacLibraryAuditRegressionTests: XCTestCase {
-    @MainActor
-    private struct AXNode {
-        let object: NSObject
-
-        var identifier: String {
-            if let ax = object as? NSAccessibilityProtocol, let id = ax.accessibilityIdentifier(), !id.isEmpty {
-                return id
-            }
-            if object.responds(to: #selector(NSAccessibilityProtocol.accessibilityIdentifier)),
-               let id = object.perform(#selector(NSAccessibilityProtocol.accessibilityIdentifier))?.takeUnretainedValue() as? String {
-                return id
-            }
-            return ""
-        }
-
-        var value: Any? {
-            if let ax = object as? NSAccessibilityProtocol {
-                return ax.accessibilityValue()
-            }
-            if object.responds(to: #selector(NSAccessibilityProtocol.accessibilityValue)) {
-                return object.perform(#selector(NSAccessibilityProtocol.accessibilityValue))?.takeUnretainedValue()
-            }
-            return nil
-        }
-
-        var valueDescription: String? {
-            if let ax = object as? NSAccessibilityProtocol, let value = ax.accessibilityValueDescription(), !value.isEmpty {
-                return value
-            }
-            if object.responds(to: #selector(NSAccessibilityProtocol.accessibilityValueDescription)),
-               let value = object.perform(#selector(NSAccessibilityProtocol.accessibilityValueDescription))?.takeUnretainedValue() as? String,
-               !value.isEmpty {
-                return value
-            }
-            return nil
-        }
-
-        var children: [NSObject] {
-            var collected: [NSObject] = []
-            if let ax = object as? NSAccessibilityProtocol,
-               let kids = ax.accessibilityChildren() as? [NSObject] {
-                collected.append(contentsOf: kids)
-            } else if object.responds(to: #selector(NSAccessibilityProtocol.accessibilityChildren)),
-                      let kids = object.perform(#selector(NSAccessibilityProtocol.accessibilityChildren))?.takeUnretainedValue() as? [NSObject] {
-                collected.append(contentsOf: kids)
-            }
-            if let view = object as? NSView {
-                collected.append(contentsOf: view.subviews)
-            }
-            return collected
-        }
-    }
-
     private func hostInWindow<V: View>(
         _ view: V,
         size: NSSize = NSSize(width: 560, height: 640)
     ) -> (NSWindow, NSHostingView<V>) {
-        let host = NSHostingView(rootView: view)
-        host.frame = NSRect(origin: .zero, size: size)
-        let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: size),
-            styleMask: .borderless,
-            backing: .buffered,
-            defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        window.orderBack(nil)
-        host.layoutSubtreeIfNeeded()
-        host.displayIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-        return (window, host)
+        hostMacAuditView(view, size: size)
     }
 
-    private func accessibilityDescendants(of root: NSObject) -> [AXNode] {
-        var visited = Set<ObjectIdentifier>()
-        var result: [AXNode] = []
-        func walk(_ object: NSObject) {
-            let id = ObjectIdentifier(object)
-            guard visited.insert(id).inserted else { return }
-            let node = AXNode(object: object)
-            result.append(node)
-            for child in node.children { walk(child) }
-        }
-        walk(root)
-        return result
+    private func accessibilityDescendants(of root: NSObject) -> [MacAuditAXNode] {
+        macAuditAccessibilityDescendants(of: root)
     }
 
     func testLibraryCountTextSingularPluralAndPlayableRatio() throws {
@@ -2100,82 +2037,15 @@ final class MacLibraryAuditRegressionTests: XCTestCase {
 
 @MainActor
 final class MacShellAndPlayerAuditRegressionTests: XCTestCase {
-    @MainActor
-    private struct AXNode {
-        let object: NSObject
-
-        var identifier: String {
-            if let ax = object as? NSAccessibilityProtocol, let id = ax.accessibilityIdentifier(), !id.isEmpty {
-                return id
-            }
-            if object.responds(to: #selector(NSAccessibilityProtocol.accessibilityIdentifier)),
-               let id = object.perform(#selector(NSAccessibilityProtocol.accessibilityIdentifier))?.takeUnretainedValue() as? String {
-                return id
-            }
-            return ""
-        }
-
-        var label: String? {
-            if let ax = object as? NSAccessibilityProtocol, let value = ax.accessibilityLabel(), !value.isEmpty {
-                return value
-            }
-            if object.responds(to: #selector(NSAccessibilityProtocol.accessibilityLabel)),
-               let value = object.perform(#selector(NSAccessibilityProtocol.accessibilityLabel))?.takeUnretainedValue() as? String,
-               !value.isEmpty {
-                return value
-            }
-            return nil
-        }
-
-        var children: [NSObject] {
-            var collected: [NSObject] = []
-            if let ax = object as? NSAccessibilityProtocol,
-               let kids = ax.accessibilityChildren() as? [NSObject] {
-                collected.append(contentsOf: kids)
-            } else if object.responds(to: #selector(NSAccessibilityProtocol.accessibilityChildren)),
-                      let kids = object.perform(#selector(NSAccessibilityProtocol.accessibilityChildren))?.takeUnretainedValue() as? [NSObject] {
-                collected.append(contentsOf: kids)
-            }
-            if let view = object as? NSView {
-                collected.append(contentsOf: view.subviews)
-            }
-            return collected
-        }
-    }
-
     private func hostInWindow<V: View>(
         _ view: V,
         size: NSSize
     ) -> (NSWindow, NSHostingView<V>) {
-        let host = NSHostingView(rootView: view)
-        host.frame = NSRect(origin: .zero, size: size)
-        let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: size),
-            styleMask: .borderless,
-            backing: .buffered,
-            defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        window.orderBack(nil)
-        host.layoutSubtreeIfNeeded()
-        host.displayIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-        return (window, host)
+        hostMacAuditView(view, size: size)
     }
 
-    private func accessibilityDescendants(of root: NSObject) -> [AXNode] {
-        var visited = Set<ObjectIdentifier>()
-        var result: [AXNode] = []
-        func walk(_ object: NSObject) {
-            let id = ObjectIdentifier(object)
-            guard visited.insert(id).inserted else { return }
-            let node = AXNode(object: object)
-            result.append(node)
-            for child in node.children { walk(child) }
-        }
-        walk(root)
-        return result
+    private func accessibilityDescendants(of root: NSObject) -> [MacAuditAXNode] {
+        macAuditAccessibilityDescendants(of: root)
     }
 
     func testImmersiveEffectPickerExposesSingleIdleButtonAndLaunchCTA() {

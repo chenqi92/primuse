@@ -15,18 +15,19 @@ struct WatchOfflineLyric: Codable, Equatable, Sendable {
     let time: TimeInterval
     let text: String
 
+    /// `lines` 由离线播放器按时间升序排列。同一时间的多行歌词沿用最后一行。
     static func visibleLines(_ lines: [Self], at time: TimeInterval) -> (current: String, next: String) {
-        var low = 0
-        var high = lines.count
-        while low < high {
-            let mid = low + (high - low) / 2
-            if lines[mid].time <= time {
-                low = mid + 1
+        var lower = 0
+        var upper = lines.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if lines[middle].time > time {
+                upper = middle
             } else {
-                high = mid
+                lower = middle + 1
             }
         }
-        return (low > 0 ? lines[low - 1].text : "", low < lines.count ? lines[low].text : "")
+        return (lower > 0 ? lines[lower - 1].text : "", lower < lines.count ? lines[lower].text : "")
     }
 }
 

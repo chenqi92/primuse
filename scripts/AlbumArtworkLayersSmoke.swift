@@ -8,7 +8,7 @@ enum PrimuseKit {
     struct Album { let id = "album"; let title = "Album"; let artistName: String? = "Artist"; let year: Int? = 2026; let songCount = 1 }
     struct Song {
         let id: String
-        var coverArtFileName: String? { id }
+        var coverArtFileName: String? = nil
         var title: String { id }
         let sourceID = "source"
         let filePath = "song.flac"
@@ -52,6 +52,7 @@ extension Image { init(platformImage: NSImage) { self.init(nsImage: platformImag
 
 @MainActor @Observable final class MusicLibrary {
     var artworkOverrideRevision = 0
+    var songModelGenerationForArtworkMemo: Int { 0 }
     var selectedSong: PrimuseKit.Song?
     var uploadedContentID: String?
     var fallback: PrimuseKit.Song? = .init(id: "song")
@@ -64,8 +65,41 @@ extension Image { init(platformImage: NSImage) { self.init(nsImage: platformImag
     func scopedPreferredArtworkSong(forAlbumID: String) -> PrimuseKit.Song? { fallback }
     func scopedAlternateArtworkSong(forAlbumID: String, excludingSongIDs: Set<String>,
                                     excludingReferences: Set<String>) -> PrimuseKit.Song? {
-        alternates.first { !excludingSongIDs.contains($0.id) && !excludingReferences.contains($0.id) }
+        alternates.first {
+            !excludingSongIDs.contains($0.id)
+                && ($0.coverArtFileName.map { !excludingReferences.contains($0) } ?? true)
+        }
     }
+}
+private struct MotionCoverLookupKey: EnvironmentKey { static let defaultValue = true }
+extension EnvironmentValues {
+    var motionCoverLookupEnabled: Bool {
+        get { self[MotionCoverLookupKey.self] }
+        set { self[MotionCoverLookupKey.self] = newValue }
+    }
+}
+struct MotionCoverHeroOverlay: View {
+    let albumID: String; let isVisible: Bool; let requiresPlayback: Bool; let isPlaying: Bool
+    var body: some View { EmptyView() }
+}
+@MainActor final class ArtworkSongCatalogMemo {
+    static let shared = ArtworkSongCatalogMemo()
+    enum Owner: Hashable { case album(String), artist(String) }
+    func preferredSong(for owner: Owner, library: MusicLibrary) async -> PrimuseKit.Song? { nil }
+}
+enum ArtworkContentLayout {
+    static func isRectangular(_ size: CGSize) -> Bool { false }
+}
+struct UncroppedArtwork<Content: View>: View {
+    let image: PlatformImage
+    @ViewBuilder var content: () -> Content
+    var body: some View { content() }
+}
+struct UploadedArtworkAnimation<Content: View>: View {
+    let contentID: String?; let presentationRole: ArtworkPresentationRole
+    let isVisible: Bool; let requiresPlayback: Bool; let isPlaying: Bool
+    @ViewBuilder var content: () -> Content
+    var body: some View { content() }
 }
 @MainActor enum Loads {
     static var attempted: [String] = []

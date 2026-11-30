@@ -149,6 +149,20 @@ enum TVColor {
         })
     }
 
+    static func uiColor(_ color: Color) -> UIColor {
+        UIColor { traits in
+            var environment = EnvironmentValues()
+            environment.colorScheme = traits.userInterfaceStyle == .dark ? .dark : .light
+            let resolved = color.resolve(in: environment)
+            return UIColor(
+                red: CGFloat(resolved.red),
+                green: CGFloat(resolved.green),
+                blue: CGFloat(resolved.blue),
+                alpha: CGFloat(resolved.opacity)
+            )
+        }
+    }
+
     private static func rgb(_ value: UInt32) -> UIColor {
         UIColor(
             red: CGFloat((value >> 16) & 0xFF) / 255,
@@ -709,7 +723,7 @@ struct TVAmbientBackdrop: View {
         let traits = UITraitCollection(userInterfaceStyle: colorScheme == .light ? .light : .dark)
         return [primary, secondary].compactMap { color in
             var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
-            guard UIColor(color).resolvedColor(with: traits).getRed(
+            guard TVColor.uiColor(color).resolvedColor(with: traits).getRed(
                 &red, green: &green, blue: &blue, alpha: &alpha
             ) else { return nil }
             return LiquidBackdropColor(red: Double(red), green: Double(green), blue: Double(blue))

@@ -37,15 +37,16 @@ public struct LibrarySongScope: Sendable, Hashable {
 
     /// `WHERE` 子句(歌曲表别名 `s`)与参数。音乐源先解析成整数键写进语句,
     /// 查询规划才看得出是常量、用得上 (sourceKey, …) 索引。
-    func whereClause(in db: Database) throws -> (sql: String, arguments: StatementArguments) {
+    func whereClause(in db: Database, indexingKind: Bool = true) throws -> (sql: String, arguments: StatementArguments) {
         var terms: [String] = []
         let arguments = StatementArguments()
         if let kinds {
             let values = kinds.map(\.rawValue).sorted()
+            let column = indexingKind ? "s.kind" : "+s.kind"
             if values.count == 1 {
-                terms.append("s.kind = \(values[0])")
+                terms.append("\(column) = \(values[0])")
             } else {
-                terms.append("s.kind IN (\(values.map(String.init).joined(separator: ",")))")
+                terms.append("\(column) IN (\(values.map(String.init).joined(separator: ",")))")
             }
         }
         if let sourceID {
@@ -265,7 +266,9 @@ extension LibraryCatalog {
     }
 
     static func fetchAggregates(_ scope: LibrarySongScope, in db: Database) throws -> LibraryRowList.Aggregates {
-        let (sql, arguments) = try scope.whereClause(in: db)
+        // 音乐占曲库大头且 `flags`、`durationKey` 不在覆盖索引里:走 `kind` 索引会按加入时间乱序回表几十万次,顺序扫表快三倍。
+        let indexingKind = !(scope.sourceID == nil && !scope.downloadedOnly && (scope.kinds?.contains(.music) ?? true))
+        let (sql, arguments) = try scope.whereClause(in: db, indexingKind: indexingKind)
         guard let row = try Row.fetchOne(
             db,
             sql: """

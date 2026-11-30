@@ -1892,7 +1892,7 @@ final class CloudRequestTests: XCTestCase {
 
 }
 
-private final class CloudHTTPFixture: @unchecked Sendable {
+final class CloudHTTPFixture: @unchecked Sendable {
     struct Response: Sendable {
         let status: Int
         var headers: [String: String] = [:]

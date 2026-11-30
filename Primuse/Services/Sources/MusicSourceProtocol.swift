@@ -1162,7 +1162,7 @@ struct LyricsSidecarDocument: Sendable, Equatable {
 struct LyricsSidecarTarget: Sendable, Equatable {
     /// Stable address accepted by the provider's upload operation. ID-backed
     /// sources commonly encode the source item plus a suffix here.
-    let targetPath: String
+    var targetPath: String
     let fileName: String
     /// Directory/container accepted by `listFiles(at:)`. Opaque-ID providers
     /// must supply the source item's actual parent ID instead of deriving this
@@ -1177,7 +1177,7 @@ struct LyricsSidecarTarget: Sendable, Equatable {
     /// Address of the `<base>.ttml`/`.lrc` beside a read-only document. Only a provider
     /// whose `targetPath` is an encoded address supplies it; a plain path or
     /// an ID-plus-suffix address is rewritten textually instead.
-    let writableSiblingPath: String?
+    var writableSiblingPath: String?
     /// The song's own base name. A language-tagged document such as
     /// `song.en.vtt` is saved as `song.ttml`, and the base cannot be guessed
     /// from the document's name: a song genuinely called `A.en` would lose its
@@ -1195,12 +1195,22 @@ struct LyricsSidecarTarget: Sendable, Equatable {
     /// songs: a CUE virtual track that only has the image's album-wide
     /// `<image>.lrc` gets its own per-track file instead of rewriting the
     /// lyrics of every other track.
-    let separateWritePath: String?
+    var separateWritePath: String?
     let separateWriteFileName: String?
     /// Every lyric file of the song in the listing this target was resolved
     /// from, in the order the lyric sources page numbers them. Empty where a
     /// resolver cannot tell (a CUE virtual track reads one assigned file).
     let documents: [LyricsSidecarDocument]
+
+    /// Source image name checked again by ID-addressed providers before uploading a track's file.
+    var cueImageBaseName: String?
+    var unresolvedCueTrack = false
+
+    var canModifyCurrentDocument: Bool { !unresolvedCueTrack && separateWritePath == nil }
+
+    var expectedAudioBaseName: String {
+        cueImageBaseName ?? (fileName as NSString).deletingPathExtension
+    }
 
     init(
         targetPath: String,
@@ -1216,7 +1226,8 @@ struct LyricsSidecarTarget: Sendable, Equatable {
         translationSize: Int64? = nil,
         separateWritePath: String? = nil,
         separateWriteFileName: String? = nil,
-        documents: [LyricsSidecarDocument] = []
+        documents: [LyricsSidecarDocument] = [],
+        cueImageBaseName: String? = nil
     ) {
         self.targetPath = targetPath
         self.fileName = fileName
@@ -1235,6 +1246,7 @@ struct LyricsSidecarTarget: Sendable, Equatable {
         self.separateWritePath = separateWritePath
         self.separateWriteFileName = separateWriteFileName
         self.documents = documents
+        self.cueImageBaseName = cueImageBaseName
     }
 }
 
@@ -1272,31 +1284,9 @@ enum LyricsSidecarTargetPolicy {
         let songBase = (((song.filePath as NSString).lastPathComponent) as NSString)
             .deletingPathExtension
         let items = try await connector.listFiles(at: containerPath)
-        if song.isCueTrack,
-           let cueTarget = try await cueTrackTarget(
-            for: song,
-            songBase: songBase,
-            containerPath: containerPath,
-            items: items,
-            using: connector
-           ) {
-            return cueTarget
-        }
-        let existing = try uniqueExistingItem(baseName: songBase, in: items, request: request)
-        let companion = translationTrackItem(forPrimary: existing, baseName: songBase, in: items)
-        let fileName = existing?.name ?? (preferredTargetPath as NSString).lastPathComponent
-        return LyricsSidecarTarget(
-            targetPath: existing?.path ?? preferredTargetPath,
-            fileName: fileName,
-            containerPath: containerPath,
-            exists: existing != nil,
-            existingPath: existing?.path,
-            existingSize: existing?.size,
-            songBaseName: songBase,
-            translationPath: companion?.path,
-            translationFileName: companion?.name,
-            translationSize: companion?.size,
-            documents: documents(baseName: songBase, in: items)
+        return try await resolveListing(
+            for: song, songBase: songBase, containerPath: containerPath, items: items,
+            using: connector, request: request, defaultPath: preferredTargetPath
         )
     }
 
@@ -1363,11 +1353,7 @@ enum LyricsSidecarTargetPolicy {
         in items: [RemoteFileItem]
     ) -> RemoteFileItem? {
         guard let existing else { return nil }
-        var uniqueByPath: [String: RemoteFileItem] = [:]
-        for item in items where !item.isDirectory {
-            uniqueByPath[item.path] = item
-        }
-        let candidates = uniqueByPath.values.sorted { $0.path < $1.path }
+        let candidates = uniqueFiles(in: items)
         guard let index = LyricsSidecarSelectionPolicy.translationTrack(
             forPrimary: existing.name,
             baseName: baseName,
@@ -1382,6 +1368,7 @@ enum LyricsSidecarTargetPolicy {
     /// it and leaves it untouched. The translated companion is not part of a
     /// save either, so the write view does not carry it.
     static func writeTarget(for target: LyricsSidecarTarget) throws -> LyricsSidecarTarget {
+        guard !target.unresolvedCueTrack else { throw EmbeddedMetadataWritebackSourceError.conflict }
         if let path = target.separateWritePath, let fileName = target.separateWriteFileName {
             return LyricsSidecarTarget(
                 targetPath: path,
@@ -1390,7 +1377,8 @@ enum LyricsSidecarTargetPolicy {
                 exists: false,
                 existingPath: nil,
                 existingSize: nil,
-                songBaseName: CueTrackLyricsSidecarPolicy.documentBaseName(ofFileName: fileName)
+                songBaseName: CueTrackLyricsSidecarPolicy.documentBaseName(ofFileName: fileName),
+                cueImageBaseName: target.cueImageBaseName
             )
         }
         guard !LyricsSidecarSelectionPolicy.isWritableDocument(fileName: target.fileName) else {
@@ -1423,17 +1411,55 @@ enum LyricsSidecarTargetPolicy {
             exists: false,
             existingPath: nil,
             existingSize: nil,
-            songBaseName: target.songBaseName
+            songBaseName: target.songBaseName,
+            cueImageBaseName: target.cueImageBaseName
         )
+    }
+
+    /// All connectors select from the same listing. ID-based and encoded-path sources
+    /// supply the upload address for a name; reads still use the listed item's own path.
+    static func resolveListing(
+        for song: Song, songBase: String, containerPath: String, items: [RemoteFileItem],
+        using connector: any MusicSourceConnector, request: LyricsDocumentRequest,
+        defaultPath: String? = nil, address: (@Sendable (String) -> String)? = nil
+    ) async throws -> LyricsSidecarTarget {
+        var target: LyricsSidecarTarget
+        if song.isCueTrack, let assigned = try await cueTrackTarget(
+            for: song, songBase: songBase,
+            audioFileName: items.first(where: { $0.path == song.filePath && !$0.isDirectory })?.name,
+            containerPath: containerPath, items: items, using: connector
+        ) {
+            target = assigned
+            target.cueImageBaseName = songBase
+        } else if song.isCueTrack, let stored = storedCueTrackDocument(for: song, containerPath: containerPath, items: items) {
+            target = stored
+            target.unresolvedCueTrack = true
+        } else {
+            let existing = try uniqueExistingItem(baseName: songBase, in: items, request: request)
+            target = documentTarget(existing, defaultName: defaultPath.map { ($0 as NSString).lastPathComponent } ?? "\(songBase).lrc",
+                baseName: songBase, container: containerPath, items: items,
+                documents: song.isCueTrack ? [] : documents(baseName: songBase, in: items))
+            if let defaultPath, existing == nil { target.targetPath = defaultPath }
+            target.unresolvedCueTrack = song.isCueTrack
+        }
+        if let address {
+            target.targetPath = address(target.fileName)
+            target.separateWritePath = target.separateWriteFileName.map(address)
+            if !LyricsSidecarSelectionPolicy.isWritableDocument(fileName: target.fileName) {
+                target.writableSiblingPath = address(LyricsSidecarSelectionPolicy.writableFileName(
+                    replacing: target.fileName, baseName: target.songBaseName
+                ))
+            }
+        }
+        return target
     }
 
     /// A CUE virtual track's own lyric document, chosen by the same
     /// `CueTrackLyricsSidecarPolicy` rules the scanners use, so the editor
     /// reads and writes the file the library plays. Without one, the read view
     /// stays on the image's album-wide `<image>.lrc` (if any) but a save gets
-    /// a new per-track file. Nil when the sheet cannot be read: the caller
-    /// then keeps the historical whole-image behaviour instead of guessing.
-    static func cueTrackTarget(
+    /// a new per-track file. Nil means the track identity could not be verified.
+    private static func cueTrackTarget(
         for song: Song,
         songBase: String,
         audioFileName: String? = nil,
@@ -1441,11 +1467,16 @@ enum LyricsSidecarTargetPolicy {
         items: [RemoteFileItem],
         using connector: any MusicSourceConnector
     ) async throws -> LyricsSidecarTarget? {
-        guard let trackNumber = song.sacdTrackNumber ?? song.isoAudioTrack?.track ?? song.trackNumber,
-              let cuePath = song.cueSheetPath,
-              let sheet = items.first(where: { !$0.isDirectory && $0.path == cuePath }) else {
-            return storedCueTrackDocument(for: song, containerPath: containerPath, items: items)
-        }
+        guard let cuePath = song.cueSheetPath else { return nil }
+        let sheet: RemoteFileItem
+        if let listed = items.first(where: { !$0.isDirectory && $0.path == cuePath }) {
+            sheet = listed
+        } else if (cuePath as NSString).pathExtension.lowercased() == "cue" {
+            // A CUE can refer to an image in a subdirectory. The scanner kept
+            // the sheet's address even though it isn't among the audio's siblings.
+            sheet = RemoteFileItem(name: (cuePath as NSString).lastPathComponent, path: cuePath,
+                                   isDirectory: false, size: 0, modifiedDate: nil)
+        } else { return nil }
         let cue: CueSheet?
         do {
             if song.isDiscImageTrack {
@@ -1475,16 +1506,17 @@ enum LyricsSidecarTargetPolicy {
                     cue = nil
                 }
             } else {
+                let limit = Int64(CueSheetScanCache.maximumSheetBytes)
+                guard sheet.size <= limit else { return nil }
                 let data = try await connector.fetchMetadataRange(
-                    path: sheet.path, offset: 0,
-                    length: min(max(sheet.size, 64 * 1024), Int64(1024 * 1024))
+                    path: sheet.path, offset: 0, length: sheet.size > 0 ? sheet.size : limit
                 )
                 cue = CueSheetParser.parse(data: data)
             }
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            return storedCueTrackDocument(for: song, containerPath: containerPath, items: items)
+            return nil
         }
         let audioName = audioFileName ?? (song.filePath as NSString).lastPathComponent
         guard let cue,
@@ -1492,7 +1524,7 @@ enum LyricsSidecarTargetPolicy {
                   (($0.name.replacingOccurrences(of: "\\", with: "/") as NSString).lastPathComponent)
                       .caseInsensitiveCompare(audioName) == .orderedSame
               }) ?? (cue.files.count == 1 ? cue.files.first : nil) else {
-            return storedCueTrackDocument(for: song, containerPath: containerPath, items: items)
+            return nil
         }
         let tracks = cueFile.tracks
             .filter { $0.type == "AUDIO" && $0.startTime != nil }
@@ -1503,18 +1535,12 @@ enum LyricsSidecarTargetPolicy {
                     performer: track.performer ?? cue.performer
                 )
             }
-        let immutableNumber = song.isoAudioTrack.flatMap { selector in
-            cueFile.tracks.first { $0.isoAudioTrack?.key == selector.key }?.number
-        } ?? trackNumber
-        guard let track = tracks.first(where: { $0.number == immutableNumber }) else {
-            return storedCueTrackDocument(for: song, containerPath: containerPath, items: items)
-        }
+        guard let identity = cue.track(
+            audioFileName: audioName, startTime: song.isDiscImageTrack ? nil : song.cueStartTime,
+            number: song.sacdTrackNumber ?? song.trackNumber, imageTrackKey: song.isoAudioTrack?.key
+        ), let track = tracks.first(where: { $0.number == identity.number }) else { return nil }
 
-        var uniqueByPath: [String: RemoteFileItem] = [:]
-        for item in items where !item.isDirectory {
-            uniqueByPath[item.path] = item
-        }
-        let files = uniqueByPath.values.sorted { $0.path < $1.path }
+        let files = uniqueFiles(in: items)
         let candidates = CueTrackLyricsSidecarPolicy.candidateIndices(in: files.map(\.name))
             .map { files[$0] }
         let cueSheetCount = files.filter {
@@ -1529,22 +1555,10 @@ enum LyricsSidecarTargetPolicy {
             candidateNames: candidates.map(\.name),
             cueImageCount: max(cueSheetCount, 1)
         )
-        if let index = assigned[trackNumber] {
+        if let index = assigned[track.number] {
             let document = candidates[index]
             let baseName = CueTrackLyricsSidecarPolicy.documentBaseName(ofFileName: document.name)
-            let companion = translationTrackItem(forPrimary: document, baseName: baseName, in: items)
-            return LyricsSidecarTarget(
-                targetPath: document.path,
-                fileName: document.name,
-                containerPath: containerPath,
-                exists: true,
-                existingPath: document.path,
-                existingSize: document.size,
-                songBaseName: baseName,
-                translationPath: companion?.path,
-                translationFileName: companion?.name,
-                translationSize: companion?.size
-            )
+            return documentTarget(document, defaultName: document.name, baseName: baseName, container: containerPath, items: items)
         }
 
         let newFileName = CueTrackLyricsSidecarPolicy.newDocumentFileName(
@@ -1558,35 +1572,10 @@ enum LyricsSidecarTargetPolicy {
         }) else {
             throw EmbeddedMetadataWritebackSourceError.conflict
         }
-        let newPath = (containerPath as NSString).appendingPathComponent(newFileName)
-        if let album = try uniqueExistingItem(
-            baseName: songBase,
-            in: items,
-            request: .current(pinned: nil)
-        ) {
-            let companion = translationTrackItem(forPrimary: album, baseName: songBase, in: items)
-            return LyricsSidecarTarget(
-                targetPath: album.path,
-                fileName: album.name,
-                containerPath: containerPath,
-                exists: true,
-                existingPath: album.path,
-                existingSize: album.size,
-                songBaseName: songBase,
-                translationPath: companion?.path,
-                translationFileName: companion?.name,
-                translationSize: companion?.size,
-                separateWritePath: newPath,
-                separateWriteFileName: newFileName
-            )
-        }
-        return LyricsSidecarTarget(
-            targetPath: newPath,
-            fileName: newFileName,
-            containerPath: containerPath,
-            exists: false,
-            songBaseName: CueTrackLyricsSidecarPolicy.documentBaseName(ofFileName: newFileName)
-        )
+        let album = try uniqueExistingItem(baseName: songBase, in: items, request: .catalog(pinned: nil))
+        let baseName = album == nil ? CueTrackLyricsSidecarPolicy.documentBaseName(ofFileName: newFileName) : songBase
+        return documentTarget(album, defaultName: newFileName, baseName: baseName, container: containerPath,
+                              items: items, separateWriteName: album == nil ? nil : newFileName)
     }
 
     /// The per-track file the scanner recorded, for when the sheet itself
@@ -1609,18 +1598,21 @@ enum LyricsSidecarTargetPolicy {
         }
         guard matches.count == 1, let document = matches.first else { return nil }
         let baseName = CueTrackLyricsSidecarPolicy.documentBaseName(ofFileName: document.name)
+        return documentTarget(document, defaultName: document.name, baseName: baseName, container: containerPath, items: items)
+    }
+
+    private static func documentTarget(
+        _ document: RemoteFileItem?, defaultName: String, baseName: String, container: String,
+        items: [RemoteFileItem], documents: [LyricsSidecarDocument] = [], separateWriteName: String? = nil
+    ) -> LyricsSidecarTarget {
         let companion = translationTrackItem(forPrimary: document, baseName: baseName, in: items)
         return LyricsSidecarTarget(
-            targetPath: document.path,
-            fileName: document.name,
-            containerPath: containerPath,
-            exists: true,
-            existingPath: document.path,
-            existingSize: document.size,
-            songBaseName: baseName,
-            translationPath: companion?.path,
-            translationFileName: companion?.name,
-            translationSize: companion?.size
+            targetPath: document?.path ?? (container as NSString).appendingPathComponent(defaultName),
+            fileName: document?.name ?? defaultName, containerPath: container, exists: document != nil,
+            existingPath: document?.path, existingSize: document?.size, songBaseName: baseName,
+            translationPath: companion?.path, translationFileName: companion?.name, translationSize: companion?.size,
+            separateWritePath: separateWriteName.map { (container as NSString).appendingPathComponent($0) },
+            separateWriteFileName: separateWriteName, documents: documents
         )
     }
 

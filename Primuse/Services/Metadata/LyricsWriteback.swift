@@ -1002,7 +1002,7 @@ enum LyricsWriteback {
                     for: song, sourceManager: sourceManager, sourcesStore: AppServices.shared.sourcesStore,
                     respectsCachedVersion: false
                 )
-                guard case .sidecar(let target) = refreshed.mode, target.targetPath == original.targetPath else {
+                guard case .sidecar(let target) = refreshed.mode, target.targetPath == original.targetPath, target.fileName == original.fileName else {
                     return failure
                 }
                 retryMode = refreshed.mode

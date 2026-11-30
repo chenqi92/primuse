@@ -13,7 +13,7 @@ final class TVCatalogWallTests: XCTestCase {
         let cleanup: () -> Void
     }
 
-    private func makeFixture() async throws -> Fixture {
+    private func makeFixture(distinctCollections: Bool = false) async throws -> Fixture {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("TVCatalogWallTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -33,8 +33,8 @@ final class TVCatalogWallTests: XCTestCase {
         let songTitles = ["晴天", "love", "Love", "", "北京", "zebra", "七里香", "Apple", "10 Days", "Ångström", "夜曲"]
         var songs: [Song] = []
         for index in 0..<300 {
-            let artist = artists[index % artists.count]
-            let album = titles[(index / 3) % titles.count] + " \(index / 9)"
+            let artist = distinctCollections ? "Artist \(index)" : artists[index % artists.count]
+            let album = distinctCollections ? "Album \(index)" : titles[(index / 3) % titles.count] + " \(index / 9)"
             // 歌名有完全相同的(不同艺人)、只差大小写的、空的,看「歌曲」页的分段与先后。
             let title = songTitles[index % songTitles.count] + (index % 4 == 0 ? "" : " \(index % 5)")
             songs.append(Song(
@@ -124,5 +124,127 @@ final class TVCatalogWallTests: XCTestCase {
         let queue = await store.catalogSongsPageQueue()
         XCTAssertEqual(queue, ids, "tapping a song queues the whole page in its order")
         await library.stopCatalogMirror()
+    }
+
+    func testPlayerShelfPinsCollectionsOutsidePreviewWithinLimit() async throws {
+        let fixture = try await makeFixture(distinctCollections: true)
+        defer { fixture.cleanup() }
+        let store = fixture.store
+        let albums = store.albums
+        let artists = store.artists
+        let album = try XCTUnwrap(albums.dropFirst(120).first)
+        let artist = try XCTUnwrap(artists.dropFirst(120).first)
+        let context = TVPlayerShelfContext(albumID: album.id, artistIDs: [artist.id])
+
+        XCTAssertEqual(
+            context.items(for: .albums, store: store).map(\.id),
+            ["a#\(album.id)"] + albums.prefix(119).map { "a#\($0.id)" }
+        )
+        XCTAssertEqual(
+            context.items(for: .artists, store: store).map(\.id),
+            ["r#\(artist.id)"] + artists.prefix(119).map { "r#\($0.id)" }
+        )
+        await fixture.library.stopCatalogMirror()
+    }
+
+    func testPlaylistPreviewSkipsHiddenMembersAcrossBatches() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TVPlaylistPreview-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = MusicLibrary(storageDirectory: directory)
+        await library.whenReady()
+        let songs = (0..<260).map { index in
+            Song(
+                id: "preview-\(index)", title: "Track \(index)", fileFormat: .flac,
+                filePath: "/Music/\(index).flac", sourceID: index < 140 ? "hidden" : "visible"
+            )
+        }
+        library.addSongs(songs)
+        await library.updateDisabledSourceIDsInBackground(["hidden"])
+        await library.waitForPendingIndex()
+        let playlist = library.createPlaylist(name: "Preview", songIDs: songs.map(\.id))
+        let visibleIDs = songs.dropFirst(140).map(\.id)
+
+        XCTAssertEqual(library.playlistSongs(playlist.id, limit: 25).map(\.id), Array(visibleIDs.prefix(25)))
+        XCTAssertEqual(library.playlistSongs(playlist.id, limit: .max).map(\.id), visibleIDs)
+        XCTAssertTrue(library.playlistSongs(playlist.id, limit: 0).isEmpty)
+        await library.stopCatalogMirror()
+    }
+
+    func testTVStoreColdLaunchPreservesClassificationAndDoesNotIncrementGroupingGeneration() async throws {
+        defer {
+            SpokenWordStore.shared.updateFolderTagSources([], pruningStaleTags: false)
+            SpokenWordStore.shared.updateFolderTopologies([:])
+        }
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TVCatalogColdLaunch-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let defaultsName = "TVCatalogColdLaunch.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsName))
+        defer {
+            defaults.removePersistentDomain(forName: defaultsName)
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let sources = SourcesStore(storageDirectoryURL: directory)
+        let smb = MusicSource(id: "tv-smb", name: "Living Room NAS", type: .smb)
+        let nav = MusicSource(id: "tv-nav", name: "Navidrome", type: .navidrome)
+        let abs = MusicSource(id: "tv-abs", name: "Audiobooks", type: .audiobookshelf)
+        let disabled = MusicSource(id: "tv-off", name: "Disabled SMB", type: .smb, isEnabled: false)
+        for source in [smb, nav, abs, disabled] { try sources.addDurably(source) }
+
+        SpokenWordStore.shared.updateFolderTagSources(sources.allSources, pruningStaleTags: false)
+        let generationBeforeColdLaunch: Int64
+        do {
+            let seed = MusicLibrary(
+                disabledSourceIDs: ["tv-off"],
+                storageDirectory: directory,
+                deferredMaintenanceAllowed: { true },
+                catalogMirroring: .enabled(startDelay: .zero)
+            )
+            seed.updateCatalogSourceNames(["tv-smb": "Living Room NAS", "tv-nav": "Navidrome", "tv-abs": "Audiobooks"])
+            seed.addSongs([
+                Song(id: "s-1", title: "Track 1", albumTitle: "A", artistName: "Artist", duration: 180,
+                     fileFormat: .flac, filePath: "/Music/A/01.flac", sourceID: "tv-smb"),
+                Song(id: "s-2", title: "Track 2", albumTitle: "A", artistName: "Artist", duration: 200,
+                     fileFormat: .flac, filePath: "/Music/B/02.flac", sourceID: "tv-smb"),
+                Song(id: "s-3", title: "Subsonic Song", albumTitle: "Nav", artistName: "Band", duration: 210,
+                     fileFormat: .mp3, filePath: "/songs/3", sourceID: "tv-nav"),
+                Song(id: "b-1", title: "Chapter 1", albumTitle: "Dune", artistName: "Reader", duration: 900,
+                     fileFormat: .m4a, filePath: "/items/dune/01.m4b", sourceID: "tv-abs"),
+            ], affectedSourceIDs: ["tv-smb", "tv-nav", "tv-abs"])
+            guard case .success = await seed.persistNowAndWait() else {
+                return XCTFail("Failed to persist TV seed library")
+            }
+            await seed.waitForCatalogMirror()
+            let seedCatalog = try XCTUnwrap(seed.catalogHost?.mirror.readableCatalog)
+            generationBeforeColdLaunch = try seedCatalog.groupingGeneration()
+            await seed.stopCatalogMirror()
+        }
+
+        // Simulate cold start of TVStore where library == nil triggers prepareStartup -> publish(prepared).
+        SpokenWordStore.shared.updateFolderTagSources([], pruningStaleTags: false)
+        let coldSources = SourcesStore(storageDirectoryURL: directory)
+        let store = TVStore(
+            sourcesStore: coldSources,
+            library: nil,
+            libraryStorageDirectory: directory,
+            defaults: defaults,
+            sessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")),
+            snapshotRecovery: { false }
+        )
+        let ready = await store.library.whenReady(timeout: .seconds(5))
+        XCTAssertTrue(ready)
+        // Wait past SpokenWordStore's 600ms folder-tag reclassification debounce window.
+        try await Task.sleep(for: .milliseconds(750))
+        await store.library.waitForCatalogMirror()
+
+        let host = try XCTUnwrap(store.library.catalogHost)
+        let catalog = try XCTUnwrap(host.mirror.readableCatalog)
+        XCTAssertEqual(try catalog.groupingGeneration(), generationBeforeColdLaunch)
+        XCTAssertEqual(host.mirror.statistics.groupingRebuilds, 0)
+        XCTAssertEqual(store.library.spokenWordSongIDs, ["b-1"])
+        await store.library.stopCatalogMirror()
     }
 }

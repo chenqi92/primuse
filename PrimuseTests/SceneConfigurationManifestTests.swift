@@ -23,35 +23,30 @@ final class SceneConfigurationManifestTests: XCTestCase {
         XCTAssertNil(PrimuseAppDelegate.manifestConfigurationName(for: .windowApplication))
     }
 
-    func testWatchOfflineLyricVisibleLinesBinarySearch() {
-        XCTAssertEqual(WatchOfflineLyric.visibleLines([], at: 0).current, "")
-        XCTAssertEqual(WatchOfflineLyric.visibleLines([], at: 0).next, "")
-
+    func testWatchOfflineLyricsPreserveTheLastLineAtDuplicateTimes() {
         let lines = [
-            WatchOfflineLyric(time: 5, text: "First"),
-            WatchOfflineLyric(time: 10, text: "SecondA"),
-            WatchOfflineLyric(time: 10, text: "SecondB"),
-            WatchOfflineLyric(time: 20, text: "Third"),
+            WatchOfflineLyric(time: 5, text: "The lamps wake up"),
+            WatchOfflineLyric(time: 10, text: "The last ferry slows"),
+            WatchOfflineLyric(time: 10, text: "A light waits on the pier"),
+            WatchOfflineLyric(time: 20, text: "The tide carries us home"),
         ]
-        let before = WatchOfflineLyric.visibleLines(lines, at: 2)
-        XCTAssertEqual(before.current, "")
-        XCTAssertEqual(before.next, "First")
+        let cases: [(time: TimeInterval, current: String, next: String)] = [
+            (2, "", lines[0].text),
+            (5, lines[0].text, lines[1].text),
+            (10, lines[2].text, lines[3].text),
+            (15, lines[2].text, lines[3].text),
+            (25, lines[3].text, ""),
+            (.nan, lines[3].text, ""),
+        ]
 
-        let exactFirst = WatchOfflineLyric.visibleLines(lines, at: 5)
-        XCTAssertEqual(exactFirst.current, "First")
-        XCTAssertEqual(exactFirst.next, "SecondA")
-
-        let duplicate = WatchOfflineLyric.visibleLines(lines, at: 10)
-        XCTAssertEqual(duplicate.current, "SecondB")
-        XCTAssertEqual(duplicate.next, "Third")
-
-        let middle = WatchOfflineLyric.visibleLines(lines, at: 15)
-        XCTAssertEqual(middle.current, "SecondB")
-        XCTAssertEqual(middle.next, "Third")
-
-        let tail = WatchOfflineLyric.visibleLines(lines, at: 25)
-        XCTAssertEqual(tail.current, "Third")
-        XCTAssertEqual(tail.next, "")
+        for sample in cases {
+            let result = WatchOfflineLyric.visibleLines(lines, at: sample.time)
+            XCTAssertEqual(result.current, sample.current, "Time \(sample.time)")
+            XCTAssertEqual(result.next, sample.next, "Time \(sample.time)")
+        }
+        let empty = WatchOfflineLyric.visibleLines([], at: 0)
+        XCTAssertTrue(empty.current.isEmpty)
+        XCTAssertTrue(empty.next.isEmpty)
     }
 
     func testExternalDisplayNowPlayingRendersInIndependentWindow() async throws {

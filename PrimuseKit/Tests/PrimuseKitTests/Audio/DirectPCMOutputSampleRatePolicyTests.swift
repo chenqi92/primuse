@@ -102,6 +102,34 @@ struct DirectPCMOutputSampleRatePolicyTests {
             isSystemManagedWirelessOutput: false
         ))
     }
+
+    @Test("Only external wired routes stop the engine before requesting a new preferred rate")
+    func stopEngineBeforePreferredSampleRateChange() {
+        #expect(DirectPCMOutputSampleRatePolicy.shouldStopEngineBeforePreferredSampleRateChange(
+            requestedSampleRate: 96_000,
+            currentHardwareSampleRate: 48_000,
+            isSystemManagedWirelessOutput: false,
+            isBuiltInOutput: false
+        ))
+        #expect(!DirectPCMOutputSampleRatePolicy.shouldStopEngineBeforePreferredSampleRateChange(
+            requestedSampleRate: 96_000,
+            currentHardwareSampleRate: 48_000,
+            isSystemManagedWirelessOutput: false,
+            isBuiltInOutput: true
+        ))
+        #expect(!DirectPCMOutputSampleRatePolicy.shouldStopEngineBeforePreferredSampleRateChange(
+            requestedSampleRate: 44_100,
+            currentHardwareSampleRate: 48_000,
+            isSystemManagedWirelessOutput: true,
+            isBuiltInOutput: false
+        ))
+        #expect(!DirectPCMOutputSampleRatePolicy.shouldStopEngineBeforePreferredSampleRateChange(
+            requestedSampleRate: 48_000,
+            currentHardwareSampleRate: 48_000,
+            isSystemManagedWirelessOutput: false,
+            isBuiltInOutput: false
+        ))
+    }
 }
 
 @Suite("Continuous transition sample rate")
@@ -262,5 +290,127 @@ struct SampleRateHandoffTimingPolicyTests {
             heldBytes: 1_000,
             heldBufferCount: SampleRateHandoffTimingPolicy.maximumPrerollBufferCount
         ))
+    }
+}
+
+@Suite("AirPlay buffered playback policy")
+struct AirPlayBufferedPlaybackPolicyTests {
+    private func isEligible(
+        isAirPlayOutput: Bool = true,
+        isDSDCarrier: Bool = false,
+        isLiveRadio: Bool = false,
+        isAppleMusic: Bool = false,
+        isCasting: Bool = false,
+        isKaraokeActive: Bool = false,
+        isMedleyActive: Bool = false,
+        isHighFidelityOutput: Bool = false,
+        equalizerEnabled: Bool = false,
+        effectsEnabled: Bool = false,
+        spatialAudioEnabled: Bool = false,
+        crossfadeEnabled: Bool = false,
+        requestedPitchSemitones: Int = 0,
+        varispeedActive: Bool = false,
+        musicHapticsActive: Bool = false
+    ) -> Bool {
+        AirPlayBufferedPlaybackPolicy.shouldUseSampleBufferBackend(
+            isAirPlayOutput: isAirPlayOutput,
+            isDSDCarrier: isDSDCarrier,
+            isLiveRadio: isLiveRadio,
+            isAppleMusic: isAppleMusic,
+            isCasting: isCasting,
+            isKaraokeActive: isKaraokeActive,
+            isMedleyActive: isMedleyActive,
+            isHighFidelityOutput: isHighFidelityOutput,
+            equalizerEnabled: equalizerEnabled,
+            effectsEnabled: effectsEnabled,
+            spatialAudioEnabled: spatialAudioEnabled,
+            crossfadeEnabled: crossfadeEnabled,
+            requestedPitchSemitones: requestedPitchSemitones,
+            varispeedActive: varispeedActive,
+            musicHapticsActive: musicHapticsActive
+        )
+    }
+
+    @Test("AirPlay routes without real-time AU DSP use the sample-buffer backend for every format")
+    func cleanAirPlayIsEligible() {
+        #expect(isEligible())
+        #expect(!isEligible(isAirPlayOutput: false))
+        #expect(!isEligible(isDSDCarrier: true))
+    }
+
+    @Test("High fidelity ignores bypassed AU DSP while effects mode checks each real-time AU knob")
+    func dspEligibility() {
+        #expect(isEligible(
+            isHighFidelityOutput: true,
+            equalizerEnabled: true,
+            effectsEnabled: true,
+            spatialAudioEnabled: true,
+            crossfadeEnabled: true,
+            requestedPitchSemitones: 2,
+            varispeedActive: true,
+            musicHapticsActive: true
+        ))
+        #expect(!isEligible(equalizerEnabled: true))
+        #expect(!isEligible(effectsEnabled: true))
+        #expect(!isEligible(spatialAudioEnabled: true))
+        #expect(!isEligible(crossfadeEnabled: true))
+        #expect(!isEligible(requestedPitchSemitones: -1))
+        #expect(!isEligible(varispeedActive: true))
+        #expect(!isEligible(musicHapticsActive: true))
+    }
+
+    @Test("External and dual-node modes stay off the sample-buffer backend")
+    func specialModesExcluded() {
+        #expect(!isEligible(isLiveRadio: true))
+        #expect(!isEligible(isAppleMusic: true))
+        #expect(!isEligible(isCasting: true))
+        #expect(!isEligible(isKaraokeActive: true))
+        #expect(!isEligible(isMedleyActive: true))
+    }
+
+    @Test("ReplayGain gain split keeps renderer volume in 0...1 and applies positive boost to samples")
+    func gainSplitBehavior() {
+        let unity = AirPlayBufferedPlaybackPolicy.gainSplit(userVolume: 0.8, programVolume: 1.0)
+        #expect(abs(unity.rendererVolume - 0.8) < 0.0001)
+        #expect(unity.sampleScale == 1.0)
+
+        let attenuated = AirPlayBufferedPlaybackPolicy.gainSplit(userVolume: 0.8, programVolume: 0.5)
+        #expect(abs(attenuated.rendererVolume - 0.4) < 0.0001)
+        #expect(attenuated.sampleScale == 1.0)
+
+        let boosted = AirPlayBufferedPlaybackPolicy.gainSplit(userVolume: 0.75, programVolume: 1.8)
+        #expect(abs(boosted.rendererVolume - 0.75) < 0.0001)
+        #expect(abs(boosted.sampleScale - 1.8) < 0.0001)
+
+        let capped = AirPlayBufferedPlaybackPolicy.gainSplit(userVolume: 1.0, programVolume: 9.0)
+        #expect(capped.sampleScale == AirPlayBufferedPlaybackPolicy.maximumPositiveSampleScale)
+    }
+
+    @Test("Automatic flush recovery maps synchronizer media time back to song timeline")
+    func automaticFlushRecoveryMath() {
+        let time = AirPlayBufferedPlaybackPolicy.automaticFlushRecoveryTime(
+            flushTimeSeconds: 200.5,
+            sampleTimeOffset: 48_000 * 180,
+            sampleRate: 48_000,
+            timelineOrigin: 10.0,
+            fallbackCurrentTime: 42.0
+        )
+        #expect(abs(time - 30.5) < 0.001)
+
+        let fallback = AirPlayBufferedPlaybackPolicy.automaticFlushRecoveryTime(
+            flushTimeSeconds: nil,
+            sampleTimeOffset: 0,
+            sampleRate: 48_000,
+            timelineOrigin: 0,
+            fallbackCurrentTime: 42.0
+        )
+        #expect(abs(fallback - 42.0) < 0.001)
+    }
+
+    @Test("Media time converts to exact sample frame cursor")
+    func mediaTimeToFramePosition() {
+        #expect(AirPlayBufferedPlaybackPolicy.framePosition(mediaTimeSeconds: 2.5, sampleRate: 48_000) == 120_000)
+        #expect(AirPlayBufferedPlaybackPolicy.framePosition(mediaTimeSeconds: -1, sampleRate: 48_000) == nil)
+        #expect(AirPlayBufferedPlaybackPolicy.framePosition(mediaTimeSeconds: 1, sampleRate: 0) == nil)
     }
 }

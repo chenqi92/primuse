@@ -157,13 +157,10 @@ final class TVAudioEngine {
     private var resourceLoader: TVStreamResourceLoader?   // 自定义播放头时强引用(delegate 弱持有)
     private var protocolLoader: TVProtocolResourceLoader?  // 协议直连(SMB/NFS/FTP/SFTP)时强引用
     private var activeItemID: ObjectIdentifier?
-    private var playbackSegment = TVPlaybackSegment(
-        cueStartTime: nil,
-        cueEndTime: nil,
-        storedDuration: 0
-    )
+    private var playbackSegment = TVPlaybackSegment(cueStartTime: nil, cueEndTime: nil, storedDuration: 0)
     private var segmentEndHandled = false
     private var pendingStartID: UUID?
+    @ObservationIgnored private var pendingSeekID: UUID?
     private var failureReportedForSelection = false
     @ObservationIgnored private var liveStallTask: Task<Void, Never>?
     /// Watches a requested song that is not producing audio: ends the wait
@@ -672,11 +669,7 @@ extension TVAudioEngine {
         isPlaying = false
         currentTime = seconds.isFinite ? max(0, seconds) : 0
         duration = 0
-        playbackSegment = TVPlaybackSegment(
-            cueStartTime: nil,
-            cueEndTime: nil,
-            storedDuration: 0
-        )
+        playbackSegment = TVPlaybackSegment(cueStartTime: nil, cueEndTime: nil, storedDuration: 0)
         segmentEndHandled = false
         failureReportedForSelection = false
         lastRemoteFailure = nil
@@ -1339,6 +1332,7 @@ extension TVAudioEngine {
         }
 
         player.pause()
+        pendingSeekID = nil
         let startID = UUID()
         pendingStartID = startID
         player.seek(
@@ -1352,6 +1346,7 @@ extension TVAudioEngine {
                       self.pendingStartID == startID,
                       self.activeItemID == activeItemID else { return }
                 self.pendingStartID = nil
+                self.currentTime = self.playbackSegment.logicalTime(forPhysicalTime: target)
                 if autoPlay {
                     _ = self.play()
                 } else {
@@ -1463,11 +1458,7 @@ extension TVAudioEngine {
         clearLiveState()
         isPlaying = false
         currentTime = 0
-        playbackSegment = TVPlaybackSegment(
-            cueStartTime: nil,
-            cueEndTime: nil,
-            storedDuration: 0
-        )
+        playbackSegment = TVPlaybackSegment(cueStartTime: nil, cueEndTime: nil, storedDuration: 0)
         segmentEndHandled = false
         status = .idle
         if managesSystemPlayback {
@@ -1495,11 +1486,23 @@ extension TVAudioEngine {
             updateNowPlayingInfo()
             return
         }
+        let seekID = UUID()
+        pendingSeekID = seekID
         let expectedItemID = activeItemID
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 600)) { [weak self] _ in
+        player.seek(
+            to: CMTime(seconds: target, preferredTimescale: 600),
+            toleranceBefore: .zero,
+            toleranceAfter: .zero
+        ) { [weak self] finished in
             // seek completion 回调走 AVPlayer 内部串行队列,不保证主线程,显式跳主线程而非 assumeIsolated。
             Task { @MainActor in
                 guard let self, self.activeItemID == expectedItemID else { return }
+                if self.pendingSeekID == seekID {
+                    self.pendingSeekID = nil
+                    if finished, let secs = self.player.currentItem?.currentTime().seconds, secs.isFinite {
+                        self.currentTime = self.playbackSegment.logicalTime(forPhysicalTime: secs)
+                    }
+                }
                 self.updateNowPlayingInfo()
             }
         }
@@ -1918,6 +1921,7 @@ extension TVAudioEngine {
 
     private func removePeriodicObserver() {
         timeObservationID = nil
+        pendingSeekID = nil
         guard let timeObserver else { return }
         player.removeTimeObserver(timeObserver)
         self.timeObserver = nil
@@ -1946,16 +1950,12 @@ extension TVAudioEngine {
                             self.status = .playing
                         }
                     }
-                } else if time.seconds.isFinite {
+                } else if self.pendingStartID == nil, self.pendingSeekID == nil, time.seconds.isFinite {
                     if self.playbackSegment.hasReachedPhysicalEnd(time.seconds) {
-                        self.handleAVPlayerSegmentEnded(
-                            expectedItemID: ObjectIdentifier(item)
-                        )
+                        self.handleAVPlayerSegmentEnded(expectedItemID: ObjectIdentifier(item))
                         return
                     }
-                    self.currentTime = self.playbackSegment.logicalTime(
-                        forPhysicalTime: time.seconds
-                    )
+                    self.currentTime = self.playbackSegment.logicalTime(forPhysicalTime: time.seconds)
                 }
                 self.isPlaying = (self.player.timeControlStatus == .playing)
                 if !self.isLiveStream, self.duration <= 0 {

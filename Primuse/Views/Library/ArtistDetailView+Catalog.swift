@@ -137,6 +137,7 @@ struct ArtistAllSongsView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 LocateCurrentSongButton(
+                    player: player, library: library,
                     isEditing: selection.isActive,
                     contains: { id in songs.contains { $0.id == id } }
                 ) { songID, _ in songLocation.locate(songID) }
@@ -173,5 +174,14 @@ struct ArtistAllSongsView: View {
         guard let index = playableSongs.firstIndex(where: { $0.id == song.id }) else { return }
         SiriMediaInteractionDonor.donate(song: song)
         Task { await player.play(queue: playableSongs, startingAt: index) }
+    }
+}
+
+extension ArtistAlbumsGrid {
+    static func subtitle(for album: Album) -> String {
+        if let year = album.year, year > 0 {
+            return String(year)
+        }
+        return LibraryCountText.songs(album.songCount)
     }
 }

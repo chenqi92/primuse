@@ -94,6 +94,10 @@ enum MusicDiscoveryCatalogTable {
         state.withLock { $0.refusesForTesting = refuses }
     }
 
+    static var isRefusingForTesting: Bool {
+        state.withLock { $0.refusesForTesting }
+    }
+
     /// 测试用:「此刻」换成 `now`(nil 恢复系统时钟)。
     static func setNowForTesting(_ now: (@Sendable () -> Date)?) {
         state.withLock { $0.now = now }
@@ -381,8 +385,8 @@ extension MusicDiscoveryEngine {
         )
     }
 
-    /// `similarSongs(to:in:)` 在歌曲模型不在内存里时:目录此刻答得了、建好的表与目录此刻的版本对得上时在这里算
-    /// (打分在主线程上,与装着模型时一样;中选的几十首按 id 读目录);不然 nil,并在主线程外把表建起来,下一次就有。
+    /// `similarSongs(to:in:)` 在目录此刻答得了、建好的表与目录此刻的版本对得上时在这里算
+    /// (打分在主线程上,与装着模型时一样;中选的几十首按 id 读目录);表还没建好时先给空结果并在主线程外把表建起来,下一次就有。
     @MainActor
     static func similarSongsNow(
         to seed: Song, in library: MusicLibrary, history: PlayHistoryStore, limit: Int
@@ -390,6 +394,10 @@ extension MusicDiscoveryEngine {
         guard let catalog = library.discoveryCatalogNow else { return nil }
         guard let table = MusicDiscoveryCatalogTable.cachedTable(for: catalog) else {
             Task { _ = await MusicDiscoveryCatalogTable.table(for: catalog) }
+            if MusicDiscoveryCatalogTable.isRefusingForTesting
+                || (try? catalog.songCount(.visibleMusic)) ?? .max > LibraryScale.maxMaterializedRows {
+                return []
+            }
             return nil
         }
         let recentIDs = Set(history.entries(in: .month).map(\.songID))

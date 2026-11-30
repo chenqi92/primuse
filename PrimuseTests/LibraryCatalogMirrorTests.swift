@@ -281,6 +281,204 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         XCTAssertNil(mirror.readableCatalog)
         await mirror.stop()
     }
+
+    // MARK: - Cold reopen stability & watchdog protection regressions
+
+    func testColdReopenWithSourcesAndFoldersDoesNotIncrementGroupingGenerationOrFreezeReads() async throws {
+        defer {
+            SpokenWordStore.shared.updateFolderTagSources([], pruningStaleTags: false)
+            SpokenWordStore.shared.updateFolderTopologies([:])
+            SpokenWordBookSourcePaths.update(itemFolders: [:])
+        }
+        let sources: [MusicSource] = [
+            MusicSource(id: "smb-main", name: "Main NAS", type: .smb),
+            MusicSource(id: "abs-1", name: "ABS One", type: .audiobookshelf),
+            MusicSource(id: "abs-2", name: "ABS Two", type: .audiobookshelf),
+            MusicSource(id: "nav-1", name: "Navidrome", type: .navidrome),
+            MusicSource(id: "drive-1", name: "Cloud Drive", type: .googleDrive),
+            MusicSource(id: "disabled-smb", name: "Offline NAS", type: .smb, isEnabled: false),
+        ]
+        SpokenWordStore.shared.updateFolderTagSources(sources, pruningStaleTags: false)
+        let driveParents = ["file-1": "folder-a", "file-2": "folder-b"]
+        let topologies: [String: SpokenWordFolderTopology] = [
+            "drive-1": SpokenWordFolderTopology(
+                fileParents: driveParents,
+                directoryParents: ["folder-a": "root", "folder-b": "root"],
+                names: ["folder-a": "Disc 1", "folder-b": "Disc 2", "file-1": "01.flac", "file-2": "02.flac"],
+                rootNames: ["root": "Music"]
+            )
+        ]
+        // Bump itemFoldersRevision multiple times in Session 1 to simulate multi-batch scans.
+        SpokenWordStore.shared.updateFolderTopologies([
+            "drive-1": SpokenWordFolderTopology(fileParents: ["file-1": "folder-a"], directoryParents: [:])
+        ])
+        SpokenWordStore.shared.updateFolderTopologies(topologies)
+        let folderIndex = AlbumArtistFolderIndex(parentsBySource: ["drive-1": driveParents])
+
+        var seededSongs = Self.makeSongs(48, sources: ["smb-main", "nav-1"])
+        seededSongs.append(Song(
+            id: "drive-song-1", title: "Cloud Track 1", albumTitle: "Cloud Album",
+            artistName: "Artist A", trackNumber: 1, duration: 180, fileFormat: .flac,
+            filePath: "file-1", sourceID: "drive-1"
+        ))
+        seededSongs.append(Song(
+            id: "drive-song-2", title: "Cloud Track 2", albumTitle: "Cloud Album",
+            artistName: "Artist B", trackNumber: 2, duration: 195, fileFormat: .flac,
+            filePath: "file-2", sourceID: "drive-1"
+        ))
+        seededSongs.append(Song(
+            id: "abs-book-1", title: "Chapter 1", albumTitle: "Sci-Fi Book",
+            artistName: "Narrator", trackNumber: 1, duration: 600, fileFormat: .m4a,
+            filePath: "/items/b1/01.m4b", sourceID: "abs-1"
+        ))
+
+        let generationAfterSeed: Int64
+        do {
+            let seed = MusicLibrary(
+                disabledSourceIDs: ["disabled-smb"],
+                storageDirectory: directory,
+                deferredMaintenanceAllowed: { true }
+            )
+            seed.updateCatalogSourceNames(Dictionary(uniqueKeysWithValues: sources.map { ($0.id, $0.name) }))
+            seed.updateAlbumArtistFolders(folderIndex)
+            seed.addSongs(seededSongs, affectedSourceIDs: Set(seededSongs.map(\.sourceID)))
+            guard case .success = await seed.persistNowAndWait() else {
+                return XCTFail("Seed snapshot failed to persist")
+            }
+            await seed.waitForCatalogMirror()
+            let seedCatalog = try XCTUnwrap(seed.catalogHost?.mirror.readableCatalog)
+            generationAfterSeed = try seedCatalog.groupingGeneration()
+            await seed.stopCatalogMirror()
+        }
+
+        // Simulate a fresh process launch where itemFoldersRevision starts from another counter value
+        // and prepareStartup is called without an explicit spokenWordClassification (TVStore pattern).
+        SpokenWordBookSourcePaths.update(itemFolders: [:])
+        SpokenWordStore.shared.updateFolderTagSources(Array(sources.reversed()), pruningStaleTags: false)
+        SpokenWordStore.shared.updateFolderTopologies(topologies)
+
+        let reopened = MusicLibrary.makePreparing(
+            storageDirectory: directory,
+            disabledSourceIDs: ["disabled-smb"]
+        )
+        reopened.updateCatalogSourceNames(Dictionary(uniqueKeysWithValues: sources.map { ($0.id, $0.name) }))
+        reopened.updateAlbumArtistFolders(folderIndex)
+        let prepared = await MusicLibrary.prepareStartup(
+            disabledSourceIDs: ["disabled-smb"],
+            knownSourceIDs: Set(sources.map(\.id)),
+            storageDirectory: directory
+        )
+        reopened.publish(prepared)
+        await reopened.waitForCatalogMirror()
+
+        let host = try XCTUnwrap(reopened.catalogHost)
+        let catalog = try XCTUnwrap(host.mirror.readableCatalog)
+        XCTAssertEqual(try catalog.groupingGeneration(), generationAfterSeed, "cold reopen must not rebuild grouping")
+        XCTAssertEqual(host.mirror.statistics.groupingRebuilds, 0)
+        XCTAssertEqual(host.mirror.statistics.frozenReads, 0)
+        XCTAssertEqual(host.mirror.statistics.unreadableSpells, 0)
+        await reopened.stopCatalogMirror()
+    }
+
+    func testSupersededGroupingCancelsInFlightRebuildAndSyncFlushNeverStallsMainThread() async throws {
+        let pending = LibraryPendingSongWrites()
+        var environment = LibraryCatalogMirrorEnvironment(catalogURL: catalogURL, storeURL: storeURL)
+        environment.synchronousGroupingRebuildMaximumSongs = 40
+        environment.incrementalApplyMaximumPause = .milliseconds(400)
+        let mirror = LibraryCatalogMirror(environment: environment, pendingWrites: pending)
+        let catalog = try LibraryCatalog(path: catalogURL.path)
+        let initialSongs = Self.makeSongs(320, sources: ["src-a", "src-b"])
+        _ = try catalog.apply(upserts: initialSongs)
+        try catalog.setGroupingConfiguration(Self.defaultInputs.grouping)
+        try catalog.markAuthoritative(minimumSongsContentRevision: 1)
+        let baseGeneration = try catalog.groupingGeneration()
+
+        mirror.configureAuthoritativeReady(catalog: catalog, ownerReady: true, pendingWrites: pending)
+        mirror.updateInputs(Self.defaultInputs)
+        await mirror.waitUntilIdle()
+        XCTAssertEqual(try catalog.groupingGeneration(), baseGeneration)
+        XCTAssertEqual(mirror.statistics.groupingRebuilds, 0)
+
+        // Hold incremental apply pause briefly so configA is guaranteed mid-rebuild when superseded & flushed.
+        mirror.applyInteraction.set(true)
+        var configA = Self.defaultInputs
+        configA.grouping = LibraryGroupingConfiguration(unknownArtist: "Unknown Artist", genreSeparators: [.slash])
+        mirror.updateInputs(configA)
+        try await Task.sleep(for: .milliseconds(60))
+
+        // Enqueue an authoritative write + supersede with configB + call flushAuthoritativeWritesSync on MainActor.
+        var configB = Self.defaultInputs
+        configB.disabledSourceIDs = ["src-b"]
+        configB.grouping = LibraryGroupingConfiguration(
+            unknownArtist: "Unknown Artist", genreSeparators: [.slash, .comma]
+        )
+        mirror.updateInputs(configB)
+        let urgentSong = Song(
+            id: "urgent-main-thread-write", title: "Urgent", albumTitle: "Live",
+            artistName: "Singer", duration: 150, fileFormat: .flac,
+            filePath: "/Music/src-a/urgent.flac", sourceID: "src-a"
+        )
+        let seq = pending.record(upserts: [urgentSong])
+        mirror.enqueueAuthoritativeApply(
+            upserts: [urgentSong], deletingIDs: [], renaming: [:], throughSequence: seq, pendingWrites: pending
+        )
+
+        let flushStart = ContinuousClock.now
+        mirror.flushAuthoritativeWritesSync(pendingWrites: pending)
+        let flushElapsed = ContinuousClock.now - flushStart
+
+        XCTAssertLessThan(flushElapsed, .seconds(1), "flushAuthoritativeWritesSync must never stall on grouping rebuild")
+        XCTAssertEqual(pending.pendingCount, 0, "authoritative pending song writes committed synchronously")
+        XCTAssertEqual(try catalog.song(id: urgentSong.id)?.title, "Urgent")
+        XCTAssertNotNil(mirror.readableCatalog, "frozen snapshot keeps catalog readable while rebuild finishes async")
+
+        mirror.applyInteraction.set(false)
+        await mirror.waitUntilIdle()
+
+        XCTAssertFalse(mirror.readsAreFrozen)
+        XCTAssertEqual(catalog.groupingConfiguration, configB.grouping)
+        XCTAssertEqual(try catalog.groupingGeneration(), baseGeneration + 1, "superseded configA must not complete")
+        XCTAssertEqual(mirror.statistics.groupingRebuilds, 1)
+        XCTAssertEqual(try catalog.songCount(.visible), 161)
+        await mirror.stop()
+    }
+
+    func testColdReopenRecoversInterruptedGroupingRebuildWithoutBlockingSyncFlush() async throws {
+        do {
+            let catalog = try LibraryCatalog(path: catalogURL.path)
+            defer { catalog.close() }
+            _ = try catalog.apply(upserts: Self.makeSongs(160))
+            try catalog.setGroupingConfiguration(Self.defaultInputs.grouping)
+            try catalog.markAuthoritative(minimumSongsContentRevision: 1)
+            XCTAssertThrowsError(try catalog.setGroupingConfiguration(
+                LibraryGroupingConfiguration(unknownArtist: "Unknown Artist", genreSeparators: [.slash]),
+                isCancelled: { true }
+            ))
+            XCTAssertTrue(try catalog.groupingRebuildInProgress)
+        }
+
+        let pending = LibraryPendingSongWrites()
+        var environment = LibraryCatalogMirrorEnvironment(catalogURL: catalogURL, storeURL: storeURL)
+        environment.synchronousGroupingRebuildMaximumSongs = 20
+        let mirror = LibraryCatalogMirror(environment: environment, pendingWrites: pending)
+        let reopened = try LibraryCatalog(path: catalogURL.path)
+        mirror.configureAuthoritativeReady(catalog: reopened, ownerReady: true, pendingWrites: pending)
+        XCTAssertNil(mirror.readableCatalog, "half-rebuilt catalog stays unreadable until background recovery finishes")
+
+        var targetInputs = Self.defaultInputs
+        targetInputs.grouping = LibraryGroupingConfiguration(unknownArtist: "Unknown Artist", genreSeparators: [.slash])
+        mirror.updateInputs(targetInputs)
+
+        let flushStart = ContinuousClock.now
+        mirror.flushAuthoritativeWritesSync(pendingWrites: pending)
+        XCTAssertLessThan(ContinuousClock.now - flushStart, .seconds(1))
+
+        await mirror.waitUntilIdle()
+        XCTAssertNotNil(mirror.readableCatalog, "readability restored once interrupted rebuild completes")
+        XCTAssertFalse(try reopened.groupingRebuildInProgress)
+        XCTAssertEqual(reopened.groupingConfiguration, targetInputs.grouping)
+        await mirror.stop()
+    }
 }
 
 final class OSAllocatedReadabilityLog: @unchecked Sendable {

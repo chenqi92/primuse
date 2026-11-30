@@ -1477,8 +1477,8 @@ private struct TVTabFocusHighlight: UIViewRepresentable {
     }
 
     func updateUIView(_ view: TVTabFocusHighlightView, context: Context) {
-        view.highlight.backgroundColor = UIColor(TVColor.text)
-        view.highlight.layer.shadowColor = UIColor(TVColor.focusShadow).cgColor
+        view.highlight.backgroundColor = TVColor.uiColor(TVColor.text)
+        view.highlight.layer.shadowColor = TVColor.uiColor(TVColor.focusShadow).resolvedColor(with: view.traitCollection).cgColor
         view.move(to: focusFrame, reduceMotion: reduceMotion)
     }
 }

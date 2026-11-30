@@ -79,6 +79,8 @@ struct NowPlayingAudioTagRow: View {
     var showsSourceTag = true
     /// 输出设备此刻的采样率(Hz),拿不到为 0。
     let outputSampleRate: Double
+    /// 输出采样率是否由当前无线或内置设备固定决定,应用无法改写。
+    var outputRateIsSystemManaged = false
     /// Apple Music 目录曲由系统播放器出声,输出采样率说不准,卡片里不写。
     let allowsOutputDetail: Bool
     /// 这次播放的取流计划:服务端转码时标签和信息卡按收到的流写,原文件规格只作附注。
@@ -384,12 +386,14 @@ struct NowPlayingAudioTagRow: View {
         guard allowsOutputDetail,
               let output = NowPlayingAudioInfoTextPolicy.output(
                 sourceSampleRate: transcodedStream.map(\.sampleRate) ?? song.sampleRate,
-                outputSampleRate: outputSampleRate
+                outputSampleRate: outputSampleRate,
+                outputRateIsSystemManaged: outputRateIsSystemManaged
               ) else { return nil }
         let format: String
         switch output.match {
         case .matched: format = String(localized: "now_playing_audio_output_matched")
         case .resampled: format = String(localized: "now_playing_audio_output_resampled")
+        case .systemManaged: format = String(localized: "now_playing_audio_output_device_managed")
         case .sourceUnknown: format = String(localized: "now_playing_audio_output_plain")
         }
         return String(format: format, output.rateText)

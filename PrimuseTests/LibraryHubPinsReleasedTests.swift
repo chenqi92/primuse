@@ -145,10 +145,8 @@ final class LibraryHubPinsReleasedTests: LibraryReadyCatalogFixture {
         let folder = try XCTUnwrap(memoryIndex.sourceNodeIDs.first.flatMap { memoryIndex.children(of: $0).first?.id })
         let setup = try favorites("released", library: library, playlistID: playlist.id, bookID: bookID, folder: folder)
 
-        // 模型在内存里:货架的成员与先后(对不上的歌单、书、目录跳过)。
-        let expectedShelf = try XCTUnwrap(LibraryHubPins.visible(
-            library: library, playlists: playlists(library), folderIndex: memoryIndex, store: setup.store
-        )).map(\.id)
+        // 货架的成员与先后(对不上的歌单、书、目录跳过)。
+        let expectedShelf = try await catalogShelf(library, setup, folderIndex: memoryIndex, "loaded")
         let albumOnly = try XCTUnwrap(library.visibleAlbumArtists.first { $0.name == "Various Artists" })
         XCTAssertTrue(expectedShelf.contains(QuickAccessPinReference(kind: .artist, itemID: albumOnly.id).id))
         XCTAssertTrue(expectedShelf.contains(QuickAccessPinReference(kind: .book, itemID: bookID).id))
@@ -193,9 +191,7 @@ final class LibraryHubPinsReleasedTests: LibraryReadyCatalogFixture {
         let memoryIndex = Self.memoryFolderIndex(source)
         let folder = try XCTUnwrap(memoryIndex.sourceNodeIDs.first.flatMap { memoryIndex.children(of: $0).first?.id })
         let setup = try favorites("launch", library: source, playlistID: launchPlaylist.id, bookID: launchBook, folder: folder)
-        let expectedShelf = try XCTUnwrap(LibraryHubPins.visible(
-            library: source, playlists: playlists(source), folderIndex: memoryIndex, store: setup.store
-        )).map(\.id)
+        let expectedShelf = try await catalogShelf(source, setup, folderIndex: memoryIndex, "source")
         XCTAssertGreaterThan(expectedShelf.count, 5)
         let pinnedAlbum = try XCTUnwrap(source.visibleAlbums.first { $0.title == "Blue Room" }?.id)
         let albumOnly = try XCTUnwrap(source.visibleAlbumArtists.first { $0.name == "Various Artists" })

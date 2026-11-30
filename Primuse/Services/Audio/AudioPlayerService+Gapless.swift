@@ -570,6 +570,7 @@ extension AudioPlayerService {
         guard playID == id,
               queueGeneration == transition.queueGeneration,
               !transition.shouldCancelPreparation,
+              audioEngine.usesAirPlaySampleBufferBackend == shouldUseAirPlaySampleBufferBackend(for: nextSong),
               nextDecoderKind == .native || nextDecoderKind == .ffmpeg,
               nextDecoderKind != .native || nativeDecoder.canDecode(url: nextURL),
               let outputFormat = audioEngine.outputFormat else { return }
@@ -672,7 +673,7 @@ extension AudioPlayerService {
         // buffers (same player node) so a fully prepared gapless track doesn't
         // double the resident PCM alongside the song that's still playing.
         let gate = DecodedBufferGate(
-            maxBufferedDuration: Self.decodedAudioLookahead,
+            maxBufferedDuration: activeDecodedAudioLookahead,
             maxBufferedBytes: Self.maxInFlightDecodedBytes,
             maxBufferCount: Self.maxInFlightDecodedBufferCount
         )

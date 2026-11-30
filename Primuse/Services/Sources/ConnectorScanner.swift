@@ -481,7 +481,7 @@ actor ConnectorScanner {
         scanEpoch: Int64 = 0,
         existingLookupShadow: ScanExistingSongsCatalogShadow? = nil,
         existingCatalog: ScanExistingSongsFromCatalog? = nil,
-        fileWalkCarriesSnapshot: Bool = false
+        fileWalkCarriesSnapshot: Bool = true
     ) -> AsyncThrowingStream<ScanUpdate, Error> {
         completedSyncIndex = SourceSyncIndex()
         completedReconciliation = nil
@@ -1493,9 +1493,11 @@ actor ConnectorScanner {
 
     private func loadCueTracks(from siblings: [RemoteFileItem]) async throws -> CueListing {
         var result = CueListing()
+        let regularSiblings = siblings.filter { !$0.isDirectory }
+        let siblingNames = regularSiblings.map(\.name)
         var externalSheets: [ISOAlbumMetadataPolicy.Sidecar] = []
-        let ordered = siblings.filter {
-            !$0.isDirectory && PrimuseConstants.supportedVirtualTrackExtensions.contains(
+        let ordered = regularSiblings.filter {
+            PrimuseConstants.supportedVirtualTrackExtensions.contains(
                 Self.lowercasedExtension($0.name)
             )
         }.sorted {
@@ -1517,25 +1519,34 @@ actor ConnectorScanner {
                 }
                 let tagged = try await SACDMetadataXML.loading(
                     into: parsed, imageFileName: cueItem.name,
-                    files: siblings.filter { !$0.isDirectory }.map { .init(name: $0.name, path: $0.path, size: $0.size) }
+                    files: regularSiblings.map { .init(name: $0.name, path: $0.path, size: $0.size) }
                 ) { file, offset, length in
                     try await connector.fetchMetadataRange(path: file.path, offset: offset, length: length)
                 }
                 cue = ISOAlbumMetadataPolicy.merging(tagged, imageFileName: cueItem.name, sidecars: externalSheets)
             } else {
                 let data = try await cueSheetData(for: cueItem)
-                guard let parsed = CueSheetParser.parse(data: data) else { continue }
+                guard let parsed = CueSheetParser.parse(data: data) else {
+                    plog("⚠️ CUE: unable to parse '\(cueItem.name)'")
+                    continue
+                }
                 cue = parsed
                 externalSheets.append(.init(name: cueItem.name, sheet: parsed))
             }
             for cueFile in cue.filesForScanning(sheetFileName: cueItem.name) {
-                let referencedName = (cueFile.name.replacingOccurrences(of: "\\", with: "/") as NSString)
-                    .lastPathComponent
-                guard let audioItem = siblings.first(where: {
-                    !$0.isDirectory && $0.name.caseInsensitiveCompare(referencedName) == .orderedSame
+                guard let match = cue.resolveAudioFileName(
+                    for: cueFile, sheetFileName: cueItem.name, siblingFileNames: siblingNames
+                ), let audioItem = regularSiblings.first(where: {
+                    $0.name.caseInsensitiveCompare(match.fileName) == .orderedSame
                 }), var format = AudioFormat.from(
                     fileExtension: Self.lowercasedExtension(audioItem.name)
-                ) else { continue }
+                ) else {
+                    plog("⚠️ CUE: '\(cueItem.name)' references missing file '\(cueFile.name)'")
+                    continue
+                }
+                if match.usedFallback {
+                    plog("💿 CUE: '\(cueItem.name)' matched '\(audioItem.name)' (declared '\(cueFile.name)')")
+                }
                 if Self.lowercasedExtension(audioItem.name) == "wav",
                    await wavContainsDTS(audioItem) {
                     format = .dts

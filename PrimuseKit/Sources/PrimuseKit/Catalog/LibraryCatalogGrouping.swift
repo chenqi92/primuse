@@ -29,11 +29,18 @@ public struct LibraryGroupingConfiguration: Sendable, Equatable {
         encoder.outputFormatting = .sortedKeys
         text += (try? encoder.encode(artistNames)).map { String(decoding: $0, as: UTF8.self) } ?? ""
         text += "\u{1}" + unknownArtist
-        text += "\u{1}" + classification.overrides.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.rawValue)" }.joined(separator: ",")
-        text += "\u{1}" + classification.collectionOnlySongIDs.sorted().joined(separator: ",")
-        text += "\u{1}" + classification.catalogPathSourceIDs.sorted().joined(separator: ",")
-        text += "\u{1}\(classification.itemFoldersRevision)\u{1}\(classification.separatesAmbient)"
-        text += "\u{1}\(String(describing: classification.folderRules))"
+        text += "\u{1}" + classification.overrides
+            .sorted { $0.key.utf8.lexicographicallyPrecedes($1.key.utf8) }
+            .map { "\($0.key)=\($0.value.rawValue)" }
+            .joined(separator: ",")
+        text += "\u{1}" + classification.collectionOnlySongIDs
+            .sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+            .joined(separator: ",")
+        text += "\u{1}" + classification.catalogPathSourceIDs
+            .sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+            .joined(separator: ",")
+        text += "\u{1}\(classification.itemFoldersFingerprint)\u{1}\(classification.separatesAmbient)"
+        text += "\u{1}\(classification.folderRules.fingerprint)"
         text += "\u{1}\(genreSeparators.rawValue)"
         return SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
@@ -86,6 +93,11 @@ struct GroupingStatKey: Hashable {
     let kind: Int
 }
 
+struct GroupingBookKey: Hashable {
+    let id: String
+    let kind: Int
+}
+
 /// 增量维护时收集的脏范围与计数增量。全部与改动的行数同阶。
 struct GroupingDirtySet {
     var scopeSeeds: [GroupingScopeSeed: Bool] = [:]
@@ -107,7 +119,11 @@ struct GroupingDirtySet {
     /// 停用/启用源、换输入时整个书架重来。
     var allBooks = false
     var orphanBookRows: Set<Int64> = []
-    var books: Bool { allBooks || !bookFolderLinks.isEmpty || !bookAlbumLinks.isEmpty || !orphanBookRows.isEmpty }
+    var candidateEmptyBooks: Set<GroupingBookKey> = []
+    var books: Bool {
+        allBooks || !bookFolderLinks.isEmpty || !bookAlbumLinks.isEmpty
+            || !orphanBookRows.isEmpty || !candidateEmptyBooks.isEmpty
+    }
 }
 
 /// 一次写入读、写了多少行(维护代码自己数的)。规模测试与「工作量与改动同阶」的测试用。
@@ -140,7 +156,7 @@ final class CatalogRefCache {
     private var folders: [FolderPath: Int64] = [:]
     /// 上一次解析的目录(导入时同一目录的歌挨着)。与 `folders` 一起清。
     private var lastFolder: (sourceKey: Int64, path: String, key: Int64)?
-    private var albumKeys: [String: Int64] = [:]
+    private var albums: [String: (albumKey: Int64, artistRef: Int64)] = [:]
 
     func artistRef(_ id: String, in db: Database) throws -> Int64 {
         if let ref = artistRefs[id] { return ref }
@@ -230,14 +246,14 @@ final class CatalogRefCache {
         lastFolder = nil
     }
 
-    func albumKey(id: String) -> Int64? { albumKeys[id] }
+    func album(id: String) -> (albumKey: Int64, artistRef: Int64)? { albums[id] }
 
-    func remember(albumKey: Int64, id: String) {
-        if albumKeys.count >= Self.limit { albumKeys.removeAll(keepingCapacity: true) }
-        albumKeys[id] = albumKey
+    func remember(albumKey: Int64, artistRef: Int64, id: String) {
+        if albums.count >= Self.limit { albums.removeAll(keepingCapacity: true) }
+        albums[id] = (albumKey, artistRef)
     }
 
-    func forgetAlbums() { albumKeys.removeAll(keepingCapacity: true) }
+    func forgetAlbums() { albums.removeAll(keepingCapacity: true) }
 }
 
 /// 写事务内的分组维护。逐行派生(类别、艺人、流派、文件夹、书的连接键)随行写;依赖其他行的
@@ -336,14 +352,22 @@ struct GroupingMaintenance {
     }
 
     static func contentKind(of song: Song, configuration: LibraryGroupingConfiguration) -> Int {
+        var verdicts: [String: ListeningContentKind] = [:]
+        return contentKind(of: song, configuration: configuration, genreVerdicts: &verdicts)
+    }
+
+    static func contentKind(
+        of song: Song,
+        configuration: LibraryGroupingConfiguration,
+        genreVerdicts: inout [String: ListeningContentKind]
+    ) -> Int {
         let classification = configuration.classification
         if classification.collectionOnlySongIDs.contains(song.id) {
             return LibraryCatalogContentKind.collectionOnly.rawValue
         }
-        var verdicts: [String: ListeningContentKind] = [:]
         switch classification.kind(
             songID: song.id, sourceID: song.sourceID, filePath: song.filePath, genre: song.genre,
-            serverLibraryID: song.serverLibraryID, genreVerdicts: &verdicts
+            serverLibraryID: song.serverLibraryID, genreVerdicts: &genreVerdicts
         ) {
         case .music: return LibraryCatalogContentKind.music.rawValue
         case .spokenWord: return LibraryCatalogContentKind.spokenWord.rawValue
@@ -356,9 +380,10 @@ struct GroupingMaintenance {
         for song: Song,
         configuration: LibraryGroupingConfiguration,
         artists: ArtistResolution,
-        genres: [(id: String, name: String)]
+        genres: [(id: String, name: String)],
+        genreVerdicts: inout [String: ListeningContentKind]
     ) -> RowValues {
-        let kind = contentKind(of: song, configuration: configuration)
+        let kind = contentKind(of: song, configuration: configuration, genreVerdicts: &genreVerdicts)
         return RowValues(
             kind: kind,
             artistIDs: artists.nameIDs,
@@ -372,13 +397,15 @@ struct GroupingMaintenance {
     }
 
     static func rowValues(for song: Song, configuration: LibraryGroupingConfiguration) -> RowValues {
-        rowValues(
+        var verdicts: [String: ListeningContentKind] = [:]
+        return rowValues(
             for: song, configuration: configuration,
             artists: artistResolution(for: song, configuration: configuration),
             genres: song.genre.map {
                 genreValues(.init(genre: $0, slashConvention: GenreSlashConvention.applies(to: song.fileFormat)),
                             separators: configuration.genreSeparators)
-            } ?? []
+            } ?? [],
+            genreVerdicts: &verdicts
         )
     }
 
@@ -422,11 +449,14 @@ struct GroupingMaintenance {
         let genres = memo.genres
         if memo.genres.count > RowValueMemo.limit { memo.genres.removeAll(keepingCapacity: true) }
         return ParallelSlots<RowValues>.map(count: songs.count) { range, out in
+            var verdicts: [String: ListeningContentKind] = [:]
             for index in range {
+                if verdicts.count >= 4_096 { verdicts.removeAll(keepingCapacity: true) }
                 let resolution = artists[fields[index]] ?? artistResolution(for: songs[index], configuration: configuration)
                 out.set(index, rowValues(
                     for: songs[index], configuration: configuration, artists: resolution,
-                    genres: genreInputs[index].flatMap { genres[$0] } ?? []
+                    genres: genreInputs[index].flatMap { genres[$0] } ?? [],
+                    genreVerdicts: &verdicts
                 ))
             }
         }
@@ -458,13 +488,12 @@ struct GroupingMaintenance {
     /// 记下这一行改动前所在的范围与要撤销的计数(旧标题范围、旧专辑、旧艺人、旧文件夹、旧书)。
     mutating func noteExisting(rowid: Int64) throws {
         guard let row = try Row.fetchOne(
-            db,
-            sql: """
+            db.cachedStatement(sql: """
                 SELECT s.sourceKey, s.kind, s.folderKey, s.inferenceDirectory, s.titleHash, s.flags, s.effectiveAlbumRef,
-                       src.usesFolderParents, b.songRowid, b.folderLink, b.albumLink
+                       src.usesFolderParents, b.songRowid, b.folderLink, b.albumLink, b.kind, b.bookID
                 FROM song s JOIN source src ON src.key = s.sourceKey
                 LEFT JOIN songBook b ON b.songRowid = s.rowid WHERE s.rowid = ?
-                """,
+                """),
             arguments: [rowid]
         ) else { return }
         work.rowsRead += 1
@@ -485,6 +514,9 @@ struct GroupingMaintenance {
         if (row[8] as Int64?) != nil {
             let folderLink: String? = row[9]
             let albumLink: String? = row[10]
+            if let bookKind: Int = row[11], let bookID: String = row[12] {
+                dirty.candidateEmptyBooks.insert(GroupingBookKey(id: bookID, kind: bookKind))
+            }
             if let link = folderLink { dirty.bookFolderLinks.insert("\(kind)\u{1}\(link)") }
             if let link = albumLink { dirty.bookAlbumLinks.insert("\(kind)\u{1}\(link)") }
             if folderLink == nil, albumLink == nil {
@@ -536,10 +568,14 @@ struct GroupingMaintenance {
         let insertArtist = try db.cachedStatement(sql: """
             INSERT INTO songArtist (songRowid, ordinal, artistRef, artwork) VALUES (?, ?, ?, ?)
             """)
+        let artistHandle = insertArtist.sqliteStatement
         let artwork: Int64 = values.hasArtistArtwork ? 1 : 0
         for (ordinal, id) in values.artistIDs.enumerated() {
             let ref = try refs.artistRef(id, in: db)
-            CatalogStatement.bind([.int(rowid), .int(Int64(ordinal)), .int(ref), .int(artwork)], to: insertArtist)
+            CatalogStatement.bindInt(rowid, handle: artistHandle, index: 1)
+            CatalogStatement.bindInt(Int64(ordinal), handle: artistHandle, index: 2)
+            CatalogStatement.bindInt(ref, handle: artistHandle, index: 3)
+            CatalogStatement.bindInt(artwork, handle: artistHandle, index: 4)
             try CatalogStatement.execute(insertArtist, in: db)
             if tracksDirty {
                 dirty.artistDeltas[ref, default: 0] += 1
@@ -547,33 +583,40 @@ struct GroupingMaintenance {
             }
         }
         let insertLookup = try db.cachedStatement(sql: "INSERT OR IGNORE INTO songArtistLookup (songRowid, artistRef) VALUES (?, ?)")
+        let lookupHandle = insertLookup.sqliteStatement
         for id in values.lookupIDs {
             let ref = try refs.artistRef(id, in: db)
-            CatalogStatement.bind([.int(rowid), .int(ref)], to: insertLookup)
+            CatalogStatement.bindInt(rowid, handle: lookupHandle, index: 1)
+            CatalogStatement.bindInt(ref, handle: lookupHandle, index: 2)
             try CatalogStatement.execute(insertLookup, in: db)
             if tracksDirty, db.changesCount > 0 {
                 dirty.lookupDeltas[GroupingStatKey(artistRef: ref, sourceKey: sourceKey, kind: kind), default: 0] += 1
             }
         }
         let insertGenre = try db.cachedStatement(sql: "INSERT INTO songGenre (songRowid, ordinal, genreRef) VALUES (?, ?, ?)")
+        let genreHandle = insertGenre.sqliteStatement
         for (ordinal, genre) in values.genres.enumerated() {
             let ref = try refs.genreRef(name: genre.name, id: genre.id, in: db)
-            CatalogStatement.bind([.int(rowid), .int(Int64(ordinal)), .int(ref)], to: insertGenre)
+            CatalogStatement.bindInt(rowid, handle: genreHandle, index: 1)
+            CatalogStatement.bindInt(Int64(ordinal), handle: genreHandle, index: 2)
+            CatalogStatement.bindInt(ref, handle: genreHandle, index: 3)
             try CatalogStatement.execute(insertGenre, in: db)
         }
         if let links = values.bookLinks {
             let insertBook = try db.cachedStatement(sql: """
                 INSERT INTO songBook (songRowid, kind, folderLink, albumLink) VALUES (?, ?, ?, ?)
                 """)
-            CatalogStatement.bind(
-                [.int(rowid), .int(Int64(kind)), .optionalText(links.folder.map(LibraryCatalogDerivedFields.columnText)),
-                 .optionalText(links.album.map(LibraryCatalogDerivedFields.columnText))],
-                to: insertBook
-            )
+            let bookHandle = insertBook.sqliteStatement
+            let storedFolder = links.folder.map(LibraryCatalogDerivedFields.columnText)
+            let storedAlbum = links.album.map(LibraryCatalogDerivedFields.columnText)
+            CatalogStatement.bindInt(rowid, handle: bookHandle, index: 1)
+            CatalogStatement.bindInt(Int64(kind), handle: bookHandle, index: 2)
+            CatalogStatement.bindOptionalText(storedFolder, handle: bookHandle, index: 3)
+            CatalogStatement.bindOptionalText(storedAlbum, handle: bookHandle, index: 4)
             try CatalogStatement.execute(insertBook, in: db)
             if tracksDirty {
-                if let link = links.folder { dirty.bookFolderLinks.insert("\(kind)\u{1}\(LibraryCatalogDerivedFields.columnText(link))") }
-                if let link = links.album { dirty.bookAlbumLinks.insert("\(kind)\u{1}\(LibraryCatalogDerivedFields.columnText(link))") }
+                if let storedFolder { dirty.bookFolderLinks.insert("\(kind)\u{1}\(storedFolder)") }
+                if let storedAlbum { dirty.bookAlbumLinks.insert("\(kind)\u{1}\(storedAlbum)") }
                 if links.folder == nil, links.album == nil { dirty.orphanBookRows.insert(rowid) }
             }
         }
@@ -742,15 +785,20 @@ struct GroupingMaintenance {
     /// 整库重建书时每批取的种子行数。
     static let bookRebuildSeedBatch = 2_000
 
-    mutating func rebuildBooks() throws {
+    mutating func rebuildBooks(isCancelled: () -> Bool = { false }) throws {
         defer {
             dirty.bookFolderLinks.removeAll()
             dirty.bookAlbumLinks.removeAll()
             dirty.orphanBookRows.removeAll()
+            dirty.candidateEmptyBooks.removeAll()
             dirty.allBooks = false
         }
         if dirty.allBooks {
-            try db.execute(sql: "UPDATE songBook SET bookID = NULL, displayTitle = NULL; DELETE FROM book;")
+            try db.execute(sql: """
+                UPDATE songBook SET bookID = NULL, displayTitle = NULL
+                WHERE bookID IS NOT NULL OR displayTitle IS NOT NULL;
+                DELETE FROM book;
+                """)
             // 按行号一批批取种子,每批只放它牵连到的连通块:要解码的歌与书的大小同阶,与曲库大小
             // 无关(50 万首一次全解码多占三百来 MiB)。书的归属只取决于所在的连通块(增量维护靠的也是
             // 这一点,差分测试逐步对照),分批放与一次全放结果一样。
@@ -758,6 +806,7 @@ struct GroupingMaintenance {
                 var placed = Set<Int64>()
                 var after: Int64 = 0
                 while true {
+                    if isCancelled() { throw LibraryCatalogError.cancelled }
                     let rows = try Row.fetchAll(db, sql: """
                         SELECT songRowid, folderLink, albumLink FROM songBook
                         WHERE kind = ? AND songRowid > ? ORDER BY songRowid LIMIT ?
@@ -776,7 +825,7 @@ struct GroupingMaintenance {
                     }
                     guard !members.isEmpty else { continue }
                     try expandBookClosure(kind: kind, folderSeeds: folders, albumSeeds: albums, into: &members)
-                    try placeBooks(kind: kind, members: members)
+                    try placeBooks(kind: kind, members: members, clearingExisting: false)
                     placed.formUnion(members)
                 }
             }
@@ -805,11 +854,17 @@ struct GroupingMaintenance {
             var members = orphans[kind] ?? []
             try expandBookClosure(kind: kind, folderSeeds: folderSeeds[kind] ?? [], albumSeeds: albumSeeds[kind] ?? [],
                                   into: &members)
-            if !members.isEmpty { try placeBooks(kind: kind, members: members) }
+            if !members.isEmpty { try placeBooks(kind: kind, members: members, clearingExisting: true) }
         }
-        try db.execute(sql: """
-            DELETE FROM book WHERE NOT EXISTS (SELECT 1 FROM songBook b WHERE b.bookID = book.id AND b.kind = book.kind)
-            """)
+        if !dirty.candidateEmptyBooks.isEmpty {
+            let prune = try db.cachedStatement(sql: """
+                DELETE FROM book WHERE id = ? AND kind = ?
+                AND NOT EXISTS (SELECT 1 FROM songBook b WHERE b.bookID = ? AND b.bookID IS NOT NULL AND b.kind = ?)
+                """)
+            for candidate in dirty.candidateEmptyBooks {
+                try prune.execute(arguments: [candidate.id, candidate.kind, candidate.id, candidate.kind])
+            }
+        }
     }
 
     /// 从种子连接键出发,把与它们相连的整个连通块(同一本书可能牵连到的行)收进 `members`。
@@ -849,17 +904,26 @@ struct GroupingMaintenance {
     }
 
     /// 对一组同类别条目(闭包)重跑归书:可见的按库内顺序交给参照实现,停用源里的清空。
-    private mutating func placeBooks(kind: Int, members: Set<Int64>) throws {
+    private mutating func placeBooks(kind: Int, members: Set<Int64>, clearingExisting: Bool) throws {
         var decoded: [(rowid: Int64, song: Song)] = []
         for chunk in LibraryCatalog.chunks(of: members.sorted()) {
-            try db.execute(sql: """
-                UPDATE songBook SET bookID = NULL, displayTitle = NULL
-                WHERE songRowid IN (\(LibraryCatalog.placeholders(chunk.count)))
-                """, arguments: StatementArguments(Array(chunk)))
+            let chunkArgs = StatementArguments(Array(chunk))
+            let placeholders = LibraryCatalog.placeholders(chunk.count)
+            if clearingExisting {
+                for bookID in try String.fetchAll(db, sql: """
+                    SELECT DISTINCT bookID FROM songBook
+                    WHERE songRowid IN (\(placeholders)) AND bookID IS NOT NULL
+                    """, arguments: chunkArgs) {
+                    dirty.candidateEmptyBooks.insert(GroupingBookKey(id: bookID, kind: kind))
+                }
+                try db.execute(sql: """
+                    UPDATE songBook SET bookID = NULL, displayTitle = NULL WHERE songRowid IN (\(placeholders))
+                    """, arguments: chunkArgs)
+            }
             let rows = try Row.fetchCursor(db, sql: """
                 SELECT \(LibraryCatalogSongCodec.selectColumns) \(LibraryCatalogSongCodec.selectFrom)
-                WHERE song.rowid IN (\(LibraryCatalog.placeholders(chunk.count))) AND source.enabled = 1
-                """, arguments: StatementArguments(Array(chunk)))
+                WHERE song.rowid IN (\(placeholders)) AND source.enabled = 1
+                """, arguments: chunkArgs)
             while let row = try rows.next() {
                 decoded.append((row[LibraryCatalogSongCodec.Column.rowid], try LibraryCatalogSongCodec.decode(row)))
             }
@@ -878,6 +942,9 @@ struct GroupingMaintenance {
         let insertBook = try db.cachedStatement(sql: "INSERT OR REPLACE INTO book (id, kind, title) VALUES (?, ?, ?)")
         for bookID in Set(placement.bookIDs.values) {
             try insertBook.execute(arguments: [bookID, kind, placement.groupTitles[bookID]])
+            if clearingExisting {
+                dirty.candidateEmptyBooks.remove(GroupingBookKey(id: bookID, kind: kind))
+            }
         }
     }
 }

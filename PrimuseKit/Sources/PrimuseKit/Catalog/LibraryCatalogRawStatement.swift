@@ -63,7 +63,42 @@ enum CatalogStatement {
         bind(CollectionOfOne(value), to: statement, startingAt: index)
     }
 
-    private static func bindText(_ text: String, handle: OpaquePointer?, index: Int32) {
+    static func bindInt(_ value: Int64, handle: OpaquePointer?, index: Int32) {
+        sqlite3_bind_int64(handle, index, value)
+    }
+
+    static func bindOptionalInt(_ value: Int?, handle: OpaquePointer?, index: Int32) {
+        if let value { sqlite3_bind_int64(handle, index, Int64(value)) } else { sqlite3_bind_null(handle, index) }
+    }
+
+    static func bindOptionalInt64(_ value: Int64?, handle: OpaquePointer?, index: Int32) {
+        if let value { sqlite3_bind_int64(handle, index, value) } else { sqlite3_bind_null(handle, index) }
+    }
+
+    static func bindReal(_ value: Double, handle: OpaquePointer?, index: Int32) {
+        sqlite3_bind_double(handle, index, value)
+    }
+
+    static func bindOptionalReal(_ value: Double?, handle: OpaquePointer?, index: Int32) {
+        if let value { sqlite3_bind_double(handle, index, value) } else { sqlite3_bind_null(handle, index) }
+    }
+
+    static func bindOptionalText(_ value: String?, handle: OpaquePointer?, index: Int32) {
+        if let value { bindText(value, handle: handle, index: index) } else { sqlite3_bind_null(handle, index) }
+    }
+
+    static func bindBlob(_ data: Data?, handle: OpaquePointer?, index: Int32) {
+        guard let data else { sqlite3_bind_null(handle, index); return }
+        if data.isEmpty {
+            sqlite3_bind_zeroblob(handle, index, 0)
+        } else {
+            data.withUnsafeBytes { buffer in
+                _ = sqlite3_bind_blob(handle, index, buffer.baseAddress, Int32(buffer.count), transient)
+            }
+        }
+    }
+
+    static func bindText(_ text: String, handle: OpaquePointer?, index: Int32) {
         var text = text
         text.withUTF8 { buffer in
             if buffer.isEmpty {
