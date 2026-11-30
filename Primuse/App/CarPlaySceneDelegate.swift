@@ -2195,6 +2195,7 @@ extension CarPlaySceneDelegate {
 
     fileprivate struct NowPlayingButtonSignature: Equatable {
         let topAction: CarPlayTopRightAction
+        let topRightAudioInfoStyle: CarPlayTopRightAudioInfoStyle
         let minimal: Bool
         let actions: [CarPlayNowPlayingAction]
         let songID: String?
@@ -2232,6 +2233,7 @@ extension CarPlaySceneDelegate {
         let hasArtist = song?.artistID.map { library.visibleArtist(id: $0) != nil } ?? false
         return NowPlayingButtonSignature(
             topAction: layout.topRightAction,
+            topRightAudioInfoStyle: layout.topRightAudioInfoStyle,
             minimal: layout.minimalNowPlaying,
             actions: actions,
             songID: song?.id,
@@ -2267,7 +2269,7 @@ extension CarPlaySceneDelegate {
         let template = CPNowPlayingTemplate.shared
         let topAction = signature.topAction
         let quality = player.currentSong.map { CarPlayAudioQualityText(song: $0, transcodePlan: player.activeTranscodePlan) }
-        let title = topAction == .audioInfo ? quality?.summary : nil
+        let title = topAction == .audioInfo ? quality?.topRightTitle(style: signature.topRightAudioInfoStyle) : nil
         template.upNextTitle = title.flatMap { $0.isEmpty ? nil : $0 }
             ?? (topAction == .queue ? "" : NSLocalizedString(topAction.titleKey, comment: ""))
         template.isUpNextButtonEnabled = !player.isLiveRadio && topAction != .hidden
@@ -2351,7 +2353,7 @@ extension CarPlaySceneDelegate {
         let image: UIImage
         if action.isAudioInfo, let song = player.currentSong {
             let quality = CarPlayAudioQualityText(song: song, transcodePlan: player.activeTranscodePlan)
-            image = (action == .audioQuality ? quality.badgeSymbol : nil).map(Self.symbolImage)
+            image = quality.symbol(for: action).map(Self.symbolImage)
                 ?? Self.audioQualityButtonImage(quality.lines(for: action), scale: artworkScale)
         } else if action == .playbackRate {
             image = Self.playbackRateButtonImage(player.currentSpokenWordRate, scale: artworkScale)
@@ -2435,7 +2437,7 @@ extension CarPlaySceneDelegate {
         case .shuffle: toggleShuffle()
         case .repeatMode: cycleRepeat()
         case .like: toggleLiked()
-        case .audioQuality, .audioFormat, .audioBitRate, .audioResolution: showAudioQuality()
+        case .audioQuality, .audioBadge, .audioFormat, .audioBitRate, .audioResolution: showAudioQuality()
         case .queue: pushQueueTemplate()
         case .album: nowPlayingTemplateAlbumArtistButtonTapped(.shared)
         case .artist: showCurrentSongArtists()

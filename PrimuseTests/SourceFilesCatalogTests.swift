@@ -121,4 +121,41 @@ final class SourceFilesCatalogTests: LibraryReadyCatalogFixture {
         try await assertFromTheCatalog(unloaded.library, expected, "unloaded launch")
         assertNoLoadAndNoArrayRead(unloaded.library, since: stats, "unloaded launch")
     }
+
+    func testSourceFilesModelRefreshesWhenCatalogUpdatesAfterModelLoads() async throws {
+        let prefix = "source-files-subscan"
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.catalogFixture(prefix: prefix))
+        await assertShadowMatches(library, "fixture")
+        _ = try await releaseForReal(library)
+
+        let model = SourceFilesModel(sourceID: Self.sourceA)
+        model.refresh(library: library, countsFolders: true)
+        let pendingPath = "/Music/Ada/Blue Room/5.flac"
+        _ = model.listed(
+            SourceFileBrowserPolicy.listing(of: [
+                SourceFileBrowserPolicy.Entry(name: "5.flac", path: pendingPath, isDirectory: false, size: 1, modifiedDate: nil)
+            ]),
+            at: "/Music/Ada/Blue Room",
+            library: library
+        )
+        try await waitUntil("initial catalog listing loaded") { model.isLoaded && model.countsAnswered }
+        XCTAssertEqual(model.songs(atPath: pendingPath), [])
+        XCTAssertEqual(model.folderCount("/Music/Ada/Blue Room"), 4)
+
+        // Simulate a folder scan adding songs to the catalog while the user
+        // stays inside a subfolder (where the root page's onChange does not fire).
+        let added = Song(
+            id: "\(prefix)-added-5", title: "Track 5", albumTitle: "Blue Room",
+            artistName: "Ada", duration: 180, fileFormat: .flac,
+            filePath: pendingPath, sourceID: Self.sourceA, fileSize: 1024
+        )
+        library.addSongs([added], affectedSourceIDs: [Self.sourceA], notifyRemovals: false, pruneMissingSongs: false)
+        await assertShadowMatches(library, "after-merge")
+
+        try await waitUntil("model refreshes catalog listing and reflects added song") {
+            model.readsTheCatalog
+                && model.songs(atPath: pendingPath).map(\.id) == [added.id]
+                && model.folderCount("/Music/Ada/Blue Room") == 5
+        }
+    }
 }

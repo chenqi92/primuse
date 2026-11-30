@@ -281,6 +281,14 @@ struct CarPlaySettingsView: View {
                             }
                         }
                         .accessibilityIdentifier("carplay.topAction")
+                        if model.configuration.topRightAction == .audioInfo {
+                            Picker("carplay_top_audioInfo_style", selection: configurationBinding(\.topRightAudioInfoStyle)) {
+                                ForEach(CarPlayTopRightAudioInfoStyle.allCases) { style in
+                                    Text(LocalizedStringKey(style.titleKey)).tag(style)
+                                }
+                            }
+                            .accessibilityIdentifier("carplay.topAudioInfoStyle")
+                        }
                         Picker("carplay_player_style", selection: configurationBinding(\.minimalNowPlaying)) {
                             Text("carplay_player_standard").tag(false)
                             Text("carplay_preset_focus").tag(true)

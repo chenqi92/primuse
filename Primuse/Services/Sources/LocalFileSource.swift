@@ -1283,8 +1283,8 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     /// as virtual tracks and never duplicated as one whole-file library row.
     private func loadCueTracks(from cueURLs: [URL]) async throws -> [String: [CueTrackDescriptor]] {
         var result: [String: [CueTrackDescriptor]] = [:]
-
         var externalSheets: [URL: [ISOAlbumMetadataPolicy.Sidecar]] = [:]
+        var siblingNamesByDir: [URL: [String]] = [:]
         let ordered = cueURLs.sorted { $0.pathExtension.lowercased() < $1.pathExtension.lowercased() }
         for cueURL in ordered {
             try Task.checkCancellation()
@@ -1307,44 +1307,38 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                     .append(.init(name: cueURL.lastPathComponent, sheet: parsed))
             }
 
+            let dirURL = cueURL.deletingLastPathComponent()
             for cueFile in cue.filesForScanning(sheetFileName: cueURL.lastPathComponent) {
-                let referencedPath = cueFile.name.replacingOccurrences(of: "\\", with: "/")
-                let candidate = cueURL.deletingLastPathComponent()
-                    .appendingPathComponent(referencedPath)
-                    .standardizedFileURL
-                guard isAccessibleReference(candidate, relativeTo: cueURL),
-                      FileManager.default.fileExists(atPath: candidate.path) else {
-                    plog("⚠️ CUE: '\(cueURL.lastPathComponent)' references missing file '\(cueFile.name)'")
-                    continue
+                var candidate = dirURL.appendingPathComponent(cueFile.name.replacingOccurrences(of: "\\", with: "/")).standardizedFileURL
+                if !isAccessibleReference(candidate, relativeTo: cueURL) || !FileManager.default.fileExists(atPath: candidate.path) {
+                    let siblingNames = siblingNamesByDir[dirURL] ?? {
+                        let urls = (try? FileManager.default.contentsOfDirectory(
+                            at: dirURL, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]
+                        )) ?? []
+                        let names = urls.compactMap { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true ? $0.lastPathComponent : nil }
+                        siblingNamesByDir[dirURL] = names; return names
+                    }()
+                    guard let match = cue.resolveAudioFileName(for: cueFile, sheetFileName: cueURL.lastPathComponent, siblingFileNames: siblingNames) else {
+                        plog("⚠️ CUE: '\(cueURL.lastPathComponent)' references missing file '\(cueFile.name)'"); continue
+                    }
+                    candidate = dirURL.appendingPathComponent(match.fileName).standardizedFileURL
+                    guard isAccessibleReference(candidate, relativeTo: cueURL), FileManager.default.fileExists(atPath: candidate.path) else { continue }
+                    if match.usedFallback { plog("💿 CUE: '\(cueURL.lastPathComponent)' matched '\(match.fileName)' (declared '\(cueFile.name)')") }
                 }
                 let ext = candidate.pathExtension.lowercased()
                 guard var format = AudioFormat.from(fileExtension: ext) else { continue }
-                let isDTSWAV = ext == "wav"
-                    ? (try? await ffmpegDecoder.canDecodeAsync(url: candidate)) ?? false
-                    : false
-                if ext == "dts" || isDTSWAV {
-                    format = .dts
-                }
+                let isDTSWAV = ext == "wav" ? (try? await ffmpegDecoder.canDecodeAsync(url: candidate)) ?? false : false
+                if ext == "dts" || isDTSWAV { format = .dts }
                 let audioPath = relativePath(for: candidate)
-                let cueRevision = Self.localRevision(
-                    size: Int64(values.fileSize ?? 0),
-                    modifiedDate: values.contentModificationDate
-                )
+                let cueRevision = Self.localRevision(size: Int64(values.fileSize ?? 0), modifiedDate: values.contentModificationDate)
                 for track in cueFile.tracks where track.type == "AUDIO" && track.startTime != nil {
                     let identity = CueTrackIdentity(sheet: cue, track: track)
-                    result[audioPath, default: []].append(
-                        CueTrackDescriptor(
-                            cuePath: relativePath(for: cueURL),
-                            cueName: cueURL.lastPathComponent,
-                            cueRevision: cueRevision,
-                            albumTitle: identity.albumTitle,
-                            albumPerformer: identity.albumArtist,
-                            genre: identity.genre,
-                            year: identity.year,
-                            format: track.isoAudioTrack?.format ?? format,
-                            track: track
-                        )
-                    )
+                    result[audioPath, default: []].append(CueTrackDescriptor(
+                        cuePath: relativePath(for: cueURL), cueName: cueURL.lastPathComponent, cueRevision: cueRevision,
+                        albumTitle: identity.albumTitle, albumPerformer: identity.albumArtist,
+                        genre: identity.genre, year: identity.year,
+                        format: track.isoAudioTrack?.format ?? format, track: track
+                    ))
                 }
             }
         }

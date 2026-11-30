@@ -1056,29 +1056,10 @@ extension U115Source {
     func lyricsSidecarTarget(for song: Song, request: LyricsDocumentRequest) async throws -> LyricsSidecarTarget {
         let (audio, parent, siblings) = try await fileContext(song.filePath)
         let base = (audio.name as NSString).deletingPathExtension
-        func address(_ name: String) -> String { song.filePath + "/" + audio.name + "/" + name }
-        if song.isCueTrack {
-            guard let cue = try await LyricsSidecarTargetPolicy.cueTrackTarget(
-                for: song, songBase: base, audioFileName: audio.name, containerPath: parent, items: siblings, using: self
-            ) else { throw EmbeddedMetadataWritebackSourceError.conflict }
-            // With opaque IDs even an album-wide lyric file looks like a per-track
-            // reference. A shared document must never become the track's write target.
-            if cue.separateWritePath == nil, cue.exists,
-               (cue.fileName as NSString).deletingPathExtension.caseInsensitiveCompare(base) == .orderedSame {
-                throw EmbeddedMetadataWritebackSourceError.conflict
-            }
-            return LyricsSidecarTarget(targetPath: address(cue.fileName), fileName: cue.fileName, containerPath: parent,
-                exists: cue.exists, existingPath: cue.existingPath, existingSize: cue.existingSize, songBaseName: cue.songBaseName,
-                translationPath: cue.translationPath, translationFileName: cue.translationFileName, translationSize: cue.translationSize,
-                separateWritePath: cue.separateWriteFileName.map(address), separateWriteFileName: cue.separateWriteFileName)
-        }
-        let existing = try LyricsSidecarTargetPolicy.uniqueExistingItem(baseName: base, in: siblings, request: request)
-        let companion = LyricsSidecarTargetPolicy.translationTrackItem(forPrimary: existing, baseName: base, in: siblings)
-        let name = existing?.name ?? base + ".lrc"
-        return LyricsSidecarTarget(targetPath: address(name), fileName: name, containerPath: parent,
-            exists: existing != nil, existingPath: existing?.path, existingSize: existing?.size, songBaseName: base,
-            translationPath: companion?.path, translationFileName: companion?.name, translationSize: companion?.size,
-            documents: LyricsSidecarTargetPolicy.documents(baseName: base, in: siblings))
+        return try await LyricsSidecarTargetPolicy.resolveListing(
+            for: song, songBase: base, containerPath: parent, items: siblings,
+            using: self, request: request, address: { song.filePath + "/" + audio.name + "/" + $0 }
+        )
     }
 
     private func sidecar(in siblings: [RemoteFileItem], named name: String) throws -> RemoteFileItem? {

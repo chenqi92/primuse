@@ -4298,6 +4298,7 @@
 "player_audio_info_mac_hint" = "Формат, бітрейт і частота дискретизації над назвою";
 "now_playing_audio_output_matched" = "Вихід %@ · як у джерела";
 "now_playing_audio_output_resampled" = "Вихід %@ · з передискретизацією";
+"now_playing_audio_output_device_managed" = "Вихід %@ · задано пристроєм виведення";
 "now_playing_audio_output_plain" = "Вихід %@";
 "now_playing_audio_transcoded" = "Перекодовано сервером";
 "now_playing_audio_original_file" = "Оригінал %@";
@@ -4433,6 +4434,9 @@
 "carplay_top_audioInfo" = "Інформація про аудіо";
 "carplay_top_hidden" = "Приховано";
 "carplay_audio_summary" = "Зведення параметрів";
+"carplay_top_audioInfo_style" = "Відображення аудіо";
+"carplay_audio_badge" = "Позначка якості";
+"carplay_audio_badge_and_specs" = "Якість і параметри";
 "carplay_song_actions" = "Дії з композицією";
 "carplay_radio_and_recommendations" = "Радіо та рекомендації";
 "carplay_suggest_less" = "Рекомендувати рідше";

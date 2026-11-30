@@ -11957,6 +11957,7 @@ struct NowPlayingView: View {
                 // 「播放页按钮」里关掉了状态行的来源时,手机横屏这枚来源标签也不挂。
                 showsSourceTag: showsSource && musicControlLayout.showsStatusItem(.source),
                 outputSampleRate: player.audioEngine.observedOutputSampleRate,
+                outputRateIsSystemManaged: player.audioEngine.observedOutputRateIsSystemManaged,
                 allowsOutputDetail: !player.isAppleMusicMode,
                 transcodePlan: player.activeTranscodePlan,
                 replayGain: player.replayGainPlaybackInfo,
@@ -13192,7 +13193,7 @@ struct NowPlayingView: View {
 
         // Tier 2: Check local audio cache for a lyrics sidecar (filesystem only, zero network)
         if !readsPinnedDocument,
-           LyricsLoader.usesAudioCacheSidecar(for: song),
+           !song.isCueTrack,
            let cachedAudioURL = sourceManager.cachedURL(for: song),
            let lrcURL = SidecarMetadataLoader.findLyrics(for: cachedAudioURL),
            let parsed = SidecarMetadataLoader.loadLyrics(at: lrcURL), !parsed.isEmpty,
@@ -13466,11 +13467,9 @@ struct NowPlayingView: View {
 
                 let songDir = (song.filePath as NSString).deletingLastPathComponent
                 let baseName = ((song.filePath as NSString).lastPathComponent as NSString).deletingPathExtension
-                // ID 寻址网盘的歌上记的是歌词文件 id, 下面的路径推断只推得出 `<歌>.lrc`:
-                // 旁边只有 .ttml 等别的格式就读空。这类源照歌词来源页的规则列目录找「使用中」
-                // 那份, 按实际大小读, 播放和来源页读的是同一份文件(#208)。
+                // CUE 分轨和 ID 寻址的源都要从目录定位实际歌词文件。
                 let listedFile: LyricsLoader.AuthoritativeLyricsFile?
-                if needsListedLyricsName, connector is any LyricsSidecarTargetResolving {
+                if song.isCueTrack || (needsListedLyricsName && connector is any LyricsSidecarTargetResolving) {
                     guard let file = try await LyricsLoader.authoritativeLyricsFile(
                         for: song,
                         connector: connector
@@ -13635,7 +13634,9 @@ struct NowPlayingView: View {
                     await LyricsSidecarMissLedger.shared.recordMiss(missKey)
                 }
                 guard isCurrentLyricsLoad(loadRevision, songID: songID) else { return }
-                if isRefresh {
+                if !isRefresh, let offline = await LyricsLoader.offlineCueAlbumLyrics(for: song, sourceManager: capturedSourceManager) {
+                    setLyricsIfCurrent(offline, for: song, loadRevision: loadRevision)
+                } else if isRefresh {
                     // refresh 失败不影响 user, 已经显示了 cache
                     plog(String(format: "📜 lyrics refresh '%@' FAILED in %.0fms (cache still shown): %@", songTitle, Date().timeIntervalSince(tier3Start) * 1000, error.localizedDescription))
                 } else {
@@ -22367,15 +22368,19 @@ struct CastDevicePickerSheet: View {
         if text.contains("nas") || text.contains("synology") || text.contains("群晖") { return "externaldrive.fill" }
         return "desktopcomputer"
     }
+    #endif
 
     private func rendererSubtitle(for dev: RemoteRenderer) -> String {
+        let base: String
         if let model = dev.modelName, let maker = dev.manufacturer {
-            return "\(maker) · \(model)"
+            base = "\(maker) · \(model)"
+        } else if let model = dev.modelName {
+            base = model
+        } else {
+            base = dev.host
         }
-        if let model = dev.modelName { return model }
-        return dev.host
+        return dev.supportsNativeDSD ? "\(base) · DSD" : base
     }
-    #endif
 
     private var iosBody: some View {
         NavigationStack {
@@ -22434,16 +22439,10 @@ struct CastDevicePickerSheet: View {
                                         Text(dev.friendlyName)
                                             .font(.body)
                                             .lineLimit(1)
-                                        if let model = dev.modelName {
-                                            Text(dev.manufacturer.map { "\($0) · \(model)" } ?? model)
-                                                .font(.caption2)
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(1)
-                                        } else {
-                                            Text(dev.host)
-                                                .font(.caption2)
-                                                .foregroundStyle(.secondary)
-                                        }
+                                        Text(rendererSubtitle(for: dev))
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
                                     }
                                     Spacer()
                                     if player.castingRenderer?.udn == dev.udn {

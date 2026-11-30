@@ -987,7 +987,7 @@ extension KaraokeSeparationService {
     }
 }
 
-private final class KaraokeModelAudioReader: @unchecked Sendable {
+final class KaraokeModelAudioReader: @unchecked Sendable {
     let stereoFormat: AVAudioFormat
     var failure: Error?
     private let file: AVAudioFile
@@ -996,16 +996,13 @@ private final class KaraokeModelAudioReader: @unchecked Sendable {
     private var remaining: AVAudioFramePosition
 
     init(file: AVAudioFile, remaining: AVAudioFramePosition) throws {
-        self.file = file
-        self.remaining = remaining
+        self.file = file; self.remaining = remaining
         guard let format = AVAudioFormat(standardFormatWithSampleRate: file.processingFormat.sampleRate, channels: 2),
               let input = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 8192),
               let stereo = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8192) else {
             throw KaraokeSeparationError.unreadableAudio
         }
-        stereoFormat = format
-        self.input = input
-        self.stereo = stereo
+        stereoFormat = format; self.input = input; self.stereo = stereo
     }
 
     func read(frames requested: AVAudioFrameCount) throws -> AVAudioPCMBuffer? {
@@ -1013,9 +1010,12 @@ private final class KaraokeModelAudioReader: @unchecked Sendable {
         guard remaining > 0 else { return nil }
         let count = AVAudioFrameCount(min(remaining, AVAudioFramePosition(min(8192, requested))))
         guard count > 0 else { throw KaraokeSeparationError.unreadableAudio }
-        try file.read(into: input, frameCount: count)
-        guard input.frameLength > 0, let channels = input.floatChannelData,
-              let output = stereo.floatChannelData else { throw KaraokeSeparationError.unreadableAudio }
+        do { try file.read(into: input, frameCount: count) }
+        catch let error as NSError where error.domain == NSOSStatusErrorDomain && error.code == Int(kAudioFileEndOfFileError) {
+            remaining = 0; return nil
+        }
+        guard input.frameLength > 0 else { remaining = 0; return nil }
+        guard let channels = input.floatChannelData, let output = stereo.floatChannelData else { throw KaraokeSeparationError.unreadableAudio }
         remaining -= AVAudioFramePosition(input.frameLength)
         stereo.frameLength = input.frameLength
         let right = input.format.channelCount >= 2 ? channels[1] : channels[0]

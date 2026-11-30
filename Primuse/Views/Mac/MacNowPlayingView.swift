@@ -1909,46 +1909,41 @@ struct MacNowPlayingView: View {
         .accessibilityIdentifier("nowPlaying.audioInfo")
         .accessibilityHint(Text("now_playing_audio_info_hint"))
         .popover(isPresented: $showsAudioDetails) {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
                 Text(nowPlayingInfoLine).font(.subheadline).foregroundStyle(.secondary)
+                if let original = nowPlayingOriginalFileLine {
+                    Text(verbatim: original).font(.caption).foregroundStyle(.tertiary)
+                }
                 Divider()
                 ReplayGainInfoView(info: player.replayGainPlaybackInfo, song: player.currentSong)
             }
-            .padding(18)
-            .frame(width: 320)
+            .padding(18).frame(width: 320)
         }
+    }
+
+    private var nowPlayingOriginalFileLine: String? {
+        guard let song = player.currentSong,
+              NowPlayingAudioInfoTextPolicy.transcodedStream(plan: player.activeTranscodePlan, sourceSampleRate: song.sampleRate) != nil else { return nil }
+        let parts = NowPlayingAudioInfoTextPolicy.specParts(
+            formatName: song.codecFormat.displayName, sampleRate: song.sampleRate,
+            bitDepth: song.qualityBitDepth, bitRate: song.bitRate, isDSD: song.audioQuality == .dsd
+        )
+        return parts.isEmpty ? nil : String(format: String(localized: "now_playing_audio_original_file"), parts.joined(separator: " · "))
     }
 
     private var nowPlayingInfoLine: String {
         guard let song = player.currentSong else { return "" }
         var parts = [String(localized: "now_playing")]
-        if player.iCloudDownloadingSongID == song.id {
-            parts.append(player.iCloudDownloadStatusText(for: song.id))
+        if player.iCloudDownloadingSongID == song.id { return (parts + [player.iCloudDownloadStatusText(for: song.id)]).joined(separator: " · ") }
+        guard PlayerAppearancePreferences.audioInfoMode(rawValue: audioInfoModeRawValue).showsSummary(for: song.audioQuality) else {
             return parts.joined(separator: " · ")
         }
-        // 规格跟 iPhone 用同一个「播放页显示音频信息」档位。
-        guard PlayerAppearancePreferences.audioInfoMode(rawValue: audioInfoModeRawValue)
-            .showsSummary(for: song.audioQuality) else {
-            return parts.joined(separator: " · ")
-        }
-        parts.append(song.codecFormat.displayName)
-        if let bitRate = song.formattedBitRate {
-            parts.append(bitRate)
-        }
-        // 输出设备被设成别的采样率(重采样)时写成「44.1 → 48 kHz」。
-        if let sampleRate = OutputSampleRateTextPolicy.text(
-            sourceSampleRate: song.sampleRate,
-            outputSampleRate: player.audioEngine.observedOutputSampleRate
-        ) {
-            parts.append(sampleRate)
-        }
-        if let bitDepth = song.formattedBitDepth {
-            parts.append(bitDepth)
-        }
-        // 设置里开了独占输出：拿到了写「独占」，没拿到写「未能独占」。
-        if let exclusive = player.audioEngine.exclusiveOutputStatus.nowPlayingLabel {
-            parts.append(exclusive)
-        }
+        parts.append(contentsOf: NowPlayingAudioInfoTextPolicy.macSpecParts(
+            formatName: song.codecFormat.displayName, formattedBitRate: song.formattedBitRate,
+            sourceSampleRate: song.sampleRate, formattedBitDepth: song.formattedBitDepth,
+            outputSampleRate: player.audioEngine.observedOutputSampleRate, transcodePlan: player.activeTranscodePlan
+        ))
+        if let exclusive = player.audioEngine.exclusiveOutputStatus.nowPlayingLabel { parts.append(exclusive) }
         return parts.joined(separator: " · ")
     }
 

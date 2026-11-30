@@ -649,3 +649,142 @@ extension CodingUserInfoKey {
     /// 断点 JSON 里只留清单。不放时整份内联编码(与以前的格式相同)。
     public static let scanResumeSegmentStore = CodingUserInfoKey(rawValue: "PrimuseKit.ScanResumeSegmentStore")!
 }
+
+public extension SourceSyncSubtreePolicy {
+    /// 单目录重扫只列目标目录及其子目录，不会重列目标目录的父级。
+    /// 这里补齐目标目录到扫描根之间缺失的目录项并修补空显示名，避免新目录或历史缺名目录在资料库目录树中脱链。
+    static func ensuringFolderAncestors(
+        in index: SourceSyncIndex,
+        roots: Set<String>,
+        selectedRoots: [String],
+        candidates: [String],
+        sourceType: MusicSourceType,
+        seenEpoch: Int64,
+        displayName: (String) -> String?
+    ) -> SourceSyncIndex {
+        if sourceType.usesOpaqueDirectoryIdentifiers {
+            return ensuringOpaqueAncestors(
+                in: index,
+                roots: roots,
+                selectedRoots: selectedRoots,
+                candidates: candidates,
+                seenEpoch: seenEpoch,
+                displayName: displayName
+            )
+        }
+        return ensuringHierarchicalAncestors(
+            in: index,
+            roots: roots,
+            selectedRoots: selectedRoots,
+            seenEpoch: seenEpoch
+        )
+    }
+
+    private static func ensuringHierarchicalAncestors(
+        in index: SourceSyncIndex,
+        roots: Set<String>,
+        selectedRoots: [String],
+        seenEpoch: Int64
+    ) -> SourceSyncIndex {
+        var result = restoringPathAncestors(in: index, selectedRoots: selectedRoots)
+        var known = Set(result.values.filter(\.isDirectory).map(\.path))
+        let normalizedRoots = Set(selectedRoots.map(normalizedHierarchicalPath))
+
+        for (key, entry) in result where entry.isDirectory && entry.path.hasPrefix("/") && entry.path != "/" {
+            let trimmed = entry.displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard trimmed.isEmpty else { continue }
+            var repaired = entry
+            repaired.displayName = (entry.path as NSString).lastPathComponent
+            result[key] = repaired
+        }
+
+        for root in roots where root.hasPrefix("/") {
+            var path = normalizedHierarchicalPath(root)
+            while path != "/", !path.isEmpty,
+                  !normalizedRoots.contains(path),
+                  scopedPathRoots(path, selectedRoots: selectedRoots) == [path],
+                  known.insert(path).inserted {
+                let parent = (path as NSString).deletingLastPathComponent
+                var key = BaiduSnapshotIdentity.legacyPathKey(path)
+                if result[key] != nil { key += "#directory:\(path)" }
+                result[key] = SourceSyncIndexedItem(
+                    stableKey: key,
+                    path: path,
+                    displayName: (path as NSString).lastPathComponent,
+                    parentPath: parent.isEmpty ? "/" : parent,
+                    isDirectory: true,
+                    songIDs: [],
+                    size: 0,
+                    modifiedDate: nil,
+                    revision: nil,
+                    seenEpoch: seenEpoch
+                )
+                path = parent
+            }
+        }
+        return result
+    }
+
+    private static func ensuringOpaqueAncestors(
+        in index: SourceSyncIndex,
+        roots: Set<String>,
+        selectedRoots: [String],
+        candidates: [String],
+        seenEpoch: Int64,
+        displayName: (String) -> String?
+    ) -> SourceSyncIndex {
+        guard candidates.count >= 2 else { return index }
+        let selectedSet = Set(selectedRoots)
+        guard let startIndex = candidates.firstIndex(where: { roots.contains($0) }) else { return index }
+
+        var result = index
+        var directoryKeysByPath: [String: String] = [:]
+        for (key, entry) in result where entry.isDirectory {
+            directoryKeysByPath[entry.path] = directoryKeysByPath[entry.path] ?? key
+        }
+
+        for position in startIndex..<(candidates.count - 1) {
+            let child = candidates[position]
+            let parent = candidates[position + 1]
+            if selectedSet.contains(child) || SourceDirectorySelectionPolicy.isRootPath(child) {
+                break
+            }
+            if parent.isEmpty || (SourceDirectorySelectionPolicy.isRootPath(parent) && !selectedSet.contains(parent)) {
+                break
+            }
+            let resolvedName = displayName(child)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let nonEmptyName = resolvedName?.isEmpty == false ? resolvedName : nil
+            if let existingKey = directoryKeysByPath[child], var existing = result[existingKey] {
+                let currentName = existing.displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if currentName.isEmpty, let nonEmptyName {
+                    existing.displayName = nonEmptyName
+                    result[existingKey] = existing
+                }
+            } else {
+                var key = child
+                if result[key] != nil { key += "#directory:\(child)" }
+                result[key] = SourceSyncIndexedItem(
+                    stableKey: key,
+                    path: child,
+                    displayName: nonEmptyName,
+                    parentPath: parent,
+                    isDirectory: true,
+                    songIDs: [],
+                    size: 0,
+                    modifiedDate: nil,
+                    revision: nil,
+                    seenEpoch: seenEpoch
+                )
+                directoryKeysByPath[child] = key
+            }
+            if selectedSet.contains(parent) { break }
+        }
+        return result
+    }
+
+    private static func normalizedHierarchicalPath(_ path: String) -> String {
+        var value = Substring(path)
+        while value.count > 1, value.hasSuffix("/") { value = value.dropLast() }
+        return String(value)
+    }
+}

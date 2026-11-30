@@ -3482,6 +3482,7 @@
 "player_audio_info_mac_hint" = "曲名の上に表示するフォーマット、ビットレート、サンプルレート";
 "now_playing_audio_output_matched" = "出力 %@ · ソースと一致";
 "now_playing_audio_output_resampled" = "出力 %@ · リサンプリング";
+"now_playing_audio_output_device_managed" = "出力 %@ · 出力デバイスで固定";
 "now_playing_audio_output_plain" = "出力 %@";
 "now_playing_audio_transcoded" = "サーバーで変換";
 "now_playing_audio_original_file" = "元のファイル %@";
@@ -4528,6 +4529,9 @@
 "carplay_top_audioInfo" = "オーディオ情報";
 "carplay_top_hidden" = "非表示";
 "carplay_audio_summary" = "音声仕様の概要";
+"carplay_top_audioInfo_style" = "オーディオ情報の表示";
+"carplay_audio_badge" = "音質バッジ";
+"carplay_audio_badge_and_specs" = "音質と仕様";
 "carplay_song_actions" = "曲の操作";
 "carplay_radio_and_recommendations" = "ステーションとおすすめ";
 "carplay_suggest_less" = "おすすめを減らす";

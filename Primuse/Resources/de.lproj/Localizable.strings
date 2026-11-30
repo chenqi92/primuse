@@ -3481,6 +3481,7 @@
 "player_audio_info_mac_hint" = "Format, Bitrate und Abtastrate über dem Titel";
 "now_playing_audio_output_matched" = "Ausgabe %@ · wie Quelle";
 "now_playing_audio_output_resampled" = "Ausgabe %@ · neu abgetastet";
+"now_playing_audio_output_device_managed" = "Ausgabe %@ · vom Ausgabegerät festgelegt";
 "now_playing_audio_output_plain" = "Ausgabe %@";
 "now_playing_audio_transcoded" = "Vom Server transkodiert";
 "now_playing_audio_original_file" = "Original %@";
@@ -4527,6 +4528,9 @@
 "carplay_top_audioInfo" = "Audioinformationen";
 "carplay_top_hidden" = "Ausgeblendet";
 "carplay_audio_summary" = "Audioübersicht";
+"carplay_top_audioInfo_style" = "Anzeige der Audioinfos";
+"carplay_audio_badge" = "Qualitätsabzeichen";
+"carplay_audio_badge_and_specs" = "Qualität & Daten";
 "carplay_song_actions" = "Titelaktionen";
 "carplay_radio_and_recommendations" = "Radio und Empfehlungen";
 "carplay_suggest_less" = "Seltener empfehlen";

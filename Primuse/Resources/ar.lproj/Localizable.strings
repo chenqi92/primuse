@@ -2768,6 +2768,7 @@
 "player_audio_info_mac_hint" = "التنسيق ومعدل البت ومعدل العينة فوق عنوان الأغنية";
 "now_playing_audio_output_matched" = "الإخراج %@ · مطابق للمصدر";
 "now_playing_audio_output_resampled" = "الإخراج %@ · مع إعادة أخذ العينات";
+"now_playing_audio_output_device_managed" = "الإخراج %@ · محدد بواسطة جهاز الإخراج";
 "now_playing_audio_output_plain" = "الإخراج %@";
 "now_playing_audio_transcoded" = "تم تحويله بواسطة الخادم";
 "now_playing_audio_original_file" = "الأصل %@";
@@ -4433,6 +4434,9 @@
 "carplay_top_audioInfo" = "معلومات الصوت";
 "carplay_top_hidden" = "مخفي";
 "carplay_audio_summary" = "ملخص المواصفات";
+"carplay_top_audioInfo_style" = "عرض معلومات الصوت";
+"carplay_audio_badge" = "شارة الجودة";
+"carplay_audio_badge_and_specs" = "الجودة والمواصفات";
 "carplay_song_actions" = "خيارات الأغنية";
 "carplay_radio_and_recommendations" = "الراديو والتوصيات";
 "carplay_suggest_less" = "اقتراح هذه الأغنية أقل";
