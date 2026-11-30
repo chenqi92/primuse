@@ -4434,6 +4434,9 @@
 "carplay_top_audioInfo" = "Ses Bilgisi";
 "carplay_top_hidden" = "Gizli";
 "carplay_audio_summary" = "Özellik Özeti";
+"carplay_top_audioInfo_style" = "Ses Bilgisi Görünümü";
+"carplay_audio_badge" = "Kalite Rozeti";
+"carplay_audio_badge_and_specs" = "Kalite ve Özellikler";
 "carplay_song_actions" = "Parça seçenekleri";
 "carplay_radio_and_recommendations" = "Radyo ve öneriler";
 "carplay_suggest_less" = "Daha az öner";

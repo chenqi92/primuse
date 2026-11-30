@@ -4518,6 +4518,9 @@
 "carplay_top_audioInfo" = "音訊資訊";
 "carplay_top_hidden" = "隱藏";
 "carplay_audio_summary" = "規格摘要";
+"carplay_top_audioInfo_style" = "音訊資訊顯示";
+"carplay_audio_badge" = "音質標示";
+"carplay_audio_badge_and_specs" = "音質與規格";
 "carplay_song_actions" = "歌曲操作";
 "carplay_radio_and_recommendations" = "電台與推薦";
 "carplay_suggest_less" = "減少推薦";

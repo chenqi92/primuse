@@ -4529,6 +4529,9 @@
 "carplay_top_audioInfo" = "オーディオ情報";
 "carplay_top_hidden" = "非表示";
 "carplay_audio_summary" = "音声仕様の概要";
+"carplay_top_audioInfo_style" = "オーディオ情報の表示";
+"carplay_audio_badge" = "音質バッジ";
+"carplay_audio_badge_and_specs" = "音質と仕様";
 "carplay_song_actions" = "曲の操作";
 "carplay_radio_and_recommendations" = "ステーションとおすすめ";
 "carplay_suggest_less" = "おすすめを減らす";

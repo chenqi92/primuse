@@ -4434,6 +4434,9 @@
 "carplay_top_audioInfo" = "ऑडियो जानकारी";
 "carplay_top_hidden" = "छिपा हुआ";
 "carplay_audio_summary" = "ऑडियो सारांश";
+"carplay_top_audioInfo_style" = "ऑडियो जानकारी शैली";
+"carplay_audio_badge" = "गुणवत्ता बैज";
+"carplay_audio_badge_and_specs" = "गुणवत्ता और विवरण";
 "carplay_song_actions" = "गाने के विकल्प";
 "carplay_radio_and_recommendations" = "रेडियो और सुझाव";
 "carplay_suggest_less" = "कम सुझाएँ";

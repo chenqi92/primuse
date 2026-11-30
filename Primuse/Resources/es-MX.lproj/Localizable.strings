@@ -4434,6 +4434,9 @@
 "carplay_top_audioInfo" = "Información de audio";
 "carplay_top_hidden" = "Oculto";
 "carplay_audio_summary" = "Resumen de audio";
+"carplay_top_audioInfo_style" = "Estilo de info de audio";
+"carplay_audio_badge" = "Insignia de calidad";
+"carplay_audio_badge_and_specs" = "Calidad y datos";
 "carplay_song_actions" = "Acciones de la canción";
 "carplay_radio_and_recommendations" = "Radio y recomendaciones";
 "carplay_suggest_less" = "Sugerir menos";

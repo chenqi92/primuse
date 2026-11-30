@@ -4634,6 +4634,9 @@
 "carplay_top_audioInfo" = "音频信息";
 "carplay_top_hidden" = "隐藏";
 "carplay_audio_summary" = "规格摘要";
+"carplay_top_audioInfo_style" = "音频信息显示";
+"carplay_audio_badge" = "音质标识";
+"carplay_audio_badge_and_specs" = "音质与规格";
 "carplay_song_actions" = "歌曲操作";
 "carplay_radio_and_recommendations" = "电台与推荐";
 "carplay_suggest_less" = "减少推荐";
