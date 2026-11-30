@@ -586,4 +586,199 @@ final class MacSongSourceCellView: NSTableCellView {
         }
     }
 }
+
+extension MacSongNativeTableView.Coordinator {
+    func orderedIDsForRange(from startRow: Int, to endRow: Int) -> [String] {
+        let ordered = config.orderedSongIDs()
+        if !ordered.isEmpty { return ordered }
+        guard config.rowCount > 0 else { return [] }
+        let lower = max(0, min(startRow, endRow))
+        let upper = min(config.rowCount - 1, max(startRow, endRow))
+        guard lower <= upper else { return [] }
+        return (lower...upper).compactMap { (config.cachedSongAt($0) ?? config.songAt($0))?.id }
+    }
+
+    func handleRowClick(row: Int, modifiers: NSEvent.ModifierFlags, clickCount: Int) {
+        guard let song = config.cachedSongAt(row) ?? config.songAt(row) else { return }
+        if config.selection.isActive {
+            if clickCount >= 2 {
+                config.onPlay(song)
+            } else if modifiers.contains(.shift) {
+                let anchor = selectionAnchorRow ?? row
+                config.selection.selectRange(to: song.id, in: orderedIDsForRange(from: anchor, to: row))
+                selectionAnchorRow = row
+                refreshVisibleRowSelectionStates()
+            } else if modifiers.contains(.command) {
+                config.selection.toggle(song.id)
+                selectionAnchorRow = row
+                refreshVisibleRowSelectionStates()
+            } else {
+                config.selection.selectOnly(song.id)
+                selectionAnchorRow = row
+                refreshVisibleRowSelectionStates()
+            }
+        } else if clickCount == 1, modifiers.contains(.command) {
+            config.selection.activate(seed: song.id)
+            selectionAnchorRow = row
+            refreshVisibleRowSelectionStates()
+        } else if clickCount == 1, modifiers.contains(.shift) {
+            if let anchor = selectionAnchorRow, anchor != row,
+               let anchorSong = config.cachedSongAt(anchor) ?? config.songAt(anchor) {
+                config.selection.activate(seed: anchorSong.id)
+                config.selection.selectRange(to: song.id, in: orderedIDsForRange(from: anchor, to: row))
+            } else {
+                config.selection.activate(seed: song.id)
+            }
+            selectionAnchorRow = row
+            refreshVisibleRowSelectionStates()
+        } else {
+            selectionAnchorRow = row
+            config.onPlay(song)
+        }
+    }
+
+    func handleKeyNavigate(previousRow: Int?, nextRow: Int, modifiers: NSEvent.ModifierFlags) {
+        updateHoveredRow(nextRow)
+        guard let song = config.cachedSongAt(nextRow) ?? config.songAt(nextRow) else { return }
+        if modifiers.contains(.shift) {
+            if !config.selection.isActive {
+                if let prev = previousRow, prev != nextRow,
+                   let prevSong = config.cachedSongAt(prev) ?? config.songAt(prev) {
+                    config.selection.activate(seed: prevSong.id)
+                    config.selection.selectRange(to: song.id, in: orderedIDsForRange(from: prev, to: nextRow))
+                } else {
+                    config.selection.activate(seed: song.id)
+                }
+            } else {
+                let anchor = selectionAnchorRow ?? previousRow ?? nextRow
+                config.selection.selectRange(to: song.id, in: orderedIDsForRange(from: anchor, to: nextRow))
+            }
+            selectionAnchorRow = nextRow
+            refreshVisibleRowSelectionStates()
+        } else if config.selection.isActive {
+            if !modifiers.contains(.command) {
+                config.selection.selectOnly(song.id)
+                selectionAnchorRow = nextRow
+                refreshVisibleRowSelectionStates()
+            }
+        }
+    }
+
+    func handleKeyActivate(row: Int, isSpace: Bool) {
+        guard let song = config.cachedSongAt(row) ?? config.songAt(row) else { return }
+        if config.selection.isActive, isSpace {
+            config.selection.toggle(song.id)
+            selectionAnchorRow = row
+            refreshVisibleRowSelectionStates()
+        } else {
+            config.onPlay(song)
+        }
+    }
+
+    func handleSelectAll() {
+        guard config.rowCount > 0 else { return }
+        if !config.selection.isActive {
+            config.selection.activate()
+        }
+        let immediate = config.orderedSongIDs()
+        if !immediate.isEmpty {
+            config.selection.selectAll(immediate)
+            selectionAnchorRow = config.rowCount - 1
+            refreshVisibleRowSelectionStates()
+        } else {
+            config.resolveAllSongIDs { [weak self] ids in
+                guard let self, self.config.selection.isActive else { return }
+                self.config.selection.selectAll(ids)
+                self.selectionAnchorRow = max(0, ids.count - 1)
+                self.refreshVisibleRowSelectionStates()
+            }
+        }
+    }
+
+    func handleCancelSelection() {
+        guard config.selection.isActive else { return }
+        config.selection.deactivate()
+        selectionAnchorRow = nil
+        refreshVisibleRowSelectionStates()
+    }
+
+    func isSongVisible(_ songID: String) -> Bool {
+        guard let tableView else { return false }
+        let visibleRect = tableView.visibleRect
+        let nsRange = tableView.rows(in: visibleRect)
+        guard nsRange.location != NSNotFound, nsRange.length > 0 else { return false }
+        for row in nsRange.location..<(nsRange.location + nsRange.length) {
+            guard config.cachedSongAt(row)?.id == songID else { continue }
+            let rowRect = tableView.rect(ofRow: row)
+            let overlap = rowRect.intersection(visibleRect)
+            if rowRect.height > 0 && overlap.height >= rowRect.height * 0.9 {
+                return true
+            }
+        }
+        return false
+    }
+
+    func performLocate(_ request: MacSongNativeLocateRequest, reduceMotion: Bool) {
+        guard let scrollView, let tableView,
+              request.rowIndex >= 0, request.rowIndex < tableView.numberOfRows else { return }
+
+        let prefetchLower = max(0, request.rowIndex - 12)
+        let prefetchUpper = min(config.rowCount, request.rowIndex + 16)
+        if prefetchLower < prefetchUpper {
+            config.onPrefetchRange(prefetchLower..<prefetchUpper)
+        }
+
+        let rowRect = tableView.rect(ofRow: request.rowIndex)
+        let currentViewportHeight = max(1, scrollView.contentSize.height)
+        let uncollapsedRemaining = max(0, config.chromeModel.heroHeight - config.chromeModel.clampedVerticalOffset)
+        var effectiveViewportHeight = currentViewportHeight
+
+        if uncollapsedRemaining > 0.5 && rowRect.midY > currentViewportHeight / 2 {
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                config.chromeModel.clampedVerticalOffset = config.chromeModel.heroHeight
+            }
+            effectiveViewportHeight += uncollapsedRemaining
+        }
+
+        let minOriginY = -scrollView.contentInsets.top
+        let targetY = max(minOriginY, rowRect.midY - effectiveViewportHeight / 2)
+        let maxY = max(minOriginY, tableView.bounds.height - effectiveViewportHeight + scrollView.contentInsets.bottom)
+        let clampedY = min(targetY, maxY)
+        let currentOrigin = scrollView.contentView.bounds.origin
+        let distance = abs(clampedY - currentOrigin.y)
+        let destination = NSPoint(x: currentOrigin.x, y: clampedY)
+        tableView.focusedRow = request.rowIndex
+
+        let finish: @MainActor () -> Void = { [weak self, weak tableView] in
+            guard let self, self.lastLocateRequestID == request.requestID else { return }
+            self.config.onLocateRevealed(request.songID, request.requestID)
+            if let tableView,
+               let rowView = tableView.rowView(atRow: request.rowIndex, makeIfNecessary: false) as? MacSongNativeRowView {
+                rowView.isLocatedRow = true
+                rowView.isEmphasizedRow = true
+            }
+        }
+
+        if !reduceMotion && distance > 1 && distance <= effectiveViewportHeight * 3 {
+            let duration = min(0.30, max(0.16, Double(distance / 3200)))
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = duration
+                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                context.allowsImplicitAnimation = true
+                scrollView.contentView.animator().setBoundsOrigin(destination)
+            } completionHandler: { [weak scrollView] in
+                Task { @MainActor in
+                    if let scrollView { scrollView.reflectScrolledClipView(scrollView.contentView) }
+                    finish()
+                }
+            }
+        } else {
+            scrollView.contentView.setBoundsOrigin(destination)
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+            finish()
+        }
+    }
+}
 #endif

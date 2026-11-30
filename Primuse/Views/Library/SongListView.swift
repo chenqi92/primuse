@@ -2559,6 +2559,7 @@ struct SongListView: View {
         songAt: @escaping @MainActor (Int) -> Song?,
         cachedSongAt: @escaping @MainActor (Int) -> Song?,
         orderedSongIDs: @escaping @MainActor () -> [String],
+        resolveAllSongIDs: @escaping @MainActor (@escaping @MainActor ([String]) -> Void) -> Void,
         onPrefetchRange: @escaping @MainActor (Range<Int>) -> Void
     ) -> MacSongNativeTableConfig {
         let ordinalWidth = MacOrdinalColumn.width(
@@ -2582,49 +2583,27 @@ struct SongListView: View {
         visualHasher.combine(downloadedIDs.count)
 
         return MacSongNativeTableConfig(
-            rowCount: rowCount,
-            rowRevision: rowRevision,
-            loadedGeneration: loadedGeneration,
-            visualRevision: visualHasher.finalize(),
-            isCompact: macViewMode == .compact,
-            rowHeight: macVirtualRowHeight,
-            showsRowNumbers: showsRowNumbers,
-            ordinalWidth: ordinalWidth,
-            showsHeader: tableLayout.showsHeader,
-            columns: columns,
-            columnWidths: columnWidths,
-            sortOrder: sortOrder.libraryOrder,
-            currentSongID: player.currentSong?.id,
-            locatedSongID: songLocation.highlightedSongID,
-            selectionIsActive: selection.isActive,
-            selectionRevision: selection.isActive ? selection.selectionRevision : 0,
-            locale: locale,
-            playCountsBySongID: playCountsBySongID,
-            isSongDownloaded: { downloadedIDs.contains($0) },
-            sourceLookup: sourceLookup,
-            resetKey: request.resetKey,
-            locateRequest: locateRequest,
-            chromeModel: macScrollChrome,
-            tableLayout: tableLayout,
-            library: library,
-            sourceManager: sourceManager,
-            selection: selection,
-            songAt: songAt,
-            cachedSongAt: cachedSongAt,
-            orderedSongIDs: orderedSongIDs,
-            onPrefetchRange: onPrefetchRange,
+            rowCount: rowCount, rowRevision: rowRevision, loadedGeneration: loadedGeneration,
+            visualRevision: visualHasher.finalize(), isCompact: macViewMode == .compact,
+            rowHeight: macVirtualRowHeight, showsRowNumbers: showsRowNumbers, ordinalWidth: ordinalWidth,
+            showsHeader: tableLayout.showsHeader, columns: columns, columnWidths: columnWidths,
+            sortOrder: sortOrder.libraryOrder, currentSongID: player.currentSong?.id,
+            locatedSongID: songLocation.highlightedSongID, selectionIsActive: selection.isActive,
+            selectionRevision: selection.isActive ? selection.selectionRevision : 0, locale: locale,
+            playCountsBySongID: playCountsBySongID, isSongDownloaded: { downloadedIDs.contains($0) },
+            sourceLookup: sourceLookup, resetKey: request.resetKey, locateRequest: locateRequest,
+            chromeModel: macScrollChrome, tableLayout: tableLayout, library: library,
+            sourceManager: sourceManager, selection: selection, songAt: songAt,
+            cachedSongAt: cachedSongAt, orderedSongIDs: orderedSongIDs,
+            resolveAllSongIDs: resolveAllSongIDs, onPrefetchRange: onPrefetchRange,
             onPlay: { playSong($0) },
             onSort: { criterion in
                 if showsFolderBrowser { folderFollowsListSort = true }
                 sortOrder = sortOrder.selecting(criterion)
             },
             buildContextMenu: { buildMacSongContextMenu(for: $0) },
-            onScrollInteractionChanged: { interacting in
-                updateListInteraction(for: interacting ? .interacting : .idle)
-            },
-            onLocateRevealed: { songID, requestID in
-                songLocation.reveal(songID, requestID: requestID)
-            }
+            onScrollInteractionChanged: { updateListInteraction(for: $0 ? .interacting : .idle) },
+            onLocateRevealed: { songLocation.reveal($0, requestID: $1) }
         )
     }
 
@@ -2647,6 +2626,7 @@ struct SongListView: View {
                     rows.indices.contains(position) ? library.unobservedVisibleSong(id: rows[position].id) : nil
                 },
                 orderedSongIDs: { filteredSongIDs },
+                resolveAllSongIDs: { $0(filteredSongIDs) },
                 onPrefetchRange: { _ in }
             )
             MacSongNativeTableSurface(config: config, chromeModel: macScrollChrome) {
@@ -2702,6 +2682,7 @@ struct SongListView: View {
                 songAt: { position in catalogList.song(at: position) },
                 cachedSongAt: { position in catalogList.cachedSong(at: position) },
                 orderedSongIDs: { selectableOrderedSongIDs },
+                resolveAllSongIDs: { withCatalogSongIDs($0) },
                 onPrefetchRange: { range in catalogList.prefetch(visibleRange: range) }
             )
             MacSongNativeTableSurface(config: config, chromeModel: macScrollChrome) {

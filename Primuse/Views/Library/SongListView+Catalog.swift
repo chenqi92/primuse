@@ -660,6 +660,7 @@ struct MacSongNativeTableConfig {
     let songAt: @MainActor (Int) -> Song?
     let cachedSongAt: @MainActor (Int) -> Song?
     let orderedSongIDs: @MainActor () -> [String]
+    let resolveAllSongIDs: @MainActor (@escaping @MainActor ([String]) -> Void) -> Void
     let onPrefetchRange: @MainActor (Range<Int>) -> Void
     let onPlay: @MainActor (Song) -> Void
     let onSort: @MainActor (LibrarySongSortCriterion) -> Void
@@ -713,7 +714,10 @@ final class MacSongNativeTableNSView: NSTableView {
     var onPreparedRange: (@MainActor (Range<Int>) -> Void)?
     var onBuildMenuForRow: (@MainActor (Int) -> NSMenu?)?
     var onClickRow: (@MainActor (Int, NSEvent.ModifierFlags, Int) -> Void)?
-    var onKeyActivateRow: (@MainActor (Int) -> Void)?
+    var onKeyNavigateRow: (@MainActor (_ previousRow: Int?, _ nextRow: Int, _ modifiers: NSEvent.ModifierFlags) -> Void)?
+    var onKeyActivateRow: (@MainActor (_ row: Int, _ isSpace: Bool) -> Void)?
+    var onSelectAllRows: (@MainActor () -> Void)?
+    var onCancelSelection: (@MainActor () -> Void)?
     var onHoverRowChanged: (@MainActor (Int?) -> Void)?
     var isLiveScrolling = false {
         didSet {
@@ -723,9 +727,38 @@ final class MacSongNativeTableNSView: NSTableView {
 
     private var hoverTrackingArea: NSTrackingArea?
     private(set) var hoveredRow: Int?
-    private var focusedRow: Int?
+    var focusedRow: Int?
 
     override class var isCompatibleWithResponsiveScrolling: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(selectAll(_:)) {
+            return numberOfRows > 0
+        }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    override func selectAll(_ sender: Any?) {
+        guard numberOfRows > 0 else { return }
+        onSelectAllRows?()
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        onCancelSelection?()
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if window?.firstResponder === self,
+           event.type == .keyDown,
+           event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+           event.charactersIgnoringModifiers?.lowercased() == "a",
+           numberOfRows > 0 {
+            onSelectAllRows?()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
 
     func clearHoverForScroll() {
         guard hoveredRow != nil else { return }
@@ -789,20 +822,33 @@ final class MacSongNativeTableNSView: NSTableView {
     override func keyDown(with event: NSEvent) {
         let count = numberOfRows
         guard count > 0 else { super.keyDown(with: event); return }
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+           event.charactersIgnoringModifiers?.lowercased() == "a" {
+            onSelectAllRows?()
+            return
+        }
         switch event.keyCode {
         case 125: // Down arrow
-            let next = min(count - 1, (focusedRow ?? -1) + 1)
+            let previous = focusedRow
+            let next = min(count - 1, (previous ?? -1) + 1)
             focusedRow = next
             scrollRowToVisible(next)
-            onHoverRowChanged?(next)
+            onKeyNavigateRow?(previous, next, event.modifierFlags)
         case 126: // Up arrow
-            let next = max(0, (focusedRow ?? 1) - 1)
+            let previous = focusedRow
+            let next = max(0, (previous ?? 1) - 1)
             focusedRow = next
             scrollRowToVisible(next)
-            onHoverRowChanged?(next)
-        case 36, 76, 49: // Return / Enter / Space
+            onKeyNavigateRow?(previous, next, event.modifierFlags)
+        case 53: // Escape
+            onCancelSelection?()
+        case 49: // Space
             if let focusedRow, (0..<count).contains(focusedRow) {
-                onKeyActivateRow?(focusedRow)
+                onKeyActivateRow?(focusedRow, true)
+            }
+        case 36, 76: // Return / Enter
+            if let focusedRow, (0..<count).contains(focusedRow) {
+                onKeyActivateRow?(focusedRow, false)
             }
         default:
             super.keyDown(with: event)

@@ -407,6 +407,359 @@ final class MacSongScrollAuditOptimizationTests: XCTestCase {
         XCTAssertFalse(scrollView.hasHorizontalScroller)
     }
 
+    func testNativeTableAndCompactKeyboardMultiSelectionLocateAndContextMenu() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("MacNativeVerify-\(UUID().uuidString)")
+        let defaultsName = "MacNativeVerify.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsName))
+        defer {
+            defaults.removePersistentDomain(forName: defaultsName)
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let library = MusicLibrary(storageDirectory: directory.appendingPathComponent("library"))
+        await library.whenReady()
+        let sourcesStore = SourcesStore(storageDirectoryURL: directory.appendingPathComponent("sources"))
+        let sourceManager = SourceManager(sourcesProvider: { [] })
+        let backfill = MetadataBackfillService(
+            library: library,
+            sourceManager: sourceManager,
+            storageDirectory: directory.appendingPathComponent("backfill")
+        )
+        let player = AudioPlayerService(
+            library: library,
+            playbackSettings: PlaybackSettingsStore(defaults: defaults),
+            playbackSessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")),
+            activateAudioSession: { _ in }
+        )
+
+        let songs = (0..<900).map { index in
+            Song(
+                id: "verify-\(index)",
+                title: "Verify Track \(index)",
+                albumTitle: "Album \(index % 12)",
+                artistName: "Artist \(index % 8)",
+                duration: 210,
+                fileFormat: .flac,
+                filePath: "/music/verify-\(index).flac",
+                sourceID: "src-local"
+            )
+        }
+
+        for modeIsCompact in [false, true] {
+            let chromeModel = MacSongScrollChromeModel()
+            let tableLayout = MacSongTableLayout(scope: .library, defaults: defaults)
+            let selection = SongSelectionModel()
+            let state = NativeTableFixtureState()
+            state.isCompact = modeIsCompact
+
+            var playedIDs: [String] = []
+            var infoIDs: [String] = []
+            var scrapedIDs: [String] = []
+            var editedTagIDs: [String] = []
+            var editedLyricsIDs: [String] = []
+            var addedPlaylistIDs: [String] = []
+            var sharedIDs: [String] = []
+            var revealedIDs: [String] = []
+            var returnEmptySyncOrderedIDs = false
+
+            let view = NativeTableFixtureView(
+                state: state,
+                songs: songs,
+                chromeModel: chromeModel,
+                tableLayout: tableLayout,
+                library: library,
+                sourceManager: sourceManager,
+                selection: selection,
+                orderedSongIDsProvider: { returnEmptySyncOrderedIDs ? [] : songs.map(\.id) },
+                resolveAllSongIDs: { completion in completion(songs.map(\.id)) },
+                onPrefetchRange: { _ in },
+                onPlay: { playedIDs.append($0.id) },
+                onSort: { _ in },
+                onBuildMenu: { song in
+                    MacSongContextMenuBuilder.buildMenu(
+                        for: song,
+                        library: library,
+                        player: player,
+                        sourceManager: sourceManager,
+                        sourcesStore: sourcesStore,
+                        backfill: backfill,
+                        actions: MacSongContextMenuActions(
+                            play: { playedIDs.append($0.id) },
+                            showInfo: { infoIDs.append($0.id) },
+                            scrape: { scrapedIDs.append($0.id) },
+                            editTags: { editedTagIDs.append($0.id) },
+                            editLyrics: { editedLyricsIDs.append($0.id) },
+                            addToPlaylist: { addedPlaylistIDs.append($0.id) },
+                            rereadTags: { _ in },
+                            openPlaybackRange: { _, _ in },
+                            share: { sharedIDs.append($0.id) }
+                        )
+                    )
+                },
+                onLocateRevealed: { songID, _ in revealedIDs.append(songID) }
+            )
+
+            let host = NSHostingView(rootView: view)
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 1120, height: 680),
+                styleMask: [.titled, .resizable],
+                backing: .buffered,
+                defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            defer { window.orderOut(nil); window.close() }
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(80))
+            host.layoutSubtreeIfNeeded()
+
+            let tableView = try XCTUnwrap(findDescendant(ofType: MacSongNativeTableNSView.self, in: host))
+            window.makeFirstResponder(tableView)
+
+            func makeKeyEvent(keyCode: UInt16, characters: String = "", modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.keyEvent(
+                    with: .keyDown,
+                    location: .zero,
+                    modifierFlags: modifiers,
+                    timestamp: 0,
+                    windowNumber: window.windowNumber,
+                    context: nil,
+                    characters: characters,
+                    charactersIgnoringModifiers: characters,
+                    isARepeat: false,
+                    keyCode: keyCode
+                ))
+            }
+
+            // 1. Keyboard multi-selection: Down, Shift+Down range, Cmd+Down + Space toggle, Cmd+A async fallback, Escape.
+            tableView.keyDown(with: try makeKeyEvent(keyCode: 125)) // Down -> row 0
+            tableView.keyDown(with: try makeKeyEvent(keyCode: 125)) // Down -> row 1
+            XCTAssertFalse(selection.isActive)
+            XCTAssertEqual(tableView.focusedRow, 1)
+
+            // Even if catalog orderedSongIDs hasn't populated synchronously yet, Shift+Down still selects range.
+            returnEmptySyncOrderedIDs = true
+            tableView.keyDown(with: try makeKeyEvent(keyCode: 125, modifiers: .shift)) // Shift+Down -> rows 1..2
+            XCTAssertTrue(selection.isActive)
+            XCTAssertEqual(selection.selectedIDs, ["verify-1", "verify-2"])
+
+            tableView.keyDown(with: try makeKeyEvent(keyCode: 125, modifiers: .shift)) // Shift+Down -> rows 1..3
+            XCTAssertEqual(selection.selectedIDs, ["verify-1", "verify-2", "verify-3"])
+
+            // Cmd+Down moves focus without replacing selection, Space toggles row 4 into non-contiguous/extended set.
+            tableView.keyDown(with: try makeKeyEvent(keyCode: 125, modifiers: .command)) // focus row 4
+            XCTAssertEqual(tableView.focusedRow, 4)
+            XCTAssertEqual(selection.selectedIDs, ["verify-1", "verify-2", "verify-3"])
+            tableView.keyDown(with: try makeKeyEvent(keyCode: 49, characters: " ")) // Space toggles row 4
+            XCTAssertEqual(selection.selectedIDs, ["verify-1", "verify-2", "verify-3", "verify-4"])
+
+            // Plain Down replaces selection with single row; Return plays focused row.
+            tableView.keyDown(with: try makeKeyEvent(keyCode: 125)) // row 5
+            XCTAssertEqual(selection.selectedIDs, ["verify-5"])
+            tableView.keyDown(with: try makeKeyEvent(keyCode: 36, characters: "\r")) // Return plays row 5
+            XCTAssertEqual(playedIDs.last, "verify-5")
+
+            // Edit -> Select All validation & Cmd+A async fallback selects all 900 tracks.
+            let selectAllItem = NSMenuItem(title: "Select All", action: #selector(NSTableView.selectAll(_:)), keyEquivalent: "a")
+            XCTAssertTrue(tableView.validateUserInterfaceItem(selectAllItem))
+            tableView.selectAll(nil)
+            XCTAssertEqual(selection.count, 900)
+
+            // Escape exits selection cleanly.
+            tableView.keyDown(with: try makeKeyEvent(keyCode: 53, characters: "\u{1b}"))
+            XCTAssertFalse(selection.isActive)
+            XCTAssertTrue(selection.isEmpty)
+
+            // Cmd+Click enters selection without starting playback; Shift+Click extends range.
+            returnEmptySyncOrderedIDs = false
+            tableView.onClickRow?(10, .command, 1)
+            XCTAssertTrue(selection.isActive)
+            XCTAssertEqual(selection.selectedIDs, ["verify-10"])
+            tableView.onClickRow?(12, .shift, 1)
+            XCTAssertEqual(selection.selectedIDs, ["verify-10", "verify-11", "verify-12"])
+            tableView.cancelOperation(nil)
+            XCTAssertFalse(selection.isActive)
+
+            // 2. Locate current track: top row keeps hero open; far row collapses hero, scrolls, and reveals.
+            state.locateRequest = MacSongNativeLocateRequest(requestID: UUID(), songID: "verify-1", rowIndex: 1)
+            host.layoutSubtreeIfNeeded()
+            let revealTopDeadline = ContinuousClock.now + .seconds(1)
+            while revealedIDs.last != "verify-1", ContinuousClock.now < revealTopDeadline {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            XCTAssertEqual(chromeModel.clampedVerticalOffset, 0, accuracy: 0.5)
+            XCTAssertEqual(revealedIDs.last, "verify-1")
+
+            let targetIndex = modeIsCompact ? 650 : 750
+            let targetID = "verify-\(targetIndex)"
+            state.locateRequest = MacSongNativeLocateRequest(requestID: UUID(), songID: targetID, rowIndex: targetIndex)
+            host.layoutSubtreeIfNeeded()
+            let revealFarDeadline = ContinuousClock.now + .seconds(1)
+            while revealedIDs.last != targetID, ContinuousClock.now < revealFarDeadline {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            host.layoutSubtreeIfNeeded()
+            XCTAssertEqual(chromeModel.clampedVerticalOffset, chromeModel.heroHeight, accuracy: 0.5)
+            XCTAssertEqual(revealedIDs.last, targetID)
+            XCTAssertEqual(chromeModel.nativeRowVisibilityProvider?(targetID), true)
+            XCTAssertEqual(tableView.focusedRow, targetIndex)
+
+            // 3. Context-menu actions execute in both Table and Compact modes.
+            let menu = try XCTUnwrap(tableView.onBuildMenuForRow?(targetIndex))
+            func trigger(_ localizedKey: String) throws {
+                let title = String(localized: String.LocalizationValue(localizedKey))
+                let idx: Int = try XCTUnwrap(menu.items.firstIndex(where: { $0.title == title }), "Missing menu item \(localizedKey)")
+                XCTAssertTrue(menu.items[idx].isEnabled)
+                menu.performActionForItem(at: idx)
+            }
+            try trigger("play")
+            try trigger("song_info")
+            try trigger("scrape_song")
+            try trigger("tag_editor_menu")
+            try trigger("lyrics_editor_menu")
+            try trigger("add_to_playlist")
+            try trigger("share")
+            XCTAssertEqual(playedIDs.last, targetID)
+            XCTAssertEqual(infoIDs, [targetID])
+            XCTAssertEqual(scrapedIDs, [targetID])
+            XCTAssertEqual(editedTagIDs, [targetID])
+            XCTAssertEqual(editedLyricsIDs, [targetID])
+            XCTAssertEqual(addedPlaylistIDs, [targetID])
+            XCTAssertEqual(sharedIDs, [targetID])
+        }
+    }
+
+    func testNativeTableResizedWidthsAndReorderedColumnsSurvivePageReopen() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("MacNativePersist-\(UUID().uuidString)")
+        let defaultsName = "MacNativePersist.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsName))
+        defer {
+            defaults.removePersistentDomain(forName: defaultsName)
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let library = MusicLibrary(storageDirectory: directory.appendingPathComponent("library"))
+        await library.whenReady()
+        let sourceManager = SourceManager(sourcesProvider: { [] })
+        let songs = (0..<20).map { index in
+            Song(
+                id: "persist-\(index)",
+                title: "Persist Track \(index)",
+                albumTitle: "Album",
+                artistName: "Artist",
+                duration: 180,
+                fileFormat: .flac,
+                filePath: "/music/persist-\(index).flac",
+                sourceID: "src-local"
+            )
+        }
+
+        var expectedOrder: [MacSongsColumn] = []
+
+        // Session 1: resize columns, reorder columns, toggle Table -> Compact -> Table, then leave page.
+        do {
+            let chromeModel = MacSongScrollChromeModel()
+            let layout = MacSongTableLayout(scope: .library, defaults: defaults)
+            let selection = SongSelectionModel()
+            let state = NativeTableFixtureState()
+            let host = NSHostingView(rootView: NativeTableFixtureView(
+                state: state,
+                songs: songs,
+                chromeModel: chromeModel,
+                tableLayout: layout,
+                library: library,
+                sourceManager: sourceManager,
+                selection: selection,
+                onPrefetchRange: { _ in },
+                onSort: { _ in },
+                onBuildMenu: { _ in NSMenu() },
+                onLocateRevealed: { _, _ in }
+            ))
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 1120, height: 620),
+                styleMask: [.titled, .resizable],
+                backing: .buffered,
+                defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            defer { window.orderOut(nil); window.close() }
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(80))
+
+            let tableView = try XCTUnwrap(findDescendant(ofType: MacSongNativeTableNSView.self, in: host))
+            let titleCol = try XCTUnwrap(tableView.tableColumn(withIdentifier: .init(MacSongsColumn.title.rawValue)))
+            let artistCol = try XCTUnwrap(tableView.tableColumn(withIdentifier: .init(MacSongsColumn.artist.rawValue)))
+            titleCol.width = 345
+            NotificationCenter.default.post(name: NSTableView.columnDidResizeNotification, object: tableView, userInfo: ["NSTableColumn": titleCol])
+            artistCol.width = 235
+            NotificationCenter.default.post(name: NSTableView.columnDidResizeNotification, object: tableView, userInfo: ["NSTableColumn": artistCol])
+
+            // Reorder: move album (index 5) before artist (index 4), then move format (index 6) to index 3 (before title).
+            tableView.moveColumn(5, toColumn: 4)
+            tableView.moveColumn(6, toColumn: 3)
+            expectedOrder = layout.activeColumns
+            XCTAssertEqual(expectedOrder.prefix(4), [.format, .title, .album, .artist])
+
+            // Switching to Compact and back must not clobber Table widths or column order.
+            state.isCompact = true
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(60))
+            state.isCompact = false
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(60))
+            XCTAssertEqual(layout.activeColumns, expectedOrder)
+            XCTAssertEqual(layout.width(.title), 345, accuracy: 0.5)
+            XCTAssertEqual(layout.width(.artist), 235, accuracy: 0.5)
+        }
+
+        // Session 2: reopen page with brand-new MacSongTableLayout & MacSongNativeTableView from same UserDefaults.
+        do {
+            let chromeModel = MacSongScrollChromeModel()
+            let reopenedLayout = MacSongTableLayout(scope: .library, defaults: defaults)
+            let selection = SongSelectionModel()
+            let state = NativeTableFixtureState()
+            let host = NSHostingView(rootView: NativeTableFixtureView(
+                state: state,
+                songs: songs,
+                chromeModel: chromeModel,
+                tableLayout: reopenedLayout,
+                library: library,
+                sourceManager: sourceManager,
+                selection: selection,
+                onPrefetchRange: { _ in },
+                onSort: { _ in },
+                onBuildMenu: { _ in NSMenu() },
+                onLocateRevealed: { _, _ in }
+            ))
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 1120, height: 620),
+                styleMask: [.titled, .resizable],
+                backing: .buffered,
+                defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            defer { window.orderOut(nil); window.close() }
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(80))
+
+            let reopenedTable = try XCTUnwrap(findDescendant(ofType: MacSongNativeTableNSView.self, in: host))
+            let mountedDataColumns = reopenedTable.tableColumns.compactMap { MacSongsColumn(rawValue: $0.identifier.rawValue) }
+            XCTAssertEqual(mountedDataColumns, expectedOrder)
+            XCTAssertEqual(
+                reopenedTable.tableColumn(withIdentifier: .init(MacSongsColumn.title.rawValue))?.width ?? 0,
+                345,
+                accuracy: 0.5
+            )
+            XCTAssertEqual(
+                reopenedTable.tableColumn(withIdentifier: .init(MacSongsColumn.artist.rawValue))?.width ?? 0,
+                235,
+                accuracy: 0.5
+            )
+        }
+    }
+
     func testCatalogListModelPrefetchPopulatesAheadWithoutBumpingLoadedGeneration() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("MacListModel-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -516,7 +869,10 @@ private struct NativeTableFixtureView: View {
     let library: MusicLibrary
     let sourceManager: SourceManager
     let selection: SongSelectionModel
+    var orderedSongIDsProvider: (@MainActor () -> [String])? = nil
+    var resolveAllSongIDs: (@MainActor (@escaping @MainActor ([String]) -> Void) -> Void)? = nil
     let onPrefetchRange: @MainActor (Range<Int>) -> Void
+    var onPlay: @MainActor (Song) -> Void = { _ in }
     let onSort: @MainActor (LibrarySongSortCriterion) -> Void
     let onBuildMenu: @MainActor (Song) -> NSMenu
     let onLocateRevealed: @MainActor (String, UUID?) -> Void
@@ -554,9 +910,13 @@ private struct NativeTableFixtureView: View {
             selection: selection,
             songAt: { songs.indices.contains($0) ? songs[$0] : nil },
             cachedSongAt: { songs.indices.contains($0) ? songs[$0] : nil },
-            orderedSongIDs: { songs.map(\.id) },
+            orderedSongIDs: { orderedSongIDsProvider?() ?? songs.map(\.id) },
+            resolveAllSongIDs: { completion in
+                if let resolveAllSongIDs { resolveAllSongIDs(completion) }
+                else { completion(songs.map(\.id)) }
+            },
             onPrefetchRange: onPrefetchRange,
-            onPlay: { _ in },
+            onPlay: onPlay,
             onSort: onSort,
             buildContextMenu: onBuildMenu,
             onScrollInteractionChanged: { _ in },
