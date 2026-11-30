@@ -368,18 +368,12 @@ enum LocalBookmarkStore {
 
     private static func makeBookmark(for url: URL) throws -> Data {
         #if os(macOS)
-        try url.bookmarkData(
-            options: bookmarkCreationOptions,
-            includingResourceValuesForKeys: nil,
-            relativeTo: nil
-        )
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        return try url.bookmarkData(options: bookmarkCreationOptions, includingResourceValuesForKeys: nil, relativeTo: nil)
         #else
         try withSecurityScope(url) {
-            try url.bookmarkData(
-                options: bookmarkCreationOptions,
-                includingResourceValuesForKeys: nil,
-                relativeTo: nil
-            )
+            try url.bookmarkData(options: bookmarkCreationOptions, includingResourceValuesForKeys: nil, relativeTo: nil)
         }
         #endif
     }
@@ -521,12 +515,13 @@ final class LocalReferenceRefreshService {
     private var eventStreams: [String: MacLocalReferenceEvents] = [:]
     #endif
     private var observerTokens: [NSObjectProtocol] = []
+    private var volumeObserver: LocalReferenceVolumeObserver?
     private let resolutionWorker = LocalReferenceResolutionWorker()
     private var presenterReconciliationTask: Task<Void, Never>?
     private var presenterRevision: UInt64 = 0
-    private var pendingPresenterSourceIDs: Set<String> = []
+    var pendingPresenterSourceIDs: Set<String> = []
     private var fallbackRoots: [String: URL] = [:]
-    private var isPresenting = false
+    var isPresenting = false
     private var hasStarted = false
     private var pendingTriggers: [String: Set<LocalFileWatchTrigger>] = [:]
     /// Song ID → reads already deferred for the current change.
@@ -578,6 +573,8 @@ final class LocalReferenceRefreshService {
         deactivate()
         for token in observerTokens { NotificationCenter.default.removeObserver(token) }
         observerTokens.removeAll()
+        volumeObserver?.stop()
+        volumeObserver = nil
         pendingChanges.removeAll()
         pendingTriggers.removeAll()
         hasStarted = false
@@ -588,34 +585,20 @@ final class LocalReferenceRefreshService {
         hasStarted = true
 
         let center = NotificationCenter.default
-        observerTokens.append(center.addObserver(
-            forName: .primuseSourcesDidChange,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                self?.reconcilePresenters()
-            }
+        observerTokens.append(center.addObserver(forName: .primuseSourcesDidChange, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.reconcilePresenters() }
         })
+        volumeObserver = LocalReferenceVolumeObserver(
+            onVolumeChange: { [weak self] in self?.reconcilePresenters() },
+            onReferenceRecovered: { [weak self] sourceID in self?.reconcileAfterReferenceRecovery(sourceID: sourceID) }
+        )
 
         #if os(iOS)
-        observerTokens.append(center.addObserver(
-            forName: UIApplication.didEnterBackgroundNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                self?.deactivate()
-            }
+        observerTokens.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.deactivate() }
         })
-        observerTokens.append(center.addObserver(
-            forName: UIApplication.willEnterForegroundNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                self?.activate()
-            }
+        observerTokens.append(center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.activate() }
         })
         guard UIApplication.shared.applicationState != .background else { return }
         #elseif os(macOS)
@@ -623,14 +606,8 @@ final class LocalReferenceRefreshService {
         // when someone looks at songs that may have changed on another
         // device, so individually added files (whose folders the app may not
         // be allowed to watch) are compared once more.
-        observerTokens.append(center.addObserver(
-            forName: NSApplication.didBecomeActiveNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                self?.applicationDidBecomeActive()
-            }
+        observerTokens.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.applicationDidBecomeActive() }
         })
         #endif
 
@@ -672,7 +649,7 @@ final class LocalReferenceRefreshService {
         unregisterAllPresenters()
     }
 
-    private func reconcilePresenters() {
+    func reconcilePresenters() {
         guard isPresenting else { return }
 
         let bookmarked = LocalBookmarkStore.storedSourceIDs

@@ -21,12 +21,15 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     /// 能改目录结构(改名、移动、删文件夹):只有选的都是文件夹时。单独添加的文件补授权了所在
     /// 文件夹,能写的也只是它旁边的歌词、封面文件,不是这个开关。
     nonisolated let supportsDirectoryMutation: Bool
-    private var basePath: URL
-    private var hasCheckedPendingRewrites = false
-    private var referenceRoots: [LocalReferenceRoot] = []
-    private var referenceBookmarksUnavailable = false
-    private var hasResolvedReferenceRoots = false
-    private var cachedPathResolver: PathResolver?
+    var basePath: URL
+    var hasCheckedPendingRewrites = false
+    var referenceRoots: [LocalReferenceRoot] = []
+    var referenceBookmarksUnavailable = false
+    var hasResolvedReferenceRoots = false
+    #if os(macOS)
+    var observedVolumeGeneration: UInt64 = 0
+    #endif
+    var cachedPathResolver: PathResolver?
     /// Embedded tags and sidecars this connector just wrote (see `isOwnWrite`).
     private var ownWrites = LocalOwnWriteLedger()
     private let metadataService = MetadataService()
@@ -44,7 +47,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     /// for the connector lifetime. A virtual path component is present for
     /// individual files and multi-root selections; one folder keeps `/` as its
     /// root for compatibility with existing macOS sources.
-    private struct LocalReferenceRoot: Sendable {
+    struct LocalReferenceRoot: Sendable {
         let virtualPathComponent: String?
         let url: URL
         let isDirectory: Bool
@@ -63,7 +66,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     /// and every track change (sidecar lyric lookup) and launch reconciliation
     /// lists that folder. An entry listed from a canonical directory is
     /// already canonical unless it is itself a symlink, so only symlinks walk.
-    private struct PathResolver: Sendable {
+    struct PathResolver: Sendable {
         struct Root: Sendable {
             let virtualPathComponent: String?
             let canonicalPath: String
@@ -151,32 +154,6 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         self.basePath = resolvedBasePath
     }
 
-    private func resolveReferenceRootsIfNeeded() {
-        guard !hasResolvedReferenceRoots else { return }
-        hasResolvedReferenceRoots = true
-        #if os(iOS) || os(macOS)
-        // Actor-isolated I/O: constructing a connector on the UI thread never
-        // waits for ScopedBookmarkAgent or an unavailable network volume.
-        if let references = LocalBookmarkStore.resolveReferences(sourceID: sourceID) {
-            referenceBookmarksUnavailable = references.isEmpty
-            referenceRoots = references.map { reference in
-                let folderURL = reference.isDirectory ? nil : reference.folderURL
-                return LocalReferenceRoot(
-                    virtualPathComponent: reference.virtualPathComponent,
-                    url: reference.url,
-                    isDirectory: reference.isDirectory,
-                    usesSecurityScope: reference.url.startAccessingSecurityScopedResource(),
-                    folderURL: folderURL,
-                    folderUsesSecurityScope: folderURL?.startAccessingSecurityScopedResource() ?? false
-                )
-            }
-            if referenceRoots.count == 1, referenceRoots[0].virtualPathComponent == nil {
-                basePath = referenceRoots[0].url
-            }
-        }
-        #endif
-    }
-
     deinit {
         for root in referenceRoots where root.usesSecurityScope {
             root.url.stopAccessingSecurityScopedResource()
@@ -187,21 +164,17 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     }
 
     func connect() async throws {
-        resolveReferenceRootsIfNeeded()
+        resolveReferenceRootsIfNeeded(checkReachability: true)
         if referenceBookmarksUnavailable {
             throw SourceError.credentialUnavailable(
                 String(localized: "local_reference_permission_missing")
             )
         }
-        if !hasCheckedPendingRewrites {
-            // 上次原地改写失败、放回也没成的文件:这个源一被用到就先试着放回。
-            hasCheckedPendingRewrites = true
-            await Self.restorePendingRewrites(sourceID: sourceID)
-        }
         if !referenceRoots.isEmpty {
-            for root in referenceRoots where !FileManager.default.fileExists(atPath: root.url.path) {
+            for root in referenceRoots where !referenceRootIsReachable(root) {
                 throw SourceError.pathNotFound(root.url.path)
             }
+            await restorePendingRewritesIfNeeded()
             var isCloud = false
             for root in referenceRoots where !isCloud {
                 isCloud = await UbiquitousPlaybackFile.isCloudBacked(root.url)
@@ -212,6 +185,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         guard FileManager.default.fileExists(atPath: basePath.path) else {
             throw SourceError.pathNotFound(basePath.path)
         }
+        await restorePendingRewritesIfNeeded()
         CloudBackedLocalSourceRegistry.shared.setCloudBacked(
             await UbiquitousPlaybackFile.isCloudBacked(basePath),
             for: sourceID
@@ -263,6 +237,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     }
 
     func listFiles(at path: String) async throws -> [RemoteFileItem] {
+        resolveReferenceRootsIfNeeded(checkReachability: true)
         if isVirtualReferenceRoot(path) {
             let roots = try referenceRoots.map { root in
                 try Self.remoteFileItem(for: root.url, path: virtualPath(for: root))
@@ -304,17 +279,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     }
 
     func localURL(for path: String) async throws -> URL {
-        let fileURL = try resolvedURL(for: path, allowRoot: true)
-        // 被系统腾出空间的 iCloud 云盘文件在原路径上可能不存在(只剩 `.名字.icloud`
-        // 占位),照样交出原路径,由播放层先把它下载回来。
-        guard FileManager.default.fileExists(atPath: fileURL.path)
-                || UbiquitousPlaybackFile.isEvictedPlaceholder(fileURL) else {
-            throw SourceError.fileNotFound(path)
-        }
-        if await UbiquitousPlaybackFile.isCloudBacked(fileURL) {
-            CloudBackedLocalSourceRegistry.shared.setCloudBacked(true, for: sourceID)
-        }
-        return fileURL
+        try await localURLResolvingRemountIfNeeded(for: path)
     }
 
     func metadataWritebackState(for path: String) async throws -> EmbeddedMetadataRemoteFileState {
@@ -1519,7 +1484,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         root.virtualPathComponent.map { "/\($0)" } ?? "/"
     }
 
-    private func resolvedURL(for path: String, allowRoot: Bool) throws -> URL {
+    func resolvedURL(for path: String, allowRoot: Bool) throws -> URL {
         resolveReferenceRootsIfNeeded()
         guard !referenceBookmarksUnavailable else {
             throw SourceError.credentialUnavailable(String(localized: "local_reference_permission_missing"))
@@ -1855,7 +1820,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     }
 
     @concurrent
-    private nonisolated static func restorePendingRewrites(sourceID: String) async {
+    nonisolated static func restorePendingRewrites(sourceID: String) async {
         InPlaceFileRewrite.restorePending(sourceID: sourceID)
     }
 
