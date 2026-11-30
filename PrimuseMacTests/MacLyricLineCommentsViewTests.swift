@@ -226,6 +226,16 @@ final class PlayerMoreMenuRegressionTests: XCTestCase {
         XCTAssertTrue((rootWindow.childWindows ?? []).isEmpty)
     }
 
+    func testScrapeWindowDefaultContentSizeScalesUpAndClampsToScreen() {
+        let roomy = ScrapeWindowController.defaultContentSize(for: NSSize(width: 1512, height: 940))
+        XCTAssertEqual(roomy, NSSize(width: 880, height: 800))
+
+        let compact = ScrapeWindowController.defaultContentSize(for: NSSize(width: 1280, height: 720))
+        XCTAssertEqual(compact.width, 880)
+        XCTAssertLessThanOrEqual(compact.height, 720)
+        XCTAssertGreaterThanOrEqual(compact.height, 560)
+    }
+
     private func scrollViews(in view: NSView) -> [NSScrollView] {
         view.subviews.flatMap { child in
             (child as? NSScrollView).map { [$0] } ?? scrollViews(in: child)

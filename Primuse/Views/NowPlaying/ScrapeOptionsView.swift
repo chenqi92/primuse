@@ -336,7 +336,11 @@ struct ScrapeOptionsView: View {
             .padding(.horizontal, 16)
             .padding(.top, 12)
             .padding(.bottom, 24)
+            #if os(macOS)
+            .frame(maxWidth: 1080, alignment: .leading)
+            #else
             .frame(maxWidth: 680, alignment: .leading)
+            #endif
             .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
