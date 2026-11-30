@@ -236,4 +236,22 @@ struct ProgressiveDownloadStartPolicyTests {
             downloadFinished: false, audioBytesPerSecond: audioRate, expectedDuration: nil
         ))
     }
+
+    @Test("Progressive transcode supports MP3 and ADTS AAC, while cached files play directly")
+    func progressiveTranscodeFormatPolicy() {
+        #expect(ProgressiveTranscodeFormatPolicy.supportsProgressiveDecoding(fileExtension: "mp3"))
+        #expect(ProgressiveTranscodeFormatPolicy.supportsProgressiveDecoding(fileExtension: "AAC"))
+        #expect(!ProgressiveTranscodeFormatPolicy.supportsProgressiveDecoding(fileExtension: "opus"))
+        #expect(!ProgressiveTranscodeFormatPolicy.supportsProgressiveDecoding(fileExtension: "flac"))
+
+        #expect(ProgressiveTranscodeFormatPolicy.adaptiveDeliveryMode(
+            hasCompletedFileOnDisk: true, supportsProgressive: true
+        ) == .useCachedCompleteFile)
+        #expect(ProgressiveTranscodeFormatPolicy.adaptiveDeliveryMode(
+            hasCompletedFileOnDisk: false, supportsProgressive: true
+        ) == .streamProgressively)
+        #expect(ProgressiveTranscodeFormatPolicy.adaptiveDeliveryMode(
+            hasCompletedFileOnDisk: false, supportsProgressive: false
+        ) == .materializeCompleteFile)
+    }
 }

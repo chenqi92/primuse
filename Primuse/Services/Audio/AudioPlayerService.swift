@@ -6795,8 +6795,6 @@ extension AudioPlayerService {
         }
 
         let remoteWAVProbeOutcome: RemoteWAVPlaybackPolicy.ProbeOutcome?
-        // 转码流交付的是 mp3, 探测原 WAV 容器既得不到有用结论, 又要在移动网络上
-        // 额外拉 256KB 原文件 —— 正好抵消掉转码省下的流量。
         if (isRemoteURL || isCloudStream), song.fileFormat == .wav, !isAdaptiveTranscodedStream {
             remoteWAVProbeOutcome = await probeRemoteWAVPayload(for: song, playbackURL: url)
         } else {
@@ -7825,28 +7823,40 @@ extension AudioPlayerService {
         let streamURL = url
         let completedFileProvider: (@Sendable () async throws -> URL)?
         if let bitRateKbps = adaptiveTranscodeBitRate, let manager = sourceManager {
-            let transcodeFileName = manager.adaptiveTranscodeFileName(
-                for: song,
-                bitRateKbps: bitRateKbps,
-                format: adaptiveTranscodePlan.transcodedFormat ?? .mp3
-            )
-            completedFileProvider = { [song] in
-                // 对共享下载的等待本身不响应取消。切歌时这个 Task 会被取消,
-                // 而播放器要等它退役才开下一首 —— 所以一被取消就把那份已经没人
-                // 要的下载中断掉, 否则每次跳歌都得等上一首剩下的下载跑完。
-                try await withTaskCancellationHandler {
-                    guard let ready = await manager.materializeAdaptiveTranscode(
-                        song: song,
-                        bitRateKbps: bitRateKbps,
-                        streamURL: streamURL,
-                        sourceStreamEpoch: sourceStreamEpoch
-                    ) else {
-                        throw AudioDecoderError.decodingFailed("transcoded stream unavailable")
-                    }
-                    return ready
-                } onCancel: {
-                    Task { @MainActor in
-                        manager.cancelAdaptiveTranscodeMaterialization(named: transcodeFileName)
+            let format = adaptiveTranscodePlan.transcodedFormat ?? .mp3
+            let destination = manager.adaptiveTranscodeFileURL(for: song, bitRateKbps: bitRateKbps, format: format)
+            let transcodeFileName = destination.lastPathComponent
+            switch ProgressiveTranscodeFormatPolicy.adaptiveDeliveryMode(
+                hasCompletedFileOnDisk: FileManager.default.fileExists(atPath: destination.path),
+                supportsProgressive: StreamingDownloadDecoder.decodesProgressively(
+                    fileExtension: downloadFileExtension,
+                    url: streamURL
+                )
+            ) {
+            case .useCachedCompleteFile:
+                completedFileProvider = { destination }
+                admittedCacheURL = nil
+            case .streamProgressively:
+                manager.cancelAdaptiveTranscodeMaterialization(named: transcodeFileName)
+                manager.pruneAdaptiveTranscodeCache(alsoKeeping: [transcodeFileName])
+                completedFileProvider = nil
+                admittedCacheURL = destination
+            case .materializeCompleteFile:
+                completedFileProvider = { [song] in
+                    try await withTaskCancellationHandler {
+                        guard let ready = await manager.materializeAdaptiveTranscode(
+                            song: song,
+                            bitRateKbps: bitRateKbps,
+                            streamURL: streamURL,
+                            sourceStreamEpoch: sourceStreamEpoch
+                        ) else {
+                            throw AudioDecoderError.decodingFailed("transcoded stream unavailable")
+                        }
+                        return ready
+                    } onCancel: {
+                        Task { @MainActor in
+                            manager.cancelAdaptiveTranscodeMaterialization(named: transcodeFileName)
+                        }
                     }
                 }
             }
