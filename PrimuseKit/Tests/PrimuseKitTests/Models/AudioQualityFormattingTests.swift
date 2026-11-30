@@ -136,6 +136,53 @@ struct AudioQualityFormattingTests {
         }
     }
 
+    @Test func carPlayAudioBadgeAndTopRightStylesFollowQualityAndTranscoding() {
+        let hiRes = makeSong(bitRate: 2304, sampleRate: 96_000, bitDepth: 24)
+        let hiResText = CarPlayAudioQualityText(song: hiRes, transcodePlan: .original)
+        #expect(hiResText.symbol(for: .audioBadge) == nil)
+        #expect(hiResText.lines(for: .audioBadge) == ["Hi", "Res"])
+        #expect(hiResText.topRightTitle(style: .specs) == "FLAC · 24/96 · 2304k")
+        #expect(hiResText.topRightTitle(style: .badge) == "Hi-Res")
+        #expect(hiResText.topRightTitle(style: .badgeAndSpecs) == "Hi-Res · 24/96")
+
+        var padded = makeSong(bitRate: 1411, sampleRate: 44_100, bitDepth: 24)
+        padded.effectiveBitDepth = 16
+        let losslessText = CarPlayAudioQualityText(song: padded, transcodePlan: .original)
+        #expect(losslessText.symbol(for: .audioBadge) == "waveform")
+        #expect(losslessText.topRightTitle(style: .badge) == AudioQuality.lossless.displayName)
+        #expect(losslessText.topRightTitle(style: .badgeAndSpecs) == "\(AudioQuality.lossless.displayName) · 16/44.1")
+
+        var dsd = makeSong(sampleRate: 2_822_400)
+        dsd.fileFormat = .dsf
+        let dsdText = CarPlayAudioQualityText(song: dsd, transcodePlan: .original)
+        #expect(dsdText.symbol(for: .audioBadge) == nil)
+        #expect(dsdText.lines(for: .audioBadge) == ["DSD"])
+        #expect(dsdText.topRightTitle(style: .badge) == "DSD")
+        #expect(dsdText.topRightTitle(style: .badgeAndSpecs) == "DSD64")
+
+        let transcoded = CarPlayAudioQualityText(song: hiRes, transcodePlan: .transcode(bitRateKbps: 192))
+        #expect(transcoded.symbol(for: .audioBadge) == nil)
+        #expect(transcoded.lines(for: .audioBadge) == ["MP3"])
+        #expect(transcoded.topRightTitle(style: .badge) == "MP3")
+        #expect(transcoded.topRightTitle(style: .badgeAndSpecs) == "MP3 · 192k")
+
+        var hybrid = makeSong(bitRate: 320, sampleRate: 44_100)
+        hybrid.fileFormat = .wv
+        hybrid.audioCodec = .wavpackHybrid
+        let hybridText = CarPlayAudioQualityText(song: hybrid, transcodePlan: .original)
+        #expect(hybridText.symbol(for: .audioBadge) == "waveform.path")
+        #expect(hybridText.topRightTitle(style: .badge) == AudioFormat.wavpackHybrid.displayName)
+        #expect(hybridText.topRightTitle(style: .badgeAndSpecs) == "\(AudioFormat.wavpackHybrid.displayName) · 320k")
+
+        var appleMusic = hiRes
+        appleMusic.sourceID = AppleMusicLibraryIdentity.sourceID
+        let appleText = CarPlayAudioQualityText(song: appleMusic, transcodePlan: .original)
+        #expect(appleText.symbol(for: .audioBadge) == "music.note")
+        for style in CarPlayTopRightAudioInfoStyle.allCases {
+            #expect(appleText.topRightTitle(style: style).isEmpty)
+        }
+    }
+
     @Test("Formats sample rate and bit depth")
     func qualitySpec() {
         let song = makeSong(sampleRate: 44_100, bitDepth: 24)

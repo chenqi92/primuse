@@ -3481,6 +3481,7 @@
 "player_audio_info_mac_hint" = "곡 제목 위에 표시되는 포맷, 비트레이트, 샘플 레이트";
 "now_playing_audio_output_matched" = "출력 %@ · 원본과 일치";
 "now_playing_audio_output_resampled" = "출력 %@ · 리샘플링됨";
+"now_playing_audio_output_device_managed" = "출력 %@ · 출력 기기에서 고정됨";
 "now_playing_audio_output_plain" = "출력 %@";
 "now_playing_audio_transcoded" = "서버에서 변환됨";
 "now_playing_audio_original_file" = "원본 %@";

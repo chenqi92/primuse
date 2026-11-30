@@ -69,16 +69,67 @@ struct NowPlayingAudioInfoPolicyTests {
         ) == nil)
     }
 
-    @Test("The output line says whether the device resamples")
+    @Test("The output line says whether the device resamples or locks the rate")
     func output() {
         let resampled = NowPlayingAudioInfoTextPolicy.output(sourceSampleRate: 96_000, outputSampleRate: 48_000)
         #expect(resampled == .init(rateText: "48kHz", match: .resampled))
+        let systemManaged = NowPlayingAudioInfoTextPolicy.output(
+            sourceSampleRate: 44_100, outputSampleRate: 48_000, outputRateIsSystemManaged: true
+        )
+        #expect(systemManaged == .init(rateText: "48kHz", match: .systemManaged))
+        let systemManagedMatched = NowPlayingAudioInfoTextPolicy.output(
+            sourceSampleRate: 48_000, outputSampleRate: 48_000, outputRateIsSystemManaged: true
+        )
+        #expect(systemManagedMatched == .init(rateText: "48kHz", match: .matched))
         let matched = NowPlayingAudioInfoTextPolicy.output(sourceSampleRate: 44_100, outputSampleRate: 44_100.3)
         #expect(matched == .init(rateText: "44.1kHz", match: .matched))
         let unknown = NowPlayingAudioInfoTextPolicy.output(sourceSampleRate: nil, outputSampleRate: 48_000)
         #expect(unknown == .init(rateText: "48kHz", match: .sourceUnknown))
         #expect(NowPlayingAudioInfoTextPolicy.output(sourceSampleRate: 44_100, outputSampleRate: 0) == nil)
         #expect(NowPlayingAudioInfoTextPolicy.output(sourceSampleRate: 44_100, outputSampleRate: nil) == nil)
+    }
+
+    @Test("Mac now-playing spec parts reflect transcoded streams instead of the original FLAC")
+    func macSpecParts() {
+        let original = NowPlayingAudioInfoTextPolicy.macSpecParts(
+            formatName: "FLAC",
+            formattedBitRate: "1557 kbps",
+            sourceSampleRate: 44_100,
+            formattedBitDepth: "16-bit",
+            outputSampleRate: 48_000,
+            transcodePlan: .original
+        )
+        #expect(original == ["FLAC", "1557 kbps", "44.1 → 48 kHz", "16-bit"])
+
+        let transcodedAAC = NowPlayingAudioInfoTextPolicy.macSpecParts(
+            formatName: "FLAC",
+            formattedBitRate: "1557 kbps",
+            sourceSampleRate: 44_100,
+            formattedBitDepth: "16-bit",
+            outputSampleRate: 48_000,
+            transcodePlan: .transcode(bitRateKbps: 320, format: .aac)
+        )
+        #expect(transcodedAAC == ["AAC", "320 kbps", "44.1 → 48 kHz"])
+
+        let transcodedOpus = NowPlayingAudioInfoTextPolicy.macSpecParts(
+            formatName: "FLAC",
+            formattedBitRate: "2304 kbps",
+            sourceSampleRate: 96_000,
+            formattedBitDepth: "24-bit",
+            outputSampleRate: 48_000,
+            transcodePlan: .transcode(bitRateKbps: 192, format: .opus)
+        )
+        #expect(transcodedOpus == ["Opus", "192 kbps", "48 kHz"])
+
+        let transcodedHiResMP3 = NowPlayingAudioInfoTextPolicy.macSpecParts(
+            formatName: "FLAC",
+            formattedBitRate: "2304 kbps",
+            sourceSampleRate: 96_000,
+            formattedBitDepth: "24-bit",
+            outputSampleRate: 48_000,
+            transcodePlan: .transcode(bitRateKbps: 320, format: .mp3)
+        )
+        #expect(transcodedHiResMP3 == ["MP3", "320 kbps", "48 kHz"])
     }
 
     @Test("A server-transcoded stream is described as what arrives, not as the source file")

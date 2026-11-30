@@ -3481,6 +3481,7 @@
 "player_audio_info_mac_hint" = "Format, débit et fréquence d’échantillonnage au-dessus du titre";
 "now_playing_audio_output_matched" = "Sortie %@ · identique à la source";
 "now_playing_audio_output_resampled" = "Sortie %@ · rééchantillonnée";
+"now_playing_audio_output_device_managed" = "Sortie %@ · définie par l’appareil de sortie";
 "now_playing_audio_output_plain" = "Sortie %@";
 "now_playing_audio_transcoded" = "Transcodé par le serveur";
 "now_playing_audio_original_file" = "Original %@";

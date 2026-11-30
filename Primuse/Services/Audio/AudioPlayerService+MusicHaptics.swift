@@ -46,6 +46,7 @@ extension AudioPlayerService {
                 self.musicHapticsEngine.updateConfiguration(self.playbackSettings.musicHapticsConfiguration)
                 self.syncMusicHapticsState()
                 self.syncEffectsGraphExtras()
+                self.reconcileAirPlaySampleBufferBackend()
                 self.observeMusicHapticsSettings()
             }
         }

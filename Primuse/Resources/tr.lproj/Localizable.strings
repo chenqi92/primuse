@@ -4298,6 +4298,7 @@
 "player_audio_info_mac_hint" = "Şarkı adının üstünde biçim, bit hızı ve örnekleme hızı";
 "now_playing_audio_output_matched" = "Çıkış %@ · kaynakla aynı";
 "now_playing_audio_output_resampled" = "Çıkış %@ · yeniden örneklendi";
+"now_playing_audio_output_device_managed" = "Çıkış %@ · çıkış aygıtı tarafından belirlenir";
 "now_playing_audio_output_plain" = "Çıkış %@";
 "now_playing_audio_transcoded" = "Sunucu tarafından dönüştürüldü";
 "now_playing_audio_original_file" = "Orijinal %@";

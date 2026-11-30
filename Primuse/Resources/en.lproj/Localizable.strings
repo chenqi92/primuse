@@ -3257,6 +3257,7 @@
 "player_audio_info_mac_hint" = "Format, bit rate and sample rate above the song title";
 "now_playing_audio_output_matched" = "Output %@ · Matches source";
 "now_playing_audio_output_resampled" = "Output %@ · Resampled";
+"now_playing_audio_output_device_managed" = "Output %@ · Set by output device";
 "now_playing_audio_output_plain" = "Output %@";
 "now_playing_audio_transcoded" = "Transcoded by server";
 "now_playing_audio_original_file" = "Original %@";

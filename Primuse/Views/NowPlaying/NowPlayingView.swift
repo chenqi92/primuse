@@ -11957,6 +11957,7 @@ struct NowPlayingView: View {
                 // 「播放页按钮」里关掉了状态行的来源时,手机横屏这枚来源标签也不挂。
                 showsSourceTag: showsSource && musicControlLayout.showsStatusItem(.source),
                 outputSampleRate: player.audioEngine.observedOutputSampleRate,
+                outputRateIsSystemManaged: player.audioEngine.observedOutputRateIsSystemManaged,
                 allowsOutputDetail: !player.isAppleMusicMode,
                 transcodePlan: player.activeTranscodePlan,
                 replayGain: player.replayGainPlaybackInfo,

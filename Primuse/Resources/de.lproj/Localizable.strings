@@ -3481,6 +3481,7 @@
 "player_audio_info_mac_hint" = "Format, Bitrate und Abtastrate über dem Titel";
 "now_playing_audio_output_matched" = "Ausgabe %@ · wie Quelle";
 "now_playing_audio_output_resampled" = "Ausgabe %@ · neu abgetastet";
+"now_playing_audio_output_device_managed" = "Ausgabe %@ · vom Ausgabegerät festgelegt";
 "now_playing_audio_output_plain" = "Ausgabe %@";
 "now_playing_audio_transcoded" = "Vom Server transkodiert";
 "now_playing_audio_original_file" = "Original %@";

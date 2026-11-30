@@ -2768,6 +2768,7 @@
 "player_audio_info_mac_hint" = "गाने के नाम के ऊपर फ़ॉर्मेट, बिट रेट और सैंपल रेट";
 "now_playing_audio_output_matched" = "आउटपुट %@ · स्रोत जैसा";
 "now_playing_audio_output_resampled" = "आउटपुट %@ · रीसैंपल किया गया";
+"now_playing_audio_output_device_managed" = "आउटपुट %@ · आउटपुट डिवाइस द्वारा तय";
 "now_playing_audio_output_plain" = "आउटपुट %@";
 "now_playing_audio_transcoded" = "सर्वर द्वारा ट्रांसकोड किया गया";
 "now_playing_audio_original_file" = "मूल %@";

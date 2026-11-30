@@ -2768,6 +2768,7 @@
 "player_audio_info_mac_hint" = "Formato, tasa de bits y frecuencia de muestreo sobre el título";
 "now_playing_audio_output_matched" = "Salida %@ · igual que el origen";
 "now_playing_audio_output_resampled" = "Salida %@ · remuestreada";
+"now_playing_audio_output_device_managed" = "Salida %@ · definida por el dispositivo de salida";
 "now_playing_audio_output_plain" = "Salida %@";
 "now_playing_audio_transcoded" = "Transcodificado por el servidor";
 "now_playing_audio_original_file" = "Original %@";
