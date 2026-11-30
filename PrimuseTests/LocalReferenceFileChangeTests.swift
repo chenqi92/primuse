@@ -705,43 +705,62 @@ final class LocalReferenceFileChangeTests: XCTestCase {
             try? FileManager.default.removeItem(at: tempRoot)
         }
 
-        // Simulate external disk disconnected at launch: bookmark exists, volume path does not.
         try FileManager.default.removeItem(at: volumeDir)
         XCTAssertEqual(LocalBookmarkStore.resolveReferences(sourceID: sourceID)?.isEmpty, true)
 
         let source = MusicSource(
-            id: sourceID,
-            name: "External SSD",
-            type: .local,
-            basePath: fallbackDir.path,
+            id: sourceID, name: "External SSD", type: .local, basePath: fallbackDir.path,
             extraConfig: MusicSource.encodeScannedDirectories(["/"], into: nil, type: .local)
         )
         let song = Song(
-            id: "song-\(UUID().uuidString)",
-            title: "LateMountTrack",
-            fileFormat: .mp3,
-            filePath: trackRelPath,
-            sourceID: source.id,
-            fileSize: 4096
+            id: "song-\(UUID().uuidString)", title: "LateMountTrack",
+            fileFormat: .mp3, filePath: trackRelPath, sourceID: source.id, fileSize: 4096
         )
-        let manager = SourceManager(sourcesProvider: { [source] })
+        let local = LocalFileSource(sourceID: sourceID, basePath: fallbackDir)
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in local })
 
-        // Startup probe (e.g. artwork / directLocalFileURL) while disk is unplugged fails closed.
-        let beforeMountDirect = await manager.directLocalFileURL(for: song)
-        XCTAssertNil(beforeMountDirect)
-
+        // Repeated probes while unplugged must hit the negative cache without repeated bookmark IPC.
+        for _ in 0..<10 {
+            let direct = await manager.directLocalFileURL(for: song)
+            XCTAssertNil(direct)
+            let outcome = try await local.refreshLocalSong(song, notified: false)
+            guard case .deferred(.inaccessible) = outcome else {
+                return XCTFail("Expected .deferred(.inaccessible) while volume is unplugged")
+            }
+        }
+        let attemptsWhileUnplugged = await local.referenceResolutionCount
+        XCTAssertEqual(attemptsWhileUnplugged, 1, "Unplugged probes must throttle bookmark resolution")
         do {
             _ = try await manager.resolveURL(for: song, acquirePlaybackCacheLease: false)
             XCTFail("Unmounted bookmarked local source must fail closed")
         } catch SourceError.credentialUnavailable {}
 
-        // Simulate user connecting the external disk later during the same app session.
+        // Mounting the disk + volume/foreground signal invalidates the negative cache immediately.
         try write("LateMountTrack", to: file)
+        #if os(macOS)
+        LocalVolumeEventLog.shared.recordVolumeEvent(volumeURL: volumeDir)
+        #else
+        LocalVolumeEventLog.shared.recordForegroundReturn()
+        #endif
 
         let resolvedAfterMount = try await manager.resolveURL(for: song, acquirePlaybackCacheLease: false)
         XCTAssertEqual(resolvedAfterMount.resolvingSymlinksInPath().path, file.resolvingSymlinksInPath().path)
         let directAfterMount = await manager.directLocalFileURL(for: song)
         XCTAssertEqual(directAfterMount?.resolvingSymlinksInPath().path, file.resolvingSymlinksInPath().path)
+
+        // Monotonic negative-cache cooldown also expires without any OS event (e.g. foreground USB plug-in).
+        let cooldownLocal = LocalFileSource(sourceID: sourceID, basePath: fallbackDir)
+        await cooldownLocal.setUnavailableRetryCooldownForTesting(40_000_000)
+        try FileManager.default.removeItem(at: volumeDir)
+        do { try await cooldownLocal.connect() } catch SourceError.credentialUnavailable {}
+        try write("LateMountTrack", to: file)
+        do { try await cooldownLocal.connect() } catch SourceError.credentialUnavailable {}
+        let beforeExpiryAttempts = await cooldownLocal.referenceResolutionCount
+        XCTAssertEqual(beforeExpiryAttempts, 1)
+        try await Task.sleep(for: .milliseconds(60))
+        try await cooldownLocal.connect()
+        let afterExpiryAttempts = await cooldownLocal.referenceResolutionCount
+        XCTAssertEqual(afterExpiryAttempts, 2)
     }
 
     func testLocalFileSourceRecoversAfterUnmountAndReconnectAtNewMountPath() async throws {
@@ -759,92 +778,139 @@ final class LocalReferenceFileChangeTests: XCTestCase {
             try? FileManager.default.removeItem(at: tempRoot)
         }
 
-        let local = LocalFileSource(sourceID: sourceID, basePath: mountA)
-        try await local.connect()
-        let firstURL = try await local.localURL(for: "/Album/Track.mp3")
-        XCTAssertEqual(firstURL.resolvingSymlinksInPath().path, fileA.resolvingSymlinksInPath().path)
+        let refreshConnector = LocalFileSource(sourceID: sourceID, basePath: mountA)
+        let prepareConnector = LocalFileSource(sourceID: sourceID, basePath: mountA)
+        let probeConnector = LocalFileSource(sourceID: sourceID, basePath: mountA)
+        try await refreshConnector.connect()
+        try await prepareConnector.connect()
+        try await probeConnector.connect()
 
-        // Simulate unplugging the drive.
+        // Mid-session remount to a new mount path BEFORE any track is played.
         try FileManager.default.removeItem(at: mountA)
-        do {
-            try await local.connect()
-            XCTFail("Disconnected external disk must fail to connect")
-        } catch SourceError.credentialUnavailable {}
-
-        // Simulate reconnecting at a fresh mount path (e.g. iOS LiveFiles UUID or macOS /Volumes/Disk 1).
-        try write("TrackB", to: fileB)
+        try write("TrackB-Remounted", to: fileB)
         try storeBookmark(for: mountB, sourceID: sourceID)
 
-        try await local.connect()
-        let remountedURL = try await local.localURL(for: "/Album/Track.mp3")
+        let fileBValues = try fileB.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        let fileBSize = Int64(fileBValues.fileSize ?? 0)
+        let matchingSong = Song(
+            id: "song-remount-\(UUID().uuidString)", title: "Track", fileFormat: .mp3,
+            filePath: "/Album/Track.mp3", sourceID: sourceID,
+            fileSize: fileBSize, lastModified: fileBValues.contentModificationDate
+        )
+        let refreshOutcome = try await refreshConnector.refreshLocalSong(matchingSong, notified: false)
+        guard case .unchanged = refreshOutcome else {
+            return XCTFail("refreshLocalSong must re-resolve remounted root before playback, got \(refreshOutcome)")
+        }
+        try await prepareConnector.prepareForMetadataWriteback(at: "/Album/Track.mp3")
+        let probeState = try await probeConnector.metadataWritebackState(for: "/Album/Track.mp3")
+        XCTAssertEqual(probeState.fileSize, fileBSize)
+
+        let remountedURL = try await refreshConnector.localURL(for: "/Album/Track.mp3")
         XCTAssertEqual(remountedURL.resolvingSymlinksInPath().path, fileB.resolvingSymlinksInPath().path)
     }
 
     func testLocalReferenceRefreshServiceReattachesPresenterAfterLateMountRecovery() async throws {
         let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let healthyDir = tempRoot.appendingPathComponent("HealthyDisk", isDirectory: true)
         let volumeDir = tempRoot.appendingPathComponent("ExternalDisk", isDirectory: true)
+        let unrelatedDMG = tempRoot.appendingPathComponent("UnrelatedImage", isDirectory: true)
+        try write("HealthyTrack", to: healthyDir.appendingPathComponent("Keep.mp3"))
         let file = volumeDir.appendingPathComponent("Album/Track.mp3")
         try write("LateWatch", to: file)
 
-        let source = MusicSource(
-            id: "test-late-watch-\(UUID().uuidString)",
-            name: "External Watch",
-            type: .local,
-            basePath: volumeDir.path,
-            extraConfig: MusicSource.encodeScannedDirectories(["/"], into: nil, type: .local)
+        let healthySource = MusicSource(
+            id: "test-healthy-watch-\(UUID().uuidString)", name: "Healthy", type: .local,
+            basePath: healthyDir.path, extraConfig: MusicSource.encodeScannedDirectories(["/"], into: nil, type: .local)
         )
+        let source = MusicSource(
+            id: "test-late-watch-\(UUID().uuidString)", name: "External Watch", type: .local,
+            basePath: volumeDir.path, extraConfig: MusicSource.encodeScannedDirectories(["/"], into: nil, type: .local)
+        )
+        try storeBookmark(for: healthyDir, sourceID: healthySource.id)
         try storeBookmark(for: volumeDir, sourceID: source.id)
         addTeardownBlock {
+            LocalBookmarkStore.remove(sourceID: healthySource.id)
             LocalBookmarkStore.remove(sourceID: source.id)
             try? FileManager.default.removeItem(at: tempRoot)
         }
 
-        // Launch while unmounted.
         try FileManager.default.removeItem(at: volumeDir)
+        let healthyLocal = LocalFileSource(sourceID: healthySource.id, basePath: healthyDir)
         let local = LocalFileSource(sourceID: source.id, basePath: volumeDir)
-        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in local })
+        let manager = SourceManager(
+            sourcesProvider: { [healthySource, source] },
+            connectorFactory: { $0.id == healthySource.id ? healthyLocal : local }
+        )
         let library = MusicLibrary(storageDirectory: tempRoot.appendingPathComponent("Library"))
         let store = SourcesStore(storageDirectoryURL: tempRoot.appendingPathComponent("Sources"))
+        store.add(healthySource)
         store.add(source)
         let scan = ScanService(
             fileManager: LocalRefreshTestFileManager(root: tempRoot),
-            connectorProvider: { _ in local },
+            connectorProvider: { $0.id == healthySource.id ? healthyLocal : local },
             diagnosticProvider: { source, _ in SourceDiagnosticReport(source: source, startedAt: Date(), checks: []) }
         )
         let service = LocalReferenceRefreshService(
-            sourcesStore: store,
-            sourceManager: manager,
-            library: library,
-            scanService: scan,
+            sourcesStore: store, sourceManager: manager, library: library, scanService: scan,
             scraperService: MusicScraperService(sourceManager: manager, checkpointDirectory: tempRoot),
-            automaticRefreshEnabled: { _ in true },
-            automaticWorkAllowed: { true }
+            automaticRefreshEnabled: { _ in true }, automaticWorkAllowed: { true }
         )
         service.start()
         defer { service.stop() }
 
-        func hasPresenter() -> Bool {
+        func hasPresenter(for path: URL) -> Bool {
             NSFileCoordinator.filePresenters.contains {
-                $0.presentedItemURL?.resolvingSymlinksInPath().path == volumeDir.resolvingSymlinksInPath().path
+                $0.presentedItemURL?.resolvingSymlinksInPath().path == path.resolvingSymlinksInPath().path
             }
         }
-        try await Task.sleep(for: .milliseconds(250))
-        XCTAssertFalse(hasPresenter())
+        for _ in 0..<100 where !hasPresenter(for: healthyDir) { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertTrue(hasPresenter(for: healthyDir))
+        XCTAssertFalse(hasPresenter(for: volumeDir))
 
-        // Touch connector while unmounted to trigger negative cache, then connect the drive.
+        let healthyPresenterID = try XCTUnwrap(service.presentersBySourceID[healthySource.id]?.first.map(ObjectIdentifier.init))
+        #if os(macOS)
+        let healthyStreamID = try XCTUnwrap(service.eventStreams[healthySource.id].map(ObjectIdentifier.init))
+        #endif
+
+        // Unrelated volume mount/unmount must never tear down healthy presenters or FSEventStreams.
+        service.handleVolumeChange(kind: .mounted, volumeURL: unrelatedDMG)
+        service.handleVolumeChange(kind: .unmounted, volumeURL: unrelatedDMG)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(service.presentersBySourceID[healthySource.id]?.first.map(ObjectIdentifier.init), healthyPresenterID)
+        #if os(macOS)
+        XCTAssertEqual(service.eventStreams[healthySource.id].map(ObjectIdentifier.init), healthyStreamID)
+        #endif
+
+        // Late-mount recovery attaches ExternalDisk without recreating HealthyDisk's watcher.
         do { try await local.connect() } catch SourceError.credentialUnavailable {}
         try write("LateWatch", to: file)
+        #if os(macOS)
+        LocalVolumeEventLog.shared.recordVolumeEvent(volumeURL: volumeDir)
+        #else
+        LocalVolumeEventLog.shared.recordForegroundReturn()
+        #endif
         try await local.connect()
 
-        for _ in 0..<100 where !hasPresenter() {
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        XCTAssertTrue(hasPresenter(), "Watcher should attach presenter after late-mounted local source recovers")
+        for _ in 0..<100 where !hasPresenter(for: volumeDir) { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(hasPresenter(for: volumeDir))
+        XCTAssertEqual(service.presentersBySourceID[healthySource.id]?.first.map(ObjectIdentifier.init), healthyPresenterID)
+        #if os(macOS)
+        XCTAssertEqual(service.eventStreams[healthySource.id].map(ObjectIdentifier.init), healthyStreamID)
+
+        // Unmounting ExternalDisk tears down only ExternalDisk and leaves HealthyDisk intact.
+        try FileManager.default.removeItem(at: volumeDir)
+        service.handleVolumeChange(kind: .unmounted, volumeURL: volumeDir)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertFalse(hasPresenter(for: volumeDir))
+        XCTAssertNil(service.eventStreams[source.id])
+        XCTAssertEqual(service.presentersBySourceID[healthySource.id]?.first.map(ObjectIdentifier.init), healthyPresenterID)
+        XCTAssertEqual(service.eventStreams[healthySource.id].map(ObjectIdentifier.init), healthyStreamID)
+        #endif
     }
 
     #if os(macOS)
     func testMacVolumeEventLogMatchesOnlyAffectedVolumeAndRevalidatesSamePathRemount() async throws {
-        let log = LocalVolumeEventLog(observeWorkspace: false)
+        let log = LocalVolumeEventLog(observeSystemEvents: false)
         let g0 = log.currentGeneration
         let diskA = URL(fileURLWithPath: "/Volumes/DiskA", isDirectory: true)
         let diskB = URL(fileURLWithPath: "/Volumes/DiskB", isDirectory: true)

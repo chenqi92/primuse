@@ -1,6 +1,8 @@
 #if os(iOS) || os(macOS)
 import Foundation
-#if os(macOS)
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
 import AppKit
 #endif
 
@@ -8,10 +10,15 @@ extension Notification.Name {
     static let primuseLocalReferenceDidRecover = Notification.Name("primuseLocalReferenceDidRecover")
 }
 
-#if os(macOS)
-/// Tracks macOS volume mount and unmount events so cached `LocalFileSource`
-/// connectors re-resolve security-scoped bookmarks only when a volume event
-/// could affect their own roots, leaving unrelated mounted drives untouched.
+enum LocalVolumeNotificationKind: Sendable, Equatable {
+    case mounted
+    case unmounted
+}
+
+/// Tracks volume mount/unmount events on macOS and foreground returns on iOS so
+/// cached `LocalFileSource` connectors invalidate negative bookmark caches when
+/// an external drive may have appeared while leaving unrelated healthy drives
+/// untouched.
 final class LocalVolumeEventLog: @unchecked Sendable {
     static let shared = LocalVolumeEventLog()
 
@@ -27,8 +34,9 @@ final class LocalVolumeEventLog: @unchecked Sendable {
     private var entries: [Entry] = []
     private var observers: [NSObjectProtocol] = []
 
-    init(observeWorkspace: Bool = true) {
-        guard observeWorkspace else { return }
+    init(observeSystemEvents: Bool = true) {
+        guard observeSystemEvents else { return }
+        #if os(macOS)
         let workspaceCenter = NSWorkspace.shared.notificationCenter
         let names: [Notification.Name] = [
             NSWorkspace.didMountNotification,
@@ -40,17 +48,39 @@ final class LocalVolumeEventLog: @unchecked Sendable {
                 self?.recordVolumeEvent(volumeURL: volumeURL)
             }
         }
+        #elseif os(iOS)
+        let defaultCenter = NotificationCenter.default
+        observers = [
+            defaultCenter.addObserver(
+                forName: UIApplication.willEnterForegroundNotification,
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                self?.recordForegroundReturn()
+            },
+        ]
+        #endif
     }
 
     deinit {
-        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        #if os(macOS)
+        let center = NSWorkspace.shared.notificationCenter
+        #else
+        let center = NotificationCenter.default
+        #endif
         for observer in observers {
-            workspaceCenter.removeObserver(observer)
+            center.removeObserver(observer)
         }
     }
 
     var currentGeneration: UInt64 {
         lock.withLock { generation }
+    }
+
+    func recordForegroundReturn() {
+        lock.withLock {
+            generation &+= 1
+        }
     }
 
     func recordVolumeEvent(volumeURL: URL?) {
@@ -72,11 +102,11 @@ final class LocalVolumeEventLog: @unchecked Sendable {
             guard generation != previousGeneration else {
                 return (generation, false, [])
             }
+            let recent = entries.filter { $0.generation > previousGeneration }
             let delta = generation &- previousGeneration
-            if delta > UInt64(entries.count) {
+            if delta > UInt64(entries.count) && !entries.isEmpty {
                 return (generation, true, [])
             }
-            let recent = entries.filter { $0.generation > previousGeneration }
             return (generation, false, recent)
         }
         guard snapshot.generation != previousGeneration else {
@@ -84,6 +114,9 @@ final class LocalVolumeEventLog: @unchecked Sendable {
         }
         if snapshot.missedHistory {
             return (snapshot.generation, true)
+        }
+        guard !snapshot.recent.isEmpty else {
+            return (snapshot.generation, false)
         }
         let normalizedRoots = rootPaths.map { Self.normalizedPath(for: URL(fileURLWithPath: $0)) }
         let affected = snapshot.recent.contains { entry in
@@ -107,7 +140,6 @@ final class LocalVolumeEventLog: @unchecked Sendable {
         return candidate == volumePath || candidate.hasPrefix(volumePath + "/")
     }
 }
-#endif
 
 /// Bridges volume mount/unmount and late local-reference recovery notifications
 /// into `LocalReferenceRefreshService`, ensuring each token is removed from the
@@ -120,7 +152,7 @@ final class LocalReferenceVolumeObserver: @unchecked Sendable {
     #endif
 
     init(
-        onVolumeChange: @escaping @MainActor () -> Void,
+        onVolumeChange: @escaping @MainActor (LocalVolumeNotificationKind, URL?) -> Void,
         onReferenceRecovered: @escaping @MainActor (String) -> Void
     ) {
         let defaultCenter = NotificationCenter.default
@@ -136,15 +168,25 @@ final class LocalReferenceVolumeObserver: @unchecked Sendable {
 
         #if os(macOS)
         let workspaceCenter = NSWorkspace.shared.notificationCenter
-        let names: [Notification.Name] = [
-            NSWorkspace.didMountNotification,
-            NSWorkspace.didUnmountNotification,
-        ]
-        workspaceTokens = names.map { name in
-            workspaceCenter.addObserver(forName: name, object: nil, queue: .main) { _ in
-                Task { @MainActor in onVolumeChange() }
-            }
+        let mountToken = workspaceCenter.addObserver(
+            forName: NSWorkspace.didMountNotification,
+            object: nil,
+            queue: .main
+        ) { note in
+            let volumeURL = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL
+            Task { @MainActor in onVolumeChange(.mounted, volumeURL) }
         }
+        let unmountToken = workspaceCenter.addObserver(
+            forName: NSWorkspace.didUnmountNotification,
+            object: nil,
+            queue: .main
+        ) { note in
+            let volumeURL = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL
+            Task { @MainActor in onVolumeChange(.unmounted, volumeURL) }
+        }
+        workspaceTokens = [mountToken, unmountToken]
+        #else
+        _ = onVolumeChange
         #endif
     }
 
@@ -180,9 +222,233 @@ final class LocalReferenceVolumeObserver: @unchecked Sendable {
 }
 
 extension LocalReferenceRefreshService {
+    private struct PresenterSignature: Equatable {
+        let virtualPathComponent: String?
+        let standardizedPath: String
+        let isDirectory: Bool
+    }
+
+    func handleVolumeChange(kind: LocalVolumeNotificationKind, volumeURL: URL?) {
+        guard isPresenting else { return }
+        let volumePath = volumeURL.map(LocalVolumeEventLog.normalizedPath(for:))
+        switch kind {
+        case .mounted:
+            var missingOrUnhealthy: Set<String> = []
+            var remounted: Set<String> = []
+            for sourceID in pendingPresenterSourceIDs {
+                if !hasHealthyPresenters(for: sourceID) {
+                    missingOrUnhealthy.insert(sourceID)
+                } else if let volumePath, !volumePath.isEmpty {
+                    if sourceResidesOnVolume(sourceID, volumePath: volumePath) {
+                        remounted.insert(sourceID)
+                    }
+                } else {
+                    remounted.insert(sourceID)
+                }
+            }
+            let targets = missingOrUnhealthy.union(remounted)
+            guard !targets.isEmpty else { return }
+            reconcileSpecificSources(targets, forceReplace: remounted)
+
+        case .unmounted:
+            var affected: Set<String> = []
+            for (sourceID, presenters) in presentersBySourceID {
+                let matchesVolume: Bool = {
+                    guard let volumePath, !volumePath.isEmpty else { return true }
+                    return presenters.contains { presenter in
+                        guard let url = presenter.presentedItemURL else { return true }
+                        return LocalVolumeEventLog.path(
+                            LocalVolumeEventLog.normalizedPath(for: url),
+                            isInsideVolume: volumePath
+                        )
+                    }
+                }()
+                let hasUnreachable = presenters.contains { !Self.presenterIsReachable($0) }
+                if matchesVolume || hasUnreachable {
+                    affected.insert(sourceID)
+                }
+            }
+            guard !affected.isEmpty else { return }
+            for sourceID in affected {
+                unregisterPresenters(for: sourceID)
+            }
+            let stillMonitored = affected.intersection(pendingPresenterSourceIDs)
+            if !stillMonitored.isEmpty {
+                reconcileSpecificSources(stillMonitored, forceReplace: [])
+            }
+        }
+    }
+
     func reconcileAfterReferenceRecovery(sourceID: String) {
         guard isPresenting, pendingPresenterSourceIDs.contains(sourceID) else { return }
-        reconcilePresenters()
+        reconcileSpecificSources([sourceID], forceReplace: hasHealthyPresenters(for: sourceID) ? [sourceID] : [])
+    }
+
+    func reconcileSpecificSources(_ sourceIDs: Set<String>, forceReplace: Set<String>) {
+        guard isPresenting, !sourceIDs.isEmpty else { return }
+        presenterRevision &+= 1
+        pendingReconcileSourceIDs.formUnion(sourceIDs)
+        pendingForceReplaceSourceIDs.formUnion(forceReplace)
+        startPresenterReconciliationIfNeeded()
+    }
+
+    func startPresenterReconciliationIfNeeded() {
+        guard presenterReconciliationTask == nil else { return }
+        presenterReconciliationTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { presenterReconciliationTask = nil }
+            // Coalesce changes while a single off-main resolution is in flight.
+            // Healthy sources outside the targeted set keep their presenters
+            // and FSEventStreams intact without a drop window.
+            while isPresenting {
+                let revision = presenterRevision
+                let isFull = pendingReconcileAll
+                let targets: Set<String> = isFull
+                    ? pendingPresenterSourceIDs
+                    : pendingReconcileSourceIDs.intersection(pendingPresenterSourceIDs)
+                let forceReplace = pendingForceReplaceSourceIDs.intersection(targets)
+                pendingReconcileAll = false
+                pendingReconcileSourceIDs.removeAll()
+                pendingForceReplaceSourceIDs.removeAll()
+
+                if isFull {
+                    for staleID in Set(presentersBySourceID.keys).subtracting(pendingPresenterSourceIDs) {
+                        unregisterPresenters(for: staleID)
+                    }
+                }
+                guard !targets.isEmpty else {
+                    if checksIndividualFilesAfterRegistration {
+                        checksIndividualFilesAfterRegistration = false
+                        checkIndividuallyAddedFiles(force: true)
+                    }
+                    return
+                }
+                let referencesBySource = await resolutionWorker.resolve(targets, fallbackRoots: fallbackRoots)
+                guard isPresenting else { return }
+                if revision != presenterRevision {
+                    if isFull { pendingReconcileAll = true } else { pendingReconcileSourceIDs.formUnion(targets) }
+                    pendingForceReplaceSourceIDs.formUnion(forceReplace)
+                    continue
+                }
+                for sourceID in targets {
+                    let references = referencesBySource[sourceID] ?? []
+                    installPresenters(
+                        for: sourceID,
+                        references: references,
+                        forceReplace: forceReplace.contains(sourceID)
+                    )
+                }
+                if checksIndividualFilesAfterRegistration {
+                    checksIndividualFilesAfterRegistration = false
+                    checkIndividuallyAddedFiles(force: true)
+                }
+                return
+            }
+        }
+    }
+
+    func unregisterPresenters(for sourceID: String) {
+        #if os(macOS)
+        eventStreams[sourceID] = nil
+        #endif
+        for presenter in presentersBySourceID.removeValue(forKey: sourceID) ?? [] {
+            NSFileCoordinator.removeFilePresenter(presenter)
+        }
+        individualFilePaths[sourceID] = nil
+    }
+
+    func installPresenters(
+        for sourceID: String,
+        references: [LocalBookmarkStore.ResolvedReference],
+        forceReplace: Bool = false
+    ) {
+        if !forceReplace,
+           !references.isEmpty,
+           hasHealthyPresenters(for: sourceID),
+           presenterSignature(for: sourceID) == Self.referenceSignature(references) {
+            schedulePending(sourceID)
+            return
+        }
+        unregisterPresenters(for: sourceID)
+        guard !references.isEmpty else { return }
+        let changed: @Sendable (LocalReferenceChange) -> Void = { [weak self] change in
+            Task { @MainActor in self?.enqueue([change], sourceID: sourceID, via: .presenter) }
+        }
+        presentersBySourceID[sourceID] = references.map { reference in
+            let presenter = LocalReferenceFilePresenter(reference: reference, onChange: changed)
+            NSFileCoordinator.addFilePresenter(presenter)
+            return presenter
+        }
+        individualFilePaths[sourceID] = references.filter { !$0.isDirectory }
+            .compactMap { $0.sourcePath(forRelative: "") }
+        #if os(macOS)
+        let label = "source=\(sourceID.prefix(8))"
+        let stream = MacLocalReferenceEvents(references: references, label: label) { [weak self] changes in
+            Task { @MainActor in self?.enqueue(changes, sourceID: sourceID, via: .fileEvents) }
+        }
+        eventStreams[sourceID] = stream
+        let folders = references.filter(\.isDirectory).count
+        plog("LocalFileWatch stream \(label) folders=\(folders) files=\(references.count - folders) started=\(stream != nil)")
+        #endif
+        schedulePending(sourceID)
+    }
+
+    func hasHealthyPresenters(for sourceID: String) -> Bool {
+        guard let presenters = presentersBySourceID[sourceID], !presenters.isEmpty else { return false }
+        #if os(macOS)
+        guard eventStreams[sourceID] != nil else { return false }
+        #endif
+        return presenters.allSatisfy(Self.presenterIsReachable)
+    }
+
+    private func sourceResidesOnVolume(_ sourceID: String, volumePath: String) -> Bool {
+        if let presenters = presentersBySourceID[sourceID],
+           presenters.contains(where: { presenter in
+               guard let url = presenter.presentedItemURL else { return false }
+               return LocalVolumeEventLog.path(
+                   LocalVolumeEventLog.normalizedPath(for: url),
+                   isInsideVolume: volumePath
+               )
+           }) {
+            return true
+        }
+        if let basePath = sourcesStore.sources.first(where: { $0.id == sourceID })?.basePath,
+           basePath.hasPrefix("/") {
+            return LocalVolumeEventLog.path(
+                LocalVolumeEventLog.normalizedPath(for: URL(fileURLWithPath: basePath)),
+                isInsideVolume: volumePath
+            )
+        }
+        return false
+    }
+
+    private static func presenterIsReachable(_ presenter: LocalReferenceFilePresenter) -> Bool {
+        guard let url = presenter.presentedItemURL else { return false }
+        if FileManager.default.fileExists(atPath: url.path) { return true }
+        if !presenter.reference.isDirectory && UbiquitousPlaybackFile.isEvictedPlaceholder(url) { return true }
+        return false
+    }
+
+    private func presenterSignature(for sourceID: String) -> [PresenterSignature] {
+        (presentersBySourceID[sourceID] ?? []).map { presenter in
+            PresenterSignature(
+                virtualPathComponent: presenter.reference.virtualPathComponent,
+                standardizedPath: presenter.presentedItemURL?.standardizedFileURL.path ?? "",
+                isDirectory: presenter.reference.isDirectory
+            )
+        }
+    }
+
+    private static func referenceSignature(
+        _ references: [LocalBookmarkStore.ResolvedReference]
+    ) -> [PresenterSignature] {
+        references.map { ref in
+            PresenterSignature(
+                virtualPathComponent: ref.virtualPathComponent,
+                standardizedPath: ref.url.standardizedFileURL.path,
+                isDirectory: ref.isDirectory
+            )
+        }
     }
 }
 #endif

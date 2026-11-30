@@ -24,11 +24,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     var basePath: URL
     var hasCheckedPendingRewrites = false
     var referenceRoots: [LocalReferenceRoot] = []
-    var referenceBookmarksUnavailable = false
-    var hasResolvedReferenceRoots = false
-    #if os(macOS)
-    var observedVolumeGeneration: UInt64 = 0
-    #endif
+    var referenceState = LocalReferenceResolutionState()
     var cachedPathResolver: PathResolver?
     /// Embedded tags and sidecars this connector just wrote (see `isOwnWrite`).
     private var ownWrites = LocalOwnWriteLedger()
@@ -165,7 +161,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
 
     func connect() async throws {
         resolveReferenceRootsIfNeeded(checkReachability: true)
-        if referenceBookmarksUnavailable {
+        if referenceState.bookmarksUnavailable {
             throw SourceError.credentialUnavailable(
                 String(localized: "local_reference_permission_missing")
             )
@@ -229,15 +225,15 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     }
 
     private func renameURL(for path: String) throws -> URL {
-        let resolved = try resolvedURL(for: path, allowRoot: false)
-        let parent = try resolvedURL(for: (path as NSString).deletingLastPathComponent, allowRoot: true)
+        let resolved = try resolvedURL(for: path, allowRoot: false, checkReachability: true, forceRetryUnavailable: true)
+        let parent = try resolvedURL(for: (path as NSString).deletingLastPathComponent, allowRoot: true, checkReachability: true, forceRetryUnavailable: true)
         let candidate = parent.appendingPathComponent((path as NSString).lastPathComponent).standardizedFileURL
         guard candidate.path == resolved.path else { throw SongFileRenameError.unsupported }
         return candidate
     }
 
     func listFiles(at path: String) async throws -> [RemoteFileItem] {
-        resolveReferenceRootsIfNeeded(checkReachability: true)
+        resolveReferenceRootsIfNeeded(checkReachability: true, forceRetryUnavailable: true)
         if isVirtualReferenceRoot(path) {
             let roots = try referenceRoots.map { root in
                 try Self.remoteFileItem(for: root.url, path: virtualPath(for: root))
@@ -295,7 +291,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     /// 改写音频文件之前:还没下到这台设备的 iCloud 云盘文件先下载、等它落地。只在写回时做,
     /// 改名、探测这些只读属性的操作不会因此整首下载。
     func prepareForMetadataWriteback(at path: String) async throws {
-        let url = try resolvedURL(for: path, allowRoot: false)
+        let url = try resolvedURL(for: path, allowRoot: false, checkReachability: true, forceRetryUnavailable: true)
         try await Self.downloadForWritebackIfNeeded(url)
     }
 
@@ -307,7 +303,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         guard song.sourceID == sourceID, !song.isCueTrack, !song.isDiscImageTrack, !song.isStreamDescriptor else { return .unchanged }
         let url: URL
         do {
-            url = try resolvedURL(for: song.filePath, allowRoot: false)
+            url = try resolvedURL(for: song.filePath, allowRoot: false, checkReachability: true)
         } catch SourceError.credentialUnavailable(_) {
             return .deferred(.inaccessible)
         } catch {
@@ -487,7 +483,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     }
 
     private func writebackProbe(for path: String) throws -> WritebackProbe {
-        let fileURL = try resolvedURL(for: path, allowRoot: false)
+        let fileURL = try resolvedURL(for: path, allowRoot: false, checkReachability: true, forceRetryUnavailable: true)
         return WritebackProbe(
             path: path,
             fileURL: fileURL,
@@ -607,7 +603,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         with localURL: URL,
         expected: EmbeddedMetadataRemoteFileState
     ) async throws {
-        let destination = try resolvedURL(for: path, allowRoot: false)
+        let destination = try resolvedURL(for: path, allowRoot: false, checkReachability: true, forceRetryUnavailable: true)
         // Checked on the actor, so no other write through this connector can
         // land between the conflict check and the replacement.
         let current = try Self.writebackState(writebackProbe(for: path))
@@ -643,7 +639,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     }
 
     func writeFile(data: Data, to path: String) async throws {
-        let destination = try resolvedURL(for: path, allowRoot: false)
+        let destination = try resolvedURL(for: path, allowRoot: false, checkReachability: true, forceRetryUnavailable: true)
         let parent = destination.deletingLastPathComponent()
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(
@@ -707,8 +703,8 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
               !isVirtualReferenceRoot((path as NSString).deletingLastPathComponent) else {
             throw SourceFolderMutationError.unsupported
         }
-        let source = try resolvedURL(for: path, allowRoot: false)
-        let destination = try resolvedURL(for: newPath, allowRoot: false)
+        let source = try resolvedURL(for: path, allowRoot: false, checkReachability: true, forceRetryUnavailable: true)
+        let destination = try resolvedURL(for: newPath, allowRoot: false, checkReachability: true, forceRetryUnavailable: true)
         guard !isIndividuallyReferencedFile(source) else { throw SourceFolderMutationError.unsupported }
         let status = source.path.withCString { fromPath in
             destination.path.withCString { toPath in
@@ -723,8 +719,8 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
 
     func copyFileWithoutReplacing(at path: String, to newPath: String) async throws {
         guard supportsDirectoryMutation else { throw SourceFolderMutationError.unsupported }
-        let source = try resolvedURL(for: path, allowRoot: false)
-        let destination = try resolvedURL(for: newPath, allowRoot: false)
+        let source = try resolvedURL(for: path, allowRoot: false, checkReachability: true, forceRetryUnavailable: true)
+        let destination = try resolvedURL(for: newPath, allowRoot: false, checkReachability: true, forceRetryUnavailable: true)
         let staging = destination.deletingLastPathComponent().appendingPathComponent(".primuse-copy-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: staging) }
         try FileManager.default.copyItem(at: source, to: staging)
@@ -740,7 +736,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
               !isVirtualReferenceRoot((path as NSString).deletingLastPathComponent) else {
             throw SourceFolderMutationError.unsupported
         }
-        let url = try resolvedURL(for: path, allowRoot: false)
+        let url = try resolvedURL(for: path, allowRoot: false, checkReachability: true, forceRetryUnavailable: true)
         guard (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
             throw SourceError.fileNotFound(path)
         }
@@ -748,7 +744,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     }
 
     func deleteFile(at path: String) async throws {
-        let fileURL = try resolvedURL(for: path, allowRoot: false)
+        let fileURL = try resolvedURL(for: path, allowRoot: false, checkReachability: true, forceRetryUnavailable: true)
         // fileExists also returns false when a parent is inaccessible. Only
         // the mutation's actual error can distinguish missing from denied.
         try FileManager.default.removeItem(at: fileURL)
@@ -1484,9 +1480,9 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         root.virtualPathComponent.map { "/\($0)" } ?? "/"
     }
 
-    func resolvedURL(for path: String, allowRoot: Bool) throws -> URL {
-        resolveReferenceRootsIfNeeded()
-        guard !referenceBookmarksUnavailable else {
+    func resolvedURL(for path: String, allowRoot: Bool, checkReachability: Bool = false, forceRetryUnavailable: Bool = false) throws -> URL {
+        resolveReferenceRootsIfNeeded(checkReachability: checkReachability, forceRetryUnavailable: forceRetryUnavailable)
+        guard !referenceState.bookmarksUnavailable else {
             throw SourceError.credentialUnavailable(String(localized: "local_reference_permission_missing"))
         }
         if !referenceRoots.isEmpty {

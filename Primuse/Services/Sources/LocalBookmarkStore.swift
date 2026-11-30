@@ -450,7 +450,7 @@ enum LocalBookmarkStore {
     }
 }
 
-private actor LocalReferenceResolutionWorker {
+actor LocalReferenceResolutionWorker {
     func resolve(_ sourceIDs: Set<String>, fallbackRoots: [String: URL]) -> [String: [LocalBookmarkStore.ResolvedReference]] {
         var result: [String: [LocalBookmarkStore.ResolvedReference]] = [:]
         for sourceID in sourceIDs.sorted() {
@@ -497,7 +497,7 @@ enum LocalFileWatchTrigger: String, Sendable {
 /// foreground reconciliation using the user's selected interval.
 @MainActor
 final class LocalReferenceRefreshService {
-    private let sourcesStore: SourcesStore
+    let sourcesStore: SourcesStore
     private let sourceManager: SourceManager
     private let library: MusicLibrary
     private let scanService: ScanService
@@ -507,20 +507,23 @@ final class LocalReferenceRefreshService {
     private let fileWorkAllowed: () -> Bool
     private let currentSong: () -> Song?
 
-    private var presentersBySourceID: [String: [LocalReferenceFilePresenter]] = [:]
+    var presentersBySourceID: [String: [LocalReferenceFilePresenter]] = [:]
     private var refreshTasks: [String: Task<Void, Never>] = [:]
     private var pendingChanges: [String: Set<LocalReferenceChange>] = [:]
     private var processingChanges: [String: Set<LocalReferenceChange>] = [:]
     #if os(macOS)
-    private var eventStreams: [String: MacLocalReferenceEvents] = [:]
+    var eventStreams: [String: MacLocalReferenceEvents] = [:]
     #endif
     private var observerTokens: [NSObjectProtocol] = []
     private var volumeObserver: LocalReferenceVolumeObserver?
-    private let resolutionWorker = LocalReferenceResolutionWorker()
-    private var presenterReconciliationTask: Task<Void, Never>?
-    private var presenterRevision: UInt64 = 0
+    let resolutionWorker = LocalReferenceResolutionWorker()
+    var presenterReconciliationTask: Task<Void, Never>?
+    var presenterRevision: UInt64 = 0
     var pendingPresenterSourceIDs: Set<String> = []
-    private var fallbackRoots: [String: URL] = [:]
+    var pendingReconcileAll = false
+    var pendingReconcileSourceIDs: Set<String> = []
+    var pendingForceReplaceSourceIDs: Set<String> = []
+    var fallbackRoots: [String: URL] = [:]
     var isPresenting = false
     private var hasStarted = false
     private var pendingTriggers: [String: Set<LocalFileWatchTrigger>] = [:]
@@ -528,9 +531,9 @@ final class LocalReferenceRefreshService {
     private var retryAttempts: [String: Int] = [:]
     private var retryTasks: [String: Task<Void, Never>] = [:]
     /// Source ID → source paths of individually added files.
-    private var individualFilePaths: [String: [String]] = [:]
+    var individualFilePaths: [String: [String]] = [:]
     private var lastIndividualFileCheck: Date?
-    private var checksIndividualFilesAfterRegistration = false
+    var checksIndividualFilesAfterRegistration = false
 
     /// What the watcher has done since launch; read by the diagnostics tests.
     struct Activity: Equatable {
@@ -589,7 +592,9 @@ final class LocalReferenceRefreshService {
             Task { @MainActor in self?.reconcilePresenters() }
         })
         volumeObserver = LocalReferenceVolumeObserver(
-            onVolumeChange: { [weak self] in self?.reconcilePresenters() },
+            onVolumeChange: { [weak self] kind, volumeURL in
+                self?.handleVolumeChange(kind: kind, volumeURL: volumeURL)
+            },
             onReferenceRecovered: { [weak self] sourceID in self?.reconcileAfterReferenceRecovery(sourceID: sourceID) }
         )
 
@@ -633,6 +638,9 @@ final class LocalReferenceRefreshService {
         guard isPresenting else { return }
         isPresenting = false
         presenterRevision &+= 1
+        pendingReconcileAll = false
+        pendingReconcileSourceIDs.removeAll()
+        pendingForceReplaceSourceIDs.removeAll()
         for task in refreshTasks.values {
             task.cancel()
         }
@@ -682,55 +690,11 @@ final class LocalReferenceRefreshService {
 
         presenterRevision &+= 1
         pendingPresenterSourceIDs = monitoredSourceIDs
+        pendingReconcileAll = true
         for sourceID in Set(presentersBySourceID.keys).subtracting(monitoredSourceIDs) {
-            #if os(macOS)
-            eventStreams[sourceID] = nil
-            #endif
-            for presenter in presentersBySourceID.removeValue(forKey: sourceID) ?? [] {
-                NSFileCoordinator.removeFilePresenter(presenter)
-            }
+            unregisterPresenters(for: sourceID)
         }
-        guard presenterReconciliationTask == nil else { return }
-        presenterReconciliationTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer { presenterReconciliationTask = nil }
-            // Coalesce changes while a single off-main resolution is in flight.
-            // A removed source or an inactive scene must never regain presenters.
-            while isPresenting {
-                let revision = presenterRevision
-                let referencesBySource = await resolutionWorker.resolve(pendingPresenterSourceIDs, fallbackRoots: fallbackRoots)
-                guard isPresenting else { return }
-                guard revision == presenterRevision else { continue }
-                unregisterAllPresenters()
-                for (sourceID, references) in referencesBySource {
-                    let changed: @Sendable (LocalReferenceChange) -> Void = { [weak self] change in
-                        Task { @MainActor in self?.enqueue([change], sourceID: sourceID, via: .presenter) }
-                    }
-                    presentersBySourceID[sourceID] = references.map { reference in
-                        let presenter = LocalReferenceFilePresenter(reference: reference, onChange: changed)
-                        NSFileCoordinator.addFilePresenter(presenter)
-                        return presenter
-                    }
-                    individualFilePaths[sourceID] = references.filter { !$0.isDirectory }
-                        .compactMap { $0.sourcePath(forRelative: "") }
-                    #if os(macOS)
-                    let label = "source=\(sourceID.prefix(8))"
-                    let stream = MacLocalReferenceEvents(references: references, label: label) { [weak self] changes in
-                        Task { @MainActor in self?.enqueue(changes, sourceID: sourceID, via: .fileEvents) }
-                    }
-                    eventStreams[sourceID] = stream
-                    let folders = references.filter(\.isDirectory).count
-                    plog("LocalFileWatch stream \(label) folders=\(folders) files=\(references.count - folders) started=\(stream != nil)")
-                    #endif
-                    schedulePending(sourceID)
-                }
-                if checksIndividualFilesAfterRegistration {
-                    checksIndividualFilesAfterRegistration = false
-                    checkIndividuallyAddedFiles(force: true)
-                }
-                return
-            }
-        }
+        startPresenterReconciliationIfNeeded()
     }
 
     private func unregisterAllPresenters() {
@@ -756,7 +720,7 @@ final class LocalReferenceRefreshService {
     /// Individually added files are few, and their parent folders may be
     /// outside what the sandbox lets the app watch; comparing their size and
     /// dates is cheap.
-    private func checkIndividuallyAddedFiles(force: Bool) {
+    func checkIndividuallyAddedFiles(force: Bool) {
         guard isPresenting else { return }
         let now = Date()
         if !force, let last = lastIndividualFileCheck,
@@ -767,7 +731,7 @@ final class LocalReferenceRefreshService {
         }
     }
 
-    private func enqueue(_ changes: Set<LocalReferenceChange>, sourceID: String, via trigger: LocalFileWatchTrigger) {
+    func enqueue(_ changes: Set<LocalReferenceChange>, sourceID: String, via trigger: LocalFileWatchTrigger) {
         guard isPresenting, pendingPresenterSourceIDs.contains(sourceID) else { return }
         pendingChanges[sourceID, default: []].formUnion(changes)
         pendingTriggers[sourceID, default: []].insert(trigger)
@@ -806,7 +770,7 @@ final class LocalReferenceRefreshService {
         return true
     }
 
-    private func schedulePending(_ sourceID: String) {
+    func schedulePending(_ sourceID: String) {
         guard presentersBySourceID[sourceID] != nil, refreshTasks[sourceID] == nil,
               pendingChanges[sourceID]?.isEmpty == false else { return }
         refreshTasks[sourceID] = Task { @MainActor [weak self] in
@@ -988,10 +952,10 @@ final class LocalReferenceRefreshService {
     }
 }
 
-private final class LocalReferenceFilePresenter: NSObject, NSFilePresenter, @unchecked Sendable {
+final class LocalReferenceFilePresenter: NSObject, NSFilePresenter, @unchecked Sendable {
     let presentedItemOperationQueue: OperationQueue
 
-    private let reference: LocalBookmarkStore.ResolvedReference
+    let reference: LocalBookmarkStore.ResolvedReference
     private let onChange: @Sendable (LocalReferenceChange) -> Void
     private let urlLock = NSLock()
     private var currentURL: URL

@@ -1,58 +1,97 @@
 import Foundation
 import PrimuseKit
 
+struct LocalReferenceResolutionState: Sendable {
+    #if os(macOS)
+    static let defaultUnavailableRetryCooldownNanoseconds: UInt64 = 5_000_000_000
+    #else
+    static let defaultUnavailableRetryCooldownNanoseconds: UInt64 = 3_000_000_000
+    #endif
+
+    var hasResolved = false
+    var bookmarksUnavailable = false
+    var observedVolumeGeneration: UInt64 = 0
+    var lastUnavailableUptime: UInt64?
+    var unavailableRetryCooldownNanoseconds: UInt64 = defaultUnavailableRetryCooldownNanoseconds
+    var resolutionCount = 0
+}
+
 extension LocalFileSource {
-    func resolveReferenceRootsIfNeeded(checkReachability: Bool = false) {
+    var referenceResolutionCount: Int { referenceState.resolutionCount }
+
+    func setUnavailableRetryCooldownForTesting(_ nanoseconds: UInt64) {
+        referenceState.unavailableRetryCooldownNanoseconds = nanoseconds
+    }
+
+    func resolveReferenceRootsIfNeeded(
+        checkReachability: Bool = false,
+        forceRetryUnavailable: Bool = false
+    ) {
         #if os(iOS) || os(macOS)
+        let currentGeneration = LocalVolumeEventLog.shared.currentGeneration
         var volumeAffected = false
-        #if os(macOS)
-        if hasResolvedReferenceRoots {
-            if referenceBookmarksUnavailable {
-                observedVolumeGeneration = LocalVolumeEventLog.shared.currentGeneration
+        var shouldRetryUnavailable = false
+
+        if referenceState.hasResolved {
+            if referenceState.bookmarksUnavailable {
+                let generationChanged = currentGeneration != referenceState.observedVolumeGeneration
+                let cooldownElapsed: Bool = {
+                    guard let lastUptime = referenceState.lastUnavailableUptime else { return true }
+                    return DispatchTime.now().uptimeNanoseconds &- lastUptime
+                        >= referenceState.unavailableRetryCooldownNanoseconds
+                }()
+                shouldRetryUnavailable = forceRetryUnavailable || generationChanged || cooldownElapsed
+                guard shouldRetryUnavailable else { return }
             } else if !referenceRoots.isEmpty {
+                #if os(macOS)
                 let check = LocalVolumeEventLog.shared.checkForAffectedVolume(
-                    since: observedVolumeGeneration,
+                    since: referenceState.observedVolumeGeneration,
                     rootPaths: referenceRoots.map { $0.url.path }
                 )
-                observedVolumeGeneration = check.generation
+                referenceState.observedVolumeGeneration = check.generation
                 volumeAffected = check.affected
+                #else
+                referenceState.observedVolumeGeneration = currentGeneration
+                #endif
             }
         }
-        #endif
 
-        let rootUnreachable = checkReachability
+        let rootUnreachable = !referenceState.bookmarksUnavailable
+            && checkReachability
             && !referenceRoots.isEmpty
             && referenceRoots.contains { !referenceRootIsReachable($0) }
 
-        guard !hasResolvedReferenceRoots
-                || referenceBookmarksUnavailable
+        guard !referenceState.hasResolved
+                || shouldRetryUnavailable
                 || volumeAffected
                 || rootUnreachable else { return }
 
-        let wasUnavailable = referenceBookmarksUnavailable
+        let wasUnavailable = referenceState.bookmarksUnavailable
         let previousPaths = referenceRoots.map { $0.url.standardizedFileURL.path }
-        hasResolvedReferenceRoots = true
-        #if os(macOS)
-        observedVolumeGeneration = LocalVolumeEventLog.shared.currentGeneration
-        #endif
+        referenceState.hasResolved = true
+        referenceState.observedVolumeGeneration = LocalVolumeEventLog.shared.currentGeneration
+        referenceState.resolutionCount += 1
 
         // Actor-isolated I/O: constructing a connector on the UI thread never
         // waits for ScopedBookmarkAgent or an unavailable network volume.
         guard let references = LocalBookmarkStore.resolveReferences(sourceID: sourceID) else {
             releaseReferenceRoots()
-            referenceBookmarksUnavailable = false
+            referenceState.bookmarksUnavailable = false
+            referenceState.lastUnavailableUptime = nil
             return
         }
 
         releaseReferenceRoots()
 
         if references.isEmpty {
-            referenceBookmarksUnavailable = true
+            referenceState.bookmarksUnavailable = true
+            referenceState.lastUnavailableUptime = DispatchTime.now().uptimeNanoseconds
             hasCheckedPendingRewrites = false
             return
         }
 
-        referenceBookmarksUnavailable = false
+        referenceState.bookmarksUnavailable = false
+        referenceState.lastUnavailableUptime = nil
         referenceRoots = references.map { reference in
             let folderURL = reference.isDirectory ? nil : reference.folderURL
             return LocalReferenceRoot(
@@ -78,8 +117,8 @@ extension LocalFileSource {
             )
         }
         #else
-        guard !hasResolvedReferenceRoots else { return }
-        hasResolvedReferenceRoots = true
+        guard !referenceState.hasResolved else { return }
+        referenceState.hasResolved = true
         #endif
     }
 
