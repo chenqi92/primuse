@@ -116,17 +116,15 @@ final class LibraryCatalogMirror: @unchecked Sendable {
 
     /// 停下(测试、库释放)。在途的一批写完就退出;等待中的调用方都会被唤醒并释放底层 SQLite 句柄。
     func stop() async {
-        let (waiters, completion, wasFollowing, needsQueueDrain) = lock.withLock {
-            () -> ([CheckedContinuation<Void, Never>], Task<Void, Never>?, Bool, Bool) in
-            let wasFollowing = !state.stopped && !state.poisoned
+        let (waiters, completion, needsQueueDrain) = lock.withLock {
+            () -> ([CheckedContinuation<Void, Never>], Task<Void, Never>?, Bool) in
             let needsDrain = state.authoritative || state.upgradeRunning || state.catalog != nil || state.frozenView != nil
             state.stopped = true
             state.directOperations.removeAll()
             let waiters = state.idleWaiters
             state.idleWaiters = []
-            return (waiters, state.upgradeCompletionTask, wasFollowing, needsDrain)
+            return (waiters, state.upgradeCompletionTask, needsDrain)
         }
-        if wasFollowing { events(.stoppedFollowing) }
         waiters.forEach { $0.resume() }
         await completion?.value
         if needsQueueDrain {
@@ -327,11 +325,12 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         }
     }
 
-    /// 在工作队列上调用:用户在滑动、转场时原地等。停止时抛 `cancelled`。
+    /// 在工作队列上调用:用户在滑动、转场时短暂让路(上限 `incrementalApplyMaximumPause`),绝不无限阻塞权威写队列。
     func pauseWhileInteracting() throws {
-        while interaction.isSet, !isFlushingSync.isSet {
+        let deadline = ContinuousClock.now.advanced(by: environment.incrementalApplyMaximumPause)
+        while interaction.isSet, !isFlushingSync.isSet, ContinuousClock.now < deadline {
             if isStopped { throw LibraryCatalogError.cancelled }
-            Thread.sleep(forTimeInterval: 0.1)
+            Thread.sleep(forTimeInterval: 0.05)
         }
         if isStopped { throw LibraryCatalogError.cancelled }
     }
