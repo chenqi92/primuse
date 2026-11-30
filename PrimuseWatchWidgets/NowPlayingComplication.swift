@@ -113,6 +113,7 @@ struct NowPlayingComplicationView: View {
         return Color(red: rgb[0], green: rgb[1], blue: rgb[2])
     }
 
+    /// 圆形: 播放状态图标, 外圈是这首的进度 (播放中自己走, 不用刷新时间线)。
     private var circular: some View {
         ZStack {
             AccessoryWidgetBackground()
@@ -163,7 +164,7 @@ struct NowPlayingComplicationView: View {
             }
             Spacer(minLength: 0)
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(complicationAccessibilityLabel)
     }
 
