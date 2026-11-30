@@ -2712,7 +2712,7 @@
 "audio_output_mode" = "出力モード";
 "output_mode_high_fidelity" = "高音質ダイレクト";
 "output_mode_effects" = "エフェクト処理";
-"output_mode_high_fidelity_desc" = "最短の信号経路で再生し、EQ・ダイナミクス・リバーブ・空間オーディオ・ReplayGain・速度変更・クロスフェードをバイパスして、サンプルレートを自動で合わせます。音量は引き続き調整できます（DSD ダイレクト出力時を除く）。";
+"output_mode_high_fidelity_desc" = "最短の信号経路でダイナミクス、リバーブ、空間オーディオ、速度変更、クロスフェードをバイパスし、サンプルレートを自動一致させます。64ビットEQ、リプレイゲイン、音量はDSDダイレクト（DoP）出力時を除き利用できます。";
 "output_mode_high_fidelity_confirm_title" = "高音質ダイレクトをオンにしますか？";
 "output_mode_high_fidelity_hardware_note" = "このモードは主に外付け DAC やヘッドフォンアンプで効果があります。Bluetooth や内蔵スピーカーでは音声が再度処理されるため、違いはほとんど聞き取れません。";
 "output_mode_effects_desc" = "EQ、ダイナミクス、リバーブ、空間オーディオ、ReplayGain、速度、クロスフェード、ビジュアライザーを使用します。";
@@ -4141,7 +4141,7 @@
 // macOS settings and shared labels
 "Audio Output" = "オーディオ出力";
 "Output Mode" = "出力モード";
-"Direct output · Unity gain · DSP bypass" = "ダイレクト出力 · ユニティゲイン · DSP バイパス";
+"Direct output · Unity gain · DSP bypass" = "ダイレクト出力 · 64ビットEQ・リプレイゲイン対応 · 自動サンプルレート";
 "EQ · Spatial · ReplayGain · Crossfade" = "EQ · 空間オーディオ · ReplayGain · クロスフェード";
 "DSD Playback" = "DSD 再生";
 "DoP requires a compatible USB DAC" = "DoP には対応する USB DAC が必要です";
@@ -6296,8 +6296,8 @@
 "eq_menu_off" = "オフ";
 "eq_menu_adjust" = "イコライザを調整…";
 "eq_menu_high_fidelity_unavailable" = "高音質ダイレクトでは使用できません";
-"eq_high_fidelity_alert_title" = "高音質ダイレクトではイコライザは効きません";
-"eq_high_fidelity_alert_message" = "高音質ダイレクトでは音声をイコライザに通さず、そのまま出力デバイスに送ります。イコライザを使うにはエフェクト出力に切り替えてください。";
+"eq_high_fidelity_alert_title" = "DSD ダイレクト（DoP）中はイコライザが無効です";
+"eq_high_fidelity_alert_message" = "DSD ダイレクト（DoP）では 1-bit ストリームをイコライザに通さず DAC にそのまま送ります。イコライザを使うには DSD から PCM への変換、またはエフェクト出力に切り替えてください。";
 "eq_use_effects_output" = "エフェクト出力に切り替える";
 
 // MARK: - Listening recap (听歌回顾)

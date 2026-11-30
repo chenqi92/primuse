@@ -206,6 +206,12 @@ final class ReplayGainPlaybackTests: XCTestCase {
         XCTAssertEqual(player.replayGainPlaybackInfo.snapshot?.origin, .tags)
         XCTAssertEqual(try XCTUnwrap(player.replayGainPlaybackInfo.appliedGainDB), -6, accuracy: 0.001)
         settings.outputMode = .highFidelity
+        XCTAssertTrue(player.shouldApplyReplayGain(settings.snapshot()))
+        XCTAssertTrue(player.replayGainPlaybackInfo.isActive)
+        XCTAssertTrue(player.replayGainPlaybackInfo.showsBadge)
+        let carrier = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 176_400, channels: 2))
+        try player.audioEngine.configure(outputMode: .highFidelity, directSourceFormat: carrier, isDSDCarrier: true)
+        XCTAssertFalse(player.shouldApplyReplayGain(settings.snapshot()))
         XCTAssertFalse(player.replayGainPlaybackInfo.isActive)
         XCTAssertFalse(player.replayGainPlaybackInfo.showsBadge)
     }

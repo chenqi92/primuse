@@ -20,7 +20,7 @@
 "cannotSave" = "Enter a preset name and make room in your preset library.";
 "response" = "Compensation curve";
 "unavailablePlayback" = "Calibration is unavailable for this playback route.";
-"effectsRequired" = "Switch to Effects output mode to use calibration.";
+"effectsRequired" = "Audio calibration is bypassed during DSD direct (DoP) playback.";
 "unsupportedRate" = "This preset contains frequencies above the current sample rate limit.";
 "applied" = "Applied %@";
 "selected" = "Selected %@";

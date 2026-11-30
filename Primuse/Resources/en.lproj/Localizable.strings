@@ -2529,7 +2529,7 @@
 "audio_output_mode" = "Output Mode";
 "output_mode_high_fidelity" = "High Fidelity Direct";
 "output_mode_effects" = "Effects & Processing";
-"output_mode_high_fidelity_desc" = "Shortest signal path: bypasses EQ, dynamics, reverb, spatial audio, ReplayGain, speed changes and crossfade, and matches the sample rate automatically. Volume still works, except during DSD direct output.";
+"output_mode_high_fidelity_desc" = "Shortest signal path: bypasses dynamics, reverb, spatial audio, speed changes and crossfade, and matches the sample rate automatically. 64-bit EQ, ReplayGain and volume remain available, except during DSD direct (DoP) output.";
 "output_mode_high_fidelity_confirm_title" = "Turn on High Fidelity Direct?";
 "output_mode_high_fidelity_hardware_note" = "This mode mainly matters with an external DAC or headphone amplifier. Over Bluetooth or the built-in speakers the audio is processed again anyway, so the difference is rarely audible.";
 "output_mode_effects_desc" = "Uses the full processing graph for EQ, dynamics, reverb, spatial audio, ReplayGain, playback speed, crossfade, app volume, and visualization.";
@@ -3916,7 +3916,7 @@
 // macOS settings and shared labels
 "Audio Output" = "Audio Output";
 "Output Mode" = "Output Mode";
-"Direct output · Unity gain · DSP bypass" = "Direct output · Unity gain · DSP bypass";
+"Direct output · Unity gain · DSP bypass" = "Direct output · 64-bit EQ & ReplayGain · Auto sample rate";
 "EQ · Spatial · ReplayGain · Crossfade" = "EQ · Spatial · ReplayGain · Crossfade";
 "DSD Playback" = "DSD Playback";
 "DoP requires a compatible USB DAC" = "DoP requires a compatible USB DAC";
@@ -6057,8 +6057,8 @@
 "eq_menu_off" = "Off";
 "eq_menu_adjust" = "Adjust Equalizer…";
 "eq_menu_high_fidelity_unavailable" = "Unavailable in High Fidelity Direct";
-"eq_high_fidelity_alert_title" = "Equalizer Is Off in High Fidelity Direct";
-"eq_high_fidelity_alert_message" = "High Fidelity Direct sends audio to the output device untouched, bypassing the equalizer. Switch to effects output to use the equalizer.";
+"eq_high_fidelity_alert_title" = "Equalizer Is Off During DSD Direct (DoP)";
+"eq_high_fidelity_alert_message" = "DSD direct (DoP) sends the 1-bit stream to the DAC untouched, bypassing the equalizer. Switch to DSD-to-PCM or effects output to use the equalizer.";
 "eq_use_effects_output" = "Switch to Effects Output";
 
 // MARK: - Listening recap (听歌回顾)

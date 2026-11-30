@@ -225,9 +225,34 @@ extension AudioEngine {
         #endif
         let split = AirPlayBufferedPlaybackPolicy.gainSplit(
             userVolume: userGain,
-            programVolume: outputMode == .effects ? primaryProgramVolume : 1
+            programVolume: usesDSDCarrier ? 1 : primaryProgramVolume
         )
         backend.setVolume(rendererVolume: split.rendererVolume, sampleScale: split.sampleScale)
+    }
+
+    // MARK: - High-Fidelity Direct Processor Helpers
+
+    static func canAttachDirectProcessor(for format: AVAudioFormat) -> Bool {
+        format.commonFormat == .pcmFormatFloat32
+            && !format.isInterleaved
+            && format.channelCount > 0
+            && format.channelCount <= 8
+    }
+
+    var primaryNodeGain: Float {
+        if outputMode == .highFidelity, !usesDSDCarrier,
+           let unit = eqNode?.auAudioUnit as? ParametricEqualizerUnit {
+            return Float(unit.mailbox.programGain)
+        }
+        return playerNode?.volume ?? 1
+    }
+
+    func applyPrimaryNodeGain(_ linear: Float) {
+        playerNode?.volume = linear
+        if outputMode == .highFidelity, !usesDSDCarrier,
+           let unit = eqNode?.auAudioUnit as? ParametricEqualizerUnit {
+            unit.mailbox.setProgramGain(Double(linear))
+        }
     }
 
     func applyRateToAirPlaySampleBufferBackend() {

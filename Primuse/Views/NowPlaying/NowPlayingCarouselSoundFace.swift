@@ -189,7 +189,7 @@ private struct NowPlayingCarouselEqualizerCard: View {
 
     var body: some View {
         let eq = player.equalizerService
-        let isBypassed = player.outputMode(for: player.currentSong) == .highFidelity
+        let isBypassed = player.isEqualizerBypassedByOutput
         NowPlayingCarouselCardContainer(
             card: .equalizer,
             appearance: appearance,
@@ -207,7 +207,7 @@ private struct NowPlayingCarouselEqualizerCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 if isBypassed {
                     NowPlayingCarouselCardNotice(
-                        message: String(localized: "eq_menu_high_fidelity_unavailable"),
+                        message: String(localized: "eq_high_fidelity_alert_title"),
                         actionTitle: "eq_use_effects_output",
                         appearance: appearance
                     ) {

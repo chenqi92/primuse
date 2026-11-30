@@ -1081,7 +1081,7 @@
 "Control item by item which data goes through iCloud" = "Verilerin iCloud üzerinden geçtiği öğeye göre kontrol";
 "Lyrics Write-Back" = "Şarkı sözlerini kaynağa geri yazma";
 "Unknown halls of heaven" = "Cennetin bilinmeyen salonları";
-"output_mode_high_fidelity_desc" = "En kısa sinyal yolu: EQ, dinamikler, yankı, uzamsal ses, ReplayGain, hız değişikliği ve çapraz geçiş atlanır; örnekleme hızı otomatik eşleşir. Ses düzeyi yine ayarlanabilir, DSD doğrudan çıkışı hariç.";
+"output_mode_high_fidelity_desc" = "En kısa sinyal yolu: dinamik işlem, yankı, uzamsal ses, hız değişikliği ve çapraz geçişi atlar, örnekleme hızını otomatik eşleştirir. DSD doğrudan (DoP) çıkışı dışında 64 bit EQ, ReplayGain ve ses düzeyi kullanılabilir kalır.";
 "output_mode_high_fidelity_confirm_title" = "Yüksek doğruluklu doğrudan oynatma açılsın mı?";
 "output_mode_high_fidelity_hardware_note" = "Bu mod esas olarak harici bir DAC veya kulaklık amplifikatörüyle anlam kazanır. Bluetooth'ta veya dahili hoparlörlerde ses zaten yeniden işlendiği için fark neredeyse duyulmaz.";
 "metadata_status_state_source_unavailable" = "Kaynak Mevcut Değil";
@@ -2289,7 +2289,7 @@
 "Previous" = "Önceki";
 "encoding_fix_title" = "Metin Kodlama";
 "Play Song" = "Şarkıyı Çal";
-"Direct output · Unity gain · DSP bypass" = "Doğrudan çıkış · Birlik kazancı · DSP bypass";
+"Direct output · Unity gain · DSP bypass" = "Doğrudan çıkış · 64 bit EQ ve ReplayGain · Otomatik örnekleme";
 "ai_primuse_relay_test_not_run" = "Yerleşik hizmet test edilmedi";
 "ST-10 · Trust self-signed certificates for this domain only" = "ST-10 · Yalnızca bu alan adı için kendinden imzalı sertifikalara güvenin";
 "lyrics_transcription_status_ready" = "Hazır";
@@ -6201,8 +6201,8 @@
 "eq_menu_off" = "Kapalı";
 "eq_menu_adjust" = "Ekolayzırı Ayarla…";
 "eq_menu_high_fidelity_unavailable" = "Yüksek doğruluklu modda kullanılamaz";
-"eq_high_fidelity_alert_title" = "Yüksek doğruluklu modda ekolayzır devre dışı";
-"eq_high_fidelity_alert_message" = "Yüksek doğruluklu doğrudan oynatma, sesi ekolayzırdan geçirmeden olduğu gibi çıkış aygıtına gönderir. Ekolayzırı kullanmak için efektli çıkışa geçin.";
+"eq_high_fidelity_alert_title" = "DSD doğrudan (DoP) sırasında ekolayzır devre dışı";
+"eq_high_fidelity_alert_message" = "DSD doğrudan (DoP), 1 bit akışı ekolayzırdan geçirmeden DAC aygıtına gönderir. Ekolayzırı kullanmak için DSD'den PCM'ye veya efektli çıkışa geçin.";
 "eq_use_effects_output" = "Efektli çıkışa geç";
 
 // MARK: - Listening recap (听歌回顾)

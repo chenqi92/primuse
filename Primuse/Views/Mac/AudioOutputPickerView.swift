@@ -201,7 +201,7 @@ struct MacEqualizerMenuPanel: View {
 
     var body: some View {
         Group {
-            if player.outputMode(for: player.currentSong) == .highFidelity {
+            if player.isEqualizerBypassedByOutput {
                 bypassNotice
             } else {
                 presetList

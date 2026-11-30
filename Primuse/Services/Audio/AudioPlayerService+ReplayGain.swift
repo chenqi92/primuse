@@ -24,10 +24,42 @@ extension AudioPlayerService {
         song.sourceID + "\u{1f}" + song.id
     }
 
+    var isEqualizerBypassedByOutput: Bool {
+        HighFidelityOutputPolicy.isEqualizerBypassed(isDSDCarrier: audioEngine.usesDSDCarrier)
+    }
+
+    func shouldIncludeDirectProcessor(graphMode: AudioOutputMode, settings: PlaybackSettings) -> Bool {
+        HighFidelityOutputPolicy.requiresDirectProcessor(
+            outputModeIsHighFidelity: graphMode == .highFidelity,
+            isDSDCarrier: false,
+            equalizerEnabled: equalizerService.isEnabled,
+            replayGainEnabled: settings.replayGainEnabled
+        )
+    }
+
+    /// Mac 独占输出时让设备的物理位深跟随这首歌；要在采样率协商之后、配图之前做。
+    func matchExclusiveOutputBitDepth(
+        sourceBitDepth: Int?,
+        carriesDSD: Bool,
+        preservesProcessingHeadroom: Bool = false,
+        expectedPlayID: UUID
+    ) async throws {
+        #if os(macOS)
+        guard let targetBitDepth = PhysicalOutputBitDepthPolicy.targetBitDepth(
+            sourceBitDepth: sourceBitDepth,
+            carriesDSD: carriesDSD,
+            preservesProcessingHeadroom: preservesProcessingHeadroom
+        ) else { return }
+        await audioEngine.matchExclusiveOutputBitDepth(targetBitDepth)
+        try Task.checkCancellation()
+        guard playID == expectedPlayID else { throw CancellationError() }
+        #endif
+    }
+
     var replayGainPlaybackInfo: ReplayGainPlaybackInfo {
         ReplayGainPlaybackInfo(
             enabled: playbackSettings.replayGainEnabled,
-            supported: playbackSettings.outputMode == .effects && !isSystemMediaPlaybackActive
+            supported: !audioEngine.usesDSDCarrier && !isSystemMediaPlaybackActive
                 && !isAppleMusicMode && !isLiveRadio && !isCastingMode
                 && currentSong.map(ReplayGainAnalysisService.supports) == true,
             snapshot: currentSong.flatMap { replayGainSnapshots[replayGainSnapshotKey($0)] },
@@ -245,7 +277,7 @@ extension AudioPlayerService {
 
     private var shouldRebuildForReplayGainChange: Bool {
         canRebuildOutputPipelineForSettingsChange
-            && playbackSettings.outputMode == .effects
+            && !audioEngine.usesDSDCarrier
             && !isAppleMusicMode
             && !isLiveRadio
             && !isCastingMode

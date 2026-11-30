@@ -387,9 +387,17 @@ final class SettingsDiscoveryTests: XCTestCase {
             XCTAssertEqual(playback.playbackRate, 1.75)
             XCTAssertEqual(service.effectivePlaybackRate, 1)
             XCTAssertEqual(service.booleanValue(for: "playback.matchSampleRate"), true)
-            XCTAssertNotNil(service.unavailableReason(for: "page.equalizer"))
+            XCTAssertNil(service.unavailableReason(for: "page.equalizer"))
+            XCTAssertNil(service.unavailableReason(for: "playback.replayGain"))
+            XCTAssertNotNil(service.unavailableReason(for: "page.effects"))
+            try service.setEnabled(true, for: "playback.replayGain")
+            XCTAssertTrue(playback.replayGainEnabled)
             try service.setEnabled(false, for: "lyrics.lockScreen")
             XCTAssertFalse(playback.lockScreenLyricsEnabled)
+            playback.outputMode = .effects
+            XCTAssertNil(service.unavailableReason(for: "playback.exclusiveOutput"))
+            try service.setEnabled(true, for: "playback.exclusiveOutput")
+            XCTAssertTrue(playback.exclusiveOutputEnabled)
         }
     }
 

@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreAudio
+import PrimuseKit
 import XCTest
 @testable import Primuse
 
@@ -91,6 +92,101 @@ final class MacOutputRoutingTests: XCTestCase {
             }
         }
         XCTAssertFalse(engine.applicationGainIsAvailable)
+    }
+
+    func testHighFidelityDirectProcessorAppliesReplayGainAndEqualizerWithoutMainMixer() throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        let engine = AudioEngine(volumeDefaults: defaults, outputDefaults: defaults, connectDirectOutput: {
+            graph, source, format in
+            try graph.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 256)
+            try AudioEngine.connect(source, to: graph.outputNode, format: format, in: graph)
+        })
+        defer { engine.stop() }
+
+        try engine.configure(
+            outputMode: .highFidelity,
+            directSourceFormat: format,
+            includeDirectProcessor: true
+        )
+        XCTAssertNil(engine.effectsMainMixer)
+        XCTAssertNotNil(engine.eqNode)
+        XCTAssertTrue(engine.directProcessorRequested)
+        XCTAssertTrue(engine.visualizerTapNode === engine.eqNode)
+
+        // ReplayGain-only (-6.02 dB linear 0.5) on flat 64-bit processor without any mixer.
+        let eqService = EqualizerService(audioEngine: engine, defaults: defaults, tracksOutputDevices: false, outputMode: .highFidelity)
+        eqService.setEnabled(false)
+        eqService.applySettings()
+        engine.applyProgramVolume(0.5)
+        try engine.start()
+
+        let input = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 256))
+        input.frameLength = 256
+        for i in 0..<256 {
+            input.floatChannelData![0][i] = 0.4
+            input.floatChannelData![1][i] = -0.2
+        }
+        engine.scheduleBuffer(input)
+        XCTAssertTrue(engine.play())
+        let graph = try XCTUnwrap(engine.engineForVisualizer)
+        let output = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 256))
+        XCTAssertEqual(try graph.renderOffline(256, to: output), .success)
+        XCTAssertEqual(output.floatChannelData![0][128], 0.2, accuracy: 0.0001)
+        XCTAssertEqual(output.floatChannelData![1][128], -0.1, accuracy: 0.0001)
+
+        // Combine 64-bit EQ preamp (-6 dB) with positive ReplayGain (+3.52 dB linear 1.5).
+        try engine.configure(outputMode: .highFidelity, directSourceFormat: format, includeDirectProcessor: false)
+        XCTAssertNil(engine.eqNode)
+        XCTAssertNil(engine.effectsMainMixer)
+        XCTAssertTrue(engine.visualizerTapNode is AVAudioPlayerNode)
+
+        try engine.configure(outputMode: .highFidelity, directSourceFormat: format, includeDirectProcessor: true)
+        let peq = ParametricEQ(
+            preamp: -6,
+            filters: [PEQFilter(kind: .peak, frequency: 1_000, gain: 0, q: 1)]
+        )
+        eqService.setEnabled(true)
+        eqService.applyPreset(EQPreset(id: "test.preamp", name: "Preamp", bands: [], parametric: peq))
+        eqService.applySettings()
+        XCTAssertEqual(eqService.preampDB, -6, accuracy: 0.01)
+        engine.applyProgramVolume(1.5)
+        try engine.start()
+        engine.scheduleBuffer(input)
+        XCTAssertTrue(engine.play())
+        let eqGraph = try XCTUnwrap(engine.engineForVisualizer)
+        XCTAssertEqual(try eqGraph.renderOffline(256, to: output), .success)
+        let expectedLeft = Float(0.4 * 1.5 * pow(10.0, -6.0 / 20.0))
+        XCTAssertEqual(output.floatChannelData![0][128], expectedLeft, accuracy: 0.0005)
+    }
+
+    func testDoPCarrierBypassesDirectProcessorAndReplayGain() throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 176_400, channels: 2))
+        let engine = AudioEngine(volumeDefaults: defaults, outputDefaults: defaults, connectDirectOutput: {
+            graph, source, format in
+            try graph.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 256)
+            try AudioEngine.connect(source, to: graph.outputNode, format: format, in: graph)
+        })
+        defer { engine.stop() }
+
+        try engine.configure(outputMode: .highFidelity, directSourceFormat: format, includeDirectProcessor: true)
+        XCTAssertNotNil(engine.eqNode)
+
+        XCTAssertTrue(try engine.prepareDSDCarrier(format))
+        XCTAssertTrue(engine.usesDSDCarrier)
+        XCTAssertFalse(engine.directProcessorRequested)
+        XCTAssertNil(engine.eqNode)
+        engine.applyProgramVolume(0.25)
+        XCTAssertEqual(engine.primaryProgramVolume, 1, accuracy: 0.0001)
+    }
+
+    func testEffectsModeAcceptsExclusiveOutputRequest() {
+        let engine = makeEngine()
+        defer {
+            engine.stop()
+            engine.releaseExclusiveOutput(restoringFormats: true)
+        }
+        engine.prepareExclusiveOutput(requested: true, graphMode: .effects)
+        XCTAssertTrue(engine.exclusiveOutputRequested)
     }
 
     func testDisconnectedDoPPlayerRejectsCarrierAndAllowsPCMPlayback() throws {

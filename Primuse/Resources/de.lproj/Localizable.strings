@@ -2711,7 +2711,7 @@
 "audio_output_mode" = "Ausgabemodus";
 "output_mode_high_fidelity" = "Hi-Fi-Direktausgabe";
 "output_mode_effects" = "Effekte & Verarbeitung";
-"output_mode_high_fidelity_desc" = "Kürzester Signalweg: umgeht EQ, Dynamik, Hall, räumliches Audio, ReplayGain, Geschwindigkeitsänderung und Crossfade und passt die Abtastrate automatisch an. Die Lautstärke lässt sich weiterhin regeln – außer bei DSD-Direktausgabe.";
+"output_mode_high_fidelity_desc" = "Kürzester Signalweg: umgeht Dynamik, Hall, 3D-Audio, Tempowechsel und Überblendung und passt die Abtastrate automatisch an. 64-Bit-EQ, ReplayGain und Lautstärke bleiben außer bei direkter DSD-Ausgabe (DoP) aktiv.";
 "output_mode_high_fidelity_confirm_title" = "Hi-Fi-Direktausgabe aktivieren?";
 "output_mode_high_fidelity_hardware_note" = "Dieser Modus lohnt sich vor allem mit einem externen DAC oder Kopfhörerverstärker. Über Bluetooth oder die eingebauten Lautsprecher wird der Ton ohnehin erneut verarbeitet, sodass der Unterschied kaum hörbar ist.";
 "output_mode_effects_desc" = "Verwendet die vollständige Verarbeitungskette für EQ, Dynamik, Hall, Spatial Audio, ReplayGain, Tempo, Crossfade und Visualisierung.";
@@ -4140,7 +4140,7 @@
 // macOS settings and shared labels
 "Audio Output" = "Audioausgabe";
 "Output Mode" = "Ausgabemodus";
-"Direct output · Unity gain · DSP bypass" = "Direktausgabe · Unity Gain · DSP umgangen";
+"Direct output · Unity gain · DSP bypass" = "Direktausgabe · 64-Bit-EQ & ReplayGain · Auto-Abtastrate";
 "EQ · Spatial · ReplayGain · Crossfade" = "Equalizer · 3D-Audio · ReplayGain · Überblenden";
 "DSD Playback" = "DSD-Wiedergabe";
 "DoP requires a compatible USB DAC" = "DoP erfordert einen kompatiblen USB-DAC";
@@ -6295,8 +6295,8 @@
 "eq_menu_off" = "Aus";
 "eq_menu_adjust" = "Equalizer anpassen …";
 "eq_menu_high_fidelity_unavailable" = "Bei Hi-Fi-Direktausgabe nicht verfügbar";
-"eq_high_fidelity_alert_title" = "Equalizer bei Hi-Fi-Direktausgabe inaktiv";
-"eq_high_fidelity_alert_message" = "Die Hi-Fi-Direktausgabe leitet den Ton unverändert an das Ausgabegerät und umgeht den Equalizer. Wechsle zur Effektausgabe, um den Equalizer zu verwenden.";
+"eq_high_fidelity_alert_title" = "Equalizer bei DSD-Direktausgabe (DoP) inaktiv";
+"eq_high_fidelity_alert_message" = "Die DSD-Direktausgabe (DoP) sendet den 1-Bit-Stream unverändert an den DAC und umgeht den Equalizer. Wechsle zu DSD-zu-PCM oder Effektausgabe, um den Equalizer zu verwenden.";
 "eq_use_effects_output" = "Zur Effektausgabe wechseln";
 
 // MARK: - Listening recap (听歌回顾)

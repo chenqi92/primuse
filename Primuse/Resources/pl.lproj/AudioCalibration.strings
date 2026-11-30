@@ -20,7 +20,7 @@
 "cannotSave" = "Wpisz nazwę i zwolnij miejsce w bibliotece ustawień.";
 "response" = "Krzywa korekcji";
 "unavailablePlayback" = "Kalibracja nie jest dostępna dla tej ścieżki odtwarzania.";
-"effectsRequired" = "Przełącz tryb wyjścia na Efekty, aby korzystać z kalibracji.";
+"effectsRequired" = "Kalibracja dźwięku jest pomijana podczas bezpośredniego odtwarzania DSD (DoP).";
 "unsupportedRate" = "To ustawienie zawiera częstotliwości przekraczające limit bieżącej częstotliwości próbkowania.";
 "applied" = "Zastosowano %@";
 "selected" = "Wybrano %@";

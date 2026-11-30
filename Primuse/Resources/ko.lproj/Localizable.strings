@@ -2711,7 +2711,7 @@
 "audio_output_mode" = "출력 모드";
 "output_mode_high_fidelity" = "고음질 다이렉트";
 "output_mode_effects" = "효과 및 처리";
-"output_mode_high_fidelity_desc" = "최단 신호 경로로 재생하며 EQ, 다이내믹스, 리버브, 공간 음향, ReplayGain, 속도 변경, 크로스페이드를 우회하고 샘플레이트를 자동으로 맞춥니다. 음량은 계속 조절할 수 있습니다(DSD 다이렉트 출력 제외).";
+"output_mode_high_fidelity_desc" = "최단 신호 경로로 다이내믹스, 리버브, 공간 음향, 속도 변경 및 크로스페이드를 우회하고 샘플레이트를 자동 일치시킵니다. 64비트 EQ, 리플레이게인 및 음량은 DSD 다이렉트(DoP) 출력 시를 제외하고 사용할 수 있습니다.";
 "output_mode_high_fidelity_confirm_title" = "고음질 다이렉트를 켤까요?";
 "output_mode_high_fidelity_hardware_note" = "이 모드는 주로 외장 DAC나 헤드폰 앰프를 사용할 때 의미가 있습니다. Bluetooth나 내장 스피커에서는 오디오가 다시 처리되므로 차이를 거의 느낄 수 없습니다.";
 "output_mode_effects_desc" = "EQ, 다이내믹, 리버브, 공간 음향, ReplayGain, 속도, 크로스페이드 및 시각화를 사용합니다.";
@@ -4140,7 +4140,7 @@
 // macOS settings and shared labels
 "Audio Output" = "오디오 출력";
 "Output Mode" = "출력 모드";
-"Direct output · Unity gain · DSP bypass" = "직접 출력 · 유니티 게인 · DSP 우회";
+"Direct output · Unity gain · DSP bypass" = "다이렉트 출력 · 64비트 EQ 및 리플레이게인 지원 · 자동 샘플레이트";
 "EQ · Spatial · ReplayGain · Crossfade" = "EQ · 공간 음향 · ReplayGain · 크로스페이드";
 "DSD Playback" = "DSD 재생";
 "DoP requires a compatible USB DAC" = "DoP에는 호환 USB DAC가 필요합니다";
@@ -6295,8 +6295,8 @@
 "eq_menu_off" = "끔";
 "eq_menu_adjust" = "이퀄라이저 조절…";
 "eq_menu_high_fidelity_unavailable" = "고음질 다이렉트에서는 사용할 수 없음";
-"eq_high_fidelity_alert_title" = "고음질 다이렉트에서는 이퀄라이저가 적용되지 않음";
-"eq_high_fidelity_alert_message" = "고음질 다이렉트는 오디오를 이퀄라이저를 거치지 않고 그대로 출력 기기로 보냅니다. 이퀄라이저를 사용하려면 효과 출력으로 전환하세요.";
+"eq_high_fidelity_alert_title" = "DSD 다이렉트(DoP) 중에는 이퀄라이저가 적용되지 않음";
+"eq_high_fidelity_alert_message" = "DSD 다이렉트(DoP)는 1비트 스트림을 이퀄라이저를 거치지 않고 DAC로 그대로 보냅니다. 이퀄라이저를 사용하려면 DSD-PCM 변환 또는 효과 출력으로 전환하세요.";
 "eq_use_effects_output" = "효과 출력으로 전환";
 
 // MARK: - Listening recap (听歌回顾)

@@ -2817,7 +2817,7 @@
 "audio_output_mode" = "输出模式";
 "output_mode_high_fidelity" = "高保真直通";
 "output_mode_effects" = "音效处理";
-"output_mode_high_fidelity_desc" = "使用最短信号路径，绕过均衡器、动态处理、混响、空间音频、回放增益、变速与淡入淡出，并自动匹配采样率。音量仍可调节，DSD 直通时除外。";
+"output_mode_high_fidelity_desc" = "使用最短信号路径，绕过动态处理、混响、空间音频、变速与淡入淡出，并自动匹配采样率。64 位均衡器、回放增益与音量仍可用，DSD（DoP）直通时除外。";
 "output_mode_high_fidelity_confirm_title" = "开启高保真直通？";
 "output_mode_high_fidelity_hardware_note" = "这个模式主要对外置 DAC、解码耳放有意义。用蓝牙耳机或内置扬声器时，音频还会被再次处理，基本听不出差别。";
 "output_mode_effects_desc" = "使用完整处理链，支持均衡器、动态处理、混响、空间音频、回放增益、变速、淡入淡出、应用音量与可视化。";
@@ -4246,7 +4246,7 @@
 // macOS settings and shared labels
 "Audio Output" = "音频输出";
 "Output Mode" = "输出模式";
-"Direct output · Unity gain · DSP bypass" = "直接输出 · 单位增益 · 绕过 DSP";
+"Direct output · Unity gain · DSP bypass" = "直通输出 · 支持 64 位均衡器与回放增益 · 自动匹配采样率";
 "EQ · Spatial · ReplayGain · Crossfade" = "均衡器 · 空间音频 · 回放增益 · 淡入淡出";
 "DSD Playback" = "DSD 播放";
 "DoP requires a compatible USB DAC" = "DoP 需要兼容的 USB DAC";
@@ -6388,8 +6388,8 @@
 "eq_menu_off" = "关闭";
 "eq_menu_adjust" = "调整均衡器…";
 "eq_menu_high_fidelity_unavailable" = "高保真直通时不可用";
-"eq_high_fidelity_alert_title" = "高保真直通时均衡器不生效";
-"eq_high_fidelity_alert_message" = "高保真直通把音频原样送到输出设备，不经过均衡器。切换到音效输出后就能使用均衡器。";
+"eq_high_fidelity_alert_title" = "DSD 直通（DoP）时均衡器不生效";
+"eq_high_fidelity_alert_message" = "DSD 直通（DoP）会把 1-bit 码流原样送到解码器，不经过均衡器。切换到 DSD 转 PCM 或音效输出后即可使用均衡器。";
 "eq_use_effects_output" = "切换到音效输出";
 
 // MARK: - Listening recap (听歌回顾)

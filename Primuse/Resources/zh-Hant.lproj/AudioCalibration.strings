@@ -20,7 +20,7 @@
 "cannotSave" = "請填寫預設名稱，並確認預設庫未滿。";
 "response" = "補償曲線";
 "unavailablePlayback" = "目前播放路徑無法套用校準。";
-"effectsRequired" = "切換到音效輸出模式後可使用校準。";
+"effectsRequired" = "DSD 直通（DoP）播放時音訊校準不會生效。";
 "unsupportedRate" = "此預設包含超過目前取樣率上限的頻率。";
 "applied" = "已套用 %@";
 "selected" = "已選擇 %@";

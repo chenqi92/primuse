@@ -49,7 +49,7 @@ struct SettingsActionService {
     private static let effectsOnly: Set<String> = [
         "playback.matchSampleRate", "playback.matchSampleRateWithinAlbum", "playback.crossfade",
         "playback.crossfadeMode", "playback.crossfadeDuration", "playback.skipLeadingSilence",
-        "playback.skipTrailingSilence", "playback.replayGain", "playback.replayGainMode",
+        "playback.skipTrailingSilence",
         "playback.spatialAudio", "playback.headTracking", "playback.speed", "playback.resetSpeed",
         "playback.pitch", "playback.varispeedMode", "playback.musicHaptics"
     ]
@@ -102,7 +102,7 @@ struct SettingsActionService {
     var effectivePitchSemitones: Int { playback.outputMode == .highFidelity ? 0 : playback.pitchSemitones }
 
     func unavailableReason(for id: String) -> String? {
-        var needsEffects = Self.effectsOnly.contains(id) || id.hasPrefix("effects.") || id.hasPrefix("equalizer.") || ["page.effects", "page.equalizer"].contains(id)
+        var needsEffects = Self.effectsOnly.contains(id) || id.hasPrefix("effects.") || id == "page.effects"
         #if os(macOS)
         needsEffects = needsEffects || id == "playback.gapless"
         #endif
@@ -116,9 +116,6 @@ struct SettingsActionService {
         #endif
         if ["playback.crossfadeMode", "playback.crossfadeDuration"].contains(id), !playback.crossfadeEnabled {
             return SettingsStrings.text("Enable crossfade to adjust this setting.")
-        }
-        if id == "playback.exclusiveOutput", playback.outputMode != .highFidelity {
-            return String(format: SettingsStrings.text("Available only in High Fidelity mode. Change the output mode in %@."), SettingsPage.playback.title)
         }
         if id == "playback.replayGainMode", !playback.replayGainEnabled {
             return SettingsStrings.text("Enable ReplayGain to adjust this setting.")

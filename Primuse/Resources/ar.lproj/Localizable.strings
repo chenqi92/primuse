@@ -109,7 +109,7 @@
 "Diagnostic Logs" = "السجلات التشخيصية";
 "Diagnostic Logs…" = "سجلات التشخيص...";
 "Diagnostics" = "التشخيص";
-"Direct output · Unity gain · DSP bypass" = "الإخراج المباشر · كسب الوحدة · تجاوز DSP";
+"Direct output · Unity gain · DSP bypass" = "إخراج مباشر · معادل 64-بت وReplayGain · معدل عينة تلقائي";
 "Display Style" = "أسلوب العرض";
 "DoP requires a compatible USB DAC" = "DoP يتطلب USB DAC متوافق";
 "Domain" = "المجال";
@@ -2629,7 +2629,7 @@
 "output_mode_effects" = "التأثيرات والمعالجة";
 "output_mode_effects_desc" = "يستخدم الرسم البياني للمعالجة الكاملة لـ EQ والديناميكيات والصدى والصوت المكاني وReplayGain وسرعة التشغيل والتلاشي المتقاطع وحجم التطبيق والتصور.";
 "output_mode_high_fidelity" = "الدقة العالية المباشرة";
-"output_mode_high_fidelity_desc" = "أقصر مسار للإشارة: يتجاوز المعادل والديناميكيات والصدى والصوت المكاني وReplayGain وتغيير السرعة والتلاشي المتقاطع، مع مطابقة تلقائية لمعدل العينة. لا يزال بإمكانك ضبط مستوى الصوت، باستثناء الإخراج المباشر لـ DSD.";
+"output_mode_high_fidelity_desc" = "أقصر مسار للإشارة: يتجاوز الديناميكيات والصدى والصوت المكاني وتغيير السرعة والتداخل، ويطابق معدل العينة تلقائيًا. يظل المعادل 64-بت وReplayGain ومستوى الصوت متاحين، باستثناء إخراج DSD المباشر (DoP).";
 "output_mode_high_fidelity_confirm_title" = "تشغيل الدقة العالية المباشرة؟";
 "output_mode_high_fidelity_hardware_note" = "هذا الوضع مفيد بالدرجة الأولى مع محوّل DAC خارجي أو مضخّم سماعات. أما عبر Bluetooth أو السماعات المدمجة فتُعالَج الصوتيات مرة أخرى على أي حال، لذا نادرًا ما يكون الفرق مسموعًا.";
 "output_sr_matching" = "مطابقة معدل عينة الإخراج";
@@ -6201,8 +6201,8 @@
 "eq_menu_off" = "إيقاف";
 "eq_menu_adjust" = "ضبط المعادل…";
 "eq_menu_high_fidelity_unavailable" = "غير متاح في وضع الدقة العالية المباشرة";
-"eq_high_fidelity_alert_title" = "المعادل لا يعمل في وضع الدقة العالية المباشرة";
-"eq_high_fidelity_alert_message" = "يرسل وضع الدقة العالية المباشرة الصوت إلى جهاز الإخراج كما هو دون المرور بالمعادل. لاستخدام المعادل، بدّل إلى الإخراج مع المؤثرات.";
+"eq_high_fidelity_alert_title" = "المعادل متوقف أثناء إخراج DSD المباشر (DoP)";
+"eq_high_fidelity_alert_message" = "يرسل وضع DSD المباشر (DoP) تدفق 1-بت إلى المحول كما هو دون المرور بالمعادل. لاستخدام المعادل، بدّل إلى تحويل DSD إلى PCM أو الإخراج مع المؤثرات.";
 "eq_use_effects_output" = "التبديل إلى الإخراج مع المؤثرات";
 
 // MARK: - Listening recap (听歌回顾)

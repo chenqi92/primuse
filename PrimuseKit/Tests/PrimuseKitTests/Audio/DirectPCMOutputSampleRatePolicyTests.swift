@@ -338,17 +338,21 @@ struct AirPlayBufferedPlaybackPolicyTests {
         #expect(!isEligible(isDSDCarrier: true))
     }
 
-    @Test("High fidelity ignores bypassed AU DSP while effects mode checks each real-time AU knob")
+    @Test("High fidelity ignores bypassed AU DSP except 64-bit EQ, while effects mode checks each real-time AU knob")
     func dspEligibility() {
         #expect(isEligible(
             isHighFidelityOutput: true,
-            equalizerEnabled: true,
+            equalizerEnabled: false,
             effectsEnabled: true,
             spatialAudioEnabled: true,
             crossfadeEnabled: true,
             requestedPitchSemitones: 2,
             varispeedActive: true,
             musicHapticsActive: true
+        ))
+        #expect(!isEligible(
+            isHighFidelityOutput: true,
+            equalizerEnabled: true
         ))
         #expect(!isEligible(equalizerEnabled: true))
         #expect(!isEligible(effectsEnabled: true))
@@ -412,5 +416,39 @@ struct AirPlayBufferedPlaybackPolicyTests {
         #expect(AirPlayBufferedPlaybackPolicy.framePosition(mediaTimeSeconds: 2.5, sampleRate: 48_000) == 120_000)
         #expect(AirPlayBufferedPlaybackPolicy.framePosition(mediaTimeSeconds: -1, sampleRate: 48_000) == nil)
         #expect(AirPlayBufferedPlaybackPolicy.framePosition(mediaTimeSeconds: 1, sampleRate: 0) == nil)
+    }
+}
+
+@Suite("High-fidelity direct output policy")
+struct HighFidelityOutputPolicyTests {
+    @Test("Direct processor attaches only for High-Fidelity PCM when EQ or ReplayGain is enabled")
+    func directProcessorAttachment() {
+        #expect(!HighFidelityOutputPolicy.requiresDirectProcessor(
+            outputModeIsHighFidelity: true, isDSDCarrier: false, equalizerEnabled: false, replayGainEnabled: false
+        ))
+        #expect(HighFidelityOutputPolicy.requiresDirectProcessor(
+            outputModeIsHighFidelity: true, isDSDCarrier: false, equalizerEnabled: true, replayGainEnabled: false
+        ))
+        #expect(HighFidelityOutputPolicy.requiresDirectProcessor(
+            outputModeIsHighFidelity: true, isDSDCarrier: false, equalizerEnabled: false, replayGainEnabled: true
+        ))
+        #expect(HighFidelityOutputPolicy.requiresDirectProcessor(
+            outputModeIsHighFidelity: true, isDSDCarrier: false, equalizerEnabled: true, replayGainEnabled: true
+        ))
+        #expect(!HighFidelityOutputPolicy.requiresDirectProcessor(
+            outputModeIsHighFidelity: true, isDSDCarrier: true, equalizerEnabled: true, replayGainEnabled: true
+        ))
+        #expect(!HighFidelityOutputPolicy.requiresDirectProcessor(
+            outputModeIsHighFidelity: false, isDSDCarrier: false, equalizerEnabled: true, replayGainEnabled: true
+        ))
+    }
+
+    @Test("ReplayGain and 64-bit EQ run on PCM and bypass only for DoP DSD carriers")
+    func replayGainAndEqualizerBypass() {
+        #expect(HighFidelityOutputPolicy.allowsReplayGain(replayGainEnabled: true, isDSDCarrier: false))
+        #expect(!HighFidelityOutputPolicy.allowsReplayGain(replayGainEnabled: true, isDSDCarrier: true))
+        #expect(!HighFidelityOutputPolicy.allowsReplayGain(replayGainEnabled: false, isDSDCarrier: false))
+        #expect(!HighFidelityOutputPolicy.isEqualizerBypassed(isDSDCarrier: false))
+        #expect(HighFidelityOutputPolicy.isEqualizerBypassed(isDSDCarrier: true))
     }
 }

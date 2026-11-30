@@ -61,10 +61,17 @@ public enum PhysicalOutputBitDepthPolicy {
     ///
     /// DoP 的标记在 24bit 采样的高 8 位，低于 24bit 会被截掉；DSD 转 PCM 也按
     /// 24bit 给。PCM 的位深向上取到 16/24/32 这三档，设备只认这几种。
-    public static func targetBitDepth(sourceBitDepth: Int?, carriesDSD: Bool) -> Int? {
+    public static func targetBitDepth(
+        sourceBitDepth: Int?,
+        carriesDSD: Bool,
+        preservesProcessingHeadroom: Bool = false
+    ) -> Int? {
         if carriesDSD { return 24 }
-        guard let bits = sourceBitDepth, bits > 0 else { return nil }
-        switch bits {
+        guard let bits = sourceBitDepth, bits > 0 else {
+            return preservesProcessingHeadroom ? 24 : nil
+        }
+        let effectiveBits = preservesProcessingHeadroom ? max(24, bits) : bits
+        switch effectiveBits {
         case ...16: return 16
         case ...24: return 24
         default: return 32

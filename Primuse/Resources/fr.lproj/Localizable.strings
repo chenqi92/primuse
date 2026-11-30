@@ -2711,7 +2711,7 @@
 "audio_output_mode" = "Mode de sortie";
 "output_mode_high_fidelity" = "Haute fidélité directe";
 "output_mode_effects" = "Effets et traitement";
-"output_mode_high_fidelity_desc" = "Chemin du signal le plus court : contourne l’égaliseur, la dynamique, la réverbération, l’audio spatial, ReplayGain, la vitesse de lecture et le fondu enchaîné, avec adaptation automatique de la fréquence d’échantillonnage. Le volume reste réglable, sauf en sortie directe DSD.";
+"output_mode_high_fidelity_desc" = "Chemin de signal le plus court : contourne la dynamique, la réverbération, l’audio spatial, les changements de vitesse et le fondu enchaîné, et adapte automatiquement la fréquence d’échantillonnage. L’égaliseur 64 bits, ReplayGain et le volume restent actifs, sauf en sortie directe DSD (DoP).";
 "output_mode_high_fidelity_confirm_title" = "Activer la haute fidélité directe ?";
 "output_mode_high_fidelity_hardware_note" = "Ce mode est surtout utile avec un DAC externe ou un ampli casque. En Bluetooth ou avec les haut-parleurs intégrés, l'audio est de toute façon retraité et la différence est rarement audible.";
 "output_mode_effects_desc" = "Utilise toute la chaîne de traitement : égaliseur, dynamique, réverbération, audio spatial, ReplayGain, vitesse, fondu et visualisation.";
@@ -4140,7 +4140,7 @@
 // macOS settings and shared labels
 "Audio Output" = "Sortie audio";
 "Output Mode" = "Mode de sortie";
-"Direct output · Unity gain · DSP bypass" = "Sortie directe · Gain unitaire · Contournement du DSP";
+"Direct output · Unity gain · DSP bypass" = "Sortie directe · Égaliseur 64 bits et ReplayGain · Fréquence auto";
 "EQ · Spatial · ReplayGain · Crossfade" = "Égaliseur · Audio spatial · ReplayGain · Fondu enchaîné";
 "DSD Playback" = "Lecture DSD";
 "DoP requires a compatible USB DAC" = "DoP nécessite un DAC USB compatible";
@@ -6295,8 +6295,8 @@
 "eq_menu_off" = "Désactivé";
 "eq_menu_adjust" = "Régler l’égaliseur…";
 "eq_menu_high_fidelity_unavailable" = "Indisponible en Haute fidélité directe";
-"eq_high_fidelity_alert_title" = "L’égaliseur est inactif en Haute fidélité directe";
-"eq_high_fidelity_alert_message" = "La Haute fidélité directe envoie l’audio tel quel à l’appareil de sortie, sans passer par l’égaliseur. Passez à la sortie avec effets pour utiliser l’égaliseur.";
+"eq_high_fidelity_alert_title" = "L’égaliseur est inactif en DSD direct (DoP)";
+"eq_high_fidelity_alert_message" = "Le mode DSD direct (DoP) envoie le flux 1 bit tel quel au DAC, sans passer par l’égaliseur. Passez en DSD vers PCM ou à la sortie avec effets pour utiliser l’égaliseur.";
 "eq_use_effects_output" = "Passer à la sortie avec effets";
 
 // MARK: - Listening recap (听歌回顾)

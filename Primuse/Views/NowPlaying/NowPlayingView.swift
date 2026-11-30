@@ -10970,7 +10970,7 @@ struct NowPlayingView: View {
             // Apple Music 由系统播放器出声,投放时由对方设备出声,都不经过本机均衡器。
             showsEqualizer: !player.isAppleMusicMode && player.castingRenderer == nil
                 && !menuSuppressed.contains(.equalizer) && shows(.equalizer),
-            isEqualizerBypassed: player.outputMode(for: player.currentSong) == .highFidelity,
+            isEqualizerBypassed: player.isEqualizerBypassedByOutput,
             playbackRate: !canChangeCurrentPlaybackRate
                 ? 1
                 : (player.currentItemIsSpokenWord
@@ -11945,7 +11945,7 @@ struct NowPlayingView: View {
         if let song = player.currentSong {
             let isSpokenWord = usesSpokenWordTransport
             let eq = player.equalizerService
-            let isEQBypassed = player.outputMode(for: song) == .highFidelity || player.isAppleMusicMode
+            let isEQBypassed = player.isEqualizerBypassedByOutput || player.isAppleMusicMode
             let activeEQ = (!isSpokenWord && eq.isEnabled && !isEQBypassed) ? eq.currentPreset.localizedName : nil
             let bypassedEQ = (!isSpokenWord && eq.isEnabled && isEQBypassed) ? eq.currentPreset.localizedName : nil
             NowPlayingAudioTagRow(
@@ -13025,7 +13025,7 @@ struct NowPlayingView: View {
                     message: String(localized: "player_controls_unavailable_eq_casting")
                 )
             }
-            guard player.outputMode(for: player.currentSong) == .highFidelity else { return nil }
+            guard player.isEqualizerBypassedByOutput else { return nil }
             return NowPlayingControlNotice(
                 title: String(localized: "eq_high_fidelity_alert_title"),
                 message: String(localized: "eq_high_fidelity_alert_message"),
@@ -18497,7 +18497,7 @@ private struct NowPlayingEqualizerMenu: View {
         Label {
             Text("equalizer")
             Text(verbatim: isBypassed
-                ? String(localized: "eq_menu_high_fidelity_unavailable")
+                ? String(localized: "eq_high_fidelity_alert_title")
                 : eq.menuSelectionTitle)
         } icon: {
             Image(systemName: "slider.vertical.3")

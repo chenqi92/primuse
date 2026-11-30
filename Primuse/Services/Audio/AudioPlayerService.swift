@@ -3171,23 +3171,6 @@ extension AudioPlayerService {
         guard playID == expectedPlayID else { throw CancellationError() }
     }
 
-    /// Mac 独占输出时让设备的物理位深跟随这首歌；要在采样率协商之后、配图之前做。
-    private func matchExclusiveOutputBitDepth(
-        sourceBitDepth: Int?,
-        carriesDSD: Bool,
-        expectedPlayID: UUID
-    ) async throws {
-        #if os(macOS)
-        guard let targetBitDepth = PhysicalOutputBitDepthPolicy.targetBitDepth(
-            sourceBitDepth: sourceBitDepth,
-            carriesDSD: carriesDSD
-        ) else { return }
-        await audioEngine.matchExclusiveOutputBitDepth(targetBitDepth)
-        try Task.checkCancellation()
-        guard playID == expectedPlayID else { throw CancellationError() }
-        #endif
-    }
-
     private func beginOutputPipelineConfiguration(expectedPlayID: UUID) -> UUID {
         let token = UUID()
         outputPipelineConfiguration = (token, expectedPlayID)
@@ -3201,7 +3184,7 @@ extension AudioPlayerService {
     }
 
     func shouldApplyReplayGain(_ settings: PlaybackSettings) -> Bool {
-        settings.outputMode == .effects && settings.replayGainEnabled
+        HighFidelityOutputPolicy.allowsReplayGain(replayGainEnabled: settings.replayGainEnabled, isDSDCarrier: audioEngine.usesDSDCarrier)
     }
 
     func shouldUseCrossfade(_ settings: PlaybackSettings) -> Bool {
@@ -3299,12 +3282,13 @@ extension AudioPlayerService {
             dsdPCMFormat = try? await nativeDecoder.dsdOutputFormatOffMain(for: url, mode: .pcm)
             guard !Task.isCancelled, playID == expectedPlayID else { throw CancellationError() }
         }
+        let includeDirectProcessor = shouldIncludeDirectProcessor(graphMode: graphMode, settings: settings)
+        let preservesHeadroom = graphMode == .effects || includeDirectProcessor
         if let pcmFormat = dsdPCMFormat {
             try await prepareHardwareSampleRate(pcmFormat.sampleRate, expectedPlayID: expectedPlayID)
             try await matchExclusiveOutputBitDepth(
-                sourceBitDepth: nil,
-                carriesDSD: true,
-                expectedPlayID: expectedPlayID
+                sourceBitDepth: nil, carriesDSD: true,
+                preservesProcessingHeadroom: preservesHeadroom, expectedPlayID: expectedPlayID
             )
             directPCMFormat = safeDirectPCMFormat(
                 requestedSourceSampleRate: pcmFormat.sampleRate,
@@ -3328,14 +3312,12 @@ extension AudioPlayerService {
                sourceSampleRate > 0 {
                 try await prepareHardwareSampleRate(sourceSampleRate, expectedPlayID: expectedPlayID)
             }
-            if graphMode == .highFidelity {
-                // 离线精简副本是 AAC，资料库里记的位深属于原文件。
-                try await matchExclusiveOutputBitDepth(
-                    sourceBitDepth: OfflineCompactArtifact.isCompactURL(url) ? nil : song.bitDepth,
-                    carriesDSD: song.audioQuality == .dsd,
-                    expectedPlayID: expectedPlayID
-                )
-            }
+            // 离线精简副本是 AAC，资料库里记的位深属于原文件。
+            try await matchExclusiveOutputBitDepth(
+                sourceBitDepth: OfflineCompactArtifact.isCompactURL(url) ? nil : song.bitDepth,
+                carriesDSD: song.audioQuality == .dsd,
+                preservesProcessingHeadroom: preservesHeadroom, expectedPlayID: expectedPlayID
+            )
             directPCMFormat = safeDirectPCMFormat(
                 requestedSourceSampleRate: sourceSampleRate,
                 outputMode: graphMode
@@ -3345,7 +3327,8 @@ extension AudioPlayerService {
         try audioEngine.configure(
             outputMode: graphMode,
             directSourceFormat: directPCMFormat,
-            preferAirPlaySampleBuffer: shouldUseAirPlaySampleBufferBackend(for: song)
+            preferAirPlaySampleBuffer: shouldUseAirPlaySampleBufferBackend(for: song),
+            includeDirectProcessor: includeDirectProcessor
         )
         return .pcm
     }

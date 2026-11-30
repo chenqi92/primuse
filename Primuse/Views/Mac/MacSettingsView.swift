@@ -3038,11 +3038,8 @@ private struct MacSTPlaybackView: View {
         )
     }
 
-    /// 独占这一行的说明：没开高保真直通时说前提，开着却没拿到独占时说原因。
+    /// 独占这一行的说明：开着却没拿到独占时说原因。
     private var exclusiveOutputHint: String {
-        guard store.outputMode == .highFidelity else {
-            return Lz("Requires High-Fidelity Direct output mode")
-        }
         if store.exclusiveOutputEnabled,
            let reason = AppServices.shared.playerService.audioEngine
             .exclusiveOutputStatus.fallbackDescription {
@@ -3109,7 +3106,6 @@ private struct MacSTPlaybackView: View {
                     MacSTToggle(isOn: $s.exclusiveOutputEnabled)
                 }
                 .settingsAnchor("playback.exclusiveOutput")
-                .disabled(s.outputMode != .highFidelity)
             }
         }
         .alert("output_mode_high_fidelity_confirm_title", isPresented: $highFidelityConfirmShown) {
@@ -3157,7 +3153,6 @@ private struct MacSTPlaybackView: View {
                         .accessibilityHint(Text(verbatim: Lz("Automatic Volume Balancing")))
                 }
                 .settingsAnchor("playback.replayGain")
-                .disabled(s.outputMode == .highFidelity)
                 if s.replayGainEnabled {
                     MacSTRow(Lz("RG Mode")) {
                         MacSTPicker(
@@ -3174,7 +3169,6 @@ private struct MacSTPlaybackView: View {
                         Text(String(format: "%+.1f dB", s.replayGainPreampDB))
                             .monospacedDigit().frame(width: 72, alignment: .trailing)
                     }
-                    .disabled(s.outputMode == .highFidelity)
                 }
                 MacSTRow(
                     String(localized: "streaming_quality_wifi"),

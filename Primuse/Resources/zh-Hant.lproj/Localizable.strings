@@ -2701,7 +2701,7 @@
 "audio_output_mode" = "輸出模式";
 "output_mode_high_fidelity" = "高傳真直通";
 "output_mode_effects" = "音效處理";
-"output_mode_high_fidelity_desc" = "使用最短訊號路徑，略過等化器、動態處理、殘響、空間音訊、ReplayGain、變速與淡入淡出，並自動匹配取樣率。音量仍可調整，DSD 直通時除外。";
+"output_mode_high_fidelity_desc" = "使用最短訊號路徑，略過動態處理、殘響、空間音訊、變速與淡入淡出，並自動比對取樣率。64 位元等化器、回放增益與音量仍可使用，DSD（DoP）直通時除外。";
 "output_mode_high_fidelity_confirm_title" = "開啟高傳真直通？";
 "output_mode_high_fidelity_hardware_note" = "這個模式主要對外接 DAC、耳機擴大機有意義。使用藍牙耳機或內建揚聲器時，音訊還會再經過處理，基本上聽不出差別。";
 "output_mode_effects_desc" = "使用完整處理鏈，支援等化器、動態處理、殘響、空間音訊、ReplayGain、變速、淡入淡出、App 音量與視覺化。";
@@ -4130,7 +4130,7 @@
 // macOS settings and shared labels
 "Audio Output" = "音訊輸出";
 "Output Mode" = "輸出模式";
-"Direct output · Unity gain · DSP bypass" = "直接輸出 · 單位增益 · 略過 DSP";
+"Direct output · Unity gain · DSP bypass" = "直通輸出 · 支援 64 位元等化器與回放增益 · 自動比對取樣率";
 "EQ · Spatial · ReplayGain · Crossfade" = "等化器 · 空間音訊 · 回放增益 · 淡入淡出";
 "DSD Playback" = "DSD 播放";
 "DoP requires a compatible USB DAC" = "DoP 需要相容的 USB DAC";
@@ -6272,8 +6272,8 @@
 "eq_menu_off" = "關閉";
 "eq_menu_adjust" = "調整等化器…";
 "eq_menu_high_fidelity_unavailable" = "高傳真直通時無法使用";
-"eq_high_fidelity_alert_title" = "高傳真直通時等化器不會生效";
-"eq_high_fidelity_alert_message" = "高傳真直通會把音訊原樣送到輸出裝置，不經過等化器。切換到音效輸出後就能使用等化器。";
+"eq_high_fidelity_alert_title" = "DSD 直通（DoP）時等化器不會生效";
+"eq_high_fidelity_alert_message" = "DSD 直通（DoP）會把 1-bit 碼流原樣送到解碼器，不經過等化器。切換到 DSD 轉 PCM 或音效輸出後即可使用等化器。";
 "eq_use_effects_output" = "切換到音效輸出";
 
 // MARK: - Listening recap (听歌回顾)

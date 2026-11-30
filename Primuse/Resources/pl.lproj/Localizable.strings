@@ -109,7 +109,7 @@
 "Diagnostic Logs" = "Dzienniki diagnostyczne";
 "Diagnostic Logs…" = "Dzienniki diagnostyczne…";
 "Diagnostics" = "Diagnostyka";
-"Direct output · Unity gain · DSP bypass" = "Wyjście bezpośrednie · Wzmocnienie jedności · Obejście DSP";
+"Direct output · Unity gain · DSP bypass" = "Wyjście bezpośrednie · 64-bitowy EQ i ReplayGain · Auto próbkowanie";
 "Display Style" = "Styl wyświetlania";
 "DoP requires a compatible USB DAC" = "DoP wymaga kompatybilnego USB DAC";
 "Domain" = "Domena";
@@ -2629,7 +2629,7 @@
 "output_mode_effects" = "Efekty i przetwarzanie";
 "output_mode_effects_desc" = "Wykorzystuje wykres pełnego przetwarzania dla EQ, dynamiki, pogłosu, dźwięku przestrzennego, ReplayGain, prędkości odtwarzania, przenikania, głośności aplikacji i wizualizacji.";
 "output_mode_high_fidelity" = "Bezpośrednie odtwarzanie Hi-Fi";
-"output_mode_high_fidelity_desc" = "Najkrótsza ścieżka sygnału: pomija korektor, dynamikę, pogłos, dźwięk przestrzenny, ReplayGain, zmianę prędkości i przenikanie; częstotliwość próbkowania dopasowuje się automatycznie. Głośność nadal działa, z wyjątkiem bezpośredniego wyjścia DSD.";
+"output_mode_high_fidelity_desc" = "Najkrótsza ścieżka sygnału: omija dynamikę, pogłos, dźwięk przestrzenny, zmianę tempa i płynne przejścia oraz automatycznie dopasowuje częstotliwość próbkowania. 64-bitowy korektor, ReplayGain i głośność pozostają dostępne z wyjątkiem bezpośredniego wyjścia DSD (DoP).";
 "output_mode_high_fidelity_confirm_title" = "Włączyć bezpośrednie odtwarzanie Hi-Fi?";
 "output_mode_high_fidelity_hardware_note" = "Ten tryb ma sens głównie z zewnętrznym przetwornikiem DAC lub wzmacniaczem słuchawkowym. Przez Bluetooth lub wbudowane głośniki dźwięk i tak jest ponownie przetwarzany, więc różnica jest prawie niesłyszalna.";
 "output_sr_matching" = "Dopasuj częstotliwość próbkowania wyjścia";
@@ -6201,8 +6201,8 @@
 "eq_menu_off" = "Wyłączony";
 "eq_menu_adjust" = "Dostosuj korektor…";
 "eq_menu_high_fidelity_unavailable" = "Niedostępny w trybie Hi-Fi";
-"eq_high_fidelity_alert_title" = "Korektor nie działa w trybie Hi-Fi";
-"eq_high_fidelity_alert_message" = "Bezpośrednie odtwarzanie Hi-Fi przesyła dźwięk do urządzenia wyjściowego bez zmian, z pominięciem korektora. Aby używać korektora, przełącz na wyjście z efektami.";
+"eq_high_fidelity_alert_title" = "Korektor jest wyłączony podczas bezpośredniego wyjścia DSD (DoP)";
+"eq_high_fidelity_alert_message" = "Bezpośrednie wyjście DSD (DoP) przesyła strumień 1-bitowy do przetwornika DAC bez zmian, z pominięciem korektora. Przełącz na konwersję DSD do PCM lub wyjście z efektami, aby używać korektora.";
 "eq_use_effects_output" = "Przełącz na wyjście z efektami";
 
 // MARK: - Listening recap (听歌回顾)

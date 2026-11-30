@@ -2711,7 +2711,6 @@ struct PlaybackSettingsView: View {
                     }
                 }
             }
-            .disabled(settings.outputMode == .highFidelity)
 
             Section {
                 Toggle("spatial_audio", isOn: $settings.spatialAudioEnabled.pmAnimated())

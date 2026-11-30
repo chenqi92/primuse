@@ -1081,7 +1081,7 @@
 "Control item by item which data goes through iCloud" = "Контролювати поелементно, які дані проходять через iCloud";
 "Lyrics Write-Back" = "Запис тексту в джерело";
 "Unknown halls of heaven" = "Невідомі зали раю";
-"output_mode_high_fidelity_desc" = "Найкоротший шлях сигналу: обходить еквалайзер, динаміку, реверберацію, просторове аудіо, ReplayGain, зміну швидкості та кросфейд; частота дискретизації узгоджується автоматично. Гучність і далі регулюється, окрім прямого виводу DSD.";
+"output_mode_high_fidelity_desc" = "Найкоротший шлях сигналу: оминає динаміку, реверберацію, просторове аудіо, зміну швидкості й кросфейд та автоматично узгоджує частоту дискретизації. 64-бітний еквалайзер, ReplayGain і гучність залишаються доступними, крім прямого виводу DSD (DoP).";
 "output_mode_high_fidelity_confirm_title" = "Увімкнути пряме відтворення високої точності?";
 "output_mode_high_fidelity_hardware_note" = "Цей режим має сенс переважно із зовнішнім ЦАП або підсилювачем для навушників. Через Bluetooth і вбудовані динаміки звук однаково обробляється повторно, тож різницю майже не чути.";
 "metadata_status_state_source_unavailable" = "Джерело недоступне";
@@ -2289,7 +2289,7 @@
 "Previous" = "Назад";
 "encoding_fix_title" = "Кодування тексту";
 "Play Song" = "Відтворити пісню";
-"Direct output · Unity gain · DSP bypass" = "Прямий вихід · Одиничне посилення · Обхід DSP";
+"Direct output · Unity gain · DSP bypass" = "Прямий вихід · 64-бітний EQ і ReplayGain · Авточастота";
 "ai_primuse_relay_test_not_run" = "Вбудований сервіс не перевірено";
 "ST-10 · Trust self-signed certificates for this domain only" = "ST-10 · Довіряти самопідписаним сертифікатам лише для цього домену";
 "lyrics_transcription_status_ready" = "Готово";
@@ -6201,8 +6201,8 @@
 "eq_menu_off" = "Вимкнено";
 "eq_menu_adjust" = "Налаштувати еквалайзер…";
 "eq_menu_high_fidelity_unavailable" = "Недоступно в режимі високої точності";
-"eq_high_fidelity_alert_title" = "Еквалайзер не діє під час прямого відтворення";
-"eq_high_fidelity_alert_message" = "Пряме відтворення високої точності передає звук на пристрій виводу без змін, оминаючи еквалайзер. Щоб користуватися еквалайзером, перемкніться на вивід з ефектами.";
+"eq_high_fidelity_alert_title" = "Еквалайзер не діє під час прямого виводу DSD (DoP)";
+"eq_high_fidelity_alert_message" = "Прямий вивід DSD (DoP) передає 1-бітний потік на ЦАП без змін, оминаючи еквалайзер. Щоб користуватися еквалайзером, перемкніться на DSD у PCM або вивід з ефектами.";
 "eq_use_effects_output" = "Перемкнутися на вивід з ефектами";
 
 // MARK: - Listening recap (听歌回顾)

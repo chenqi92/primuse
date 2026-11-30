@@ -109,7 +109,7 @@
 "Diagnostic Logs" = "Registros de diagnóstico";
 "Diagnostic Logs…" = "Registros de diagnóstico…";
 "Diagnostics" = "Diagnóstico";
-"Direct output · Unity gain · DSP bypass" = "Salida directa · Ganancia unitaria · Bypass DSP";
+"Direct output · Unity gain · DSP bypass" = "Salida directa · EQ de 64 bits y ReplayGain · Muestreo automático";
 "Display Style" = "Estilo de visualización";
 "DoP requires a compatible USB DAC" = "DoP requiere un USB DAC compatible";
 "Domain" = "Dominio";
@@ -2629,7 +2629,7 @@
 "output_mode_effects" = "Efectos y procesamiento";
 "output_mode_effects_desc" = "Utiliza el gráfico de procesamiento completo para EQ, dinámica, reverberación, audio espacial, ReplayGain, velocidad de reproducción, fundido cruzado, volumen de aplicaciones y visualización.";
 "output_mode_high_fidelity" = "Alta fidelidad directa";
-"output_mode_high_fidelity_desc" = "Ruta de señal más corta: omite ecualizador, dinámica, reverberación, audio espacial, ReplayGain, cambios de velocidad y fundido cruzado, con coincidencia automática de la frecuencia de muestreo. El volumen sigue funcionando, excepto en la salida directa DSD.";
+"output_mode_high_fidelity_desc" = "Ruta de señal más corta: omite dinámica, reverberación, audio espacial, cambios de velocidad y fundido cruzado, y ajusta automáticamente la frecuencia de muestreo. El ecualizador de 64 bits, ReplayGain y el volumen siguen disponibles, excepto en salida directa DSD (DoP).";
 "output_mode_high_fidelity_confirm_title" = "¿Activar Alta fidelidad directa?";
 "output_mode_high_fidelity_hardware_note" = "Este modo tiene sentido sobre todo con un DAC externo o un amplificador de audífonos. Por Bluetooth o con las bocinas integradas el audio se vuelve a procesar de todos modos, así que la diferencia casi no se percibe.";
 "output_sr_matching" = "Ajustar la frecuencia de muestreo de salida";
@@ -6201,8 +6201,8 @@
 "eq_menu_off" = "Desactivado";
 "eq_menu_adjust" = "Ajustar ecualizador…";
 "eq_menu_high_fidelity_unavailable" = "No disponible con Alta fidelidad directa";
-"eq_high_fidelity_alert_title" = "El ecualizador no se aplica con Alta fidelidad directa";
-"eq_high_fidelity_alert_message" = "Alta fidelidad directa envía el audio sin cambios al dispositivo de salida, sin pasar por el ecualizador. Cambia a la salida con efectos para usar el ecualizador.";
+"eq_high_fidelity_alert_title" = "El ecualizador no se aplica en DSD directo (DoP)";
+"eq_high_fidelity_alert_message" = "DSD directo (DoP) envía el flujo de 1 bit sin cambios al DAC, omitiendo el ecualizador. Cambia a DSD a PCM o a la salida con efectos para usar el ecualizador.";
 "eq_use_effects_output" = "Cambiar a salida con efectos";
 
 // MARK: - Listening recap (听歌回顾)
