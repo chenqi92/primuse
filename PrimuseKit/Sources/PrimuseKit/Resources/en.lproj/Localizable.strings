@@ -1112,3 +1112,10 @@
 "error.fnConnectGateway.twoFactorSetupRequired" = "This NAS requires binding two-factor authentication in the web portal first.";
 "error.fnConnectGateway.invalidTwoFactorCode" = "The verification code is invalid or expired. Try again.";
 "error.fnConnectGateway.entryTokenUnavailable" = "FN Connect gateway did not issue a service access token.";
+
+/* Favorites widget */
+"ext.widget.pinned.displayName" = "Favorites";
+"ext.widget.pinned.description" = "Your library favorites on your Home Screen. Tap one to open it.";
+"ext.widget.pinned.empty.title" = "No Favorites Yet";
+"ext.widget.pinned.empty.short" = "Favorite an album, artist or playlist in your library";
+"ext.widget.pinned.demo.liked" = "Liked Songs";

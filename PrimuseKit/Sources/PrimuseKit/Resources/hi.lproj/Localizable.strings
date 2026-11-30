@@ -1061,3 +1061,10 @@
 "error.fnConnectGateway.twoFactorSetupRequired" = "इस NAS के लिए पहले वेब पोर्टल में दो-चरणीय प्रमाणीकरण सेट करना आवश्यक है।";
 "error.fnConnectGateway.invalidTwoFactorCode" = "सत्यापन कोड अमान्य या समाप्त हो गया है। फिर से प्रयास करें।";
 "error.fnConnectGateway.entryTokenUnavailable" = "FN Connect गेटवे सेवा एक्सेस टोकन जारी नहीं कर सका।";
+
+/* Favorites widget */
+"ext.widget.pinned.displayName" = "पसंदीदा";
+"ext.widget.pinned.description" = "आपकी लाइब्रेरी के पसंदीदा होम स्क्रीन पर। खोलने के लिए किसी पर टैप करें।";
+"ext.widget.pinned.empty.title" = "अभी कोई पसंदीदा नहीं";
+"ext.widget.pinned.empty.short" = "लाइब्रेरी में किसी एल्बम, कलाकार या प्लेलिस्ट को पसंदीदा बनाएँ";
+"ext.widget.pinned.demo.liked" = "पसंदीदा गाने";

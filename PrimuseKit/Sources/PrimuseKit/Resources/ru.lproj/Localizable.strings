@@ -1061,3 +1061,10 @@
 "error.fnConnectGateway.twoFactorSetupRequired" = "На этом NAS сначала нужно настроить двухфакторную аутентификацию в веб-интерфейсе.";
 "error.fnConnectGateway.invalidTwoFactorCode" = "Неверный или просроченный код подтверждения. Попробуйте ещё раз.";
 "error.fnConnectGateway.entryTokenUnavailable" = "Шлюз FN Connect не выдал токен доступа к сервису.";
+
+/* Favorites widget */
+"ext.widget.pinned.displayName" = "Избранное";
+"ext.widget.pinned.description" = "Избранное из медиатеки на экране «Домой». Коснитесь, чтобы открыть.";
+"ext.widget.pinned.empty.title" = "Избранного пока нет";
+"ext.widget.pinned.empty.short" = "Добавьте альбом, артиста или плейлист в избранное в медиатеке";
+"ext.widget.pinned.demo.liked" = "Понравившиеся песни";

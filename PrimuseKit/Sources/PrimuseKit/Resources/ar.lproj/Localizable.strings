@@ -1061,3 +1061,10 @@
 "error.fnConnectGateway.twoFactorSetupRequired" = "يتطلب هذا الـ NAS إعداد التحقق بخطوتين عبر الويب أولاً.";
 "error.fnConnectGateway.invalidTwoFactorCode" = "رمز التحقق غير صالح أو منتهي الصلاحية. حاول مرة أخرى.";
 "error.fnConnectGateway.entryTokenUnavailable" = "لم تصدر بوابة FN Connect رمز وصول للخدمة.";
+
+/* Favorites widget */
+"ext.widget.pinned.displayName" = "المفضلة";
+"ext.widget.pinned.description" = "مفضلات مكتبتك على الشاشة الرئيسية. اضغط على أي منها لفتحه.";
+"ext.widget.pinned.empty.title" = "لا توجد مفضلات بعد";
+"ext.widget.pinned.empty.short" = "أضف ألبومًا أو فنانًا أو قائمة تشغيل إلى المفضلة في المكتبة";
+"ext.widget.pinned.demo.liked" = "الأغاني التي أعجبتني";

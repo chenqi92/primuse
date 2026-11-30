@@ -2230,8 +2230,8 @@ struct PrimuseApp: App {
                         return
                     }
                     plog("🔗 onOpenURL: scheme=\(url.scheme ?? "?") host=\(url.host ?? "?")")
-                    // 小组件上点播放键以外的地方: 打开电台、播客或有声书那一页。
-                    if ListeningSpaceOpenRequest.shared.handle(url) {
+                    // 小组件上点播放键以外的地方: 打开电台、播客、有声书那一页,或「收藏」里的那一项。
+                    if ListeningSpaceOpenRequest.shared.handle(url) || PinnedWidgetLinkHandler.handle(url) {
                         return
                     }
                     if let request = MediaRelayImportRequest(url: url) {

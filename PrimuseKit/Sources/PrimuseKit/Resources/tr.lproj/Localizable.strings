@@ -1061,3 +1061,10 @@
 "error.fnConnectGateway.twoFactorSetupRequired" = "Bu NAS önce web portalında iki faktörlü doğrulamanın etkinleştirilmesini gerektirir.";
 "error.fnConnectGateway.invalidTwoFactorCode" = "Doğrulama kodu geçersiz veya süresi dolmuş. Tekrar deneyin.";
 "error.fnConnectGateway.entryTokenUnavailable" = "FN Connect ağ geçidi hizmet erişim belirteci vermedi.";
+
+/* Favorites widget */
+"ext.widget.pinned.displayName" = "Favoriler";
+"ext.widget.pinned.description" = "Arşivdeki favorileriniz ana ekranda. Açmak için birine dokunun.";
+"ext.widget.pinned.empty.title" = "Henüz Favori Yok";
+"ext.widget.pinned.empty.short" = "Arşivde bir albümü, sanatçıyı veya çalma listesini favorilere ekleyin";
+"ext.widget.pinned.demo.liked" = "Beğenilen Şarkılar";
