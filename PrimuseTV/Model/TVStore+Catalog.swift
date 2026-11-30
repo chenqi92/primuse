@@ -420,4 +420,169 @@ extension TVCatalogWalls {
         }
     }
 }
+
+@MainActor
+private enum TVShuffleSessionFeedbackRegistry {
+    private struct WeakStore {
+        weak var value: TVStore?
+    }
+
+    private struct Entry {
+        let store: WeakStore
+        var feedback: SmartShuffleSessionFeedback
+    }
+
+    private static var entries: [ObjectIdentifier: Entry] = [:]
+
+    static func feedback(for store: TVStore) -> SmartShuffleSessionFeedback {
+        pruneReleased()
+        guard let entry = entries[ObjectIdentifier(store)], entry.store.value === store else { return .empty }
+        return entry.feedback
+    }
+
+    static func reset(for store: TVStore) {
+        pruneReleased()
+        entries.removeValue(forKey: ObjectIdentifier(store))
+    }
+
+    static func recordEarlySkip(
+        _ descriptor: SmartShuffleTrackDescriptor,
+        for store: TVStore
+    ) -> SmartShuffleSessionFeedback {
+        pruneReleased()
+        let id = ObjectIdentifier(store)
+        var current = entries[id]?.store.value === store ? (entries[id]?.feedback ?? .empty) : .empty
+        current.recordEarlySkip(descriptor)
+        if entries[id] == nil, entries.count >= 4, let evicted = entries.keys.first {
+            entries.removeValue(forKey: evicted)
+        }
+        entries[id] = Entry(store: WeakStore(value: store), feedback: current)
+        return current
+    }
+
+    private static func pruneReleased() {
+        entries = entries.filter { $0.value.store.value != nil }
+    }
+}
+
+extension TVStore {
+    func resetTVShuffleSessionFeedback() {
+        TVShuffleSessionFeedbackRegistry.reset(for: self)
+    }
+
+    func smartArrangeTVPositions(
+        _ positions: [Int],
+        songIDs: [String],
+        preservingLeadingCount: Int = 0,
+        previousSongID: String? = nil,
+        feedback: SmartShuffleSessionFeedback = .empty
+    ) -> [Int] {
+        guard positions.count - max(0, preservingLeadingCount) > 1 else { return positions }
+        var resolver = ShuffleArtistKeyResolver()
+        let descriptors: [SmartShuffleTrackDescriptor?] = positions.map { pos in
+            guard songIDs.indices.contains(pos),
+                  let song = library.unobservedVisibleSong(id: songIDs[pos]) else { return nil }
+            return SmartShuffleTrackDescriptor.make(from: song, resolver: &resolver)
+        }
+        let context = previousSongID
+            .flatMap { library.unobservedVisibleSong(id: $0) }
+            .map { SmartShuffleTrackDescriptor.make(from: $0, resolver: &resolver) }
+        let arranged = SmartShufflePolicy.arrange(
+            Array(positions.indices),
+            preservingLeadingCount: preservingLeadingCount,
+            linkGraph: library.shuffleLinkGraph,
+            previousContext: context,
+            feedback: feedback,
+            descriptor: { descriptors[$0] }
+        )
+        return arranged.map { positions[$0] }
+    }
+
+    func smartShuffledPositions(
+        _ positions: [Int],
+        songIDs: [String],
+        leading lead: Int? = nil,
+        previousSongID: String? = nil
+    ) -> [Int] {
+        let weighting = ShufflePlayCountStore.shared.weighting(for: Self.shufflePreference, library: library)
+        let shuffle: ([Int]) -> [Int] = { [library] heads in
+            guard heads.count > 1, let weighting else { return heads.shuffled() }
+            return weighting.shuffled(heads, song: { position in
+                songIDs.indices.contains(position) ? library.unobservedVisibleSong(id: songIDs[position]) : nil
+            })
+        }
+        let links = library.shuffleLinkGraph
+        let rawOrder: [Int]
+        if links.isEmpty {
+            var order = shuffle(positions)
+            if let lead, let position = order.firstIndex(of: lead) {
+                order.remove(at: position)
+                order.insert(lead, at: 0)
+            }
+            rawOrder = order
+        } else {
+            rawOrder = ShuffleLinkPolicy.shuffled(
+                positions,
+                graph: links,
+                id: { songIDs.indices.contains($0) ? songIDs[$0] : nil },
+                leading: lead,
+                shuffle: shuffle
+            )
+        }
+        return smartArrangeTVPositions(
+            rawOrder,
+            songIDs: songIDs,
+            preservingLeadingCount: lead != nil ? 1 : 0,
+            previousSongID: previousSongID,
+            feedback: TVShuffleSessionFeedbackRegistry.feedback(for: self)
+        )
+    }
+
+    func smartArrangedInstallation(
+        _ installation: TVQueueInstallation,
+        shuffled: Bool,
+        preservingLeadingCount: Int
+    ) -> TVQueueInstallation {
+        guard shuffled, installation.queueCanonicalIndices.count - max(0, preservingLeadingCount) > 1 else {
+            return installation
+        }
+        var updated = installation
+        let arranged = smartArrangeTVPositions(
+            updated.queueCanonicalIndices,
+            songIDs: updated.canonicalQueue,
+            preservingLeadingCount: preservingLeadingCount
+        )
+        updated.queueCanonicalIndices = arranged
+        updated.queue = arranged.map { updated.canonicalQueue[$0] }
+        return updated
+    }
+
+    func steerTVShuffleAfterManualSkip(
+        songID: String,
+        listenedSeconds: Double,
+        duration: Double,
+        canonicalQueue: [String],
+        queueCanonicalIndices: inout [Int],
+        queue: inout [String],
+        queueIndex: Int
+    ) {
+        guard SmartShuffleSessionFeedback.isEarlySkip(listenedSeconds: listenedSeconds, duration: duration),
+              let skipped = library.unobservedVisibleSong(id: songID) else { return }
+        var resolver = ShuffleArtistKeyResolver()
+        let descriptor = SmartShuffleTrackDescriptor.make(from: skipped, resolver: &resolver)
+        let feedback = TVShuffleSessionFeedbackRegistry.recordEarlySkip(descriptor, for: self)
+        guard queueCanonicalIndices.indices.contains(queueIndex),
+              queueIndex + 1 < queueCanonicalIndices.count else { return }
+        let updated = smartArrangeTVPositions(
+            queueCanonicalIndices,
+            songIDs: canonicalQueue,
+            preservingLeadingCount: queueIndex + 1,
+            feedback: feedback
+        )
+        if updated != queueCanonicalIndices {
+            queueCanonicalIndices = updated
+            queue = updated.map { canonicalQueue[$0] }
+        }
+    }
+}
 #endif
