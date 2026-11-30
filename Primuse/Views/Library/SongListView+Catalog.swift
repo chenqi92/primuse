@@ -1,6 +1,10 @@
 import Foundation
 import Observation
 import PrimuseKit
+import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 /// 歌曲页(整库或一个源)平铺列表在曲库目录上的数据源(P2a)。
 ///
@@ -111,6 +115,15 @@ extension SongListCatalogList {
     /// 第 `index` 行的歌;那一页还没取到时为 nil(占位行),同时排期取那一页。
     func song(at index: Int) -> Song? {
         current?.model.item(at: index)
+    }
+
+    func cachedSong(at index: Int) -> Song? {
+        current?.model.cachedItem(at: index)
+    }
+
+    /// 主动按当前可见行区间预取前后几页，不在主线程渲染路径上等缺页再触发。
+    func prefetch(visibleRange: Range<Int>) {
+        current?.model.prefetch(visibleRange: visibleRange)
     }
 
     /// 行用的模型。内容变了(目录重新物化出不同的值)就换一个新的,行跟着重画。
@@ -343,3 +356,464 @@ struct CatalogDownloadedColumnProbe: Equatable {
     let rows: UInt64
     let offline: Int
 }
+
+#if os(macOS)
+private struct MacSongVerticalDockModifier: ViewModifier {
+    let chromeModel: MacSongScrollChromeModel
+
+    func body(content: Content) -> some View {
+        content.offset(y: max(0, chromeModel.heroHeight - chromeModel.clampedVerticalOffset))
+    }
+}
+
+private struct MacSongHorizontalOffsetModifier: ViewModifier {
+    let chromeModel: MacSongScrollChromeModel
+    let multiplier: CGFloat
+
+    func body(content: Content) -> some View {
+        content.offset(x: chromeModel.horizontalOffset * multiplier)
+    }
+}
+
+struct MacSongScrollViewAnchor: NSViewRepresentable {
+    let chromeModel: MacSongScrollChromeModel
+    let allowsHorizontal: Bool
+
+    func makeNSView(context: Context) -> AnchorNSView {
+        let view = AnchorNSView()
+        view.chromeModel = chromeModel
+        view.allowsHorizontal = allowsHorizontal
+        return view
+    }
+
+    func updateNSView(_ nsView: AnchorNSView, context: Context) {
+        nsView.chromeModel = chromeModel
+        nsView.allowsHorizontal = allowsHorizontal
+        nsView.bindEnclosingScrollView()
+    }
+
+    final class AnchorNSView: NSView {
+        weak var chromeModel: MacSongScrollChromeModel?
+        var allowsHorizontal = false
+        private weak var observedClipView: NSClipView?
+        nonisolated(unsafe) private var boundsObserver: NSObjectProtocol?
+
+        deinit {
+            if let boundsObserver {
+                NotificationCenter.default.removeObserver(boundsObserver)
+            }
+        }
+
+        override func viewWillMove(toSuperview newSuperview: NSView?) {
+            super.viewWillMove(toSuperview: newSuperview)
+            if newSuperview == nil { stopObserving() }
+        }
+
+        override func viewDidMoveToSuperview() {
+            super.viewDidMoveToSuperview()
+            bindEnclosingScrollView()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            bindEnclosingScrollView()
+        }
+
+        func bindEnclosingScrollView() {
+            var cursor = superview
+            while let current = cursor {
+                if let scrollView = current as? NSScrollView {
+                    chromeModel?.scrollView = scrollView
+                    observeClipView(scrollView.contentView)
+                    return
+                }
+                cursor = current.superview
+            }
+        }
+
+        private func observeClipView(_ clipView: NSClipView) {
+            guard observedClipView !== clipView else { return }
+            stopObserving()
+            observedClipView = clipView
+            clipView.postsBoundsChangedNotifications = true
+            boundsObserver = NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification,
+                object: clipView,
+                queue: nil
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.chromeModel?.syncFromScrollView(allowsHorizontal: self.allowsHorizontal)
+                }
+            }
+            chromeModel?.syncFromScrollView(allowsHorizontal: allowsHorizontal)
+        }
+
+        private func stopObserving() {
+            if let boundsObserver {
+                NotificationCenter.default.removeObserver(boundsObserver)
+                self.boundsObserver = nil
+            }
+            observedClipView = nil
+        }
+    }
+}
+
+struct MacSongStickyWheelForwarder: NSViewRepresentable {
+    let chromeModel: MacSongScrollChromeModel
+
+    func makeNSView(context: Context) -> WheelForwardingNSView {
+        let view = WheelForwardingNSView()
+        view.chromeModel = chromeModel
+        return view
+    }
+
+    func updateNSView(_ nsView: WheelForwardingNSView, context: Context) {
+        nsView.chromeModel = chromeModel
+    }
+
+    final class WheelForwardingNSView: NSView {
+        weak var chromeModel: MacSongScrollChromeModel?
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard NSApp.currentEvent?.type == .scrollWheel else { return nil }
+            return super.hitTest(point)
+        }
+
+        override func scrollWheel(with event: NSEvent) {
+            if let scrollView = chromeModel?.scrollView {
+                scrollView.scrollWheel(with: event)
+            } else {
+                super.scrollWheel(with: event)
+            }
+        }
+    }
+}
+
+struct MacSongHorizontalPinnedHero<Content: View>: View {
+    let chromeModel: MacSongScrollChromeModel
+    let viewportWidth: CGFloat
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        content
+            .frame(width: max(0, viewportWidth), alignment: .leading)
+            .modifier(MacSongHorizontalOffsetModifier(chromeModel: chromeModel, multiplier: 1))
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                guard abs(chromeModel.heroHeight - height) > 0.5 else { return }
+                chromeModel.heroHeight = height
+            }
+    }
+}
+
+struct MacSongStickySpacer: View {
+    let chromeModel: MacSongScrollChromeModel
+    let viewportWidth: CGFloat
+
+    var body: some View {
+        Color.clear
+            .frame(height: chromeModel.stickyBarHeight)
+            .frame(minWidth: viewportWidth, alignment: .leading)
+            .accessibilityHidden(true)
+    }
+}
+
+struct MacSongStickyHeaderOverlay<StickyChrome: View, TableHeader: View>: View {
+    let chromeModel: MacSongScrollChromeModel
+    let viewportWidth: CGFloat
+    let allowsHorizontalScrolling: Bool
+    @ViewBuilder let stickyChrome: StickyChrome
+    @ViewBuilder let tableHeader: TableHeader
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            stickyChrome
+                .frame(width: max(0, viewportWidth), alignment: .leading)
+
+            tableHeader
+                .modifier(MacSongHorizontalOffsetModifier(
+                    chromeModel: chromeModel,
+                    multiplier: allowsHorizontalScrolling ? -1 : 0
+                ))
+                .frame(width: max(0, viewportWidth), alignment: .leading)
+                .clipped()
+        }
+        .background(PMColor.bg)
+        .overlay { MacSongStickyWheelForwarder(chromeModel: chromeModel) }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            guard abs(chromeModel.stickyBarHeight - height) > 0.5 else { return }
+            chromeModel.stickyBarHeight = height
+        }
+        .modifier(MacSongVerticalDockModifier(chromeModel: chromeModel))
+    }
+}
+
+struct MacSongNativeLocateRequest: Equatable {
+    let requestID: UUID?
+    let songID: String
+    let rowIndex: Int
+}
+
+private struct MacSongHeroCollapseModifier: ViewModifier {
+    let chromeModel: MacSongScrollChromeModel
+
+    func body(content: Content) -> some View {
+        content.offset(y: -chromeModel.clampedVerticalOffset)
+    }
+}
+
+private struct MacSongTableTopInsetModifier: ViewModifier {
+    let chromeModel: MacSongScrollChromeModel
+
+    func body(content: Content) -> some View {
+        content.padding(.top, max(0, chromeModel.heroHeight - chromeModel.clampedVerticalOffset) + chromeModel.stickyBarHeight)
+    }
+}
+
+/// Hosts the scrollable hero header, responsive docked toolbar, and native AppKit
+/// NSTableView (with cell reuse pool, preparedContentRect pre-preparation, and
+/// native pinned NSTableHeaderView + column resize/reorder).
+struct MacSongNativeTableSurface<HeroChrome: View, StickyChrome: View, EmptyState: View>: View {
+    let config: MacSongNativeTableConfig
+    let chromeModel: MacSongScrollChromeModel
+    @ViewBuilder let heroChrome: HeroChrome
+    @ViewBuilder let stickyChrome: StickyChrome
+    @ViewBuilder let emptyState: EmptyState
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            ZStack(alignment: .topLeading) {
+                Group {
+                    if config.rowCount == 0 {
+                        ScrollView(.vertical) {
+                            emptyState
+                                .frame(width: max(0, width), alignment: .center)
+                                .padding(.bottom, 112)
+                        }
+                        .onAppear {
+                            if chromeModel.clampedVerticalOffset != 0 {
+                                chromeModel.clampedVerticalOffset = 0
+                            }
+                        }
+                    } else {
+                        MacSongNativeTableView(config: config, reduceMotion: reduceMotion)
+                    }
+                }
+                .modifier(MacSongTableTopInsetModifier(chromeModel: chromeModel))
+
+                heroChrome
+                    .frame(width: max(0, width), alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        guard abs(chromeModel.heroHeight - height) > 0.5 else { return }
+                        chromeModel.heroHeight = height
+                    }
+                    .overlay { MacSongStickyWheelForwarder(chromeModel: chromeModel) }
+                    .modifier(MacSongHeroCollapseModifier(chromeModel: chromeModel))
+
+                stickyChrome
+                    .frame(width: max(0, width), alignment: .leading)
+                    .background(PMColor.bg)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        guard abs(chromeModel.stickyBarHeight - height) > 0.5 else { return }
+                        chromeModel.stickyBarHeight = height
+                    }
+                    .overlay { MacSongStickyWheelForwarder(chromeModel: chromeModel) }
+                    .modifier(MacSongVerticalDockModifier(chromeModel: chromeModel))
+            }
+            .clipped()
+        }
+    }
+}
+
+@MainActor
+struct MacSongNativeTableConfig {
+    let rowCount: Int
+    let rowRevision: Int
+    let loadedGeneration: UInt64
+    let visualRevision: Int
+    let isCompact: Bool
+    let rowHeight: CGFloat
+    let showsRowNumbers: Bool
+    let ordinalWidth: CGFloat
+    let showsHeader: Bool
+    let columns: [MacSongsColumn]
+    let columnWidths: [MacSongsColumn: CGFloat]
+    let sortOrder: LibrarySongSortOrder
+    let currentSongID: String?
+    let locatedSongID: String?
+    let selectionIsActive: Bool
+    let selectionRevision: UInt64
+    let locale: Locale
+    let playCountsBySongID: [String: Int]
+    let isSongDownloaded: @MainActor (String) -> Bool
+    let sourceLookup: [String: (name: String, color: NSColor)]
+    let resetKey: String
+    let locateRequest: MacSongNativeLocateRequest?
+    let chromeModel: MacSongScrollChromeModel
+    let tableLayout: MacSongTableLayout
+    let library: MusicLibrary
+    let sourceManager: SourceManager
+    let selection: SongSelectionModel
+    let songAt: @MainActor (Int) -> Song?
+    let cachedSongAt: @MainActor (Int) -> Song?
+    let orderedSongIDs: @MainActor () -> [String]
+    let onPrefetchRange: @MainActor (Range<Int>) -> Void
+    let onPlay: @MainActor (Song) -> Void
+    let onSort: @MainActor (LibrarySongSortCriterion) -> Void
+    let buildContextMenu: @MainActor (Song) -> NSMenu
+    let onScrollInteractionChanged: @MainActor (Bool) -> Void
+    let onLocateRevealed: @MainActor (String, UUID?) -> Void
+}
+
+@MainActor
+final class MacSongNativeScrollView: NSScrollView {
+    weak var chromeModel: MacSongScrollChromeModel?
+
+    override func scrollWheel(with event: NSEvent) {
+        if abs(event.scrollingDeltaY) > 0.5 {
+            (documentView as? MacSongNativeTableNSView)?.clearHoverForScroll()
+        }
+        if let chromeModel, chromeModel.heroHeight > 0.5,
+           abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX),
+           event.scrollingDeltaY != 0 {
+            let deltaY = event.hasPreciseScrollingDeltas
+                ? event.scrollingDeltaY
+                : event.scrollingDeltaY * 12
+            let currentCollapse = chromeModel.clampedVerticalOffset
+            let maxCollapse = chromeModel.heroHeight
+            let atTop = contentView.bounds.minY <= 0.5
+
+            if deltaY < 0, currentCollapse < maxCollapse - 0.5 {
+                let next = min(maxCollapse, currentCollapse - deltaY)
+                applyHeroCollapse(next, on: chromeModel)
+                if next < maxCollapse - 0.5 { return }
+            } else if deltaY > 0, atTop, currentCollapse > 0.5 {
+                let next = max(0, currentCollapse - deltaY)
+                applyHeroCollapse(next, on: chromeModel)
+                if next > 0.5 { return }
+            }
+        }
+        super.scrollWheel(with: event)
+    }
+
+    private func applyHeroCollapse(_ value: CGFloat, on model: MacSongScrollChromeModel) {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            model.clampedVerticalOffset = value
+        }
+    }
+}
+
+@MainActor
+final class MacSongNativeTableNSView: NSTableView {
+    var onPreparedRange: (@MainActor (Range<Int>) -> Void)?
+    var onBuildMenuForRow: (@MainActor (Int) -> NSMenu?)?
+    var onClickRow: (@MainActor (Int, NSEvent.ModifierFlags, Int) -> Void)?
+    var onKeyActivateRow: (@MainActor (Int) -> Void)?
+    var onHoverRowChanged: (@MainActor (Int?) -> Void)?
+    var isLiveScrolling = false {
+        didSet {
+            if isLiveScrolling { clearHoverForScroll() }
+        }
+    }
+
+    private var hoverTrackingArea: NSTrackingArea?
+    private(set) var hoveredRow: Int?
+    private var focusedRow: Int?
+
+    override class var isCompatibleWithResponsiveScrolling: Bool { true }
+
+    func clearHoverForScroll() {
+        guard hoveredRow != nil else { return }
+        hoveredRow = nil
+        onHoverRowChanged?(nil)
+    }
+
+    override func prepareContent(in rect: NSRect) {
+        super.prepareContent(in: rect)
+        let nsRange = rows(in: rect)
+        if nsRange.location != NSNotFound, nsRange.length > 0 {
+            onPreparedRange?(nsRange.location..<(nsRange.location + nsRange.length))
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        guard !isLiveScrolling else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        let row = self.row(at: point)
+        let next = row >= 0 ? row : nil
+        if next != hoveredRow {
+            hoveredRow = next
+            onHoverRowChanged?(next)
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        if hoveredRow != nil {
+            hoveredRow = nil
+            onHoverRowChanged?(nil)
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        let point = convert(event.locationInWindow, from: nil)
+        let clicked = self.row(at: point)
+        guard clicked >= 0 else {
+            super.mouseDown(with: event)
+            return
+        }
+        focusedRow = clicked
+        onClickRow?(clicked, event.modifierFlags, event.clickCount)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let count = numberOfRows
+        guard count > 0 else { super.keyDown(with: event); return }
+        switch event.keyCode {
+        case 125: // Down arrow
+            let next = min(count - 1, (focusedRow ?? -1) + 1)
+            focusedRow = next
+            scrollRowToVisible(next)
+            onHoverRowChanged?(next)
+        case 126: // Up arrow
+            let next = max(0, (focusedRow ?? 1) - 1)
+            focusedRow = next
+            scrollRowToVisible(next)
+            onHoverRowChanged?(next)
+        case 36, 76, 49: // Return / Enter / Space
+            if let focusedRow, (0..<count).contains(focusedRow) {
+                onKeyActivateRow?(focusedRow)
+            }
+        default:
+            super.keyDown(with: event)
+        }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let point = convert(event.locationInWindow, from: nil)
+        let clicked = self.row(at: point)
+        guard clicked >= 0 else { return nil }
+        return onBuildMenuForRow?(clicked)
+    }
+}
+#endif

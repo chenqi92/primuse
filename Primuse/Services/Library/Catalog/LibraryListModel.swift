@@ -183,6 +183,7 @@ final class LibraryListModel<Query: LibraryListQuery> {
     @ObservationIgnored private var rows = LibraryListRows.empty
     @ObservationIgnored private var loaded: [Int32: Query.Item] = [:]
     @ObservationIgnored private var requestedPages: Set<Int> = []
+    @ObservationIgnored private var missedPages: Set<Int> = []
     @ObservationIgnored private var focusIndex = 0
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
     @ObservationIgnored private var reloadGeneration: UInt64 = 0
@@ -234,6 +235,13 @@ extension LibraryListModel {
         return rows.ids.indices.contains(index) ? rows.ids[index] : nil
     }
 
+    /// Reads an already-materialized item without subscribing to `loadedGeneration`
+    /// or scheduling page loads (used for right-click menus and viewport visibility checks).
+    func cachedItem(at index: Int) -> Query.Item? {
+        guard rows.ids.indices.contains(index) else { return nil }
+        return loaded[rows.ids[index]]
+    }
+
     /// 第 `index` 行的内容;还没取到时返回 nil(占位),并排期取那一页。
     func item(at index: Int) -> Query.Item? {
         _ = loadedGeneration
@@ -242,6 +250,7 @@ extension LibraryListModel {
             if abs(index - focusIndex) > pageSize / 2 { prefetch(around: index) }
             return item
         }
+        missedPages.insert(index / pageSize)
         prefetch(around: index)
         return nil
     }
@@ -252,6 +261,23 @@ extension LibraryListModel {
         focusIndex = min(max(0, index), rows.ids.count - 1)
         let lower = max(0, focusIndex - prefetchDistance)
         let upper = min(rows.ids.count - 1, focusIndex + prefetchDistance)
+        let pages = (lower / pageSize)...(upper / pageSize)
+        trimLoaded(keeping: pages)
+        for page in pages where !requestedPages.contains(page) {
+            loadPage(page)
+        }
+    }
+
+    /// Drives prefetch directly from the active visible range without marking
+    /// ahead pages as missed, so background page loads do not invalidate
+    /// already-rendered rows unless a caller actually hit a placeholder.
+    func prefetch(visibleRange: Range<Int>) {
+        guard !rows.ids.isEmpty, !visibleRange.isEmpty else { return }
+        let clampedLower = min(max(0, visibleRange.lowerBound), rows.ids.count - 1)
+        let clampedUpper = min(max(clampedLower, visibleRange.upperBound - 1), rows.ids.count - 1)
+        focusIndex = (clampedLower + clampedUpper) / 2
+        let lower = max(0, clampedLower - prefetchDistance)
+        let upper = min(rows.ids.count - 1, clampedUpper + prefetchDistance)
         let pages = (lower / pageSize)...(upper / pageSize)
         trimLoaded(keeping: pages)
         for page in pages where !requestedPages.contains(page) {
@@ -287,9 +313,16 @@ extension LibraryListModel {
         if !change.updatedRowids.isEmpty || !change.deletedRowids.isEmpty || change.invalidatesEverything {
             if change.invalidatesEverything {
                 loaded.removeAll()
+                missedPages.formUnion(requestedPages)
             } else {
-                for rowid in change.updatedRowids { loaded.removeValue(forKey: rowid) }
-                for rowid in change.deletedRowids { loaded.removeValue(forKey: rowid) }
+                var invalidatedLoaded = false
+                for rowid in change.updatedRowids {
+                    if loaded.removeValue(forKey: rowid) != nil { invalidatedLoaded = true }
+                }
+                for rowid in change.deletedRowids {
+                    if loaded.removeValue(forKey: rowid) != nil { invalidatedLoaded = true }
+                }
+                if invalidatedLoaded { missedPages.formUnion(requestedPages) }
             }
             requestedPages.removeAll()
         }
@@ -337,6 +370,7 @@ extension LibraryListModel {
             let present = Set(next.ids)
             loaded = loaded.filter { present.contains($0.key) }
             requestedPages.removeAll()
+            missedPages.removeAll()
             count = next.ids.count
             sections = next.sections
             browseSections = next.browseSections
@@ -365,7 +399,9 @@ extension LibraryListModel {
                 return
             }
             for (rowid, item) in items { self.loaded[rowid] = item }
-            self.loadedGeneration &+= 1
+            if self.missedPages.remove(page) != nil {
+                self.loadedGeneration &+= 1
+            }
         }
     }
 
@@ -377,5 +413,6 @@ extension LibraryListModel {
         let keep = Set(rows.ids[lower..<upper])
         loaded = loaded.filter { keep.contains($0.key) }
         requestedPages = requestedPages.filter { $0 >= pages.lowerBound - 1 && $0 <= pages.upperBound + 1 }
+        missedPages = missedPages.filter { $0 >= pages.lowerBound - 1 && $0 <= pages.upperBound + 1 }
     }
 }

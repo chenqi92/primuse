@@ -61,6 +61,7 @@ final class SongListLocation {
     private(set) var settledViewportRevision = 0
     @ObservationIgnored private var latestViewportBounds: CGRect?
     @ObservationIgnored private var visibleIDs: Set<String> = []
+    @ObservationIgnored var visibilityProvider: ((String) -> Bool)?
     @ObservationIgnored private var highlightTask: Task<Void, Never>?
     @ObservationIgnored private var viewportSettleTask: Task<Void, Never>?
     private let highlightDuration: Duration
@@ -78,7 +79,7 @@ final class SongListLocation {
             viewportBounds = latestViewportBounds
         }
         request = SongLibraryLocationRequest(songID: songID)
-        needsScroll = !visibleIDs.contains(songID)
+        needsScroll = !(visibilityProvider?(songID) ?? visibleIDs.contains(songID))
         if !needsScroll { reveal(songID, requestID: request?.id) }
     }
 
@@ -153,57 +154,63 @@ private struct SongLocationRowModifier: ViewModifier {
     func body(content: Content) -> some View {
         let usesViewport = location?.hasViewport == true
         let activeViewport = location?.request != nil ? location?.viewportBounds : nil
-        // 只为登记观察：视口停下来后这个数加一，下面的可见性探针按新视口重算一次。不量视口的列表（iOS）不读。
         let _ = usesViewport ? location?.settledViewportRevision : nil
         let highlightID = location?.highlightedSongID == songID ? location?.request?.id : nil
-        content
-        .environment(\.songLocationEmphasis, emphasis)
-        .background {
-            if appearance == .list {
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.16 : 0.09))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 10)
-                            .strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 1)
-                    }
-                    .opacity(emphasis)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
-        .background {
-            // 时间线与封面外观的转角、淡入淡出只改绘制，探针量的是不变的槽位框。
-            Color.clear
-                .onScrollVisibilityChange(threshold: 0.9) { visible in
-                    if !usesViewport { location?.visibilityChanged(songID, visible: visible) }
+        let decorated = content
+            .environment(\.songLocationEmphasis, emphasis)
+            .background {
+                if appearance == .list, highlightID != nil || emphasis > 0 {
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.16 : 0.09))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 10)
+                                .strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 1)
+                        }
+                        .opacity(emphasis)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-        .onGeometryChange(for: Bool.self) { proxy in
-            guard let viewport = activeViewport ?? location?.currentViewportBounds else { return false }
-            let frame = proxy.frame(in: .global)
-            let visible = frame.intersection(viewport)
-            return frame.height > 0 && visible.width > 0 && visible.height >= frame.height * 0.9
-        } action: { visible in
-            if usesViewport { location?.visibilityChanged(songID, visible: visible) }
-        }
-        .task(id: highlightID) {
-            guard highlightID != nil else {
-                withAnimation(.easeOut(duration: reduceMotion ? 0.15 : 0.35)) { emphasis = 0 }
-                return
             }
-            var reset = Transaction(animation: nil)
-            reset.disablesAnimations = true
-            withTransaction(reset) { emphasis = 0 }
-            do {
-                try await Task.sleep(for: .milliseconds(35))
-                withAnimation(.easeOut(duration: reduceMotion ? 0.1 : 0.18)) { emphasis = 1 }
-                try await Task.sleep(for: .milliseconds(1600))
-                withAnimation(.easeOut(duration: reduceMotion ? 0.2 : 0.65)) { emphasis = 0 }
-            } catch { }
+            .task(id: highlightID) {
+                guard highlightID != nil else {
+                    if emphasis > 0 {
+                        withAnimation(.easeOut(duration: reduceMotion ? 0.15 : 0.35)) { emphasis = 0 }
+                    }
+                    return
+                }
+                var reset = Transaction(animation: nil)
+                reset.disablesAnimations = true
+                withTransaction(reset) { emphasis = 0 }
+                do {
+                    try await Task.sleep(for: .milliseconds(35))
+                    withAnimation(.easeOut(duration: reduceMotion ? 0.1 : 0.18)) { emphasis = 1 }
+                    try await Task.sleep(for: .milliseconds(1600))
+                    withAnimation(.easeOut(duration: reduceMotion ? 0.2 : 0.65)) { emphasis = 0 }
+                } catch { }
+            }
+            .onDisappear { location?.visibilityChanged(songID, visible: false) }
+
+        if usesViewport {
+            decorated
+                .onGeometryChange(for: Bool.self) { proxy in
+                    guard let viewport = activeViewport ?? location?.currentViewportBounds else { return false }
+                    let frame = proxy.frame(in: .global)
+                    let visible = frame.intersection(viewport)
+                    return frame.height > 0 && visible.width > 0 && visible.height >= frame.height * 0.9
+                } action: { visible in
+                    location?.visibilityChanged(songID, visible: visible)
+                }
+        } else {
+            decorated
+                .background {
+                    Color.clear
+                        .onScrollVisibilityChange(threshold: 0.9) { visible in
+                            location?.visibilityChanged(songID, visible: visible)
+                        }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
         }
-        .onDisappear { location?.visibilityChanged(songID, visible: false) }
     }
 }
 
@@ -514,32 +521,57 @@ struct MacWindowedSongScrollView<Header: View, RowContent: View>: View {
     }
 }
 
-/// Keeps the macOS table header and native scroll view alive while only the
-/// result layout changes between table, compact, and grid presentation. The
-/// page chrome above the table is laid out outside this surface and never scrolls.
-private struct MacSongScrollSurface<Chrome: View, Results: View>: View {
+/// Keeps the macOS song scroll surface alive across layout switches without a
+/// pinned LazyVStack. The large hero scrolls away naturally while the toolbar
+/// and table column header dock smoothly at the top.
+private struct MacSongScrollSurface<
+    HeroChrome: View,
+    StickyChrome: View,
+    TableHeader: View,
+    EmptyState: View,
+    Results: View
+>: View {
+    static var windowRowStride: Int { 4 }
+    static var windowOverscan: Int { 6 }
+
     let allowsHorizontalScrolling: Bool
     let rowCount: Int
     let rowHeight: CGFloat?
     let request: MacSongLocationScrollRequest
-    @ViewBuilder let chrome: Chrome
+    let chromeModel: MacSongScrollChromeModel
+    let onVisibleRangeChange: (Range<Int>) -> Void
+    @ViewBuilder let heroChrome: HeroChrome
+    @ViewBuilder let stickyChrome: StickyChrome
+    @ViewBuilder let tableHeader: TableHeader
+    @ViewBuilder let emptyState: EmptyState
     @ViewBuilder let results: (Range<Int>, CGFloat) -> Results
 
     @State private var scrollPosition = ScrollPosition(idType: Int.self)
     @State private var firstVisibleRow = 0
-    @State private var chromeHeight: CGFloat = 0
     @State private var viewportHeight: CGFloat = 0
     @State private var viewportWidth: CGFloat = 0
     @State private var previousResetKey: String?
-    /// 刚进页面时只建看得见的那几行, 上下的缓冲行等入场动画走完或一开始滚动再补:
-    /// 一次建五十来行在 Debug 构建里要两百毫秒, 正压在换页那一帧上, 进页面就慢半拍。
     @State private var buildsFullWindow = false
     @Environment(\.songListLocation) private var songLocation
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geometry in
-            scrollContent
-                .frame(width: geometry.size.width, height: geometry.size.height)
+            let width = geometry.size.width
+            let height = geometry.size.height
+            ZStack(alignment: .topLeading) {
+                scrollContent(fallbackWidth: width, fallbackHeight: height)
+                    .frame(width: width, height: height)
+
+                MacSongStickyHeaderOverlay(
+                    chromeModel: chromeModel,
+                    viewportWidth: width,
+                    allowsHorizontalScrolling: allowsHorizontalScrolling,
+                    stickyChrome: { stickyChrome },
+                    tableHeader: { tableHeader }
+                )
+            }
+            .clipped()
         }
         .task {
             try? await Task.sleep(for: .milliseconds(350))
@@ -547,82 +579,99 @@ private struct MacSongScrollSurface<Chrome: View, Results: View>: View {
         }
     }
 
-    /// 停在最上面时第一帧要建的行: 一屏能看见的, 再多两行。
     private func entranceRange(
         _ full: Range<Int>,
         visibleRow: Int,
-        rowHeight: CGFloat
+        rowHeight: CGFloat,
+        effectiveHeight: CGFloat
     ) -> Range<Int> {
         guard !buildsFullWindow, visibleRow == 0, request.target == nil, full.lowerBound == 0 else {
             return full
         }
-        let height = viewportHeight > 0 ? viewportHeight : 720
+        let height = effectiveHeight > 0 ? effectiveHeight : 720
         let visibleCount = Int((height / max(1, rowHeight)).rounded(.up)) + 2
         return full.lowerBound..<min(full.upperBound, full.lowerBound + visibleCount)
     }
 
     @ViewBuilder
-    private var scrollContent: some View {
+    private func scrollContent(fallbackWidth: CGFloat, fallbackHeight: CGFloat) -> some View {
         let resetsToTop = previousResetKey.map { key in
             key != request.resetKey && request.target == nil
         } ?? false
         let visibleRow = resetsToTop ? 0 : firstVisibleRow
+        let activeWidth = viewportWidth > 0 ? viewportWidth : fallbackWidth
+        let activeHeight = viewportHeight > 0 ? viewportHeight : fallbackHeight
         let range = rowHeight.map {
             entranceRange(
                 SongListScrollWindow.range(
                     totalCount: rowCount,
                     firstVisibleRow: visibleRow,
-                    viewportHeight: Double(viewportHeight),
-                    rowHeight: Double($0)
+                    viewportHeight: Double(activeHeight),
+                    rowHeight: Double($0),
+                    rowStride: Self.windowRowStride,
+                    overscan: Self.windowOverscan
                 ),
                 visibleRow: visibleRow,
-                rowHeight: $0
+                rowHeight: $0,
+                effectiveHeight: activeHeight
             )
         } ?? 0..<rowCount
 
         ScrollView(
             allowsHorizontalScrolling ? [.vertical, .horizontal] : .vertical
         ) {
-            // 表头作为置顶的分区头: 纵向滚动时钉在可见区顶部, 横向仍与行一起滚动,
-            // 列标题始终可见。
-            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                Section {
-                    results(range, viewportWidth)
-                        .frame(
-                            minWidth: viewportWidth,
-                            alignment: .leading
-                        )
-
-                    Color.clear
-                        .frame(height: 112)
-                        .frame(minWidth: viewportWidth, alignment: .leading)
-                        .accessibilityHidden(true)
-                } header: {
-                    chrome
-                        .frame(minWidth: viewportWidth, alignment: .leading)
-                        .onGeometryChange(for: CGFloat.self) { proxy in
-                            proxy.size.height
-                        } action: { height in
-                            guard abs(chromeHeight - height) > 0.5 else { return }
-                            chromeHeight = height
-                        }
+            VStack(alignment: .leading, spacing: 0) {
+                MacSongHorizontalPinnedHero(
+                    chromeModel: chromeModel,
+                    viewportWidth: activeWidth
+                ) {
+                    heroChrome
                 }
+
+                MacSongStickySpacer(
+                    chromeModel: chromeModel,
+                    viewportWidth: activeWidth
+                )
+
+                if rowCount == 0 {
+                    emptyState
+                        .frame(width: max(0, activeWidth), alignment: .center)
+                } else {
+                    results(range, activeWidth)
+                        .frame(minWidth: activeWidth, alignment: .leading)
+                }
+
+                Color.clear
+                    .frame(height: 112)
+                    .frame(minWidth: activeWidth, alignment: .leading)
+                    .accessibilityHidden(true)
             }
-            .frame(minWidth: viewportWidth, alignment: .leading)
+            .frame(minWidth: activeWidth, alignment: .leading)
+            .background {
+                MacSongScrollViewAnchor(
+                    chromeModel: chromeModel,
+                    allowsHorizontal: allowsHorizontalScrolling
+                )
+            }
         }
         .defaultScrollAnchor(.topLeading, for: .alignment)
-        .songLocationViewport(songLocation, topInset: chromeHeight)
+        .if(rowHeight == nil) { view in
+            view.songLocationViewport(songLocation, topInset: chromeModel.stickyBarHeight)
+        }
         .scrollIndicators(.visible, axes: .vertical)
         .scrollIndicators(
             allowsHorizontalScrolling ? .visible : .hidden,
             axes: .horizontal
         )
         .scrollPosition($scrollPosition)
+        .onScrollPhaseChange { _, phase in
+            chromeModel.isScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
+        }
         .onScrollGeometryChange(for: MacSongScrollWindowMetrics.self) { geometry in
             let effectiveRowHeight = max(1, rowHeight ?? 1)
-            let offset = max(0, geometry.visibleRect.minY - chromeHeight)
+            let offset = max(0, geometry.visibleRect.minY - chromeModel.heroHeight)
             let row = rowHeight == nil ? 0 : Int(offset / effectiveRowHeight)
-            let stride = SongListScrollWindow.rowStride
+            let stride = Self.windowRowStride
             return MacSongScrollWindowMetrics(
                 firstVisibleRow: row / stride * stride,
                 viewportHeight: Int(geometry.containerSize.height.rounded()),
@@ -642,6 +691,18 @@ private struct MacSongScrollSurface<Chrome: View, Results: View>: View {
                     viewportWidth = CGFloat(metrics.viewportWidth)
                 }
             }
+            chromeModel.lastKnownViewportHeight = CGFloat(metrics.viewportHeight)
+            if let rowHeight, rowCount > 0 {
+                let nextRange = SongListScrollWindow.range(
+                    totalCount: rowCount,
+                    firstVisibleRow: metrics.firstVisibleRow,
+                    viewportHeight: Double(metrics.viewportHeight),
+                    rowHeight: Double(rowHeight),
+                    rowStride: Self.windowRowStride,
+                    overscan: Self.windowOverscan
+                )
+                onVisibleRangeChange(nextRange)
+            }
         }
         .onChange(of: request.resetKey, initial: true) { _, newKey in
             let shouldReset = previousResetKey.map { $0 != newKey } ?? false
@@ -650,8 +711,11 @@ private struct MacSongScrollSurface<Chrome: View, Results: View>: View {
             withTransaction(Self.noAnimationTransaction) {
                 if request.target == nil {
                     firstVisibleRow = 0
+                    chromeModel.clampedVerticalOffset = 0
+                    chromeModel.horizontalOffset = 0
                     scrollPosition.scrollTo(x: 0, y: 0)
                 } else {
+                    chromeModel.horizontalOffset = 0
                     scrollPosition.scrollTo(x: 0)
                 }
             }
@@ -659,18 +723,47 @@ private struct MacSongScrollSurface<Chrome: View, Results: View>: View {
         .task(id: locationTaskIdentity) {
             guard let target = request.target else { return }
             positionWindow(for: target)
-            for delay in [0, 16, 34, 68, 120] {
-                if delay > 0 {
-                    do {
-                        try await Task.sleep(for: .milliseconds(delay))
-                    } catch {
-                        return
+            await Task.yield()
+            guard !Task.isCancelled, self.request == request else { return }
+            switch target {
+            case .windowedRow(let offset, let targetRowHeight):
+                guard (0..<request.rowCount).contains(offset) else { return }
+                let targetY = chromeModel.centeredScrollOffset(
+                    forRow: offset,
+                    rowCount: request.rowCount,
+                    rowHeight: targetRowHeight
+                ) ?? max(0, chromeModel.heroHeight + CGFloat(offset) * targetRowHeight)
+                chromeModel.lastKnownScrollY = targetY
+                let songID = request.songID
+                let requestID = request.requestID
+                let handled = chromeModel.scrollTo(
+                    y: targetY,
+                    reduceMotion: reduceMotion,
+                    allowsHorizontal: allowsHorizontalScrolling
+                ) {
+                    if let songID {
+                        songLocation?.reveal(songID, requestID: requestID)
                     }
-                } else {
-                    await Task.yield()
                 }
-                guard !Task.isCancelled, self.request == request else { return }
-                scroll(to: target, rowCount: request.rowCount)
+                if !handled {
+                    scrollPosition.scrollTo(y: max(0, targetY))
+                    if let songID {
+                        songLocation?.reveal(songID, requestID: requestID)
+                    }
+                }
+            case .element(let position):
+                for delay in [0, 24, 68] {
+                    if delay > 0 {
+                        do {
+                            try await Task.sleep(for: .milliseconds(delay))
+                        } catch {
+                            return
+                        }
+                    }
+                    guard !Task.isCancelled, self.request == request else { return }
+                    guard (0..<request.rowCount).contains(position) else { return }
+                    scrollPosition.scrollTo(id: position, anchor: .center)
+                }
             }
         }
     }
@@ -678,7 +771,7 @@ private struct MacSongScrollSurface<Chrome: View, Results: View>: View {
     private var locationTaskIdentity: MacSongLocationTaskIdentity {
         MacSongLocationTaskIdentity(
             request: request,
-            chromeHeight: Int(chromeHeight.rounded()),
+            chromeHeight: Int(chromeModel.rowsOriginY.rounded()),
             viewportHeight: Int(viewportHeight.rounded()),
             viewportWidth: Int(viewportWidth.rounded())
         )
@@ -687,21 +780,7 @@ private struct MacSongScrollSurface<Chrome: View, Results: View>: View {
     private func positionWindow(for target: MacSongLocationScrollTarget) {
         guard case .windowedRow(let offset, _) = target else { return }
         withTransaction(Self.noAnimationTransaction) {
-            firstVisibleRow = offset
-        }
-    }
-
-    private func scroll(to target: MacSongLocationScrollTarget, rowCount: Int) {
-        switch target {
-        case .windowedRow(let offset, let targetRowHeight):
-            guard (0..<rowCount).contains(offset) else { return }
-            let centeredOffset = chromeHeight
-                + CGFloat(offset) * targetRowHeight
-                - max(0, (viewportHeight - targetRowHeight) / 2)
-            scrollPosition.scrollTo(y: max(0, centeredOffset))
-        case .element(let position):
-            guard (0..<rowCount).contains(position) else { return }
-            scrollPosition.scrollTo(id: position, anchor: .center)
+            firstVisibleRow = offset / Self.windowRowStride * Self.windowRowStride
         }
     }
 
@@ -1136,7 +1215,7 @@ struct SongListView: View {
     @State private var sortProgress = SongListSortProgressModel()
     @State private var sortRequestActive = false
     @State private var activeSortIsExplicit = false
-    @State private var isListInteracting = false
+    @State private var listInteractionGate = SongListInteractionGate()
     @State private var pendingSnapshot: SongListSnapshot?
     @State private var pendingSnapshotPrunesRows = false
     @State private var pendingSnapshotIsExplicitSort = false
@@ -1180,6 +1259,7 @@ struct SongListView: View {
     @Environment(\.locale) private var locale
     @State private var macRowDensity: MacSongsRowDensity = .standard
     @State private var tableLayout = MacSongTableLayout(scope: .library)
+    @State private var macScrollChrome = MacSongScrollChromeModel()
     @State private var macFolderPath: [LibraryFolderNodeID] = []
     /// 当前选中的数据源过滤 (nil = 全部)。设计稿 SourceFilterChips 是可点切换的。
     @State private var selectedSourceID: String? = nil
@@ -2430,26 +2510,27 @@ struct SongListView: View {
             resetKey: scrollResetKey
         )
 
-        return VStack(alignment: .leading, spacing: 0) {
-            macPinnedSongListChrome
+        let tracksDownloadedColumn = usesCatalogRows && tableLayout.visibleColumns.contains(.downloaded)
+        let downloadedProbe = CatalogDownloadedColumnProbe(
+            needed: tracksDownloadedColumn,
+            rows: tracksDownloadedColumn ? catalogList.materializedRevision : 0,
+            offline: tracksDownloadedColumn ? sourceManager.offlineAudioSnapshotRevision : 0
+        )
 
-            Group {
-                if showsFolderBrowser {
-                    // 分支切换本身就重建，淡入只动透明度：既不把重建放进动画事务，
-                    // 也不会给下面的虚拟化滚动面留下声明式动画。
-                    macFolderSongList
-                        .pmAppearFade()
-                } else if usesCatalogRows {
-                    macCatalogFlatSongList(request: request)
-                        .pmAppearFade()
-                } else {
-                    macFlatSongList(rows: rows, request: request)
-                        .pmAppearFade()
-                }
+        return Group {
+            if showsFolderBrowser {
+                macFolderSongList
+                    .pmAppearFade()
+            } else if usesCatalogRows {
+                macCatalogFlatSongList(request: request)
+                    .pmAppearFade()
+            } else {
+                macFlatSongList(rows: rows, request: request)
+                    .pmAppearFade()
             }
-            .onScrollPhaseChange { _, newPhase in
-                updateListInteraction(for: newPhase)
-            }
+        }
+        .onScrollPhaseChange { _, newPhase in
+            updateListInteraction(for: newPhase)
         }
         .background(PMColor.bg.ignoresSafeArea())
         // 目录列表的定位:按行号查出那首在第几行,再交给滚动面。
@@ -2459,11 +2540,7 @@ struct SongListView: View {
             guard !Task.isCancelled else { return }
             catalogLocatedRow = position.map { SongListCatalogLocatedRow(key: catalogLocateKey, position: $0) }
         }
-        .task(id: CatalogDownloadedColumnProbe(
-            needed: showsCatalogList && tableLayout.visibleColumns.contains(.downloaded),
-            rows: catalogList.materializedRevision,
-            offline: sourceManager.offlineAudioSnapshotRevision
-        )) { await refreshCatalogDownloadedColumn() }
+        .task(id: downloadedProbe) { await refreshCatalogDownloadedColumn() }
         .onAppear { rebuildPlayCounts() }
         .onChange(of: selectedSourceID) { _, _ in
             pruneSelection()
@@ -2473,48 +2550,131 @@ struct SongListView: View {
         }
     }
 
+    private func macNativeTableConfig(
+        rowCount: Int,
+        rowRevision: Int,
+        loadedGeneration: UInt64,
+        request: MacSongLocationScrollRequest,
+        downloadedIDs: Set<String>,
+        songAt: @escaping @MainActor (Int) -> Song?,
+        cachedSongAt: @escaping @MainActor (Int) -> Song?,
+        orderedSongIDs: @escaping @MainActor () -> [String],
+        onPrefetchRange: @escaping @MainActor (Range<Int>) -> Void
+    ) -> MacSongNativeTableConfig {
+        let ordinalWidth = MacOrdinalColumn.width(
+            for: rowCount, minimum: 32, fontSize: 11, locale: locale, showsNumbers: showsRowNumbers
+        )
+        let columns = activeTableColumns
+        let columnWidths = Dictionary(uniqueKeysWithValues: columns.map { ($0, columnWidth($0)) })
+        let sourceLookup = columns.contains(.source) ? macSourceDisplayLookup() : [:]
+        let locateRequest: MacSongNativeLocateRequest? = {
+            guard let songID = request.songID,
+                  case .windowedRow(let offset, _) = request.target else { return nil }
+            return MacSongNativeLocateRequest(requestID: request.requestID, songID: songID, rowIndex: offset)
+        }()
+        var visualHasher = Hasher()
+        visualHasher.combine(library.playlistMembershipRevision)
+        visualHasher.combine(library.songReplacementToken)
+        visualHasher.combine(library.visibleSongCollectionRevision)
+        visualHasher.combine(PlayHistoryStore.shared.revision)
+        visualHasher.combine(sourceManager.offlineAudioSnapshotRevision)
+        visualHasher.combine(playCountsBySongID.count)
+        visualHasher.combine(downloadedIDs.count)
+
+        return MacSongNativeTableConfig(
+            rowCount: rowCount,
+            rowRevision: rowRevision,
+            loadedGeneration: loadedGeneration,
+            visualRevision: visualHasher.finalize(),
+            isCompact: macViewMode == .compact,
+            rowHeight: macVirtualRowHeight,
+            showsRowNumbers: showsRowNumbers,
+            ordinalWidth: ordinalWidth,
+            showsHeader: tableLayout.showsHeader,
+            columns: columns,
+            columnWidths: columnWidths,
+            sortOrder: sortOrder.libraryOrder,
+            currentSongID: player.currentSong?.id,
+            locatedSongID: songLocation.highlightedSongID,
+            selectionIsActive: selection.isActive,
+            selectionRevision: selection.isActive ? selection.selectionRevision : 0,
+            locale: locale,
+            playCountsBySongID: playCountsBySongID,
+            isSongDownloaded: { downloadedIDs.contains($0) },
+            sourceLookup: sourceLookup,
+            resetKey: request.resetKey,
+            locateRequest: locateRequest,
+            chromeModel: macScrollChrome,
+            tableLayout: tableLayout,
+            library: library,
+            sourceManager: sourceManager,
+            selection: selection,
+            songAt: songAt,
+            cachedSongAt: cachedSongAt,
+            orderedSongIDs: orderedSongIDs,
+            onPrefetchRange: onPrefetchRange,
+            onPlay: { playSong($0) },
+            onSort: { criterion in
+                if showsFolderBrowser { folderFollowsListSort = true }
+                sortOrder = sortOrder.selecting(criterion)
+            },
+            buildContextMenu: { buildMacSongContextMenu(for: $0) },
+            onScrollInteractionChanged: { interacting in
+                updateListInteraction(for: interacting ? .interacting : .idle)
+            },
+            onLocateRevealed: { songID, requestID in
+                songLocation.reveal(songID, requestID: requestID)
+            }
+        )
+    }
+
+    @ViewBuilder
     private func macFlatSongList(
         rows: [SongListRowIdentity],
         request: MacSongLocationScrollRequest
     ) -> some View {
-        let rowHeight: CGFloat? = macViewMode == .grid ? nil : macVirtualRowHeight
-        let ordinalWidth = MacOrdinalColumn.width(
-            for: rows.count, minimum: 32, fontSize: 11, locale: locale, showsNumbers: showsRowNumbers
-        )
-        return MacSongScrollSurface(
-            allowsHorizontalScrolling: macViewMode == .list,
-            rowCount: rows.count,
-            rowHeight: rowHeight,
-            request: request
-        ) {
-            macSongScrollChrome(isEmpty: rows.isEmpty, ordinalWidth: ordinalWidth)
-        } results: { range, viewportWidth in
-            macFlatSongResults(
-                rows: rows,
-                range: range,
-                viewportWidth: viewportWidth,
-                ordinalWidth: ordinalWidth
+        if macViewMode == .list || macViewMode == .compact {
+            let config = macNativeTableConfig(
+                rowCount: rows.count,
+                rowRevision: listCache.rowOrderRevision,
+                loadedGeneration: 0,
+                request: request,
+                downloadedIDs: downloadedSongIDs,
+                songAt: { position in
+                    rows.indices.contains(position) ? library.unobservedVisibleSong(id: rows[position].id) : nil
+                },
+                cachedSongAt: { position in
+                    rows.indices.contains(position) ? library.unobservedVisibleSong(id: rows[position].id) : nil
+                },
+                orderedSongIDs: { filteredSongIDs },
+                onPrefetchRange: { _ in }
             )
-        }
-    }
-
-    private func macFlatSongResults(
-        rows: [SongListRowIdentity],
-        range: Range<Int>,
-        viewportWidth: CGFloat,
-        ordinalWidth: CGFloat
-    ) -> some View {
-        Group {
-            switch macViewMode {
-            case .list, .compact:
-                macWindowedSongResults(
-                    rows: rows,
-                    range: range,
-                    viewportWidth: viewportWidth,
-                    ordinalWidth: ordinalWidth
-                )
-                .pmAppearFade()
-            case .grid:
+            MacSongNativeTableSurface(config: config, chromeModel: macScrollChrome) {
+                macHeroChrome
+            } stickyChrome: {
+                macStickyToolbarChrome
+            } emptyState: {
+                macSongListEmptyState
+                    .padding(.horizontal, PMSpace.xxxl)
+            }
+        } else {
+            MacSongScrollSurface(
+                allowsHorizontalScrolling: false,
+                rowCount: rows.count,
+                rowHeight: nil,
+                request: request,
+                chromeModel: macScrollChrome,
+                onVisibleRangeChange: { _ in }
+            ) {
+                macHeroChrome
+            } stickyChrome: {
+                macStickyToolbarChrome
+            } tableHeader: {
+                EmptyView()
+            } emptyState: {
+                macSongListEmptyState
+                    .padding(.horizontal, PMSpace.xxxl)
+            } results: { _, viewportWidth in
                 songGrid(rows: rows)
                     .frame(
                         width: max(0, viewportWidth - PMSpace.xxxl * 2),
@@ -2522,109 +2682,56 @@ struct SongListView: View {
                     )
                     .padding(.horizontal, PMSpace.xxxl)
                     .pmAppearFade()
+                    .frame(minWidth: viewportWidth, alignment: .leading)
             }
         }
-        .frame(minWidth: viewportWidth, alignment: .leading)
-    }
-
-    private func macWindowedSongResults(
-        rows: [SongListRowIdentity],
-        range: Range<Int>,
-        viewportWidth: CGFloat,
-        ordinalWidth: CGFloat
-    ) -> some View {
-        let rowHeight = macVirtualRowHeight
-        let rowWidth = max(0, viewportWidth - PMSpace.xxxl * 2)
-        let columns = activeTableColumns
-        let columnWidths = Dictionary(uniqueKeysWithValues: columns.map { ($0, columnWidth($0)) })
-        return VStack(alignment: .leading, spacing: 0) {
-            Color.clear
-                .frame(height: CGFloat(range.lowerBound) * rowHeight)
-                .frame(minWidth: viewportWidth, alignment: .leading)
-                .accessibilityHidden(true)
-
-            ForEach(range, id: \.self) { position in
-                let row = rows[position]
-                Group {
-                    if let song = library.unobservedVisibleSong(id: row.id) {
-                        Group {
-                            switch macViewMode {
-                            case .list:
-                                songTableRow(song, index: row.offset, ordinalWidth: ordinalWidth, columns: columns, columnWidths: columnWidths)
-                            case .compact:
-                                compactSongRow(song, index: row.offset, ordinalWidth: ordinalWidth)
-                            case .grid:
-                                EmptyView()
-                            }
-                        }
-                        .songSelectable(
-                            songID: row.id,
-                            selection: selection,
-                            orderedIDs: { filteredSongIDs },
-                            defaultAction: { playSong(song) }
-                        )
-                    } else {
-                        Color.clear
-                    }
-                }
-                .id(position)
-                .frame(minWidth: rowWidth, alignment: .leading)
-                .frame(height: rowHeight)
-                .padding(.horizontal, PMSpace.xxxl)
-            }
-
-            Color.clear
-                .frame(height: CGFloat(rows.count - range.upperBound) * rowHeight)
-                .frame(minWidth: viewportWidth, alignment: .leading)
-                .accessibilityHidden(true)
-        }
-        .frame(minWidth: viewportWidth, alignment: .leading)
     }
 
     // MARK: Mac catalog-backed flat list (P2a)
 
-    /// 目录列表版的 `macFlatSongList`:行数来自目录,行按位置从当前那一份按页取,
-    /// 还没取到的位置留空(与内存路径里解析不到歌的位置一样)。
+    @ViewBuilder
     private func macCatalogFlatSongList(request: MacSongLocationScrollRequest) -> some View {
         let rowCount = catalogList.count
-        let rowHeight: CGFloat? = macViewMode == .grid ? nil : macVirtualRowHeight
-        let ordinalWidth = MacOrdinalColumn.width(
-            for: rowCount, minimum: 32, fontSize: 11, locale: locale, showsNumbers: showsRowNumbers
-        )
-        return MacSongScrollSurface(
-            allowsHorizontalScrolling: macViewMode == .list,
-            rowCount: rowCount,
-            rowHeight: rowHeight,
-            request: request
-        ) {
-            macSongScrollChrome(isEmpty: rowCount == 0, ordinalWidth: ordinalWidth)
-        } results: { range, viewportWidth in
-            macCatalogFlatSongResults(
+        if macViewMode == .list || macViewMode == .compact {
+            let config = macNativeTableConfig(
                 rowCount: rowCount,
-                range: range,
-                viewportWidth: viewportWidth,
-                ordinalWidth: ordinalWidth
+                rowRevision: catalogList.rowRevision,
+                loadedGeneration: catalogList.materializedRevision,
+                request: request,
+                downloadedIDs: catalogDownloadedSongIDs,
+                songAt: { position in catalogList.song(at: position) },
+                cachedSongAt: { position in catalogList.cachedSong(at: position) },
+                orderedSongIDs: { selectableOrderedSongIDs },
+                onPrefetchRange: { range in catalogList.prefetch(visibleRange: range) }
             )
-        }
-    }
-
-    private func macCatalogFlatSongResults(
-        rowCount: Int,
-        range: Range<Int>,
-        viewportWidth: CGFloat,
-        ordinalWidth: CGFloat
-    ) -> some View {
-        Group {
-            switch macViewMode {
-            case .list, .compact:
-                macCatalogWindowedSongResults(
-                    rowCount: rowCount,
-                    range: range,
-                    viewportWidth: viewportWidth,
-                    ordinalWidth: ordinalWidth
-                )
-                .pmAppearFade()
-            case .grid:
+            MacSongNativeTableSurface(config: config, chromeModel: macScrollChrome) {
+                macHeroChrome
+            } stickyChrome: {
+                macStickyToolbarChrome
+            } emptyState: {
+                macSongListEmptyState
+                    .padding(.horizontal, PMSpace.xxxl)
+            }
+        } else {
+            MacSongScrollSurface(
+                allowsHorizontalScrolling: false,
+                rowCount: rowCount,
+                rowHeight: nil,
+                request: request,
+                chromeModel: macScrollChrome,
+                onVisibleRangeChange: { range in
+                    catalogList.prefetch(visibleRange: range)
+                }
+            ) {
+                macHeroChrome
+            } stickyChrome: {
+                macStickyToolbarChrome
+            } tableHeader: {
+                EmptyView()
+            } emptyState: {
+                macSongListEmptyState
+                    .padding(.horizontal, PMSpace.xxxl)
+            } results: { _, viewportWidth in
                 catalogSongGrid(rowCount: rowCount)
                     .frame(
                         width: max(0, viewportWidth - PMSpace.xxxl * 2),
@@ -2632,63 +2739,9 @@ struct SongListView: View {
                     )
                     .padding(.horizontal, PMSpace.xxxl)
                     .pmAppearFade()
+                    .frame(minWidth: viewportWidth, alignment: .leading)
             }
         }
-        .frame(minWidth: viewportWidth, alignment: .leading)
-    }
-
-    private func macCatalogWindowedSongResults(
-        rowCount: Int,
-        range: Range<Int>,
-        viewportWidth: CGFloat,
-        ordinalWidth: CGFloat
-    ) -> some View {
-        let rowHeight = macVirtualRowHeight
-        let rowWidth = max(0, viewportWidth - PMSpace.xxxl * 2)
-        let visibleRange = range.clamped(to: 0..<max(0, rowCount))
-        let columns = activeTableColumns
-        let columnWidths = Dictionary(uniqueKeysWithValues: columns.map { ($0, columnWidth($0)) })
-        return VStack(alignment: .leading, spacing: 0) {
-            Color.clear
-                .frame(height: CGFloat(visibleRange.lowerBound) * rowHeight)
-                .frame(minWidth: viewportWidth, alignment: .leading)
-                .accessibilityHidden(true)
-
-            ForEach(visibleRange, id: \.self) { position in
-                Group {
-                    if let song = catalogList.song(at: position) {
-                        Group {
-                            switch macViewMode {
-                            case .list:
-                                songTableRow(song, index: position, ordinalWidth: ordinalWidth, columns: columns, columnWidths: columnWidths)
-                            case .compact:
-                                compactSongRow(song, index: position, ordinalWidth: ordinalWidth)
-                            case .grid:
-                                EmptyView()
-                            }
-                        }
-                        .songSelectable(
-                            songID: song.id,
-                            selection: selection,
-                            orderedIDs: { selectableOrderedSongIDs },
-                            defaultAction: { playSong(song) }
-                        )
-                    } else {
-                        Color.clear
-                    }
-                }
-                .id(position)
-                .frame(minWidth: rowWidth, alignment: .leading)
-                .frame(height: rowHeight)
-                .padding(.horizontal, PMSpace.xxxl)
-            }
-
-            Color.clear
-                .frame(height: CGFloat(max(0, rowCount - visibleRange.upperBound)) * rowHeight)
-                .frame(minWidth: viewportWidth, alignment: .leading)
-                .accessibilityHidden(true)
-        }
-        .frame(minWidth: viewportWidth, alignment: .leading)
     }
 
     private func catalogSongGrid(rowCount: Int) -> some View {
@@ -2738,54 +2791,24 @@ struct SongListView: View {
         }
     }
 
-    /// 大封面标题区、来源筛选与工具栏固定在列表上方, 不随歌曲滚动: 切换来源 /
-    /// 视图 / 排序时不必先滚回顶部, 滚动面里只剩表头与行, 窗口化的行区间也更小。
-    /// 目录浏览没有来源筛选 (目录树自带根来源), 只保留工具栏。
-    private var macPinnedSongListChrome: some View {
+    private var macHeroChrome: some View {
         VStack(alignment: .leading, spacing: 0) {
             macSongListHeader
 
-            VStack(alignment: .leading, spacing: PMSpace.l) {
-                if !showsFolderBrowser, case .library = scope {
-                    sourceFilterChips
-                }
-                macToolbarRow
+            if !showsFolderBrowser, case .library = scope {
+                sourceFilterChips
+                    .padding(.horizontal, PMSpace.xxxl)
+                    .padding(.top, PMSpace.m14)
+                    .padding(.bottom, PMSpace.s)
             }
-            .padding(.horizontal, PMSpace.xxxl)
-            .padding(.top, PMSpace.m14)
-            .padding(.bottom, PMSpace.l)
         }
     }
 
-    /// 滚动面自己的顶部: 列表视图是可置顶的表头, 紧凑视图留一点呼吸空间,
-    /// 网格视图没有表头。空状态也放在这里, 没有行时它就是唯一内容。
-    private func macSongScrollChrome(isEmpty: Bool, ordinalWidth: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            switch macViewMode {
-            case .list:
-                if tableLayout.showsHeader {
-                    VStack(alignment: .leading, spacing: 0) {
-                        tableHeader(ordinalWidth: ordinalWidth)
-                            .padding(.horizontal, MacSongTableLayout.horizontalPadding)
-                            .padding(.vertical, 8)
-                        Rectangle().fill(PMColor.divider).frame(height: 0.5)
-                    }
-                } else {
-                    Color.clear.frame(height: 8)
-                }
-            case .compact:
-                Color.clear.frame(height: 8)
-            case .grid:
-                EmptyView()
-            }
-
-            if isEmpty {
-                macSongListEmptyState
-            }
-        }
-        .padding(.horizontal, PMSpace.xxxl)
-        // 置顶后行会从它下面滚过, 必须是不透明底。
-        .background(PMColor.bg)
+    private var macStickyToolbarChrome: some View {
+        macToolbarRow
+            .padding(.horizontal, PMSpace.xxxl)
+            .padding(.top, (!showsFolderBrowser && scope == .library) ? PMSpace.xs : PMSpace.m14)
+            .padding(.bottom, PMSpace.m)
     }
 
     @ViewBuilder
@@ -2811,31 +2834,36 @@ struct SongListView: View {
 
     private var macFolderSongList: some View {
         ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: PMSpace.l) {
-                if macFolderPath.isEmpty {
-                    LibraryFolderRootContent(
-                        folderCache: folderCache,
-                        listCache: listCache,
-                        rootSourceID: folderRootSourceID,
-                        selection: selection,
-                        sortOrder: $sortOrder,
-                        onOpenFolder: openMacFolder
-                    )
-                } else {
-                    MacLibraryFolderInlineContent(
-                        folderPath: macFolderPath,
-                        folderCache: folderCache,
-                        listCache: listCache,
-                        selection: selection,
-                        sortOrder: $sortOrder,
-                        onOpenFolder: openMacFolder,
-                        onNavigate: navigateMacFolder
-                    )
+            VStack(alignment: .leading, spacing: 0) {
+                macHeroChrome
+                macStickyToolbarChrome
+
+                VStack(alignment: .leading, spacing: PMSpace.l) {
+                    if macFolderPath.isEmpty {
+                        LibraryFolderRootContent(
+                            folderCache: folderCache,
+                            listCache: listCache,
+                            rootSourceID: folderRootSourceID,
+                            selection: selection,
+                            sortOrder: $sortOrder,
+                            onOpenFolder: openMacFolder
+                        )
+                    } else {
+                        MacLibraryFolderInlineContent(
+                            folderPath: macFolderPath,
+                            folderCache: folderCache,
+                            listCache: listCache,
+                            selection: selection,
+                            sortOrder: $sortOrder,
+                            onOpenFolder: openMacFolder,
+                            onNavigate: navigateMacFolder
+                        )
+                    }
                 }
+                .padding(.horizontal, PMSpace.xxxl)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 112)
             }
-            .padding(.horizontal, PMSpace.xxxl)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.bottom, 112)
         }
         .scrollIndicators(.visible, axes: .vertical)
         .songLocationReader(songLocation, revision: FolderSongLocationRevision(
@@ -2952,14 +2980,17 @@ struct SongListView: View {
     }
 
     private var macToolbarRow: some View {
-        HStack(spacing: 8) {
+        MacSongToolbarLayout(horizontalSpacing: 8, verticalSpacing: 8) {
             locateCurrentButton
+                .macSongToolbarRole(.leading)
+
             MacLibraryFindField(
                 text: $searchText,
                 prompt: "filter_songs_placeholder",
                 width: 220,
                 accessibilityIdentifier: "songList.filter"
             )
+            .macSongToolbarRole(.flexibleLeading)
 
             if !showsFolderBrowser && hasActiveMacFilter {
                 Text(verbatim: LibraryCountText.results(macDisplayedRowCount))
@@ -2968,11 +2999,13 @@ struct SongListView: View {
                     .foregroundStyle(PMColor.textMuted)
                     .lineLimit(1)
                     .accessibilityIdentifier("songList.filterCount")
+                    .macSongToolbarRole(.leading)
             }
 
-            Spacer()
-
-            SongListSortProgressIndicator(progress: sortProgress)
+            if sortProgress.isVisible {
+                SongListSortProgressIndicator(progress: sortProgress)
+                    .macSongToolbarRole(.trailing)
+            }
 
             Button {
                 selectedSourceID = nil
@@ -2989,6 +3022,7 @@ struct SongListView: View {
             .disabled(selection.isActive || sourceManager.isGlobalOfflineMode)
             .accessibilityAddTraits(effectiveSongFilter == .offlineAvailable ? .isSelected : [])
             .accessibilityIdentifier("songFilter.offlineAvailable")
+            .macSongToolbarRole(.trailing)
 
             Button {
                 selectedSourceID = nil
@@ -3005,10 +3039,11 @@ struct SongListView: View {
             .disabled(selection.isActive)
             .accessibilityAddTraits(songFilter == .downloaded ? .isSelected : [])
             .accessibilityIdentifier("songFilter.downloaded")
+            .macSongToolbarRole(.trailing)
 
             browseModeSegment
+                .macSongToolbarRole(.trailing)
 
-            // 排序键上就写着当前怎么排(和歌单、专辑页一样), 前面不再单摆一个「排序方式」。
             Menu {
                 SongSortMenuOptions(
                     sortOrder: $sortOrder,
@@ -3035,12 +3070,12 @@ struct SongListView: View {
             .disabled(selection.isActive)
             .help(Text("sort_by"))
             .accessibilityLabel(Text("sort_by"))
+            .macSongToolbarRole(.trailing)
 
             if !showsFolderBrowser {
                 viewModeSegment
+                    .macSongToolbarRole(.trailing)
 
-                // 行高 / 显示列只作用于列表视图; 显示方式已由左侧分段控件切换,
-                // 弹框不再重复它, 其他视图下也就没有可调项, 直接不显示按钮。
                 if macViewMode == .list {
                     MacControlIconButton(systemImage: "slider.horizontal.3", help: "songs_view_options") {
                         showViewOptions.toggle()
@@ -3048,13 +3083,12 @@ struct SongListView: View {
                     .popover(isPresented: $showViewOptions, arrowEdge: .bottom) {
                         viewOptionsPopover
                     }
+                    .macSongToolbarRole(.trailing)
                 }
             }
         }
-        // 大封面头部下面、表格正上方的工具条: 一律 26 高(`MacControlTier.toolbar`),
-        // 原来定位键是系统按钮、视图选项是圆键, 和旁边的方角键混在一起。
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .macControlTier(.toolbar)
-        .padding(.top, -4)
     }
 
     private var browseModeSegment: some View {
@@ -3124,17 +3158,6 @@ struct SongListView: View {
 
     private func columnWidth(_ column: MacSongsColumn) -> CGFloat { tableLayout.width(column) }
 
-    private func tableContentWidth(ordinalWidth: CGFloat) -> CGFloat {
-        tableLayout.contentWidth(ordinalWidth: ordinalWidth)
-    }
-
-    private func tableHeader(ordinalWidth: CGFloat) -> some View {
-        MacSongTableHeader(layout: tableLayout, ordinalWidth: ordinalWidth, sortOrder: sortOrder.libraryOrder) { criterion in
-            if showsFolderBrowser { folderFollowsListSort = true }
-            sortOrder = sortOrder.selecting(criterion)
-        }
-    }
-
     /// 一次性把 PlayHistory 折叠成 songID → count 字典, 避免每行 O(N) 扫描。
     /// 结果写入 @State playCountsBySongID, 仅在 onAppear / 变更通知时调用。
     /// 折叠放到后台: 播放记录上万条时在主线程上折, 正赶上换页那一帧, 进页面就慢半拍。
@@ -3178,68 +3201,34 @@ struct SongListView: View {
         catalogDownloadedSongIDs = ids
     }
 
-    private func songTableRow(
-        _ song: Song,
-        index: Int,
-        ordinalWidth: CGFloat,
-        columns: [MacSongsColumn],
-        columnWidths: [MacSongsColumn: CGFloat]
-    ) -> some View {
-        let isCurrent = player.currentSong?.id == song.id
-        let isLocated = locatedSongID == song.id
-        let source = columns.contains(.source)
-            ? sourcesStore.sources.first(where: { $0.id == song.sourceID })
-            : nil
-        return MacSongRowContainer(
-            content: MacSongTableRowContent(
-                showsRowNumbers: showsRowNumbers,
-                song: song,
-                ordinal: index + 1,
-                ordinalWidth: ordinalWidth,
-                isCurrent: isCurrent,
-                isEmphasized: isCurrent || isLocated,
-                liked: playlistContains(song),
-                plays: playCountsBySongID[song.id] ?? 0,
-                artistName: columns.contains(.artist) ? library.artistDisplayName(for: song) : nil,
-                isDownloaded: (showsCatalogList ? catalogDownloadedSongIDs : downloadedSongIDs).contains(song.id),
-                sourceName: source.map {
-                    $0.name.components(separatedBy: "·").first?
-                        .trimmingCharacters(in: .whitespaces) ?? $0.name
-                },
-                sourceDotColor: source.map { macSourceDotColor(for: $0) },
-                columns: columns,
-                columnWidths: columnWidths,
-                contentWidth: tableContentWidth(ordinalWidth: ordinalWidth),
-                verticalPadding: macRowDensity.verticalPadding,
-                locale: locale
-            ),
-            play: { playSong(song) },
-            menu: { macSongContextMenu(for: song) }
-        )
-        .equatable()
-        .songLocationRow(song.id, assignsScrollID: false)
+    private func macSourceDisplayLookup() -> [String: (name: String, color: NSColor)] {
+        Dictionary(uniqueKeysWithValues: sourcesStore.sources.map { source in
+            let name = source.name.components(separatedBy: "·").first?
+                .trimmingCharacters(in: .whitespaces) ?? source.name
+            return (source.id, (name: name, color: NSColor(macSourceDotColor(for: source))))
+        })
     }
 
-    private func compactSongRow(_ song: Song, index: Int, ordinalWidth: CGFloat) -> some View {
-        let isCurrent = player.currentSong?.id == song.id
-        let isLocated = locatedSongID == song.id
-        return MacSongRowContainer(
-            content: MacCompactSongRowContent(
-                showsRowNumbers: showsRowNumbers,
-                song: song,
-                ordinal: index + 1,
-                ordinalWidth: ordinalWidth,
-                isCurrent: isCurrent,
-                isEmphasized: isCurrent || isLocated,
-                liked: playlistContains(song),
-                artistName: library.artistDisplayName(for: song),
-                locale: locale
-            ),
-            play: { playSong(song) },
-            menu: { macSongContextMenu(for: song) }
+    private func buildMacSongContextMenu(for song: Song) -> NSMenu {
+        MacSongContextMenuBuilder.buildMenu(
+            for: song,
+            library: library,
+            player: player,
+            sourceManager: sourceManager,
+            sourcesStore: sourcesStore,
+            backfill: backfill,
+            actions: MacSongContextMenuActions(
+                play: { playSong($0) },
+                showInfo: { showSongInfo(for: $0) },
+                scrape: { openScrapeWindow(for: $0) },
+                editTags: { editTags(for: $0) },
+                editLyrics: { contextSongAction = SongRowActionRequest(song: $0, action: .editLyrics) },
+                addToPlaylist: { addToPlaylist($0) },
+                rereadTags: { contextSongAction = SongRowActionRequest(song: $0, action: .rereadTags) },
+                openPlaybackRange: { contextPlaybackRangeRequest = .init(song: $0, purpose: $1) },
+                share: { contextShareSong = $0 }
+            )
         )
-        .equatable()
-        .songLocationRow(song.id, assignsScrollID: false)
     }
 
     private func songGrid(rows: [SongListRowIdentity]) -> some View {
@@ -3328,122 +3317,15 @@ struct SongListView: View {
                     .padding(-6)
             }
         }
-        // 网格 tile 过去没有任何悬停反馈；hover 状态记在修饰符里，不会让 tile 重算。
         .pmHoverLift()
-        .contextMenu { macSongContextMenu(for: song) }
-    }
-
-    @ViewBuilder
-    private func macSongContextMenu(for song: Song) -> some View {
-        Section {
-            Button {
-                playSong(song)
-            } label: {
-                Label(String(localized: "play"), systemImage: "play.fill")
-                    .labelStyle(.titleAndIcon)
-            }
-            .disabled(!song.isPlayable)
-
-            Button {
-                player.insertNextInQueue([song])
-            } label: {
-                Label("insert_next", systemImage: "text.line.first.and.arrowtriangle.forward")
-                    .labelStyle(.titleAndIcon)
-            }
-            .disabled(!song.isPlayable)
-
-            Button {
-                player.appendToQueue([song])
-            } label: {
-                Label(String(localized: "add_to_queue"), systemImage: "text.badge.plus")
-                    .labelStyle(.titleAndIcon)
-            }
-            .disabled(!song.isPlayable)
+        .overlay {
+            MacSongTileContextMenuOverlay { buildMacSongContextMenu(for: song) }
         }
-
-        Section {
-            Button {
-                showSongInfo(for: song)
-            } label: {
-                Label(String(localized: "song_info"), systemImage: "info.circle")
-                    .labelStyle(.titleAndIcon)
-            }
-
-            SongCopyTitleButton(song: latestSong(song))
-
-            // 刮削数据、编辑标签、编辑歌词、重新读取文件标签：顺序、文案、可用条件和 iPhone 长按菜单「编辑」里一样。
-            Button {
-                openScrapeWindow(for: song)
-            } label: {
-                Label(String(localized: "scrape_song"), systemImage: "wand.and.stars")
-                    .labelStyle(.titleAndIcon)
-            }
-
-            Button {
-                editTags(for: song)
-            } label: {
-                Label(String(localized: "tag_editor_menu"), systemImage: "tag")
-                    .labelStyle(.titleAndIcon)
-            }
-
-            Button {
-                contextSongAction = SongRowActionRequest(song: latestSong(song), action: .editLyrics)
-            } label: {
-                Label(String(localized: "lyrics_editor_menu"), systemImage: "quote.bubble")
-                    .labelStyle(.titleAndIcon)
-            }
-
-            Button {
-                addToPlaylist(song)
-            } label: {
-                Label(String(localized: "add_to_playlist"), systemImage: "text.badge.plus")
-                    .labelStyle(.titleAndIcon)
-            }
-
-            macSpokenWordClassificationButton(for: song)
-
-            MacRereadSongTagsMenuButton(song: song) {
-                contextSongAction = SongRowActionRequest(song: latestSong(song), action: .rereadTags)
-            }
-
-            SongPlaybackRangeMenuItems(song: latestSong(song)) { purpose in
-                contextPlaybackRangeRequest = .init(song: latestSong(song), purpose: purpose)
-            }
-
-            SongShuffleLinkMenu(songID: song.id)
-        }
-
-        if song.sourceID != AppleMusicLibraryService.systemSourceID {
-            Section {
-                SongOfflineActionButtons(
-                    song: song,
-                    snapshot: sourceManager.offlineAudioSnapshotEntry(for: song).snapshot
-                )
-                .task(id: song.id) {
-                    await sourceManager.ensureOfflineAudioSnapshot(for: song)
-                }
-            }
-        }
-
-        Section {
-            SongFeedbackMenuButtons(songID: song.id)
-
-            Button {
-                contextShareSong = latestSong(song)
-            } label: {
-                Label(String(localized: "share"), systemImage: "square.and.arrow.up")
-                    .labelStyle(.titleAndIcon)
-            }
-        }
-    }
-
-    /// iPhone 的歌曲菜单里早就有这一项; Mac 的本地文件夹没有可以标成有声的目录页,
-    /// 没有它就只能靠播放时的提示一首一首地搬。
-    @ViewBuilder
-    private func macSpokenWordClassificationButton(for song: Song) -> some View {
-        ListeningKindMoveButtons(current: SpokenWordStore.shared.kind(for: song)) { kind in
-            SpokenWordStore.shared.move([latestSong(song)], to: kind)
-            library.refreshContentClassification()
+        .accessibilityAction(named: Text("more")) {
+            MacSongContextMenuBuilder.popUpMenuForAccessibility(
+                buildMacSongContextMenu(for: song),
+                in: macScrollChrome.scrollView
+            )
         }
     }
 
@@ -3748,9 +3630,19 @@ struct SongListView: View {
 
     private func locateSong(_ songID: String) {
         if showsFolderBrowser {
+            #if os(macOS)
+            songLocation.visibilityProvider = nil
+            #endif
             pendingFolderLocation = SongLibraryLocationRequest(songID: songID)
             resolvePendingFolderLocation()
         } else {
+            #if os(macOS)
+            if macViewMode == .list || macViewMode == .compact {
+                songLocation.visibilityProvider = { id in macScrollChrome.nativeRowVisibilityProvider?(id) ?? false }
+            } else {
+                songLocation.visibilityProvider = nil
+            }
+            #endif
             songLocation.locate(songID)
         }
     }
@@ -4459,7 +4351,7 @@ struct SongListView: View {
         generation: Int,
         order: LibrarySongSortOrder
     ) {
-        if isListInteracting, !listCache.isEmpty {
+        if listInteractionGate.isInteracting, !listCache.isEmpty {
             pendingSnapshot = snapshot
             pendingSnapshotPrunesRows = pruneRowModels
             pendingSnapshotIsExplicitSort = isExplicitSort
@@ -4487,11 +4379,11 @@ struct SongListView: View {
         if phase == .tracking || phase == .interacting { songLocation.cancel() }
         switch phase {
         case .tracking, .interacting, .decelerating:
-            guard !isListInteracting else { return }
-            isListInteracting = true
+            guard !listInteractionGate.isInteracting else { return }
+            listInteractionGate.isInteracting = true
         case .idle:
-            if isListInteracting {
-                isListInteracting = false
+            if listInteractionGate.isInteracting {
+                listInteractionGate.isInteracting = false
             }
             guard let pendingSnapshot else { return }
             let pruneRowModels = pendingSnapshotPrunesRows
@@ -7498,323 +7390,9 @@ private struct LibraryFolderMaintenanceStatus: View {
     }
 }
 
-#if os(macOS)
-/// Mac 歌曲表格一行里的格子。拆成可比较的独立视图: 父视图每重算一次(补读每写回一批就是
-/// 一次), 只有输入真变了的那几行重建, 窗口里其余几十行原样跳过。
-private struct MacSongTableRowContent: View, Equatable, Sendable {
-    let showsRowNumbers: Bool
-    let song: Song
-    let ordinal: Int
-    let ordinalWidth: CGFloat
-    let isCurrent: Bool
-    let isEmphasized: Bool
-    let liked: Bool
-    let plays: Int
-    let artistName: String?
-    let isDownloaded: Bool
-    let sourceName: String?
-    let sourceDotColor: Color?
-    let columns: [MacSongsColumn]
-    let columnWidths: [MacSongsColumn: CGFloat]
-    let contentWidth: CGFloat
-    let verticalPadding: CGFloat
-    let locale: Locale
-
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.showsRowNumbers == rhs.showsRowNumbers
-            && lhs.song == rhs.song
-            && lhs.ordinal == rhs.ordinal
-            && lhs.ordinalWidth == rhs.ordinalWidth
-            && lhs.isCurrent == rhs.isCurrent
-            && lhs.isEmphasized == rhs.isEmphasized
-            && lhs.liked == rhs.liked
-            && lhs.plays == rhs.plays
-            && lhs.artistName == rhs.artistName
-            && lhs.isDownloaded == rhs.isDownloaded
-            && lhs.sourceName == rhs.sourceName
-            && lhs.sourceDotColor == rhs.sourceDotColor
-            && lhs.columns == rhs.columns
-            && lhs.columnWidths == rhs.columnWidths
-            && lhs.contentWidth == rhs.contentWidth
-            && lhs.verticalPadding == rhs.verticalPadding
-            && lhs.locale == rhs.locale
-    }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            // # / play indicator
-            ZStack {
-                if isCurrent {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(PMColor.brand)
-                        .pmFadeTransition()
-                } else if showsRowNumbers {
-                    Text(verbatim: ordinal.formatted(.number.locale(locale)))
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(PMColor.textFaint)
-                        .lineLimit(1)
-                        .pmFadeTransition()
-                }
-            }
-            .frame(width: ordinalWidth, alignment: .leading)
-            // 换歌时只有当前与上一首的序号格会更新。
-            .pmAnimation(.hover, value: isCurrent)
-
-            // Cover
-            CachedArtworkView(
-                coverRef: song.coverArtFileName, songID: song.id,
-                size: 28, cornerRadius: 4,
-                sourceID: song.sourceID, filePath: song.filePath,
-                fileFormat: song.fileFormat
-            )
-            .frame(width: 32, alignment: .leading)
-
-            ForEach(columns) { column in
-                cell(column)
-                    .frame(width: columnWidths[column] ?? 0, alignment: column.alignment)
-            }
-        }
-        .frame(width: contentWidth, alignment: .leading)
-        .padding(.horizontal, 10)
-        .padding(.vertical, verticalPadding)
-        .pmRowBackground(selected: isEmphasized)
-        .contentShape(Rectangle())
-    }
-
-    @ViewBuilder
-    private func cell(_ column: MacSongsColumn) -> some View {
-        Group {
-            switch column {
-            case .title:
-                HStack(spacing: 6) {
-                    Text(song.title)
-                        .font(.system(size: 12.5, weight: isEmphasized ? .semibold : .medium))
-                        .foregroundStyle(isEmphasized ? PMColor.brand : PMColor.text)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    SongContentRatingBadge(song: song)
-                    if liked {
-                        Image(systemName: "heart.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(PMColor.brand)
-                    }
-                }
-            case .artist:
-                Text(artistName ?? "—")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(PMColor.textMuted)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            case .album:
-                Text(song.albumTitle ?? "—")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(PMColor.textMuted)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            case .format:
-                HStack(spacing: 6) {
-                    PMFormatPill.forFormat(song.codecFormat.displayName)
-                    if let sampleRate = song.formattedSampleRate {
-                        Text(verbatim: sampleRate)
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(PMColor.textFaint)
-                    }
-                }
-            case .duration:
-                Text(song.duration.formattedDuration)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(PMColor.textMuted)
-            case .plays:
-                playCountText(plays)
-            case .sourcePlays:
-                playCountText(song.serverPlayCount ?? 0)
-            case .downloaded:
-                if isDownloaded {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.green)
-                        .accessibilityLabel(Text("filter_downloaded"))
-                } else {
-                    Color.clear
-                        .frame(width: 1, height: 1)
-                        .accessibilityHidden(true)
-                }
-            case .source:
-                sourceCell
-            case .year:
-                Text(song.year.map(String.init) ?? "—")
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(PMColor.textMuted)
-            case .rating:
-                Text(verbatim: "—")
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(PMColor.textFaint)
-            case .dateAdded:
-                Text(song.dateAdded, style: .date)
-                    .font(.system(size: 11))
-                    .foregroundStyle(PMColor.textMuted)
-                    .lineLimit(1)
-            case .bitRate:
-                Text(song.formattedBitRate ?? "—")
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(PMColor.textMuted)
-            case .bitDepth:
-                Text(song.formattedBitDepth ?? "—")
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(PMColor.textMuted)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func playCountText(_ plays: Int) -> some View {
-        if plays > 0 {
-            Text("\(plays)")
-                .font(.system(size: 11.5, design: .monospaced))
-                .monospacedDigit()
-                .foregroundStyle(PMColor.textMuted)
-        } else {
-            Text(verbatim: "—")
-                .font(.system(size: 11.5, design: .monospaced))
-                .foregroundStyle(PMColor.textFaint)
-        }
-    }
-
-    private var sourceCell: some View {
-        HStack(spacing: 5) {
-            if let sourceName {
-                Circle()
-                    .fill(sourceDotColor ?? PMColor.textFaint)
-                    .frame(width: 6, height: 6)
-                Text(verbatim: sourceName)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(PMColor.textFaint)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            } else {
-                Text(verbatim: "—")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(PMColor.textFaint)
-            }
-        }
-    }
+private final class SongListInteractionGate {
+    var isInteracting = false
 }
-#endif
-
-#if os(macOS)
-/// 紧凑视图的一行, 同 `MacSongTableRowContent`: 输入没变就不重建。
-private struct MacCompactSongRowContent: View, Equatable, Sendable {
-    let showsRowNumbers: Bool
-    let song: Song
-    let ordinal: Int
-    let ordinalWidth: CGFloat
-    let isCurrent: Bool
-    let isEmphasized: Bool
-    let liked: Bool
-    let artistName: String?
-    let locale: Locale
-
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.showsRowNumbers == rhs.showsRowNumbers
-            && lhs.song == rhs.song
-            && lhs.ordinal == rhs.ordinal
-            && lhs.ordinalWidth == rhs.ordinalWidth
-            && lhs.isCurrent == rhs.isCurrent
-            && lhs.isEmphasized == rhs.isEmphasized
-            && lhs.liked == rhs.liked
-            && lhs.artistName == rhs.artistName
-            && lhs.locale == rhs.locale
-    }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            ZStack(alignment: .leading) {
-                if isCurrent {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(PMColor.brand)
-                        .pmFadeTransition()
-                } else if showsRowNumbers {
-                    Text(verbatim: ordinal.formatted(.number.locale(locale)))
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(PMColor.textFaint)
-                        .lineLimit(1)
-                        .pmFadeTransition()
-                }
-            }
-            .frame(width: showsRowNumbers ? max(28, ordinalWidth) : ordinalWidth, alignment: .leading)
-            .pmAnimation(.hover, value: isCurrent)
-
-            HStack(spacing: 5) {
-                Text(song.title)
-                    .font(.system(size: 12, weight: isEmphasized ? .semibold : .medium))
-                    .foregroundStyle(isEmphasized ? PMColor.brand : PMColor.text)
-                    .lineLimit(1)
-                if liked {
-                    Image(systemName: "heart.fill")
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(PMColor.brand)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Text(artistName ?? "—")
-                .font(.system(size: 12))
-                .foregroundStyle(PMColor.textMuted)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            HStack(spacing: 4) {
-                PMFormatPill.forFormat(song.codecFormat.displayName)
-                if let sampleRate = song.formattedSampleRate {
-                    Text(verbatim: sampleRate)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(PMColor.textFaint)
-                }
-            }
-            .frame(width: 100, alignment: .leading)
-
-            Text(song.duration.formattedDuration)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(PMColor.textMuted)
-                .frame(width: 70, alignment: .trailing)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 3)
-        // 与列表视图的行用同一块底：紧凑模式过去没有悬停反馈。
-        .pmRowBackground(selected: isEmphasized, cornerRadius: 4)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(PMColor.divider).frame(height: 0.5)
-        }
-        .contentShape(Rectangle())
-    }
-}
-#endif
-
-#if os(macOS)
-/// 一行的按钮与右键菜单。`contextMenu` 会在建行时把整个菜单构造一遍, 包在可比较的
-/// 容器里之后, 输入没变的行连菜单也不重建; 菜单里读到的离线状态、有声分类变了, 也
-/// 只让这一行重算, 不再牵动整张表。动作闭包读的都是共享状态与 `@State`, 用上一次
-/// 建行时的闭包结果一样, 比较时不看它们。
-private struct MacSongRowContainer<Content: View & Equatable & Sendable, Menu: View>: View, Equatable {
-    let content: Content
-    let play: () -> Void
-    @ViewBuilder let menu: () -> Menu
-
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.content == rhs.content
-    }
-
-    var body: some View {
-        PMScrollingButton(action: play) {
-            content
-        }
-        .contextMenu { menu().labelStyle(.titleAndIcon) }
-    }
-}
-#endif
 
 #if os(macOS)
 /// 详情页（专辑、艺人、歌单、智能歌单）曲目行的右键菜单内容。`contextMenu` 在建行时就要拿到菜单内容,
