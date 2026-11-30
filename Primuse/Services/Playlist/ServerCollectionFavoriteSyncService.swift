@@ -304,6 +304,9 @@ final class ServerCollectionFavoriteSyncService {
         library: MusicLibrary,
         favorites: LibraryFavoritesStore
     ) -> Song? {
+        #if DEBUG
+        if MusicLibrary.serverSyncReadsCannotAnswerForTesting { return nil }
+        #endif
         switch entry.kind {
         case .album:
             for album in library.catalogAlbums() where favorites.favoriteID(for: album) == entry.id {

@@ -185,18 +185,10 @@ final class StreamingDownloadDecoder: Sendable {
             try FileManager.default.moveItem(at: downloadedURL, to: tempURL)
 
             let byteCount = (try? FileManager.default.attributesOfItem(atPath: tempPath)[.size] as? Int64) ?? 0
-            var leadingBytes: [UInt8] = []
-            if let handle = try? FileHandle(forReadingFrom: tempURL) {
-                let head = try? handle.read(
-                    upToCount: AdaptiveStreamQualityPolicy.payloadSniffPrefixLength
-                )
-                try? handle.close()
-                leadingBytes = Array(head ?? Data())
-            }
-            let verdict = AdaptiveStreamQualityPolicy.verifyTranscodedPayload(
+            let verdict = verifyDownloadedPayload(
+                at: tempURL,
                 contentType: http.value(forHTTPHeaderField: "Content-Type"),
-                byteCount: byteCount,
-                leadingBytes: leadingBytes
+                byteCount: byteCount
             )
             guard verdict == .accepted else {
                 try? FileManager.default.removeItem(at: tempURL)
@@ -285,16 +277,19 @@ final class StreamingDownloadDecoder: Sendable {
                         return
                     }
 
+                    let resolvedExtension = (fileExtension ?? url.pathExtension).lowercased()
                     if allowsProgressiveDecoding,
-                       Self.decodesProgressively(fileExtension: fileExtension ?? url.pathExtension, url: url) {
+                       Self.decodesProgressively(fileExtension: resolvedExtension, url: url) {
                         do {
                             try await Self.decodeProgressively(
                                 from: url,
+                                fileExtension: resolvedExtension,
                                 outputFormat: outputFormat,
                                 cacheFileURL: cacheFileURL,
                                 maximumDownloadBytes: maximumDownloadBytes,
                                 sourceID: sourceID,
                                 streamEpoch: streamEpoch,
+                                removesDestinationOnDecodeFailure: removesDestinationOnDecodeFailure,
                                 expectedDuration: expectedDuration,
                                 control: control,
                                 onResolveSourceLength: onResolveSourceLength,
@@ -361,11 +356,18 @@ final class StreamingDownloadDecoder: Sendable {
                         sourceID: sourceID,
                         streamEpoch: streamEpoch
                     )
+                    if removesDestinationOnDecodeFailure {
+                        let verdict = Self.verifyDownloadedPayload(
+                            at: tempURL,
+                            contentType: http.value(forHTTPHeaderField: "Content-Type"),
+                            byteCount: fileSize
+                        )
+                        guard verdict == .accepted else {
+                            throw AudioDecoderError.decodingFailed("transcoded payload rejected: \(verdict)")
+                        }
+                    }
 
-                    // Step 2: Decode through the central router. It selects
-                    // FFmpeg for broad fallback/DTS-CD and SFBAudioEngine otherwise.
-                    // Use explicit file extension (from Song.fileFormat) or fall back to URL extension
-                    let ext = (fileExtension ?? url.pathExtension).lowercased()
+                    let ext = resolvedExtension
                     let typedTempURL: URL
                     if !ext.isEmpty {
                         let typedPath = tempPath + ".\(ext)"
@@ -380,12 +382,6 @@ final class StreamingDownloadDecoder: Sendable {
                         throw AudioDecoderError.unsupportedFormat(ext)
                     }
 
-                    // The network download is already complete here. Persist it
-                    // before paced PCM decoding starts so interruption recovery
-                    // can reopen this exact file and seek with FFmpeg. Waiting
-                    // until the decoder reaches EOF used to leave `cachedURL`
-                    // unavailable for almost the entire track because bounded
-                    // PCM backpressure intentionally runs near playback speed.
                     let decodingURL: URL
                     if let cacheURL = cacheFileURL {
                         do {
@@ -399,9 +395,6 @@ final class StreamingDownloadDecoder: Sendable {
                             decodingURL = cacheURL
                             plog("🌊 DownloadDecoder: materialized cache before decode → \(cacheURL.lastPathComponent)")
                         } catch {
-                            // Cache persistence is optional. Keep playback alive
-                            // from the complete temp file and retry the move after
-                            // decoding, matching the previous best-effort behavior.
                             decodingURL = typedTempURL
                             plog("⚠️ DownloadDecoder early cache move failed; using temp file: \(error.localizedDescription)")
                         }
@@ -409,50 +402,15 @@ final class StreamingDownloadDecoder: Sendable {
                         decodingURL = typedTempURL
                     }
 
-                    if let info = try? await decoder.fileInfo(for: decodingURL), info.duration > 0 {
-                        onResolveSourceLength?(info.duration)
-                    }
-                    plog("🌊 DownloadDecoder: routed .\(ext) via \(String(describing: type(of: decoder)))")
-                    var yieldedBuffers = 0
-                    do {
-                        for try await buffer in decoder.decode(from: decodingURL, outputFormat: outputFormat) {
-                            try Task.checkCancellation()
-                            yieldedBuffers += 1
-                            try await AudioBufferStreamFactory.yieldWithBackpressure(
-                                buffer,
-                                to: continuation
-                            )
-                        }
-                    } catch {
-                        // A native decoder may recognize a container but reject
-                        // a particular profile (for example DSD128 while SFB's
-                        // DSD-to-PCM converter supports DSD64). Only retry when
-                        // nothing was emitted, otherwise restarting at frame 0
-                        // would duplicate already-played audio.
-                        let fallback = FFmpegAudioDecoder()
-                        let fallbackCanDecode: Bool
-                        do {
-                            fallbackCanDecode = try await fallback.canDecodeAsync(url: decodingURL)
-                        } catch {
-                            // The actual decode path is independently bounded
-                            // and will preserve the original typed error.
-                            fallbackCanDecode = true
-                        }
-                        guard yieldedBuffers == 0,
-                              !(decoder is FFmpegAudioDecoder),
-                              fallbackCanDecode else { throw error }
-                        plog("↳ DownloadDecoder native open failed; retrying with FFmpeg")
-                        if let info = try? await fallback.fileInfo(for: decodingURL), info.duration > 0 {
-                            onResolveSourceLength?(info.duration)
-                        }
-                        for try await buffer in fallback.decode(from: decodingURL, outputFormat: outputFormat) {
-                            try Task.checkCancellation()
-                            try await AudioBufferStreamFactory.yieldWithBackpressure(
-                                buffer,
-                                to: continuation
-                            )
-                        }
-                    }
+                    try await Self.decodeCompleteFile(
+                        at: decodingURL,
+                        outputFormat: outputFormat,
+                        fileExtension: ext,
+                        removesFileOnZeroOutputFailure: removesDestinationOnDecodeFailure
+                            && decodingURL.standardizedFileURL == cacheFileURL?.standardizedFileURL,
+                        onResolveSourceLength: onResolveSourceLength,
+                        continuation: continuation
+                    )
 
                     // Step 3: Clean up or retry a cache move that failed before
                     // decoding. A file already materialized at `cacheFileURL` is
@@ -613,33 +571,28 @@ final class StreamingDownloadDecoder: Sendable {
         )
     }
 
-    // MARK: - 边下边解(长度未知的 MP3)
+    // MARK: - 边下边解(长度未知的 MP3 / ADTS AAC)
 
     private static let progressiveChunkBytes = 64 * 1_024
     private static let progressiveFlushBytes = 4 * 1_024
 
-    /// 只有 MP3 边下边解: 帧自带同步头, 拿到一段就能接着解, 用不着先知道总长度。
-    /// 公网明文 HTTP 走自己的套接字客户端, 没有逐段交付, 仍然整份下载。
+    /// 帧自带同步头的转码流(MP3 / ADTS AAC)边下边解，不等整首下完才出声。
+    /// 公网明文 HTTP 走自己的套接字客户端，没有逐段交付，仍然整份下载。
     static func decodesProgressively(fileExtension: String, url: URL) -> Bool {
-        fileExtension.lowercased() == "mp3"
+        ProgressiveTranscodeFormatPolicy.supportsProgressiveDecoding(fileExtension: fileExtension)
             && (url.scheme == "http" || url.scheme == "https")
             && !TrustedHTTPTransport.requiresPlainSocket(for: url)
     }
 
-    /// 一边把响应写进临时文件, 一边按到达顺序从文件里解码。下载比播放快时攒够
-    /// 两秒就出声, 慢时多攒一些, 攒到按目前的速度能一直放到结尾
-    /// (`ProgressiveDownloadStartPolicy`)。整份到齐、确认是解得开的音频才装进
-    /// 缓存 —— 缓存「存在即完整」, 之后拖动与重播都用它。
-    ///
-    /// 抛 `ProgressiveDownloadFallback.completeDownloadRequired` 时还什么都没交出去,
-    /// 调用方改走整份下载。
     private static func decodeProgressively(
         from url: URL,
+        fileExtension: String,
         outputFormat: AVAudioFormat,
         cacheFileURL: URL?,
         maximumDownloadBytes: Int?,
         sourceID: String?,
         streamEpoch: UInt64?,
+        removesDestinationOnDecodeFailure: Bool,
         expectedDuration: TimeInterval?,
         control: StreamingDownloadSessionControl,
         onResolveSourceLength: (@Sendable (TimeInterval) -> Void)?,
@@ -648,7 +601,6 @@ final class StreamingDownloadDecoder: Sendable {
         try ensureCurrentStreamEpoch(sourceID: sourceID, streamEpoch: streamEpoch)
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 30
-        // 边下边放: 总时长按歌曲长度放宽; 停住不动的传输仍由 30 秒的空闲上限截断。
         config.timeoutIntervalForResource = min(6 * 60 * 60, max(600, (expectedDuration ?? 0) * 4))
         let session = TrustedHTTPTransport.makeMediaSession(configuration: config)
         control.installCancellationHandler {
@@ -656,16 +608,16 @@ final class StreamingDownloadDecoder: Sendable {
         }
         defer { session.finishTasksAndInvalidate() }
 
-        let fileURL = URL(fileURLWithPath: NSTemporaryDirectory() + "primuse_pdl_\(UUID().uuidString).mp3")
+        let ext = fileExtension.isEmpty ? "mp3" : fileExtension.lowercased()
+        let fileURL = URL(fileURLWithPath: NSTemporaryDirectory() + "primuse_pdl_\(UUID().uuidString).\(ext)")
         guard FileManager.default.createFile(atPath: fileURL.path, contents: nil) else {
             throw URLError(.cannotCreateFile)
         }
-        // 装进缓存时是挪过去的, 这里删的就只剩没装的那份。
         defer { try? FileManager.default.removeItem(at: fileURL) }
 
         let transfer = ProgressiveDownloadState()
         let (signals, signal) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
-        plog("🌊 StreamingDecoder: progressive download from \(url.host ?? "?")")
+        plog("🌊 StreamingDecoder: progressive .\(ext) download from \(url.host ?? "?")")
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask {
                 await Self.runProgressiveDownload(
@@ -680,12 +632,14 @@ final class StreamingDownloadDecoder: Sendable {
             }
             try await Self.decodeGrowingFile(
                 fileURL: fileURL,
+                fileExtension: ext,
                 transfer: transfer,
                 signals: signals,
                 outputFormat: outputFormat,
                 cacheFileURL: cacheFileURL,
                 sourceID: sourceID,
                 streamEpoch: streamEpoch,
+                removesDestinationOnDecodeFailure: removesDestinationOnDecodeFailure,
                 expectedDuration: expectedDuration,
                 onResolveSourceLength: onResolveSourceLength,
                 continuation: continuation
@@ -776,23 +730,25 @@ final class StreamingDownloadDecoder: Sendable {
         }
     }
 
-    /// 解码端: 按到达顺序从临时文件读, 读到尽头就等下一段。认不出 MP3 帧时
-    /// 等整份到齐, 交给通用解码路由, 与整份下载的结果一样。
+    /// 解码端: 按到达顺序从临时文件读，读到尽头就等下一段。认不出帧同步头时
+    /// 等整份到齐，交给通用解码路由，与整份下载的结果一致。
     private static func decodeGrowingFile(
         fileURL: URL,
+        fileExtension: String,
         transfer: ProgressiveDownloadState,
         signals: AsyncStream<Void>,
         outputFormat: AVAudioFormat,
         cacheFileURL: URL?,
         sourceID: String?,
         streamEpoch: UInt64?,
+        removesDestinationOnDecodeFailure: Bool,
         expectedDuration: TimeInterval?,
         onResolveSourceLength: (@Sendable (TimeInterval) -> Void)?,
         continuation: AudioBufferStream.Continuation
     ) async throws {
         let reader = try FileHandle(forReadingFrom: fileURL)
         defer { try? reader.close() }
-        let frames = try ProgressiveMP3FrameDecoder(outputFormat: outputFormat)
+        let frames = try ProgressiveAudioFrameDecoder(outputFormat: outputFormat, fileExtension: fileExtension)
         var arrivals = signals.makeAsyncIterator()
         var readOffset: Int64 = 0
         var held: [AVAudioPCMBuffer] = []
@@ -872,7 +828,7 @@ final class StreamingDownloadDecoder: Sendable {
                 } catch {
                     guard !frames.hasProducedAudio else { throw error }
                     parserGaveUp = true
-                    plog("↳ StreamingDecoder: no MP3 frames in progressive download (\(error.localizedDescription)); waiting for the whole file")
+                    plog("↳ StreamingDecoder: no .\(fileExtension) frames in progressive download (\(error.localizedDescription)); waiting for the whole file")
                     continue
                 }
                 if started {
@@ -887,8 +843,13 @@ final class StreamingDownloadDecoder: Sendable {
         }
 
         guard !parserGaveUp, frames.hasProducedAudio else {
-            // 不是解得开的 MP3: 整份已经到齐, 按整份下载那样交给通用解码路由。
             let state = transfer.snapshot()
+            if removesDestinationOnDecodeFailure {
+                let verdict = verifyDownloadedPayload(at: fileURL, contentType: state.contentType, byteCount: state.bytes)
+                guard verdict == .accepted else {
+                    throw AudioDecoderError.decodingFailed("transcoded payload rejected: \(verdict)")
+                }
+            }
             let completeURL = installCompletedDownload(
                 fileURL,
                 state: state,
@@ -899,8 +860,9 @@ final class StreamingDownloadDecoder: Sendable {
             try await decodeCompleteFile(
                 at: completeURL,
                 outputFormat: outputFormat,
-                fileExtension: "mp3",
-                removesFileOnZeroOutputFailure: false,
+                fileExtension: fileExtension,
+                removesFileOnZeroOutputFailure: removesDestinationOnDecodeFailure
+                    && completeURL.standardizedFileURL == cacheFileURL?.standardizedFileURL,
                 onResolveSourceLength: onResolveSourceLength,
                 continuation: continuation
             )
@@ -916,6 +878,25 @@ final class StreamingDownloadDecoder: Sendable {
         try await emit(held)
     }
 
+    private static func verifyDownloadedPayload(
+        at fileURL: URL,
+        contentType: String?,
+        byteCount: Int64
+    ) -> AdaptiveStreamQualityPolicy.TranscodedPayloadVerdict {
+        var leadingBytes: [UInt8] = []
+        if let handle = try? FileHandle(forReadingFrom: fileURL) {
+            leadingBytes = Array(
+                (try? handle.read(upToCount: AdaptiveStreamQualityPolicy.payloadSniffPrefixLength)) ?? Data()
+            )
+            try? handle.close()
+        }
+        return AdaptiveStreamQualityPolicy.verifyTranscodedPayload(
+            contentType: contentType,
+            byteCount: byteCount,
+            leadingBytes: leadingBytes
+        )
+    }
+
     /// 整份到齐的下载装进缓存, 返回它现在的位置。没有缓存位置、看起来不是音频
     /// (服务端回 200 加 JSON/HTML 错误体)或装不进去时留在临时文件里。
     private static func installCompletedDownload(
@@ -926,18 +907,7 @@ final class StreamingDownloadDecoder: Sendable {
         streamEpoch: UInt64?
     ) -> URL {
         guard let cacheFileURL else { return fileURL }
-        var leadingBytes: [UInt8] = []
-        if let handle = try? FileHandle(forReadingFrom: fileURL) {
-            leadingBytes = Array(
-                (try? handle.read(upToCount: AdaptiveStreamQualityPolicy.payloadSniffPrefixLength)) ?? Data()
-            )
-            try? handle.close()
-        }
-        let verdict = AdaptiveStreamQualityPolicy.verifyTranscodedPayload(
-            contentType: state.contentType,
-            byteCount: state.bytes,
-            leadingBytes: leadingBytes
-        )
+        let verdict = verifyDownloadedPayload(at: fileURL, contentType: state.contentType, byteCount: state.bytes)
         guard verdict == .accepted else {
             plog("⚠️ StreamingDecoder: progressive download not cached — \(verdict)")
             return fileURL
@@ -1031,13 +1001,13 @@ private final class ProgressiveConverterFeed: @unchecked Sendable {
     }
 }
 
-/// 按到达顺序喂进来的 MP3 字节 → 播放图要的 PCM。AudioFileStream 把字节切成帧
-/// (跳过 ID3 标签、遇到杂字节重新找同步头), AVAudioConverter 解码, 采样率或
-/// 声道数不同时再换一次。只在一个解码任务里顺序使用。
-private final class ProgressiveMP3FrameDecoder {
+/// 按到达顺序喂进来的帧同步音频字节(MP3 / ADTS AAC) → 播放图要的 PCM。
+private final class ProgressiveAudioFrameDecoder {
     private static let outputFrameCapacity: AVAudioFrameCount = 8_192
 
     private let outputFormat: AVAudioFormat
+    private let fileExtension: String
+    private let defaultFramesPerPacket: UInt32
     private var streamID: AudioFileStreamID?
     private var sourceDescription = AudioStreamBasicDescription()
     private var compressedFormat: AVAudioFormat?
@@ -1063,22 +1033,26 @@ private final class ProgressiveMP3FrameDecoder {
     }
 
     private var framesPerPacket: UInt32 {
-        sourceDescription.mFramesPerPacket > 0 ? sourceDescription.mFramesPerPacket : 1_152
+        sourceDescription.mFramesPerPacket > 0 ? sourceDescription.mFramesPerPacket : defaultFramesPerPacket
     }
 
-    init(outputFormat: AVAudioFormat) throws {
+    init(outputFormat: AVAudioFormat, fileExtension: String) throws {
         self.outputFormat = outputFormat
+        let normalized = fileExtension.lowercased()
+        self.fileExtension = normalized.isEmpty ? "mp3" : normalized
+        let fileTypeHint: AudioFileTypeID = normalized == "aac" ? kAudioFileAAC_ADTSType : kAudioFileMP3Type
+        self.defaultFramesPerPacket = normalized == "aac" ? 1_024 : 1_152
         var opened: AudioFileStreamID?
         let status = AudioFileStreamOpen(
             Unmanaged.passUnretained(self).toOpaque(),
             { clientData, _, propertyID, _ in
-                Unmanaged<ProgressiveMP3FrameDecoder>.fromOpaque(clientData)
+                Unmanaged<ProgressiveAudioFrameDecoder>.fromOpaque(clientData)
                     .takeUnretainedValue()
                     .streamReported(propertyID)
             },
             { clientData, byteCount, packetCount, data, descriptions in
                 let packetDescriptions: UnsafeMutablePointer<AudioStreamPacketDescription>? = descriptions
-                Unmanaged<ProgressiveMP3FrameDecoder>.fromOpaque(clientData)
+                Unmanaged<ProgressiveAudioFrameDecoder>.fromOpaque(clientData)
                     .takeUnretainedValue()
                     .streamDelivered(
                         byteCount: byteCount,
@@ -1087,7 +1061,7 @@ private final class ProgressiveMP3FrameDecoder {
                         descriptions: packetDescriptions
                     )
             },
-            kAudioFileMP3Type,
+            fileTypeHint,
             &opened
         )
         guard status == noErr, let opened else {
@@ -1178,7 +1152,7 @@ private final class ProgressiveMP3FrameDecoder {
         guard AudioFileStreamGetProperty(streamID, kAudioFileStreamProperty_DataFormat, &size, &description) == noErr,
               description.mSampleRate > 0, description.mChannelsPerFrame > 0,
               let compressed = AVAudioFormat(streamDescription: &description) else {
-            configurationError = AudioDecoderError.unsupportedFormat("mp3")
+            configurationError = AudioDecoderError.unsupportedFormat(fileExtension)
             return
         }
         // 采样率与声道数和播放图一样时直接解成它要的格式, 不再多换一次。
@@ -1234,7 +1208,7 @@ private final class ProgressiveMP3FrameDecoder {
             pendingDescriptions.removeAll(keepingCapacity: true)
         }
         guard let codec, let compressedFormat, let decodedFormat else {
-            throw configurationError ?? AudioDecoderError.unsupportedFormat("mp3")
+            throw configurationError ?? AudioDecoderError.unsupportedFormat(fileExtension)
         }
         let packetsPerBatch = max(1, Int(Self.outputFrameCapacity / framesPerPacket))
         var outputs: [AVAudioPCMBuffer] = []
@@ -1305,7 +1279,7 @@ private final class ProgressiveMP3FrameDecoder {
             }
             if let error { throw error }
             if status == .error {
-                throw AudioDecoderError.decodingFailed("MP3 stream conversion failed")
+                throw AudioDecoderError.decodingFailed("Progressive stream conversion failed")
             }
             if output.frameLength > 0 { outputs.append(output) }
             guard status == .haveData, output.frameLength > 0 else { break }

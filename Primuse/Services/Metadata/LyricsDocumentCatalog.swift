@@ -382,7 +382,7 @@ enum LyricsDocumentCatalog {
                 )]
             }
             let activeName = target.exists ? target.fileName : nil
-            let sourceIsWritable = await sourceManager.supportsSidecarWriting(for: song)
+            let sourceIsWritable = await sourceManager.supportsSidecarWriting(for: song) && target.canModifyCurrentDocument
             let opaqueAddresses = sourcesStore.source(id: song.sourceID)?.type
                 .usesOpaqueDirectoryIdentifiers ?? false
             let entries = documents.map { document in
@@ -928,7 +928,7 @@ enum LyricsDocumentCatalog {
     private static func removeSidecar(_ entry: Entry, expecting bytes: Data, for song: Song, sourceManager: SourceManager) async throws {
         let connector = try await sourceManager.sidecarWriteConnector(for: song)
         let target = try await LyricsLoader.lyricsSidecarTarget(for: song, connector: connector, request: .named(entry.name))
-        guard target.fileName == entry.name, target.existingPath == entry.document.path,
+        guard target.canModifyCurrentDocument, target.fileName == entry.name, target.existingPath == entry.document.path,
               target.existingSize == nil || target.existingSize == entry.document.size else { throw changed(entry) }
         let files = try await connector.listFiles(at: target.containerPath)
         guard let item = files.first(where: { $0.path == entry.document.path && $0.name == entry.name && !$0.isDirectory }),

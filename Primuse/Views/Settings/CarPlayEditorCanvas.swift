@@ -605,7 +605,7 @@ struct CarPlayEditorCanvas: View {
                     ForEach(configuration.visibleNowPlayingButtons(isSpokenWord: spokenWordPlaybackPreview, isLiveRadio: false, supportsPlaybackRate: true)) { action in
                         Group {
                             if action.isAudioInfo {
-                                Image(uiImage: (action == .audioQuality ? quality.badgeSymbol : nil).map(CarPlaySceneDelegate.symbolImage)
+                                Image(uiImage: quality.symbol(for: action).map(CarPlaySceneDelegate.symbolImage)
                                       ?? CarPlaySceneDelegate.audioQualityButtonImage(quality.lines(for: action), scale: 2))
                                     .renderingMode(.template)
                             } else if action == .playbackRate {
@@ -638,8 +638,9 @@ struct CarPlayEditorCanvas: View {
                 .accessibilityLabel(Text("carplay_up_next"))
                 .accessibilityIdentifier("carplay.previewTopAction")
         } else {
-            Text(configuration.topRightAction == .audioInfo && !quality.summary.isEmpty
-                 ? quality.summary : NSLocalizedString(configuration.topRightAction.titleKey, comment: ""))
+            let audioTitle = quality.topRightTitle(style: configuration.topRightAudioInfoStyle)
+            Text(configuration.topRightAction == .audioInfo && !audioTitle.isEmpty
+                 ? audioTitle : NSLocalizedString(configuration.topRightAction.titleKey, comment: ""))
                 .font(.system(size: 12, weight: .semibold)).lineLimit(1)
                 .accessibilityIdentifier("carplay.previewTopAction")
         }

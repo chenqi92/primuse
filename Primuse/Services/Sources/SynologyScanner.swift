@@ -551,16 +551,13 @@ actor SynologyScanner {
         from items: [SynologyAPI.FileItem]
     ) async throws -> [String: [CueTrackDescriptor]] {
         var result: [String: [CueTrackDescriptor]] = [:]
-        let filesByName = Dictionary(
-            items.filter { !$0.isDirectory }.map { ($0.name.lowercased(), $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        let regularItems = items.filter { !$0.isDirectory }
+        let siblingNames = regularItems.map(\.name)
+        let filesByName = Dictionary(regularItems.map { ($0.name.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
 
         var externalSheets: [ISOAlbumMetadataPolicy.Sidecar] = []
-        let ordered = items.filter {
-            !$0.isDirectory && PrimuseConstants.supportedVirtualTrackExtensions.contains(
-                ($0.name as NSString).pathExtension.lowercased()
-            )
+        let ordered = regularItems.filter {
+            PrimuseConstants.supportedVirtualTrackExtensions.contains(($0.name as NSString).pathExtension.lowercased())
         }.sorted {
             ($0.name as NSString).pathExtension.lowercased() < ($1.name as NSString).pathExtension.lowercased()
         }
@@ -572,7 +569,7 @@ actor SynologyScanner {
                 }) else { continue }
                 let tagged = try await SACDMetadataXML.loading(
                     into: parsed, imageFileName: cueItem.name,
-                    files: items.filter { !$0.isDirectory }.map { .init(name: $0.name, path: $0.path, size: $0.size) }
+                    files: regularItems.map { .init(name: $0.name, path: $0.path, size: $0.size) }
                 ) { file, offset, length in
                     try await api.downloadFileRange(path: file.path, offset: offset, length: Int(length))
                 }
@@ -585,11 +582,14 @@ actor SynologyScanner {
             }
 
             for cueFile in cue.filesForScanning(sheetFileName: cueItem.name) {
-                let referencedName = (cueFile.name.replacingOccurrences(of: "\\", with: "/") as NSString)
-                    .lastPathComponent
-                guard let audioItem = filesByName[referencedName.lowercased()] else {
+                guard let match = cue.resolveAudioFileName(
+                    for: cueFile, sheetFileName: cueItem.name, siblingFileNames: siblingNames
+                ), let audioItem = filesByName[match.fileName.lowercased()] else {
                     plog("⚠️ Synology CUE: '\(cueItem.name)' references missing file '\(cueFile.name)'")
                     continue
+                }
+                if match.usedFallback {
+                    plog("💿 Synology CUE: '\(cueItem.name)' matched '\(audioItem.name)' (declared '\(cueFile.name)')")
                 }
                 let ext = (audioItem.name as NSString).pathExtension.lowercased()
                 guard var format = AudioFormat.from(fileExtension: ext) else { continue }

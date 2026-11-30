@@ -47,6 +47,7 @@ final class MusicLibrary {
     func catalogScopedSongs(_ scope: Any = (), limit: Int = .max) -> [Song] { Array(smokeSongs.prefix(limit)) }
     func catalogAlbums(limit: Int = .max) -> [Album] { Array(smokeAlbums.prefix(limit)) }
     func catalogArtists(limit: Int = .max) -> [Artist] { Array(smokeArtists.prefix(limit)) }
+    func catalogReaderCaughtUp() async -> LibraryCatalogReader? { LibraryCatalogReader(library: self) }
     func onReady(_ work: @escaping @MainActor () -> Void) { work() }
     func onUsable(_ work: @escaping @MainActor () -> Void) { work() }
 }
@@ -201,6 +202,29 @@ private final class QueryRows: @unchecked Sendable {
 }
 
 extension SpotlightIndexService {
+    private nonisolated static func performSynchronization(
+        snapshot: LibrarySnapshot,
+        manifestURL: URL,
+        thumbnailDirectoryURL: URL,
+        status: SpotlightIndexStatus,
+        missingFromIndex: Set<String> = [],
+        recovery: SpotlightIndexRecoveryRequest? = nil,
+        connection: SpotlightIndexConnection? = nil,
+        querySignatures: @Sendable () async -> [String: String]? = { await indexedSignatures() }
+    ) async -> Bool {
+        guard let prepared = prepareSnapshot(snapshot) else { return false }
+        return await performSynchronization(
+            prepared: prepared,
+            manifestURL: manifestURL,
+            thumbnailDirectoryURL: thumbnailDirectoryURL,
+            status: status,
+            missingFromIndex: missingFromIndex,
+            recovery: recovery,
+            connection: connection,
+            querySignatures: querySignatures
+        )
+    }
+
     private func makeSmokeSnapshot(library: MusicLibrary) -> LibrarySnapshot {
         self.library = library
         let playlistSummaries = library.playlists.map {

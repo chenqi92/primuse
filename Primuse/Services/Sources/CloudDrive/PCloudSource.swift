@@ -244,14 +244,10 @@ actor PCloudSource: MusicSourceConnector, OAuthCloudSource, EmbeddedMetadataWrit
         let base = (file.entry.name as NSString).deletingPathExtension
         let directory = "d\(file.parentID)"
         let siblings = try await listFiles(at: directory)
-        let existing = try LyricsSidecarTargetPolicy.uniqueExistingItem(baseName: base, in: siblings, request: request)
-        let companion = LyricsSidecarTargetPolicy.translationTrackItem(forPrimary: existing, baseName: base, in: siblings)
-        let name = existing?.name ?? "\(base).lrc"
-        return LyricsSidecarTarget(targetPath: song.filePath + "." + (name as NSString).pathExtension.lowercased(),
-            fileName: name, containerPath: directory, exists: existing != nil, existingPath: existing?.path,
-            existingSize: existing?.size, songBaseName: base, translationPath: companion?.path,
-            translationFileName: companion?.name, translationSize: companion?.size,
-            documents: LyricsSidecarTargetPolicy.documents(baseName: base, in: siblings))
+        return try await LyricsSidecarTargetPolicy.resolveListing(
+            for: song, songBase: base, containerPath: directory, items: siblings,
+            using: self, request: request, address: { song.filePath + "." + ($0 as NSString).pathExtension.lowercased() }
+        )
     }
 
     func writeLyricsSidecar(data: Data, target: LyricsSidecarTarget, priority: RangeFetchPriority) async throws -> LyricsSidecarWriteReceipt {
@@ -261,7 +257,7 @@ actor PCloudSource: MusicSourceConnector, OAuthCloudSource, EmbeddedMetadataWrit
         let source = try await metadata(for: String(target.targetPath.dropLast(suffix.count)))
         guard target.containerPath == "d\(source.parentID)",
               (source.entry.name as NSString).deletingPathExtension.caseInsensitiveCompare(
-                (target.fileName as NSString).deletingPathExtension) == .orderedSame else {
+                target.expectedAudioBaseName) == .orderedSame else {
             throw EmbeddedMetadataWritebackSourceError.conflict
         }
         let existing = try await listFiles(at: target.containerPath).filter {

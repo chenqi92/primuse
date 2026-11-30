@@ -165,3 +165,28 @@ public enum ProgressiveDownloadStartPolicy {
         return buffered >= (requiredRate - downloadRate) * expectedDuration
     }
 }
+
+/// 服务端转码流的渐进边下边解策略。MP3 与 ADTS AAC 每帧带同步头, 拿到前几秒就能开播;
+/// 其它容器(例如 Ogg Opus)或已完整落盘的转码文件仍按整首路径解码。
+public enum ProgressiveTranscodeFormatPolicy {
+    public enum AdaptiveDeliveryMode: Equatable, Sendable {
+        case useCachedCompleteFile
+        case streamProgressively
+        case materializeCompleteFile
+    }
+
+    public static func supportsProgressiveDecoding(fileExtension: String) -> Bool {
+        switch fileExtension.lowercased() {
+        case "mp3", "aac": true
+        default: false
+        }
+    }
+
+    public static func adaptiveDeliveryMode(
+        hasCompletedFileOnDisk: Bool,
+        supportsProgressive: Bool
+    ) -> AdaptiveDeliveryMode {
+        if hasCompletedFileOnDisk { return .useCachedCompleteFile }
+        return supportsProgressive ? .streamProgressively : .materializeCompleteFile
+    }
+}

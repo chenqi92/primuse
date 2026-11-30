@@ -15,6 +15,12 @@ def block(marker, content=source):
     return content[start:end]
 fixture = (root / 'scripts/AlbumLayoutSmoke.swift').read_text()
 fixture = fixture.replace('/* PRODUCTION_OVERVIEW */', block('private var macAlbumOverview:'))
+fixture = fixture.replace('/* PRODUCTION_BUTTONS */', '\n'.join([
+    block('private func macAlbumGridButton('),
+    block('private func macAlbumListButton('),
+    block('private func macAlbumTilePlaceholder('),
+    block('private var macAlbumListRowPlaceholder:'),
+]))
 fixture = fixture.replace('/* PRODUCTION_TILE */', block('private func macAlbumTile('))
 fixture = fixture.replace('/* PRODUCTION_ROW */', block('private func macAlbumListRow('))
 fixture = fixture.replace('/* PRODUCTION_METRICS */', block('struct MacAlbumGridMetrics') if 'struct MacAlbumGridMetrics' in source else '')

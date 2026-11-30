@@ -322,13 +322,13 @@ extension View {
 #endif
 
 struct LocateCurrentSongButton: View {
+    let player: AudioPlayerService
+    let library: MusicLibrary
     var isEditing = false
     var titled = false
     let contains: (String) -> Bool
     var isVisible: (String) -> Bool = { _ in true }
     let locate: (String, Bool) -> Void
-    @Environment(AudioPlayerService.self) private var player
-    @Environment(MusicLibrary.self) private var library
     @State private var filteredTarget: String?
 
     func targetID(player: AudioPlayerService, library: MusicLibrary) -> String? {
@@ -3584,8 +3584,8 @@ struct SongListView: View {
 
     private var locateCurrentButton: LocateCurrentSongButton {
         LocateCurrentSongButton(
-            isEditing: selection.isActive,
-            titled: verticalBarEdge != nil,
+            player: player, library: library,
+            isEditing: selection.isActive, titled: verticalBarEdge != nil,
             contains: { id in
                 // 目录列表就是这一页的整个范围。
                 if showsCatalogList { return pageScopeContains(id) }
@@ -6101,8 +6101,8 @@ private struct LibraryFolderNodeView: View {
     private var iosToolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
             LocateCurrentSongButton(
-                isEditing: selection.isActive,
-                titled: verticalBarEdge != nil,
+                player: player, library: library,
+                isEditing: selection.isActive, titled: verticalBarEdge != nil,
                 // 跟着列表排序而目录在排(U9b):内存快照不在,在不在这一页按目录建的索引问(范围与快照相同)。
                 contains: { followsListSort && folderCache.servesFromCatalog
                     ? folderCache.index?.nodeID(containingSongID: $0) != nil : listCache.contains(songID: $0) }

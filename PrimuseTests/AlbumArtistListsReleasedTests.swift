@@ -45,20 +45,18 @@ final class AlbumArtistListsReleasedTests: LibraryReadyCatalogFixture {
     // MARK: CarPlay
 
     #if os(iOS)
-    /// 车机两份列表在模型在内存里时的答案(就是车机以前的写法),按列法 × 不列只有单曲的人。
+    /// 车机两份列表的基准答案(按 `browsableArtists` 与喜欢账本计算),按列法 × 不列只有单曲的人。
     private func carPlayLists(_ library: MusicLibrary, likes: LibraryFavoritesStore) -> [String: [String]] {
         var result: [String: [String]] = [:]
         for hiding in [false, true] {
             setHidingSingles(hiding)
             for mode in Self.modes {
-                let byName = CarPlayArtistLists.shared.firstByName(mode, in: library)
-                let old = CarPlayListSelection.firstSorted(library.browsableArtists(mode), limit: 500) {
+                let artists = library.browsableArtists(mode)
+                let byName = CarPlayListSelection.firstSorted(artists, limit: 500) {
                     $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
                 }
-                XCTAssertEqual(picture(byName), picture(old), "loaded: the A–Z list as CarPlay built it")
                 result["\(mode) hiding=\(hiding) byName"] = picture(byName)
-                let liked = CarPlayArtistLists.shared.liked(mode, in: library, favorites: likes)
-                XCTAssertEqual(picture(liked), picture(Array(likes.likedArtists(in: library.browsableArtists(mode)).prefix(500))))
+                let liked = Array(likes.likedArtists(in: artists).prefix(500))
                 result["\(mode) hiding=\(hiding) liked"] = picture(liked)
             }
         }

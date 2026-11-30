@@ -41,4 +41,56 @@ extension AudioEngine {
     func notifyMusicHapticsLifecycle(_ event: AudioEngineHapticsEvent) {
         onMusicHapticsLifecycleEvent?(event)
     }
+
+    // MARK: - Exception-Safe Graph Connections
+
+    static func connect(
+        _ source: AVAudioNode,
+        to destination: AVAudioNode,
+        format: AVAudioFormat?,
+        in engine: AVAudioEngine
+    ) throws {
+        var error: NSError?
+        guard PrimuseConnectNodes(engine, source, destination, format, &error) else {
+            throw connectFailure(source, "\(type(of: destination))", format: format, error: error)
+        }
+    }
+
+    static func connect(
+        _ source: AVAudioNode,
+        fromBus sourceBus: AVAudioNodeBus,
+        to destination: AVAudioNode,
+        toBus destinationBus: AVAudioNodeBus,
+        format: AVAudioFormat?,
+        in engine: AVAudioEngine
+    ) throws {
+        var error: NSError?
+        guard PrimuseConnectNodeBuses(engine, source, sourceBus, destination, destinationBus, format, &error) else {
+            throw connectFailure(source, "\(type(of: destination))#\(destinationBus)", format: format, error: error)
+        }
+    }
+
+    static func connect(
+        _ source: AVAudioNode,
+        to destinations: [AVAudioConnectionPoint],
+        format: AVAudioFormat?,
+        in engine: AVAudioEngine
+    ) throws {
+        var error: NSError?
+        guard PrimuseConnectNodeToPoints(engine, source, destinations, format, &error) else {
+            let names = destinations.map { $0.node.map { "\(type(of: $0))" } ?? "nil" }.joined(separator: ", ")
+            throw connectFailure(source, "[\(names)]", format: format, error: error)
+        }
+    }
+
+    private static func connectFailure(
+        _ source: AVAudioNode,
+        _ destination: String,
+        format: AVAudioFormat?,
+        error: NSError?
+    ) -> Error {
+        let description = format.map { "sr\($0.sampleRate)/ch\($0.channelCount)/\($0.commonFormat.rawValue)" } ?? "nil"
+        plog("⚠️ AudioEngine connect \(type(of: source)) → \(destination) failed for \(description): \(error?.localizedDescription ?? "unknown")")
+        return error ?? NSError(domain: "PrimuseAudioEngine", code: 1)
+    }
 }

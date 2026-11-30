@@ -180,23 +180,15 @@ enum DebugAccessibilityScript {
         }
     }
 
-    /// SwiftUI 只在有辅助功能客户端连上后才建辅助功能树。从后台线程以客户端身份把自己的窗口
-    /// 走一遍（主线程这时空着，能应答），树就建好了。
     @MainActor
     private static func connectAccessibilityClient() async {
-        let pid = getpid()
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            Thread.detachNewThread {
-                let application = AXUIElementCreateApplication(pid)
-                var windows: CFTypeRef?
-                AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &windows)
-                for window in (windows as? [AXUIElement]) ?? [] {
-                    touch(window, depth: 0)
-                }
-                continuation.resume()
-            }
+        let application = AXUIElementCreateApplication(getpid())
+        var windows: CFTypeRef?
+        AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &windows)
+        for window in (windows as? [AXUIElement]) ?? [] {
+            touch(window, depth: 0)
         }
-        try? await Task.sleep(for: .milliseconds(500))
+        try? await Task.sleep(for: .milliseconds(200))
     }
 
     private static func touch(_ element: AXUIElement, depth: Int) {

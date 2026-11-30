@@ -198,7 +198,7 @@ actor AliyunDriveSource: MusicSourceConnector, OAuthCloudSource,
         }
         guard source.parentFileID == target.containerPath,
               (source.name as NSString).deletingPathExtension
-                .caseInsensitiveCompare((target.fileName as NSString).deletingPathExtension)
+                .caseInsensitiveCompare(target.expectedAudioBaseName)
                 == .orderedSame else {
             throw EmbeddedMetadataWritebackSourceError.conflict
         }
@@ -411,30 +411,9 @@ actor AliyunDriveSource: MusicSourceConnector, OAuthCloudSource,
             )
         }
         let siblings = try await listFiles(at: context.parentID)
-        let existing = try LyricsSidecarTargetPolicy.uniqueExistingItem(
-            baseName: context.baseName,
-            in: siblings,
-            request: request
-        )
-        let companion = LyricsSidecarTargetPolicy.translationTrackItem(
-            forPrimary: existing,
-            baseName: context.baseName,
-            in: siblings
-        )
-        let fileName = existing?.name ?? "\(context.baseName).lrc"
-        let suffix = ".\((fileName as NSString).pathExtension.lowercased())"
-        return LyricsSidecarTarget(
-            targetPath: song.filePath + suffix,
-            fileName: fileName,
-            containerPath: context.parentID,
-            exists: existing != nil,
-            existingPath: existing?.path,
-            existingSize: existing?.size,
-            songBaseName: context.baseName,
-            translationPath: companion?.path,
-            translationFileName: companion?.name,
-            translationSize: companion?.size,
-            documents: LyricsSidecarTargetPolicy.documents(baseName: context.baseName, in: siblings)
+        return try await LyricsSidecarTargetPolicy.resolveListing(
+            for: song, songBase: context.baseName, containerPath: context.parentID, items: siblings,
+            using: self, request: request, address: { song.filePath + "." + ($0 as NSString).pathExtension.lowercased() }
         )
     }
 

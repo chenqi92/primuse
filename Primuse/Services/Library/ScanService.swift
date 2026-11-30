@@ -563,7 +563,7 @@ final class ScanService {
     @ObservationIgnored private let diagnosticProvider: ((MusicSource, [String]) async -> SourceDiagnosticReport)?
     @ObservationIgnored var automaticScansAllowed: () -> Bool = {
         #if os(iOS)
-        !LaunchDiagnostics.isSafeModeActive
+        !LaunchDiagnostics.isSafeModeActive || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         #else
         true
         #endif
@@ -1484,6 +1484,7 @@ extension ScanService {
             directories: normalizedDirs
         )
         let folderRoots: Set<String>?
+        var folderAncestors: [String] = []
         if let folderRescan {
             guard Self.supportsFolderRescan(source) else { return false }
             guard mode != .deep || folderTagRereadHandler != nil else { return false }
@@ -1493,6 +1494,7 @@ extension ScanService {
             let selected = normalizedDirs + (prior?.rootIdentities.map(\.currentPath) ?? [])
             switch folderRescan.target {
             case .directory(let candidates):
+                folderAncestors = candidates
                 folderRoots = SourceSyncSubtreePolicy.directoryRoots(
                     candidates: candidates, selectedRoots: selected, sourceType: source.type
                 )
@@ -1780,7 +1782,8 @@ extension ScanService {
                     mode: mode,
                     snapshotExecutionContext: snapshotExecutionContext,
                     checkpoint: folderRoots == nil ? checkpoints[source.id] ?? checkpoint : nil,
-                    folderRoots: folderRoots
+                    folderRoots: folderRoots,
+                    folderAncestors: folderAncestors
                 )
             } else {
                 // Apple Music 不走文件 scan, 走 AppleMusicLibraryService.sync()
@@ -3147,7 +3150,8 @@ extension ScanService {
         snapshotExecutionContext: BaiduSnapshotExecutionContext,
         checkpoint: ScanCheckpoint?,
         trustedRetryCount: Int = 0,
-        folderRoots: Set<String>? = nil
+        folderRoots: Set<String>? = nil,
+        folderAncestors: [String] = []
     ) async {
         let connector = connectorProvider?(source) ?? sourceManager.connector(for: source)
         let peerSeeds = await peerScanSeedProvider?(source)
@@ -3352,7 +3356,7 @@ extension ScanService {
             }
             do {
                 try await performFolderRescan(
-                    roots: folderRoots, mode: mode, source: source, generation: generation, directories: directories,
+                    roots: folderRoots, ancestors: folderAncestors, mode: mode, source: source, generation: generation, directories: directories,
                     state: state, scanner: scanner, local: connector as? LocalFileSource,
                     existingCatalog: catalogStart, library: library,
                     sourceStore: sourceStore, scraperService: scraperService, sourceManager: sourceManager
@@ -5387,6 +5391,7 @@ extension ScanService {
     /// 原生增量游标不动，也不算一次完整扫描（`lastFullScanAt` 不变）。
     private func performFolderRescan(
         roots: Set<String>,
+        ancestors: [String] = [],
         mode: SourceSyncMode,
         source: MusicSource,
         generation: Int,
@@ -5457,6 +5462,14 @@ extension ScanService {
         }
         let folderPeerSeedAdoptions = await scanner.takePeerSeedAdoptions()
         if !folderPeerSeedAdoptions.isEmpty { peerSeedAdoptionHandler?(folderPeerSeedAdoptions) }
+
+        let selectedRoots = directories + state.rootIdentities.map(\.currentPath)
+        index = SourceSyncSubtreePolicy.ensuringFolderAncestors(
+            in: index, roots: roots, selectedRoots: selectedRoots, candidates: ancestors,
+            sourceType: source.type, seenEpoch: nextScanEpoch
+        ) { path in
+            source.type.isCloudDrive ? CloudDirectoryNameStore.displayName(for: path, sourceID: source.id) : nil
+        }
 
         var candidateState = state
         candidateState.index = index

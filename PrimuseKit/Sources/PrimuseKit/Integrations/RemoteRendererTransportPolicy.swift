@@ -112,10 +112,669 @@ public enum RemoteRendererTransportPolicy {
         return loaded == normalizedURI(requested)
     }
 
+    /// 回读的 `TrackURI` 是否说明渲染器已经借 `SetNextAVTransportURI` 无缝切到了预装的下一首。
+    ///
+    /// 只有同时满足「回报 URI 非空」「与预装 URI 匹配」「且不同于当前曲目 URI」才判定已切歌，
+    /// 避免单曲循环（两首 URI 相同）或设备不支持 `TrackURI` 回空时误触发。
+    public static func didAdvanceToPreloadedTrack(
+        reportedTrackURI: String?,
+        currentURI: String?,
+        preloadedNextURI: String?
+    ) -> Bool {
+        guard let reportedTrackURI, let preloadedNextURI else { return false }
+        let reported = normalizedURI(reportedTrackURI)
+        let preloaded = normalizedURI(preloadedNextURI)
+        guard !reported.isEmpty, !preloaded.isEmpty, reported == preloaded else { return false }
+        if let currentURI, normalizedURI(currentURI) == preloaded {
+            return false
+        }
+        return true
+    }
+
+    /// CUE 整轨镜像投送时，渲染器汇报的物理位置是否已经越过当前分轨的终点。
+    public static func shouldAdvanceAtCueBoundary(
+        physicalTime: TimeInterval,
+        cueEndTime: TimeInterval?,
+        hasObservedPlayback: Bool
+    ) -> Bool {
+        guard hasObservedPlayback,
+              let cueEndTime,
+              cueEndTime.isFinite, cueEndTime > 0,
+              physicalTime.isFinite, physicalTime >= 0 else {
+            return false
+        }
+        return physicalTime >= cueEndTime - 0.5
+    }
+
+    /// 投屏期间在 iOS 上是否需要维持后台音频保活。
+    ///
+    /// 本机 `DLNAMediaServer` 正在供流（本地文件、缓存或 SMB/网盘代理）时，一旦 iOS 退后台
+    /// 挂起进程，HTTP 响应会立刻断流；队列里还有后续曲目时，挂起也会让 1Hz 轮询停住无法切歌。
+    public static func shouldMaintainCastingKeepAlive(
+        isCasting: Bool,
+        isPlaying: Bool,
+        servesLocalMedia: Bool,
+        hasUpcomingTrack: Bool
+    ) -> Bool {
+        guard isCasting else { return false }
+        if servesLocalMedia { return true }
+        return isPlaying && hasUpcomingTrack
+    }
+
     private static func normalizedURI(_ raw: String) -> String {
         var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         value = value.removingPercentEncoding ?? value
         while value.hasSuffix("/") { value.removeLast() }
         return value.lowercased()
+    }
+}
+
+/// UPnP/DLNA 投送侧的音频格式、MIME 协商与原生 DSD 能力判断。
+public enum DLNAMediaMIME {
+    /// 按扩展名返回投送时优先尝试的候选 MIME 列表（最常见且兼容 Hi-Fi 渲染器的排在前面）。
+    public static func candidateMIMETypes(forExtension ext: String) -> [String] {
+        switch ext.lowercased() {
+        case "dsf":
+            return ["audio/x-dsf", "audio/dsf", "audio/x-dsd", "audio/dsd"]
+        case "dff":
+            return ["audio/x-dff", "audio/dff", "audio/x-dsd", "audio/dsd"]
+        case "flac":
+            return ["audio/flac", "audio/x-flac"]
+        case "wav":
+            return ["audio/wav", "audio/x-wav", "audio/wave", "audio/L16"]
+        case "aiff", "aif", "aifc":
+            return ["audio/aiff", "audio/x-aiff"]
+        case "alac", "m4a":
+            return ["audio/mp4", "audio/x-m4a", "audio/m4a"]
+        case "aac":
+            return ["audio/aac", "audio/mp4"]
+        case "mp3":
+            return ["audio/mpeg", "audio/mp3"]
+        case "ogg", "oga":
+            return ["audio/ogg", "application/ogg"]
+        case "opus":
+            return ["audio/opus", "audio/ogg"]
+        case "wma":
+            return ["audio/x-ms-wma"]
+        case "ape":
+            return ["audio/ape", "audio/x-ape", "audio/x-monkeys-audio"]
+        case "wv":
+            return ["audio/x-wavpack", "audio/wavpack"]
+        case "caf":
+            return ["audio/x-caf"]
+        case "ac3":
+            return ["audio/ac3"]
+        case "eac3":
+            return ["audio/eac3"]
+        case "dts":
+            return ["audio/vnd.dts", "audio/x-dts"]
+        case "mpc":
+            return ["audio/x-musepack"]
+        case "tta":
+            return ["audio/x-tta"]
+        case "tak":
+            return ["audio/x-tak"]
+        default:
+            return ["application/octet-stream"]
+        }
+    }
+
+    /// 无设备能力信息时的默认 MIME。
+    public static func defaultMIMEType(forExtension ext: String) -> String {
+        candidateMIMETypes(forExtension: ext).first ?? "application/octet-stream"
+    }
+
+    public static func isDSDExtension(_ ext: String) -> Bool {
+        let lower = ext.lowercased()
+        return lower == "dsf" || lower == "dff"
+    }
+
+    /// 结合渲染器 `ConnectionManager:GetProtocolInfo` 回报的 `Sink` 列表协商 MIME。
+    /// 不同 Hi-Fi 音箱对 DSD 的 MIME 写法不统一（`audio/x-dsf` / `audio/dsf` / `audio/x-dsd`），
+    /// 命中设备自己声明的条目能显著提高原生 DSD64–DSD512 一次起播成功率。
+    public static func negotiatedMIMEType(
+        forExtension ext: String,
+        sinkProtocolInfo: [String]
+    ) -> String {
+        let candidates = candidateMIMETypes(forExtension: ext)
+        guard !sinkProtocolInfo.isEmpty else {
+            return candidates.first ?? "application/octet-stream"
+        }
+        let advertised = DLNAProtocolInfoParser.extractHTTPMIMETypes(from: sinkProtocolInfo)
+        let byLowercase = Dictionary(
+            advertised.map { ($0.lowercased(), $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for candidate in candidates {
+            if let matched = byLowercase[candidate.lowercased()] {
+                return matched
+            }
+        }
+        return candidates.first ?? "application/octet-stream"
+    }
+
+    /// 渲染器是否通过 `SinkProtocolInfo` 显式声明了原生 DSD 能力。
+    public static func supportsNativeDSD(sinkProtocolInfo: [String]) -> Bool {
+        supportsDSF(sinkProtocolInfo: sinkProtocolInfo)
+            || supportsDFF(sinkProtocolInfo: sinkProtocolInfo)
+    }
+
+    public static func supportsDSF(sinkProtocolInfo: [String]) -> Bool {
+        let advertised = Set(DLNAProtocolInfoParser.extractHTTPMIMETypes(from: sinkProtocolInfo).map { $0.lowercased() })
+        return !advertised.isDisjoint(with: ["audio/x-dsf", "audio/dsf", "audio/x-dsd", "audio/dsd"])
+    }
+
+    public static func supportsDFF(sinkProtocolInfo: [String]) -> Bool {
+        let advertised = Set(DLNAProtocolInfoParser.extractHTTPMIMETypes(from: sinkProtocolInfo).map { $0.lowercased() })
+        return !advertised.isDisjoint(with: ["audio/x-dff", "audio/dff", "audio/x-dsd", "audio/dsd"])
+    }
+
+    /// 构造 `<res protocolInfo="...">` 属性值。
+    /// DSD 在 DLNA 1.5 中没有正式的 `DLNA.ORG_PN` 档案名，省略 PN 而保留字节 Seek 与流式标志
+    /// 是主流发烧级服务器（MinimServer / Asset UPnP）的通用做法。
+    public static func protocolInfo(
+        mimeType: String,
+        supportsByteSeek: Bool = true
+    ) -> String {
+        let normalized = mimeType.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty, normalized != "*" else {
+            return "http-get:*:*:*"
+        }
+        let op = supportsByteSeek ? "01" : "00"
+        return "http-get:*:\(normalized):DLNA.ORG_OP=\(op);DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"
+    }
+
+    /// 猜测缓存封面数据的图片 MIME（供 `upnp:albumArtURI` 使用）。
+    public static func imageMIMEType(for data: Data) -> (mime: String, ext: String) {
+        if data.count >= 8,
+           data[0] == 0x89, data[1] == 0x50, data[2] == 0x4E, data[3] == 0x47 {
+            return ("image/png", "png")
+        }
+        if data.count >= 12,
+           data[0] == 0x52, data[1] == 0x49, data[2] == 0x46, data[3] == 0x46,
+           data[8] == 0x57, data[9] == 0x45, data[10] == 0x42, data[11] == 0x50 {
+            return ("image/webp", "webp")
+        }
+        return ("image/jpeg", "jpg")
+    }
+}
+
+/// 解析 `ConnectionManager:GetProtocolInfo` 返回的 `<Sink>` 列表。
+public enum DLNAProtocolInfoParser {
+    public static func parseSinkProtocolInfo(fromSOAPResponse xml: String) -> [String] {
+        guard let sink = DLNADIDLLiteBuilder.extractTag("Sink", from: xml), !sink.isEmpty else {
+            return []
+        }
+        return parseCSV(sink)
+    }
+
+    public static func parseCSV(_ csv: String) -> [String] {
+        csv.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    /// 提取 `http-get:<network>:<mime>:<additional>` 第三段的 MIME。
+    public static func extractHTTPMIMETypes(from entries: [String]) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for entry in entries {
+            let parts = entry.split(separator: ":", maxSplits: 3, omittingEmptySubsequences: false)
+            guard parts.count >= 3 else { continue }
+            let proto = parts[0].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard proto == "http-get" || proto == "*" else { continue }
+            let mime = parts[2]
+                .split(separator: ";", maxSplits: 1)
+                .first
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+            guard !mime.isEmpty, mime != "*" else { continue }
+            let key = mime.lowercased()
+            if seen.insert(key).inserted {
+                result.append(mime)
+            }
+        }
+        return result
+    }
+}
+
+/// 推给远端渲染器的曲目元数据与资源属性，用于构造完整 DIDL-Lite。
+public struct DLNACastTrackMetadata: Sendable, Equatable {
+    public var uri: String
+    public var title: String
+    public var artist: String?
+    public var album: String?
+    public var artworkURI: String?
+    public var mimeType: String
+    public var protocolInfo: String
+    public var fileSize: Int64?
+    public var duration: TimeInterval?
+    public var sampleRate: Int?
+    public var bitDepth: Int?
+    /// UPnP `res@bitrate` 单位是 **bytes/sec**（非 bits/sec）。
+    public var byteRate: Int64?
+    public var channels: Int?
+    public var isDSD: Bool
+
+    public init(
+        uri: String,
+        title: String,
+        artist: String? = nil,
+        album: String? = nil,
+        artworkURI: String? = nil,
+        mimeType: String,
+        protocolInfo: String? = nil,
+        fileSize: Int64? = nil,
+        duration: TimeInterval? = nil,
+        sampleRate: Int? = nil,
+        bitDepth: Int? = nil,
+        byteRate: Int64? = nil,
+        channels: Int? = nil,
+        isDSD: Bool = false
+    ) {
+        self.uri = uri
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.artworkURI = artworkURI
+        self.mimeType = mimeType
+        self.protocolInfo = protocolInfo ?? DLNAMediaMIME.protocolInfo(mimeType: mimeType)
+        self.fileSize = fileSize
+        self.duration = duration
+        self.sampleRate = sampleRate
+        self.bitDepth = bitDepth
+        self.byteRate = byteRate
+        self.channels = channels
+        self.isDSD = isDSD
+    }
+
+    /// 从 `Song` 推导 UPnP DIDL-Lite 元数据。
+    /// DSD 的采样率以 1-bit 速率表示（DSD64=2.8224MHz … DSD512=22.5792MHz/24.576MHz），
+    /// 位深为 1 bit；若歌曲未记 `bitRate`，按 `sampleRate * channels / 8` 推算字节率。
+    public static func from(
+        song: Song,
+        uri: String,
+        fileExtension: String,
+        sinkProtocolInfo: [String],
+        actualFileSize: Int64? = nil,
+        artworkURI: String? = nil,
+        supportsByteSeek: Bool = true
+    ) -> DLNACastTrackMetadata {
+        let ext = fileExtension.isEmpty ? song.fileFormat.rawValue : fileExtension
+        let isDSD = DLNAMediaMIME.isDSDExtension(ext) || song.audioQuality == .dsd
+        let mime = DLNAMediaMIME.negotiatedMIMEType(
+            forExtension: ext,
+            sinkProtocolInfo: sinkProtocolInfo
+        )
+        let protoInfo = DLNAMediaMIME.protocolInfo(
+            mimeType: mime,
+            supportsByteSeek: supportsByteSeek
+        )
+        let size = (actualFileSize ?? song.fileSize) > 0 ? (actualFileSize ?? song.fileSize) : nil
+        let validDuration = song.duration.isFinite && song.duration > 0 ? song.duration : nil
+        let sampleRate = song.sampleRate.flatMap { $0 > 0 ? $0 : nil }
+        let bitDepth: Int? = isDSD ? 1 : song.qualityBitDepth
+        let channels = 2
+        let byteRate: Int64? = {
+            if let kbps = song.bitRate, kbps > 0 {
+                return Int64(kbps) * 125
+            }
+            if isDSD, let sampleRate {
+                return Int64(sampleRate) * Int64(channels) / 8
+            }
+            if let size, let validDuration, validDuration >= 1 {
+                return Int64((Double(size) / validDuration).rounded())
+            }
+            return nil
+        }()
+        let artist = song.artistName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let album = song.albumTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return DLNACastTrackMetadata(
+            uri: uri,
+            title: song.title.isEmpty ? "Track" : song.title,
+            artist: (artist?.isEmpty == false) ? artist : nil,
+            album: (album?.isEmpty == false) ? album : nil,
+            artworkURI: artworkURI,
+            mimeType: mime,
+            protocolInfo: protoInfo,
+            fileSize: size,
+            duration: validDuration,
+            sampleRate: sampleRate,
+            bitDepth: bitDepth,
+            byteRate: byteRate,
+            channels: channels,
+            isDSD: isDSD
+        )
+    }
+}
+
+/// DIDL-Lite 构造与 UPnP SOAP/XML 公共解析工具。
+public enum DLNADIDLLiteBuilder {
+    public static func build(_ meta: DLNACastTrackMetadata) -> String {
+        var tags: [String] = [
+            "<dc:title>\(xmlEscape(meta.title))</dc:title>",
+        ]
+        if let artist = meta.artist, !artist.isEmpty {
+            let escaped = xmlEscape(artist)
+            tags.append("<upnp:artist>\(escaped)</upnp:artist>")
+            tags.append("<dc:creator>\(escaped)</dc:creator>")
+        }
+        if let album = meta.album, !album.isEmpty {
+            tags.append("<upnp:album>\(xmlEscape(album))</upnp:album>")
+        }
+        if let artworkURI = meta.artworkURI, !artworkURI.isEmpty {
+            tags.append("<upnp:albumArtURI>\(xmlEscape(artworkURI))</upnp:albumArtURI>")
+        }
+        tags.append("<upnp:class>object.item.audioItem.musicTrack</upnp:class>")
+
+        var attrs: [String] = ["protocolInfo=\"\(xmlEscape(meta.protocolInfo))\""]
+        if let size = meta.fileSize, size > 0 {
+            attrs.append("size=\"\(size)\"")
+        }
+        if let duration = meta.duration, duration.isFinite, duration > 0 {
+            attrs.append("duration=\"\(formatDuration(duration))\"")
+        }
+        if let sampleRate = meta.sampleRate, sampleRate > 0 {
+            attrs.append("sampleFrequency=\"\(sampleRate)\"")
+        }
+        if let bitDepth = meta.bitDepth, bitDepth > 0 {
+            attrs.append("bitsPerSample=\"\(bitDepth)\"")
+        }
+        if let channels = meta.channels, channels > 0 {
+            attrs.append("nrAudioChannels=\"\(channels)\"")
+        }
+        if let byteRate = meta.byteRate, byteRate > 0 {
+            attrs.append("bitrate=\"\(byteRate)\"")
+        }
+        tags.append("<res \(attrs.joined(separator: " "))>\(xmlEscape(meta.uri))</res>")
+
+        return """
+        <DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">
+        <item id="0" parentID="0" restricted="1">
+        \(tags.joined(separator: "\n"))
+        </item>
+        </DIDL-Lite>
+        """
+    }
+
+    public static func xmlEscape(_ s: String) -> String {
+        s.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&apos;")
+    }
+
+    public static func xmlUnescape(_ s: String) -> String {
+        s.replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&apos;", with: "'")
+            .replacingOccurrences(of: "&amp;", with: "&")
+    }
+
+    /// 从 SOAP/XML 中提取指定标签内容（兼容带属性或带命名空间前缀的标签，如 `<u:Sink>` / `<dc:title>`）。
+    public static func extractTag(_ tag: String, from xml: String) -> String? {
+        if let value = extractTagDirectly(tag, from: xml) {
+            return value
+        }
+        let decoded = xmlUnescape(xml)
+        guard decoded != xml else { return nil }
+        return extractTagDirectly(tag, from: decoded)
+    }
+
+    private static func extractTagDirectly(_ tag: String, from xml: String) -> String? {
+        guard let open = openTagRange(tag, in: xml) else { return nil }
+        guard let close = closeTagRange(tag, in: xml, from: open.upperBound) else { return nil }
+        let raw = String(xml[open.upperBound..<close.lowerBound])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return xmlUnescape(raw)
+    }
+
+    private static func openTagRange(_ tag: String, in xml: String) -> Range<String.Index>? {
+        var cursor = xml.startIndex
+        while let lt = xml[cursor...].firstIndex(of: "<") {
+            let afterLT = xml.index(after: lt)
+            guard afterLT < xml.endIndex else { return nil }
+            guard let gt = xml[afterLT...].firstIndex(of: ">") else { return nil }
+            let token = xml[afterLT..<gt]
+            if !token.hasPrefix("/"), !token.hasPrefix("?"), !token.hasPrefix("!") {
+                let rawName = token.prefix { !$0.isWhitespace && $0 != "/" }
+                let localName = rawName.split(separator: ":").last.map(String.init) ?? String(rawName)
+                if String(rawName) == tag || localName == tag {
+                    if token.hasSuffix("/") { return nil }
+                    return lt..<xml.index(after: gt)
+                }
+            }
+            cursor = xml.index(after: gt)
+        }
+        return nil
+    }
+
+    private static func closeTagRange(
+        _ tag: String,
+        in xml: String,
+        from start: String.Index
+    ) -> Range<String.Index>? {
+        var cursor = start
+        while let lt = xml[cursor...].firstIndex(of: "<") {
+            let afterLT = xml.index(after: lt)
+            guard afterLT < xml.endIndex else { return nil }
+            guard let gt = xml[afterLT...].firstIndex(of: ">") else { return nil }
+            let token = xml[afterLT..<gt]
+            if token.hasPrefix("/") {
+                let rawName = token.dropFirst().trimmingCharacters(in: .whitespacesAndNewlines)
+                let localName = rawName.split(separator: ":").last.map(String.init) ?? rawName
+                if rawName == tag || localName == tag {
+                    return lt..<xml.index(after: gt)
+                }
+            }
+            cursor = xml.index(after: gt)
+        }
+        return nil
+    }
+
+    public static func formatSeekTime(_ seconds: TimeInterval) -> String {
+        guard seconds.isFinite, seconds >= 0 else { return "00:00:00" }
+        let total = Int(seconds)
+        return String(format: "%02d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
+    }
+
+    public static func formatDuration(_ seconds: TimeInterval) -> String {
+        guard seconds.isFinite, seconds >= 0 else { return "0:00:00.000" }
+        let totalMillis = Int64((seconds * 1000).rounded())
+        let millis = Int(totalMillis % 1000)
+        let totalSeconds = Int(totalMillis / 1000)
+        return String(
+            format: "%d:%02d:%02d.%03d",
+            totalSeconds / 3600,
+            (totalSeconds % 3600) / 60,
+            totalSeconds % 60,
+            millis
+        )
+    }
+
+    public static func parseTime(_ value: String) -> TimeInterval {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.uppercased() != "NOT_IMPLEMENTED" else { return 0 }
+        let parts = trimmed.split(separator: ":").compactMap { Double($0) }
+        guard !parts.isEmpty else { return 0 }
+        if parts.count == 3 { return parts[0] * 3600 + parts[1] * 60 + parts[2] }
+        if parts.count == 2 { return parts[0] * 60 + parts[1] }
+        return parts[0]
+    }
+
+    public static func httpHeaderValue(_ name: String, in rawHeaders: String) -> String? {
+        let wanted = name.lowercased()
+        return rawHeaders.split(separator: "\r\n").first { line in
+            line.split(separator: ":", maxSplits: 1).first?
+                .trimmingCharacters(in: .whitespaces).lowercased() == wanted
+        }.flatMap { line in
+            line.split(separator: ":", maxSplits: 1).last.map(String.init)?
+                .trimmingCharacters(in: .whitespaces)
+        }
+    }
+}
+
+/// 64 位字节区间解析（兼容超过 2 GB / 4 GB 的 DSD512 音频文件）。
+public struct DLNAByteRange: Sendable, Equatable {
+    public let start: Int64
+    public let end: Int64
+
+    public var length: Int64 { end - start + 1 }
+
+    public init(start: Int64, end: Int64) {
+        self.start = start
+        self.end = end
+    }
+
+    /// 解析 `Range: bytes=a-b` / `bytes=a-` / `bytes=-N`。
+    public static func parse(_ value: String, totalSize: Int64) -> DLNAByteRange? {
+        guard totalSize > 0 else { return nil }
+        let prefix = "bytes="
+        let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard normalized.hasPrefix(prefix), !normalized.contains(",") else { return nil }
+        let after = normalized.dropFirst(prefix.count)
+        let parts = after.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return nil }
+        let startStr = parts[0].trimmingCharacters(in: .whitespaces)
+        let endStr = parts[1].trimmingCharacters(in: .whitespaces)
+        if startStr.isEmpty {
+            guard let suffix = Int64(endStr), suffix > 0 else { return nil }
+            let start = suffix >= totalSize ? 0 : totalSize - suffix
+            return DLNAByteRange(start: start, end: totalSize - 1)
+        }
+        guard let start = Int64(startStr), start >= 0, start < totalSize else { return nil }
+        if endStr.isEmpty {
+            return DLNAByteRange(start: start, end: totalSize - 1)
+        }
+        guard let end = Int64(endStr), end >= start else { return nil }
+        return DLNAByteRange(start: start, end: min(end, totalSize - 1))
+    }
+}
+
+/// 决定如何把远端歌曲交付给局域网 DLNA 渲染器，优先保证源码直通与低延迟起播。
+public enum DLNACastDeliveryRoute: Sendable, Equatable {
+    /// 渲染器直接 HTTP GET 源站（零手机/Mac 中转，最适合局域网 NAS DSD512）。
+    case directHTTP(URL)
+    /// 由本机 `DLNAMediaServer` 通过连接器的 `fetchRange` 实时 Range 代理（免整首落盘）。
+    case proxyRangeStream
+    /// 退回通用 `resolvedURL`（本机文件、已缓存文件、SACD ISO 拆轨、无 Range 源或外部链接）。
+    case fallbackResolvedURL
+}
+
+public enum DLNACastDeliveryPolicy {
+    /// 判断远端 URL 是否允许直接交给局域网 DLNA 渲染器拉流。
+    /// 仅当 URL 为局域网明文 HTTP、未触发服务端转码且不依赖自定义 TLS/认证头时才直连；
+    /// 否则走本机 Range 代理，避免音箱因 HTTPS 证书、鉴权头或 SMB/网盘协议失败，也避免
+    /// 为 2 GB DSD512 整首落盘。
+    public static func route(
+        directHTTPURL: URL?,
+        isTranscoded: Bool,
+        usesAlternateTLSIdentity: Bool,
+        supportsRangeStreaming: Bool,
+        fileSize: Int64,
+        isDiscImageTrack: Bool,
+        isStreamDescriptor: Bool
+    ) -> DLNACastDeliveryRoute {
+        if isDiscImageTrack || isStreamDescriptor {
+            return .fallbackResolvedURL
+        }
+        if let directHTTPURL,
+           !isTranscoded,
+           !usesAlternateTLSIdentity,
+           isDirectLANHTTP(directHTTPURL) {
+            return .directHTTP(directHTTPURL)
+        }
+        if supportsRangeStreaming, fileSize > 0 {
+            return .proxyRangeStream
+        }
+        return .fallbackResolvedURL
+    }
+
+    public static func isDirectLANHTTP(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "http",
+              let host = url.host?.lowercased(),
+              !host.isEmpty else {
+            return false
+        }
+        if host == "localhost" || host == "127.0.0.1" || host == "::1" {
+            return false
+        }
+        if host.hasSuffix(".local") || host.hasSuffix(".lan") || host.hasSuffix(".home") {
+            return true
+        }
+        let octets = host.split(separator: ".").compactMap { Int($0) }
+        guard octets.count == 4, octets.allSatisfy({ (0...255).contains($0) }) else {
+            return false
+        }
+        if octets[0] == 10 { return true }
+        if octets[0] == 172, (16...31).contains(octets[1]) { return true }
+        if octets[0] == 192, octets[1] == 168 { return true }
+        if octets[0] == 169, octets[1] == 254 { return true }
+        return false
+    }
+}
+
+/// 单次投屏会话里的辅助状态（存放在 `AudioPlayerService` 的单一存储属性中）。
+public struct DLNACastingSessionState: Sendable {
+    public struct PreloadedTrack: Sendable {
+        public let song: Song
+        public let uri: String
+        public let mediaToken: String?
+        public let artworkToken: String?
+        public let usesLocalServer: Bool
+
+        public init(
+            song: Song,
+            uri: String,
+            mediaToken: String?,
+            artworkToken: String?,
+            usesLocalServer: Bool
+        ) {
+            self.song = song
+            self.uri = uri
+            self.mediaToken = mediaToken
+            self.artworkToken = artworkToken
+            self.usesLocalServer = usesLocalServer
+        }
+    }
+
+    public var activeURI: String?
+    public var activeMediaToken: String?
+    public var activeArtworkToken: String?
+    public var activeUsesLocalServer = false
+    public var cueStartOffset: TimeInterval = 0
+    public var cueEndTime: TimeInterval?
+    public var preloadedNext: PreloadedTrack?
+    public var nextURISupportedByRenderer = true
+
+    public init() {}
+
+    public var pinnedMediaTokens: Set<String> {
+        var tokens: Set<String> = []
+        if let activeMediaToken { tokens.insert(activeMediaToken) }
+        if let activeArtworkToken { tokens.insert(activeArtworkToken) }
+        if let nextMedia = preloadedNext?.mediaToken { tokens.insert(nextMedia) }
+        if let nextArtwork = preloadedNext?.artworkToken { tokens.insert(nextArtwork) }
+        return tokens
+    }
+
+    public var servesLocalMedia: Bool {
+        activeUsesLocalServer || (preloadedNext?.usesLocalServer == true)
+    }
+
+    public mutating func clearPreloadedNext() {
+        preloadedNext = nil
+    }
+
+    public mutating func reset() {
+        activeURI = nil
+        activeMediaToken = nil
+        activeArtworkToken = nil
+        activeUsesLocalServer = false
+        cueStartOffset = 0
+        cueEndTime = nil
+        preloadedNext = nil
+        nextURISupportedByRenderer = true
     }
 }

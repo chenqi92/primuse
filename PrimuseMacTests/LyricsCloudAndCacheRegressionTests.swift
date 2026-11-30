@@ -518,3 +518,52 @@ final class ImportedPlayerTextFontRegressionTests: XCTestCase {
         return out
     }
 }
+
+final class CloudCueLyricsWritebackTests: XCTestCase {
+    func testPCloudSavesTheSelectedTrackBesideAnExistingImageDocument() async throws {
+        let cue = Data("""
+            FILE "Disc.flac" WAVE
+              TRACK 01 AUDIO
+                TITLE "Canal Bell"
+                INDEX 01 00:00:00
+              TRACK 02 AUDIO
+                TITLE "Lower Lock"
+                INDEX 01 03:00:00
+            """.utf8)
+        let lyrics = Data("[00:00.00]Water slips below the gate".utf8)
+        let fixture = CloudHTTPFixture(responses: []) { request, _ in
+            let url = request.url!
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            switch url.path {
+            case "/stat":
+                return .init(status: 200, body: Data(#"{"result":0,"metadata":{"id":"f7","name":"Disc.flac","parentfolderid":42,"isfolder":false,"modified":1000,"hash":"original","size":500}}"#.utf8))
+            case "/listfolder":
+                return .init(status: 200, body: Data(#"{"result":0,"metadata":{"contents":[{"id":"f7","name":"Disc.flac"},{"id":"f8","name":"Disc.cue","size":\#(cue.count)},{"id":"f9","name":"Disc.lrc","size":20}]}}"#.utf8))
+            case "/getfilelink":
+                let isCue = query.contains(.init(name: "fileid", value: "8"))
+                return .init(status: 200, body: Data(#"{"result":0,"hosts":["download.pcloud.com"],"path":"/\#(isCue ? "sheet" : "written")","expires":9999999999}"#.utf8))
+            case "/sheet", "/written":
+                let bytes = url.path == "/sheet" ? cue : lyrics
+                return .init(status: 206, headers: ["Content-Range": "bytes 0-\(bytes.count - 1)/\(bytes.count)"], body: bytes)
+            case "/uploadfile":
+                guard query.contains(.init(name: "filename", value: "02 Lower Lock.lrc")) else { return .init(status: 400) }
+                return .init(status: 200, body: Data(#"{"result":0,"metadata":[{"id":"f10","name":"02 Lower Lock.lrc","parentfolderid":42,"isfolder":false,"modified":1001,"hash":"uploaded","size":\#(lyrics.count)}]}"#.utf8))
+            default:
+                return .init(status: 404)
+            }
+        }
+        let session = fixture.session()
+        defer { session.invalidateAndCancel(); fixture.remove() }
+        let source = PCloudSource(sourceID: fixture.id, session: session, tokenProvider: { .init(accessToken: "fixture") })
+        let song = Song(id: "second", title: "Edited title", trackNumber: 1, fileFormat: .flac,
+                        filePath: "f7", sourceID: fixture.id, lyricsFileName: "f9", cueSheetPath: "f8", cueStartTime: 180)
+        let read = try await source.lyricsSidecarTarget(for: song, request: .current(pinned: nil))
+        XCTAssertEqual(read.existingPath, "f9")
+        let write = try LyricsSidecarTargetPolicy.writeTarget(for: read)
+        XCTAssertEqual(write.fileName, "02 Lower Lock.lrc")
+        XCTAssertFalse(write.exists)
+        let receipt = try await source.writeLyricsSidecar(data: lyrics, target: write, priority: .userInitiated)
+        XCTAssertEqual(receipt.writtenPath, "f10")
+        XCTAssertEqual(receipt.readback, lyrics)
+    }
+}

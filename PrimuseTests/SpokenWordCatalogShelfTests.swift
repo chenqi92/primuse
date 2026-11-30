@@ -128,19 +128,17 @@ final class SpokenWordCatalogShelfTests: LibraryReleasedTwinTestCase {
         XCTAssertTrue(LocalPodcastCatalogLookup.hasEpisodes(in: library), "\(step)", file: file, line: line)
         let query = try XCTUnwrap(LibraryFindPolicy.query("Local Episode 2"))
         let nothing = try XCTUnwrap(LibraryFindPolicy.query("zz-no-such-episode"))
-        if library.isReady {
-            XCTAssertTrue(PodcastLocalShowsSection.hasMatches(query, in: library, catalogAnswer: nil))
-            XCTAssertFalse(PodcastLocalShowsSection.hasMatches(nothing, in: library, catalogAnswer: nil))
-        } else {
-            // 还没找完时算有(本机节目那一块自己筛);找完了按找出来的答。
-            XCTAssertTrue(PodcastLocalShowsSection.hasMatches(nothing, in: library, catalogAnswer: nil))
-            XCTAssertFalse(PodcastLocalShowsSection.hasMatches(
-                nothing, in: library, catalogAnswer: PodcastLocalFindAnswer(query: nothing, matches: false)
-            ))
-            XCTAssertTrue(PodcastLocalShowsSection.hasMatches(
-                nothing, in: library, catalogAnswer: PodcastLocalFindAnswer(query: query, matches: false)
-            ), "an answer for another query is not used")
-        }
+        // 还没找完时算有(本机节目那一块自己筛);找完了按找出来的答。
+        XCTAssertTrue(PodcastLocalShowsSection.hasMatches(nothing, in: library, catalogAnswer: nil))
+        XCTAssertTrue(PodcastLocalShowsSection.hasMatches(
+            query, in: library, catalogAnswer: PodcastLocalFindAnswer(query: query, matches: true)
+        ))
+        XCTAssertFalse(PodcastLocalShowsSection.hasMatches(
+            nothing, in: library, catalogAnswer: PodcastLocalFindAnswer(query: nothing, matches: false)
+        ))
+        XCTAssertTrue(PodcastLocalShowsSection.hasMatches(
+            nothing, in: library, catalogAnswer: PodcastLocalFindAnswer(query: query, matches: false)
+        ), "an answer for another query is not used")
     }
 
     /// 模型在内存里时、真放掉之后:目录给的书架、一本书、本数章数与按内存分的相同,本机播客按节目的几件事也是。
@@ -201,34 +199,38 @@ final class SpokenWordCatalogShelfTests: LibraryReleasedTwinTestCase {
     }
 
     #if os(iOS)
-    /// 书架页挂的刷新:模型放掉时内容没变就不重分;只是进度变了时按新进度重算,书和章节照旧,不装、不读整库数组。
+    /// 书架页挂的刷新:内容没变就不重分;只是进度变了时按新进度重算,书和章节照旧,不装、不读整库数组。
     func testShelfRefreshFollowsProgressWhileReleasedWithoutRegrouping() async throws {
         let songs = Self.shelfFixture(prefix: "shelf-progress")
         let (library, _) = try makeLaunchedTwin("shelf-progress", songs: songs)
         await assertShadowMatches(library, "fixture")
+        await library.waitForPendingIndex()
         let expected = await expected(from: library)
         let model = SpokenWordBooksModel()
         let shelf = try host(Color.clear.spokenWordBooksRefresh(.books, model: model).environment(library))
         defer { unhost(shelf) }
-        try await waitUntil("shelf settles from the model") { model.isSettled }
+        try await waitUntil("shelf settles from the catalog") { model.isSettled }
         XCTAssertEqual(model.snapshot.activeEntries.map(\.book), expected.books)
 
         let before = try await releaseForReal(library)
         let generation = model.snapshotGeneration
+        let catalogRevision = model.settledInputs?.catalogBooksRevision
+        XCTAssertNotNil(catalogRevision, "grouped from the catalog")
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertTrue(model.isSettled, "the shelf stays")
-        XCTAssertEqual(model.snapshotGeneration, generation, "releasing alone does not regroup")
-        XCTAssertNotNil(model.settledInputs)
-        XCTAssertNil(model.settledInputs?.catalogBooksRevision, "still the grouping from the model")
+        XCTAssertEqual(model.snapshotGeneration, generation, "idle shelf does not regroup")
+        XCTAssertEqual(model.settledInputs?.catalogBooksRevision, catalogRevision)
 
         let book = try XCTUnwrap(expected.books.first)
         let chapter = try XCTUnwrap(book.items.first).id
+        let generationBeforeProgress = model.snapshotGeneration
         SpokenWordStore.shared.markFinished(true, songIDs: [chapter])
         defer { SpokenWordStore.shared.markFinished(false, songIDs: [chapter]) }
-        try await waitUntil("progress reaches the shelf") { model.snapshotGeneration != generation }
+        try await waitUntil("progress reaches the shelf") { model.snapshotGeneration != generationBeforeProgress }
         let entry = try XCTUnwrap(model.snapshot.entriesByID[book.id])
         XCTAssertTrue(entry.book.items.first?.isFinished == true)
         XCTAssertEqual(entry.songs.map(\.id), book.items.map(\.id), "chapters kept")
+        XCTAssertEqual(model.settledInputs?.catalogBooksRevision, catalogRevision)
         let fromCatalog = await SpokenWordCatalogShelf.books(.books, in: library)
         XCTAssertEqual(model.snapshot.activeEntries.map(\.book), fromCatalog, "same as grouping the catalog now")
         assertNoLoadAndNoArrayRead(library, since: before, "progress while released")

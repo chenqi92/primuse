@@ -115,7 +115,13 @@ final class FavoriteCollectionStore {
                 Task { @MainActor [weak self] in self?.enqueueLikeChanges(ids, isLocal: isLocal) }
             }
         }
-        if !defaults.bool(forKey: Self.migrationKey), library.isUsable {
+        let needsCatalogMigration = !defaults.bool(forKey: Self.migrationKey)
+            && library.isUsable
+            && library.catalogVisibleSongCount() > 0
+            && (favorites.hasLikedAlbums
+                || favorites.hasLikedArtists
+                || storedPins.contains(where: { $0.kind == .album || $0.kind == .artist }))
+        if needsCatalogMigration {
             Task { @MainActor [weak self] in
                 await self?.migrateHoldingTheSongModelIfNeeded(library)
                 self?.startCloudSync()

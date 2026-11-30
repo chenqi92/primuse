@@ -195,7 +195,7 @@ struct SmartPlaylistDetailView: View {
 
     private func locateCurrentButton(_ songs: [Song]) -> LocateCurrentSongButton {
         LocateCurrentSongButton(
-            titled: verticalBarEdge != nil,
+            player: player, library: library, titled: verticalBarEdge != nil,
             contains: { id in songs.contains { $0.id == id } },
             isVisible: { id in shownRows(songs).contains { $0.id == id } }
         ) { songID, clearsFilters in

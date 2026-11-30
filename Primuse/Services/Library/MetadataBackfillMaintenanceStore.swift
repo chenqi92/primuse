@@ -134,6 +134,8 @@ final class MetadataBackfillMaintenanceStore: @unchecked Sendable {
         var flushFailures = 0
         /// 本次启动置过的「本次有效」位(启动时库里的已清掉,没置过就一定没有)。
         var sessionFlagsSet: Flags = []
+        /// 同步接上只读连接后、落库队列清完上次遗留的 `session` 位之前为 true。
+        var sessionResetPending = false
     }
 
     static let rowCacheCapacity = 8_192
@@ -216,8 +218,9 @@ final class MetadataBackfillMaintenanceStore: @unchecked Sendable {
             }
             lock.lock()
             if generation == state.cacheGeneration || attempt >= 2 {
-                if generation == state.cacheGeneration { state.cache.insert(id, fetched) }
-                let row = overlay(id).applied(to: fetched)
+                let sanitized = sanitizedBase(fetched)
+                if generation == state.cacheGeneration { state.cache.insert(id, sanitized) }
+                let row = overlay(id).applied(to: sanitized)
                 lock.unlock()
                 return row
             }
@@ -254,13 +257,13 @@ final class MetadataBackfillMaintenanceStore: @unchecked Sendable {
             lock.lock()
         }
         let resolved = bases ?? Array(repeating: .empty, count: ids.count)
-        return zip(ids, resolved).map { overlay($0.0).applied(to: $0.1) }
+        return zip(ids, resolved).map { overlay($0.0).applied(to: sanitizedBase($0.1)) }
     }
 
     /// 从目录里连着歌一起读出的那一行,叠上还没落库的改动(`.catalog` 存法的整库对账用)。
     func overlaid(_ row: LibraryCatalogMaintenanceRow, for id: String) -> LibraryCatalogMaintenanceRow {
         lock.withLock {
-            state.storage == .catalog ? overlay(id).applied(to: row) : legacyRow(id)
+            state.storage == .catalog ? overlay(id).applied(to: sanitizedBase(row)) : legacyRow(id)
         }
     }
 
@@ -321,10 +324,11 @@ final class MetadataBackfillMaintenanceStore: @unchecked Sendable {
             return true
         }
         let reader = state.reader
-        let cleared = state.pendingClear.union(state.inFlightClear).isSuperset(of: flag)
+        let queryFlag = state.sessionResetPending ? flag.subtracting(.session) : flag
+        let cleared = state.pendingClear.union(state.inFlightClear).isSuperset(of: queryFlag)
         lock.unlock()
-        if cleared { return true }
-        return !((try? reader?.hasRows(withAny: flag)) ?? false)
+        if queryFlag.isEmpty || cleared { return true }
+        return !((try? reader?.hasRows(withAny: queryFlag)) ?? false)
     }
 
     /// 带这一位的行数(日志用;`.catalog` 下不含还没落库的改动)。
@@ -336,8 +340,18 @@ final class MetadataBackfillMaintenanceStore: @unchecked Sendable {
             return count
         }
         let reader = state.reader
+        let queryFlag = state.sessionResetPending ? flag.subtracting(.session) : flag
         lock.unlock()
-        return (try? reader?.count(withAny: flag)) ?? 0
+        guard !queryFlag.isEmpty else { return 0 }
+        return (try? reader?.count(withAny: queryFlag)) ?? 0
+    }
+
+    /// 调用时持锁:上次启动遗留的 `session` 位尚未在落库队列清完时,从库里读出的底行先剥掉它们。
+    private func sanitizedBase(_ row: LibraryCatalogMaintenanceRow) -> LibraryCatalogMaintenanceRow {
+        guard state.sessionResetPending, !row.flags.isDisjoint(with: .session) else { return row }
+        var copy = row
+        copy.flags.subtract(.session)
+        return copy
     }
 
     /// 调用时持锁:`.memory` 下的一行(迁移进行中再叠上攒着的改动)。
@@ -447,6 +461,14 @@ final class MetadataBackfillMaintenanceStore: @unchecked Sendable {
         }
     }
 
+    /// 立即在落库队列上排一次落库,不等完成(`stop()` 收尾用)。
+    func flushSoon() {
+        flushQueue.async { [self] in
+            lock.withLock { state.flushScheduled = true }
+            flushOnQueue()
+        }
+    }
+
     /// 只在 `flushQueue` 上调用。
     private func flushOnQueue() {
         let work = lock.withLock { () -> (LibraryCatalog, [String: Delta], Flags)? in
@@ -523,6 +545,41 @@ final class MetadataBackfillMaintenanceStore: @unchecked Sendable {
     }
 
     // MARK: - Catalog
+
+    /// `.catalog`:同步打开只读连接使 `isReady` 立即可用,清理上次 `session` 位与标记落到串行 `flushQueue` 最前面。
+    func attachSynchronously(catalog: LibraryCatalog) throws {
+        let alreadyAttached = lock.withLock { state.storage != .catalog || state.reader != nil }
+        guard !alreadyAttached else { return }
+        let reader = try catalog.makeMaintenanceReader()
+        let shouldFlush = lock.withLock { () -> Bool? in
+            guard state.storage == .catalog, state.reader == nil else { return nil }
+            state.catalog = catalog
+            state.reader = reader
+            state.sessionResetPending = true
+            state.cache.removeAll()
+            state.cacheGeneration &+= 1
+            return (!state.pending.isEmpty || !state.pendingClear.isEmpty) && scheduleFlushLocked()
+        }
+        guard let shouldFlush else { return }
+        flushQueue.async { [self] in
+            do {
+                try catalog.resetSessionMaintenanceFlags()
+                if try catalog.maintenanceValue(Self.migratedMetaKey) == nil {
+                    let rows = try catalog.maintenanceRowCount()
+                    log("📥 Backfill: maintenance state starts in the catalog (rows=\(rows))")
+                    try catalog.setMaintenanceValues([Self.migratedMetaKey: "1"])
+                }
+                lock.withLock {
+                    state.sessionResetPending = false
+                    state.cache.removeAll()
+                    state.cacheGeneration &+= 1
+                }
+            } catch {
+                log("⛔ Backfill: maintenance state session reset failed: \(error.localizedDescription)")
+            }
+            if shouldFlush { flushOnQueue() }
+        }
+    }
 
     /// `.catalog`:接上目录。先清上次启动留下的「本次有效」位,之后读写都走目录。
     func attach(catalog: LibraryCatalog, reader: LibraryCatalogMaintenanceReader) async throws {

@@ -1005,9 +1005,8 @@ private struct MacSTToggleStyle: ToggleStyle {
         }
         .buttonStyle(.plain)
         .accessibilityRepresentation {
-            Toggle(isOn: configuration.$isOn) {
-                configuration.label
-            }
+            let isOn = configuration.$isOn
+            Toggle(isOn: Binding(snapshot: configuration.isOn, set: { isOn.wrappedValue = $0 })) { configuration.label }
         }
     }
 }
@@ -1018,7 +1017,8 @@ private struct MacSTToggle: View {
     @Environment(\.macSettingRowHint) private var rowHint
 
     var body: some View {
-        let toggle = Toggle(isOn: $isOn) {
+        let binding = $isOn
+        let toggle = Toggle(isOn: Binding(snapshot: isOn, set: { binding.wrappedValue = $0 })) {
             Text(verbatim: rowLabel)
         }
         .toggleStyle(MacSTToggleStyle())
@@ -1049,8 +1049,9 @@ private struct MacSTSlider: View {
     }
 
     var body: some View {
+        let binding = $value
         HStack(spacing: 10) {
-            Slider(value: $value, in: range) {
+            Slider(value: Binding(snapshot: value, set: { binding.wrappedValue = $0 }), in: range) {
                 Text(verbatim: rowLabel)
             }
             .labelsHidden()
@@ -1519,7 +1520,9 @@ private struct MacLyricsRomanizationSection: View {
                     hint: String(localized: "lyrics_romanization_auto_generate_footer"),
                     hintLineLimit: 3
                 ) {
-                    MacSTToggle(isOn: $settings.isAutoGenerationEnabled.pmAnimated(.list))
+                    MacSTToggle(isOn: Binding(snapshot: settings.isAutoGenerationEnabled) { enabled in
+                        pmWithAnimation(.list) { settings.isAutoGenerationEnabled = enabled }
+                    })
                 }
                 .settingsAnchor("lyrics.romanizationAutoGenerate")
                 if settings.isAutoGenerationEnabled {
@@ -1592,16 +1595,12 @@ private struct MacLyricsRomanizationSection: View {
     }
 
     private var displayedMethod: Binding<LyricRomanizationMethod> {
-        Binding(
-            get: {
-                LyricRomanizationMethodPolicy.effectiveMethod(
-                    settings.method,
-                    region: intelligence.regionAvailability.context.region,
-                    exposesIntelligentServices: intelligence.shouldExposeRemoteConfiguration
-                )
-            },
-            set: { settings.method = $0 }
+        let current = LyricRomanizationMethodPolicy.effectiveMethod(
+            settings.method,
+            region: intelligence.regionAvailability.context.region,
+            exposesIntelligentServices: intelligence.shouldExposeRemoteConfiguration
         )
+        return Binding(snapshot: current, set: { settings.method = $0 })
     }
 }
 
@@ -4446,7 +4445,7 @@ private struct MacSTArtistNameView: View {
     private func toggleRow(_ title: LocalizedStringResource, divider: Bool = true, isOn: Binding<Bool>) -> some View {
         MacSTRow(String(localized: title), divider: divider) {
             MacSTToggle(isOn: isOn)
-                .accessibilityRepresentation { Toggle(isOn: isOn) { Text(title) } }
+                .accessibilityRepresentation { Toggle(isOn: Binding(snapshot: isOn.wrappedValue, set: { isOn.wrappedValue = $0 })) { Text(title) } }
         }
     }
 
@@ -6092,7 +6091,7 @@ struct MacLyricsColorSettings: View {
     ) -> some View {
         let color = PlayerLyricsColors.binding(selection, fallback: fallback)
         return ColorPicker(LocalizedStringKey(key), selection: Binding(
-            get: { color.wrappedValue },
+            snapshot: color.wrappedValue,
             set: { newValue in
                 color.wrappedValue = newValue
                 colors.modeRawValue = mode.rawValue
@@ -6196,11 +6195,9 @@ private struct MacSTLyricsView: View {
                     MacSTRow(String(localized: "lyrics_translation_mode")) {
                         MacSTPicker(
                             selection: Binding(
-                                get: {
-                                    settings.mode == .intelligentWithSystemFallback
-                                        && !intelligence.shouldExposeRemoteConfiguration
-                                        ? LyricsTranslationMode.system.rawValue : settings.mode.rawValue
-                                },
+                                snapshot: settings.mode == .intelligentWithSystemFallback
+                                    && !intelligence.shouldExposeRemoteConfiguration
+                                    ? LyricsTranslationMode.system.rawValue : settings.mode.rawValue,
                                 set: { settings.mode = LyricsTranslationMode(rawValue: $0) ?? .system }
                             ),
                             options: lyricsTranslationModeOptions
@@ -6221,7 +6218,7 @@ private struct MacSTLyricsView: View {
                     ) {
                         MacSTPicker(
                             selection: Binding(
-                                get: { settings.spokenWordTranslationTiming.rawValue },
+                                snapshot: settings.spokenWordTranslationTiming.rawValue,
                                 set: {
                                     settings.spokenWordTranslationTiming =
                                         SpokenWordTranslationTiming(rawValue: $0) ?? .automatic
@@ -6239,7 +6236,7 @@ private struct MacSTLyricsView: View {
                     MacSTRow(String(localized: "lyrics_translation_target")) {
                         MacSTPicker(
                             selection: Binding(
-                                get: { settings.targetLanguageCode },
+                                snapshot: settings.targetLanguageCode,
                                 set: { settings.targetLanguageCode = $0 }
                             ),
                             options: languageCatalog
@@ -6349,7 +6346,7 @@ private struct MacSTLyricsView: View {
                     MacSTRow(String(localized: "lyrics_font_size")) {
                         MacSTSlider(
                             value: Binding(
-                                get: { lyricsFontScale * 100 },
+                                snapshot: lyricsFontScale * 100,
                                 set: {
                                     lyricsFontScale = $0 / 100
                                     // 和 iPhone 设置一样推上 iCloud;播放页没打开时没有别处替它推。
@@ -6377,7 +6374,7 @@ private struct MacSTLyricsView: View {
                         MacSTRow(String(localized: "lyrics_translation_font_size")) {
                             MacSTSlider(
                                 value: Binding(
-                                    get: { lyricsTranslationFontScale * 100 },
+                                    snapshot: lyricsTranslationFontScale * 100,
                                     set: {
                                         lyricsTranslationFontScale = $0 / 100
                                         CloudKVSSync.shared.markChanged(key: CloudKVSKey.lyricsTranslationFontScale)
@@ -7048,10 +7045,9 @@ private struct MacSTWidgetChecklistRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityRepresentation {
-            Toggle(isOn: $isOn) {
-                Text(verbatim: title)
-            }
-            .accessibilityHint(Text(verbatim: detail))
+            let binding = $isOn
+            Toggle(isOn: Binding(snapshot: isOn, set: { binding.wrappedValue = $0 })) { Text(verbatim: title) }
+                .accessibilityHint(Text(verbatim: detail))
         }
     }
 }

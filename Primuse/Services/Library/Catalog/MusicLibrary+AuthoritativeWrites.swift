@@ -75,26 +75,57 @@ extension MusicLibrary {
     func loadSmallStateForUpgradeMigration() {
         let fm = FileManager.default
         let hasSnapshot = fm.fileExists(atPath: snapshotURL.path)
-        let fingerprint = hasSnapshot ? Self.snapshotFingerprint(at: snapshotURL) : nil
-        var resolved: Snapshot?
-        if hasSnapshot {
-            if let data = try? Data(contentsOf: snapshotURL, options: .mappedIfSafe),
-               let decoded = try? decodeSmallStateSnapshot(from: data) {
-                resolved = decoded
-            } else if let backupData = try? Data(contentsOf: backupSnapshotURL, options: .mappedIfSafe),
-                      let backup = try? decodeSmallStateSnapshot(from: backupData) {
-                resolved = backup
-            }
-        }
-        guard var snapshot = resolved else {
+        if !hasSnapshot {
+            persistenceBlockedByCorruption = false
             loadPlaylistDurabilityLedgerOnMain()
             return
         }
-        if let updated = try? Self.applyingSnapshotDelta(to: snapshot, at: snapshotURL, fingerprint: fingerprint) {
-            snapshot = updated
+        let fingerprint = Self.snapshotFingerprint(at: snapshotURL)
+        guard let data = try? Data(contentsOf: snapshotURL, options: .mappedIfSafe) else {
+            persistenceBlockedByCorruption = true
+            plog("⛔ Library snapshot exists but cannot be read; persistence disabled to protect it")
+            return
+        }
+        let catalogPath = snapshotURL.deletingLastPathComponent()
+            .appendingPathComponent("library-catalog.sqlite").path
+        let authoritativeRevision = LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogPath)
+        var resolved: Snapshot?
+        var canUsePersistenceBase = false
+        if let decoded = try? decodeSmallStateSnapshot(from: data) {
+            resolved = decoded
+            canUsePersistenceBase = true
+            persistenceBlockedByCorruption = false
+        } else {
+            let archiveURL = snapshotURL.deletingLastPathComponent()
+                .appendingPathComponent("library-cache.corrupt-\(Int(Date().timeIntervalSince1970)).json")
+            try? fm.copyItem(at: snapshotURL, to: archiveURL)
+            if let backupData = try? Data(contentsOf: backupSnapshotURL, options: .mappedIfSafe),
+               let backup = try? decodeSmallStateSnapshot(from: backupData) {
+                resolved = backup
+                persistenceBlockedByCorruption = false
+            } else {
+                persistenceBlockedByCorruption = true
+                plog("⛔ Library snapshot is corrupt and no valid backup exists; persistence disabled")
+                return
+            }
+        }
+        guard var snapshot = resolved else { return }
+        var base: SnapshotPersistenceBase?
+        if canUsePersistenceBase, snapshot.separateSongStore == true, let fingerprint {
+            base = SnapshotPersistenceBase(
+                snapshot: snapshot,
+                fingerprint: fingerprint,
+                songStoreRevision: authoritativeRevision
+            )
+        }
+        do {
+            snapshot = try Self.applyingSnapshotDelta(to: snapshot, at: snapshotURL, fingerprint: fingerprint)
+        } catch {
+            persistenceBlockedByCorruption = true
+            plog("⛔ Library snapshot delta is unreadable; keeping the base and delta untouched")
         }
         Self.restorePortableArtworkAssets(snapshot, assetStore: .shared)
-        applySmallStateOnMain(snapshot)
+        applySmallStateOnMain(snapshot, persistenceBase: base)
     }
 
     /// 同步完成权威目录启动(无整库 `[Song]` 分配),并立即进入 `.ready`。
@@ -106,19 +137,11 @@ extension MusicLibrary {
         catalogHost?.ownerBecameReady()
         catalogHost?.revisions.setReadable(true)
         catalogHost?.mirror.updateInputs(catalogInputs())
-        if let catalog = catalogHost?.mirror.caughtUpCatalog {
-            if let spoken = try? catalog.songIDSet(LibrarySongScope(kinds: [.spokenWord, .podcast])),
-               spokenWordSongIDs != spoken {
-                spokenWordSongIDs = spoken
-            }
-            if let ambient = try? catalog.songIDSet(LibrarySongScope(kinds: [.ambient])),
-               ambientSongIDs != ambient {
-                ambientSongIDs = ambient
-            }
-        }
         applyLaunchCountsFromTheCatalog()
+        refreshSourceIDsWithPlayableSongs()
         markReadyBeforeDurableWrites()
         catalogDidChangeWhileTheModelIsOut()
+        PlayHistoryStore.shared.refreshClassification(library: self)
         reconcileDeviceLocalExclusionsWithoutTheModel()
         schedulePendingIdentityFlush()
         reconcilePreparingConfiguration()
@@ -144,7 +167,14 @@ extension MusicLibrary {
         host.ownerBecameReady()
         host.revisions.setReadable(true)
         host.mirror.updateInputs(catalogInputs())
+        catalogCollectionLookups = CatalogCollectionLookups()
+        visibleSongCollectionRevision &+= 1
+        visibleAlbumsRevision &+= 1
+        albumArtworkLookupRevision &+= 1
+        releaseCategoryRevision &+= 1
+        releaseCategoryMembershipRevision &+= 1
         applyLaunchCountsFromTheCatalog()
+        refreshSourceIDsWithPlayableSongs()
         catalogDidChangeWhileTheModelIsOut()
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -188,8 +218,9 @@ extension MusicLibrary {
         return decoded
     }
 
-    private func applySmallStateOnMain(_ snapshot: Snapshot) {
+    private func applySmallStateOnMain(_ snapshot: Snapshot, persistenceBase: SnapshotPersistenceBase? = nil) {
         var temp = makeEmptyStartupStorageForSmallState()
+        temp.persistenceBase = persistenceBase
         temp.applySnapshotSmallState(snapshot)
         copySmallStateFromStorage(temp)
     }
@@ -474,7 +505,6 @@ extension MusicLibrary {
             persistSnapshot()
             return
         }
-        carryPlaylistCleanupVerification(playlistCleanupWasVerified)
         lastReplacedSong = changedSongs.count == 1 ? changedSongs.first : nil
         lastReplacedSongIDs = Set(changedSongs.map(\.id))
         songReplacementToken = UUID()
@@ -482,6 +512,7 @@ extension MusicLibrary {
             requestLibraryIndexMaintenance(maintenance, rebuildDerivedCollections: false)
         }
         persistSongChanges(upserts: changedSongs, withoutTheModel: true)
+        carryPlaylistCleanupVerification(playlistCleanupWasVerified)
     }
 
     // MARK: - Family 8: Source removal via catalog
@@ -563,6 +594,26 @@ extension MusicLibrary {
             }
         }
 
+        for song in removal.referencedSongs {
+            noteDirtyAlbumInferenceTitle(song.albumTitle)
+        }
+        songMutationGeneration &+= 1
+        musicSongsRevision &+= 1
+        visibleCacheGeneration &+= 1
+        visibleLookupGeneration &+= 1
+        visibleSongIndexGeneration &+= 1
+        visibleSongCollectionRevision &+= 1
+        visibleAlbumsRevision &+= 1
+        albumArtistCreditsRevision &+= 1
+        releaseCategoryRevision &+= 1
+        releaseCategoryMembershipRevision &+= 1
+        albumArtworkLookupRevision &+= 1
+        smartPlaylistCatalogMatchRevision &+= 1
+        resetDisabledSourceCaches()
+        catalogCollectionLookups = CatalogCollectionLookups()
+        for sourceID in sourceIDs {
+            sourceSongListStates[sourceID]?.publish(replacedIDs: nil, invalidatesSort: true)
+        }
         enqueueSearchIndexDeletionsOnly(removal.removedSongIDs)
         invalidateSearchCaches()
         reassignPlaylistMembers(
@@ -570,6 +621,9 @@ extension MusicLibrary {
         )
         recordCarriedMarks(of: removal.referencedSongs, origin: .removedSource)
         dropRemovedSongsFromPlaylistsAndHistory(removal.removedSongIDs)
+        cleanPlaylistEntries()
+        cleanPlaybackHistoryEntries()
+        catalogDidChangeWhileTheModelIsOut()
         requestLibraryIndexMaintenance(.immediate, rebuildDerivedCollections: false)
         persistSnapshot(after: 2)
         NotificationCenter.default.post(
@@ -625,6 +679,10 @@ extension MusicLibrary {
                 }
             }
         }
+        host.flushAuthoritativeWritesSync()
+        catalogCollectionLookups = CatalogCollectionLookups()
+        visibleAlbumsRevision &+= 1
+        albumArtistCreditsRevision &+= 1
         markPortableSnapshotDirty()
         persistSnapshot()
         invalidateSearchCaches()
@@ -642,6 +700,250 @@ extension MusicLibrary {
         startupFolderValidationTask?.cancel()
         startupFolderValidationTask = nil
         catalogHost?.mirror.updateFolderParents(value)
+        catalogCollectionLookups = CatalogCollectionLookups()
         return true
+    }
+
+    // MARK: - Catalog classification & counts synchronization
+
+    nonisolated static func songIDSetDigest(_ ids: Set<String>) -> UInt64 {
+        var xorAcc: UInt64 = 0
+        for id in ids {
+            var h: UInt64 = 0xcbf2_9ce4_8422_2325
+            for byte in id.utf8 {
+                h ^= UInt64(byte)
+                h &*= 0x0000_0100_0000_01b3
+            }
+            xorAcc ^= h
+        }
+        return xorAcc &+ (UInt64(ids.count) &<< 32)
+    }
+
+    func applyLaunchCountsFromTheCatalog() {
+        guard let catalog = catalogHost?.mirror.readableCatalog else { return }
+        let isSmall = ((try? catalog.songCount(.everything)) ?? .max) <= LibraryScale.maxMaterializedRows
+        if let spokenWord = try? catalog.songCount(LibrarySongScope(kinds: [.spokenWord])) {
+            if hasSpokenWordContent != (spokenWord > 0) { hasSpokenWordContent = spokenWord > 0 }
+            if spokenWordSongCount != spokenWord { spokenWordSongCount = spokenWord }
+        }
+        if isSmall {
+            if let spokenAll = try? catalog.songIDSet(LibrarySongScope(kinds: [.spokenWord, .podcast])) {
+                if spokenWordSongIDs != spokenAll { spokenWordSongIDs = spokenAll }
+            }
+            if let spokenOnly = try? catalog.songIDSet(LibrarySongScope(kinds: [.spokenWord])) {
+                lastCatalogSpokenDigest = Self.songIDSetDigest(spokenOnly)
+            }
+            if let podcastOnly = try? catalog.songIDSet(LibrarySongScope(kinds: [.podcast])) {
+                lastCatalogPodcastDigest = Self.songIDSetDigest(podcastOnly)
+            }
+            if let ambientIDs = try? catalog.songIDSet(LibrarySongScope(kinds: [.ambient])) {
+                if ambientSongIDs != ambientIDs { ambientSongIDs = ambientIDs }
+            }
+        }
+        if let totals = try? catalog.spokenWordTotals() {
+            if cachedSpokenWordBookCount != totals.books { cachedSpokenWordBookCount = totals.books }
+            if cachedSpokenWordChapterCount != totals.chapters { cachedSpokenWordChapterCount = totals.chapters }
+        }
+        if let shows = try? catalog.podcastShowCount(), cachedLocalPodcastShowCount != shows {
+            cachedLocalPodcastShowCount = shows
+        }
+        if let ambient = try? catalog.songCount(LibrarySongScope(kinds: [.ambient])),
+           hasAmbientContent != (ambient > 0) {
+            hasAmbientContent = ambient > 0
+        }
+        if let musicVideos = try? catalog.musicVideoSongCount() {
+            lastCatalogMusicVideoCount = musicVideos
+            if hasMusicVideoContent != (musicVideos > 0) { hasMusicVideoContent = musicVideos > 0 }
+        }
+        if let lookup = lookupOutsideTheModel, let counts = try? lookup.songCountsBySource() {
+            songCountBySourceID = counts
+        }
+    }
+
+    func reclassifyInTheCatalogWithoutTheModel() {
+        guard catalogAttached, let catalogHost else { return }
+        let snapshot = SpokenWordStore.shared.classificationSnapshot
+        guard snapshot != visibleContentClassification else { return }
+        let previousCollectionOnly = visibleContentClassification.collectionOnlySongIDs
+        visibleContentClassification = snapshot
+        likedPodcastIDsOutsideTheModelMemo = nil
+        if snapshot.collectionOnlySongIDs != previousCollectionOnly {
+            visibleCacheGeneration &+= 1
+            visibleLookupGeneration &+= 1
+            visibleSongIndexGeneration &+= 1
+            visibleSongCollectionRevision &+= 1
+        }
+        musicSongsRevision &+= 1
+        spokenWordClassificationRevision &+= 1
+        catalogFollowRefreshedAt = nil
+        catalogHost.mirror.updateInputs(catalogInputs())
+        if let count = try? catalogHost.mirror.caughtUpCatalog?.songCount(.everything),
+           count <= LibraryScale.maxMaterializedRows {
+            catalogHost.flushAuthoritativeWritesSync()
+            catalogCollectionLookups = CatalogCollectionLookups()
+            catalogDidChangeWhileTheModelIsOut()
+            PlayHistoryStore.shared.refreshClassification(library: self)
+        } else {
+            catalogDidChangeWhileTheModelIsOut()
+        }
+    }
+
+    func catalogDidChangeWhileTheModelIsOut(_ change: LibraryCatalogChange? = nil) {
+        releasedChapterTitles.removeAll(keepingCapacity: true)
+        catalogCollectionLookups = CatalogCollectionLookups()
+        refreshSourceIDsWithPlayableSongs()
+        if let catalog = catalogHost?.mirror.caughtUpCatalog,
+           catalogHost?.pendingWrites.pendingCount == 0,
+           let total = try? catalog.songCount(.everything),
+           total <= LibraryScale.maxMaterializedRows {
+            applySmallCatalogClassificationAndCountsSync(
+                catalog: catalog,
+                structuralChange: change?.changesMembership ?? true
+            )
+            catalogFollowDirty = false
+            catalogFollowRefreshedAt = ContinuousClock.now
+            return
+        }
+        catalogFollowDirty = true
+        guard catalogFollowTask == nil else { return }
+        catalogFollowTask = Task { @MainActor [weak self] in
+            defer { self?.catalogFollowTask = nil }
+            while let self, self.catalogFollowDirty {
+                if let last = self.catalogFollowRefreshedAt {
+                    let next = last + .seconds(2)
+                    let now = ContinuousClock.now
+                    if now < next { try? await Task.sleep(for: next - now) }
+                }
+                guard !Task.isCancelled else { return }
+                self.catalogFollowDirty = false
+                self.catalogFollowRefreshedAt = ContinuousClock.now
+                await self.refreshClassificationAndCountsFromTheCatalog()
+            }
+        }
+    }
+
+    func applySmallCatalogClassificationAndCountsSync(catalog: LibraryCatalog, structuralChange: Bool) {
+        guard let spokenAll = try? catalog.songIDSet(LibrarySongScope(kinds: [.spokenWord, .podcast])),
+              let spokenOnly = try? catalog.songIDSet(LibrarySongScope(kinds: [.spokenWord])),
+              let podcastOnly = try? catalog.songIDSet(LibrarySongScope(kinds: [.podcast])),
+              let ambient = try? catalog.songIDSet(LibrarySongScope(kinds: [.ambient])),
+              let totals = try? catalog.spokenWordTotals(),
+              let shows = try? catalog.podcastShowCount(),
+              let musicVideos = try? catalog.musicVideoSongCount() else { return }
+        let spokenDigest = Self.songIDSetDigest(spokenOnly)
+        let podcastDigest = Self.songIDSetDigest(podcastOnly)
+        let spokenCount = spokenOnly.count
+        let classificationSetsChanged = spokenWordSongIDs != spokenAll || ambientSongIDs != ambient
+
+        if spokenWordSongIDs != spokenAll { spokenWordSongIDs = spokenAll }
+        if lastCatalogSpokenDigest != spokenDigest
+            || spokenWordSongCount != spokenCount
+            || cachedSpokenWordBookCount != totals.books
+            || cachedSpokenWordChapterCount != totals.chapters
+            || hasSpokenWordContent != (spokenCount > 0) {
+            lastCatalogSpokenDigest = spokenDigest
+            if hasSpokenWordContent != (spokenCount > 0) { hasSpokenWordContent = spokenCount > 0 }
+            if spokenWordSongCount != spokenCount { spokenWordSongCount = spokenCount }
+            if cachedSpokenWordBookCount != totals.books { cachedSpokenWordBookCount = totals.books }
+            if cachedSpokenWordChapterCount != totals.chapters { cachedSpokenWordChapterCount = totals.chapters }
+            spokenWordContentRevision &+= 1
+        }
+        if lastCatalogPodcastDigest != podcastDigest || cachedLocalPodcastShowCount != shows {
+            lastCatalogPodcastDigest = podcastDigest
+            if cachedLocalPodcastShowCount != shows { cachedLocalPodcastShowCount = shows }
+            localPodcastContentRevision &+= 1
+        }
+        if ambientSongIDs != ambient || hasAmbientContent != !ambient.isEmpty {
+            if ambientSongIDs != ambient { ambientSongIDs = ambient }
+            if hasAmbientContent != !ambient.isEmpty { hasAmbientContent = !ambient.isEmpty }
+            ambientContentRevision &+= 1
+        }
+        if lastCatalogMusicVideoCount != musicVideos || hasMusicVideoContent != (musicVideos > 0) {
+            lastCatalogMusicVideoCount = musicVideos
+            if hasMusicVideoContent != (musicVideos > 0) { hasMusicVideoContent = musicVideos > 0 }
+            musicVideoContentRevision &+= 1
+        }
+        if let lookup = lookupOutsideTheModel, let counts = try? lookup.songCountsBySource() {
+            songCountBySourceID = counts
+        }
+        refreshSourceIDsWithPlayableSongs()
+        if structuralChange || classificationSetsChanged {
+            PlayHistoryStore.shared.refreshClassification(library: self)
+        }
+    }
+
+    func refreshClassificationAndCountsFromTheCatalog() async {
+        guard let catalogHost, catalogHost.revisions.isReadable else { return }
+        struct FollowedState: Sendable {
+            // crash-pattern: allow song-id-collection-property 后台目录分类刷新临时集合
+            var spokenAll: Set<String>
+            // crash-pattern: allow song-id-collection-property 后台目录环境音刷新临时集合
+            var ambient: Set<String>
+            var spokenDigest: UInt64
+            var podcastDigest: UInt64
+            var spokenCount: Int
+            var ambientCount: Int
+            var musicVideoCount: Int
+            var books: Int
+            var chapters: Int
+            var podcastShows: Int
+        }
+        let state: FollowedState
+        do {
+            state = try await catalogHost.reader.read { catalog in
+                let spokenOnly = try catalog.songIDSet(LibrarySongScope(kinds: [.spokenWord]))
+                let podcastOnly = try catalog.songIDSet(LibrarySongScope(kinds: [.podcast]))
+                let ambient = try catalog.songIDSet(LibrarySongScope(kinds: [.ambient]))
+                let totals = try catalog.spokenWordTotals()
+                return FollowedState(
+                    spokenAll: spokenOnly.union(podcastOnly),
+                    ambient: ambient,
+                    spokenDigest: Self.songIDSetDigest(spokenOnly),
+                    podcastDigest: Self.songIDSetDigest(podcastOnly),
+                    spokenCount: spokenOnly.count,
+                    ambientCount: ambient.count,
+                    musicVideoCount: try catalog.musicVideoSongCount(),
+                    books: totals.books,
+                    chapters: totals.chapters,
+                    podcastShows: try catalog.podcastShowCount()
+                )
+            }
+        } catch {
+            plog("🧠 catalog follow: classification and counts could not be read from the catalog (\(error))")
+            return
+        }
+        let classificationSetsChanged = spokenWordSongIDs != state.spokenAll || ambientSongIDs != state.ambient
+        if spokenWordSongIDs != state.spokenAll { spokenWordSongIDs = state.spokenAll }
+        if lastCatalogSpokenDigest != state.spokenDigest
+            || spokenWordSongCount != state.spokenCount
+            || cachedSpokenWordBookCount != state.books
+            || cachedSpokenWordChapterCount != state.chapters
+            || hasSpokenWordContent != (state.spokenCount > 0) {
+            lastCatalogSpokenDigest = state.spokenDigest
+            if hasSpokenWordContent != (state.spokenCount > 0) { hasSpokenWordContent = state.spokenCount > 0 }
+            if spokenWordSongCount != state.spokenCount { spokenWordSongCount = state.spokenCount }
+            if cachedSpokenWordBookCount != state.books { cachedSpokenWordBookCount = state.books }
+            if cachedSpokenWordChapterCount != state.chapters { cachedSpokenWordChapterCount = state.chapters }
+            spokenWordContentRevision &+= 1
+        }
+        if lastCatalogPodcastDigest != state.podcastDigest || cachedLocalPodcastShowCount != state.podcastShows {
+            lastCatalogPodcastDigest = state.podcastDigest
+            if cachedLocalPodcastShowCount != state.podcastShows { cachedLocalPodcastShowCount = state.podcastShows }
+            localPodcastContentRevision &+= 1
+        }
+        if ambientSongIDs != state.ambient || hasAmbientContent != (state.ambientCount > 0) {
+            if ambientSongIDs != state.ambient { ambientSongIDs = state.ambient }
+            if hasAmbientContent != (state.ambientCount > 0) { hasAmbientContent = state.ambientCount > 0 }
+            ambientContentRevision &+= 1
+        }
+        if lastCatalogMusicVideoCount != state.musicVideoCount || hasMusicVideoContent != (state.musicVideoCount > 0) {
+            lastCatalogMusicVideoCount = state.musicVideoCount
+            if hasMusicVideoContent != (state.musicVideoCount > 0) { hasMusicVideoContent = state.musicVideoCount > 0 }
+            musicVideoContentRevision &+= 1
+        }
+        refreshSourceIDsWithPlayableSongs()
+        if classificationSetsChanged {
+            PlayHistoryStore.shared.refreshClassification(library: self)
+        }
     }
 }

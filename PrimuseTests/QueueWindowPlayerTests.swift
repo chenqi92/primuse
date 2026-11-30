@@ -927,19 +927,19 @@ final class QueueWindowPlayerTests: XCTestCase {
 
         // Plenty left ahead: nothing to do.
         player.currentIndex = 500
-        player.refillQueueFromContinuationIfNeeded()
+        player.refillQueueFromContinuationIfNeeded(); await player.queueContinuationReadTask?.value
         XCTAssertEqual(player.queueCount, 1_000)
 
         player.currentIndex = 850
-        player.refillQueueFromContinuationIfNeeded()
+        player.refillQueueFromContinuationIfNeeded(); await player.queueContinuationReadTask?.value
         XCTAssertEqual(player.queueCount, 1_000 + QueueWindowPolicy.refillBatch)
         XCTAssertEqual(player.queuedSong(at: 1_000)?.id, "s1000")
         XCTAssertEqual(player.queuedSong(at: 1_499)?.id, "s1499")
 
         player.currentIndex = 1_400
-        player.refillQueueFromContinuationIfNeeded()
+        player.refillQueueFromContinuationIfNeeded(); await player.queueContinuationReadTask?.value
         player.currentIndex = 1_900
-        player.refillQueueFromContinuationIfNeeded()
+        player.refillQueueFromContinuationIfNeeded(); await player.queueContinuationReadTask?.value
         XCTAssertEqual(player.queue.map(\.id), request.map(\.id))
         XCTAssertNil(player.queueContinuation, "a fully handed-out request without repeat is done")
     }
@@ -1013,7 +1013,7 @@ final class QueueWindowPlayerTests: XCTestCase {
         player.shufflePosition = 900
         player.currentIndex = player.shuffledIndices[900]
         let heardAndCurrent = Array(player.shuffledIndices[...900])
-        player.refillQueueFromContinuationIfNeeded()
+        player.refillQueueFromContinuationIfNeeded(); await player.queueContinuationReadTask?.value
 
         XCTAssertEqual(player.queueCount, 1_500)
         XCTAssertEqual(Array(player.shuffledIndices[...900]), heardAndCurrent)

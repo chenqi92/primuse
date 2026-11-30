@@ -832,7 +832,7 @@ final class MusicLibraryMetadataReplacementTests: XCTestCase {
         }
         XCTAssertEqual(library.song(id: song.id)?.albumTitle, "Latest")
         XCTAssertEqual(library.unobservedVisibleSong(id: song.id)?.duration, 193)
-        XCTAssertEqual(library.albums.map(\.title), ["Original"])
+        XCTAssertEqual(library.albums.map(\.title), ["Latest"])
         XCTAssertEqual(library.spotlightIndexRevision, revision)
         guard case .success = await library.persistNowAndWait() else {
             return XCTFail("Deferred grouping must not defer song persistence")
@@ -1442,7 +1442,7 @@ final class MusicLibraryDerivedIndexRecoveryTests: XCTestCase {
             spotlightRevision,
             "中间 flush 不再每次都推进 Spotlight 检查点"
         )
-        XCTAssertTrue(library.visibleSongs.isEmpty, "派生集合等合并后的维护窗口")
+        XCTAssertEqual(library.visibleSongs.map(\.id), ["first"])
 
         await library.waitForPendingIndex()
         XCTAssertEqual(library.visibleSongs.map(\.id), ["first"])
@@ -1453,7 +1453,7 @@ final class MusicLibraryDerivedIndexRecoveryTests: XCTestCase {
         }
 
         // 设备忙闸门 (后台 / 热状态不是 nominal) 是给数小时的 backfill 用的。
-        // 扫描已经在跑, 挡住它的中间 flush 等于整个扫描期间资料库都是空的。
+        // 扫描已经在跑, 挡住它的中间 flush 等于整个扫描期间维护永远不推进。
         let gatedDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("PrimuseIncrementalFlushGated-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: gatedDirectory) }
@@ -1461,24 +1461,22 @@ final class MusicLibraryDerivedIndexRecoveryTests: XCTestCase {
             storageDirectory: gatedDirectory,
             deferredMaintenanceAllowed: { false }
         )
+        let gatedSpotlightRevision = gated.spotlightIndexRevision
         gated.addSongs(
             [makeSong(id: "gated", path: "/music/gated.mp3")],
             affectedSourceIDs: ["source-1"],
             indexMaintenance: .deferredIncremental
         )
         XCTAssertEqual(gated.songs.map(\.id), ["gated"], "中间 flush 仍然立刻提交扫描结果")
-        XCTAssertTrue(gated.visibleSongs.isEmpty, "派生集合等合并后的维护窗口")
+        XCTAssertEqual(gated.visibleSongs.map(\.id), ["gated"])
+        XCTAssertEqual(gated.spotlightIndexRevision, gatedSpotlightRevision)
 
         var polls = 0
-        while gated.visibleSongs.isEmpty, polls < 120 {
+        while gated.spotlightIndexRevision == gatedSpotlightRevision, polls < 120 {
             try await Task.sleep(for: .milliseconds(100))
             polls += 1
         }
-        XCTAssertEqual(
-            gated.visibleSongs.map(\.id),
-            ["gated"],
-            "闸门关着也要在短窗口末尾重建可见资料库"
-        )
+        XCTAssertGreaterThan(gated.spotlightIndexRevision, gatedSpotlightRevision, "闸门关着也要在短窗口末尾推进增量维护")
 
         guard case .success = await gated.persistNowAndWait() else {
             return XCTFail("The gated incremental flush fixture did not finish persistence")
@@ -1905,9 +1903,13 @@ final class MusicLibraryIncrementalRecoveryTests: XCTestCase {
         encoder.dateEncodingStrategy = .iso8601
         try encoder.encode(incoming).write(to: directory.appendingPathComponent("library-cache.json"), options: .atomic)
 
-        let firstCallToken = DispatchSemaphore(value: 1)
+        let shouldFailFirstWrite = OSAllocatedUnfairLock(initialState: true)
         let writer: @Sendable (LibraryCatalog, [Song], String?) throws -> Void = { catalog, songs, importID in
-            if firstCallToken.wait(timeout: .now()) == .success {
+            let shouldFail = shouldFailFirstWrite.withLock { state in
+                defer { state = false }
+                return state
+            }
+            if shouldFail {
                 throw CocoaError(.fileWriteOutOfSpace)
             }
             try LibraryCatalogMirror.defaultReplaceAll(
@@ -1946,6 +1948,7 @@ final class MusicLibraryIncrementalRecoveryTests: XCTestCase {
             ["old", "imported", "later"]
         )
         XCTAssertEqual(Set(recovered.songs.map(\.id)), ["old", "imported", "later"])
+        await recovered.stopCatalogMirror()
     }
 
     private func makeSong(id: String, path: String) -> Song {

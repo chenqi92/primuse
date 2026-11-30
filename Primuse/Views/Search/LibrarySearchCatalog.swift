@@ -339,7 +339,7 @@ struct SearchCollectionDetailView: View {
     }
 
     private var locateCurrentButton: some View {
-        LocateCurrentSongButton(contains: { songID in
+        LocateCurrentSongButton(player: player, library: library, contains: { songID in
             songIDs.contains(songID) || folderModel?.index?.nodeID(containingSongID: songID) != nil
         }) { songID, _ in
             if songIDs.contains(songID) {

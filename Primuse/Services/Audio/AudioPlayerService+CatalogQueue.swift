@@ -177,6 +177,35 @@ extension AudioPlayerService {
         return true
     }
 
+    /// 启动期间曲库尚未可用(`!library.isUsable`)时续接下一批:指定了音乐源范围时走 `prepareStartupSongs` 过滤。
+    func prepareColdStartupContinuation(
+        _ request: QueueContinuation,
+        repeatsAll: Bool,
+        library: MusicLibrary
+    ) async -> PreparedQueueRequest<Song>? {
+        guard let sources = request.musicSourceIDs else {
+            return await library.prepareStartupContinuation(request, repeatsAll: repeatsAll)
+        }
+        var remainder = request
+        var items: [Song] = []
+        while items.count < QueueWindowPolicy.refillBatch {
+            let ids = remainder.takeNext(
+                maxCount: QueueWindowPolicy.refillBatch - items.count,
+                repeatsAll: repeatsAll
+            )
+            guard !ids.isEmpty else { break }
+            guard let matched = await library.prepareStartupSongs(
+                ids: ids, sourceIDs: sources, musicOnly: true
+            ) else { return nil }
+            items.append(contentsOf: matched)
+        }
+        return PreparedQueueRequest(
+            items: items,
+            selectedIndex: 0,
+            continuation: remainder.isExhausted ? nil : remainder
+        )
+    }
+
     // MARK: - Session restore lookups
 
     /// 恢复会话、恢复音乐队列时按 id 取能放的歌。目录可读时从目录取;nil 表示调用方照旧读内存模型。

@@ -236,7 +236,8 @@ public enum CueTrackLyricsSidecarPolicy {
             // 截断或清洗后对不上原标题，就认不回来了，改用不依赖标题的写法。
             if !sanitized.isEmpty,
                sanitized.count <= maximumTitleLength,
-               looseKey(sanitized) == looseKey(title) {
+               looseKey(sanitized) == looseKey(title),
+               looseKey("\(number) \(sanitized)") != looseKey(audioBaseName) {
                 return "\(number) \(sanitized).\(fileExtension)"
             }
         }

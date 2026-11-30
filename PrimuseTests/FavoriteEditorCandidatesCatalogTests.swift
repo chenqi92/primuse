@@ -94,7 +94,7 @@ final class FavoriteEditorCandidatesCatalogTests: LibraryReadyCatalogFixture {
         await assertShadowMatches(library, "fixture")
         let pins = try pins(library)
         let expected = expected(library, pins: pins)
-        XCTAssertFalse(FavoriteCatalogCandidates().answers(library), "loaded: the arrays answer as before")
+        XCTAssertTrue(FavoriteCatalogCandidates().answers(library), "single-track: the catalog answers")
 
         let before = try await releaseForReal(library)
         try await assertFromTheCatalog(library, pins: pins, expected, "released")

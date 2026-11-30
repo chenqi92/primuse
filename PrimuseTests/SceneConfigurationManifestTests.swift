@@ -23,6 +23,32 @@ final class SceneConfigurationManifestTests: XCTestCase {
         XCTAssertNil(PrimuseAppDelegate.manifestConfigurationName(for: .windowApplication))
     }
 
+    func testWatchOfflineLyricsPreserveTheLastLineAtDuplicateTimes() {
+        let lines = [
+            WatchOfflineLyric(time: 5, text: "The lamps wake up"),
+            WatchOfflineLyric(time: 10, text: "The last ferry slows"),
+            WatchOfflineLyric(time: 10, text: "A light waits on the pier"),
+            WatchOfflineLyric(time: 20, text: "The tide carries us home"),
+        ]
+        let cases: [(time: TimeInterval, current: String, next: String)] = [
+            (2, "", lines[0].text),
+            (5, lines[0].text, lines[1].text),
+            (10, lines[2].text, lines[3].text),
+            (15, lines[2].text, lines[3].text),
+            (25, lines[3].text, ""),
+            (.nan, lines[3].text, ""),
+        ]
+
+        for sample in cases {
+            let result = WatchOfflineLyric.visibleLines(lines, at: sample.time)
+            XCTAssertEqual(result.current, sample.current, "Time \(sample.time)")
+            XCTAssertEqual(result.next, sample.next, "Time \(sample.time)")
+        }
+        let empty = WatchOfflineLyric.visibleLines([], at: 0)
+        XCTAssertTrue(empty.current.isEmpty)
+        XCTAssertTrue(empty.next.isEmpty)
+    }
+
     func testExternalDisplayNowPlayingRendersInIndependentWindow() async throws {
         try await renderExternalDisplay(mode: .nowPlaying)
     }

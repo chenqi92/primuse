@@ -193,6 +193,17 @@ public enum SourceDirectorySelectionPolicy {
         return result
     }
 
+    /// 两次扫描目录集合在去重、去覆盖且忽略顺序后是否等价。
+    public static func selectionsEqual(
+        _ lhs: [String],
+        _ rhs: [String],
+        for sourceType: MusicSourceType
+    ) -> Bool {
+        let left = Set(normalizedSelections(lhs, for: sourceType).map(canonicalPath))
+        let right = Set(normalizedSelections(rhs, for: sourceType).map(canonicalPath))
+        return left == right
+    }
+
     /// 勾选/取消一条目录。按规范化后的路径比较,所以电视端存的 "/Music"
     /// 和手机端 S3 存的 "Music/" 是同一个目录。
     public static func toggledSelection(_ directories: [String], path: String) -> [String] {

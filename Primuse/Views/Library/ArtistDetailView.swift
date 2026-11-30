@@ -288,7 +288,7 @@ struct ArtistDetailView: View {
 
     private var locateCurrentButton: some View {
         LocateCurrentSongButton(
-            isEditing: selection.isActive,
+            player: player, library: library, isEditing: selection.isActive,
             contains: { id in songs.contains { $0.id == id } }
         ) { songID, _ in
             if topSongs.contains(where: { $0.id == songID }) {
@@ -789,7 +789,7 @@ struct ArtistDetailView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             } else {
-                Text(verbatim: album.year.map(String.init) ?? LibraryCountText.songs(album.songCount))
+                Text(verbatim: ArtistAlbumsGrid.subtitle(for: album))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -1151,7 +1151,7 @@ struct ArtistDetailView: View {
 
             Text(verbatim: showsPlayCount
                 ? LibraryCountText.plays(listeningSnapshot.playCountsByAlbumID[album.id, default: 0])
-                : album.year.map(String.init) ?? LibraryCountText.songs(album.songCount)
+                : ArtistAlbumsGrid.subtitle(for: album)
             )
             .font(.system(size: 10.5))
             .foregroundStyle(PMColor.textFaint)
@@ -1343,7 +1343,7 @@ struct ArtistAlbumsGrid: View {
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 240 : 104), spacing: 10)], spacing: 14) {
             ForEach(albums) { album in
-                NavigationLink(value: album) { AlbumCardView(album: album) }
+                NavigationLink(value: album) { AlbumCardView(album: album, subtitle: Self.subtitle(for: album)) }
                     .buttonStyle(.pmPressable)
                     .mediaZoomSource(.album, id: album.id)
                     .accessibilityIdentifier("artist.album.\(album.id)")

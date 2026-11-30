@@ -1417,6 +1417,9 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
             XCTAssertFalse(player.isLoading)
         }
         player.seek(to: 42, startPlaying: false)
+        XCTAssertEqual(activationCount, 2)
+        XCTAssertEqual(player.currentTime, 42)
+        player.seek(to: 42, startPlaying: true)
         await fulfillment(of: [seekActivation], timeout: 5)
         XCTAssertEqual(player.currentTime, 42)
         XCTAssertEqual(player.currentSong?.id, songs[0].id)
@@ -2646,13 +2649,9 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
         )
         await backfill.deferInspectedArtworkOnlyRows()?.value
         try await waitForBackfillState(
-            songID: "artwork-only", files: ["backfill-artwork-givenup.json"], directory: stateDirectory
+            songID: "artwork-only", files: ["backfill-artwork-givenup.json"], directory: stateDirectory, backfill: backfill
         )
-        let deferred = try JSONDecoder().decode(
-            Set<String>.self,
-            from: Data(contentsOf: stateDirectory.appendingPathComponent("backfill-artwork-givenup.json"))
-        )
-        XCTAssertEqual(deferred, ["artwork-only"])
+        XCTAssertEqual(backfill.maintenance.members(.artworkGivenUp), ["artwork-only"])
         XCTAssertTrue(backfill.needsPlaybackTagRead(songID: "artwork-only", expectedSourceID: "readable"))
     }
 
@@ -2679,10 +2678,9 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
         manuallyReadable = []
         await pending?.value
         try await waitForBackfillState(
-            songID: song.id, files: ["backfill-title-checked.json"], directory: stateDirectory
+            songID: song.id, files: ["backfill-title-checked.json"], directory: stateDirectory, backfill: backfill
         )
-        let data = try Data(contentsOf: stateDirectory.appendingPathComponent("backfill-artwork-givenup.json"))
-        XCTAssertEqual(try JSONDecoder().decode(Set<String>.self, from: data), [])
+        XCTAssertEqual(backfill.maintenance.members(.artworkGivenUp), [])
     }
 
     @MainActor
@@ -2792,18 +2790,11 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
         let finalCoveredRequestCount = await connector.localURLRequestCount(for: coveredPath)
         let finalUncoveredRequestCount = await connector.localURLRequestCount(for: uncoveredPath)
         XCTAssertEqual(finalCoveredRequestCount, 1)
-        XCTAssertEqual(
-            finalUncoveredRequestCount,
-            1,
-            "A confirmed complete-file artwork miss must remain in artworkGivenUpIDs"
-        )
+        XCTAssertEqual(finalUncoveredRequestCount, 1, "A confirmed complete-file artwork miss must remain in artworkGivenUpIDs")
         backfill.stop()
         let stateDirectory = directory.appendingPathComponent("backfill")
-        try await waitForBackfillState(
-            songID: uncoveredSong.id,
-            files: ["backfill-artwork-givenup.json", "backfill-title-checked.json"],
-            directory: stateDirectory
-        )
+        try await waitForBackfillState(songID: uncoveredSong.id,
+            files: ["backfill-artwork-givenup.json", "backfill-title-checked.json"], directory: stateDirectory, backfill: backfill)
         defaults.removeObject(forKey: repairKey)
         let restarted = MetadataBackfillService(
             library: library, sourceManager: manager, backfillableSourceIDs: { [sourceID] },
@@ -2885,11 +2876,9 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
             let initialRequests = await connector.rangeRequestCount(for: path)
             XCTAssertGreaterThan(initialRequests, 0)
             backfill.stop()
-            try await waitForBackfillState(
-                songID: song.id,
+            try await waitForBackfillState(songID: song.id,
                 files: ["backfill-artwork-givenup.json", "backfill-incomplete.json", "backfill-title-checked.json"],
-                directory: stateDirectory
-            )
+                directory: stateDirectory, backfill: backfill)
             let restarted = MetadataBackfillService(
                 library: library, sourceManager: manager, backfillableSourceIDs: { [sourceID] },
                 bareOnlySourceIDs: { bareIDs }, offlineReadableSourceIDs: { [sourceID] },
@@ -2908,7 +2897,17 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
     }
 
     @MainActor
-    private func waitForBackfillState(songID: String, files: [String], directory: URL) async throws {
+    private func waitForBackfillState(songID: String, files: [String], directory: URL, backfill: MetadataBackfillService) async throws {
+        if backfill.maintenance.usesCatalog {
+            let map: [String: MetadataBackfillMaintenanceFlags] = [
+                "backfill-artwork-givenup.json": .artworkGivenUp, "backfill-incomplete.json": .incomplete,
+                "backfill-title-checked.json": .titleChecked,
+            ]
+            await backfill.maintenance.flushNow(); backfill.maintenance.invalidateCache()
+            let expected = files.reduce(into: MetadataBackfillMaintenanceFlags()) { if let f = map[$1] { $0.insert(f) } }
+            let row = backfill.maintenance.row(songID)
+            return XCTAssertTrue(row.flags.isSuperset(of: expected), "Expected \(expected) in \(row.flags)")
+        }
         for _ in 0..<200 {
             let saved = files.allSatisfy { name in
                 guard let data = try? Data(contentsOf: directory.appendingPathComponent(name)),

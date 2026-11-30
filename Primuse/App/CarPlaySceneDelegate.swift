@@ -2334,7 +2334,7 @@ extension CarPlaySceneDelegate {
         let template = CPNowPlayingTemplate.shared
         let topAction = layout.topRightAction
         let quality = player.currentSong.map { CarPlayAudioQualityText(song: $0, transcodePlan: player.activeTranscodePlan) }
-        let title = topAction == .audioInfo ? quality?.summary : nil
+        let title = topAction == .audioInfo ? quality?.topRightTitle(style: layout.topRightAudioInfoStyle) : nil
         // 「即将播放」不写字(#423):标题留空时车机画系统自己的列表图标,和 Apple 播客、图书一样;
         // 写了字就是一颗文字键。其余几种右上角键照旧写字,点了做什么得看得出来。
         template.upNextTitle = title.flatMap { $0.isEmpty ? nil : $0 }
@@ -2397,7 +2397,7 @@ extension CarPlaySceneDelegate {
         let image: UIImage
         if action.isAudioInfo, let song = player.currentSong {
             let quality = CarPlayAudioQualityText(song: song, transcodePlan: player.activeTranscodePlan)
-            image = (action == .audioQuality ? quality.badgeSymbol : nil).map(Self.symbolImage)
+            image = quality.symbol(for: action).map(Self.symbolImage)
                 ?? Self.audioQualityButtonImage(quality.lines(for: action), scale: artworkScale)
         } else if action == .playbackRate {
             // 不用系统的 CPNowPlayingPlaybackRateButton(#423):它照「正在播放」里发布的
@@ -2479,7 +2479,7 @@ extension CarPlaySceneDelegate {
         case .shuffle: toggleShuffle()
         case .repeatMode: cycleRepeat()
         case .like: toggleLiked()
-        case .audioQuality, .audioFormat, .audioBitRate, .audioResolution: showAudioQuality()
+        case .audioQuality, .audioBadge, .audioFormat, .audioBitRate, .audioResolution: showAudioQuality()
         case .queue: pushQueueTemplate()
         case .album: nowPlayingTemplateAlbumArtistButtonTapped(.shared)
         case .artist: showCurrentSongArtists()

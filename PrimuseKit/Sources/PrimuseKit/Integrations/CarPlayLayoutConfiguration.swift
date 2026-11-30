@@ -129,14 +129,26 @@ public enum CarPlayTopRightAction: String, Codable, CaseIterable, Identifiable, 
     }
 }
 
+public enum CarPlayTopRightAudioInfoStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+    case specs, badge, badgeAndSpecs
+    public var id: String { rawValue }
+    public var titleKey: String {
+        switch self {
+        case .specs: "carplay_audio_summary"
+        case .badge: "carplay_audio_badge"
+        case .badgeAndSpecs: "carplay_audio_badge_and_specs"
+        }
+    }
+}
+
 public enum CarPlayNowPlayingAction: String, Codable, CaseIterable, Identifiable, Sendable {
     case shuffle, repeatMode, like, audioQuality, queue, album, playbackRate, skipBackward, skipForward
-    case audioFormat, audioBitRate, audioResolution, songActions, artist
+    case audioBadge, audioFormat, audioBitRate, audioResolution, songActions, artist
     /// 有声内容的减一档、加一档(#423),和中间那颗速度键排成 Apple Books 那样的「− 1.25× +」。
     case slowerPlaybackRate, fasterPlaybackRate
 
     public var isAudioInfo: Bool {
-        [.audioQuality, .audioFormat, .audioBitRate, .audioResolution].contains(self)
+        [.audioQuality, .audioBadge, .audioFormat, .audioBitRate, .audioResolution].contains(self)
     }
 
     /// 调速度的三颗键:当前内容不能变速时一起不出现。
@@ -151,6 +163,7 @@ public enum CarPlayNowPlayingAction: String, Codable, CaseIterable, Identifiable
         case .repeatMode: "repeat"
         case .like: "player_controls_action_like"
         case .audioQuality: "carplay_audio_summary"
+        case .audioBadge: "carplay_audio_badge"
         case .audioFormat: "format_label"
         case .audioBitRate: "songs_column_bitrate"
         case .audioResolution: "carplay_audio_resolution"
@@ -170,6 +183,7 @@ public enum CarPlayNowPlayingAction: String, Codable, CaseIterable, Identifiable
         case .shuffle: "shuffle"
         case .repeatMode: "repeat"
         case .like: "heart"
+        case .audioBadge: "waveform.badge.plus"
         case .audioQuality, .audioFormat, .audioBitRate, .audioResolution: "waveform"
         case .queue: "list.bullet"
         case .album: "square.stack"
@@ -188,8 +202,8 @@ public enum CarPlayNowPlayingAction: String, Codable, CaseIterable, Identifiable
     public static func available(isSpokenWord: Bool) -> [Self] {
         isSpokenWord
             ? [.skipBackward, .slowerPlaybackRate, .playbackRate, .fasterPlaybackRate, .skipForward,
-               .like, .audioQuality, .queue, .audioFormat, .audioBitRate, .audioResolution]
-            : [.shuffle, .repeatMode, .like, .audioQuality, .audioBitRate, .queue, .songActions, .album, .artist, .audioFormat, .audioResolution]
+               .like, .audioQuality, .audioBadge, .queue, .audioFormat, .audioBitRate, .audioResolution]
+            : [.shuffle, .repeatMode, .like, .audioQuality, .audioBitRate, .audioBadge, .queue, .songActions, .album, .artist, .audioFormat, .audioResolution]
     }
 
     public static func defaults(isSpokenWord: Bool) -> [Self] {
@@ -213,6 +227,7 @@ public struct CarPlayLayoutConfiguration: Codable, Equatable, Sendable {
     public var minimalNowPlaying = false
     public var lyricsPosition: CarPlayLyricsPosition = .followPhone
     public var topRightAction: CarPlayTopRightAction = .queue
+    public var topRightAudioInfoStyle: CarPlayTopRightAudioInfoStyle = .specs
     public var customNowPlayingButtons: [CarPlayNowPlayingAction]?
     public var customSpokenWordButtons: [CarPlayNowPlayingAction]?
     public var pinnedPlaylistIDs: [String] = []
@@ -439,7 +454,7 @@ public struct CarPlayLayoutConfiguration: Codable, Equatable, Sendable {
         case browseStyle, sectionOrder, hiddenSections, playsCollectionsDirectly
         case opensNowPlayingOnConnect, opensNowPlayingAfterSelection, minimalNowPlaying
         case customNowPlayingButtons, customSpokenWordButtons
-        case lyricsPosition, topRightAction
+        case lyricsPosition, topRightAction, topRightAudioInfoStyle
         case pinnedPlaylistIDs, pinnedFolders, customBlocks, visualStyle, customTabs, siriPresentation
     }
 
@@ -468,6 +483,7 @@ public struct CarPlayLayoutConfiguration: Codable, Equatable, Sendable {
         minimalNowPlaying = (try? values.decode(Bool.self, forKey: .minimalNowPlaying)) ?? minimalNowPlaying
         lyricsPosition = (try? values.decode(CarPlayLyricsPosition.self, forKey: .lyricsPosition)) ?? lyricsPosition
         topRightAction = (try? values.decode(CarPlayTopRightAction.self, forKey: .topRightAction)) ?? topRightAction
+        topRightAudioInfoStyle = (try? values.decode(CarPlayTopRightAudioInfoStyle.self, forKey: .topRightAudioInfoStyle)) ?? topRightAudioInfoStyle
         if let actions = try? values.decode([String].self, forKey: .customNowPlayingButtons) {
             customNowPlayingButtons = actions.compactMap(CarPlayNowPlayingAction.init(rawValue:))
         }

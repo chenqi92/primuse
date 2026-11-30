@@ -746,6 +746,9 @@ final class MacPlayerFeedbackLayoutTests: XCTestCase {
             defaults.removePersistentDomain(forName: defaultsName)
             try? FileManager.default.removeItem(at: directory)
         }
+        let batchRemoval = SongBatchRemovalService(
+            library: library, sourceManager: manager, sourcesStore: sources, player: player
+        )
         for (name, height, scheme, appearance) in [("regular-dark", 720.0, ColorScheme.dark, PMAppearanceMode.classic),
             ("short-dark", 480.0, .dark, .classic), ("regular-light", 720.0, .light, .classic),
             ("glass-dark", 720.0, .dark, .glass)] {
@@ -756,7 +759,7 @@ final class MacPlayerFeedbackLayoutTests: XCTestCase {
             }
             .environment(player).environment(library).environment(manager).environment(sources)
             .environment(scraper).environment(scraperSettings)
-            .environment(intelligence)
+            .environment(intelligence).environment(batchRemoval)
             .environment(ThemeService()).environment(\.colorScheme, scheme).environment(\.pmAppearance, appearance)
             .defaultAppStorage(defaults)
             let host = NSHostingView(rootView: content)

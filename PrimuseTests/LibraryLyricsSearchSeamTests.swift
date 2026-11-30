@@ -324,20 +324,31 @@ final class LibrarySearchProjectionSnapshotTests: XCTestCase {
             reads.withLock { $0.append(id) }
             return lookup(id)
         }
+        let reader = try XCTUnwrap(library.readableCatalogReader)
+        let shortCaptured = try await LibrarySearchCatalogSnapshot.make(
+            reader: reader, query: "独", matchKinds: [.metadata], wantsAlbums: false, songLimit: 120, sourceTypes: [:]
+        )
         let index = LibrarySearchIndex(storageDirectory: directory.appendingPathComponent("isolated-index"))
         await index.applyChanges(upserts: [songs[120]], deletingIDs: [], generation: 1)
-        _ = library.deleteSong(songs[120])
-        await library.waitForPendingIndex()
-        let old = await index.search(query: "独有曲目", snapshot: recorded, albums: [], metadataRevisionKey: "same")
-        let current = await index.search(query: "独有曲目", snapshot: library.searchSongSnapshot(), albums: [],
-                                         metadataRevisionKey: "same")
-        XCTAssertEqual(try XCTUnwrap(old).output.songResults.map(\.song.id), [songs[120].id])
+        let matched = await index.search(query: "独有曲目", snapshot: recorded, albums: [], metadataRevisionKey: "same")
+        XCTAssertEqual(try XCTUnwrap(matched).output.songResults.map(\.song.id), [songs[120].id])
         XCTAssertEqual(reads.withLock { $0 }, [songs[120].id])
-        XCTAssertTrue(try XCTUnwrap(current).output.songResults.isEmpty)
-        let excluded = await index.search(query: "独", snapshot: captured, albums: [], metadataRevisionKey: "same",
+        let excluded = await index.search(query: "独", snapshot: shortCaptured, albums: [], metadataRevisionKey: "same",
                                           excluding: [songs[120].id], matchKinds: [.metadata])
         XCTAssertTrue(try XCTUnwrap(excluded).output.songResults.isEmpty)
-        guard case .success = await library.persistNowAndWait() else { return XCTFail("Fixture failed to persist") }
+        _ = library.deleteSong(songs[120])
+        await library.waitForPendingIndex()
+        let retainedShort = await index.search(query: "独", snapshot: shortCaptured, albums: [], metadataRevisionKey: "same",
+                                               matchKinds: [.metadata])
+        XCTAssertEqual(try XCTUnwrap(retainedShort).output.songResults.map(\.song.id), [songs[120].id])
+        let current = await index.search(query: "独有曲目", snapshot: library.searchSongSnapshot(), albums: [],
+                                         metadataRevisionKey: "same")
+        XCTAssertTrue(try XCTUnwrap(current).output.songResults.isEmpty)
+        guard case .success = await library.persistNowAndWait() else {
+            await library.stopCatalogMirror()
+            return XCTFail("Fixture failed to persist")
+        }
+        await library.stopCatalogMirror()
     }
 
     func testReorderedOrFilteredSnapshotNeverReusesStaleSongOffsets() async throws {

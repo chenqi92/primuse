@@ -3471,6 +3471,7 @@
 "player_audio_info_mac_hint" = "播放頁歌名上方的格式、位元率與取樣率";
 "now_playing_audio_output_matched" = "輸出 %@ · 與來源一致";
 "now_playing_audio_output_resampled" = "輸出 %@ · 已重新取樣";
+"now_playing_audio_output_device_managed" = "輸出 %@ · 由輸出裝置決定";
 "now_playing_audio_output_plain" = "輸出 %@";
 "now_playing_audio_transcoded" = "伺服器轉碼";
 "now_playing_audio_original_file" = "原始檔案 %@";
@@ -4517,6 +4518,9 @@
 "carplay_top_audioInfo" = "音訊資訊";
 "carplay_top_hidden" = "隱藏";
 "carplay_audio_summary" = "規格摘要";
+"carplay_top_audioInfo_style" = "音訊資訊顯示";
+"carplay_audio_badge" = "音質標示";
+"carplay_audio_badge_and_specs" = "音質與規格";
 "carplay_song_actions" = "歌曲操作";
 "carplay_radio_and_recommendations" = "電台與推薦";
 "carplay_suggest_less" = "減少推薦";
