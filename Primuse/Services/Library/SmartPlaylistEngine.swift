@@ -17,6 +17,8 @@ enum SmartPlaylistEngine {
         let includesAppleMusicLibrary: Bool
         /// 有「最近 N 天」这类相对日期规则时按分钟前进, 否则为 nil。
         let minute: Int?
+        let pendingSequence: UInt64
+        let catalogRevision: Int64
     }
 
     struct CacheEntry {
@@ -51,7 +53,9 @@ enum SmartPlaylistEngine {
             history: ObjectIdentifier(history),
             historyVersion: usesPlayStats ? history.playCountsVersion : nil,
             includesAppleMusicLibrary: includesAppleMusicLibrary,
-            minute: usesRelativeDates ? Int(Date().timeIntervalSince1970 / 60) : nil
+            minute: usesRelativeDates ? Int(Date().timeIntervalSince1970 / 60) : nil,
+            pendingSequence: library.catalogHost?.pendingWrites.lastSequence ?? 0,
+            catalogRevision: library.catalogHost?.revisions.catalogRevision ?? 0
         )
     }
 
@@ -61,6 +65,9 @@ enum SmartPlaylistEngine {
         in library: MusicLibrary,
         history: PlayHistoryStore
     ) -> [Song] {
+        if let host = library.catalogHost, host.pendingWrites.pendingCount > 0 {
+            host.flushAuthoritativeWritesSync()
+        }
         guard let inputs = inputs(for: smart, in: library, history: history) else {
             return computeMatch(smart, in: library, history: history)
         }
@@ -141,6 +148,9 @@ enum SmartPlaylistEngine {
         in library: MusicLibrary,
         history: PlayHistoryStore
     ) -> [Song] {
+        if let host = library.catalogHost, host.pendingWrites.pendingCount > 0 {
+            host.flushAuthoritativeWritesSync()
+        }
         if smart.effectiveKind == .ai {
             let identities = smart.aiConfiguration?.selections.map(\.identity) ?? []
             return resolveAIIdentities(identities, in: library)
@@ -557,6 +567,9 @@ enum SmartPlaylistEngine {
     }
 
     private static func candidateSongs(in library: MusicLibrary) -> [Song] {
+        if let host = library.catalogHost, host.pendingWrites.pendingCount > 0 {
+            host.flushAuthoritativeWritesSync()
+        }
         let bounded = library.catalogScopedSongs(.visible)
         #if os(tvOS)
         return bounded

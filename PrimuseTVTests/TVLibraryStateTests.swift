@@ -1934,7 +1934,7 @@ final class TVLibraryStateTests: XCTestCase {
         try taggedWaveFixture(title: "File Title", album: "File Album")
             .write(to: folder.appendingPathComponent("Tagged.wav"))
         let songID = TVScanPipelinePolicy.songID(sourceID: source.id, path: "/\(folderName)/Tagged.wav")
-        let scanned = await store.runScan(source: source, lister: TVLocalDirectoryLister(), dirs: ["/"])
+        let scanned = await store.runScan(source: source, lister: TVLocalDirectoryLister(), dirs: ["/"], rereadMetadata: true)
         XCTAssertTrue(scanned)
 
         // 相当于电视上匹配信息改了标题和专辑:库里换了值、打了标记、台账里记了一笔。

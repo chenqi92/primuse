@@ -13,6 +13,7 @@ struct PodcastLibraryView: View {
         MacPodcastLibraryView()
     }
     #else
+    @Environment(MusicLibrary.self) private var library
     @State private var navigation = PodcastNavigationModel()
     /// 「在本页里找」: 按节目名、作者、文件夹与标签筛已订阅的节目。
     @State private var findText = ""
@@ -26,15 +27,13 @@ struct PodcastLibraryView: View {
         .libraryPageFind(text: $findText, prompt: "filter_podcasts_placeholder")
         .navigationTitle(navigation.organizer.isSelecting ? Text(verbatim: selectingTitle) : Text("listening_space_podcast"))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { PodcastLibraryToolbar(navigation: navigation) }
+        .toolbar { PodcastLibraryToolbar(navigation: navigation, library: library) }
         // 极简模式根页没有导航栏：大标题「播客」与「+」「⋯」排成页头，下面是有声书 / 播客切换。
         // 多选时换成「完成」、已选几档与批量菜单。
         .minimalPageHeader {
             if navigation.organizer.isSelecting {
                 HStack(spacing: 8) {
-                    Button {
-                        navigation.organizer.endSelecting()
-                    } label: {
+                    Button { navigation.organizer.endSelecting() } label: {
                         Text("done")
                             .font(.body.weight(.semibold))
                             .foregroundStyle(ListeningSpace.podcast.tint)
@@ -63,7 +62,7 @@ struct PodcastLibraryView: View {
                             if collapsesActions {
                                 collapsedMoreMenu
                             } else {
-                                PodcastMoreMenu(navigation: navigation, systemImage: "ellipsis")
+                                PodcastMoreMenu(navigation: navigation, library: library, systemImage: "ellipsis")
                             }
                         }
                     }
@@ -87,7 +86,7 @@ struct PodcastLibraryView: View {
                 PodcastAddMenu(navigation: navigation)
             }
         } trailing: {
-            PodcastMoreMenu(navigation: navigation).items
+            PodcastMoreMenu(navigation: navigation, library: library).items
         }
     }
 
@@ -213,6 +212,7 @@ private struct PodcastNavigationDestinations: ViewModifier {
 #if os(iOS)
 struct PodcastLibraryToolbar: ToolbarContent {
     let navigation: PodcastNavigationModel
+    let library: MusicLibrary
 
     var body: some ToolbarContent {
         // 导航栏按钮默认跟 App 的主题色(可能跟着封面变),这一页的按钮跟播客自己的颜色。
@@ -236,7 +236,7 @@ struct PodcastLibraryToolbar: ToolbarContent {
                     .tint(ListeningSpace.podcast.tint)
             }
             ToolbarItem(placement: .topBarTrailing) {
-                PodcastMoreMenu(navigation: navigation)
+                PodcastMoreMenu(navigation: navigation, library: library)
                     .tint(ListeningSpace.podcast.tint)
             }
         }
@@ -252,9 +252,7 @@ struct PodcastAddMenu: View {
 
     var body: some View {
         Menu {
-            Button {
-                navigation.showsDiscover = true
-            } label: {
+            Button { navigation.showsDiscover = true } label: {
                 Label("podcast_discover", systemImage: "magnifyingglass")
             }
             if availability.allowsCustomFeeds {
@@ -304,14 +302,13 @@ extension PodcastNavigationModel {
 /// 「…」:刷新、选择、导出、调整区块、设置。工具栏与极简页头共用。
 struct PodcastMoreMenu: View {
     let navigation: PodcastNavigationModel
+    let library: MusicLibrary
     var systemImage = "ellipsis.circle"
 
     private var store: PodcastStore { PodcastStore.shared }
 
     var body: some View {
-        Menu {
-            items
-        } label: {
+        Menu { items } label: {
             Label("more", systemImage: systemImage)
         }
         .accessibilityIdentifier("podcast.more")
@@ -319,17 +316,13 @@ struct PodcastMoreMenu: View {
 
     @ViewBuilder
     var items: some View {
-        Button {
-            Task { await store.refreshAll() }
-        } label: {
+        Button { Task { await store.refreshAll() } } label: {
             Label("podcast_refresh_all", systemImage: "arrow.clockwise")
         }
         .disabled(store.shows.isEmpty || store.isRefreshingAll)
         if !store.shows.isEmpty {
             // 选几档一起归进文件夹、贴标签或退订。
-            Button {
-                navigation.organizer.beginSelecting()
-            } label: {
+            Button { navigation.organizer.beginSelecting() } label: {
                 Label("batch_select", systemImage: "checkmark.circle")
             }
             .accessibilityIdentifier("podcast.select")
@@ -338,7 +331,7 @@ struct PodcastMoreMenu: View {
             }
         }
         Divider()
-        PodcastSectionsEditorButton(navigation: navigation)
+        PodcastSectionsEditorButton(navigation: navigation, library: library)
         Button {
             navigation.showsSettings = true
         } label: {
@@ -460,7 +453,7 @@ extension PodcastLibrarySection {
 /// 「…」菜单里的「调整区块」。资料库为空时页面是发现，没有区块可排。
 struct PodcastSectionsEditorButton: View {
     let navigation: PodcastNavigationModel
-    @Environment(MusicLibrary.self) private var library
+    let library: MusicLibrary
 
     var body: some View {
         if !PodcastStore.shared.shows.isEmpty || LibraryHubCatalogCountsModel.hasLocalPodcastEpisodes(in: library) {

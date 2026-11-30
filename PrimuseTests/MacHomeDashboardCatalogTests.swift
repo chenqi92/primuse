@@ -172,6 +172,15 @@ final class MacHomeDashboardCatalogTests: LibraryReleasedTwinTestCase {
         let (library, _) = try makeLaunchedTwin("mac-sidebar", songs: Self.fixture(prefix: "mac-sidebar"))
         await assertShadowMatches(library, "fixture")
         let sources = [Self.sourceA, Self.sourceB]
+        let coldAll = MacSidebarCounts.current(
+            library: library, artistMode: .allArtists, hidesSingleOnlyAlbumArtists: false, sourceIDs: sources
+        )
+        XCTAssertNil(coldAll.music, "counts start nil before catalog read lands, never 0")
+        for _ in 0..<250 where MacSidebarCounts.current(
+            library: library, artistMode: .allArtists, hidesSingleOnlyAlbumArtists: false, sourceIDs: sources
+        ).music == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         let loaded = MacSidebarCounts.current(
             library: library, artistMode: .allArtists, hidesSingleOnlyAlbumArtists: false, sourceIDs: sources
         )
@@ -184,17 +193,8 @@ final class MacHomeDashboardCatalogTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(loaded.bySource[Self.sourceA], library.visibleSongCount(forSourceID: Self.sourceA))
         XCTAssertEqual(loaded.bySource[Self.sourceB], library.visibleSongCount(forSourceID: Self.sourceB))
         XCTAssertGreaterThan(loaded.ambient ?? 0, 0)
-        let loadedAlbumArtists = MacSidebarCounts.current(
-            library: library, artistMode: .albumArtists, hidesSingleOnlyAlbumArtists: false, sourceIDs: sources
-        )
-        XCTAssertEqual(loadedAlbumArtists.artists, library.browsableArtists(.albumArtists).count)
 
         let before = try await releaseForReal(library)
-        for _ in 0..<250 where MacSidebarCounts.current(
-            library: library, artistMode: .allArtists, hidesSingleOnlyAlbumArtists: false, sourceIDs: sources
-        ).music == nil {
-            try await Task.sleep(for: .milliseconds(20))
-        }
         let released = MacSidebarCounts.current(
             library: library, artistMode: .allArtists, hidesSingleOnlyAlbumArtists: false, sourceIDs: sources
         )
@@ -203,15 +203,30 @@ final class MacHomeDashboardCatalogTests: LibraryReleasedTwinTestCase {
         let albumArtists = MacSidebarCounts.current(
             library: library, artistMode: .albumArtists, hidesSingleOnlyAlbumArtists: false, sourceIDs: sources
         )
-        XCTAssertNil(albumArtists.artists, "album artists: unknown while released, not 0")
+        XCTAssertNil(albumArtists.artists, "album artists: unknown while counting, not 0")
         XCTAssertEqual(albumArtists.music, loaded.music)
+        XCTAssertNil(albumArtists.filling(from: loaded).artists, "a count of the other list is not reused")
+        for _ in 0..<250 where MacSidebarCounts.current(
+            library: library, artistMode: .albumArtists, hidesSingleOnlyAlbumArtists: false, sourceIDs: sources
+        ).artists == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let loadedAlbumArtists = MacSidebarCounts.current(
+            library: library, artistMode: .albumArtists, hidesSingleOnlyAlbumArtists: false, sourceIDs: sources
+        )
+        XCTAssertEqual(loadedAlbumArtists.artists, library.browsableArtists(.albumArtists).count)
         XCTAssertEqual(albumArtists.filling(from: loadedAlbumArtists).artists, loadedAlbumArtists.artists,
                        "the last count of the same list stays")
-        XCTAssertNil(albumArtists.filling(from: loaded).artists, "a count of the other list is not reused")
+
         let filtered = MacSidebarCounts.current(
             library: library, artistMode: .albumArtists, hidesSingleOnlyAlbumArtists: true, sourceIDs: sources
         )
         XCTAssertNil(filtered.filling(from: loadedAlbumArtists).artists, "another filter is another list")
+        for _ in 0..<250 where MacSidebarCounts.current(
+            library: library, artistMode: .albumArtists, hidesSingleOnlyAlbumArtists: true, sourceIDs: sources
+        ).artists == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         assertNoLoadAndNoArrayRead(library, since: before, "sidebar counts while released")
 
         let unknown = MacSidebarCounts(artistListKey: loaded.artistListKey)

@@ -11038,7 +11038,7 @@ extension SourceManager {
         let pinnedPaths = await AudioCacheManager.shared.pinnedRelativePaths()
         let candidates = await catalogOfflineCompactionSweepCandidates(
             pinnedPaths: pinnedPaths, preference: preference
-        ) ?? []
+        ) ?? Self.offlineCompactionSweepCandidates(songs: songsProvider(), pinnedPaths: pinnedPaths, preference: preference)
         guard !Task.isCancelled else { return }
         offlineCompactionSweepProgress?.total = candidates.count
         plog("🗜 Offline compaction sweep: \(candidates.count) pinned originals to convert")

@@ -149,6 +149,11 @@ final class LibraryCatalogHost {
         let plan = CatalogAuthoritativeBootstrapPlan.openAndClassify(directory: directory, log: log)
         switch plan {
         case .authoritativeReady(let catalog, let checkRetiredCleanup):
+            if ownerReadyAtInit, link.owner != nil {
+                mirror.primeInteractionFlags(
+                    workAllowed: link.workAllowed(), applyAllowed: link.incrementalApplyAllowed()
+                )
+            }
             mirror.configureAuthoritativeReady(catalog: catalog, ownerReady: ownerReadyAtInit, pendingWrites: pendingWrites)
             if ownerReadyAtInit { revisions.setReadable(true) }
             self.migrationTracker = CatalogUpgradeMigrationTracker(initialState: .ready)
@@ -220,10 +225,13 @@ final class LibraryCatalogHost {
 
     func flushAuthoritativeWritesSync() {
         mirror.flushAuthoritativeWritesSync(pendingWrites: pendingWrites)
+        relay.drain()
     }
 
     func waitUntilAuthoritativeWritesCommitted(throughSequence: UInt64? = nil) async -> Bool {
-        await mirror.waitUntilAuthoritativeWritesCommitted(throughSequence: throughSequence, pendingWrites: pendingWrites)
+        let ok = await mirror.waitUntilAuthoritativeWritesCommitted(throughSequence: throughSequence, pendingWrites: pendingWrites)
+        relay.drain()
+        return ok
     }
 
     func replaceAllAuthoritativeSongsSync(
@@ -234,6 +242,7 @@ final class LibraryCatalogHost {
         try mirror.replaceAllAuthoritativeSongsSync(
             songs, snapshotImportID: snapshotImportID, pendingWrites: pendingWrites, writer: writer
         )
+        relay.drain()
     }
 
     func replaceAllAuthoritativeSongsAndWait(
@@ -241,13 +250,17 @@ final class LibraryCatalogHost {
         snapshotImportID: String? = nil,
         writer: (@Sendable (LibraryCatalog, [Song], String?) throws -> Void)? = nil
     ) async -> Bool {
-        await mirror.replaceAllAuthoritativeSongsAndWait(
+        let ok = await mirror.replaceAllAuthoritativeSongsAndWait(
             songs, snapshotImportID: snapshotImportID, pendingWrites: pendingWrites, writer: writer
         )
+        relay.drain()
+        return ok
     }
 
     func removeSongsInSources(_ sourceIDs: Set<String>, referencingIDs: Set<String>) async throws -> LibraryCatalogSourceRemovalResult {
-        try await mirror.removeSongsInSources(sourceIDs, referencingIDs: referencingIDs, pendingWrites: pendingWrites)
+        let result = try await mirror.removeSongsInSources(sourceIDs, referencingIDs: referencingIDs, pendingWrites: pendingWrites)
+        relay.drain()
+        return result
     }
 
     /// 专辑的发行类别能从目录答:目录可读、发行类别已经算齐(从 v3 升上来、后台还没补完时为 false,这时专辑页的
@@ -282,6 +295,9 @@ final class LibraryCatalogHost {
     /// 持有方已发布正式输入。
     func ownerBecameReady() {
         relay.ownerBecameReady()
+        mirror.primeInteractionFlags(
+            workAllowed: link.workAllowed(), applyAllowed: link.incrementalApplyAllowed()
+        )
         mirror.ownerBecameReady()
         if mirror.isAuthoritativeReady {
             revisions.setReadable(true)
@@ -565,20 +581,27 @@ extension LibraryCatalogMirror {
             return true
         }
         guard allowed else { return }
-        if DispatchQueue.getSpecific(key: Self.workQueueKey) == true {
-            try performReplaceAllAuthoritativeSongsOnWorkQueue(
-                songs, snapshotImportID: snapshotImportID, pendingWrites: pendingWrites,
-                replacedThrough: replacedThrough, writer: writer
-            )
-        } else {
-            try workQueue.sync {
-                try self.performReplaceAllAuthoritativeSongsOnWorkQueue(
+        let wasFlushing = isFlushingSync.isSet
+        do {
+            isFlushingSync.set(true)
+            defer { isFlushingSync.set(wasFlushing) }
+            if DispatchQueue.getSpecific(key: Self.workQueueKey) == true {
+                try performReplaceAllAuthoritativeSongsOnWorkQueue(
                     songs, snapshotImportID: snapshotImportID, pendingWrites: pendingWrites,
                     replacedThrough: replacedThrough, writer: writer
                 )
+            } else {
+                try workQueue.sync {
+                    try self.performReplaceAllAuthoritativeSongsOnWorkQueue(
+                        songs, snapshotImportID: snapshotImportID, pendingWrites: pendingWrites,
+                        replacedThrough: replacedThrough, writer: writer
+                    )
+                }
             }
         }
-        scheduleAuthoritativeDrain(pendingWrites: pendingWrites)
+        if !wasFlushing {
+            scheduleAuthoritativeDrain(pendingWrites: pendingWrites)
+        }
     }
 
     func replaceAllAuthoritativeSongsAndWait(
@@ -588,11 +611,12 @@ extension LibraryCatalogMirror {
         writer: (@Sendable (LibraryCatalog, [Song], String?) throws -> Void)? = nil
     ) async -> Bool {
         let replacedThrough = pendingWrites.lastSequence
-        let canSchedule = lock.withLock { () -> Bool in
-            guard !state.stopped, !state.poisoned else { return false }
+        let (canSchedule, ownsDrainToken) = lock.withLock { () -> (Bool, Bool) in
+            guard !state.stopped, !state.poisoned else { return (false, false) }
             state.idle = false
-            state.directDrainScheduled = true
-            return true
+            let owns = !state.directDrainScheduled
+            if owns { state.directDrainScheduled = true }
+            return (true, owns)
         }
         guard canSchedule else { return false }
         return await withCheckedContinuation { continuation in
@@ -609,7 +633,9 @@ extension LibraryCatalogMirror {
                     succeeded = false
                 }
                 continuation.resume(returning: succeeded)
-                drainAuthoritativeWorkOnWorkQueue(pendingWrites: pendingWrites, skipIdleMaintenance: false)
+                drainAuthoritativeWorkOnWorkQueue(
+                    pendingWrites: pendingWrites, skipIdleMaintenance: false, fromScheduledAsyncDrain: ownsDrainToken
+                )
             }
         }
     }

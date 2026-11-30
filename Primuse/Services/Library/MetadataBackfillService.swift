@@ -365,6 +365,7 @@ final class MetadataBackfillService {
     @ObservationIgnored private var maintenanceConnectTask: Task<Void, Never>?
     @ObservationIgnored private var maintenanceCatalogListener: UUID?
     @ObservationIgnored private var startRequestedBeforeMaintenanceReady = false
+    @ObservationIgnored private var startRequestedBeforeCatalogAnswers = false
 
     /// Whether the cellular opt-in alert is currently visible. This is kept
     /// separate from `isWaitingForWiFi`: dismissing the alert must not make a
@@ -568,6 +569,7 @@ final class MetadataBackfillService {
     @ObservationIgnored private var statePersistenceTask: Task<Void, Never>?
     @ObservationIgnored private var statePersistenceTaskID: UInt64 = 0
     @ObservationIgnored private var statePersistenceDeadline: ContinuousClock.Instant?
+    @ObservationIgnored private var statePersistenceImmediateRequested = false
     /// Bumped on every `start()` / `stop()`. The worker captures its own
     /// generation and uses it to decide whether the cleanup at end-of-Task
     /// should clear shared state — without this, a cancelled-but-still-
@@ -703,12 +705,12 @@ final class MetadataBackfillService {
         // 它们会在空库上把各自的 done-key 永久标记为完成。改由就绪回调驱动:
         // 同步启动路径下库在 init 返回前已就绪, 回调立即执行, 顺序保持不变。
         // 账在目录里时还要等接上目录:没接上之前看到的是空账。
+        observeMaintenanceCatalog(isInitialSetup: true)
         library.onUsable { [weak self] in
             self?.whenMaintenanceStateReady { [weak self] in
                 self?.runOneTimeRepairsAfterLibraryReady()
             }
         }
-        observeMaintenanceCatalog()
 
         // A re-scan that found a path with new bytes wipes the failed
         // mark so backfill re-attempts the song with the fresh file. The
@@ -1969,8 +1971,10 @@ extension MetadataBackfillService {
         // 等发布后重试; 下面 `worker == nil` 的幂等守卫让重复注册无害。模型不在内存里而目录答得了时不等(S7f)。
         guard libraryAnswersForBackfill else {
             if !library.isUsable { library.onUsable { [weak self] in self?.start() } }
+            else { startRequestedBeforeCatalogAnswers = true }
             return
         }
+        startRequestedBeforeCatalogAnswers = false
         // 账在目录里、还没接上:这时看到的是空账,会把读过的歌全当成没读。接上后再开工。
         guard maintenance.isReady else {
             if !startRequestedBeforeMaintenanceReady {
@@ -2112,8 +2116,10 @@ extension MetadataBackfillService {
                 self.readingProgress.removeAll()
                 self.pendingCount = 0
                 self.cueTrackRanges.removeAll()
-                if self.statePersistenceTask != nil {
+                if self.statePersistenceTask != nil || self.maintenanceConnectTask != nil {
                     self.scheduleStatePersistence(immediate: true)
+                } else if self.maintenance.usesCatalog {
+                    self.maintenance.flushSoon()
                 }
                 self.updateWaitingForWiFiState(presentPrompt: true)
                 self.endBackgroundTaskIfHeld()
@@ -2227,8 +2233,10 @@ extension MetadataBackfillService {
         pendingCount = 0
         cueTrackRanges.removeAll()
         updateWaitingForWiFiState(presentPrompt: false)
-        if statePersistenceTask != nil {
+        if statePersistenceTask != nil || maintenanceConnectTask != nil {
             scheduleStatePersistence(immediate: true)
+        } else if maintenance.usesCatalog {
+            maintenance.flushSoon()
         }
         endBackgroundTaskIfHeld()
         if executionMode == .foregroundAfterSourceScan {
@@ -5025,7 +5033,7 @@ extension MetadataBackfillService {
                 let allowedSourceIDs = MetadataBackfillNetworkPolicy.allowedSourceIDs(
                     networkIsBlocked: shouldBlockForCellular(), offlineReadableSourceIDs: networkGateExemptSourceIDs()
                 )
-                return (libraryAnswersForBackfill, executionLimits, allowedSourceIDs)
+                return (libraryAnswersForBackfill && maintenance.isReady, executionLimits, allowedSourceIDs)
             }
             guard canAnswer else {
                 await MainActor.run { [weak self] in self?.library.onReady { [weak self] in self?.start() } }
@@ -8298,48 +8306,49 @@ extension MetadataBackfillService {
 
     /// 跟着曲库目录的可读状态:第一次可读时把账接上目录(`.catalog`),或把旧 JSON 迁进去(`.memory`)。
     /// 目录被整份重建(导入、对账)时行缓存作废。
-    private func observeMaintenanceCatalog() {
+    private func observeMaintenanceCatalog(isInitialSetup: Bool = false) {
         guard let host = library.catalogHost else { return }
         maintenanceCatalogListener = host.revisions.addListener { [weak self] change in
             guard let self else { return false }
             if change.invalidatesEverything { self.maintenance.invalidateCache() }
             self.connectMaintenanceCatalogIfNeeded()
+            if self.startRequestedBeforeCatalogAnswers, self.libraryAnswersForBackfill {
+                self.startRequestedBeforeCatalogAnswers = false
+                self.start()
+            }
             return true
         }
-        connectMaintenanceCatalogIfNeeded()
+        connectMaintenanceCatalogIfNeeded(isInitialSetup: isInitialSetup)
     }
 
-    private func connectMaintenanceCatalogIfNeeded() {
+    private func connectMaintenanceCatalogIfNeeded(isInitialSetup: Bool = false) {
         guard maintenanceConnectTask == nil, !maintenance.isMigrating,
               let catalog = library.catalogHost?.mirror.readableCatalog?.live else { return }
         let store = maintenance
         switch store.storage {
         case .catalog:
             guard !store.isReady else { return }
-            maintenanceConnectTask = Task { @MainActor [weak self] in
-                do {
-                    let reader = try catalog.makeMaintenanceReader()
-                    try await store.attach(catalog: catalog, reader: reader)
-                } catch {
-                    plog("⛔ Backfill: maintenance state could not attach to the catalog: \(error.localizedDescription)")
-                }
-                guard let self else { return }
-                self.maintenanceConnectTask = nil
-                if store.isReady { self.maintenanceStateBecameReady() }
-            }
+            do { try store.attachSynchronously(catalog: catalog) }
+            catch { plog("⛔ Backfill: maintenance state could not attach to the catalog: \(error.localizedDescription)") }
+            if !isInitialSetup, store.isReady { maintenanceStateBecameReady() }
         case .memory:
             maintenanceConnectTask = Task { @MainActor [weak self] in
                 // 从内存里那一份迁(它是准的;迁移期间的改动另记、迁完补写)。
+                var migrationFailed = false
                 do {
                     let reader = try catalog.makeMaintenanceReader()
                     try await store.migrate(to: catalog, reader: reader)
                 } catch {
+                    migrationFailed = true
                     plog("⛔ Backfill: maintenance state migration failed; keeping the JSON files: \(error.localizedDescription)")
-                    self?.scheduleStatePersistence()
                 }
                 guard let self else { return }
-                self.maintenanceConnectTask = nil
-                guard store.usesCatalog else { return }
+                let writeImmediately = self.statePersistenceImmediateRequested
+                guard !migrationFailed, store.usesCatalog else {
+                    self.maintenanceConnectTask = nil
+                    self.scheduleStatePersistence(immediate: writeImmediately)
+                    return
+                }
                 // 正在写的那一趟 JSON 写完再删,删完之后不会再有人写这些文件(`.catalog` 下只写小文件)。
                 let pendingWrite = self.statePersistenceTask
                 pendingWrite?.cancel()
@@ -8349,7 +8358,9 @@ extension MetadataBackfillService {
                 await Task.detached(priority: .utility) {
                     for url in urls { try? FileManager.default.removeItem(at: url) }
                 }.value
-                self.scheduleStatePersistence()
+                let writeNow = writeImmediately || self.statePersistenceImmediateRequested
+                self.maintenanceConnectTask = nil
+                self.scheduleStatePersistence(immediate: writeNow)
                 // 迁移前后账是同一份,补读照常,不用重新对账。
                 self.maintenanceStateBecameReady(requeue: false)
             }
@@ -8383,29 +8394,12 @@ extension MetadataBackfillService {
         }
     }
 
-    private func saveArtworkGivenUp() {
-        scheduleStatePersistence()
-    }
-
-    private func saveTitleChecked() {
-        saveInspectionState()
-    }
-
-    private func saveInspectionState() {
-        scheduleStatePersistence()
-    }
-
-    private func saveDeferredRetries() {
-        scheduleStatePersistence()
-    }
-
-    private func saveDiagnostics() {
-        scheduleStatePersistence()
-    }
-
-    private func saveRetryCounts() {
-        scheduleStatePersistence()
-    }
+    private func saveArtworkGivenUp() { scheduleStatePersistence() }
+    private func saveTitleChecked() { saveInspectionState() }
+    private func saveInspectionState() { scheduleStatePersistence() }
+    private func saveDeferredRetries() { scheduleStatePersistence() }
+    private func saveDiagnostics() { scheduleStatePersistence() }
+    private func saveRetryCounts() { scheduleStatePersistence() }
 
     private func clearDeferredRetries(in songs: [Song]) {
         // 补读每次发布几千首, 而等着重试的通常一首都没有: 别为空集合把整批 ID 拷一遍。
@@ -8432,13 +8426,8 @@ extension MetadataBackfillService {
         saveInspectionState()
     }
 
-    private func markMetadataInspected(songID: String) {
-        markMetadataInspected(songIDs: [songID])
-    }
-
-    private func markArtistInspected(songID: String) {
-        markArtistsInspected(songIDs: [songID])
-    }
+    private func markMetadataInspected(songID: String) { markMetadataInspected(songIDs: [songID]) }
+    private func markArtistInspected(songID: String) { markArtistsInspected(songIDs: [songID]) }
 
     private func markArtistsInspected(songIDs: Set<String>) {
         guard !songIDs.isEmpty else { return }
@@ -8458,9 +8447,7 @@ extension MetadataBackfillService {
         }
     }
 
-    private func saveFailed() {
-        scheduleStatePersistence()
-    }
+    private func saveFailed() { scheduleStatePersistence() }
 
     private func scheduleStatePersistence(immediate: Bool = false) {
         // A busy backfill can touch several bookkeeping sets for every song.
@@ -8468,6 +8455,7 @@ extension MetadataBackfillService {
         // MainActor task per result. The sets are copied only after the stream
         // of changes becomes quiet, preserving their copy-on-write fast path.
         let clock = ContinuousClock()
+        if immediate { statePersistenceImmediateRequested = true }
         statePersistenceDeadline = immediate
             ? clock.now
             : clock.now.advanced(by: Self.statePersistenceDebounce)
@@ -8495,15 +8483,21 @@ extension MetadataBackfillService {
                    movedDeadline > clock.now {
                     continue
                 }
+                if self.maintenanceConnectTask != nil {
+                    self.statePersistenceTask = nil
+                    return
+                }
 
                 // Snapshot only after the debounce. Capturing every growing set on
                 // every song kept old copy-on-write buffers alive and forced the
                 // next mutation to copy them, which amplified CPU, memory, and disk
                 // work during large WebDAV scans.
                 self.statePersistenceDeadline = nil
-                // 账还在内存里(`.memory`)时照旧整套写 JSON;迁进目录后账由目录自己落库,
-                // 这里只写按源的重试次数与同伴封面分组这两份小文件。
-                let legacy = self.maintenance.legacySnapshot()
+                self.statePersistenceImmediateRequested = false
+                // 账还在内存里(`.memory`)时照旧整套写 JSON;迁进目录后先等待写落进 `songMaintenance`,
+                // 再写按源的重试次数与同伴封面分组这两份小文件,保证收尾落盘完成时目录里的账也已落定。
+                let store = self.maintenance
+                let legacy = store.legacySnapshot()
                 let sourceRetryCounts = self.sourceTransientFailureCounts
                 let peerSeedState = PeerSeedState(
                     coverGroups: self.peerCoverGroups,
@@ -8539,6 +8533,8 @@ extension MetadataBackfillService {
                         Self.writeIDSet(legacy.ids(.deferredRetry), to: deferredRetryURL)
                         Self.writeDiagnostics(legacy.diagnostics, to: diagnosticsURL)
                         Self.writeRetryCounts(legacy.retryCounts, to: retryCountsURL)
+                    } else if store.usesCatalog {
+                        await store.flushNow()
                     }
                     Self.writeRetryCounts(sourceRetryCounts, to: sourceRetryCountsURL)
                     if let data = try? JSONEncoder().encode(peerSeedState) {
@@ -9011,7 +9007,7 @@ extension MetadataBackfillService {
     #endif
 
     fileprivate func applyCachedRemainingCountsIfCurrent(now: Date = Date()) -> Bool {
-        guard libraryAnswersForBackfill else { return false }
+        guard libraryAnswersForBackfill, maintenance.isReady else { return false }
         let state = RemainingCountsState(
             input: makeRemainingCountsInput(),
             songGeneration: libraryRowsGeneration,

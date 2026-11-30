@@ -56,7 +56,7 @@ struct AlbumDetailView: View {
 
     private var locateCurrentButton: some View {
         LocateCurrentSongButton(
-            isEditing: selection.isActive,
+            player: player, library: library, isEditing: selection.isActive,
             contains: { id in albumSongs.contains { $0.id == id } }
         ) { songID, _ in songLocation.locate(songID) }
     }

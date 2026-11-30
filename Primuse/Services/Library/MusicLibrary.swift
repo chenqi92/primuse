@@ -3333,7 +3333,7 @@ final class LibraryArtworkLookupToken {
 @Observable
 final class MusicLibrary {
     @ObservationIgnored private var memoryPressureObservation: LibraryMemoryPressureObservation?
-    @ObservationIgnored private var songMutationGeneration: UInt64 = 0
+    @ObservationIgnored var songMutationGeneration: UInt64 = 0
     var artistNameConfiguration: ArtistNameConfiguration
     @ObservationIgnored var albumArtistFolders: AlbumArtistFolderIndex = .empty
     private var artistDisplayNameCache: [ArtistDisplayNameCacheKey: ArtistDisplayNameCacheEntry] = [:]
@@ -3357,7 +3357,7 @@ final class MusicLibrary {
     private(set) var libraryInsightRevision: Int = 0
     var mirrorPlaylistSuppressions: [String: MirrorPlaylistSuppression] = [:]
     // crash-pattern: allow song-id-collection-property 停用源隐藏的歌单 id 缓存(规模为歌单数)
-    @ObservationIgnored private var disabledSourcePlaylistCache: (
+    @ObservationIgnored var disabledSourcePlaylistCache: (
         sources: Set<String>,
         playlists: Int,
         membership: UInt64,
@@ -3457,17 +3457,17 @@ final class MusicLibrary {
     @ObservationIgnored var collectionRenameHandler: (([CollectionRename]) -> Void)?
     private(set) var serverRatingErrorMessage: String?
     var disabledSourceIDs: Set<String> = []
-    @ObservationIgnored private var disabledSourceIDsRequestGeneration: UInt64 = 0
+    @ObservationIgnored var disabledSourceIDsRequestGeneration: UInt64 = 0
     private(set) var appleMusicLibrarySyncEnabled =
         AppleMusicLibraryPreferences.syncUserLibraryEnabled
     private(set) var appleMusicSourceInstalled = true
-    @ObservationIgnored private var visibleCacheGeneration: UInt64 = 0
-    @ObservationIgnored private var visibleLookupGeneration: UInt64 = 0
-    @ObservationIgnored private(set) var musicSongsRevision: UInt64 = 0
-    private(set) var spokenWordContentRevision: UInt64 = 0
-    private(set) var hasSpokenWordContent = false
-    private(set) var spokenWordSongCount = 0
-    private(set) var spokenWordChapterCount = 0
+    @ObservationIgnored var visibleCacheGeneration: UInt64 = 0
+    @ObservationIgnored var visibleLookupGeneration: UInt64 = 0
+    @ObservationIgnored var musicSongsRevision: UInt64 = 0
+    var spokenWordContentRevision: UInt64 = 0
+    var hasSpokenWordContent = false
+    var spokenWordSongCount = 0
+    @ObservationIgnored var cachedSpokenWordChapterCount = 0
     // crash-pattern: allow song-id-collection-property 有声书与本地播客分类结果缓存
     @ObservationIgnored var spokenWordSongIDs: Set<String> = [] {
         didSet {
@@ -3476,9 +3476,9 @@ final class MusicLibrary {
             spokenWordClassificationRevision &+= 1
         }
     }
-    private(set) var spokenWordClassificationRevision = 0
-    private(set) var ambientContentRevision: UInt64 = 0
-    private(set) var hasAmbientContent = false
+    var spokenWordClassificationRevision = 0
+    var ambientContentRevision: UInt64 = 0
+    var hasAmbientContent = false
     // crash-pattern: allow song-id-collection-property 环境音分类结果缓存
     @ObservationIgnored var ambientSongIDs: Set<String> = [] {
         didSet {
@@ -3488,29 +3488,29 @@ final class MusicLibrary {
     }
     // crash-pattern: allow song-id-collection-property 非音乐分类并集惰性缓存
     @ObservationIgnored private var nonMusicSongIDsCache: Set<String>?
-    private(set) var musicVideoContentRevision: UInt64 = 0
-    private(set) var hasMusicVideoContent = false
-    private(set) var localPodcastContentRevision: UInt64 = 0
-    private(set) var localPodcastShowCount = 0
-    private(set) var spokenWordBookCount = 0
+    var musicVideoContentRevision: UInt64 = 0
+    var hasMusicVideoContent = false
+    var localPodcastContentRevision: UInt64 = 0
+    @ObservationIgnored var cachedLocalPodcastShowCount = 0
+    @ObservationIgnored var cachedSpokenWordBookCount = 0
     @ObservationIgnored private var spokenWordBookRenameHistory: [String: String] = [:]
     @ObservationIgnored private var spokenWordBookRenameTask: Task<Void, Never>?
     @ObservationIgnored var spokenWordBooksRenamedHandler: ((_ books: [String: String], _ shows: [String: String]) -> Void)?
-    private(set) var visibleAlbumsRevision = 0
-    private(set) var releaseCategoryRevision: UInt64 = 0
-    private(set) var releaseCategoryMembershipRevision: UInt64 = 0
-    private(set) var albumArtistCreditsRevision: UInt64 = 0
-    @ObservationIgnored private var visibleSongIndexGeneration: UInt64 = 0
-    @ObservationIgnored private var sourceSongListStates: [String: LibrarySourceSongListState] = [:]
-    private(set) var sourceIDsWithPlayableSongs: Set<String> = []
+    var visibleAlbumsRevision = 0
+    var releaseCategoryRevision: UInt64 = 0
+    var releaseCategoryMembershipRevision: UInt64 = 0
+    var albumArtistCreditsRevision: UInt64 = 0
+    @ObservationIgnored var visibleSongIndexGeneration: UInt64 = 0
+    @ObservationIgnored var sourceSongListStates: [String: LibrarySourceSongListState] = [:]
+    var sourceIDsWithPlayableSongs: Set<String> = []
     @ObservationIgnored var songCountBySourceID: [String: Int] = [:]
-    private(set) var visibleSongCollectionRevision: Int = 0
-    private(set) var albumArtworkLookupRevision: Int = 0 {
+    var visibleSongCollectionRevision: Int = 0
+    var albumArtworkLookupRevision: Int = 0 {
         didSet { scheduleArtworkLookupTokenRefresh() }
     }
     private(set) var sourceSyncCompletionRevision: Int = 0
     private(set) var searchRevision: Int = 0
-    private(set) var spotlightIndexRevision: Int = 0
+    var spotlightIndexRevision: Int = 0
     private(set) var lyricsSearchRevision: Int = 0
 
     private let mirrorSongExclusionsURL: URL
@@ -3528,9 +3528,10 @@ final class MusicLibrary {
     @ObservationIgnored var catalogAttached = false
     @ObservationIgnored var catalogAlbumArtistFoldersReceived = false
     @ObservationIgnored private var catalogSourceNames: [String: String]?
-    @ObservationIgnored private var catalogCollectionLookups = CatalogCollectionLookups()
+    @ObservationIgnored var catalogCollectionLookups = CatalogCollectionLookups()
     @ObservationIgnored private var catalogByIDReadFailureCount = 0
     @ObservationIgnored private(set) var catalogRequiresExternalSnapshotRetry = false
+    @ObservationIgnored var unreportedExternalSnapshotFailure = false
 
     #if DEBUG
     @ObservationIgnored var unchangedIncomingReadDidFinishForTesting: (@MainActor () async -> Void)?
@@ -3540,7 +3541,7 @@ final class MusicLibrary {
 
     private let encoder = JSONEncoder()
     let decoder = JSONDecoder()
-    @ObservationIgnored private var persistenceBlockedByCorruption = false
+    @ObservationIgnored var persistenceBlockedByCorruption = false
     @ObservationIgnored var startupFolderValidationSignature: String?
     @ObservationIgnored var startupFolderValidationTask: Task<Void, Never>?
     @ObservationIgnored var startupFolderValidationGeneration: UInt64 = 0
@@ -3557,16 +3558,21 @@ final class MusicLibrary {
     @ObservationIgnored private(set) var unchangedIncomingRefusal: String?
     @ObservationIgnored private(set) var activeCatalogIdentityResolution: CatalogIdentityResolution?
 
-    @ObservationIgnored private var catalogFollowTask: Task<Void, Never>?
-    @ObservationIgnored private var catalogFollowDirty = false
-    @ObservationIgnored private var catalogFollowRefreshedAt: ContinuousClock.Instant?
-    @ObservationIgnored private var releasedChapterTitles: [String: String?] = [:]
+    @ObservationIgnored var catalogFollowTask: Task<Void, Never>?
+    @ObservationIgnored var catalogFollowDirty = false
+    @ObservationIgnored var catalogFollowRefreshedAt: ContinuousClock.Instant?
+    @ObservationIgnored var releasedChapterTitles: [String: String?] = [:]
+    @ObservationIgnored var dirtyAlbumInferenceTitles: Set<String> = []
+    @ObservationIgnored var albumIDReconcileTask: Task<Void, Never>?
+    @ObservationIgnored var lastCatalogSpokenDigest: UInt64 = 0
+    @ObservationIgnored var lastCatalogPodcastDigest: UInt64 = 0
+    @ObservationIgnored var lastCatalogMusicVideoCount = 0
 
     @ObservationIgnored var preparingDisabledSourceIDs: Set<String>?
     @ObservationIgnored private var preparingArtistNameConfiguration: ArtistNameConfiguration?
     @ObservationIgnored private var preparingAlbumArtistFolders: AlbumArtistFolderIndex?
     @ObservationIgnored private var preparingGenreSeparatorsChanged = false
-    @ObservationIgnored nonisolated(unsafe) private var genreSeparatorObserver: NSObjectProtocol?
+    @ObservationIgnored nonisolated(unsafe) private var notificationObservers: [NSObjectProtocol] = []
     @ObservationIgnored private var preparingContentClassificationRefresh = false
     @ObservationIgnored var visibleContentClassification: SpokenWordClassificationInputs = .empty
     @ObservationIgnored private var deferredPortableSnapshotPersistRequested = false
@@ -3578,8 +3584,22 @@ final class MusicLibrary {
     deinit {
         startupPresentationDeadline?.cancel()
         startupPresentationGate?.finish()
+        persistTask?.cancel()
+        catalogFollowTask?.cancel()
+        albumIDReconcileTask?.cancel()
+        pendingLyricsFlushTask?.cancel()
+        pendingAssetPatchFlushTask?.cancel()
+        searchIndexUpdateTask?.cancel()
+        lyricsSearchInvalidationTask?.cancel()
+        spokenWordBookRenameTask?.cancel()
+        startupFolderValidationTask?.cancel()
+        contentClassificationRefreshTask?.cancel()
+        deferredLibraryMaintenanceTask?.cancel()
+        remotePlaylistLedgerWriteTask?.cancel()
         catalogHost?.mirror.requestStop()
-        if let genreSeparatorObserver { NotificationCenter.default.removeObserver(genreSeparatorObserver) }
+        for observer in notificationObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
         let unbounded = readinessContinuations
         readinessContinuations = []
         let bounded = boundedReadinessContinuations
@@ -3668,6 +3688,11 @@ final class MusicLibrary {
         decoder.dateDecodingStrategy = .iso8601
         self.catalogSnapshotWriter = catalogSnapshotWriter
         catalogHost?.link.owner = self
+        if !startsPreparing, let catalogHost {
+            catalogHost.mirror.primeInteractionFlags(
+                workAllowed: catalogWorkAllowed(), applyAllowed: catalogIncrementalApplyAllowed()
+            )
+        }
 
         if !startsPreparing || preparedStartup != nil {
             if preparedStartup == nil { loadDeviceLocalExclusions(sourcePrefixes: sourceIdentityPrefixes ?? [:]) }
@@ -3697,72 +3722,80 @@ final class MusicLibrary {
         }
         #if os(iOS)
         for name in [UIApplication.didBecomeActiveNotification, ProcessInfo.thermalStateDidChangeNotification] {
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.flushDeferredLibraryMaintenance()
+            notificationObservers.append(
+                NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        self?.flushDeferredLibraryMaintenance()
+                    }
                 }
-            }
+            )
         }
         #endif
 
-        NotificationCenter.default.addObserver(
-            forName: .primuseArtistNameConfigurationDidChange,
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            guard let value = notification.object as? ArtistNameConfiguration else { return }
-            Task { @MainActor [weak self, value] in
-                self?.updateArtistNameConfiguration(value)
+        notificationObservers.append(
+            NotificationCenter.default.addObserver(
+                forName: .primuseArtistNameConfigurationDidChange,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                guard let value = notification.object as? ArtistNameConfiguration else { return }
+                Task { @MainActor [weak self, value] in
+                    self?.updateArtistNameConfiguration(value)
+                }
             }
-        }
+        )
 
-        genreSeparatorObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification,
-            object: UserDefaults.standard,
-            queue: nil
-        ) { [weak self] _ in
-            GenreSplitPreference.refresh()
-            let changed = observedGenreSeparators.withLock { previous in
-                let current = GenreSplitPreference.current
-                guard previous != current else { return false }
-                previous = current
-                return true
+        notificationObservers.append(
+            NotificationCenter.default.addObserver(
+                forName: UserDefaults.didChangeNotification,
+                object: UserDefaults.standard,
+                queue: nil
+            ) { [weak self] _ in
+                GenreSplitPreference.refresh()
+                let changed = observedGenreSeparators.withLock { previous in
+                    let current = GenreSplitPreference.current
+                    guard previous != current else { return false }
+                    previous = current
+                    return true
+                }
+                guard changed else { return }
+                Task { @MainActor [weak self] in
+                    self?.genreSeparatorsDidChange()
+                }
             }
-            guard changed else { return }
-            Task { @MainActor [weak self] in
-                self?.genreSeparatorsDidChange()
-            }
-        }
+        )
 
-        NotificationCenter.default.addObserver(
-            forName: .primuseLyricsDidCache,
-            object: nil,
-            queue: .main
-        ) { [weak self] note in
-            guard let self,
-                  let info = note.userInfo,
-                  let songID = info["songID"] as? String else { return }
-            let fallbackText = info["lyricsText"] as? String
-            MainActor.assumeIsolated {
-                let generation = LibrarySearchIndex.persistLibraryChangePending(
-                    defaults: self.searchIndexDefaults
-                )
-                self.enqueueLyricsSearchIndexRefresh(
-                    songID: songID,
-                    fallbackText: fallbackText,
-                    generation: generation
-                )
-                self.scheduleLyricsSearchInvalidation()
+        notificationObservers.append(
+            NotificationCenter.default.addObserver(
+                forName: .primuseLyricsDidCache,
+                object: nil,
+                queue: .main
+            ) { [weak self] note in
+                guard let self,
+                      let info = note.userInfo,
+                      let songID = info["songID"] as? String else { return }
+                let fallbackText = info["lyricsText"] as? String
+                MainActor.assumeIsolated {
+                    let generation = LibrarySearchIndex.persistLibraryChangePending(
+                        defaults: self.searchIndexDefaults
+                    )
+                    self.enqueueLyricsSearchIndexRefresh(
+                        songID: songID,
+                        fallbackText: fallbackText,
+                        generation: generation
+                    )
+                    self.scheduleLyricsSearchInvalidation()
+                }
             }
-        }
+        )
     }
 
     private var pendingLyricsText: [String: String] = [:]
-    private var pendingLyricsFlushTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingLyricsFlushTask: Task<Void, Never>?
     private(set) var pendingAssetPatches: [String: PendingAssetReferencePatch] = [:]
-    private var pendingAssetPatchFlushTask: Task<Void, Never>?
-    private var searchIndexUpdateTask: Task<Void, Never>?
-    private var lyricsSearchInvalidationTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingAssetPatchFlushTask: Task<Void, Never>?
+    @ObservationIgnored private var searchIndexUpdateTask: Task<Void, Never>?
+    @ObservationIgnored private var lyricsSearchInvalidationTask: Task<Void, Never>?
     private var deferredLyricsSearchInvalidation = false
     private(set) var isDeferringSceneTransitionPublications = false
     private var deferredPersistRequested = false
@@ -3787,7 +3820,7 @@ final class MusicLibrary {
     @ObservationIgnored var smartPlaylistCatalogMatchRefreshes: [String: SmartPlaylistEngine.CatalogMatchKey] = [:]
     var smartPlaylistCatalogMatchRevision: UInt64 = 0
 
-    @ObservationIgnored private var playlistVisibleSummaries: [String: PlaylistVisibleSummary] = [:]
+    @ObservationIgnored var playlistVisibleSummaries: [String: PlaylistVisibleSummary] = [:]
 
     @ObservationIgnored private var carriedSongMarksStorage: [String: CarriedSongMarks]?
     private(set) var carriedSongMarksCount = 0
@@ -3808,11 +3841,11 @@ final class MusicLibrary {
     private var deferredLibraryMaintenancePending = false
     private(set) var deferredDerivedIndexMaintenancePending = false
     private var deferredIncrementalScanMaintenancePending = false
-    private var deferredLibraryMaintenanceTask: Task<Void, Never>?
+    @ObservationIgnored private var deferredLibraryMaintenanceTask: Task<Void, Never>?
     @ObservationIgnored private var deferredLibraryMaintenanceDeadline: Date?
     @ObservationIgnored private let deferredMaintenanceAllowed: @MainActor () -> Bool
 
-    private var persistTask: Task<Void, Never>?
+    @ObservationIgnored private var persistTask: Task<Void, Never>?
     @ObservationIgnored private var persistDeadline: ContinuousClock.Instant?
     private var songStoreWriteTask: Task<Int64?, Never>?
     @ObservationIgnored private var pendingSongPersistenceBatch: PendingSongPersistenceBatch?
@@ -4100,23 +4133,42 @@ extension MusicLibrary {
     }
 
     func sourceHasIncompleteDurations(_ sourceID: String) async -> Bool {
-        guard let reader = readableCatalogReader else { return false }
-        return (try? await reader.read { catalog -> Bool in
+        await whenUsable()
+        guard let lookup = authoritativeCatalogLookup ?? lookupOutsideTheModel else { return false }
+        let exclusions = deviceLocalExcludedSongIdentities
+        let prefix = sourceIdentityResolver?(sourceID)
+        return await Task.detached(priority: .utility) { () -> Bool in
+            func isAdmitted(_ song: Song) -> Bool {
+                guard !exclusions.isEmpty else { return true }
+                return LibrarySongAdmissionPolicy.verdict(
+                    for: song, prefix: prefix, tombstones: [], deviceExclusions: exclusions
+                ) != .blockedByDeviceExclusion
+            }
             var found = false
-            try catalog.forEachSong(.source(sourceID)) { _, song in
-                if Task.isCancelled { return false }
-                if song.duration <= 0 {
-                    found = true
-                    return false
+            if lookup.pendingWrites.pendingCount == 0 {
+                try? lookup.catalog.forEachSong(.source(sourceID, includesDisabled: true)) { _, song in
+                    if Task.isCancelled { return false }
+                    if isAdmitted(song), song.duration <= 0 {
+                        found = true
+                        return false
+                    }
+                    return true
                 }
-                return true
+            } else {
+                try? lookup.forEachSong(inSourceID: sourceID) { song in
+                    guard !found, !Task.isCancelled, isAdmitted(song) else { return }
+                    if song.duration <= 0 { found = true }
+                }
             }
             return found
-        }) ?? false
+        }.value
     }
 
     func automaticReleaseCategories(for album: Album) -> Set<AlbumReleaseCategory> {
         _ = releaseCategoryRevision
+        if let host = catalogHost, host.pendingWrites.pendingCount > 0 {
+            host.flushAuthoritativeWritesSync()
+        }
         if let catalog = catalogHost?.mirror.readableCatalog,
            let map = try? catalog.albumReleaseCategories(albumIDs: [album.id]),
            let categories = map[album.id] {
@@ -4192,6 +4244,39 @@ extension MusicLibrary {
         if let count = LibraryCountsModel.shared(for: self)?.readableCounts?.podcastEpisodeCount { return count }
         guard let catalog = catalogHost?.mirror.readableCatalog else { return 0 }
         return (try? catalog.songCount(LibrarySongScope(kinds: [.podcast]))) ?? 0
+    }
+
+    var spokenWordBookCount: Int {
+        _ = spokenWordContentRevision
+        if let host = catalogHost, host.pendingWrites.pendingCount == 0,
+           let catalog = host.mirror.readableCatalog,
+           ((try? catalog.songCount(.everything)) ?? .max) <= LibraryScale.maxMaterializedRows,
+           let totals = try? catalog.spokenWordTotals() {
+            return totals.books
+        }
+        return LibraryCountsModel.spokenWordBookCount(in: self) ?? cachedSpokenWordBookCount
+    }
+
+    var spokenWordChapterCount: Int {
+        _ = spokenWordContentRevision
+        if let host = catalogHost, host.pendingWrites.pendingCount == 0,
+           let catalog = host.mirror.readableCatalog,
+           ((try? catalog.songCount(.everything)) ?? .max) <= LibraryScale.maxMaterializedRows,
+           let totals = try? catalog.spokenWordTotals() {
+            return totals.chapters
+        }
+        return LibraryCountsModel.shared(for: self)?.readableCounts?.spokenWordChapterCount ?? cachedSpokenWordChapterCount
+    }
+
+    var localPodcastShowCount: Int {
+        _ = localPodcastContentRevision
+        if let host = catalogHost, host.pendingWrites.pendingCount == 0,
+           let catalog = host.mirror.readableCatalog,
+           ((try? catalog.songCount(.everything)) ?? .max) <= LibraryScale.maxMaterializedRows,
+           let shows = try? catalog.podcastShowCount() {
+            return shows
+        }
+        return cachedLocalPodcastShowCount
     }
 
     var albumCount: Int {
@@ -4524,7 +4609,8 @@ extension MusicLibrary {
         _ work: @escaping @MainActor () -> Void, caller: StaticString = #function
     ) -> Bool {
         _ = caller
-        guard isPreparing || sourceRemovalInProgress else { return false }
+        guard isPreparing || sourceRemovalInProgress || catalogRequiresExternalSnapshotRetry else { return false }
+        if catalogRequiresExternalSnapshotRetry { unreportedExternalSnapshotFailure = false }
         deferredMutations.append(work)
         return true
     }
@@ -4609,36 +4695,6 @@ extension MusicLibrary {
     func publish(_ prepared: PreparedStartup) {
         guard isPreparing else { return }
         loadSnapshot(preparedStartup: prepared)
-    }
-
-    func updateDisabledSourceIDs(_ ids: Set<String>) {
-        if isPreparing {
-            preparingDisabledSourceIDs = ids
-            return
-        }
-        if sourceRemovalInProgress {
-            deferredMutations.append { [weak self] in self?.updateDisabledSourceIDs(ids) }
-            return
-        }
-        disabledSourceIDsRequestGeneration &+= 1
-        guard ids != disabledSourceIDs else { return }
-        disabledSourceIDs = ids
-        visibleCacheGeneration &+= 1
-        visibleLookupGeneration &+= 1
-        musicSongsRevision &+= 1
-        visibleSongIndexGeneration &+= 1
-        visibleSongCollectionRevision &+= 1
-        visibleAlbumsRevision &+= 1
-        albumArtworkLookupRevision &+= 1
-        catalogHost?.mirror.updateDisabledSourceIDs(ids)
-        refreshSourceIDsWithPlayableSongs()
-        for state in sourceSongListStates.values { state.publish(replacedIDs: nil, invalidatesSort: true) }
-        catalogDidChangeWhileTheModelIsOut()
-        invalidateSearchCaches()
-    }
-
-    func updateDisabledSourceIDsInBackground(_ ids: Set<String>) async {
-        updateDisabledSourceIDs(ids)
     }
 
     func refreshContentClassification() {
@@ -5012,6 +5068,10 @@ extension MusicLibrary {
     /// 完全一致, 落盘也不会漏掉窗口内的补丁。
 
     func flushPendingAssetReferencePatches() {
+        if sourceRemovalInProgress {
+            deferredMutations.append { [weak self] in self?.flushPendingAssetReferencePatches() }
+            return
+        }
         pendingAssetPatchFlushTask?.cancel()
         pendingAssetPatchFlushTask = nil
         guard !pendingAssetPatches.isEmpty else { return }
@@ -6311,7 +6371,15 @@ extension MusicLibrary {
         if let lookup = lookupOutsideTheModel,
            case .some(let current) = storedSongOutsideTheModel(song.id, lookup: lookup, observed: false) {
             guard let current else { return false }
-            return ScanExistingSongsCatalogShadow.sameAtStorePrecision(current, song)
+            var prepared = song
+            if Self.sharesGroupingInputs(current, prepared) {
+                prepared.albumID = current.albumID
+                prepared.artistID = current.artistID
+            } else {
+                Self.fillDerivedIDs(&prepared, configuration: artistNameConfiguration)
+            }
+            applyAutomaticArtistArtwork(to: &prepared)
+            return ScanExistingSongsCatalogShadow.sameAtStorePrecision(current, prepared)
         }
         return false
     }
@@ -6429,11 +6497,32 @@ extension MusicLibrary {
         }
     }
 
-    private func refreshSourceIDsWithPlayableSongs() {
+    func refreshSourceIDsWithPlayableSongs() {
         guard let catalog = catalogHost?.mirror.readableCatalog,
-              let counts = try? catalog.songCountsBySource(.visible) else {
+              var counts = try? catalog.songCountsBySource(
+                  LibrarySongScope(includesDisabledSources: false, playableOnly: true)
+              ) else {
             if !sourceIDsWithPlayableSongs.isEmpty { sourceIDsWithPlayableSongs = [] }
             return
+        }
+        if let lookup = authoritativeCatalogLookup ?? lookupOutsideTheModel {
+            let pending = lookup.pendingWrites.pendingLookups()
+            if !pending.isEmpty {
+                let disabled = disabledSourceIDs
+                for state in pending.values {
+                    if case .present(let song) = state,
+                       song.isPlayable,
+                       !disabled.contains(song.sourceID),
+                       admittedOutsideTheModel(song) != nil {
+                        counts[song.sourceID, default: 0] = max(1, counts[song.sourceID, default: 0])
+                    }
+                }
+                if let totalBySource = try? lookup.songCountsBySource() {
+                    for (sourceID, total) in totalBySource where total <= 0 {
+                        counts.removeValue(forKey: sourceID)
+                    }
+                }
+            }
         }
         let next = Set(counts.compactMap { $0.value > 0 ? $0.key : nil })
         if next != sourceIDsWithPlayableSongs {
@@ -7639,10 +7728,11 @@ extension MusicLibrary {
     }
 
     func playlist(id: String) -> Playlist? {
-        playlists.first { $0.id == id }
+        allPlaylists.first { $0.id == id }
     }
 
     fileprivate struct PlaylistMaterializationKey: Equatable {
+        let songGeneration: UInt64
         let cacheGeneration: UInt64
         let lookupGeneration: UInt64
         let membershipRevision: UInt64
@@ -7653,6 +7743,7 @@ extension MusicLibrary {
 
     private var playlistMaterializationKey: PlaylistMaterializationKey {
         PlaylistMaterializationKey(
+            songGeneration: songMutationGeneration,
             cacheGeneration: visibleCacheGeneration,
             lookupGeneration: visibleLookupGeneration,
             membershipRevision: playlistMembershipRevision,
@@ -7737,6 +7828,7 @@ extension MusicLibrary {
 
     var playlistContentVersion: PlaylistContentVersion {
         _ = visibleSongCollectionRevision
+        _ = songReplacementToken
         _ = playlistSongIDs
         _ = playlistPendingEntries
         _ = mirrorSongExclusions
@@ -7755,7 +7847,7 @@ extension MusicLibrary {
         return (summary.firstSongID.flatMap { visibleSongWhileUnloaded($0) }, summary.count)
     }
 
-    private struct PlaylistVisibleSummary {
+    struct PlaylistVisibleSummary {
         let membershipRevision: UInt64
         let visibleIndexGeneration: UInt64
         let localPodcastRevision: UInt64
@@ -10568,7 +10660,14 @@ extension MusicLibrary {
             return index
         }
         let unresolved = identities.filter { songForSynchronization(id: $0.songID) == nil }
-        guard !unresolved.isEmpty, let lookup = lookupOutsideTheModel else {
+        guard !unresolved.isEmpty else {
+            return catalogExactIDResolutionIndex(for: identities)
+                ?? IdentityResolutionIndex(songIDByCloudPath: [:], titleCandidates: [:])
+        }
+        if let host = catalogHost, host.pendingWrites.pendingCount > 0 {
+            host.flushAuthoritativeWritesSync()
+        }
+        guard let lookup = lookupOutsideTheModel else {
             return catalogExactIDResolutionIndex(for: identities)
                 ?? IdentityResolutionIndex(songIDByCloudPath: [:], titleCandidates: [:])
         }
@@ -10643,7 +10742,7 @@ extension MusicLibrary {
 
     func prepareArtworkIdentityResolutions() async {
         let generation = songMutationGeneration
-        let count = totalSongCount
+        let count = songCountsBySourceID().values.reduce(0, +)
         let now = Date()
         let pending = artworkOverridesByOwner.compactMap { key, override -> (String, SongIdentity)? in
             guard override.mode == .selectedSong, let identity = override.selectedSongIdentity,
@@ -10776,7 +10875,7 @@ extension MusicLibrary {
         }
         let key = owner.storageKey
         let cached = artworkSongIDResolutions[key]
-        let songCount = totalSongCount
+        let songCount = songCountsBySourceID().values.reduce(0, +)
         switch LibraryArtworkSongResolutionCachePolicy.decision(
             cached: cached,
             identity: identity,
@@ -10816,7 +10915,7 @@ extension MusicLibrary {
 
     private func resolveArtworkSongIDsInOneScan(including requested: (key: String, identity: SongIdentity)) {
         let generation = songMutationGeneration
-        let songCount = totalSongCount
+        let songCount = songCountsBySourceID().values.reduce(0, +)
         let now = Date()
         var pending = [requested]
         for (key, override) in artworkOverridesByOwner where key != requested.key {
@@ -11246,9 +11345,11 @@ extension MusicLibrary {
         }) { return }
         if let catalogHost, hasAuthoritativeCatalog {
             _ = catalogHost.flushAuthoritativeWritesSync()
-            if let lookup = lookupOutsideTheModel {
-                _ = replaceSongsWithoutTheModel([updatedSong], choosingCover: selectedCover, entry: .single, lookup: lookup)
+            if let lookup = lookupOutsideTheModel,
+               replaceSongsWithoutTheModel([updatedSong], choosingCover: selectedCover, entry: .single, lookup: lookup) {
+                return
             }
+            _ = replaceSongsFallbackInCatalog([updatedSong], choosingCover: selectedCover, entry: .single)
         }
     }
 
@@ -11287,9 +11388,11 @@ extension MusicLibrary {
         }) { return }
         if let catalogHost, hasAuthoritativeCatalog {
             _ = catalogHost.flushAuthoritativeWritesSync()
-            if let lookup = lookupOutsideTheModel {
-                _ = replaceSongsWithoutTheModel(updatedSongs, choosingCover: nil, entry: .batch(maintenance), lookup: lookup)
+            if let lookup = lookupOutsideTheModel,
+               replaceSongsWithoutTheModel(updatedSongs, choosingCover: nil, entry: .batch(maintenance), lookup: lookup) {
+                return
             }
+            _ = replaceSongsFallbackInCatalog(updatedSongs, choosingCover: nil, entry: .batch(maintenance))
         }
     }
 
@@ -11401,6 +11504,7 @@ extension MusicLibrary {
             deferredDerivedIndexMaintenancePending = false
             deferredIncrementalScanMaintenancePending = false
             spotlightIndexRevision &+= 1
+            scheduleAlbumIDReconcileIfNeeded()
         case .deferred, .deferredIncremental:
             deferredLibraryMaintenancePending = true
             deferredDerivedIndexMaintenancePending =
@@ -11451,6 +11555,16 @@ extension MusicLibrary {
         deferredIncrementalScanMaintenancePending = false
         deferredDerivedIndexMaintenancePending = false
         spotlightIndexRevision &+= 1
+        scheduleAlbumIDReconcileIfNeeded()
+    }
+
+    private func scheduleAlbumIDReconcileIfNeeded() {
+        guard !dirtyAlbumInferenceTitles.isEmpty, albumIDReconcileTask == nil else { return }
+        albumIDReconcileTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(50))
+            guard !Task.isCancelled else { return }
+            await self?.reconcileDirtyAlbumIDsInCatalog()
+        }
     }
 
     private func migrateLegacyArtistIdentities(artists: [Artist]) {
@@ -11504,6 +11618,7 @@ extension MusicLibrary {
         flushDeferredLibraryMaintenance(force: true)
         if let catalogHost {
             _ = await catalogHost.waitUntilAuthoritativeWritesCommitted()
+            await reconcileDirtyAlbumIDsInCatalog()
             await catalogHost.mirror.waitUntilIdle()
             await refreshClassificationAndCountsFromTheCatalog()
         }
@@ -11544,7 +11659,7 @@ extension MusicLibrary {
         var knownSourceIDs: Set<String>?
         let playlistSyncWriterID: String
         var sourceIdentityPrefixes: [String: String] = [:]
-        var spokenWordClassification: SpokenWordClassificationInputs = .empty
+        var spokenWordClassification: SpokenWordClassificationInputs?
 
         var allPlaylists: [Playlist] = []
         var allSmartPlaylists: [SmartPlaylist] = []
@@ -11579,7 +11694,7 @@ extension MusicLibrary {
         var albumArtistFolders: AlbumArtistFolderIndex?
         var shouldPersistSnapshot = false
         var didPublishSnapshot = false
-        fileprivate var persistenceBase: SnapshotPersistenceBase?
+        var persistenceBase: SnapshotPersistenceBase?
         var corruptSnapshotToArchive: URL?
         var shouldPersistDeviceLocalExclusions = false
         var shouldPersistPlaylistDurabilityLedger = false
@@ -11636,7 +11751,7 @@ extension MusicLibrary {
                 : nil
             let catalogPath = directory.appendingPathComponent("library-catalog.sqlite").path
             let authoritativeCatalogRevision: Int64? = !preferExternalSnapshot
-                ? LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogPath)
+                ? LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogPath, includeZeroRevision: true)
                 : nil
 
             if !hasCompatibilitySnapshot {
@@ -11676,11 +11791,14 @@ extension MusicLibrary {
             }
 
             guard var snapshot = resolvedSnapshot else { return }
+            let separateStoreRevision = snapshot.separateSongStore == true
+                ? (authoritativeCatalogRevision ?? LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogPath, includeZeroRevision: true))
+                : authoritativeCatalogRevision
             if canUsePersistenceBase, snapshot.separateSongStore == true, let compatibilityFingerprint {
                 persistenceBase = SnapshotPersistenceBase(
                     snapshot: snapshot,
                     fingerprint: compatibilityFingerprint,
-                    songStoreRevision: authoritativeCatalogRevision
+                    songStoreRevision: separateStoreRevision
                 )
             }
             if !preferExternalSnapshot {
@@ -11694,8 +11812,8 @@ extension MusicLibrary {
                 }
             }
 
-            if snapshot.separateSongStore == true, !preferExternalSnapshot {
-                guard authoritativeCatalogRevision != nil else {
+            if snapshot.separateSongStore == true {
+                guard separateStoreRevision != nil else {
                     persistenceBlockedByCorruption = true
                     plog("⛔ Library snapshot keeps its songs in the catalog, which could not be read; persistence disabled to protect it")
                     return
@@ -11782,7 +11900,10 @@ extension MusicLibrary {
             )
             loadPlaylistDurabilityLedger()
             allSmartPlaylists = snapshot.smartPlaylists ?? []
-            playlistSongIDs = snapshot.playlistSongIDs ?? [:]
+            playlistSongIDs = (snapshot.playlistSongIDs ?? [:]).mapValues { ids in
+                var seen = Set<String>()
+                return ids.filter { seen.insert($0).inserted }
+            }
             playlistSyncBaseSongIDs = snapshot.playlistSyncBaseSongIDs ?? [:]
             recentPlaybackSongIDs = snapshot.recentPlaybackSongIDs ?? []
             // Old `deletedSongIDs` field stored mount-UUID-derived song.id
@@ -11882,8 +12003,16 @@ extension MusicLibrary {
         mutating func loadSmallStateOnly() {
             let startedAt = ProcessInfo.processInfo.systemUptime
             let catalogPath = directory.appendingPathComponent("library-catalog.sqlite").path
-            let contentRevision = LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogPath)
-            let migrating = contentRevision == nil && CatalogUpgradeLegacySource.hasAnyRecoveryFile(in: directory)
+            let contentRevision = LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogPath, includeZeroRevision: true)
+            let migrating: Bool
+            if contentRevision == nil {
+                switch CatalogUpgradeLegacySource.detect(in: directory) {
+                case .none: migrating = false
+                default: migrating = true
+                }
+            } else {
+                migrating = false
+            }
             guard contentRevision != nil || migrating else {
                 unloadedLaunchRefusal = "no song store"
                 return
@@ -11940,9 +12069,11 @@ extension MusicLibrary {
             MusicLibrary.restorePortableArtworkAssets(snapshot, assetStore: .shared)
             applySnapshotSmallState(snapshot)
             if let knownSourceIDs,
-               let diskCatalog = try? LibraryCatalog(path: catalogPath),
-               let counts = try? diskCatalog.songCountsBySource(.everything) {
-                disabledSourceIDs.formUnion(Set(counts.keys).subtracting(knownSourceIDs))
+               let diskCatalog = try? LibraryCatalog(path: catalogPath) {
+                defer { diskCatalog.close() }
+                if let counts = try? diskCatalog.songCountsBySource(.everything) {
+                    disabledSourceIDs.formUnion(Set(counts.keys).subtracting(knownSourceIDs))
+                }
             }
             isSmallStateOnly = true
             isUpgradeMigrationSmallState = migrating
@@ -12062,8 +12193,8 @@ extension MusicLibrary {
         if preparingContentClassificationRefresh {
             preparingContentClassificationRefresh = false
             classification = SpokenWordStore.shared.classificationSnapshot
-        } else if preparedStartup != nil {
-            classification = storage.spokenWordClassification
+        } else if preparedStartup != nil, let preparedClassification = storage.spokenWordClassification {
+            classification = preparedClassification
         } else {
             classification = SpokenWordStore.shared.classificationSnapshot
         }
@@ -12090,13 +12221,18 @@ extension MusicLibrary {
                         writer: catalogSnapshotWriter
                     )
                     catalogRequiresExternalSnapshotRetry = false
+                    unreportedExternalSnapshotFailure = false
                     pendingSnapshotImportID = nil
                 } catch {
                     catalogRequiresExternalSnapshotRetry = true
+                    unreportedExternalSnapshotFailure = true
                     pendingSnapshotImportID = storage.externalSnapshotImportID
                     plog("⚠️ Authoritative catalog snapshot import failed; JSON remains authoritative until retry: \(error.localizedDescription)")
                 }
             }
+        } else if storage.didPublishSnapshot, let catalogHost {
+            catalogHost.reader.rowCache.removeAll()
+            catalogHost.revisions.apply(.everything(revision: (try? catalogHost.mirror.caughtUpCatalog?.revision()) ?? 0))
         }
         catalogHost?.flushAuthoritativeWritesSync()
 
@@ -12117,6 +12253,7 @@ extension MusicLibrary {
         applyLaunchCountsFromTheCatalog()
         refreshSourceIDsWithPlayableSongs()
         catalogDidChangeWhileTheModelIsOut()
+        PlayHistoryStore.shared.refreshClassification(library: self)
 
         markReadyBeforeDurableWrites()
 
@@ -12156,7 +12293,7 @@ extension MusicLibrary {
         storageDirectory: URL? = nil,
         artistNameConfiguration: ArtistNameConfiguration? = nil,
         sourceIdentityPrefixes: [String: String] = [:],
-        spokenWordClassification: SpokenWordClassificationInputs = .empty,
+        spokenWordClassification: SpokenWordClassificationInputs? = nil,
         withoutTheSongModel: Bool = true
     ) async -> PreparedStartup {
         let configuration = (artistNameConfiguration ?? ArtistNameConfiguration.load(from: .standard)).normalized()
@@ -12455,6 +12592,9 @@ extension MusicLibrary {
         }
         songMutationGeneration &+= 1
         musicSongsRevision &+= 1
+        let preDelta = capturePrePersistSongChangeDelta(
+            upserts: upserts, deletingIDs: deletingIDs, renaming: renaming
+        )
         #if DEBUG
         persistedSongChangeSetsForTesting?.append(
             LibraryPersistedSongChangeSet(upserts: upserts, deletingIDs: deletingIDs, renaming: renaming)
@@ -12468,6 +12608,7 @@ extension MusicLibrary {
                 upserts: upserts, deletingIDs: deletingIDs, renaming: renaming, throughSequence: pendingWriteSequence
             )
         }
+        applyPostPersistSongChangeDelta(preDelta)
         if let batch = pendingSongPersistenceBatch, !batch.isSealed {
             batch.pendingWriteSequence = pendingWriteSequence ?? batch.pendingWriteSequence
             batch.merge(upserts: upserts, deletingIDs: deletingIDs, renaming: renaming)
@@ -12540,12 +12681,12 @@ extension MusicLibrary {
         persistDeadline = deadline
         // 记录真正武装的截止时间，便于区分哪些改动触发写盘；合并掉的调用不记。
         plog("💾 Library snapshot write armed in \(delay)s by \(trigger)")
-        persistTask = Task {
+        persistTask = Task { @MainActor [weak self] in
             try? await Task.sleep(until: deadline, clock: .continuous)
-            guard !Task.isCancelled else { return }
-            persistTask = nil
-            persistDeadline = nil
-            persistNow()
+            guard !Task.isCancelled, let self else { return }
+            self.persistTask = nil
+            self.persistDeadline = nil
+            self.persistNow()
         }
     }
 
@@ -12996,6 +13137,11 @@ extension MusicLibrary {
         if let songStoreWriteTask { pendingSucceeded = await songStoreWriteTask.value != nil }
         else { pendingSucceeded = true }
         if catalogRequiresExternalSnapshotRetry, isReady, let catalogHost {
+            if unreportedExternalSnapshotFailure && deferredMutations.isEmpty {
+                unreportedExternalSnapshotFailure = false
+                return false
+            }
+            unreportedExternalSnapshotFailure = false
             let url = snapshotURL
             let config = artistNameConfiguration
             let exclusions = deviceLocalExcludedSongIdentities
@@ -13031,6 +13177,10 @@ extension MusicLibrary {
             pendingSnapshotImportID = nil
             portableSnapshotNeedsInitialWrite = true
             markPortableSnapshotDirty()
+            applyLaunchCountsFromTheCatalog()
+            refreshSourceIDsWithPlayableSongs()
+            catalogDidChangeWhileTheModelIsOut()
+            replayDeferredMutations()
         }
         if let catalogHost, hasAuthoritativeCatalog {
             let ok = await catalogHost.waitUntilAuthoritativeWritesCommitted()
@@ -14067,7 +14217,7 @@ extension MusicLibrary {
         }
     }
 
-    fileprivate struct SnapshotPersistenceBase: Sendable {
+    struct SnapshotPersistenceBase: Sendable {
         let snapshot: Snapshot
         let fingerprint: SnapshotFileFingerprint
         let deletedIdentities: Set<String>
@@ -14555,7 +14705,7 @@ extension LibraryGroupingReference.DerivedIDMemo {
 
 /// 模型不在内存里时按 id 取过的专辑、艺人(含「没有」)。目录每变一次(主线程上的修订号)整份作废;
 /// 各至多 `limit` 项,满了就清空重来。
-private struct CatalogCollectionLookups {
+struct CatalogCollectionLookups {
     static let limit = 512
     private var albumRevision: UInt64?
     private var artistRevision: UInt64?
@@ -14934,6 +15084,7 @@ extension MusicLibrary {
 
         discardRetainedSongs { idsToDelete.contains($0.id) }
         for song in songsToDelete {
+            noteDirtyAlbumInferenceTitle(song.albumTitle)
             deletedSongIdentities.insert(identityKey(for: song))
         }
         recordTombstoneEvidence(for: songsToDelete, sourceFileDeleted: sourceFileDeleted)
@@ -14942,6 +15093,8 @@ extension MusicLibrary {
         persistSongChanges(deletingIDs: idsToDelete, needsPromptCompatibilitySnapshot: true, withoutTheModel: true)
         reassignPlaylistMembers(ofRemoved: songsToDelete, leavingPlaceholders: false, preparedReplacements: replacements)
         dropRemovedSongsFromPlaylistsAndHistory(idsToDelete)
+        cleanPlaylistEntries()
+        cleanPlaybackHistoryEntries()
         postSongsRemoved(songsToDelete, songIDs: idsToDelete)
         return remainingCounts
     }
@@ -15256,6 +15409,7 @@ extension MusicLibrary {
     func replaceSongsWithoutTheModel(
         _ updatedSongs: [Song], choosingCover selectedCover: String?, entry: RowReplacementEntry, lookup: LibraryCatalogSongLookup
     ) -> Bool {
+        let playlistCleanupWasVerified = playlistCleanupIsVerified
         let ids = updatedSongs.map(\.id)
         guard !ids.contains(where: { queuedSongFieldEdits[$0] != nil }),
               let before = rowsForWritingWithoutTheModel(ids, lookup: lookup) else { return false }
@@ -15305,6 +15459,11 @@ extension MusicLibrary {
         }
         invalidateSearchCaches()
         persistSongChanges(upserts: appliedIDs.compactMap { current[$0] }, withoutTheModel: true)
+        carryPlaylistCleanupVerification(playlistCleanupWasVerified)
+        if !entry.isPreparedOffMain {
+            cleanPlaylistEntries()
+            cleanPlaybackHistoryEntries()
+        }
         return true
     }
 
@@ -15573,7 +15732,7 @@ extension MusicLibrary {
               let catalog = host.mirror.caughtUpCatalog else { return nil }
         _ = onlyWhileUnloaded
         _ = host.revisions.isReadable
-        if let cached = catalogCollectionLookups.album(id, revision: host.revisions.albums) { return .some(cached) }
+        if let cached = catalogCollectionLookups.album(id, revision: catalogCollectionAlbumRevision(host)) { return .some(cached) }
         do {
             let album = try catalog.visibleAlbum(id: id)
             catalogCollectionLookups.remember(album: album, id: id)
@@ -15590,7 +15749,7 @@ extension MusicLibrary {
               let catalog = host.mirror.caughtUpCatalog else { return nil }
         _ = onlyWhileUnloaded
         _ = host.revisions.isReadable
-        if let cached = catalogCollectionLookups.artist(id, revision: host.revisions.artists) { return .some(cached) }
+        if let cached = catalogCollectionLookups.artist(id, revision: catalogCollectionArtistRevision(host)) { return .some(cached) }
         do {
             let artist = try catalog.visibleArtist(id: id)
             catalogCollectionLookups.remember(artist: artist, id: id)
@@ -15609,7 +15768,7 @@ extension MusicLibrary {
               let catalog = host.mirror.caughtUpCatalog else { return nil }
         _ = host.revisions.isReadable
         let key = title + "\u{1F}" + artistName
-        if let cached = catalogCollectionLookups.album(named: key, revision: host.revisions.albums) { return .some(cached) }
+        if let cached = catalogCollectionLookups.album(named: key, revision: catalogCollectionAlbumRevision(host)) { return .some(cached) }
         do {
             let album = try catalog.visibleAlbumCandidates(titled: title)
                 .first { Self.album($0, matchesTitle: title, artistName: artistName) }
@@ -15627,7 +15786,7 @@ extension MusicLibrary {
               let catalog = host.mirror.caughtUpCatalog else { return nil }
         _ = host.revisions.isReadable
         if let cached = catalogCollectionLookups.albumArtist(
-            id, albumRevision: host.revisions.albums, artistRevision: host.revisions.artists
+            id, albumRevision: catalogCollectionAlbumRevision(host), artistRevision: catalogCollectionArtistRevision(host)
         ) { return .some(cached) }
         do {
             let artist = try catalog.visibleAlbumArtist(id: id)
@@ -15644,43 +15803,11 @@ extension MusicLibrary {
         guard let host = catalogHost, host.pendingWrites.answersLikeMemory,
               let catalog = host.mirror.caughtUpCatalog else { return nil }
         _ = host.revisions.isReadable
-        if let cached = catalogCollectionLookups.artist(named: name, revision: host.revisions.artists) { return .some(cached) }
+        if let cached = catalogCollectionLookups.artist(named: name, revision: catalogCollectionArtistRevision(host)) { return .some(cached) }
         do {
             let artist = try catalog.visibleArtistCandidates(named: name).first { Self.artist($0, matchesName: name) }
             catalogCollectionLookups.remember(artist: artist, named: name)
             return .some(artist)
-        } catch {
-            noteCatalogByIDReadFailure(error)
-            return nil
-        }
-    }
-
-    /// 模型不在内存里时某流派的专辑(`albums(forGenre:)`):流派里可见音乐的行号按库内顺序,各行的专辑 id
-    /// (去首尾空白)第一次出现时记一次,专辑按 id 从目录分批取。nil:模型在内存里,或者目录此刻答不了。
-    fileprivate func genreAlbumsOutsideTheModel(_ genreID: String) -> [Album]? {
-        guard let host = catalogHost, host.revisions.isReadable,
-              host.pendingWrites.answersLikeMemory, let catalog = host.mirror.caughtUpCatalog else { return nil }
-        _ = host.revisions.songs
-        _ = host.revisions.membership
-        _ = host.revisions.everything
-        _ = host.revisions.albums
-        let page = LibraryScale.maxMaterializedRows
-        do {
-            let rowids = Array(try catalog.genreSongRowList(genreID: genreID).rowids)
-            var seen = Set<String>()
-            var albumIDs: [String] = []
-            for start in stride(from: 0, to: rowids.count, by: page) {
-                for raw in try catalog.albumIDs(atRowids: Array(rowids[start..<min(rowids.count, start + page)])) {
-                    guard let albumID = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
-                          !albumID.isEmpty, seen.insert(albumID).inserted else { continue }
-                    albumIDs.append(albumID)
-                }
-            }
-            var albums: [Album] = []
-            for start in stride(from: 0, to: albumIDs.count, by: page) {
-                albums += try catalog.albums(visibleIDs: albumIDs[start..<min(albumIDs.count, start + page)])
-            }
-            return albums
         } catch {
             noteCatalogByIDReadFailure(error)
             return nil
@@ -15738,7 +15865,7 @@ extension MusicLibrary: LibraryCatalogOwner {
         let startDelay: Duration
         switch mode {
         case .disabled:
-            return nil
+            startDelay = .zero
         case .enabled(let delay):
             startDelay = delay
         case .automatic:
@@ -15788,9 +15915,9 @@ extension MusicLibrary: LibraryCatalogOwner {
         catalogHost.ownerBecameReady()
         catalogHost.mirror.start()
         LibrarySearchIndex.attachCatalog(catalogHost.reader)
-        catalogHost.revisions.addListener { [weak self] _ in
+        catalogHost.revisions.addListener { [weak self] change in
             guard let self else { return false }
-            self.catalogDidChangeWhileTheModelIsOut()
+            self.catalogDidChangeWhileTheModelIsOut(change)
             return true
         }
     }
@@ -15845,6 +15972,7 @@ extension MusicLibrary: LibraryCatalogOwner {
         _ = await songStoreWriteTask?.value
         _ = await catalogHost.waitUntilAuthoritativeWritesCommitted()
         await catalogHost.mirror.waitUntilIdle()
+        await refreshClassificationAndCountsFromTheCatalog()
     }
 
     func catalogReaderCaughtUp(timeout: Duration = .seconds(3)) async -> LibraryCatalogReader? {
@@ -15936,19 +16064,18 @@ extension MusicLibrary {
             publish(prepared)
             return
         }
+        let initialClassification = prepared.storage.spokenWordClassification ?? SpokenWordStore.shared.classificationSnapshot
         if prepared.storage.isUpgradeMigrationSmallState || catalogHost?.isUpgradeMigrating == true {
             let storage = prepared.storage
             disabledSourceIDs = storage.disabledSourceIDs
             artistNameConfiguration = storage.artistNameConfiguration
             invalidateArtistDisplayNameCache()
-            visibleContentClassification = storage.spokenWordClassification
+            visibleContentClassification = initialClassification
             persistenceBlockedByCorruption = storage.persistenceBlockedByCorruption
             copySmallStateFromStorage(storage)
             if storage.shouldPersistPlaylistDurabilityLedger { _ = persistPlaylistDurabilityLedger() }
             startUpgradeMigrationIfNeeded(sourceIdentityPrefixes: storage.sourceIdentityPrefixes)
-            if catalogHost?.isUpgradeMigrating != true {
-                await finishCatalogLaunch(cleaningUpPlaylists: true)
-            }
+            if catalogHost?.isUpgradeMigrating != true { await finishCatalogLaunch(cleaningUpPlaylists: true) }
             return
         }
         var refusal: String?
@@ -15956,7 +16083,7 @@ extension MusicLibrary {
             if !catalogStarted {
                 catalogStarted = true
                 host.mirror.updateInputs(LibraryCatalogMirrorInputs(
-                    grouping: catalogGroupingInputs(classification: prepared.storage.spokenWordClassification),
+                    grouping: catalogGroupingInputs(classification: initialClassification),
                     disabledSourceIDs: prepared.storage.disabledSourceIDs,
                     sourceNames: nil
                 ))
@@ -15976,7 +16103,7 @@ extension MusicLibrary {
         disabledSourceIDs = storage.disabledSourceIDs
         artistNameConfiguration = storage.artistNameConfiguration
         invalidateArtistDisplayNameCache()
-        visibleContentClassification = storage.spokenWordClassification
+        visibleContentClassification = prepared.storage.spokenWordClassification ?? SpokenWordStore.shared.classificationSnapshot
         persistenceBlockedByCorruption = storage.persistenceBlockedByCorruption
         copySmallStateFromStorage(storage)
         startCatalogIfNeeded()
@@ -16026,144 +16153,6 @@ extension MusicLibrary {
         if cleaningUpPlaylists {
             _ = await cleanPlaylistAndHistoryEntriesWithoutTheModel()
         }
-    }
-
-    func applyLaunchCountsFromTheCatalog() {
-        guard let catalog = catalogHost?.mirror.readableCatalog else { return }
-        if let spokenWord = try? catalog.songCount(LibrarySongScope(kinds: [.spokenWord])) {
-            if hasSpokenWordContent != (spokenWord > 0) { hasSpokenWordContent = spokenWord > 0 }
-            if spokenWordSongCount != spokenWord { spokenWordSongCount = spokenWord }
-        }
-        if let totals = try? catalog.spokenWordTotals() {
-            if spokenWordBookCount != totals.books { spokenWordBookCount = totals.books }
-            if spokenWordChapterCount != totals.chapters { spokenWordChapterCount = totals.chapters }
-        }
-        if let shows = try? catalog.podcastShowCount(), localPodcastShowCount != shows {
-            localPodcastShowCount = shows
-        }
-        if let ambient = try? catalog.songCount(LibrarySongScope(kinds: [.ambient])),
-           hasAmbientContent != (ambient > 0) {
-            hasAmbientContent = ambient > 0
-        }
-        if let musicVideos = try? catalog.musicVideoSongCount(), hasMusicVideoContent != (musicVideos > 0) {
-            hasMusicVideoContent = musicVideos > 0
-        }
-        if let lookup = lookupOutsideTheModel, let counts = try? lookup.songCountsBySource() {
-            songCountBySourceID = counts
-        }
-    }
-
-    func reclassifyInTheCatalogWithoutTheModel() {
-        guard catalogAttached, let catalogHost else { return }
-        let snapshot = SpokenWordStore.shared.classificationSnapshot
-        guard snapshot != visibleContentClassification else { return }
-        visibleContentClassification = snapshot
-        musicSongsRevision &+= 1
-        spokenWordClassificationRevision &+= 1
-        spokenWordContentRevision &+= 1
-        localPodcastContentRevision &+= 1
-        ambientContentRevision &+= 1
-        musicVideoContentRevision &+= 1
-        catalogFollowRefreshedAt = nil
-        catalogHost.mirror.updateInputs(catalogInputs())
-        if let count = try? catalogHost.mirror.caughtUpCatalog?.songCount(.everything),
-           count <= LibraryScale.maxMaterializedRows {
-            catalogHost.flushAuthoritativeWritesSync()
-            catalogDidChangeWhileTheModelIsOut()
-        }
-    }
-
-    func catalogDidChangeWhileTheModelIsOut() {
-        releasedChapterTitles.removeAll(keepingCapacity: true)
-        smartPlaylistCatalogMatchRevision &+= 1
-        musicSongsRevision &+= 1
-        visibleCacheGeneration &+= 1
-        visibleLookupGeneration &+= 1
-        visibleSongIndexGeneration &+= 1
-        visibleSongCollectionRevision &+= 1
-        visibleAlbumsRevision &+= 1
-        albumArtistCreditsRevision &+= 1
-        releaseCategoryRevision &+= 1
-        albumArtworkLookupRevision &+= 1
-        refreshSourceIDsWithPlayableSongs()
-        if let catalog = catalogHost?.mirror.caughtUpCatalog,
-           let spokenCount = try? catalog.songCount(LibrarySongScope(kinds: [.spokenWord, .podcast])) {
-            if spokenCount == 0 {
-                if !spokenWordSongIDs.isEmpty { spokenWordSongIDs = [] }
-            } else if spokenCount <= LibraryScale.maxMaterializedRows,
-                      let spoken = try? catalog.songIDSet(LibrarySongScope(kinds: [.spokenWord, .podcast])),
-                      spokenWordSongIDs != spoken {
-                spokenWordSongIDs = spoken
-            }
-        }
-        for state in sourceSongListStates.values { state.publish(replacedIDs: nil, invalidatesSort: true) }
-        catalogFollowDirty = true
-        guard catalogFollowTask == nil else { return }
-        catalogFollowTask = Task { @MainActor [weak self] in
-            defer { self?.catalogFollowTask = nil }
-            while let self, self.catalogFollowDirty {
-                if let last = self.catalogFollowRefreshedAt {
-                    let next = last + .seconds(2)
-                    let now = ContinuousClock.now
-                    if now < next { try? await Task.sleep(for: next - now) }
-                }
-                guard !Task.isCancelled else { return }
-                self.catalogFollowDirty = false
-                self.catalogFollowRefreshedAt = ContinuousClock.now
-                await self.refreshClassificationAndCountsFromTheCatalog()
-            }
-        }
-    }
-
-    private struct CatalogFollowedState: Sendable {
-        // crash-pattern: allow song-id-collection-property 后台目录分类刷新临时集合
-        var spokenWordSongIDs: Set<String>
-        // crash-pattern: allow song-id-collection-property 后台目录环境音刷新临时集合
-        var ambientSongIDs: Set<String>
-        var spokenWordCount: Int
-        var ambientCount: Int
-        var musicVideoCount: Int
-        var books: Int
-        var chapters: Int
-        var podcastShows: Int
-    }
-
-    private func refreshClassificationAndCountsFromTheCatalog() async {
-        guard let catalogHost, catalogHost.revisions.isReadable else { return }
-        let state: CatalogFollowedState
-        do {
-            state = try await catalogHost.reader.read { catalog in
-                let totals = try catalog.spokenWordTotals()
-                let podcastShows = try catalog.podcastShowCount()
-                return CatalogFollowedState(
-                    spokenWordSongIDs: try catalog.songIDSet(LibrarySongScope(kinds: [.spokenWord, .podcast])),
-                    ambientSongIDs: try catalog.songIDSet(LibrarySongScope(kinds: [.ambient])),
-                    spokenWordCount: try catalog.songCount(LibrarySongScope(kinds: [.spokenWord])),
-                    ambientCount: try catalog.songCount(LibrarySongScope(kinds: [.ambient])),
-                    musicVideoCount: try catalog.musicVideoSongCount(),
-                    books: totals.books,
-                    chapters: totals.chapters,
-                    podcastShows: podcastShows
-                )
-            }
-        } catch {
-            plog("🧠 catalog follow: classification and counts could not be read from the catalog (\(error))")
-            return
-        }
-        if spokenWordSongIDs != state.spokenWordSongIDs { spokenWordSongIDs = state.spokenWordSongIDs }
-        if ambientSongIDs != state.ambientSongIDs { ambientSongIDs = state.ambientSongIDs }
-        if hasSpokenWordContent != (state.spokenWordCount > 0) { hasSpokenWordContent = state.spokenWordCount > 0 }
-        if spokenWordSongCount != state.spokenWordCount { spokenWordSongCount = state.spokenWordCount }
-        if hasAmbientContent != (state.ambientCount > 0) { hasAmbientContent = state.ambientCount > 0 }
-        if hasMusicVideoContent != (state.musicVideoCount > 0) { hasMusicVideoContent = state.musicVideoCount > 0 }
-        if spokenWordBookCount != state.books { spokenWordBookCount = state.books }
-        if spokenWordChapterCount != state.chapters { spokenWordChapterCount = state.chapters }
-        if localPodcastShowCount != state.podcastShows { localPodcastShowCount = state.podcastShows }
-        spokenWordContentRevision &+= 1
-        localPodcastContentRevision &+= 1
-        ambientContentRevision &+= 1
-        musicVideoContentRevision &+= 1
-        PlayHistoryStore.shared.refreshClassification(library: self)
     }
 
     private func releasedChapterTitle(_ songID: String) -> String? {

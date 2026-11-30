@@ -208,17 +208,53 @@ extension LibraryCatalog {
 
     /// 音乐源启用/停用。只改 source 表,不重写歌曲。
     public func setSourceEnabled(_ enabled: Bool, sourceID: String) throws {
+        try setSourcesEnabled(enabling: enabled ? [sourceID] : [], disabling: enabled ? [] : [sourceID])
+    }
+
+    /// 批量更新音乐源启用/停用:一次写事务完成,仅当有声/播客源的启用状态发生变化时重排书架。
+    public func setSourcesEnabled(
+        enabling: some Sequence<String>,
+        disabling: some Sequence<String>
+    ) throws {
+        let enableIDs = Array(enabling)
+        let disableIDs = Array(disabling)
+        guard !enableIDs.isEmpty || !disableIDs.isEmpty else { return }
         try pool.write { db in
             var context = try SongWriteContext(db: db)
-            let key = try context.sourceKey(for: sourceID)
-            let wasEnabled = try Int.fetchOne(db, sql: "SELECT enabled FROM source WHERE key = ?", arguments: [key]) != 0
-            try db.execute(sql: "UPDATE source SET enabled = ? WHERE key = ?", arguments: [enabled ? 1 : 0, key])
-            // 书架只排可见的有声条目,停用/启用源都要重新归书。
-            var grouping = GroupingMaintenance(db: db, configuration: groupingConfiguration)
-            grouping.dirty.allBooks = true
-            try grouping.rebuildBooks()
+            var anyChanged = false
+            var spokenChanged = false
+            for (enabled, ids) in [(false, disableIDs), (true, enableIDs)] {
+                for sourceID in ids {
+                    let key = try context.sourceKey(for: sourceID)
+                    let wasEnabled = try Int.fetchOne(db, sql: "SELECT enabled FROM source WHERE key = ?", arguments: [key]) != 0
+                    try db.execute(sql: "UPDATE source SET enabled = ? WHERE key = ?", arguments: [enabled ? 1 : 0, key])
+                    guard wasEnabled != enabled else { continue }
+                    anyChanged = true
+                    if !spokenChanged {
+                        let hasSpoken = try Bool.fetchOne(
+                            db,
+                            sql: "SELECT EXISTS (SELECT 1 FROM song WHERE sourceKey = ? AND kind IN (?, ?))",
+                            arguments: [
+                                key,
+                                LibraryCatalogContentKind.spokenWord.rawValue,
+                                LibraryCatalogContentKind.podcast.rawValue,
+                            ]
+                        ) ?? false
+                        if hasSpoken { spokenChanged = true }
+                    }
+                }
+            }
+            if spokenChanged {
+                if try Self.metaValue(MetaKey.groupingRebuildPhase, in: db) != nil {
+                    try Self.restartRebuildAfterWrite(in: db)
+                } else {
+                    var grouping = GroupingMaintenance(db: db, configuration: groupingConfiguration)
+                    grouping.dirty.allBooks = true
+                    try grouping.rebuildBooks()
+                }
+            }
             // 可见音乐的成员跟着变;状态没变时推荐特征表不重建(R2)。
-            try Self.bumpRevision(in: db, discoveryRelevant: wasEnabled != enabled)
+            try Self.bumpRevision(in: db, discoveryRelevant: anyChanged)
         }
     }
 
@@ -293,6 +329,7 @@ struct SongWriteContext {
     let db: Database
     private var sources: [String: SourceEntry] = [:]
     private var nextOrderKey: Int64?
+    private var insertStatement: Statement?
     var recordsChanges = true
     /// 这个事务里改过的行有没有哪一行动了推荐特征表读的那几项或类别(R2;增、删、改名由 `apply` 另算)。
     var discoveryInputsChanged = false
@@ -394,12 +431,15 @@ struct SongWriteContext {
         }
         return LibraryCatalogImportProfile.measure("prepare.encodeDerive") {
             ParallelSlots<PreparedRow>.map(count: songs.count, minimumSlice: 128) { range, out in
+                var sliceMemo = LibraryCatalogDerivedFields.SliceMemo()
                 for index in range {
                     let song = songs[index]
                     out.set(index, PreparedRow(
                         song: song,
                         stored: LibraryCatalogSongCodec.encode(song),
-                        derived: LibraryCatalogDerivedFields.make(for: song, source: traits[song.sourceID] ?? .init(), fileNameOverride: nil),
+                        derived: LibraryCatalogDerivedFields.make(
+                            for: song, source: traits[song.sourceID] ?? .init(), fileNameOverride: nil, memo: &sliceMemo
+                        ),
                         grouping: grouping[index]
                     ))
                 }
@@ -481,9 +521,20 @@ struct SongWriteContext {
         let source = try sourceEntry(for: row.song.sourceID)
         var derived = row.derived
         let folderKey = try complete(&derived, row: row, source: source, grouping: grouping)
-        let statement = try db.cachedStatement(sql: Self.insertSQL)
-        CatalogStatement.bind([.text(row.song.id), .int(orderKey)], to: statement)
-        CatalogStatement.bind(Self.values(sourceKey: source.key, stored: row.stored, derived: derived), to: statement, startingAt: 3)
+        let statement: Statement
+        if let cached = insertStatement {
+            statement = cached
+        } else {
+            let resolved = try db.cachedStatement(sql: Self.insertSQL)
+            insertStatement = resolved
+            statement = resolved
+        }
+        let handle = statement.sqliteStatement
+        CatalogStatement.bindText(row.song.id, handle: handle, index: 1)
+        CatalogStatement.bindInt(orderKey, handle: handle, index: 2)
+        CatalogStatement.bindInt(source.key, handle: handle, index: 3)
+        row.stored.bind(to: handle, startingAt: 4)
+        derived.bind(to: handle, startingAt: 34)
         try CatalogStatement.execute(statement, in: db)
         let rowid = db.lastInsertedRowID
         if recordsChanges { try recordChange(.inserted, rowid: rowid, id: row.song.id) }

@@ -4,6 +4,9 @@ import PrimuseKit
 extension SmartPlaylistEngine {
     static func resolveAIIdentities(_ identities: [SongIdentity], in library: MusicLibrary) -> [Song] {
         guard !identities.isEmpty else { return [] }
+        if let host = library.catalogHost, host.pendingWrites.pendingCount > 0 {
+            host.flushAuthoritativeWritesSync()
+        }
         var byIndex: [Int: Song] = [:]
         var unresolvedIndices: [Int] = []
         for (idx, identity) in identities.enumerated() {
@@ -79,13 +82,19 @@ extension SmartPlaylistEngine {
                 previewCovers: Array(matched.prefix(4))
             )
         }
-        let reader: LibraryCatalogReader?
-        if let host = library.catalogHost, host.revisions.isReadable {
-            reader = host.reader
+        guard let host = library.catalogHost else { return .empty }
+        let catalog: LibraryCatalog?
+        if host.revisions.isReadable, let live = host.mirror.readableCatalog {
+            catalog = live
+        } else if let reader = await library.catalogReaderCaughtUp(), let live = host.mirror.readableCatalog {
+            _ = reader
+            catalog = live
         } else {
-            reader = await library.catalogReaderCaughtUp()
+            let seq = host.pendingWrites.lastSequence
+            if seq > 0 { _ = await host.pendingWrites.waitUntilAcknowledged(through: seq, timeout: .seconds(5)) }
+            catalog = host.mirror.caughtUpCatalog ?? host.mirror.readableCatalog
         }
-        guard let reader else { return .empty }
+        guard let catalog else { return .empty }
         #if os(tvOS)
         let excludedSourceID: String? = nil
         #else
@@ -93,7 +102,7 @@ extension SmartPlaylistEngine {
             ? nil : AppleMusicLibraryIdentity.sourceID
         #endif
         do {
-            return try await reader.read { catalog in
+            return try await Task.detached(priority: .userInitiated) {
                 var keys = try catalogMatchKeys(plan: plan, excludedSourceID: excludedSourceID) { body in
                     try catalog.forEachSong(.visible) { _, song in
                         try body(song)
@@ -112,7 +121,7 @@ extension SmartPlaylistEngine {
                     sourceCount: Set(keys.map(\.sourceID)).count,
                     previewCovers: coverIDs.compactMap { coverByID[$0] }
                 )
-            }
+            }.value
         } catch {
             plog("🎯 SmartPlaylist preview catalog match failed (\(error))")
             return .empty

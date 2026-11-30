@@ -16,9 +16,9 @@ import PrimuseKit
 /// 目录答不了时照原来那样等模型(`library.onReady`),选批读失败就这一轮收工、不当成「没有要读的」(剩余计数不动)。
 /// 模型在内存里时以上每一处都走原来的代码。
 extension MetadataBackfillService {
-    /// 曲库目录与按 id 写这一条路此刻通不通:曲库可用,记账可用,目录可读且在途写入可一致叠算。
+    /// 曲库目录与按 id 写这一条路此刻通不通:曲库可用,目录可读且在途写入可一致叠算。
     var catalogCanAnswerForBackfill: Bool {
-        library.isUsable && maintenance.isReady
+        library.isUsable
             && library.catalogHost?.revisions.isReadable == true
             && library.catalogHost?.mirror.readableCatalog != nil
             && library.catalogHost?.pendingWrites.answersLikeMemory == true
@@ -50,7 +50,8 @@ extension MetadataBackfillService {
 
     /// 目录答得了时给目录选批输入。
     func catalogBatchSelection() -> CatalogBatchSelection? {
-        guard answersFromTheCatalog, let catalog = library.catalogHost?.mirror.readableCatalog else { return nil }
+        guard answersFromTheCatalog, maintenance.isReady,
+              let catalog = library.catalogHost?.mirror.readableCatalog else { return nil }
         let pending = library.catalogHost?.pendingWrites.pendingLookups() ?? [:]
         let exclusions = library.deviceLocalExcludedSongIdentities
         let prefixes: [String: String] = exclusions.isEmpty ? [:] : Dictionary(

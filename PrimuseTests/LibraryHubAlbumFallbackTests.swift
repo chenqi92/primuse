@@ -17,8 +17,8 @@ final class LibraryHubAlbumFallbackTests: LibraryReadyCatalogFixture {
         for album in albums {
             let song = library.preferredArtworkSong(forAlbumID: album.id)
             preferred[album.id] = song?.id
-            XCTAssertEqual(LibraryHubAlbumFallback.songs(for: album, library: library).map(\.id), song.map { [$0.id] } ?? [],
-                           "loaded: as before")
+            XCTAssertEqual(LibraryHubAlbumFallback.songs(for: album, library: library), [],
+                           "single-track: fallback is resolved by ArtworkSongCatalogMemo")
         }
         XCTAssertTrue(preferred.values.contains { $0 != nil }, "the fixture has cover songs")
 

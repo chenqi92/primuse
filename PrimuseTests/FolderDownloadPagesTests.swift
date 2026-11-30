@@ -56,13 +56,9 @@ final class FolderDownloadPagesTests: LibraryReadyCatalogFixture {
         let source = MusicSource(id: Self.sourceA, name: "A", type: .webdav)
         let memoryIndex = LibraryHubPinsReleasedTests.memoryFolderIndex(library)
         let root = try XCTUnwrap(memoryIndex.sourceNode(for: Self.sourceA))
-        let loadedRequest = await HomeFolderSongs.offlineRequest(
-            node: root, index: memoryIndex, library: library, source: source, cloudBackedLocalSourceIDs: []
-        )
-        guard case .songs(let request)?? = loadedRequest else {
-            XCTFail("loaded: the request with its songs")
-            return
-        }
+        let request = try XCTUnwrap(FolderOfflineDownloadRequest(
+            nodeID: root.id, index: memoryIndex, source: source, songForID: { library.visibleSong(id: $0) }
+        ))
         XCTAssertGreaterThan(request.songs.count, OfflineSourceCachePages.pageSize * 2, "several pages")
         let array = try await run(.songs(request), songs: request.songs, source: source)
         XCTAssertTrue(array.ownerRegistered)

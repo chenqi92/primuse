@@ -137,6 +137,7 @@ struct ArtistAllSongsView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 LocateCurrentSongButton(
+                    player: player, library: library,
                     isEditing: selection.isActive,
                     contains: { id in songs.contains { $0.id == id } }
                 ) { songID, _ in songLocation.locate(songID) }

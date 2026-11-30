@@ -22,9 +22,12 @@ extension LibraryCatalog {
         try reader.read { db in try Self.songsContentRevision(in: db) }
     }
 
-    /// 快照同步的轻量只读读取:仅当磁盘文件存在、`catalog.authoritative == "1"` 且 `songs.contentRevision > 0` 时返回修订号;
+    /// 快照同步的轻量只读读取:仅当磁盘文件存在、`catalog.authoritative == "1"` 且满足修订号条件时返回修订号;
     /// 先检查文件存在以免空目录建库,不加 `SQLITE_OPEN_READONLY`(WAL 文件在无 `-shm` 时用只读模式打开会报 `SQLITE_IOERR`)。
-    public static func authoritativeSongsContentRevision(atCatalogPath path: String) -> Int64? {
+    public static func authoritativeSongsContentRevision(
+        atCatalogPath path: String,
+        includeZeroRevision: Bool = false
+    ) -> Int64? {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
               !isDirectory.boolValue else {
@@ -52,7 +55,7 @@ extension LibraryCatalog {
                            revision = Int64(value) ?? 0
                        }
                    }
-                   guard authoritative, revision > 0 else { return nil }
+                   guard authoritative, includeZeroRevision || revision > 0 else { return nil }
                    return revision
                }) {
                 return result

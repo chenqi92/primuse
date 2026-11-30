@@ -140,7 +140,7 @@ final class CoreFollowUpParityTests: IncomingRowsTwinTestCase {
         }
         XCTAssertEqual(violations.values, [], "no whole-row materialization cap violation on >6,000-member createPlaylist")
         XCTAssertEqual(MusicLibrary.smallStateRowReadsForTesting, [], "zero Song blob decodes on createPlaylist(name:members:)")
-        XCTAssertEqual(MusicLibrary.smallStatePresenceReadsForTesting?.count, 2, "both unloaded libraries answered by id/source columns")
+        XCTAssertEqual(MusicLibrary.smallStatePresenceReadsForTesting?.count, 3, "all three libraries answered by id/source columns")
         XCTAssertTrue((MusicLibrary.smallStatePresenceReadsForTesting ?? []).allSatisfy { $0 > 6_000 })
         assertOutsideTheModel(trio, "large createPlaylist(name:members:)")
 
@@ -315,27 +315,32 @@ final class CoreFollowUpParityTests: IncomingRowsTwinTestCase {
             return player.queueEntries.map(\.song.id)
         }
 
+        // 先在 loadedPlayer 上取出三批续播作为基准,再清空特征表缓存验证单实例连续三批的建表与映射复用。
+        let loadedBatch1 = await advanceAndContinue(loadedPlayer)
+        let loadedBatch2 = await advanceAndContinue(loadedPlayer)
+        let loadedBatch3 = await advanceAndContinue(loadedPlayer)
+        XCTAssertEqual(loadedBatch1.count, 1 + QueueContinuationPolicy.batchSize)
+        XCTAssertEqual(loadedBatch2.count, 1 + QueueContinuationPolicy.batchSize * 2)
+        XCTAssertEqual(loadedBatch3.count, 1 + QueueContinuationPolicy.batchSize * 3)
+
+        MusicDiscoveryEngine.releaseFeatureIndex()
+        try? FileManager.default.removeItem(at: MusicDiscoveryCatalogTable.fileURLForTesting)
+
         // Released:连续三批续播,第一批建表一次,第二批内存热表直取(0 次重建),清内存后第三批从落盘文件映射回来(0 次重建)。
         let beforeReleased = MusicDiscoveryCatalogTable.snapshotForTesting
-        let loadedBatch1 = await advanceAndContinue(loadedPlayer)
         let releasedBatch1 = await advanceAndContinue(releasedPlayer)
-        XCTAssertEqual(loadedBatch1.count, 1 + QueueContinuationPolicy.batchSize)
         XCTAssertEqual(releasedBatch1, loadedBatch1, "batch 1 exact IDs & order")
         let afterBatch1 = MusicDiscoveryCatalogTable.snapshotForTesting
         XCTAssertEqual(afterBatch1.builds, beforeReleased.builds + 1, "cold batch built table once")
 
-        let loadedBatch2 = await advanceAndContinue(loadedPlayer)
         let releasedBatch2 = await advanceAndContinue(releasedPlayer)
-        XCTAssertEqual(loadedBatch2.count, 1 + QueueContinuationPolicy.batchSize * 2)
         XCTAssertEqual(releasedBatch2, loadedBatch2, "batch 2 exact IDs & order")
         let afterBatch2 = MusicDiscoveryCatalogTable.snapshotForTesting
         XCTAssertEqual(afterBatch2.builds, afterBatch1.builds, "warm batch reused table without rebuilding")
         XCTAssertEqual(afterBatch2.mapBacks, afterBatch1.mapBacks, "in-process table stayed resident")
 
         MusicDiscoveryEngine.releaseFeatureIndex()
-        let loadedBatch3 = await advanceAndContinue(loadedPlayer)
         let releasedBatch3 = await advanceAndContinue(releasedPlayer)
-        XCTAssertEqual(loadedBatch3.count, 1 + QueueContinuationPolicy.batchSize * 3)
         XCTAssertEqual(releasedBatch3, loadedBatch3, "batch 3 exact IDs & order after map-back")
         let afterBatch3 = MusicDiscoveryCatalogTable.snapshotForTesting
         XCTAssertEqual(afterBatch3.builds, afterBatch1.builds, "still 1 build across 3 continuation batches")
@@ -384,7 +389,10 @@ final class CoreFollowUpParityTests: IncomingRowsTwinTestCase {
         let seed = extra[0]
         history.record(song: seed, startedAt: Date().addingTimeInterval(-3_600), listenedSec: 180)
 
-        // 先热起装着模型时的推荐特征表缓存。
+        // 先热起推荐特征表缓存。
+        if let catalog = mixedLibrary.discoveryCatalogNow {
+            _ = await MusicDiscoveryCatalogTable.table(for: catalog)
+        }
         let warmSimilar = MusicDiscoveryEngine.similarSongs(to: seed, in: mixedLibrary, history: history, limit: 20)
         XCTAssertTrue(warmSimilar.contains { $0.song.id == extra[1].id })
         let revisionBeforeBatch = mixedLibrary.musicSongsRevision

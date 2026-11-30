@@ -188,6 +188,7 @@ extension TVKaraokeSession {
         micServer.start()
         if localAIEnabled { separation.downloadModel() }
         tick()
+        observeStoreChanges()
         tickTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 let delay: Duration = (self?.store.isPlaying == true || self?.isMicConnected == true)
@@ -232,6 +233,20 @@ extension TVKaraokeSession {
     }
 
     // MARK: Ticking
+
+    private func observeStoreChanges() {
+        guard isActive else { return }
+        withObservationTracking {
+            _ = store.currentSongID
+            _ = store.lyricsRevision
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.isActive else { return }
+                self.tick()
+                self.observeStoreChanges()
+            }
+        }
+    }
 
     private func tick() {
         if store.currentSongID != songID || store.lyricsRevision != lyricsRevision {

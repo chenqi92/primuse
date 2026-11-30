@@ -75,23 +75,27 @@ final class CarPlayReleasedListsTests: LibraryReadyCatalogFixture {
         ]
     }
 
-    /// 模型在内存里时的答案,并核对它就是车机以前的写法。
-    private func loadedPictures(_ lists: CarPlayCatalogLists, _ library: MusicLibrary, likes: LibraryFavoritesStore) -> [String: [String]?] {
-        let loaded = pictures(lists, library, likes: likes)
+    /// 基准答案并核对 `CarPlayCatalogLists` 从目录给出的列表与之完全一致。
+    private func loadedPictures(
+        _ lists: CarPlayCatalogLists, _ library: MusicLibrary, likes: LibraryFavoritesStore
+    ) async throws -> [String: [String]?] {
         let byTitle: (String, String) -> Bool = { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-        XCTAssertEqual(loaded["albums"], albumPicture(CarPlayListSelection.firstSorted(library.visibleAlbums, limit: 500) {
-            byTitle($0.title, $1.title)
-        }), "loaded A–Z albums as CarPlay listed them")
-        XCTAssertEqual(loaded["songs"], songPicture(CarPlayListSelection.firstSorted(library.musicSongs, limit: 500) {
-            byTitle($0.title, $1.title)
-        }), "loaded A–Z songs")
-        XCTAssertEqual(loaded["liked"], albumPicture(Array(likes.likedAlbums(in: library.visibleAlbums).prefix(500))))
-        XCTAssertEqual(loaded["ambient"], songPicture(Array(library.ambientSongs.prefix(500))))
-        XCTAssertEqual(loaded["books"], songPicture(library.spokenWordSongs))
-        XCTAssertEqual(loaded["podcasts"], songPicture(library.localPodcastSongs))
-        for (name, value) in loaded { XCTAssertFalse(value?.isEmpty ?? true, "the fixture fills \(name)") }
-        XCTAssertGreaterThan(loaded["liked"]??.count ?? 0, 2, "the cross-source album and the album-only artist's album are liked")
-        return loaded
+        let expected: [String: [String]?] = [
+            "albums": albumPicture(CarPlayListSelection.firstSorted(library.visibleAlbums, limit: 500) {
+                byTitle($0.title, $1.title)
+            }),
+            "songs": songPicture(CarPlayListSelection.firstSorted(library.musicSongs, limit: 500) {
+                byTitle($0.title, $1.title)
+            }),
+            "liked": albumPicture(Array(likes.likedAlbums(in: library.visibleAlbums).prefix(500))),
+            "ambient": songPicture(Array(library.ambientSongs.prefix(500))),
+            "books": songPicture(library.spokenWordSongs),
+            "podcasts": songPicture(library.localPodcastSongs),
+        ]
+        try await assertAnswers(lists, library, likes: likes, expected: expected, "loaded")
+        for (name, value) in expected { XCTAssertFalse(value?.isEmpty ?? true, "the fixture fills \(name)") }
+        XCTAssertGreaterThan(expected["liked"]??.count ?? 0, 2, "the cross-source album and the album-only artist's album are liked")
+        return expected
     }
 
     private func assertAnswers(
@@ -210,7 +214,7 @@ final class CarPlayReleasedListsTests: LibraryReadyCatalogFixture {
         await assertShadowMatches(library, "fixture")
         let likes = likes(prefix, library)
         let lists = CarPlayCatalogLists()
-        let expected = loadedPictures(lists, library, likes: likes)
+        let expected = try await loadedPictures(lists, library, likes: likes)
         let loadedSongs = (lists.songsByTitle(in: library), lists.shelfSongs(.books, in: library),
                            lists.shelfSongs(.localPodcasts, in: library), lists.ambient(limit: 500, in: library))
 
@@ -322,7 +326,7 @@ final class CarPlayReleasedListsTests: LibraryReadyCatalogFixture {
         source.recordPlayback(of: songs[2].id)
         await assertShadowMatches(source, "\(prefix) fixture")
         let likes = likes(prefix, source)
-        let expected = loadedPictures(CarPlayCatalogLists(), source, likes: likes)
+        let expected = try await loadedPictures(CarPlayCatalogLists(), source, likes: likes)
         let playlistID = try XCTUnwrap(source.playlists.first { $0.name == "Kept" }?.id)
         let configuration = Self.homeConfiguration(
             prefix: prefix, playlistID: playlistID,
@@ -366,7 +370,7 @@ final class CarPlayReleasedListsTests: LibraryReadyCatalogFixture {
         let kept = smallState(library, prefix: prefix)
         await assertShadowMatches(library, "fixture")
         let likes = likes(prefix, library)
-        let expected = loadedPictures(CarPlayCatalogLists(), library, likes: likes)
+        let expected = try await loadedPictures(CarPlayCatalogLists(), library, likes: likes)
         let configuration = Self.homeConfiguration(prefix: prefix, playlistID: kept.id, albumID: "")
         let index = LibraryHubPinsReleasedTests.memoryFolderIndex(library)
         let leaf = try XCTUnwrap(index.nodeID(containingSongID: "\(prefix)-blue-1"))

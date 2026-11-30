@@ -112,6 +112,7 @@ struct LibraryCatalogMirrorEnvironment: Sendable {
     var interactionGate: @Sendable () async -> Bool = { true }
     var incrementalApplyGate: @Sendable () async -> Bool = { true }
     var incrementalApplyMaximumPause: Duration = .seconds(1)
+    var synchronousGroupingRebuildMaximumSongs = LibraryScale.maxMaterializedRows
     var log: @Sendable (String) -> Void = { _ in }
     var importBatchHook: (@Sendable (LibraryCatalogImportProgress) -> Bool)?
 }
@@ -174,7 +175,7 @@ enum CatalogUpgradeLegacySource: Sendable {
             guard fm.fileExists(atPath: candidate.path, isDirectory: &isDir), !isDir.boolValue,
                   let data = try? Data(contentsOf: candidate, options: .mappedIfSafe) else { continue }
             if !MusicLibrary.snapshotKeepsSongsSeparately(data),
-               let count = inlineSongCount(in: data), count > 0 {
+               let count = inlineSongCount(in: data), count > 2_000 {
                 return .inlineJSONSnapshot(url: candidate, totalSongs: count, isFallbackFile: false)
             }
             break
@@ -349,34 +350,6 @@ extension LibraryCatalogMirror {
         var throughSequence: UInt64?
     }
 
-    private struct AuthoritativeMergedBatch {
-        var orderedIDs: [String] = []
-        // crash-pattern: allow library-array-property 单批合并写入字典(以队列中的有界增量为限,写完即丢)
-        var songsByID: [String: Song] = [:]
-        var deletingIDs: Set<String> = []
-        var renaming: [String: String] = [:]
-        var maxSequence: UInt64?
-        var operationCount = 0
-
-        var isEmpty: Bool { operationCount == 0 }
-
-        func canAbsorb(deletingIDs: Set<String>, renaming: [String: String]) -> Bool {
-            isEmpty || (renaming.isEmpty && self.renaming.isEmpty && deletingIDs.isDisjoint(with: songsByID.keys))
-        }
-
-        mutating func absorb(_ op: DirectOperation) {
-            renaming.merge(op.renaming) { _, new in new }
-            deletingIDs.formUnion(op.deletingIDs)
-            for song in op.upserts {
-                if songsByID.updateValue(song, forKey: song.id) == nil { orderedIDs.append(song.id) }
-            }
-            if let seq = op.throughSequence {
-                maxSequence = max(maxSequence ?? seq, seq)
-            }
-            operationCount += 1
-        }
-    }
-
     var isAuthoritativeReady: Bool {
         lock.withLock { state.authoritative && state.readable && !state.poisoned && !state.stopped }
     }
@@ -387,17 +360,22 @@ extension LibraryCatalogMirror {
         pendingWrites: LibraryPendingSongWrites
     ) {
         let revision = (try? catalog.songsContentRevision()) ?? 0
-        let releaseComplete = (try? catalog.releaseCategoriesAreComplete(checkingRows: false)) ?? true
+        let songCount = (try? catalog.songCount(.everything)) ?? 0
+        let rebuildIncomplete = (try? catalog.groupingRebuildInProgress) == true
         lock.withLock {
             state.catalog = catalog
             state.authoritative = true
             state.started = true
             state.ownerReady = ownerReady
-            state.readable = true
+            state.readable = !rebuildIncomplete
             state.idle = true
             state.upgradeRunning = false
             state.mirroredRevision = revision
-            state.releaseCategoriesComplete = releaseComplete
+            state.songCount = songCount
+            state.releaseCategoriesComplete = songCount == 0 ? true : nil
+        }
+        if ownerReady, !rebuildIncomplete, songCount > 0, songCount <= LibraryScale.maxMaterializedRows {
+            noteReleaseCategoryState(catalog)
         }
         pendingWrites.resumeFollowing()
         announceReadability()
@@ -441,37 +419,66 @@ extension LibraryCatalogMirror {
         }
         guard shouldSchedule else { return }
         workQueue.async { [self] in
-            self.drainAuthoritativeWorkOnWorkQueue(pendingWrites: pendingWrites, skipIdleMaintenance: false)
+            self.drainAuthoritativeWorkOnWorkQueue(
+                pendingWrites: pendingWrites, skipIdleMaintenance: false, fromScheduledAsyncDrain: true
+            )
         }
     }
 
     func scheduleAuthoritativeDrain(pendingWrites: LibraryPendingSongWrites?) {
+        var idleWaitersToResume: [CheckedContinuation<Void, Never>] = []
         let shouldSchedule = lock.withLock { () -> Bool in
             guard !state.stopped, !state.poisoned, state.authoritative, !state.directDrainScheduled else { return false }
             let hasConfig = state.inputs != nil && state.inputs != state.appliedInputs
             let hasIndexes = state.ownerReady && (state.folderIndex != nil || !state.fileNameIndexes.isEmpty)
             let hasOps = !state.directOperations.isEmpty
-            guard hasConfig || hasIndexes || hasOps || state.ownerReady else { return false }
+            guard hasConfig || hasIndexes || hasOps || state.ownerReady else {
+                if !state.upgradeRunning, !state.applyingDirectOperations {
+                    state.idle = true
+                    idleWaitersToResume = state.idleWaiters
+                    state.idleWaiters = []
+                }
+                return false
+            }
             state.directDrainScheduled = true
             state.idle = false
             return true
         }
+        idleWaitersToResume.forEach { $0.resume() }
         guard shouldSchedule else { return }
         workQueue.async { [self] in
-            self.drainAuthoritativeWorkOnWorkQueue(pendingWrites: pendingWrites, skipIdleMaintenance: false)
+            self.drainAuthoritativeWorkOnWorkQueue(
+                pendingWrites: pendingWrites, skipIdleMaintenance: false,
+                isSyncFlush: false, fromScheduledAsyncDrain: true
+            )
         }
     }
 
     func flushAuthoritativeWritesSync(pendingWrites: LibraryPendingSongWrites) {
-        guard lock.withLock({ state.authoritative && !state.stopped && !state.poisoned }) else { return }
-        isFlushingSync.set(true)
-        defer { isFlushingSync.set(false) }
-        if DispatchQueue.getSpecific(key: Self.workQueueKey) == true {
-            drainAuthoritativeWorkOnWorkQueue(pendingWrites: pendingWrites, skipIdleMaintenance: true)
-        } else {
-            workQueue.sync {
-                self.drainAuthoritativeWorkOnWorkQueue(pendingWrites: pendingWrites, skipIdleMaintenance: true)
+        guard hasPendingSyncWork(pendingWrites: pendingWrites) else {
+            scheduleAuthoritativeDrain(pendingWrites: pendingWrites)
+            return
+        }
+        let wasFlushing = isFlushingSync.isSet
+        do {
+            isFlushingSync.set(true)
+            defer { isFlushingSync.set(wasFlushing) }
+            if DispatchQueue.getSpecific(key: Self.workQueueKey) == true {
+                drainAuthoritativeWorkOnWorkQueue(
+                    pendingWrites: pendingWrites, skipIdleMaintenance: true,
+                    isSyncFlush: true, fromScheduledAsyncDrain: false
+                )
+            } else {
+                workQueue.sync {
+                    self.drainAuthoritativeWorkOnWorkQueue(
+                        pendingWrites: pendingWrites, skipIdleMaintenance: true,
+                        isSyncFlush: true, fromScheduledAsyncDrain: false
+                    )
+                }
             }
+        }
+        if !wasFlushing {
+            scheduleAuthoritativeDrain(pendingWrites: pendingWrites)
         }
     }
 
@@ -509,7 +516,9 @@ extension LibraryCatalogMirror {
         }
         let rev = (try? catalog.songsContentRevision()) ?? 0
         lock.withLock {
+            state.frozenView = nil
             state.mirroredRevision = rev
+            state.songCount = songs.count
             state.authoritative = true
             state.readable = true
         }
@@ -531,41 +540,20 @@ extension LibraryCatalogMirror {
         if let snapshotImportID { try catalog.setMirrorMetadata(["snapshot.lastImportID": snapshotImportID]) }
     }
 
-    func removeSongsInSources(
-        _ sourceIDs: Set<String>,
-        referencingIDs: Set<String>,
-        pendingWrites: LibraryPendingSongWrites
-    ) async throws -> LibraryCatalogSourceRemovalResult {
-        try await withCheckedThrowingContinuation { continuation in
-            workQueue.async { [self] in
-                self.drainAuthoritativeWorkOnWorkQueue(pendingWrites: pendingWrites, skipIdleMaintenance: true)
-                guard let catalog = self.lock.withLock({ self.state.catalog }) else {
-                    continuation.resume(throwing: LibraryCatalogReaderError.unavailable)
-                    return
-                }
-                do {
-                    let removal = try catalog.removeSongs(inSourceIDs: sourceIDs, referencingIDs: referencingIDs)
-                    let rev = (try? catalog.songsContentRevision()) ?? removal.summary.revision
-                    self.lock.withLock { self.state.mirroredRevision = rev }
-                    if !removal.summary.isEmpty {
-                        self.events(.applied(removal.summary, touchedSourceIDs: []))
-                    }
-                    continuation.resume(returning: removal)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
-    }
-
-    func drainAuthoritativeWorkOnWorkQueue(pendingWrites: LibraryPendingSongWrites?, skipIdleMaintenance: Bool) {
+    func drainAuthoritativeWorkOnWorkQueue(
+        pendingWrites: LibraryPendingSongWrites?,
+        skipIdleMaintenance: Bool,
+        isSyncFlush: Bool = false,
+        fromScheduledAsyncDrain: Bool = false
+    ) {
         let pendingWrites = pendingWrites ?? defaultPendingWrites
+        let syncFlushInvocation = isSyncFlush
         while true {
             guard let catalog = lock.withLock({
                 state.authoritative && !state.stopped && !state.poisoned ? state.catalog : nil
             }) else {
                 let waiters = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
-                    state.directDrainScheduled = false
+                    if fromScheduledAsyncDrain { state.directDrainScheduled = false }
                     state.idle = true
                     let w = state.idleWaiters
                     state.idleWaiters = []
@@ -574,52 +562,118 @@ extension LibraryCatalogMirror {
                 waiters.forEach { $0.resume() }
                 return
             }
+            if !syncFlushInvocation, isFlushingSync.isSet {
+                if fromScheduledAsyncDrain { lock.withLock { state.directDrainScheduled = false } }
+                return
+            }
+
+            let songCount = (try? catalog.songCount(.everything)) ?? 0
+            lock.withLock { state.songCount = songCount }
+            let allowHeavyRebuild = !syncFlushInvocation || songCount <= environment.synchronousGroupingRebuildMaximumSongs
 
             do {
-                if let configStep = nextAuthoritativeConfigurationStep() {
+                if let configStep = nextAuthoritativeConfigurationStep(allowHeavyRebuild: allowHeavyRebuild) {
                     try applyConfiguration(
-                        configStep.inputs, folderParents: configStep.parents,
-                        fileNameIndexes: configStep.fileNames, catalog: catalog
+                        configStep.inputs,
+                        folderParents: configStep.parents,
+                        fileNameIndexes: configStep.fileNames,
+                        allowHeavyRebuild: allowHeavyRebuild,
+                        startedDuringSyncFlush: syncFlushInvocation,
+                        catalog: catalog
                     )
                 }
 
                 let ops = lock.withLock { () -> [DirectOperation] in
                     let taken = state.directOperations
                     state.directOperations = []
+                    if !taken.isEmpty { state.applyingDirectOperations = true }
                     return taken
                 }
                 if !ops.isEmpty {
+                    defer { lock.withLock { state.applyingDirectOperations = false } }
                     try applyDirectOperations(ops, catalog: catalog, pendingWrites: pendingWrites)
+                    let updatedCount = (try? catalog.songCount(.everything)) ?? songCount
+                    lock.withLock { state.songCount = updatedCount }
                 }
 
+                var needsDeferredMaintenanceRetry = false
                 if !skipIdleMaintenance, !isFlushingSync.isSet,
                    lock.withLock({ state.ownerReady && state.directOperations.isEmpty }) {
-                    if lock.withLock({ state.releaseCategoriesComplete != true }) {
+                    if lock.withLock({ state.releaseCategoriesComplete == nil }) {
                         noteReleaseCategoryState(catalog)
                     }
-                    if (try? catalog.hasPendingSortIndexes()) == true {
-                        _ = try? runPendingSortIndexes(catalog: catalog)
+                    let hasPendingSorts = (try? catalog.hasPendingSortIndexes()) == true
+                    if hasPendingSorts {
+                        if interaction.isSet {
+                            needsDeferredMaintenanceRetry = true
+                        } else if (try? runPendingSortIndexes(catalog: catalog)) != true {
+                            needsDeferredMaintenanceRetry = (try? catalog.hasPendingSortIndexes()) == true
+                        }
                     }
                     if lock.withLock({ state.directOperations.isEmpty }),
                        (try? catalog.hasPendingReleaseCategoryBackfill()) == true {
-                        _ = try? runReleaseCategoryBackfill(catalog: catalog)
+                        if interaction.isSet {
+                            needsDeferredMaintenanceRetry = true
+                        } else if (try? runReleaseCategoryBackfill(catalog: catalog)) != true {
+                            needsDeferredMaintenanceRetry = (try? catalog.hasPendingReleaseCategoryBackfill()) == true
+                        }
                     }
                 }
+                if needsDeferredMaintenanceRetry {
+                    scheduleDeferredMaintenanceRetry()
+                }
             } catch LibraryCatalogError.cancelled {
-                // 让路或停止时留在下次循环。
+                // 让路、被新配置取代或同步冲洗让出队列时留在下次循环。
             } catch {
                 environment.log("⛔ catalog authoritative write failed: \(error.localizedDescription)")
                 lock.withLock { state.statistics.failures += 1 }
                 poison()
             }
 
+            if !syncFlushInvocation, isFlushingSync.isSet {
+                if fromScheduledAsyncDrain { lock.withLock { state.directDrainScheduled = false } }
+                return
+            }
+            if syncFlushInvocation {
+                let moreSyncWork = lock.withLock { () -> Bool in
+                    guard !state.stopped, !state.poisoned else { return false }
+                    if !state.directOperations.isEmpty { return true }
+                    if let inputs = state.inputs {
+                        let fast = FastInputs(disabledSourceIDs: inputs.disabledSourceIDs, sourceNames: inputs.sourceNames)
+                        if state.appliedFastInputs != fast { return true }
+                        if allowHeavyRebuild, state.appliedInputs != inputs { return true }
+                    }
+                    if allowHeavyRebuild, state.ownerReady,
+                       state.folderIndex != nil || !state.fileNameIndexes.isEmpty {
+                        return true
+                    }
+                    return false
+                }
+                if !moreSyncWork {
+                    let waiters = lock.withLock { () -> [CheckedContinuation<Void, Never>]? in
+                        let hasConfig = state.inputs != nil && state.inputs != state.appliedInputs
+                        let hasIndexes = state.ownerReady && (state.folderIndex != nil || !state.fileNameIndexes.isEmpty)
+                        guard !hasConfig, !hasIndexes, state.directOperations.isEmpty else { return nil }
+                        state.idle = true
+                        let w = state.idleWaiters
+                        state.idleWaiters = []
+                        return w
+                    }
+                    waiters?.forEach { $0.resume() }
+                    return
+                }
+                continue
+            }
+
             let waiters = lock.withLock { () -> [CheckedContinuation<Void, Never>]? in
                 let hasConfig = state.inputs != nil && state.inputs != state.appliedInputs
                 let hasIndexes = state.ownerReady && (state.folderIndex != nil || !state.fileNameIndexes.isEmpty)
+                let needsInitialReleaseCheck = !skipIdleMaintenance && !isFlushingSync.isSet
+                    && state.ownerReady && state.releaseCategoriesComplete == nil
                 let hasMore = !state.stopped && !state.poisoned
-                    && (hasConfig || hasIndexes || !state.directOperations.isEmpty)
+                    && (hasConfig || hasIndexes || !state.directOperations.isEmpty || needsInitialReleaseCheck)
                 if hasMore { return nil }
-                state.directDrainScheduled = false
+                if fromScheduledAsyncDrain { state.directDrainScheduled = false }
                 state.idle = true
                 let w = state.idleWaiters
                 state.idleWaiters = []
@@ -628,99 +682,6 @@ extension LibraryCatalogMirror {
             if let waiters {
                 waiters.forEach { $0.resume() }
                 return
-            }
-        }
-    }
-
-    private func nextAuthoritativeConfigurationStep() -> (
-        inputs: LibraryCatalogMirrorInputs?,
-        parents: AlbumArtistFolderIndex?,
-        fileNames: [String: SourceSyncIndex?]
-    )? {
-        lock.withLock {
-            let hasIndexes = state.ownerReady && (state.folderIndex != nil || !state.fileNameIndexes.isEmpty)
-            let inputsChanged = state.inputs != nil && state.inputs != state.appliedInputs
-            guard inputsChanged || hasIndexes else { return nil }
-            let result = (
-                inputs: inputsChanged ? state.inputs : nil,
-                parents: hasIndexes ? state.folderIndex : nil,
-                fileNames: hasIndexes ? state.fileNameIndexes : [:]
-            )
-            if hasIndexes {
-                state.folderIndex = nil
-                state.fileNameIndexes = [:]
-            }
-            return result
-        }
-    }
-
-    private func applyDirectOperations(
-        _ operations: [DirectOperation],
-        catalog: LibraryCatalog,
-        pendingWrites: LibraryPendingSongWrites?
-    ) throws {
-        var batches: [AuthoritativeMergedBatch] = []
-        var current = AuthoritativeMergedBatch()
-        for op in operations {
-            if !current.canAbsorb(deletingIDs: op.deletingIDs, renaming: op.renaming) {
-                batches.append(current)
-                current = AuthoritativeMergedBatch()
-            }
-            current.absorb(op)
-        }
-        if !current.isEmpty { batches.append(current) }
-
-        let chunkLimit = max(1, environment.applyChunkSize)
-        for batch in batches {
-            let deletions = Array(batch.deletingIDs)
-            let upserts = batch.orderedIDs.compactMap { batch.songsByID[$0] }
-            if deletions.count <= chunkLimit && upserts.count <= chunkLimit {
-                try pauseForIncrementalApply()
-                let summary = try catalog.apply(
-                    upserts: upserts, deletingIDs: deletions, renaming: batch.renaming
-                )
-                let rev = (try? catalog.songsContentRevision()) ?? summary.revision
-                lock.withLock {
-                    state.mirroredRevision = rev
-                    state.statistics.appliedOperations += batch.operationCount
-                }
-                if !summary.isEmpty {
-                    let touched = deletions.isEmpty && batch.renaming.isEmpty ? Set(upserts.map(\.sourceID)) : []
-                    events(.applied(summary, touchedSourceIDs: touched))
-                }
-            } else {
-                if !batch.renaming.isEmpty {
-                    try pauseForIncrementalApply()
-                    let summary = try catalog.apply(upserts: [], renaming: batch.renaming)
-                    if !summary.isEmpty { events(.applied(summary, touchedSourceIDs: [])) }
-                }
-                var delStart = 0
-                while delStart < deletions.count {
-                    try pauseForIncrementalApply()
-                    let end = min(deletions.count, delStart + chunkLimit)
-                    let summary = try catalog.apply(upserts: [], deletingIDs: deletions[delStart..<end])
-                    if !summary.isEmpty { events(.applied(summary, touchedSourceIDs: [])) }
-                    delStart = end
-                }
-                var upStart = 0
-                while upStart < upserts.count {
-                    try pauseForIncrementalApply()
-                    let end = min(upserts.count, upStart + chunkLimit)
-                    let chunk = Array(upserts[upStart..<end])
-                    let summary = try catalog.apply(upserts: chunk)
-                    if !summary.isEmpty {
-                        events(.applied(summary, touchedSourceIDs: Set(chunk.map(\.sourceID))))
-                    }
-                    upStart = end
-                }
-                let rev = (try? catalog.songsContentRevision()) ?? 0
-                lock.withLock {
-                    state.mirroredRevision = rev
-                    state.statistics.appliedOperations += batch.operationCount
-                }
-            }
-            if let seq = batch.maxSequence {
-                pendingWrites?.acknowledge(throughSequence: seq)
             }
         }
     }
@@ -756,7 +717,7 @@ extension LibraryCatalogMirror {
             guard !self.isStopped else { return }
             do {
                 let inputs = self.lock.withLock { self.state.inputs ?? initialInputs }
-                try self.applyConfiguration(inputs, folderParents: nil, fileNameIndexes: [:], catalog: catalog)
+                try self.applyConfiguration(inputs, folderParents: nil, fileNameIndexes: [], catalog: catalog)
                 let artistNames = inputs.grouping.artistNames
 
                 var minimumContentRevision: Int64 = 0
@@ -839,10 +800,12 @@ extension LibraryCatalogMirror {
 
                 pendingWrites.resumeFollowing()
                 self.lock.withLock {
+                    self.state.frozenView = nil
                     self.state.authoritative = true
                     self.state.readable = true
                     self.state.upgradeRunning = false
                     self.state.mirroredRevision = rev
+                    self.state.songCount = finalTotal
                 }
                 self.events(.invalidatedAll(reason: "upgrade"))
                 self.announceReadability()

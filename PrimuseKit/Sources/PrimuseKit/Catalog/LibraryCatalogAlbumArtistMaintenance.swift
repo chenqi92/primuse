@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import SQLite3
 
 /// 一首歌对它所在专辑的贡献(专辑聚合的输入,按库内顺序)。
 struct AlbumMember {
@@ -171,7 +172,7 @@ extension GroupingMaintenance {
 
     /// 一组完整推断范围里的行(范围内按库内顺序)的专辑身份。纯函数,可以多核分片跑(片按范围切)。
     static func albumIdentities(
-        for rows: [LibraryCatalogSongCodec.GroupingFields],
+        for rows: some Collection<LibraryCatalogSongCodec.GroupingFields>,
         sources: [Int64: SourceInfo],
         configuration: LibraryGroupingConfiguration
     ) -> [AlbumGroupingIdentity?] {
@@ -222,11 +223,16 @@ extension GroupingMaintenance {
 
     /// 专辑身份 → 专辑键。新的专辑先插一行身份(标题、艺人、署名),聚合随后由 `refreshAlbum` 填。
     mutating func albumKey(for identity: AlbumGroupingIdentity) throws -> Int64 {
+        try albumKeyAndArtistRef(for: identity).albumKey
+    }
+
+    mutating func albumKeyAndArtistRef(for identity: AlbumGroupingIdentity) throws -> (albumKey: Int64, artistRef: Int64) {
         let albumID = LibraryGroupingReference.hashID("\(identity.artistName):\(identity.albumTitle)")
-        if let key = refs.albumKey(id: albumID) { return key }
-        if let key = try Int64.fetchOne(db.cachedStatement(sql: "SELECT key FROM album WHERE id = ?"), arguments: [albumID]) {
-            refs.remember(albumKey: key, id: albumID)
-            return key
+        if let cached = refs.album(id: albumID) { return cached }
+        if let row = try Row.fetchOne(db.cachedStatement(sql: "SELECT key, artistRef FROM album WHERE id = ?"), arguments: [albumID]) {
+            let entry: (albumKey: Int64, artistRef: Int64) = (row[0], row[1])
+            refs.remember(albumKey: entry.albumKey, artistRef: entry.artistRef, id: albumID)
+            return entry
         }
         let artistID = LibraryGroupingReference.hashID(ArtistIdentityPolicy.groupingKey(identity.artistName))
         let artistRef = try refs.artistRef(artistID, in: db)
@@ -246,9 +252,9 @@ extension GroupingMaintenance {
         for (ordinal, credit) in Self.parsedCredits(for: album, configuration: configuration.artistNames).enumerated() {
             try insertCredit.execute(arguments: [key, ordinal, try refs.artistRef(credit.id, in: db), credit.name])
         }
-        refs.remember(albumKey: key, id: albumID)
+        refs.remember(albumKey: key, artistRef: artistRef, id: albumID)
         work.rowsWritten += 1
-        return key
+        return (key, artistRef)
     }
 
     /// `AlbumArtistIndexBuilder` 里专辑艺人不是可见曲目艺人时的那一支(优先用原生多值,否则按名字拆)。
@@ -575,13 +581,81 @@ extension GroupingMaintenance {
         }
     }
 
-    /// 整库重建:一条语句重算全部按源、按类别的艺人统计。
+    /// 整库重建:先顺扫覆盖索引记下每行的 (sourceKey, kind)(50 万首 4 MiB,用完即放),再顺扫
+    /// `songArtistLookup_artist` 按主键升序写入,避开 55 万次随机回表与临时排序。
     func rebuildAllArtistStats() throws {
+        try db.execute(sql: "DELETE FROM artistSourceStat")
+        let maxRowid = try Int64.fetchOne(db, sql: "SELECT max(rowid) FROM song") ?? 0
+        guard maxRowid > 0 else { return }
+        guard maxRowid <= 10_000_000 else {
+            return try rebuildAllArtistStatsBySQL()
+        }
+        var packedByRowid = ContiguousArray<Int64>(repeating: -1, count: Int(maxRowid) + 1)
+        var overflowed = false
+        let songStmt = try db.makeStatement(sql: "SELECT rowid, sourceKey, kind FROM song")
+        try packedByRowid.withUnsafeMutableBufferPointer { buffer in
+            try LibraryCatalogRawRows.forEach(songStmt, in: db) { handle in
+                let rowid = sqlite3_column_int64(handle, 0)
+                let sourceKey = sqlite3_column_int64(handle, 1)
+                let kind = sqlite3_column_int64(handle, 2)
+                guard rowid > 0, rowid <= maxRowid else { return }
+                guard sourceKey >= 0, sourceKey <= (Int64.max >> 8), kind >= 0, kind < 256 else {
+                    overflowed = true
+                    return
+                }
+                buffer[Int(rowid)] = (sourceKey << 8) | kind
+            }
+        }
+        if overflowed { return try rebuildAllArtistStatsBySQL() }
+
+        let insert = try db.cachedStatement(
+            sql: "INSERT INTO artistSourceStat (artistRef, sourceKey, kind, songCount) VALUES (?, ?, ?, ?)"
+        )
+        let insertHandle = insert.sqliteStatement
+        var currentRef: Int64 = -1
+        var counts: [Int64: Int] = [:]
+        func flushArtist(_ ref: Int64) throws {
+            guard ref >= 0, !counts.isEmpty else { return }
+            if counts.count == 1, let (packed, count) = counts.first {
+                CatalogStatement.bindInt(ref, handle: insertHandle, index: 1)
+                CatalogStatement.bindInt(packed >> 8, handle: insertHandle, index: 2)
+                CatalogStatement.bindInt(packed & 0xff, handle: insertHandle, index: 3)
+                CatalogStatement.bindInt(Int64(count), handle: insertHandle, index: 4)
+                try CatalogStatement.execute(insert, in: db)
+            } else {
+                for packed in counts.keys.sorted() {
+                    CatalogStatement.bindInt(ref, handle: insertHandle, index: 1)
+                    CatalogStatement.bindInt(packed >> 8, handle: insertHandle, index: 2)
+                    CatalogStatement.bindInt(packed & 0xff, handle: insertHandle, index: 3)
+                    CatalogStatement.bindInt(Int64(counts[packed]!), handle: insertHandle, index: 4)
+                    try CatalogStatement.execute(insert, in: db)
+                }
+            }
+            counts.removeAll(keepingCapacity: true)
+        }
+        let lookupStmt = try db.makeStatement(sql: "SELECT artistRef, songRowid FROM songArtistLookup ORDER BY artistRef")
+        try packedByRowid.withUnsafeBufferPointer { buffer in
+            try LibraryCatalogRawRows.forEach(lookupStmt, in: db) { handle in
+                let ref = sqlite3_column_int64(handle, 0)
+                let songRowid = sqlite3_column_int64(handle, 1)
+                guard songRowid > 0, songRowid <= maxRowid else { return }
+                let packed = buffer[Int(songRowid)]
+                guard packed >= 0 else { return }
+                if ref != currentRef {
+                    try flushArtist(currentRef)
+                    currentRef = ref
+                }
+                counts[packed, default: 0] += 1
+            }
+        }
+        try flushArtist(currentRef)
+    }
+
+    private func rebuildAllArtistStatsBySQL() throws {
         try db.execute(sql: """
-            DELETE FROM artistSourceStat;
             INSERT INTO artistSourceStat (artistRef, sourceKey, kind, songCount)
             SELECT l.artistRef, s.sourceKey, s.kind, count(*) FROM songArtistLookup l
-            JOIN song s ON s.rowid = l.songRowid GROUP BY l.artistRef, s.sourceKey, s.kind;
+            JOIN song s ON s.rowid = l.songRowid GROUP BY l.artistRef, s.sourceKey, s.kind
             """)
     }
 }

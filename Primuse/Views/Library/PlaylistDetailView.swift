@@ -2506,8 +2506,8 @@ struct PlaylistDetailView: View {
 
     private var locateCurrentButton: LocateCurrentSongButton {
         LocateCurrentSongButton(
-            isEditing: selection.isActive || isReorderingSongs,
-            titled: verticalBarEdge != nil,
+            player: player, library: library,
+            isEditing: selection.isActive || isReorderingSongs, titled: verticalBarEdge != nil,
             contains: { id in songs.contains { $0.id == id } },
             isVisible: { id in
                 displayEntries.contains { entry in

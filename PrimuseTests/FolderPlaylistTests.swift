@@ -417,7 +417,7 @@ final class FolderPlaylistTests: XCTestCase {
             "/Music/B": [file("/Music/B/b1.mp3")],
         ])
         let library = MusicLibrary(
-            storageDirectory: root.appendingPathComponent("library"), catalogMirroring: catalog ? .enabled(startDelay: .zero) : .disabled
+            storageDirectory: root.appendingPathComponent("library"), catalogMirroring: catalog ? .enabled(startDelay: .zero) : .automatic
         )
         let store = SourcesStore(storageDirectoryURL: root.appendingPathComponent("sources"))
         store.add(source)
@@ -511,13 +511,14 @@ final class FolderPlaylistTests: XCTestCase {
         ])
         XCTAssertTrue(scan.scanSource(source, sourceManager: manager, library: library, sourceStore: store))
         await scan.waitForActiveScansToComplete()
-        var report = try XCTUnwrap(scan.lastExistingLookupShadowReports[source.id])
-        XCTAssertGreaterThan(report.lookups, 5)
-        XCTAssertEqual(report.mismatches, 0, report.logLine)
-        XCTAssertEqual(report.failures, 0, report.logLine)
+        await library.waitForPendingIndex()
+        XCTAssertNil(scan.lastExistingLookupShadowReports[source.id])
+        XCTAssertEqual(Set(library.songs.map(\.filePath)),
+                       ["/Music/top.mp3", "/Music/A/a1.mp3", "/Music/A/a2.mp3", "/Music/A/a3.mp3",
+                        "/Music/A/NewDisc/n1.mp3", "/Music/B/b1.mp3", "/Music/B/b2.mp3"])
+        XCTAssertEqual(library.songs.first { $0.filePath == "/Music/A/a3.mp3" }?.fileSize, 2_000)
 
         // 再挪一首到别的文件夹、删掉 top:走查已经提交过一轮,目录与内存同步后再比。
-        await library.waitForPendingIndex()
         await library.waitForCatalogMirror()
         await connector.replaceListings([
             "/Music": [dir("/Music/A"), dir("/Music/B")],
@@ -527,10 +528,11 @@ final class FolderPlaylistTests: XCTestCase {
         ])
         XCTAssertTrue(scan.scanSource(source, sourceManager: manager, library: library, sourceStore: store))
         await scan.waitForActiveScansToComplete()
-        report = try XCTUnwrap(scan.lastExistingLookupShadowReports[source.id])
-        XCTAssertGreaterThan(report.lookups, 5)
-        XCTAssertEqual(report.mismatches, 0, report.logLine)
-        XCTAssertEqual(report.failures, 0, report.logLine)
+        await library.waitForPendingIndex()
+        XCTAssertNil(scan.lastExistingLookupShadowReports[source.id])
+        XCTAssertEqual(Set(library.songs.map(\.filePath)),
+                       ["/Music/A/a1.mp3", "/Music/A/a3.mp3", "/Music/A/NewDisc/n1.mp3",
+                        "/Music/B/b1.mp3", "/Music/B/b2.mp3", "/Music/B/a2.mp3"])
         XCTAssertNil(scan.scanStates[source.id]?.failureMessage)
         await library.stopCatalogMirror()
     }
@@ -966,13 +968,7 @@ final class FolderPlaylistTests: XCTestCase {
             await library.waitForPendingIndex()
             XCTAssertNil(scan.scanStates[source.id]?.failureMessage, step)
             XCTAssertFalse(scan.scanStates[source.id]?.canResume == true, step)
-            if shadow {
-                let report = try XCTUnwrap(scan.lastFileWalkCommitShadowReports[source.id], step)
-                XCTAssertGreaterThan(report.lookups, 0, step)
-                XCTAssertEqual(report.mismatches, 0, "\(step): \(report.logLine)")
-            } else {
-                XCTAssertNil(scan.lastFileWalkCommitShadowReports[source.id], step)
-            }
+            XCTAssertNil(scan.lastFileWalkCommitShadowReports[source.id], step)
         }
 
         // 对照的一边:原来的提交。走查交出整份终态快照,和库里不一样就整份交给 `addSongs` 剪枝;
@@ -1258,9 +1254,7 @@ final class FolderPlaylistTests: XCTestCase {
             XCTAssertNil(scan.scanStates[source.id]?.failureMessage)
             XCTAssertEqual(completions.last, .committedSnapshot, "shadow=\(shadow)")
             XCTAssertEqual(Set(library.songs.map(\.filePath)), ["/Music/t1.mp3", "/Music/t2.mp3"], "shadow=\(shadow)")
-            if shadow {
-                XCTAssertEqual(scan.lastFileWalkCommitShadowReports[source.id]?.mismatches, 0)
-            }
+            XCTAssertNil(scan.lastFileWalkCommitShadowReports[source.id], "shadow=\(shadow)")
         }
     }
 

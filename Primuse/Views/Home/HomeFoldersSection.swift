@@ -635,8 +635,8 @@ struct HomeFolderBrowser: View {
 
     private var locateCurrentButton: some View {
         LocateCurrentSongButton(
-            isEditing: isEditingFolders,
-            titled: verticalBarEdge != nil,
+            player: player, library: library,
+            isEditing: isEditingFolders, titled: verticalBarEdge != nil,
             contains: { songID in model.index?.nodeID(containingSongID: songID) != nil }
         ) { songID, _ in
             guard let index = model.index,

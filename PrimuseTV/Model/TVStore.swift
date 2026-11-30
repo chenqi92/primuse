@@ -777,7 +777,7 @@ final class TVStore {
     @ObservationIgnored private(set) lazy var metadataScraper = TVMetadataScrapeService(store: self)
 
     init(sourcesStore: SourcesStore? = nil, library: MusicLibrary? = nil,
-         defaults: UserDefaults = .standard,
+         libraryStorageDirectory: URL? = nil, defaults: UserDefaults = .standard,
          podcastStore: PodcastStore? = nil,
          sessionStore: PlaybackSessionStore = PlaybackSessionStore(),
          snapshotRecovery: (@MainActor () throws -> Bool)? = nil,
@@ -799,7 +799,9 @@ final class TVStore {
             $0.isDeleted || !$0.isEnabled || !StreamResolverRegistry.tvSupportedTypes.contains($0.type)
         }.map(\.id)).union(defaults.stringArray(forKey: "tv.removedSourceIDs") ?? [])
         self.sourcesStore = initialSources
-        self.library = library ?? MusicLibrary.makePreparing(disabledSourceIDs: initiallyHidden)
+        self.library = library ?? MusicLibrary.makePreparing(
+            storageDirectory: libraryStorageDirectory, disabledSourceIDs: initiallyHidden
+        )
         // 电视上「从本机移除」是唯一的删除入口:同一位置换成新文件(重新嵌了封面、转码后
         // 同名放回)要能重新入库,否则扫描看得见、资料库里永远没有。
         self.library.deviceExclusionsYieldToReplacedFiles = true
@@ -848,7 +850,12 @@ final class TVStore {
            let names = try? JSONDecoder().decode([String: [String: String]].self, from: data) {
             folderItemNames = names
         }
+        // 目录上的「有声」标签与分书源类型要先于目录上下级和曲库准备交给 SpokenWordStore。
+        SpokenWordStore.shared.updateFolderTagSources(initialSources.allSources, pruningStaleTags: false)
         publishSpokenWordFolderTopologies()
+        self.library.updateCatalogSourceNames(Dictionary(
+            initialSources.sources.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }
+        ))
         scanner.readingEnvironment = { [weak self] offline in
             .current(playbackActive: self?.isPlaying == true || self?.isLoading == true,
                      offlineSource: offline)
@@ -885,9 +892,6 @@ final class TVStore {
         observePlaybackChanges()
         observePlaybackRangeChanges()
         metadataScraper.startObservingArtworkRestores()
-        // 目录上的「有声」标签要按各源的路径写法匹配;装载曲库分类之前先交给它,
-        // 否则标成有声的目录在电视上仍算音乐,随机播放会抽到有声书。
-        SpokenWordStore.shared.updateFolderTagSources(initialSources.allSources, pruningStaleTags: false)
         spokenWordClassificationObserver = NotificationCenter.default.addObserver(
             forName: .primuseSpokenWordClassificationDidChange, object: nil, queue: .main
         ) { [weak self] _ in
@@ -953,10 +957,16 @@ final class TVStore {
         if library == nil {
             let target = self.library
             let knownSourceIDs = Set(initialSources.allSources.map(\.id))
+            let initialClassification = SpokenWordStore.shared.classificationSnapshot
+            let sourceIdentityPrefixes = initialSources.allSources.reduce(into: [String: String]()) { map, src in
+                if let accountID = src.cloudAccountID { map[src.id] = accountID }
+            }
             Task {
                 let prepared = await MusicLibrary.prepareStartup(
                     preferExternalSnapshot: pendingSnapshotImport, disabledSourceIDs: initiallyHidden,
-                    knownSourceIDs: knownSourceIDs
+                    knownSourceIDs: knownSourceIDs, storageDirectory: libraryStorageDirectory,
+                    sourceIdentityPrefixes: sourceIdentityPrefixes,
+                    spokenWordClassification: initialClassification
                 )
                 let publishedAt = ProcessInfo.processInfo.systemUptime
                 target.publish(prepared)
@@ -964,26 +974,15 @@ final class TVStore {
             }
         }
         if pendingSnapshotImport || pendingSnapshotRecovery {
-            Task { [weak self] in
-                _ = await self?.retryPendingSnapshotImport()
-            }
+            Task { [weak self] in _ = await self?.retryPendingSnapshotImport() }
         }
         Task { [weak self] in
-            await StreamResolverRegistry.shared.setCloudCredentialRefreshHandler {
-                [weak self] sourceID, refresh in
-                await self?.persistRefreshedCloudCredential(
-                    sourceID: sourceID,
-                    refresh: refresh
-                )
+            await StreamResolverRegistry.shared.setCloudCredentialRefreshHandler { [weak self] sourceID, refresh in
+                await self?.persistRefreshedCloudCredential(sourceID: sourceID, refresh: refresh)
             }
-            // 115 的 refresh_token 单次有效:播放解析器和建库的 U115Source 走同一个刷新任务、
-            // 同一份钥匙串,不会各拿一次把对方手里的那个作废。
+            // 115 的 refresh_token 单次有效:播放解析器和建库的 U115Source 走同一个刷新任务、同一份钥匙串。
             await StreamResolverRegistry.shared.setCloudTokenRefreshProvider({ sourceID, rejected, synced in
-                try await U115Source.sharedTokenRefresh(
-                    sourceID: sourceID,
-                    rejectedAccessToken: rejected,
-                    synced: synced
-                )
+                try await U115Source.sharedTokenRefresh(sourceID: sourceID, rejectedAccessToken: rejected, synced: synced)
             }, for: .pan115)
         }
     }
