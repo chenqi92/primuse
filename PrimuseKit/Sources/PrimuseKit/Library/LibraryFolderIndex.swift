@@ -146,15 +146,19 @@ public struct LibraryFolderSourceDescriptor: Hashable, Sendable {
         isCancelled: () -> Bool
     ) -> LibraryFolderSourceDescriptor? {
         guard !syncIndex.isEmpty else { return self }
+        func pathFallback(_ path: String) -> String? {
+            guard pathSemantics == .hierarchical, path != "/" else { return nil }
+            let value = (path as NSString).lastPathComponent
+            return value.isEmpty ? nil : value
+        }
         var items: [LibraryFolderProviderItemDescriptor] = []
         var indexedRoots: [LibraryFolderProviderItemDescriptor] = []
         for (position, item) in syncIndex.values.enumerated() {
             if position.isMultiple(of: 256), isCancelled() { return nil }
+            let trimmed = item.displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = trimmed?.isEmpty == false ? trimmed : pathFallback(item.path)
             let descriptor = LibraryFolderProviderItemDescriptor(
-                path: item.path,
-                displayName: item.displayName,
-                parentPath: item.parentPath,
-                isDirectory: item.isDirectory
+                path: item.path, displayName: name, parentPath: item.parentPath, isDirectory: item.isDirectory
             )
             items.append(descriptor)
             if item.isDirectory, item.parentPath == nil { indexedRoots.append(descriptor) }
@@ -168,7 +172,11 @@ public struct LibraryFolderSourceDescriptor: Hashable, Sendable {
         guard !isCancelled() else { return nil }
         items.sort {
             if $0.path == $1.path {
-                return $0.isDirectory && !$1.isDirectory
+                if $0.isDirectory != $1.isDirectory { return $0.isDirectory && !$1.isDirectory }
+                let lhsNamed = $0.displayName?.isEmpty == false
+                let rhsNamed = $1.displayName?.isEmpty == false
+                if lhsNamed != rhsNamed { return lhsNamed }
+                return ($0.displayName ?? "") < ($1.displayName ?? "")
             }
             return $0.path < $1.path
         }
@@ -181,23 +189,12 @@ public struct LibraryFolderSourceDescriptor: Hashable, Sendable {
             uniquingKeysWith: { first, _ in first }
         )
         let roots = rootPaths.map { path in
-            let storedName = rootDisplayNames[path]?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let indexedName = rootsByPath[path]?.displayName?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let pathName: String?
-            if pathSemantics == .hierarchical, path != "/" {
-                let value = (path as NSString).lastPathComponent
-                pathName = value.isEmpty ? nil : value
-            } else {
-                pathName = nil
-            }
-            return LibraryFolderProviderRootDescriptor(
-                path: path,
-                displayName: indexedName?.isEmpty == false
-                    ? indexedName
-                    : (storedName?.isEmpty == false ? storedName : pathName)
-            )
+            let storedName = rootDisplayNames[path]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let indexedName = rootsByPath[path]?.displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let displayName = indexedName?.isEmpty == false
+                ? indexedName
+                : (storedName?.isEmpty == false ? storedName : pathFallback(path))
+            return LibraryFolderProviderRootDescriptor(path: path, displayName: displayName)
         }
         return withProviderHierarchy(LibraryFolderProviderHierarchy(roots: roots, items: items))
     }

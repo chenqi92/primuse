@@ -355,4 +355,33 @@ struct SourceDirectorySelectionPolicyTests {
             type: .webdav
         ) == ["/Music/\n "])
     }
+
+    @Test("selectionsEqual ignores ordering, trailing slashes, and parent-covered duplicates")
+    func selectionsEqualNormalizesEquivalents() {
+        #expect(SourceDirectorySelectionPolicy.selectionsEqual(
+            ["/15.音频"],
+            ["/15.音频/"],
+            for: .baiduPan
+        ))
+        #expect(SourceDirectorySelectionPolicy.selectionsEqual(
+            ["/A", "/B"],
+            ["/B", "/A"],
+            for: .baiduPan
+        ))
+        #expect(SourceDirectorySelectionPolicy.selectionsEqual(
+            ["/15.音频"],
+            ["/15.音频", "/15.音频/故宫"],
+            for: .baiduPan
+        ))
+        #expect(!SourceDirectorySelectionPolicy.selectionsEqual(
+            ["/15.音频"],
+            [],
+            for: .baiduPan
+        ))
+        #expect(!SourceDirectorySelectionPolicy.selectionsEqual(
+            ["/A"],
+            ["/B"],
+            for: .baiduPan
+        ))
+    }
 }

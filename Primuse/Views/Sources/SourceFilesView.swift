@@ -246,13 +246,13 @@ struct SourceFolderPage: View {
             finishScopeEditingIfLeft()
         }
         .onChange(of: scanService.scanningSourceIDs.contains(current.id)) { wasScanning, isScanning in
-            // 扫完一次,入库状态变了:重建索引、重列这一层。
-            guard wasScanning, !isScanning, location.isRoot else { return }
+            // 扫完一次,入库状态变了:由当前顶层目录页刷新共享索引(推入子目录后根页未必触发 onChange)。
+            guard wasScanning, !isScanning, openedFolder == nil else { return }
             model.refresh(library: library, countsFolders: countsFolders)
         }
         .onChange(of: library.isReady) { _, _ in
             // 模型装回来(或被放掉)了:按此刻的那一条路重建(U12)。
-            if location.isRoot { model.refresh(library: library, countsFolders: countsFolders) }
+            if openedFolder == nil { model.refresh(library: library, countsFolders: countsFolders) }
         }
         .navigationDestination(item: $openedFolder) { child in
             SourceFolderPage(source: current, location: child, model: model, actions: actions)
@@ -701,7 +701,9 @@ struct SourceFolderPage: View {
             return selectable
         }
         guard location.isRoot else { return nil }
-        return SourceDirectorySelectionPolicy.storedRootSelection(in: current.scannedDirectories)
+        return SourceDirectorySelectionPolicy.storedRootSelection(
+            in: model.scopeEditingDraft ?? current.scannedDirectories
+        )
     }
 
     private var currentDirectorySubtitle: String? {
@@ -726,22 +728,20 @@ struct SourceFolderPage: View {
         return SourceDirectoryLabelPolicy.readableFallback(path: path, sourceType: current.type)
     }
 
-    /// 勾选直接写进这个源的扫描目录;重扫等「完成」时按前后差异一次做。
+    /// 勾选先暂存在编辑草稿里,点「完成」或离开页面且确实变化时再一次写回 SourcesStore 并重扫。
     private var scopeSelection: Binding<[String]> {
         let sourceID = current.id
         let sourceType = current.type
         return Binding(
-            get: { sourcesStore.source(id: sourceID)?.scannedDirectories ?? [] },
+            get: { model.scopeEditingDraft ?? sourcesStore.source(id: sourceID)?.scannedDirectories ?? [] },
             set: { newValue in
                 let normalized = SourceDirectorySelectionPolicy.normalizedSelections(newValue, for: sourceType)
                 pmWithAnimation(.list) {
-                    sourcesStore.update(sourceID) {
-                        $0.extraConfig = MusicSource.encodeScannedDirectories(
-                            normalized, into: $0.extraConfig, type: $0.type
-                        )
-                    }
+                    model.updateScopeEditingDraft(normalized)
                 }
-                persistScopeDisplayNames(normalized)
+                if sourceType.isCloudDrive, !location.isRoot {
+                    CloudDirectoryNameStore.saveName(location.title, for: location.path, sourceID: sourceID)
+                }
             }
         )
     }
@@ -765,7 +765,7 @@ struct SourceFolderPage: View {
     private var scopeRescanAction: DirectoryRescanAction? {
         DirectoryRescanAction.forSavedSource(
             current,
-            directoriesWhenOpened: { [model] in model.scopeEditingBaseline },
+            directoriesWhenOpened: { [model] in model.scopeEditingDraft },
             scanService: scanService,
             sourceManager: sourceManager,
             library: library,
@@ -797,12 +797,30 @@ struct SourceFolderPage: View {
     }
 
     private func finishScopeEditing(trigger: String = "done") {
-        guard model.isEditingScope,
-              let baseline = pmWithAnimation(.list, { model.endScopeEditing() }) else { return }
-        plog("🗂️ Source files scope editing ended trigger=\(trigger) source=\(current.id.prefix(8)) before=\(baseline.count) after=\(current.scannedDirectories.count)")
+        guard model.isEditingScope else { return }
+        let source = current
+        let commit: (baseline: [String], next: [String], changed: Bool)? = pmWithAnimation(.list) {
+            guard let edit = model.endScopeEditing() else { return nil }
+            let next = SourceDirectorySelectionPolicy.normalizedSelections(edit.draft, for: source.type)
+            let changed = !SourceDirectorySelectionPolicy.selectionsEqual(edit.baseline, next, for: source.type)
+            if changed {
+                sourcesStore.update(source.id) {
+                    $0.extraConfig = MusicSource.encodeScannedDirectories(
+                        next, into: $0.extraConfig, type: $0.type
+                    )
+                }
+            }
+            return (edit.baseline, next, changed)
+        }
+        guard let commit else { return }
+        if commit.changed {
+            persistScopeDisplayNames(commit.next)
+        }
+        plog("🗂️ Source files scope editing ended trigger=\(trigger) source=\(source.id.prefix(8)) before=\(commit.baseline.count) after=\(commit.next.count)")
+        guard commit.changed else { return }
         scanService.scanAfterDirectorySelectionChange(
-            sourceID: current.id,
-            previousDirectories: baseline,
+            sourceID: source.id,
+            previousDirectories: commit.baseline,
             sourceManager: sourceManager,
             library: library,
             sourceStore: sourcesStore,
