@@ -128,4 +128,89 @@ struct LibraryCatalogQueueRequestTests {
         let empty = try catalog.readingOneVersion { try $0.queueRequestAnswers([], playableOnly: true, weighting: nil) }.value
         #expect(empty == LibraryQueueRequestAnswers())
     }
+
+    @Test("Smart shuffle signals and oversized album counts equal decoded visible songs")
+    func smartSignalsEqualDecodedSongs() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        var songs: [Song] = []
+        // One oversized 20-track album (> 12) + two small 5-track albums.
+        for i in 0..<20 {
+            var song = Song(
+                id: "ost-\(i)", title: "OST \(i)", albumID: nil, artistID: "artist-ost",
+                albumTitle: "Grand OST", artistName: "Composer", trackNumber: i + 1,
+                duration: 180, fileFormat: .flac, filePath: "/ost/\(i).flac", sourceID: "src-local"
+            )
+            song.serverPlayCount = i.isMultiple(of: 4) ? 10 : nil
+            songs.append(song)
+        }
+        for album in 0..<2 {
+            for i in 0..<5 {
+                songs.append(Song(
+                    id: "small-\(album)-\(i)", title: "Small \(album)-\(i)", albumID: nil, artistID: "artist-\(album)",
+                    albumTitle: "Studio \(album)", artistName: "Band \(album)", trackNumber: i + 1,
+                    duration: 180, fileFormat: .flac, filePath: "/small/\(album)/\(i).flac", sourceID: "src-local"
+                ))
+            }
+        }
+        // Populate derived artistID & albumID using LibraryGroupingReference just as MusicLibrary indexing does.
+        for idx in songs.indices {
+            LibraryGroupingReference.fillDerivedIDs(&songs[idx], unknownArtist: "Unknown Artist")
+        }
+        try catalog.apply(upserts: songs)
+
+        let oversized = try catalog.readingOneVersion { try $0.oversizedAlbumTrackCounts() }.value
+        let ostAlbumID = try #require(songs.first?.albumID)
+        let ostArtistID = try #require(songs.first?.artistID)
+        let small0ArtistID = try #require(songs[20].artistID)
+        #expect(oversized == [ostAlbumID: 20])
+
+        let now: TimeInterval = 1_750_000_000
+        let recency = SmartShuffleRecency(
+            events: [
+                ("ost-0", ostArtistID, now - 1800),
+                ("small-0-1", small0ArtistID, now - 40_000),
+            ],
+            referenceTimestamp: now
+        )
+        let smartSignals = SmartShuffleSignals(
+            recency: recency,
+            likedSongIDs: ["small-1-0", "ost-2"],
+            oversizedAlbumTrackCounts: oversized
+        )
+        let counted = try catalog.readingOneVersion { try $0.serverCountedShuffleCandidates() }.value
+        let counts = ShufflePlayCounts(localCounts: ["small-0-0": 6], countedSongs: counted)
+        let asked = songs.map(\.id)
+        let visible = try Self.visibleSongs(asked, in: catalog)
+
+        for preference in ShufflePreference.allCases {
+            let weighting = LibraryQueueRequestWeighting(
+                preference: preference, counts: counts, smartSignals: smartSignals
+            )
+            let answers = try #require(try catalog.readingOneVersion {
+                try $0.queueRequestAnswers(asked, playableOnly: true, weighting: weighting)
+            }.value)
+            var resolver = ShuffleArtistKeyResolver()
+            for id in asked {
+                let song = try #require(visible[id])
+                let candidate = ShuffleCandidate(
+                    songID: song.id,
+                    artistKey: resolver.artistKey(artistName: song.artistName, artistID: song.artistID),
+                    serverPlayCount: song.serverPlayCount
+                )
+                let base = WeightedShufflePolicy.weight(of: candidate, preference: preference, counts: counts)
+                let factor = smartSignals.multiplier(
+                    songID: song.id,
+                    artistKey: candidate.artistKey,
+                    albumID: song.albumID,
+                    preference: preference
+                )
+                let expected = base * factor
+                let actual = answers.weights[id] ?? weighting.defaultWeight
+                #expect(abs(actual - expected) < 1e-12, "preference \(preference) song \(id)")
+            }
+            #expect(answers.weights.values.allSatisfy { $0 != weighting.defaultWeight })
+            #expect(!answers.weights.isEmpty, "smart signals must adjust weights even under \(preference)")
+        }
+    }
 }

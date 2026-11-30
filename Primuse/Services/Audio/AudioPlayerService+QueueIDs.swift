@@ -329,9 +329,7 @@ enum QueueIDsCatalogPlanner {
     /// nil:一首能排进队列的都没有。读失败时抛出。
     static func plan(_ request: Request, in catalog: LibraryCatalog) throws -> PreparedQueueRequest<Song>? {
         try catalog.readingOneVersion { read -> PreparedQueueRequest<Song>? in
-            let weighting = request.weighting.map {
-                LibraryQueueRequestWeighting(preference: $0.preference, counts: $0.counts)
-            }
+            let weighting = request.weighting?.libraryQueueRequestWeighting
             guard let answers = try read.queueRequestAnswers(
                 request.ids, playableOnly: request.playableOnly, weighting: weighting
             ) else { return nil }
@@ -374,8 +372,21 @@ enum QueueIDsCatalogPlanner {
                 songs.append(song)
             }
             guard !songs.isEmpty else { return nil }
+            let finalSelected = selected ?? songs.count - 1
+            if (request.order == .shuffled || request.order == .shuffledAfterStart), songs.count > 1 {
+                let frozen = (request.order == .shuffledAfterStart && finalSelected == 0) ? 1 : 0
+                var resolver = ShuffleArtistKeyResolver()
+                let descriptors = songs.map { SmartShuffleTrackDescriptor.make(from: $0, resolver: &resolver) }
+                let arranged = SmartShufflePolicy.arrange(
+                    Array(songs.indices),
+                    preservingLeadingCount: frozen,
+                    linkGraph: request.linkGraph,
+                    descriptor: { descriptors[$0] }
+                )
+                songs = arranged.map { songs[$0] }
+            }
             return PreparedQueueRequest(
-                items: songs, selectedIndex: selected ?? songs.count - 1, continuation: planned.continuation
+                items: songs, selectedIndex: finalSelected, continuation: planned.continuation
             )
         }.value
     }

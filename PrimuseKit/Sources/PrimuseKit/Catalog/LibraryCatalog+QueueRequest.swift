@@ -22,14 +22,20 @@ public struct LibraryQueueRequestAnswers: Sendable, Equatable {
     }
 }
 
-/// 加权随机要的输入:偏好与那一刻的播放次数。
+/// 加权随机要的输入:偏好、那一刻的播放次数与隐式质量信号。
 public struct LibraryQueueRequestWeighting: Sendable {
     public var preference: ShufflePreference
     public var counts: ShufflePlayCounts
+    public var smartSignals: SmartShuffleSignals
 
-    public init(preference: ShufflePreference, counts: ShufflePlayCounts) {
+    public init(
+        preference: ShufflePreference,
+        counts: ShufflePlayCounts,
+        smartSignals: SmartShuffleSignals = .empty
+    ) {
         self.preference = preference
         self.counts = counts
+        self.smartSignals = smartSignals
     }
 
     /// 找不到的歌、没播放过的歌的权重。
@@ -51,11 +57,25 @@ extension LibraryCatalogVersionRead {
         guard !ids.isEmpty else { return answers }
         typealias Column = LibraryCatalogSongCodec.Column
         let (scopeSQL, scopeArguments) = try LibrarySongScope.visible.whereClause(in: db)
-        let weightColumns = weighting == nil ? "" : """
-            , s.artistName, s.artistID, s.serverPlayCount,
-            CASE WHEN s.extra IS NOT NULL AND (instr(s.artistName, char(65533)) > 0
-                     OR instr(s.artistID, char(65533)) > 0) THEN s.extra END
-            """
+        let needsSmart = weighting?.smartSignals.hasAnySignals == true
+        let weightColumns: String
+        if weighting == nil {
+            weightColumns = ""
+        } else if needsSmart {
+            weightColumns = """
+                , s.artistName, s.artistID, s.serverPlayCount, s.albumID,
+                CASE WHEN s.extra IS NOT NULL AND (instr(s.artistName, char(65533)) > 0
+                         OR instr(s.artistID, char(65533)) > 0
+                         OR instr(s.albumID, char(65533)) > 0) THEN s.extra END
+                """
+        } else {
+            weightColumns = """
+                , s.artistName, s.artistID, s.serverPlayCount,
+                CASE WHEN s.extra IS NOT NULL AND (instr(s.artistName, char(65533)) > 0
+                         OR instr(s.artistID, char(65533)) > 0) THEN s.extra END
+                """
+        }
+        let extraIndex = needsSmart ? 6 : 5
         func sql(_ count: Int) -> String {
             // 与整首解码一样 JOIN 源表:源表里没有的源键不算这一行。
             """
@@ -86,7 +106,7 @@ extension LibraryCatalogVersionRead {
                 admitted.insert(id)
                 guard let weighting, let fallback, answers.weights[id] == nil else { continue }
                 strings.removeAll(keepingCapacity: true)
-                if let blob = row.dataNoCopy(atIndex: 5) {
+                if let blob = row.dataNoCopy(atIndex: extraIndex) {
                     var reader = ExtraReader(blob)
                     try LibraryCatalogSongCodec.decodeOverrides(&reader, strings: &strings, doubles: &doubles)
                 }
@@ -98,9 +118,22 @@ extension LibraryCatalogVersionRead {
                     ),
                     serverPlayCount: row[4] as Int?
                 )
-                let weight = WeightedShufflePolicy.weight(
+                let baseWeight = WeightedShufflePolicy.weight(
                     of: candidate, preference: weighting.preference, counts: weighting.counts
                 )
+                let weight: Double
+                if needsSmart {
+                    let albumID = strings[Column.albumID] ?? (row[5] as String?)
+                    let factor = weighting.smartSignals.multiplier(
+                        songID: id,
+                        artistKey: candidate.artistKey,
+                        albumID: albumID,
+                        preference: weighting.preference
+                    )
+                    weight = baseWeight * factor
+                } else {
+                    weight = baseWeight
+                }
                 if weight != fallback { answers.weights[id] = weight }
             }
             for id in chunk where !admitted.contains(id) {
@@ -109,6 +142,26 @@ extension LibraryCatalogVersionRead {
             start = end
         }
         return answers
+    }
+
+    /// 曲目数超过阈值的专辑(大型 OST、精选集、套装), 给随机抽歌做专辑规模衰减。
+    public func oversizedAlbumTrackCounts(
+        threshold: Int = SmartShuffleSignals.oversizedAlbumThreshold
+    ) throws -> [String: Int] {
+        let rows = try Row.fetchCursor(
+            db,
+            sql: "SELECT id, songCount FROM album WHERE songCount > ?",
+            arguments: [threshold]
+        )
+        var counts: [String: Int] = [:]
+        while let row = try rows.next() {
+            let id: String = row[0]
+            let songCount: Int = row[1]
+            if !id.isEmpty, songCount > threshold {
+                counts[id] = songCount
+            }
+        }
+        return counts
     }
 
     /// 可见曲库里服务器记下了播放次数(大于 0)的歌,按库内顺序,给加权随机累计歌手的次数
