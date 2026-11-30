@@ -1148,19 +1148,19 @@ enum LocalImportService {
         guard srcURL.lastPathComponent == audioDest.lastPathComponent,
               let siblings = try? fm.contentsOfDirectory(
                   at: srcURL.deletingLastPathComponent(),
-                  includingPropertiesForKeys: [.fileSizeKey],
+                  includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
                   options: [.skipsHiddenFiles]
               ) else { return copied }
-
+        let siblingNames = siblings.compactMap {
+            (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true ? $0.lastPathComponent : nil
+        }
         for cueURL in siblings where cueURL.pathExtension.caseInsensitiveCompare("cue") == .orderedSame {
-            guard let values = try? cueURL.resourceValues(forKeys: [.fileSizeKey]),
-                  (values.fileSize ?? 0) <= 1024 * 1024,
+            guard let values = try? cueURL.resourceValues(forKeys: [.fileSizeKey]), (values.fileSize ?? 0) <= 1024 * 1024,
                   let data = try? Data(contentsOf: cueURL, options: .mappedIfSafe),
                   let cue = CueSheetParser.parse(data: data),
-                  cue.files.contains(where: {
-                      let name = ($0.name.replacingOccurrences(of: "\\", with: "/") as NSString)
-                          .lastPathComponent
-                      return name.caseInsensitiveCompare(srcURL.lastPathComponent) == .orderedSame
+                  cue.filesForScanning(sheetFileName: cueURL.lastPathComponent).contains(where: {
+                      cue.resolveAudioFileName(for: $0, sheetFileName: cueURL.lastPathComponent, siblingFileNames: siblingNames)?
+                          .fileName.caseInsensitiveCompare(srcURL.lastPathComponent) == .orderedSame
                   }) else { continue }
             importSidecar(cueURL, destinationName: cueURL.lastPathComponent)
         }

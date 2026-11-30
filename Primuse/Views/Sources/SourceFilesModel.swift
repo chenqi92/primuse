@@ -21,6 +21,8 @@ final class SourceFilesModel {
     /// 正在文件页里勾选扫描目录时,记着开始勾之前的目录;点「完成」或离开文件页时
     /// 按前后差异重扫。各级目录页共用这一份,进下一层也还在勾选。
     private(set) var scopeEditingBaseline: [String]?
+    /// 勾选期间暂存的目录草稿;退出编辑且确实变化时才一次写回 SourcesStore,避免中途反复勾选作废同步状态。
+    private(set) var scopeEditingDraft: [String]?
     /// 根页此刻在不在屏幕上。推进、返回时系统偶尔让它先消失再出现一下,
     /// 离开后过一会儿还不在,才算真的退出了文件页。
     @ObservationIgnored var isRootVisible = false
@@ -53,13 +55,22 @@ extension SourceFilesModel {
     func beginScopeEditing(directories: [String]) {
         guard scopeEditingBaseline == nil else { return }
         scopeEditingBaseline = directories
+        scopeEditingDraft = directories
         plog("🗂️ Source files scope editing began source=\(sourceID.prefix(8)) dirs=\(directories.count)")
     }
 
-    /// 结束勾选,交回开始时的目录;本来没在勾选时为 nil。
-    func endScopeEditing() -> [String]? {
-        defer { scopeEditingBaseline = nil }
-        return scopeEditingBaseline
+    func updateScopeEditingDraft(_ directories: [String]) {
+        guard scopeEditingBaseline != nil else { return }
+        scopeEditingDraft = directories
+    }
+
+    /// 结束勾选,交回开始时与编辑后的目录;本来没在勾选时为 nil。
+    func endScopeEditing() -> (baseline: [String], draft: [String])? {
+        guard let baseline = scopeEditingBaseline else { return nil }
+        let draft = scopeEditingDraft ?? baseline
+        scopeEditingBaseline = nil
+        scopeEditingDraft = nil
+        return (baseline, draft)
     }
 
     func refresh(library: MusicLibrary, countsFolders: Bool) {
@@ -211,6 +222,7 @@ extension SourceFilesModel {
         revision &+= 1
     }
 
+    /// 从目录答时跟着这个源在目录里的令牌:变了(扫描、改名、删除写进目录)等 300 毫秒再重答。
     private func follow(_ revisions: LibraryCatalogRevisions, library: MusicLibrary) {
         guard catalogFollow == nil else { return }
         let listener = revisions.addListener { [weak self, weak library] _ in

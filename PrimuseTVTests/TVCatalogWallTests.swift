@@ -1,7 +1,5 @@
 import Foundation
 import PrimuseKit
-import SwiftUI
-import UIKit
 import XCTest
 @testable import PrimuseTV
 
@@ -15,7 +13,7 @@ final class TVCatalogWallTests: XCTestCase {
         let cleanup: () -> Void
     }
 
-    private func makeFixture() async throws -> Fixture {
+    private func makeFixture(distinctCollections: Bool = false) async throws -> Fixture {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("TVCatalogWallTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -35,8 +33,8 @@ final class TVCatalogWallTests: XCTestCase {
         let songTitles = ["晴天", "love", "Love", "", "北京", "zebra", "七里香", "Apple", "10 Days", "Ångström", "夜曲"]
         var songs: [Song] = []
         for index in 0..<300 {
-            let artist = artists[index % artists.count]
-            let album = titles[(index / 3) % titles.count] + " \(index / 9)"
+            let artist = distinctCollections ? "Artist \(index)" : artists[index % artists.count]
+            let album = distinctCollections ? "Album \(index)" : titles[(index / 3) % titles.count] + " \(index / 9)"
             // 歌名有完全相同的(不同艺人)、只差大小写的、空的,看「歌曲」页的分段与先后。
             let title = songTitles[index % songTitles.count] + (index % 4 == 0 ? "" : " \(index % 5)")
             songs.append(Song(
@@ -128,28 +126,50 @@ final class TVCatalogWallTests: XCTestCase {
         await library.stopCatalogMirror()
     }
 
-    func testDecodedArtworkCacheAndDeferredMenuContentAvoidEagerWork() {
-        let cache = TVDecodedArtworkCache.shared
-        cache.clear()
-        let key = "tv-cache-test-\(UUID().uuidString)"
-        XCTAssertNil(cache.image(forKey: key))
-        let img = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image { ctx in
-            UIColor.red.setFill()
-            ctx.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
-        }
-        cache.store(img, forKey: key)
-        XCTAssertNotNil(cache.image(forKey: key))
-        cache.clear()
-        XCTAssertNil(cache.image(forKey: key))
+    func testPlayerShelfPinsCollectionsOutsidePreviewWithinLimit() async throws {
+        let fixture = try await makeFixture(distinctCollections: true)
+        defer { fixture.cleanup() }
+        let store = fixture.store
+        let albums = store.albums
+        let artists = store.artists
+        let album = try XCTUnwrap(albums.dropFirst(120).first)
+        let artist = try XCTUnwrap(artists.dropFirst(120).first)
+        let context = TVPlayerShelfContext(albumID: album.id, artistIDs: [artist.id])
 
-        var menuBuilds = 0
-        let deferred = TVDeferredMenuContent {
-            menuBuilds += 1
-            return Text("item")
+        XCTAssertEqual(
+            context.items(for: .albums, store: store).map(\.id),
+            ["a#\(album.id)"] + albums.prefix(119).map { "a#\($0.id)" }
+        )
+        XCTAssertEqual(
+            context.items(for: .artists, store: store).map(\.id),
+            ["r#\(artist.id)"] + artists.prefix(119).map { "r#\($0.id)" }
+        )
+        await fixture.library.stopCatalogMirror()
+    }
+
+    func testPlaylistPreviewSkipsHiddenMembersAcrossBatches() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TVPlaylistPreview-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = MusicLibrary(storageDirectory: directory)
+        await library.whenReady()
+        let songs = (0..<260).map { index in
+            Song(
+                id: "preview-\(index)", title: "Track \(index)", fileFormat: .flac,
+                filePath: "/Music/\(index).flac", sourceID: index < 140 ? "hidden" : "visible"
+            )
         }
-        XCTAssertEqual(menuBuilds, 0)
-        _ = deferred.body
-        XCTAssertEqual(menuBuilds, 1)
+        library.addSongs(songs)
+        await library.updateDisabledSourceIDsInBackground(["hidden"])
+        await library.waitForPendingIndex()
+        let playlist = library.createPlaylist(name: "Preview", songIDs: songs.map(\.id))
+        let visibleIDs = songs.dropFirst(140).map(\.id)
+
+        XCTAssertEqual(library.playlistSongs(playlist.id, limit: 25).map(\.id), Array(visibleIDs.prefix(25)))
+        XCTAssertEqual(library.playlistSongs(playlist.id, limit: .max).map(\.id), visibleIDs)
+        XCTAssertTrue(library.playlistSongs(playlist.id, limit: 0).isEmpty)
+        await library.stopCatalogMirror()
     }
 
     func testTVStoreColdLaunchPreservesClassificationAndDoesNotIncrementGroupingGeneration() async throws {

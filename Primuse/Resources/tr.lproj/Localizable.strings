@@ -4298,6 +4298,7 @@
 "player_audio_info_mac_hint" = "Şarkı adının üstünde biçim, bit hızı ve örnekleme hızı";
 "now_playing_audio_output_matched" = "Çıkış %@ · kaynakla aynı";
 "now_playing_audio_output_resampled" = "Çıkış %@ · yeniden örneklendi";
+"now_playing_audio_output_device_managed" = "Çıkış %@ · çıkış aygıtı tarafından belirlenir";
 "now_playing_audio_output_plain" = "Çıkış %@";
 "now_playing_audio_transcoded" = "Sunucu tarafından dönüştürüldü";
 "now_playing_audio_original_file" = "Orijinal %@";
@@ -4433,6 +4434,9 @@
 "carplay_top_audioInfo" = "Ses Bilgisi";
 "carplay_top_hidden" = "Gizli";
 "carplay_audio_summary" = "Özellik Özeti";
+"carplay_top_audioInfo_style" = "Ses Bilgisi Görünümü";
+"carplay_audio_badge" = "Kalite Rozeti";
+"carplay_audio_badge_and_specs" = "Kalite ve Özellikler";
 "carplay_song_actions" = "Parça seçenekleri";
 "carplay_radio_and_recommendations" = "Radyo ve öneriler";
 "carplay_suggest_less" = "Daha az öner";

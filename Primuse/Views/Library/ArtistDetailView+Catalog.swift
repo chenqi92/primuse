@@ -176,3 +176,12 @@ struct ArtistAllSongsView: View {
         Task { await player.play(queue: playableSongs, startingAt: index) }
     }
 }
+
+extension ArtistAlbumsGrid {
+    static func subtitle(for album: Album) -> String {
+        if let year = album.year, year > 0 {
+            return String(year)
+        }
+        return LibraryCountText.songs(album.songCount)
+    }
+}

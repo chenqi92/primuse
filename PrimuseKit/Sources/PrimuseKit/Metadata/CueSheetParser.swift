@@ -77,6 +77,16 @@ public struct CueTrack: Equatable, Sendable {
     }
 }
 
+public struct CueAudioFileMatch: Equatable, Sendable {
+    public let fileName: String
+    public let usedFallback: Bool
+
+    public init(fileName: String, usedFallback: Bool) {
+        self.fileName = fileName
+        self.usedFallback = usedFallback
+    }
+}
+
 public extension CueSheet {
     /// SACD tracks have independent extracted timelines; an external CUE's whole-image
     /// offsets cannot split them. Their authoritative track list comes from the ISO itself.
@@ -87,6 +97,87 @@ public extension CueSheet {
         }
     }
 
+    /// 把 `filesForScanning(sheetFileName:)` 里的一条 `FILE` 指令对到同目录的音频文件名。
+    /// 优先按 `FILE` 精确匹配（不区分大小写）；外置 `.cue` 在改名或转码后 `FILE` 行常未同步更新，
+    /// 按从严到宽的无歧义规则回退：单 `FILE` 的 `<音频名>.cue`、唯一同主名、`FILE`/表同主名，
+    /// 以及单 `.cue` + 单音频且扩展名兼容。`.iso` 或存在歧义时不猜。
+    func resolveAudioFileName(
+        for cueFile: CueFile,
+        sheetFileName: String,
+        siblingFileNames: [String],
+        cueSheetCountInDirectory: Int? = nil
+    ) -> CueAudioFileMatch? {
+        let cueCount = cueSheetCountInDirectory ?? siblingFileNames.reduce(into: 0) { count, name in
+            if (name as NSString).pathExtension.lowercased() == "cue" { count += 1 }
+        }
+        let referencedName = (cueFile.name.replacingOccurrences(of: "\\", with: "/") as NSString)
+            .lastPathComponent
+        let sheetExtension = (sheetFileName as NSString).pathExtension.lowercased()
+        let isISO = sheetExtension == "iso"
+
+        func isEligibleAudio(_ name: String) -> Bool {
+            let ext = (name as NSString).pathExtension.lowercased()
+            if !isISO, ext == "iso" { return false }
+            return AudioFormat.from(fileExtension: ext) != nil
+        }
+
+        if let exact = siblingFileNames.first(where: {
+            isEligibleAudio($0) && $0.caseInsensitiveCompare(referencedName) == .orderedSame
+        }) {
+            return CueAudioFileMatch(fileName: exact, usedFallback: false)
+        }
+        guard !isISO else { return nil }
+
+        let audioSiblings = siblingFileNames.filter(isEligibleAudio)
+        guard !audioSiblings.isEmpty else { return nil }
+
+        let isSingleFileSheet = filesForScanning(sheetFileName: sheetFileName).count == 1
+        let sheetWithoutCue = (sheetFileName as NSString).deletingPathExtension
+
+        if isSingleFileSheet,
+           let direct = audioSiblings.first(where: {
+               $0.caseInsensitiveCompare(sheetWithoutCue) == .orderedSame
+           }) {
+            return CueAudioFileMatch(fileName: direct, usedFallback: true)
+        }
+
+        func uniqueAudio(matchingStem stem: String) -> String? {
+            guard !stem.isEmpty else { return nil }
+            let matches = audioSiblings.filter {
+                ($0 as NSString).deletingPathExtension.caseInsensitiveCompare(stem) == .orderedSame
+            }
+            return matches.count == 1 ? matches[0] : nil
+        }
+
+        let referencedStem = (referencedName as NSString).deletingPathExtension
+        if let byReferencedStem = uniqueAudio(matchingStem: referencedStem) {
+            return CueAudioFileMatch(fileName: byReferencedStem, usedFallback: true)
+        }
+
+        if isSingleFileSheet {
+            if let bySheetStem = uniqueAudio(matchingStem: sheetWithoutCue) {
+                return CueAudioFileMatch(fileName: bySheetStem, usedFallback: true)
+            }
+            let doubleExt = (sheetWithoutCue as NSString).pathExtension.lowercased()
+            if doubleExt != "iso", AudioFormat.from(fileExtension: doubleExt) != nil {
+                let innerStem = (sheetWithoutCue as NSString).deletingPathExtension
+                if let byInnerStem = uniqueAudio(matchingStem: innerStem) {
+                    return CueAudioFileMatch(fileName: byInnerStem, usedFallback: true)
+                }
+            }
+            if cueCount == 1, audioSiblings.count == 1 {
+                let sole = audioSiblings[0]
+                let audioExt = (sole as NSString).pathExtension.lowercased()
+                let refExt = (referencedName as NSString).pathExtension.lowercased()
+                let placeholderExts: Set<String> = ["", "wav", "wave", "bin"]
+                if audioExt == refExt || placeholderExts.contains(refExt) {
+                    return CueAudioFileMatch(fileName: sole, usedFallback: true)
+                }
+            }
+        }
+        return nil
+    }
+
     /// 按音频文件名(不分大小写;CUE 里带目录的写法只看最后一段)和起点找回一轨,
     /// 起点对不上时退回轨号。曲库里的轨号可能被刮削改过,起点不会。按 ID 寻址的网盘
     /// 上曲库里只有文件 ID、对不上名字,表里只有一个 FILE 时就是它。
@@ -94,6 +185,14 @@ public extension CueSheet {
         var matchedFiles = files.filter { file in
             let referenced = (file.name.replacingOccurrences(of: "\\", with: "/") as NSString).lastPathComponent
             return referenced.caseInsensitiveCompare(audioFileName) == .orderedSame
+        }
+        if matchedFiles.isEmpty {
+            let audioStem = (audioFileName as NSString).deletingPathExtension
+            let byStem = files.filter { file in
+                let referenced = (file.name.replacingOccurrences(of: "\\", with: "/") as NSString).lastPathComponent
+                return (referenced as NSString).deletingPathExtension.caseInsensitiveCompare(audioStem) == .orderedSame
+            }
+            if byStem.count == 1 { matchedFiles = byStem }
         }
         if matchedFiles.isEmpty, files.count == 1 { matchedFiles = files }
         let tracks = matchedFiles

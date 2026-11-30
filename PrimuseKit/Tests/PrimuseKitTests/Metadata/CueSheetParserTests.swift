@@ -331,3 +331,133 @@ import Testing
     #expect(CueSheetParser.parse(contentsOf: empty) == nil)
     #expect(CueSheetParser.parse(contentsOf: directory.appendingPathComponent("missing.cue")) == nil)
 }
+
+@Test func cueAudioFileResolutionMatchesRenamedAndTranscodedImagesSafely() throws {
+    let wowCue = try #require(CueSheetParser.parse(text: #"""
+    PERFORMER "Jason Hayes"
+    TITLE "World Of Warcraft Soundtrack"
+    FILE "WOW.ape" WAVE
+      TRACK 01 AUDIO
+        TITLE "Main Title: Legends Of Azeroth"
+        INDEX 01 00:00:00
+      TRACK 02 AUDIO
+        TITLE "Stormwind"
+        INDEX 01 02:41:07
+    """#))
+
+    // 1. 精确命中优先且不记回退。
+    #expect(
+        wowCue.resolveAudioFileName(
+            for: wowCue.files[0],
+            sheetFileName: "World Of Warcraft.ape.cue",
+            siblingFileNames: ["WOW.ape", "World Of Warcraft.ape", "World Of Warcraft.ape.cue"]
+        ) == CueAudioFileMatch(fileName: "WOW.ape", usedFallback: false)
+    )
+
+    // 2. `<音频名>.cue`（实机样本：World Of Warcraft.ape + World Of Warcraft.ape.cue 内写 FILE "WOW.ape"），
+    // 即使目录内还有别的音频也能无歧义命中。
+    #expect(
+        wowCue.resolveAudioFileName(
+            for: wowCue.files[0],
+            sheetFileName: "World Of Warcraft.ape.cue",
+            siblingFileNames: ["World Of Warcraft.ape", "Bonus.mp3", "World Of Warcraft.ape.cue", "rip.log"]
+        ) == CueAudioFileMatch(fileName: "World Of Warcraft.ape", usedFallback: true)
+    )
+
+    // 3. `<主名>.cue` 与同主名音频配对。
+    #expect(
+        wowCue.resolveAudioFileName(
+            for: wowCue.files[0],
+            sheetFileName: "World Of Warcraft.cue",
+            siblingFileNames: ["World Of Warcraft.ape", "Bonus.mp3", "World Of Warcraft.cue"]
+        ) == CueAudioFileMatch(fileName: "World Of Warcraft.ape", usedFallback: true)
+    )
+
+    // 4. 双扩展名转码 `<主名>.wav.cue` 配 `<主名>.flac`。
+    #expect(
+        wowCue.resolveAudioFileName(
+            for: wowCue.files[0],
+            sheetFileName: "World Of Warcraft.wav.cue",
+            siblingFileNames: ["World Of Warcraft.flac", "Bonus.mp3", "World Of Warcraft.wav.cue"]
+        ) == CueAudioFileMatch(fileName: "World Of Warcraft.flac", usedFallback: true)
+    )
+
+    // 5. 多 FILE 表按 FILE 主名匹配无损转码（wav -> flac），且 track(audioFileName:) 一致命中。
+    let multiFileCue = try #require(CueSheetParser.parse(text: #"""
+    FILE "01.wav" WAVE
+      TRACK 01 AUDIO
+        TITLE "First"
+        INDEX 01 00:00:00
+    FILE "02.wav" WAVE
+      TRACK 02 AUDIO
+        TITLE "Second"
+        INDEX 01 00:00:00
+    """#))
+    #expect(
+        multiFileCue.resolveAudioFileName(
+            for: multiFileCue.files[1],
+            sheetFileName: "Album.cue",
+            siblingFileNames: ["01.flac", "02.flac", "Album.cue"]
+        ) == CueAudioFileMatch(fileName: "02.flac", usedFallback: true)
+    )
+    #expect(multiFileCue.track(audioFileName: "02.flac", startTime: 0, number: 2)?.title == "Second")
+
+    // 6. 单目录唯一音频 + 唯一 CUE，且扩展名兼容（同扩展名或 wav/bin 占位）。
+    #expect(
+        wowCue.resolveAudioFileName(
+            for: wowCue.files[0],
+            sheetFileName: "CDImage.cue",
+            siblingFileNames: ["World Of Warcraft.ape", "CDImage.cue", "cover.jpg"]
+        ) == CueAudioFileMatch(fileName: "World Of Warcraft.ape", usedFallback: true)
+    )
+    let wavCue = try #require(CueSheetParser.parse(text: #"""
+    FILE "CDImage.wav" WAVE
+      TRACK 01 AUDIO
+        INDEX 01 00:00:00
+    """#))
+    #expect(
+        wavCue.resolveAudioFileName(
+            for: wavCue.files[0],
+            sheetFileName: "CDImage.cue",
+            siblingFileNames: ["Renamed.flac", "CDImage.cue"]
+        ) == CueAudioFileMatch(fileName: "Renamed.flac", usedFallback: true)
+    )
+
+    // 7. 歧义与不安全情形绝不误匹配：多音频、多 CUE、无关扩展名、外置 CUE 绝不回退到 .iso。
+    #expect(
+        wowCue.resolveAudioFileName(
+            for: wowCue.files[0],
+            sheetFileName: "CDImage.cue",
+            siblingFileNames: ["Disc1.ape", "Disc2.ape", "CDImage.cue"]
+        ) == nil
+    )
+    #expect(
+        wowCue.resolveAudioFileName(
+            for: wowCue.files[0],
+            sheetFileName: "A.cue",
+            siblingFileNames: ["World Of Warcraft.ape", "A.cue", "B.cue"]
+        ) == nil
+    )
+    #expect(
+        wowCue.resolveAudioFileName(
+            for: wowCue.files[0],
+            sheetFileName: "OldAlbum.cue",
+            siblingFileNames: ["Single.mp3", "OldAlbum.cue"]
+        ) == nil
+    )
+    #expect(
+        wavCue.resolveAudioFileName(
+            for: wavCue.files[0],
+            sheetFileName: "Album.cue",
+            siblingFileNames: ["Album.iso", "Album.cue"]
+        ) == nil
+    )
+    let isoSheet = CueSheet(files: [CueFile(name: "Album.iso", type: "SACD", tracks: [CueTrack(number: 1, type: "AUDIO", startTime: 0)])])
+    #expect(
+        isoSheet.resolveAudioFileName(
+            for: isoSheet.files[0],
+            sheetFileName: "Album.iso",
+            siblingFileNames: ["Other.iso"]
+        ) == nil
+    )
+}

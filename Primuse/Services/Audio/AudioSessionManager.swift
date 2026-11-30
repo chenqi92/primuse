@@ -311,10 +311,11 @@ final class AudioSessionManager: NSObject {
     }
 
     /// 提示系统把硬件输出 sample rate 切到目标值, 避免 CoreAudio 重采样
-    /// (44.1 → 48 这种)。仅 hint, 系统可能拒绝。返回实际生效的 SR (失败
-    /// 时返回当前值)。Hz 单位。0 / 不合理值会被忽略。
+    /// (44.1 → 48 这种)。仅 hint, 系统可能拒绝。外接有线 DAC 在已激活会话下
+    /// 拒绝切钟时, 若 `reactivateIfRejected` 为 true 且当前为独占播放会话,
+    /// 短暂停用并重激活会话促使硬件重新协商采样率。返回实际生效的 SR (Hz)。
     @discardableResult
-    func setPreferredSampleRate(_ targetHz: Double) -> Double {
+    func setPreferredSampleRate(_ targetHz: Double, reactivateIfRejected: Bool = false) -> Double {
         // 硬件采样率协商同样是同步 IPC, 与会话激活分开计量。
         let signpost = PrimuseSignposts.hitch.beginInterval("player.hardwareRate")
         defer { PrimuseSignposts.hitch.endInterval("player.hardwareRate", signpost) }
@@ -326,6 +327,23 @@ final class AudioSessionManager: NSObject {
             try session.setPreferredSampleRate(targetHz)
         } catch {
             plog("setPreferredSampleRate(\(targetHz)) failed: \(error)")
+        }
+        if reactivateIfRejected,
+           !mixesWithOthers,
+           !isBackgroundMixingFallbackActive,
+           !isMicrophoneCaptureActive,
+           !DirectPCMOutputSampleRatePolicy.hardwareMatches(
+               requestedSampleRate: targetHz,
+               actualHardwareSampleRate: session.sampleRate
+           ) {
+            do {
+                try session.setActive(false)
+                try session.setPreferredSampleRate(targetHz)
+                try session.setActive(true)
+            } catch {
+                plog("setPreferredSampleRate(\(targetHz)) reactivate fallback failed: \(error)")
+                try? session.setActive(true)
+            }
         }
         return session.sampleRate
     }

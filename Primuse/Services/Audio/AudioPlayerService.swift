@@ -872,6 +872,7 @@ final class AudioPlayerService {
     @ObservationIgnored private var systemAudioPlayer: AVPlayer?
     @ObservationIgnored private var systemAudioStreamingLoader: SystemAudioStreamingLoader?
     @ObservationIgnored private(set) var systemAudioUsesNativePodcastStream = false
+    @ObservationIgnored var airPlaySampleBufferFallbackSongID: String?
     @ObservationIgnored var systemAudioStartupWatchdog: Task<Void, Never>?
     @ObservationIgnored var systemAudioPlaybackDidStart = false
     @ObservationIgnored var pendingSystemAudioSeek: (
@@ -1058,6 +1059,9 @@ final class AudioPlayerService {
     /// 投放模式没有解码器回调, 曲末只能靠轮询看到"设备停了"。刚装上 URI 还
     /// 没起播时设备也回 STOPPED, 所以必须先确认它播过, 那个停止才算曲末。
     var castingObservedRendererPlayback = false
+    @ObservationIgnored var castingSession = DLNACastingSessionState()
+    @ObservationIgnored var castingPreloadTask: Task<Void, Never>?
+    @ObservationIgnored var castingActivityToken: NSObjectProtocol?
 
     /// Replacement Apple Music requests await the same renderer Stop instead
     /// of observing a temporarily detached controller and starting early.
@@ -1466,6 +1470,7 @@ final class AudioPlayerService {
         configureMusicHaptics()
         observeSpatialAudioSettings()
         observePlaybackRate()
+        configureAirPlayBufferedPlaybackObservers()
         observeShufflePreference()
         #if os(macOS)
         audioEngine.exclusiveOutputRequested = playbackSettings.exclusiveOutputEnabled
@@ -3142,10 +3147,13 @@ extension AudioPlayerService {
         if !active { embeddedKaraokeFile = nil }
         // 舞台上有自己的逐句循环,两套来回跳会打架。
         if active { clearABRepeat() }
-        guard active, isSystemAudioPlaybackActive, let id = playID else { return }
-        Task { @MainActor [weak self] in
-            await self?.fallbackSystemAudioToPCM(playID: id, error: nil)
+        if active, isSystemAudioPlaybackActive, let id = playID {
+            Task { @MainActor [weak self] in
+                await self?.fallbackSystemAudioToPCM(playID: id, error: nil)
+            }
+            return
         }
+        reconcileAirPlaySampleBufferBackend()
     }
 
     /// Request the source rate before selecting the graph's actual format.
@@ -3336,7 +3344,8 @@ extension AudioPlayerService {
 
         try audioEngine.configure(
             outputMode: graphMode,
-            directSourceFormat: directPCMFormat
+            directSourceFormat: directPCMFormat,
+            preferAirPlaySampleBuffer: shouldUseAirPlaySampleBufferBackend(for: song)
         )
         return .pcm
     }
@@ -3966,6 +3975,7 @@ extension AudioPlayerService {
                     self.attemptPendingConfigurationRecovery()
                 }
                 self.forceAudioOnlyIfNeeded()
+                self.reconcileAirPlaySampleBufferBackendForRouteChange()
             }
         }
     }
@@ -4834,10 +4844,7 @@ extension AudioPlayerService {
     ) async -> Bool {
         let requestedPlaybackRate = self.requestedPlaybackRate(for: song)
         let nativePodcastAudio = prefersNativePodcastAudioPlayback(for: song, url: url)
-        // Multichannel music uses the PCM graph for variable speed; podcast
-        // video audio keeps AVPlayer's native rate handling.
         guard nativePodcastAudio || abs(requestedPlaybackRate - 1) < 0.001 else { return false }
-        // 升降调同理: 系统播放器没有变调节点。
         guard requestedPitchSemitones(for: song) == 0 else { return false }
         guard !isKaraokeSessionActive else { return false }
         let profile: ISOBaseMediaAudioProfile?
@@ -4857,7 +4864,6 @@ extension AudioPlayerService {
         var loader: SystemAudioStreamingLoader?
         let asset: AVURLAsset
         if nativePodcastAudio {
-            // 视频文件常有数 GB。只听它的音轨由 AVPlayer 按需取流，不能先为整段视频预留音频缓存。
             do {
                 asset = AVURLAsset(url: try await PodcastNetwork.reachableURL(for: url))
             } catch {
@@ -4875,10 +4881,7 @@ extension AudioPlayerService {
                   let cloudInput = inputSource as? CloudInputSourceObjC else {
                 return false
             }
-            let candidate = SystemAudioStreamingLoader(
-                inputSource: cloudInput,
-                fileExtension: "m4a"
-            )
+            let candidate = SystemAudioStreamingLoader(inputSource: cloudInput, fileExtension: "m4a")
             guard let streamingAsset = candidate.makeAsset() else {
                 candidate.invalidate()
                 return false
@@ -4893,10 +4896,7 @@ extension AudioPlayerService {
             ), let cloudInput = inputSource as? CloudInputSourceObjC else {
                 return false
             }
-            let candidate = SystemAudioStreamingLoader(
-                inputSource: cloudInput,
-                fileExtension: "m4a"
-            )
+            let candidate = SystemAudioStreamingLoader(inputSource: cloudInput, fileExtension: "m4a")
             guard let streamingAsset = candidate.makeAsset() else {
                 candidate.invalidate()
                 return false
@@ -6719,6 +6719,7 @@ extension AudioPlayerService {
         isPlaying = false
         isAtTrackEnd = false
         currentSong = song
+        if airPlaySampleBufferFallbackSongID != song.id { airPlaySampleBufferFallbackSongID = nil }
         duration = song.duration.sanitizedDuration
         currentTime = song.appliedPlaybackRange?.start ?? spokenWordOpeningPosition(for: song) ?? 0
         plog("▶️ currentSong set to: \(song.title)")
@@ -6769,6 +6770,7 @@ extension AudioPlayerService {
             return
         }
         currentSong = song
+        if airPlaySampleBufferFallbackSongID != song.id { airPlaySampleBufferFallbackSongID = nil }
         duration = song.duration.sanitizedDuration
         isLoading = true
         isPlaying = false
@@ -6795,8 +6797,6 @@ extension AudioPlayerService {
         }
 
         let remoteWAVProbeOutcome: RemoteWAVPlaybackPolicy.ProbeOutcome?
-        // 转码流交付的是 mp3, 探测原 WAV 容器既得不到有用结论, 又要在移动网络上
-        // 额外拉 256KB 原文件 —— 正好抵消掉转码省下的流量。
         if (isRemoteURL || isCloudStream), song.fileFormat == .wav, !isAdaptiveTranscodedStream {
             remoteWAVProbeOutcome = await probeRemoteWAVPayload(for: song, playbackURL: url)
         } else {
@@ -7318,7 +7318,7 @@ extension AudioPlayerService {
             plog("▶️ Engine state: outputFormat=sr\(outputFormat.sampleRate)/ch\(outputFormat.channelCount) mainVol=\(audioEngine.volume)")
             plog("▶️ Engine diagnostics: \(audioEngine.diagnosticInfo())")
             let gate = DecodedBufferGate(
-                maxBufferedDuration: Self.decodedAudioLookahead,
+                maxBufferedDuration: activeDecodedAudioLookahead,
                 maxBufferedBytes: Self.maxInFlightDecodedBytes,
                 maxBufferCount: Self.maxInFlightDecodedBufferCount
             )
@@ -7818,51 +7818,57 @@ extension AudioPlayerService {
             sourceManager?.finalizeStreamingSession(for: song)
             return
         }
-        // 转码产物走 SourceManager 的单飞物化: 已经被预取好就直接用(开头
-        // 零等待), 预取还在途就 join 它, 都没有才由这里下载。同一个文件路径
-        // 因此永远只有一个写者。这段等待留在 decode 的 Task 内, 所以下面
-        // `awaitFirstBuffer` 的首块超时与既有取消语义照常覆盖它。
         let streamURL = url
-        let completedFileProvider: (@Sendable () async throws -> URL)?
-        if let bitRateKbps = adaptiveTranscodeBitRate, let manager = sourceManager {
-            let transcodeFileName = manager.adaptiveTranscodeFileName(
-                for: song,
-                bitRateKbps: bitRateKbps,
-                format: adaptiveTranscodePlan.transcodedFormat ?? .mp3
-            )
-            completedFileProvider = { [song] in
-                // 对共享下载的等待本身不响应取消。切歌时这个 Task 会被取消,
-                // 而播放器要等它退役才开下一首 —— 所以一被取消就把那份已经没人
-                // 要的下载中断掉, 否则每次跳歌都得等上一首剩下的下载跑完。
-                try await withTaskCancellationHandler {
-                    guard let ready = await manager.materializeAdaptiveTranscode(
-                        song: song,
-                        bitRateKbps: bitRateKbps,
-                        streamURL: streamURL,
-                        sourceStreamEpoch: sourceStreamEpoch
-                    ) else {
-                        throw AudioDecoderError.decodingFailed("transcoded stream unavailable")
-                    }
-                    return ready
-                } onCancel: {
-                    Task { @MainActor in
-                        manager.cancelAdaptiveTranscodeMaterialization(named: transcodeFileName)
-                    }
-                }
-            }
-        } else {
-            completedFileProvider = nil
-        }
-        // adaptive 时 Step 1 与 installCacheFile 都不会执行, 这里传 nil 让
-        // 「转码产物绝不进原文件持久缓存」在类型上就成立。
-        let admittedCacheURL = adaptiveTranscodeBitRate == nil
-            ? (prepared.persistOnComplete ? prepared.url : nil)
-            : nil
-        let admittedMaximumBytes = Int(clamping: prepared.maximumTransferBytes)
         // 用本次转码的容器选择解码器，不能沿用原文件的扩展名。
         let downloadFileExtension = adaptiveTranscodeBitRate == nil
             ? song.fileFormat.rawValue
             : (adaptiveTranscodePlan.transcodedFormat ?? .mp3).rawValue
+        let completedFileProvider: (@Sendable () async throws -> URL)?
+        let admittedCacheURL: URL?
+        if let bitRateKbps = adaptiveTranscodeBitRate, let manager = sourceManager {
+            let format = adaptiveTranscodePlan.transcodedFormat ?? .mp3
+            let destination = manager.adaptiveTranscodeFileURL(for: song, bitRateKbps: bitRateKbps, format: format)
+            let transcodeFileName = destination.lastPathComponent
+            switch ProgressiveTranscodeFormatPolicy.adaptiveDeliveryMode(
+                hasCompletedFileOnDisk: FileManager.default.fileExists(atPath: destination.path),
+                supportsProgressive: StreamingDownloadDecoder.decodesProgressively(
+                    fileExtension: downloadFileExtension,
+                    url: streamURL
+                )
+            ) {
+            case .useCachedCompleteFile:
+                completedFileProvider = { destination }
+                admittedCacheURL = nil
+            case .streamProgressively:
+                manager.cancelAdaptiveTranscodeMaterialization(named: transcodeFileName)
+                manager.pruneAdaptiveTranscodeCache(alsoKeeping: [transcodeFileName])
+                completedFileProvider = nil
+                admittedCacheURL = destination
+            case .materializeCompleteFile:
+                completedFileProvider = { [song] in
+                    try await withTaskCancellationHandler {
+                        guard let ready = await manager.materializeAdaptiveTranscode(
+                            song: song,
+                            bitRateKbps: bitRateKbps,
+                            streamURL: streamURL,
+                            sourceStreamEpoch: sourceStreamEpoch
+                        ) else {
+                            throw AudioDecoderError.decodingFailed("transcoded stream unavailable")
+                        }
+                        return ready
+                    } onCancel: {
+                        Task { @MainActor in
+                            manager.cancelAdaptiveTranscodeMaterialization(named: transcodeFileName)
+                        }
+                    }
+                }
+                admittedCacheURL = nil
+            }
+        } else {
+            completedFileProvider = nil
+            admittedCacheURL = prepared.persistOnComplete ? prepared.url : nil
+        }
+        let admittedMaximumBytes = Int(clamping: prepared.maximumTransferBytes)
         let preparationID = UUID()
         let sessionControl = StreamingDownloadSessionControl()
         activeStreamingDownloadPreparation = ActiveStreamingDownloadPreparation(
@@ -7932,7 +7938,7 @@ extension AudioPlayerService {
             plog("🌊 Engine diagnostics before play: \(audioEngine.diagnosticInfo())")
             activeDecoderKind = .streaming
             let gate = DecodedBufferGate(
-                maxBufferedDuration: Self.decodedAudioLookahead,
+                maxBufferedDuration: activeDecodedAudioLookahead,
                 maxBufferedBytes: Self.maxInFlightDecodedBytes,
                 maxBufferCount: Self.maxInFlightDecodedBufferCount
             )
@@ -8944,7 +8950,7 @@ extension AudioPlayerService {
                 plog("↳ AssetReader firstBuffer maxSample=\(maxSample) (0 = silence/broken)")
             }
             let gate = DecodedBufferGate(
-                maxBufferedDuration: Self.decodedAudioLookahead,
+                maxBufferedDuration: activeDecodedAudioLookahead,
                 maxBufferedBytes: Self.maxInFlightDecodedBytes,
                 maxBufferCount: Self.maxInFlightDecodedBufferCount
             )

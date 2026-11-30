@@ -288,22 +288,56 @@ public enum NowPlayingAudioTagBadgePolicy {
 public struct CarPlayAudioQualityText: Equatable, Sendable {
     public let badgeLines: [String]
     public let badgeSymbol: String?
+    public let tierBadgeLines: [String]
+    public let tierBadgeSymbol: String?
+    public let tierLabel: String?
     public let details: String
     public let sourceDetails: String?
     public let formatName: String?
     public let resolutionLines: [String]
     public let bitRateKbps: Int?
+    private let compactResolution: String?
+    private let isLosslessStream: Bool
+    private let isDSDStream: Bool
 
     public var summary: String {
         (badgeLines + (bitRateKbps.map { ["\($0)k"] } ?? [])).joined(separator: " · ")
     }
 
+    public func symbol(for action: CarPlayNowPlayingAction) -> String? {
+        switch action {
+        case .audioQuality: badgeSymbol
+        case .audioBadge: tierBadgeSymbol
+        default: nil
+        }
+    }
+
     public func lines(for action: CarPlayNowPlayingAction) -> [String] {
         switch action {
+        case .audioBadge: tierBadgeLines.isEmpty ? ["—"] : tierBadgeLines
         case .audioFormat: [formatName ?? "—"]
         case .audioBitRate: bitRateKbps.map { [String($0), "kbps"] } ?? ["—"]
         case .audioResolution: resolutionLines.isEmpty ? ["—"] : resolutionLines
         default: badgeLines.isEmpty ? ["—"] : badgeLines
+        }
+    }
+
+    public func topRightTitle(style: CarPlayTopRightAudioInfoStyle) -> String {
+        switch style {
+        case .specs:
+            return summary
+        case .badge:
+            return tierLabel ?? ""
+        case .badgeAndSpecs:
+            guard let tierLabel else { return "" }
+            if isDSDStream {
+                return compactResolution ?? tierLabel
+            }
+            if isLosslessStream {
+                return [tierLabel, compactResolution].compactMap { $0 }.joined(separator: " · ")
+            }
+            let detail = bitRateKbps.map { "\($0)k" } ?? compactResolution
+            return [tierLabel, detail].compactMap { $0 }.joined(separator: " · ")
         }
     }
 
@@ -312,11 +346,17 @@ public struct CarPlayAudioQualityText: Equatable, Sendable {
         guard song.sourceID != AppleMusicLibraryIdentity.sourceID else {
             badgeLines = []
             badgeSymbol = "music.note"
+            tierBadgeLines = []
+            tierBadgeSymbol = "music.note"
+            tierLabel = nil
             details = "Apple Music"
             sourceDetails = nil
             formatName = nil
             resolutionLines = []
             bitRateKbps = nil
+            compactResolution = nil
+            isLosslessStream = false
+            isDSDStream = false
             return
         }
         let originalParts = NowPlayingAudioInfoTextPolicy.specParts(
@@ -327,12 +367,14 @@ public struct CarPlayAudioQualityText: Equatable, Sendable {
         let sampleRate: Int?
         let bitDepth: Int?
         let isDSD: Bool
+        let isTranscoded: Bool
         if let stream = NowPlayingAudioInfoTextPolicy.transcodedStream(plan: transcodePlan, sourceSampleRate: song.sampleRate) {
             format = stream.formatName
             sampleRate = stream.sampleRate
             bitDepth = nil
             bitRateKbps = stream.bitRateKbps > 0 ? stream.bitRateKbps : nil
             isDSD = false
+            isTranscoded = true
             details = stream.specParts.joined(separator: " · ")
             sourceDetails = originalParts.isEmpty ? nil : originalParts.joined(separator: " · ")
         } else {
@@ -346,27 +388,58 @@ public struct CarPlayAudioQualityText: Equatable, Sendable {
             bitDepth = song.qualityBitDepth
             bitRateKbps = song.bitRate.flatMap { $0 > 0 ? $0 : nil }
             isDSD = song.audioQuality == .dsd
+            isTranscoded = false
             details = originalParts.joined(separator: " · ")
             sourceDetails = nil
         }
-        formatName = format.isEmpty || format == "—" ? nil : format
+        let resolvedFormat = format.isEmpty || format == "—" ? nil : format
+        formatName = resolvedFormat
         badgeSymbol = nil
+        isDSDStream = isDSD
+        isLosslessStream = !isTranscoded && (song.audioQuality == .hiRes || song.audioQuality == .lossless)
+        if isTranscoded {
+            let short = resolvedFormat.flatMap { $0.count <= 4 ? $0 : nil }
+            tierBadgeLines = short.map { [$0] } ?? []
+            tierBadgeSymbol = short == nil ? "waveform.path" : nil
+            tierLabel = resolvedFormat
+        } else {
+            switch song.audioQuality {
+            case .hiRes:
+                tierBadgeLines = ["Hi", "Res"]
+                tierBadgeSymbol = nil
+                tierLabel = song.audioQuality.displayName
+            case .dsd:
+                tierBadgeLines = ["DSD"]
+                tierBadgeSymbol = nil
+                tierLabel = song.audioQuality.displayName
+            case .lossless:
+                tierBadgeLines = []
+                tierBadgeSymbol = "waveform"
+                tierLabel = song.audioQuality.displayName
+            case .standard:
+                let short = resolvedFormat.flatMap { $0.count <= 4 ? $0 : nil }
+                tierBadgeLines = short.map { [$0] } ?? []
+                tierBadgeSymbol = short == nil ? "waveform.path" : nil
+                tierLabel = resolvedFormat ?? song.audioQuality.displayName
+            }
+        }
         let rate = sampleRate.flatMap { $0 > 0 ? OutputSampleRateTextPolicy.kilohertz(Double($0)) : nil }
         let depth = bitDepth.flatMap { $0 > 0 ? String($0) : nil }
-        let compactResolution: String?
+        let resolvedCompactResolution: String?
         if isDSD, let sampleRate, sampleRate >= 2_822_400 {
             let dsd = "DSD\(Int((Double(sampleRate) / 44_100).rounded()))"
             resolutionLines = [dsd]
-            compactResolution = dsd
+            resolvedCompactResolution = dsd
         } else if isDSD {
             resolutionLines = []
-            compactResolution = nil
+            resolvedCompactResolution = nil
         } else {
             resolutionLines = [depth.map { $0 + "bit" }, rate.map { $0 + "kHz" }].compactMap { $0 }
-            compactResolution = rate.map { rate in depth.map { $0 + "/" + rate } ?? rate + "kHz" }
+            resolvedCompactResolution = rate.map { rate in depth.map { $0 + "/" + rate } ?? rate + "kHz" }
                 ?? depth.map { $0 + "bit" }
         }
-        badgeLines = [formatName, compactResolution].compactMap { $0 }
+        compactResolution = resolvedCompactResolution
+        badgeLines = [formatName, resolvedCompactResolution].compactMap { $0 }
     }
 }
 
@@ -481,6 +554,8 @@ public enum NowPlayingAudioInfoTextPolicy {
         case matched
         /// 输出被重采样到别的采样率。
         case resampled
+        /// 输出采样率由当前无线或内置设备固定决定,应用无法改写。
+        case systemManaged
         /// 不知道源的采样率,只能报输出。
         case sourceUnknown
     }
@@ -492,16 +567,65 @@ public enum NowPlayingAudioInfoTextPolicy {
     }
 
     /// 实际输出的采样率与源比较的结果。拿不到输出值时 nil(不给展开那一行)。
-    public static func output(sourceSampleRate: Int?, outputSampleRate: Double?) -> OutputDescription? {
+    public static func output(
+        sourceSampleRate: Int?,
+        outputSampleRate: Double?,
+        outputRateIsSystemManaged: Bool = false
+    ) -> OutputDescription? {
         guard let output = outputSampleRate, output.isFinite, output > 0 else { return nil }
         let rateText = "\(OutputSampleRateTextPolicy.kilohertz(output))kHz"
         guard let source = sourceSampleRate, source > 0 else {
             return OutputDescription(rateText: rateText, match: .sourceUnknown)
         }
-        return OutputDescription(
-            rateText: rateText,
-            match: abs(output - Double(source)) >= 1 ? .resampled : .matched
-        )
+        let match: OutputMatch
+        if abs(output - Double(source)) < 1 {
+            match = .matched
+        } else {
+            match = outputRateIsSystemManaged ? .systemManaged : .resampled
+        }
+        return OutputDescription(rateText: rateText, match: match)
+    }
+
+    /// Mac 播放页歌名上方那一行音频规格;服务端转码时按实际收到的转码流写格式、码率与采样率。
+    public static func macSpecParts(
+        formatName: String,
+        formattedBitRate: String?,
+        sourceSampleRate: Int?,
+        formattedBitDepth: String?,
+        outputSampleRate: Double?,
+        transcodePlan: SourceTranscodePlan = .original
+    ) -> [String] {
+        var parts: [String] = []
+        if let stream = transcodedStream(plan: transcodePlan, sourceSampleRate: sourceSampleRate) {
+            parts.append(stream.formatName)
+            parts.append("\(stream.bitRateKbps) kbps")
+            if let rate = OutputSampleRateTextPolicy.text(
+                sourceSampleRate: stream.sampleRate,
+                outputSampleRate: outputSampleRate
+            ) {
+                parts.append(rate)
+            } else if let output = outputSampleRate, output.isFinite, output > 0 {
+                parts.append("\(OutputSampleRateTextPolicy.kilohertz(output)) kHz")
+            }
+            return parts
+        }
+        let trimmedFormat = formatName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedFormat.isEmpty {
+            parts.append(trimmedFormat)
+        }
+        if let formattedBitRate, !formattedBitRate.isEmpty {
+            parts.append(formattedBitRate)
+        }
+        if let rate = OutputSampleRateTextPolicy.text(
+            sourceSampleRate: sourceSampleRate,
+            outputSampleRate: outputSampleRate
+        ) {
+            parts.append(rate)
+        }
+        if let formattedBitDepth, !formattedBitDepth.isEmpty {
+            parts.append(formattedBitDepth)
+        }
+        return parts
     }
 }
 

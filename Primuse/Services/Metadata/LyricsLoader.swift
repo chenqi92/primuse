@@ -390,7 +390,7 @@ enum LyricsLoader {
         }
 
         if !isPinned,
-           usesAudioCacheSidecar(for: song),
+           !song.isCueTrack,
            let cachedAudioURL = sourceManager.cachedURL(for: song),
            let lrcURL = SidecarMetadataLoader.findLyrics(for: cachedAudioURL),
            let parsed = SidecarMetadataLoader.loadLyrics(at: lrcURL), !parsed.isEmpty,
@@ -547,7 +547,7 @@ enum LyricsLoader {
             }
         } catch {
             guard !Task.isCancelled else { return [] }
-            // No .lrc — quietly return empty (after the Tier4 online attempt below).
+            if let offline = await offlineCueAlbumLyrics(for: song, sourceManager: sourceManager) { return offline }
         }
         if resolvedPlainSource {
             return await automaticOnlineFallback(for: song)
@@ -1009,16 +1009,15 @@ enum LyricsLoader {
         plog("📜 LyricsLoader '\(song.title)' \(tier) lines=\(lines.count) wordLevelLines=\(wordLevelCount) firstSyllables=\(lines.first?.syllables?.count ?? -1)")
     }
 
-    /// The audio cache holds one file per image, named after it, so a lyrics
-    /// file beside it can only be the image's album-wide document. A CUE
-    /// virtual track the scanner matched to its own lyric file must read
-    /// that file from the source instead.
-    nonisolated static func usesAudioCacheSidecar(for song: Song) -> Bool {
-        !(song.isCueTrack
-            && CueTrackLyricsSidecarPolicy.referencesTrackDocument(
-                song.lyricsFileName,
-                audioPath: song.filePath
-            ))
+    /// Keep the downloaded album document available offline without caching it as a track's own lyrics.
+    static func offlineCueAlbumLyrics(for song: Song, sourceManager: SourceManager) async -> [LyricLine]? {
+        guard song.isCueTrack,
+              !CueTrackLyricsSidecarPolicy.referencesTrackDocument(song.lyricsFileName, audioPath: song.filePath),
+              let audio = sourceManager.cachedURL(for: song),
+              let url = SidecarMetadataLoader.findLyrics(for: audio),
+              let lines = SidecarMetadataLoader.loadLyrics(at: url), !lines.isEmpty,
+              await !MetadataAssetStore.shared.isHiddenLyricsVersion(lines, forSongID: song.id) else { return nil }
+        return lines
     }
 
     static func locallyMaterializedSourceText(
@@ -1026,7 +1025,7 @@ enum LyricsLoader {
         sourceManager: SourceManager
     ) -> String? {
         guard !readsPinnedDocument(song),
-              usesAudioCacheSidecar(for: song),
+              !song.isCueTrack,
               let cachedAudioURL = sourceManager.cachedURL(for: song),
               let lrcURL = SidecarMetadataLoader.findLyrics(for: cachedAudioURL),
               let data = try? Data(contentsOf: lrcURL),

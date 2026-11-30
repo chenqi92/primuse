@@ -39,9 +39,10 @@ final class KaraokeTakeWriter: @unchecked Sendable {
     func append(_ buffer: AVAudioPCMBuffer, at time: AVAudioTime) {
         lock.lock()
         defer { lock.unlock() }
-        guard let file, !failed else { return }
-        if firstHostSeconds == nil, time.isHostTimeValid {
-            firstHostSeconds = AVAudioTime.seconds(forHostTime: time.hostTime)
+        guard let file, !failed, buffer.frameLength > 0 else { return }
+        if firstHostSeconds == nil {
+            let hostTime = time.isHostTimeValid ? time.hostTime : mach_absolute_time()
+            firstHostSeconds = AVAudioTime.seconds(forHostTime: hostTime)
         }
         do {
             try file.write(from: buffer)
@@ -125,9 +126,19 @@ final class KaraokeMicrophone {
     private var reverb: AVAudioUnitReverb?
     private var monitorMixer: AVAudioMixerNode?
     private var takeWriter: KaraokeTakeWriter?
+    private var configurationObserver: NSObjectProtocol?
+    private var engineGeneration: UInt = 0
+    private var lastRecoveryAttempt: ContinuousClock.Instant?
     #if os(iOS)
     private var previousBufferDuration: TimeInterval?
     #endif
+
+    /// Called when a hardware/session configuration change stops the microphone engine mid-take.
+    var onRecordingInterrupted: (() -> Void)?
+
+    var isEngineRunning: Bool {
+        isRunning && engine?.isRunning == true
+    }
 
     var monitorVolume: Float = 0 {
         didSet { monitorMixer?.outputVolume = monitorVolume }
@@ -140,6 +151,43 @@ final class KaraokeMicrophone {
     /// Microphone → delivery delay plus this engine's output delay.
     var inputLatency: TimeInterval {
         engine?.inputNode.presentationLatency ?? 0
+    }
+
+    /// Stereo float format at `inputFormat`'s hardware sample rate.
+    /// Connecting `monitor` to `mainMixerNode` with `format: nil` defaults `monitor`'s
+    /// output to 44.1 kHz, introducing a 48 kHz -> 44.1 kHz -> 48 kHz mismatch on iOS
+    /// that leaves both the input pitch tap and the reverb recording tap without callbacks.
+    static func monitorOutputFormat(for inputFormat: AVAudioFormat) -> AVAudioFormat {
+        AVAudioFormat(standardFormatWithSampleRate: inputFormat.sampleRate, channels: 2)
+            ?? inputFormat
+    }
+
+    /// Connects `input -> reverb -> monitor -> mainMixerNode` while preserving
+    /// `inputFormat.sampleRate` across every node in the chain.
+    static func connectLocalCaptureChain(
+        input: AVAudioNode,
+        reverb: AVAudioUnitReverb,
+        monitor: AVAudioMixerNode,
+        inputFormat: AVAudioFormat,
+        in engine: AVAudioEngine
+    ) throws {
+        let monitorFormat = monitorOutputFormat(for: inputFormat)
+        // The input node only connects in its hardware format.
+        if inputFormat.channelCount > 2 {
+            let downmix = AVAudioMixerNode()
+            engine.attach(downmix)
+            try AudioEngine.connect(input, to: downmix, format: inputFormat, in: engine)
+            try AudioEngine.connect(downmix, to: reverb, format: monitorFormat, in: engine)
+        } else {
+            try AudioEngine.connect(input, to: reverb, format: inputFormat, in: engine)
+        }
+        do {
+            try AudioEngine.connect(reverb, to: monitor, format: monitorFormat, in: engine)
+        } catch {
+            try AudioEngine.connect(reverb, to: monitor, format: inputFormat, in: engine)
+        }
+        // Keep the graph pulling the input at the hardware sample rate even when muted.
+        try AudioEngine.connect(monitor, to: engine.mainMixerNode, format: monitorFormat, in: engine)
     }
 
     #if os(iOS)
@@ -214,55 +262,126 @@ final class KaraokeMicrophone {
             }
         }
 
+        do {
+            try startLocalCaptureEngine(using: engine, input: input, inputFormat: inputFormat)
+        } catch {
+            try? AudioSessionManager.shared.setMicrophoneCaptureActive(false)
+            throw error
+        }
+        isRunning = true
+    }
+
+    private func startLocalCaptureEngine(
+        using existingEngine: AVAudioEngine? = nil,
+        input existingInput: AVAudioInputNode? = nil,
+        inputFormat existingFormat: AVAudioFormat? = nil
+    ) throws {
+        let engine = existingEngine ?? AVAudioEngine()
+        let input = existingInput ?? engine.inputNode
+        let inputFormat = existingFormat ?? input.outputFormat(forBus: 0)
+        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+            throw StartError.noInput
+        }
+
         let reverb = AVAudioUnitReverb()
         reverb.loadFactoryPreset(.mediumHall)
         reverb.wetDryMix = reverbMix
         let monitor = AVAudioMixerNode()
         engine.attach(reverb)
         engine.attach(monitor)
-        do {
-            // The input node only connects in its hardware format.
-            try AudioEngine.connect(input, to: reverb, format: inputFormat, in: engine)
-            try AudioEngine.connect(reverb, to: monitor, format: inputFormat, in: engine)
-            // Keeps the graph pulling the input even with the monitor muted.
-            try AudioEngine.connect(monitor, to: engine.mainMixerNode, format: nil, in: engine)
-        } catch {
-            try? AudioSessionManager.shared.setMicrophoneCaptureActive(false)
-            throw error
-        }
+        try Self.connectLocalCaptureChain(
+            input: input,
+            reverb: reverb,
+            monitor: monitor,
+            inputFormat: inputFormat,
+            in: engine
+        )
         monitor.outputVolume = monitorVolume
 
-        do {
-            try KaraokeTap.installRing(on: input, format: inputFormat, ring: ring)
-        } catch {
-            try? AudioSessionManager.shared.setMicrophoneCaptureActive(false)
-            throw error
-        }
+        try KaraokeTap.installRing(on: input, format: inputFormat, ring: ring)
         engine.prepare()
         do {
             try engine.start()
         } catch {
             _ = PrimuseRemoveNodeTap(input, 0)
-            try? AudioSessionManager.shared.setMicrophoneCaptureActive(false)
             throw error
+        }
+
+        engineGeneration &+= 1
+        let generation = engineGeneration
+        configurationObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: engine,
+            queue: nil
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleLocalConfigurationChange(generation: generation)
+            }
         }
         self.engine = engine
         self.reverb = reverb
         monitorMixer = monitor
         sampleRate = inputFormat.sampleRate
-        isRunning = true
+    }
+
+    private func tearDownLocalEngine() {
+        if let observer = configurationObserver {
+            NotificationCenter.default.removeObserver(observer)
+            configurationObserver = nil
+        }
+        engineGeneration &+= 1
+        if let engine {
+            if !usesLiveInput { _ = PrimuseRemoveNodeTap(engine.inputNode, 0) }
+            engine.stop()
+        }
+        engine = nil
+        reverb = nil
+        monitorMixer = nil
+    }
+
+    private func handleLocalConfigurationChange(generation: UInt) {
+        guard isRunning, !usesLiveInput, engineGeneration == generation else { return }
+        if takeWriter != nil {
+            onRecordingInterrupted?()
+            _ = finishTake()
+        }
+        _ = restartLocalCaptureIfNeeded(force: true)
+    }
+
+    /// Rebuilds and restarts the local capture engine if Core Audio stopped it
+    /// (for example after an interruption or sample-rate/route reconfiguration).
+    @discardableResult
+    func restartLocalCaptureIfNeeded(force: Bool = false) -> Bool {
+        guard isRunning, !usesLiveInput else { return isEngineRunning }
+        if !force, engine?.isRunning == true { return true }
+        let now = ContinuousClock.now
+        if !force, let last = lastRecoveryAttempt, now - last < .seconds(1) {
+            return false
+        }
+        lastRecoveryAttempt = now
+        if takeWriter != nil {
+            onRecordingInterrupted?()
+            _ = finishTake()
+        }
+        tearDownLocalEngine()
+        do {
+            try AudioSessionManager.shared.requirePlaybackSession()
+            try startLocalCaptureEngine()
+            plog("🎤 Karaoke: restarted microphone engine at \(Int(sampleRate))Hz")
+            return true
+        } catch {
+            plog("⚠️ Karaoke: microphone restart failed: \(error.localizedDescription)")
+            return false
+        }
     }
 
     func stop() {
-        guard let engine else { return }
+        guard isRunning || engine != nil else { return }
         _ = finishTake()
-        if !usesLiveInput { _ = PrimuseRemoveNodeTap(engine.inputNode, 0) }
-        engine.stop()
-        self.engine = nil
-        reverb = nil
-        monitorMixer = nil
+        tearDownLocalEngine()
         isRunning = false
         usesLiveInput = false
+        lastRecoveryAttempt = nil
         ring.reset()
         #if os(iOS)
         restoreBufferDuration()
@@ -285,7 +404,11 @@ final class KaraokeMicrophone {
 
     /// Starts writing the wet voice to `url`.
     func startTake(url: URL) throws {
-        guard let reverb, takeWriter == nil else { return }
+        guard takeWriter == nil else { return }
+        if !isEngineRunning, !restartLocalCaptureIfNeeded(force: true) {
+            throw StartError.noInput
+        }
+        guard let reverb else { throw StartError.noInput }
         let format = reverb.outputFormat(forBus: 0)
         let writer = try KaraokeTakeWriter(url: url, format: format)
         try KaraokeTap.installWriter(on: reverb, format: format, writer: writer)

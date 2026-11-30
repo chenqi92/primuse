@@ -311,14 +311,21 @@ final class SourceChangeScanInvalidationTests: XCTestCase {
         }
     }
 
-    private func makeFixture(pausedPaths: Set<String>) throws -> Fixture {
+    private func makeFixture(
+        pausedPaths: Set<String>,
+        sourceType: MusicSourceType = .webdav,
+        directories: [String] = ["/Music"],
+        listings: [String: [RemoteFileItem]]? = nil
+    ) throws -> Fixture {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("SourceChangeScan-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let source = MusicSource(
-            id: "source", name: "NAS", type: .webdav, host: "192.168.0.50", extraConfig: "[\"/Music\"]"
+            id: "source", name: "NAS", type: sourceType, host: "192.168.0.50",
+            extraConfig: MusicSource.encodeScannedDirectories(directories, into: nil, type: sourceType)
         )
-        let connector = PausableScanConnector(pausedPaths: pausedPaths)
+        let connector = PausableScanConnector(pausedPaths: pausedPaths, listings: listings)
         let library = MusicLibrary(storageDirectory: root.appendingPathComponent("library"))
         let store = SourcesStore(storageDirectoryURL: root.appendingPathComponent("sources"))
         store.add(source)
@@ -336,16 +343,110 @@ final class SourceChangeScanInvalidationTests: XCTestCase {
             manager: SourceManager(sourcesProvider: { [] })
         )
     }
+
+    func testScopeEditingDraftToggleRoundTripDoesNotInvalidateSyncState() async throws {
+        let fixture = try makeFixture(pausedPaths: [], sourceType: .baiduPan, directories: ["/15.音频"], listings: [
+            "/15.音频": [RemoteFileItem(name: "故宫", path: "/15.音频/故宫", isDirectory: true, size: 0, modifiedDate: nil)],
+            "/15.音频/故宫": [RemoteFileItem(name: "01.ape", path: "/15.音频/故宫/01.ape", isDirectory: false, size: 100, modifiedDate: nil)],
+        ])
+        XCTAssertTrue(fixture.start())
+        await fixture.scan.waitForActiveScansToComplete()
+        let revisionBefore = fixture.scan.folderHierarchyRevision
+        XCTAssertFalse(fixture.scan.libraryFolderSyncIndex(for: fixture.source.id).isEmpty)
+
+        let model = SourceFilesModel(sourceID: fixture.source.id)
+        model.beginScopeEditing(directories: fixture.source.scannedDirectories)
+        model.updateScopeEditingDraft([])
+        model.updateScopeEditingDraft(["/15.音频"])
+        let edit = try XCTUnwrap(model.endScopeEditing())
+        XCTAssertTrue(SourceDirectorySelectionPolicy.selectionsEqual(edit.baseline, edit.draft, for: .baiduPan))
+        XCTAssertEqual(fixture.scan.folderHierarchyRevision, revisionBefore)
+        XCTAssertFalse(fixture.scan.libraryFolderSyncIndex(for: fixture.source.id).isEmpty)
+    }
+
+    func testFolderRescanWithoutPriorSyncStatePreservesSiblingFolderNamesAndLinksNewSubfolder() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("BaiduFolderRescan-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let source = MusicSource(
+            id: "baidu", name: "百度网盘", type: .baiduPan,
+            extraConfig: MusicSource.encodeScannedDirectories(["/15.音频"], into: nil, type: .baiduPan)
+        )
+        let connector = SnapshotFolderRescanConnector(listings: [
+            "/15.音频/故宫": [RemoteFileItem(name: "CD1", path: "/15.音频/故宫/CD1", isDirectory: true, size: 0, modifiedDate: nil)],
+            "/15.音频/故宫/CD1": [RemoteFileItem(name: "01.ape", path: "/15.音频/故宫/CD1/01.ape", isDirectory: false, size: 100, modifiedDate: nil)],
+        ])
+        let library = MusicLibrary(storageDirectory: root.appendingPathComponent("library"))
+        let store = SourcesStore(storageDirectoryURL: root.appendingPathComponent("sources"))
+        store.add(source)
+        let scan = ScanService(
+            fileManager: ScanFixtureFileManager(root: root),
+            connectorProvider: { _ in connector },
+            diagnosticProvider: { source, _ in SourceDiagnosticReport(source: source, startedAt: Date(), checks: []) }
+        )
+        let manager = SourceManager(sourcesProvider: { [] })
+        let sibling = Song(id: "sib", title: "Sib", fileFormat: .flac, filePath: "/15.音频/古典/track.flac", sourceID: source.id)
+        let oldSong = Song(id: "old", title: "Old", fileFormat: .ape, filePath: "/15.音频/故宫/01.ape", sourceID: source.id)
+        library.addSongs([sibling, oldSong], affectedSourceIDs: [source.id])
+        XCTAssertTrue(scan.libraryFolderSyncIndex(for: source.id).isEmpty)
+
+        XCTAssertTrue(scan.rescanFolder(
+            of: source,
+            request: SourceFolderRescanRequest(directoryCandidates: ["/15.音频/故宫", "/15.音频", "/"]),
+            sourceManager: manager, library: library, sourceStore: store
+        ))
+        await scan.waitForActiveScansToComplete()
+
+        let syncIndex = scan.libraryFolderSyncIndex(for: source.id)
+        let dirNames = Dictionary(uniqueKeysWithValues: syncIndex.values.filter(\.isDirectory).map { ($0.path, $0.displayName) })
+        XCTAssertEqual(dirNames["/15.音频/古典"] ?? nil, "古典")
+        XCTAssertEqual(dirNames["/15.音频/故宫"] ?? nil, "故宫")
+        XCTAssertEqual(dirNames["/15.音频/故宫/CD1"] ?? nil, "CD1")
+
+        let descriptor = LibraryFolderSourceDescriptor(
+            sourceID: source.id, displayName: "百度网盘", scanRoots: ["/15.音频"], pathSemantics: .hierarchical
+        ).attachingProviderHierarchy(syncIndex: syncIndex, rootDisplayNames: [:], usesIndexedRoots: false)
+        let folderIndex = LibraryFolderIndexBuilder.build(sources: [descriptor], songs: library.songs)
+        let rootID = LibraryFolderNodeID(sourceID: source.id, kind: .scanRoot, normalizedRelativePath: "/15.音频")
+        let topNames = Set(folderIndex.children(of: rootID).compactMap(\.displayName))
+        XCTAssertEqual(topNames, ["古典", "故宫"])
+        XCTAssertTrue(folderIndex.children(of: rootID).allSatisfy { $0.displayName != nil })
+    }
+}
+
+private actor SnapshotFolderRescanConnector: ResumableSnapshotMusicSourceConnector {
+    let sourceID = "baidu"
+    let listings: [String: [RemoteFileItem]]
+    init(listings: [String: [RemoteFileItem]]) { self.listings = listings }
+    func connect() async throws { }
+    func disconnect() async { }
+    func listFiles(at path: String) async throws -> [RemoteFileItem] { listings[path] ?? [] }
+    func localURL(for path: String) async throws -> URL { throw SourceError.fileNotFound(path) }
+    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { .init { $0.finish() } }
+    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { .init { $0.finish() } }
+    func initialSnapshotMarker(for roots: [String]) async throws -> [String: String] { ["snapshot": "v1"] }
+    func snapshotChanges(
+        from state: SourceSyncState, roots: [String], rootIdentities: [SourceSyncRootIdentity],
+        resumeState: BaiduSnapshotResumeState?, budget: BaiduSnapshotRefreshBudget,
+        progress: @escaping @Sendable (BaiduSnapshotResumeState, SourceSyncTelemetry) async -> Void
+    ) async throws -> IncrementalSourceChanges {
+        IncrementalSourceChanges(cursors: state.cursors, changedParentPaths: [], deletedStableKeys: [], requiresDeepScan: true)
+    }
 }
 
 /// 一棵两层的目录树: 选中的根下有一个子目录, 扫完之后同步状态里才有目录行。
 private actor PausableScanConnector: MusicSourceConnector {
     let sourceID = "source"
     let pausedPaths: Set<String>
+    let listings: [String: [RemoteFileItem]]?
     private(set) var isWaiting = false
     private var released = false
 
-    init(pausedPaths: Set<String>) { self.pausedPaths = pausedPaths }
+    init(pausedPaths: Set<String>, listings: [String: [RemoteFileItem]]? = nil) {
+        self.pausedPaths = pausedPaths
+        self.listings = listings
+    }
     func release() { released = true }
     func connect() async throws { }
     func disconnect() async { }
@@ -354,6 +455,7 @@ private actor PausableScanConnector: MusicSourceConnector {
             isWaiting = true
             while !released { try await Task.sleep(for: .milliseconds(10)) }
         }
+        if let listings { return listings[path] ?? [] }
         guard path == "/Music" else { return [] }
         return [RemoteFileItem(name: "Sub", path: "/Music/Sub", isDirectory: true, size: 0, modifiedDate: nil)]
     }

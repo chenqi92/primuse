@@ -64,6 +64,7 @@ extension AudioPlayerService {
             player.defaultRate = requestedRate
             if player.rate != 0 { player.rate = requestedRate }
         }
+        reconcileAirPlaySampleBufferBackend()
     }
 
     /// 变速变调单元和音乐触感的取样混音器只在打开时串进效果图。开关一变就按当前位置重建一次图
@@ -105,5 +106,131 @@ extension AudioPlayerService {
                 self.observePlaybackRate()
             }
         }
+    }
+
+    // MARK: - AirPlay 2 Sample-Buffer Backend
+
+    var activeDecodedAudioLookahead: TimeInterval {
+        audioEngine.usesAirPlaySampleBufferBackend
+            ? AirPlayBufferedPlaybackPolicy.enhancedLookaheadSeconds
+            : Self.decodedAudioLookahead
+    }
+
+    func shouldUseAirPlaySampleBufferBackend(for song: Song?) -> Bool {
+        guard let song else { return false }
+        if airPlaySampleBufferFallbackSongID == song.id {
+            return false
+        }
+        let effectsEnabled = audioEffectsService.effectChainEnabled
+            && (audioEffectsService.compressorEnabled || audioEffectsService.reverbEnabled)
+        let musicHapticsActive: Bool
+        #if os(iOS)
+        musicHapticsActive = playbackSettings.musicHapticsEnabled && MusicHapticsEngine.isHardwareSupported
+        #else
+        musicHapticsActive = false
+        #endif
+        return AirPlayBufferedPlaybackPolicy.shouldUseSampleBufferBackend(
+            isAirPlayOutput: audioEngine.outputRouteIsAirPlay,
+            isDSDCarrier: false,
+            isLiveRadio: isLiveRadio,
+            isAppleMusic: isAppleMusicMode,
+            isCasting: isCastingMode,
+            isKaraokeActive: isKaraokeSessionActive,
+            isMedleyActive: isMedleyActive,
+            isHighFidelityOutput: outputMode(for: song) == .highFidelity,
+            equalizerEnabled: equalizerService.isEnabled,
+            effectsEnabled: effectsEnabled,
+            spatialAudioEnabled: playbackSettings.spatialAudioEnabled,
+            crossfadeEnabled: playbackSettings.crossfadeEnabled,
+            requestedPitchSemitones: requestedPitchSemitones(for: song),
+            varispeedActive: isVarispeedEffective(for: song),
+            musicHapticsActive: musicHapticsActive
+        )
+    }
+
+    func configureAirPlayBufferedPlaybackObservers() {
+        audioEngine.onSampleBufferBackendNeedsRecovery = { [weak self] flushTime, reason in
+            self?.handleAirPlaySampleBufferRecovery(flushTimeSeconds: flushTime, reason: reason)
+        }
+        audioEngine.onSampleBufferBackendFailed = { [weak self] error in
+            self?.handleAirPlaySampleBufferFailure(error: error)
+        }
+        observeAirPlayBufferedCompatibility()
+        #if os(macOS)
+        NotificationCenter.default.addObserver(
+            forName: .primuseAudioOutputSelectionDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.reconcileAirPlaySampleBufferBackendForRouteChange()
+            }
+        }
+        #endif
+    }
+
+    func observeAirPlayBufferedCompatibility() {
+        withObservationTracking {
+            _ = equalizerService.isEnabled
+            _ = audioEffectsService.effectChainEnabled
+            _ = audioEffectsService.compressorEnabled
+            _ = audioEffectsService.reverbEnabled
+            _ = playbackSettings.spatialAudioEnabled
+            _ = playbackSettings.crossfadeEnabled
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.reconcileAirPlaySampleBufferBackend()
+                self.observeAirPlayBufferedCompatibility()
+            }
+        }
+    }
+
+    func reconcileAirPlaySampleBufferBackend() {
+        guard canRebuildOutputPipelineForSettingsChange,
+              !isAppleMusicMode,
+              !isCastingMode,
+              !isLiveRadio,
+              let song = currentSong else { return }
+        let desired = shouldUseAirPlaySampleBufferBackend(for: song)
+        guard audioEngine.usesAirPlaySampleBufferBackend != desired else { return }
+        syncPlaybackProgressFromEngine()
+        plog("📡 AirPlay backend switch: sampleBuffer=\(audioEngine.usesAirPlaySampleBufferBackend) → \(desired) at \(String(format: "%.2fs", currentTime))")
+        seek(to: currentTime, startPlaying: isPlaying, isRecovery: true)
+    }
+
+    func reconcileAirPlaySampleBufferBackendForRouteChange() {
+        audioEngine.refreshObservedOutputSampleRate()
+        #if os(macOS)
+        if audioEngine.usesAirPlaySampleBufferBackend, audioEngine.outputRouteIsAirPlay {
+            audioEngine.syncAirPlaySampleBufferOutputDevice()
+            return
+        }
+        #endif
+        reconcileAirPlaySampleBufferBackend()
+    }
+
+    private func handleAirPlaySampleBufferRecovery(flushTimeSeconds: TimeInterval?, reason: String) {
+        guard audioEngine.usesAirPlaySampleBufferBackend,
+              canRebuildOutputPipelineForSettingsChange else { return }
+        let sampleRate = audioEngine.outputFormat?.sampleRate ?? 48_000
+        let recoveryTime = AirPlayBufferedPlaybackPolicy.automaticFlushRecoveryTime(
+            flushTimeSeconds: flushTimeSeconds,
+            sampleTimeOffset: audioEngine.sampleTimeOffset,
+            sampleRate: sampleRate,
+            timelineOrigin: audioEngine.timelineOrigin,
+            fallbackCurrentTime: currentTime
+        )
+        plog("📡 AirPlay sample-buffer recovery (\(reason)) at \(String(format: "%.2fs", recoveryTime))")
+        seek(to: recoveryTime, startPlaying: isPlaying, isRecovery: true)
+    }
+
+    private func handleAirPlaySampleBufferFailure(error: Error?) {
+        guard audioEngine.usesAirPlaySampleBufferBackend else { return }
+        airPlaySampleBufferFallbackSongID = currentSong?.id
+        plog("⚠️ AirPlay sample-buffer backend failed (\(error?.localizedDescription ?? "unknown")); falling back to AVAudioEngine")
+        guard canRebuildOutputPipelineForSettingsChange else { return }
+        syncPlaybackProgressFromEngine()
+        seek(to: currentTime, startPlaying: isPlaying, isRecovery: true)
     }
 }

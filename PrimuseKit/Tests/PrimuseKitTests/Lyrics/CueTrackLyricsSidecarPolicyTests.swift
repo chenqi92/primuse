@@ -310,6 +310,12 @@ struct CueTrackLyricsSidecarPolicyTests {
             #expect(result == [track.number: 0], "\(name)")
         }
 
+        let sameAsImage = Track(number: 1, title: "Night Ferry", performer: nil)
+        let distinctName = CueTrackLyricsSidecarPolicy.newDocumentFileName(for: sameAsImage, audioBaseName: "01 Night Ferry")
+        #expect(distinctName == "01 Night Ferry - 01.lrc")
+        #expect(assign(["01 Night Ferry.flac", "01 Night Ferry.lrc", distinctName],
+                       tracks: [sameAsImage], audio: "01 Night Ferry") == [1: distinctName])
+
         let longTitle = String(repeating: "长", count: 200)
         #expect(CueTrackLyricsSidecarPolicy.newDocumentFileName(
             for: Track(number: 7, title: longTitle, performer: nil),

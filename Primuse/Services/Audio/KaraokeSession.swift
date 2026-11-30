@@ -451,15 +451,17 @@ extension KaraokeSession {
         }
         followLoop()
 
-        // A take ends when playback stays paused. Resuming can take a moment
-        // (a seek, a restart after the song ended), so a start is given time.
-        if isRecording, !player.isPlaying {
+        // A take ends when the playback graph rebuilds or stays paused.
+        if isRecording, accompanimentTapNode !== engine.karaokeRecordingTapNode {
+            finishRecording()
+        } else if isRecording, !player.isPlaying {
             pausedRecordingTicks += 1
             if pausedRecordingTicks >= Self.recordingPauseTicks { finishRecording() }
         } else {
             pausedRecordingTicks = 0
         }
         if microphoneState == .on {
+            if player.isPlaying { _ = microphone.restartLocalCaptureIfNeeded() }
             canMonitor = AudioSessionManager.shared.outputRouteSupportsMicrophoneMonitoring
             if !canMonitor, isMonitoring { isMonitoring = false }
             assistRouteAllows = canMonitor || AudioSessionManager.shared.outputRouteIsBluetooth
@@ -1060,10 +1062,8 @@ extension KaraokeSession {
             guard let self else { return }
             do {
                 try await self.microphone.start()
-                guard self.isActive else {
-                    self.microphone.stop()
-                    return
-                }
+                guard self.isActive else { self.microphone.stop(); return }
+                self.microphone.onRecordingInterrupted = { [weak self] in self?.finishRecording() }
                 self.microphoneState = .on
                 self.transportHint = nil
                 self.canMonitor = AudioSessionManager.shared.outputRouteSupportsMicrophoneMonitoring
@@ -1176,13 +1176,9 @@ extension KaraokeSession {
     }
 
     func toggleRecording() {
-        if isRecording {
-            finishRecording()
-        } else if let blocker = recordBlocker {
-            showTransportHint(blocker)
-        } else {
-            startRecording()
-        }
+        if isRecording { finishRecording() }
+        else if let blocker = recordBlocker { showTransportHint(blocker) }
+        else { startRecording() }
     }
 
     private func startRecording() {
@@ -1220,6 +1216,7 @@ extension KaraokeSession {
         accompanimentWriter = nil
         let voice = microphone.finishTake()
         guard let accompanimentURL, let accompanimentFirst, let voice else {
+            plog("⚠️ Karaoke: recording missing take accompaniment=\(accompanimentFirst != nil) voice=\(voice != nil)")
             recordingFailed = true
             return
         }

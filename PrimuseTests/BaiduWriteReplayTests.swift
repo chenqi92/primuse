@@ -312,6 +312,76 @@ final class BaiduMetadataTransportTests: XCTestCase {
         await source.disconnect()
     }
 
+    func testLocalURLResolvesCDNURLAndPreservesBaiduUserAgent() async throws {
+        let fixture = BaiduMetadataFixture()
+        defer { fixture.close() }
+        let source = fixture.source()
+        let localURL = try await source.localURL(for: fixture.path(1))
+        XCTAssertEqual(try Data(contentsOf: localURL), Data([1, 2, 3, 4]))
+        XCTAssertEqual(fixture.headCount, 1, "localURL must resolve the 302 CDN Location first")
+        XCTAssertEqual(fixture.cdnGetRequests.count, 1)
+        XCTAssertEqual(fixture.cdnGetRequests.first?.url?.host, "cdn.test")
+        XCTAssertEqual(fixture.cdnGetRequests.first?.value(forHTTPHeaderField: "User-Agent"), "pan.baidu.com")
+        XCTAssertEqual(fixture.cdnGetRequests.first?.value(forHTTPHeaderField: "Referer"), "https://pan.baidu.com/")
+        await source.disconnect()
+    }
+
+    func testLocalURLRetriesOnceAfterStaleCDN403AndClearsCooldown() async throws {
+        let fixture = BaiduMetadataFixture(failFirstCDNGetStatus: 403)
+        defer { fixture.close() }
+        let source = fixture.source()
+        let localURL = try await source.localURL(for: fixture.path(1))
+        XCTAssertEqual(try Data(contentsOf: localURL), Data([1, 2, 3, 4]))
+        XCTAssertEqual(fixture.headCount, 2, "Stale 403 must invalidate CDN+dlink and re-resolve once")
+        XCTAssertEqual(fixture.cdnGetRequests.count, 2)
+        // Retried success must clear cooldown so subsequent range requests on the same path do not fail fast.
+        let range = try await source.fetchRange(path: fixture.path(1), offset: 0, length: 4)
+        XCTAssertEqual(range, Data([1, 2, 3, 4]))
+        await source.disconnect()
+    }
+
+    func testConnectorScannerExpandsRenamedCueImageOnBaiduPan() async throws {
+        let cueText = #"""
+        PERFORMER "Jason Hayes"
+        TITLE "World Of Warcraft Soundtrack"
+        FILE "WOW.ape" WAVE
+          TRACK 01 AUDIO
+            TITLE "Main Title: Legends Of Azeroth"
+            PERFORMER "Jason Hayes"
+            INDEX 01 00:00:00
+          TRACK 02 AUDIO
+            TITLE "Stormwind"
+            PERFORMER "Jason Hayes"
+            INDEX 01 02:41:07
+        """#
+        let dir = "/music/01.World of Warcraft.魔兽世界[APE]"
+        let fixture = BaiduMetadataFixture(
+            customDirectoryItems: [
+                dir: [
+                    ["fs_id": 101, "path": "\(dir)/World Of Warcraft.ape", "server_filename": "World Of Warcraft.ape", "isdir": 0, "size": 406_152_036, "md5": "ape-rev"],
+                    ["fs_id": 102, "path": "\(dir)/World Of Warcraft.ape.cue", "server_filename": "World Of Warcraft.ape.cue", "isdir": 0, "size": cueText.utf8.count, "md5": "cue-rev"],
+                    ["fs_id": 103, "path": "\(dir)/EAC.log", "server_filename": "EAC.log", "isdir": 0, "size": 512, "md5": "log-rev"],
+                ]
+            ],
+            customPayloads: [102: Data(cueText.utf8)]
+        )
+        defer { fixture.close() }
+        let source = fixture.source()
+        let scanner = ConnectorScanner(connector: source, sourceID: fixture.id)
+        var finalSongs: [Song] = []
+        for try await update in await scanner.scan(directories: [dir]) {
+            if update.carriesFullSnapshot { finalSongs = update.songs }
+        }
+        await source.disconnect()
+        XCTAssertEqual(finalSongs.count, 2, "Mismatched FILE \"WOW.ape\" must expand via <audioName>.cue fallback")
+        XCTAssertEqual(finalSongs.map(\.title), ["Main Title: Legends Of Azeroth", "Stormwind"])
+        XCTAssertTrue(finalSongs.allSatisfy {
+            $0.filePath == "\(dir)/World Of Warcraft.ape"
+                && $0.cueSheetPath == "\(dir)/World Of Warcraft.ape.cue"
+                && $0.fileFormat == .ape
+        })
+    }
+
     func testCancellingLaterMetadataBatchStillPersistsCompletedBatch() async throws {
         let fixture = BaiduMetadataFixture(itemCount: 108, laterBatchDelay: 0.2)
         defer { fixture.close() }
@@ -363,17 +433,32 @@ private final class BaiduMetadataFixture: @unchecked Sendable {
     let headDelay: TimeInterval
     let itemCount: Int
     let laterBatchDelay: TimeInterval
+    let failFirstCDNGetStatus: Int?
+    let customDirectoryItems: [String: [[String: Any]]]
+    let customPayloads: [Int: Data]
     private let lock = NSLock()
     private var requests: [URLRequest] = []
+    private var cdnGetCount = 0
     var headCount: Int { lock.withLock { requests.filter { $0.httpMethod == "HEAD" }.count } }
     var requestCount: Int { lock.withLock { requests.count } }
+    var cdnGetRequests: [URLRequest] {
+        lock.withLock { requests.filter { $0.httpMethod == "GET" && $0.url?.host == "cdn.test" } }
+    }
     var metadataRequestCount: Int {
         lock.withLock { requests.filter { $0.url?.query?.contains("method=filemetas") == true }.count }
     }
-    init(headDelay: TimeInterval = 0, itemCount: Int = 8, laterBatchDelay: TimeInterval = 0) {
+    init(
+        headDelay: TimeInterval = 0, itemCount: Int = 8,
+        laterBatchDelay: TimeInterval = 0, failFirstCDNGetStatus: Int? = nil,
+        customDirectoryItems: [String: [[String: Any]]] = [:],
+        customPayloads: [Int: Data] = [:]
+    ) {
         self.headDelay = headDelay
         self.itemCount = itemCount
         self.laterBatchDelay = laterBatchDelay
+        self.failFirstCDNGetStatus = failFirstCDNGetStatus
+        self.customDirectoryItems = customDirectoryItems
+        self.customPayloads = customPayloads
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [BaiduMetadataProtocol.self]
         configuration.httpAdditionalHeaders = ["X-Metadata-Fixture": id]
@@ -383,7 +468,8 @@ private final class BaiduMetadataFixture: @unchecked Sendable {
     func path(_ index: Int) -> String { "/Music/\(index).flac" }
     func source(timing: RequestExecutor.Timing = .init()) -> BaiduPanSource {
         BaiduPanSource(sourceID: id, session: session, tokenProvider: { "fixture-token" },
-            requests: CloudRequestScheduler(), rangeSession: session, dlinkPersistTiming: timing)
+            requests: CloudRequestScheduler(), rangeSession: session, downloadSession: session,
+            dlinkPersistTiming: timing)
     }
     func persistedRows() throws -> [[String: Any]] {
         let url = CloudDriveHelper(sourceID: id).cacheDirectory.appendingPathComponent("dlink_cache.json")
@@ -395,20 +481,40 @@ private final class BaiduMetadataFixture: @unchecked Sendable {
         try? FileManager.default.removeItem(at: CloudDriveHelper(sourceID: id).cacheDirectory.deletingLastPathComponent())
     }
     func response(_ request: URLRequest) throws -> (Int, [String: String], Data) {
-        lock.withLock { requests.append(request) }
+        let currentCDNGet: Int = lock.withLock {
+            requests.append(request)
+            if request.url?.host == "cdn.test" && request.httpMethod == "GET" {
+                cdnGetCount += 1
+                return cdnGetCount
+            }
+            return 0
+        }
         if request.httpMethod == "HEAD" {
             return (302, ["Location": "https://cdn.test\(request.url!.path)"], Data())
         }
         if request.url?.host == "cdn.test" {
-            return (206, ["Content-Range": "bytes 0-3/4", "Content-Length": "4"], Data([1, 2, 3, 4]))
+            if let failStatus = failFirstCDNGetStatus, currentCDNGet == 1 {
+                return (failStatus, [:], Data())
+            }
+            let fileID = Int((request.url?.lastPathComponent) ?? "") ?? 0
+            let payload = customPayloads[fileID] ?? Data([1, 2, 3, 4])
+            if request.value(forHTTPHeaderField: "Range") != nil {
+                return (206, ["Content-Range": "bytes 0-\(max(payload.count - 1, 0))/\(payload.count)", "Content-Length": "\(payload.count)"], payload)
+            }
+            return (200, ["Content-Length": "\(payload.count)"], payload)
         }
         let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let method = query.first { $0.name == "method" }?.value
         let json: [String: Any]
         if method == "list" {
-            json = ["errno": 0, "list": (1...itemCount).map {
-                ["fs_id": $0, "path": path($0), "server_filename": "\($0).flac", "isdir": 0, "size": 4] as [String: Any]
-            }]
+            let requestedDir = query.first { $0.name == "dir" }?.value ?? ""
+            if let custom = customDirectoryItems[requestedDir] {
+                json = ["errno": 0, "list": custom]
+            } else {
+                json = ["errno": 0, "list": (1...itemCount).map {
+                    ["fs_id": $0, "path": path($0), "server_filename": "\($0).flac", "isdir": 0, "size": 4] as [String: Any]
+                }]
+            }
         } else if method == "filemetas" {
             let ids = try JSONDecoder().decode([Int].self,
                 from: Data((query.first { $0.name == "fsids" }!.value!).utf8))

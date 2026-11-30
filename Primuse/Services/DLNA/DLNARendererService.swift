@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import os
 import OSLog
 #if os(iOS)
 import UIKit
@@ -23,6 +24,7 @@ struct RemoteRenderer: Identifiable, Hashable, Sendable {
     var modelName: String?
     var lastSeen: Date
     var id: String { udn }
+    var supportsNativeDSD: Bool { DLNAMediaMIME.supportsNativeDSD(sinkProtocolInfo: sinkProtocolInfo) }
 }
 
 private let dlnaLog = Logger(subsystem: "com.welape.yuanyin", category: "DLNA")
@@ -303,11 +305,8 @@ extension DLNARendererService {
     /// AudioEngine 的 silence keepAlive。向外投送时远端设备已经接管播放,本机
     /// 不应再用静音音流占用 audio session。
     private func syncKeepAliveState() {
-        let shouldKeepAlive = isRunning
-            && keepAliveInBackground
-            && !player.isPlaying
-            && !player.isCastingMode
-        if shouldKeepAlive {
+        let receiverKeepAlive = isRunning && keepAliveInBackground && !player.isPlaying && !player.isCastingMode
+        if receiverKeepAlive || player.shouldMaintainCastingKeepAlive {
             player.audioEngine.startSilenceKeepAlive()
         } else {
             player.audioEngine.stopSilenceKeepAlive()
@@ -788,6 +787,9 @@ extension DLNARendererService {
                 discoveredRenderers[udn] = existing
                 logEvent(.discovery, "Renderer ready '\(existing.friendlyName)' (\(udn.suffix(8)))")
             }
+            if let cmURL = parsed.connectionManagerControl {
+                await fetchSinkProtocolInfo(udn: udn, location: location, controlURL: cmURL)
+            }
         } catch {
             await MainActor.run {
                 guard discoveredRenderers[udn]?.location == location else { return }
@@ -800,6 +802,32 @@ extension DLNARendererService {
                 }
                 logEvent(.error, "device.xml fetch failed \(udn.suffix(8)): \(error.localizedDescription)")
             }
+        }
+    }
+
+    private func fetchSinkProtocolInfo(udn: String, location: URL, controlURL: URL) async {
+        var req = URLRequest(url: controlURL)
+        req.httpMethod = "POST"
+        req.setValue("text/xml; charset=\"utf-8\"", forHTTPHeaderField: "Content-Type")
+        req.setValue("\"urn:schemas-upnp-org:service:ConnectionManager:1#GetProtocolInfo\"", forHTTPHeaderField: "SOAPAction")
+        req.httpBody = Data("""
+        <?xml version="1.0" encoding="utf-8"?>
+        <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
+        <s:Body><u:GetProtocolInfo xmlns:u="urn:schemas-upnp-org:service:ConnectionManager:1"/></s:Body>
+        </s:Envelope>
+        """.utf8)
+        guard let (data, response) = try? await discoverySession.data(for: req),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              let xml = String(data: data, encoding: .utf8) else { return }
+        let protocols = DLNAProtocolInfoParser.parseSinkProtocolInfo(fromSOAPResponse: xml)
+        guard !protocols.isEmpty else { return }
+        await MainActor.run {
+            guard var existing = discoveredRenderers[udn], existing.location == location else { return }
+            existing.sinkProtocolInfo = protocols
+            discoveredRenderers[udn] = existing
+            let dsdTag = existing.supportsNativeDSD ? ", DSD" : ""
+            logEvent(.discovery, "Renderer caps '\(existing.friendlyName)': \(protocols.count) sinks\(dsdTag)")
         }
     }
 
@@ -1522,6 +1550,12 @@ extension DLNARendererService {
             "http-get:*:audio/x-flac:*",
             "http-get:*:audio/wav:*",
             "http-get:*:audio/x-wav:*",
+            "http-get:*:audio/aiff:*",
+            "http-get:*:audio/x-aiff:*",
+            "http-get:*:audio/x-dsf:*",
+            "http-get:*:audio/dsf:*",
+            "http-get:*:audio/x-dff:*",
+            "http-get:*:audio/dff:*",
             "http-get:*:audio/ogg:*",
             "http-get:*:audio/opus:*",
             "http-get:*:application/ogg:*"
@@ -1781,12 +1815,7 @@ extension DLNARendererService {
         return didlForCurrent(title: item.title)
     }
 
-    private func xmlEscape(_ s: String) -> String {
-        s.replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
-    }
+    private func xmlEscape(_ s: String) -> String { DLNADIDLLiteBuilder.xmlEscape(s) }
 
     /// "Second-1800" / "Second-infinite" / 缺失 → 默认 1800
     private func parseTimeout(_ header: String?) -> Int? {
@@ -2801,11 +2830,7 @@ extension DLNARendererService {
         return f.string(from: Date())
     }
 
-    private func formatTime(_ t: TimeInterval) -> String {
-        guard t.isFinite, t > 0 else { return "00:00:00" }
-        let total = Int(t)
-        return String(format: "%02d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
-    }
+    private func formatTime(_ t: TimeInterval) -> String { DLNADIDLLiteBuilder.formatSeekTime(t) }
 
     private func parseTime(_ raw: String) -> TimeInterval? {
         let parts = raw.split(separator: ":").compactMap { Double($0) }
@@ -2813,54 +2838,22 @@ extension DLNARendererService {
         return parts[0] * 3600 + parts[1] * 60 + parts[2]
     }
 
-    /// 简单 XML extract,够用 ── DIDL-Lite metadata 是 escape 过的 XML
-    /// 嵌在 CurrentURIMetaData 里, 我们先 unescape, 再正则提单 tag。
     private func extract(tag: String, from xml: String?) -> String? {
-        guard let xml else { return nil }
-        let decoded = xml
-            .replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
-            .replacingOccurrences(of: "&amp;", with: "&")
-            .replacingOccurrences(of: "&quot;", with: "\"")
-        guard let openRange = exactOpenTagRange(tag, in: decoded) else { return nil }
-        guard let closeRange = decoded.range(of: "</\(tag)>", range: openRange.upperBound..<decoded.endIndex) else { return nil }
-        let afterOpen = decoded[openRange.upperBound..<closeRange.lowerBound]
-        // 跳过开标签里可能的属性,落到 >
-        guard let bracket = afterOpen.firstIndex(of: ">") else { return nil }
-        return String(afterOpen[afterOpen.index(after: bracket)...])
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private func exactOpenTagRange(_ tag: String, in xml: String) -> Range<String.Index>? {
-        let needle = "<\(tag)"
-        var searchStart = xml.startIndex
-        while let range = xml.range(of: needle, range: searchStart..<xml.endIndex) {
-            guard range.upperBound < xml.endIndex else { return nil }
-            let next = xml[range.upperBound]
-            if next == ">" || next.isWhitespace {
-                return range
-            }
-            searchStart = range.upperBound
-        }
-        return nil
+        xml.flatMap { DLNADIDLLiteBuilder.extractTag(tag, from: $0) }
     }
 }
 
 // MARK: - Remote Renderer Controller (Controller 侧 SOAP 客户端)
 
-/// 包住一台远端 MediaRenderer, 提供 SetAVTransportURI / Play / Pause / Stop /
-/// Seek / Next / SetVolume / SetMute / GetPositionInfo 几个常用调用。每个调用
-/// 拼 SOAP envelope 走 POST 到 renderer.<service>ControlURL。
-///
-/// 状态 (currentTime / duration / isPlaying) 不在这里 cache, caller (投屏 UI
-/// view model) 自己 1Hz 轮询 GetPositionInfo + GetTransportInfo 保持同步。
+/// 包住一台远端 MediaRenderer，提供 AVTransport / RenderingControl / ConnectionManager 常用 SOAP 调用。
 @MainActor
 final class RemoteRendererController {
-    let renderer: RemoteRenderer
+    var renderer: RemoteRenderer
     private let session: URLSession
 
     private static let avTransportNS = "urn:schemas-upnp-org:service:AVTransport:1"
     private static let renderingControlNS = "urn:schemas-upnp-org:service:RenderingControl:1"
+    private static let connectionManagerNS = "urn:schemas-upnp-org:service:ConnectionManager:1"
 
     init(renderer: RemoteRenderer) {
         self.renderer = renderer
@@ -2870,141 +2863,106 @@ final class RemoteRendererController {
         self.session = URLSession(configuration: config)
     }
 
-    deinit {
-        // Let any in-flight SOAP request complete, then release the session so
-        // it doesn't outlive this controller. finishTasksAndInvalidate() is
-        // thread-safe and safe to call from deinit (no async hop required).
-        session.finishTasksAndInvalidate()
+    deinit { session.finishTasksAndInvalidate() }
+
+    // MARK: ConnectionManager
+
+    func getProtocolInfo() async throws -> [String] {
+        guard let url = renderer.connectionManagerControlURL else { throw missingService("ConnectionManager") }
+        let body = "<u:GetProtocolInfo xmlns:u=\"\(Self.connectionManagerNS)\"/>"
+        let resp = try await postSOAP(
+            controlURL: url, action: "GetProtocolInfo", namespace: Self.connectionManagerNS, body: body
+        )
+        return DLNAProtocolInfoParser.parseSinkProtocolInfo(fromSOAPResponse: resp)
     }
 
     // MARK: AVTransport
 
-    func setAVTransportURI(uri: String, title: String, artist: String?) async throws {
+    func setAVTransportURI(_ metadata: DLNACastTrackMetadata) async throws {
         guard let url = renderer.avTransportControlURL else { throw missingService("AVTransport") }
-        let didl = Self.didlLite(uri: uri, title: title, artist: artist)
+        let didl = DLNADIDLLiteBuilder.build(metadata)
         let body = """
         <u:SetAVTransportURI xmlns:u="\(Self.avTransportNS)">
         <InstanceID>0</InstanceID>
-        <CurrentURI>\(Self.xmlEscape(uri))</CurrentURI>
-        <CurrentURIMetaData>\(Self.xmlEscape(didl))</CurrentURIMetaData>
+        <CurrentURI>\(DLNADIDLLiteBuilder.xmlEscape(metadata.uri))</CurrentURI>
+        <CurrentURIMetaData>\(DLNADIDLLiteBuilder.xmlEscape(didl))</CurrentURIMetaData>
         </u:SetAVTransportURI>
         """
-        _ = try await postSOAP(controlURL: url, action: "SetAVTransportURI",
-                               namespace: Self.avTransportNS, body: body)
+        _ = try await postSOAP(controlURL: url, action: "SetAVTransportURI", namespace: Self.avTransportNS, body: body)
+    }
+
+    func setNextAVTransportURI(_ metadata: DLNACastTrackMetadata) async throws {
+        guard let url = renderer.avTransportControlURL else { throw missingService("AVTransport") }
+        let didl = DLNADIDLLiteBuilder.build(metadata)
+        let body = """
+        <u:SetNextAVTransportURI xmlns:u="\(Self.avTransportNS)">
+        <InstanceID>0</InstanceID>
+        <NextURI>\(DLNADIDLLiteBuilder.xmlEscape(metadata.uri))</NextURI>
+        <NextURIMetaData>\(DLNADIDLLiteBuilder.xmlEscape(didl))</NextURIMetaData>
+        </u:SetNextAVTransportURI>
+        """
+        _ = try await postSOAP(controlURL: url, action: "SetNextAVTransportURI", namespace: Self.avTransportNS, body: body)
     }
 
     func play() async throws {
         guard let url = renderer.avTransportControlURL else { throw missingService("AVTransport") }
-        let body = """
-        <u:Play xmlns:u="\(Self.avTransportNS)">
-        <InstanceID>0</InstanceID>
-        <Speed>1</Speed>
-        </u:Play>
-        """
-        _ = try await postSOAP(controlURL: url, action: "Play",
-                               namespace: Self.avTransportNS, body: body)
+        let body = "<u:Play xmlns:u=\"\(Self.avTransportNS)\"><InstanceID>0</InstanceID><Speed>1</Speed></u:Play>"
+        _ = try await postSOAP(controlURL: url, action: "Play", namespace: Self.avTransportNS, body: body)
     }
 
     func pause() async throws {
         guard let url = renderer.avTransportControlURL else { throw missingService("AVTransport") }
-        let body = """
-        <u:Pause xmlns:u="\(Self.avTransportNS)">
-        <InstanceID>0</InstanceID>
-        </u:Pause>
-        """
-        _ = try await postSOAP(controlURL: url, action: "Pause",
-                               namespace: Self.avTransportNS, body: body)
+        let body = "<u:Pause xmlns:u=\"\(Self.avTransportNS)\"><InstanceID>0</InstanceID></u:Pause>"
+        _ = try await postSOAP(controlURL: url, action: "Pause", namespace: Self.avTransportNS, body: body)
     }
 
     func stop() async throws {
         guard let url = renderer.avTransportControlURL else { throw missingService("AVTransport") }
-        let body = """
-        <u:Stop xmlns:u="\(Self.avTransportNS)">
-        <InstanceID>0</InstanceID>
-        </u:Stop>
-        """
-        _ = try await postSOAP(controlURL: url, action: "Stop",
-                               namespace: Self.avTransportNS, body: body)
+        let body = "<u:Stop xmlns:u=\"\(Self.avTransportNS)\"><InstanceID>0</InstanceID></u:Stop>"
+        _ = try await postSOAP(controlURL: url, action: "Stop", namespace: Self.avTransportNS, body: body)
     }
 
     func next() async throws {
         guard let url = renderer.avTransportControlURL else { throw missingService("AVTransport") }
-        let body = """
-        <u:Next xmlns:u="\(Self.avTransportNS)">
-        <InstanceID>0</InstanceID>
-        </u:Next>
-        """
-        _ = try await postSOAP(controlURL: url, action: "Next",
-                               namespace: Self.avTransportNS, body: body)
+        let body = "<u:Next xmlns:u=\"\(Self.avTransportNS)\"><InstanceID>0</InstanceID></u:Next>"
+        _ = try await postSOAP(controlURL: url, action: "Next", namespace: Self.avTransportNS, body: body)
     }
 
     func seek(toSeconds seconds: TimeInterval) async throws {
         guard let url = renderer.avTransportControlURL else { throw missingService("AVTransport") }
-        let body = """
-        <u:Seek xmlns:u="\(Self.avTransportNS)">
-        <InstanceID>0</InstanceID>
-        <Unit>REL_TIME</Unit>
-        <Target>\(Self.formatTime(seconds))</Target>
-        </u:Seek>
-        """
-        _ = try await postSOAP(controlURL: url, action: "Seek",
-                               namespace: Self.avTransportNS, body: body)
+        let target = DLNADIDLLiteBuilder.formatSeekTime(seconds)
+        let body = "<u:Seek xmlns:u=\"\(Self.avTransportNS)\"><InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>\(target)</Target></u:Seek>"
+        _ = try await postSOAP(controlURL: url, action: "Seek", namespace: Self.avTransportNS, body: body)
     }
 
-    /// 返回 (relTime, duration), 单位秒。失败抛错。
-    func getPositionInfo() async throws -> (currentTime: TimeInterval, duration: TimeInterval) {
+    /// 返回 (relTime, duration, trackURI)，单位秒；`trackURI` 用于检测 `SetNextAVTransportURI` 无缝切歌。
+    func getPositionInfo() async throws -> (currentTime: TimeInterval, duration: TimeInterval, trackURI: String?) {
         guard let url = renderer.avTransportControlURL else { throw missingService("AVTransport") }
-        let body = """
-        <u:GetPositionInfo xmlns:u="\(Self.avTransportNS)">
-        <InstanceID>0</InstanceID>
-        </u:GetPositionInfo>
-        """
-        let resp = try await postSOAP(controlURL: url, action: "GetPositionInfo",
-                                      namespace: Self.avTransportNS, body: body)
-        let cur = Self.parseTime(Self.extract(tag: "RelTime", from: resp) ?? "00:00:00")
-        let dur = Self.parseTime(Self.extract(tag: "TrackDuration", from: resp) ?? "00:00:00")
-        return (cur, dur)
+        let body = "<u:GetPositionInfo xmlns:u=\"\(Self.avTransportNS)\"><InstanceID>0</InstanceID></u:GetPositionInfo>"
+        let resp = try await postSOAP(controlURL: url, action: "GetPositionInfo", namespace: Self.avTransportNS, body: body)
+        let cur = DLNADIDLLiteBuilder.parseTime(DLNADIDLLiteBuilder.extractTag("RelTime", from: resp) ?? "00:00:00")
+        let dur = DLNADIDLLiteBuilder.parseTime(DLNADIDLLiteBuilder.extractTag("TrackDuration", from: resp) ?? "00:00:00")
+        let uri = DLNADIDLLiteBuilder.extractTag("TrackURI", from: resp)
+        return (cur, dur, uri)
     }
 
-    /// 返回 transport state ── "PLAYING" / "PAUSED_PLAYBACK" / "STOPPED" /
-    /// "TRANSITIONING" 等。设备回了但字段读不出来时返回 nil, 由调用方归一成
-    /// "状态不明", 不要替它猜成已停止。
     func getTransportInfo() async throws -> String? {
         guard let url = renderer.avTransportControlURL else { throw missingService("AVTransport") }
-        let body = """
-        <u:GetTransportInfo xmlns:u="\(Self.avTransportNS)">
-        <InstanceID>0</InstanceID>
-        </u:GetTransportInfo>
-        """
-        let resp = try await postSOAP(controlURL: url, action: "GetTransportInfo",
-                                      namespace: Self.avTransportNS, body: body)
-        return Self.extract(tag: "CurrentTransportState", from: resp)
+        let body = "<u:GetTransportInfo xmlns:u=\"\(Self.avTransportNS)\"><InstanceID>0</InstanceID></u:GetTransportInfo>"
+        let resp = try await postSOAP(controlURL: url, action: "GetTransportInfo", namespace: Self.avTransportNS, body: body)
+        return DLNADIDLLiteBuilder.extractTag("CurrentTransportState", from: resp)
     }
 
-    /// GetTransportInfo 的容错版本 —— 状态拿不到时回 .unknown, 让调用方按最坏
-    /// 情况处理, 而不是把一次网络失败当成"设备已经停住了"。
     func currentTransportState() async -> RemoteRendererTransportState {
-        do {
-            return RemoteRendererTransportState(reported: try await getTransportInfo())
-        } catch {
-            return .unknown
-        }
+        do { return RemoteRendererTransportState(reported: try await getTransportInfo()) }
+        catch { return .unknown }
     }
 
-    /// 回读渲染器当前装载的 URI。
-    ///
-    /// SetAVTransportURI 回 200 并不代表固件真的换了曲目 —— 有的设备先答应
-    /// 下来, 然后继续把当前这首放完。装完回读一次才知道换没换。
     func getCurrentURI() async throws -> String? {
         guard let url = renderer.avTransportControlURL else { throw missingService("AVTransport") }
-        let body = """
-        <u:GetMediaInfo xmlns:u="\(Self.avTransportNS)">
-        <InstanceID>0</InstanceID>
-        </u:GetMediaInfo>
-        """
-        let resp = try await postSOAP(controlURL: url, action: "GetMediaInfo",
-                                      namespace: Self.avTransportNS, body: body)
-        return Self.extract(tag: "CurrentURI", from: resp)
+        let body = "<u:GetMediaInfo xmlns:u=\"\(Self.avTransportNS)\"><InstanceID>0</InstanceID></u:GetMediaInfo>"
+        let resp = try await postSOAP(controlURL: url, action: "GetMediaInfo", namespace: Self.avTransportNS, body: body)
+        return DLNADIDLLiteBuilder.extractTag("CurrentURI", from: resp)
     }
 
     // MARK: RenderingControl
@@ -3012,41 +2970,21 @@ final class RemoteRendererController {
     func setVolume(_ percent: Int) async throws {
         guard let url = renderer.renderingControlControlURL else { throw missingService("RenderingControl") }
         let clamped = max(0, min(100, percent))
-        let body = """
-        <u:SetVolume xmlns:u="\(Self.renderingControlNS)">
-        <InstanceID>0</InstanceID>
-        <Channel>Master</Channel>
-        <DesiredVolume>\(clamped)</DesiredVolume>
-        </u:SetVolume>
-        """
-        _ = try await postSOAP(controlURL: url, action: "SetVolume",
-                               namespace: Self.renderingControlNS, body: body)
+        let body = "<u:SetVolume xmlns:u=\"\(Self.renderingControlNS)\"><InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>\(clamped)</DesiredVolume></u:SetVolume>"
+        _ = try await postSOAP(controlURL: url, action: "SetVolume", namespace: Self.renderingControlNS, body: body)
     }
 
     func setMute(_ muted: Bool) async throws {
         guard let url = renderer.renderingControlControlURL else { throw missingService("RenderingControl") }
-        let body = """
-        <u:SetMute xmlns:u="\(Self.renderingControlNS)">
-        <InstanceID>0</InstanceID>
-        <Channel>Master</Channel>
-        <DesiredMute>\(muted ? 1 : 0)</DesiredMute>
-        </u:SetMute>
-        """
-        _ = try await postSOAP(controlURL: url, action: "SetMute",
-                               namespace: Self.renderingControlNS, body: body)
+        let body = "<u:SetMute xmlns:u=\"\(Self.renderingControlNS)\"><InstanceID>0</InstanceID><Channel>Master</Channel><DesiredMute>\(muted ? 1 : 0)</DesiredMute></u:SetMute>"
+        _ = try await postSOAP(controlURL: url, action: "SetMute", namespace: Self.renderingControlNS, body: body)
     }
 
     func getVolume() async throws -> Int {
         guard let url = renderer.renderingControlControlURL else { throw missingService("RenderingControl") }
-        let body = """
-        <u:GetVolume xmlns:u="\(Self.renderingControlNS)">
-        <InstanceID>0</InstanceID>
-        <Channel>Master</Channel>
-        </u:GetVolume>
-        """
-        let resp = try await postSOAP(controlURL: url, action: "GetVolume",
-                                      namespace: Self.renderingControlNS, body: body)
-        return Int(Self.extract(tag: "CurrentVolume", from: resp) ?? "0") ?? 0
+        let body = "<u:GetVolume xmlns:u=\"\(Self.renderingControlNS)\"><InstanceID>0</InstanceID><Channel>Master</Channel></u:GetVolume>"
+        let resp = try await postSOAP(controlURL: url, action: "GetVolume", namespace: Self.renderingControlNS, body: body)
+        return Int(DLNADIDLLiteBuilder.extractTag("CurrentVolume", from: resp) ?? "0") ?? 0
     }
 
     // MARK: Internals
@@ -3056,7 +2994,11 @@ final class RemoteRendererController {
         req.httpMethod = "POST"
         req.setValue("text/xml; charset=\"utf-8\"", forHTTPHeaderField: "Content-Type")
         req.setValue("\"\(namespace)#\(action)\"", forHTTPHeaderField: "SOAPAction")
+        #if os(macOS)
+        req.setValue("Primuse/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
+        #else
         req.setValue("Primuse/1.0 (iOS)", forHTTPHeaderField: "User-Agent")
+        #endif
         let envelope = """
         <?xml version="1.0" encoding="utf-8"?>
         <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
@@ -3068,14 +3010,14 @@ final class RemoteRendererController {
         req.httpBody = envelope.data(using: .utf8)
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else {
-            throw NSError(domain: "Primuse.DLNA", code: -1,
-                          userInfo: [NSLocalizedDescriptionKey: "Non-HTTP response"])
+            throw NSError(domain: "Primuse.DLNA", code: -1, userInfo: [NSLocalizedDescriptionKey: "Non-HTTP response"])
         }
         let text = String(data: data, encoding: .utf8) ?? ""
         guard (200..<300).contains(http.statusCode) else {
-            let snippet = text.prefix(200)
-            throw NSError(domain: "Primuse.DLNA", code: http.statusCode,
-                          userInfo: [NSLocalizedDescriptionKey: "SOAP \(action) → HTTP \(http.statusCode): \(snippet)"])
+            throw NSError(
+                domain: "Primuse.DLNA", code: http.statusCode,
+                userInfo: [NSLocalizedDescriptionKey: "SOAP \(action) → HTTP \(http.statusCode): \(text.prefix(200))"]
+            )
         }
         return text
     }
@@ -3084,114 +3026,50 @@ final class RemoteRendererController {
         NSError(domain: "Primuse.DLNA", code: 1,
                 userInfo: [NSLocalizedDescriptionKey: "\(renderer.friendlyName) does not expose \(name) service"])
     }
-
-    // MARK: Static helpers (无 instance 依赖, 跟 DLNARendererService 内部的 xmlEscape/extract 平行实现)
-
-    private static func didlLite(uri: String, title: String, artist: String?) -> String {
-        var artistTag = ""
-        if let artist {
-            artistTag = "<upnp:artist>\(xmlEscape(artist))</upnp:artist><dc:creator>\(xmlEscape(artist))</dc:creator>"
-        }
-        // res protocolInfo 用宽 wildcard ── 不知道目标格式时大多数 renderer
-        // 仍能接受 (会按 URL 扩展名 / Content-Type 自己识别)。具体格式由
-        // server (我们这边 / NAS) 的 HEAD 返回 Content-Type 决定。
-        return """
-        <DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">
-        <item id="0" parentID="0" restricted="1">
-        <dc:title>\(xmlEscape(title))</dc:title>
-        \(artistTag)
-        <upnp:class>object.item.audioItem.musicTrack</upnp:class>
-        <res protocolInfo="http-get:*:*:*">\(xmlEscape(uri))</res>
-        </item>
-        </DIDL-Lite>
-        """
-    }
-
-    private static func xmlEscape(_ s: String) -> String {
-        s.replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
-    }
-
-    private static func extract(tag: String, from xml: String) -> String? {
-        let decoded = xml
-            .replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
-            .replacingOccurrences(of: "&amp;", with: "&")
-            .replacingOccurrences(of: "&quot;", with: "\"")
-        guard let openRange = exactOpenTagRange(tag, in: decoded) else { return nil }
-        guard let closeRange = decoded.range(of: "</\(tag)>",
-                                              range: openRange.upperBound..<decoded.endIndex) else { return nil }
-        let afterOpen = decoded[openRange.upperBound..<closeRange.lowerBound]
-        guard let bracket = afterOpen.firstIndex(of: ">") else { return nil }
-        return String(afterOpen[afterOpen.index(after: bracket)...])
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private static func exactOpenTagRange(_ tag: String, in xml: String) -> Range<String.Index>? {
-        let needle = "<\(tag)"
-        var searchStart = xml.startIndex
-        while let range = xml.range(of: needle, range: searchStart..<xml.endIndex) {
-            guard range.upperBound < xml.endIndex else { return nil }
-            let next = xml[range.upperBound]
-            if next == ">" || next.isWhitespace {
-                return range
-            }
-            searchStart = range.upperBound
-        }
-        return nil
-    }
-
-    private static func formatTime(_ t: TimeInterval) -> String {
-        guard t.isFinite, t >= 0 else { return "00:00:00" }
-        let total = Int(t)
-        return String(format: "%02d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
-    }
-
-    private static func parseTime(_ s: String) -> TimeInterval {
-        let parts = s.split(separator: ":").compactMap { Double($0) }
-        guard !parts.isEmpty else { return 0 }
-        if parts.count == 3 { return parts[0] * 3600 + parts[1] * 60 + parts[2] }
-        if parts.count == 2 { return parts[0] * 60 + parts[1] }
-        return parts[0]
-    }
 }
 
-// MARK: - DLNA Media Server (给远端 renderer 提供本地音频文件)
+// MARK: - DLNA Media Server (本地文件、远程 Range 代理与封面分发)
 
-/// 本地 / 已缓存到 iPhone 的歌投到外部 DLNA renderer 时, renderer 需要一个
-/// 可达 HTTP URL 去拉文件。本 server 注册临时 token → 本地文件映射, 返回
-/// http://<iphone-ip>:<port>/<token>/<name>.ext, renderer 拿到后用 HEAD + Range
-/// GET 拉数据。
-///
-/// 跟 Renderer 的 HTTP server (服务 device.xml / SOAP) 分开走 49160, 避免
-/// 端口冲突 + 概念混淆。range 是 DLNA 1.0 必备 ── renderer 经常先 HEAD 拿
-/// Content-Length 再用 Range 起步 / 跳秒, 必须支持。
+/// 给远端 DLNA renderer 提供局域网 HTTP 音频流（支持本地文件、SMB/WebDAV/网盘等
+/// 连接器实时 Range 代理以及封面图）。使用 64 位 Range 与 256 KB 双缓冲流水线，
+/// 满足 DSD512（~45–49 Mbps / 单首数 GB）高码率源码直推。
 @MainActor
 final class DLNAMediaServer {
     static let shared = DLNAMediaServer()
 
+    struct Registration: Sendable {
+        let token: String
+        let url: URL
+    }
+
+    typealias RemoteRangeFetcher = @Sendable (_ offset: Int64, _ length: Int64) async throws -> Data
+
+    private enum Payload {
+        case localFile(URL)
+        case remoteStream(size: Int64, fetchRange: RemoteRangeFetcher)
+        case memoryData(Data)
+    }
+
+    private struct Entry {
+        let payload: Payload
+        let mimeType: String
+        let isAudio: Bool
+        var expiresAt: Date
+    }
+
     private var listener: NWListener?
     private var boundPort: UInt16 = 0
     private static let preferredPort: UInt16 = 49160
-    /// listener/connection 与文件读取都跑在这个独立串行 queue, 不占 main。
-    /// 只有要回写 entries / 状态时才 hop 回 @MainActor。
     nonisolated private static let networkQueue = DispatchQueue(label: "com.welape.yuanyin.dlna.mediaserver")
-    /// 半开连接防护: 凑齐请求头前的 idle 超时 + 并发连接上限, 防 LAN 端
-    /// slow-loris 式拖死 fd。
     private static let headerTimeout: TimeInterval = 12
     private static let maxConnections = 16
+    /// 非固定租约条目的空闲过期时间（2 小时），活跃投屏条目由 `pinnedTokens` 持续保活。
+    private static let idleTTL: TimeInterval = 7_200
+    /// 256 KB 分块 + 双缓冲预读，降低 DSD512（~6 MB/s）持续流式发送的调度开销。
+    nonisolated private static let streamChunkSize: Int64 = 262_144
     private var activeConnections = 0
-
-    /// token → 本地文件 + 过期时间。10 分钟过期, renderer 拉完音频文件不会
-    /// 再用同一 URL, 短过期避免历史 token 滥用 + 重启清空。
-    private struct Entry {
-        let localURL: URL
-        let mimeType: String
-        let expiresAt: Date
-    }
     private var entries: [String: Entry] = [:]
+    private var pinnedTokens: Set<String> = []
 
     private init() {}
 
@@ -3200,7 +3078,6 @@ final class DLNAMediaServer {
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
         var lastError: Error?
-        // 49160-49169 顺序探, 哪个能 bind 用哪个
         for portRaw in Self.preferredPort..<(Self.preferredPort + 10) {
             guard let port = NWEndpoint.Port(rawValue: portRaw) else { continue }
             do {
@@ -3208,9 +3085,6 @@ final class DLNAMediaServer {
                 l.stateUpdateHandler = { [weak self] state in
                     if case .failed(let e) = state {
                         plog("[DLNA] MediaServer listener failed: \(e.localizedDescription)")
-                        // 网络切换后 NWListener 进 failed 不会自愈, 必须把
-                        // listener 置 nil 让下次 registerFile→ensureStarted 重建,
-                        // 否则 registerFile 仍发出指向死 server 的 URL, 投放静默失效。
                         Task { @MainActor in self?.invalidateListener() }
                     }
                 }
@@ -3224,7 +3098,6 @@ final class DLNAMediaServer {
                 return
             } catch {
                 lastError = error
-                continue
             }
         }
         throw lastError ?? NSError(domain: "Primuse.DLNA", code: -1,
@@ -3235,60 +3108,96 @@ final class DLNAMediaServer {
         listener?.cancel(); listener = nil
         boundPort = 0
         activeConnections = 0
+        pinnedTokens.removeAll()
         entries.removeAll()
     }
 
-    /// listener 进入 .failed 后调用: cancel 并清空, 让下次 ensureStarted 重建。
-    /// entries 保留 (token 仍可能被即将的重建 server 复用拉流)。
     private func invalidateListener() {
         listener?.cancel(); listener = nil
         boundPort = 0
-        // 同 DLNARendererService: 未收尾连接的递减 Task 可能永不触发, 重建前归零
-        // 避免计数累积到上限后永久拒绝新连接。
         activeConnections = 0
     }
 
-    /// 注册一个本地文件给远端 renderer 拉。返回的 URL 仅 10 分钟内有效,
-    /// renderer 一般 SetAVTransportURI 后立刻 HEAD/GET, 5 分钟兜底够用。
-    /// suggestedName 仅作 URL path 装饰让对方 GUI 能显示, 不影响真实定位。
-    func registerFile(localURL: URL, suggestedName: String) throws -> URL {
+    func setPinnedTokens(_ tokens: Set<String>) {
+        pinnedTokens = tokens
+        let now = Date()
+        for token in tokens where entries[token] != nil {
+            entries[token]?.expiresAt = now.addingTimeInterval(Self.idleTTL)
+        }
+        pruneExpired()
+    }
+
+    func registerFile(
+        localURL: URL,
+        suggestedName: String,
+        mimeType: String? = nil
+    ) throws -> Registration {
+        let mime = mimeType ?? DLNAMediaMIME.defaultMIMEType(forExtension: localURL.pathExtension)
+        return try register(payload: .localFile(localURL), suggestedName: suggestedName, mimeType: mime, isAudio: true)
+    }
+
+    func registerRemoteStream(
+        size: Int64,
+        suggestedName: String,
+        mimeType: String,
+        fetchRange: @escaping RemoteRangeFetcher
+    ) throws -> Registration {
+        try register(
+            payload: .remoteStream(size: size, fetchRange: fetchRange),
+            suggestedName: suggestedName, mimeType: mimeType, isAudio: true
+        )
+    }
+
+    func registerMemoryData(
+        _ data: Data,
+        suggestedName: String,
+        mimeType: String
+    ) throws -> Registration {
+        try register(payload: .memoryData(data), suggestedName: suggestedName, mimeType: mimeType, isAudio: false)
+    }
+
+    private func register(
+        payload: Payload,
+        suggestedName: String,
+        mimeType: String,
+        isAudio: Bool
+    ) throws -> Registration {
         try ensureStarted()
         pruneExpired()
-        let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16)
-        let mime = Self.mimeType(forExtension: localURL.pathExtension.lowercased())
-        entries[String(token)] = Entry(
-            localURL: localURL,
-            mimeType: mime,
-            expiresAt: Date().addingTimeInterval(600)
+        let token = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16))
+        entries[token] = Entry(
+            payload: payload,
+            mimeType: mimeType,
+            isAudio: isAudio,
+            expiresAt: Date().addingTimeInterval(Self.idleTTL)
         )
         guard let host = Self.primaryIPv4() else {
             throw NSError(domain: "Primuse.DLNA", code: -2,
                           userInfo: [NSLocalizedDescriptionKey: "No LAN IPv4 to serve from"])
         }
-        let encodedName = suggestedName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
-            ?? "track"
+        let encodedName = suggestedName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "track"
         guard let url = URL(string: "http://\(host):\(boundPort)/\(token)/\(encodedName)") else {
             throw NSError(domain: "Primuse.DLNA", code: -3,
                           userInfo: [NSLocalizedDescriptionKey: "Failed to build media URL"])
         }
-        return url
+        return Registration(token: token, url: url)
     }
 
     private func pruneExpired() {
         let now = Date()
-        entries = entries.filter { $0.value.expiresAt > now }
+        entries = entries.filter { key, value in
+            pinnedTokens.contains(key) || value.expiresAt > now
+        }
     }
 
     // MARK: Connection handling
 
     private func handleConnection(_ conn: NWConnection) {
-        // 并发连接上限: 超过直接 cancel, 防 LAN 端无限累积 fd。
         guard activeConnections < Self.maxConnections else {
             conn.cancel(); return
         }
         activeConnections += 1
-        // 半开连接 idle 超时: 凑齐请求头之前若超时未推进就 cancel; header 收齐后
-        // 在 receiveRequest 里 cancel 掉 (后续 body/stream 可能很长不能限时)。
+        let cancelled = OSAllocatedUnfairLock<Bool>(initialState: false)
         let headerTimer = DispatchSource.makeTimerSource(queue: Self.networkQueue)
         headerTimer.schedule(deadline: .now() + Self.headerTimeout)
         headerTimer.setEventHandler { [weak conn] in
@@ -3296,11 +3205,10 @@ final class DLNAMediaServer {
             conn?.cancel()
         }
         headerTimer.resume()
-        // 连接终态统一在这里扣并发计数 + 停 timer, 无论是正常收尾、超时还是出错,
-        // 都只走这一处, 避免在 routeRequest 的多个出口逐一处理漏算。
         conn.stateUpdateHandler = { [weak self] state in
             switch state {
             case .cancelled, .failed:
+                cancelled.withLock { $0 = true }
                 headerTimer.cancel()
                 Task { @MainActor in
                     if let self, self.activeConnections > 0 { self.activeConnections -= 1 }
@@ -3310,10 +3218,15 @@ final class DLNAMediaServer {
             }
         }
         conn.start(queue: Self.networkQueue)
-        receiveRequest(on: conn, buffer: Data(), headerTimer: headerTimer)
+        receiveRequest(on: conn, buffer: Data(), headerTimer: headerTimer, cancelled: cancelled)
     }
 
-    private func receiveRequest(on conn: NWConnection, buffer: Data, headerTimer: DispatchSourceTimer) {
+    private func receiveRequest(
+        on conn: NWConnection,
+        buffer: Data,
+        headerTimer: DispatchSourceTimer,
+        cancelled: OSAllocatedUnfairLock<Bool>
+    ) {
         conn.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { [weak self] data, _, isComplete, error in
             guard let self else { conn.cancel(); return }
             if let error {
@@ -3328,20 +3241,20 @@ final class DLNAMediaServer {
             next.append(data)
             let marker = Data("\r\n\r\n".utf8)
             if let headerEnd = next.range(of: marker)?.upperBound {
-                // header 收齐, idle timer 使命结束 (后续 body/stream 可能很长)。
                 headerTimer.cancel()
-                let header = next[..<headerEnd]
-                let text = String(data: header, encoding: .utf8) ?? ""
-                Task { @MainActor in self.routeRequest(text, on: conn) }
+                let text = String(data: next[..<headerEnd], encoding: .utf8) ?? ""
+                Task { @MainActor in self.routeRequest(text, on: conn, cancelled: cancelled) }
             } else if next.count > 64_000 {
                 Task { @MainActor in self.respondStatus(400, on: conn) }
             } else {
-                Task { @MainActor in self.receiveRequest(on: conn, buffer: next, headerTimer: headerTimer) }
+                Task { @MainActor in
+                    self.receiveRequest(on: conn, buffer: next, headerTimer: headerTimer, cancelled: cancelled)
+                }
             }
         }
     }
 
-    private func routeRequest(_ raw: String, on conn: NWConnection) {
+    private func routeRequest(_ raw: String, on conn: NWConnection, cancelled: OSAllocatedUnfairLock<Bool>) {
         let lines = raw.split(separator: "\r\n", omittingEmptySubsequences: false)
         guard let firstLine = lines.first else { respondStatus(400, on: conn); return }
         let parts = firstLine.split(separator: " ", maxSplits: 2)
@@ -3349,26 +3262,35 @@ final class DLNAMediaServer {
         let method = String(parts[0])
         let path = String(parts[1])
 
-        // path 形如 /<token>/<name.ext>, 取第一段当 token
         let trimmed = path.hasPrefix("/") ? String(path.dropFirst()) : path
         let segments = trimmed.split(separator: "/", maxSplits: 1).map(String.init)
-        guard let token = segments.first, let entry = entries[token] else {
+        guard let token = segments.first, var entry = entries[token] else {
             respondStatus(404, on: conn); return
         }
-        if entry.expiresAt.timeIntervalSinceReferenceDate <= Date().timeIntervalSinceReferenceDate {
+        let now = Date()
+        if !pinnedTokens.contains(token), entry.expiresAt <= now {
             entries.removeValue(forKey: token)
             respondStatus(410, on: conn); return
         }
+        entry.expiresAt = now.addingTimeInterval(Self.idleTTL)
+        entries[token] = entry
 
-        let rangeHeader = headerValue("range", in: raw)
+        let rangeHeader = DLNADIDLLiteBuilder.httpHeaderValue("range", in: raw)
         let isHEAD = method == "HEAD"
         let isGET = method == "GET"
-        guard isHEAD || isGET else {
-            respondStatus(405, on: conn); return
-        }
+        guard isHEAD || isGET else { respondStatus(405, on: conn); return }
 
-        guard let size = (try? FileManager.default.attributesOfItem(atPath: entry.localURL.path))?[.size] as? Int else {
-            respondStatus(404, on: conn); return
+        let size: Int64
+        switch entry.payload {
+        case .localFile(let localURL):
+            guard let rawSize = (try? FileManager.default.attributesOfItem(atPath: localURL.path))?[.size] as? NSNumber else {
+                respondStatus(404, on: conn); return
+            }
+            size = rawSize.int64Value
+        case .remoteStream(let remoteSize, _):
+            size = remoteSize
+        case .memoryData(let data):
+            size = Int64(data.count)
         }
 
         if size == 0 {
@@ -3381,89 +3303,193 @@ final class DLNAMediaServer {
             return
         }
 
-        let parsedRange: (Int, Int)?
+        let byteRange: DLNAByteRange
         if let rangeHeader {
-            guard let range = parseByteRange(rangeHeader, totalSize: size) else {
+            guard let parsed = DLNAByteRange.parse(rangeHeader, totalSize: size) else {
                 respondStatus(416, on: conn, contentRange: "bytes */\(size)")
                 return
             }
-            parsedRange = range
+            byteRange = parsed
         } else {
-            parsedRange = nil
+            byteRange = DLNAByteRange(start: 0, end: size - 1)
         }
 
-        let (start, end) = parsedRange ?? (0, size - 1)
-        if start >= size {
-            respondStatus(416, on: conn, contentRange: "bytes */\(size)")
+        let isPartial = rangeHeader != nil
+        let headerBlock = Self.buildMediaHeader(
+            isPartial: isPartial, mimeType: entry.mimeType, isAudio: entry.isAudio,
+            range: byteRange, totalSize: size
+        )
+
+        if isHEAD {
+            conn.send(content: headerBlock, completion: .contentProcessed { _ in conn.cancel() })
             return
         }
 
-        let contentLength = end - start + 1
-        let isPartial = rangeHeader != nil
-        var headerLines: [String] = [
+        switch entry.payload {
+        case .memoryData(let data):
+            let slice = data[Int(byteRange.start)...Int(byteRange.end)]
+            var response = headerBlock
+            response.append(slice)
+            conn.send(content: response, completion: .contentProcessed { _ in conn.cancel() })
+        case .localFile(let fileURL):
+            conn.send(content: headerBlock, completion: .contentProcessed { [weak self] error in
+                guard let self, error == nil else { conn.cancel(); return }
+                Task { await self.streamLocalFile(localURL: fileURL, range: byteRange, on: conn, cancelled: cancelled) }
+            })
+        case .remoteStream(_, let fetchRange):
+            Task {
+                await self.streamRemoteRange(
+                    headerBlock: headerBlock, range: byteRange, fetchRange: fetchRange, on: conn, cancelled: cancelled
+                )
+            }
+        }
+    }
+
+    nonisolated private static func buildMediaHeader(
+        isPartial: Bool,
+        mimeType: String,
+        isAudio: Bool,
+        range: DLNAByteRange,
+        totalSize: Int64
+    ) -> Data {
+        var lines: [String] = [
             isPartial ? "HTTP/1.1 206 Partial Content" : "HTTP/1.1 200 OK",
-            "Content-Type: \(entry.mimeType)",
-            "Content-Length: \(contentLength)",
+            "Content-Type: \(mimeType)",
+            "Content-Length: \(range.length)",
             "Accept-Ranges: bytes",
             "Connection: close",
             "Server: Primuse/1.0 (DLNA MediaServer)"
         ]
         if isPartial {
-            headerLines.append("Content-Range: bytes \(start)-\(end)/\(size)")
+            lines.append("Content-Range: bytes \(range.start)-\(range.end)/\(totalSize)")
         }
-        // contentFeatures.dlna.org 提示是 audio + 支持 seek + streaming, 不少
-        // renderer (Sony 系) 没这行就不播。
-        headerLines.append("contentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000")
-        headerLines.append("transferMode.dlna.org: Streaming")
-        let headerBlock = (headerLines.joined(separator: "\r\n") + "\r\n\r\n").data(using: .utf8) ?? Data()
-
-        if isHEAD {
-            conn.send(content: headerBlock, completion: .contentProcessed { _ in
-                conn.cancel()
-            })
-            return
+        if isAudio {
+            lines.append("contentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000")
+            lines.append("transferMode.dlna.org: Streaming")
+        } else {
+            lines.append("transferMode.dlna.org: Interactive")
         }
-
-        // GET: 先发 header, 再 chunked 推数据 (streamFile 是 nonisolated, 文件
-        // IO 不回 main)。
-        let fileURL = entry.localURL
-        conn.send(content: headerBlock, completion: .contentProcessed { [weak self] error in
-            guard let self, error == nil else { conn.cancel(); return }
-            Task { await self.streamFile(localURL: fileURL, start: start, end: end, on: conn) }
-        })
+        return (lines.joined(separator: "\r\n") + "\r\n\r\n").data(using: .utf8) ?? Data()
     }
 
-    /// 64KB 分块流, 不要一次性 load 整个文件 (FLAC 单首动辄 50MB 内存爆)。
-    /// nonisolated: FileHandle 的 seek/read 是同步磁盘 IO, 一首 50MB FLAC 要
-    /// 约 800 次 64KB 读取, 慢速存储 (iCloud 回迁) 单次读也可能阻塞数十毫秒,
-    /// 绝不能跑在 MainActor 上拖卡 UI。读取放到 networkQueue, 读出 chunk 再 send。
-    nonisolated private func streamFile(localURL: URL, start: Int, end: Int, on conn: NWConnection) async {
+    /// 256 KB 双缓冲流水线发送本地文件：发送当前块的同时在 `networkQueue` 预读下一块。
+    nonisolated private func streamLocalFile(
+        localURL: URL,
+        range: DLNAByteRange,
+        on conn: NWConnection,
+        cancelled: OSAllocatedUnfairLock<Bool>
+    ) async {
         do {
             let handle = try FileHandle(forReadingFrom: localURL)
             defer { try? handle.close() }
-            try handle.seek(toOffset: UInt64(start))
-            var remaining = end - start + 1
-            let chunkSize = 65_536
-            while remaining > 0 {
-                let toRead = min(chunkSize, remaining)
-                // 在 networkQueue 上做阻塞读, 不占 main。
-                let data: Data? = await withCheckedContinuation { (cont: CheckedContinuation<Data?, Never>) in
+            try handle.seek(toOffset: UInt64(range.start))
+            var remaining = range.length
+
+            func readChunk(_ maxLen: Int64) async -> Data? {
+                await withCheckedContinuation { cont in
                     Self.networkQueue.async {
-                        cont.resume(returning: try? handle.read(upToCount: toRead))
+                        cont.resume(returning: try? handle.read(upToCount: Int(maxLen)))
                     }
                 }
-                guard let data, !data.isEmpty else { break }
-                remaining -= data.count
-                let isLast = remaining == 0
-                await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-                    conn.send(content: data, completion: .contentProcessed { _ in cont.resume() })
+            }
+
+            var current = remaining > 0 ? await readChunk(min(Self.streamChunkSize, remaining)) : nil
+            while let chunk = current, !chunk.isEmpty, !cancelled.withLock({ $0 }) {
+                remaining -= Int64(chunk.count)
+                let nextLen = remaining > 0 ? min(Self.streamChunkSize, remaining) : 0
+                let prefetchTask: Task<Data?, Never>? = nextLen > 0 ? Task { await readChunk(nextLen) } : nil
+                let sendOK = await Self.sendChunk(chunk, on: conn)
+                if !sendOK {
+                    prefetchTask?.cancel()
+                    break
                 }
-                if isLast { break }
+                current = await prefetchTask?.value
             }
         } catch {
-            plog("[DLNA] MediaServer streamFile error: \(error.localizedDescription)")
+            plog("[DLNA] MediaServer streamLocalFile error: \(error.localizedDescription)")
         }
         conn.cancel()
+    }
+
+    /// 256 KB 双缓冲流水线代理远端连接器字节流：先取首块再发 HTTP 头（失败可回 502），
+    /// 后续边发当前块边预取下一块，并对瞬时网络抖动做 3 次有界重试。
+    nonisolated private func streamRemoteRange(
+        headerBlock: Data,
+        range: DLNAByteRange,
+        fetchRange: @escaping RemoteRangeFetcher,
+        on conn: NWConnection,
+        cancelled: OSAllocatedUnfairLock<Bool>
+    ) async {
+        func fetchWithRetry(offset: Int64, length: Int64) async throws -> Data {
+            var lastError: Error?
+            for attempt in 0..<3 {
+                if cancelled.withLock({ $0 }) { throw CancellationError() }
+                do { return try await fetchRange(offset, length) }
+                catch {
+                    lastError = error
+                    if attempt < 2 { try? await Task.sleep(for: .milliseconds(150)) }
+                }
+            }
+            throw lastError ?? URLError(.cannotLoadFromNetwork)
+        }
+
+        let firstLen = min(Self.streamChunkSize, range.length)
+        let firstChunk: Data
+        do {
+            firstChunk = try await fetchWithRetry(offset: range.start, length: firstLen)
+        } catch {
+            if !cancelled.withLock({ $0 }) {
+                plog("[DLNA] MediaServer upstream first chunk failed: \(error.localizedDescription)")
+                await MainActor.run { self.respondStatus(502, on: conn) }
+            } else {
+                conn.cancel()
+            }
+            return
+        }
+
+        var cursor = range.start + Int64(firstChunk.count)
+        var remaining = range.length - Int64(firstChunk.count)
+        var firstPayload = headerBlock
+        firstPayload.append(firstChunk)
+
+        var prefetchTask: Task<Data?, Never>? = {
+            guard remaining > 0 else { return nil }
+            let nextOffset = cursor
+            let nextLen = min(Self.streamChunkSize, remaining)
+            return Task { try? await fetchWithRetry(offset: nextOffset, length: nextLen) }
+        }()
+
+        guard await Self.sendChunk(firstPayload, on: conn) else {
+            prefetchTask?.cancel()
+            conn.cancel()
+            return
+        }
+
+        while remaining > 0, !cancelled.withLock({ $0 }) {
+            guard let chunk = await prefetchTask?.value, !chunk.isEmpty else { break }
+            cursor += Int64(chunk.count)
+            remaining -= Int64(chunk.count)
+            if remaining > 0 {
+                let nextOffset = cursor
+                let nextLen = min(Self.streamChunkSize, remaining)
+                prefetchTask = Task { try? await fetchWithRetry(offset: nextOffset, length: nextLen) }
+            } else {
+                prefetchTask = nil
+            }
+            guard await Self.sendChunk(chunk, on: conn) else {
+                prefetchTask?.cancel()
+                break
+            }
+        }
+        conn.cancel()
+    }
+
+    nonisolated private static func sendChunk(_ data: Data, on conn: NWConnection) async -> Bool {
+        await withCheckedContinuation { cont in
+            conn.send(content: data, completion: .contentProcessed { error in
+                cont.resume(returning: error == nil)
+            })
+        }
     }
 
     private func respondStatus(_ code: Int, on conn: NWConnection, contentRange: String? = nil) {
@@ -3474,6 +3500,7 @@ final class DLNAMediaServer {
         case 405: reason = "Method Not Allowed"
         case 410: reason = "Gone"
         case 416: reason = "Range Not Satisfiable"
+        case 502: reason = "Bad Gateway"
         default: reason = "OK"
         }
         var lines: [String] = [
@@ -3487,57 +3514,6 @@ final class DLNAMediaServer {
         conn.send(content: resp, completion: .contentProcessed { _ in conn.cancel() })
     }
 
-    /// "Range: bytes=0-1024" / "bytes=500-" / "bytes=-200" 三种形式。
-    private func parseByteRange(_ value: String, totalSize: Int) -> (Int, Int)? {
-        guard totalSize > 0 else { return nil }
-        let prefix = "bytes="
-        let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard normalized.hasPrefix(prefix), !normalized.contains(",") else { return nil }
-        guard let rangeStart = normalized.range(of: prefix) else { return nil }
-        let after = normalized[rangeStart.upperBound...]
-        let parts = after.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
-        guard parts.count == 2 else { return nil }
-        let startStr = parts[0].trimmingCharacters(in: .whitespaces)
-        let endStr = parts[1].trimmingCharacters(in: .whitespaces)
-        if startStr.isEmpty {
-            // "-200" → 最后 200 字节
-            guard let suffix = Int(endStr), suffix > 0 else { return nil }
-            let start = suffix >= totalSize ? 0 : totalSize - suffix
-            return (start, totalSize - 1)
-        }
-        guard let start = Int(startStr), start >= 0, start < totalSize else { return nil }
-        if endStr.isEmpty {
-            return (start, totalSize - 1)
-        }
-        guard let end = Int(endStr), end >= start else { return nil }
-        return (start, min(end, totalSize - 1))
-    }
-
-    private func headerValue(_ name: String, in raw: String) -> String? {
-        let wanted = name.lowercased()
-        return raw.split(separator: "\r\n").first { line in
-            line.split(separator: ":", maxSplits: 1).first?.lowercased() == wanted
-        }.flatMap { line in
-            line.split(separator: ":", maxSplits: 1).last.map(String.init)?
-                .trimmingCharacters(in: .whitespaces)
-        }
-    }
-
-    static func mimeType(forExtension ext: String) -> String {
-        switch ext.lowercased() {
-        case "mp3": return "audio/mpeg"
-        case "m4a", "aac": return "audio/mp4"
-        case "flac": return "audio/flac"
-        case "wav": return "audio/wav"
-        case "ogg", "oga": return "audio/ogg"
-        case "opus": return "audio/opus"
-        case "wma": return "audio/x-ms-wma"
-        case "alac": return "audio/mp4"
-        default: return "application/octet-stream"
-        }
-    }
-
-    /// 使用与 SSDP 相同的局域网接口选择，避免生成指向 VPN 隧道的媒体 URL。
     static func primaryIPv4() -> String? {
         SSDPNetworkInterfaces.activeIPv4MulticastInterfaces().first?.addressString
     }

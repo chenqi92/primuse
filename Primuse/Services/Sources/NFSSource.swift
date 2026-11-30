@@ -333,58 +333,15 @@ actor NFSSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter,
             relativePath: directory.isEmpty ? "/" : directory
         )
 
-        let existing = try LyricsSidecarTargetPolicy.uniqueExistingItem(
-            baseName: baseName,
-            in: existingItems,
-            request: request
-        )
-        let companion = LyricsSidecarTargetPolicy.translationTrackItem(
-            forPrimary: existing,
-            baseName: baseName,
-            in: existingItems
-        )
-        let fileName = existing?.name ?? "\(baseName).lrc"
-        let relativePath = ((directory.isEmpty ? "/" : directory) as NSString)
-            .appendingPathComponent(fileName)
-        let targetPath = NFSSelectionPathCodec.makeSelectionPath(
-            exportPath: source.exportPath,
-            relativePath: relativePath
-        )
-        let containerPath = NFSSelectionPathCodec.makeSelectionPath(
-            exportPath: source.exportPath,
-            relativePath: directory.isEmpty ? "/" : directory
-        )
-        // A selection path is an encoded address, so the `.lrc` that a save
-        // creates beside a read-only document cannot be derived from
-        // `targetPath` by swapping its extension.
-        let writableSiblingPath: String?
-        if LyricsSidecarSelectionPolicy.isWritableDocument(fileName: fileName) {
-            writableSiblingPath = nil
-        } else {
-            writableSiblingPath = NFSSelectionPathCodec.makeSelectionPath(
-                exportPath: source.exportPath,
-                relativePath: ((directory.isEmpty ? "/" : directory) as NSString)
-                    .appendingPathComponent(
-                        LyricsSidecarSelectionPolicy.writableFileName(
-                            replacing: fileName,
-                            baseName: baseName
-                        )
-                    )
-            )
-        }
-        return LyricsSidecarTarget(
-            targetPath: targetPath,
-            fileName: fileName,
-            containerPath: containerPath,
-            exists: existing != nil,
-            existingPath: existing?.path,
-            existingSize: existing?.size,
-            writableSiblingPath: writableSiblingPath,
-            songBaseName: baseName,
-            translationPath: companion?.path,
-            translationFileName: companion?.name,
-            translationSize: companion?.size,
-            documents: LyricsSidecarTargetPolicy.documents(baseName: baseName, in: existingItems)
+        let parent = directory.isEmpty ? "/" : directory
+        let container = NFSSelectionPathCodec.makeSelectionPath(exportPath: source.exportPath, relativePath: parent)
+        return try await LyricsSidecarTargetPolicy.resolveListing(
+            for: song, songBase: baseName, containerPath: container, items: existingItems,
+            using: self, request: request, address: { name in
+                NFSSelectionPathCodec.makeSelectionPath(
+                    exportPath: source.exportPath, relativePath: (parent as NSString).appendingPathComponent(name)
+                )
+            }
         )
     }
 

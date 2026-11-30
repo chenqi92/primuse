@@ -209,3 +209,137 @@ BOOL PrimuseRemoveNodeTap(
         return NO;
     }
 }
+
+BOOL PrimuseSampleBufferAttachRenderer(
+    AVSampleBufferRenderSynchronizer *synchronizer,
+    AVSampleBufferAudioRenderer *renderer
+) {
+    @try {
+        [synchronizer addRenderer:renderer];
+        return YES;
+    } @catch (NSException *exception) {
+        NSLog(@"⚠️ AVSampleBufferRenderSynchronizer addRenderer raised %@: %@", exception.name, exception.reason);
+        return NO;
+    }
+}
+
+void PrimuseSampleBufferDetachRenderer(
+    AVSampleBufferRenderSynchronizer *synchronizer,
+    AVSampleBufferAudioRenderer *renderer
+) {
+    @try {
+        [synchronizer removeRenderer:renderer atTime:kCMTimeInvalid completionHandler:nil];
+    } @catch (NSException *exception) {
+        NSLog(@"⚠️ AVSampleBufferRenderSynchronizer removeRenderer raised %@: %@", exception.name, exception.reason);
+    }
+}
+
+BOOL PrimuseSampleBufferEnqueue(
+    AVSampleBufferAudioRenderer *renderer,
+    CMSampleBufferRef sampleBuffer,
+    NSError * _Nullable * _Nullable error
+) {
+    @try {
+        if (renderer.status == AVQueuedSampleBufferRenderingStatusFailed) {
+            if (error != NULL) {
+                *error = renderer.error ?: [NSError errorWithDomain:@"PrimuseSampleBufferRenderer"
+                                                               code:1
+                                                           userInfo:nil];
+            }
+            return NO;
+        }
+        [renderer enqueueSampleBuffer:sampleBuffer];
+        if (renderer.status == AVQueuedSampleBufferRenderingStatusFailed) {
+            if (error != NULL) {
+                *error = renderer.error ?: [NSError errorWithDomain:@"PrimuseSampleBufferRenderer"
+                                                               code:1
+                                                           userInfo:nil];
+            }
+            return NO;
+        }
+        return YES;
+    } @catch (NSException *exception) {
+        NSLog(@"⚠️ AVSampleBufferAudioRenderer enqueueSampleBuffer raised %@: %@", exception.name, exception.reason);
+        if (error != NULL) {
+            *error = [NSError errorWithDomain:@"PrimuseSampleBufferRenderer"
+                                         code:2
+                                     userInfo:@{
+                NSLocalizedDescriptionKey: exception.reason ?: exception.name,
+            }];
+        }
+        return NO;
+    }
+}
+
+void PrimuseSampleBufferFlush(AVSampleBufferAudioRenderer *renderer) {
+    @try {
+        [renderer flush];
+    } @catch (NSException *exception) {
+        NSLog(@"⚠️ AVSampleBufferAudioRenderer flush raised %@: %@", exception.name, exception.reason);
+    }
+}
+
+BOOL PrimuseSampleBufferIsReadyForMoreMediaData(AVSampleBufferAudioRenderer *renderer) {
+    @try {
+        return renderer.isReadyForMoreMediaData;
+    } @catch (__unused NSException *exception) {
+        return NO;
+    }
+}
+
+BOOL PrimuseSampleBufferRendererFailed(
+    AVSampleBufferAudioRenderer *renderer,
+    NSError * _Nullable * _Nullable error
+) {
+    @try {
+        if (renderer.status == AVQueuedSampleBufferRenderingStatusFailed) {
+            if (error != NULL) {
+                *error = renderer.error;
+            }
+            return YES;
+        }
+        return NO;
+    } @catch (__unused NSException *exception) {
+        return YES;
+    }
+}
+
+void PrimuseSampleBufferRequestMediaDataWhenReady(
+    AVSampleBufferAudioRenderer *renderer,
+    dispatch_queue_t queue,
+    void (^block)(void)
+) {
+    @try {
+        [renderer requestMediaDataWhenReadyOnQueue:queue usingBlock:block];
+    } @catch (NSException *exception) {
+        NSLog(@"⚠️ AVSampleBufferAudioRenderer requestMediaDataWhenReady raised %@: %@", exception.name, exception.reason);
+    }
+}
+
+void PrimuseSampleBufferStopRequestingMediaData(AVSampleBufferAudioRenderer *renderer) {
+    @try {
+        [renderer stopRequestingMediaData];
+    } @catch (NSException *exception) {
+        NSLog(@"⚠️ AVSampleBufferAudioRenderer stopRequestingMediaData raised %@: %@", exception.name, exception.reason);
+    }
+}
+
+NSNotificationName PrimuseSampleBufferWasFlushedAutomaticallyNotification(void) {
+    return AVSampleBufferAudioRendererWasFlushedAutomaticallyNotification;
+}
+
+NSNotificationName PrimuseSampleBufferOutputConfigurationDidChangeNotification(void) {
+    return AVSampleBufferAudioRendererOutputConfigurationDidChangeNotification;
+}
+
+double PrimuseSampleBufferFlushTimeSeconds(NSNotification *notification) {
+    id raw = notification.userInfo[AVSampleBufferAudioRendererFlushTimeKey];
+    if (![raw isKindOfClass:[NSValue class]]) {
+        return NAN;
+    }
+    CMTime time = [(NSValue *)raw CMTimeValue];
+    if (!CMTIME_IS_NUMERIC(time)) {
+        return NAN;
+    }
+    return CMTimeGetSeconds(time);
+}

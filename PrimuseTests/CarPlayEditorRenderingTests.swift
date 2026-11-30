@@ -212,17 +212,27 @@ final class CarPlayEditorRenderingTests: XCTestCase {
         var song = Song(id: "carplay-spec-fixture", title: "晨间公路", artistName: "纸船乐队",
                         fileFormat: .flac, filePath: "fixture.flac", sourceID: "fixture",
                         bitRate: 2304, sampleRate: 96_000, bitDepth: 24)
+        func topTitle(_ style: CarPlayTopRightAudioInfoStyle = .specs) -> String? {
+            settings.configuration.topRightAudioInfoStyle = style
+            delegate.refreshNowPlayingButtons()
+            return CPNowPlayingTemplate.shared.upNextTitle
+        }
+        func buttonPNG(_ action: CarPlayNowPlayingAction) throws -> Data {
+            try XCTUnwrap((delegate.makeNowPlayingButton(action) as? CPNowPlayingImageButton)?.image?.pngData())
+        }
         player.currentSong = song
         player.activeTranscodePlan = .original
         settings.configuration.topRightAction = .audioInfo
-        delegate.refreshNowPlayingButtons()
-        XCTAssertEqual(CPNowPlayingTemplate.shared.upNextTitle, "FLAC · 24/96 · 2304k")
-        let originalImage = try XCTUnwrap((delegate.makeNowPlayingButton(.audioBitRate) as? CPNowPlayingImageButton)?.image?.pngData())
+        XCTAssertEqual(topTitle(.specs), "FLAC · 24/96 · 2304k")
+        XCTAssertEqual(topTitle(.badge), "Hi-Res")
+        XCTAssertEqual(topTitle(.badgeAndSpecs), "Hi-Res · 24/96")
+        let hiResBadgeImage = try buttonPNG(.audioBadge)
+        let originalImage = try buttonPNG(.audioBitRate)
         player.activeTranscodePlan = .transcode(bitRateKbps: 192)
-        delegate.refreshNowPlayingButtons()
-        XCTAssertEqual(CPNowPlayingTemplate.shared.upNextTitle, "MP3 · 192k")
-        let streamImage = try XCTUnwrap((delegate.makeNowPlayingButton(.audioBitRate) as? CPNowPlayingImageButton)?.image?.pngData())
-        XCTAssertNotEqual(originalImage, streamImage)
+        XCTAssertEqual(topTitle(.specs), "MP3 · 192k")
+        XCTAssertEqual(topTitle(.badge), "MP3")
+        XCTAssertNotEqual(hiResBadgeImage, try buttonPNG(.audioBadge))
+        XCTAssertNotEqual(originalImage, try buttonPNG(.audioBitRate))
         let popup = delegate.audioQualityPopupTemplate(for: song, maximumActionCount: 3)
         XCTAssertEqual(popup.userInfo as? CarPlaySceneDelegate.AudioQualityPopupContext, .init(songID: song.id))
         XCTAssertTrue(popup.titleVariants.contains { $0.contains("MP3 · 192kbps") && $0.contains("FLAC · 24bit/96kHz · 2304kbps") })
@@ -237,27 +247,12 @@ final class CarPlayEditorRenderingTests: XCTestCase {
             try? FileManager.default.removeItem(at: popupDirectory)
         }
         let popupSources = SourcesStore(storageDirectoryURL: popupDirectory)
-        let navidrome = MusicSource(
-            id: "navidrome-popup-test",
-            name: "Navidrome",
-            type: .navidrome,
-            host: "music.example.com",
-            port: 443,
-            useSsl: true,
-            username: "tester"
-        )
+        let navidrome = MusicSource(id: "navidrome-popup-test", name: "Navidrome", type: .navidrome,
+                                    host: "music.example.com", port: 443, useSsl: true, username: "tester")
         popupSources.add(navidrome)
-        let navidromeSong = Song(
-            id: "carplay-popup-navidrome",
-            title: "Lossless Track",
-            duration: 240,
-            fileFormat: .flac,
-            filePath: "/songs/42.flac",
-            sourceID: navidrome.id,
-            bitRate: 1_411,
-            sampleRate: 44_100,
-            bitDepth: 16
-        )
+        let navidromeSong = Song(id: "carplay-popup-navidrome", title: "Lossless Track", duration: 240,
+                                 fileFormat: .flac, filePath: "/songs/42.flac", sourceID: navidrome.id,
+                                 bitRate: 1_411, sampleRate: 44_100, bitDepth: 16)
         let popupSettings = PlaybackSettingsStore(defaults: popupDefaults)
         popupSettings.wifiStreamQuality = .kbps320
         popupSettings.cellularStreamQuality = .kbps320
@@ -265,11 +260,7 @@ final class CarPlayEditorRenderingTests: XCTestCase {
         popupPlayer.currentSong = navidromeSong
         popupPlayer.activeTranscodePlan = .transcode(bitRateKbps: 320, format: .mp3)
         let switchingPopup = delegate.audioQualityPopupTemplate(
-            for: navidromeSong,
-            sourcesStore: popupSources,
-            player: popupPlayer,
-            maximumActionCount: 3
-        )
+            for: navidromeSong, sourcesStore: popupSources, player: popupPlayer, maximumActionCount: 3)
         XCTAssertEqual(switchingPopup.actions.map(\.title), [
             StreamQualityPreference.original.displayName,
             "✓ \(StreamQualityPreference.kbps320.displayName)",
@@ -281,8 +272,10 @@ final class CarPlayEditorRenderingTests: XCTestCase {
         song.bitDepth = 16
         player.currentSong = song
         player.activeTranscodePlan = .original
-        delegate.refreshNowPlayingButtons()
-        XCTAssertEqual(CPNowPlayingTemplate.shared.upNextTitle, "FLAC · 16/44.1 · 2304k")
+        XCTAssertEqual(topTitle(.specs), "FLAC · 16/44.1 · 2304k")
+        XCTAssertEqual(topTitle(.badgeAndSpecs), "\(AudioQuality.lossless.displayName) · 16/44.1")
+        XCTAssertNotEqual(hiResBadgeImage, try buttonPNG(.audioBadge))
+        settings.configuration.topRightAudioInfoStyle = .specs
         settings.configuration.topRightAction = .hidden
         delegate.refreshNowPlayingButtons()
         XCTAssertFalse(CPNowPlayingTemplate.shared.isUpNextButtonEnabled)
@@ -420,7 +413,7 @@ final class CarPlayEditorRenderingTests: XCTestCase {
         model.flush()
         XCTAssertEqual(CarPlaySettingsStore(defaults: defaults).configuration.nowPlayingButtons(isSpokenWord: false), [.audioQuality, .like, .album])
 
-        let qualityBadges: [([String], UIImage)] = [["FLAC", "24/96"], ["2304", "kbps"], ["16bit", "44.1kHz"], ["DSF", "DSD256"], ["ALAC"], ["—"]]
+        let qualityBadges: [([String], UIImage)] = [["Hi", "Res"], ["DSD"], ["FLAC", "24/96"], ["2304", "kbps"], ["16bit", "44.1kHz"], ["DSF", "DSD256"], ["ALAC"], ["—"]]
             .map { ($0, CarPlaySceneDelegate.audioQualityButtonImage($0, scale: 2)) }
         // 速度键自己写字(#423),最宽的「0.75×」「1.25×」也不能被裁。
         let rateBadges: [([String], UIImage)] = SpokenWordPlaybackRatePolicy.presets

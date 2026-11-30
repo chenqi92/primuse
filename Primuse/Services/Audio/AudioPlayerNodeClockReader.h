@@ -1,4 +1,5 @@
 #import <AVFoundation/AVFoundation.h>
+#import <CoreMedia/CoreMedia.h>
 #import <Foundation/Foundation.h>
 
 NS_ASSUME_NONNULL_BEGIN
@@ -78,6 +79,56 @@ FOUNDATION_EXPORT BOOL PrimuseInstallNodeTap(
 FOUNDATION_EXPORT BOOL PrimuseRemoveNodeTap(
     AVAudioNode *node,
     NSInteger bus
+);
+
+// MARK: - AVSampleBufferAudioRenderer AirPlay 2 Enhanced Buffering Shim
+
+FOUNDATION_EXPORT BOOL PrimuseSampleBufferAttachRenderer(
+    AVSampleBufferRenderSynchronizer *synchronizer,
+    AVSampleBufferAudioRenderer *renderer
+);
+
+FOUNDATION_EXPORT void PrimuseSampleBufferDetachRenderer(
+    AVSampleBufferRenderSynchronizer *synchronizer,
+    AVSampleBufferAudioRenderer *renderer
+);
+
+FOUNDATION_EXPORT BOOL PrimuseSampleBufferEnqueue(
+    AVSampleBufferAudioRenderer *renderer,
+    CMSampleBufferRef sampleBuffer,
+    NSError * _Nullable * _Nullable error
+);
+
+FOUNDATION_EXPORT void PrimuseSampleBufferFlush(
+    AVSampleBufferAudioRenderer *renderer
+);
+
+FOUNDATION_EXPORT BOOL PrimuseSampleBufferIsReadyForMoreMediaData(
+    AVSampleBufferAudioRenderer *renderer
+);
+
+FOUNDATION_EXPORT BOOL PrimuseSampleBufferRendererFailed(
+    AVSampleBufferAudioRenderer *renderer,
+    NSError * _Nullable * _Nullable error
+);
+
+FOUNDATION_EXPORT void PrimuseSampleBufferRequestMediaDataWhenReady(
+    AVSampleBufferAudioRenderer *renderer,
+    dispatch_queue_t queue,
+    void (^block)(void)
+);
+
+FOUNDATION_EXPORT void PrimuseSampleBufferStopRequestingMediaData(
+    AVSampleBufferAudioRenderer *renderer
+);
+
+FOUNDATION_EXPORT NSNotificationName PrimuseSampleBufferWasFlushedAutomaticallyNotification(void);
+
+FOUNDATION_EXPORT NSNotificationName PrimuseSampleBufferOutputConfigurationDidChangeNotification(void);
+
+/// Extracts `AVSampleBufferAudioRendererFlushTimeKey` as seconds, or `NAN` if absent/invalid.
+FOUNDATION_EXPORT double PrimuseSampleBufferFlushTimeSeconds(
+    NSNotification *notification
 );
 
 NS_ASSUME_NONNULL_END

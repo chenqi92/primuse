@@ -83,7 +83,7 @@ actor SidecarWriteService {
             replacesExistingFile = write.exists
             existingPath = write.existingPath
             existingSize = write.existingSize
-            hasLyricsDocument = document.exists
+            hasLyricsDocument = document.exists && document.canModifyCurrentDocument
         }
     }
 
@@ -208,12 +208,13 @@ actor SidecarWriteService {
             do {
                 let targets = try await lyricsTargets(for: song, using: connector)
                 let target = targets.write
-                if keepsExistingFiles, targets.document.exists {
+                let hasTrackDocument = targets.document.exists && targets.document.canModifyCurrentDocument
+                if keepsExistingFiles, hasTrackDocument {
                     result.lyricsKept = true
                     plog("📝 Sidecar: a lyrics file already sits beside \(songBaseName); kept it")
                     return result
                 }
-                guard createsLyricsFile || targets.document.exists else {
+                guard createsLyricsFile || hasTrackDocument else {
                     plog("📝 Sidecar: embed-only mode, no lyrics file created beside \(songBaseName)")
                     return result
                 }
@@ -445,8 +446,7 @@ actor SidecarWriteService {
             throw SourceError.connectionFailed("Source does not support sidecar writing")
         }
         let target = try await Self.resolveTarget(for: song, using: connector, request: .named(fileName))
-        guard target.exists,
-              target.separateWritePath == nil,
+        guard target.exists, target.canModifyCurrentDocument,
               target.fileName.caseInsensitiveCompare(fileName) == .orderedSame,
               target.existingPath != nil else {
             throw LyricsDocumentWriteError.documentMissing(fileName)

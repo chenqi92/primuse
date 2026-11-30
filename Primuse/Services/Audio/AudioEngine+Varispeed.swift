@@ -1,4 +1,8 @@
 import AVFoundation
+#if os(macOS)
+import CoreAudio
+#endif
+import CoreMedia
 import Foundation
 import PrimuseKit
 
@@ -35,6 +39,7 @@ extension AudioEngine {
         playbackIsSpokenWord = isSpokenWord
         self.varispeedEnabled = varispeedEnabled && !isSpokenWord
         applyPitchToGraph()
+        if usesAirPlaySampleBufferBackend { applyRateToAirPlaySampleBufferBackend() }
         if abs(previousRate - playbackRate) >= VarispeedPolicy.unityTolerance || previousVarispeed != self.varispeedEnabled {
             notifyMusicHapticsLifecycle(.rateChanged)
         }
@@ -111,5 +116,716 @@ extension AudioEngine {
     /// 可视化已经占了 mainMixer 的 tap, 同一个总线只能挂一个。
     var karaokeRecordingTapNode: AVAudioNode? {
         outputMode == .effects ? timePitchProcessor?.spectralNode : nil
+    }
+
+    // MARK: - Output Route Capabilities
+
+    #if os(macOS)
+    static func transportType(deviceID: AudioDeviceID) -> UInt32? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyTransportType,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var transport: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        return AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &transport) == noErr ? transport : nil
+    }
+
+    static func isAirPlayOutput(deviceID: AudioDeviceID) -> Bool {
+        transportType(deviceID: deviceID) == kAudioDeviceTransportTypeAirPlay
+    }
+
+    static func isSystemManagedWirelessOutput(deviceID: AudioDeviceID) -> Bool {
+        guard let transport = transportType(deviceID: deviceID) else { return false }
+        return transport == kAudioDeviceTransportTypeAirPlay
+            || transport == kAudioDeviceTransportTypeBluetooth
+            || transport == kAudioDeviceTransportTypeBluetoothLE
+    }
+
+    /// 供 AVPlayer 绑定与引擎一致的输出设备；跟随系统输出时为 nil。
+    var avPlayerOutputDeviceUniqueID: String? {
+        followsSystemOutput ? nil : selectedOutputDeviceUID
+    }
+    #endif
+
+    var outputRouteIsAirPlay: Bool {
+        #if os(iOS)
+        return AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
+        #elseif os(macOS)
+        return effectiveOutputDeviceID.map(Self.isAirPlayOutput(deviceID:)) ?? false
+        #else
+        return false
+        #endif
+    }
+
+    var outputRouteSampleRateIsSystemManaged: Bool {
+        #if os(iOS)
+        let session = AudioSessionManager.shared
+        return session.outputRouteIsSystemManagedWireless || session.outputRouteIsBuiltIn
+        #elseif os(macOS)
+        return effectiveOutputDeviceID.map(Self.isSystemManagedWirelessOutput(deviceID:)) ?? false
+        #else
+        return false
+        #endif
+    }
+
+    // MARK: - AirPlay 2 Sample-Buffer Backend Integration
+
+    func makeAirPlaySampleBufferBackend(
+        directSourceFormat: AVAudioFormat?
+    ) throws -> (backend: AirPlaySampleBufferBackend, format: AVAudioFormat) {
+        let hardwareRate = currentHardwareSampleRate
+        let resolvedRate: Double
+        if outputMode == .highFidelity,
+           let directRate = directSourceFormat?.sampleRate,
+           directRate >= DirectPCMOutputSampleRatePolicy.minimumSampleRate,
+           directRate <= DirectPCMOutputSampleRatePolicy.maximumSampleRate {
+            resolvedRate = directRate
+        } else if hardwareRate >= DirectPCMOutputSampleRatePolicy.minimumSampleRate,
+                  hardwareRate <= DirectPCMOutputSampleRatePolicy.maximumSampleRate {
+            resolvedRate = hardwareRate
+        } else {
+            resolvedRate = 48_000
+        }
+        let channels: AVAudioChannelCount = outputMode == .highFidelity
+            ? max(1, directSourceFormat?.channelCount ?? 2)
+            : 2
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: resolvedRate, channels: channels) else {
+            throw NSError(domain: "PrimuseAudioEngine", code: 10)
+        }
+        let backend = AirPlaySampleBufferBackend(
+            sampleRate: resolvedRate,
+            channelCount: channels,
+            onNeedsRecovery: { [weak self] flushTime, reason in
+                Task { @MainActor [weak self] in
+                    self?.onSampleBufferBackendNeedsRecovery?(flushTime, reason)
+                }
+            },
+            onFailure: { [weak self] error in
+                Task { @MainActor [weak self] in
+                    self?.onSampleBufferBackendFailed?(error)
+                }
+            }
+        )
+        #if os(macOS)
+        backend.setAudioOutputDeviceUniqueID(avPlayerOutputDeviceUniqueID)
+        #endif
+        plog("📡 AirPlay 2 sample-buffer backend ready sr=\(Int(resolvedRate)) ch=\(channels) mode=\(outputMode.rawValue)")
+        return (backend, format)
+    }
+
+    func applyVolumeToAirPlaySampleBufferBackend() {
+        guard let backend = sampleBufferBackend else { return }
+        let userGain: Float
+        #if os(iOS)
+        userGain = applicationVolumeEnabled ? userVolume : 1
+        #else
+        userGain = userVolume
+        #endif
+        let split = AirPlayBufferedPlaybackPolicy.gainSplit(
+            userVolume: userGain,
+            programVolume: outputMode == .effects ? primaryProgramVolume : 1
+        )
+        backend.setVolume(rendererVolume: split.rendererVolume, sampleScale: split.sampleScale)
+    }
+
+    func applyRateToAirPlaySampleBufferBackend() {
+        guard let backend = sampleBufferBackend else { return }
+        let rate: Float = outputMode == .effects ? VarispeedPolicy.clampedRate(playbackRate) : 1
+        backend.setPlaybackRate(rate, isSpokenWord: playbackIsSpokenWord)
+    }
+
+    #if os(macOS)
+    func syncAirPlaySampleBufferOutputDevice() {
+        sampleBufferBackend?.setAudioOutputDeviceUniqueID(avPlayerOutputDeviceUniqueID)
+    }
+    #endif
+}
+
+/// Thread-safe AirPlay 2 Enhanced Buffering backend built on `AVSampleBufferAudioRenderer`
+/// and `AVSampleBufferRenderSynchronizer`. Receives decoded `AVAudioPCMBuffer` chunks from
+/// `PlayerNodeRegistry`, packs them into owned interleaved Float32 `CMSampleBuffer`s with
+/// exact sample-clock PTS, and manages backpressure, `.dataPlayedBack` completion callbacks,
+/// and automatic-flush recovery.
+final class AirPlaySampleBufferBackend: @unchecked Sendable {
+    private struct SampleBufferBox: @unchecked Sendable {
+        let buffer: CMSampleBuffer
+        let generation: UInt64
+    }
+
+    private struct PendingCompletion {
+        let endFrame: Int64
+        let generation: UInt64
+        let handler: @Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void
+    }
+
+    private let sampleRate: Double
+    private let channelCount: AVAudioChannelCount
+    private let timescale: CMTimeScale
+    private let renderer = AVSampleBufferAudioRenderer()
+    private let synchronizer = AVSampleBufferRenderSynchronizer()
+    private let queue = DispatchQueue(label: "com.primuse.airplay-sample-buffer", qos: .userInitiated)
+    private let stateLock = NSLock()
+
+    private let onNeedsRecovery: @Sendable (TimeInterval?, String) -> Void
+    private let onFailure: @Sendable (Error?) -> Void
+
+    private var formatDescription: CMAudioFormatDescription?
+    private var sampleScale: Float = 1
+    private var timelineGeneration: UInt64 = 1
+    private var pendingCompletions: [PendingCompletion] = []
+    private var isPlayingState = false
+    private var hasStarted = false
+    private var isTornDown = false
+    private var failed = false
+
+    // Accessed strictly on `queue`.
+    private var stagedBuffers: [SampleBufferBox] = []
+    private var isRequestingMediaData = false
+
+    // Accessed on init/tearDown/MainActor.
+    private var periodicTimeObserver: Any?
+    private var notificationObservers: [NSObjectProtocol] = []
+    private var configuredTimePitchAlgorithm: AVAudioTimePitchAlgorithm
+    #if os(macOS)
+    private var configuredOutputDeviceUID: String?
+    #endif
+
+    var isPlaying: Bool {
+        stateLock.withLock { isPlayingState && !isTornDown && !failed }
+    }
+
+    init(
+        sampleRate: Double,
+        channelCount: AVAudioChannelCount,
+        onNeedsRecovery: @escaping @Sendable (TimeInterval?, String) -> Void,
+        onFailure: @escaping @Sendable (Error?) -> Void
+    ) {
+        self.sampleRate = sampleRate
+        self.channelCount = max(1, channelCount)
+        self.timescale = CMTimeScale(clamping: max(1, Int64(sampleRate.rounded())))
+        self.onNeedsRecovery = onNeedsRecovery
+        self.onFailure = onFailure
+        self.configuredTimePitchAlgorithm = renderer.audioTimePitchAlgorithm
+        self.formatDescription = Self.makeFormatDescription(sampleRate: sampleRate, channelCount: self.channelCount)
+
+        synchronizer.delaysRateChangeUntilHasSufficientMediaData = false
+        _ = PrimuseSampleBufferAttachRenderer(synchronizer, renderer)
+
+        periodicTimeObserver = synchronizer.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.05, preferredTimescale: 600),
+            queue: queue
+        ) { [weak self] time in
+            self?.handlePeriodicTick(time)
+        }
+
+        let center = NotificationCenter.default
+        notificationObservers.append(center.addObserver(
+            forName: PrimuseSampleBufferWasFlushedAutomaticallyNotification(),
+            object: renderer,
+            queue: nil
+        ) { [weak self] notification in
+            let seconds = PrimuseSampleBufferFlushTimeSeconds(notification)
+            self?.handleAutomaticFlush(flushTimeSeconds: seconds.isFinite ? seconds : nil)
+        })
+        notificationObservers.append(center.addObserver(
+            forName: PrimuseSampleBufferOutputConfigurationDidChangeNotification(),
+            object: renderer,
+            queue: nil
+        ) { [weak self] _ in
+            self?.handleOutputConfigurationDidChange()
+        })
+        notificationObservers.append(center.addObserver(
+            forName: AVSampleBufferRenderSynchronizer.rateDidChangeNotification,
+            object: synchronizer,
+            queue: nil
+        ) { [weak self] _ in
+            self?.handleSynchronizerRateDidChange()
+        })
+    }
+
+    deinit {
+        tearDown()
+    }
+
+    #if os(macOS)
+    func setAudioOutputDeviceUniqueID(_ uid: String?) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let tornDown = self.stateLock.withLock { self.isTornDown }
+            guard !tornDown, self.configuredOutputDeviceUID != uid else { return }
+            self.configuredOutputDeviceUID = uid
+            self.renderer.audioOutputDeviceUniqueID = uid
+        }
+    }
+    #endif
+
+    func setVolume(rendererVolume: Float, sampleScale: Float) {
+        let clampedVolume = rendererVolume.isFinite ? min(max(rendererVolume, 0), 1) : 1
+        let clampedScale = sampleScale.isFinite ? max(1, sampleScale) : 1
+        stateLock.withLock { self.sampleScale = clampedScale }
+        queue.async { [weak self] in
+            guard let self else { return }
+            let tornDown = self.stateLock.withLock { self.isTornDown }
+            guard !tornDown else { return }
+            self.renderer.volume = clampedVolume
+        }
+    }
+
+    func setPlaybackRate(_ rate: Float, isSpokenWord: Bool) {
+        let safeRate = VarispeedPolicy.clampedRate(rate)
+        let algorithm: AVAudioTimePitchAlgorithm = isSpokenWord ? .timeDomain : .spectral
+        queue.async { [weak self] in
+            guard let self else { return }
+            let (tornDown, playing) = self.stateLock.withLock { (self.isTornDown, self.isPlayingState) }
+            guard !tornDown else { return }
+            if self.configuredTimePitchAlgorithm != algorithm {
+                self.configuredTimePitchAlgorithm = algorithm
+                self.renderer.audioTimePitchAlgorithm = algorithm
+            }
+            if playing, abs(self.synchronizer.rate - safeRate) >= 0.001 {
+                self.synchronizer.setRate(safeRate, time: .invalid)
+            }
+        }
+    }
+
+    func play(rate: Float, isSpokenWord: Bool) -> Bool {
+        let safeRate = VarispeedPolicy.clampedRate(rate)
+        let algorithm: AVAudioTimePitchAlgorithm = isSpokenWord ? .timeDomain : .spectral
+        return queue.sync {
+            let (tornDown, isFailed, alreadyStarted) = stateLock.withLock { (isTornDown, failed, hasStarted) }
+            guard !tornDown, !isFailed else { return false }
+            if configuredTimePitchAlgorithm != algorithm {
+                configuredTimePitchAlgorithm = algorithm
+                renderer.audioTimePitchAlgorithm = algorithm
+            }
+            let startTime: CMTime = alreadyStarted ? .invalid : .zero
+            synchronizer.setRate(safeRate, time: startTime)
+            stateLock.withLock {
+                hasStarted = true
+                isPlayingState = true
+            }
+            return true
+        }
+    }
+
+    func pause() {
+        queue.sync {
+            let tornDown = stateLock.withLock { isTornDown }
+            guard !tornDown else { return }
+            synchronizer.setRate(0, time: .invalid)
+            stateLock.withLock { isPlayingState = false }
+        }
+    }
+
+    func resume(rate: Float) -> Bool {
+        let safeRate = VarispeedPolicy.clampedRate(rate)
+        return queue.sync {
+            let (tornDown, isFailed) = stateLock.withLock { (isTornDown, failed) }
+            guard !tornDown, !isFailed else { return false }
+            synchronizer.setRate(safeRate, time: .invalid)
+            stateLock.withLock {
+                hasStarted = true
+                isPlayingState = true
+            }
+            return true
+        }
+    }
+
+    func stopAndFlush() {
+        let orphaned = queue.sync { () -> [PendingCompletion] in
+            let tornDown = stateLock.withLock { isTornDown }
+            if !tornDown {
+                synchronizer.setRate(0, time: .zero)
+                stopRequestingMediaDataOnQueue()
+                PrimuseSampleBufferFlush(renderer)
+                stagedBuffers.removeAll(keepingCapacity: false)
+            }
+            return stateLock.withLock {
+                timelineGeneration &+= 1
+                isPlayingState = false
+                hasStarted = false
+                let pending = pendingCompletions
+                pendingCompletions.removeAll(keepingCapacity: false)
+                return pending
+            }
+        }
+        for entry in orphaned {
+            entry.handler(.dataPlayedBack)
+        }
+    }
+
+    func tearDown() {
+        let (shouldTearDown, observers, timeObserver, orphaned) = stateLock.withLock {
+            () -> (Bool, [NSObjectProtocol], Any?, [PendingCompletion]) in
+            guard !isTornDown else { return (false, [], nil, []) }
+            isTornDown = true
+            isPlayingState = false
+            hasStarted = false
+            timelineGeneration &+= 1
+            let obs = notificationObservers
+            notificationObservers.removeAll(keepingCapacity: false)
+            let periodic = periodicTimeObserver
+            periodicTimeObserver = nil
+            let pending = pendingCompletions
+            pendingCompletions.removeAll(keepingCapacity: false)
+            return (true, obs, periodic, pending)
+        }
+        guard shouldTearDown else { return }
+        for observer in observers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let timeObserver {
+            synchronizer.removeTimeObserver(timeObserver)
+        }
+        queue.sync {
+            synchronizer.setRate(0, time: .zero)
+            stopRequestingMediaDataOnQueue()
+            PrimuseSampleBufferFlush(renderer)
+            stagedBuffers.removeAll(keepingCapacity: false)
+            PrimuseSampleBufferDetachRenderer(synchronizer, renderer)
+        }
+        for entry in orphaned {
+            entry.handler(.dataPlayedBack)
+        }
+    }
+
+    func enqueue(
+        buffer: AVAudioPCMBuffer,
+        startFrame: Int64,
+        endFrame: Int64,
+        completionHandler: (@Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void)?
+    ) {
+        let (generation, scale, formatDesc, tornDown, isFailed) = stateLock.withLock {
+            (timelineGeneration, sampleScale, formatDescription, isTornDown, failed)
+        }
+        guard !tornDown, !isFailed, let formatDesc,
+              let sampleBuffer = Self.makeSampleBuffer(
+                from: buffer,
+                startFrame: startFrame,
+                timescale: timescale,
+                formatDescription: formatDesc,
+                targetChannels: channelCount,
+                sampleScale: scale
+              ) else {
+            completionHandler?(.dataPlayedBack)
+            return
+        }
+        if let completionHandler {
+            stateLock.withLock {
+                if !isTornDown, timelineGeneration == generation {
+                    pendingCompletions.append(
+                        PendingCompletion(endFrame: endFrame, generation: generation, handler: completionHandler)
+                    )
+                }
+            }
+        }
+        let box = SampleBufferBox(buffer: sampleBuffer, generation: generation)
+        queue.async { [weak self] in
+            self?.enqueueOnQueue(box)
+        }
+    }
+
+    func renderedClockSample() -> (sampleTime: Int64, sampleRate: Double)? {
+        let tornDown = stateLock.withLock { isTornDown || failed }
+        guard !tornDown else { return nil }
+        let mediaTime = synchronizer.currentTime()
+        guard mediaTime.isValid, mediaTime.isNumeric else { return nil }
+        let scaled = CMTimeConvertScale(mediaTime, timescale: timescale, method: .default)
+        let frame = max(0, scaled.value)
+        return (frame, sampleRate)
+    }
+
+    func diagnosticSummary() -> String {
+        let (playing, pending, isFailed) = stateLock.withLock {
+            (isPlayingState, pendingCompletions.count, failed)
+        }
+        let seconds = synchronizer.currentTime().seconds
+        let t = seconds.isFinite ? String(format: "%.2f", seconds) : "nan"
+        return "backend=AVSampleBufferAudioRenderer playing=\(playing) rate=\(synchronizer.rate) t=\(t)s pending=\(pending) failed=\(isFailed)"
+    }
+
+    // MARK: - Queue-Serialized Internals
+
+    private func enqueueOnQueue(_ box: SampleBufferBox) {
+        let (currentGeneration, tornDown, isFailed) = stateLock.withLock {
+            (timelineGeneration, isTornDown, failed)
+        }
+        guard !tornDown, !isFailed, box.generation == currentGeneration else { return }
+        stagedBuffers.append(box)
+        drainStagedBuffersOnQueue()
+    }
+
+    private func drainStagedBuffersOnQueue() {
+        let (currentGeneration, tornDown, isFailed) = stateLock.withLock {
+            (timelineGeneration, isTornDown, failed)
+        }
+        guard !tornDown, !isFailed else {
+            stagedBuffers.removeAll(keepingCapacity: false)
+            stopRequestingMediaDataOnQueue()
+            return
+        }
+        while let head = stagedBuffers.first {
+            if head.generation != currentGeneration {
+                stagedBuffers.removeFirst()
+                continue
+            }
+            guard PrimuseSampleBufferIsReadyForMoreMediaData(renderer) else { break }
+            stagedBuffers.removeFirst()
+            var enqueueError: NSError?
+            if !PrimuseSampleBufferEnqueue(renderer, head.buffer, &enqueueError) {
+                stagedBuffers.removeAll(keepingCapacity: false)
+                stopRequestingMediaDataOnQueue()
+                let shouldNotify = stateLock.withLock { () -> Bool in
+                    guard !failed, !isTornDown else { return false }
+                    failed = true
+                    isPlayingState = false
+                    return true
+                }
+                if shouldNotify {
+                    plog("⚠️ AirPlay sample-buffer enqueue failed: \(enqueueError?.localizedDescription ?? "unknown")")
+                    onFailure(enqueueError)
+                }
+                return
+            }
+        }
+        if !stagedBuffers.isEmpty {
+            if !isRequestingMediaData {
+                isRequestingMediaData = true
+                PrimuseSampleBufferRequestMediaDataWhenReady(renderer, queue) { [weak self] in
+                    self?.drainStagedBuffersOnQueue()
+                }
+            }
+        } else {
+            stopRequestingMediaDataOnQueue()
+        }
+    }
+
+    private func stopRequestingMediaDataOnQueue() {
+        guard isRequestingMediaData else { return }
+        isRequestingMediaData = false
+        PrimuseSampleBufferStopRequestingMediaData(renderer)
+    }
+
+    private func handlePeriodicTick(_ time: CMTime) {
+        guard time.isValid, time.isNumeric else { return }
+        let currentFrame = max(0, CMTimeConvertScale(time, timescale: timescale, method: .default).value)
+        let ready: [PendingCompletion] = stateLock.withLock {
+            guard !isTornDown, !pendingCompletions.isEmpty else { return [] }
+            var completed: [PendingCompletion] = []
+            while let first = pendingCompletions.first,
+                  first.generation == timelineGeneration,
+                  first.endFrame <= currentFrame {
+                completed.append(pendingCompletions.removeFirst())
+            }
+            return completed
+        }
+        for entry in ready {
+            entry.handler(.dataPlayedBack)
+        }
+    }
+
+    private func handleAutomaticFlush(flushTimeSeconds: TimeInterval?) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let shouldRecover = self.stateLock.withLock { () -> Bool in
+                guard !self.isTornDown, self.hasStarted else { return false }
+                self.timelineGeneration &+= 1
+                return true
+            }
+            guard shouldRecover else { return }
+            self.stopRequestingMediaDataOnQueue()
+            PrimuseSampleBufferFlush(self.renderer)
+            self.stagedBuffers.removeAll(keepingCapacity: false)
+            plog("📡 AirPlay sample-buffer flushed automatically at \(flushTimeSeconds.map { String(format: "%.2fs", $0) } ?? "unknown")")
+            self.onNeedsRecovery(flushTimeSeconds, "automatic-flush")
+        }
+    }
+
+    private func handleOutputConfigurationDidChange() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let shouldRecover = self.stateLock.withLock { !self.isTornDown && self.hasStarted }
+            guard shouldRecover else { return }
+            plog("📡 AirPlay sample-buffer output configuration changed")
+            self.onNeedsRecovery(nil, "output-configuration-changed")
+        }
+    }
+
+    private func handleSynchronizerRateDidChange() {
+        let rate = synchronizer.rate
+        stateLock.withLock {
+            guard !isTornDown else { return }
+            if rate <= 0 { isPlayingState = false }
+        }
+    }
+
+    // MARK: - Packed Interleaved Float32 CMSampleBuffer Construction
+
+    private static func makeFormatDescription(
+        sampleRate: Double,
+        channelCount: AVAudioChannelCount
+    ) -> CMAudioFormatDescription? {
+        let bytesPerSample = UInt32(MemoryLayout<Float>.size)
+        let bytesPerFrame = bytesPerSample * channelCount
+        var asbd = AudioStreamBasicDescription(
+            mSampleRate: sampleRate,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kLinearPCMFormatFlagIsFloat | kLinearPCMFormatFlagIsPacked,
+            mBytesPerPacket: bytesPerFrame,
+            mFramesPerPacket: 1,
+            mBytesPerFrame: bytesPerFrame,
+            mChannelsPerFrame: channelCount,
+            mBitsPerChannel: bytesPerSample * 8,
+            mReserved: 0
+        )
+        var layout = AudioChannelLayout()
+        layout.mChannelLayoutTag = switch channelCount {
+        case 1: kAudioChannelLayoutTag_Mono
+        case 2: kAudioChannelLayoutTag_Stereo
+        default: kAudioChannelLayoutTag_DiscreteInOrder | channelCount
+        }
+        var formatDescription: CMAudioFormatDescription?
+        let status = CMAudioFormatDescriptionCreate(
+            allocator: kCFAllocatorDefault,
+            asbd: &asbd,
+            layoutSize: MemoryLayout<AudioChannelLayout>.size,
+            layout: &layout,
+            magicCookieSize: 0,
+            magicCookie: nil,
+            extensions: nil,
+            formatDescriptionOut: &formatDescription
+        )
+        return status == noErr ? formatDescription : nil
+    }
+
+    private static func makeSampleBuffer(
+        from buffer: AVAudioPCMBuffer,
+        startFrame: Int64,
+        timescale: CMTimeScale,
+        formatDescription: CMAudioFormatDescription,
+        targetChannels: AVAudioChannelCount,
+        sampleScale: Float
+    ) -> CMSampleBuffer? {
+        let frameCount = Int(buffer.frameLength)
+        let channels = Int(targetChannels)
+        let sourceChannels = Int(buffer.format.channelCount)
+        guard frameCount > 0, channels > 0, sourceChannels > 0 else { return nil }
+
+        let totalSamples = frameCount * channels
+        let byteCount = totalSamples * MemoryLayout<Float>.size
+        var blockBuffer: CMBlockBuffer?
+        let blockStatus = CMBlockBufferCreateWithMemoryBlock(
+            allocator: kCFAllocatorDefault,
+            memoryBlock: nil,
+            blockLength: byteCount,
+            blockAllocator: kCFAllocatorDefault,
+            customBlockSource: nil,
+            offsetToData: 0,
+            dataLength: byteCount,
+            flags: kCMBlockBufferAssureMemoryNowFlag,
+            blockBufferOut: &blockBuffer
+        )
+        guard blockStatus == kCMBlockBufferNoErr, let blockBuffer else { return nil }
+
+        var rawPtr: UnsafeMutablePointer<CChar>?
+        var lengthAtOffset = 0
+        guard CMBlockBufferGetDataPointer(
+            blockBuffer,
+            atOffset: 0,
+            lengthAtOffsetOut: &lengthAtOffset,
+            totalLengthOut: nil,
+            dataPointerOut: &rawPtr
+        ) == kCMBlockBufferNoErr,
+              let rawPtr,
+              lengthAtOffset >= byteCount else {
+            return nil
+        }
+
+        let dst = UnsafeMutableRawPointer(rawPtr).bindMemory(to: Float.self, capacity: totalSamples)
+        let applyScale = abs(sampleScale - 1) > 0.0001
+        let interleaved = buffer.format.isInterleaved
+
+        func scaled(_ value: Float) -> Float {
+            applyScale ? min(max(value * sampleScale, -1), 1) : value
+        }
+
+        switch buffer.format.commonFormat {
+        case .pcmFormatFloat32:
+            guard let data = buffer.floatChannelData else { return nil }
+            if interleaved, sourceChannels == channels {
+                let src = data[0]
+                if !applyScale {
+                    dst.update(from: src, count: totalSamples)
+                } else {
+                    for i in 0..<totalSamples { dst[i] = min(max(src[i] * sampleScale, -1), 1) }
+                }
+            } else if !interleaved, channels == 2, sourceChannels >= 2 {
+                let left = data[0]
+                let right = data[1]
+                if !applyScale {
+                    for i in 0..<frameCount {
+                        dst[i * 2] = left[i]
+                        dst[i * 2 + 1] = right[i]
+                    }
+                } else {
+                    for i in 0..<frameCount {
+                        dst[i * 2] = min(max(left[i] * sampleScale, -1), 1)
+                        dst[i * 2 + 1] = min(max(right[i] * sampleScale, -1), 1)
+                    }
+                }
+            } else if !interleaved {
+                for i in 0..<frameCount {
+                    for ch in 0..<channels {
+                        let srcCh = min(ch, sourceChannels - 1)
+                        dst[i * channels + ch] = scaled(data[srcCh][i])
+                    }
+                }
+            } else {
+                let src = data[0]
+                for i in 0..<frameCount {
+                    for ch in 0..<channels {
+                        let srcCh = min(ch, sourceChannels - 1)
+                        dst[i * channels + ch] = scaled(src[i * sourceChannels + srcCh])
+                    }
+                }
+            }
+        case .pcmFormatInt16:
+            guard let data = buffer.int16ChannelData else { return nil }
+            let inv = Float(1.0 / Double(Int16.max))
+            for i in 0..<frameCount {
+                for ch in 0..<channels {
+                    let srcCh = min(ch, sourceChannels - 1)
+                    let raw = interleaved ? data[0][i * sourceChannels + srcCh] : data[srcCh][i]
+                    dst[i * channels + ch] = scaled(Float(raw) * inv)
+                }
+            }
+        case .pcmFormatInt32:
+            guard let data = buffer.int32ChannelData else { return nil }
+            let inv = Float(1.0 / Double(Int32.max))
+            for i in 0..<frameCount {
+                for ch in 0..<channels {
+                    let srcCh = min(ch, sourceChannels - 1)
+                    let raw = interleaved ? data[0][i * sourceChannels + srcCh] : data[srcCh][i]
+                    dst[i * channels + ch] = scaled(Float(raw) * inv)
+                }
+            }
+        default:
+            return nil
+        }
+
+        var sampleBuffer: CMSampleBuffer?
+        let pts = CMTime(value: startFrame, timescale: timescale)
+        let createStatus = CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+            allocator: kCFAllocatorDefault,
+            dataBuffer: blockBuffer,
+            formatDescription: formatDescription,
+            sampleCount: frameCount,
+            presentationTimeStamp: pts,
+            packetDescriptions: nil,
+            sampleBufferOut: &sampleBuffer
+        )
+        return createStatus == noErr ? sampleBuffer : nil
     }
 }

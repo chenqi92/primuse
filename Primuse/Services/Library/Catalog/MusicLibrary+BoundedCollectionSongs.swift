@@ -44,9 +44,24 @@ extension MusicLibrary {
         guard limit > 0 else { return [] }
         let ids = playlistMemberIDs(playlistID)
         guard !ids.isEmpty,
-              let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel,
-              let resolved = visibleSongsOutsideTheModel(ids: ids, lookup: lookup) else { return [] }
-        return resolved.count > limit ? Array(resolved.prefix(limit)) : resolved
+              let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return [] }
+        if ids.count <= limit {
+            return visibleSongsOutsideTheModel(ids: ids, lookup: lookup) ?? []
+        }
+
+        var resolved: [Song] = []
+        var start = 0
+        while start < ids.count, resolved.count < limit {
+            let remaining = limit - resolved.count
+            let batchSize = max(128, min(remaining, LibraryScale.maxMaterializedRows))
+            let end = start + min(batchSize, ids.count - start)
+            guard let visible = visibleSongsOutsideTheModel(ids: Array(ids[start..<end]), lookup: lookup) else {
+                return []
+            }
+            resolved.append(contentsOf: visible.prefix(remaining))
+            start = end
+        }
+        return resolved
     }
 
     /// 一张歌单的全部已存成员歌曲(含停用源,按歌单成员顺序)。

@@ -55,6 +55,26 @@ public enum DirectPCMOutputSampleRatePolicy {
             )
     }
 
+    /// External wired routes on iOS (such as USB DACs) may ignore a preferred
+    /// sample rate write while an active render graph is still running I/O.
+    /// Built-in speakers and wireless routes stay on their system clock and
+    /// must not pay the stop/reactivate cost.
+    public static func shouldStopEngineBeforePreferredSampleRateChange(
+        requestedSampleRate: Double,
+        currentHardwareSampleRate: Double,
+        isSystemManagedWirelessOutput: Bool,
+        isBuiltInOutput: Bool
+    ) -> Bool {
+        !isBuiltInOutput
+            && shouldRequestNominalSampleRateChange(
+                requestedSampleRate: requestedSampleRate,
+                currentHardwareSampleRate: currentHardwareSampleRate,
+                propertyIsSettable: true,
+                requestedRateIsSupported: nil,
+                isSystemManagedWirelessOutput: isSystemManagedWirelessOutput
+            )
+    }
+
     public static func bufferMatchesGraph(
         bufferSampleRate: Double,
         bufferChannelCount: UInt32,
@@ -72,5 +92,130 @@ public enum DirectPCMOutputSampleRatePolicy {
         sampleRate.isFinite
             && sampleRate >= minimumSampleRate
             && sampleRate <= maximumSampleRate
+    }
+}
+
+/// Decides when playback on an AirPlay route (such as a HomePod stereo pair)
+/// should render through Apple's `AVSampleBufferAudioRenderer` +
+/// `AVSampleBufferRenderSynchronizer` enhanced buffering backend instead of the
+/// real-time `AVAudioEngine` graph.
+///
+/// Unlike `AVPlayer`, `AVSampleBufferAudioRenderer` consumes decoded PCM from
+/// Primuse's full decoder pipeline (FLAC, ALAC, MP3, AAC, Opus, APE, DSD→PCM,
+/// CUE, progressive transcode streams, ReplayGain, playback speed, Smart Speed,
+/// and gapless boundaries) while still opting into AirPlay 2 enhanced audio
+/// buffering so stereo HomePod pairs receive pre-rolled timestamped packets.
+public enum AirPlayBufferedPlaybackPolicy {
+    /// Lookahead buffer depth (seconds) granted to `DecodedBufferGate` when
+    /// AirPlay 2 enhanced buffering is active. Keeps HomePods fed well ahead of
+    /// wireless jitter while remaining bounded by the existing 32 MB byte cap.
+    public static let enhancedLookaheadSeconds: TimeInterval = 24
+
+    /// Maximum positive linear ReplayGain scale applied in PCM packing.
+    public static let maximumPositiveSampleScale: Float = 4.0
+
+    public struct GainSplit: Equatable, Sendable {
+        public let rendererVolume: Float
+        public let sampleScale: Float
+
+        public init(rendererVolume: Float, sampleScale: Float) {
+            self.rendererVolume = rendererVolume
+            self.sampleScale = sampleScale
+        }
+    }
+
+    public static func shouldUseSampleBufferBackend(
+        isAirPlayOutput: Bool,
+        isDSDCarrier: Bool,
+        isLiveRadio: Bool,
+        isAppleMusic: Bool,
+        isCasting: Bool,
+        isKaraokeActive: Bool,
+        isMedleyActive: Bool,
+        isHighFidelityOutput: Bool,
+        equalizerEnabled: Bool,
+        effectsEnabled: Bool,
+        spatialAudioEnabled: Bool,
+        crossfadeEnabled: Bool,
+        requestedPitchSemitones: Int,
+        varispeedActive: Bool,
+        musicHapticsActive: Bool
+    ) -> Bool {
+        guard isAirPlayOutput,
+              !isDSDCarrier,
+              !isLiveRadio,
+              !isAppleMusic,
+              !isCasting,
+              !isKaraokeActive,
+              !isMedleyActive else {
+            return false
+        }
+        if isHighFidelityOutput {
+            return true
+        }
+        return !equalizerEnabled
+            && !effectsEnabled
+            && !spatialAudioEnabled
+            && !crossfadeEnabled
+            && requestedPitchSemitones == 0
+            && !varispeedActive
+            && !musicHapticsActive
+    }
+
+    /// Splits user volume (`0...1`) and program ReplayGain (`>= 0`, which may
+    /// exceed `1.0` for positive ReplayGain) into `AVSampleBufferAudioRenderer`
+    /// volume (`0...1`) plus an optional Float32 PCM sample scale (`>= 1.0`).
+    public static func gainSplit(userVolume: Float, programVolume: Float) -> GainSplit {
+        let clampedUser = userVolume.isFinite ? min(max(userVolume, 0), 1) : 1
+        let clampedProgram = programVolume.isFinite ? max(programVolume, 0) : 1
+        if clampedProgram <= 1 {
+            return GainSplit(
+                rendererVolume: min(max(clampedUser * clampedProgram, 0), 1),
+                sampleScale: 1
+            )
+        }
+        return GainSplit(
+            rendererVolume: clampedUser,
+            sampleScale: min(clampedProgram, maximumPositiveSampleScale)
+        )
+    }
+
+    /// Converts a synchronizer media time (seconds) to an integer frame cursor
+    /// at the backend's sample rate.
+    public static func framePosition(
+        mediaTimeSeconds: TimeInterval,
+        sampleRate: Double
+    ) -> Int64? {
+        guard mediaTimeSeconds.isFinite,
+              mediaTimeSeconds >= 0,
+              sampleRate.isFinite,
+              sampleRate >= DirectPCMOutputSampleRatePolicy.minimumSampleRate,
+              sampleRate <= DirectPCMOutputSampleRatePolicy.maximumSampleRate else {
+            return nil
+        }
+        let frames = (mediaTimeSeconds * sampleRate).rounded()
+        guard frames.isFinite, frames >= 0, frames <= Double(Int64.max) else { return nil }
+        return Int64(frames)
+    }
+
+    /// Computes the song-timeline position to recover from when AirPlay flushes
+    /// enqueued sample buffers automatically (e.g., route change or rate switch).
+    public static func automaticFlushRecoveryTime(
+        flushTimeSeconds: TimeInterval?,
+        sampleTimeOffset: Int64,
+        sampleRate: Double,
+        timelineOrigin: TimeInterval,
+        fallbackCurrentTime: TimeInterval
+    ) -> TimeInterval {
+        if let flushTimeSeconds,
+           flushTimeSeconds.isFinite,
+           flushTimeSeconds >= 0,
+           sampleRate.isFinite,
+           sampleRate > 0 {
+            let offsetSeconds = Double(max(0, sampleTimeOffset)) / sampleRate
+            let trackRelative = max(0, flushTimeSeconds - offsetSeconds)
+            return max(0, trackRelative + max(0, timelineOrigin))
+        }
+        return fallbackCurrentTime.isFinite ? max(0, fallbackCurrentTime) : 0
     }
 }
