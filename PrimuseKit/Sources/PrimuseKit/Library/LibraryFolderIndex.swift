@@ -93,15 +93,15 @@ public struct LibraryFolderSourceDescriptor: Hashable, Sendable {
     }
 
     public init(source: MusicSource) {
-        let displayName = Self.safeDisplayName(
-            source.name,
-            fallback: source.type.displayName
-        )
+        let displayName = Self.safeDisplayName(source.name, fallback: source.type.displayName)
+        let semantics = source.type.libraryFolderPathSemantics
+        let scanRoots = source.scannedDirectories.isEmpty && source.type.scansEntireLibrary && semantics == .hierarchical
+            ? ["/"] : source.scannedDirectories
         self.init(
             sourceID: source.id,
             displayName: displayName,
-            scanRoots: source.scannedDirectories,
-            pathSemantics: source.type.libraryFolderPathSemantics,
+            scanRoots: scanRoots,
+            pathSemantics: semantics,
             pathEncoding: source.type.libraryFolderPathEncoding,
             providerHierarchy: nil,
             isEnabled: source.isEnabled && !source.isDeleted
