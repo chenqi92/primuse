@@ -14,7 +14,7 @@ final class PlayerNodeRegistry: @unchecked Sendable {
     private let lock = NSLock()
     private var primaryNode: AVAudioPlayerNode?
     private var crossfadeNode: AVAudioPlayerNode?
-    private var sampleBufferBackend: AirPlaySampleBufferBackend?
+    private var directBackend: (any DirectAudioOutputBackend)?
     private var primaryTimeline = PlaybackTimelineTracker()
     private var crossfadeTimeline = PlaybackTimelineTracker()
     private var primarySilence = TrailingSilenceTracker()
@@ -35,9 +35,9 @@ final class PlayerNodeRegistry: @unchecked Sendable {
         lock.unlock()
     }
 
-    func attachSampleBufferBackend(_ backend: AirPlaySampleBufferBackend?) {
+    func attachDirectBackend(_ backend: (any DirectAudioOutputBackend)?) {
         lock.lock()
-        sampleBufferBackend = backend
+        directBackend = backend
         lock.unlock()
     }
 
@@ -113,7 +113,7 @@ final class PlayerNodeRegistry: @unchecked Sendable {
         let audibleEnd = Self.audibleEnd(of: buffer)
         lock.lock()
         defer { lock.unlock() }
-        if role == .primary, let backend = sampleBufferBackend {
+        if role == .primary, let backend = directBackend {
             let startFrame = primaryTimeline.scheduledFrameCursor
             let token = record(frames: Int64(buffer.frameLength), audibleEnd: audibleEnd, smartSpeedOf: buffer, on: .primary)
             backend.enqueue(buffer: buffer, startFrame: startFrame, endFrame: primaryTimeline.scheduledFrameCursor, completionHandler: nil)
@@ -134,7 +134,7 @@ final class PlayerNodeRegistry: @unchecked Sendable {
         let audibleEnd = Self.audibleEnd(of: buffer)
         lock.lock()
         defer { lock.unlock() }
-        if role == .primary, let backend = sampleBufferBackend {
+        if role == .primary, let backend = directBackend {
             let startFrame = primaryTimeline.scheduledFrameCursor
             let token = record(frames: Int64(buffer.frameLength), audibleEnd: audibleEnd, smartSpeedOf: buffer, on: .primary)
             backend.enqueue(
@@ -349,7 +349,9 @@ final class AudioEngine {
     }
     /// 独占的结果，给设置页、播放页和输出设备面板显示。
     private(set) var exclusiveOutputStatus: ExclusiveOutputStatus = .inactive
-    private let exclusiveOutputController = ExclusiveOutputDeviceController()
+    let exclusiveOutputController = ExclusiveOutputDeviceController()
+    @ObservationIgnored var coreAudioDirectBackend: CoreAudioDirectOutputBackend?
+    private(set) var usesCoreAudioDirectBackend = false
     private var exclusiveOutputIdleReleaseTask: Task<Void, Never>?
     /// 跟随系统输出时，这一轮独占认定的设备。设备被独占后系统会把默认输出挪到
     /// 别的设备上，「系统默认」不能再当目标；图也要钉在这台设备上，不然会跟着跑。
@@ -453,12 +455,9 @@ final class AudioEngine {
     /// background mode 不挂起进程, NWListener 才能持续接 SSDP / control 请求。
     /// 真歌在播时主路径已经撑住 session, 这两个 nil; 真歌停 + DLNA 后台保活
     /// 开启时挂上去。开关由 DLNARendererService 调度。
-    private var keepAlivePlayerNode: AVAudioPlayerNode?
-    private var keepAliveBuffer: AVAudioPCMBuffer?
-    /// A separate minimal graph keeps DLNA control sockets alive while the
-    /// selected playback graph is DSP-free. It never changes or connects a
-    /// mixer into the high-fidelity playback engine.
-    private var standaloneKeepAliveEngine: AVAudioEngine?
+    var keepAlivePlayerNode: AVAudioPlayerNode?
+    var keepAliveBuffer: AVAudioPCMBuffer?
+    var standaloneKeepAliveEngine: AVAudioEngine?
 
     /// Sample time offset for gapless track transitions.
     /// When gapless transitions happen without stopping the playerNode,
@@ -562,7 +561,7 @@ extension AudioEngine {
         return status == noErr && id != AudioDeviceID(kAudioObjectUnknown) ? id : nil
     }
 
-    private static func nominalSampleRate(deviceID: AudioDeviceID) -> Double {
+    static func nominalSampleRate(deviceID: AudioDeviceID) -> Double {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyNominalSampleRate,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -634,7 +633,8 @@ extension AudioEngine {
                 .contains { range in
                     targetHz >= range.mMinimum && targetHz <= range.mMaximum
                 },
-            isSystemManagedWirelessOutput: isSystemManagedWirelessOutput(deviceID: deviceID)
+            isSystemManagedWirelessOutput: isSystemManagedWirelessOutput(deviceID: deviceID),
+            maximumSampleRate: DirectPCMOutputSampleRatePolicy.platformMaximumSampleRate
         )
     }
 
@@ -803,8 +803,9 @@ extension AudioEngine {
     private static let followsSystemKey = "primuse_output_follows_system"
     private static let outputDeviceUIDKey = "primuse_output_device_uid"
 
-    /// 只回读实际音频单元；切换过程中的旧值不能覆盖用户选择。
+    /// 只回读实际音频单元或原生 Core Audio HAL 后端；切换过程中的旧值不能覆盖用户选择。
     var currentOutputDeviceID: AudioDeviceID? {
+        if usesCoreAudioDirectBackend, let backend = coreAudioDirectBackend { return backend.deviceID }
         guard let engine, let outputUnit = engine.outputNode.audioUnit else { return nil }
         var id: AudioDeviceID = 0
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
@@ -822,7 +823,7 @@ extension AudioEngine {
     // MARK: - Exclusive output (macOS only)
 
     /// 开始出声前调用：要独占就拿下当前输出设备，不该独占就放掉并把位深改回去。
-    private func claimExclusiveOutputIfRequested() {
+    func claimExclusiveOutputIfRequested() {
         cancelExclusiveOutputIdleRelease()
         guard exclusiveOutputRequested, outputMode == .highFidelity else {
             releaseExclusiveOutput(restoringFormats: true)
@@ -880,14 +881,15 @@ extension AudioEngine {
     }
 
     /// 独占时让设备的物理位深跟随这首歌。在采样率协商之后、配图之前调用。
-    func matchExclusiveOutputBitDepth(_ targetBitDepth: Int) async {
+    func matchExclusiveOutputBitDepth(_ targetBitDepth: Int, preferNonMixable: Bool = true) async {
         guard exclusiveOutputRequested,
               case .exclusive(let deviceName, _) = exclusiveOutputStatus,
               let deviceID = exclusiveOutputController.heldDeviceID,
               deviceID == hardwareOutputDeviceID else { return }
         let bitDepth = await exclusiveOutputController.matchPhysicalBitDepth(
             targetBitDepth,
-            deviceID: deviceID
+            deviceID: deviceID,
+            preferNonMixable: preferNonMixable
         )
         guard case .exclusive = exclusiveOutputStatus,
               exclusiveOutputController.heldDeviceID == deviceID else { return }
@@ -914,7 +916,7 @@ extension AudioEngine {
 
     /// 暂停、停下或换歌后不马上放：换歌一般在延时之内就重新出声。到点还没出声
     /// 才放掉，别的 App 这时就能用这台设备了。
-    private func scheduleExclusiveOutputIdleRelease() {
+    func scheduleExclusiveOutputIdleRelease() {
         cancelExclusiveOutputIdleRelease()
         guard exclusiveOutputController.heldDeviceID != nil
                 || exclusiveOutputStatus != .inactive else { return }
@@ -1015,6 +1017,9 @@ extension AudioEngine {
 extension AudioEngine {
     var isActuallyPlaying: Bool {
         if usesAirPlaySampleBufferBackend { return sampleBufferBackend?.isPlaying == true }
+        #if os(macOS)
+        if usesCoreAudioDirectBackend { return coreAudioDirectBackend?.isPlaying == true }
+        #endif
         return engine?.isRunning == true && playerNode?.isPlaying == true
     }
     /// A hardware change was reported and the graph has not been rebuilt for
@@ -1076,14 +1081,22 @@ extension AudioEngine {
             let rate = Self.nominalSampleRate(deviceID: configured.deviceID)
             return rate > 0 && abs(rate - configured.sampleRate) >= 1
         } ?? false)
+        let wantsCoreAudioDirect = shouldUseCoreAudioDirectBackend(
+            outputMode: outputMode, isDSDCarrier: normalizedDSDCarrier,
+            directSourceFormat: normalizedDirectFormat, wantsAirPlaySampleBuffer: wantsAirPlaySampleBuffer
+        )
+        let directBackendChanged = self.usesCoreAudioDirectBackend != wantsCoreAudioDirect
+            || coreAudioDirectHardwareFormatChanged
         #else
         let outputDeviceChanged = false
         let hardwareRateChanged = false
+        let directBackendChanged = false
         #endif
         guard self.outputMode != outputMode
                 || formatChanged
                 || outputDeviceChanged
                 || hardwareRateChanged
+                || directBackendChanged
                 || self.usesDSDCarrier != normalizedDSDCarrier
                 || self.usesAirPlaySampleBufferBackend != wantsAirPlaySampleBuffer
                 || !isSetUp
@@ -1117,6 +1130,9 @@ extension AudioEngine {
         do {
             try configure(outputMode: .highFidelity, directSourceFormat: format, isDSDCarrier: true)
             try start()
+            #if os(macOS)
+            if usesCoreAudioDirectBackend { return coreAudioDirectBackend != nil }
+            #endif
             guard let engine, let playerNode,
                   engine.outputConnectionPoints(for: playerNode, outputBus: 0).contains(where: {
                       $0.node === engine.outputNode
@@ -1164,10 +1180,15 @@ extension AudioEngine {
         stopSilenceKeepAlive()
         nodeRegistry.resetTimeline(for: .primary)
         nodeRegistry.resetTimeline(for: .crossfade)
-        nodeRegistry.attachSampleBufferBackend(nil)
+        nodeRegistry.attachDirectBackend(nil)
         sampleBufferBackend?.tearDown()
         sampleBufferBackend = nil
         usesAirPlaySampleBufferBackend = false
+        #if os(macOS)
+        coreAudioDirectBackend?.tearDown()
+        coreAudioDirectBackend = nil
+        usesCoreAudioDirectBackend = false
+        #endif
         notifyMusicHapticsLifecycle(.graphTeardown)
         playerNode?.stop()
         crossfadePlayerNode?.stop()
@@ -1225,7 +1246,7 @@ extension AudioEngine {
             let created = try makeAirPlaySampleBufferBackend(directSourceFormat: directSourceFormat)
             sampleBufferBackend = created.backend
             usesAirPlaySampleBufferBackend = true
-            nodeRegistry.attachSampleBufferBackend(created.backend)
+            nodeRegistry.attachDirectBackend(created.backend)
             outputFormat = created.format
             primaryProgramVolume = 1
             spatialAudioEnabled = false
@@ -1235,6 +1256,26 @@ extension AudioEngine {
             restoreVolume()
             return
         }
+        #if os(macOS)
+        if shouldUseCoreAudioDirectBackend(
+            outputMode: outputMode, isDSDCarrier: usesDSDCarrier,
+            directSourceFormat: directSourceFormat, wantsAirPlaySampleBuffer: false
+        ), let created = makeCoreAudioDirectBackend(directSourceFormat: directSourceFormat) {
+            coreAudioDirectBackend = created.backend
+            usesCoreAudioDirectBackend = true
+            nodeRegistry.attachDirectBackend(created.backend)
+            outputFormat = created.format
+            configuredHardwareOutput = (created.backend.deviceID, created.format, created.backend.sampleRate)
+            primaryProgramVolume = 1
+            spatialAudioEnabled = false
+            spatialHeadTrackingEnabled = false
+            isSetUp = true
+            applyVolumeToCoreAudioDirectBackend()
+            plog("🎧 Core Audio Direct HAL ready \(created.backend.diagnosticSummary())")
+            notifyMusicHapticsLifecycle(.graphReady)
+            return
+        }
+        #endif
 
         let eng = AVAudioEngine()
         let playerA = AVAudioPlayerNode()
@@ -1444,6 +1485,7 @@ extension AudioEngine {
         if usesAirPlaySampleBufferBackend { return }
         #if os(macOS)
         claimExclusiveOutputIfRequested()
+        if usesCoreAudioDirectBackend { return }
         #endif
         applySpatialAudioConfiguration()
         guard let engine, !engine.isRunning else { return }
@@ -1462,6 +1504,9 @@ extension AudioEngine {
         crossfadeTimelineOrigin = 0
         primarySmartSpeedSkippedDuration = 0
         sampleBufferBackend?.stopAndFlush()
+        #if os(macOS)
+        coreAudioDirectBackend?.stopAndFlush()
+        #endif
         playerNode?.stop()
         crossfadePlayerNode?.stop()
         engine?.stop()
@@ -1474,15 +1519,11 @@ extension AudioEngine {
 
     // MARK: - Hardware format negotiation
 
-    /// Requests a hardware sample rate and returns the rate actually reported
-    /// by the active output. Core Audio and AVAudioSession are allowed to
-    /// reject the request, so callers must compare the return value before
-    /// enabling DoP or claiming a sample-rate-matched path. On macOS a
-    /// successful write is asynchronous: wait for HAL confirmation first.
     @discardableResult
     func prepareHardwareSampleRate(_ targetHz: Double) async throws -> Double {
         try Task.checkCancellation()
-        guard targetHz >= 8_000, targetHz <= 384_000 else {
+        guard targetHz >= DirectPCMOutputSampleRatePolicy.minimumSampleRate,
+              targetHz <= DirectPCMOutputSampleRatePolicy.platformMaximumSampleRate else {
             return currentHardwareSampleRate
         }
         #if os(iOS)
@@ -1573,13 +1614,10 @@ extension AudioEngine {
         #endif
     }
 
-    /// The rate the output will report after `prepareHardwareSampleRate`
-    /// with `targetHz`: the target when a request would be made, otherwise
-    /// the current rate. iOS only takes the request as a preference, so the
-    /// rate reported afterwards still has the final word.
     func predictedHardwareSampleRate(afterRequesting targetHz: Double) -> Double {
         let currentRate = currentHardwareSampleRate
-        guard targetHz >= 8_000, targetHz <= 384_000 else { return currentRate }
+        guard targetHz >= DirectPCMOutputSampleRatePolicy.minimumSampleRate,
+              targetHz <= DirectPCMOutputSampleRatePolicy.platformMaximumSampleRate else { return currentRate }
         #if os(iOS)
         // Built-in speakers stay at the system rate whatever is asked, and a
         // route that already refused this rate will refuse it again.
@@ -1645,13 +1683,12 @@ extension AudioEngine {
         }
     }
 
-    /// True when the graph renders exactly `format`, so buffers decoded for it
-    /// can be scheduled without conversion.
     func graphRenders(_ format: AVAudioFormat) -> Bool {
         guard let outputFormat else { return false }
         return DirectPCMOutputSampleRatePolicy.hardwareMatches(
             requestedSampleRate: format.sampleRate,
-            actualHardwareSampleRate: outputFormat.sampleRate
+            actualHardwareSampleRate: outputFormat.sampleRate,
+            maximumSampleRate: DirectPCMOutputSampleRatePolicy.platformMaximumSampleRate
         )
             && outputFormat.channelCount == format.channelCount
             && outputFormat.commonFormat == format.commonFormat
@@ -1678,15 +1715,23 @@ extension AudioEngine {
         if usesAirPlaySampleBufferBackend {
             return playbackClockReadsSuspended ? nil : sampleBufferBackend?.renderedClockSample()?.sampleTime
         }
+        #if os(macOS)
+        if usesCoreAudioDirectBackend {
+            return playbackClockReadsSuspended ? nil : coreAudioDirectBackend?.renderedClockSample()?.sampleTime
+        }
+        #endif
         return playbackClockSample(for: playerNode)?.sampleTime
     }
 
     #if os(macOS)
-    /// Notifications queued by a graph that has already been replaced must
-    /// not stop its successor or seek the newly selected song.
     func ownsConfigurationChange(from graph: AudioEngineGraphToken?) -> Bool {
+        if usesCoreAudioDirectBackend, graph == nil { return true }
         guard engine != nil, let graph else { return false }
         return graph == engineGraphToken
+    }
+
+    var resolvedCoreAudioDirectDeviceID: AudioDeviceID? {
+        pendingGraphOutputDeviceID ?? (followsSystemOutput ? exclusiveOutputDeviceID : hardwareOutputDeviceID) ?? hardwareOutputDeviceID
     }
 
     private var hardwareOutputDeviceID: AudioDeviceID? {
@@ -1705,10 +1750,9 @@ extension AudioEngine {
         return id
     }
 
-    /// HAL 可能在拔插时临时回退，偏好与正在运行的图必须重新对齐。
     func refreshOutputRouting() {
         refreshObservedOutputSampleRate()
-        guard engine != nil, let deviceID = hardwareOutputDeviceID,
+        guard (engine != nil || usesCoreAudioDirectBackend), let deviceID = hardwareOutputDeviceID,
               currentOutputDeviceID != deviceID else { return }
         do {
             try replaceOutputGraph(deviceID: deviceID)
@@ -1768,12 +1812,9 @@ extension AudioEngine {
         #endif
     }
 
-    /// Builds the PCM format used by the DSP-free graph for a source sample
-    /// rate. The channel count follows the active output route; unlike the
-    /// sample rate it is not persisted on `Song`.
     func directPCMFormat(sampleRate: Double) -> AVAudioFormat? {
         guard sampleRate >= DirectPCMOutputSampleRatePolicy.minimumSampleRate,
-              sampleRate <= DirectPCMOutputSampleRatePolicy.maximumSampleRate else {
+              sampleRate <= DirectPCMOutputSampleRatePolicy.platformMaximumPCMSampleRate else {
             return nil
         }
         let routeChannels = engine?.outputNode.inputFormat(forBus: 0).channelCount
@@ -1794,106 +1835,9 @@ extension AudioEngine {
         #endif
         return DirectPCMOutputSampleRatePolicy.hardwareMatches(
             requestedSampleRate: format.sampleRate,
-            actualHardwareSampleRate: currentHardwareSampleRate
+            actualHardwareSampleRate: currentHardwareSampleRate,
+            maximumSampleRate: DirectPCMOutputSampleRatePolicy.platformMaximumSampleRate
         )
-    }
-
-    // MARK: - DLNA Background Keep-Alive (主要 iOS 用; macOS 没 background
-    // suspend 问题, 但 API 保留跨平台一致, 调用方一律可用)
-
-    /// 启动一个静音 AVAudioPlayerNode 喂极小振幅 buffer ── 让 iOS 的
-    /// audio background mode 把 app 标记为 "正在播音频", 进程不被 suspend,
-    /// NWListener / POSIX socket 才能在后台继续接 SSDP / control 请求。
-    ///
-    /// 振幅用 1/32768 (-90 dB FS, 已经在 16-bit 量化噪声以下), 用户听不到。
-    /// 用交替正负避免全 0 buffer 被 iOS 静音检测当成"没在播"。
-    func startSilenceKeepAlive() {
-        #if os(macOS)
-        // macOS does not suspend non-playing processes, so spinning a silent
-        // CoreAudio AUHAL render loop wastes CPU and prevents hardware sleep.
-        return
-        #else
-        guard keepAlivePlayerNode == nil else { return }
-        let keepAliveEngine: AVAudioEngine
-        let mainMixer: AVAudioMixerNode
-        if outputMode == .effects {
-            do { try setUp() } catch {
-                plog("⚠️ AudioEngine keepAlive setUp failed: \(error.localizedDescription)")
-                return
-            }
-            guard let engine else { return }
-            keepAliveEngine = engine
-            mainMixer = engine.mainMixerNode
-        } else {
-            // Do not materialize mainMixerNode in the direct playback graph.
-            // A tiny independent engine owns the silent loop instead.
-            let engine = AVAudioEngine()
-            keepAliveEngine = engine
-            mainMixer = engine.mainMixerNode
-            standaloneKeepAliveEngine = engine
-        }
-
-        let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)
-            ?? mainMixer.outputFormat(forBus: 0)
-        let frames: AVAudioFrameCount = 4_800   // 0.1s @ 48k
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { return }
-        buffer.frameLength = frames
-
-        let amplitude: Float = 1.0 / 32_768
-        if let channelData = buffer.floatChannelData {
-            for ch in 0..<Int(format.channelCount) {
-                for i in 0..<Int(frames) {
-                    channelData[ch][i] = (i % 2 == 0) ? amplitude : -amplitude
-                }
-            }
-        }
-
-        let node = AVAudioPlayerNode()
-        keepAliveEngine.attach(node)
-        do {
-            try Self.connect(node, to: mainMixer, format: format, in: keepAliveEngine)
-        } catch {
-            keepAliveEngine.detach(node)
-            standaloneKeepAliveEngine = nil
-            return
-        }
-        node.volume = 0.001
-
-        if !keepAliveEngine.isRunning {
-            do { try keepAliveEngine.start() } catch {
-                plog("⚠️ AudioEngine keepAlive engine.start failed: \(error.localizedDescription)")
-                keepAliveEngine.detach(node)
-                standaloneKeepAliveEngine = nil
-                return
-            }
-        }
-
-        node.scheduleBuffer(buffer, at: nil, options: [.loops], completionHandler: nil)
-        guard startPlayerNode(node) else {
-            plog("⚠️ AudioEngine keepAlive node start rejected")
-            keepAliveEngine.detach(node)
-            standaloneKeepAliveEngine = nil
-            return
-        }
-        keepAlivePlayerNode = node
-        keepAliveBuffer = buffer
-        plog("🛡 AudioEngine silence keepAlive ON")
-        #endif
-    }
-
-    func stopSilenceKeepAlive() {
-        guard let node = keepAlivePlayerNode else { return }
-        node.stop()
-        if let standaloneKeepAliveEngine {
-            standaloneKeepAliveEngine.stop()
-            standaloneKeepAliveEngine.detach(node)
-            self.standaloneKeepAliveEngine = nil
-        } else {
-            engine?.detach(node)
-        }
-        keepAlivePlayerNode = nil
-        keepAliveBuffer = nil
-        plog("🛡 AudioEngine silence keepAlive OFF")
     }
 
     // MARK: - Buffer Scheduling (Primary Node)
@@ -1991,7 +1935,7 @@ extension AudioEngine {
     /// goes through the Objective-C shim and a rejected start comes back as
     /// `false` for the transport to report.
     @discardableResult
-    private func startPlayerNode(_ node: AVAudioPlayerNode?) -> Bool {
+    func startPlayerNode(_ node: AVAudioPlayerNode?) -> Bool {
         guard let node else { return false }
         return PrimuseStartPlayerNode(node)
     }
@@ -2015,6 +1959,13 @@ extension AudioEngine {
             playbackClockReadsSuspended = !isPlaying
             return isPlaying
         }
+        #if os(macOS)
+        if usesCoreAudioDirectBackend {
+            isPlaying = playCoreAudioDirectBackend()
+            playbackClockReadsSuspended = !isPlaying
+            return isPlaying
+        }
+        #endif
         if engine == nil || !isSetUp {
             do { try setUp() } catch {
                 plog("Failed to set up engine: \(error)")
@@ -2115,6 +2066,13 @@ extension AudioEngine {
             isPlaying = false
             return
         }
+        #if os(macOS)
+        if usesCoreAudioDirectBackend {
+            pauseCoreAudioDirectBackend(releasingHardware: releasingHardware)
+            isPlaying = false
+            return
+        }
+        #endif
         playerNode?.pause()
         crossfadePlayerNode?.pause()
         if releasingHardware { scheduleEngineIdleShutdown() }
@@ -2130,11 +2088,11 @@ extension AudioEngine {
         return resumeImmediately()
     }
 
-    /// Starts prepared local audio at the current transport volume and eases
-    /// back to the program volume. Reversing a fade-out continues from its
-    /// current level instead of producing a gain jump.
     @discardableResult
     func resumeWithFade() -> Bool {
+        #if os(macOS)
+        if usesCoreAudioDirectBackend { return resume() }
+        #endif
         if usesDSDCarrier || usesAirPlaySampleBufferBackend { return resume() }
         let wasPlaying = isActuallyPlaying
         let currentVolume = playerNode?.volume ?? 1
@@ -2181,6 +2139,13 @@ extension AudioEngine {
             return isPlaying
         }
         #if os(macOS)
+        if usesCoreAudioDirectBackend {
+            isPlaying = playCoreAudioDirectBackend()
+            playbackClockReadsSuspended = !isPlaying
+            return isPlaying
+        }
+        #endif
+        #if os(macOS)
         claimExclusiveOutputIfRequested()
         #endif
         applySpatialAudioConfiguration()
@@ -2221,6 +2186,13 @@ extension AudioEngine {
             isPlaying = false
             return
         }
+        #if os(macOS)
+        if usesCoreAudioDirectBackend {
+            stopCoreAudioDirectBackend()
+            isPlaying = false
+            return
+        }
+        #endif
         playerNode?.stop()
         playerNode?.reset()
         isPlaying = false
@@ -2229,11 +2201,13 @@ extension AudioEngine {
         #endif
     }
 
-    /// Restart the engine and player node if they were stopped (e.g. by a configuration change).
     @discardableResult
     func restartIfNeeded() -> Bool {
         cancelEngineIdleShutdown()
         if usesAirPlaySampleBufferBackend { return resumeImmediately() }
+        #if os(macOS)
+        if usesCoreAudioDirectBackend { return resumeImmediately() }
+        #endif
         guard let engine else {
             isPlaying = false
             return false
@@ -2521,9 +2495,22 @@ extension AudioEngine {
             sampleTime = clock.sampleTime
             sampleRate = clock.sampleRate
         } else {
+            #if os(macOS)
+            if usesCoreAudioDirectBackend, role == .primary {
+                guard !playbackClockReadsSuspended,
+                      let clock = coreAudioDirectBackend?.renderedClockSample() else { return nil }
+                sampleTime = clock.sampleTime
+                sampleRate = clock.sampleRate
+            } else {
+                guard let playerTime = playbackClockSample(for: node) else { return nil }
+                sampleTime = playerTime.sampleTime
+                sampleRate = playerTime.sampleRate
+            }
+            #else
             guard let playerTime = playbackClockSample(for: node) else { return nil }
             sampleTime = playerTime.sampleTime
             sampleRate = playerTime.sampleRate
+            #endif
         }
         let (adjustedSampleTime, overflow) = sampleTime.subtractingReportingOverflow(sampleTimeOffset)
         guard !overflow else { return nil }
@@ -2584,6 +2571,7 @@ extension AudioEngine {
         #if os(macOS)
         if usesAirPlaySampleBufferBackend { return true }
         guard !usesDSDCarrier else { return false }
+        if usesCoreAudioDirectBackend { return true }
         return !isSetUp || directOutputVolumeIsSupported
         #else
         return false
@@ -2633,6 +2621,12 @@ extension AudioEngine {
             applyVolumeToAirPlaySampleBufferBackend()
             return
         }
+        #if os(macOS)
+        if usesCoreAudioDirectBackend {
+            applyVolumeToCoreAudioDirectBackend()
+            return
+        }
+        #endif
         if outputMode == .effects {
             engine?.mainMixerNode.outputVolume = requestedVolume
             return
@@ -2715,6 +2709,11 @@ extension AudioEngine {
         if usesAirPlaySampleBufferBackend, let backend = sampleBufferBackend {
             return "mode=\(outputMode.rawValue) \(backend.diagnosticSummary())"
         }
+        #if os(macOS)
+        if usesCoreAudioDirectBackend, let backend = coreAudioDirectBackend {
+            return "mode=\(outputMode.rawValue) \(backend.diagnosticSummary())"
+        }
+        #endif
         let engRunning = engine?.isRunning ?? false
         let playerPlaying = playerNode?.isPlaying ?? false
         let playerVol = playerNode?.volume ?? -1

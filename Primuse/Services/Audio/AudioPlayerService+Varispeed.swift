@@ -108,6 +108,33 @@ extension AudioPlayerService {
         }
     }
 
+    /// Builds a direct PCM graph only from the rate reported by the active
+    /// route, supporting macOS rates up to 768 kHz when the Direct HAL backend is active.
+    func safeDirectPCMFormat(
+        requestedSourceSampleRate: Double?,
+        outputMode: AudioOutputMode
+    ) -> AVAudioFormat? {
+        guard outputMode == .highFidelity else { return nil }
+        let actualRate = audioEngine.currentHardwareSampleRate
+        guard let resolvedRate = DirectPCMOutputSampleRatePolicy.resolvedSampleRate(
+            requestedSourceSampleRate: requestedSourceSampleRate,
+            actualHardwareSampleRate: actualRate,
+            maximumSampleRate: DirectPCMOutputSampleRatePolicy.platformMaximumPCMSampleRate
+        ) else {
+            plog("ℹ️ Direct PCM route rate is unavailable; using the output node's native format")
+            return nil
+        }
+        if let requestedSourceSampleRate,
+           !DirectPCMOutputSampleRatePolicy.hardwareMatches(
+            requestedSampleRate: requestedSourceSampleRate,
+            actualHardwareSampleRate: actualRate,
+            maximumSampleRate: DirectPCMOutputSampleRatePolicy.platformMaximumPCMSampleRate
+           ) {
+            plog("ℹ️ Preferred PCM rate \(requestedSourceSampleRate) Hz unavailable; decoding safely at \(resolvedRate) Hz")
+        }
+        return audioEngine.directPCMFormat(sampleRate: resolvedRate)
+    }
+
     // MARK: - AirPlay 2 Sample-Buffer Backend
 
     var activeDecodedAudioLookahead: TimeInterval {

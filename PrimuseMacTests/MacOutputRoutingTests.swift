@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreAudio
+import PrimuseKit
 import XCTest
 @testable import Primuse
 
@@ -91,6 +92,167 @@ final class MacOutputRoutingTests: XCTestCase {
             }
         }
         XCTAssertFalse(engine.applicationGainIsAvailable)
+    }
+
+    func testCoreAudioDirectBackendPacksDoPWordsUnchangedToInt24AndInt32() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).dsf")
+        let blockSize = 4096
+        let blockCount = 2
+        let bytesPerChannel = blockSize * blockCount
+        let payloadSize = bytesPerChannel * 2
+        var dsf = Data("DSD ".utf8)
+        func appendLE<T: FixedWidthInteger>(_ value: T) {
+            withUnsafeBytes(of: value.littleEndian) { dsf.append(contentsOf: $0) }
+        }
+        appendLE(UInt64(28))
+        appendLE(UInt64(92 + payloadSize))
+        appendLE(UInt64(0))
+        dsf.append(contentsOf: "fmt ".utf8)
+        appendLE(UInt64(52))
+        for field: UInt32 in [1, 0, 2, 2, 2_822_400, 8] { appendLE(field) }
+        appendLE(UInt64(bytesPerChannel * 8))
+        appendLE(UInt32(blockSize))
+        appendLE(UInt32(0))
+        dsf.append(contentsOf: "data".utf8)
+        appendLE(UInt64(12 + payloadSize))
+        func payloadByte(_ index: Int, channel: Int) -> UInt8 {
+            UInt8(truncatingIfNeeded: index * 19 + (index >> 7) + channel * 67)
+        }
+        for block in 0..<blockCount {
+            for channel in 0..<2 {
+                for offset in 0..<blockSize {
+                    dsf.append(payloadByte(block * blockSize + offset, channel: channel))
+                }
+            }
+        }
+        try dsf.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+
+        let decoder = NativeAudioDecoder()
+        let format = try XCTUnwrap(decoder.dsdOutputFormat(for: file, mode: .dop))
+        var decodedBuffers: [AVAudioPCMBuffer] = []
+        for try await buffer in decoder.decode(from: file, outputFormat: format, dsdMode: .dop, onResolveSourceLength: nil) {
+            decodedBuffers.append(buffer)
+        }
+        let totalWords = bytesPerChannel / 2
+
+        // 1) 24-bit 3-byte packed Integer Mode (flags=0x4c, bpf=6).
+        let int24Fmt = CoreAudioHardwareSampleFormat(
+            encoding: .signedInt24Packed, channelCount: 2,
+            isInterleaved: true, isBigEndian: false, isNonMixable: true, bytesPerFrame: 6
+        )
+        let backend24 = CoreAudioDirectOutputBackend(offlineFormat: int24Fmt, sampleRate: format.sampleRate, isDSDCarrier: true)
+        defer { backend24.tearDown() }
+        backend24.setVolume(0.2) // Must be ignored for DoP!
+        XCTAssertTrue(backend24.isIntegerMode)
+        var cursor: Int64 = 0
+        for buffer in decodedBuffers {
+            let end = cursor + Int64(buffer.frameLength)
+            backend24.enqueue(buffer: buffer, startFrame: cursor, endFrame: end, completionHandler: nil)
+            cursor = end
+        }
+        var bytes24 = [UInt8](repeating: 0, count: 1024 * 6)
+        for start in stride(from: 0, to: totalWords, by: 1024) {
+            let rendered: Int64 = bytes24.withUnsafeMutableBytes { raw in
+                var list = AudioBufferList(
+                    mNumberBuffers: 1,
+                    mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(raw.count), mData: raw.baseAddress)
+                )
+                return backend24.renderOffline(into: &list)
+            }
+            XCTAssertEqual(rendered, 1024)
+            for frame in 0..<1024 {
+                let index = start + frame
+                let marker = index.isMultiple(of: 2) ? 0x05 : 0xfa
+                for channel in 0..<2 {
+                    let expected = marker << 16 | Int(payloadByte(2 * index, channel: channel)) << 8
+                        | Int(payloadByte(2 * index + 1, channel: channel))
+                    let off = frame * 6 + channel * 3
+                    let actual = Int(bytes24[off]) | (Int(bytes24[off + 1]) << 8) | (Int(bytes24[off + 2]) << 16)
+                    guard actual == expected else {
+                        return XCTFail("Int24 DoP frame \(index) ch \(channel): expected \(expected), got \(actual)")
+                    }
+                }
+            }
+        }
+
+        // 2) 32-bit Integer Mode (top 24 bits hold DoP word, bottom 8 bits zero).
+        let int32Fmt = CoreAudioHardwareSampleFormat(
+            encoding: .signedInt32, channelCount: 2,
+            isInterleaved: true, isBigEndian: false, isNonMixable: true, bytesPerFrame: 8
+        )
+        let backend32 = CoreAudioDirectOutputBackend(offlineFormat: int32Fmt, sampleRate: format.sampleRate, isDSDCarrier: true)
+        defer { backend32.tearDown() }
+        backend32.setVolume(0.2)
+        cursor = 0
+        for buffer in decodedBuffers {
+            let end = cursor + Int64(buffer.frameLength)
+            backend32.enqueue(buffer: buffer, startFrame: cursor, endFrame: end, completionHandler: nil)
+            cursor = end
+        }
+        var bytes32 = [UInt8](repeating: 0, count: 1024 * 8)
+        let rendered32: Int64 = bytes32.withUnsafeMutableBytes { raw in
+            var list = AudioBufferList(
+                mNumberBuffers: 1,
+                mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(raw.count), mData: raw.baseAddress)
+            )
+            return backend32.renderOffline(into: &list)
+        }
+        XCTAssertEqual(rendered32, 1024)
+        for frame in 0..<1024 {
+            let marker = frame.isMultiple(of: 2) ? 0x05 : 0xfa
+            for channel in 0..<2 {
+                let expected = marker << 16 | Int(payloadByte(2 * frame, channel: channel)) << 8
+                    | Int(payloadByte(2 * frame + 1, channel: channel))
+                let off = frame * 8 + channel * 4
+                let u32 = UInt32(bytes32[off]) | (UInt32(bytes32[off + 1]) << 8)
+                    | (UInt32(bytes32[off + 2]) << 16) | (UInt32(bytes32[off + 3]) << 24)
+                XCTAssertEqual(u32 & 0xFF, 0)
+                XCTAssertEqual(Int((u32 >> 8) & 0x00FF_FFFF), expected)
+            }
+        }
+    }
+
+    func testCoreAudioDirectBackendLiveHALRenderAndCompletion() async throws {
+        let manager = AudioOutputDeviceManager()
+        guard let deviceID = manager.systemDefaultID,
+              let device = manager.devices.first(where: { $0.id == deviceID }),
+              !device.isAirPlay, !device.isBluetooth,
+              let streamID = ExclusiveOutputDeviceController.firstOutputStreamID(deviceID: deviceID),
+              let virtualASBD = ExclusiveOutputDeviceController.streamVirtualFormat(streamID: streamID) else {
+            throw XCTSkip("A live wired Core Audio default output device is required")
+        }
+        let backend = try CoreAudioDirectOutputBackend(
+            deviceID: deviceID,
+            sampleRate: virtualASBD.mSampleRate,
+            channelCount: virtualASBD.mChannelsPerFrame,
+            isDSDCarrier: false,
+            onNeedsRecovery: { _ in }
+        )
+        defer { backend.tearDown() }
+
+        let format = try XCTUnwrap(AVAudioFormat(
+            standardFormatWithSampleRate: backend.sampleRate,
+            channels: backend.channelCount
+        ))
+        let frameCount = AVAudioFrameCount(max(1024, Int(backend.sampleRate * 0.05)))
+        let silence = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount))
+        silence.frameLength = frameCount
+        if let ch = silence.floatChannelData {
+            for c in 0..<Int(format.channelCount) {
+                memset(ch[c], 0, Int(frameCount) * MemoryLayout<Float>.stride)
+            }
+        }
+        let completed = expectation(description: "Direct HAL fires .dataPlayedBack completion")
+        backend.enqueue(buffer: silence, startFrame: 0, endFrame: Int64(frameCount)) { _ in
+            completed.fulfill()
+        }
+        XCTAssertTrue(backend.play())
+        await fulfillment(of: [completed], timeout: 2.0)
+        let clock = try XCTUnwrap(backend.renderedClockSample())
+        XCTAssertGreaterThanOrEqual(clock.sampleTime, Int64(frameCount))
+        backend.pause()
+        XCTAssertFalse(backend.isPlaying)
     }
 
     func testDisconnectedDoPPlayerRejectsCarrierAndAllowsPCMPlayback() throws {
@@ -420,6 +582,47 @@ final class MacOutputRoutingTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(engine.currentTime), 0)
     }
 
+    func testExclusiveIntegerModeBitDepthSwitchRebuildsDirectHAL() async throws {
+        guard ProcessInfo.processInfo.environment["PRIMUSE_TEST_EXCLUSIVE_OUTPUT"] == "1" else {
+            throw XCTSkip("Exclusive hardware validation is opt-in")
+        }
+        let manager = AudioOutputDeviceManager()
+        let originalDefault = try XCTUnwrap(manager.systemDefaultID)
+        let output = try XCTUnwrap(manager.devices.first { $0.id == originalDefault })
+        guard !output.isAirPlay, !output.isBluetooth, hogOwner(originalDefault) == -1 else {
+            throw XCTSkip("A free wired output is required")
+        }
+        let engine = makeEngine()
+        defer {
+            engine.stop()
+            engine.releaseExclusiveOutput(restoringFormats: true)
+            restoreSystemDefault(originalDefault)
+        }
+        engine.prepareExclusiveOutput(requested: true, graphMode: .highFidelity)
+        XCTAssertEqual(hogOwner(originalDefault), getpid())
+
+        await engine.matchExclusiveOutputBitDepth(24)
+        try engine.configure(outputMode: .highFidelity)
+        XCTAssertTrue(engine.usesCoreAudioDirectBackend)
+        let backend24 = try XCTUnwrap(engine.coreAudioDirectBackend)
+        try Self.startSilence(engine)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertTrue(engine.isActuallyPlaying)
+        XCTAssertGreaterThan(try XCTUnwrap(engine.currentTime), 0)
+
+        await engine.matchExclusiveOutputBitDepth(16)
+        try engine.configure(outputMode: .highFidelity)
+        XCTAssertTrue(engine.usesCoreAudioDirectBackend)
+        let backend16 = try XCTUnwrap(engine.coreAudioDirectBackend)
+        if backend24.hardwareFormat != backend16.hardwareFormat {
+            XCTAssertFalse(backend24 === backend16, "Bit-depth change must rebuild CoreAudioDirectOutputBackend")
+        }
+        try Self.startSilence(engine)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertTrue(engine.isActuallyPlaying)
+        XCTAssertGreaterThan(try XCTUnwrap(engine.currentTime), 0)
+    }
+
     func testExclusivePlaybackSwitchRestartAndIdleReleaseOnConnectedOutputs() async throws {
         guard ProcessInfo.processInfo.environment["PRIMUSE_TEST_EXCLUSIVE_OUTPUT"] == "1" else {
             throw XCTSkip("Exclusive hardware validation is opt-in")
@@ -542,6 +745,9 @@ final class MacOutputRoutingTests: XCTestCase {
     }
 
     private func readGain(_ engine: AudioEngine) throws -> Float {
+        if engine.usesCoreAudioDirectBackend {
+            return try XCTUnwrap(engine.coreAudioDirectBackend?.currentVolume)
+        }
         let unit = try XCTUnwrap(engine.engineForVisualizer?.outputNode.audioUnit)
         var gain: Float = -1
         XCTAssertEqual(AudioUnitGetParameter(unit, 14, kAudioUnitScope_Global, 0, &gain), noErr)

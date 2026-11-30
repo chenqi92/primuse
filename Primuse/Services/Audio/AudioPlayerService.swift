@@ -3210,33 +3210,6 @@ extension AudioPlayerService {
         settings.outputMode == .effects && (settings.crossfadeEnabled || isMedleyActive)
     }
 
-    /// Builds a direct PCM graph only from the rate reported by the active
-    /// route. A preferred source rate can be rejected (Bluetooth and HDMI are
-    /// common examples); labelling the graph with that rejected value renders
-    /// PCM at the wrong speed and pitch.
-    private func safeDirectPCMFormat(
-        requestedSourceSampleRate: Double?,
-        outputMode: AudioOutputMode
-    ) -> AVAudioFormat? {
-        guard outputMode == .highFidelity else { return nil }
-        let actualRate = audioEngine.currentHardwareSampleRate
-        guard let resolvedRate = DirectPCMOutputSampleRatePolicy.resolvedSampleRate(
-            requestedSourceSampleRate: requestedSourceSampleRate,
-            actualHardwareSampleRate: actualRate
-        ) else {
-            plog("ℹ️ Direct PCM route rate is unavailable; using the output node's native format")
-            return nil
-        }
-        if let requestedSourceSampleRate,
-           !DirectPCMOutputSampleRatePolicy.hardwareMatches(
-            requestedSampleRate: requestedSourceSampleRate,
-            actualHardwareSampleRate: actualRate
-           ) {
-            plog("ℹ️ Preferred PCM rate \(requestedSourceSampleRate) Hz unavailable; decoding safely at \(resolvedRate) Hz")
-        }
-        return audioEngine.directPCMFormat(sampleRate: resolvedRate)
-    }
-
     /// Negotiates the render graph before decoder creation. DoP is only used
     /// when a DSP-free graph is selected and the output reports the exact DoP
     /// carrier sample rate. Unsupported routes safely fall back to PCM.
@@ -7252,22 +7225,26 @@ extension AudioPlayerService {
                 return
             }
 
+            let maxPlatformRate = DirectPCMOutputSampleRatePolicy.platformMaximumSampleRate
             let bufferMatchesGraph = DirectPCMOutputSampleRatePolicy.bufferMatchesGraph(
                 bufferSampleRate: firstBuffer.format.sampleRate,
                 bufferChannelCount: firstBuffer.format.channelCount,
                 graphSampleRate: outputFormat.sampleRate,
-                graphChannelCount: outputFormat.channelCount
+                graphChannelCount: outputFormat.channelCount,
+                maximumSampleRate: maxPlatformRate
             )
             let actualHardwareRate = audioEngine.currentHardwareSampleRate
             let hardwareRateIsKnown = DirectPCMOutputSampleRatePolicy.resolvedSampleRate(
                 requestedSourceSampleRate: nil,
-                actualHardwareSampleRate: actualHardwareRate
+                actualHardwareSampleRate: actualHardwareRate,
+                maximumSampleRate: maxPlatformRate
             ) != nil
             let graphMatchesHardware = audioEngine.outputMode != .highFidelity
                 || !hardwareRateIsKnown
                 || DirectPCMOutputSampleRatePolicy.hardwareMatches(
                     requestedSampleRate: outputFormat.sampleRate,
-                    actualHardwareSampleRate: actualHardwareRate
+                    actualHardwareSampleRate: actualHardwareRate,
+                    maximumSampleRate: maxPlatformRate
                 )
             if !bufferMatchesGraph || !graphMatchesHardware {
                 plog(
