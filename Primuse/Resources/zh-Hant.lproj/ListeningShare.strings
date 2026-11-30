@@ -48,13 +48,6 @@
 "hub" = "分享與匯入";
 "finishCurrentImport" = "請先完成目前匯入。";
 "cancelled" = "已取消";
-"error.invalidPackage" = "分享檔案無效或包含不支援的內容。";
-"error.unsupportedVersion" = "請更新 Primuse 後開啟此分享檔案。";
-"error.unsafeURL" = "該位址需要授權或不支援分享，請使用公開連結或分享音訊檔案。";
-"error.privateURL" = "區域網路位址無法透過網際網路連結分享，請使用附近分享。";
-"error.invalidSettings" = "附帶的設定無效或不支援分享。";
-"error.tooLarge" = "分享內容超過大小限制，或包含無法匯出的音訊。";
-"error.incompleteFile" = "檔案不完整，請重新分享。";
 "importShare" = "匯入分享內容";
 "readyToDownload" = "準備下載分享內容。";
 "noLinks" = "暫無分享連結";

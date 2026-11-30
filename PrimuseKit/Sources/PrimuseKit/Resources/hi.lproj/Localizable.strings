@@ -1068,3 +1068,11 @@
 "ext.widget.pinned.empty.title" = "अभी कोई पसंदीदा नहीं";
 "ext.widget.pinned.empty.short" = "लाइब्रेरी में किसी एल्बम, कलाकार या प्लेलिस्ट को पसंदीदा बनाएँ";
 "ext.widget.pinned.demo.liked" = "पसंदीदा गाने";
+
+"listeningShare.error.invalidPackage" = "यह साझा फ़ाइल अमान्य है या इसमें असमर्थित सामग्री है।";
+"listeningShare.error.unsupportedVersion" = "यह साझा फ़ाइल खोलने के लिए Primuse अपडेट करें।";
+"listeningShare.error.unsafeURL" = "इस पते के लिए अनुमति चाहिए या इसे साझा नहीं किया जा सकता। सार्वजनिक लिंक इस्तेमाल करें या ऑडियो फ़ाइलें साझा करें।";
+"listeningShare.error.privateURL" = "स्थानीय नेटवर्क के पते सार्वजनिक लिंक से साझा नहीं किए जा सकते। आस-पास के डिवाइस के साथ साझा करें।";
+"listeningShare.error.invalidSettings" = "शामिल सेटिंग्स अमान्य हैं या उन्हें साझा नहीं किया जा सकता।";
+"listeningShare.error.tooLarge" = "साझा सामग्री का आकार सीमा से अधिक है या उसमें ऐसा ऑडियो है जिसे निर्यात नहीं किया जा सकता।";
+"listeningShare.error.incompleteFile" = "फ़ाइल अधूरी है। कृपया इसे फिर से साझा करें।";

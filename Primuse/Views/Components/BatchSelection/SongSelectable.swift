@@ -57,7 +57,6 @@ struct SongSelectionLeadingSlot: View {
 private struct SongSelectableModifier: ViewModifier {
     let songID: String
     let selection: SongSelectionModel
-    let membership: SongSelectionMembership
     let style: SongSelectionStyle
     let orderedIDs: () -> [String]
     let defaultAction: (() -> Void)?
@@ -65,7 +64,7 @@ private struct SongSelectableModifier: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         let isActive = selection.isActive
-        let isSelected = membership.isSelected
+        let isSelected = isActive ? selection.membership(for: songID).isSelected : false
 
         #if os(iOS)
         // Keep the row and its context-menu host alive while a menu action
@@ -303,7 +302,6 @@ extension View {
         modifier(SongSelectableModifier(
             songID: songID,
             selection: selection,
-            membership: selection.membership(for: songID),
             style: style,
             orderedIDs: orderedIDs,
             defaultAction: defaultAction

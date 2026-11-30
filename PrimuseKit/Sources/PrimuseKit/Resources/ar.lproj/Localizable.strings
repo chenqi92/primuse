@@ -1068,3 +1068,11 @@
 "ext.widget.pinned.empty.title" = "لا توجد مفضلات بعد";
 "ext.widget.pinned.empty.short" = "أضف ألبومًا أو فنانًا أو قائمة تشغيل إلى المفضلة في المكتبة";
 "ext.widget.pinned.demo.liked" = "الأغاني التي أعجبتني";
+
+"listeningShare.error.invalidPackage" = "ملف المشاركة هذا غير صالح أو يحتوي على محتوى غير مدعوم.";
+"listeningShare.error.unsupportedVersion" = "حدّث Primuse لفتح ملف المشاركة هذا.";
+"listeningShare.error.unsafeURL" = "يتطلب هذا العنوان إذنًا أو لا يمكن مشاركته. استخدم رابطًا عامًا أو شارك ملفات الصوت.";
+"listeningShare.error.privateURL" = "لا يمكن مشاركة عناوين الشبكة المحلية عبر رابط عام. استخدم المشاركة مع الأجهزة القريبة.";
+"listeningShare.error.invalidSettings" = "الإعدادات المرفقة غير صالحة أو لا يمكن مشاركتها.";
+"listeningShare.error.tooLarge" = "يتجاوز المحتوى المشترك الحجم المدعوم أو يتضمن ملفات صوتية لا يمكن تصديرها.";
+"listeningShare.error.incompleteFile" = "الملف غير مكتمل. يرجى مشاركته مرة أخرى.";

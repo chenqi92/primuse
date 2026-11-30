@@ -48,13 +48,6 @@
 "hub" = "Sharing and import";
 "finishCurrentImport" = "Finish the current import first.";
 "cancelled" = "Cancelled";
-"error.invalidPackage" = "This share file is invalid or contains unsupported content.";
-"error.unsupportedVersion" = "Update Primuse to open this share file.";
-"error.unsafeURL" = "This address requires authorization or cannot be shared. Use a public link or share the audio files.";
-"error.privateURL" = "Local network addresses cannot be shared through a public link. Use nearby sharing.";
-"error.invalidSettings" = "The included settings are invalid or cannot be shared.";
-"error.tooLarge" = "The share exceeds the supported size or contains audio that cannot be exported.";
-"error.incompleteFile" = "The file is incomplete. Please share it again.";
 "importShare" = "Import shared content";
 "readyToDownload" = "Ready to download shared content.";
 "noLinks" = "No shared links";

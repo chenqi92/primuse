@@ -744,7 +744,7 @@ struct ScrapeFieldReviewTestHost: View {
 
     var body: some View {
         VStack {
-            Button("Open") { presented = true }.accessibilityIdentifier("scrape.fixture.open")
+            Button("open") { presented = true }.accessibilityIdentifier("scrape.fixture.open")
             Text(verbatim: savedAlbum).accessibilityIdentifier("scrape.fixture.saved")
         }
         // 和真实根视图一样铺满全屏，进度卡片与胶囊按整屏摆。

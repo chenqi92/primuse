@@ -230,6 +230,7 @@ IDENTICAL_VALUE_ALLOWLIST = {
     carplay_player_standard
   ],
   "fr" => %w[
+    home_filter_bar_monochrome
     home_section_podcasts
     drime_token_section
     fnmusic_connection_fnconnect
@@ -295,6 +296,21 @@ PMSTRING_SOURCE_ROOTS = %w[
 
 HAN_LITERAL_ALLOWLIST = {
   "Primuse/Services/AppIconService.swift" => [/displayName: "咸鱼吃Sushi"/],
+  # Song version markers, access-denied page titles, and provider error messages.
+  "Primuse/Services/Metadata/ScraperManager.swift" => [
+    /\A\s*return words\.allSatisfy \{ versionNoteWords\.contains\(\$0\) \|\| \$0\.hasSuffix\("版"\) \}\s*\z/,
+    /\A\s*"伴奏", "现场", "現場", "混音", "翻唱", "纯音乐", "純音樂", "小样", "小樣", "不插电", "不插電",\s*\z/
+  ],
+  "Primuse/Services/Podcast/PodcastNetwork.swift" => [
+    /\A\s*let deniedTitle = #"[^"]*\(\?:无法访问\|拒绝访问\|forbidden\|access denied\)[^"]*"#\s*\z/
+  ],
+  "Primuse/Services/Sources/CloudDrive/U115Source.swift" => [
+    /\A\s*\|\| \["繁忙", "超时", "重试", "稍后", "busy", "timeout", "try again", "temporarily"\]\s*\z/
+  ],
+  # Source name aliases used to choose a color in the review sheet.
+  "Primuse/Views/NowPlaying/ScrapeFieldReviewView.swift" => [
+    /\A\s*\(\[(?:"网易", "netease", "163"|"酷狗", "kugou"|"酷我", "kuwo"|"咪咕", "migu"|"千千", "qianqian", "百度")\], Color\(red: [\d.]+, green: [\d.]+, blue: [\d.]+\)\),\s*\z/
+  ],
   "Primuse/Views/Library/LibraryDetailEvidence.swift" => [
     /"Laura Shigihara", "Ludvig Forssell", "Christopher Larkin", "陈致逸"/,
     /"Hans Zimmer", "Tom Odell", "Addison Rae", "Addison Rae", "天门"/
@@ -305,6 +321,17 @@ HAN_LITERAL_ALLOWLIST = {
     /\A\s*\["[^"]+"(?:, "[^"]+")*\],\s*\z/,
     /\A\s*\("[^"]+年代", \d{4}\)/,
     /suffix\.hasPrefix\("年代"\)/
+  ],
+  # Headings, directory names, and hardware names parsed from external inputs.
+  "PrimuseKit/Sources/PrimuseKit/AI/SpokenChapterGeneration.swift" => [
+    /\A\s*\+ "[^"]*\|第\[0-9０-９[\p{Han}〇]+\]\+\[章节部卷篇回\]\)"\s*\z/
+  ],
+  "PrimuseKit/Sources/PrimuseKit/Artwork/ArtworkAnimation.swift" => [
+    /\A\s*return \["music", "音乐", "songs", "audio", "media", "downloads"\]\.contains\(dirName\)\s*\z/
+  ],
+  "PrimuseKit/Sources/PrimuseKit/Audio/EQPresetLibrary.swift" => [
+    /\A\s*let speakerWords = \["speaker", "soundbar", "soundlink", "音箱", "音響", "喇叭"\]\s*\z/,
+    /\A\s*"入耳", "耳塞", "豆"\s*\z/
   ],
   # Genre names that contain a slash themselves ("嘻哈/说唱"), matched against tag
   # values so the ID3 slash convention keeps them whole; matching vocabulary, never shown.
@@ -335,18 +362,29 @@ HAN_LITERAL_ALLOWLIST = {
   "PrimuseKit/Sources/PrimuseKit/Lyrics/LyricTranslationContentPolicy.swift" => [
     /\A\s*(?:private static let (?:titleLabels|artistLabels|creditLabels|productionRoles|productionPrefixes|productionSuffixes)\b|")/
   ],
+  # These are Core Text family names compared when importing font files.
+  "PrimuseKit/Sources/PrimuseKit/Lyrics/PlayerTextFontSelection.swift" => [
+    /\A\s*\|\| lower == "(?:苹方-[简繁港澳]|蘋方-[簡繁港澳])"\s*\z/
+  ],
   # DEBUG-only chapter/bookshelf evidence hosts: fabricated book data for
   # screenshots and touch regression, never compiled into release builds.
   "Primuse/Views/Library/SpokenWordLibraryView.swift" => [
     /山河故人|远方的故事与漫长旅途中再次相遇的人们/,
     /"\\\(items\.count\) 章"/,
     /title: "第\\\(chapter \+ 1\)章"/,
-    /"书籍 %04d · 故事"/
+    /"书籍 %04d · 故事"/,
+    /\A\s*\+ \(finishedCount > 0 && book % 3 == 2 \? " · 山间来信与漫长旅途的故事" : ""\),\s*\z/
   ],
   # DEBUG-only resume-card screenshot hook (PRIMUSE_DEBUG_RESUME_CARDS):
   # fabricated book data, never compiled into release builds.
-  "Primuse/Views/Mac/MacHomeView.swift" => [
+  "Primuse/Views/Mac/MacHomeAlbumPickHero.swift" => [
     /title: "第三章", albumTitle: "三体 II：黑暗森林", artist: "刘慈欣"/
+  ],
+  # DEBUG-only station names used by the batch sharing UI test.
+  "Primuse/Views/Sharing/ListeningShareViews.swift" => [
+    /\A\s*ListeningShareExportView\(selection: \.init\(title: "电台", stations: \[\s*\z/,
+    /\A\s*RadioStation\(name: "公开电台", streamURL: "[^"\p{Han}]+",\s*\z/,
+    /\A\s*RadioStation\(name: "(?:内网电台|异常电台)", streamURL: "[^"\p{Han}]+"\),?\s*\z/
   ],
   # Placeholder track titles that CUE sheets and scanners write ("第3轨",
   # "曲目 01"); matched against sheet data and file names, never shown.
@@ -399,19 +437,61 @@ HAN_LITERAL_ALLOWLIST = {
   "PrimuseKit/Sources/PrimuseKit/Lyrics/LyricTranslationGroupingPolicy.swift" => [
     /"男", "女", "主唱", "副唱", "合唱", "和声", "独唱", "对唱"/
   ],
+  # Keywords in lyrics, release tags and sound titles used to classify media.
+  "PrimuseKit/Sources/PrimuseKit/Interface/Immersive/ImmersiveTheaterConductor.swift" => [
+    /\A\s*\(\.(?:night|rain|flower|tears|love|moon), \["[^"]+"(?:, "[^"]+")*\]\),\s*\z/
+  ],
+  "PrimuseKit/Sources/PrimuseKit/Library/AlbumReleaseClassification.swift" => [
+    /\A\s*private static let (?:singleType|liveType|albumType|singleTitle|liveTitle) = try! NSRegularExpression\(pattern: #"[^"]+"#, options: \.caseInsensitive\)\s*\z/
+  ],
+  "PrimuseKit/Sources/PrimuseKit/Listening/AmbientSoundPolicy.swift" => [
+    /\A\s*\(\.(?:storm|train|rain|ocean|water|fan|wind|fire|forest|night|cafe|pinkNoise|brownNoise|whiteNoise), \["[^"]+"(?:, "[^"]+")*\]\),\s*\z/
+  ],
+  # Track roles, field names and edition markers read from media metadata.
+  "PrimuseKit/Sources/PrimuseKit/Metadata/EmbeddedMediaLyricReader.swift" => [
+    /\A\s*return \["lyric", "karaoke", "sing-along", "sing along", "歌词", "歌詞", "逐字", "卡拉ok"\]\.contains \{ lower\.contains\(\$0\) \}\s*\z/,
+    /\A\s*guard !\["chapter", "章节", "章節", "commentary", "audio description", "transcript", "closed caption"\]\.contains\(where: lower\.contains\)\s*\z/
+  ],
+  "PrimuseKit/Sources/PrimuseKit/Metadata/EmbeddedMediaTrackInventory.swift" => [
+    /\A\s*\|\| \["人声", "人聲", "主唱", "和声", "和聲", "ボーカル"\]\.contains\(where: label\.contains\)\)\s*\z/,
+    /\A\s*\|\| \["原唱", "原声", "原聲", "原曲"\]\.contains\(where: value\.contains\)\s*\z/,
+    /\A\s*"no vocal", "no vocals", "without vocals", "off vocal", "music only", "accompagnement", "伴奏", "カラオケ"\]\s*\z/,
+    /\A\s*\|\| \["伴奏", "无人声", "無人聲", "カラオケ"\]\.contains\(where: text\.contains\)\s*\z/,
+    /\A\s*\|\| \["封面", "缩略图", "縮圖", "章節圖片", "章节图片"\]\.contains\(where: text\.contains\)\s*\z/
+  ],
+  "PrimuseKit/Sources/PrimuseKit/Metadata/ISOAlbumMetadataPolicy.swift" => [
+    /\A\s*#"\(\?:香港\|台湾\|[\p{Han}|]+\)\(\?:首\|初\|再\|原\)\?版\|[\p{Han}|]+"#\)\s*\z/,
+    /\A\s*\.replacingOccurrences\((?:of: "臺", with: "台"|of: "灣", with: "湾"|of: "香港", with: "港"|of: "台湾", with: "台")\)\s*\z/
+  ],
+  "PrimuseKit/Sources/PrimuseKit/Metadata/ISOBaseMediaLyricsParser.swift" => [
+    /\A\s*"TIMEDLYRICS", "UNSYNCHRONIZEDLYRIC", "UNSYNCHRONISEDLYRIC", "KARAOKELYRICS", "歌詞", "歌词",\s*\z/,
+    /\A\s*"LYRICSTRANSLATED", "LYRICSTRANSLATIONS", "TLYRIC", "TLYRICS", "翻译", "翻譯", "译文", "譯文",\s*\z/,
+    /\A\s*"拼音", "罗马音", "羅馬音", "读音", "讀音", "注音",\s*\z/
+  ],
   # Noise markers that transcription tools write into subtitle files. They are
   # matched against file content, never shown as UI copy.
   "PrimuseKit/Sources/PrimuseKit/Metadata/SubtitleLyricsParser.swift" => [
     /"\[音乐\]", "\[音樂\]"/,
     /"\[掌声\]"/
   ],
-  # Genre spellings matched against file tags to tell spoken word from music.
-  # They are data, never shown as UI copy.
+  # Spoken-word genre tags and the seconds suffix accepted in offset input.
   "PrimuseKit/Sources/PrimuseKit/SpokenWord/SpokenWordContentPolicy.swift" => [
     /有声书|有声小说|有声读物|有声故事|广播剧|播客/,
     /评书|相声|快板|小品|曲艺|说书|单口|对口/,
     /脱口秀|讲座|演讲|朗读|朗诵|故事会|儿童故事/,
-    /朗読|落語/
+    /朗読|落語/,
+    /\A\s*if let last = characters\.last, last == "秒" \|\| last == "s" \|\| last == "S" \{\s*\z/
+  ],
+  # Provider response text used to classify failures and decide whether to retry.
+  "PrimuseKit/Sources/PrimuseKit/Streaming/CloudDriveStreamResolver.swift" => [
+    /\A\s*static let rateLimitWords = \["频繁", "上限", "too many", "rate limit", "frequent"\]\s*\z/,
+    /\A\s*static let missingItemWords = \["不存在", "已删除", "已被删除", "not exist", "not found"\]\s*\z/
+  ],
+  "PrimuseKit/Sources/PrimuseKit/Streaming/FnConnectGateway.swift" => [
+    /\A\s*\|\| text\.contains\("暂无权限访问该服务"\) \{\s*\z/
+  ],
+  "PrimuseKit/Sources/PrimuseKit/Streaming/Pan115FileUpload.swift" => [
+    /\A\s*return \["繁忙", "超时", "重试", "稍后", "busy", "timeout", "try again", "temporarily"\]\s*\z/
   ],
   "PrimuseKit/Sources/PrimuseKit/Metadata/ServerCatalogMetadataInspectionPolicy.swift" => [
     /未知|未知标题|未知標題|未知歌曲|无标题|無標題/

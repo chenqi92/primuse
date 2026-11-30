@@ -1121,3 +1121,11 @@
 "ext.widget.pinned.empty.title" = "Noch keine Favoriten";
 "ext.widget.pinned.empty.short" = "Markiere ein Album, einen Künstler oder eine Playlist in der Mediathek als Favorit";
 "ext.widget.pinned.demo.liked" = "Favoriten";
+
+"listeningShare.error.invalidPackage" = "Diese Freigabedatei ist ungültig oder enthält nicht unterstützte Inhalte.";
+"listeningShare.error.unsupportedVersion" = "Aktualisiere Primuse, um diese Freigabedatei zu öffnen.";
+"listeningShare.error.unsafeURL" = "Für diese Adresse ist eine Berechtigung erforderlich oder sie lässt sich nicht teilen. Verwende einen öffentlichen Link oder teile die Audiodateien.";
+"listeningShare.error.privateURL" = "Adressen im lokalen Netzwerk lassen sich nicht über öffentliche Links teilen. Verwende die Freigabe für Geräte in der Nähe.";
+"listeningShare.error.invalidSettings" = "Die enthaltenen Einstellungen sind ungültig oder lassen sich nicht teilen.";
+"listeningShare.error.tooLarge" = "Der geteilte Inhalt ist zu groß oder enthält Audio, das sich nicht exportieren lässt.";
+"listeningShare.error.incompleteFile" = "Die Datei ist unvollständig. Bitte teile sie erneut.";

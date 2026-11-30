@@ -739,16 +739,12 @@ struct TVNowPlayingView: View {
     /// MV 全屏时控件排藏起来以后承接遥控的透明层:一直挂着,焦点树不在淡出时重建;
     /// 控件排显示时禁用,藏起来时按确认键或方向键都把控件排叫回来。
     private var musicVideoWakeLayer: some View {
-        Button {
-            revealMusicVideoChrome()
-        } label: {
-            Color.clear
-                .contentShape(Rectangle())
-        }
+        Button { revealMusicVideoChrome() } label: { Color.clear.contentShape(Rectangle()) }
         .buttonStyle(TVBareButtonStyle())
         .focused($musicVideoWakeFocused)
         .focusEffectDisabled()
         .disabled(!musicVideoChromeHidden && !musicVideoChromeYieldsFocus)
+        .accessibilityLabel(Text("playback"))
         .accessibilityHidden(!musicVideoChromeHidden)
         .onMoveCommand { _ in revealMusicVideoChrome() }
         .ignoresSafeArea()
@@ -1354,15 +1350,14 @@ struct TVNowPlayingView: View {
             }
             let shuffleKey = ShuffleKeyState(shuffleEnabled: store.shuffleEnabled, queueCount: store.queueSongIDs.count)
             TVRoundBtn(icon: shuffleKey.symbolName, size: 56, active: shuffleKey.isActive,
-                       immersiveDark: immersiveDark,
+                       immersiveDark: immersiveDark, accessibilityLabel: PMString("shuffle"),
                        focusBinding: $focusedRowControl, focusID: TVPlayerRowControl.shuffle.rawValue,
                        onInteraction: rowInteraction(.shuffle)) { store.toggleShuffle() }
+                .accessibilityValue(Text(store.shuffleEnabled ? "a11y_value_on" : "a11y_value_off"))
             if store.canPlayMusicVideo {
                 TVRoundBtn(icon: store.isMusicVideoModeEnabled ? "play.rectangle.fill" : "play.rectangle",
-                           size: 56,
-                           active: store.isMusicVideoModeEnabled,
-                           immersiveDark: immersiveDark,
-                           accessibilityLabel: PMString("playback"),
+                           size: 56, active: store.isMusicVideoModeEnabled, immersiveDark: immersiveDark,
+                           accessibilityLabel: String(localized: "music_video_badge"),
                            focusBinding: $focusedRowControl, focusID: TVPlayerRowControl.musicVideo.rawValue,
                            onInteraction: rowInteraction(.musicVideo)) { store.toggleMusicVideoMode() }
             }
@@ -1397,10 +1392,12 @@ struct TVNowPlayingView: View {
             ) { store.transportForward() }
                 .disabled(!isSpokenWord && !availability.canGoNext)
             TVRoundBtn(icon: store.repeatMode == .one ? "repeat.1" : "repeat", size: 56,
-                       active: store.repeatMode != .off,
-                       immersiveDark: immersiveDark,
+                       active: store.repeatMode != .off, immersiveDark: immersiveDark,
                        focusBinding: $focusedRowControl, focusID: TVPlayerRowControl.repeatMode.rawValue,
                        onInteraction: rowInteraction(.repeatMode)) { store.cycleRepeatMode() }
+                .accessibilityValue(Text(LocalizedStringKey(
+                    store.repeatMode == .one ? "play_mode_repeat_one" : (store.repeatMode == .all ? "play_mode_repeat_all" : "repeat_behavior_off")
+                )))
             // 歌词翻译直接在播放页:开关、译成什么、交给谁翻,缺翻译包时就地下载。
             if likedSongID != nil {
                 let translationOn = LyricsTranslationSettingsStore.shared.isEnabled
@@ -2426,12 +2423,12 @@ struct TVRoundBtn: View {
 
     private static func defaultAccessibilityLabel(for icon: String) -> String {
         switch icon {
-        case "shuffle": return PMString("shuffle")
+        case "shuffle", "list.number", "1.circle": return PMString("shuffle")
         case "repeat", "repeat.1": return PMString("repeat")
         case "list.bullet": return PMString("queue_title")
         case "ellipsis": return PMString("more")
         case "sparkles.tv": return PMString("ext.tv.settings.immersive")
-        case "play.rectangle", "play.rectangle.fill": return PMString("playback")
+        case "play.rectangle", "play.rectangle.fill": return String(localized: "music_video_badge")
         default: return icon
         }
     }

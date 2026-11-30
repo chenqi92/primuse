@@ -3,6 +3,16 @@ import Testing
 @testable import PrimuseKit
 
 struct ListeningSharePreparationTests {
+    @Test(arguments: [
+        ListeningShareError.invalidPackage, .unsupportedVersion, .unsafeURL, .privateURL,
+        .invalidSettings, .tooLarge, .incompleteFile
+    ])
+    func shareErrorsResolveLocalizedDescriptions(_ error: ListeningShareError) {
+        let description = error.localizedDescription
+        #expect(!description.isEmpty)
+        #expect(!description.hasPrefix("listeningShare.error."))
+    }
+
     @Test func aBatchOf229StationsKeepsPublicParametersAndCleansOptionalMetadata() throws {
         var package = ListeningSharePackage(title: "Radio library")
         package.stations = (0..<229).map { index in
