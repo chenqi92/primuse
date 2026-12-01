@@ -3863,6 +3863,13 @@
 "Fruit fly hearing circuit in the Neural Resonance effect" = "Слуховая цепь мушки для эффекта «Нейронный резонанс»";
 "lyrics_translation_overall_footer" = "Показывать переведенный текст под каждой строкой с помощью системного или интеллектуального перевода.";
 "playback_menu" = "Воспроизведение";
+"ios_keyboard_navigation_menu" = "Навигация";
+"ios_keyboard_seek_forward" = "Перемотать вперёд на 10 с";
+"ios_keyboard_seek_backward" = "Перемотать назад на 10 с";
+"ios_keyboard_toggle_like" = "Нравится / убрать отметку";
+"ios_keyboard_toggle_now_playing" = "Показать / скрыть «Сейчас играет»";
+"ios_keyboard_toggle_queue" = "Показать / скрыть очередь";
+"ios_keyboard_navigate_back" = "Назад";
 "Last 30 Days" = "Последние 30 дней";
 "songs_export_failed" = "Ошибка экспорта";
 "Copied" = "Скопировано";

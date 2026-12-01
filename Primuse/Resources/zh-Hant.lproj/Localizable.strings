@@ -1816,6 +1816,13 @@
 "source_diag_advice_invalid_response" = "音樂源回傳了無法解析的回應。";
 "settings_menu_item" = "設定…";
 "playback_menu" = "播放";
+"ios_keyboard_navigation_menu" = "導覽";
+"ios_keyboard_seek_forward" = "快轉 10 秒";
+"ios_keyboard_seek_backward" = "倒退 10 秒";
+"ios_keyboard_toggle_like" = "喜歡 / 取消喜歡目前歌曲";
+"ios_keyboard_toggle_now_playing" = "展開 / 收合正在播放";
+"ios_keyboard_toggle_queue" = "顯示 / 隱藏播放佇列";
+"ios_keyboard_navigate_back" = "返回";
 "play_pause" = "播放/暫停";
 "next_song" = "下一首";
 "previous_song" = "上一首";

@@ -2684,6 +2684,13 @@
 "playback_history_note" = "يحسب عدد مرات التشغيل التي وصل تقدم تشغيلها إلى %1$d ثانية، من أحدث %2$d السجلات المحتفظ بها.";
 "playback_info" = "التشغيل";
 "playback_menu" = "التشغيل";
+"ios_keyboard_navigation_menu" = "التنقل";
+"ios_keyboard_seek_forward" = "تقديم 10 ثوانٍ";
+"ios_keyboard_seek_backward" = "إرجاع 10 ثوانٍ";
+"ios_keyboard_toggle_like" = "إعجاب / إلغاء الإعجاب بالأغنية الحالية";
+"ios_keyboard_toggle_now_playing" = "إظهار / إخفاء قيد التشغيل";
+"ios_keyboard_toggle_queue" = "إظهار / إخفاء قائمة الانتظار";
+"ios_keyboard_navigate_back" = "رجوع";
 "playback_rate" = "سرعة التشغيل";
 "playback_rate_desc" = "0.5×-2.0×. يتم الحفاظ على طبقة الصوت - وهي مفيدة للبودكاست أو الاستماع الدقيق.";
 "playback_rate_normal" = "عادي";

@@ -1883,6 +1883,13 @@
 // MARK: - macOS Playback menu
 "settings_menu_item" = "Settings…";
 "playback_menu" = "Playback";
+"ios_keyboard_navigation_menu" = "Navigation";
+"ios_keyboard_seek_forward" = "Seek Forward 10s";
+"ios_keyboard_seek_backward" = "Seek Backward 10s";
+"ios_keyboard_toggle_like" = "Like / Unlike Current Song";
+"ios_keyboard_toggle_now_playing" = "Show / Hide Now Playing";
+"ios_keyboard_toggle_queue" = "Show / Hide Queue";
+"ios_keyboard_navigate_back" = "Back";
 "play_pause" = "Play / Pause";
 "next_song" = "Next";
 "previous_song" = "Previous";

@@ -3863,6 +3863,13 @@
 "Fruit fly hearing circuit in the Neural Resonance effect" = "Sinirsel Rezonans efektindeki meyve sineği işitme devresi";
 "lyrics_translation_overall_footer" = "Sistem veya akıllı çeviriyi kullanarak çevrilmiş metni her satırın altında gösterin.";
 "playback_menu" = "Oynatma";
+"ios_keyboard_navigation_menu" = "Gezinme";
+"ios_keyboard_seek_forward" = "10 sn İleri Sar";
+"ios_keyboard_seek_backward" = "10 sn Geri Sar";
+"ios_keyboard_toggle_like" = "Çalan Parçayı Beğen / Kaldır";
+"ios_keyboard_toggle_now_playing" = "Şimdi Çalınanı Göster / Gizle";
+"ios_keyboard_toggle_queue" = "Sırayı Göster / Gizle";
+"ios_keyboard_navigate_back" = "Geri";
 "Last 30 Days" = "Son 30 Gün";
 "songs_export_failed" = "Dışa Aktarma Başarısız";
 "Copied" = "Kopyalandı";

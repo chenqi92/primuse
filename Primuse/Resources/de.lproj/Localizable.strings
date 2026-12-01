@@ -1869,6 +1869,13 @@
 "source_diag_advice_invalid_response" = "Die Quelle hat eine nicht lesbare Antwort zurückgegeben.";
 "settings_menu_item" = "Einstellungen …";
 "playback_menu" = "Wiedergabe";
+"ios_keyboard_navigation_menu" = "Navigation";
+"ios_keyboard_seek_forward" = "10 Sek. vorwärts";
+"ios_keyboard_seek_backward" = "10 Sek. zurück";
+"ios_keyboard_toggle_like" = "Aktuellen Titel favorisieren / entfernen";
+"ios_keyboard_toggle_now_playing" = "Aktuelle Wiedergabe ein-/ausblenden";
+"ios_keyboard_toggle_queue" = "Warteschlange ein-/ausblenden";
+"ios_keyboard_navigate_back" = "Zurück";
 "play_pause" = "Wiedergabe / Pause";
 "next_song" = "Weiter";
 "previous_song" = "Zurück";

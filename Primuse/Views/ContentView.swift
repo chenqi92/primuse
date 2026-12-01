@@ -1350,7 +1350,7 @@ struct ContentView: View {
     init(homeModel: @autoclosure @escaping () -> HomeView.Model = HomeView.Model()) {
         _homeModel = StateObject(wrappedValue: homeModel())
     }
-    @Environment(AudioPlayerService.self) private var player
+    @Environment(AudioPlayerService.self) var player
     @Environment(MusicLibrary.self) private var library
     @Environment(SourcesStore.self) private var sourcesStore
     @Environment(AppleMusicService.self) private var appleMusic
@@ -1382,7 +1382,7 @@ struct ContentView: View {
     @AppStorage("primuse.navigation.selectedTab.v1") private var selectedTab = 0
     @AppStorage(AppTabConfiguration.storageKey) private var hiddenTabsMask = 0
     @AppStorage(AppTabConfiguration.joinsSearchTabStorageKey) private var joinsSearchTab = false
-    @State private var supplementaryTab: AppNavigationTab?
+    @State var supplementaryTab: AppNavigationTab?
     @State private var pendingSupplementaryTab: AppNavigationTab?
     @AppStorage(PlayerAppearancePreferences.pinsMiniPlayerKey)
     private var pinsMiniPlayer = PlayerAppearancePreferences.pinsMiniPlayerByDefault
@@ -1390,7 +1390,7 @@ struct ContentView: View {
     /// 保持联动 (sidebar 改 → selectedTab 也改; selectedTab 改 → sidebar
     /// 跟到对应顶级项, 但子项不自动猜测)。
     @AppStorage("primuse.navigation.sidebarItem.v1")
-    private var sidebarSelection: SidebarItem = .home
+    var sidebarSelection: SidebarItem = .home
     /// iPad sidebar 的资料库子面板自成一层导航栈,zoom 转场的命名空间也要
     /// 跟着这一层走。
     @Namespace private var librarySubpaneZoomNamespace
@@ -1399,18 +1399,19 @@ struct ContentView: View {
     @State private var searchScope: LibrarySearchScope?
     @State private var searchContext: LibrarySearchScope?
     /// 用户刚点了搜索入口, 搜索页据此直接弹出键盘。
-    @State private var searchFieldActivationRequested = false
+    @State var searchFieldActivationRequested = false
     /// 极简导航没有系统导航栏, 「调整搜索结果」的入口在自绘顶栏里, 由搜索页负责弹出。
     @State private var searchLayoutEditorRequested = false
     @State private var settingsSearch = SettingsSearchState()
-    @State private var showNowPlaying = false
+    @State var showNowPlaying = false
+    @State var showsKeyboardQueue = false
     /// 迷你条长按菜单「自定义…」打开的睡眠定时面板(播放页收着时从这一层弹)。
     @State private var showSleepTimerSheet = false
     @State private var nowPlayingPresentationID = UUID()
     @State private var batchSelectionActive = false
     @State private var carPlayEditorActive = false
     @State private var libraryDeepLink: LibraryDeepLink?
-    @State private var minimalLibrarySection: LibrarySection?
+    @State var minimalLibrarySection: LibrarySection?
     @State private var minimalDetailLedger =
         MinimalNavigationDetailLedger<MinimalNavigationDetailScope>()
     /// 账本的改动先排在这里，下一拍按到达顺序合成一次写回（见 `changeMinimalDetailLedger`）。
@@ -1474,7 +1475,7 @@ struct ContentView: View {
         )
     }
 
-    private var navigationMode: AppNavigationMode {
+    var navigationMode: AppNavigationMode {
         AppNavigationMode.resolve(navigationModeRawValue)
     }
 
@@ -2260,6 +2261,18 @@ struct ContentView: View {
         .sheet(item: $supplementaryTab) { tab in
             supplementaryTabSheet(tab)
         }
+        .sheet(isPresented: $showsKeyboardQueue) {
+            QueueView(player: player)
+                .queueSheetPresentation()
+        }
+        .modifier(IOSKeyboardCommandReceiver(
+            onFocusSearch: handleIOSKeyboardFocusSearch,
+            onOpenSettings: handleIOSKeyboardOpenSettings,
+            onSelectTab: handleIOSKeyboardSelectTab,
+            onToggleNowPlaying: handleIOSKeyboardToggleNowPlaying,
+            onToggleQueue: handleIOSKeyboardToggleQueue,
+            onNavigateBack: handleIOSKeyboardNavigateBack
+        ))
         .task(id: navigationScenePhase == .active ? pendingSupplementaryTab : nil) {
             await presentPendingSupplementaryTab()
         }
@@ -2566,7 +2579,7 @@ struct ContentView: View {
         )
     }
 
-    private func selectTab(_ tab: Int) {
+    func selectTab(_ tab: Int) {
         let tab = AppTabSelectionPolicy.resolve(tab)
         if tab == 2, selectedTab != 2 {
             // Capture before switching tabs triggers the detail's onDisappear.
@@ -2615,7 +2628,7 @@ struct ContentView: View {
         }
     }
 
-    private func selectMinimalPage(_ page: MinimalNavigationPage) {
+    func selectMinimalPage(_ page: MinimalNavigationPage) {
         showNowPlaying = false
         if navigationMode == .minimal {
             let current = currentMinimalPage
@@ -2681,7 +2694,7 @@ struct ContentView: View {
     /// out, leaving its binding true even though the view is transparent. A
     /// fresh identity remounts the overlay instead of turning `true` into a
     /// no-op, so the mini player remains a reliable recovery entry point.
-    private func presentNowPlaying() {
+    func presentNowPlaying() {
         #if DEBUG
         PlayerUIUpdateDiagnostics.begin("expand")
         #endif
