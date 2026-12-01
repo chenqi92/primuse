@@ -532,7 +532,7 @@ extension AppServices {
             )
         case .noScraperSource:
             return String(localized: "intent_scrape_no_source")
-        case .awaitingConfirmation:
+        case .awaitingConfirmation, .readFailed:
             return String(localized: "intent_scrape_deferred")
         }
     }

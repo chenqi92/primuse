@@ -399,9 +399,10 @@ extension ListeningIntentService {
             var counted: [String: Int] = [:]
             for pinned in onCatalog {
                 guard let library, !Task.isCancelled else { return }
-                counted[pinned.intentID] = await SmartPlaylistEngine.matchedSongIDs(
+                // 算不出来(曲库读不了)时留着上次的数,不当成 0 首。
+                if let ids = await SmartPlaylistEngine.matchedSongIDsReportingFailure(
                     pinned.smart, in: library, history: .shared
-                ).count
+                ) { counted[pinned.intentID] = ids.count }
             }
             // 钉选又变了(另起了一轮)时这一轮作废。
             guard let self, !Task.isCancelled, self.smartPlaylistCountsKey == key else { return }

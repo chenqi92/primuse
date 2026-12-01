@@ -384,6 +384,8 @@ extension AudioPlayerService {
         let isWindowed = isMedleySlice || currentSong?.appliedPlaybackRange != nil
         let silenceProfile = isWindowed ? nil : songID.flatMap { silenceProfiles[$0] }
         let analyzedDuration = silenceProfile?.playableDuration
+        // The plan counts from the first audible sample; the clock reads song time.
+        let planOrigin = silenceProfile?.leadingTrimmedDuration ?? 0
         let nominalDuration = duration > 0 ? duration : (analyzedDuration ?? 0)
         let smartMixAnalysis = settings.crossfadeMode == .smart && !isWindowed
             ? songID.flatMap { smartMixAnalyses[$0] }
@@ -404,9 +406,8 @@ extension AudioPlayerService {
             analyzedPlayableDuration: analyzedDuration,
             requestedOverlap: requestedOverlap,
             analysis: smartMixAnalysis,
-            analysisTimelineOffset: sourceTimelineOffset
-                + (silenceProfile?.leadingTrimmedDuration ?? 0)
-        ), currentTime >= transitionPlan.triggerTime - preparationLead else { return }
+            analysisTimelineOffset: sourceTimelineOffset + planOrigin
+        ), currentTime >= transitionPlan.triggerTime + planOrigin - preparationLead else { return }
         // "Stop after this song" owns the upcoming boundary. Let the normal
         // end callback stop playback instead of committing the next queue item.
         if let lockedID = sleepStopAfterSongID, currentSong?.id == lockedID {
@@ -435,10 +436,10 @@ extension AudioPlayerService {
 
         let attemptID = UUID()
         let sourceQueueGeneration = queueGeneration
-        let fadeStartTime = max(currentTime, transitionPlan.triggerTime)
+        let fadeStartTime = max(currentTime, transitionPlan.triggerTime + planOrigin)
         let effectiveDuration = SmartTransitionPolicy.effectiveOverlap(
             requestedOverlap: transitionPlan.overlapDuration,
-            currentTime: fadeStartTime,
+            currentTime: fadeStartTime - planOrigin,
             playableEndpoint: transitionPlan.playableEndpoint
         )
         guard effectiveDuration > 0 else { return }
@@ -701,8 +702,8 @@ extension AudioPlayerService {
             lastCommittedCrossfadeAttemptID = attemptID
             let nextPlayID = UUID()
             let activatedSong = songRefreshingLatestDuration(nextSong)
-            // The incoming clock starts at its playback range start, if any.
-            audioEngine.crossfadeTimelineOrigin = activatedSong.appliedPlaybackRange?.start ?? 0
+            // The incoming clock starts where its audio starts in song time.
+            audioEngine.crossfadeTimelineOrigin = transitionTimelineStart(for: activatedSong)
             committedCrossfade = CommittedCrossfade(
                 attemptID: attemptID,
                 playID: nextPlayID,
@@ -729,7 +730,7 @@ extension AudioPlayerService {
             }
             currentSong = activatedSong
             schedulePlaybackFLACArtworkIfNeeded()
-            currentTime = activatedSong.appliedPlaybackRange?.start ?? 0
+            currentTime = transitionTimelineStart(for: activatedSong)
             duration = activatedSong.duration.sanitizedDuration
             // A range's end is not the song's length; the queue keeps the whole song.
             if activatedSong.appliedPlaybackRange == nil {

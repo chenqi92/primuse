@@ -235,4 +235,40 @@ extension AudioPlayerService {
             return nil
         }
     }
+
+    /// 恢复会话时按 id 取能放的歌。`catalogCouldNotAnswer`:曲库有目录却读不了(没跟上、读失败),这次拿不到的歌
+    /// 不能当成「歌没了」;没有目录的曲库以内存模型为准,照旧。
+    static func restoreLookupSongs(
+        ids: Set<String>,
+        library: MusicLibrary,
+        startupSourceIDs: Set<String>?
+    ) async -> (songs: [Song], catalogCouldNotAnswer: Bool) {
+        if let startupSourceIDs, let saved = await library.prepareStartupSongs(
+            ids: Array(ids), sourceIDs: startupSourceIDs
+        ) {
+            return (saved.filter(\.isPlayable), false)
+        }
+        await library.whenUsable()
+        if let catalogRows = await catalogPlayableSongs(ids: ids, library: library, visibility: .visible) {
+            return (Array(catalogRows.values), false)
+        }
+        return await MainActor.run {
+            (ids.compactMap { library.unobservedVisibleSong(id: $0) }.filter(\.isPlayable), library.catalogHost != nil)
+        }
+    }
+
+    static let unattemptedSessionRestoreRetryDelays: [Duration] = [.seconds(3), .seconds(10), .seconds(30), .seconds(60)]
+
+    /// 没能试的会话恢复(曲库答不上来)在同一次启动里隔一阵再试几次;目录一能读就接上。只由第一次没能试的那一轮排,
+    /// 重试自己再没能试时不再另起一条。到时已经有人在放别的、或者恢复已经看过会话,就停。
+    func scheduleUnattemptedSessionRestoreRetry(startupSourceIDs: Set<String>?, radioStations: [RadioStation]?) {
+        guard playbackSessionRestoreLifecycle.unattemptedRetries == 0 else { return }
+        Task { @MainActor [weak self] in
+            for delay in Self.unattemptedSessionRestoreRetryDelays {
+                try? await Task.sleep(for: delay)
+                guard let self, self.playbackSessionRestoreLifecycle.restoreCouldNotBeAttempted else { return }
+                await self.restorePlaybackSessionIfAvailable(startupSourceIDs: startupSourceIDs, radioStations: radioStations)
+            }
+        }
+    }
 }

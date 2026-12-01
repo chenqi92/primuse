@@ -65,19 +65,32 @@ enum SmartPlaylistEngine {
         in library: MusicLibrary,
         history: PlayHistoryStore
     ) -> [Song] {
+        // 算不出来(目录读不了)不是「没有匹配的歌」:不记进缓存,有上一份算好的就继续给它,下次再算。
+        matchReportingFailure(smart, in: library, history: history) ?? lastGoodMatch(smart, in: library)
+    }
+
+    /// 上一份算好的结果(算不出来时代替);一次都没算好过时为空。
+    private static func lastGoodMatch(_ smart: SmartPlaylist, in library: MusicLibrary) -> [Song] {
+        library.smartPlaylistMatchCache[smart.id].map { finalized($0.songs, smart: smart) } ?? []
+    }
+
+    /// 同 `match`,但算不出来(目录读不了)时给 nil 而不是空数组:要把「读失败」和「没有匹配的歌」分开的页面用它。
+    /// 算不出来时不动缓存。
+    static func matchReportingFailure(
+        _ smart: SmartPlaylist,
+        in library: MusicLibrary,
+        history: PlayHistoryStore
+    ) -> [Song]? {
         if let host = library.catalogHost, host.pendingWrites.pendingCount > 0 {
             host.flushAuthoritativeWritesSync()
         }
         guard let inputs = inputs(for: smart, in: library, history: history) else {
-            return computeMatch(smart, in: library, history: history) ?? []
+            return computeMatch(smart, in: library, history: history)
         }
         if let entry = library.smartPlaylistMatchCache[smart.id], entry.inputs == inputs {
             return finalized(entry.songs, smart: smart)
         }
-        // 算不出来(目录读不了)不是「没有匹配的歌」:不记进缓存,有上一份算好的就继续给它,下次再算。
-        guard let songs = computeMatch(smart, in: library, history: history) else {
-            return library.smartPlaylistMatchCache[smart.id].map { finalized($0.songs, smart: smart) } ?? []
-        }
+        guard let songs = computeMatch(smart, in: library, history: history) else { return nil }
         if library.smartPlaylistMatchCache.count >= 64 {
             library.smartPlaylistMatchCache.removeAll(keepingCapacity: true)
         }
@@ -299,10 +312,21 @@ enum SmartPlaylistEngine {
         in library: MusicLibrary,
         history: PlayHistoryStore
     ) async -> [String] {
+        await matchedSongIDsReportingFailure(smart, in: library, history: history)
+            ?? lastGoodMatch(smart, in: library).map(\.id)
+    }
+
+    /// 同 `matchedSongIDs`,但算不出来时给 nil 而不是空数组:详情页等要把「读失败」和「没有匹配的歌」分开的地方用它
+    /// (给重试、给提示)。只要一份尽力而为的列表的调用方继续用 `matchedSongIDs`。
+    static func matchedSongIDsReportingFailure(
+        _ smart: SmartPlaylist,
+        in library: MusicLibrary,
+        history: PlayHistoryStore
+    ) async -> [String]? {
         guard smart.effectiveKind != .ai,
               let memoryInputs = inputs(for: smart, in: library, history: history),
               let host = library.catalogHost, host.revisions.isReadable else {
-            return match(smart, in: library, history: history).map(\.id)
+            return matchReportingFailure(smart, in: library, history: history)?.map(\.id)
         }
         let key = CatalogMatchKey(inputs: memoryInputs, revisions: host.revisions)
         if let entry = library.smartPlaylistCatalogMatchCache[smart.id], entry.key == key, let ids = entry.ids {
@@ -313,12 +337,15 @@ enum SmartPlaylistEngine {
         let excludedSourceID = memoryInputs.includesAppleMusicLibrary ? nil : AppleMusicLibraryIdentity.sourceID
         let result: CatalogMatchResult
         do {
+            #if DEBUG
+            if catalogEvaluationFailsForTesting { throw CocoaError(.fileReadUnknown) }
+            #endif
             result = try await host.reader.read { catalog in
                 try catalogMatch(plan: plan, excludedSourceID: excludedSourceID, catalog: catalog)
             }
         } catch {
             plog("🎯 SmartPlaylist '\(smart.name)' catalog match failed (\(error)); using the in-memory library")
-            return match(smart, in: library, history: history).map(\.id)
+            return matchReportingFailure(smart, in: library, history: history)?.map(\.id)
         }
         storeCatalogMatch(result, key: key, for: smart.id, in: library)
         return finalized(ids: result.ids, smart: smart)
@@ -355,6 +382,15 @@ enum SmartPlaylistEngine {
         history: PlayHistoryStore
     ) async -> [Song] {
         await matchedSongIDs(smart, in: library, history: history).compactMap { library.visibleSong(id: $0) }
+    }
+
+    /// 同 `matchedSongs`,算不出来时给 nil(详情页据此给重试,而不是「没有歌」)。
+    static func matchedSongsReportingFailure(
+        _ smart: SmartPlaylist,
+        in library: MusicLibrary,
+        history: PlayHistoryStore
+    ) async -> [Song]? {
+        await matchedSongIDsReportingFailure(smart, in: library, history: history)?.compactMap { library.visibleSong(id: $0) }
     }
 
     /// 这张智能歌单此刻会不会在曲库目录上匹配(规则歌单、目录可读)。

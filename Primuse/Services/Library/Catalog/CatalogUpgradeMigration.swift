@@ -124,6 +124,10 @@ struct LibraryCatalogMirrorEnvironment: Sendable {
     var synchronousGroupingRebuildMaximumSongs = LibraryScale.maxMaterializedRows
     var log: @Sendable (String) -> Void = { _ in }
     var importBatchHook: (@Sendable (LibraryCatalogImportProgress) -> Bool)?
+    /// 一时的写入错误重试前的等待,每个元素一次重试;用完还失败才停下。
+    var writeRetryBackoff: [Duration] = [.milliseconds(200), .seconds(1), .seconds(5)]
+    /// 测试用:在把排队的直接写入落进目录之前调用,抛错就当这一批写入失败。
+    var authoritativeWriteHook: (@Sendable () throws -> Void)?
 }
 
 /// 线程安全的布尔开关。
@@ -390,6 +394,8 @@ extension LibraryCatalogMirror {
             lock.withLock { state.songCount = songCount }
             let allowHeavyRebuild = !syncFlushInvocation || songCount <= environment.synchronousGroupingRebuildMaximumSongs
 
+            // 取出来的直接写入:一时的写入错误要原样放回队首重试,不能随这一圈丢掉。
+            var takenOperations: [DirectOperation] = []
             do {
                 if let configStep = nextAuthoritativeConfigurationStep(allowHeavyRebuild: allowHeavyRebuild) {
                     do {
@@ -415,12 +421,16 @@ extension LibraryCatalogMirror {
                     if !taken.isEmpty { state.applyingDirectOperations = true }
                     return taken
                 }
+                takenOperations = ops
                 if !ops.isEmpty {
                     defer { lock.withLock { state.applyingDirectOperations = false } }
+                    try environment.authoritativeWriteHook?()
                     try applyDirectOperations(ops, catalog: catalog, pendingWrites: pendingWrites)
+                    takenOperations = []
                     let updatedCount = (try? catalog.songCount(.everything)) ?? songCount
                     lock.withLock { state.songCount = updatedCount }
                 }
+                lock.withLock { state.transientWriteFailures = 0 }
 
                 var needsDeferredMaintenanceRetry = false
                 if !skipIdleMaintenance, !isFlushingSync.isSet,
@@ -451,6 +461,12 @@ extension LibraryCatalogMirror {
             } catch LibraryCatalogError.cancelled {
                 // 让路、被新配置取代或同步冲洗让出队列时留在下次循环。
             } catch {
+                // 一时的错误(忙等超时、磁盘一时写满、读写一时出错):目录文件没坏,排队的写入放回队首,退避后重试;
+                // 同步冲洗(调用方可能是主线程)不在这里睡,留着队列直接返回。试到次数用完才和持久的错误一样停下。
+                if LibraryCatalogWriteFailure.isTransient(error),
+                   deferTransientWriteFailure(error, restoring: takenOperations, pendingWrites: pendingWrites) {
+                    return
+                }
                 environment.log("⛔ catalog authoritative write failed: \(error.localizedDescription)")
                 lock.withLock { state.statistics.failures += 1 }
                 poison()
@@ -509,6 +525,50 @@ extension LibraryCatalogMirror {
                 waiters.forEach { $0.resume() }
                 return
             }
+        }
+    }
+
+    /// 一时的写入错误:把取出的写入按原顺序放回队首并安排一次退避后的重试。返回 false 表示试到次数用完,调用方照持久错误处理。
+    /// 重试期间 `directDrainScheduled` 一直占着,别的路不会再起一圈空转;读继续可用,覆盖层也继续回答排队中的行。
+    func deferTransientWriteFailure(
+        _ error: Error, restoring taken: [DirectOperation], pendingWrites: LibraryPendingSongWrites?
+    ) -> Bool {
+        let backoff = environment.writeRetryBackoff
+        enum Outcome { case exhausted(Int), retry(Duration?), stopped }
+        let outcome = lock.withLock { () -> Outcome in
+            guard !state.stopped, !state.poisoned else { return .stopped }
+            // 已有一次重试在等的时候,同步冲洗又失败一次不另算:它只是提前试了一回,等着的那次还会再试。
+            if state.writeRetryPending {
+                state.directOperations = taken + state.directOperations
+                state.idle = false
+                return .retry(nil)
+            }
+            state.transientWriteFailures += 1
+            let attempt = state.transientWriteFailures
+            guard attempt <= backoff.count else { return .exhausted(attempt) }
+            state.directOperations = taken + state.directOperations
+            state.idle = false
+            state.writeRetryPending = true
+            state.directDrainScheduled = true
+            return .retry(backoff[attempt - 1])
+        }
+        switch outcome {
+        case .stopped:
+            return false
+        case .exhausted(let attempts):
+            environment.log("⛔ catalog write still failing after \(attempts - 1) retries: \(error.localizedDescription)")
+            return false
+        case .retry(let delay):
+            environment.log("📚 catalog write failed transiently, will retry: \(error.localizedDescription)")
+            guard let delay else { return true }
+            let seconds = Double(delay.components.seconds) + Double(delay.components.attoseconds) / 1e18
+            workQueue.asyncAfter(deadline: .now() + seconds) { [self] in
+                lock.withLock { state.writeRetryPending = false }
+                drainAuthoritativeWorkOnWorkQueue(
+                    pendingWrites: pendingWrites, skipIdleMaintenance: false, fromScheduledAsyncDrain: true
+                )
+            }
+            return true
         }
     }
 

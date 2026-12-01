@@ -200,8 +200,8 @@ extension AudioPlayerService {
             completedTransition.boundary
         )
         let activatedSong = adoptSuccessorAsCurrentSong(prepared)
-        // The successor's clock starts at its playback range start, if any.
-        audioEngine.timelineOrigin = activatedSong.appliedPlaybackRange?.start ?? 0
+        // The successor's clock starts where its audio starts in song time.
+        audioEngine.timelineOrigin = transitionTimelineStart(for: activatedSong)
 
         guard boundaryWasCommitted else {
             plog("⚠️ gapless boundary token was stale; rebuilding the activated track")
@@ -319,7 +319,7 @@ extension AudioPlayerService {
         hasPreparedLocalPlayback = true
         // The preparation loop carries on decoding behind the held audio.
         handoff.activate()
-        audioEngine.timelineOrigin = activatedSong.appliedPlaybackRange?.start ?? 0
+        audioEngine.timelineOrigin = transitionTimelineStart(for: activatedSong)
         isPlaying = audioEngine.play()
         plog("🎧 Sample-rate handoff to \(handoff.format.sampleRate) Hz for '\(activatedSong.title)' took \(startedAt.duration(to: .now))")
 
@@ -383,7 +383,7 @@ extension AudioPlayerService {
         if activatedSong.appliedPlaybackRange == nil {
             applyResolvedDuration(duration, toSongID: activatedSong.id)
         }
-        currentTime = activatedSong.appliedPlaybackRange?.start ?? 0
+        currentTime = transitionTimelineStart(for: activatedSong)
         isLoading = false
         isPlaying = true
         isAtTrackEnd = false

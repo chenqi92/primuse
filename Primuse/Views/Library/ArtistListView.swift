@@ -123,15 +123,20 @@ struct ArtistListView: View {
 
     // MARK: Catalog path (P3)
 
-    @State private var catalogArtists = ArtistCatalogList()
+    @State private var catalogArtists = ArtistCatalogList(retryDelays: AlbumGridCatalogKey.retryDelays)
 
-    /// 走不走目录见 `ArtistCatalogKey.current`(带页内搜索);读失败的那组条件改走内存。
-    private var iosCatalogKey: ArtistCatalogKey? {
-        guard let key = ArtistCatalogKey.current(
+    /// 走不走目录见 `ArtistCatalogKey.current`(带页内搜索)。读失败不影响它:读取任务按这个键走,
+    /// 失败的那组条件由 `catalogArtists` 自己按间隔重读、用完了给重试(同专辑页)。
+    private var iosDesiredCatalogKey: ArtistCatalogKey? {
+        ArtistCatalogKey.current(
             pagesLibrary: browsesLibrary, mode: browseMode, likedOnly: showsLikedOnly, search: searchText,
             hidesSingles: hidesSingleOnlyAlbumArtists, requiresEmptySearch: false, library: library
-        ) else { return nil }
-        return catalogArtists.failedKey == key ? nil : key
+        )
+    }
+
+    /// 读失败的那组条件不当目录键用(页面转圈等自动重读,重读用完了给重试)。
+    private var iosCatalogKey: ArtistCatalogKey? {
+        ArtistCatalogKey.unfailed(iosDesiredCatalogKey, failed: catalogArtists.failedKey)
     }
 
     /// 正在显示的目录列表;条件刚变时先留着上一份。
@@ -140,7 +145,7 @@ struct ArtistListView: View {
     }
 
     private func updateIOSCatalogArtists() {
-        guard let key = iosCatalogKey, let host = library.catalogHost else {
+        guard let key = iosDesiredCatalogKey, let host = library.catalogHost else {
             catalogArtists.reset()
             return
         }
@@ -283,7 +288,7 @@ struct ArtistListView: View {
                     selectedArtistID = artist.id
                     selectedCatalogArtist = artist
                 }
-                .task(id: macCatalogKey) { updateCatalogArtistList() }
+                .task(id: macDesiredCatalogKey) { updateCatalogArtistList() }
                 .libraryInsightBatchFill(kind: .artist, request: $requestsIntroFill) {
                     library.catalogArtists().map(LibraryInsightBatchItem.artist)
                 }
@@ -296,7 +301,7 @@ struct ArtistListView: View {
                     guard let orderRequest else { return }
                     await prepareOrder(orderRequest)
                 }
-                .task(id: iosCatalogKey) { updateIOSCatalogArtists() }
+                .task(id: iosDesiredCatalogKey) { updateIOSCatalogArtists() }
             #endif
         }
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -399,7 +404,9 @@ struct ArtistListView: View {
                 }
             }
             .overlay {
-                if isPreparingOrder {
+                if catalogArtists.hasGivenUp {
+                    LibraryReadFailedView { catalogArtists.retry() }
+                } else if isPreparingOrder {
                     ProgressView()
                 } else if showsEmptyBrowseList {
                     emptyBrowseList
@@ -626,17 +633,21 @@ struct ArtistListView: View {
     /// 当前选中的艺术家 (nil → 取过滤后列表第一个), 驱动右侧详情。
     @State private var selectedArtistID: String?
     /// 左栏从曲库目录按页取(P2a;走不走、走哪一份见 `ArtistCatalogKey.current`,U4b)。
-    @State private var macCatalogArtists = ArtistCatalogList()
+    @State private var macCatalogArtists = ArtistCatalogList(retryDelays: AlbumGridCatalogKey.retryDelays)
     /// 目录列表里点选(或从别处打开)的那位。目录列表只物化可见区附近,选中的那位单独留着。
     @State private var selectedCatalogArtist: Artist?
 
-    /// 目录的艺人顺序与 `visibleArtists` / `visibleAlbumArtists` 一致,计数按可见歌曲算。读失败的那组条件走内存模型。
-    private var macCatalogKey: ArtistCatalogKey? {
-        guard let key = ArtistCatalogKey.current(
+    /// 目录的艺人顺序与 `visibleArtists` / `visibleAlbumArtists` 一致,计数按可见歌曲算。读取任务按这个键走,失败由列表自己重读。
+    private var macDesiredCatalogKey: ArtistCatalogKey? {
+        ArtistCatalogKey.current(
             pagesLibrary: suppliedArtists == nil, mode: browseMode, likedOnly: showsLikedOnly, search: searchText,
             hidesSingles: hidesSingleOnlyAlbumArtists, requiresEmptySearch: true, library: library
-        ) else { return nil }
-        return macCatalogArtists.failedKey == key ? nil : key
+        )
+    }
+
+    /// 读失败的那组条件走内存模型,重读用完了给重试(`macCatalogArtists.hasGivenUp`)。
+    private var macCatalogKey: ArtistCatalogKey? {
+        ArtistCatalogKey.unfailed(macDesiredCatalogKey, failed: macCatalogArtists.failedKey)
     }
 
     private var catalogArtistList: LibraryListModel<LibraryArtistBrowseQuery>? {
@@ -650,7 +661,7 @@ struct ArtistListView: View {
     }
 
     private func updateCatalogArtistList() {
-        guard let key = macCatalogKey, let host = library.catalogHost else { return macCatalogArtists.reset() }
+        guard let key = macDesiredCatalogKey, let host = library.catalogHost else { return macCatalogArtists.reset() }
         macCatalogArtists.update(key, host: host, query: key.query(readingOrder: false))
     }
 
@@ -691,7 +702,9 @@ struct ArtistListView: View {
                     .frame(width: 0.5)
 
                 Group {
-                    if let artist = selectedArtist {
+                    if macCatalogArtists.hasGivenUp {
+                        LibraryReadFailedView { macCatalogArtists.retry() }
+                    } else if let artist = selectedArtist {
                         // 只在重建后淡入: 详情页一次 body 要过滤整库专辑,
                         // 不能把它拉进交叉淡入的事务里。
                         ArtistDetailView(artist: artist)
