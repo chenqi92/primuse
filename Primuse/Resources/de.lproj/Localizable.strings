@@ -3411,6 +3411,18 @@
 "keyboard_shortcuts_clear" = "Kurzbefehl löschen";
 "keyboard_shortcuts_recording_short" = "Aufnahme…";
 "keyboard_shortcuts_not_set" = "Nicht festgelegt";
+"global_hotkeys_section_title" = "Globale Kurzbefehle";
+"global_hotkeys_section_hint" = "Steuere Wiedergabe und Desktop-Liedtexte auch im Hintergrund. Nutzt native macOS-Hotkeys ohne Bedienungshilfen-Berechtigung.";
+"global_hotkeys_enable_title" = "Globale Kurzbefehle aktivieren";
+"global_hotkeys_enable_subtitle" = "Auf die Kurzbefehle unten aus jeder App reagieren";
+"global_hotkeys_restore_defaults" = "Globale Standards wiederherstellen";
+"global_hotkeys_recorder_idle" = "Bereit für globalen Kurzbefehl";
+"global_hotkeys_recorder_idle_hint" = "Wähle unten einen globalen Kurzbefehl zum Aufzeichnen aus.";
+"global_hotkeys_press_combination" = "Drücke eine Kombination mit Command, Option oder Control.";
+"global_hotkeys_modifier_required" = "Globale Kurzbefehle erfordern Command, Option oder Control.";
+"global_hotkeys_registration_conflict" = "Nicht verfügbar — bereits von macOS oder einer anderen App belegt.";
+"global_hotkeys_toggle_mute" = "Stumm / Ton an";
+"global_hotkeys_toggle_like" = "Aktuellen Titel favorisieren / entfernen";
 
 /* MARK: - macOS Liedtextkonverter */
 "lyrics_converter_title" = "Liedtextkonverter";

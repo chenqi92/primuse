@@ -3412,6 +3412,18 @@
 "keyboard_shortcuts_clear" = "ショートカットを消去";
 "keyboard_shortcuts_recording_short" = "記録中…";
 "keyboard_shortcuts_not_set" = "未設定";
+"global_hotkeys_section_title" = "グローバルショートカット";
+"global_hotkeys_section_hint" = "Primuse がバックグラウンドにある時でも再生やデスクトップ歌詞を操作できます。macOS 標準ホットキーを使用するため、アクセシビリティ権限は不要です。";
+"global_hotkeys_enable_title" = "グローバルショートカットを有効にする";
+"global_hotkeys_enable_subtitle" = "どのアプリからでも下のショートカットを使用";
+"global_hotkeys_restore_defaults" = "グローバル設定をリセット";
+"global_hotkeys_recorder_idle" = "グローバルショートカットの記録待機中";
+"global_hotkeys_recorder_idle_hint" = "下の項目を選択してキーの組み合わせを記録します。";
+"global_hotkeys_press_combination" = "Command、Option、Control のいずれかを含む組み合わせを押してください。";
+"global_hotkeys_modifier_required" = "グローバルショートカットには Command、Option、または Control が必要です。";
+"global_hotkeys_registration_conflict" = "使用できません — macOS または他のアプリで使用中です。";
+"global_hotkeys_toggle_mute" = "ミュート / ミュート解除";
+"global_hotkeys_toggle_like" = "再生中の曲をいいね / 解除";
 
 /* MARK: - macOS 歌詞形式コンバーター */
 "lyrics_converter_title" = "歌詞形式コンバーター";

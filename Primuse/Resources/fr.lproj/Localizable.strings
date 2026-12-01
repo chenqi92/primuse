@@ -3411,6 +3411,18 @@
 "keyboard_shortcuts_clear" = "Effacer le raccourci";
 "keyboard_shortcuts_recording_short" = "Enregistrement…";
 "keyboard_shortcuts_not_set" = "Non défini";
+"global_hotkeys_section_title" = "Raccourcis globaux";
+"global_hotkeys_section_hint" = "Contrôlez la lecture et les paroles même en arrière-plan. Utilise les raccourcis natifs de macOS sans autorisation d’accessibilité.";
+"global_hotkeys_enable_title" = "Activer les raccourcis globaux";
+"global_hotkeys_enable_subtitle" = "Répondre aux raccourcis ci-dessous depuis n’importe quelle app";
+"global_hotkeys_restore_defaults" = "Rétablir les raccourcis globaux";
+"global_hotkeys_recorder_idle" = "Prêt à enregistrer un raccourci global";
+"global_hotkeys_recorder_idle_hint" = "Sélectionnez un raccourci global ci-dessous pour l’attribuer.";
+"global_hotkeys_press_combination" = "Appuyez sur une combinaison avec Commande, Option ou Contrôle.";
+"global_hotkeys_modifier_required" = "Les raccourcis globaux nécessitent Commande, Option ou Contrôle.";
+"global_hotkeys_registration_conflict" = "Indisponible — déjà utilisé par macOS ou une autre app.";
+"global_hotkeys_toggle_mute" = "Couper / rétablir le son";
+"global_hotkeys_toggle_like" = "Aimer / ne plus aimer le morceau";
 
 /* MARK: - Convertisseur de paroles macOS */
 "lyrics_converter_title" = "Convertisseur de paroles";

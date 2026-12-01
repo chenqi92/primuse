@@ -824,7 +824,7 @@ private struct MacSettingsScroll<Content: View>: View {
     }
 }
 
-private struct MacSTSection<Content: View>: View {
+struct MacSTSection<Content: View>: View {
     let title: String?
     let hint: String?
     private let content: Content
@@ -869,7 +869,7 @@ private struct MacSTSection<Content: View>: View {
     }
 }
 
-private struct MacSTGroup<Content: View>: View {
+struct MacSTGroup<Content: View>: View {
     private let content: Content
 
     init(@ViewBuilder content: () -> Content) {
@@ -894,7 +894,7 @@ extension EnvironmentValues {
     @Entry var macSettingRowHint: String? = nil
 }
 
-private struct MacSTRow<Content: View>: View {
+struct MacSTRow<Content: View>: View {
     let label: String
     let hint: String?
     let help: String?
@@ -1011,7 +1011,7 @@ private struct MacSTToggleStyle: ToggleStyle {
     }
 }
 
-private struct MacSTToggle: View {
+struct MacSTToggle: View {
     @Binding var isOn: Bool
     @Environment(\.macSettingRowLabel) private var rowLabel
     @Environment(\.macSettingRowHint) private var rowHint
@@ -1653,7 +1653,7 @@ private struct MacLibraryBackupGroup: View {
     }
 }
 
-private struct MacSTButton: View {
+struct MacSTButton: View {
     let title: String
     var systemImage: String? = nil
     var prominent = false
@@ -3496,6 +3496,7 @@ private struct MacSTKeyboardShortcutsView: View {
             title: String(localized: "keyboard_shortcuts_window_section"),
             actions: windowActions
         )
+        MacSTGlobalHotKeysSection()
 
         HStack {
             Text(String(localized: "keyboard_shortcuts_changes_apply_immediately"))
