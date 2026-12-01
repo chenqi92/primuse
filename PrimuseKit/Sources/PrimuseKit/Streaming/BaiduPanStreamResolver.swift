@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(OSLog)
+import OSLog
+#endif
 
 /// 百度网盘流式解析(逻辑 mirror iOS BaiduPanSource)。
 ///
@@ -7,9 +10,15 @@ import Foundation
 /// (走 resource loader)。song.filePath = 百度网盘完整路径。
 public actor BaiduPanStreamResolver: StreamResolver {
     static let apiBase = "https://pan.baidu.com"
-    static let userAgent = "pan.baidu.com"
-    static let referer = "https://pan.baidu.com/"
+    public static let userAgent = "pan.baidu.com"
+    public static let referer = "https://pan.baidu.com/"
+    public static let maximumRedirects = HTTPMediaRedirectRequestPolicy.maximumRedirects
     static let pageSize = 1000
+
+    @TaskLocal public static var diagnosticLogger: (@Sendable (String) -> Void)?
+    #if canImport(OSLog)
+    private static let osLogger = Logger(subsystem: "com.welape.primuse", category: "BaiduPanStreamResolver")
+    #endif
 
     private var accessTokens: [String: String] = [:]
     private var accessTokenTasks: [String: (id: UUID, forceRefresh: Bool, task: Task<String, Error>)] = [:]
@@ -68,24 +77,40 @@ public actor BaiduPanStreamResolver: StreamResolver {
                 let token = try await self.accessToken(for: account.source, cred: account.credential, forceRefresh: false)
                 await attempt.record(token: token)
                 let url = try Self.authenticatedDlink(await link.dlink, token: token)
-                var head = URLRequest(url: url)
-                head.httpMethod = "HEAD"
-                head.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
-                head.setValue(Self.referer, forHTTPHeaderField: "Referer")
-                let (data, response) = try await self.noRedirectSession.data(for: head)
-                guard let http = response as? HTTPURLResponse else { throw StreamResolveError.cannotBuildURL }
-                switch http.statusCode {
-                case 301, 302, 303, 307, 308:
-                    guard let location = http.value(forHTTPHeaderField: "Location"),
-                          let result = URL(string: location, relativeTo: url)?.absoluteURL else {
+                var currentHead = URLRequest(url: url)
+                currentHead.httpMethod = "HEAD"
+                currentHead.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+                currentHead.setValue(Self.referer, forHTTPHeaderField: "Referer")
+                for hop in 0..<Self.maximumRedirects {
+                    let currentURL = currentHead.url ?? url
+                    let (data, response) = try await self.noRedirectSession.data(for: currentHead)
+                    guard let http = response as? HTTPURLResponse else {
+                        Self.log("⚠️ BaiduPanStreamResolver HEAD non-HTTP response host=\(currentURL.host ?? "?")")
                         throw StreamResolveError.cannotBuildURL
                     }
-                    return result
-                case 200: return url
-                default:
-                    throw HTTPResponseFailure(statusCode: http.statusCode, body: data,
-                        retryAfter: HTTPResponseFailure.retryDelay(from: http))
+                    switch http.statusCode {
+                    case 301, 302, 303, 307, 308:
+                        guard let nextRequest = Self.redirectedRequest(from: currentHead, response: http),
+                              let nextURL = nextRequest.url else {
+                            let hasLocation = http.value(forHTTPHeaderField: "Location")?.isEmpty == false
+                            Self.log("⚠️ BaiduPanStreamResolver redirect missing or invalid Location status=\(http.statusCode) hasLocation=\(hasLocation) host=\(currentURL.host ?? "?")")
+                            throw StreamResolveError.cannotBuildURL
+                        }
+                        if Self.isBaiduDispatcherHost(nextURL.host), hop + 1 < Self.maximumRedirects {
+                            currentHead = nextRequest
+                            continue
+                        }
+                        return nextURL
+                    case 200:
+                        return currentURL
+                    default:
+                        Self.log("⚠️ BaiduPanStreamResolver HEAD failed status=\(http.statusCode) host=\(currentURL.host ?? "?")")
+                        throw HTTPResponseFailure(statusCode: http.statusCode, body: data,
+                            retryAfter: HTTPResponseFailure.retryDelay(from: http))
+                    }
                 }
+                Self.log("⚠️ BaiduPanStreamResolver exceeded redirect limit (\(Self.maximumRedirects))")
+                throw StreamResolveError.cannotBuildURL
             })
     }
 
@@ -103,17 +128,32 @@ public actor BaiduPanStreamResolver: StreamResolver {
     }
 
     private func getDlink(path: String, token: String) async throws -> String {
-        let dir = (path as NSString).deletingLastPathComponent
+        let rawDir = (path as NSString).deletingLastPathComponent
+        let dir = rawDir.isEmpty ? "/" : rawDir
         let name = (path as NSString).lastPathComponent
-        let entries = try await listEntries(in: dir, token: token)
-        guard let fsId = Self.fsId(in: entries, name: name) else { throw StreamResolveError.cannotBuildURL }
+        let sourcePrefix = CloudResolverRequests.account?.source.id.prefix(8) ?? "?"
+        var entries = try await listEntries(in: dir, token: token)
+        if entries.isEmpty {
+            let nfcDir = dir.precomposedStringWithCanonicalMapping
+            if nfcDir != dir {
+                entries = try await listEntries(in: nfcDir, token: token)
+            }
+        }
+        guard let fsId = Self.fsId(in: entries, name: name) else {
+            Self.log("⚠️ BaiduPanStreamResolver fsId miss source=\(sourcePrefix) dirEntries=\(entries.count) nfcAdjusted=\(name.precomposedStringWithCanonicalMapping != name)")
+            throw StreamResolveError.cannotBuildURL
+        }
 
         let meta = try await callAPI(base: "\(Self.apiBase)/rest/2.0/xpan/multimedia", token: token, query: [
             URLQueryItem(name: "method", value: "filemetas"),
             URLQueryItem(name: "fsids", value: "[\(fsId)]"),
             URLQueryItem(name: "dlink", value: "1"),
         ])
-        guard let dlink = Self.dlink(in: meta) else { throw StreamResolveError.cannotBuildURL }
+        guard let dlink = Self.dlink(in: meta) else {
+            let listCount = (meta["list"] as? [[String: Any]])?.count ?? 0
+            Self.log("⚠️ BaiduPanStreamResolver empty dlink source=\(sourcePrefix) fsId=\(fsId) listCount=\(listCount)")
+            throw StreamResolveError.cannotBuildURL
+        }
         return dlink
     }
 
@@ -198,8 +238,16 @@ public actor BaiduPanStreamResolver: StreamResolver {
     }
 
     private func loadAccessToken(source: MusicSource, cred: SourceCredential, forceRefresh: Bool) async throws -> String {
-        if !forceRefresh, let token = cred.token, !token.isEmpty { return token }
-        guard let rt = cred.refreshToken, let cid = cred.clientID else {
+        let trimmedToken = cred.token?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !forceRefresh, !trimmedToken.isEmpty { return trimmedToken }
+        let rt = cred.refreshToken?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cid = cred.clientID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !rt.isEmpty, !cid.isEmpty else {
+            Self.log(
+                "⚠️ BaiduPanStreamResolver missing credential source=\(source.id.prefix(8)) "
+                    + "forceRefresh=\(forceRefresh) hasToken=\(!trimmedToken.isEmpty) "
+                    + "hasRefreshToken=\(!rt.isEmpty) hasClientID=\(!cid.isEmpty)"
+            )
             throw StreamResolveError.missingCredential
         }
         var comp = URLComponents(string: "https://openapi.baidu.com/oauth/2.0/token")!
@@ -219,22 +267,116 @@ public actor BaiduPanStreamResolver: StreamResolver {
             return data
         })
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let token = json["access_token"] as? String else { throw StreamResolveError.authFailed }
+              let token = json["access_token"] as? String, !token.isEmpty else {
+            Self.log("⚠️ BaiduPanStreamResolver token refresh missing access_token source=\(source.id.prefix(8))")
+            throw StreamResolveError.authFailed
+        }
         return token
     }
 
     // MARK: 纯函数(可单测)
 
+    /// Rebuilds a cross-origin 302 redirect request for Baidu Pan dlink/CDN hops
+    /// so CFNetwork never strips `User-Agent: pan.baidu.com` or `Referer` across origins,
+    /// while removing origin-scoped auth headers (`Authorization`, `Cookie`, `Host`).
+    public static func redirectedRequest(
+        from original: URLRequest,
+        response: HTTPURLResponse,
+        newRequest: URLRequest? = nil
+    ) -> URLRequest? {
+        guard [301, 302, 303, 307, 308].contains(response.statusCode),
+              let sourceURL = response.url ?? original.url,
+              let location = response.value(forHTTPHeaderField: "Location")?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+              !location.isEmpty,
+              let rawDestinationURL = URL(string: location, relativeTo: sourceURL)?.absoluteURL,
+              rawDestinationURL.user == nil,
+              rawDestinationURL.password == nil else {
+            return nil
+        }
+        let method = (original.httpMethod ?? "GET").uppercased()
+        guard method == "GET" || method == "HEAD" else { return nil }
+
+        let destinationURL = upgradedPublicMediaURL(rawDestinationURL)
+        guard let sourceEndpoint = NetworkEndpointIdentity(url: sourceURL),
+              let destinationEndpoint = NetworkEndpointIdentity(url: destinationURL),
+              sourceEndpoint.scheme != "https" || destinationEndpoint.scheme == "https" else {
+            return nil
+        }
+
+        var redirected = newRequest ?? original
+        redirected.url = destinationURL
+        redirected.httpMethod = original.httpMethod
+        redirected.setValue(nil, forHTTPHeaderField: "Host")
+        redirected.setValue(nil, forHTTPHeaderField: "Authorization")
+        redirected.setValue(nil, forHTTPHeaderField: "Proxy-Authorization")
+        redirected.setValue(nil, forHTTPHeaderField: "Cookie")
+        redirected.setValue(
+            original.value(forHTTPHeaderField: "User-Agent") ?? Self.userAgent,
+            forHTTPHeaderField: "User-Agent"
+        )
+        redirected.setValue(
+            original.value(forHTTPHeaderField: "Referer") ?? Self.referer,
+            forHTTPHeaderField: "Referer"
+        )
+        if let range = original.value(forHTTPHeaderField: "Range") {
+            redirected.setValue(range, forHTTPHeaderField: "Range")
+        }
+        if let acceptEncoding = original.value(forHTTPHeaderField: "Accept-Encoding") {
+            redirected.setValue(acceptEncoding, forHTTPHeaderField: "Accept-Encoding")
+        }
+        redirected.timeoutInterval = original.timeoutInterval
+        return redirected
+    }
+
+    private static func isBaiduDispatcherHost(_ host: String?) -> Bool {
+        guard let lower = host?.lowercased() else { return false }
+        return lower == "pan.baidu.com" || lower == "pcs.baidu.com" || lower.hasSuffix(".pcs.baidu.com")
+    }
+
+    private static func upgradedPublicMediaURL(_ url: URL) -> URL {
+        guard url.scheme?.lowercased() == "http",
+              let host = url.host,
+              !PrivateOverlayHostPolicy.isPrivateOrOverlayHost(host),
+              url.port == nil || url.port == 80,
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return url
+        }
+        components.scheme = "https"
+        if components.port == 80 { components.port = nil }
+        return components.url ?? url
+    }
+
     static func fsId(in entries: [[String: Any]], name: String) -> Int64? {
-        guard let entry = entries.first(where: { ($0["server_filename"] as? String) == name }) else { return nil }
+        let entry = entries.first { ($0["server_filename"] as? String) == name }
+            ?? {
+                let normalizedName = name.precomposedStringWithCanonicalMapping
+                return entries.first {
+                    guard let serverName = $0["server_filename"] as? String else { return false }
+                    return serverName.precomposedStringWithCanonicalMapping == normalizedName
+                }
+            }()
+        guard let entry else { return nil }
         if let v = entry["fs_id"] as? Int64 { return v }
         if let v = entry["fs_id"] as? Int { return Int64(v) }
-        return (entry["fs_id"] as? NSNumber)?.int64Value
+        if let v = entry["fs_id"] as? UInt64, v <= UInt64(Int64.max) { return Int64(v) }
+        if let v = (entry["fs_id"] as? NSNumber)?.int64Value { return v }
+        if let s = entry["fs_id"] as? String, let v = Int64(s) { return v }
+        return nil
     }
 
     static func dlink(in filemetas: [String: Any]) -> String? {
-        guard let list = filemetas["list"] as? [[String: Any]] else { return nil }
-        return list.first?["dlink"] as? String
+        guard let list = filemetas["list"] as? [[String: Any]],
+              let raw = list.first?["dlink"] as? String else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func log(_ message: String) {
+        diagnosticLogger?(message)
+        #if canImport(OSLog)
+        osLogger.notice("\(message, privacy: .public)")
+        #endif
     }
 }
 
@@ -250,5 +392,156 @@ final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sen
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         completionHandler(nil)
+    }
+}
+
+/// Structured diagnostics for CloudKit portable snapshot source filtering and preparation failures.
+public enum SnapshotSourceFilterDiagnosticsPolicy {
+    public struct Diagnosis: Equatable, Sendable {
+        public let isExpectedEmptyWithoutOAuthSources: Bool
+        public let message: String
+
+        public init(isExpectedEmptyWithoutOAuthSources: Bool, message: String) {
+            self.isExpectedEmptyWithoutOAuthSources = isExpectedEmptyWithoutOAuthSources
+            self.message = message
+        }
+    }
+
+    /// Inspects whether the top-level `"songs"` JSON array in `exportData` is empty without materializing `[Song]`.
+    public static func isSongsArrayEmpty(in exportData: Data?) -> Bool? {
+        guard let exportData else { return nil }
+        guard let reader = try? TopLevelJSONArrayReader(data: exportData, key: "songs"),
+              reader.arrayRange.count >= 2 else {
+            return nil
+        }
+        return exportData.withUnsafeBytes { raw -> Bool in
+            let start = reader.arrayRange.lowerBound + 1
+            let end = reader.arrayRange.upperBound - 1
+            guard start <= end else { return true }
+            for index in start..<end {
+                let byte = raw[index]
+                if byte != 0x20 && byte != 0x09 && byte != 0x0A && byte != 0x0D {
+                    return false
+                }
+            }
+            return true
+        }
+    }
+
+    public static func diagnose(
+        stage: String,
+        sourcesURL: URL,
+        deletionsURL: URL,
+        cloudSources: [MusicSource]?,
+        excludedSourceIDs: Set<String>,
+        exportData: Data?,
+        preparationFailureDetail: String? = nil
+    ) -> Diagnosis {
+        let emptyLibrary = isSongsArrayEmpty(in: exportData)
+
+        guard let cloudSources else {
+            let fm = FileManager.default
+            if !fm.fileExists(atPath: sourcesURL.path) {
+                let hasTombstones: Bool = {
+                    guard let data = try? Data(contentsOf: deletionsURL),
+                          let decoderResult = try? makeISO8601Decoder().decode([MusicSourceDeletionRecord].self, from: data) else {
+                        return false
+                    }
+                    return decoderResult.contains { $0.tombstone != nil && !excludedSourceIDs.contains($0.id) }
+                }()
+                if emptyLibrary == true && !hasTombstones {
+                    return Diagnosis(
+                        isExpectedEmptyWithoutOAuthSources: true,
+                        message: "LibrarySnapshotSync: cloud snapshot source filtering skipped (expected: empty library songs=0 and no configured/OAuth sources at \(sourcesURL.lastPathComponent), stage=\(stage))"
+                    )
+                }
+                let readError: String
+                do {
+                    _ = try Data(contentsOf: sourcesURL)
+                    readError = "sources ledger missing"
+                } catch {
+                    readError = describeError(error)
+                }
+                return Diagnosis(
+                    isExpectedEmptyWithoutOAuthSources: false,
+                    message: "LibrarySnapshotSync: cloud snapshot source filtering failed (stage=\(stage), sources=missing, emptyLibrary=\(emptyLibrary.map(String.init) ?? "unreadable"), excluded=\(excludedSourceIDs.count), error=\(readError))"
+                )
+            }
+
+            var fileBytes = 0
+            let sourceErrorDescription: String
+            do {
+                let raw = try Data(contentsOf: sourcesURL)
+                fileBytes = raw.count
+                _ = try makeISO8601Decoder().decode([MusicSource].self, from: raw)
+                if fm.fileExists(atPath: deletionsURL.path) {
+                    let deletionRaw = try Data(contentsOf: deletionsURL)
+                    _ = try makeISO8601Decoder().decode([MusicSourceDeletionRecord].self, from: deletionRaw)
+                }
+                sourceErrorDescription = "merged source ledger produced nil data"
+            } catch {
+                sourceErrorDescription = describeError(error)
+            }
+            return Diagnosis(
+                isExpectedEmptyWithoutOAuthSources: false,
+                message: "LibrarySnapshotSync: cloud snapshot source filtering failed (stage=\(stage), sourcesFileBytes=\(fileBytes), excluded=\(excludedSourceIDs.count), emptyLibrary=\(emptyLibrary.map(String.init) ?? "unknown"), error=\(sourceErrorDescription))"
+            )
+        }
+
+        let total = cloudSources.count
+        let eligible = cloudSources.filter(MusicSourceCloudSyncPolicy.isEligible).count
+        let oauth = cloudSources.filter { $0.type.requiresOAuth }.count
+        let deviceLocal = MusicSourceCloudSyncPolicy.deviceLocalSourceIDs(in: cloudSources).count
+
+        let exportError: String = {
+            if let preparationFailureDetail, !preparationFailureDetail.isEmpty {
+                return preparationFailureDetail
+            }
+            guard let exportData else { return "missingExportData" }
+            do {
+                _ = try TopLevelJSONArrayReader(data: exportData, key: "songs")
+                return "snapshotPreparationReturnedNil (possible size limit exceeded or transient I/O failure)"
+            } catch {
+                return "invalidExportJSON(\(describeError(error)))"
+            }
+        }()
+
+        let expectedEmpty = (emptyLibrary == true && oauth == 0 && eligible == 0 && preparationFailureDetail == nil)
+        let prefix = expectedEmpty
+            ? "LibrarySnapshotSync: cloud snapshot source filtering skipped (expected empty library without OAuth/cloud sources, "
+            : "LibrarySnapshotSync: cloud snapshot source filtering failed ("
+        return Diagnosis(
+            isExpectedEmptyWithoutOAuthSources: expectedEmpty,
+            message: "\(prefix)stage=\(stage), sources=\(total) eligible=\(eligible) oauth=\(oauth) deviceLocal=\(deviceLocal) excluded=\(excludedSourceIDs.count), exportBytes=\(exportData?.count ?? 0), emptyLibrary=\(emptyLibrary.map(String.init) ?? "unknown"), error=\(exportError))"
+        )
+    }
+
+    public static func describeError(_ error: any Error) -> String {
+        if let decodingError = error as? DecodingError {
+            switch decodingError {
+            case .keyNotFound(let key, let ctx):
+                return "DecodingError.keyNotFound(\(key.stringValue) at \(codingPathText(ctx.codingPath)): \(ctx.debugDescription))"
+            case .typeMismatch(let type, let ctx):
+                return "DecodingError.typeMismatch(\(type) at \(codingPathText(ctx.codingPath)): \(ctx.debugDescription))"
+            case .valueNotFound(let type, let ctx):
+                return "DecodingError.valueNotFound(\(type) at \(codingPathText(ctx.codingPath)): \(ctx.debugDescription))"
+            case .dataCorrupted(let ctx):
+                return "DecodingError.dataCorrupted(at \(codingPathText(ctx.codingPath)): \(ctx.debugDescription))"
+            @unknown default:
+                break
+            }
+        }
+        let nsError = error as NSError
+        return "\(nsError.localizedDescription) [\(nsError.domain) \(nsError.code)]"
+    }
+
+    private static func codingPathText(_ path: [any CodingKey]) -> String {
+        path.isEmpty ? "$" : path.map(\.stringValue).joined(separator: ".")
+    }
+
+    private static func makeISO8601Decoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
     }
 }

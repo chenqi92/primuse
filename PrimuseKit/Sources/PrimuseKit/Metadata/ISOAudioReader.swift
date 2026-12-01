@@ -33,7 +33,7 @@ public enum ISOAudioReader {
     /// A complete read established that this image's structure or audio format cannot be scanned.
     public static func isDiscFormatError(_ error: Error) -> Bool {
         switch error {
-        case SACDISOReader.Failure.invalidTable, is DVDAudioReader.Failure,
+        case SACDISOReader.Failure.invalidTable, SACDISOReader.Failure.unsupportedAudio, is DVDAudioReader.Failure,
              DiscImageFileSystem.Failure.invalidDirectory, DiscImageFileSystem.Failure.unsupportedLayout,
              DiscImageFileSystem.Failure.excessiveSize:
             return true
@@ -66,7 +66,13 @@ public enum ISOAudioReader {
         if !hasFileSystem, let sacd = try await SACDISOReader.sheet(fileName: fileName, size: size, read: read) { return sacd }
         let files: [DiscImageFileSystem.File]
         do { files = try await DiscImageFileSystem.files(size: size, read: read) }
-        catch DiscImageFileSystem.Failure.unrecognized { return nil }
+        catch DiscImageFileSystem.Failure.unrecognized {
+            return hasFileSystem ? try await SACDISOReader.sheet(fileName: fileName, size: size, read: read) : nil
+        }
+        catch let fsError as DiscImageFileSystem.Failure where hasFileSystem {
+            if let sacd = try await SACDISOReader.sheet(fileName: fileName, size: size, read: read) { return sacd }
+            throw fsError
+        }
         let dvd = try await DVDAudioReader.tracks(files: files, read: read)
         let album = (fileName as NSString).deletingPathExtension
         if !dvd.isEmpty { return CueSheet(title: album, files: [CueFile(name: fileName, type: "DVD-AUDIO", tracks: dvd)]) }
@@ -92,7 +98,9 @@ public enum ISOAudioReader {
                                    title: tags.title ?? ((file.path as NSString).lastPathComponent as NSString).deletingPathExtension,
                                    performer: tags.artist, startTime: 0, endTime: info?.duration, isoAudioTrack: selector))
         }
-        guard !tracks.isEmpty else { return nil }
+        if tracks.isEmpty {
+            return hasFileSystem ? try await SACDISOReader.sheet(fileName: fileName, size: size, read: read) : nil
+        }
         return CueSheet(title: album, files: [CueFile(name: fileName, type: "DATA-ISO", tracks: tracks)])
     }
 

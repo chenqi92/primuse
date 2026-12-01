@@ -490,6 +490,16 @@ final class MediaImportTransportTests: XCTestCase {
         XCTAssertNil(result.subscriptionURL)
         XCTAssertEqual(fixture.requests.count, 1)
     }
+
+    func testDownloadRecordWithoutAutomaticFlagCountsAsManual() throws {
+        let legacy = #"{"episodeID":"podcast:e1","showID":"podcast-show:s","fileName":"a.mp3","bytes":10,"downloadedAt":0}"#
+        let record = try JSONDecoder().decode(PodcastDownloadStore.Record.self, from: Data(legacy.utf8))
+        XCTAssertNil(record.automatic, "Records written before the flag existed must stay manual so keep-latest never deletes them")
+        var automatic = record
+        automatic.automatic = true
+        let round = try JSONDecoder().decode(PodcastDownloadStore.Record.self, from: JSONEncoder().encode(automatic))
+        XCTAssertEqual(round.automatic, true)
+    }
 }
 #endif
 

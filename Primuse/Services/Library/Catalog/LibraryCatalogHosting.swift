@@ -98,6 +98,9 @@ final class LibraryCatalogHost {
     let pendingWrites: LibraryPendingSongWrites
     private let relay: LibraryCatalogEventRelay
     private var pendingBootstrapPlan: CatalogAuthoritativeBootstrapPlan?
+    /// 目录是从空重新开始的(文件损坏或者不见了,当时小状态还在)那一刻;nil:不是,或者歌已经重新扫描补齐。
+    /// 有值的这段时间里「目录里没有这首歌」不能证明歌不在了:歌单成员、最近播放不照它清。
+    private(set) var rebuiltAfterCorruptionAt: Date?
     #if DEBUG
     /// 测试、量时间:启动时按旧库的变更流水追的行数上限(0:一律整库对账,量没有流水时的开销)。
     static var journalCatchUpMaximumRowsForTesting: Int?
@@ -147,6 +150,13 @@ final class LibraryCatalogHost {
         self.relay = relay
 
         let plan = CatalogAuthoritativeBootstrapPlan.openAndClassify(directory: directory, log: log)
+        switch plan {
+        case .authoritativeReady(let catalog, _), .needsCatchUpAndPromote(let catalog, _, _, _),
+             .needsFullImport(let catalog, _, _, _):
+            self.rebuiltAfterCorruptionAt = try? catalog.rebuiltAfterCorruptionAt()
+        case .failed:
+            break
+        }
         switch plan {
         case .authoritativeReady(let catalog, let checkRetiredCleanup):
             if ownerReadyAtInit, link.owner != nil {
@@ -221,6 +231,22 @@ final class LibraryCatalogHost {
             upserts: upserts, deletingIDs: deletingIDs, renaming: renaming,
             throughSequence: throughSequence, pendingWrites: pendingWrites
         )
+    }
+
+    /// 每个音乐源都重新完整扫描过了:目录补齐,「目录里没有」重新算数。
+    func finishRebuildAfterCorruption() {
+        guard rebuiltAfterCorruptionAt != nil else { return }
+        rebuiltAfterCorruptionAt = nil
+        mirror.clearRebuiltAfterCorruptionMarker()
+    }
+
+    /// 目录从空重新开始之后,一个源完整扫描并提交了一遍。`requiredSourceIDs`:此刻要求补齐的源
+    /// (扫描过、没删掉的,含停用的:停用源的歌也在目录里,歌单会引用到)。都补齐时记号自己去掉。
+    func noteSourceRefilled(_ sourceID: String, requiredSourceIDs: Set<String>) {
+        guard rebuiltAfterCorruptionAt != nil else { return }
+        mirror.noteSourceRefilled(sourceID, required: requiredSourceIDs) { [weak self] in
+            self?.rebuiltAfterCorruptionAt = nil
+        }
     }
 
     func flushAuthoritativeWritesSync() {

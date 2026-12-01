@@ -24,6 +24,21 @@ extension ServerCatalogAutoRefreshCoordinator {
     func removalModeBinding(for sourceID: String) -> Binding<ServerCatalogRemovalMode> {
         Binding(snapshot: catalogRemovalMode(for: sourceID)) { self.setCatalogRemovalMode($0, for: sourceID) }
     }
+
+    /// 手动下拉刷新面向所有已启用且支持增量检查的音乐源生效，即使定时自动刷新设为关闭。
+    var hasManuallyCheckableSources: Bool {
+        _ = hasCheckableSources
+        let services = AppServices.shared
+        return services.sourcesStore.sources.contains { source in
+            SourceAutomaticRefreshPolicy.supportsManualRefresh(
+                for: source.type,
+                isEnabled: source.isEnabled,
+                isDeleted: source.isDeleted,
+                isManuallyOffline: services.sourceManager.isSourceManuallyOffline(source),
+                lastScannedAt: source.lastScannedAt
+            )
+        }
+    }
 }
 
 struct TingReaderProgressSyncControls: View {
@@ -103,12 +118,12 @@ private struct ServerCatalogPullToRefreshModifier: ViewModifier {
     func body(content: Content) -> some View {
         let coordinator = AppServices.shared.serverCatalogAutoRefresh
         let progressSync = AppServices.shared.tingReaderProgressSync
-        if isEnabled, coordinator.hasCheckableSources || progressSync.hasSources {
+        if isEnabled, coordinator.hasManuallyCheckableSources || progressSync.hasSources {
             content.refreshable {
                 guard await shouldRefresh?() ?? true else { return }
                 await alsoRefresh?()
                 await progressSync.refresh(manual: true)
-                await coordinator.refreshNow()
+                await ManualCatalogRefreshController.shared.refreshNow()
             }
         } else if let alsoRefresh {
             content.refreshable {
@@ -117,6 +132,296 @@ private struct ServerCatalogPullToRefreshModifier: ViewModifier {
             }
         } else {
             content
+        }
+    }
+}
+
+@Observable @MainActor
+private final class ManualCatalogRefreshController {
+    fileprivate(set) var feedback: ServerCatalogAutoRefreshCoordinator.Feedback?
+    @ObservationIgnored private var dismissTask: Task<Void, Never>?
+    @ObservationIgnored private var inFlightSourceIDs: Set<String> = []
+    @ObservationIgnored private var markers: [String: Marker] = [:]
+
+    init() {}
+}
+
+extension ManualCatalogRefreshController {
+    static let shared = ManualCatalogRefreshController()
+
+    private struct Marker {
+        let fingerprint: String
+        let serverScanAt: Date?
+        let itemCount: Int64?
+        let contentRevision: String?
+        let changeWindowStart: Date?
+    }
+
+    @MainActor
+    private final class Collector {
+        private let expected: Int
+        private var outcomes: [String: ServerCatalogAutoRefreshCoordinator.CheckOutcome] = [:]
+        private var continuation: CheckedContinuation<[String: ServerCatalogAutoRefreshCoordinator.CheckOutcome], Never>?
+        private var finished = false
+
+        init(expected: Int) { self.expected = expected }
+
+        func record(_ outcome: ServerCatalogAutoRefreshCoordinator.CheckOutcome, for sourceID: String) {
+            guard !finished else { return }
+            outcomes[sourceID] = outcome
+            if outcomes.count >= expected { finish() }
+        }
+
+        func finish() {
+            guard !finished else { return }
+            finished = true
+            continuation?.resume(returning: outcomes)
+            continuation = nil
+        }
+
+        func wait() async -> [String: ServerCatalogAutoRefreshCoordinator.CheckOutcome] {
+            if finished || expected == 0 { return outcomes }
+            return await withCheckedContinuation { continuation in
+                if self.finished {
+                    continuation.resume(returning: self.outcomes)
+                } else {
+                    self.continuation = continuation
+                }
+            }
+        }
+    }
+
+    private func isManuallyCheckable(_ source: MusicSource) -> Bool {
+        SourceAutomaticRefreshPolicy.supportsManualRefresh(
+            for: source.type,
+            isEnabled: source.isEnabled,
+            isDeleted: source.isDeleted,
+            isManuallyOffline: AppServices.shared.sourceManager.isSourceManuallyOffline(source),
+            lastScannedAt: source.lastScannedAt
+        )
+    }
+
+    @discardableResult
+    func refreshNow() async -> ServerCatalogRefreshSummary {
+        let services = AppServices.shared
+        let coordinator = services.serverCatalogAutoRefresh
+        let sources = services.sourcesStore.sources.filter { isManuallyCheckable($0) }
+        guard !sources.isEmpty else { return ServerCatalogRefreshSummary() }
+
+        let autoSources = sources.filter { coordinator.isEnabled(for: $0.id) }
+        let manualOnlySources = sources.filter { !coordinator.isEnabled(for: $0.id) }
+        if manualOnlySources.isEmpty {
+            dismissTask?.cancel()
+            feedback = nil
+            return await coordinator.refreshNow()
+        }
+
+        async let autoSummaryTask: ServerCatalogRefreshSummary = autoSources.isEmpty
+            ? ServerCatalogRefreshSummary()
+            : coordinator.refreshNow()
+        let manualSummary = await checkManualOnlySources(manualOnlySources)
+        let autoSummary = await autoSummaryTask
+        let combined = ServerCatalogRefreshSummary(
+            refreshingSourceNames: autoSummary.refreshingSourceNames + manualSummary.refreshingSourceNames,
+            alreadyScanningCount: autoSummary.alreadyScanningCount + manualSummary.alreadyScanningCount,
+            upToDateCount: autoSummary.upToDateCount + manualSummary.upToDateCount,
+            failedSourceNames: autoSummary.failedSourceNames + manualSummary.failedSourceNames,
+            postponedCount: autoSummary.postponedCount + manualSummary.postponedCount,
+            stillCheckingCount: autoSummary.stillCheckingCount + manualSummary.stillCheckingCount
+        )
+        present(Self.makeFeedback(for: combined))
+        return combined
+    }
+
+    private func checkManualOnlySources(_ sources: [MusicSource]) async -> ServerCatalogRefreshSummary {
+        let collector = Collector(expected: sources.count)
+        for source in sources {
+            Task { @MainActor [weak self] in
+                let outcome = await self?.checkSingleManualSource(source) ?? .notChecked
+                collector.record(outcome, for: source.id)
+            }
+        }
+        let timeout = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(10))
+            collector.finish()
+        }
+        let outcomes = await collector.wait()
+        timeout.cancel()
+
+        var summary = ServerCatalogRefreshSummary()
+        for source in sources {
+            switch outcomes[source.id] {
+            case .refreshing?: summary.refreshingSourceNames.append(source.name)
+            case .alreadyScanning?: summary.alreadyScanningCount += 1
+            case .upToDate?: summary.upToDateCount += 1
+            case .failed?: summary.failedSourceNames.append(source.name)
+            case .postponed?, .notChecked?: summary.postponedCount += 1
+            case .checking?, nil: summary.stillCheckingCount += 1
+            }
+        }
+        return summary
+    }
+
+    private func checkSingleManualSource(
+        _ capturedSource: MusicSource
+    ) async -> ServerCatalogAutoRefreshCoordinator.CheckOutcome {
+        let services = AppServices.shared
+        guard let source = services.sourcesStore.source(id: capturedSource.id),
+              isManuallyCheckable(source) else {
+            return .notChecked
+        }
+        if services.scanService.scanStates[source.id]?.isScanning == true {
+            return .alreadyScanning
+        }
+        guard inFlightSourceIDs.insert(source.id).inserted else {
+            return .checking
+        }
+        defer { inFlightSourceIDs.remove(source.id) }
+
+        let network = NetworkMonitor.shared
+        let freeBytes = (try? URL(fileURLWithPath: NSHomeDirectory())
+            .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage) ?? ServerCatalogRefreshWorkPolicy.minimumFreeDiskBytes
+        guard ServerCatalogRefreshWorkPolicy.eligibility(
+            trigger: .userRequest,
+            applicationIsActive: true,
+            hasDeterminedNetwork: network.hasDeterminedPath,
+            isReachable: network.isReachable,
+            isOnUnmeteredNetwork: network.isOnUnmeteredNetwork,
+            isLowPowerModeEnabled: false,
+            hasSeriousThermalPressure: false,
+            availableDiskBytes: freeBytes,
+            isPlaybackBusy: false,
+            requiresNetwork: source.type != .local
+        ) == .allowed else {
+            return .postponed
+        }
+
+        if !ServerCatalogAutoRefreshPolicy.supportsStatusProbe(source.type) {
+            let didStart = services.scanService.scanSource(
+                source,
+                mode: .automatic,
+                snapshotExecutionContext: .userInitiatedForeground,
+                sourceManager: services.sourceManager,
+                library: services.musicLibrary,
+                sourceStore: services.sourcesStore,
+                scraperService: services.scraperService
+            )
+            if didStart { return .refreshing }
+            return services.scanService.scanStates[source.id]?.isScanning == true ? .alreadyScanning : .postponed
+        }
+
+        let fingerprint = MusicSourceSecurityRevision.scopedFingerprint(for: source)
+        let existing = markers[source.id].flatMap { $0.fingerprint == fingerprint ? $0 : nil }
+        do {
+            let status = try await services.sourceManager.serverCatalogScanStatus(
+                for: source,
+                changedSince: existing?.changeWindowStart
+            )
+            let checkedAt = Date()
+            guard let currentSource = services.sourcesStore.source(id: source.id),
+                  isManuallyCheckable(currentSource) else {
+                return .notChecked
+            }
+            let lastRevision = existing?.contentRevision
+                ?? services.scanService.committedCatalogRevision(for: source.id)
+            let decision = ServerCatalogRefreshPolicy.decision(
+                serverIsScanning: status.isScanning,
+                lastAppliedServerScanAt: existing?.serverScanAt,
+                lastAppliedItemCount: existing?.itemCount,
+                serverLastScanAt: status.lastCompletedScanAt,
+                serverItemCount: status.itemCount,
+                localLastScannedAt: currentSource.lastScannedAt,
+                localSongCount: currentSource.songCount,
+                lastAppliedContentRevision: lastRevision,
+                serverContentRevision: status.contentRevision,
+                serverChangedItemCount: status.changedItemCount
+            )
+            guard decision != .deferWhileScanning else { return .postponed }
+            let nextWindowStart = ServerCatalogChangeWindowPolicy.nextWindowStart(
+                serverObservedAt: status.serverObservedAt,
+                deviceCheckedAt: checkedAt
+            )
+            guard decision == .refresh else {
+                markers[source.id] = Marker(
+                    fingerprint: fingerprint,
+                    serverScanAt: status.lastCompletedScanAt,
+                    itemCount: status.itemCount,
+                    contentRevision: status.contentRevision,
+                    changeWindowStart: nextWindowStart
+                )
+                return .upToDate
+            }
+            let didStart = services.scanService.scanSource(
+                currentSource,
+                mode: .automatic,
+                snapshotExecutionContext: .userInitiatedForeground,
+                sourceManager: services.sourceManager,
+                library: services.musicLibrary,
+                sourceStore: services.sourcesStore,
+                scraperService: services.scraperService
+            )
+            if didStart {
+                markers[source.id] = Marker(
+                    fingerprint: fingerprint,
+                    serverScanAt: status.lastCompletedScanAt,
+                    itemCount: status.itemCount,
+                    contentRevision: status.contentRevision,
+                    changeWindowStart: nextWindowStart
+                )
+                return .refreshing
+            }
+            return services.scanService.scanStates[source.id]?.isScanning == true ? .alreadyScanning : .postponed
+        } catch {
+            if ServerCatalogAutoRefreshCoordinator.requiresReauthentication(error) {
+                SourceAuthAlert.report(sourceID: source.id, message: error.localizedDescription)
+            }
+            return .failed
+        }
+    }
+
+    private static func makeFeedback(
+        for summary: ServerCatalogRefreshSummary
+    ) -> ServerCatalogAutoRefreshCoordinator.Feedback? {
+        func names(_ list: [String]) -> String { list.formatted(.list(type: .and)) }
+        switch summary.headline {
+        case .nothingToCheck:
+            return nil
+        case .refreshing(let sourceNames):
+            return .init(
+                message: String(format: String(localized: "server_refresh_found_changes_format"), names(sourceNames)),
+                tone: .info
+            )
+        case .alreadyScanning:
+            return .init(message: String(localized: "server_refresh_already_scanning"), tone: .info)
+        case .partlyUnreachable(let sourceNames):
+            return .init(
+                message: String(format: String(localized: "server_refresh_partly_unreachable_format"), names(sourceNames)),
+                tone: .warning
+            )
+        case .upToDate:
+            return .init(message: String(localized: "server_refresh_up_to_date"), tone: .success)
+        case .unreachable(let sourceNames):
+            return .init(
+                message: String(format: String(localized: "server_refresh_unreachable_format"), names(sourceNames)),
+                tone: .warning
+            )
+        case .stillChecking:
+            return .init(message: String(localized: "server_refresh_still_checking"), tone: .info)
+        case .postponed:
+            return .init(message: String(localized: "server_refresh_postponed"), tone: .info)
+        }
+    }
+
+    private func present(_ newFeedback: ServerCatalogAutoRefreshCoordinator.Feedback?) {
+        guard let newFeedback else { return }
+        feedback = newFeedback
+        dismissTask?.cancel()
+        let id = newFeedback.id
+        dismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(3.5))
+            guard !Task.isCancelled, let self, self.feedback?.id == id else { return }
+            self.feedback = nil
         }
     }
 }
@@ -231,7 +536,8 @@ private struct HomeOverviewPullProgress: View {
 
 private struct ServerCatalogRefreshFeedbackModifier: ViewModifier {
     func body(content: Content) -> some View {
-        let feedback = AppServices.shared.serverCatalogAutoRefresh.feedback
+        let feedback = ManualCatalogRefreshController.shared.feedback
+            ?? AppServices.shared.serverCatalogAutoRefresh.feedback
         content
             .overlay(alignment: .top) {
                 if let feedback {

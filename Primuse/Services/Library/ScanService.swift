@@ -5536,16 +5536,26 @@ extension ScanService {
                 try Task.checkCancellation()
                 var song = row.song
                 guard isInScope(song.filePath) else { continue }
+                if row.titleMetadataInspected, !song.isCueTrack,
+                   let url = try? await local.localURL(for: song.filePath),
+                   let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+                   let parsed = EmbeddedTagMetadataParser.parse(head: data, fileExtension: url.pathExtension.isEmpty ? song.fileFormat.rawValue : url.pathExtension) {
+                    song.comment = song.comment ?? parsed.comment; song.mood = song.mood ?? parsed.mood
+                    song.language = song.language ?? parsed.language; song.composer = song.composer ?? parsed.composer
+                    song.bpm = song.bpm ?? parsed.bpm
+                }
                 let old = priorScopedIDs.contains(song.id) ? existingCatalog.startSong(song.id) : nil
                 if let old {
+                    song.contentMetadata = SongContentMetadata.merging(previous: old.contentMetadata, incoming: song.contentMetadata)
                     song = SongUserMetadataPolicy.preservingUserEdits(from: old, in: song)
+                    if old.userMetadataEditedAt != nil {
+                        song.comment = old.comment; song.mood = old.mood; song.language = old.language
+                        song.composer = old.composer; song.bpm = old.bpm
+                    }
                     song.dateAdded = old.dateAdded
                 }
-                visited.append(song)
-                visitedIDs.insert(song.id)
-                if old != song {
-                    upserts.append(song)
-                }
+                visited.append(song); visitedIDs.insert(song.id)
+                if old != song { upserts.append(song) }
             }
         }
         try existingCatalog.checkFailure()
@@ -5870,7 +5880,7 @@ extension ScanService {
         if let folderRemovedSongIDs {
             detectedCatalogChanges = !songs.isEmpty || !folderRemovedSongIDs.isEmpty
         } else if let authoritativeSongIDs, source?.type.usesPagedCatalogStaging == true {
-            let existingIDs: Set<String>
+            let existingIDs: Set<String>?
             if let pagedCatalogExistingIDs {
                 existingIDs = pagedCatalogExistingIDs
             } else {
@@ -5881,8 +5891,9 @@ extension ScanService {
             // does not have — new songs, and the retained records of rows this
             // device removed locally — so set inequality would force a full
             // catalogue rewrite on every no-op scan.
+            // 目录此刻答不上来(nil): 这一轮不判「有没有行要删」, 不为此提交(提交自己也要读目录, 读不了整轮扫描就失败)。下一轮再比。
             detectedCatalogChanges = !songs.isEmpty
-                || !existingIDs.subtracting(authoritativeSongIDs).subtracting(collectionOnlySongIDs).isEmpty
+                || existingIDs.map { !$0.subtracting(authoritativeSongIDs).subtracting(collectionOnlySongIDs).isEmpty } ?? false
         } else if pagedCatalogExistingIDs != nil {
             detectedCatalogChanges = !songs.isEmpty
         } else if let fileWalk {
@@ -5987,11 +5998,9 @@ extension ScanService {
             previousFolderMemberships = [:]
         }
         if let removedIDs = folderRemovedSongIDs, !removedIDs.isEmpty {
-            var keep = await catalogSourceSongIDs(sourceID: sourceID, library: library)
-            keep.formUnion(library.locallyRemovedEntries(forSourceID: sourceID).map { $0.song.id })
-            keep.formUnion(walkedSongIDs)
-            keep.subtract(removedIDs)
-            catalogAuthoritativeSongIDs = keep
+            catalogAuthoritativeSongIDs = try await folderRemovalKeepSet(
+                sourceID: sourceID, walked: walkedSongIDs, removed: removedIDs, library: library
+            )
         }
         // 没给权威集合时剪枝按这次交上来的歌算, 仅歌单的行要并进去才留得下。
         let prunedAgainstIDs: Set<String>? = pruneMissingSongs && !collectionOnlySongIDs.isEmpty
@@ -6077,6 +6086,9 @@ extension ScanService {
         sourceStore.updateLocal(sourceID) {
             $0.songCount = acceptedCount
             $0.lastScannedAt = Date()
+        }
+        if pruneMissingSongs, folderRemovedSongIDs == nil {
+            noteWholeSourceCommitted(sourceID, library: library, sourceStore: sourceStore)
         }
         postScanMaintenance.markPending(sourceID)
         // 注意: 这里不做整库 prewarm。之前会一首歌拉 1MB head + 256KB tail,
@@ -6774,59 +6786,35 @@ extension ScanService {
         scopeFingerprint: String,
         sourceStore: SourcesStore
     ) throws {
-        guard let currentSource = sourceStore.source(id: sourceID),
-              currentSource.isEnabled,
-              !currentSource.isDeleted,
-              Self.scopeFingerprint(
-                for: currentSource,
-                directories: normalizedDirectories(directories)
-              ) == scopeFingerprint else {
+        guard let currentSource = sourceStore.source(id: sourceID), currentSource.isEnabled, !currentSource.isDeleted,
+              Self.scopeFingerprint(for: currentSource, directories: normalizedDirectories(directories)) == scopeFingerprint else {
             throw CancellationError()
         }
     }
 
     private func checkScanCommitFence(
-        sourceID: String,
-        generation: Int,
-        expectedScopeFingerprint: String?,
-        expectedScopeDirectories: [String],
-        sourceStore: SourcesStore
+        sourceID: String, generation: Int, expectedScopeFingerprint: String?, expectedScopeDirectories: [String], sourceStore: SourcesStore
     ) throws {
         try Task.checkCancellation()
-        guard isCurrentScan(sourceID, generation: generation) else {
-            throw CancellationError()
-        }
+        guard isCurrentScan(sourceID, generation: generation) else { throw CancellationError() }
         if let expectedScopeFingerprint {
             try checkSourceScope(
-                sourceID: sourceID,
-                directories: expectedScopeDirectories,
-                scopeFingerprint: expectedScopeFingerprint,
-                sourceStore: sourceStore
+                sourceID: sourceID, directories: expectedScopeDirectories, scopeFingerprint: expectedScopeFingerprint, sourceStore: sourceStore
             )
         }
     }
 
     private nonisolated static func isMissingConnectorRootError(_ error: Error) -> Bool {
         switch error {
-        case CloudDriveError.fileNotFound,
-             SourceError.pathNotFound,
-             SourceError.fileNotFound:
-            return true
-        default:
-            return false
+        case CloudDriveError.fileNotFound, SourceError.pathNotFound, SourceError.fileNotFound: return true
+        default: return false
         }
     }
 
-    private func resumeCheckpoint(
-        for sourceID: String,
-        directories: [String],
-        scopeFingerprint: String
-    ) -> ScanCheckpoint? {
+    private func resumeCheckpoint(for sourceID: String, directories: [String], scopeFingerprint: String) -> ScanCheckpoint? {
         guard let checkpoint = checkpoints[sourceID] else { return nil }
-        guard checkpoint.directories == directories,
-              checkpoint.scopeFingerprint == scopeFingerprint else {
-            removeCheckpoint(for: sourceID)
-            return nil
+        guard checkpoint.directories == directories, checkpoint.scopeFingerprint == scopeFingerprint else {
+            removeCheckpoint(for: sourceID); return nil
         }
         return checkpoint
     }
@@ -6838,8 +6826,7 @@ extension ScanService {
 
     private func checkSourceStillEnabled(_ sourceID: String, sourceStore: SourcesStore) throws {
         guard let live = sourceStore.source(id: sourceID), !live.isDeleted else {
-            removeCheckpoint(for: sourceID)
-            throw CancellationError()
+            removeCheckpoint(for: sourceID); throw CancellationError()
         }
         guard live.isEnabled else { throw CancellationError() }
     }

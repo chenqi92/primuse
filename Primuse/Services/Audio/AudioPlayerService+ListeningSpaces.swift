@@ -410,6 +410,27 @@ extension AudioPlayerService {
         song.id.hasPrefix(RadioStation.playbackSongIDPrefix)
     }
 
+    func restoresLaunchPosition(for song: Song, defaults: UserDefaults = .standard) -> Bool {
+        PlaybackSessionRestorationPolicy.restoresPositionOnLaunch(
+            space: listeningSpace(of: song),
+            remembersMusicPositionOnLaunch: PlaybackSessionRestorationPolicy.remembersMusicPositionOnLaunch(in: defaults)
+        )
+    }
+
+    /// 冷启动恢复停着的队列时:「记住上次播放位置」关着就把音乐队列的起点归零,有声书与播客照常留着进度(#489)。
+    func applyLaunchPositionPreferenceIfRestoring(defaults: UserDefaults = .standard) {
+        guard isRestoringPlaybackSession,
+              playbackSessionRestoreLifecycle.phase == .restoring,
+              let song = currentSong,
+              !restoresLaunchPosition(for: song, defaults: defaults) else { return }
+        let start = song.appliedPlaybackRange?.start ?? 0
+        currentTime = start
+        lastSpokenWordPositionSave = start
+        pendingRecoveryTime = start
+        needsPlaybackRecovery = start > 0 && !isAtTrackEnd
+        pendingRecoveryIsColdSessionRestore = needsPlaybackRecovery
+    }
+
     /// Capture before replacing either the window or its continuation. A
     /// single-song request and its automatic recommendations never own this slot.
     /// 眼前这条队列的整张请求:有续接就是续接那张(整库请求时在映射文件里),否则是装着的这些歌。

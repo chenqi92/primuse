@@ -13,6 +13,8 @@ struct MarqueeText: View {
     var pause: Duration = .seconds(2.5)
     /// 首尾之间空多宽。
     var gap: CGFloat = 40
+    /// 调用方要它先别滚(所在的画面不在前台、被遮住):与开着「减弱动态效果」一样只在末尾截断。
+    var isPaused = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var textWidth: CGFloat = 0
@@ -20,7 +22,7 @@ struct MarqueeText: View {
     @State private var offset: CGFloat = 0
     @State private var isScrolling = false
 
-    private var scrolls: Bool { !reduceMotion && textWidth > containerWidth + 1 && containerWidth > 0 }
+    private var scrolls: Bool { !reduceMotion && !isPaused && textWidth > containerWidth + 1 && containerWidth > 0 }
 
     private struct ScrollKey: Equatable {
         var text: String

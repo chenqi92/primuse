@@ -7272,55 +7272,37 @@ extension MetadataBackfillService {
     /// Keep parsing state local to this song; store assets only after all
     /// required ranges have contributed their tags.
     private nonisolated static func extractMetadata(
-        from data: Data,
-        containerTailData: Data?,
-        id3TailData: Data?,
-        song: Song,
-        readSession: FileMetadataReader.RangeReadSession,
-        metadataService: MetadataService
+        from data: Data, containerTailData: Data?, id3TailData: Data?, song: Song,
+        readSession: FileMetadataReader.RangeReadSession, metadataService: MetadataService
     ) async -> MetadataService.SongMetadata {
         let ext = song.fileFormat.rawValue
         let pathTitle = MediaMetadataTextRepair.fileNameTitle(from: song.filePath)
-        let fallbackTitle = MediaMetadataTextRepair.preferred(
-            embedded: song.title,
-            fromFileName: pathTitle
-        ) ?? song.title
-        return await metadataService.loadEmbeddedMetadata(
-            from: data,
-            containerTailData: containerTailData,
-            id3TailData: id3TailData,
-            fileExtension: ext,
-            fallbackTitle: fallbackTitle,
-            readSession: readSession
+        let fallbackTitle = MediaMetadataTextRepair.preferred(embedded: song.title, fromFileName: pathTitle) ?? song.title
+        var result = await metadataService.loadEmbeddedMetadata(
+            from: data, containerTailData: containerTailData, id3TailData: id3TailData,
+            fileExtension: ext, fallbackTitle: fallbackTitle, readSession: readSession
         )
+        if !song.isCueTrack { applyExtendedTags(head: data, tail: containerTailData ?? id3TailData, ext: ext, to: &result) }
+        return result
     }
 
-    private nonisolated static func loadCompleteFileMetadata(
-        for song: Song,
-        request: TagReadRequest
-    ) async throws -> MetadataService.SongMetadata {
+    private nonisolated static func loadCompleteFileMetadata(for song: Song, request: TagReadRequest) async throws -> MetadataService.SongMetadata {
         let startedAt = Date()
         let url = try await request.sourceManager.resolveFullDownloadSourceURL(for: song)
         // 只为读这一次标签整首下载的那份读完就删。留在连接器缓存里既不计入
         // 音频缓存上限也不参与淘汰, 批量重读一个缺封面的源能悄悄占掉几个 GB。
-        defer {
-            SourceManager.discardOneOffSourceDownload(
-                url,
-                sourceID: song.sourceID,
-                downloadedSince: startedAt
-            )
-        }
+        defer { SourceManager.discardOneOffSourceDownload(url, sourceID: song.sourceID, downloadedSince: startedAt) }
         guard url.isFileURL else {
             throw SourceError.connectionFailed("Complete metadata read did not resolve a local file")
         }
         let fallbackTitle = MediaMetadataTextRepair.fileNameTitle(from: song.filePath)
         var metadata = await request.metadataService.loadMetadata(
-            for: url,
-            cacheKey: song.id,
-            allowOnlineFetch: false,
-            fallbackTitle: fallbackTitle,
+            for: url, cacheKey: song.id, allowOnlineFetch: false, fallbackTitle: fallbackTitle,
             storesLyrics: Self.cachesEmbeddedLyrics(for: song)
         )
+        if !song.isCueTrack, let mapped = try? Data(contentsOf: url, options: .mappedIfSafe) {
+            applyExtendedTags(head: mapped, tail: nil, ext: url.pathExtension.isEmpty ? song.fileFormat.rawValue : url.pathExtension, to: &metadata)
+        }
         await Self.storeEmbeddedFallbackLyrics(from: metadata, for: song)
         if song.fileFormat.requiresFFmpeg || metadata.duration <= 0,
            let info = try? await FFmpegAudioDecoder().fileInfo(for: url) {
@@ -7329,13 +7311,23 @@ extension MetadataBackfillService {
             if (metadata.bitRate ?? 0) <= 0 { metadata.bitRate = info.bitRate }
             if (metadata.bitDepth ?? 0) <= 0 { metadata.bitDepth = info.bitDepth }
             metadata.hasTechnicalProperties = metadata.hasTechnicalProperties
-                || info.duration > 0
-                || info.sampleRate > 0
-                || (info.bitRate ?? 0) > 0
-                || (info.bitDepth ?? 0) > 0
+                || info.duration > 0 || info.sampleRate > 0 || (info.bitRate ?? 0) > 0 || (info.bitDepth ?? 0) > 0
         }
         metadata.hasCompleteFileAccess = true
         return metadata
+    }
+
+    private nonisolated static func applyExtendedTags(head: Data, tail: Data?, ext: String, to metadata: inout MetadataService.SongMetadata) {
+        guard let parsed = EmbeddedTagMetadataParser.parse(head: head, tail: tail, fileExtension: ext),
+              parsed.comment != nil || parsed.mood != nil || parsed.language != nil || parsed.composer != nil || parsed.bpm != nil else { return }
+        var content = metadata.contentMetadata ?? SongContentMetadata()
+        content.comment = content.comment ?? parsed.comment
+        content.mood = content.mood ?? parsed.mood
+        content.language = content.language ?? parsed.language
+        content.composer = content.composer ?? parsed.composer
+        content.bpm = content.bpm ?? parsed.bpm
+        metadata.contentMetadata = content
+        metadata.hasEmbeddedDescriptiveMetadata = true
     }
 
     private nonisolated static func metadataLooksMissing(_ m: MetadataService.SongMetadata) -> Bool {
@@ -7647,13 +7639,17 @@ extension MetadataBackfillService {
             serverDateAdded: bare.serverDateAdded,
             serverAlbumDateAdded: bare.serverAlbumDateAdded,
             contentMetadata: SongContentMetadata.merging(previous: bare.contentMetadata, incoming: metadata.contentMetadata),
-            isExternal: bare.isExternal,
-            serverFilePath: bare.serverFilePath
+            isExternal: bare.isExternal, serverFilePath: bare.serverFilePath
         )
-        let preserved = SongUserMetadataPolicy.preservingUserEdits(from: bare, in: merged)
-        if bare.userMetadataEditedAt != nil,
-           SongUserMetadataPolicy.editableFieldsChanged(from: merged, to: preserved) {
-            plog("🔁 Backfill kept user edit for '\(preserved.title)' id=\(preserved.id.prefix(12))")
+        var preserved = SongUserMetadataPolicy.preservingUserEdits(from: bare, in: merged)
+        if bare.userMetadataEditedAt != nil {
+            preserved.comment = bare.comment; preserved.mood = bare.mood; preserved.language = bare.language
+            preserved.composer = bare.composer; preserved.bpm = bare.bpm
+            if SongUserMetadataPolicy.editableFieldsChanged(from: merged, to: preserved)
+                || merged.comment != preserved.comment || merged.mood != preserved.mood
+                || merged.language != preserved.language || merged.composer != preserved.composer || merged.bpm != preserved.bpm {
+                plog("🔁 Backfill kept user edit for '\(preserved.title)' id=\(preserved.id.prefix(12))")
+            }
         }
         return preserved
     }

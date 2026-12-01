@@ -238,6 +238,51 @@ struct PlaybackSessionSnapshotTests {
         #expect(plan.pendingNextShuffleIndices == [2, 0, 1])
     }
 
+    @Test("Music launch position preference defaults to true and resets only music progress when disabled")
+    func musicPositionPreferenceControlsLaunchProgressByListeningSpace() throws {
+        let suiteName = "primuse.test.launchPosition.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        #expect(PlaybackSessionRestorationPolicy.remembersMusicPositionOnLaunch(in: defaults))
+        defaults.set(false, forKey: PlaybackSessionRestorationPolicy.remembersMusicPositionOnLaunchKey)
+        #expect(!PlaybackSessionRestorationPolicy.remembersMusicPositionOnLaunch(in: defaults))
+
+        let snapshot = makeSnapshot()
+        let available = Set(snapshot.queueSongIDs)
+
+        let musicReset = try #require(PlaybackSessionRestorationPolicy.plan(
+            snapshot: snapshot,
+            availableSongIDs: available,
+            listeningSpace: .music,
+            remembersMusicPositionOnLaunch: false
+        ))
+        #expect(musicReset.queueSongIDs == snapshot.queueSongIDs)
+        #expect(musicReset.currentIndex == snapshot.currentIndex)
+        #expect(musicReset.shuffledIndices == snapshot.shuffledIndices)
+        #expect(musicReset.shufflePosition == snapshot.shufflePosition)
+        #expect(musicReset.currentTime == 0)
+
+        let musicRemembered = try #require(PlaybackSessionRestorationPolicy.plan(
+            snapshot: snapshot,
+            availableSongIDs: available,
+            listeningSpace: .music,
+            remembersMusicPositionOnLaunch: true
+        ))
+        #expect(musicRemembered.currentTime == 75)
+
+        for spokenSpace in [ListeningSpace.spokenWord, ListeningSpace.podcast] {
+            let spokenPlan = try #require(PlaybackSessionRestorationPolicy.plan(
+                snapshot: snapshot,
+                availableSongIDs: available,
+                listeningSpace: spokenSpace,
+                remembersMusicPositionOnLaunch: false
+            ))
+            #expect(spokenPlan.currentIndex == snapshot.currentIndex)
+            #expect(spokenPlan.currentTime == 75)
+        }
+    }
+
     private func makeSnapshot() -> PlaybackSessionSnapshot {
         PlaybackSessionSnapshot(
             queueSongIDs: ["first", "current", "third"],

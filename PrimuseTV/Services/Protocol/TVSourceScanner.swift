@@ -311,23 +311,41 @@ actor TVS3Lister: TVDirectoryLister {
     private let source: MusicSource
     private let accessKey: String
     private let secretKey: String
+    private let bucket: String
+    private let session: URLSession
+    private var clockOffset: TimeInterval
 
     init?(source: MusicSource, credential: SourceCredential?) {
         let accessKey = credential?.username ?? source.username ?? ""
         guard let secretKey = credential?.password, !secretKey.isEmpty, !accessKey.isEmpty else {
             return nil
         }
-        let bucket = (source.basePath ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " /"))
+        let bucket = (source.basePath ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard !bucket.isEmpty else { return nil }
         self.source = source
         self.accessKey = accessKey
         self.secretKey = secretKey
+        self.bucket = bucket
+        self.clockOffset = S3ClockSkewPolicy.storedOffset(for: source.id)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 60
+        configuration.timeoutIntervalForResource = 600
+        configuration.urlCache = nil
+        configuration.urlCredentialStorage = nil
+        self.session = URLSession(
+            configuration: configuration,
+            delegate: TVInsecureTLSDelegate(),
+            delegateQueue: nil
+        )
     }
+
+    deinit { session.invalidateAndCancel() }
 
     func list(_ path: String) async throws -> [TVDirEntry] {
         let prefix = TVS3PathPolicy.prefix(for: path)
         let endpoint = (source.host ?? "s3.amazonaws.com").trimmingCharacters(in: .whitespaces)
-        let bucket = (source.basePath ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " /"))
         let scheme = source.useSsl ? "https" : "http"
         let host = S3StreamResolver.host(from: endpoint, port: source.port, scheme: scheme)
         let endpointPrefix = S3StreamResolver.pathPrefix(from: endpoint, scheme: scheme)
@@ -337,9 +355,6 @@ actor TVS3Lister: TVDirectoryLister {
             key: ""
         )
         let region = S3StreamResolver.region(from: source.extraConfig)
-        let (amzDate, dateStamp) = S3StreamResolver.timestamps(
-            S3ClockSkewPolicy.correctedDate(for: source.id)
-        )
         var query: [(String, String)] = [
             ("delimiter", "/"),
             ("list-type", "2"),
@@ -349,11 +364,55 @@ actor TVS3Lister: TVDirectoryLister {
 
         var entries: [TVDirEntry] = []
         var continuationToken: String?
+        var seenTokens: Set<String> = []
         repeat {
             var pageQuery = query
             if let continuationToken {
                 pageQuery.append(("continuation-token", continuationToken))
             }
+            let page = try await fetchPage(
+                scheme: scheme,
+                host: host,
+                canonicalURI: canonicalURI,
+                region: region,
+                query: pageQuery,
+                prefix: prefix
+            )
+            for item in page.entries {
+                entries.append(TVDirEntry(
+                    name: item.name,
+                    isDir: item.isDirectory,
+                    size: item.size,
+                    path: TVS3PathPolicy.browsePath(forKey: item.path),
+                    modifiedDate: item.modifiedDate,
+                    revision: item.revision
+                ))
+            }
+            if page.isTruncated, let nextToken = page.nextContinuationToken {
+                guard seenTokens.insert(nextToken).inserted else {
+                    throw TVScanError.connectFailed
+                }
+                continuationToken = nextToken
+            } else {
+                continuationToken = nil
+            }
+            try Task.checkCancellation()
+        } while continuationToken != nil
+
+        return entries.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+    }
+
+    private func fetchPage(
+        scheme: String,
+        host: String,
+        canonicalURI: String,
+        region: String,
+        query: [(String, String)],
+        prefix: String
+    ) async throws -> S3ParsedListPage {
+        for attempt in 0..<2 {
+            let signedAt = Date().addingTimeInterval(clockOffset)
+            let (amzDate, dateStamp) = S3StreamResolver.timestamps(signedAt)
             guard let url = S3StreamResolver.presignedURL(
                 method: "GET",
                 scheme: scheme,
@@ -366,32 +425,57 @@ actor TVS3Lister: TVDirectoryLister {
                 amzDate: amzDate,
                 dateStamp: dateStamp,
                 expires: 600,
-                additionalQuery: pageQuery
+                additionalQuery: query
             ) else {
                 throw TVScanError.connectFailed
             }
-            let (data, response) = try await URLSession.shared.data(from: url)
+            let (data, response) = try await session.data(from: url)
             guard let http = response as? HTTPURLResponse else { throw TVScanError.connectFailed }
-            if http.statusCode == 401 || http.statusCode == 403 {
-                throw StreamResolveError.authFailed
+            if attempt == 0,
+               let offset = S3ClockSkewPolicy.learnedOffset(
+                statusCode: http.statusCode,
+                serverDateHeader: http.value(forHTTPHeaderField: "Date"),
+                responseBody: data,
+                for: source.id
+               ) {
+                clockOffset = offset
+                continue
             }
-            guard (200...299).contains(http.statusCode) else { throw TVScanError.connectFailed }
-            let page = TVS3ListParser.parse(data, prefix: prefix)
-            entries.append(contentsOf: page.entries)
-            continuationToken = page.nextContinuationToken
-            try Task.checkCancellation()
-        } while continuationToken != nil
-
-        return entries.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+            if let synced = S3ClockSkewPolicy.synchronizeIfNeeded(
+                statusCode: http.statusCode,
+                serverDateHeader: http.value(forHTTPHeaderField: "Date"),
+                currentOffset: clockOffset,
+                for: source.id
+            ) {
+                clockOffset = synced
+            }
+            switch http.statusCode {
+            case 200...299:
+                do {
+                    return try S3ListBucketResultParser.parse(data: data, prefix: prefix)
+                } catch {
+                    throw TVScanError.connectFailed
+                }
+            case 401, 403:
+                throw StreamResolveError.authFailed
+            case 404:
+                throw SourceError.pathNotFound(bucket)
+            default:
+                throw TVScanError.connectFailed
+            }
+        }
+        throw TVScanError.connectFailed
     }
 }
 
 /// 对象键与浏览路径的换算:浏览路径以 `/` 开头,对象键不带前导 `/`,目录键以 `/` 结尾。
+/// 首尾空格属于合法 S3 键名的一部分,不能在此处裁剪。
 enum TVS3PathPolicy {
     static func prefix(for path: String) -> String {
-        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != "/" else { return "" }
-        var key = trimmed.hasPrefix("/") ? String(trimmed.dropFirst()) : trimmed
+        guard !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
+        var key = path
+        while key.hasPrefix("/") { key.removeFirst() }
+        guard !key.isEmpty else { return "" }
         if !key.hasSuffix("/") { key += "/" }
         return key
     }
@@ -407,122 +491,6 @@ enum TVS3PathPolicy {
         while value.hasSuffix("/") { value.removeLast() }
         guard let slash = value.lastIndex(of: "/") else { return value }
         return String(value[value.index(after: slash)...])
-    }
-}
-
-/// ListObjectsV2 的 XML 解析。只取目录(CommonPrefixes)、对象键、大小与修改时间。
-enum TVS3ListParser {
-    struct Page {
-        var entries: [TVDirEntry] = []
-        var nextContinuationToken: String?
-    }
-
-    static func parse(_ data: Data, prefix: String) -> Page {
-        let delegate = Delegate(prefix: prefix)
-        let parser = XMLParser(data: data)
-        parser.delegate = delegate
-        parser.parse()
-        return Page(
-            entries: delegate.entries,
-            nextContinuationToken: delegate.isTruncated ? delegate.nextToken : nil
-        )
-    }
-
-    private final class Delegate: NSObject, XMLParserDelegate {
-        private let prefix: String
-        private var element = ""
-        private var text = ""
-        private var currentKey: String?
-        private var currentSize: Int64 = 0
-        private var currentModified: Date?
-        private var inContents = false
-        private var inCommonPrefixes = false
-        var entries: [TVDirEntry] = []
-        var isTruncated = false
-        var nextToken: String?
-
-        /// 实例属性而非 static:ISO8601DateFormatter 不是 Sendable,
-        /// 放静态属性过不了 Swift 6 的并发检查。
-        private let fractionalFormatter: ISO8601DateFormatter = {
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            return formatter
-        }()
-        private let plainFormatter = ISO8601DateFormatter()
-
-        init(prefix: String) {
-            self.prefix = prefix
-        }
-
-        func parser(
-            _ parser: XMLParser,
-            didStartElement elementName: String,
-            namespaceURI: String?,
-            qualifiedName qName: String?,
-            attributes attributeDict: [String: String]
-        ) {
-            element = elementName
-            text = ""
-            if elementName == "Contents" {
-                inContents = true
-                currentKey = nil
-                currentSize = 0
-                currentModified = nil
-            } else if elementName == "CommonPrefixes" {
-                inCommonPrefixes = true
-            }
-        }
-
-        func parser(_ parser: XMLParser, foundCharacters string: String) {
-            text += string
-        }
-
-        func parser(
-            _ parser: XMLParser,
-            didEndElement elementName: String,
-            namespaceURI: String?,
-            qualifiedName qName: String?
-        ) {
-            let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            switch elementName {
-            case "Key" where inContents:
-                currentKey = value
-            case "Size" where inContents:
-                currentSize = Int64(value) ?? 0
-            case "LastModified" where inContents:
-                currentModified = fractionalFormatter.date(from: value)
-                    ?? plainFormatter.date(from: value)
-            case "Contents":
-                inContents = false
-                if let key = currentKey, key != prefix, !key.hasSuffix("/") {
-                    entries.append(TVDirEntry(
-                        name: TVS3PathPolicy.displayName(forKey: key),
-                        isDir: false,
-                        size: currentSize,
-                        path: TVS3PathPolicy.browsePath(forKey: key),
-                        modifiedDate: currentModified
-                    ))
-                }
-            case "Prefix" where inCommonPrefixes:
-                if !value.isEmpty, value != prefix {
-                    entries.append(TVDirEntry(
-                        name: TVS3PathPolicy.displayName(forKey: value),
-                        isDir: true,
-                        size: 0,
-                        path: TVS3PathPolicy.browsePath(forKey: value)
-                    ))
-                }
-            case "CommonPrefixes":
-                inCommonPrefixes = false
-            case "IsTruncated":
-                isTruncated = (value == "true")
-            case "NextContinuationToken":
-                nextToken = value.isEmpty ? nil : value
-            default:
-                break
-            }
-            text = ""
-        }
     }
 }
 
@@ -938,8 +906,7 @@ actor TVSMBLister: TVDirectoryLister {
         let host = (source.host ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !host.isEmpty else { return nil }
         let port = source.port ?? 445
-        let hostPart = (host.contains(":") && !host.hasPrefix("[")) ? "[\(host)]" : host
-        guard let url = URL(string: "smb://\(hostPart):\(port)") else { return nil }
+        guard let url = SMBURLPolicy.serverURL(connectHost: host, port: port) else { return nil }
         serverURL = url
         // 和 iOS 的 SMBSource 一样:用户名去掉两端空白,密码原样用(密码里的空格也是密码)。
         let user = NetworkCredentialPolicy.username(cred?.username ?? source.username ?? "")
@@ -1007,9 +974,9 @@ actor TVSMBLister: TVDirectoryLister {
         let (share, rel) = SMBByteReader.resolve(share: configuredShare, path: path)
         // 服务器根(未指定 share):列出可见共享当作一级目录。
         if share.isEmpty {
-            let shares = try await Self.awaitRequest { _ in try await m.listShares() }
+            let shares = try await Self.awaitRequest { _ in try await m.listShares(enumerateHidden: true) }
             return shares
-                .filter { !$0.name.hasSuffix("$") && !$0.name.isEmpty }
+                .filter { SMBURLPolicy.isUserVisibleShare($0.name) }
                 .map { TVDirEntry(name: $0.name, isDir: true, size: 0, path: "/\($0.name)") }
                 .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
         }

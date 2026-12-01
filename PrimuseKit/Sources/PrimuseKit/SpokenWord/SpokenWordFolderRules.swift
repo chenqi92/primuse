@@ -80,6 +80,11 @@ public enum SpokenWordFolderTag {
         path == wholeSourcePath || libraryID(fromTagPath: path) != nil
     }
 
+    /// 编辑音乐源时能否设置整个来源的内容类型(音乐 / 有声书 / 播客 / 环境音)。
+    public static func supportsWholeSourceContentChoice(for sourceType: MusicSourceType) -> Bool {
+        sourceType != .appleMusic && sourceType != .appleMusicLibrary
+    }
+
     /// The tag path meaning "every song of this source".
     public static let wholeSourcePath = "/"
     private static let libraryPathPrefix = "/libraries/"
@@ -370,6 +375,9 @@ public struct SpokenWordFolderRules: Equatable, Sendable {
                         rootKinds[source.sourceID, default: [:]][root.identityPath] = tags[path]
                     }
                 }
+                if let whole = tags[SpokenWordFolderTag.wholeSourcePath] {
+                    wholeSources[source.sourceID] = whole
+                }
             } else if SpokenWordFolderTag.supportsWholeSourceTag(source) {
                 for (path, kind) in tags {
                     if path == SpokenWordFolderTag.wholeSourcePath {
@@ -588,5 +596,73 @@ public struct SpokenWordClassificationInputs: Equatable, Sendable {
 
     private func applyingAmbientSwitch(_ kind: ListeningContentKind) -> ListeningContentKind {
         kind == .ambient && !separatesAmbient ? .music : kind
+    }
+}
+
+/// 源设置里一个服务端资料库的去向。
+public enum ServerLibraryChoice: String, Hashable, Sendable {
+    case music
+    case spokenWord
+    case podcast
+    case ambient
+    case excluded
+
+    /// 编辑已有源时按排除项、已存库标签与服务端库类型确定每一行的当前选择。
+    public static func initialChoice(
+        for library: ServerLibraryDescriptor,
+        sourceType: MusicSourceType,
+        isExcluded: Bool,
+        storedKind: ListeningContentKind?,
+        hasExplicitDecision: Bool,
+        hasExplicitPodcastDecision: Bool = false
+    ) -> ServerLibraryChoice {
+        if isExcluded { return .excluded }
+        if let storedKind {
+            switch storedKind {
+            case .music: return .music
+            case .podcast: return .podcast
+            case .ambient: return .ambient
+            case .spokenWord:
+                if library.kind == .podcasts, !hasExplicitPodcastDecision { return .podcast }
+                return .spokenWord
+            }
+        }
+        if !hasExplicitDecision {
+            if library.kind == .podcasts { return .podcast }
+            if library.defaultsToSpokenWord { return .spokenWord }
+        }
+        return sourceType.declaredListeningContentKind == .spokenWord ? .spokenWord : .music
+    }
+
+    /// 保存源设置时落入 `SpokenWordStore` 的库标签(`nil` 表示不写冗余记录或该库已排除)。
+    public func storedLibraryKind(
+        for library: ServerLibraryDescriptor,
+        sourceType: MusicSourceType,
+        existingStoredKind: ListeningContentKind?,
+        wholeSourceKind: ListeningContentKind? = nil
+    ) -> ListeningContentKind? {
+        switch self {
+        case .excluded:
+            return nil
+        case .podcast:
+            return .podcast
+        case .ambient:
+            return .ambient
+        case .spokenWord:
+            if sourceType.declaredListeningContentKind == .spokenWord,
+               existingStoredKind == nil,
+               library.kind != .podcasts {
+                return nil
+            }
+            return .spokenWord
+        case .music:
+            if existingStoredKind != nil
+                || library.defaultsToSpokenWord
+                || sourceType.declaredListeningContentKind != nil
+                || (wholeSourceKind != nil && wholeSourceKind != .music) {
+                return .music
+            }
+            return nil
+        }
     }
 }

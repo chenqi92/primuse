@@ -118,7 +118,7 @@ public extension CueSheet {
         func isEligibleAudio(_ name: String) -> Bool {
             let ext = (name as NSString).pathExtension.lowercased()
             if !isISO, ext == "iso" { return false }
-            return AudioFormat.from(fileExtension: ext) != nil
+            return PrimuseConstants.supportedAudioExtensions.contains(ext) || ext == "dtswav"
         }
 
         if let exact = siblingFileNames.first(where: {
@@ -291,10 +291,25 @@ public enum CueSheetParser {
 
             switch command {
             case "FILE":
-                guard let parsed = parseFile(remainder) else { continue }
-                sheet.files.append(CueFile(name: parsed.name, type: parsed.type))
+                guard let parsed = parseFile(remainder) else {
+                    currentFileIndex = nil
+                    currentTrackIndex = nil
+                    continue
+                }
+                var carriedTrack: CueTrack?
+                if let prevFile = currentFileIndex,
+                   let prevTrack = currentTrackIndex,
+                   prevTrack == sheet.files[prevFile].tracks.count - 1,
+                   sheet.files[prevFile].tracks[prevTrack].startTime == nil {
+                    carriedTrack = sheet.files[prevFile].tracks.removeLast()
+                }
+                var cueFile = CueFile(name: parsed.name, type: parsed.type)
+                if let carriedTrack {
+                    cueFile.tracks.append(carriedTrack)
+                }
+                sheet.files.append(cueFile)
                 currentFileIndex = sheet.files.count - 1
-                currentTrackIndex = nil
+                currentTrackIndex = carriedTrack == nil ? nil : 0
 
             case "TRACK":
                 guard let fileIndex = currentFileIndex else { continue }
@@ -435,6 +450,12 @@ public enum CueSheetParser {
         }
 
         let fields = trimmed.split(whereSeparator: { $0.isWhitespace })
+        if fields.count == 1 {
+            let sole = String(fields[0])
+            let ext = (sole.replacingOccurrences(of: "\\", with: "/") as NSString).pathExtension.lowercased()
+            guard ext == "bin" || ext == "dtswav" || PrimuseConstants.supportedAudioExtensions.contains(ext) else { return nil }
+            return (sole, "WAVE")
+        }
         guard fields.count >= 2 else { return nil }
         return (fields.dropLast().joined(separator: " "), fields.last!.uppercased())
     }

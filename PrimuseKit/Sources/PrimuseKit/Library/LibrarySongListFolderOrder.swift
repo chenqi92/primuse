@@ -67,7 +67,7 @@ public enum LibrarySongListFolderOrder {
         switch order.criterion {
         case .title, .fileName, .playCount, .source, .downloaded:
             return true
-        case .artist, .album, .dateAdded, .sourceDate, .format, .duration, .serverPlayCount, .year, .bitRate, .bitDepth:
+        case .artist, .album, .genre, .dateAdded, .sourceDate, .format, .duration, .serverPlayCount, .year, .bitRate, .bitDepth:
             return false
         }
     }

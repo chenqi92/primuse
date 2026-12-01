@@ -260,7 +260,8 @@ struct ArtistListView: View {
             toggleLike: { favorites.toggle(artistNamed: artist.name) },
             songs: { library.artistSongs(artist.id) },
             player: player,
-            recentItem: .init(kind: .artist, entityID: artist.id)
+            recentItem: .init(kind: .artist, entityID: artist.id),
+            wholeCollectionIDs: { library.artistSongIDs(artist.id) }
         )
     }
 
@@ -388,6 +389,7 @@ struct ArtistListView: View {
                 case .list: artistList.pmAppearFade()
                 }
             }
+            .serverCatalogPullToRefresh(isEnabled: browsesLibrary)
             .safeAreaInset(edge: .top, spacing: 0) {
                 if browsesLibrary {
                     LibraryInsightBatchStatusCard(
@@ -429,9 +431,7 @@ struct ArtistListView: View {
             // 极简模式根页没有导航栏：艺人数与列法、显示选项排成页头。
             .minimalPageHeader {
                 HStack(spacing: 4) {
-                    MinimalHeaderCount(
-                        text: Self.artistCountText(displayedArtistCount)
-                    )
+                    MinimalHeaderCount(text: Self.artistCountText(displayedArtistCount))
                     Spacer(minLength: 8)
                     MinimalHeaderActions {
                         MinimalPageFindButton()

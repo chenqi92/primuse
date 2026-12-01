@@ -1,10 +1,11 @@
 import Foundation
+import PrimuseKit
 import XCTest
 @testable import Primuse
 
 final class S3ListParserTests: XCTestCase {
-    func testIndentedBackblazeListingKeepsExactKeysAndPrefixes() throws {
-        let parser = try parse("""
+    func testIndentedBackblazeListingKeepsExactKeysPrefixesAndFractionalTimestamps() throws {
+        let page = try S3ListBucketResultParser.parse(data: Data("""
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
             <Name>music</Name>
@@ -19,38 +20,43 @@ final class S3ListParserTests: XCTestCase {
                 <Size>1234</Size>
                 <StorageClass>STANDARD</StorageClass>
             </Contents>
+            <Contents>
+                <ETag>"d41d8cd98f00b204e9800998ecf8427e"</ETag>
+                <Key>EmptyFolder/</Key>
+                <LastModified>2026-10-01T10:00:00.554Z</LastModified>
+                <Size>0</Size>
+            </Contents>
             <CommonPrefixes>
                 <Prefix>2 live Crew/</Prefix>
             </CommonPrefixes>
         </ListBucketResult>
-        """)
+        """.utf8), prefix: "")
 
-        XCTAssertEqual(parser.items.count, 2)
-        let file = try XCTUnwrap(parser.items.first { !$0.isDirectory })
+        XCTAssertEqual(page.entries.count, 2)
+        let file = try XCTUnwrap(page.entries.first { !$0.isDirectory })
         XCTAssertEqual(file.path, "song.mp3")
         XCTAssertEqual(file.name, "song.mp3")
         XCTAssertEqual(file.size, 1234)
+        XCTAssertNotNil(file.modifiedDate)
         XCTAssertEqual(file.revision, "\"85f30635602dc09bd85957a6e82a2c21\"")
-        let folder = try XCTUnwrap(parser.items.first { $0.isDirectory })
+        let folder = try XCTUnwrap(page.entries.first { $0.isDirectory })
         XCTAssertEqual(folder.path, "2 live Crew/")
         XCTAssertEqual(folder.name, "2 live Crew")
-        XCTAssertFalse(parser.isTruncated)
+        XCTAssertFalse(page.isTruncated)
     }
 
     func testCompactListingKeepsSpacesEntitiesAndContinuationToken() throws {
-        let parser = try parse(
-            #"<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">"#
-                + "<IsTruncated>true</IsTruncated><NextContinuationToken>1ueGcxLPRx1Tr</NextContinuationToken>"
-                + "<Contents><Key>Rock &amp; Roll/ Intro .flac</Key><Size>7</Size></Contents>"
-                + "<CommonPrefixes><Prefix>Live &amp; Loud/</Prefix></CommonPrefixes>"
-                + "</ListBucketResult>",
-            prefix: ""
-        )
+        let xml = #"<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">"#
+            + "<IsTruncated>true</IsTruncated><NextContinuationToken>1ueGcxLPRx1Tr</NextContinuationToken>"
+            + "<Contents><Key>Rock &amp; Roll/ Intro .flac</Key><Size>7</Size></Contents>"
+            + "<CommonPrefixes><Prefix>Live &amp; Loud/</Prefix></CommonPrefixes>"
+            + "</ListBucketResult>"
+        let page = try S3ListBucketResultParser.parse(data: Data(xml.utf8), prefix: "")
 
-        XCTAssertEqual(parser.items.map(\.path), ["Rock & Roll/ Intro .flac", "Live & Loud/"])
-        XCTAssertEqual(parser.items.first?.name, " Intro .flac")
-        XCTAssertTrue(parser.isTruncated)
-        XCTAssertEqual(parser.nextContinuationToken, "1ueGcxLPRx1Tr")
+        XCTAssertEqual(page.entries.map(\.path), ["Rock & Roll/ Intro .flac", "Live & Loud/"])
+        XCTAssertEqual(page.entries.first?.name, " Intro .flac")
+        XCTAssertTrue(page.isTruncated)
+        XCTAssertEqual(page.nextContinuationToken, "1ueGcxLPRx1Tr")
     }
 
     /// B2 上 `... -The Truth + Kamasutra/` 每次都 403：线上发的是原样 `+`，服务端读成空格，
@@ -81,17 +87,5 @@ final class S3ListParserTests: XCTestCase {
         let canonical = S3Source.canonicalQueryString(for: url)
         XCTAssertTrue(canonical.contains("prefix=Prince%2F1.%20Studio%2F1998%20-%20Crystal%20Ball%20-The%20Truth%20%2B%20Kamasutra%2F"))
         XCTAssertTrue(canonical.contains("continuation-token=1ueGcxLPRx1Tr%2BAb%2FCd%3D%3D"))
-    }
-
-    private func parse(_ xml: String, prefix: String = "") throws -> S3ListParser {
-        let parser = S3ListParser(prefix: prefix)
-        let xmlParser = XMLParser(data: Data(xml.utf8))
-        xmlParser.shouldProcessNamespaces = true
-        xmlParser.delegate = parser
-        XCTAssertTrue(xmlParser.parse())
-        XCTAssertTrue(parser.isStructurallyValid)
-        XCTAssertTrue(parser.sawListBucketResult)
-        XCTAssertTrue(parser.sawValidIsTruncatedMarker)
-        return parser
     }
 }

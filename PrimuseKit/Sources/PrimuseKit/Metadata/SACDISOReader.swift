@@ -68,11 +68,11 @@ public enum SACDISOReader {
         }
         guard let layout else { throw Failure.notSACD }
         let master = layout.master
-        guard master[8] == 1 else { throw Failure.invalidTable }
+        guard master[8] <= 2 else { throw Failure.invalidTable }
         var title: String?
         var performer: String?
         for language in 0..<min(Int(master[128]), 8) {
-            let text = try await exact(Int64((511 + language) * layout.size + layout.offset), 2048, read: read)
+            let text = try await exact(Int64(511 + language) * Int64(layout.size) + Int64(layout.offset), 2048, read: read)
             if matches(text, 0, "SACDText") {
                 let charset = Int(master[138 + language * 4] & 7)
                 title = title ?? string(text, at: be16(text, 16), charset: charset)
@@ -83,36 +83,56 @@ public enum SACDISOReader {
             if title != nil, performer != nil { break }
         }
         // Prefer the stereo programme; use the multichannel programme only when no stereo area exists.
-        let groups = [[be32(master, 64), be32(master, 68)], [be32(master, 72), be32(master, 76)]]
+        let groups = [
+            (sectors: [be32(master, 64), be32(master, 68)], masterCount: be16(master, 84)),
+            (sectors: [be32(master, 72), be32(master, 76)], masterCount: be16(master, 86))
+        ]
         var multichannel: Disc?
         var incompleteRead = false
-        for candidates in groups {
-            for sector in candidates where sector > 0 {
+        for group in groups {
+            for sector in group.sectors where sector > 0 {
                 do {
-                    guard size <= 0 || Int64(sector * layout.size + layout.offset + 2048) <= size else {
+                    let headerStart = Int64(sector) * Int64(layout.size) + Int64(layout.offset)
+                    guard size <= 0 || headerStart + 2048 <= size else {
                         throw Failure.invalidTable
                     }
-                    let header = try await exact(Int64(sector * layout.size + layout.offset), 2048, read: read)
-                    guard matches(header, 0, "TWOCHTOC") || matches(header, 0, "MULCHTOC") else {
+                    let header = try await exact(headerStart, 2048, read: read)
+                    let isTwoChannelArea = matches(header, 0, "TWOCHTOC")
+                    guard isTwoChannelArea || matches(header, 0, "MULCHTOC") else {
                         throw Failure.invalidTable
                     }
-                    let count = be16(header, 10)
-                    let channels = Int(header[32])
-                    guard (1...255).contains(count), [2, 5, 6].contains(channels), header[20] == 4,
-                          size <= 0 || Int64((sector + count) * layout.size) <= size else {
+                    let declaredCount = max(be16(header, 10), group.masterCount)
+                    let maxReadable = size > 0
+                        ? Int((size - Int64(sector) * Int64(layout.size)) / Int64(layout.size))
+                        : declaredCount
+                    let count = size > 0 && maxReadable >= 3 ? min(declaredCount, maxReadable) : declaredCount
+                    let rawChannels = Int(header[32])
+                    let channels = rawChannels == 0 && isTwoChannelArea ? 2 : rawChannels
+                    guard (1...255).contains(declaredCount), (1...6).contains(channels),
+                          header[20] == 4 || header[20] == 0,
+                          size <= 0 || (Int64(sector) + Int64(count)) * Int64(layout.size) <= size else {
                         throw Failure.invalidTable
                     }
-                    let raw = try await exact(Int64(sector * layout.size), Int64(count * layout.size), read: read)
                     var area = Data(capacity: count * 2048)
-                    for index in 0..<count {
-                        let offset = index * layout.size + layout.offset
-                        area.append(raw.subdata(in: offset..<(offset + 2048)))
+                    var readSector = 0
+                    while readSector < count {
+                        let batch = min(30, count - readSector)
+                        let raw = try await exact(
+                            Int64(sector + readSector) * Int64(layout.size),
+                            Int64(batch) * Int64(layout.size),
+                            read: read
+                        )
+                        for index in 0..<batch {
+                            let offset = index * layout.size + layout.offset
+                            area.append(raw.subdata(in: offset..<(offset + 2048)))
+                        }
+                        readSector += batch
                     }
                     let tracks = try parseTracks(area, imageSize: size, stride: layout.size)
                     let year = be16(master, 120)
                     let disc = Disc(title: title, performer: performer, year: year > 0 ? year : nil,
                                     channels: channels, sectorSize: layout.size, sectorOffset: layout.offset, tracks: tracks)
-                    if channels == 2 { return disc }
+                    if isTwoChannelArea || channels <= 2 { return disc }
                     if multichannel == nil { multichannel = disc }
                     break
                 } catch is CancellationError { throw CancellationError() }
@@ -128,27 +148,66 @@ public enum SACDISOReader {
 
     private static func parseTracks(_ area: Data, imageSize: Int64, stride: Int) throws -> [Track] {
         let count = Int(area[69])
+        let trackTextOffset = be16(area, 128) * 2048
         var offsets: Int?
         var times: Int?
         var texts: [Int] = []
         var boundaries: [Int] = []
-        for position in Swift.stride(from: 2048, to: area.count, by: 2048) {
-            if matches(area, position, "SACDTRL1") { offsets = position }
-            if matches(area, position, "SACDTRL2") { times = position }
-            if matches(area, position, "SACDTTxt") { texts.append(position) }
-            if ["SACDTTxt", "SACDTRL1", "SACDTRL2", "SACD_IGL", "SACD_ACC", "SACD_Ind", "SACD_WLL", "SACDPLAY"]
-                .contains(where: { matches(area, position, $0) }) { boundaries.append(position) }
+        var position = 2048
+        while position + 2048 <= area.count {
+            if matches(area, position, "SACDTRL1") {
+                offsets = position; boundaries.append(position); position += 2048
+            } else if matches(area, position, "SACDTRL2") {
+                times = position; boundaries.append(position); position += 2048
+            } else if matches(area, position, "SACDTTxt") {
+                texts.append(position); boundaries.append(position); position += 2048
+            } else if matches(area, position, "SACD_IGL") {
+                boundaries.append(position); position += 2 * 2048
+            } else if matches(area, position, "SACD_ACC") {
+                boundaries.append(position)
+                let step = trackTextOffset > position ? min(32 * 2048, trackTextOffset - position) : 32 * 2048
+                position += max(2048, step)
+            } else {
+                if ["SACD_Ind", "SACD_WLL", "SACDPLAY"].contains(where: { matches(area, position, $0) }) {
+                    boundaries.append(position)
+                }
+                position += 2048
+            }
         }
         guard count > 0, let offsets, let times else { throw Failure.invalidTable }
         let first = be32(area, 72), last = be32(area, 76)
+        let totalSectors = imageSize > 0 ? Int(imageSize / Int64(stride)) : Int.max
         var result: [Track] = []
         for index in 0..<count {
-            let start = be32(area, offsets + 8 + index * 4)
-            let length = be32(area, offsets + 1028 + index * 4)
-            let startFrame = try frameTime(area, times + 8 + index * 4)
-            let duration = try frameTime(area, times + 1028 + index * 4)
-            guard start >= first, length > 0, duration > 0, start + length - 1 <= last,
-                  imageSize <= 0 || Int64((start + length) * stride) <= imageSize else {
+            var start = be32(area, offsets + 8 + index * 4)
+            var length = be32(area, offsets + 1028 + index * 4)
+            if index > 0, start == 0, length == 0, be32(area, times + 1028 + index * 4) == 0 { continue }
+            if index == 0, start == 0, first >= 512 { start = first }
+            if length == 0 {
+                let nextStart = index + 1 < count ? be32(area, offsets + 8 + (index + 1) * 4) : 0
+                if nextStart > start {
+                    length = nextStart - start
+                } else if last >= start {
+                    length = last - start + 1
+                }
+            }
+            if imageSize > 0, start >= 512, start < totalSectors {
+                let endSector = Int64(start) + Int64(length)
+                if endSector > Int64(totalSectors), endSector - Int64(totalSectors) <= 64 {
+                    length = totalSectors - start
+                }
+            }
+            let startFrame = try tocFrameTime(area, times + 8 + index * 4)
+            var duration = try tocFrameTime(area, times + 1028 + index * 4)
+            if duration == 0 {
+                if index + 1 < count, let nextFrame = try? tocFrameTime(area, times + 8 + (index + 1) * 4), nextFrame > startFrame {
+                    duration = nextFrame - startFrame
+                } else if let areaFrames = try? tocFrameTime(area, 64), areaFrames > startFrame {
+                    duration = areaFrames - startFrame
+                }
+            }
+            guard start >= 512, length > 0, duration > 0,
+                  imageSize <= 0 || (Int64(start) + Int64(length)) * Int64(stride) <= imageSize else {
                 throw Failure.invalidTable
             }
             var title: String?, performer: String?
@@ -160,9 +219,10 @@ public enum SACDISOReader {
                 performer = performer ?? values.performer
                 if title != nil, performer != nil { break }
             }
-            result.append(Track(number: index + 1, title: title, performer: performer,
+            result.append(Track(number: result.count + 1, title: title, performer: performer,
                                 firstSector: start, sectorCount: length, startFrame: startFrame, frameCount: duration))
         }
+        guard !result.isEmpty else { throw Failure.invalidTable }
         return result
     }
 
@@ -206,14 +266,26 @@ public enum SACDISOReader {
             try? output.close()
             if !completed { try? FileManager.default.removeItem(at: destination) }
         }
-        var frame = Data(), frameTime: Int?, compression: Bool?
+        var frame = Data(), frameTime: Int?, compression: Bool?, lastEmittedTime: Int?
         var chunkSizeOffset: UInt64 = 0, dataStart: UInt64 = 0, frameCountOffset: UInt64 = 0
         var writtenFrames = 0
         var remainingDSTPackets = 0
+        var lastSectorHadPackets = false
+        var sawPastTrackEnd = false
+        func pendingComplete() -> Bool {
+            guard let time = frameTime, !frame.isEmpty,
+                  time >= track.startFrame, time < track.startFrame + track.frameCount else { return false }
+            return compression == true ? remainingDSTPackets == 0 : frame.count == disc.channels * 4704
+        }
         func emit() throws {
             guard let time = frameTime, !frame.isEmpty else { return }
             guard time >= track.startFrame, time < track.startFrame + track.frameCount else { return }
-            guard time == track.startFrame + writtenFrames else { throw Failure.invalidPacket }
+            if let lastEmittedTime {
+                guard time == lastEmittedTime + 1 else { throw Failure.invalidPacket }
+            } else {
+                let margin = min(15, max(0, track.frameCount - 1))
+                guard time <= track.startFrame + margin else { throw Failure.invalidPacket }
+            }
             guard compression == true || frame.count == disc.channels * 4704 else { throw Failure.invalidPacket }
             if compression == true {
                 guard remainingDSTPackets == 0 else { throw Failure.truncated }
@@ -221,71 +293,91 @@ public enum SACDISOReader {
             } else {
                 try output.write(contentsOf: frame)
             }
+            lastEmittedTime = time
             writtenFrames += 1
+        }
+        func processSector(_ data: Data, base: Int) throws {
+            let flags = data[base]
+            let packets = Int(flags >> 5), starts = Int((flags >> 2) & 7)
+            lastSectorHadPackets = packets > 0
+            let dst = flags & 1 != 0
+            let infoSize = dst ? 4 : 3
+            var payload = base + 1 + packets * 2 + starts * infoSize
+            guard payload <= base + 2048 else { throw Failure.invalidPacket }
+            var frameIndex = 0
+            for packet in 0..<packets {
+                let descriptor = base + 1 + packet * 2
+                let high = data[descriptor]
+                let length = Int(high & 7) * 256 + Int(data[descriptor + 1])
+                guard payload + length <= base + 2048 else { throw Failure.invalidPacket }
+                defer { payload += length }
+                guard (high >> 3) & 7 == 2 else { continue }
+                if high & 0x80 != 0 {
+                    try emit()
+                    guard frameIndex < starts else { throw Failure.invalidPacket }
+                    let info = base + 1 + packets * 2 + frameIndex * infoSize
+                    let nextTime = try Self.frameTime(data, info)
+                    frameTime = nextTime
+                    if nextTime >= track.startFrame + track.frameCount { sawPastTrackEnd = true }
+                    if dst {
+                        let details = data[info + 3]
+                        let dstChannels = details & 3 == 1 ? 5 : details & 3 == 2 ? 6 : 2
+                        guard details & 3 != 3,
+                              dstChannels == disc.channels || (![2, 5, 6].contains(disc.channels) && details & 3 == 0) else {
+                            throw Failure.unsupportedAudio
+                        }
+                        remainingDSTPackets = Int((details >> 2) & 31)
+                        guard remainingDSTPackets > 0 else { throw Failure.invalidPacket }
+                    }
+                    frameIndex += 1
+                    frame.removeAll(keepingCapacity: true)
+                    if let compression {
+                        guard compression == dst else { throw Failure.unsupportedAudio }
+                    } else {
+                        compression = dst
+                        let header = dffHeader(channels: disc.channels, dst: dst)
+                        chunkSizeOffset = UInt64(header.count - (dst ? 30 : 12) + 4)
+                        dataStart = UInt64(header.count - (dst ? 18 : 0))
+                        frameCountOffset = UInt64(header.count - 6)
+                        try output.write(contentsOf: header)
+                    }
+                }
+                if frameTime != nil {
+                    guard compression == dst else { throw Failure.unsupportedAudio }
+                    if dst {
+                        guard remainingDSTPackets > 0 else { throw Failure.invalidPacket }
+                        remainingDSTPackets -= 1
+                    }
+                    guard frame.count + length <= 65536 else { throw Failure.invalidPacket }
+                    frame.append(data.subdata(in: payload..<(payload + length)))
+                }
+            }
+            guard frameIndex == starts else { throw Failure.invalidPacket }
         }
         var sector = track.firstSector
         let endSector = sector + track.sectorCount
         while sector < endSector {
             try Task.checkCancellation()
             let sectors = min(128, endSector - sector)
-            let data = try await exact(Int64(sector * disc.sectorSize), Int64(sectors * disc.sectorSize), read: read)
+            let data = try await exact(Int64(sector) * Int64(disc.sectorSize), Int64(sectors) * Int64(disc.sectorSize), read: read)
             for index in 0..<sectors {
-                let base = index * disc.sectorSize + disc.sectorOffset
-                let flags = data[base]
-                let packets = Int(flags >> 5), starts = Int((flags >> 2) & 7)
-                let dst = flags & 1 != 0
-                let infoSize = dst ? 4 : 3
-                var payload = base + 1 + packets * 2 + starts * infoSize
-                guard payload <= base + 2048 else { throw Failure.invalidPacket }
-                var frameIndex = 0
-                for packet in 0..<packets {
-                    let descriptor = base + 1 + packet * 2
-                    let high = data[descriptor]
-                    let length = Int(high & 7) * 256 + Int(data[descriptor + 1])
-                    guard payload + length <= base + 2048 else { throw Failure.invalidPacket }
-                    defer { payload += length }
-                    guard (high >> 3) & 7 == 2 else { continue }
-                    if high & 0x80 != 0 {
-                        try emit()
-                        guard frameIndex < starts else { throw Failure.invalidPacket }
-                        let info = base + 1 + packets * 2 + frameIndex * infoSize
-                        frameTime = try Self.frameTime(data, info)
-                        if dst {
-                            let details = data[info + 3]
-                            let channels = details & 3 == 1 ? 5 : details & 3 == 2 ? 6 : 2
-                            guard details & 3 != 3, channels == disc.channels else { throw Failure.unsupportedAudio }
-                            remainingDSTPackets = Int((details >> 2) & 31)
-                            guard remainingDSTPackets > 0 else { throw Failure.invalidPacket }
-                        }
-                        frameIndex += 1
-                        frame.removeAll(keepingCapacity: true)
-                        if let compression {
-                            guard compression == dst else { throw Failure.unsupportedAudio }
-                        } else {
-                            compression = dst
-                            let header = dffHeader(channels: disc.channels, dst: dst)
-                            chunkSizeOffset = UInt64(header.count - (dst ? 30 : 12) + 4)
-                            dataStart = UInt64(header.count - (dst ? 18 : 0))
-                            frameCountOffset = UInt64(header.count - 6)
-                            try output.write(contentsOf: header)
-                        }
-                    }
-                    if frameTime != nil {
-                        guard compression == dst else { throw Failure.unsupportedAudio }
-                        if dst {
-                            guard remainingDSTPackets > 0 else { throw Failure.invalidPacket }
-                            remainingDSTPackets -= 1
-                        }
-                        guard frame.count + length <= 65536 else { throw Failure.invalidPacket }
-                        frame.append(data.subdata(in: payload..<(payload + length)))
-                    }
-                }
-                guard frameIndex == starts else { throw Failure.invalidPacket }
+                try processSector(data, base: index * disc.sectorSize + disc.sectorOffset)
             }
             sector += sectors
         }
+        var spillover = 0
+        while spillover < 16, lastSectorHadPackets, !sawPastTrackEnd,
+              writtenFrames + (pendingComplete() ? 1 : 0) < track.frameCount {
+            try Task.checkCancellation()
+            let next = try await read(Int64(sector) * Int64(disc.sectorSize), Int64(disc.sectorSize))
+            guard next.count == disc.sectorSize else { break }
+            try processSector(next, base: disc.sectorOffset)
+            sector += 1
+            spillover += 1
+        }
         try emit()
-        guard writtenFrames == track.frameCount, compression != nil else { throw Failure.truncated }
+        let tolerance = min(15, max(0, track.frameCount - 1))
+        guard writtenFrames > 0, writtenFrames + tolerance >= track.frameCount, compression != nil else { throw Failure.truncated }
         let end = try output.offset()
         try output.seek(toOffset: chunkSizeOffset)
         try output.write(contentsOf: integer(end - dataStart, bytes: 8))
@@ -302,8 +394,15 @@ public enum SACDISOReader {
     private static func dffHeader(channels: Int, dst: Bool) -> Data {
         var header = Data("FRM8".utf8) + integer(0, bytes: 8) + Data("DSD ".utf8)
         header += chunk("FVER", integer(0x01050000, bytes: 4))
-        let names = channels == 2 ? ["SLFT", "SRGT"] : (channels == 5
-            ? ["MLFT", "MRGT", "C   ", "LS  ", "RS  "] : ["MLFT", "MRGT", "C   ", "LFE ", "LS  ", "RS  "])
+        let names: [String]
+        switch channels {
+        case 1: names = ["C   "]
+        case 2: names = ["SLFT", "SRGT"]
+        case 3: names = ["MLFT", "MRGT", "C   "]
+        case 4: names = ["MLFT", "MRGT", "LS  ", "RS  "]
+        case 5: names = ["MLFT", "MRGT", "C   ", "LS  ", "RS  "]
+        default: names = ["MLFT", "MRGT", "C   ", "LFE ", "LS  ", "RS  "]
+        }
         let channelData = integer(UInt64(channels), bytes: 2) + Data(names.joined().utf8)
         // SFB's DSDIFF reader requires a nonempty compression name even for raw DSD.
         let compressionName = Data((dst ? "DST Encoded" : "not compressed").utf8)
@@ -342,6 +441,10 @@ public enum SACDISOReader {
     private static func be32(_ data: Data, _ offset: Int) -> Int { be16(data, offset) * 65536 + be16(data, offset + 2) }
     private static func frameTime(_ data: Data, _ offset: Int) throws -> Int {
         guard data[offset + 1] < 60, data[offset + 2] < 75 else { throw Failure.invalidTable }
+        return Int(data[offset]) * 4500 + Int(data[offset + 1]) * 75 + Int(data[offset + 2])
+    }
+    private static func tocFrameTime(_ data: Data, _ offset: Int) throws -> Int {
+        guard data[offset + 1] <= 60, data[offset + 2] <= 75 else { throw Failure.invalidTable }
         return Int(data[offset]) * 4500 + Int(data[offset + 1]) * 75 + Int(data[offset + 2])
     }
     private static func string(_ data: Data, at offset: Int, charset: Int) -> String? {

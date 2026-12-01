@@ -72,7 +72,8 @@ final class CatalogViewsAndAppShellCleanupTests: XCTestCase {
     func testUpgradeMigrationProgressUIThresholdAndPageReadiness() {
         XCTAssertFalse(CatalogUpgradeMigrationState.idle.showsProgressUI)
         XCTAssertFalse(CatalogUpgradeMigrationState.ready.showsProgressUI)
-        XCTAssertFalse(CatalogUpgradeMigrationState.failed("io").showsProgressUI)
+        // 升级没做成时曲库读不了:页面让位给说明卡片,不留一页空白。
+        XCTAssertTrue(CatalogUpgradeMigrationState.failed("io").showsProgressUI)
         XCTAssertFalse(
             CatalogUpgradeMigrationState.migrating(
                 imported: 19_999, total: 19_999, phase: .importingSongs

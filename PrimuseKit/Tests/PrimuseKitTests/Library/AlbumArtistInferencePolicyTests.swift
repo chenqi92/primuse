@@ -94,15 +94,17 @@ struct AlbumArtistInferencePolicyTests {
         #expect(result == ["4": "鸣潮先约电台", "5": "鸣潮先约电台"])
     }
 
-    @Test func aTieOrAllDistinctTrackArtistsInferNothing() {
+    @Test func aTieOrAllDistinctTrackArtistsInOneAlbumFolderUnifyAsCompilation() {
         let halved = [
-            track("1", trackArtistName: "A"),
-            track("2", trackArtistName: "A"),
-            track("3", trackArtistName: "B"),
-            track("4", trackArtistName: "B"),
+            track("1", trackArtistName: "A", number: 1),
+            track("2", trackArtistName: "A", number: 2),
+            track("3", trackArtistName: "B", number: 3),
+            track("4", trackArtistName: "B", number: 4),
             neighbourFolderTrack,
         ]
-        #expect(AlbumArtistInferencePolicy.inferredAlbumArtists(for: halved).isEmpty)
+        #expect(AlbumArtistInferencePolicy.inferredAlbumArtists(for: halved) == [
+            "1": "Various Artists", "2": "Various Artists", "3": "Various Artists", "4": "Various Artists",
+        ])
 
         let compilation = [
             track("1", trackArtistName: "A"),
@@ -110,7 +112,37 @@ struct AlbumArtistInferencePolicyTests {
             track("3", trackArtistName: "C"),
             neighbourFolderTrack,
         ]
-        #expect(AlbumArtistInferencePolicy.inferredAlbumArtists(for: compilation).isEmpty)
+        #expect(AlbumArtistInferencePolicy.inferredAlbumArtists(for: compilation) == [
+            "1": "Various Artists", "2": "Various Artists", "3": "Various Artists",
+        ])
+
+        // 同一杂烩文件夹里曲号撞车的两张同名专辑、或占位专辑名不合并。
+        let collidingDumpFolder = [
+            track("1", trackArtistName: "A", number: 1),
+            track("2", trackArtistName: "B", number: 1),
+            neighbourFolderTrack,
+        ]
+        #expect(AlbumArtistInferencePolicy.inferredAlbumArtists(for: collidingDumpFolder).isEmpty)
+
+        let placeholderAlbum = [
+            track("1", albumTitle: "[Unknown Album]", trackArtistName: "A"),
+            track("2", albumTitle: "[Unknown Album]", trackArtistName: "B"),
+            neighbourFolderTrack,
+        ]
+        #expect(AlbumArtistInferencePolicy.inferredAlbumArtists(for: placeholderAlbum).isEmpty)
+    }
+
+    @Test func multiDiscSubfoldersShareOneAlbumScopeAndInferDiscNumbers() {
+        let discs = [
+            track("1", directory: "/music/ost/CD1", trackArtistName: "Composer A", number: 1),
+            track("2", directory: "/music/ost/CD1", trackArtistName: "Composer B", number: 2),
+            track("3", directory: "/music/ost/CD2", trackArtistName: "Composer C", number: 1),
+            track("4", directory: "/music/ost/第3碟", trackArtistName: "Composer D", number: 1),
+        ]
+        #expect(AlbumArtistInferencePolicy.directoryAuthoritativeSourceIDs(for: discs) == ["source"])
+        #expect(AlbumArtistInferencePolicy.inferredAlbumArtists(for: discs) == [
+            "1": "Various Artists", "2": "Various Artists", "3": "Various Artists", "4": "Various Artists",
+        ])
     }
 
     @Test func differentFoldersAndDifferentTitlesNeverInteract() {
@@ -283,16 +315,26 @@ struct AlbumArtistInferencePolicyTests {
     /// 分组本身不看文件夹 —— 同名专辑的两首歌不在一个目录, 在专辑页上照样
     /// 该是一张。判定也就不能要求同目录, 否则出问题的那类库正好落在外面。
     @Test func aSplitFolderStillCountsAsOneAlbumForTheReread() {
-        let tracks = [
+        let unrelatedFolders = [
+            track("1", directory: "/music/folder1", trackArtistName: "甲"),
+            track("2", directory: "/music/folder2", trackArtistName: "乙"),
+        ]
+        #expect(
+            AlbumArtistInferencePolicy.unconfirmedAlbumArtistTrackIDs(for: unrelatedFolders) == ["1", "2"]
+        )
+        // 无关目录不强行合一张专辑, 但重读仍覆盖它们。
+        #expect(AlbumArtistInferencePolicy.inferredAlbumArtists(for: unrelatedFolders).isEmpty)
+
+        let discFolders = [
             track("1", directory: "/music/disc1", trackArtistName: "甲"),
             track("2", directory: "/music/disc2", trackArtistName: "乙"),
         ]
-
         #expect(
-            AlbumArtistInferencePolicy.unconfirmedAlbumArtistTrackIDs(for: tracks) == ["1", "2"]
+            AlbumArtistInferencePolicy.unconfirmedAlbumArtistTrackIDs(for: discFolders) == ["1", "2"]
         )
-        // 推断仍然按目录走, 它会改写分组, 必须保守。
-        #expect(AlbumArtistInferencePolicy.inferredAlbumArtists(for: tracks).isEmpty)
+        #expect(AlbumArtistInferencePolicy.inferredAlbumArtists(for: discFolders) == [
+            "1": "Various Artists", "2": "Various Artists",
+        ])
     }
 
     /// Google Drive and the other ID-addressed drives list every file under a
@@ -463,9 +505,12 @@ struct AlbumArtistInferencePolicyTests {
         let ambiguous = [flat("1", "A"), flat("2", "B"), flat("3", "A & B")]
         #expect(AlbumArtistInferencePolicy.inferredAlbumArtists(for: ambiguous).isEmpty)
 
-        // 整张都是合唱、没有一首纯主唱:保持原样。
+        // 整张都是合唱、没有一首纯主唱:默认开启合作专辑归并时归入共同歌手,关闭时保持原样。
         let allDuets = [flat("1", "A & B"), flat("2", "A & C")]
-        #expect(AlbumArtistInferencePolicy.inferredAlbumArtists(for: allDuets).isEmpty)
+        #expect(AlbumArtistInferencePolicy.inferredAlbumArtists(for: allDuets) == ["1": "A", "2": "A"])
+        var collaborationOff = ArtistNameConfiguration.defaultValue
+        collaborationOff.mergesCollaborativeAlbums = false
+        #expect(AlbumArtistInferencePolicy.inferredAlbumArtists(for: allDuets, configuration: collaborationOff).isEmpty)
 
         // 不同歌手的同名专辑没有包含关系。
         let unrelated = [flat("1", "A"), flat("2", "B & C")]
@@ -776,6 +821,41 @@ struct AlbumArtistInferencePolicyTests {
             for: [flat("1", nil), flat("2", nil)], configuration: configuration).isEmpty)
     }
 
+    @Test func untaggedServerAlbumWithMultipleArtistsStaysOneAlbum() {
+        let ost = [
+            served("1", "Composer A", album: "ost-guid", number: 1),
+            served("2", "Composer B", album: "ost-guid", number: 2),
+            served("3", "Composer C", album: "ost-guid", number: 3),
+            served("4", "Other Artist", album: "other-guid", number: 1),
+        ]
+        #expect(AlbumArtistInferencePolicy.inferredAlbumArtists(for: ost) == [
+            "1": "Various Artists", "2": "Various Artists", "3": "Various Artists",
+        ])
+
+        let majorityInServerAlbum = [
+            served("1", "Host", album: "host-guid", number: 1),
+            served("2", "Host", album: "host-guid", number: 2),
+            served("3", "Guest", album: "host-guid", number: 3),
+        ]
+        #expect(AlbumArtistInferencePolicy.inferredAlbumArtists(for: majorityInServerAlbum) == ["3": "Host"])
+    }
+
+    @Test func fnMusicAndDaoLiYuPopulateServerCatalogAlbumReference() throws {
+        let fnTrack = try #require(FnMusicCatalogTrack(json: [
+            "guid": "t-1", "title": "Track 1", "album": ["guid": "alb-guid-1", "name": "OST"],
+            "albumName": "OST", "artist": "Singer A", "extension": "flac",
+        ]))
+        let fnSong = try #require(fnTrack.makeSong(sourceID: "fn"))
+        #expect(fnSong.serverCatalogAlbum == ServerCatalogAlbumReference(id: "alb-guid-1", taggedArtist: nil))
+
+        let dlyTrack = try #require(DaoLiYuCatalogTrack(json: [
+            "id": "d-1", "title": "Track 1", "albumId": "dly-alb-1", "albumTitle": "OST",
+            "artistName": "Singer B", "fileFormat": "mp3",
+        ]))
+        let dlySong = try #require(dlyTrack.makeSong(sourceID: "dly", serverBaseURL: URL(string: "https://example.com")!))
+        #expect(dlySong.serverCatalogAlbum == ServerCatalogAlbumReference(id: "dly-alb-1", taggedArtist: nil))
+    }
+
     @Test func optInMergesAnAlbumMadeEntirelyOfCollaborationsAcrossFoldersAndSources() {
         let guests = ["A-Lin", "陈立农", "黄子弘凡", "王赫野", "汪苏泷", "姚晓棠"]
         let tracks = guests.enumerated().map { index, guest in
@@ -783,8 +863,11 @@ struct AlbumArtistInferencePolicyTests {
                   albumTitle: "归程", albumArtistName: "吉克隽逸 & \(guest)",
                   trackArtistName: "吉克隽逸 & \(guest)", year: 2026, number: index + 1)
         }
-        #expect(AlbumArtistInferencePolicy.inferredAlbumArtists(for: tracks).isEmpty)
+        var collaborationOff = ArtistNameConfiguration.defaultValue
+        collaborationOff.mergesCollaborativeAlbums = false
+        #expect(AlbumArtistInferencePolicy.inferredAlbumArtists(for: tracks, configuration: collaborationOff).isEmpty)
         let expected = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, "吉克隽逸") })
+        #expect(AlbumArtistInferencePolicy.inferredAlbumArtists(for: tracks) == expected)
         #expect(AlbumArtistInferencePolicy.inferredAlbumArtists(for: tracks, configuration: mergingConfiguration) == expected)
         #expect(AlbumArtistInferencePolicy.inferredAlbumArtists(for: tracks.reversed(), configuration: mergingConfiguration) == expected)
     }

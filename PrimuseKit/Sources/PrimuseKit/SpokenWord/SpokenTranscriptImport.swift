@@ -9,6 +9,43 @@ public enum SpokenTranscriptImportPolicy {
         stamped[0].documentIsLocalOverride = true
         return stamped
     }
+
+    /// 手动导入文字稿文件的文本解码:优先 `TextEncodingRepair.decodeTextFile`,并对短篇 GB18030
+    /// 字幕与无 BOM 的纯中文 UTF-16 做显式回退(UTF-8 / UTF-16 / GB18030)。
+    public static func decodeTranscriptText(_ data: Data) -> String? {
+        guard !data.isEmpty else { return nil }
+        if data.starts(with: [0xEF, 0xBB, 0xBF]) || data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
+            if let decoded = TextEncodingRepair.decodeTextFile(data) {
+                return TextEncodingRepair.repairedLyricsDocument(decoded.text) ?? decoded.text
+            }
+        }
+        guard !MediaFileSignature.matches(data) else { return nil }
+        if let decoded = TextEncodingRepair.decodeTextFile(data) {
+            if decoded.encoding != .isoLatin1, decoded.encoding != .windowsCP1252 {
+                return TextEncodingRepair.repairedLyricsDocument(decoded.text) ?? decoded.text
+            }
+            if let repaired = TextEncodingRepair.repairedLyricsDocument(decoded.text) {
+                return repaired
+            }
+            if data.contains(where: { $0 >= 0x80 }),
+               let fallback = TextEncodingRepair.bestDecoding(
+                   of: data,
+                   encodings: [.utf8, TextEncodingRepair.gb18030, .utf16, .utf16LittleEndian, .utf16BigEndian]
+               ) {
+                return TextEncodingRepair.repairedLyricsDocument(fallback) ?? fallback
+            }
+            return decoded.text
+        }
+        for encoding in [String.Encoding.utf8, .utf16, .utf16LittleEndian, .utf16BigEndian, TextEncodingRepair.gb18030] {
+            if let text = String(data: data, encoding: encoding)?
+                .replacingOccurrences(of: "\0", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               !text.isEmpty {
+                return TextEncodingRepair.repairedLyricsDocument(text) ?? text
+            }
+        }
+        return nil
+    }
 }
 
 /// 一批文字稿文件按文件名对到一本书的各章。规则一条条试,前一条对上的章节后面的不再要:
@@ -50,6 +87,8 @@ public enum SpokenTranscriptImportMatcher {
         case languageTagged
         case title
         case number
+        case episodeNumber
+        case singleTrack
     }
 
     public struct Match: Equatable, Sendable {
@@ -87,7 +126,7 @@ public enum SpokenTranscriptImportMatcher {
         }
         var claimed: Set<Int> = []
 
-        for rule in [Rule.fileName, .languageTagged, .title, .number] {
+        for rule in [Rule.fileName, .languageTagged, .title, .number, .episodeNumber] {
             var claims: [Int: [Int]] = [:]
             for fileIndex in files.indices where assigned[fileIndex] == nil && skipped[fileIndex] == nil {
                 guard let key = fileKey(files[fileIndex].name, rule: rule) else { continue }
@@ -105,6 +144,10 @@ public enum SpokenTranscriptImportMatcher {
                 claimed.insert(trackIndex)
                 for other in fileIndices where other != best { skipped[other] = .duplicate }
             }
+        }
+        // 单集播客或单章有声书配 1 份可读文字稿时,即使文件名不同也直接对上这一轨。
+        if tracks.count == 1, files.count == 1, assigned[0] == nil, skipped[0] == nil {
+            assigned[0] = (0, .singleTrack)
         }
         for index in files.indices where assigned[index] == nil && skipped[index] == nil {
             skipped[index] = .noTrack
@@ -165,6 +208,10 @@ public enum SpokenTranscriptImportMatcher {
             return key.isEmpty ? nil : key
         case .number:
             return lastNumber(in: normalizedKey(stem(name)))
+        case .episodeNumber:
+            return episodeOrLeadingNumber(in: normalizedKey(stem(name)))
+        case .singleTrack:
+            return nil
         }
     }
 
@@ -182,7 +229,85 @@ public enum SpokenTranscriptImportMatcher {
                 return [number]
             }
             return track.trackNumber.map { [String($0)] } ?? []
+        case .episodeNumber:
+            var keys: [String] = []
+            if let fileName = track.fileName,
+               let ep = episodeOrLeadingNumber(in: normalizedKey(stem(fileName))) {
+                keys.append(ep)
+            }
+            if let trackNumber = track.trackNumber {
+                let text = String(trackNumber)
+                if !keys.contains(text) { keys.append(text) }
+            }
+            return keys
+        case .singleTrack:
+            return []
         }
+    }
+
+    /// 显式集数/章节号(`ep05`、`e05`、`#05`、`第05期/集/章/回/话/讲`)或开头序号(`05 - 标题`)。
+    /// 当文件名末尾跟着日期(`EP05 2026-11-30`)导致 `lastNumber` 落到日号时由这一条接住。
+    static func episodeOrLeadingNumber(in normalized: String) -> String? {
+        let patterns = [
+            #"(?:^|[^a-z0-9])(?:ep|episode|ch|chapter|vol|part)\s*0*([0-9]{1,6})(?:$|[^0-9])"#,
+            #"(?:^|\s)[e#]0*([0-9]{1,6})(?:$|[^0-9])"#,
+            "\u{7B2C}\\s*0*([0-9]{1,6})\\s*[\u{96C6}\u{671F}\u{7AE0}\u{56DE}\u{8BDD}\u{8A71}\u{8BB2}\u{8B1B}\u{8282}\u{7BC0}]",
+            #"^0*([0-9]{1,6})(?:$|[\s.\-:])"#,
+        ]
+        for pattern in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern, options: []),
+               let match = regex.firstMatch(in: normalized, range: NSRange(normalized.startIndex..., in: normalized)),
+               let range = Range(match.range(at: 1), in: normalized),
+               let value = Int(normalized[range]) {
+                return String(value)
+            }
+        }
+        return nil
+    }
+
+    /// 路径本身的各级目录名或同目录 `.m4b` 文件是否已经表明这是有声书 / 播客目录。
+    public static func directoryNamesSpokenWord(path: String, fileNames: [String]) -> Bool {
+        if fileNames.contains(where: SpokenWordContentPolicy.pathHasAudiobookExtension) {
+            return true
+        }
+        let directory = (path as NSString).deletingLastPathComponent
+        for component in directory.split(separator: "/") {
+            if SpokenWordContentPolicy.genreNamesSpokenWord(String(component)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// 有声书 / 播客目录里各音频文件匹配到的同目录字幕文件名(音频文件名 → 字幕文件名)。
+    public static func directorySidecarMatches(fileNames: [String]) -> [String: String] {
+        var audioNames: [String] = []
+        var lyricNames: [String] = []
+        let lyricExtensions = Set(PrimuseConstants.readableLyricsExtensions)
+        for name in fileNames.sorted() {
+            let ext = (name as NSString).pathExtension.lowercased()
+            guard !ext.isEmpty else { continue }
+            if PrimuseConstants.supportedAudioExtensions.contains(ext)
+                || PrimuseConstants.supportedStreamDescriptorExtensions.contains(ext) {
+                audioNames.append(name)
+            } else if lyricExtensions.contains(ext), !name.lowercased().hasSuffix(".zh.lrc") {
+                lyricNames.append(name)
+            }
+        }
+        guard !audioNames.isEmpty, !lyricNames.isEmpty else { return [:] }
+        let tracks = audioNames.map { audioName -> Track in
+            let rawStem = (audioName as NSString).deletingPathExtension
+            let title = MediaMetadataTextRepair.fileNameTitle(from: rawStem) ?? rawStem
+            let number = episodeOrLeadingNumber(in: normalizedKey(rawStem)).flatMap(Int.init)
+            return Track(id: audioName, fileName: audioName, title: title, trackNumber: number)
+        }
+        let files = lyricNames.map { File(name: $0, level: .line) }
+        let matched = match(files: files, tracks: tracks)
+        var result: [String: String] = [:]
+        for entry in matched.matches {
+            result[entry.trackID] = lyricNames[entry.fileIndex]
+        }
+        return result
     }
 
     /// 几份对上同一章时留哪份:时间轴细的、格式排得靠前的(`readableLyricsExtensions` 的顺序)、文件名靠前的。

@@ -174,9 +174,9 @@ struct LibraryBrowseIndexTests {
 
     @Test("Stored order falls back to the TV default")
     func storedOrderFallsBack() {
-        #expect(LibraryAlbumBrowseOrder.resolved("title") == .title)
-        #expect(LibraryAlbumBrowseOrder.resolved("") == .artist)
-        #expect(LibraryAlbumBrowseOrder.resolved("retired") == .artist)
+        #expect(LibraryAlbumBrowseOrder.resolved("artist") == .artist)
+        #expect(LibraryAlbumBrowseOrder.resolved("") == .title)
+        #expect(LibraryAlbumBrowseOrder.resolved("retired") == .title)
         #expect(LibraryAlbumBrowseOrder.artist.hasLetterIndex)
         #expect(!LibraryAlbumBrowseOrder.year.hasLetterIndex)
     }

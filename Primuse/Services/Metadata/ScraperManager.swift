@@ -150,6 +150,28 @@ actor ScraperManager {
         return false
     }
 
+    private nonisolated static func elapsedMs(since start: ContinuousClock.Instant) -> Int {
+        Int((ContinuousClock.now - start) / .milliseconds(1))
+    }
+
+    private func isLyricsOnlySource(_ config: ScraperSourceConfig) -> Bool {
+        if config.type.usesDirectLyricsLookup || getScraper(for: config) is any DirectLyricsLookup { return true }
+        if case .custom(let id) = config.type, let custom = ScraperConfigStore.shared.config(for: id) {
+            let urls = [custom.search, custom.detail, custom.cover, custom.lyrics]
+                .compactMap { $0 }.filter { $0.method.uppercased() != "LOCAL" }.map(\.url)
+            return ScraperStageRoutingPolicy.isLyricsOnlyCustomConfig(capabilities: custom.capabilities, endpointURLs: urls)
+        }
+        return !config.type.supportsMetadata && !config.type.supportsCover
+    }
+
+    private nonisolated static func canCustomSourceSatisfyMetadata(_ config: ScraperSourceConfig, fields: Set<ScrapeField>) -> Bool {
+        guard case .custom(let id) = config.type, let custom = ScraperConfigStore.shared.config(for: id) else { return true }
+        let hasLiveDetail = custom.detail.map { $0.method.uppercased() != "LOCAL" && !ConfigurableScraper.isPlaceholderEndpoint($0.url) } ?? false
+        return ScraperStageRoutingPolicy.canProduceAnyMetadataField(
+            fields, searchRule: custom.search?.rule, detailRule: custom.detail?.rule, hasLiveDetailEndpoint: hasLiveDetail
+        )
+    }
+
     func scrapeMetadata(
         title: String,
         artist: String?,
@@ -163,34 +185,36 @@ actor ScraperManager {
         lyricsProgress: (@Sendable (String, Int, Int) async -> Void)? = nil
     ) async -> ScrapeResult {
         var result = ScrapeResult(errors: [])
+        let wantsMetadata = needs.metadata && !needs.metadataFields.isEmpty
+        guard wantsMetadata || needs.cover || needs.lyrics else { return result }
+        let scrapeStarted = ContinuousClock.now
+        var metadataMs = 0, coverMs = 0, lyricsMs = 0
         var reviewDetails: [RankedMetadataDetail] = []
         var reviewItems: [String: [ScraperSearchItem]] = [:]
-        let enabledSources = settings.enabledSources
-        // 刮削规则里的「跳过」由调用方按规则算好的请求带进来(批量、后台补全)。这里不再按规则剔除：
-        // 播放时自动取歌词、歌词来源页「获取更多」、单曲刮削结果页都是用户点名要的，不受「跳过」影响。
+        let allEnabled = settings.enabledSources
+        let enabledSources = needs.lyrics ? allEnabled : allEnabled.filter { !isLyricsOnlySource($0) }
+        let enabledSourceIDs = Set(enabledSources.map(\.id))
+        let skippedLyricsOnlyCount = allEnabled.count - enabledSources.count
 
-        // Clean title for search; also split "歌手 - 标题" 文件名(云盘无标签歌曲常见)
-        // 推出 effectiveArtist,避免用整串脏标题去搜导致错配。
         var (cleanedTitle, effectiveArtist) = Self.searchTitleArtist(title, artist: artist)
         guard !cleanedTitle.isEmpty else {
-            // Some remote items have an empty title (or a filename made only
-            // of bracketed noise that cleanTitle removes). Sending an empty
-            // query makes every provider return a different validation error,
-            // burns quota, and records a misleading multi-source failure.
             plog("🔍 Scrape skipped: empty cleaned title")
             return result
         }
         if collectingReview {
-            // 记下这次按什么身份找的歌词（版本说明照留），结果页改选回同一个身份时不再找。
             let lookup = Self.searchTitleArtist(title, artist: artist, preservingVersionMarkers: true)
             result.review.session = ScrapeReviewSession(manager: self, settings: settings,
                                                         title: lookup.title, artist: lookup.artist)
         }
 
-        if needs.metadata && !needs.metadataFields.isEmpty {
+        if wantsMetadata {
+            let stageStart = ContinuousClock.now
             var matches: [RankedMetadataDetail] = []
             var additionalCandidates: [PendingMetadataCandidate] = []
-            let metadataSources = enabledSources.enumerated().filter { $0.element.type.supportsMetadata }
+            let metadataSources = enabledSources.enumerated().filter {
+                $0.element.type.supportsMetadata
+                    && (collectingReview || Self.canCustomSourceSatisfyMetadata($0.element, fields: needs.metadataFields))
+            }
             let availableTypes = Set(metadataSources.map { $0.element.type.rawValue })
             let preferredTypes = Set(needs.metadataFields.compactMap { settings.fieldRules[$0].preferredSource })
                 .intersection(availableTypes)
@@ -357,17 +381,17 @@ actor ScraperManager {
                 }
             }
             if let detail = result.detail, detail.source.isBuiltIn {
-                // Only a confidence-checked identity can repair a filename title
-                // or supply the source's localized artist spelling to lyrics.
                 cleanedTitle = Self.cleanTitle(detail.title)
                 effectiveArtist = detail.artist ?? effectiveArtist
             }
+            metadataMs = Self.elapsedMs(since: stageStart)
         }
 
         // Scrape cover from first successful source
         if needs.cover {
+            let stageStart = ContinuousClock.now
             let coverAlbum = result.detail?.album ?? album
-            for config in settings.orderedSources(for: .cover) where config.type.supportsCover {
+            for config in settings.orderedSources(for: .cover) where enabledSourceIDs.contains(config.id) && config.type.supportsCover {
                 if await isBackingOff(config) || isCircuitOpen(config) {
                     await recordUnavailable(config, part: .cover, result: &result)
                     continue
@@ -415,12 +439,11 @@ actor ScraperManager {
                     result.errors.append("[\(config.type.displayName)] cover: \(error.localizedDescription)")
                 }
             }
+            coverMs = Self.elapsedMs(since: stageStart)
         }
 
-        // Lyrics: ask the enabled sources in the user's order. A result short of
-        // word timing asks at most two more sources for a finer one; the pick
-        // keeps the first of equal timing and never loses what it already has.
         if needs.lyrics {
+            let stageStart = ContinuousClock.now
             plog("🎤 Lyrics tier: needs.lyrics=true, enabled sources w/ supportsLyrics: \(enabledSources.filter { $0.type.supportsLyrics }.map { $0.type.displayName })")
             var pick = OnlineLyricsTimingPick<[LyricLine]>()
             var preferredLyricsFound = false
@@ -546,12 +569,11 @@ actor ScraperManager {
             if result.lyrics == nil {
                 plog("🎤 Lyrics tier: NO source returned lyrics, result.lyrics=nil")
             }
+            lyricsMs = Self.elapsedMs(since: stageStart)
         } else {
-            plog("🎤 Lyrics tier: needs.lyrics=false, skipped")
+            plog("🎤 Lyrics tier: needs.lyrics=false, skipped (skippedLyricsOnly=\(skippedLyricsOnlyCount))")
         }
 
-        // A confirmed miss from one provider still answers that part of the search.
-        // Preserve an outage only when every eligible provider failed or was cooling down.
         for (part, unavailableIDs) in result.unavailableSourceIDs {
             let answered = enabledSources.contains { source in
                 guard !unavailableIDs.contains(source.id) else { return false }
@@ -569,6 +591,11 @@ actor ScraperManager {
         }
         if result.coverData != nil { result.unavailableParts.remove(.cover) }
         if result.lyrics != nil { result.unavailableParts.remove(.lyrics) }
+        let timing = ScraperStageRoutingPolicy.stageTimingSummary(
+            metadataMs: metadataMs, coverMs: coverMs, lyricsMs: lyricsMs,
+            totalMs: Self.elapsedMs(since: scrapeStarted), skippedLyricsOnlyCount: skippedLyricsOnlyCount
+        )
+        plog("⏱️ Scrape finished for '\(cleanedTitle)' \(timing)")
         return result
     }
 
@@ -689,46 +716,24 @@ actor ScraperManager {
         return Int(d * 1000)
     }
 
-    /// 多维度评分挑最佳候选:
-    /// - duration 接近度（最强信号,误差 < 2s 满分,2-5s 中等,5-10s 弱）
-    /// - title 完全相等 / 互相包含
-    /// - artist 命中
-    ///
-    /// 评分只决定候选顺序；最终候选还必须通过下方置信门槛，
-    /// 不再把服务端首个结果当作无条件 fallback。
+    /// 多维度评分挑最佳候选（时长接近度 + 标题匹配 + 歌手命中），候选须通过置信门槛。
     static func bestMatch(
-        in items: [ScraperSearchItem],
-        title: String,
-        artist: String?,
-        durationMs targetMs: Int?,
-        writtenTitle: String? = nil,
-        album: String? = nil
+        in items: [ScraperSearchItem], title: String, artist: String?,
+        durationMs targetMs: Int?, writtenTitle: String? = nil, album: String? = nil
     ) -> ScraperSearchItem? {
         let safeItems = items.filter {
-            isConfidentAutoMatch(
-                $0,
-                title: title,
-                artist: artist,
-                durationMs: targetMs,
-                writtenTitle: writtenTitle
-            )
+            isConfidentAutoMatch($0, title: title, artist: artist, durationMs: targetMs, writtenTitle: writtenTitle)
         }
         return topMatches(
-            in: safeItems,
-            title: title,
-            artist: artist,
-            durationMs: targetMs,
+            in: safeItems, title: title, artist: artist, durationMs: targetMs,
             maxCount: 1, album: album, writtenTitle: writtenTitle
         ).first
     }
 
-    /// `writtenTitle` 是这首歌原来写的歌名(去括号之前):只剩歌名可比时,括号里的版本说明也要对上。
+    /// `writtenTitle` 是去括号前的原歌名：只剩歌名可比时，括号里的版本说明也要对上。
     static func isConfidentAutoMatch(
-        _ item: ScraperSearchItem,
-        title: String,
-        artist: String?,
-        durationMs targetMs: Int?,
-        writtenTitle: String? = nil
+        _ item: ScraperSearchItem, title: String, artist: String?,
+        durationMs targetMs: Int?, writtenTitle: String? = nil
     ) -> Bool {
         let identityTitle = ScraperIdentity.filenameTitle(title, matching: item.artist, aliases: item.artistAliases) ?? title
         let written = ScraperIdentity.filenameTitle(writtenTitle ?? title, matching: item.artist, aliases: item.artistAliases)
@@ -743,50 +748,20 @@ actor ScraperManager {
         let requestedArtist = ScraperIdentity.normalized(artist)
         let candidateArtist = ScraperIdentity.normalized(item.artist)
         let artistMatches = ScraperIdentity.artistMatches(artist, item.artist, aliases: item.artistAliases)
-        let durationMatches: Bool = if let targetMs,
-                                       targetMs > 0,
-                                       let candidateMs = item.durationMs {
+        let durationMatches = if let targetMs, targetMs > 0, let candidateMs = item.durationMs {
             abs(candidateMs - targetMs) < 2_000
-        } else {
-            false
-        }
-        let durationClearlyConflicts: Bool
-        if let targetMs,
-           targetMs > 0,
-           let candidateMs = item.durationMs,
-           candidateMs > 0 {
-            let plausibleToleranceMs = max(10_000, min(30_000, targetMs / 10))
-            durationClearlyConflicts = abs(candidateMs - targetMs) > plausibleToleranceMs
-        } else {
-            durationClearlyConflicts = false
-        }
+        } else { false }
+        let durationClearlyConflicts = if let targetMs, targetMs > 0, let candidateMs = item.durationMs, candidateMs > 0 {
+            abs(candidateMs - targetMs) > max(10_000, min(30_000, targetMs / 10))
+        } else { false }
 
         if !requestedArtist.isEmpty {
-            if !candidateArtist.isEmpty {
-                // A concrete conflicting artist is an identity failure. A near
-                // duration must not turn a same-title cover into an automatic
-                // metadata write.
-                return artistMatches && !durationClearlyConflicts
-            }
-            // Some sources omit artist in search rows. In that case a near-
-            // exact duration may act as the missing second identity signal.
-            return durationMatches
+            return !candidateArtist.isEmpty ? (artistMatches && !durationClearlyConflicts) : durationMatches
         }
-
-        // Without an artist, an exact title alone is weak evidence: popular
-        // songs often have many covers with the same name. When both sides
-        // expose a duration, require it to agree as the second identity
-        // signal. Only fall back to an exact title when duration genuinely is
-        // unavailable, preferring a false negative over persisting a cover's
-        // artist/album into the user's track.
         if let targetMs, targetMs > 0 {
             return candidateTitle == requestedTitle && durationMatches
         }
         guard candidateTitle == requestedTitle else { return false }
-        // Title is the only evidence left, so it has to match as written:
-        // bracketed notes ("(X ver.)", "(feat. …)", "(Live)") were stripped only
-        // so the search could find something, and "Song (X ver.)" is not the
-        // original "Song".
         guard let writtenTitle else { return true }
         return writtenComparableText(item.title) == writtenComparableText(writtenTitle)
     }

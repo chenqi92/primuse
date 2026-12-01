@@ -189,8 +189,10 @@ final class RegroupedRowsWithoutTheModelTests: IncomingRowsTwinTestCase {
             song.albumArtistName = "Various Artists"
             library.replaceSong(song)
         }
-        XCTAssertEqual(compilation.base.changeSets.count, 2, "the other two tracks follow the tag (corrected)")
-        XCTAssertEqual(compilation.base.changeSets.last?.upserts.map(\.id).sorted(), [id["hits-2"]!, id["hits-3"]!])
+        // albumGrouping:v2:同目录里三位艺人各不相同的专辑本来就被推断成「Various Artists」合辑(AlbumArtistInferencePolicyTests
+        // 的 aTieOrAllDistinctTrackArtistsInOneAlbumFolderUnifyAsCompilation),手标同一个值之后兄弟行的专辑 id 不再变,没有纠正那一批。
+        XCTAssertEqual(compilation.base.changeSets.count, 1, "the other two tracks already sit in the inferred compilation")
+        XCTAssertEqual(compilation.base.changeSets.first?.upserts.map(\.id), [id["hits-1"]!])
         let backfilled = try await step(trio, "a bare row tagged by the backfill entry (per-song id, then corrected)") { library in
             var song = try stored(library, "hits-4")
             song.title = "Hit 4"
@@ -206,7 +208,9 @@ final class RegroupedRowsWithoutTheModelTests: IncomingRowsTwinTestCase {
             await library.replaceSongsPreparedOffMain([song], maintenance: .deferred)
         }
         XCTAssertEqual(year.base.changeSets.count, 2, "the duet's album id is corrected (\(year.base.changeSets.map { $0.upserts.map(\.id) }))")
-        XCTAssertEqual(year.base.changeSets.last?.upserts.map(\.id), [id["duo-2"]!])
+        // albumGrouping:v2:合唱不再折进独唱之后,同目录两种署名对半分的专辑统一成「Various Artists」合辑(曲号不撞),
+        // 所以纠正那一批里独唱那一行也跟着换专辑 id,不止合唱那首。
+        XCTAssertEqual(year.base.changeSets.last?.upserts.map(\.id).sorted(), [id["duo-1"]!, id["duo-2"]!])
         _ = try await step(trio, "a disc change") { library in
             var song = try stored(library, "cue-2")
             song.discNumber = 2

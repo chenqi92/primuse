@@ -307,21 +307,31 @@ final class ServerCollectionFavoriteSyncService {
         #if DEBUG
         if MusicLibrary.serverSyncReadsCannotAnswerForTesting { return nil }
         #endif
+        // 全部专辑 / 艺人分批走完(不是前 5,000 个),每个对上的再分批找它名下这个源上的第一首。
+        var found: Song?
+        let takeFirstOnSource: ([Song]) -> Bool = { songs in
+            found = songs.first(where: { $0.sourceID == sourceID })
+            return found == nil
+        }
         switch entry.kind {
         case .album:
-            for album in library.catalogAlbums() where favorites.favoriteID(for: album) == entry.id {
-                if let song = library.albumSongs(album.id).first(where: { $0.sourceID == sourceID }) {
-                    return song
+            library.forEachCatalogAlbumBatch { albums in
+                for album in albums where favorites.favoriteID(for: album) == entry.id {
+                    library.forEachAlbumSongBatch(album.id, takeFirstOnSource)
+                    if found != nil { return false }
                 }
+                return true
             }
         case .artist:
-            for artist in library.catalogArtists() where favorites.favoriteID(for: artist) == entry.id {
-                if let song = library.artistSongs(artist.id).first(where: { $0.sourceID == sourceID }) {
-                    return song
+            library.forEachCatalogArtistBatch { artists in
+                for artist in artists where favorites.favoriteID(for: artist) == entry.id {
+                    library.forEachArtistSongBatch(artist.id, takeFirstOnSource)
+                    if found != nil { return false }
                 }
+                return true
             }
         }
-        return nil
+        return found
     }
 
     /// 生产环境的 `CatalogSongProvider`。

@@ -144,12 +144,29 @@ extension GroupingMaintenance {
             let fetched: [LibraryCatalogSongCodec.GroupingFields]
             switch directory {
             case .folder(let key):
-                fetched = try fetchGroupingRows(where: "s.folderKey = ? AND s.titleHash = ?", arguments: [key, seed.titleHash])
+                let keys = try scopeFolderKeys(for: key, sourceKey: seed.sourceKey, sourceID: sources[seed.sourceKey]?.id)
+                if keys.count == 1 {
+                    fetched = try fetchGroupingRows(where: "s.folderKey = ? AND s.titleHash = ?", arguments: [keys[0], seed.titleHash])
+                } else {
+                    var arguments = StatementArguments(keys)
+                    arguments += StatementArguments([seed.titleHash])
+                    fetched = try fetchGroupingRows(
+                        where: "s.folderKey IN (\(LibraryCatalog.placeholders(keys.count))) AND s.titleHash = ?",
+                        arguments: arguments
+                    )
+                }
             case .parent(let parent):
-                fetched = try fetchGroupingRows(
-                    where: "s.sourceKey = ? AND s.inferenceDirectory = ? AND s.titleHash = ?",
-                    arguments: [seed.sourceKey, parent, seed.titleHash]
-                )
+                if parent.contains("/") {
+                    fetched = try fetchGroupingRows(
+                        where: "s.sourceKey = ? AND s.titleHash = ?",
+                        arguments: [seed.sourceKey, seed.titleHash]
+                    )
+                } else {
+                    fetched = try fetchGroupingRows(
+                        where: "s.sourceKey = ? AND s.inferenceDirectory = ? AND s.titleHash = ?",
+                        arguments: [seed.sourceKey, parent, seed.titleHash]
+                    )
+                }
             }
             for row in fetched where isFoldered(row) && seen.insert(row.rowid).inserted {
                 rows.append(row)
@@ -157,7 +174,8 @@ extension GroupingMaintenance {
         }
         guard !rows.isEmpty else { return }
 
-        let assignments = Self.albumIdentities(for: rows, sources: sources, configuration: configuration)
+        let folderPaths = try resolveFolderPaths(for: rows)
+        let assignments = Self.albumIdentities(for: rows, sources: sources, folderPaths: folderPaths, configuration: configuration)
         let update = try db.cachedStatement(sql: "UPDATE song SET effectiveAlbumRef = ? WHERE rowid = ?")
         for (row, identity) in zip(rows, assignments) {
             var albumKey: Int64?
@@ -170,15 +188,52 @@ extension GroupingMaintenance {
         }
     }
 
+    /// 专辑目录与它底下的分碟子文件夹(`CD1`、`Disc 2`)在文件夹表里的全部键。
+    func scopeFolderKeys(for key: Int64, sourceKey: Int64, sourceID: String?) throws -> [Int64] {
+        guard let path = try refs.folderPath(key: key, in: db) else { return [key] }
+        let scopePath = DiscFolderPolicy.albumScopeDirectory(ofFolder: path)
+        var baseKey = key
+        if scopePath != path, let sourceID,
+           let resolved = try LibraryCatalog.folderKey(sourceID: sourceID, path: scopePath, in: db) {
+            baseKey = resolved
+        }
+        var keys: Set<Int64> = [key, baseKey]
+        for childKey in try Int64.fetchAll(
+            db.cachedStatement(sql: "SELECT key FROM folder WHERE sourceKey = ? AND parentKey = ?"),
+            arguments: [sourceKey, baseKey]
+        ) {
+            if let childPath = try refs.folderPath(key: childKey, in: db),
+               DiscFolderPolicy.albumScopeDirectory(ofFolder: childPath) == scopePath {
+                keys.insert(childKey)
+            }
+        }
+        return keys.sorted()
+    }
+
+    func resolveFolderPaths(
+        for rows: some Sequence<LibraryCatalogSongCodec.GroupingFields>
+    ) throws -> [Int64: String] {
+        var resolved: [Int64: String] = [:]
+        for row in rows {
+            guard let key = row.folderKey, resolved[key] == nil else { continue }
+            resolved[key] = try refs.folderPath(key: key, in: db)
+        }
+        return resolved
+    }
+
     /// 一组完整推断范围里的行(范围内按库内顺序)的专辑身份。纯函数,可以多核分片跑(片按范围切)。
     static func albumIdentities(
         for rows: some Collection<LibraryCatalogSongCodec.GroupingFields>,
         sources: [Int64: SourceInfo],
+        folderPaths: [Int64: String],
         configuration: LibraryGroupingConfiguration
     ) -> [AlbumGroupingIdentity?] {
         let authoritative = Set(sources.values.filter(\.hasDirectoryAuthority).map(\.id))
         let tracks = rows.map { row in
-            row.track(sourceID: sources[row.sourceKey]?.id ?? "", directory: directory(of: row, source: sources[row.sourceKey]))
+            row.track(
+                sourceID: sources[row.sourceKey]?.id ?? "",
+                directory: trackDirectory(of: row, source: sources[row.sourceKey], folderPaths: folderPaths)
+            )
         }
         let inferred = AlbumArtistInferencePolicy.inferredAlbumArtists(
             for: tracks, directoryAuthoritativeSourceIDs: authoritative, configuration: configuration.artistNames
@@ -191,6 +246,16 @@ extension GroupingMaintenance {
                 unknownArtistName: configuration.unknownArtist
             )
         }
+    }
+
+    static func trackDirectory(
+        of row: LibraryCatalogSongCodec.GroupingFields,
+        source: SourceInfo?,
+        folderPaths: [Int64: String]
+    ) -> String? {
+        guard let source else { return nil }
+        if source.usesFolderParents { return row.inferenceDirectory }
+        return row.folderKey.flatMap { folderPaths[$0] }
     }
 
     static func directory(of row: LibraryCatalogSongCodec.GroupingFields, source: SourceInfo?) -> String? {

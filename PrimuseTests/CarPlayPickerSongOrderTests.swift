@@ -181,10 +181,12 @@ final class CarPlayPickerSongOrderTests: XCTestCase {
         )
         library.addSongs([song], affectedSourceIDs: ["src-nav"])
         await library.waitForCatalogMirror()
+        // 专辑、艺人的 id 是入库时派生的:车机拿到的总是曲库里存着的那一行,不是这里手写的这个值。
+        let stored = try XCTUnwrap(library.song(id: song.id))
 
         let cache = CarPlayNowPlayingNavigationCache()
         var resolvedCallbacks = 0
-        let initial = cache.availability(for: song, in: library) {
+        let initial = cache.availability(for: stored, in: library) {
             resolvedCallbacks += 1
         }
         XCTAssertEqual(initial, .empty, "Cold lookup returns synchronously without blocking on SQLite")
@@ -194,7 +196,7 @@ final class CarPlayPickerSongOrderTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertEqual(resolvedCallbacks, 1)
-        let warm = cache.availability(for: song, in: library) { resolvedCallbacks += 1 }
+        let warm = cache.availability(for: stored, in: library) { resolvedCallbacks += 1 }
         XCTAssertTrue(warm.hasAlbum)
         XCTAssertTrue(warm.hasArtist)
         XCTAssertTrue(warm.hasLinkedArtists)
@@ -202,12 +204,12 @@ final class CarPlayPickerSongOrderTests: XCTestCase {
 
         library.updateDisabledSourceIDs(["src-nav"])
         await library.waitForCatalogMirror()
-        _ = cache.availability(for: song, in: library) { resolvedCallbacks += 1 }
+        _ = cache.availability(for: stored, in: library) { resolvedCallbacks += 1 }
         let disableDeadline = ContinuousClock.now + .seconds(2)
         while resolvedCallbacks < 2, ContinuousClock.now < disableDeadline {
             try await Task.sleep(for: .milliseconds(20))
         }
-        let afterDisable = cache.availability(for: song, in: library) { resolvedCallbacks += 1 }
+        let afterDisable = cache.availability(for: stored, in: library) { resolvedCallbacks += 1 }
         XCTAssertFalse(afterDisable.hasAlbum)
         XCTAssertFalse(afterDisable.hasArtist)
         XCTAssertFalse(afterDisable.hasLinkedArtists)
@@ -287,7 +289,7 @@ final class CarPlayPickerSongOrderTests: XCTestCase {
         library.addSongs([songA, songB], affectedSourceIDs: ["src-a", "src-b"])
         let playlist = library.createPlaylist(name: "Roadtrip", songIDs: [songA.id, songB.id])
         await library.waitForCatalogMirror()
-        let album = try XCTUnwrap(library.visibleAlbum(id: songA.albumID ?? ""))
+        let album = try XCTUnwrap(library.visibleAlbum(id: library.song(id: songA.id)?.albumID ?? ""))
 
         let initialPlaylistKey = CarPlayHomeContent.artworkCacheKey(.playlist(playlist), pixelSize: 88, library: library)
         let initialAlbumKey = CarPlayHomeContent.artworkCacheKey(.album(album), pixelSize: 88, library: library)
@@ -397,7 +399,7 @@ final class CarPlayPickerSongOrderTests: XCTestCase {
         let hiddenSong = await CarPlayHomeContent.resolveVisibleSong(id: hidden.id, in: library)
         XCTAssertNil(hiddenSong)
 
-        let albumID = try XCTUnwrap(visible.albumID)
+        let albumID = try XCTUnwrap(library.song(id: visible.id)?.albumID)
         let preferredAlbumSong = await CarPlayHomeContent.resolvePreferredAlbumArtworkSong(albumID: albumID, in: library)
         XCTAssertEqual(preferredAlbumSong?.id, visible.id)
         await library.stopCatalogMirror()

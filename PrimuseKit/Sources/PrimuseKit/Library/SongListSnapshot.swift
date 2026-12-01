@@ -9,54 +9,28 @@ private enum SongListSnapshotPerformance {
 }
 
 public enum LibrarySongSortOrder: String, CaseIterable, Hashable, Sendable {
-    case title
-    case titleDescending
-    case fileName
-    case fileNameDescending
-    case artist
-    case artistDescending
-    case album
-    case albumDescending
-    case dateAdded
-    case dateAddedOldest
-    case sourceDate
-    case sourceDateOldest
-    case format
-    case formatDescending
-    case duration
-    case durationDescending
-    case playCount
-    case playCountDescending
-    case serverPlayCount
-    case serverPlayCountDescending
-    case source
-    case sourceDescending
-    case year
-    case yearDescending
-    case bitRate
-    case bitRateDescending
-    case bitDepth
-    case bitDepthDescending
-    case downloaded
-    case downloadedFirst
+    case title, titleDescending
+    case fileName, fileNameDescending
+    case artist, artistDescending
+    case album, albumDescending
+    case genre, genreDescending
+    case dateAdded, dateAddedOldest
+    case sourceDate, sourceDateOldest
+    case format, formatDescending
+    case duration, durationDescending
+    case playCount, playCountDescending
+    case serverPlayCount, serverPlayCountDescending
+    case source, sourceDescending
+    case year, yearDescending
+    case bitRate, bitRateDescending
+    case bitDepth, bitDepthDescending
+    case downloaded, downloadedFirst
 }
 
 public enum LibrarySongSortCriterion: String, CaseIterable, Hashable, Sendable {
-    case title
-    case fileName
-    case artist
-    case album
-    case dateAdded
-    case sourceDate
-    case format
-    case duration
-    case playCount
-    case serverPlayCount
-    case source
-    case year
-    case bitRate
-    case bitDepth
-    case downloaded
+    case title, fileName, artist, album, genre
+    case dateAdded, sourceDate, format, duration
+    case playCount, serverPlayCount, source, year, bitRate, bitDepth, downloaded
 }
 
 public extension LibrarySongSortOrder {
@@ -66,6 +40,7 @@ public extension LibrarySongSortOrder {
         case .fileName, .fileNameDescending: return .fileName
         case .artist, .artistDescending: return .artist
         case .album, .albumDescending: return .album
+        case .genre, .genreDescending: return .genre
         case .dateAdded, .dateAddedOldest: return .dateAdded
         case .sourceDate, .sourceDateOldest: return .sourceDate
         case .format, .formatDescending: return .format
@@ -82,11 +57,11 @@ public extension LibrarySongSortOrder {
 
     var isAscending: Bool {
         switch self {
-        case .title, .fileName, .artist, .album, .dateAddedOldest, .sourceDateOldest, .format,
+        case .title, .fileName, .artist, .album, .genre, .dateAddedOldest, .sourceDateOldest, .format,
                 .duration, .playCount, .serverPlayCount, .source, .year, .bitRate,
                 .bitDepth, .downloaded:
             return true
-        case .titleDescending, .fileNameDescending, .artistDescending, .albumDescending, .dateAdded,
+        case .titleDescending, .fileNameDescending, .artistDescending, .albumDescending, .genreDescending, .dateAdded,
                 .sourceDate, .formatDescending, .durationDescending,
                 .playCountDescending, .serverPlayCountDescending, .sourceDescending,
                 .yearDescending, .bitRateDescending, .bitDepthDescending,
@@ -105,6 +80,8 @@ public extension LibrarySongSortOrder {
         case .artistDescending: return .artist
         case .album: return .albumDescending
         case .albumDescending: return .album
+        case .genre: return .genreDescending
+        case .genreDescending: return .genre
         case .dateAdded: return .dateAddedOldest
         case .dateAddedOldest: return .dateAdded
         case .sourceDate: return .sourceDateOldest
@@ -136,6 +113,7 @@ public extension LibrarySongSortOrder {
         case .fileName: return .fileName
         case .artist: return .artist
         case .album: return .album
+        case .genre: return .genre
         case .dateAdded: return .dateAdded
         case .sourceDate: return .sourceDate
         case .format: return .format
@@ -936,7 +914,7 @@ public enum SongListSnapshotBuilder {
             return song.artistName ?? ""
         case .album:
             return song.albumTitle ?? ""
-        case .fileName, .dateAdded, .sourceDate:
+        case .fileName, .genre, .dateAdded, .sourceDate:
             return nil
         case .format:
             return song.fileFormat.displayName
@@ -958,7 +936,7 @@ public enum SongListSnapshotBuilder {
     ) -> [SongListSectionIndexEntry] {
         let supportsSectionIndex: Bool = switch order.criterion {
         case .title, .artist, .album, .format, .source: true
-        case .fileName, .dateAdded, .sourceDate, .duration, .playCount, .serverPlayCount,
+        case .fileName, .genre, .dateAdded, .sourceDate, .duration, .playCount, .serverPlayCount,
                 .year, .bitRate, .bitDepth, .downloaded: false
         }
         guard supportsSectionIndex else { return [] }
@@ -1126,6 +1104,17 @@ public enum SongListSnapshotBuilder {
                 }
                 return AlbumTrackOrder.isOrderedBefore(lhs, rhs)
             }
+        case .genre, .genreDescending:
+            switch (LibraryCatalogSchema.sortGenre(lhs.genre), LibraryCatalogSchema.sortGenre(rhs.genre)) {
+            case let (left?, right?):
+                comparison = left.localizedCompare(right)
+            case (_?, nil):
+                return true
+            case (nil, _?):
+                return false
+            case (nil, nil):
+                comparison = .orderedSame
+            }
         case .dateAdded, .dateAddedOldest, .duration, .durationDescending:
             let left = timeKeys[lhsIndex], right = timeKeys[rhsIndex]
             if left != right {
@@ -1205,10 +1194,10 @@ public enum SongListSnapshotBuilder {
             return lhs.id < rhs.id
         }
         switch order {
-        case .titleDescending, .fileNameDescending, .artistDescending, .albumDescending, .sourceDate,
-                .formatDescending, .sourceDescending:
+        case .titleDescending, .fileNameDescending, .artistDescending, .albumDescending, .genreDescending,
+                .sourceDate, .formatDescending, .sourceDescending:
             return comparison == .orderedDescending
-        case .title, .fileName, .artist, .album, .dateAdded, .dateAddedOldest,
+        case .title, .fileName, .artist, .album, .genre, .dateAdded, .dateAddedOldest,
                 .sourceDateOldest, .format, .source:
             return comparison == .orderedAscending
         case .duration, .durationDescending, .playCount, .playCountDescending,

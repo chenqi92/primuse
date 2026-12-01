@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PrimuseKit
 
 /// ListenBrainz scrobble provider。Token-based 鉴权 (用户在
@@ -7,6 +8,7 @@ import PrimuseKit
 /// API doc: https://listenbrainz.readthedocs.io/en/latest/users/api/index.html
 struct ListenBrainzProvider: ScrobbleProvider {
     let id: ScrobbleProviderID = .listenBrainz
+    private static let unauthorizedState = OSAllocatedUnfairLock(initialState: ListenBrainzUnauthorizedPolicy.State())
 
     private static let userAgent: String = {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
@@ -118,19 +120,37 @@ struct ListenBrainzProvider: ScrobbleProvider {
                     throw HTTPResponseFailure(statusCode: 403, retryAfter: retryAfter ?? 60, isRetryable: true)
                 }
             }
+            Self.unauthorizedState.withLock { $0.recordSuccess(fingerprint: credentialFingerprint) }
         } catch ScrobbleError.invalidCredentials {
-            // Submission and validation can disagree behind a service proxy. A fresh
-            // successful validation must not turn into a persistent invalid-token loop.
+            // Submission and validation can disagree behind a service proxy, but
+            // bounded retries prevent an infinite 5-minute 401 loop.
             let validated = await validateCredentials()
             try Task.checkCancellation()
-            guard validated != false else { throw ScrobbleError.invalidCredentials }
-            let delay: TimeInterval = 300
-            if let quota = RequestQuota(service: ScrobbleRequests.listenBrainz, url: request.url!, account: .init(stableID: userToken)) {
+            let fingerprint = credentialFingerprint
+            let resolution = Self.unauthorizedState.withLock {
+                $0.recordUnauthorized(fingerprint: fingerprint, validated: validated)
+            }
+            func recordCooldown(_ delay: TimeInterval) async {
+                guard let quota = RequestQuota(service: ScrobbleRequests.listenBrainz, url: request.url!, account: .init(stableID: userToken)) else { return }
                 let key = ScrobbleCooldownStore.key(service: ScrobbleRequests.listenBrainz.id, endpoint: quota.endpoint.key, account: userToken)
                 await requests.cooldowns.record(key, status: 401, delay: delay)
             }
-            plog("scrobble [ListenBrainz] submission unauthorized validation=\(validated == true ? "valid" : "unavailable"); deferring retries")
-            throw HTTPResponseFailure(statusCode: 401, retryAfter: delay, isRetryable: true)
+            switch resolution {
+            case .rejectImmediately:
+                throw ScrobbleError.invalidCredentials
+            case .deferRetry(let attempt, let delay):
+                await recordCooldown(delay)
+                plog("scrobble [ListenBrainz] submission unauthorized (\(attempt)/\(ListenBrainzUnauthorizedPolicy.circuitBreakerThreshold)) validation=\(validated == true ? "valid" : "unavailable"); deferring retries for \(Int(delay))s")
+                throw HTTPResponseFailure(statusCode: 401, retryAfter: delay, isRetryable: true)
+            case .tripCredentialCircuitBreaker(let attempt, let cooldownDelay):
+                await recordCooldown(cooldownDelay)
+                plog("scrobble [ListenBrainz] submission unauthorized \(attempt)/\(ListenBrainzUnauthorizedPolicy.circuitBreakerThreshold) times despite validation=valid; circuit breaker tripped, holding listens until credentials change")
+                throw ScrobbleError.invalidCredentials
+            case .longBackoff(let attempt, let delay):
+                await recordCooldown(delay)
+                plog("scrobble [ListenBrainz] submission unauthorized \(attempt) times validation=unavailable; entering \(Int(delay))s long backoff")
+                throw HTTPResponseFailure(statusCode: 401, retryAfter: delay, isRetryable: true)
+            }
         }
     }
 

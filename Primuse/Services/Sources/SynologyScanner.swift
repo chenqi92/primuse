@@ -228,10 +228,9 @@ actor SynologyScanner {
         )
         // 歌词还多一档 `<曲名>.<语言>.vtt` 的命名, 判定要连整个目录一起看。
         // 和上面的字典一样每个目录只建一次, 每首歌只查表。
-        let languageTaggedLyrics = LanguageTaggedLyricsIndex(
-            fileNames: items.filter { !$0.isDirectory }.map(\.name)
-        )
-        let cueTracksByAudioPath = try await loadCueTracks(from: items)
+        let languageTaggedLyrics = LanguageTaggedLyricsIndex(fileNames: items.filter { !$0.isDirectory }.map(\.name))
+        let cueListing = try await loadCueTracks(from: items)
+        let cueTracksByAudioPath = cueListing.tracks
         // CUE 分轨按曲目分开放的歌词:只有这个目录真有 CUE 镜像时才分析文件名。
         let cueTrackLyricCandidates: [SynologyAPI.FileItem]
         if cueTracksByAudioPath.isEmpty {
@@ -344,15 +343,17 @@ actor SynologyScanner {
                     ))
                     continue
                 }
-                if ext == "iso" { continue }
+                if ext == "iso" {
+                    if cueListing.invalidDiscPaths.contains(item.path) {
+                        let retained = existing.discTracks(atPath: item.path) ?? []
+                        encounteredSongIDs.formUnion(retained.map(\.id))
+                        recordSyncItem(item, parentPath: path, songIDs: retained.map(\.id), in: &syncIndex)
+                    }
+                    continue
+                }
                 let songID = physicalSongID(for: item.path)
                 encounteredSongIDs.insert(songID)
-                recordSyncItem(
-                    item,
-                    parentPath: path,
-                    songIDs: [songID],
-                    in: &syncIndex
-                )
+                recordSyncItem(item, parentPath: path, songIDs: [songID], in: &syncIndex)
 
                 // Detect sidecar files by name (no download needed)
                 let baseName = (item.name as NSString).deletingPathExtension
@@ -547,10 +548,13 @@ actor SynologyScanner {
         let track: CueTrack
     }
 
-    private func loadCueTracks(
-        from items: [SynologyAPI.FileItem]
-    ) async throws -> [String: [CueTrackDescriptor]] {
-        var result: [String: [CueTrackDescriptor]] = [:]
+    private struct CueListing {
+        var tracks: [String: [CueTrackDescriptor]] = [:]
+        var invalidDiscPaths: Set<String> = []
+    }
+
+    private func loadCueTracks(from items: [SynologyAPI.FileItem]) async throws -> CueListing {
+        var result = CueListing()
         let regularItems = items.filter { !$0.isDirectory }
         let siblingNames = regularItems.map(\.name)
         let filesByName = Dictionary(regularItems.map { ($0.name.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
@@ -564,9 +568,17 @@ actor SynologyScanner {
         for cueItem in ordered {
             let cue: CueSheet
             if (cueItem.name as NSString).pathExtension.lowercased() == "iso" {
-                guard let parsed = try await ISOAudioReader.sheet(fileName: cueItem.name, size: cueItem.size, read: { [api] offset, length in
-                    try await api.downloadFileRange(path: cueItem.path, offset: offset, length: Int(length))
-                }) else { continue }
+                let parsed: CueSheet
+                do {
+                    guard let sheet = try await ISOAudioReader.sheet(fileName: cueItem.name, size: cueItem.size, read: { [api] offset, length in
+                        try await api.downloadFileRange(path: cueItem.path, offset: offset, length: Int(length))
+                    }) else { continue }
+                    parsed = sheet
+                } catch where ISOAudioReader.isDiscFormatError(error) {
+                    result.invalidDiscPaths.insert(cueItem.path)
+                    plog("Skipping Synology ISO track scan for \(cueItem.path): \(error)")
+                    continue
+                }
                 let tagged = try await SACDMetadataXML.loading(
                     into: parsed, imageFileName: cueItem.name,
                     files: regularItems.map { .init(name: $0.name, path: $0.path, size: $0.size) }
@@ -601,18 +613,12 @@ actor SynologyScanner {
 
                 for track in cueFile.tracks where track.type == "AUDIO" && track.startTime != nil {
                     let identity = CueTrackIdentity(sheet: cue, track: track)
-                    result[audioItem.path, default: []].append(
-                        CueTrackDescriptor(
-                            cuePath: cueItem.path,
-                            cueName: cueItem.name,
-                            albumTitle: identity.albumTitle,
-                            albumPerformer: identity.albumArtist,
-                            genre: identity.genre,
-                            year: identity.year,
-                            format: track.isoAudioTrack?.format ?? format,
-                            track: track
-                        )
-                    )
+                    result.tracks[audioItem.path, default: []].append(CueTrackDescriptor(
+                        cuePath: cueItem.path, cueName: cueItem.name,
+                        albumTitle: identity.albumTitle, albumPerformer: identity.albumArtist,
+                        genre: identity.genre, year: identity.year,
+                        format: track.isoAudioTrack?.format ?? format, track: track
+                    ))
                 }
             }
         }
@@ -620,18 +626,10 @@ actor SynologyScanner {
     }
 
     private func cueSheetData(for item: SynologyAPI.FileItem) async -> Data? {
-        let version = CueSheetScanCache.FileVersion(
-            size: item.size,
-            modifiedDate: item.modifiedTime,
-            revision: nil
-        )
-        if let cached = await cueSheetCache.sheet(path: item.path, version: version) {
-            return cached
-        }
+        let version = CueSheetScanCache.FileVersion(size: item.size, modifiedDate: item.modifiedTime, revision: nil)
+        if let cached = await cueSheetCache.sheet(path: item.path, version: version) { return cached }
         let readSize = min(max(Int(clamping: item.size), 64 * 1024), CueSheetScanCache.maximumSheetBytes)
-        guard let data = try? await api.downloadFileHead(path: item.path, maxBytes: readSize) else {
-            return nil
-        }
+        guard let data = try? await api.downloadFileHead(path: item.path, maxBytes: readSize) else { return nil }
         await cueSheetCache.storeSheet(data, path: item.path, version: version, requestedLength: Int64(readSize))
         return data
     }

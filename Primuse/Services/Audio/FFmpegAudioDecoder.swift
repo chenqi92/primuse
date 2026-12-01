@@ -755,7 +755,10 @@ final class FFmpegAudioDecoder: PrimuseAudioDecoder {
                                     ((target - bufferStart) * sourceBuffer.format.sampleRate)
                                         .rounded(.down)
                                 )
-                                if skip < sourceBuffer.frameLength {
+                                if skip >= sourceBuffer.frameLength {
+                                    continue
+                                }
+                                if skip > 0 {
                                     sourceBuffer = try Self.slice(
                                         sourceBuffer,
                                         skipping: skip
@@ -764,8 +767,6 @@ final class FFmpegAudioDecoder: PrimuseAudioDecoder {
                             }
                             exactSeekTarget = nil
                         } else if exactSeekTarget != nil {
-                            // A demuxer without timestamps can still perform
-                            // its native seek; it just cannot be sample-trimmed.
                             exactSeekTarget = nil
                         }
 

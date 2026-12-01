@@ -545,13 +545,7 @@ extension ServerCatalogAutoRefreshCoordinator {
                 interval: refreshInterval(for: source.id)
             )
             if remainingDelay > 0 {
-                if trigger == .retry {
-                    scheduleRetry(
-                        sourceID: source.id,
-                        retryCount: retryCount,
-                        minimumDelay: Int(ceil(remainingDelay))
-                    )
-                }
+                scheduleRetry(sourceID: source.id, retryCount: retryCount, minimumDelay: Int(ceil(remainingDelay)))
                 return .postponed
             }
         }
@@ -878,7 +872,7 @@ extension ServerCatalogAutoRefreshCoordinator {
         for trigger: ServerCatalogRefreshTrigger,
         requiresNetwork: Bool = true,
         continuingScanInBackground: Bool = false,
-        allowsSteadyPlayback: Bool = false
+        allowsSteadyPlayback: Bool = true
     ) -> ServerCatalogRefreshEligibility {
         let network = NetworkMonitor.shared
         return ServerCatalogRefreshWorkPolicy.eligibility(
@@ -1212,13 +1206,14 @@ final class AppServices {
         return firstWindowHomeModel ?? HomeView.Model()
     }
     #endif
-    private struct SourceCleanupRequest {
+    struct SourceCleanupRequest {
+        var failedAttempts = 0
         var purgePersistentCaches = false
         var removeImportedFiles = false
         var uploadSourcesSnapshot = false
     }
-    private var pendingSourceCleanup: [String: SourceCleanupRequest] = [:]
-    private var sourceCleanupTask: Task<Void, Never>?
+    var pendingSourceCleanup: [String: SourceCleanupRequest] = [:]
+    var sourceCleanupTask: Task<Void, Never>?
     private var pendingSourceCloudCleanups: [String: SourceCloudCleanupIntent] = [:]
     private var sourceCloudCleanupPropagationTask: Task<Void, Never>?
     private var sourceCloudCleanupFailureStreak = 0
@@ -3252,14 +3247,18 @@ final class AppServices {
         }
     }
 
-    private func flushPendingSourceCleanup() async {
+    func flushPendingSourceCleanup() async {
         let requests = pendingSourceCleanup
         pendingSourceCleanup.removeAll(keepingCapacity: true)
         sourceCleanupTask = nil
         guard !requests.isEmpty else { return }
 
         let sourceIDs = Set(requests.keys)
-        let removedSongIDs = await musicLibrary.removeSongsForSources(sourceIDs)
+        // 歌没能从目录里删掉时不动缓存、导入文件和备份状态, 留着待办稍后重试。
+        guard let removedSongIDs = await musicLibrary.removeSongsForSourcesReportingFailure(sourceIDs) else {
+            retrySourceCleanupLater(requests)
+            return
+        }
         // 有声书架的启动快照里可能有这个源的书名, 跟着删; 下次分好组再记。
         SpokenWordShelfStartupStore.shared.clear()
         await metadataBackfill.discardWorkNow(

@@ -7,6 +7,7 @@ import PrimuseKit
 /// transport+scrubber, 右 secondary controls + volume。两套外观 (Liquid Glass
 /// / Classic Material) 由 `pmAppearance` 环境驱动。
 struct MacBottomBar: View {
+    var isFloating = false
     var isExpanded: Bool = false
     var isQueueShown: Bool = false
     var onToggleNowPlaying: () -> Void = {}
@@ -30,7 +31,20 @@ struct MacBottomBar: View {
     @State private var sleepTimerShown = false
     @State private var libraryActions = NowPlayingLibraryActions()
 
+    static func backgroundShape(isFloating: Bool, appearance: PMAppearanceMode) -> UnevenRoundedRectangle {
+        let topRadius: CGFloat = isFloating || appearance == .glass ? 14 : 0
+        let bottomRadius: CGFloat = isFloating ? 14 : 0
+        return UnevenRoundedRectangle(
+            topLeadingRadius: topRadius,
+            bottomLeadingRadius: bottomRadius,
+            bottomTrailingRadius: bottomRadius,
+            topTrailingRadius: topRadius,
+            style: .continuous
+        )
+    }
+
     var body: some View {
+        let hasSideInset = isFloating || mode == .glass
         HStack(alignment: .center, spacing: 14) {
             // 两侧同宽, 中间的传输键才居中。右侧多了睡眠定时键, 两侧一起放宽。
             leftColumn
@@ -44,17 +58,7 @@ struct MacBottomBar: View {
         .padding(.vertical, 8)
         .frame(height: PMSize.bottomBar)
         .background {
-            // 设计稿玻璃底栏: 浮在窗内, 14px 顶部圆角 + 左右 10pt 间距。背景只在圆角
-            // 形状内填充 —— 之前用 NSVisualEffectView 的"吸窗后模糊"会画出一个不跟
-            // 圆角走的实心方块, 盖出一块半透明方形; 改用直接 fill 圆角形状的
-            // ultraThinMaterial, 圆角之外 (四角 + 左右留白) 完全透明, 看得到后面内容。
-            let shape = UnevenRoundedRectangle(
-                topLeadingRadius: mode == .glass ? 14 : 0,
-                bottomLeadingRadius: 0,
-                bottomTrailingRadius: 0,
-                topTrailingRadius: mode == .glass ? 14 : 0,
-                style: .continuous
-            )
+            let shape = Self.backgroundShape(isFloating: isFloating, appearance: mode)
             ZStack {
                 if mode == .glass {
                     shape.fill(.ultraThinMaterial)     // 半透模糊, 只在圆角内
@@ -72,9 +76,8 @@ struct MacBottomBar: View {
                 )
             }
         }
-        .shadow(color: .black.opacity(mode == .glass ? 0.18 : 0), radius: 12, y: -3)
-        // 设计稿: 玻璃模式左右留 10pt 浮动间距 (用户确认这个间距是要保留的)。
-        .padding(.horizontal, mode == .glass ? 10 : 0)
+        .shadow(color: .black.opacity(hasSideInset ? 0.18 : 0), radius: 12, y: -3)
+        .padding(.horizontal, hasSideInset ? MacPlaybackBarMode.floating.windowInset : 0)
         .nowPlayingLibraryActionAlert(libraryActions)
     }
 
@@ -817,4 +820,120 @@ private struct MacBottomBarCoverButton<Cover: View>: View {
     }
 }
 
+
+struct MacBottomBarSlot: View {
+    @Binding var nowPlayingPresented: Bool
+    @Binding var queuePresented: Bool
+    @Binding var showsRecommendationsPanel: Bool
+    @Binding var showsFullscreenEffectPicker: Bool
+    let onMiniPlayer: () -> Void
+    let onFullScreen: () -> Void
+    @State private var preview: MacPlaybackBarDrop.Preview?
+
+    var body: some View {
+        let mode = MacPlaybackBarPlacement.shared.mode
+        let isFloating = (preview?.mode ?? mode) != .docked
+        MacBottomBar(
+            isFloating: isFloating,
+            isExpanded: nowPlayingPresented,
+            isQueueShown: queuePresented,
+            onToggleNowPlaying: {
+                pmWithAnimation(.panel) {
+                    nowPlayingPresented.toggle()
+                }
+            },
+            onToggleQueue: {
+                pmWithAnimation(.panel) {
+                    queuePresented.toggle()
+                    if queuePresented { showsRecommendationsPanel = false }
+                }
+            },
+            onMiniPlayer: onMiniPlayer,
+            onFullScreen: onFullScreen,
+            onPickFullscreenEffect: {
+                pmWithAnimation(.panel) {
+                    showsFullscreenEffectPicker.toggle()
+                }
+            },
+            isFullscreenEffectPickerShown: showsFullscreenEffectPicker
+        )
+        .overlay(alignment: .top) {
+            MacPlaybackBarDragHandle { preview = $0 }
+                .frame(width: 48, height: 12)
+        }
+        .offset(y: mode.windowInset - (preview?.bottomInset ?? mode.windowInset))
+        .opacity(preview?.mode == .desktopLyrics ? 0.32 : 1)
+        .padding(.bottom, mode.windowInset)
+    }
+}
+
+private struct MacPlaybackBarDragHandle: NSViewRepresentable {
+    let onPreview: (MacPlaybackBarDrop.Preview?) -> Void
+
+    func makeNSView(context: Context) -> MacPlaybackBarDragHandleView {
+        MacPlaybackBarDragHandleView(frame: .zero)
+    }
+
+    func updateNSView(_ view: MacPlaybackBarDragHandleView, context: Context) {
+        view.onPreview = onPreview
+    }
+}
+
+struct MacDesktopLyricsCommands: Commands {
+    @AppStorage(MacLyricsVisibilityPreferences.desktopKey)
+    private var keepsDesktopLyricsVisible = false
+    @AppStorage("desktopLyricsLocked")
+    private var desktopLyricsLocked = false
+    @AppStorage(MacLyricsVisibilityPreferences.islandKey)
+    private var desktopLyricsIslandVisible = false
+
+    var body: some Commands {
+        let placement = MacPlaybackBarPlacement.shared
+        let desktopLyricsVisible = keepsDesktopLyricsVisible || placement.mode == .desktopLyrics
+        CommandGroup(after: .toolbar) {
+            Button(desktopLyricsVisible ? "hide_desktop_lyrics" : "show_desktop_lyrics") {
+                PrimuseAppDelegate.shared?.toggleDesktopLyrics()
+            }
+
+            Button("playback_bar_show") {
+                placement.set(.docked)
+                PrimuseAppDelegate.shared?.openMainWindow()
+            }
+            .disabled(placement.mode.isInWindow)
+
+            Toggle("lock_desktop_lyrics", isOn: $desktopLyricsLocked)
+
+            Toggle(
+                "desktop_lyrics_island",
+                isOn: Binding(
+                    get: { desktopLyricsIslandVisible },
+                    set: { visible in
+                        if visible != desktopLyricsIslandVisible {
+                            PrimuseAppDelegate.shared?.toggleDesktopLyricsIsland()
+                        }
+                    }
+                )
+            )
+
+            Divider()
+
+            Button("server_refresh_menu_item") {
+                Task {
+                    await AppServices.shared.serverCatalogAutoRefresh
+                        .refreshNow(reportsNothingToCheck: true)
+                }
+            }
+            .keyboardShortcut("r", modifiers: .command)
+
+            Divider()
+
+            Button("library_recommendations_title") {
+                NotificationCenter.default.post(name: .primuseToggleRecommendationsPanel, object: nil)
+            }
+            Button("stats_title") {
+                NotificationCenter.default.post(name: .primuseOpenListeningStats, object: nil)
+            }
+        }
+    }
+}
 #endif

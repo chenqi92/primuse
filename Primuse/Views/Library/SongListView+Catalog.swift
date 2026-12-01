@@ -353,7 +353,7 @@ enum SongListCatalogPolicy {
     /// - 已下载:目录的离线状态表补全以后才给(`SongListView.catalogSupports`),这里不算。
     static func supports(_ order: LibrarySongSortOrder) -> Bool {
         switch order.criterion {
-        case .title, .fileName, .artist, .album, .dateAdded, .sourceDate, .format, .duration,
+        case .title, .fileName, .artist, .album, .genre, .dateAdded, .sourceDate, .format, .duration,
                 .playCount, .serverPlayCount, .source, .year, .bitRate, .bitDepth:
             return true
         case .downloaded:

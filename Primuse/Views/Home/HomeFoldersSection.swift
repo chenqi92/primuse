@@ -2346,7 +2346,7 @@ struct HomeFolderSongOrderMenuItems: View {
                 Text("sort_track_order").tag("")
                 Text("sort_original_name").tag("originalName")
                 ForEach(HomeFolderSongOrder.criteria, id: \.self) { criterion in
-                    Text(verbatim: criterion.label).tag(criterion.rawValue)
+                    Text(verbatim: criterion.folderSortLabel).tag(criterion.rawValue)
                     if criterion == .title {
                         ForEach(FolderTitleLanguagePriority.allCases, id: \.self) { priority in
                             Text(verbatim: priority.label).tag(priority.rawValue)
@@ -2383,10 +2383,7 @@ struct HomeFolderSongOrderMenuItems: View {
     }
 
     private var ascendingBinding: Binding<Bool> {
-        Binding(
-            get: { order.isAscending },
-            set: { order = order.withAscending($0) }
-        )
+        Binding(get: { order.isAscending }, set: { order = order.withAscending($0) })
     }
 }
 
@@ -2395,9 +2392,7 @@ struct HomeFolderSongOrderSubmenu: View {
     @Binding var order: HomeFolderSongOrder
 
     var body: some View {
-        Menu {
-            HomeFolderSongOrderMenuItems(order: $order)
-        } label: {
+        Menu { HomeFolderSongOrderMenuItems(order: $order) } label: {
             Label("sort_by", systemImage: "arrow.up.arrow.down")
         }
     }
@@ -2410,7 +2405,7 @@ struct HomeFolderSongOrderSummary: View {
     var body: some View {
         HStack(spacing: 3) {
             if order != .trackOrder {
-                Text(verbatim: order.isOriginalName ? String(localized: "sort_original_name") : (order.titleLanguagePriority?.label ?? order.criterion?.label ?? ""))
+                Text(verbatim: order.isOriginalName ? String(localized: "sort_original_name") : (order.titleLanguagePriority?.label ?? order.criterion?.folderSortLabel ?? ""))
                 Image(systemName: order.isAscending ? "arrow.up" : "arrow.down")
                     .font(.caption.weight(.semibold))
                     .accessibilityLabel(order.isAscending ? Text("smart_sort_ascending") : Text("smart_sort_descending"))
@@ -2421,11 +2416,12 @@ struct HomeFolderSongOrderSummary: View {
     }
 }
 
+private extension LibrarySongSortCriterion {
+    var folderSortLabel: String { self == .genre ? String(localized: "smart_field_genre") : label }
+}
+
 private extension FolderTitleLanguagePriority {
     var label: String {
-        switch self {
-        case .englishFirst: String(localized: "sort_title_english_first")
-        case .chineseFirst: String(localized: "sort_title_chinese_first")
-        }
+        self == .englishFirst ? String(localized: "sort_title_english_first") : String(localized: "sort_title_chinese_first")
     }
 }

@@ -425,6 +425,7 @@ actor AudioCacheManager {
     }
     private var persistTask: Task<Void, Never>?
     private var manifestPersistTask: Task<Void, Never>?
+    private var lastCapacitySkipLogAt: TimeInterval = -.infinity
     private var changedCompletePaths: Set<String> = []
     private var cacheChangeNotificationTask: Task<Void, Never>?
 
@@ -1130,8 +1131,13 @@ actor AudioCacheManager {
         // subsequently reported free-space value without invalidating the
         // reservation granted before those writes began.
         let approvedReservation = max(previousReservation, maximum)
-        guard approvedReservation > 0,
-              approvedReservation >= max(1, minimumRequiredBytes) else {
+        let requiredBytes = max(1, minimumRequiredBytes)
+        guard approvedReservation > 0, approvedReservation >= requiredBytes else {
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - lastCapacitySkipLogAt >= 30 {
+                lastCapacitySkipLogAt = now
+                plog("⚠️ Audio cache transfer skipped: reason=insufficient_capacity availableMB=\(approvedReservation / 1_048_576) requiredMB=\(requiredBytes / 1_048_576) physicalFreeMB=\(max(0, physicalAvailableBytes) / 1_048_576)")
+            }
             return .insufficientCapacity(available: approvedReservation)
         }
 
@@ -2195,10 +2201,15 @@ private actor AlwaysDownloadWorker {
     /// once instead of every 30 seconds.
     private var lastLoggedWaitReason: String?
     private var didLoadJournal = false
+    private static let journalPersistMinInterval: TimeInterval = 3.0
     private var runner: Task<Void, Never>?
     private var runnerGeneration = UUID()
     private var jobHeap: [JobQueueEntry] = []
-    private var journalMutationCountSincePersist = 0
+    private var hasUnpersistedJournalChanges = false
+    private var uncompactedDeltaCount = 0
+    private var lastPersistedJournalData: Data?
+    private var lastJournalPersistUptime: TimeInterval = -.infinity
+    private var pendingJournalPersistTask: Task<Void, Never>?
     private var desiredReplacementGeneration = 0
     private var nextJournalDeltaSequence: UInt64 = 1
     private var lastReconciliationSummary: String?
@@ -2271,7 +2282,7 @@ private actor AlwaysDownloadWorker {
         }
     }
 
-    func replaceDesiredSongs(_ desiredSongs: [AlwaysDownloadDesiredSong]) async {
+    func replaceDesiredSongs(_ desiredSongs: [AlwaysDownloadDesiredSong]) async -> (queuedCount: Int, nextExpectedBytes: Int64) {
         let desiredSongs = desiredSongs.filter {
             !AudioCacheManager.shared.downloadStore.wasExternallyRemoved($0.artifactPath)
         }
@@ -2279,6 +2290,10 @@ private actor AlwaysDownloadWorker {
         desiredReplacementGeneration += 1
         let replacementGeneration = desiredReplacementGeneration
         songsCompletedDuringReplacement.removeAll()
+        func currentQueueStats() -> (queuedCount: Int, nextExpectedBytes: Int64) {
+            let bytes = nextJob()?.song.fileSize ?? journal.jobs.values.map(\.song.fileSize).max() ?? 0
+            return (journal.jobs.count, bytes)
+        }
 
         var nextDesired: [String: AlwaysDownloadDesiredSong] = [:]
         nextDesired.reserveCapacity(desiredSongs.count)
@@ -2289,10 +2304,6 @@ private actor AlwaysDownloadWorker {
                 nextDesired[desired.song.id] = desired
             }
         }
-        // The running download keeps going unless this pass changes what it is
-        // downloading or where it goes. Reconciliation runs whenever the
-        // library, a book's chapters or the offline folder change, including
-        // because of this download; stopping each time cut one song into pieces.
         if let running = runningJob,
            case .cancel(let reason) = AutomaticOfflineRunningJobPolicy.decide(
                running: running.identity,
@@ -2300,13 +2311,13 @@ private actor AlwaysDownloadWorker {
            ) {
             await cancelRunner(reason: "reconcile:\(reason)")
         }
-        guard !Task.isCancelled,
-              desiredReplacementGeneration == replacementGeneration else { return }
+        guard !Task.isCancelled, desiredReplacementGeneration == replacementGeneration else {
+            return currentQueueStats()
+        }
         let desiredValues = Array(nextDesired.values)
-        let nextDesiredSongIDsByArtifact = AutomaticOfflineArtifactIndex.make(
-            from: desiredValues
-        )
+        let nextDesiredSongIDsByArtifact = AutomaticOfflineArtifactIndex.make(from: desiredValues)
         let migratedSongCount = migrateLegacySignatures(desiredValues)
+        if migratedSongCount > 0 { hasUnpersistedJournalChanges = true }
         let knownSourceIdentities = journal.sourceIdentitySignatures ?? [:]
         let knownArtifactProvenance = journal.artifactProvenanceSignatures ?? [:]
         let knownArtifactSourceIdentities = journal.artifactSourceIdentitySignatures ?? [:]
@@ -2316,14 +2327,12 @@ private actor AlwaysDownloadWorker {
                 recordedSourceIdentitySignature: knownArtifactSourceIdentities[desired.artifactPath]
             ) ? desired.artifactPath : nil
         })
-        // 判断已有文件前先让源把缓存作用域校验完：账号变过的源会在这一步整目录
-        // 隔离（只改线路的保留），后面按文件是否存在来判断时就不会把旧账号的
-        // 字节算进来。没校验下来的源这一轮保持原来的保守判定，只排队不接手。
         let verifiedSourceIDs = await sourceManager.automaticOfflineVerifiedSourceIDs(
             Set(desiredValues.map(\.song.sourceID))
         )
-        guard !Task.isCancelled,
-              desiredReplacementGeneration == replacementGeneration else { return }
+        guard !Task.isCancelled, desiredReplacementGeneration == replacementGeneration else {
+            return currentQueueStats()
+        }
         func knownContentIsCurrent(_ desired: AlwaysDownloadDesiredSong) -> Bool {
             guard let known = journal.completedSignatures[desired.song.id]
                 ?? journal.lastKnownSignatures?[desired.song.id] else { return true }
@@ -2342,23 +2351,19 @@ private actor AlwaysDownloadWorker {
                 sourceScopeIsVerified: verifiedSourceIDs.contains(desired.song.sourceID)
             )
             preflightDispositions[desired.artifactPath] = AutomaticOfflineRefreshDisposition.strongest(
-                preflightDispositions[desired.artifactPath] ?? .none,
-                disposition
+                preflightDispositions[desired.artifactPath] ?? .none, disposition
             )
         }
         guard let excludedArtifactPaths = await sourceManager.reconcileAutomaticOfflineProvenance(
-            preflightDispositions,
-            generation: replacementGeneration
-        ), !Task.isCancelled,
-           desiredReplacementGeneration == replacementGeneration else { return }
+            preflightDispositions, generation: replacementGeneration
+        ), !Task.isCancelled, desiredReplacementGeneration == replacementGeneration else {
+            return currentQueueStats()
+        }
         guard let missingSongIDs = await sourceManager.reconcileAutomaticPlaylistPins(
-            desiredValues,
-            generation: replacementGeneration,
-            excludedArtifactPaths: excludedArtifactPaths
-        ), !Task.isCancelled,
-           desiredReplacementGeneration == replacementGeneration else { return }
-        // A download that finished while this pass waited above was still
-        // missing when the pins were checked; it is not missing any more.
+            desiredValues, generation: replacementGeneration, excludedArtifactPaths: excludedArtifactPaths
+        ), !Task.isCancelled, desiredReplacementGeneration == replacementGeneration else {
+            return currentQueueStats()
+        }
         let stillMissingSongIDs = missingSongIDs.subtracting(songsCompletedDuringReplacement)
         desiredBySongID = nextDesired
         desiredSongIDsByArtifact = nextDesiredSongIDsByArtifact
@@ -2375,9 +2380,6 @@ private actor AlwaysDownloadWorker {
             && knownSourceIdentities[desired.song.sourceID] != desired.sourceEndpointSignature {
             sourceRetryAfter.removeValue(forKey: desired.song.sourceID)
         }
-        // Trust is earned per physical artifact, never by another successful
-        // file from the same source/account namespace. A file this queue never
-        // tracked is vouched for by the source-wide cache scope check above.
         var artifactProvenance = knownArtifactProvenance
         var artifactSourceIdentities = knownArtifactSourceIdentities
         var adoptedSongCount = 0
@@ -2406,8 +2408,6 @@ private actor AlwaysDownloadWorker {
             knownSignatures[desired.song.id] = desired.contentSignature
             adoptedSongCount += 1
             if adoptsUntrackedFile {
-                // 接手后和队列自己下完的文件一样记下来历：以后这首歌换了内容，
-                // 走「保留旧文件、下完再替换」，而不是被当成来历不明先删掉。
                 artifactProvenance[desired.artifactPath] = desired.artifactSignature
                 artifactSourceIdentities[desired.artifactPath] = desired.sourceIdentitySignature
             }
@@ -2435,31 +2435,21 @@ private actor AlwaysDownloadWorker {
                     knownContentIsCurrent: knownContentIsCurrent(desired),
                     sourceScopeIsVerified: verifiedSourceIDs.contains(desired.song.sourceID)
                 )
-            if var existing = journal.jobs[songID],
-               existing.contentSignature == desired.contentSignature {
+            if var existing = journal.jobs[songID], existing.contentSignature == desired.contentSignature {
                 existing.song = AutomaticOfflineJobSongSnapshot(desired.song)
                 existing.playlistIDs = desired.playlistIDs
                 existing.artifactPath = desired.artifactPath
                 existing.artifactSignature = desired.artifactSignature
                 let existingDisposition = existing.refreshDisposition
                     ?? (existing.forceRedownload ? .discardUntrusted : .none)
-                // 「先删再下」只在认不出文件属于当前账号时才成立。旧版本把没经手
-                // 过的文件、只改了线路的文件也排成了这样；现在能认出来的就按当前
-                // 判定重排，已有文件不会在下载前被删。
                 let reconsidersDiscard = existing.refreshDisposition == .discardUntrusted
                     && requestedDisposition != .discardUntrusted
                 let disposition = reconsidersDiscard
                     ? requestedDisposition
-                    : AutomaticOfflineRefreshDisposition.strongest(
-                        existingDisposition,
-                        requestedDisposition
-                    )
-                if disposition != existingDisposition {
-                    existing.refreshPrepared = false
-                }
+                    : AutomaticOfflineRefreshDisposition.strongest(existingDisposition, requestedDisposition)
+                if disposition != existingDisposition { existing.refreshPrepared = false }
                 existing.refreshDisposition = disposition
-                existing.forceRedownload = disposition != .none
-                    && existing.refreshPrepared != true
+                existing.forceRedownload = disposition != .none && existing.refreshPrepared != true
                 if let retryAfter = sourceRetryAfter[desired.song.sourceID] {
                     existing.nextAttemptAt = max(existing.nextAttemptAt, retryAfter)
                 }
@@ -2471,10 +2461,7 @@ private actor AlwaysDownloadWorker {
                     contentSignature: desired.contentSignature,
                     forceRedownload: requestedDisposition != .none,
                     attemptCount: 0,
-                    nextAttemptAt: max(
-                        now,
-                        sourceRetryAfter[desired.song.sourceID] ?? .distantPast
-                    ),
+                    nextAttemptAt: max(now, sourceRetryAfter[desired.song.sourceID] ?? .distantPast),
                     enqueuedAt: now,
                     artifactPath: desired.artifactPath,
                     artifactSignature: desired.artifactSignature,
@@ -2490,17 +2477,18 @@ private actor AlwaysDownloadWorker {
         }
         journal.sourceIdentitySignatures = sourceIdentities
         journal.sourceRetryAfter = sourceRetryAfter
+        hasUnpersistedJournalChanges = true
         let preservingArtifactPaths = Set(journal.jobs.compactMap { songID, job -> String? in
-            let disposition = job.refreshDisposition
-                ?? (job.forceRedownload ? .discardUntrusted : .none)
+            let disposition = job.refreshDisposition ?? (job.forceRedownload ? .discardUntrusted : .none)
             guard disposition == .preserveExisting else { return nil }
             return job.artifactPath ?? nextDesired[songID]?.artifactPath
         })
         guard await sourceManager.reconcileAutomaticRefreshProtections(
-            preservingArtifactPaths,
-            generation: replacementGeneration
-        ), !Task.isCancelled,
-              desiredReplacementGeneration == replacementGeneration else { return }
+            preservingArtifactPaths, generation: replacementGeneration
+        ), !Task.isCancelled, desiredReplacementGeneration == replacementGeneration else {
+            persistJournal()
+            return currentQueueStats()
+        }
         if let running = runningJob {
             let current = journal.jobs[running.songID].map { job -> String in
                 let disposition: AutomaticOfflineRefreshDisposition = job.refreshDisposition
@@ -2513,12 +2501,10 @@ private actor AlwaysDownloadWorker {
             ) {
                 await cancelRunner(reason: "reconcile:\(reason)")
             } else {
-                // The kept runner picks its next job from the heap; let it see
-                // the jobs this pass added or rescheduled.
                 rebuildJobHeap()
             }
         }
-        persistJournal(force: true)
+        persistJournal()
         logReconciliationSummary(
             desiredCount: desiredValues.count,
             completeCount: desiredValues.count - requiredSongIDs.count,
@@ -2526,6 +2512,7 @@ private actor AlwaysDownloadWorker {
             migratedCount: migratedSongCount
         )
         scheduleRunner()
+        return currentQueueStats()
     }
 
     private static func runningIdentity(
@@ -2644,6 +2631,7 @@ private actor AlwaysDownloadWorker {
     func invalidateCompletedSong(_ songID: String) async {
         loadJournalIfNeeded()
         journal.completedSignatures.removeValue(forKey: songID)
+        hasUnpersistedJournalChanges = true
         guard let desired = desiredBySongID[songID] else {
             journal.jobs.removeValue(forKey: songID)
             persistJournal()
@@ -2663,7 +2651,7 @@ private actor AlwaysDownloadWorker {
             refreshDisposition: AutomaticOfflineRefreshDisposition.none,
             refreshPrepared: false
         )
-        persistJournal(force: true)
+        persistJournal()
         await restartRunner(reason: "completed-file-removed")
     }
 
@@ -2673,16 +2661,17 @@ private actor AlwaysDownloadWorker {
             plog("⏹ Always-download runner stopped reason=\(reason) job=\(job) playbackActive=\(playbackIsActive) buffering=\(playbackIsBuffering) allowTransfers=\(resourceConditionsAllowTransfers)")
         }
         runningJob = nil
-        let cancellationGeneration = UUID()
-        runnerGeneration = cancellationGeneration
+        runnerGeneration = UUID()
         let previousRunner = runner
         runner = nil
         previousRunner?.cancel()
-        // Do not wait for a connector that may take time to observe
-        // cancellation. The old runner is fenced by `runnerGeneration` after
-        // every suspension point, while a replacement reconciliation can
-        // immediately isolate paths belonging to a changed account/scope.
-        persistJournal(force: true)
+        if reason == "app-inactive" {
+            if hasUnpersistedJournalChanges || pendingJournalPersistTask != nil {
+                persistJournal(force: true)
+            }
+        } else if hasUnpersistedJournalChanges {
+            persistJournal()
+        }
     }
 
     private func restartRunner(reason: String) async {
@@ -2692,11 +2681,15 @@ private actor AlwaysDownloadWorker {
 
     private func scheduleRunner() {
         guard runner == nil, !journal.jobs.isEmpty else { return }
-        // Say why a waiting queue is not starting, once per reason.
         guard applicationIsActive else { logWaitReason("app not active"); return }
         guard !playbackIsBuffering else { logWaitReason("playback buffering"); return }
         guard resourceConditionsAllowTransfers else {
-            logWaitReason("conditions disallow transfers (network, power or thermal)")
+            logWaitReason("conditions disallow transfers (cellular/expensive, constrained, offline, power or thermal)")
+            return
+        }
+        let freeBytes = Self.availableDiskBytes()
+        if freeBytes < AutomaticOfflineDownloadPolicy.minimumFreeDiskBytes {
+            logWaitReason("insufficient disk space (freeMB=\(freeBytes / 1_048_576), minMB=\(AutomaticOfflineDownloadPolicy.minimumFreeDiskBytes / 1_048_576))")
             return
         }
         guard !playbackIsActive || hasJobsDownloadingDuringPlayback else {
@@ -2723,11 +2716,7 @@ private actor AlwaysDownloadWorker {
         logWaitReason("conditions settling \(Int(remaining.rounded(.up)))s")
         settleRetryTask?.cancel()
         settleRetryTask = Task { [weak self] in
-            do {
-                try await Task.sleep(for: .seconds(remaining + 0.1))
-            } catch {
-                return
-            }
+            guard (try? await Task.sleep(for: .seconds(remaining + 0.1))) != nil else { return }
             await self?.settleWindowElapsed()
         }
     }
@@ -2745,26 +2734,18 @@ private actor AlwaysDownloadWorker {
 
     private func runLoop(generation: UUID) async {
         defer {
-            persistJournal(force: true)
-            if runnerGeneration == generation {
-                runner = nil
-            }
+            persistJournal()
+            if runnerGeneration == generation { runner = nil }
         }
         rebuildJobHeap()
-        while !Task.isCancelled,
-              runnerGeneration == generation,
-              applicationIsActive,
-              !playbackIsBuffering,
-              resourceConditionsAllowTransfers {
-            // 播放中只挑有声书的章节(#313);一首都没有就先收工,播放停下时会再排起来。
+        while !Task.isCancelled, runnerGeneration == generation,
+              applicationIsActive, !playbackIsBuffering, resourceConditionsAllowTransfers {
             guard let next = nextJob(duringPlayback: playbackIsActive) else {
                 if playbackIsActive { logWaitReason("playback active, no chapter job to fetch alongside it") }
                 return
             }
             let (job, isHeapRoot) = next
-            let downloadsDuringPlayback = AudiobookOfflinePolicy.downloadsDuringPlayback(
-                ownerIDs: job.playlistIDs
-            )
+            let downloadsDuringPlayback = AudiobookOfflinePolicy.downloadsDuringPlayback(ownerIDs: job.playlistIDs)
             let now = Date()
             if job.nextAttemptAt > now {
                 let seconds = max(1, min(30, Int(job.nextAttemptAt.timeIntervalSince(now).rounded(.up))))
@@ -2774,14 +2755,11 @@ private actor AlwaysDownloadWorker {
             }
 
             let resources = await resourceSnapshot()
-            let refreshDisposition = job.refreshDisposition
-                ?? (job.forceRedownload ? .discardUntrusted : .none)
+            let refreshDisposition = job.refreshDisposition ?? (job.forceRedownload ? .discardUntrusted : .none)
             let recoverableArtifactBytes = await sourceManager.automaticOfflineRecoverableBytes(
-                song: job.song.materializedSong,
-                refreshDisposition: refreshDisposition
+                song: job.song.materializedSong, refreshDisposition: refreshDisposition
             )
-            guard !Task.isCancelled,
-                  runnerGeneration == generation else { return }
+            guard !Task.isCancelled, runnerGeneration == generation else { return }
             let eligibility = AutomaticOfflineDownloadPolicy.eligibility(
                 applicationIsActive: applicationIsActive,
                 hasDeterminedNetwork: resources.hasDeterminedNetwork,
@@ -2796,11 +2774,7 @@ private actor AlwaysDownloadWorker {
                     recoverableArtifactBytes: recoverableArtifactBytes
                 ),
                 expectedDownloadBytes: job.song.fileSize,
-                // 书的章节播放时也下(#313),但正在放的这一章还在走网络时先让它:
-                // 网盘那种慢源上两路抢一条带宽,播放就要停下来等。
-                isPlaybackActive: downloadsDuringPlayback
-                    ? resources.isPlaybackStreamingFromNetwork
-                    : resources.isPlaybackActive,
+                isPlaybackActive: downloadsDuringPlayback ? resources.isPlaybackStreamingFromNetwork : resources.isPlaybackActive,
                 isPlaybackBuffering: resources.isPlaybackBuffering
             )
             guard eligibility == .allowed else {
@@ -2809,24 +2783,16 @@ private actor AlwaysDownloadWorker {
                 continue
             }
 
-            // 播放中挑的书的章节不一定在堆顶。它在堆里的那一条不用拿掉:下完会从任务表里删掉,
-            // 失败、推迟会带着新的时间重新入堆,旧那一条到时候校验对不上自然作废。
             if isHeapRoot { removeJobHeapRoot() }
             lastLoggedWaitReason = nil
 
-            let needsRefreshPreparation = refreshDisposition != .none
-                && job.refreshPrepared != true
+            let needsRefreshPreparation = refreshDisposition != .none && job.refreshPrepared != true
             let prepared = await sourceManager.prepareAutomaticOfflineDownload(
-                song: job.song.materializedSong,
-                forceRedownload: needsRefreshPreparation,
-                refreshDisposition: refreshDisposition
+                song: job.song.materializedSong, forceRedownload: needsRefreshPreparation, refreshDisposition: refreshDisposition
             )
-            guard !Task.isCancelled,
-                  runnerGeneration == generation,
+            guard !Task.isCancelled, runnerGeneration == generation,
                   let currentDesired = desiredBySongID[job.song.id],
-                  currentDesired.contentSignature == job.contentSignature else {
-                return
-            }
+                  currentDesired.contentSignature == job.contentSignature else { return }
             guard prepared else {
                 var deferred = journal.jobs[job.song.id] ?? job
                 deferred.nextAttemptAt = Date().addingTimeInterval(5)
@@ -2846,40 +2812,28 @@ private actor AlwaysDownloadWorker {
             }
 
             runningJob = RunningJob(
-                songID: job.song.id,
-                title: job.song.materializedSong.title,
+                songID: job.song.id, title: job.song.materializedSong.title,
                 identity: Self.runningIdentity(currentDesired),
-                refreshDisposition: refreshDisposition,
-                downloadsDuringPlayback: downloadsDuringPlayback
+                refreshDisposition: refreshDisposition, downloadsDuringPlayback: downloadsDuringPlayback
             )
             let result = await sourceManager.downloadAutomaticallyForOffline(
-                song: job.song.materializedSong,
-                playlistIDs: job.playlistIDs,
+                song: job.song.materializedSong, playlistIDs: job.playlistIDs,
                 refreshDisposition: refreshDisposition,
-                artifactSignature: job.artifactSignature
-                    ?? currentDesired.artifactSignature
+                artifactSignature: job.artifactSignature ?? currentDesired.artifactSignature
             )
             if runnerGeneration == generation { runningJob = nil }
-            guard !Task.isCancelled,
-                  runnerGeneration == generation,
+            guard !Task.isCancelled, runnerGeneration == generation,
                   let currentDesired = desiredBySongID[job.song.id],
-                  currentDesired.contentSignature == job.contentSignature else {
-                return
-            }
+                  currentDesired.contentSignature == job.contentSignature else { return }
 
             switch result {
             case .completed:
                 journal.sourceRetryAfter?.removeValue(forKey: job.song.sourceID)
                 var knownSignatures = journal.lastKnownSignatures ?? [:]
-                let artifactPath = job.artifactPath
-                    ?? currentDesired.artifactPath
-                let artifactSignature = job.artifactSignature
-                    ?? currentDesired.artifactSignature
+                let artifactPath = job.artifactPath ?? currentDesired.artifactPath
+                let artifactSignature = job.artifactSignature ?? currentDesired.artifactSignature
                 let siblingIDs = desiredSongIDsByArtifact[
-                    AutomaticOfflineArtifactIndex.key(
-                        path: artifactPath,
-                        signature: artifactSignature
-                    )
+                    AutomaticOfflineArtifactIndex.key(path: artifactPath, signature: artifactSignature)
                 ] ?? [job.song.id]
                 var completedSignatures: [String: String] = [:]
                 completedSignatures.reserveCapacity(siblingIDs.count)
@@ -2899,8 +2853,7 @@ private actor AlwaysDownloadWorker {
                 artifactSourceIdentities[artifactPath] = currentDesired.sourceIdentitySignature
                 journal.artifactSourceIdentitySignatures = artifactSourceIdentities
                 persistCompletionDelta(AutomaticOfflineCompletionDeltaPayload(
-                    completedSignatures: completedSignatures,
-                    artifactPath: artifactPath,
+                    completedSignatures: completedSignatures, artifactPath: artifactPath,
                     artifactSignature: artifactSignature,
                     sourceIdentitySignature: currentDesired.sourceIdentitySignature,
                     sourceID: job.song.sourceID
@@ -2910,28 +2863,21 @@ private actor AlwaysDownloadWorker {
             case .failed(let failureKind, _):
                 var retry = journal.jobs[job.song.id] ?? job
                 retry.attemptCount = min(retry.attemptCount + 1, 16)
-                let authenticationLike = failureKind == .authentication
-                    || failureKind == .sourceAccessDenied
+                let authenticationLike = failureKind == .authentication || failureKind == .sourceAccessDenied
                 var retryDelay = AutomaticOfflineDownloadPolicy.retryDelay(
-                    attemptCount: retry.attemptCount,
-                    authenticationRequired: authenticationLike
+                    attemptCount: retry.attemptCount, authenticationRequired: authenticationLike
                 )
-                if failureKind == .rateLimited {
-                    retryDelay = max(retryDelay, 300)
-                }
+                if failureKind == .rateLimited { retryDelay = max(retryDelay, 300) }
                 retry.nextAttemptAt = Date().addingTimeInterval(retryDelay)
                 journal.jobs[job.song.id] = retry
                 if failureKind.requiresSourceCooldown {
                     var sourceRetryAfter = journal.sourceRetryAfter ?? [:]
                     sourceRetryAfter[job.song.sourceID] = retry.nextAttemptAt
                     journal.sourceRetryAfter = sourceRetryAfter
-                    for (songID, var queuedJob) in journal.jobs
-                    where queuedJob.song.sourceID == job.song.sourceID {
+                    for (songID, var queuedJob) in journal.jobs where queuedJob.song.sourceID == job.song.sourceID {
                         queuedJob.nextAttemptAt = AutomaticOfflineSourceCooldownPolicy.adjustedAttemptDate(
-                            current: queuedJob.nextAttemptAt,
-                            jobSourceID: queuedJob.song.sourceID,
-                            failedSourceID: job.song.sourceID,
-                            cooldownUntil: retry.nextAttemptAt,
+                            current: queuedJob.nextAttemptAt, jobSourceID: queuedJob.song.sourceID,
+                            failedSourceID: job.song.sourceID, cooldownUntil: retry.nextAttemptAt,
                             failureKind: failureKind
                         )
                         journal.jobs[songID] = queuedJob
@@ -2940,17 +2886,10 @@ private actor AlwaysDownloadWorker {
                 } else {
                     insertIntoJobHeap(retry)
                 }
-                // Retry deadlines and prepared refresh state are safety
-                // critical even for a tiny queue; never leave them behind the
-                // throughput-oriented completion batch.
                 persistJobDelta(
                     retry,
-                    sourceCooldownID: failureKind.requiresSourceCooldown
-                        ? job.song.sourceID
-                        : nil,
-                    sourceCooldownUntil: failureKind.requiresSourceCooldown
-                        ? retry.nextAttemptAt
-                        : nil
+                    sourceCooldownID: failureKind.requiresSourceCooldown ? job.song.sourceID : nil,
+                    sourceCooldownUntil: failureKind.requiresSourceCooldown ? retry.nextAttemptAt : nil
                 )
             }
         }
@@ -3088,19 +3027,21 @@ private actor AlwaysDownloadWorker {
         didLoadJournal = true
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        if let data = try? Data(contentsOf: journalURL),
-           let decoded = try? decoder.decode(Journal.self, from: data) {
+        let loadedData = try? Data(contentsOf: journalURL)
+        if let loadedData, let decoded = try? decoder.decode(Journal.self, from: loadedData) {
             journal = decoded
+            lastPersistedJournalData = loadedData
         }
 
         let snapshotSequence = journal.lastAppliedDeltaSequence ?? 0
         var highestSequence = snapshotSequence
         var deltaLogNeedsCompaction = false
-        if let deltaData = try? Data(contentsOf: journalDeltaURL) {
-            deltaLogNeedsCompaction = !deltaData.isEmpty && deltaData.last != 0x0A
+        var appliedDeltas = 0
+        if let deltaData = try? Data(contentsOf: journalDeltaURL), !deltaData.isEmpty {
+            lastPersistedJournalData = nil
+            deltaLogNeedsCompaction = deltaData.last != 0x0A
             for line in deltaData.split(separator: 0x0A) {
                 guard let delta = try? decoder.decode(JournalDelta.self, from: Data(line)) else {
-                    // A killed append can leave only the final line partial.
                     deltaLogNeedsCompaction = true
                     continue
                 }
@@ -3108,41 +3049,72 @@ private actor AlwaysDownloadWorker {
                 guard delta.sequence > snapshotSequence else { continue }
                 applyJournalDelta(delta)
                 journal.lastAppliedDeltaSequence = delta.sequence
+                appliedDeltas += 1
             }
         }
-        nextJournalDeltaSequence = highestSequence == .max
-            ? .max
-            : highestSequence + 1
+        uncompactedDeltaCount = appliedDeltas
+        nextJournalDeltaSequence = highestSequence == .max ? .max : highestSequence + 1
         if deltaLogNeedsCompaction {
-            // A subsequent append must never concatenate onto a torn final
-            // record. Fold every decodable delta into one atomic snapshot first.
+            hasUnpersistedJournalChanges = true
             persistJournal(force: true)
         }
     }
 
     private func persistJournal(force: Bool = false) {
-        journalMutationCountSincePersist += 1
         let batchSize = max(128, journal.jobs.count / 100)
-        guard force || journalMutationCountSincePersist >= batchSize else { return }
+        guard force || hasUnpersistedJournalChanges || uncompactedDeltaCount >= batchSize else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if !force {
+            let elapsed = now - lastJournalPersistUptime
+            if elapsed < Self.journalPersistMinInterval {
+                guard pendingJournalPersistTask == nil else { return }
+                let delay = Self.journalPersistMinInterval - max(0, elapsed)
+                pendingJournalPersistTask = Task { [weak self] in
+                    guard (try? await Task.sleep(for: .seconds(delay))) != nil else { return }
+                    await self?.flushScheduledJournalPersist()
+                }
+                return
+            }
+        }
+        pendingJournalPersistTask?.cancel()
+        pendingJournalPersistTask = nil
+        writeJournalSnapshotNow(uptime: now)
+    }
+
+    private func flushScheduledJournalPersist() {
+        pendingJournalPersistTask = nil
+        let batchSize = max(128, journal.jobs.count / 100)
+        guard hasUnpersistedJournalChanges || uncompactedDeltaCount >= batchSize else { return }
+        writeJournalSnapshotNow(uptime: ProcessInfo.processInfo.systemUptime)
+    }
+
+    private func writeJournalSnapshotNow(uptime: TimeInterval) {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         var snapshot = journal
-        snapshot.lastAppliedDeltaSequence = nextJournalDeltaSequence > 0
-            ? nextJournalDeltaSequence - 1
-            : 0
+        snapshot.lastAppliedDeltaSequence = nextJournalDeltaSequence > 0 ? nextJournalDeltaSequence - 1 : 0
         guard let data = try? encoder.encode(snapshot) else { return }
+        if uncompactedDeltaCount == 0, data == lastPersistedJournalData {
+            journal = snapshot
+            hasUnpersistedJournalChanges = false
+            return
+        }
         do {
             try FileManager.default.createDirectory(
-                at: journalURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true
+                at: journalURL.deletingLastPathComponent(), withIntermediateDirectories: true
             )
             try data.write(to: journalURL, options: .atomic)
             journal = snapshot
-            journalMutationCountSincePersist = 0
-            try Data().write(to: journalDeltaURL, options: .atomic)
+            lastPersistedJournalData = data
+            hasUnpersistedJournalChanges = false
+            lastJournalPersistUptime = uptime
+            let deltaSize = (try? FileManager.default.attributesOfItem(atPath: journalDeltaURL.path)[.size] as? Int64) ?? 0
+            if uncompactedDeltaCount > 0 || deltaSize > 0 {
+                try Data().write(to: journalDeltaURL, options: .atomic)
+            }
+            uncompactedDeltaCount = 0
         } catch {
-            // The append log remains authoritative until both the snapshot and
-            // its empty replacement are durably installed.
+            // The append log remains authoritative until both snapshot and truncation succeed.
         }
     }
 
@@ -3186,31 +3158,28 @@ private actor AlwaysDownloadWorker {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         guard var data = try? encoder.encode(delta) else {
+            hasUnpersistedJournalChanges = true
             persistJournal(force: true)
             return
         }
         data.append(0x0A)
         do {
             try FileManager.default.createDirectory(
-                at: journalDeltaURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true
+                at: journalDeltaURL.deletingLastPathComponent(), withIntermediateDirectories: true
             )
-            if !FileManager.default.fileExists(atPath: journalDeltaURL.path) {
-                guard FileManager.default.createFile(
-                    atPath: journalDeltaURL.path,
-                    contents: nil
-                ) else {
-                    throw CocoaError(.fileWriteUnknown)
-                }
+            if !FileManager.default.fileExists(atPath: journalDeltaURL.path),
+               !FileManager.default.createFile(atPath: journalDeltaURL.path, contents: nil) {
+                throw CocoaError(.fileWriteUnknown)
             }
             let handle = try FileHandle(forWritingTo: journalDeltaURL)
             defer { try? handle.close() }
             _ = try handle.seekToEnd()
             try handle.write(contentsOf: data)
             try handle.synchronize()
+            uncompactedDeltaCount += 1
+            persistJournal()
         } catch {
-            // Fall back to one atomic full snapshot if the O(1) append fails.
-            // The in-memory mutation has already been applied.
+            hasUnpersistedJournalChanges = true
             persistJournal(force: true)
         }
     }
@@ -3597,16 +3566,23 @@ extension AlwaysDownloadCoordinator {
         }
     }
 
-    /// 每一轮都记下是什么触发的、花了多久：队列在等什么，要能从日志里看出来。
+    /// 每一轮都记下触发原因、耗时以及蜂窝网络或低剩余空间等跳过原因。
     private func reconcileNow(reasons: String) async {
         let startedAt = ProcessInfo.processInfo.systemUptime
+        var queuedCount = 0
+        var nextExpectedBytes: Int64 = 0
+        var libraryReady = library.isReady
         defer {
-            plog(String(format: "📌 AlwaysDownload reconcile pass trigger=%@ took=%.0fms",
-                        reasons, (ProcessInfo.processInfo.systemUptime - startedAt) * 1000))
+            let skip = reconcileSkipSummary(
+                queuedCount: queuedCount,
+                nextExpectedBytes: nextExpectedBytes,
+                libraryReady: libraryReady
+            )
+            let freeMB = AlwaysDownloadWorker.availableDiskBytes() / 1_048_576
+            let took = String(format: "%.0fms", (ProcessInfo.processInfo.systemUptime - startedAt) * 1000)
+            plog("📌 AlwaysDownload reconcile pass trigger=\(reasons) queued=\(queuedCount) freeMB=\(freeMB)\(skip) took=\(took)")
         }
-        // 曲库没装好时歌单表是空的、歌曲行也答不出:这时对账会把「保持下载」的歌单设置清掉,
-        // 再拿空的期望集合把已下载文件的钉子全摘了。等装好再来一轮。
-        guard library.isReady else { return reconcileWhenLibraryIsReady() }
+        guard libraryReady else { return reconcileWhenLibraryIsReady() }
         let visiblePlaylistIDs = Set(library.playlists.map(\.id))
         let cleanedIDs = enabledPlaylistIDs.intersection(visiblePlaylistIDs)
         if cleanedIDs != enabledPlaylistIDs {
@@ -3616,23 +3592,54 @@ extension AlwaysDownloadCoordinator {
 
         let selectedPlaylists = library.playlists.compactMap { playlist -> (String, [Song])? in
             guard cleanedIDs.contains(playlist.id) else { return nil }
-            // 读存储里的行：可见集可能还停在扫描前，服务器换了文件却要等好几分钟
-            // 才开始刷新。禁用的源由 makeDesiredSongs 按源配置剔除。
             return (playlist.id, library.storedSongs(forPlaylist: playlist.id).filteredPlayable())
         }
         let selectedBooks = selectedBookOwners()
         let sources = sourcesStore.sources
         let desired = await Task.detached(priority: .utility) {
-            Self.makeDesiredSongs(
-                selectedPlaylists: selectedPlaylists + selectedBooks,
-                sources: sources
-            )
+            Self.makeDesiredSongs(selectedPlaylists: selectedPlaylists + selectedBooks, sources: sources)
         }.value
         guard !Task.isCancelled else { return }
-        // 上面等过一回:这期间曲库不在了的话这一轮不落地。
-        guard library.isReady else { return reconcileWhenLibraryIsReady() }
-        await worker.replaceDesiredSongs(desired)
+        libraryReady = library.isReady
+        guard libraryReady else { return reconcileWhenLibraryIsReady() }
+        let stats = await worker.replaceDesiredSongs(desired)
+        queuedCount = stats.queuedCount
+        nextExpectedBytes = stats.nextExpectedBytes
         pinRevision &+= 1
+    }
+
+    private func reconcileSkipSummary(
+        queuedCount: Int,
+        nextExpectedBytes: Int64,
+        libraryReady: Bool
+    ) -> String {
+        guard libraryReady else { return " skip=library_not_ready" }
+        let network = NetworkMonitor.shared
+        let freeBytes = AlwaysDownloadWorker.availableDiskBytes()
+        let requiredBytes = max(
+            AutomaticOfflineDownloadPolicy.minimumFreeDiskBytes,
+            max(nextExpectedBytes, 0) + AutomaticOfflineDownloadPolicy.diskHeadroomBytes
+        )
+        var reasons: [String] = []
+        if !network.hasDeterminedPath {
+            reasons.append("network_undetermined")
+        } else if !network.isReachable {
+            reasons.append("offline")
+        }
+        if network.isExpensive { reasons.append("cellular_expensive") }
+        if network.isConstrained { reasons.append("constrained_network") }
+        if freeBytes < requiredBytes {
+            reasons.append("low_disk_space(freeMB=\(freeBytes / 1_048_576),minMB=\(requiredBytes / 1_048_576))")
+        }
+        let thermal = ProcessInfo.processInfo.thermalState
+        if ProcessInfo.processInfo.isLowPowerModeEnabled { reasons.append("low_power") }
+        if thermal == .serious || thermal == .critical { reasons.append("thermal") }
+        if queuedCount > 0 {
+            if !applicationIsActive { reasons.append("app_inactive") }
+            if player.isLoading { reasons.append("playback_buffering") }
+            else if player.isPlaybackActive { reasons.append("playback_active") }
+        }
+        return reasons.isEmpty ? "" : " skip=" + reasons.joined(separator: ",")
     }
 
     private func reconcileWhenLibraryIsReady() {
@@ -3676,87 +3683,54 @@ extension AlwaysDownloadCoordinator {
         sources: [MusicSource]
     ) -> [AlwaysDownloadDesiredSong] {
         let sourcesByID = Dictionary(uniqueKeysWithValues: sources.map { ($0.id, $0) })
-        // 每个源只算一次指纹：整张歌单几千首，逐首重算要反复读安全修订号。
         var identitiesBySourceID: [String: (identity: String, endpoint: String)] = [:]
         var desiredBySongID: [String: AlwaysDownloadDesiredSong] = [:]
         let cloudLocalIDs = CloudBackedLocalSourceRegistry.shared.sourceIDs
         for (playlistID, songs) in selectedPlaylists {
             for song in songs {
                 guard let source = sourcesByID[song.sourceID],
-                      source.isEnabled,
-                      !source.isDeleted,
+                      source.isEnabled, !source.isDeleted,
                       AutomaticOfflineSongPolicy.supports(song),
                       AutomaticOfflineDownloadPolicy.supportsSourceType(source.type),
-                      // 普通本地原始文件不复制；云盘托管的本地源可被系统驱逐，允许固定离线。
                       OfflineDownloadActionPolicy.allowsDownload(
-                        for: song,
-                        source: source,
-                        cloudBackedLocalSourceIDs: cloudLocalIDs
-                      ) else {
-                    continue
-                }
+                        for: song, source: source, cloudBackedLocalSourceIDs: cloudLocalIDs
+                      ) else { continue }
                 if let existing = desiredBySongID[song.id] {
                     desiredBySongID[song.id] = existing.addingPlaylistIDs([playlistID])
                     continue
                 }
-                let identities: (identity: String, endpoint: String)
-                if let cached = identitiesBySourceID[source.id] {
-                    identities = cached
-                } else {
-                    identities = (
-                        identity: sourceIdentitySignature(source),
-                        endpoint: sourceEndpointSignature(source)
-                    )
-                    identitiesBySourceID[source.id] = identities
-                }
+                let identities = identitiesBySourceID[source.id] ?? {
+                    let pair = (identity: sourceIdentitySignature(source), endpoint: sourceEndpointSignature(source))
+                    identitiesBySourceID[source.id] = pair
+                    return pair
+                }()
                 let artifactFileName = CacheFileNamePolicy.make(
-                    path: song.filePath,
-                    preferredExtension: song.fileFormat.rawValue
+                    path: song.filePath, preferredExtension: song.fileFormat.rawValue
                 )
                 desiredBySongID[song.id] = AlwaysDownloadDesiredSong(
-                    song: song,
-                    playlistIDs: [playlistID],
-                    contentSignature: contentSignature(
-                        song: song,
-                        sourceIdentitySignature: identities.identity
-                    ),
+                    song: song, playlistIDs: [playlistID],
+                    contentSignature: contentSignature(song: song, sourceIdentitySignature: identities.identity),
                     sourceIdentitySignature: identities.identity,
                     sourceEndpointSignature: identities.endpoint,
                     artifactPath: "\(song.sourceID)/\(artifactFileName)",
-                    artifactSignature: artifactSignature(
-                        song: song,
-                        sourceIdentitySignature: identities.identity
-                    ),
-                    legacyContentSignature: contentSignature(
-                        song: song,
-                        sourceIdentitySignature: identities.endpoint
-                    ),
-                    legacyArtifactSignature: artifactSignature(
-                        song: song,
-                        sourceIdentitySignature: identities.endpoint
-                    )
+                    artifactSignature: artifactSignature(song: song, sourceIdentitySignature: identities.identity),
+                    legacyContentSignature: contentSignature(song: song, sourceIdentitySignature: identities.endpoint),
+                    legacyArtifactSignature: artifactSignature(song: song, sourceIdentitySignature: identities.endpoint)
                 )
             }
         }
         return desiredBySongID.values.sorted { $0.song.id < $1.song.id }
     }
 
-    private nonisolated static func contentSignature(
-        song: Song,
-        sourceIdentitySignature: String
-    ) -> String {
+    private nonisolated static func contentSignature(song: Song, sourceIdentitySignature: String) -> String {
         let components = [
-            song.id,
-            song.sourceID,
-            song.filePath,
-            song.fileFormat.rawValue,
-            String(song.fileSize),
-            song.revision ?? "",
+            song.id, song.sourceID, song.filePath, song.fileFormat.rawValue,
+            String(song.fileSize), song.revision ?? "",
             song.lastModified.map { String($0.timeIntervalSince1970) } ?? "",
             sourceIdentitySignature,
         ]
-        let digest = SHA256.hash(data: Data(components.joined(separator: "\0").utf8))
-        return digest.map { String(format: "%02x", $0) }.joined()
+        return SHA256.hash(data: Data(components.joined(separator: "\0").utf8))
+            .map { String(format: "%02x", $0) }.joined()
     }
 
     /// 账号作用域，与源级缓存守卫认「同一个账号」用的是同一个值：只增改内外网

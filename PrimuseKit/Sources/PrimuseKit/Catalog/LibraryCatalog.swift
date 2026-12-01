@@ -71,6 +71,15 @@ public final class LibraryCatalog: @unchecked Sendable {
         static let authoritative = "catalog.authoritative"
         static let migratedInSession = "catalog.migratedInSession"
         static let legacyFilesCleaned = "catalog.legacyFilesCleaned"
+        /// 升级迁移完成(目录标为歌曲真相)的时刻,Unix 秒:退休的旧文件过了保留期才清。
+        static let migratedAt = "catalog.migratedAt"
+        /// 升级迁移完成时与旧库对不上的地方(有值:旧文件一直留着,不清)。
+        static let upgradeDiscrepancy = "catalog.upgradeDiscrepancy"
+        /// 目录文件损坏、当时又没有旧库可以导回来而从空目录重新开始的时刻,Unix 秒。歌要靠重新扫描补回来,
+        /// 这期间「目录里没有这首歌」不能当成歌不在了(歌单成员、播放记录不照它清)。
+        static let rebuiltAfterCorruptionAt = "catalog.rebuiltAfterCorruptionAt"
+        /// 从空重新开始之后已经完整扫描并提交过一遍的源(JSON 数组),与上面那个记号一起清。
+        static let refilledSourceIDs = "catalog.refilledSourceIDs"
     }
 
     /// 专辑的发行类别(`album.releaseTitleFlags` + `albumSourceStat.releaseFlags`)此刻的状态。新写的专辑行

@@ -648,7 +648,10 @@ enum EmbeddedMetadataWritebackCoordinator {
             lyrics: writtenLyrics,
             changedFields: changedTags,
             comment: comment,
-            pictureEdits: pictureEdits
+            pictureEdits: pictureEdits,
+            // 只有发起这次写入的任务带着的扩展标签才写进这个文件；歌词按字段、图片集这类单独的写入不带。
+            extended: writtenLyrics.isFieldOrOrdered || !pictureEdits.isEmpty
+                ? .init() : (EmbeddedExtendedTagScope.current ?? .init())
         )
         let previousTags = try? EmbeddedMetadataWriter.currentTags(at: workingURL)
         let verification = try await run(source: sourceName, stage: .edit) {

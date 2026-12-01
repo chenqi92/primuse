@@ -69,7 +69,7 @@ extension LibraryCatalogVersionRead {
     }
 
     /// 同一源内搬了文件的行:在同一个目录版本里算出每个新位置的推断目录表示(与 `LibraryCatalogRegroupRow.directory`
-    /// 同一空间:已有文件夹用 `"f<key>"`,尚未建行的文件夹用 `"p:<目录路径>"`,按父文件夹表推断的源查 `fileParent`),
+    /// 同一空间:路径寻址的源用目录路径,按父文件夹表推断的源查 `fileParent`),
     /// 以及搬完这一批之后 `amongSourceIDs` 里哪些源仍有至少两个不同目录(`hasDirectoryAuthority`)。
     public func relocatedDirectoriesAndAuthority(
         locations: Set<LibraryCatalogFileLocation>,
@@ -105,6 +105,7 @@ extension LibraryCatalogVersionRead {
         }
 
         var directories: [LibraryCatalogFileLocation: String?] = [:]
+        var tokensByLocation: [LibraryCatalogFileLocation: String?] = [:]
         var folderTokensByPath: [LibraryCatalogFileLocation: String] = [:]
         for location in locations {
             if let source = sourceRows[location.sourceID], source.usesFolderParents {
@@ -113,11 +114,13 @@ extension LibraryCatalogVersionRead {
                     arguments: [source.key, LibraryCatalogDerivedFields.columnText(location.filePath)]
                 ).map(LibraryCatalogDerivedFields.columnText)
                 directories[location] = parent
+                tokensByLocation[location] = parent
             } else {
                 let dirPath = AlbumArtistInferencePolicy.directory(ofPath: location.filePath)
+                directories[location] = dirPath
                 let cacheKey = LibraryCatalogFileLocation(sourceID: location.sourceID, filePath: dirPath)
                 if let cached = folderTokensByPath[cacheKey] {
-                    directories[location] = cached
+                    tokensByLocation[location] = cached
                 } else {
                     let token: String
                     if let key = try LibraryCatalog.folderKey(sourceID: location.sourceID, path: dirPath, in: db) {
@@ -126,7 +129,7 @@ extension LibraryCatalogVersionRead {
                         token = "p:\(dirPath)"
                     }
                     folderTokensByPath[cacheKey] = token
-                    directories[location] = token
+                    tokensByLocation[location] = token
                 }
             }
         }
@@ -144,7 +147,7 @@ extension LibraryCatalogVersionRead {
             }
             var distinct = Set<String>()
             for (_, location) in moves {
-                if let token = directories[location] ?? nil { distinct.insert(token) }
+                if let token = tokensByLocation[location] ?? nil { distinct.insert(token) }
             }
             if distinct.count >= 2 {
                 authority.insert(sourceID)

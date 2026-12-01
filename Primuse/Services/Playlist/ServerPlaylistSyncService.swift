@@ -558,7 +558,7 @@ protocol ServerFavoriteLibraryManaging: AnyObject {
     var reconcilesFavoritesWithoutTheSongModel: Bool { get }
     var hasQueuedMutations: Bool { get }
     func isLiked(songID: String) -> Bool
-    func likedSongIDs(fromSourceID sourceID: String) -> [String]
+    func likedSongIDs(fromSourceID sourceID: String) -> [String]?
     func setLiked(songID: String, isLiked: Bool, propagatesServerMutation: Bool)
     func replaceLikedSongs(fromSourceID sourceID: String, with authoritativeSongIDs: [String])
     func presentServerFavoriteError(_ message: String)
@@ -574,7 +574,7 @@ extension ServerFavoriteLibraryManaging {
     var isLibraryLoaded: Bool { true }
     var reconcilesFavoritesWithoutTheSongModel: Bool { false }
     var hasQueuedMutations: Bool { false }
-    func likedSongIDs(fromSourceID sourceID: String) -> [String] {
+    func likedSongIDs(fromSourceID sourceID: String) -> [String]? {
         reflectedSongsForDefaultImplementation.filter { $0.sourceID == sourceID && isLiked(songID: $0.id) }.map(\.id)
     }
     func admitCollectionOnlySongs(_ incoming: [Song], sourceID: String, indexMaintenance: LibraryMaintenanceDisposition) {}
@@ -992,7 +992,7 @@ final class ServerFavoriteSyncService {
         // 曲库没装好时「这个源现在喜欢了哪些」读出来是空的:照着落地,排队重放时就是把这个源的喜欢清掉。
         // 歌曲模型放掉之后(AM-a)由目录答,小状态当场写。
         guard library.isLibraryLoaded || library.reconcilesFavoritesWithoutTheSongModel else { return false }
-        let currentLikes = library.likedSongIDs(fromSourceID: sourceID)
+        guard let currentLikes = library.likedSongIDs(fromSourceID: sourceID) else { return false }
         let likedBefore = Set(currentLikes)
         // 清单不完整时只加不撤：被跳过的那几条里可能就有本机已喜欢的歌。
         let retainedLikes = snapshot.isComplete ? [] : currentLikes
