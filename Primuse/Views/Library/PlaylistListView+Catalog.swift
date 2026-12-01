@@ -19,14 +19,15 @@ enum PlaylistListCatalog {
 
     static func offlineProbeSongs(smart: SmartPlaylist, library: MusicLibrary) async -> [Song]? {
         if library.catalogHost == nil, library.isReady {
-            return await SmartPlaylistEngine.matchedSongs(smart, in: library, history: PlayHistoryStore.shared)
+            return await SmartPlaylistEngine.matchedSongsReportingFailure(smart, in: library, history: PlayHistoryStore.shared)
         }
         guard let ids = await matchedSongIDs(smart, library: library) else { return nil }
         return await catalogSongs(ids, library: library)
     }
 
+    /// nil = 这张智能歌单此刻算不出来(曲库读不了),不是「没有匹配的歌」。
     static func matchedSongIDs(_ smart: SmartPlaylist, library: MusicLibrary) async -> [String]? {
-        await SmartPlaylistEngine.matchedSongIDs(smart, in: library, history: PlayHistoryStore.shared)
+        await SmartPlaylistEngine.matchedSongIDsReportingFailure(smart, in: library, history: PlayHistoryStore.shared)
     }
 
     /// 歌单算不算「有离线可用的歌」:答不了(nil)时照样列出来 —— 筛选不把「答不了」当成「没有」。

@@ -129,12 +129,12 @@ final class PlayerLyricsColorPreferencesTests: XCTestCase {
                                     onTranscribeAudio: {}, onBackgroundTap: {}, onShareLyricLine: { _ in },
                                     translatedTextByLineID: [:], translationActivity: .idle)
             .defaultAppStorage(defaults)
-        let window = UIWindow(windowScene: scene)
+        let window = AccessibilityTreeForTests.makeWindow(in: scene)
         let host = UIHostingController(rootView: view)
         window.rootViewController = host
         window.makeKeyAndVisible()
         defer {
-            window.isHidden = true
+            AccessibilityTreeForTests.tearDown(window)
             window.rootViewController = nil
             originalKeyWindow?.makeKey()
             if settings.showsBundledTranslations != wasShown { settings.showsBundledTranslations = wasShown }

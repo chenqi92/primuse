@@ -499,7 +499,10 @@ struct PlaylistListView: View {
             for smart in smarts
             where groups.groupID(for: PlaylistGrouping.reference(id: smart.id, smart: true)) == id {
                 // AI 歌单在模型不在内存里时先装回来再对;答不了就不播,不当成空歌单(U9b)。
-                guard let ids = await PlaylistListCatalog.matchedSongIDs(smart, library: library) else { return }
+                guard let ids = await PlaylistListCatalog.matchedSongIDs(smart, library: library) else {
+                    LibraryReadFailureNotice.show()
+                    return
+                }
                 smartSongIDs[smart.id] = ids
             }
             let songIDs = groups.playbackSongIDs(
