@@ -47,9 +47,8 @@ extension AudioPlayerService {
         smartSpeedSavingsMeter.reset()
         smartSpeedNowPlayingBaseline = 0
         defer {
-            // Spoken word runs at its own speed; switching between a book and a
-            // song switches the rate with it.
-            if wasSpokenWord != currentItemIsSpokenWord { applyPlaybackRate() }
+            // Spoken word runs at its own speed (including per-book/show rates).
+            if wasSpokenWord || currentItemIsSpokenWord { applyPlaybackRate() }
             // 语音增强同理:换到有声内容时换上说话用的均衡与压缩,换回音乐时还原。
             applySpokenWordVoiceBoost()
         }
@@ -396,7 +395,8 @@ extension AudioPlayerService {
     // MARK: - Per-book intro and outro
 
     func spokenWordIntroOutro(for song: Song) -> SpokenWordIntroOutro? {
-        guard SpokenWordStore.shared.kind(for: song) == .spokenWord,
+        guard SpokenWordStore.shared.kind(for: song).isSpokenWordListening,
+              !PodcastPlaybackSong.isEpisode(song),
               song.appliedPlaybackRange == nil, !medleySongIDs.contains(song.id) else { return nil }
         return SpokenWordIntroOutroPreferences.shared.settings(
             forBookID: spokenWordBookID(for: song), server: serverSpokenWordIntroOutro(for: song)

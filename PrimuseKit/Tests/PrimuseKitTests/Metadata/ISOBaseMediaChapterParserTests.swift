@@ -36,6 +36,24 @@ struct ISOBaseMediaChapterParserTests {
         #expect(chapters[1].startTime == 5)
     }
 
+    @Test("Local file chapter helper dispatches M4A and M4B to ISO Base Media parser")
+    func embeddedChaptersInLocalFileReadsISOBaseMedia() throws {
+        let payload = mediaFile(moovChildren: udta(chpl(
+            version: 1,
+            entries: [(0, "Intro"), (120_000_000, "Topic")]
+        )))
+        for ext in ["m4a", "m4b"] {
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("chapter-test-\(UUID().uuidString).\(ext)")
+            defer { try? FileManager.default.removeItem(at: url) }
+            try payload.write(to: url)
+            let chapters = MediaChapter.embeddedChapters(inLocalFile: url)
+            #expect(chapters.map(\.title) == ["Intro", "Topic"])
+            #expect(chapters.map(\.startTime) == [0, 12])
+        }
+        #expect(MediaChapter.embeddedChapters(inLocalFile: URL(string: "https://example.com/a.m4a")!).isEmpty)
+    }
+
     @Test("Sorts marks and drops repeated start times")
     func neroSortsAndDeduplicates() {
         let file = mediaFile(moovChildren: udta(chpl(

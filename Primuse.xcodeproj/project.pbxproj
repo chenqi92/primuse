@@ -1197,6 +1197,7 @@
 		58B0C50E48FFEA1914609B68 /* BuiltInCloudCredentials.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82C951D83E89D86B5BBCCF22 /* BuiltInCloudCredentials.swift */; };
 		58BDB314AFD11B5502593328 /* OfflineDownloadQualityPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC363EA431D461D912A58D09 /* OfflineDownloadQualityPolicy.swift */; };
 		58E0139A2C8F5AB39E59B590 /* SongRowColumnsPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BAE5638B34082C5AF33ABAF /* SongRowColumnsPolicy.swift */; };
+		58E28F4BF9FE8E9EDCCBD43A /* PodcastReliabilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7D86215C4E483E3C522F818 /* PodcastReliabilityTests.swift */; };
 		58F28522CA674CBA0DE46DD3 /* SnapshotFileTransaction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ED5F60291AA4F12F41523A6 /* SnapshotFileTransaction.swift */; };
 		58F7430F387DEC35AF090DD2 /* RadioStationsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 619F72A778551BB017F0840A /* RadioStationsView.swift */; };
 		591312FA8EA28FD8C7EE8B81 /* CatalogUpgradeBootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = B05C3E3D2C8CE7AA701E0992 /* CatalogUpgradeBootstrap.swift */; };
@@ -2859,6 +2860,7 @@
 		D6F7EB5FA2C8C801022305C0 /* GoogleDriveSource+Changes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4DBEA8DD56487CF9192CB18 /* GoogleDriveSource+Changes.swift */; };
 		D701072DE04F201883F35E8F /* TVPlexSignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88300BB8E3512BAF11A2D5B5 /* TVPlexSignInView.swift */; };
 		D71A326EEEF5016E847109F1 /* ServerMediaShareSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 228E9AF235163595E752F32C /* ServerMediaShareSheet.swift */; };
+		D7246AB38783D12F3CF32E06 /* PodcastReliabilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7D86215C4E483E3C522F818 /* PodcastReliabilityTests.swift */; };
 		D75258D23E433FE0D1EC9702 /* SafeByteRange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98FCF75D5146C4F071876CDA /* SafeByteRange.swift */; };
 		D75F3CECE43988C7E655D461 /* LastFmSimilarAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86755A200F0E3D194EE50F3E /* LastFmSimilarAPI.swift */; };
 		D76528706ED5C400B9DBBCCA /* NowPlayingPlayerLayoutPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE6443F9642FFE1A41F6ED1C /* NowPlayingPlayerLayoutPolicy.swift */; };
@@ -5880,6 +5882,7 @@
 		E724CE28F07A908CB4DDBE05 /* SourceManager+FolderPages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SourceManager+FolderPages.swift"; sourceTree = "<group>"; };
 		E77C291D51A0577AAC67C318 /* PrimuseTV.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = PrimuseTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E7BBFA50461FE980684501FA /* AddSourceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddSourceView.swift; sourceTree = "<group>"; };
+		E7D86215C4E483E3C522F818 /* PodcastReliabilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PodcastReliabilityTests.swift; sourceTree = "<group>"; };
 		E7F90F8D26A59F3DF6BF867F /* SidecarMetadataLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidecarMetadataLoader.swift; sourceTree = "<group>"; };
 		E80755940DB08FFD5675F64F /* UncroppedArtworkRenderingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UncroppedArtworkRenderingTests.swift; sourceTree = "<group>"; };
 		E83823660C5D7DB0660080E3 /* ServerBookFavoriteSyncService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerBookFavoriteSyncService.swift; sourceTree = "<group>"; };
@@ -8987,6 +8990,7 @@
 				EFC98C4E381BB319949FD4CF /* PlaylistSongOrderDraftTests.swift */,
 				A0F1B49E194F2BFAB1BEFD6F /* PlaylistsPageReleasedTests.swift */,
 				247FA6AA88C20EB75A0191EF /* PlexSignInQuotaTests.swift */,
+				E7D86215C4E483E3C522F818 /* PodcastReliabilityTests.swift */,
 				8588FF66CDAF4456FDD06B95 /* PodcastRequestQuotaTests.swift */,
 				1596A6C3EAF6B4960406BBCC /* PortableSnapshotPreparationStreamingTests.swift */,
 				766981F3FAD61D135993C16C /* PrimuseAIRelayClientTests.swift */,
@@ -10175,6 +10179,7 @@
 				8263182BD9D107552C52A104 /* PlaylistSongOrderDraftTests.swift in Sources */,
 				DE34D917D323C8390F7393FC /* PlaylistsPageReleasedTests.swift in Sources */,
 				2D788F10C37E1FDD99D1F7AF /* PlexSignInQuotaTests.swift in Sources */,
+				D7246AB38783D12F3CF32E06 /* PodcastReliabilityTests.swift in Sources */,
 				3B90A8089DD3427257B46F87 /* PodcastRequestQuotaTests.swift in Sources */,
 				370F1ECAE97DEEE8AD62D5C9 /* PortableSnapshotPreparationStreamingTests.swift in Sources */,
 				66DA814A2AC936FD19DFA2FC /* PrimuseAIRelayClientTests.swift in Sources */,
@@ -11214,6 +11219,7 @@
 				F7C720384AC5CB98C038FD6D /* MusicLibrary+CatalogTestInspection.swift in Sources */,
 				514340818667E192440C5081 /* PlaylistPartialImportNoticeTests.swift in Sources */,
 				25634A6C6AED55EF956E2614 /* PlexSignInQuotaTests.swift in Sources */,
+				58E28F4BF9FE8E9EDCCBD43A /* PodcastReliabilityTests.swift in Sources */,
 				316AAF7F2D630CF7373C7F07 /* PodcastRequestQuotaTests.swift in Sources */,
 				F6A43AC9B08602D0FE810B42 /* RadioDirectoryQuotaTests.swift in Sources */,
 				54422655A97AF4B14BCFB2DD /* RemoteMediaHTTPErrorTests.swift in Sources */,

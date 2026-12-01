@@ -16,6 +16,23 @@ public struct MediaChapter: Equatable, Sendable, Codable, Identifiable {
     }
 }
 
+public extension MediaChapter {
+    static let isoBaseMediaExtensions: Set<String> = ["m4a", "m4b", "mp4", "m4v", "mov", "alac"]
+
+    static func embeddedChapters(inLocalFile fileURL: URL) -> [MediaChapter] {
+        guard fileURL.isFileURL else { return [] }
+        let ext = fileURL.pathExtension.lowercased()
+        if ext == "mp3" {
+            return ID3ChapterParser.chapters(fileURL: fileURL)
+        }
+        if isoBaseMediaExtensions.contains(ext) {
+            guard let data = try? Data(contentsOf: fileURL, options: .mappedIfSafe) else { return [] }
+            return ISOBaseMediaChapterParser.chapters(in: data)
+        }
+        return ID3ChapterParser.chapters(fileURL: fileURL)
+    }
+}
+
 public extension Array where Element == MediaChapter {
     /// Index of the chapter covering `position`, or nil when the marks start
     /// after it. Chapters are expected sorted; playback asks this on every

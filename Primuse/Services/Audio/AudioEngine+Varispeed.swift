@@ -217,14 +217,8 @@ extension AudioEngine {
 
     func applyVolumeToAirPlaySampleBufferBackend() {
         guard let backend = sampleBufferBackend else { return }
-        let userGain: Float
-        #if os(iOS)
-        userGain = applicationVolumeEnabled ? userVolume : 1
-        #else
-        userGain = userVolume
-        #endif
         let split = AirPlayBufferedPlaybackPolicy.gainSplit(
-            userVolume: userGain,
+            userVolume: userVolume,
             programVolume: outputMode == .effects ? primaryProgramVolume : 1
         )
         backend.setVolume(rendererVolume: split.rendererVolume, sampleScale: split.sampleScale)

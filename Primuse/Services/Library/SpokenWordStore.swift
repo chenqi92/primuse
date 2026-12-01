@@ -169,6 +169,7 @@ final class SpokenWordStore {
     /// depends only on classification, folder tags, bookmarks, speeds or
     /// archiving keys on this instead.
     @ObservationIgnored private(set) var nonProgressRevision = 0
+    @ObservationIgnored private(set) var completionRevision = 0
     /// 设置里的「单独归类环境音」(`AmbientSoundPreferences`)。本机设置,不跟着修正记录同步;
     /// 关掉时手动归属与目录标签照旧记着,只是分类时一律按音乐算。
     private(set) var separatesAmbient = AmbientSoundPreferences.isEnabled(in: .standard)
@@ -211,7 +212,7 @@ final class SpokenWordStore {
         loadBookItemFolders()
         if syncsThroughICloud {
             publishSharedClassificationSnapshot()
-            CloudKVSSync.shared.register(key: Self.cloudStorageKey) { [weak self] in
+            CloudKVSSync.shared.registerMerging(key: Self.cloudStorageKey) { [weak self] in
                 guard let self else { return }
                 if self.isRegisteredWithCloud {
                     self.mergeCloudCopy()
@@ -977,6 +978,7 @@ extension SpokenWordStore {
             changed = true
         }
         guard changed else { return false }
+        if isFinished { completionRevision &+= 1 }
         remoteListeningAt[songID] = updatedAt
         evictOldestIfNeeded()
         didChange(cloud: .relaxed, progressOnly: true)
@@ -1027,6 +1029,7 @@ extension SpokenWordStore {
             }
         }
         guard changed else { return }
+        completionRevision &+= 1
         evictOldestIfNeeded()
         didChange(cloud: .prompt, progressOnly: true)
     }
@@ -1094,6 +1097,7 @@ extension SpokenWordStore {
 
     func clearPosition(forSongID songID: String) {
         guard removePosition(songID, at: Date()) else { return }
+        completionRevision &+= 1
         didChange(cloud: .prompt, progressOnly: true)
     }
 
@@ -1370,7 +1374,9 @@ extension SpokenWordStore {
             && records.bookmarks == bookmarks
             && records.bookRates == bookRates
             && records.archivedAt == archivedAt
+        let completionChanged = records.finishedAt != finishedAt || Set(nextPositions.keys) != Set(positions.keys)
         guard contentChanged || records.ledger != ledger else { return }
+        if completionChanged { completionRevision &+= 1 }
         positions = nextPositions
         finishedAt = records.finishedAt
         bookmarks = records.bookmarks

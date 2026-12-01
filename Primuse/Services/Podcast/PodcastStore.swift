@@ -73,7 +73,7 @@ final class PodcastStore {
     /// 单集 id → 喜欢时留的快照。
     @ObservationIgnored private var likedSnapshots: [String: PodcastLikedEpisode] = [:]
     @ObservationIgnored nonisolated(unsafe) private var spokenWordObserver: NSObjectProtocol?
-    @ObservationIgnored private var lastSpokenWordNonProgressRevision = -1
+    @ObservationIgnored private var lastSpokenWordCompletionRevision = -1
     @ObservationIgnored private var deferredKeepLatestTask: Task<Void, Never>?
     /// 正在放的那一集。删已播下载时要跳过它;各端启动时接上自己的播放器。
     @ObservationIgnored var nowPlayingEpisodeID: @MainActor () -> String? = { nil }
@@ -158,8 +158,7 @@ extension PodcastStore {
             self.observeSpokenWordCompletionIfNeeded()
             self.registerWithCloud()
             self.postChange()
-            self.purgeUnsubscribedDownloads()
-            self.purgeKeepLatestDownloads()
+            self.purgePlayedDownloads()
             self.verifyRegionalAvailabilityIfNeeded()
             plog("🎙️ Podcasts loaded: \(self.subscribedShows.count) shows, \(self.episodeShowIndex.count) episodes")
         }
@@ -167,19 +166,19 @@ extension PodcastStore {
 
     private func observeSpokenWordCompletionIfNeeded() {
         guard spokenWordObserver == nil else { return }
-        lastSpokenWordNonProgressRevision = SpokenWordStore.shared.nonProgressRevision
+        lastSpokenWordCompletionRevision = SpokenWordStore.shared.completionRevision
         spokenWordObserver = NotificationCenter.default.addObserver(
             forName: .primuseSpokenWordDidChange, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                let rev = SpokenWordStore.shared.nonProgressRevision
-                guard rev != self.lastSpokenWordNonProgressRevision else { return }
-                self.lastSpokenWordNonProgressRevision = rev
+                let rev = SpokenWordStore.shared.completionRevision
+                guard rev != self.lastSpokenWordCompletionRevision else { return }
+                self.lastSpokenWordCompletionRevision = rev
                 self.deferredKeepLatestTask?.cancel()
                 self.deferredKeepLatestTask = Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .seconds(2))
-                    if !Task.isCancelled { self?.purgeKeepLatestDownloads() }
+                    if !Task.isCancelled { self?.purgePlayedDownloads() }
                 }
             }
         }
@@ -188,10 +187,10 @@ extension PodcastStore {
     private func registerWithCloud() {
         guard !isRegisteredWithCloud, defaults === UserDefaults.standard else { return }
         isRegisteredWithCloud = true
-        CloudKVSSync.shared.register(key: CloudKVSKey.podcastSubscriptions) { [weak self] in
+        CloudKVSSync.shared.registerMerging(key: CloudKVSKey.podcastSubscriptions) { [weak self] in
             Task { @MainActor [weak self] in self?.mergeCloudCopy() }
         }
-        CloudKVSSync.shared.register(key: CloudKVSKey.podcastLikedEpisodes) { [weak self] in
+        CloudKVSSync.shared.registerMerging(key: CloudKVSKey.podcastLikedEpisodes) { [weak self] in
             Task { @MainActor [weak self] in self?.mergeCloudLikes() }
         }
     }
@@ -266,10 +265,10 @@ extension PodcastStore {
     }
 
     func latestEpisodes(limit: Int, includeFinished: Bool = false) -> [PodcastEpisode] {
-        PodcastEpisodeListPolicy.latest(
-            episodesByShow: visibleEpisodesByShow, state: state(for:),
-            excludingFinished: !includeFinished, limit: limit
-        )
+        latestEpisodes(limit: limit, filter: includeFinished ? .all : .unplayed)
+    }
+    func latestEpisodes(limit: Int, filter: PodcastEpisodeFilter) -> [PodcastEpisode] {
+        PodcastEpisodeListPolicy.latest(episodesByShow: visibleEpisodesByShow, state: state(for:), filter: filter, limit: limit)
     }
 
     private var visibleEpisodesByShow: [String: [PodcastEpisode]] {
@@ -543,10 +542,8 @@ extension PodcastStore {
     /// 整档标为已播:水位线拉到最新一集。
     func markAllPlayed(showID: String) {
         let latest = episodes(forShowID: showID).compactMap(\.publishedAt).max() ?? Date()
-        updateDefinition(showID) {
-            $0.playedThrough = max(latest, $0.playedThrough ?? .distantPast)
-            $0.reopenedEpisodeIDs = []
-        }
+        updateDefinition(showID) { $0.playedThrough = max(latest, $0.playedThrough ?? .distantPast); $0.reopenedEpisodeIDs = [] }
+        purgePlayedDownloads()
     }
 
     /// 这一集之前(更早发布)的都标为已播,这一集自己不动。
@@ -558,6 +555,7 @@ extension PodcastStore {
                 self.episode(id: id)?.episode.publishedAt.map { $0.timeIntervalSinceReferenceDate >= published.timeIntervalSinceReferenceDate } ?? false
             }
         }
+        purgePlayedDownloads()
     }
 
     // MARK: - Refreshing
@@ -671,6 +669,7 @@ extension PodcastStore {
             show.feedURL = upgradedURL
         }
         let feedMoved = show.feedURL != current.feedURL
+        if feedMoved { show.definitionModifiedAt = max(Date(), current.definitionModifiedAt.addingTimeInterval(1)) }
         let episodesChanged = episodesByShow[show.id] != merged.episodes
         subscribedShows[index] = show
         if episodesChanged {

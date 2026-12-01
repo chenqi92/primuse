@@ -376,7 +376,7 @@ enum PodcastChapterLoader {
         let embedded: [MediaChapter]?
         if let local = PodcastDownloadStore.shared.localURL(for: episode.id) {
             embedded = await Task.detached(priority: .utility) {
-                ID3ChapterParser.chapters(fileURL: local)
+                MediaChapter.embeddedChapters(inLocalFile: local)
             }.value
         } else if readsRemoteFile {
             // 探过、明确不认 Range 的地址,要文件头就等于把整集下下来。

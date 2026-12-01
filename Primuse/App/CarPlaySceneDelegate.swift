@@ -308,7 +308,10 @@ extension CarPlaySceneDelegate: CPNowPlayingTemplateObserver {
             guard !player.isLiveRadio, let song = player.currentSong else { return }
             let library = AppServices.shared.musicLibrary
             // Prefer the album view; fall back to artist if the song has no album.
-            if let albumID = song.albumID,
+            if PodcastPlaybackSong.isEpisode(song),
+               let showID = PodcastStore.shared.episode(id: song.id)?.show.id {
+                self.pushPodcastShow(showID)
+            } else if let albumID = song.albumID,
                let album = library.visibleAlbum(id: albumID) {
                 self.pushAlbumDetail(album)
             } else if let artistID = song.artistID,

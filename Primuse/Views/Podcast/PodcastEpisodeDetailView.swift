@@ -331,6 +331,7 @@ private struct PodcastEpisodeActions: View {
 
 /// 所有订阅的单集按发布时间排:主页「最新单集」的「全部」。可筛未播、听到一半、已下载。
 struct PodcastEpisodeFeedView: View {
+    @Environment(AudioPlayerService.self) private var player
     @AppStorage("primuse.podcast.feed.filter") private var filterRawValue = PodcastEpisodeFilter.unplayed.rawValue
     @State private var pushedEpisodeID: String?
     @State private var pushedShowID: String?
@@ -339,8 +340,7 @@ struct PodcastEpisodeFeedView: View {
     private var filter: PodcastEpisodeFilter { PodcastEpisodeFilter(rawValue: filterRawValue) ?? .unplayed }
 
     var body: some View {
-        let episodes = store.latestEpisodes(limit: 300, includeFinished: true)
-            .filter { filter.includes(store.state(for: $0)) }
+        let episodes = store.latestEpisodes(limit: 300, filter: filter)
         List {
             #if os(macOS)
             PodcastInlineBackButton()
@@ -385,6 +385,29 @@ struct PodcastEpisodeFeedView: View {
                               systemImage: finished ? "circle" : "checkmark.circle")
                     }
                     .tint(ListeningSpace.podcast.tint)
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    if PodcastDownloadStore.shared.isDownloaded(episode.id) {
+                        Button(role: .destructive) {
+                            PodcastDownloadStore.shared.delete(episode.id)
+                        } label: {
+                            Label("podcast_remove_download", systemImage: "trash")
+                        }
+                    } else {
+                        Button {
+                            PodcastDownloadStore.shared.download(episode)
+                        } label: {
+                            Label("podcast_download", systemImage: "arrow.down.circle")
+                        }
+                        .tint(.blue)
+                    }
+                    Button {
+                        let song = PodcastPlaybackSong.song(for: episode, show: store.show(id: episode.showID))
+                        _ = player.insertNextInQueue([song])
+                    } label: {
+                        Label("insert_next_short", systemImage: "text.line.first.and.arrowtriangle.forward")
+                    }
+                    .tint(.orange)
                 }
             }
         }

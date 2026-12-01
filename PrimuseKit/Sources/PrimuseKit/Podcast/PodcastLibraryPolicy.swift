@@ -235,15 +235,31 @@ public enum PodcastEpisodeListPolicy {
         since: Date? = nil,
         limit: Int
     ) -> [PodcastEpisode] {
+        latest(
+            episodesByShow: episodesByShow,
+            state: state,
+            filter: excludingFinished ? .unplayed : .all,
+            since: since,
+            limit: limit
+        )
+    }
+
+    /// 所有订阅里符合筛选条件且最近发布的单集,从新到旧。先筛选再截断,较早下载或听到一半的单集不会被新集挤掉。
+    public static func latest(
+        episodesByShow: [String: [PodcastEpisode]],
+        state: (PodcastEpisode) -> PodcastEpisodeState,
+        filter: PodcastEpisodeFilter,
+        since: Date? = nil,
+        limit: Int
+    ) -> [PodcastEpisode] {
         guard limit > 0 else { return [] }
         var candidates: [PodcastEpisode] = []
         for episodes in episodesByShow.values {
-            // 每档节目已经是从新到旧,取前 limit 个就够。
             var taken = 0
             for episode in episodes {
                 guard taken < limit else { break }
                 if let since, let published = episode.publishedAt, published < since { break }
-                if excludingFinished, state(episode).isFinished { continue }
+                guard filter.includes(state(episode)) else { continue }
                 candidates.append(episode)
                 taken += 1
             }

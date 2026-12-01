@@ -213,11 +213,18 @@ extension AudioPlayerService {
               let found = PodcastStore.shared.episode(id: song.id) else { return }
         PodcastPlaybackState.shared.outroHandledEpisodeID = nil
         PodcastPlaybackState.shared.positionSaveSuppressedEpisodeID = nil
-        let intro = found.show.settings.skipIntroSeconds
-        if intro > 0,
-           pendingSpokenWordSeekOverride == nil,
-           SpokenWordStore.shared.resumePosition(for: song) == nil {
-            pendingSpokenWordSeekOverride = (song.id, TimeInterval(intro))
+        let skip = SpokenWordIntroOutro(
+            introSeconds: found.show.settings.skipIntroSeconds,
+            outroSeconds: found.show.settings.skipOutroSeconds
+        )
+        if skip.introSeconds > 0, pendingSpokenWordSeekOverride == nil {
+            let resume = SpokenWordStore.shared.resumePosition(for: song)
+            let episodeDuration = found.episode.duration ?? 0
+            let total = episodeDuration > 0 ? episodeDuration : song.duration
+            if let target = SpokenWordIntroOutroPolicy.startPosition(resume: resume, duration: total, skip: skip),
+               target != resume {
+                pendingSpokenWordSeekOverride = (song.id, target)
+            }
         }
         if !found.episode.chapters.isEmpty {
             spokenWordChapters = found.episode.chapters.map { MediaChapter(startTime: $0.start, title: $0.title) }
@@ -236,22 +243,43 @@ extension AudioPlayerService {
         }
     }
 
-    /// 播放时钟每拍调:离结尾不到节目设的片尾秒数,就当这集听完,接着放下一集。
+    /// 播放时钟每拍调:离结尾不到节目设的片尾秒数,就当这集听完,经曲终流程决定停下还是放下一集。
     func applyPodcastOutroSkipIfNeeded() {
         guard isPlaying, let song = currentSong, PodcastPlaybackSong.isEpisode(song),
-              PodcastPlaybackState.shared.outroHandledEpisodeID != song.id,
               let found = PodcastStore.shared.episode(id: song.id) else { return }
-        let outro = TimeInterval(found.show.settings.skipOutroSeconds)
-        let total = duration > 0 ? duration : song.duration
-        guard outro > 0, total > outro + 30, currentTime > 10, total - currentTime <= outro else { return }
+        let skip = SpokenWordIntroOutro(
+            introSeconds: found.show.settings.skipIntroSeconds,
+            outroSeconds: found.show.settings.skipOutroSeconds
+        )
+        let total = duration > 0 ? duration : (found.episode.duration ?? song.duration)
+        if !SpokenWordIntroOutroPolicy.shouldSkipOutro(position: currentTime, duration: total, skip: skip) {
+            if PodcastPlaybackState.shared.outroHandledEpisodeID == song.id {
+                PodcastPlaybackState.shared.outroHandledEpisodeID = nil
+                PodcastPlaybackState.shared.positionSaveSuppressedEpisodeID = nil
+            }
+            return
+        }
+        guard PodcastPlaybackState.shared.outroHandledEpisodeID != song.id,
+              let ticket = localPipelineAdvanceTicket ?? playbackAdvancePolicy.activeTicket,
+              automaticAdvanceDecision(
+                  for: ticket,
+                  trigger: "podcast-outro",
+                  consume: false,
+                  transportIsActive: isPlaying
+              ) == .accepted else { return }
         PodcastPlaybackState.shared.outroHandledEpisodeID = song.id
         PodcastPlaybackState.shared.positionSaveSuppressedEpisodeID = song.id
-        plog("🎙️ Skipping the last \(Int(outro))s of '\(song.title)'")
-        SpokenWordStore.shared.markFinished(true, songIDs: [song.id])
+        plog("🎙️ Skipping the last \(skip.outroSeconds)s of '\(song.title)'")
+        PodcastStore.shared.setPlayed(true, episode: found.episode)
+        SpokenWordStore.shared.persistLocally()
+        let endedPlayID = playID
         Task { @MainActor [weak self] in
-            guard let self else { return }
-            let advanced = await self.next(isAutomaticAdvance: true)
-            if !advanced { self.pause() }
+            guard let self, self.currentSong?.id == song.id, self.playID == endedPlayID else { return }
+            await self.handleTrackEnd(
+                advanceTicket: ticket,
+                trigger: "podcast-outro",
+                transportIsActive: self.isPlaying
+            )
         }
     }
 }

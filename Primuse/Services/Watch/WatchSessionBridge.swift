@@ -1012,6 +1012,11 @@ extension WatchSessionBridge: WCSessionDelegate {
             // 等其它外部播放入口口径一致。
             if let song = library.visibleSong(id: id) {
                 await player.play(song: song, caller: "watch")
+            } else if let queueIndex = player.queueEntries.firstIndex(where: { $0.song.id == id }),
+                      PodcastPlaybackSong.isEpisode(player.queueEntries[queueIndex].song) {
+                await player.playFromQueue(at: queueIndex)
+            } else if let found = PodcastStore.shared.episode(id: id) {
+                await player.playPodcast(found.episode)
             } else {
                 // 未命中 (源已停用 / 队列已变) ── 清掉去重 hash 强推一次最新
                 // 队列, 让 watch 列表自我修正。注意推送的是 player.queue, 仅当
