@@ -414,6 +414,8 @@ import Testing
     FILE "CDImage.wav" WAVE
       TRACK 01 AUDIO
         INDEX 01 00:00:00
+      TRACK 02 AUDIO
+        INDEX 01 03:12:40
     """#))
     #expect(
         wavCue.resolveAudioFileName(
@@ -421,6 +423,42 @@ import Testing
             sheetFileName: "CDImage.cue",
             siblingFileNames: ["Renamed.flac", "CDImage.cue"]
         ) == CueAudioFileMatch(fileName: "Renamed.flac", usedFallback: true)
+    )
+
+    // 6b. 同一条规则不用于只有一轨的表：目录里剩下的那首歌与表毫无关联时，它仍是原来那首歌。
+    // 有文件名关联的规则（同主名、`<音频名>.cue`）对单轨表照常生效。
+    let singleTrackCue = try #require(CueSheetParser.parse(text: #"""
+    FILE "Unrelated.wav" WAVE
+      TRACK 01 AUDIO
+        INDEX 01 00:00:00
+    """#))
+    #expect(
+        singleTrackCue.resolveAudioFileName(
+            for: singleTrackCue.files[0],
+            sheetFileName: "Other.cue",
+            siblingFileNames: ["Track.aiff", "Other.cue", "Track.lrc", "Track.jpg"]
+        ) == nil
+    )
+    #expect(
+        singleTrackCue.resolveAudioFileName(
+            for: singleTrackCue.files[0],
+            sheetFileName: "Other.cue",
+            siblingFileNames: ["Unrelated.wav", "Other.cue"]
+        ) == CueAudioFileMatch(fileName: "Unrelated.wav", usedFallback: false)
+    )
+    #expect(
+        singleTrackCue.resolveAudioFileName(
+            for: singleTrackCue.files[0],
+            sheetFileName: "Track.cue",
+            siblingFileNames: ["Track.aiff", "Track.cue"]
+        ) == CueAudioFileMatch(fileName: "Track.aiff", usedFallback: true)
+    )
+    #expect(
+        singleTrackCue.resolveAudioFileName(
+            for: singleTrackCue.files[0],
+            sheetFileName: "Other.cue",
+            siblingFileNames: ["Unrelated.flac", "Other.cue"]
+        ) == CueAudioFileMatch(fileName: "Unrelated.flac", usedFallback: true)
     )
 
     // 7. 歧义与不安全情形绝不误匹配：多音频、多 CUE、无关扩展名、外置 CUE 绝不回退到 .iso。
