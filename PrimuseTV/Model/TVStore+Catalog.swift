@@ -21,6 +21,8 @@ final class TVCatalogLookups {
     @ObservationIgnored private var albumRecency: [String] = []
     /// 每个答案一个观察令牌:一个答案落地只重绘读了它的视图。
     @ObservationIgnored private var tokens: [Key: LookupToken] = [:]
+    /// 上一版目录上的答案(只留喜欢的、最后几张专辑这类整库答案):新一版的同一个请求还在路上时先显示它。
+    @ObservationIgnored private var previous: [Key: Entry] = [:]
 
     init(library: MusicLibrary) {
         self.library = library
@@ -120,9 +122,20 @@ extension TVCatalogLookups {
         })
     }
 
+    /// 这个答案在新一版目录上的请求已经在路上时,上一版的答案(没有则 nil)。请求没排出去、失败过、
+    /// 或目录不可读时给 nil,调用方照旧同步读 —— 「读不出来」不能当成「还在路上」。
+    /// `tag`:同一版目录里答案还取决于别的东西时的标签(喜欢的修订号);上一版答案的标签对不上就不给。
+    func answerWhileRefreshing<T: Sendable>(_ key: Key, tag: Int = 0) -> T? {
+        guard let host = library?.catalogHost, host.revisions.isReadable,
+              inFlight[key]?.generation == host.revisions.songs,
+              let old = entries[key] ?? previous[key], old.tag == tag else { return nil }
+        return old.value as? T
+    }
+
     /// 退到后台、内存告警:放掉所有答案(下次读时重查)。
     func removeAll() {
         entries.removeAll()
+        previous.removeAll()
         albumRecency.removeAll()
     }
 
@@ -174,6 +187,9 @@ extension TVCatalogLookups {
     }
 
     private func store(_ entry: Entry, for key: Key) {
+        for (oldKey, old) in entries where old.generation != entry.generation && oldKey.keepsPreviousAnswer {
+            previous[oldKey] = old
+        }
         entries = entries.filter { $0.value.generation == entry.generation }
         failed = failed.filter { $0.value.generation == entry.generation }
         entries[key] = entry
@@ -205,6 +221,13 @@ extension TVCatalogLookups {
 }
 
 private extension TVCatalogLookups.Key {
+    var keepsPreviousAnswer: Bool {
+        switch self {
+        case .lastAlbums, .likedAlbums, .likedArtists: true
+        default: false
+        }
+    }
+
     var logName: String {
         switch self {
         case .presence: "presence"

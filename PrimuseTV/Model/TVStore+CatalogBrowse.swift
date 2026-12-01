@@ -142,15 +142,6 @@ extension TVStore {
 
     // MARK: - Paged Catalog Lists (`albums`, `songs`, `artists`, `songIDs`)
 
-    private func ensureCatalogBrowseLists(for catalog: LibraryCatalog) -> Int64 {
-        let rev = (try? catalog.currentRevision()) ?? -1
-        if catalogBrowseListsCache?.catalogID != ObjectIdentifier(catalog)
-            || catalogBrowseListsCache?.revision != rev {
-            catalogBrowseListsCache = (ObjectIdentifier(catalog), rev, nil, nil, nil)
-        }
-        return rev
-    }
-
     var albums: TVAlbumList {
         _ = libraryContentRevision
         _ = albumArtworkPaletteRevision
@@ -368,6 +359,10 @@ extension TVStore {
         if let albums = catalogLookups.likedAlbums(
             favoritesRevision: favoritesRevision, likedOrder: Self.likedOrder(favorites, .album)
         ) {
+            return albums
+        }
+        // 新答案还在路上时先给上一版的,不为它同步读整库专辑(没有上一版的冷启动照旧读)。
+        if let albums: [Album] = catalogLookups.answerWhileRefreshing(.likedAlbums, tag: favoritesRevision) {
             return albums
         }
         if let cache = likedAlbumsCache, cache.library == libraryContentRevision, cache.favorites == favoritesRevision {
@@ -738,6 +733,8 @@ extension TVStore {
         _ = libraryContentRevision
         _ = albumArtworkPaletteRevision
         if let albums = catalogLookups.lastAlbums(6) { return albums.map(albumMapper.map) }
+        // 新答案还在路上时先给上一版的,不为它同步读整库的专辑键(没有上一版的冷启动照旧读)。
+        if let albums: [Album] = catalogLookups.answerWhileRefreshing(.lastAlbums(6)) { return albums.map(albumMapper.map) }
         if let catalog = caughtUpCatalog,
            let keys = try? catalog.albumKeys(visibleOnly: true).keys, !keys.isEmpty,
            let tail = try? catalog.albums(keys: Array(keys.suffix(6)), visibleCounts: true) {

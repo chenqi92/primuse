@@ -628,7 +628,7 @@ struct TVLibraryView: View {
             return Self.songFocusID(id)
         case .genres:
             guard let id = browseMemory.genreID,
-                  store.library.catalogGenres().contains(where: { $0.id == id }) else { return nil }
+                  TVGenreShelfCache.shared.contains(genreID: id) else { return nil }
             return TVGenreBrowser.focusID(id)
         default:
             return nil

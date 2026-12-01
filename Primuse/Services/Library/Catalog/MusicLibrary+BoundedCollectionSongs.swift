@@ -286,17 +286,7 @@ extension MusicLibrary {
         guard let host = catalogHost, let catalog = host.mirror.caughtUpCatalog else { return [] }
         _ = host.revisions.genres
         _ = host.revisions.isReadable
-        guard let genres = try? catalog.genres() else { return [] }
-        let representatives = (try? catalog.genreRepresentativeSongIDs()) ?? [:]
-        return genres.map { genre in
-            LibraryGenre(
-                id: genre.id,
-                name: genre.name,
-                songCount: genre.songCount,
-                albumCount: genre.albumCount,
-                representativeSongIDs: representatives[genre.id] ?? []
-            )
-        }
+        return (try? Self.catalogGenreList(in: catalog, strict: false)) ?? []
     }
 
     func catalogMusicSongCount() -> Int {
