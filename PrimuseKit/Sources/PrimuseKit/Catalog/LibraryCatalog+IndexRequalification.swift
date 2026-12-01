@@ -7,7 +7,7 @@ import GRDB
 ///
 /// 所以自愈隔离下来的索引在后台再得到一次机会(重验),一条一条:
 ///   a. 一个写事务:从隔离名单拿掉、建索引、记成「已建、未验证」(`requalifyCurrent`)、次数加一;
-///   b. 一条读连接上对它所在的表跑 `integrity_check`,只看点名这条索引的发现(与 `verifyLocalizedIndexesIfNeeded` 同一套归属);
+///   b. 另开的一条只读连接上对它所在的表跑 `integrity_check`,只看点名这条索引的发现(与 `verifyLocalizedIndexesIfNeeded` 同一套归属);
 ///   c. 一个写事务:`requalifyCurrent` 还是它才处理(期间被自愈拆掉了就什么也不做);验证不过就拆掉并隔离(定论,
 ///      这个身份下不再给机会),不论过不过都从重验名单拿掉、清掉 `requalifyCurrent`。
 /// 被杀在 a 与 c 之间:`requalifyCurrent` 还记着、索引在,下一轮从 b 接着做;被杀在 a 之前:什么也没变。
@@ -238,8 +238,8 @@ extension LibraryCatalog {
         }
     }
 
-    /// b:在读连接上对这条索引所在的表跑 `integrity_check`,返回点名这条索引的第一条发现;没有返回 nil。
-    /// 读连接看的是 WAL 快照,不挡写入。索引不在了(被自愈拆掉)也返回 nil,由 c 判断。
+    /// b:对这条索引所在的表跑 `integrity_check`(另开的只读连接,不占连接池,见 `integrityCheckMessages`),
+    /// 返回点名这条索引的第一条发现;没有返回 nil。它看的是 WAL 快照,不挡写入。索引不在了(被自愈拆掉)也返回 nil,由 c 判断。
     private func checkRequalifiedIndex(_ name: String) throws -> String? {
         let target = try pool.read { db -> IndexVerificationTarget? in
             guard let row = try Row.fetchOne(
@@ -248,9 +248,7 @@ extension LibraryCatalog {
             return IndexVerificationTarget(name: name, table: row["tbl_name"], rootPage: row["rootpage"])
         }
         guard let target else { return nil }
-        let messages = try pool.read { db in
-            try String.fetchAll(db, sql: "PRAGMA integrity_check(\"\(target.table)\")")
-        }
+        let messages = try integrityCheckMessages(table: target.table)
         return Self.attribute(messages, to: [target]).failed[name]
     }
 

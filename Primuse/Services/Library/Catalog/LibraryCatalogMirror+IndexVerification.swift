@@ -7,8 +7,8 @@ extension LibraryCatalogMirror {
     /// 同一时间只跑一个(验证完再重验,不并行)。
     ///
     /// 不在镜像的工作队列上做:验证要对歌曲表跑一遍 `integrity_check`,几十万首的库要几十秒,而写入、
-    /// 同步冲洗(`flushAuthoritativeWritesSync`,调用方可能是主线程)都排在那条队列后面。验证只占一条读连接,
-    /// 看的是 WAL 快照,不挡写入;验证不过时拆索引的那一下、重验时建一条索引的那一下是短的写事务,
+    /// 同步冲洗(`flushAuthoritativeWritesSync`,调用方可能是主线程)都排在那条队列后面。验证在另开的一条只读连接上做
+    /// (不占连接池里那两条读连接,见 `LibraryCatalog.integrityCheckMessages`),看的是 WAL 快照,不挡写入;验证不过时拆索引的那一下、重验时建一条索引的那一下是短的写事务,
     /// 和别的写入由连接池串行。镜像停了、被杀了都没关系:状态都落了盘,下次空闲接着做。
     func scheduleLocalizedIndexVerification(catalog: LibraryCatalog) {
         guard (try? catalog.needsLocalizedIndexVerification()) == true

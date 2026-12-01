@@ -34,6 +34,8 @@ public final class LibraryCatalog: @unchecked Sendable {
     /// `bulkInsert` 跨批复用的整数引用与艺人解析结果(写事务串行,不会并发用)。
     let bulkLoadRefs = CatalogRefCache()
     let bulkLoadMemo = GroupingMaintenance.RowValueMemo()
+    /// 打开时给每个连接追加的设置(只有测试给);之后另开的连接(索引验证用的那条)照样要执行。
+    let connectionExtraPrepare: (@Sendable (Database) throws -> Void)?
     /// 按 id 读一行专用的只读连接,第一次用到时才打开(见 `pointRead`)。
     private let pointReaderLock = NSLock()
     private var pointReader: DatabaseQueue?
@@ -125,6 +127,7 @@ public final class LibraryCatalog: @unchecked Sendable {
         extraPrepare: (@Sendable (Database) throws -> Void)?
     ) throws {
         self.path = path
+        connectionExtraPrepare = extraPrepare
         var configuration = Configuration()
         configuration.label = "Primuse library catalog"
         configuration.busyMode = .timeout(5)
@@ -202,6 +205,7 @@ public final class LibraryCatalog: @unchecked Sendable {
 
     private init(frozenFrom base: LibraryCatalog, snapshot: DatabaseSnapshotPool) {
         path = base.path
+        connectionExtraPrepare = base.connectionExtraPrepare
         pool = base.pool
         reader = snapshot
         frozenFrom = base

@@ -134,8 +134,8 @@ extension LibraryCatalog {
 
     /// 验证本地化索引内部是否一致;不需要(这个身份下已验证过)返回 nil。验证不过的拆掉并隔离。
     ///
-    /// 做法:对有本地化索引的每张表(歌曲、专辑、艺人)在一条读连接上跑一遍 `PRAGMA integrity_check(表名)`。
-    /// 读连接看的是 WAL 快照,不挡写入;一遍同时检查这张表的所有索引,所以每张表只扫一次(整个 483 MB 的
+    /// 做法:对有本地化索引的每张表(歌曲、专辑、艺人)跑一遍 `PRAGMA integrity_check(表名)`,在另开的一条只读连接上
+    /// (`integrityCheckMessages`,不占连接池里的读连接)。它看的是 WAL 快照,不挡写入;一遍同时检查这张表的所有索引,所以每张表只扫一次(整个 483 MB 的
     /// 目录在 Mac 上共 16–25 s,几乎都是歌曲表;只验一条索引省不了多少,而且「行缺失」要逐行回查才发现,
     /// 比较行数的便宜办法发现不了先后错乱)。它不能中途打断,所以只在表与表之间看 `isCancelled`:让路了就
     /// 返回 nil,不记「已验证」,下一轮空闲再来。报告里点名某条本地化索引(「… missing from index X」
@@ -166,9 +166,7 @@ extension LibraryCatalog {
         var otherFindings = 0
         for table in Set(plan.targets.map(\.table)).sorted() {
             if isCancelled() { return nil }
-            let messages = try pool.read { db in
-                try String.fetchAll(db, sql: "PRAGMA integrity_check(\"\(table)\")")
-            }
+            let messages = try integrityCheckMessages(table: table)
             let result = Self.attribute(messages, to: plan.targets.filter { $0.table == table })
             failures.merge(result.failed) { first, _ in first }
             otherFindings += result.other
@@ -192,6 +190,34 @@ extension LibraryCatalog {
             quarantined: added,
             otherFindings: otherFindings
         )
+    }
+
+    /// 对一张表跑 `PRAGMA integrity_check`,在**自己另开的一条只读连接**上,跑完就关。
+    ///
+    /// 不用连接池里的读连接:池里一共只有 `LibraryScale.maximumReaderCount`(2)条,这一遍在几十万首的库上要几十秒
+    /// (真机 37 万首:三张表共 45 s)。占着其中一条的这段时间里,别的读全挤在剩下那一条后面,主线程上的读也在内 ——
+    /// 真机启动后的那一分钟里主线程的等待栈就停在连接池的信号量上。另开的连接读的同样是 WAL 快照,不挡写入;
+    /// 页缓存与池里的连接一样大,用完随连接一起还掉。测试给的连接设置(换掉比较器)在这条连接上照样执行,
+    /// 不然它会按系统自带的比较去验,验不出不一致。
+    func integrityCheckMessages(table: String) throws -> [String] {
+        let base = live
+        var configuration = Configuration()
+        configuration.readonly = true
+        configuration.busyMode = .timeout(5)
+        configuration.label = "Primuse library catalog index check"
+        configuration.prepareDatabase { db in
+            try db.execute(sql: """
+                PRAGMA cache_size = -\(LibraryScale.connectionCacheKiB);
+                PRAGMA temp_store = FILE;
+                PRAGMA mmap_size = \(LibraryScale.mmapSize);
+                """)
+        }
+        if let extraPrepare = base.connectionExtraPrepare { configuration.prepareDatabase(extraPrepare) }
+        let connection = try DatabaseQueue(path: base.path, configuration: configuration)
+        defer { try? connection.close() }
+        return try connection.read { db in
+            try String.fetchAll(db, sql: "PRAGMA integrity_check(\"\(table)\")")
+        }
     }
 
     /// 把一张表的 `integrity_check` 报告分到各条本地化索引上。一行报告里没有「索引名」与「根页」时对不上。

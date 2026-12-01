@@ -219,6 +219,47 @@ struct LibraryCatalogIndexQuarantineTests {
         #expect(try !changed.hasPendingIndexMaintenance())
     }
 
+    /// 后台线程把结果交回测试线程用的盒子(先写、再发信号、之后才读,不会同时碰)。
+    private final class CheckResult: @unchecked Sendable {
+        var messages: [String]?
+    }
+
+    @Test("The index check runs on its own connection and does not wait for the pooled readers")
+    func theIndexCheckDoesNotUseThePooledReaders() throws {
+        let fixture = try LibraryCatalogSortParityTests.makeFixture(seed: 86, count: 80)
+        let catalog = fixture.temporary.catalog
+
+        // 把连接池里的读连接全占住(再大的库也只有这几条):整库排序、遍历占着它们时就是这个样子。
+        let readers = LibraryScale.maximumReaderCount
+        let occupied = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let holders = DispatchGroup()
+        for _ in 0..<readers {
+            holders.enter()
+            DispatchQueue.global().async {
+                try? catalog.pool.read { _ in
+                    occupied.signal()
+                    release.wait()
+                }
+                holders.leave()
+            }
+        }
+        for _ in 0..<readers { #expect(occupied.wait(timeout: .now() + 10) == .success) }
+
+        // 验证用的检查照样做得完:它不排在连接池后面(排的话,真机上主线程的读就得陪它等几十秒)。
+        let result = CheckResult()
+        let finished = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            result.messages = try? catalog.integrityCheckMessages(table: "song")
+            finished.signal()
+        }
+        let outcome = finished.wait(timeout: .now() + 20)
+        for _ in 0..<readers { release.signal() }
+        holders.wait()
+        #expect(outcome == .success, "the check waited for a pooled reader")
+        #expect(result.messages == ["ok"])
+    }
+
     @Test("A write that hits SQLITE_CORRUPT heals the catalog and succeeds on the retry; the catalog stays readable")
     func corruptWriteHealsAndTheRetrySucceeds() throws {
         let fixture = try LibraryCatalogSortParityTests.makeFixture(seed: 84, count: 200)
