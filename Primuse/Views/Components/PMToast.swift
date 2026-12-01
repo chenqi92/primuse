@@ -165,7 +165,7 @@ struct PMToastCapsule<Accessory: View>: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, isCompact ? 8 : 11)
-        .frame(maxWidth: 560)
+        .modifier(PMToastWidth(hugsContent: Accessory.self == EmptyView.self))
         .background { PMToastBackground(tone: tone, cornerRadius: isCompact ? 16 : 21) }
         .shadow(color: .black.opacity(tone == .error ? 0.18 : 0.14), radius: 12, y: 4)
     }
@@ -197,6 +197,39 @@ struct PMToastCapsule<Accessory: View>: View {
         if tone == .error { return AnyShapeStyle(Color.white) }
         if let tint { return AnyShapeStyle(tint) }
         return AnyShapeStyle(.tint)
+    }
+}
+
+/// 提示条的宽度。带操作键的撑到给它的宽度(键靠右),不超过上限;只有文字的贴着内容,
+/// 一句「已置顶」不横跨整个屏幕,长句子到了给它的宽度或上限才折行。
+private struct PMToastWidth: ViewModifier {
+    static let maximum: CGFloat = 560
+    let hugsContent: Bool
+
+    func body(content: Content) -> some View {
+        if hugsContent {
+            PMToastHuggingLayout(maxWidth: Self.maximum) { content }
+        } else {
+            content.frame(maxWidth: Self.maximum)
+        }
+    }
+}
+
+/// 把给子视图的宽度封顶,自己的大小就是子视图的大小(不像 `frame(maxWidth:)` 那样撑满)。
+private struct PMToastHuggingLayout: Layout {
+    var maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        return child.sizeThatFits(capped(proposal))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+    }
+
+    private func capped(_ proposal: ProposedViewSize) -> ProposedViewSize {
+        ProposedViewSize(width: min(proposal.width ?? maxWidth, maxWidth), height: proposal.height)
     }
 }
 
