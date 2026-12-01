@@ -2856,16 +2856,12 @@ extension TVStore {
         if source.type == .tingReader {
             do {
                 _ = try await scanner.validateTingReaderConnection(source: source, credential: cred)
-                return PMString("ext.tv.test.connectedPrefix")
-                    + (source.host ?? PMString("ext.tv.test.resolved"))
+                return PMString("ext.tv.test.connectedPrefix") + (source.host ?? PMString("ext.tv.test.resolved"))
             } catch let error as TingReaderServiceError {
                 switch error {
-                case .missingCredential:
-                    return PMString("ext.tv.test.missingCredential")
-                case .authenticationFailed:
-                    return PMString("ext.tv.test.authFailed")
-                default:
-                    return PMString("ext.tv.test.failedDetail", error.localizedDescription)
+                case .missingCredential: return PMString("ext.tv.test.missingCredential")
+                case .authenticationFailed: return PMString("ext.tv.test.authFailed")
+                default: return PMString("ext.tv.test.failedDetail", error.localizedDescription)
                 }
             } catch {
                 return PMString("ext.tv.test.failedDetail", error.localizedDescription)
@@ -2874,16 +2870,12 @@ extension TVStore {
         if source.type == .daoliyu {
             do {
                 _ = try await scanner.validateDaoLiYuConnection(source: source, credential: cred)
-                return PMString("ext.tv.test.connectedPrefix")
-                    + (source.host ?? PMString("ext.tv.test.resolved"))
+                return PMString("ext.tv.test.connectedPrefix") + (source.host ?? PMString("ext.tv.test.resolved"))
             } catch let error as DaoLiYuServiceError {
                 switch error {
-                case .missingCredential:
-                    return PMString("ext.tv.test.missingCredential")
-                case .authenticationFailed:
-                    return PMString("ext.tv.test.authFailed")
-                default:
-                    return PMString("ext.tv.test.failedDetail", error.localizedDescription)
+                case .missingCredential: return PMString("ext.tv.test.missingCredential")
+                case .authenticationFailed: return PMString("ext.tv.test.authFailed")
+                default: return PMString("ext.tv.test.failedDetail", error.localizedDescription)
                 }
             } catch {
                 return PMString("ext.tv.test.failedDetail", error.localizedDescription)
@@ -2892,45 +2884,47 @@ extension TVStore {
         if source.type == .songloft {
             do {
                 _ = try await scanner.validateSongloftConnection(source: source, credential: cred)
-                return PMString("ext.tv.test.connectedPrefix")
-                    + (source.host ?? PMString("ext.tv.test.resolved"))
+                return PMString("ext.tv.test.connectedPrefix") + (source.host ?? PMString("ext.tv.test.resolved"))
             } catch let error as SongloftServiceError {
                 switch error {
-                case .missingCredential:
-                    return PMString("ext.tv.test.missingCredential")
-                case .authenticationFailed:
-                    return PMString("ext.tv.test.authFailed")
-                default:
-                    return PMString("ext.tv.test.failedDetail", error.localizedDescription)
+                case .missingCredential: return PMString("ext.tv.test.missingCredential")
+                case .authenticationFailed: return PMString("ext.tv.test.authFailed")
+                default: return PMString("ext.tv.test.failedDetail", error.localizedDescription)
                 }
             } catch {
                 return PMString("ext.tv.test.failedDetail", error.localizedDescription)
             }
         }
+        if source.type == .s3 {
+            let bucket = (source.basePath ?? "").trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard !bucket.isEmpty else { return String(localized: "source_diag_config_missing_bucket") }
+            guard let lister = scanner.makeLister(source: source, credential: cred) else {
+                return PMString("ext.tv.test.missingCredential")
+            }
+            do {
+                _ = try await lister.list("/")
+                return PMString("ext.tv.test.connectedPrefix") + (source.host ?? PMString("ext.tv.test.resolved"))
+            } catch StreamResolveError.authFailed {
+                return PMString("ext.tv.test.authFailed")
+            } catch {
+                return TVSourceErrorText.message(error: error)
+            }
+        }
         guard let song = await firstLibrarySong(ofSourceID: id) else {
-            // 曲库里还没有这个源的歌,不代表连不上 —— 刚添加完还没扫描就是这种情况。
-            // 凡是电视端自己能列目录的类型,就用真实的一次列举来验证连接,
-            // 别再用「暂无歌曲,无法测试」把用户挡回去。
             if let lister = scanner.makeLister(source: source, credential: cred) {
                 do {
                     _ = try await lister.list("/")
-                    return PMString("ext.tv.test.connectedPrefix")
-                        + (source.host ?? PMString("ext.tv.test.resolved"))
+                    return PMString("ext.tv.test.connectedPrefix") + (source.host ?? PMString("ext.tv.test.resolved"))
                 } catch {
                     return TVSourceErrorText.message(error: error)
                 }
             }
             return PMString("ext.tv.test.noSongs")
         }
-        // 协议直连(SMB/NFS/FTP):测真实字节读取器(与播放同路径),不走中继。
         if let reader = TVPlaybackCoordinator.makeDirectReader(source: source, song: song, credential: cred) {
             do {
                 let len = try await reader.contentLength()
-                return PMString(
-                    "ext.tv.test.directConnected",
-                    source.host ?? "",
-                    TVFmt.count(Int(len / 1024))
-                )
+                return PMString("ext.tv.test.directConnected", source.host ?? "", TVFmt.count(Int(len / 1024)))
             } catch {
                 return TVSourceErrorText.message(error: error)
             }

@@ -165,7 +165,7 @@ public enum SourceServiceFingerprint {
         guard probeRequest(for: sourceType) != nil else { return false }
         switch sourceType {
         case .jellyfin, .emby, .plex, .subsonic, .navidrome, .airsonic, .gonic, .zspace,
-             .synology, .synologyAudioStation, .webdav, .audiobookshelf, .tingReader:
+             .synology, .synologyAudioStation, .webdav, .s3, .audiobookshelf, .tingReader:
             return true
         default:
             return false
@@ -207,6 +207,13 @@ public enum SourceServiceFingerprint {
             if response.statusCode == 200, body.contains("SYNO.AudioStation.Info") { return .confirmed }
         case .webdav:
             if response.headerValue("DAV") != nil { return .confirmed }
+        case .s3:
+            if response.headerValue("x-amz-request-id") != nil
+                || response.headerValue("x-amz-id-2") != nil
+                || body.contains("<ListAllMyBucketsResult")
+                || body.contains("<ListBucketResult") {
+                return .confirmed
+            }
         case .audiobookshelf:
             if response.statusCode == 200, body.contains("\"isInit\"") { return .confirmed }
         case .tingReader:

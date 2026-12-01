@@ -184,14 +184,20 @@ final class TVUserFlowPolicyTests: XCTestCase {
         )
     }
 
-    func testTVEditPolicyRejectsProviderSpecificForms() {
+    func testTVEditPolicyRejectsOAuthButAllowsS3AndAddressSources() {
         var cloud = MusicSource(name: "Cloud", type: .oneDrive)
         cloud.authType = .oauth
         var s3 = MusicSource(name: "S3", type: .s3)
         s3.authType = .password
 
         XCTAssertFalse(TVSourceEditPolicy.canEdit(cloud))
-        XCTAssertFalse(TVSourceEditPolicy.canEdit(s3))
+        XCTAssertTrue(TVSourceEditPolicy.canEdit(s3))
+    }
+
+    func testTVS3PathPolicyPreservesLeadingAndTrailingSpaces() {
+        XCTAssertEqual(TVS3PathPolicy.browsePath(forKey: " Intro .flac "), "/ Intro .flac ")
+        XCTAssertEqual(TVS3PathPolicy.prefix(for: "/2 live Crew "), "2 live Crew /")
+        XCTAssertEqual(TVS3PathPolicy.prefix(for: "/"), "")
     }
 
     func testTVEditPolicyAllowsAddressBackedAPIKeySource() {

@@ -20,13 +20,11 @@ struct TVSourceForm: Identifiable {
 
 enum TVSourceEditPolicy {
     /// TV can safely edit address-backed sources represented by this form.
-    /// OAuth/cookie providers and S3 have provider-specific state that this
-    /// compact TV form must not rewrite.
+    /// OAuth/cookie providers have provider-specific auth state not represented here.
     static func canEdit(_ source: MusicSource) -> Bool {
         source.type.requiresHost
             && !source.type.isAwaitingPublicAPI
             && StreamResolverRegistry.tvSupportedTypes.contains(source.type)
-            && source.type != .s3
             && source.authType != .oauth
             && source.authType != .cookie
     }
@@ -216,6 +214,7 @@ struct TVSourceFormView: View {
     @State private var fnConnectAccessCode = ""
     @State private var useGuestAccess = false
     @State private var pathText = ""
+    @State private var s3Region = "us-east-1"
     /// 云盘:内置 client 凭据缺位时由用户自带(阿里云盘就是这种),
     /// Drime 则是用户在网页后台自建的 API token。
     @State private var cloudClientID = ""
@@ -332,6 +331,10 @@ struct TVSourceFormView: View {
                 : legacyConnectionIsValid
             guard connectionIsValid else { return false }
         }
+        if type == .s3 {
+            let bucket = pathText.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard !bucket.isEmpty else { return false }
+        }
         guard showsAuth else { return true }
 
         let keepsStoredSecret = editing?.authType == effectiveAuthType && password.isEmpty
@@ -368,8 +371,18 @@ struct TVSourceFormView: View {
         switch type {
         case .smb: return PMString("ext.tv.sources.form.share")
         case .nfs: return PMString("ext.tv.sources.form.exportPath")
+        case .s3: return String(localized: "s3_bucket")
         default: return PMString("ext.tv.sources.form.basePath")
         }
+    }
+    private var usernameFieldLabel: String {
+        type == .s3 ? String(localized: "s3_access_key") : PMString("ext.tv.sources.cred.username")
+    }
+    private var credentialFieldLabel: String {
+        if authType == .apiKey { return PMString("api_key") }
+        if authType == .sshKey { return PMString("ssh_key") }
+        if editing != nil { return PMString("ext.tv.sources.form.passwordKeep") }
+        return type == .s3 ? String(localized: "s3_secret_key") : PMString("ext.tv.sources.cred.password")
     }
     private var connectionAddressLabel: String {
         if type == .nfs { return PMString("ext.tv.sources.form.serverAddress") }
@@ -593,42 +606,19 @@ struct TVSourceFormView: View {
                         .frame(maxWidth: 720)
                     }
                     if authType == .password || authType == .sshKey {
-                        TVFormField(label: PMString("ext.tv.sources.cred.username"), text: $username, mono: true)
+                        TVFormField(label: usernameFieldLabel, text: $username, mono: true)
                     }
                     if authType != .oauth && authType != .cookie {
-                        let credentialLabel = authType == .apiKey
-                            ? PMString("api_key")
-                            : (authType == .sshKey
-                                ? PMString("ssh_key")
-                                : (editing == nil
-                                    ? PMString("ext.tv.sources.cred.password")
-                                    : PMString("ext.tv.sources.form.passwordKeep")))
-                        TVFormField(
-                            label: credentialLabel,
-                            text: $password,
-                            secure: true
-                        )
+                        TVFormField(label: credentialFieldLabel, text: $password, secure: true)
                     }
                     if type == .zspace {
-                        Text(PMString("zspace_account_hint"))
-                            .tvFont(.meta)
-                            .foregroundStyle(TVColor.textFaint)
+                        Text(PMString("zspace_account_hint")).tvFont(.meta).foregroundStyle(TVColor.textFaint)
                     }
                     if type == .fnMusic {
-                        Text(PMString("fnmusic_account_hint"))
-                            .tvFont(.meta)
-                            .foregroundStyle(TVColor.textFaint)
-                        // 访问码只有走 FN Connect 中转时才用得上,而那取决于地址
-                        // 框里这一刻读出来的是不是 FN ID。
+                        Text(PMString("fnmusic_account_hint")).tvFont(.meta).foregroundStyle(TVColor.textFaint)
                         if usesVendorRemoteAccess {
-                            TVFormField(
-                                label: PMString("fnmusic_access_code"),
-                                text: $fnConnectAccessCode,
-                                secure: true
-                            )
-                            Text(PMString("fnmusic_access_code_hint"))
-                                .tvFont(.meta)
-                                .foregroundStyle(TVColor.textFaint)
+                            TVFormField(label: PMString("fnmusic_access_code"), text: $fnConnectAccessCode, secure: true)
+                            Text(PMString("fnmusic_access_code_hint")).tvFont(.meta).foregroundStyle(TVColor.textFaint)
                         }
                     }
                 }
@@ -639,6 +629,9 @@ struct TVSourceFormView: View {
             } else if usesCloudAuthorization {
                 cloudCredentialFields
             } else if type != .fnMusic && !type.supportsEndpointSpecificPath {
+                if type == .s3 {
+                    TVFormField(label: String(localized: "s3_region"), text: $s3Region, mono: true)
+                }
                 TVFormField(label: pathLabel, text: $pathText, mono: true)
             }
 
@@ -961,15 +954,17 @@ struct TVSourceFormView: View {
             switch type {
             case .smb: pathText = e.shareName ?? ""
             case .nfs: pathText = e.exportPath ?? ""
+            case .s3:
+                pathText = e.basePath ?? ""
+                s3Region = e.s3Region ?? "us-east-1"
             default: pathText = e.basePath ?? ""
             }
         } else {
-            host = prefillHost ?? ""
+            host = prefillHost ?? (type == .s3 ? "s3.amazonaws.com" : "")
             useSsl = prefillUseSsl ?? type.defaultSSL
             portText = String(prefillPort ?? type.defaultPort(useSsl: useSsl))
             name = prefillName ?? type.displayName
-            // 内网发现来的端口是实测到的,所以连协议一起写死进地址串 —— 候选只剩
-            // 一个,保存时不会再去试别的。
+            if type == .s3 { s3Region = "us-east-1" }
             if supportsAdaptiveConnections, let prefillHost, !prefillHost.isEmpty {
                 addressRows = [TVSourceAddressRow(
                     address: SourceAddressFormPolicy.exactAddress(
@@ -979,6 +974,8 @@ struct TVSourceFormView: View {
                         sourceType: type
                     )
                 )]
+            } else if type == .s3 {
+                addressRows = [TVSourceAddressRow(address: "s3.amazonaws.com")]
             }
             // 这两个 mode 只是个起点:自适应连接的源最终走不走厂商中转,由
             // `applyAddressPlan` 按地址框里读出来的东西定。
@@ -1384,6 +1381,11 @@ struct TVSourceFormView: View {
         switch type {
         case .smb: src.shareName = trimmedPath.isEmpty ? nil : trimmedPath
         case .nfs: src.exportPath = trimmedPath.isEmpty ? nil : trimmedPath
+        case .s3:
+            let bucket = trimmedPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            src.basePath = bucket.isEmpty ? nil : bucket
+            let region = s3Region.trimmingCharacters(in: .whitespacesAndNewlines)
+            src.extraConfig = MusicSource.encodeS3Region(region.isEmpty ? "us-east-1" : region, into: src.extraConfig)
         default:
             if !type.supportsEndpointSpecificPath {
                 src.basePath = type == .fnMusic && fnMusicConnectionMode == .fnConnect

@@ -128,6 +128,14 @@ private let nginxNotFoundBody = """
         headerFields: ["Server": "Apache", "Content-Type": "text/html; charset=iso-8859-1"]
     )
     #expect(SourceServiceFingerprint.evaluate(forbidden, sourceType: .webdav) == .responded(statusCode: 403))
+    #expect(SourceServiceFingerprint.evaluate(forbidden, sourceType: .s3) == .responded(statusCode: 403))
+
+    let rustfsForbidden = SourceServiceFingerprint.ProbeResponse(
+        statusCode: 403,
+        headerFields: ["Content-Type": "application/xml", "x-amz-request-id": "7f113299"],
+        bodyPrefix: "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>AccessDenied</Code></Error>"
+    )
+    #expect(SourceServiceFingerprint.evaluate(rustfsForbidden, sourceType: .s3) == .confirmed)
 }
 
 @Test func fingerprintConfirmsPlexFromItsMachineIdentifier() {
@@ -195,7 +203,7 @@ private let nginxNotFoundBody = """
     // 对某个类型要么干等、要么把只会跳转的端口当成终点。
     let everyMarker = SourceServiceFingerprint.ProbeResponse(
         statusCode: 200,
-        headerFields: ["DAV": "1, 2"],
+        headerFields: ["DAV": "1, 2", "x-amz-request-id": "req-1"],
         bodyPrefix: "{\"ServerName\":\"x\",\"Version\":\"1\",\"Id\":\"1\"} machineIdentifier "
             + "subsonic-response SYNO.API.Auth SYNO.AudioStation.Info {\"isInit\":true}"
             + " {\"total_books\":1,\"total_chapters\":2}"
