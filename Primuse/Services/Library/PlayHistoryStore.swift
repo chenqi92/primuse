@@ -761,10 +761,11 @@ extension PlayHistoryStore {
         from entries: [Entry], category: HomeListeningCategory, limit: Int,
         durations: [String: TimeInterval] = [:], songKeys: [String: String]? = nil,
         artistNameConfiguration: ArtistNameConfiguration = .defaultValue,
-        resolvedCandidates: [String: [String]] = [:]
+        resolvedCandidates: [String: [String]] = [:],
+        extraEvents: [HomeListeningEvent] = []
     ) -> [RankedItem] {
         HomeListeningRanking.ranks(
-            events: entries.map { $0.event(songDuration: durations[$0.songID]) }, songs: [:], folders: nil,
+            events: entries.map { $0.event(songDuration: durations[$0.songID]) } + extraEvents, songs: [:], folders: nil,
             period: .all, category: category, songKeys: songKeys ?? (category == .songs ? nil : [:]),
             artistNameConfiguration: artistNameConfiguration
         ).prefix(limit).map { rank in

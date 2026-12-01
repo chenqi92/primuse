@@ -3953,6 +3953,9 @@
 "stats_server_unavailable_desc" = "Nenhum snapshot completo do servidor está disponível. Verifique a conexão e atualize.";
 "stats_server_unavailable_title" = "Estatísticas do Servidor Indisponíveis";
 "stats_source_local" = "Este dispositivo";
+"stats_source_all" = "Tudo";
+"stats_merged_note_counts_only" = "Alguns servidores informam apenas totais: eles contam nos rankings de todo o período, mas não nos gráficos por dia ou hora nem nos intervalos de semana, mês e ano.";
+"stats_merged_note_duration" = "As reproduções dos servidores não têm tempo de audição, então o tempo total inclui apenas as reproduções com duração conhecida.";
 "stats_title" = "Estatísticas de escuta";
 "stats_top_albums" = "Principais álbuns";
 "stats_top_artists" = "Principais Artistas";

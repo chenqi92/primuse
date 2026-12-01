@@ -3868,6 +3868,9 @@
 "lyrics_translation_unavailable" = "歌詞翻訳を利用できません";
 "stats_data_source" = "データソース";
 "stats_source_local" = "このデバイス";
+"stats_source_all" = "すべて";
+"stats_merged_note_counts_only" = "合計回数だけを返すサーバーがあります。それらは全期間のランキングには含まれますが、日別・時間帯別のグラフや、週・月・年の範囲には含まれません。";
+"stats_merged_note_duration" = "サーバーの再生には再生時間がないため、合計時間は再生時間が分かる再生だけが対象です。";
 "stats_server_error_invalid_snapshot" = "サーバーから不完全な再生統計が返されました。";
 "stats_server_error_account_ambiguous" = "サーバー履歴に複数のアカウントが含まれるため、安全に表示できません。";
 "stats_server_error_history_changed" = "ページ取得中に再生履歴が変更されました。もう一度お試しください。";

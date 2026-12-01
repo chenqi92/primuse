@@ -509,6 +509,9 @@
 "local_import_reason_unsupported" = "Desteklenmeyen format";
 "source_diag_advice_network_message" = "Primuse mevcut ağ üzerinden kaynağa ulaşamadı.";
 "stats_source_local" = "Bu Cihaz";
+"stats_source_all" = "Tümü";
+"stats_merged_note_counts_only" = "Bazı sunucular yalnızca toplam sayıları bildirir: tüm zamanların sıralamalarında sayılırlar ancak günlük veya saatlik grafiklerde ve hafta, ay, yıl aralıklarında yer almazlar.";
+"stats_merged_note_duration" = "Sunuculardaki çalmaların dinleme süresi yoktur; bu yüzden toplam süre yalnızca süresi bilinen çalmaları kapsar.";
 "scraper_warn_non_get_requests" = "Bu üst veri alma betiği, GET olmayan istekler gönderebilir.";
 "Play Radio Station" = "Radyo İstasyonunu Çal";
 "immersive_demo_lyric_11" = "Işık her vuruş arasında yumuşak bir şekilde toplanır";

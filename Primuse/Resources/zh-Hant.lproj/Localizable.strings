@@ -3857,6 +3857,9 @@
 "lyrics_translation_unavailable" = "歌詞翻譯不可用";
 "stats_data_source" = "資料來源";
 "stats_source_local" = "本機";
+"stats_source_all" = "全部";
+"stats_merged_note_counts_only" = "部分伺服器只提供累計次數：它們會計入「全部」時間的排行，但不會出現在依日、依小時的圖表，以及週、月、年範圍內。";
+"stats_merged_note_duration" = "伺服器的播放沒有聆聽時長，總時長只統計有時長的播放。";
 "stats_server_error_invalid_snapshot" = "伺服器傳回了不完整的聽歌統計快照。";
 "stats_server_error_account_ambiguous" = "伺服器歷史包含多個帳號，無法安全顯示。";
 "stats_server_error_history_changed" = "分頁讀取期間聽歌歷史發生變化，請重試。";

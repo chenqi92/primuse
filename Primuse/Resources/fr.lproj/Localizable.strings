@@ -3867,6 +3867,9 @@
 "lyrics_translation_unavailable" = "La traduction des paroles est indisponible";
 "stats_data_source" = "Source des données";
 "stats_source_local" = "Cet appareil";
+"stats_source_all" = "Tout";
+"stats_merged_note_counts_only" = "Certains serveurs ne fournissent que des totaux : ils comptent dans les classements sur toute la période, mais pas dans les graphiques par jour ou par heure ni dans les plages semaine, mois et année.";
+"stats_merged_note_duration" = "Les lectures des serveurs n’ont pas de durée d’écoute : le temps total ne couvre que les lectures dont la durée est connue.";
 "stats_server_error_invalid_snapshot" = "Le serveur a renvoyé un instantané de statistiques d’écoute incomplet.";
 "stats_server_error_account_ambiguous" = "L’historique du serveur contient plusieurs comptes et ne peut pas être affiché en toute sécurité.";
 "stats_server_error_history_changed" = "L’historique d’écoute a changé pendant la pagination. Réessayez.";

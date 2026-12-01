@@ -3973,6 +3973,9 @@
 "lyrics_translation_unavailable" = "歌词翻译不可用";
 "stats_data_source" = "数据来源";
 "stats_source_local" = "本机";
+"stats_source_all" = "全部";
+"stats_merged_note_counts_only" = "部分服务端只提供累计次数：它们会计入「全部」时间的排行，但不出现在按日、按小时的图表以及周、月、年范围里。";
+"stats_merged_note_duration" = "服务端的播放没有听歌时长，总时长只统计有时长的播放。";
 "stats_server_error_invalid_snapshot" = "服务端返回了不完整的听歌统计快照。";
 "stats_server_error_account_ambiguous" = "服务端历史包含多个账号，无法安全展示。";
 "stats_server_error_history_changed" = "分页读取期间听歌历史发生变化，请重试。";

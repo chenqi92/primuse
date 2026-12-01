@@ -3867,6 +3867,9 @@
 "lyrics_translation_unavailable" = "Liedtextübersetzung ist nicht verfügbar";
 "stats_data_source" = "Datenquelle";
 "stats_source_local" = "Dieses Gerät";
+"stats_source_all" = "Alle";
+"stats_merged_note_counts_only" = "Einige Server liefern nur Gesamtzahlen: Sie zählen in den Ranglisten über alle Zeiten, erscheinen aber nicht in den Diagrammen nach Tag oder Stunde und nicht in den Zeiträumen Woche, Monat und Jahr.";
+"stats_merged_note_duration" = "Wiedergaben von Servern haben keine Hördauer, daher umfasst die Gesamtzeit nur Wiedergaben mit bekannter Dauer.";
 "stats_server_error_invalid_snapshot" = "Der Server hat einen unvollständigen Hörstatistik-Schnappschuss geliefert.";
 "stats_server_error_account_ambiguous" = "Der Serververlauf enthält mehrere Konten und kann nicht sicher angezeigt werden.";
 "stats_server_error_history_changed" = "Der Hörverlauf hat sich während der Seitennavigation geändert. Bitte erneut versuchen.";

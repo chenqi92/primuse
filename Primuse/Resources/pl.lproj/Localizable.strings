@@ -3953,6 +3953,9 @@
 "stats_server_unavailable_desc" = "Nie jest dostępna pełna migawka serwera. Sprawdź połączenie i odśwież.";
 "stats_server_unavailable_title" = "Statystyki serwera są niedostępne";
 "stats_source_local" = "To urządzenie";
+"stats_source_all" = "Wszystko";
+"stats_merged_note_counts_only" = "Niektóre serwery podają tylko sumy: liczą się w rankingach z całego okresu, ale nie na wykresach według dni i godzin ani w zakresach tygodnia, miesiąca i roku.";
+"stats_merged_note_duration" = "Odtworzenia z serwerów nie mają czasu słuchania, więc łączny czas obejmuje tylko odtworzenia o znanej długości.";
 "stats_title" = "Statystyki słuchania";
 "stats_top_albums" = "Najpopularniejsze albumy";
 "stats_top_artists" = "Najlepsi artyści";

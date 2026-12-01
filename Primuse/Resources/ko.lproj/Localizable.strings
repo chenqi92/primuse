@@ -3867,6 +3867,9 @@
 "lyrics_translation_unavailable" = "가사 번역을 사용할 수 없음";
 "stats_data_source" = "데이터 소스";
 "stats_source_local" = "이 기기";
+"stats_source_all" = "전체";
+"stats_merged_note_counts_only" = "일부 서버는 누적 횟수만 제공합니다. 전체 기간 순위에는 포함되지만 일별·시간대별 차트와 주·월·연 범위에는 포함되지 않습니다.";
+"stats_merged_note_duration" = "서버의 재생 기록에는 청취 시간이 없어 총 시간은 시간을 아는 재생만 집계합니다.";
 "stats_server_error_invalid_snapshot" = "서버가 불완전한 감상 통계 스냅샷을 반환했습니다.";
 "stats_server_error_account_ambiguous" = "서버 기록에 여러 계정이 포함되어 안전하게 표시할 수 없습니다.";
 "stats_server_error_history_changed" = "페이지를 불러오는 동안 감상 기록이 변경되었습니다. 다시 시도하십시오.";
