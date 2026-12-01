@@ -232,7 +232,7 @@ extension MusicLibrary {
     }
 
     /// 手动歌单(没删的、允许手动加歌的)里的成员:`reassignPlaylistMembers` 只换这些歌单里的。读之前在主线程上取一份。
-    private func manualPlaylistMemberIDs() -> Set<String> {
+    func manualPlaylistMemberIDs() -> Set<String> {
         var ids = Set<String>()
         for playlist in allPlaylists where !playlist.isDeleted && playlist.allowsManualSongMembership {
             ids.formUnion(playlistSongIDs[playlist.id] ?? [])
@@ -401,7 +401,7 @@ extension MusicLibrary {
 
     /// 落地之前(还什么都没动)查一遍要用的都齐了没有:被手动歌单引用的要删的歌,另一份的候选要读过、覆盖它们的标题粗键。
     /// nil = 齐了;否则是为什么不能这样落地。
-    private func incomingRowsBlocker(_ base: IncomingRowsBase) -> String? {
+    func incomingRowsBlocker(_ base: IncomingRowsBase) -> String? {
         let referenced = removedSongsReferencedByManualPlaylists(base.removed)
         guard !referenced.isEmpty else { return nil }
         let keys = Set(referenced.map { Self.coarseTitleKey($0.title) }.filter { !$0.isEmpty })
@@ -430,7 +430,7 @@ extension MusicLibrary {
 
     /// 与 `addSongs` 同样的改动、同样的先后;不同在两处:没有数组可改(行按 id 交给旧库与目录),改动先交(`persistSongChanges`)
     /// 再清歌单与最近播放 —— 「在不在曲库里」这时按 id 问目录,先交了才认得出这一批的新行与剪掉的行(同 6b 删歌)。
-    private func commitIncomingRows(
+    func commitIncomingRows(
         _ batch: IncomingSongBatch, admission: IncomingAdmission, base: IncomingRowsBase, started: ContinuousClock.Instant
     ) {
         let playlistCleanupWasVerified = playlistCleanupIsVerified
@@ -628,7 +628,7 @@ extension MusicLibrary {
         }.map(\.element)
     }
 
-    private func noteIncomingRowsRefusal(_ why: String, _ batch: IncomingSongBatch) {
+    func noteIncomingRowsRefusal(_ why: String, _ batch: IncomingSongBatch) {
         #if DEBUG
         Self.incomingRowsRefusalsForTesting?.append(why)
         #endif
