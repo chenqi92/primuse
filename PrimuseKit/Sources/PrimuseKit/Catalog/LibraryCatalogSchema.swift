@@ -369,9 +369,11 @@ enum LibraryCatalogSchema {
     /// (行号显式写进索引,排在覆盖列之前),降序就是倒着扫同一条索引。其余排序走 ORDER BY 加结果缓存。
     /// 专辑排序的两个文本键直接索引表达式(`coalesce(albumTitle, '')`),不再单独存一份。
     static let sortIndexes: [(name: String, sql: String)] = [
-        ("song_sort_title", """
-            CREATE INDEX IF NOT EXISTS song_sort_title ON song(
-                kind, titleKey, title COLLATE \(localizedCollation), rowid, sourceKey, sectionBucket)
+        // 标题排序:读音键(`titleKey`)之后只用二进制比较,没有任何本地化排序规则,所以这条索引不会因系统或语言变化而内部不一致,
+        // 也不进 `localizedIndexes`(不拆、不验证、不隔离、不重验)。取代旧的 `song_sort_title`(见 `legacyTitleIndexName`)。
+        (keyedTitleIndexName, """
+            CREATE INDEX IF NOT EXISTS song_k_title ON song(
+                kind, titleKey, title, rowid, sourceKey, sectionBucket)
             """),
         ("song_sort_artist", """
             CREATE INDEX IF NOT EXISTS song_sort_artist ON song(
@@ -436,11 +438,19 @@ enum LibraryCatalogSchema {
             """),
     ]
 
-    /// 补建本地化索引的先后:标题那条前面有读音键、专辑与艺人表比歌曲表小,先建,排序界面最先恢复;
-    /// 头一列就是本地化文本的三条(艺人、专辑、文件名)最慢,放在最后。
+    /// 补建本地化索引的先后:专辑与艺人表比歌曲表小,先建,排序界面最先恢复;
+    /// 头一列就是本地化文本的三条(艺人、专辑、文件名)最慢,放在最后。标题那条已改成二进制键索引,不在这里。
     static let localizedIndexBuildOrder = [
-        "song_sort_title", "album_title", "artist_name", "song_sort_artist", "song_sort_album", "song_sort_fileName",
+        "album_title", "artist_name", "song_sort_artist", "song_sort_album", "song_sort_fileName",
     ]
+
+    /// 标题排序的二进制键索引(`sortIndexes` 的第一条)。没有本地化排序规则;缺的由后台补建(见 `buildPendingSortIndexes`)。
+    /// 不登记进 `localizedIndexes`:换系统、换语言不用拆它,也没有验证、隔离、重验可言。
+    static let keyedTitleIndexName = "song_k_title"
+
+    /// 旧版的标题排序索引(`title COLLATE localized` 收尾)。新版不再建它;`song_k_title` 建好的同一个事务里拆掉,
+    /// 打开时、身份变了时、写入失败自愈时碰到它也拆(它只拖慢写入,查询已经不用它)。
+    static let legacyTitleIndexName = "song_sort_title"
 
     /// 凡是索引定义里用了本地化排序规则的索引(`localizedCompare` / `localizedStandardCompare`)。
     /// 系统或语言变了,它们里面的先后就是旧的:打开时统统拆掉(`LibraryCatalog.dropLocalizedIndexes`),后台按
@@ -463,7 +473,10 @@ enum LibraryCatalogSchema {
         _ db: Database, includingBackgroundSortIndexes: Bool = true, includingLocalizedIndexes: Bool = true
     ) throws {
         var indexes = includingBackgroundSortIndexes ? deferredIndexes : migrationIndexes
-        if !includingLocalizedIndexes { indexes.removeAll { localizedIndexNames.contains($0.name) } }
+        if !includingLocalizedIndexes {
+            // 标题的二进制键索引也不在打开时建(主线程上整库排一遍),留给后台。
+            indexes.removeAll { localizedIndexNames.contains($0.name) || $0.name == keyedTitleIndexName }
+        }
         for index in indexes {
             try db.execute(sql: index.sql)
         }
@@ -473,6 +486,8 @@ enum LibraryCatalogSchema {
         for index in deferredIndexes {
             try db.execute(sql: "DROP INDEX IF EXISTS \(index.name)")
         }
+        // 旧版的标题索引批量写入时也不留着(它在每一行写入时都要回调本地化比较)。
+        try db.execute(sql: "DROP INDEX IF EXISTS \(legacyTitleIndexName)")
     }
 
     /// 批量写入期间写连接的页缓存(KiB);写完恢复 `LibraryScale.connectionCacheKiB`。

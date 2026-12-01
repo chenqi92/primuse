@@ -6,13 +6,13 @@ import Testing
 /// 夹具里「互相矛盾」的专辑标题的共同前缀(合成字符串,不是真实标题)。
 private let contradictionPrefix = "zz-synthetic-contradiction-"
 
-/// 写入失败自愈(`healLocalizedIndexesAfterCorruptWrite`)一次隔离全部六条本地化索引;其中没问题的要在后台一条一条补回来、
+/// 写入失败自愈(`healLocalizedIndexesAfterCorruptWrite`)一次隔离全部五条本地化索引;其中没问题的要在后台一条一条补回来、
 /// 验证过再用,真的不一致的留在隔离名单里(见 `LibraryCatalog+IndexRequalification.swift`)。
 ///
-/// 造故障的办法:K1 的测试用「建索引与读索引用两套比较」,那样六条索引全坏,分不出谁该回来。这里用同名比较替换 GRDB 的
+/// 造故障的办法:K1 的测试用「建索引与读索引用两套比较」,那样五条索引全坏,分不出谁该回来。这里用同名比较替换 GRDB 的
 /// 本地化比较,它对绝大多数字符串与平常一样,只有「两个都带 `contradictionPrefix` 的不同字符串」时不论谁在前都答「降序」,
 /// 与真机上自相矛盾的那一对同一个性质。这样的字符串只出现在专辑标题里,于是只有按专辑标题建的 `album_title` 与
-/// `song_sort_album` 在这套比较下**重建之后仍然**不一致,其余四条一致。
+/// `song_sort_album` 在这套比较下**重建之后仍然**不一致,其余三条一致。
 /// 为什么一定会报「缺行」:在索引里找键 p 时 SQLite 把索引里的条目 q 与 p 比,两个都带前缀就恒为「q 大于 p」,于是对带前缀的
 /// 键二分一路向左,只有恰好落在那条固定路径上的几行(约 log2 条)能找到自己,四十行里其余的都找不到;
 /// 改一行、删一行时找不到旧条目就是 `SQLITE_CORRUPT`,`integrity_check` 报「row N missing from index X」。
@@ -20,8 +20,9 @@ private let contradictionPrefix = "zz-synthetic-contradiction-"
 struct LibraryCatalogIndexRequalificationTests {
     /// 与夹具建库时的系统版本不同:打开时拆掉本地化索引、用下面这套比较重建。
     static let system = "Version 98 (Build REQ)"
-    /// 本地化比较之外建索引的先后(`LibraryCatalogSchema.localizedIndexBuildOrder`)里没问题的四条。
-    static let healthyOrder = ["song_sort_title", "artist_name", "song_sort_artist", "song_sort_fileName"]
+    /// 本地化比较之外建索引的先后(`LibraryCatalogSchema.localizedIndexBuildOrder`)里没问题的三条
+    /// (标题那条已改成二进制键索引,不在这五条里)。
+    static let healthyOrder = ["artist_name", "song_sort_artist", "song_sort_fileName"]
     static let faultyOrder = ["album_title", "song_sort_album"]
     static let healthy = Set(healthyOrder)
     static let faulty = Set(faultyOrder)
@@ -71,7 +72,7 @@ struct LibraryCatalogIndexRequalificationTests {
         )
     }
 
-    /// 换了系统版本打开(拆掉旧索引),再按矛盾的比较把六条都建出来:没验证过,与「写入先于验证」的情形一样。
+    /// 换了系统版本打开(拆掉旧索引),再按矛盾的比较把五条都建出来:没验证过,与「写入先于验证」的情形一样。
     static func openWithRebuiltIndexes(_ fixture: Fixture) throws -> LibraryCatalog {
         let catalog = try open(fixture)
         #expect(try catalog.buildPendingSortIndexes())
@@ -102,7 +103,7 @@ struct LibraryCatalogIndexRequalificationTests {
         return error
     }
 
-    /// 走到「未验证的索引让写入失败 → 自愈(六条全拆、全部列进重验名单)→ 同一笔写入重试成功」之后。
+    /// 走到「未验证的索引让写入失败 → 自愈(五条全拆、全部列进重验名单)→ 同一笔写入重试成功」之后。
     static func healedCatalog(_ fixture: Fixture) throws -> (catalog: LibraryCatalog, corruption: Error) {
         let catalog = try openWithRebuiltIndexes(fixture)
         let corruption = try failingWrite(catalog, retitled(fixture, version: 1))
@@ -230,11 +231,12 @@ struct LibraryCatalogIndexRequalificationTests {
         }
         #expect(stopped)
         let killed = try Self.state(catalog)
-        #expect(killed.current == "song_sort_title")
-        #expect(killed.attempts == ["song_sort_title": 1])
+        // 重验的第一条是排在最前的 `album_title`(矛盾的那一条之一)。
+        #expect(killed.current == "album_title")
+        #expect(killed.attempts == ["album_title": 1])
         #expect(killed.names == Self.everything)
-        #expect(try LibraryCatalogIndexQuarantineTests.present(catalog) == ["song_sort_title"])
-        #expect(try !catalog.quarantinedLocalizedIndexNames().contains("song_sort_title"))
+        #expect(try LibraryCatalogIndexQuarantineTests.present(catalog) == ["album_title"])
+        #expect(try !catalog.quarantinedLocalizedIndexNames().contains("album_title"))
         #expect(try catalog.hasPendingIndexRequalification())
         catalog.close()
 
@@ -242,8 +244,8 @@ struct LibraryCatalogIndexRequalificationTests {
         catalog = try Self.open(fixture)
         #expect(try Self.state(catalog) == killed)
         let results = try catalog.requalifyLocalizedIndexesIfNeeded()
-        #expect(results.first?.name == "song_sort_title")
-        #expect(results.first?.restored == true)
+        #expect(results.first?.name == "album_title")
+        #expect(results.first?.restored == false)
         #expect(results.first?.buildMilliseconds == 0)
         #expect(results.filter(\.restored).map(\.name) == Self.healthyOrder)
         #expect(results.filter { !$0.restored }.map(\.name) == Self.faultyOrder)
@@ -252,7 +254,7 @@ struct LibraryCatalogIndexRequalificationTests {
         let finished = try Self.state(catalog)
         #expect(finished.current == nil)
         #expect(finished.names.isEmpty)
-        #expect(finished.attempts["song_sort_title"] == 1)
+        #expect(finished.attempts["album_title"] == 1)
         try Self.expectEveryRowOrdered(catalog, count: fixture.songs.count)
     }
 
@@ -261,7 +263,7 @@ struct LibraryCatalogIndexRequalificationTests {
         let fixture = try Self.makeFixture()
         let catalog = try Self.healedCatalog(fixture).catalog
 
-        // 停在 album_title 刚建好(它是不一致的那一条;排在它前面的 song_sort_title 已经验证过、回来了)。
+        // 停在 album_title 刚建好(它是不一致的那一条,也是重验的第一条)。
         // 用它而不用 song_sort_album:改一行时在普通列的索引里找不到旧条目,SQLite 报索引损坏;`song_sort_album`
         // 是表达式索引(`coalesce(albumTitle, '')`),同样找不到却不报错(实测),只有验证查得出它。
         var stopped = false
@@ -273,7 +275,7 @@ struct LibraryCatalogIndexRequalificationTests {
             stopped = true
         }
         #expect(stopped)
-        let untouched: Set = ["song_sort_title"]
+        let untouched: Set<String> = []
         let waiting: Set = ["artist_name", "song_sort_artist", "song_sort_album", "song_sort_fileName"]
         #expect(try LibraryCatalogIndexQuarantineTests.present(catalog) == untouched.union(["album_title"]))
         #expect(try Self.state(catalog).current == "album_title")
@@ -315,7 +317,7 @@ struct LibraryCatalogIndexRequalificationTests {
         try catalog.pool.write { db in
             try LibraryCatalog.saveRequalificationState(
                 LibraryCatalog.IndexRequalificationState(
-                    names: ["song_sort_title"], attempts: ["song_sort_title": 1], current: "song_sort_title"
+                    names: ["artist_name"], attempts: ["artist_name": 1], current: "artist_name"
                 ),
                 in: db
             )
@@ -325,14 +327,14 @@ struct LibraryCatalogIndexRequalificationTests {
         let first = try Self.failingWrite(catalog, writes)
         var firstHeal: [LibraryCatalog.LocalizedIndexQuarantine] = []
         #expect(try catalog.healLocalizedIndexesAfterCorruptWrite(first, onQuarantined: { firstHeal.append($0) }))
-        #expect(firstHeal.map(\.name) == ["song_sort_title"])
-        #expect(try LibraryCatalogIndexQuarantineTests.present(catalog) == Self.everything.subtracting(["song_sort_title"]))
+        #expect(firstHeal.map(\.name) == ["artist_name"])
+        #expect(try LibraryCatalogIndexQuarantineTests.present(catalog) == Self.everything.subtracting(["artist_name"]))
         #expect(try Self.state(catalog).current == nil)
 
         let second = try Self.failingWrite(catalog, writes)
         var secondHeal: [LibraryCatalog.LocalizedIndexQuarantine] = []
         #expect(try catalog.healLocalizedIndexesAfterCorruptWrite(second, onQuarantined: { secondHeal.append($0) }))
-        #expect(Set(secondHeal.map(\.name)) == Self.everything.subtracting(["song_sort_title"]))
+        #expect(Set(secondHeal.map(\.name)) == Self.everything.subtracting(["artist_name"]))
         #expect(try LibraryCatalogIndexQuarantineTests.present(catalog).isEmpty)
 
         try catalog.apply(upserts: writes)
@@ -341,10 +343,10 @@ struct LibraryCatalogIndexRequalificationTests {
 
         // 嫌疑(定论)不回来;其余的在重验名单里,健康的回来、矛盾的留在隔离里。
         let state = try Self.state(catalog)
-        #expect(state.names == Self.everything.subtracting(["song_sort_title"]))
+        #expect(state.names == Self.everything.subtracting(["artist_name"]))
         let results = try catalog.requalifyLocalizedIndexesIfNeeded()
-        #expect(results.filter(\.restored).map(\.name) == ["artist_name", "song_sort_artist", "song_sort_fileName"])
-        #expect(try catalog.quarantinedLocalizedIndexNames() == Self.faulty.union(["song_sort_title"]))
+        #expect(results.filter(\.restored).map(\.name) == ["song_sort_artist", "song_sort_fileName"])
+        #expect(try catalog.quarantinedLocalizedIndexNames() == Self.faulty.union(["artist_name"]))
         try Self.expectEveryRowOrdered(catalog, count: fixture.songs.count)
     }
 
@@ -355,7 +357,7 @@ struct LibraryCatalogIndexRequalificationTests {
         let first = try catalog.requalifyLocalizedIndexesIfNeeded()
         #expect(first.filter(\.restored).map(\.name) == Self.healthyOrder)
 
-        // 之后又来一笔让写入失败的新标题:四条回来的又被自愈拆掉(验证隔离的两条不是新隔离的,不进名单)。
+        // 之后又来一笔让写入失败的新标题:三条回来的又被自愈拆掉(验证隔离的两条不是新隔离的,不进名单)。
         var second: [LibraryCatalog.LocalizedIndexQuarantine] = []
         #expect(try catalog.healLocalizedIndexesAfterCorruptWrite(corruption, onQuarantined: { second.append($0) }))
         #expect(Set(second.map(\.name)) == Self.healthy)
@@ -366,7 +368,7 @@ struct LibraryCatalogIndexRequalificationTests {
         #expect(counted.attempts.filter { Self.healthy.contains($0.key) }.values.allSatisfy { $0 == 2 })
         #expect(counted.attempts.filter { Self.faulty.contains($0.key) }.values.allSatisfy { $0 == 1 })
 
-        // 第三次自愈:这四条已经重验过两次,不再提供;不再有后台工作,索引也不重建。
+        // 第三次自愈:这三条已经重验过两次,不再提供;不再有后台工作,索引也不重建。
         #expect(try catalog.healLocalizedIndexesAfterCorruptWrite(corruption))
         let final = try Self.state(catalog)
         #expect(final.names.isEmpty)
@@ -386,7 +388,7 @@ struct LibraryCatalogIndexRequalificationTests {
         #expect(Set(verification.quarantined) == Self.faulty)
         #expect(try !catalog.hasPendingIndexRequalification())
 
-        // 之后一次写入失败自愈:健康的四条进名单,验证隔离的两条不进。
+        // 之后一次写入失败自愈:健康的三条进名单,验证隔离的两条不进。
         var healed: [LibraryCatalog.LocalizedIndexQuarantine] = []
         #expect(try catalog.healLocalizedIndexesAfterCorruptWrite(
             LibraryCatalogWriteFailure.makeCorruptIndexErrorForTesting(), onQuarantined: { healed.append($0) }

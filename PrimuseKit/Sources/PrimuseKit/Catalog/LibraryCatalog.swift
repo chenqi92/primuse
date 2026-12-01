@@ -200,6 +200,9 @@ public final class LibraryCatalog: @unchecked Sendable {
                 try Self.setMeta(MetaKey.sortIndexesDeferred, "0", in: db)
                 try Self.notePendingSortIndexes(in: db)
             }
+            // 标题排序的二进制键索引:缺的记成待建(后台补建),旧的 `song_sort_title` 在新的已经在时拆掉。
+            try Self.dropLegacyTitleIndexIfSuperseded(in: db)
+            try Self.noteKeyedTitleIndexPendingIfMissing(in: db)
             return dropped
         }
     }
@@ -319,6 +322,8 @@ public final class LibraryCatalog: @unchecked Sendable {
             try db.execute(sql: "DROP INDEX IF EXISTS \(index.name)")
             dropped += 1
         }
+        // 旧版的标题索引已不在登记表里,但旧版建的目录里还有它:同样按旧排序建的,一并拆。
+        if try dropLegacyTitleIndex(in: db) { dropped += 1 }
         let definitions = try String.fetchAll(
             db, sql: "SELECT sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL"
         )

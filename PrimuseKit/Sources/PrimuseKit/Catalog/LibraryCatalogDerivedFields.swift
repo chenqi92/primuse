@@ -125,6 +125,25 @@ struct LibraryCatalogDerivedFields {
         value.utf8.contains(0) ? value.replacingOccurrences(of: "\0", with: "\u{FFFD}") : value
     }
 
+    /// 两个标题按列里存的文本(`columnText`)的 UTF-8 字节逐字节比,与 SQLite 默认的 BINARY 比较一样
+    /// (索引 `song_k_title` 的 `title` 列)。标题的读音键相同时内存里的比较器用它收尾,目录与内存给出同一个先后。
+    /// 不用 `String <`:它按规范等价比,字节不同的两种写法(组合字符 / 预组合字符)会被判成同一个。
+    static func compareBinary(_ lhs: String, _ rhs: String) -> ComparisonResult {
+        var left = columnText(lhs)
+        var right = columnText(rhs)
+        return left.withUTF8 { leftBytes -> ComparisonResult in
+            right.withUTF8 { rightBytes -> ComparisonResult in
+                let common = min(leftBytes.count, rightBytes.count)
+                if common > 0, let leftBase = leftBytes.baseAddress, let rightBase = rightBytes.baseAddress {
+                    let order = memcmp(leftBase, rightBase, common)
+                    if order != 0 { return order < 0 ? .orderedAscending : .orderedDescending }
+                }
+                if leftBytes.count == rightBytes.count { return .orderedSame }
+                return leftBytes.count < rightBytes.count ? .orderedAscending : .orderedDescending
+            }
+        }
+    }
+
     /// 稳定的 47 位哈希(FNV-1a 64 取高位):跨进程、跨版本不变,存进库里当索引键;
     /// 47 位以内的非负整数 SQLite 用 6 字节存。碰撞只多读几行,查询总会再比原文。
     static func stableHash(_ text: String) -> Int64 {

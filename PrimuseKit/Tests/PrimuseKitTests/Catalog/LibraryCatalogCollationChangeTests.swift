@@ -150,7 +150,7 @@ struct LibraryCatalogCollationChangeTests {
 
         // 主要的排序查询又走各自的覆盖索引,不再临时排序。
         let orders: [(LibrarySongSortOrder, String)] = [
-            (.title, "song_sort_title"), (.artist, "song_sort_artist"), (.album, "song_sort_album"),
+            (.title, "song_k_title"), (.artist, "song_sort_artist"), (.album, "song_sort_album"),
             (.fileName, "song_sort_fileName"), (.albumDescending, "song_sort_album"),
         ]
         for (order, index) in orders {
@@ -277,11 +277,14 @@ struct LibraryCatalogCollationChangeTests {
         let reopened = try LibraryCatalog(path: temporary.path)
         let names = try Self.indexNames(reopened)
         #expect(names.isSuperset(of: ["song_id", "song_source", "song_sort_dateAdded"]))
-        // 标题那条也不在打开里建:本地化的四条歌曲索引都留给后台。
-        #expect(names.isDisjoint(with: ["song_sort_title", "song_sort_artist", "song_sort_album", "song_sort_fileName"]))
+        // 标题的二进制键索引也不在打开里建:它与本地化的三条歌曲索引都留给后台。
+        let background: Set = ["song_k_title", "song_sort_artist", "song_sort_album", "song_sort_fileName"]
+        #expect(names.isDisjoint(with: background))
         #expect(try reopened.hasPendingSortIndexes())
         #expect(try reopened.buildPendingSortIndexes())
         #expect(try Self.localizedPresent(reopened) == LibraryCatalogSchema.localizedIndexNames)
+        #expect(try Self.indexNames(reopened).contains("song_k_title"))
+        #expect(try !Self.indexNames(reopened).contains("song_sort_title"))
     }
 
     @Test("Every index that uses a system-dependent collation is registered for the drop and the rebuild")
