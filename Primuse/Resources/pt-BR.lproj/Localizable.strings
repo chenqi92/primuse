@@ -3545,6 +3545,8 @@
 "sidebar_toggle" = "Alternar barra lateral";
 "sidebar_width" = "Largura da barra lateral";
 "silence_skipping_desc" = "As transições inteligentes analisam automaticamente os limites audíveis. Essas opções também ignoram o silêncio limite durante a reprodução normal. O modo de alta fidelidade deixa os limites de áudio inalterados.";
+"keep_albums_as_mastered" = "Manter álbuns como masterizados";
+"keep_albums_as_mastered_desc" = "Faixas consecutivas de um álbum tocam sem pausa e sem fade.";
 "similar_empty" = "Não há faixas semelhantes em sua biblioteca";
 "similar_empty_hint" = "Nenhuma das recomendações do Last.fm correspondeu à sua biblioteca.";
 "similar_failed" = "Falha ao carregar";

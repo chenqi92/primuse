@@ -35,6 +35,7 @@ enum SettingsCatalogData {
         SettingDefinition(id: "playback.crossfade", titleKey: "crossfade", iosPage: .playback, macPage: .playback, keywords: ["cross fade", "crossfade", "淡入淡出", "歌曲衔接", "转场"]),
         SettingDefinition(id: "playback.crossfadeMode", titleKey: "crossfade_mode", iosPage: .playback, macPage: .playback, keywords: ["Crossfade Mode"], anchor: "playback.crossfade"),
         SettingDefinition(id: "playback.crossfadeDuration", titleKey: "crossfade_duration", iosPage: .playback, macPage: .playback, keywords: ["crossfade_max_duration", "Crossfade Duration"], anchor: "playback.crossfade"),
+        SettingDefinition(id: "playback.keepAlbums", titleKey: "keep_albums_as_mastered", iosPage: .playback, macPage: .playback, keywords: ["Keep albums as mastered", "gapless album", "按原样保留专辑", "专辑无缝", "整张专辑", "现场专辑"]),
         SettingDefinition(id: "playback.skipLeadingSilence", titleKey: "skip_leading_silence", iosPage: .playback, macPage: .playback, keywords: ["Skip leading silence"]),
         SettingDefinition(id: "playback.skipTrailingSilence", titleKey: "skip_trailing_silence", iosPage: .playback, macPage: .playback, keywords: ["Skip trailing silence"]),
         SettingDefinition(id: "playback.replayGain", titleKey: "replay_gain", iosPage: .playback, macPage: .playback, keywords: ["ReplayGain", "音量统一", "音量忽大忽小", "响度"]),

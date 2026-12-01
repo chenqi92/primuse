@@ -3399,6 +3399,7 @@ private struct MacSTPlaybackView: View {
                     }
                     .disabled(s.outputMode == .highFidelity)
                     .pmSlideTransition(edge: .top)
+                    KeepAlbumsAsMasteredRow(settings: s)
                 }
                 MacSTRow(Lz("Skip leading silence")) {
                     MacSTToggle(isOn: $s.skipLeadingSilenceEnabled)

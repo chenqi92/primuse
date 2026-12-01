@@ -786,6 +786,8 @@
 "skip_leading_silence" = "시작 부분 무음 건너뛰기";
 "skip_trailing_silence" = "끝부분 무음 건너뛰기";
 "silence_skipping_desc" = "스마트 전환은 들리는 경계를 자동으로 분석합니다. 이 옵션은 일반 재생에서도 앞뒤 무음을 건너뜁니다. 하이파이 모드에서는 오디오 경계를 변경하지 않습니다.";
+"keep_albums_as_mastered" = "앨범 원본 그대로 유지";
+"keep_albums_as_mastered_desc" = "앨범의 연속된 곡은 페이드 없이 끊김 없이 재생합니다.";
 "Crossfade Mode" = "크로스페이드 모드";
 "Energy-aware song boundaries" = "에너지 기반 곡 경계";
 "Fixed overlap" = "고정 겹침";

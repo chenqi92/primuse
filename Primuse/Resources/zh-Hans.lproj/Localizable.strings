@@ -506,6 +506,8 @@
 "skip_leading_silence" = "跳过开头静音";
 "skip_trailing_silence" = "跳过结尾静音";
 "silence_skipping_desc" = "智能转场会自动分析可听边界；这些开关也会在普通播放时跳过首尾静音。高保真模式不会修改音频边界。";
+"keep_albums_as_mastered" = "按原样保留专辑";
+"keep_albums_as_mastered_desc" = "专辑里相邻的曲目无缝衔接，不做淡入淡出。";
 "Crossfade Mode" = "转场模式";
 "Energy-aware song boundaries" = "感知歌曲能量边界";
 "Fixed overlap" = "固定重叠时长";

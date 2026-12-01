@@ -786,6 +786,8 @@
 "skip_leading_silence" = "Stille am Anfang überspringen";
 "skip_trailing_silence" = "Stille am Ende überspringen";
 "silence_skipping_desc" = "Intelligente Übergänge analysieren hörbare Grenzen automatisch. Diese Schalter überspringen Stille auch bei normaler Wiedergabe. Im High-Fidelity-Modus bleiben Audiogrenzen unverändert.";
+"keep_albums_as_mastered" = "Alben wie gemastert belassen";
+"keep_albums_as_mastered_desc" = "Aufeinanderfolgende Titel eines Albums laufen lückenlos, ohne Überblendung.";
 "Crossfade Mode" = "Überblendmodus";
 "Energy-aware song boundaries" = "Energieabhängige Titelgrenzen";
 "Fixed overlap" = "Feste Überlappung";

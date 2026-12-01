@@ -506,6 +506,8 @@
 "skip_leading_silence" = "Skip leading silence";
 "skip_trailing_silence" = "Skip trailing silence";
 "silence_skipping_desc" = "Smart transitions analyze audible boundaries automatically. These switches also skip boundary silence during ordinary playback. High Fidelity mode leaves audio boundaries unchanged.";
+"keep_albums_as_mastered" = "Keep albums as mastered";
+"keep_albums_as_mastered_desc" = "Consecutive tracks of an album play gapless, without a fade.";
 "Crossfade Mode" = "Crossfade Mode";
 "Energy-aware song boundaries" = "Energy-aware song boundaries";
 "Fixed overlap" = "Fixed overlap";

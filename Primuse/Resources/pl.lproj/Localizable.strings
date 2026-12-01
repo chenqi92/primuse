@@ -3545,6 +3545,8 @@
 "sidebar_toggle" = "Przełącz pasek boczny";
 "sidebar_width" = "Szerokość paska bocznego";
 "silence_skipping_desc" = "Inteligentne przejścia automatycznie analizują słyszalne granice. Przełączniki te pomijają także ciszę graniczną podczas zwykłego odtwarzania. Tryb High Fidelity pozostawia granice dźwięku bez zmian.";
+"keep_albums_as_mastered" = "Zachowaj albumy w oryginale";
+"keep_albums_as_mastered_desc" = "Kolejne utwory z albumu grają bez przerwy i bez płynnego przejścia.";
 "similar_empty" = "Brak podobnych utworów w Twojej bibliotece";
 "similar_empty_hint" = "Żadna z rekomendacji Last.fm nie pasuje do Twojej biblioteki.";
 "similar_failed" = "Nie udało się załadować";

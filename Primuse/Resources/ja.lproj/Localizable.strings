@@ -787,6 +787,8 @@
 "skip_leading_silence" = "冒頭の無音をスキップ";
 "skip_trailing_silence" = "末尾の無音をスキップ";
 "silence_skipping_desc" = "スマートトランジションは可聴境界を自動分析します。これらの設定は通常再生でも前後の無音をスキップします。高音質モードでは音声境界を変更しません。";
+"keep_albums_as_mastered" = "アルバムをそのまま保つ";
+"keep_albums_as_mastered_desc" = "アルバムの連続する曲はフェードせず、つなぎ目なく再生します。";
 "Crossfade Mode" = "クロスフェードモード";
 "Energy-aware song boundaries" = "音量を考慮した曲の境界";
 "Fixed overlap" = "固定オーバーラップ";

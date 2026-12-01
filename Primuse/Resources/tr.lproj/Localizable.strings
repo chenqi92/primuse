@@ -833,6 +833,8 @@
 "artist_name_settings_reset" = "Varsayılanlara Sıfırla";
 "Play Radio" = "Radyo Çal";
 "silence_skipping_desc" = "Akıllı geçişler duyulabilir sınırları otomatik olarak analiz eder. Bu anahtarlar aynı zamanda sıradan oynatma sırasında sınır sessizliğini de atlar. Yüksek Doğruluk modu ses sınırlarını değiştirmeden bırakır.";
+"keep_albums_as_mastered" = "Albümleri olduğu gibi koru";
+"keep_albums_as_mastered_desc" = "Bir albümün ardışık parçaları, geçiş efekti olmadan kesintisiz çalar.";
 "a11y_enable_music_video" = "Müzik videosunu etkinleştir";
 "theme_color_palette_footer" = "Seçilen renk, uygulamada ve widget'larda kullanılır ve kapak resmi artık onu değiştirmez.";
 "stats_server_unavailable_desc" = "Tam sunucu anlık görüntüsü mevcut değil. Bağlantıyı kontrol edin ve yenileyin.";
