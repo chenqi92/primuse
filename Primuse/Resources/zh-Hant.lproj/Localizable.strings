@@ -6244,7 +6244,7 @@
 "a11y_minimize_player" = "收起播放頁";
 "spoken_word_player_chapter_eyebrow" = "Chapter";
 "spoken_word_player_current_part" = "目前章節";
-"spoken_word_player_progress_eyebrow" = "全書進度";
+"spoken_word_player_progress_eyebrow" = "整體進度";
 "spoken_word_player_now_listening" = "正在收聽";
 "spoken_word_part_remaining_under_minute" = "本章還剩不到 1 分鐘";
 "podcast_remaining_under_minute" = "剩餘不到 1 分鐘";
