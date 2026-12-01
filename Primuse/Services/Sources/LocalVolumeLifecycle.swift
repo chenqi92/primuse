@@ -221,6 +221,27 @@ final class LocalReferenceVolumeObserver: @unchecked Sendable {
     }
 }
 
+extension LocalReferenceResolutionWorker {
+    struct PresenterProbe: Sendable {
+        let sourceID: String
+        let url: URL
+        let isDirectory: Bool
+    }
+
+    func unreachableSourceIDs(from probes: [PresenterProbe]) -> Set<String> {
+        var unreachable: Set<String> = []
+        for probe in probes {
+            if unreachable.contains(probe.sourceID) { continue }
+            let reachable = FileManager.default.fileExists(atPath: probe.url.path)
+                || (!probe.isDirectory && UbiquitousPlaybackFile.isEvictedPlaceholder(probe.url))
+            if !reachable {
+                unreachable.insert(probe.sourceID)
+            }
+        }
+        return unreachable
+    }
+}
+
 extension LocalReferenceRefreshService {
     private struct PresenterSignature: Equatable {
         let virtualPathComponent: String?
@@ -233,25 +254,33 @@ extension LocalReferenceRefreshService {
         let volumePath = volumeURL.map(LocalVolumeEventLog.normalizedPath(for:))
         switch kind {
         case .mounted:
-            var missingOrUnhealthy: Set<String> = []
+            var missing: Set<String> = []
             var remounted: Set<String> = []
+            var probes: [LocalReferenceResolutionWorker.PresenterProbe] = []
             for sourceID in pendingPresenterSourceIDs {
-                if !hasHealthyPresenters(for: sourceID) {
-                    missingOrUnhealthy.insert(sourceID)
+                if !hasRegisteredPresenters(for: sourceID) {
+                    missing.insert(sourceID)
                 } else if let volumePath, !volumePath.isEmpty {
                     if sourceResidesOnVolume(sourceID, volumePath: volumePath) {
                         remounted.insert(sourceID)
+                    } else {
+                        appendPresenterProbes(for: sourceID, into: &probes)
                     }
                 } else {
                     remounted.insert(sourceID)
                 }
             }
-            let targets = missingOrUnhealthy.union(remounted)
-            guard !targets.isEmpty else { return }
-            reconcileSpecificSources(targets, forceReplace: remounted)
+            let targets = missing.union(remounted)
+            if !targets.isEmpty {
+                reconcileSpecificSources(targets, forceReplace: remounted)
+            }
+            if !probes.isEmpty {
+                probeUnreachablePresentersOffMain(probes, teardownBeforeReconcile: false)
+            }
 
         case .unmounted:
-            var affected: Set<String> = []
+            var matchedVolume: Set<String> = []
+            var probes: [LocalReferenceResolutionWorker.PresenterProbe] = []
             for (sourceID, presenters) in presentersBySourceID {
                 let matchesVolume: Bool = {
                     guard let volumePath, !volumePath.isEmpty else { return true }
@@ -263,25 +292,68 @@ extension LocalReferenceRefreshService {
                         )
                     }
                 }()
-                let hasUnreachable = presenters.contains { !Self.presenterIsReachable($0) }
-                if matchesVolume || hasUnreachable {
-                    affected.insert(sourceID)
+                if matchesVolume {
+                    matchedVolume.insert(sourceID)
+                } else {
+                    appendPresenterProbes(for: sourceID, into: &probes)
                 }
             }
-            guard !affected.isEmpty else { return }
-            for sourceID in affected {
-                unregisterPresenters(for: sourceID)
+            if !matchedVolume.isEmpty {
+                tearDownAndReconcileUnmounted(matchedVolume)
             }
-            let stillMonitored = affected.intersection(pendingPresenterSourceIDs)
-            if !stillMonitored.isEmpty {
-                reconcileSpecificSources(stillMonitored, forceReplace: [])
+            if !probes.isEmpty {
+                probeUnreachablePresentersOffMain(probes, teardownBeforeReconcile: true)
+            }
+        }
+    }
+
+    private func tearDownAndReconcileUnmounted(_ affected: Set<String>) {
+        for sourceID in affected {
+            unregisterPresenters(for: sourceID)
+        }
+        let stillMonitored = affected.intersection(pendingPresenterSourceIDs)
+        if !stillMonitored.isEmpty {
+            reconcileSpecificSources(stillMonitored, forceReplace: [])
+        }
+    }
+
+    private func appendPresenterProbes(
+        for sourceID: String,
+        into probes: inout [LocalReferenceResolutionWorker.PresenterProbe]
+    ) {
+        guard let presenters = presentersBySourceID[sourceID] else { return }
+        for presenter in presenters {
+            guard let url = presenter.presentedItemURL else { continue }
+            probes.append(.init(
+                sourceID: sourceID,
+                url: url,
+                isDirectory: presenter.reference.isDirectory
+            ))
+        }
+    }
+
+    private func probeUnreachablePresentersOffMain(
+        _ probes: [LocalReferenceResolutionWorker.PresenterProbe],
+        teardownBeforeReconcile: Bool
+    ) {
+        let worker = resolutionWorker
+        Task { @MainActor [weak self] in
+            let unreachable = await worker.unreachableSourceIDs(from: probes)
+            guard let self, self.isPresenting, !unreachable.isEmpty else { return }
+            if teardownBeforeReconcile {
+                self.tearDownAndReconcileUnmounted(unreachable)
+            } else {
+                let monitored = unreachable.intersection(self.pendingPresenterSourceIDs)
+                if !monitored.isEmpty {
+                    self.reconcileSpecificSources(monitored, forceReplace: [])
+                }
             }
         }
     }
 
     func reconcileAfterReferenceRecovery(sourceID: String) {
         guard isPresenting, pendingPresenterSourceIDs.contains(sourceID) else { return }
-        reconcileSpecificSources([sourceID], forceReplace: hasHealthyPresenters(for: sourceID) ? [sourceID] : [])
+        reconcileSpecificSources([sourceID], forceReplace: hasRegisteredPresenters(for: sourceID) ? [sourceID] : [])
     }
 
     func reconcileSpecificSources(_ sourceIDs: Set<String>, forceReplace: Set<String>) {
@@ -364,7 +436,7 @@ extension LocalReferenceRefreshService {
     ) {
         if !forceReplace,
            !references.isEmpty,
-           hasHealthyPresenters(for: sourceID),
+           hasRegisteredPresenters(for: sourceID),
            presenterSignature(for: sourceID) == Self.referenceSignature(references) {
             schedulePending(sourceID)
             return
@@ -393,12 +465,12 @@ extension LocalReferenceRefreshService {
         schedulePending(sourceID)
     }
 
-    func hasHealthyPresenters(for sourceID: String) -> Bool {
+    func hasRegisteredPresenters(for sourceID: String) -> Bool {
         guard let presenters = presentersBySourceID[sourceID], !presenters.isEmpty else { return false }
         #if os(macOS)
         guard eventStreams[sourceID] != nil else { return false }
         #endif
-        return presenters.allSatisfy(Self.presenterIsReachable)
+        return true
     }
 
     private func sourceResidesOnVolume(_ sourceID: String, volumePath: String) -> Bool {
@@ -419,13 +491,6 @@ extension LocalReferenceRefreshService {
                 isInsideVolume: volumePath
             )
         }
-        return false
-    }
-
-    private static func presenterIsReachable(_ presenter: LocalReferenceFilePresenter) -> Bool {
-        guard let url = presenter.presentedItemURL else { return false }
-        if FileManager.default.fileExists(atPath: url.path) { return true }
-        if !presenter.reference.isDirectory && UbiquitousPlaybackFile.isEvictedPlaceholder(url) { return true }
         return false
     }
 

@@ -12,8 +12,11 @@ struct LocalReferenceResolutionState: Sendable {
     var bookmarksUnavailable = false
     var observedVolumeGeneration: UInt64 = 0
     var lastUnavailableUptime: UInt64?
+    var lastUnreachableAttemptUptime: UInt64?
+    var unreachableObservedVolumeGeneration: UInt64?
     var unavailableRetryCooldownNanoseconds: UInt64 = defaultUnavailableRetryCooldownNanoseconds
     var resolutionCount = 0
+    var resolveReferencesOverride: (@Sendable (String) -> [LocalBookmarkStore.ResolvedReference]?)?
 }
 
 extension LocalFileSource {
@@ -23,12 +26,19 @@ extension LocalFileSource {
         referenceState.unavailableRetryCooldownNanoseconds = nanoseconds
     }
 
+    func setReferenceResolverForTesting(
+        _ resolver: (@Sendable (String) -> [LocalBookmarkStore.ResolvedReference]?)?
+    ) {
+        referenceState.resolveReferencesOverride = resolver
+    }
+
     func resolveReferenceRootsIfNeeded(
         checkReachability: Bool = false,
         forceRetryUnavailable: Bool = false
     ) {
         #if os(iOS) || os(macOS)
         let currentGeneration = LocalVolumeEventLog.shared.currentGeneration
+        let nowUptime = DispatchTime.now().uptimeNanoseconds
         var volumeAffected = false
         var shouldRetryUnavailable = false
 
@@ -37,8 +47,7 @@ extension LocalFileSource {
                 let generationChanged = currentGeneration != referenceState.observedVolumeGeneration
                 let cooldownElapsed: Bool = {
                     guard let lastUptime = referenceState.lastUnavailableUptime else { return true }
-                    return DispatchTime.now().uptimeNanoseconds &- lastUptime
-                        >= referenceState.unavailableRetryCooldownNanoseconds
+                    return nowUptime &- lastUptime >= referenceState.unavailableRetryCooldownNanoseconds
                 }()
                 shouldRetryUnavailable = forceRetryUnavailable || generationChanged || cooldownElapsed
                 guard shouldRetryUnavailable else { return }
@@ -61,23 +70,48 @@ extension LocalFileSource {
             && !referenceRoots.isEmpty
             && referenceRoots.contains { !referenceRootIsReachable($0) }
 
+        if checkReachability && !rootUnreachable && !referenceRoots.isEmpty {
+            referenceState.lastUnreachableAttemptUptime = nil
+            referenceState.unreachableObservedVolumeGeneration = nil
+        }
+
+        let shouldRetryUnreachable: Bool = {
+            guard rootUnreachable else { return false }
+            if forceRetryUnavailable { return true }
+            guard let lastAttempt = referenceState.lastUnreachableAttemptUptime else { return true }
+            if let lastGeneration = referenceState.unreachableObservedVolumeGeneration,
+               currentGeneration != lastGeneration {
+                return true
+            }
+            return nowUptime &- lastAttempt >= referenceState.unavailableRetryCooldownNanoseconds
+        }()
+
         guard !referenceState.hasResolved
                 || shouldRetryUnavailable
                 || volumeAffected
-                || rootUnreachable else { return }
+                || shouldRetryUnreachable else { return }
 
         let wasUnavailable = referenceState.bookmarksUnavailable
         let previousPaths = referenceRoots.map { $0.url.standardizedFileURL.path }
         referenceState.hasResolved = true
-        referenceState.observedVolumeGeneration = LocalVolumeEventLog.shared.currentGeneration
+        let resolvedGeneration = LocalVolumeEventLog.shared.currentGeneration
+        referenceState.observedVolumeGeneration = resolvedGeneration
         referenceState.resolutionCount += 1
 
         // Actor-isolated I/O: constructing a connector on the UI thread never
         // waits for ScopedBookmarkAgent or an unavailable network volume.
-        guard let references = LocalBookmarkStore.resolveReferences(sourceID: sourceID) else {
+        let references: [LocalBookmarkStore.ResolvedReference]?
+        if let override = referenceState.resolveReferencesOverride {
+            references = override(sourceID)
+        } else {
+            references = LocalBookmarkStore.resolveReferences(sourceID: sourceID)
+        }
+        guard let references else {
             releaseReferenceRoots()
             referenceState.bookmarksUnavailable = false
             referenceState.lastUnavailableUptime = nil
+            referenceState.lastUnreachableAttemptUptime = nil
+            referenceState.unreachableObservedVolumeGeneration = nil
             return
         }
 
@@ -86,6 +120,8 @@ extension LocalFileSource {
         if references.isEmpty {
             referenceState.bookmarksUnavailable = true
             referenceState.lastUnavailableUptime = DispatchTime.now().uptimeNanoseconds
+            referenceState.lastUnreachableAttemptUptime = nil
+            referenceState.unreachableObservedVolumeGeneration = nil
             hasCheckedPendingRewrites = false
             return
         }
@@ -105,6 +141,14 @@ extension LocalFileSource {
         }
         if referenceRoots.count == 1, referenceRoots[0].virtualPathComponent == nil {
             basePath = referenceRoots[0].url
+        }
+
+        if referenceRoots.contains(where: { !referenceRootIsReachable($0) }) {
+            referenceState.lastUnreachableAttemptUptime = DispatchTime.now().uptimeNanoseconds
+            referenceState.unreachableObservedVolumeGeneration = resolvedGeneration
+        } else {
+            referenceState.lastUnreachableAttemptUptime = nil
+            referenceState.unreachableObservedVolumeGeneration = nil
         }
 
         let currentPaths = referenceRoots.map { $0.url.standardizedFileURL.path }
