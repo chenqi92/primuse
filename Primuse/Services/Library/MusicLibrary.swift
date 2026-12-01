@@ -3806,7 +3806,6 @@ final class MusicLibrary {
     @ObservationIgnored var sourceSongRemovalPreparationDelayForTesting: Duration?
 
     @ObservationIgnored private var artworkLookupTokens: [ArtworkLookupKey: LibraryArtworkLookupToken] = [:]
-    @ObservationIgnored private var artworkLookupIdentities: [ArtworkLookupKey: String] = [:]
     @ObservationIgnored private var artworkLookupTokenRefreshScheduled = false
 
     // crash-pattern: allow song-id-collection-property 置顶排在前面后的歌单成员缓存(上限 32 张歌单)
@@ -4759,7 +4758,7 @@ extension MusicLibrary {
         LibraryGroupingReference.makePreferredArtworkSongLookup(songs: songs)
     }
 
-    private nonisolated static func artworkFallbackPrecedes(
+    nonisolated static func artworkFallbackPrecedes(
         _ lhs: Song,
         _ rhs: Song
     ) -> Bool {
@@ -7100,7 +7099,7 @@ extension MusicLibrary {
         return best
     }
 
-    private nonisolated static func isAlternateArtworkCandidate(
+    nonisolated static func isAlternateArtworkCandidate(
         _ song: Song,
         excludingSongIDs: Set<String>,
         excludingReferences: Set<String>
@@ -7116,33 +7115,13 @@ extension MusicLibrary {
         return visibleArtistOutsideTheModel(artistID, onlyWhileUnloaded: false) ?? nil
     }
 
+    /// 一张专辑(一位艺人)自己的封面令牌。建令牌不读目录:以前在这里当场读整张专辑(整个艺人)记一份「身份」,
+    /// 卡片的 `body` 第一次读令牌就是一次主线程上的连接池读取。
     func artworkLookupToken(for key: ArtworkLookupKey) -> LibraryArtworkLookupToken {
         if let token = artworkLookupTokens[key] { return token }
         let token = LibraryArtworkLookupToken()
         artworkLookupTokens[key] = token
-        artworkLookupIdentities[key] = artworkLookupIdentity(for: key)
         return token
-    }
-
-    private func artworkLookupIdentity(for key: ArtworkLookupKey) -> String {
-        func songIdentity(_ song: Song?) -> String {
-            guard let song else { return "" }
-            return "\(song.id)|\(song.coverArtFileName ?? "")|\(song.artistArtworkFileName ?? "")|\(song.fileSize)|\(song.lastModified?.timeIntervalSinceReferenceDate ?? 0)|\(song.revision ?? "")"
-        }
-        switch key {
-        case .album(let albumID):
-            return songIdentity(bestArtworkSong(in: unobservedSongs(forAlbum: albumID)))
-        case .artist(let artistID):
-            let artist = visibleArtistOutsideTheModel(artistID, onlyWhileUnloaded: false) ?? nil
-            let best: Song?
-            if let lookup = rangeLookupOutsideTheModel,
-               let fetched = songsOutsideTheModel(forArtist: artistID, lookup: lookup) {
-                best = bestArtworkSong(in: fetched)
-            } else {
-                best = bestArtworkSong(in: artistSongs(artistID))
-            }
-            return "\(artist?.thumbnailPath ?? "")|\(songIdentity(best))"
-        }
     }
 
     private func visibleTrackSongIDs(forArtist artistID: String) -> [String]? {
@@ -7166,14 +7145,12 @@ extension MusicLibrary {
         }
     }
 
+    /// 曲库里的歌变了:每个令牌都推进一次,读着它的卡片重新问自己借哪一首(异步,先照旧答案画,答案变了才换)。
+    /// 以前在这里为每一个建过的令牌同步读整张专辑(整个艺人)比「身份」有没有变:主线程上的连接池读取,
+    /// 令牌只增不减,扫描每入库一批就全部重读一遍。现在不读,只会多问、不会漏。
     private func refreshArtworkLookupTokens() {
         artworkLookupTokenRefreshScheduled = false
-        for (key, token) in artworkLookupTokens {
-            let identity = artworkLookupIdentity(for: key)
-            guard artworkLookupIdentities[key] != identity else { continue }
-            artworkLookupIdentities[key] = identity
-            token.revision &+= 1
-        }
+        for token in artworkLookupTokens.values { token.revision &+= 1 }
     }
 
     func artworkOverride(for owner: LibraryArtworkOwner) -> LibraryArtworkOverride? {
@@ -15629,33 +15606,7 @@ extension MusicLibrary {
         } else {
             rows = try lookup.catalog.songs(rowids: page)
         }
-        var songs: [Song] = []
-        songs.reserveCapacity(rows.count)
-        var replacedAny = false
-        for row in rows {
-            var song = row
-            if let entry = pending[row.id] {
-                switch entry {
-                case .unknown, .renamed:
-                    break
-                case .deleted:
-                    continue
-                case .present(let newer):
-                    guard stillBelongs(newer) else { continue }
-                    song = newer
-                    replacedAny = true
-                }
-            }
-            guard isVisibleOutsideTheModel(song), admittedOutsideTheModel(song) != nil else { continue }
-            // 等模型的整行替换已经排了字段改动的行:叠上,与按 id 读到的同一行一致。它还算不算这一组照目录
-            // 提交的那一份(排队的替换要等模型才重新分组);内容变了,调用方按同一规则再排一次。
-            if queuedSongFieldEdits[song.id] != nil, let edited = withQueuedFieldEdits(song) {
-                song = edited
-                replacedAny = true
-            }
-            songs.append(song)
-        }
-        return (songs, replacedAny)
+        return currentSongs(fromRows: rows, pending: pending, stillBelongs: stillBelongs)
     }
 
     /// 一张专辑的可见歌曲,按碟号、曲号、标题;同 `songs(forAlbum:)`。nil:目录这条路此刻答不了。

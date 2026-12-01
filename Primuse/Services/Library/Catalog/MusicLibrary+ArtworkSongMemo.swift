@@ -77,3 +77,106 @@ extension MusicLibrary {
         )
     }
 }
+
+// MARK: - 卡片借歌:主线程外读行、主线程上套当前状态
+
+extension MusicLibrary {
+    /// 目录此刻对列表读者可读(异步问法能问的前提)。读它会登记观察:变成可读时卡片重新问一遍。
+    var artworkCatalogIsReadable: Bool { catalogHost?.revisions.isReadable == true }
+
+    /// `currentSongs(atRowids:)` 的后半:目录给的行逐行换成此刻的样子(待写登记里有更新的就用那一份),
+    /// 去掉已经删掉的、改动后不再属于这一组的、停用源里的与本机移除的,再叠上排队的字段改动。
+    /// 行已经读好,这里不碰目录,所以异步读行的调用方回到主线程后也能套同一套规则。
+    func currentSongs(
+        fromRows rows: [Song],
+        pending: [String: LibrarySongOverlay.Lookup],
+        stillBelongs: (Song) -> Bool
+    ) -> (songs: [Song], replacedAny: Bool) {
+        var songs: [Song] = []
+        songs.reserveCapacity(rows.count)
+        var replacedAny = false
+        for row in rows {
+            var song = row
+            if let entry = pending[row.id] {
+                switch entry {
+                case .unknown, .renamed:
+                    break
+                case .deleted:
+                    continue
+                case .present(let newer):
+                    guard stillBelongs(newer) else { continue }
+                    song = newer
+                    replacedAny = true
+                }
+            }
+            guard isVisibleOutsideTheModel(song), admittedOutsideTheModel(song) != nil else { continue }
+            // 等模型的整行替换已经排了字段改动的行:叠上,与按 id 读到的同一行一致。它还算不算这一组照目录
+            // 提交的那一份(排队的替换要等模型才重新分组);内容变了,调用方按同一规则再排一次。
+            if queuedSongFieldEdits[song.id] != nil, let edited = withQueuedFieldEdits(song) {
+                song = edited
+                replacedAny = true
+            }
+            songs.append(song)
+        }
+        return (songs, replacedAny)
+    }
+
+    /// 这张专辑(这位艺人)名下卡片借封面时要比的那一组歌,与 `scopedPreferredArtworkSong` 比的是同一组
+    /// (`songsOutsideTheModel(forAlbum:/forArtist:)`):行在主线程外从目录读,待写登记、停用源、本机移除与
+    /// 排队的字段改动回到主线程上套。待写登记的快照在读行之前取(同同步那条路)。
+    /// nil:目录此刻答不了或读失败 —— 不是「名下没有歌」,调用方不能记住它。
+    func artworkOwnerSongs(_ key: ArtworkLookupKey) async -> [Song]? {
+        guard let lookup = rangeLookupOutsideTheModel, let reader = readableCatalogReader else { return nil }
+        let limit = LibraryScale.maxMaterializedRows
+        do {
+            switch key {
+            case .album(let albumID):
+                return try await artworkAlbumSongs(albumID, lookup: lookup, reader: reader)
+            case .artist(let artistID):
+                let pending = lookup.pendingWrites.pendingLookups()
+                let direct: [Song] = try await reader.read { catalog in
+                    let rowids = try catalog.artistSongRowList(artistID: artistID).rowids
+                    return try catalog.songs(rowids: rowids.prefix(limit))
+                }
+                if !direct.isEmpty {
+                    return currentSongs(fromRows: direct, pending: pending) { self.song($0, includesArtistID: artistID) }.songs
+                }
+                // 只当过专辑艺人的人(「群星」)取名下各张专辑的歌,同 `songsOutsideTheModel(forArtist:)`。
+                let albumIDs: [String] = try await reader.read { try $0.albumOnlyArtistAlbumIDs(id: artistID) }
+                var songs: [Song] = []
+                for albumID in albumIDs where songs.count < limit {
+                    songs.append(contentsOf: try await artworkAlbumSongs(albumID, lookup: lookup, reader: reader))
+                }
+                return Array(songs.prefix(limit))
+            }
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return nil
+        }
+    }
+
+    private func artworkAlbumSongs(
+        _ albumID: String, lookup: LibraryCatalogSongLookup, reader: LibraryCatalogReader
+    ) async throws -> [Song] {
+        let limit = LibraryScale.maxMaterializedRows
+        let pending = lookup.pendingWrites.pendingLookups()
+        let rows: [Song] = try await reader.read { catalog in
+            try catalog.songs(rowids: catalog.albumSongRowList(albumID: albumID).rowids.prefix(limit))
+        }
+        return currentSongs(fromRows: rows, pending: pending) { $0.albumID == albumID }.songs
+    }
+
+    /// 卡片借的那首:名下有封面的优先,再按碟号、曲号、id(`artworkFallbackPrecedes`)。
+    static func preferredArtworkSong(among songs: [Song]) -> Song? {
+        songs.min(by: artworkFallbackPrecedes)
+    }
+
+    /// 借的那首读不出封面时换的那首:名下有封面引用、没试过的,按同一个先后(`isAlternateArtworkCandidate`)。
+    static func alternateArtworkSong(
+        among songs: [Song], excludingSongIDs: Set<String>, excludingReferences: Set<String>
+    ) -> Song? {
+        songs.filter {
+            isAlternateArtworkCandidate($0, excludingSongIDs: excludingSongIDs, excludingReferences: excludingReferences)
+        }.min(by: artworkFallbackPrecedes)
+    }
+}
