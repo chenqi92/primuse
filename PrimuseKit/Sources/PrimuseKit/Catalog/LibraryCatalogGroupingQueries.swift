@@ -397,7 +397,7 @@ extension LibraryCatalog {
             for chunk in Self.chunks(of: ids) {
                 for row in try Row.fetchAll(db, sql: """
                     SELECT s.id, a.id FROM song s JOIN album a ON a.key = s.effectiveAlbumRef
-                    WHERE s.id IN (\(Self.placeholders(chunk.count))) AND s.sourceKey IN (\(Self.enabledSourcesSQL))
+                    WHERE s.id IN (\(Self.placeholders(chunk.count))) AND +s.sourceKey IN (\(Self.enabledSourcesSQL))
                     """, arguments: StatementArguments(Array(chunk))) {
                     result[row[0]] = row[1]
                 }

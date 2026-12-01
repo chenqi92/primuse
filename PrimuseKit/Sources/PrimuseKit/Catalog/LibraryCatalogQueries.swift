@@ -37,12 +37,20 @@ public struct LibrarySongScope: Sendable, Hashable {
 
     /// `WHERE` 子句(歌曲表别名 `s`)与参数。音乐源先解析成整数键写进语句,
     /// 查询规划才看得出是常量、用得上 (sourceKey, …) 索引。
-    func whereClause(in db: Database, indexingKind: Bool = true) throws -> (sql: String, arguments: StatementArguments) {
+    ///
+    /// `filterOnly`:这条查询另有按 id 定位的条件(`s.id IN (…)`),范围只是过滤,不该由它来挑索引。类别与音乐源
+    /// 两项前面加一元加号,优化器就不会拿它们去走索引。不这样写的话:目录没有统计信息,优化器把 `s.kind = 0`
+    /// 当成「一个等值条件大约筛出十行」,只要 id 有三个以上,它就改走以 kind 开头的排序索引 —— 而 kind = 0 实际上是
+    /// 几乎整张表,于是「按 id 取十首歌」变成把几十万行逐行看一遍(真机 37 万首:每次 1.5 s,占着连接池里的读连接)。
+    func whereClause(
+        in db: Database, indexingKind: Bool = true, filterOnly: Bool = false
+    ) throws -> (sql: String, arguments: StatementArguments) {
         var terms: [String] = []
         let arguments = StatementArguments()
+        let sourceColumn = filterOnly ? "+s.sourceKey" : "s.sourceKey"
         if let kinds {
             let values = kinds.map(\.rawValue).sorted()
-            let column = indexingKind ? "s.kind" : "+s.kind"
+            let column = indexingKind && !filterOnly ? "s.kind" : "+s.kind"
             if values.count == 1 {
                 terms.append("\(column) = \(values[0])")
             } else {
@@ -50,10 +58,11 @@ public struct LibrarySongScope: Sendable, Hashable {
             }
         }
         if let sourceID {
-            terms.append(try LibraryCatalog.sourceKeyTerm(sourceID, in: db))
+            let term = try LibraryCatalog.sourceKeyTerm(sourceID, in: db)
+            terms.append(filterOnly ? term.replacingOccurrences(of: "s.sourceKey", with: sourceColumn) : term)
         }
         if !includesDisabledSources {
-            terms.append("s.sourceKey NOT IN (SELECT key FROM source WHERE enabled = 0)")
+            terms.append("\(sourceColumn) NOT IN (SELECT key FROM source WHERE enabled = 0)")
         }
         if playableOnly {
             terms.append("(s.flags & \(LibraryCatalogSongFlags.playable)) != 0")
