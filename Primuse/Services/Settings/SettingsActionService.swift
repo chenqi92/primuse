@@ -23,6 +23,7 @@ struct SettingsActionService {
 
     nonisolated static let toggleIDs: Set<String> = [
         "playback.matchSampleRate", "playback.matchSampleRateWithinAlbum", "playback.exclusiveOutput",
+        "playback.coreAudioDirectHAL",
         "playback.autoContinueSimilar", "playback.previousRestarts", "playback.gapless", "playback.crossfade",
         "playback.skipLeadingSilence", "playback.skipTrailingSilence", "playback.replayGain",
         "playback.spatialAudio", "playback.headTracking", "lyrics.lockScreen", "playback.lockScreenLike",
@@ -117,7 +118,7 @@ struct SettingsActionService {
         if ["playback.crossfadeMode", "playback.crossfadeDuration"].contains(id), !playback.crossfadeEnabled {
             return SettingsStrings.text("Enable crossfade to adjust this setting.")
         }
-        if id == "playback.exclusiveOutput", playback.outputMode != .highFidelity {
+        if id == "playback.exclusiveOutput" || id == "playback.coreAudioDirectHAL", playback.outputMode != .highFidelity {
             return String(format: SettingsStrings.text("Available only in High Fidelity mode. Change the output mode in %@."), SettingsPage.playback.title)
         }
         if id == "playback.replayGainMode", !playback.replayGainEnabled {
@@ -149,6 +150,7 @@ struct SettingsActionService {
         case "playback.matchSampleRate": playback.outputMode == .highFidelity || playback.matchOutputSampleRate
         case "playback.matchSampleRateWithinAlbum": playback.matchSampleRateWithinAlbum
         case "playback.exclusiveOutput": playback.exclusiveOutputEnabled
+        case "playback.coreAudioDirectHAL": playback.coreAudioDirectHALEnabled
         case "playback.mixWithOthers": playback.mixesWithOtherAudio
         case "playback.appVolume": playback.applicationVolumeEnabled
         case "playback.autoContinueSimilar": playback.autoContinueSimilarEnabled
@@ -220,6 +222,7 @@ struct SettingsActionService {
         case "playback.matchSampleRate": playback.matchOutputSampleRate = enabled
         case "playback.matchSampleRateWithinAlbum": playback.matchSampleRateWithinAlbum = enabled
         case "playback.exclusiveOutput": playback.exclusiveOutputEnabled = enabled
+        case "playback.coreAudioDirectHAL": playback.coreAudioDirectHALEnabled = enabled
         case "playback.mixWithOthers": playback.mixesWithOtherAudio = enabled
         case "playback.appVolume": playback.applicationVolumeEnabled = enabled
         case "playback.autoContinueSimilar": playback.autoContinueSimilarEnabled = enabled

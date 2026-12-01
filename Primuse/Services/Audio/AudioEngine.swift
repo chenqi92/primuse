@@ -349,9 +349,24 @@ final class AudioEngine {
     }
     /// 独占的结果，给设置页、播放页和输出设备面板显示。
     private(set) var exclusiveOutputStatus: ExclusiveOutputStatus = .inactive
+    /// 设置里的「Core Audio 直通输出（HAL / 整数模式）」。默认关，高保真直通下显式开启后生效。
+    var coreAudioDirectHALRequested = false {
+        didSet {
+            if coreAudioDirectHALRequested != oldValue {
+                clearCoreAudioDirectFallback()
+            }
+        }
+    }
+    /// Core Audio Direct HAL 启动失败、格式不支持或中途回退到 AVAudioEngine 时的说明，供输出设置页展示。
+    var coreAudioDirectFallbackReason: String?
+    @ObservationIgnored var coreAudioDirectSessionSuppressed = false
+    @ObservationIgnored var onCoreAudioDirectFallback: (@MainActor (String) -> Void)?
+    @ObservationIgnored var makeCoreAudioDirectBackendOverride: (
+        @MainActor (AVAudioFormat?, Bool) throws -> (backend: CoreAudioDirectOutputBackend, format: AVAudioFormat)
+    )?
     let exclusiveOutputController = ExclusiveOutputDeviceController()
     @ObservationIgnored var coreAudioDirectBackend: CoreAudioDirectOutputBackend?
-    private(set) var usesCoreAudioDirectBackend = false
+    var usesCoreAudioDirectBackend = false
     private var exclusiveOutputIdleReleaseTask: Task<Void, Never>?
     /// 跟随系统输出时，这一轮独占认定的设备。设备被独占后系统会把默认输出挪到
     /// 别的设备上，「系统默认」不能再当目标；图也要钉在这台设备上，不然会跟着跑。
@@ -412,7 +427,7 @@ final class AudioEngine {
             if isPlaying != oldValue { notifyMusicHapticsLifecycle(isPlaying ? .started : .paused) }
         }
     }
-    private(set) var outputFormat: AVAudioFormat?
+    var outputFormat: AVAudioFormat?
     private(set) var observedOutputSampleRate: Double = 0
     private(set) var observedOutputRateIsSystemManaged = false
     @ObservationIgnored var sampleBufferBackend: AirPlaySampleBufferBackend?
@@ -423,21 +438,21 @@ final class AudioEngine {
     #if os(iOS)
     @ObservationIgnored nonisolated(unsafe) private var outputRouteObserver: NSObjectProtocol?
     #endif
-    private(set) var spatialAudioEnabled = false
-    private(set) var spatialHeadTrackingEnabled = false
+    var spatialAudioEnabled = false
+    var spatialHeadTrackingEnabled = false
     private(set) var outputMode: AudioOutputMode = .effects
 
-    private(set) var isSetUp = false
-    private var playbackClockReadsSuspended = true
+    var isSetUp = false
+    var playbackClockReadsSuspended = true
     /// Owns both player nodes and their scheduled-frame timelines so decode
     /// pumps can schedule without hopping back to the main actor.
     nonisolated let nodeRegistry = PlayerNodeRegistry()
-    private var directSourceFormat: AVAudioFormat?
+    var directSourceFormat: AVAudioFormat?
     private var hardwareConfigurationRecoveryState = AudioHardwareConfigurationRecoveryState()
     #if os(macOS)
     /// A pinned route must be applied to AUHAL before graph formats are read.
     private var pendingGraphOutputDeviceID: AudioDeviceID?
-    private var configuredHardwareOutput: (deviceID: AudioDeviceID, format: AVAudioFormat, sampleRate: Double)?
+    var configuredHardwareOutput: (deviceID: AudioDeviceID, format: AVAudioFormat, sampleRate: Double)?
     #endif
     // A retained manager owns a request, including the interval before Core Motion reports it active.
     @ObservationIgnored private var headphoneMotionManager: CMHeadphoneMotionManager?
@@ -447,7 +462,7 @@ final class AudioEngine {
     /// of the song it started playing. Transport fades and crossfade ramps move
     /// the node away from it and come back to it. Gapless successors keep it
     /// and carry their own gain in their samples instead.
-    private(set) var primaryProgramVolume: Float = 1
+    var primaryProgramVolume: Float = 1
 
     private var engineIdleShutdownTask: Task<Void, Never>?
 
@@ -457,6 +472,9 @@ final class AudioEngine {
     /// 开启时挂上去。开关由 DLNARendererService 调度。
     var keepAlivePlayerNode: AVAudioPlayerNode?
     var keepAliveBuffer: AVAudioPCMBuffer?
+    /// A separate minimal graph keeps DLNA control sockets alive while the
+    /// selected playback graph is DSP-free. It never changes or connects a
+    /// mixer into the high-fidelity playback engine.
     var standaloneKeepAliveEngine: AVAudioEngine?
 
     /// Sample time offset for gapless track transitions.
@@ -614,7 +632,8 @@ extension AudioEngine {
     private static func shouldRequestNominalSampleRate(
         _ targetHz: Double,
         deviceID: AudioDeviceID,
-        currentRate: Double
+        currentRate: Double,
+        maximumSampleRate: Double
     ) -> Bool {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyNominalSampleRate,
@@ -634,7 +653,7 @@ extension AudioEngine {
                     targetHz >= range.mMinimum && targetHz <= range.mMaximum
                 },
             isSystemManagedWirelessOutput: isSystemManagedWirelessOutput(deviceID: deviceID),
-            maximumSampleRate: DirectPCMOutputSampleRatePolicy.platformMaximumSampleRate
+            maximumSampleRate: maximumSampleRate
         )
     }
 
@@ -735,6 +754,7 @@ extension AudioEngine {
     /// HAL 尚未处理完的设备通知竞争，独占切换时可能被拒绝或卡在读硬件格式。
     private func replaceOutputGraph(deviceID: AudioDeviceID) throws {
         guard !isSetUp || currentOutputDeviceID != deviceID else { return }
+        clearCoreAudioDirectFallback()
         let shouldHoldExclusive = exclusiveOutputRequested && outputMode == .highFidelity && isPlaying
         let previousDevice = hardwareOutputDeviceID
         tearDownGraph()
@@ -746,7 +766,7 @@ extension AudioEngine {
         defer {
             pendingGraphOutputDeviceID = nil
             // 暂停时也要使旧调度失效，下次恢复才会重新送入当前曲目。
-            if let engine {
+            if engine != nil || usesCoreAudioDirectBackend {
                 NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine)
             }
         }
@@ -881,15 +901,16 @@ extension AudioEngine {
     }
 
     /// 独占时让设备的物理位深跟随这首歌。在采样率协商之后、配图之前调用。
-    func matchExclusiveOutputBitDepth(_ targetBitDepth: Int, preferNonMixable: Bool = true) async {
+    func matchExclusiveOutputBitDepth(_ targetBitDepth: Int, preferNonMixable: Bool? = nil) async {
         guard exclusiveOutputRequested,
               case .exclusive(let deviceName, _) = exclusiveOutputStatus,
               let deviceID = exclusiveOutputController.heldDeviceID,
               deviceID == hardwareOutputDeviceID else { return }
+        let requestNonMixable = preferNonMixable ?? (coreAudioDirectHALRequested && !coreAudioDirectSessionSuppressed)
         let bitDepth = await exclusiveOutputController.matchPhysicalBitDepth(
             targetBitDepth,
             deviceID: deviceID,
-            preferNonMixable: preferNonMixable
+            preferNonMixable: requestNonMixable
         )
         guard case .exclusive = exclusiveOutputStatus,
               exclusiveOutputController.heldDeviceID == deviceID else { return }
@@ -1081,12 +1102,10 @@ extension AudioEngine {
             let rate = Self.nominalSampleRate(deviceID: configured.deviceID)
             return rate > 0 && abs(rate - configured.sampleRate) >= 1
         } ?? false)
-        let wantsCoreAudioDirect = shouldUseCoreAudioDirectBackend(
+        let directBackendChanged = directBackendNeedsRebuild(
             outputMode: outputMode, isDSDCarrier: normalizedDSDCarrier,
             directSourceFormat: normalizedDirectFormat, wantsAirPlaySampleBuffer: wantsAirPlaySampleBuffer
         )
-        let directBackendChanged = self.usesCoreAudioDirectBackend != wantsCoreAudioDirect
-            || coreAudioDirectHardwareFormatChanged
         #else
         let outputDeviceChanged = false
         let hardwareRateChanged = false
@@ -1174,7 +1193,7 @@ extension AudioEngine {
         applyRequestedVolumeToGraph()
     }
 
-    private func tearDownGraph() {
+    func tearDownGraph() {
         cancelTransportFade(restoreVolume: false)
         cancelEngineIdleShutdown()
         stopSilenceKeepAlive()
@@ -1185,9 +1204,7 @@ extension AudioEngine {
         sampleBufferBackend = nil
         usesAirPlaySampleBufferBackend = false
         #if os(macOS)
-        coreAudioDirectBackend?.tearDown()
-        coreAudioDirectBackend = nil
-        usesCoreAudioDirectBackend = false
+        tearDownCoreAudioDirectBackend()
         #endif
         notifyMusicHapticsLifecycle(.graphTeardown)
         playerNode?.stop()
@@ -1257,24 +1274,7 @@ extension AudioEngine {
             return
         }
         #if os(macOS)
-        if shouldUseCoreAudioDirectBackend(
-            outputMode: outputMode, isDSDCarrier: usesDSDCarrier,
-            directSourceFormat: directSourceFormat, wantsAirPlaySampleBuffer: false
-        ), let created = makeCoreAudioDirectBackend(directSourceFormat: directSourceFormat) {
-            coreAudioDirectBackend = created.backend
-            usesCoreAudioDirectBackend = true
-            nodeRegistry.attachDirectBackend(created.backend)
-            outputFormat = created.format
-            configuredHardwareOutput = (created.backend.deviceID, created.format, created.backend.sampleRate)
-            primaryProgramVolume = 1
-            spatialAudioEnabled = false
-            spatialHeadTrackingEnabled = false
-            isSetUp = true
-            applyVolumeToCoreAudioDirectBackend()
-            plog("🎧 Core Audio Direct HAL ready \(created.backend.diagnosticSummary())")
-            notifyMusicHapticsLifecycle(.graphReady)
-            return
-        }
+        if try setUpCoreAudioDirectBackendIfNeeded() { return }
         #endif
 
         let eng = AVAudioEngine()
@@ -1519,11 +1519,16 @@ extension AudioEngine {
 
     // MARK: - Hardware format negotiation
 
+    /// Requests a hardware sample rate and returns the rate actually reported
+    /// by the active output. Core Audio and AVAudioSession are allowed to
+    /// reject the request, so callers must compare the return value before
+    /// enabling DoP or claiming a sample-rate-matched path. On macOS a
+    /// successful write is asynchronous: wait for HAL confirmation first.
     @discardableResult
     func prepareHardwareSampleRate(_ targetHz: Double) async throws -> Double {
         try Task.checkCancellation()
         guard targetHz >= DirectPCMOutputSampleRatePolicy.minimumSampleRate,
-              targetHz <= DirectPCMOutputSampleRatePolicy.platformMaximumSampleRate else {
+              targetHz <= activeMaximumSampleRate else {
             return currentHardwareSampleRate
         }
         #if os(iOS)
@@ -1565,7 +1570,8 @@ extension AudioEngine {
         guard Self.shouldRequestNominalSampleRate(
             targetHz,
             deviceID: deviceID,
-            currentRate: currentRate
+            currentRate: currentRate,
+            maximumSampleRate: activeMaximumSampleRate
         ) else { return currentRate }
         let startedAt = ContinuousClock.now
         plog("🎧 Hardware rate request device=\(deviceID) current=\(currentRate) target=\(targetHz)")
@@ -1614,10 +1620,14 @@ extension AudioEngine {
         #endif
     }
 
+    /// The rate the output will report after `prepareHardwareSampleRate`
+    /// with `targetHz`: the target when a request would be made, otherwise
+    /// the current rate. iOS only takes the request as a preference, so the
+    /// rate reported afterwards still has the final word.
     func predictedHardwareSampleRate(afterRequesting targetHz: Double) -> Double {
         let currentRate = currentHardwareSampleRate
         guard targetHz >= DirectPCMOutputSampleRatePolicy.minimumSampleRate,
-              targetHz <= DirectPCMOutputSampleRatePolicy.platformMaximumSampleRate else { return currentRate }
+              targetHz <= activeMaximumSampleRate else { return currentRate }
         #if os(iOS)
         // Built-in speakers stay at the system rate whatever is asked, and a
         // route that already refused this rate will refuse it again.
@@ -1640,7 +1650,8 @@ extension AudioEngine {
         return Self.shouldRequestNominalSampleRate(
             targetHz,
             deviceID: deviceID,
-            currentRate: currentRate
+            currentRate: currentRate,
+            maximumSampleRate: activeMaximumSampleRate
         ) ? targetHz : currentRate
         #else
         return currentRate
@@ -1683,12 +1694,14 @@ extension AudioEngine {
         }
     }
 
+    /// True when the graph renders exactly `format`, so buffers decoded for it
+    /// can be scheduled without conversion.
     func graphRenders(_ format: AVAudioFormat) -> Bool {
         guard let outputFormat else { return false }
         return DirectPCMOutputSampleRatePolicy.hardwareMatches(
             requestedSampleRate: format.sampleRate,
             actualHardwareSampleRate: outputFormat.sampleRate,
-            maximumSampleRate: DirectPCMOutputSampleRatePolicy.platformMaximumSampleRate
+            maximumSampleRate: activeMaximumSampleRate
         )
             && outputFormat.channelCount == format.channelCount
             && outputFormat.commonFormat == format.commonFormat
@@ -1724,6 +1737,8 @@ extension AudioEngine {
     }
 
     #if os(macOS)
+    /// Notifications queued by a graph that has already been replaced must
+    /// not stop its successor or seek the newly selected song.
     func ownsConfigurationChange(from graph: AudioEngineGraphToken?) -> Bool {
         if usesCoreAudioDirectBackend, graph == nil { return true }
         guard engine != nil, let graph else { return false }
@@ -1750,6 +1765,7 @@ extension AudioEngine {
         return id
     }
 
+    /// HAL 可能在拔插时临时回退，偏好与正在运行的图必须重新对齐。
     func refreshOutputRouting() {
         refreshObservedOutputSampleRate()
         guard (engine != nil || usesCoreAudioDirectBackend), let deviceID = hardwareOutputDeviceID,
@@ -1810,34 +1826,6 @@ extension AudioEngine {
         #else
         return nil
         #endif
-    }
-
-    func directPCMFormat(sampleRate: Double) -> AVAudioFormat? {
-        guard sampleRate >= DirectPCMOutputSampleRatePolicy.minimumSampleRate,
-              sampleRate <= DirectPCMOutputSampleRatePolicy.platformMaximumPCMSampleRate else {
-            return nil
-        }
-        let routeChannels = engine?.outputNode.inputFormat(forBus: 0).channelCount
-            ?? outputFormat?.channelCount
-            ?? 2
-        return AVAudioFormat(
-            standardFormatWithSampleRate: sampleRate,
-            channels: max(1, routeChannels)
-        )
-    }
-
-    func hardwareSupportsDoPCarrier(_ format: AVAudioFormat) -> Bool {
-        #if os(macOS)
-        guard let deviceID = hardwareOutputDeviceID,
-              exclusiveOutputController.supportsDoPCarrier(
-                  sampleRate: format.sampleRate, channels: format.channelCount, deviceID: deviceID
-              ) else { return false }
-        #endif
-        return DirectPCMOutputSampleRatePolicy.hardwareMatches(
-            requestedSampleRate: format.sampleRate,
-            actualHardwareSampleRate: currentHardwareSampleRate,
-            maximumSampleRate: DirectPCMOutputSampleRatePolicy.platformMaximumSampleRate
-        )
     }
 
     // MARK: - Buffer Scheduling (Primary Node)
@@ -2088,6 +2076,9 @@ extension AudioEngine {
         return resumeImmediately()
     }
 
+    /// Starts prepared local audio at the current transport volume and eases
+    /// back to the program volume. Reversing a fade-out continues from its
+    /// current level instead of producing a gain jump.
     @discardableResult
     func resumeWithFade() -> Bool {
         #if os(macOS)
@@ -2201,6 +2192,7 @@ extension AudioEngine {
         #endif
     }
 
+    /// Restart the engine and player node if they were stopped (e.g. by a configuration change).
     @discardableResult
     func restartIfNeeded() -> Bool {
         cancelEngineIdleShutdown()
@@ -2497,8 +2489,7 @@ extension AudioEngine {
         } else {
             #if os(macOS)
             if usesCoreAudioDirectBackend, role == .primary {
-                guard !playbackClockReadsSuspended,
-                      let clock = coreAudioDirectBackend?.renderedClockSample() else { return nil }
+                guard let clock = directBackendClockSample else { return nil }
                 sampleTime = clock.sampleTime
                 sampleRate = clock.sampleRate
             } else {

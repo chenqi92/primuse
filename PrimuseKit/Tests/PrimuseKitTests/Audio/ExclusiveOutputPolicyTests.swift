@@ -161,7 +161,7 @@ struct ExclusiveOutputPolicyTests {
         ) == 1)
     }
 
-    @Test("Core Audio Direct HAL policy selects Integer Mode and >384 kHz rates safely")
+    @Test("Core Audio Direct HAL policy requires explicit opt-in and selects Integer Mode and >384 kHz rates safely")
     func directHALRoutingPolicy() {
         #expect(CoreAudioDirectOutputPolicy.isValidSampleRate(768_000, isDSDCarrier: false))
         #expect(!CoreAudioDirectOutputPolicy.isValidSampleRate(1_411_200, isDSDCarrier: false))
@@ -169,8 +169,9 @@ struct ExclusiveOutputPolicyTests {
         #expect(CoreAudioDirectOutputPolicy.isValidSampleRate(1_411_200, isDSDCarrier: true))
         #expect(!CoreAudioDirectOutputPolicy.isValidSampleRate(0, isDSDCarrier: false))
 
-        // High-Fidelity + Exclusive held -> Direct HAL (Integer Mode).
-        #expect(CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
+        // Opt-in switch OFF -> never activates Direct HAL, even with Exclusive Mode or >384 kHz.
+        #expect(!CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
+            directHALEnabled: false,
             outputModeIsHighFidelity: true,
             isExclusiveOutputHeld: true,
             usesAirPlaySampleBuffer: false,
@@ -178,8 +179,8 @@ struct ExclusiveOutputPolicyTests {
             targetSampleRate: 96_000,
             isDSDCarrier: false
         ))
-        // High-Fidelity > 384 kHz -> Direct HAL even without Exclusive Mode.
-        #expect(CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
+        #expect(!CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
+            directHALEnabled: false,
             outputModeIsHighFidelity: true,
             isExclusiveOutputHeld: false,
             usesAirPlaySampleBuffer: false,
@@ -187,8 +188,39 @@ struct ExclusiveOutputPolicyTests {
             targetSampleRate: 768_000,
             isDSDCarrier: false
         ))
-        // DSD256 DoP (705.6 kHz) -> Direct HAL.
+        #expect(!CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
+            directHALEnabled: false,
+            outputModeIsHighFidelity: true,
+            isExclusiveOutputHeld: true,
+            usesAirPlaySampleBuffer: false,
+            isSystemManagedWireless: false,
+            targetSampleRate: 705_600,
+            isDSDCarrier: true
+        ))
+
+        // Opt-in ON + High-Fidelity + Exclusive held -> Direct HAL (Integer Mode).
         #expect(CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
+            directHALEnabled: true,
+            outputModeIsHighFidelity: true,
+            isExclusiveOutputHeld: true,
+            usesAirPlaySampleBuffer: false,
+            isSystemManagedWireless: false,
+            targetSampleRate: 96_000,
+            isDSDCarrier: false
+        ))
+        // Opt-in ON + High-Fidelity > 384 kHz -> Direct HAL even without Exclusive Mode.
+        #expect(CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
+            directHALEnabled: true,
+            outputModeIsHighFidelity: true,
+            isExclusiveOutputHeld: false,
+            usesAirPlaySampleBuffer: false,
+            isSystemManagedWireless: false,
+            targetSampleRate: 768_000,
+            isDSDCarrier: false
+        ))
+        // Opt-in ON + DSD256 DoP (705.6 kHz) -> Direct HAL.
+        #expect(CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
+            directHALEnabled: true,
             outputModeIsHighFidelity: true,
             isExclusiveOutputHeld: false,
             usesAirPlaySampleBuffer: false,
@@ -198,6 +230,7 @@ struct ExclusiveOutputPolicyTests {
         ))
         // Non-exclusive <= 384 kHz, Effects mode, AirPlay, or wireless stay off Direct HAL.
         #expect(!CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
+            directHALEnabled: true,
             outputModeIsHighFidelity: true,
             isExclusiveOutputHeld: false,
             usesAirPlaySampleBuffer: false,
@@ -206,6 +239,7 @@ struct ExclusiveOutputPolicyTests {
             isDSDCarrier: false
         ))
         #expect(!CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
+            directHALEnabled: true,
             outputModeIsHighFidelity: false,
             isExclusiveOutputHeld: true,
             usesAirPlaySampleBuffer: false,
@@ -214,6 +248,7 @@ struct ExclusiveOutputPolicyTests {
             isDSDCarrier: false
         ))
         #expect(!CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
+            directHALEnabled: true,
             outputModeIsHighFidelity: true,
             isExclusiveOutputHeld: true,
             usesAirPlaySampleBuffer: true,
@@ -222,6 +257,7 @@ struct ExclusiveOutputPolicyTests {
             isDSDCarrier: false
         ))
         #expect(!CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
+            directHALEnabled: true,
             outputModeIsHighFidelity: true,
             isExclusiveOutputHeld: true,
             usesAirPlaySampleBuffer: false,
@@ -229,6 +265,46 @@ struct ExclusiveOutputPolicyTests {
             targetSampleRate: 96_000,
             isDSDCarrier: false
         ))
+    }
+
+    @Test("Direct HAL DoP requires a non-mixable integer format of at least 24 bits")
+    func directDoPFormatRequirements() {
+        func makeFormat(
+            _ encoding: CoreAudioHardwareSampleFormat.Encoding,
+            nonMixable: Bool
+        ) -> CoreAudioHardwareSampleFormat {
+            let bps: Int = switch encoding {
+            case .signedInt16: 2
+            case .signedInt24Packed: 3
+            case .float32, .signedInt24In32Low, .signedInt24In32High, .signedInt32: 4
+            }
+            return CoreAudioHardwareSampleFormat(
+                encoding: encoding,
+                channelCount: 2,
+                isInterleaved: true,
+                isBigEndian: false,
+                isNonMixable: nonMixable,
+                bytesPerFrame: bps * 2
+            )
+        }
+
+        // Float32 and 16-bit integer are always rejected for DoP, even if non-mixable.
+        #expect(!makeFormat(.float32, nonMixable: false).supportsDirectDoP)
+        #expect(!makeFormat(.float32, nonMixable: true).supportsDirectDoP)
+        #expect(!makeFormat(.signedInt16, nonMixable: false).supportsDirectDoP)
+        #expect(!makeFormat(.signedInt16, nonMixable: true).supportsDirectDoP)
+
+        // Mixable 24-bit and 32-bit integer formats are also rejected for Direct HAL DoP.
+        #expect(!makeFormat(.signedInt24Packed, nonMixable: false).supportsDirectDoP)
+        #expect(!makeFormat(.signedInt24In32Low, nonMixable: false).supportsDirectDoP)
+        #expect(!makeFormat(.signedInt24In32High, nonMixable: false).supportsDirectDoP)
+        #expect(!makeFormat(.signedInt32, nonMixable: false).supportsDirectDoP)
+
+        // Non-mixable >= 24-bit integer formats are accepted.
+        #expect(makeFormat(.signedInt24Packed, nonMixable: true).supportsDirectDoP)
+        #expect(makeFormat(.signedInt24In32Low, nonMixable: true).supportsDirectDoP)
+        #expect(makeFormat(.signedInt24In32High, nonMixable: true).supportsDirectDoP)
+        #expect(makeFormat(.signedInt32, nonMixable: true).supportsDirectDoP)
     }
 
     @Test("Sample packer preserves Int16 unity bits exactly and dithers only when scaled")
@@ -407,6 +483,7 @@ struct ExclusiveOutputPolicyTests {
             bytesPerFrame: 8
         )
         var prng: UInt64 = 42
+        var dopOdd = false
 
         for _ in 0..<6 {
             let chunk = 25
@@ -433,7 +510,8 @@ struct ExclusiveOutputPolicyTests {
                     format: format,
                     gain: 1.0,
                     isDSDCarrier: false,
-                    ditherState: &prng
+                    ditherState: &prng,
+                    dopMarkerOdd: &dopOdd
                 )
             }
             #expect(rendered == 20)
@@ -456,7 +534,8 @@ struct ExclusiveOutputPolicyTests {
                 format: format,
                 gain: 1.0,
                 isDSDCarrier: false,
-                ditherState: &prng
+                ditherState: &prng,
+                dopMarkerOdd: &dopOdd
             )
         }
         #expect(drained == 30)
@@ -464,6 +543,95 @@ struct ExclusiveOutputPolicyTests {
         for i in 30..<40 {
             #expect(tail[i * 2] == 0)
             #expect(tail[i * 2 + 1] == 0)
+        }
+    }
+
+    @Test("DoP underrun fills valid alternating-marker DSD idle frames without marker discontinuity")
+    func ringBufferDoPUnderrunFillsValidIdleFrames() {
+        let ring = CoreAudioPCMRingBuffer(channelCount: 2, minimumFrameCapacity: 32)
+        // Write 3 real DoP frames: 0x05_1122, 0xFA_3344, 0x05_5566 (ends on 0x05!).
+        let realWords: [Int32] = [0x05_1122, 0xFA_3344, 0x05_5566]
+        let signedWords = realWords.map { ($0 & 0x80_0000) != 0 ? ($0 | ~0x00FF_FFFF) : $0 }
+        let samples = signedWords.map { Float($0) / 8_388_608.0 }
+        let written = samples.withUnsafeBufferPointer { buf in
+            let channels = [buf.baseAddress!, buf.baseAddress!]
+            return channels.withUnsafeBufferPointer { chPtr in
+                ring.write(sourceChannels: chPtr.baseAddress!, sourceChannelCount: 2, frameCount: 3)
+            }
+        }
+        #expect(written == 3)
+
+        let int24 = CoreAudioHardwareSampleFormat(
+            encoding: .signedInt24Packed,
+            channelCount: 2,
+            isInterleaved: true,
+            isBigEndian: false,
+            isNonMixable: true,
+            bytesPerFrame: 6
+        )
+        var out24 = [UInt8](repeating: 0, count: 7 * 6)
+        var prng: UInt64 = 1
+        var dopOdd = false
+        let rendered = out24.withUnsafeMutableBytes { dst in
+            var ptr = dst.baseAddress!
+            return ring.readAndPack(
+                frameCount: 7,
+                destinationBuffers: &ptr,
+                destinationBufferCount: 1,
+                format: int24,
+                gain: 1.0,
+                isDSDCarrier: true,
+                ditherState: &prng,
+                dopMarkerOdd: &dopOdd
+            )
+        }
+        #expect(rendered == 3)
+        #expect(ring.underrunCount == 1)
+        // Expected sequence: 3 real words, then 4 idle frames continuing 0xFA, 0x05, 0xFA, 0x05 with 0x6969 payload.
+        let expected: [Int32] = [
+            0x05_1122, 0xFA_3344, 0x05_5566,
+            0xFA_6969, 0x05_6969, 0xFA_6969, 0x05_6969,
+        ]
+        for i in 0..<expected.count {
+            let base = i * 6
+            let l = Int32(out24[base]) | (Int32(out24[base + 1]) << 8) | (Int32(out24[base + 2]) << 16)
+            let r = Int32(out24[base + 3]) | (Int32(out24[base + 4]) << 8) | (Int32(out24[base + 5]) << 16)
+            #expect(l == expected[i])
+            #expect(r == expected[i])
+        }
+        // Next idle fill must continue on odd phase (0xFA) with zero marker gap.
+        let int32 = CoreAudioHardwareSampleFormat(
+            encoding: .signedInt32,
+            channelCount: 2,
+            isInterleaved: true,
+            isBigEndian: false,
+            isNonMixable: true,
+            bytesPerFrame: 8
+        )
+        var out32 = [UInt8](repeating: 0, count: 2 * 8)
+        out32.withUnsafeMutableBytes { dst in
+            var ptr = dst.baseAddress!
+            CoreAudioSamplePacker.fillDoPIdle(
+                destinationBuffers: &ptr,
+                destinationBufferCount: 1,
+                frameCount: 2,
+                format: int32,
+                dopMarkerOdd: &dopOdd
+            )
+        }
+        let expected32: [UInt32] = [0xFA69_6900, 0x0569_6900]
+        for i in 0..<2 {
+            let base = i * 8
+            let l = UInt32(out32[base])
+                | (UInt32(out32[base + 1]) << 8)
+                | (UInt32(out32[base + 2]) << 16)
+                | (UInt32(out32[base + 3]) << 24)
+            let r = UInt32(out32[base + 4])
+                | (UInt32(out32[base + 5]) << 8)
+                | (UInt32(out32[base + 6]) << 16)
+                | (UInt32(out32[base + 7]) << 24)
+            #expect(l == expected32[i])
+            #expect(r == expected32[i])
         }
     }
     #endif

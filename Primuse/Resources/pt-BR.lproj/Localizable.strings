@@ -2639,6 +2639,12 @@
 "output_mode_high_fidelity_desc" = "Caminho de sinal mais curto: ignora equalizador, dinâmica, reverberação, áudio espacial, ReplayGain, mudanças de velocidade e crossfade, com correspondência automática da taxa de amostragem. O volume continua funcionando, exceto na saída direta DSD.";
 "output_mode_high_fidelity_confirm_title" = "Ativar Alta fidelidade direta?";
 "output_mode_high_fidelity_hardware_note" = "Este modo faz diferença principalmente com um DAC externo ou amplificador de fones. Por Bluetooth ou nos alto-falantes integrados o áudio é processado de novo de qualquer forma, então a diferença quase não é percebida.";
+"coreaudio_direct_hal_title" = "Saída Direta Core Audio (HAL)";
+"coreaudio_direct_hal_desc" = "Ignora o AVAudioEngine em DACs com fio para Modo Inteiro (com Saída Exclusiva), PCM 768 kHz e DSD256/512 DoP. Ignora EQ e ReplayGain; retorna automaticamente à saída padrão em caso de erro.";
+"coreaudio_direct_hal_fallback_setup" = "Saída Direta Core Audio indisponível para este dispositivo ou formato; usando saída padrão.";
+"coreaudio_direct_hal_fallback_runtime" = "A Saída Direta Core Audio falhou ao iniciar ou foi interrompida; voltando para a saída padrão.";
+"coreaudio_direct_hal_fallback_dop" = "DoP requer saída inteira não mixável de 24 bits ou mais; alternado para conversão PCM.";
+"coreaudio_direct_hal_dsp_inactive" = "Inativo enquanto a Saída Direta Core Audio (HAL) estiver em uso.";
 "output_sr_matching" = "Ajustar a taxa de amostragem de saída";
 "output_sr_matching_desc" = "Muda a saída para a taxa de amostragem de cada música para evitar reamostragem. Bluetooth, AirPlay e outras saídas ignoram; o player mostra a taxa realmente usada.";
 "output_sr_matching_within_album" = "Trocar a taxa também dentro de um álbum";

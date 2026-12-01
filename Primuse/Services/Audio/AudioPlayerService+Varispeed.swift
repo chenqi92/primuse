@@ -109,17 +109,20 @@ extension AudioPlayerService {
     }
 
     /// Builds a direct PCM graph only from the rate reported by the active
-    /// route, supporting macOS rates up to 768 kHz when the Direct HAL backend is active.
+    /// route. A preferred source rate can be rejected (Bluetooth and HDMI are
+    /// common examples); labelling the graph with that rejected value renders
+    /// PCM at the wrong speed and pitch.
     func safeDirectPCMFormat(
         requestedSourceSampleRate: Double?,
         outputMode: AudioOutputMode
     ) -> AVAudioFormat? {
         guard outputMode == .highFidelity else { return nil }
         let actualRate = audioEngine.currentHardwareSampleRate
+        let maxPCMRate = audioEngine.activeMaximumPCMSampleRate
         guard let resolvedRate = DirectPCMOutputSampleRatePolicy.resolvedSampleRate(
             requestedSourceSampleRate: requestedSourceSampleRate,
             actualHardwareSampleRate: actualRate,
-            maximumSampleRate: DirectPCMOutputSampleRatePolicy.platformMaximumPCMSampleRate
+            maximumSampleRate: maxPCMRate
         ) else {
             plog("ℹ️ Direct PCM route rate is unavailable; using the output node's native format")
             return nil
@@ -128,12 +131,21 @@ extension AudioPlayerService {
            !DirectPCMOutputSampleRatePolicy.hardwareMatches(
             requestedSampleRate: requestedSourceSampleRate,
             actualHardwareSampleRate: actualRate,
-            maximumSampleRate: DirectPCMOutputSampleRatePolicy.platformMaximumPCMSampleRate
+            maximumSampleRate: maxPCMRate
            ) {
             plog("ℹ️ Preferred PCM rate \(requestedSourceSampleRate) Hz unavailable; decoding safely at \(resolvedRate) Hz")
         }
         return audioEngine.directPCMFormat(sampleRate: resolvedRate)
     }
+
+    #if os(macOS)
+    func handleCoreAudioDirectFallback() {
+        guard currentSong != nil, !isAppleMusicMode, !isCastingMode, !isLiveRadio else { return }
+        let resumeAt = max(0, currentTime)
+        plog("🔧 Continuing playback on standard AVAudioEngine output at \(String(format: "%.2fs", resumeAt)) after Direct HAL failure")
+        seek(to: resumeAt, startPlaying: true, isRecovery: true)
+    }
+    #endif
 
     // MARK: - AirPlay 2 Sample-Buffer Backend
 

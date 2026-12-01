@@ -110,9 +110,10 @@ public enum PhysicalOutputBitDepthPolicy {
         }
     }
 
-    /// 从设备列出的物理格式里挑一个，返回下标。只考虑整数线性 PCM、声道数和
-    /// 采样率都不变的格式；位深正好相等的优先，没有就取比它大的里最小的，再没有
-    /// 就取最大的。`preferNonMixable` 为真时优先选择不可混音的 Integer Mode 格式，
+    /// 从设备列出的物理格式里挑一个，返回下标。只考虑整数线性 PCM、可混音、
+    /// 声道数和采样率都不变的格式；位深正好相等的优先，没有就取比它大的里
+    /// 最小的，再没有就取最大的。同一位深有多种排法时取设备列出的第一个。
+    /// `preferNonMixable` 为真时优先选择不可混音的 Integer Mode 格式，
     /// 设备没有不可混音格式时自动回退到可混音整数格式。
     public static func select(
         from candidates: [Candidate],
@@ -173,6 +174,7 @@ public enum CoreAudioDirectOutputPolicy {
     }
 
     public static func shouldUseDirectHALBackend(
+        directHALEnabled: Bool,
         outputModeIsHighFidelity: Bool,
         isExclusiveOutputHeld: Bool,
         usesAirPlaySampleBuffer: Bool,
@@ -180,7 +182,8 @@ public enum CoreAudioDirectOutputPolicy {
         targetSampleRate: Double,
         isDSDCarrier: Bool
     ) -> Bool {
-        guard outputModeIsHighFidelity,
+        guard directHALEnabled,
+              outputModeIsHighFidelity,
               !usesAirPlaySampleBuffer,
               !isSystemManagedWireless,
               isValidSampleRate(targetSampleRate, isDSDCarrier: isDSDCarrier) else {
@@ -230,6 +233,18 @@ public struct CoreAudioHardwareSampleFormat: Equatable, Sendable {
         case .signedInt16: 2
         case .signedInt24Packed: 3
         case .float32, .signedInt24In32Low, .signedInt24In32High, .signedInt32: 4
+        }
+    }
+
+    /// DoP is only valid on a non-mixable integer hardware path of at least
+    /// 24 bits with no floating-point conversion or system mixing.
+    public var supportsDirectDoP: Bool {
+        guard isNonMixable else { return false }
+        switch encoding {
+        case .signedInt24Packed, .signedInt24In32Low, .signedInt24In32High, .signedInt32:
+            return true
+        case .float32, .signedInt16:
+            return false
         }
     }
 }
@@ -361,6 +376,90 @@ public enum CoreAudioSamplePacker {
         }
     }
 
+    /// Returns the 24-bit signed DoP 1.1 idle word (`0x056969` for even phase,
+    /// `0xFA6969` for odd phase), sign-extended to `Int32`.
+    public static func dopIdleWord(oddPhase: Bool) -> Int32 {
+        let raw: UInt32 = oddPhase ? 0x00FA_6969 : 0x0005_6969
+        return Int32(bitPattern: (raw & 0x0080_0000) != 0 ? (raw | 0xFF00_0000) : raw)
+    }
+
+    /// Writes valid alternating-marker DoP 1.1 idle frames (`0x05`/`0xFA` + `0x6969`
+    /// DSD silence) into `destinationBuffers` so paused or underrun DoP streams never
+    /// emit all-zero frames that break DAC DSD lock. Advances `dopMarkerOdd` across frames.
+    public static func fillDoPIdle(
+        destinationBuffers: UnsafePointer<UnsafeMutableRawPointer>,
+        destinationBufferCount: Int,
+        destinationFrameOffset: Int = 0,
+        frameCount: Int,
+        format: CoreAudioHardwareSampleFormat,
+        dopMarkerOdd: inout Bool
+    ) {
+        guard frameCount > 0, format.channelCount > 0, destinationBufferCount > 0 else { return }
+        let channels = format.channelCount
+        let bytesPerSample = format.bytesPerSample
+        for frame in 0..<frameCount {
+            let word = dopIdleWord(oddPhase: dopMarkerOdd)
+            dopMarkerOdd.toggle()
+            let dstFrame = destinationFrameOffset + frame
+            for ch in 0..<channels {
+                let dstPtr: UnsafeMutableRawPointer
+                if format.isInterleaved {
+                    dstPtr = destinationBuffers[0].advanced(by: dstFrame * format.bytesPerFrame + ch * bytesPerSample)
+                } else {
+                    guard ch < destinationBufferCount else { continue }
+                    dstPtr = destinationBuffers[ch].advanced(by: dstFrame * bytesPerSample)
+                }
+                write24BitWord(word, to: dstPtr, encoding: format.encoding, isBigEndian: format.isBigEndian)
+            }
+        }
+    }
+
+    @inline(__always)
+    private static func write24BitWord(
+        _ word: Int32,
+        to dst: UnsafeMutableRawPointer,
+        encoding: CoreAudioHardwareSampleFormat.Encoding,
+        isBigEndian: Bool
+    ) {
+        switch encoding {
+        case .signedInt24Packed:
+            let b0 = UInt8(truncatingIfNeeded: word)
+            let b1 = UInt8(truncatingIfNeeded: word >> 8)
+            let b2 = UInt8(truncatingIfNeeded: word >> 16)
+            let bytes = dst.assumingMemoryBound(to: UInt8.self)
+            if isBigEndian {
+                bytes[0] = b2; bytes[1] = b1; bytes[2] = b0
+            } else {
+                bytes[0] = b0; bytes[1] = b1; bytes[2] = b2
+            }
+        case .signedInt24In32Low:
+            let bits = isBigEndian ? word.bigEndian : word.littleEndian
+            dst.storeBytes(of: bits, as: Int32.self)
+        case .signedInt24In32High, .signedInt32:
+            let shifted = UInt32(bitPattern: word) << 8
+            let bits = isBigEndian ? shifted.bigEndian : shifted.littleEndian
+            dst.storeBytes(of: bits, as: UInt32.self)
+        case .float32:
+            let out = Float(Double(word) / 8_388_608.0)
+            let bits = isBigEndian ? out.bitPattern.bigEndian : out.bitPattern.littleEndian
+            dst.storeBytes(of: bits, as: UInt32.self)
+        case .signedInt16:
+            dst.storeBytes(of: Int16(0), as: Int16.self)
+        }
+    }
+
+    /// Infers the next DoP marker phase (`true` = `0xFA`, `false` = `0x05`)
+    /// from the final packed DoP Float32 carrier sample, preserving continuity
+    /// across an underrun or pause boundary.
+    public static func nextDoPMarkerPhase(afterSample sample: Float, fallbackOdd: Bool) -> Bool {
+        guard sample.isFinite else { return fallbackOdd }
+        let word = Int32((Double(sample) * 8_388_608.0).rounded())
+        let marker = UInt8(truncatingIfNeeded: word >> 16)
+        if marker == 0x05 { return true }
+        if marker == 0xFA { return false }
+        return fallbackOdd
+    }
+
     @inline(__always)
     private static func quantize24(_ sample: Float, gain: Double, isUnity: Bool, isDSDCarrier: Bool) -> Int32 {
         if isDSDCarrier {
@@ -480,8 +579,9 @@ public final class CoreAudioPCMRingBuffer: @unchecked Sendable {
     }
 
     /// Real-time audio thread consumer: reads up to `frameCount` frames, packs
-    /// them directly into `destinationBuffers`, and zero-fills any underrun tail.
-    /// Returns the number of actual audio frames rendered (excluding zero-filled tail).
+    /// them directly into `destinationBuffers`, and fills any underrun tail with
+    /// silence (PCM) or valid alternating-marker DoP idle frames (DSD carrier).
+    /// Returns the number of actual audio frames rendered (excluding underrun tail).
     @discardableResult
     public func readAndPack(
         frameCount: Int,
@@ -490,7 +590,8 @@ public final class CoreAudioPCMRingBuffer: @unchecked Sendable {
         format: CoreAudioHardwareSampleFormat,
         gain: Double,
         isDSDCarrier: Bool,
-        ditherState: inout UInt64
+        ditherState: inout UInt64,
+        dopMarkerOdd: inout Bool
     ) -> Int {
         guard frameCount > 0, destinationBufferCount > 0 else { return 0 }
         let r = readCursor.load(ordering: .relaxed)
@@ -531,13 +632,30 @@ public final class CoreAudioPCMRingBuffer: @unchecked Sendable {
                     ditherState: &ditherState
                 )
             }
+            if isDSDCarrier {
+                let lastIndex = (startIndex + toRead - 1) & mask
+                let lastSample = channelBases[0][lastIndex]
+                dopMarkerOdd = CoreAudioSamplePacker.nextDoPMarkerPhase(
+                    afterSample: lastSample,
+                    fallbackOdd: ((toRead & 1) == 1) ? !dopMarkerOdd : dopMarkerOdd
+                )
+            }
             readCursor.store(r + Int64(toRead), ordering: .releasing)
         }
 
         if toRead < frameCount {
             underrunCounter.wrappingAdd(1, ordering: .relaxed)
             let remainingFrames = frameCount - toRead
-            if format.isInterleaved {
+            if isDSDCarrier {
+                CoreAudioSamplePacker.fillDoPIdle(
+                    destinationBuffers: destinationBuffers,
+                    destinationBufferCount: destinationBufferCount,
+                    destinationFrameOffset: toRead,
+                    frameCount: remainingFrames,
+                    format: format,
+                    dopMarkerOdd: &dopMarkerOdd
+                )
+            } else if format.isInterleaved {
                 let offsetBytes = toRead * format.bytesPerFrame
                 let byteCount = remainingFrames * format.bytesPerFrame
                 memset(destinationBuffers[0].advanced(by: offsetBytes), 0, byteCount)

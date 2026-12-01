@@ -65,6 +65,8 @@ struct CalibrationAvailabilityView: View {
         if eq.currentPreset.parametric != nil {
             if player.isAppleMusicMode || player.isCastingMode || player.isSystemMediaPlaybackActive {
                 Text(EQText("unavailablePlayback")).font(.caption).foregroundStyle(.secondary)
+            } else if engine.isDirectHALActive {
+                Text("coreaudio_direct_hal_dsp_inactive").font(.caption).foregroundStyle(.secondary)
             } else if engine.outputMode == .highFidelity {
                 Text(EQText("effectsRequired")).font(.caption).foregroundStyle(.secondary)
             } else if eq.unsupportedSampleRate {

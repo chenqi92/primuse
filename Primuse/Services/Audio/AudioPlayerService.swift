@@ -1474,6 +1474,12 @@ final class AudioPlayerService {
         observeShufflePreference()
         #if os(macOS)
         audioEngine.exclusiveOutputRequested = playbackSettings.exclusiveOutputEnabled
+        audioEngine.coreAudioDirectHALRequested = playbackSettings.coreAudioDirectHALEnabled
+        audioEngine.onCoreAudioDirectFallback = { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleCoreAudioDirectFallback()
+            }
+        }
         #endif
         observeOutputPipelineSettings()
         observeReplayGainSettings()
@@ -3201,7 +3207,7 @@ extension AudioPlayerService {
     }
 
     func shouldApplyReplayGain(_ settings: PlaybackSettings) -> Bool {
-        settings.outputMode == .effects && settings.replayGainEnabled
+        settings.outputMode == .effects && settings.replayGainEnabled && !audioEngine.isDirectHALActive
     }
 
     func shouldUseCrossfade(_ settings: PlaybackSettings) -> Bool {
@@ -3231,6 +3237,7 @@ extension AudioPlayerService {
         // 把会话激活与后面的采样率协商分开计时:每首都重设会话值不值得省,看这一段(#170)。
         logPlayStage("session-activated", playID: expectedPlayID)
         #if os(macOS)
+        audioEngine.coreAudioDirectHALRequested = settings.coreAudioDirectHALEnabled
         audioEngine.prepareExclusiveOutput(
             requested: settings.exclusiveOutputEnabled,
             graphMode: graphMode
@@ -3380,12 +3387,14 @@ extension AudioPlayerService {
             _ = playbackSettings.dsdPlaybackMode
             #if os(macOS)
             _ = playbackSettings.exclusiveOutputEnabled
+            _ = playbackSettings.coreAudioDirectHALEnabled
             #endif
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 #if os(macOS)
                 self.audioEngine.exclusiveOutputRequested = self.playbackSettings.exclusiveOutputEnabled
+                self.audioEngine.coreAudioDirectHALRequested = self.playbackSettings.coreAudioDirectHALEnabled
                 #endif
                 self.equalizerService.setCalibrationOutputMode(self.playbackSettings.outputMode)
                 if self.canRebuildOutputPipelineForSettingsChange {
@@ -7225,7 +7234,7 @@ extension AudioPlayerService {
                 return
             }
 
-            let maxPlatformRate = DirectPCMOutputSampleRatePolicy.platformMaximumSampleRate
+            let maxPlatformRate = audioEngine.activeMaximumSampleRate
             let bufferMatchesGraph = DirectPCMOutputSampleRatePolicy.bufferMatchesGraph(
                 bufferSampleRate: firstBuffer.format.sampleRate,
                 bufferChannelCount: firstBuffer.format.channelCount,

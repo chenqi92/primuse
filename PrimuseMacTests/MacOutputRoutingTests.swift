@@ -141,7 +141,7 @@ final class MacOutputRoutingTests: XCTestCase {
             encoding: .signedInt24Packed, channelCount: 2,
             isInterleaved: true, isBigEndian: false, isNonMixable: true, bytesPerFrame: 6
         )
-        let backend24 = CoreAudioDirectOutputBackend(offlineFormat: int24Fmt, sampleRate: format.sampleRate, isDSDCarrier: true)
+        let backend24 = try CoreAudioDirectOutputBackend(offlineFormat: int24Fmt, sampleRate: format.sampleRate, isDSDCarrier: true)
         defer { backend24.tearDown() }
         backend24.setVolume(0.2) // Must be ignored for DoP!
         XCTAssertTrue(backend24.isIntegerMode)
@@ -181,7 +181,7 @@ final class MacOutputRoutingTests: XCTestCase {
             encoding: .signedInt32, channelCount: 2,
             isInterleaved: true, isBigEndian: false, isNonMixable: true, bytesPerFrame: 8
         )
-        let backend32 = CoreAudioDirectOutputBackend(offlineFormat: int32Fmt, sampleRate: format.sampleRate, isDSDCarrier: true)
+        let backend32 = try CoreAudioDirectOutputBackend(offlineFormat: int32Fmt, sampleRate: format.sampleRate, isDSDCarrier: true)
         defer { backend32.tearDown() }
         backend32.setVolume(0.2)
         cursor = 0
@@ -213,7 +213,164 @@ final class MacOutputRoutingTests: XCTestCase {
         }
     }
 
+    func testCoreAudioDirectHALDefaultsOffAndRequiresOptIn() {
+        let settings = PlaybackSettingsStore(
+            defaults: defaults,
+            cloudSync: CloudKVSSync(store: nil, defaults: defaults, observing: nil)
+        )
+        XCTAssertFalse(settings.coreAudioDirectHALEnabled)
+        XCTAssertFalse(PlaybackSettings().coreAudioDirectHALEnabled)
+
+        let engine = makeEngine()
+        XCTAssertFalse(engine.coreAudioDirectHALRequested)
+        XCTAssertEqual(engine.activeMaximumPCMSampleRate, DirectPCMOutputSampleRatePolicy.maximumSampleRate)
+        XCTAssertEqual(engine.activeMaximumSampleRate, DirectPCMOutputSampleRatePolicy.maximumSampleRate)
+        let format768 = AVAudioFormat(standardFormatWithSampleRate: 768_000, channels: 2)
+        XCTAssertFalse(engine.shouldUseCoreAudioDirectBackend(
+            outputMode: .highFidelity,
+            isDSDCarrier: false,
+            directSourceFormat: format768,
+            wantsAirPlaySampleBuffer: false
+        ))
+
+        engine.coreAudioDirectHALRequested = true
+        XCTAssertEqual(engine.activeMaximumPCMSampleRate, CoreAudioDirectOutputPolicy.maximumPCMSampleRate)
+        XCTAssertEqual(engine.activeMaximumSampleRate, CoreAudioDirectOutputPolicy.maximumDoPSampleRate)
+    }
+
+    func testCoreAudioDirectBackendRefusesDoPOnFloatAndMixableFormats() {
+        let floatMixable = CoreAudioHardwareSampleFormat(
+            encoding: .float32, channelCount: 2, isInterleaved: true,
+            isBigEndian: false, isNonMixable: false, bytesPerFrame: 8
+        )
+        let floatNonMixable = CoreAudioHardwareSampleFormat(
+            encoding: .float32, channelCount: 2, isInterleaved: true,
+            isBigEndian: false, isNonMixable: true, bytesPerFrame: 8
+        )
+        let int24Mixable = CoreAudioHardwareSampleFormat(
+            encoding: .signedInt24Packed, channelCount: 2, isInterleaved: true,
+            isBigEndian: false, isNonMixable: false, bytesPerFrame: 6
+        )
+        let int32Mixable = CoreAudioHardwareSampleFormat(
+            encoding: .signedInt32, channelCount: 2, isInterleaved: true,
+            isBigEndian: false, isNonMixable: false, bytesPerFrame: 8
+        )
+        let int16NonMixable = CoreAudioHardwareSampleFormat(
+            encoding: .signedInt16, channelCount: 2, isInterleaved: true,
+            isBigEndian: false, isNonMixable: true, bytesPerFrame: 4
+        )
+        for rejected in [floatMixable, floatNonMixable, int24Mixable, int32Mixable, int16NonMixable] {
+            XCTAssertThrowsError(
+                try CoreAudioDirectOutputBackend(offlineFormat: rejected, sampleRate: 176_400, isDSDCarrier: true)
+            )
+        }
+    }
+
+    func testCoreAudioDirectBackendFillsValidDoPIdleFramesOnPauseAndUnderrun() throws {
+        let int24Fmt = CoreAudioHardwareSampleFormat(
+            encoding: .signedInt24Packed, channelCount: 2,
+            isInterleaved: true, isBigEndian: false, isNonMixable: true, bytesPerFrame: 6
+        )
+        let backend = try CoreAudioDirectOutputBackend(
+            offlineFormat: int24Fmt,
+            sampleRate: 176_400,
+            isDSDCarrier: true
+        )
+        defer { backend.tearDown() }
+
+        // 1) Paused render callback must emit alternating 0x056969 / 0xFA6969 idle words, never zeros.
+        var pausedBytes = [UInt8](repeating: 0, count: 4 * 6)
+        let pausedFrames: Int64 = pausedBytes.withUnsafeMutableBytes { raw in
+            var list = AudioBufferList(
+                mNumberBuffers: 1,
+                mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(raw.count), mData: raw.baseAddress)
+            )
+            return backend.renderOffline(into: &list, playing: false)
+        }
+        XCTAssertEqual(pausedFrames, 0)
+        let expectedPaused: [Int] = [0x05_6969, 0xFA_6969, 0x05_6969, 0xFA_6969]
+        for f in 0..<4 {
+            for ch in 0..<2 {
+                let off = f * 6 + ch * 3
+                let word = Int(pausedBytes[off]) | (Int(pausedBytes[off + 1]) << 8) | (Int(pausedBytes[off + 2]) << 16)
+                XCTAssertEqual(word, expectedPaused[f])
+            }
+        }
+
+        // 2) Playing with 1 real DoP frame (0x05_1234) + 3 underrun frames continues 0xFA6969, 0x056969, 0xFA6969.
+        let pcmFmt = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 176_400, channels: 2))
+        let oneFrame = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: pcmFmt, frameCapacity: 1))
+        oneFrame.frameLength = 1
+        let sample = Float(Double(0x05_1234) / 8_388_608.0)
+        oneFrame.floatChannelData![0][0] = sample
+        oneFrame.floatChannelData![1][0] = sample
+        backend.enqueue(buffer: oneFrame, startFrame: 0, endFrame: 1, completionHandler: nil)
+
+        var underrunBytes = [UInt8](repeating: 0, count: 4 * 6)
+        let rendered: Int64 = underrunBytes.withUnsafeMutableBytes { raw in
+            var list = AudioBufferList(
+                mNumberBuffers: 1,
+                mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(raw.count), mData: raw.baseAddress)
+            )
+            return backend.renderOffline(into: &list, playing: true)
+        }
+        XCTAssertEqual(rendered, 1)
+        let expectedUnderrun: [Int] = [0x05_1234, 0xFA_6969, 0x05_6969, 0xFA_6969]
+        for f in 0..<4 {
+            for ch in 0..<2 {
+                let off = f * 6 + ch * 3
+                let word = Int(underrunBytes[off]) | (Int(underrunBytes[off + 1]) << 8) | (Int(underrunBytes[off + 2]) << 16)
+                XCTAssertEqual(word, expectedUnderrun[f])
+            }
+        }
+    }
+
+    func testCoreAudioDirectBackendStartFailureFallsBackToAVAudioEngineAndReportsReason() throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        let engine = AudioEngine(volumeDefaults: defaults, outputDefaults: defaults, connectDirectOutput: {
+            graph, source, fmt in
+            try graph.enableManualRenderingMode(.offline, format: fmt, maximumFrameCount: 256)
+            try AudioEngine.connect(source, to: graph.outputNode, format: fmt, in: graph)
+        })
+        defer { engine.stop() }
+        engine.coreAudioDirectHALRequested = true
+
+        let failingBackend = try CoreAudioDirectOutputBackend(
+            offlineFormat: CoreAudioHardwareSampleFormat(
+                encoding: .signedInt24Packed, channelCount: 2,
+                isInterleaved: true, isBigEndian: false, isNonMixable: true, bytesPerFrame: 6
+            ),
+            sampleRate: 48_000,
+            isDSDCarrier: false,
+            simulatesStartFailure: true
+        )
+        engine.coreAudioDirectBackend = failingBackend
+        engine.usesCoreAudioDirectBackend = true
+        engine.outputFormat = format
+        engine.isSetUp = true
+        var fallbackReasons: [String] = []
+        engine.onCoreAudioDirectFallback = { fallbackReasons.append($0) }
+
+        XCTAssertTrue(engine.isDirectHALActive)
+        XCTAssertFalse(engine.play())
+        XCTAssertFalse(engine.usesCoreAudioDirectBackend)
+        XCTAssertFalse(engine.isDirectHALActive)
+        XCTAssertTrue(engine.coreAudioDirectSessionSuppressed)
+        XCTAssertEqual(fallbackReasons.count, 1)
+        XCTAssertEqual(
+            engine.coreAudioDirectFallbackReason,
+            String(localized: "coreaudio_direct_hal_fallback_runtime")
+        )
+        XCTAssertEqual(
+            engine.coreAudioDirectHALHint(outputMode: .highFidelity, enabled: true),
+            String(localized: "coreaudio_direct_hal_fallback_runtime")
+        )
+    }
+
     func testCoreAudioDirectBackendLiveHALRenderAndCompletion() async throws {
+        guard ProcessInfo.processInfo.environment["PRIMUSE_TEST_EXCLUSIVE_OUTPUT"] == "1" else {
+            throw XCTSkip("Live Core Audio HAL hardware validation is opt-in")
+        }
         let manager = AudioOutputDeviceManager()
         guard let deviceID = manager.systemDefaultID,
               let device = manager.devices.first(where: { $0.id == deviceID }),
@@ -598,6 +755,7 @@ final class MacOutputRoutingTests: XCTestCase {
             engine.releaseExclusiveOutput(restoringFormats: true)
             restoreSystemDefault(originalDefault)
         }
+        engine.coreAudioDirectHALRequested = true
         engine.prepareExclusiveOutput(requested: true, graphMode: .highFidelity)
         XCTAssertEqual(hogOwner(originalDefault), getpid())
 

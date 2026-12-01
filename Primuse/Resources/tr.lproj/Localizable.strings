@@ -1089,6 +1089,12 @@
 "output_mode_high_fidelity_desc" = "En kısa sinyal yolu: EQ, dinamikler, yankı, uzamsal ses, ReplayGain, hız değişikliği ve çapraz geçiş atlanır; örnekleme hızı otomatik eşleşir. Ses düzeyi yine ayarlanabilir, DSD doğrudan çıkışı hariç.";
 "output_mode_high_fidelity_confirm_title" = "Yüksek doğruluklu doğrudan oynatma açılsın mı?";
 "output_mode_high_fidelity_hardware_note" = "Bu mod esas olarak harici bir DAC veya kulaklık amplifikatörüyle anlam kazanır. Bluetooth'ta veya dahili hoparlörlerde ses zaten yeniden işlendiği için fark neredeyse duyulmaz.";
+"coreaudio_direct_hal_title" = "Core Audio Doğrudan Çıkış (HAL)";
+"coreaudio_direct_hal_desc" = "Kablolu DAC'lerde Tamsayı Modu (Özel Çıkış ile), 768 kHz PCM ve DSD256/512 DoP için AVAudioEngine'i atlar. EQ ve ReplayGain devre dışı kalır; hata durumunda otomatik olarak standart çıkışa döner.";
+"coreaudio_direct_hal_fallback_setup" = "Bu aygıt veya biçim için Core Audio Doğrudan Çıkış kullanılamıyor; standart çıkış kullanılıyor.";
+"coreaudio_direct_hal_fallback_runtime" = "Core Audio Doğrudan Çıkış başlatılamadı veya durdu; standart çıkışa geçildi.";
+"coreaudio_direct_hal_fallback_dop" = "DoP en az 24 bit karıştırılamayan tamsayı çıkışı gerektirir; PCM dönüştürmeye geçildi.";
+"coreaudio_direct_hal_dsp_inactive" = "Core Audio Doğrudan Çıkış (HAL) etkinken devre dışıdır.";
 "metadata_status_state_source_unavailable" = "Kaynak Mevcut Değil";
 "ai_primuse_relay_diagnostic_credential_detail" = "Yerel cihaz kimlik bilgisi okunamadı veya kaydedilemedi. Primuse bir sonraki testte onu yeniden oluşturacak; Bu devam ederse Anahtarlık erişiminin mevcut olduğunu onaylayın.";
 "lyrics_editor_empty_live" = "Dinlerken yaz";

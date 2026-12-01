@@ -2721,6 +2721,12 @@
 "output_mode_high_fidelity_desc" = "Chemin du signal le plus court : contourne l’égaliseur, la dynamique, la réverbération, l’audio spatial, ReplayGain, la vitesse de lecture et le fondu enchaîné, avec adaptation automatique de la fréquence d’échantillonnage. Le volume reste réglable, sauf en sortie directe DSD.";
 "output_mode_high_fidelity_confirm_title" = "Activer la haute fidélité directe ?";
 "output_mode_high_fidelity_hardware_note" = "Ce mode est surtout utile avec un DAC externe ou un ampli casque. En Bluetooth ou avec les haut-parleurs intégrés, l'audio est de toute façon retraité et la différence est rarement audible.";
+"coreaudio_direct_hal_title" = "Sortie directe Core Audio (HAL)";
+"coreaudio_direct_hal_desc" = "Contourne AVAudioEngine sur les DAC filaires pour le mode entier (avec sortie exclusive), le PCM 768 kHz et le DSD256/512 DoP. Désactive l’égaliseur et ReplayGain ; bascule automatiquement en cas d’erreur.";
+"coreaudio_direct_hal_fallback_setup" = "Sortie directe Core Audio indisponible pour cet appareil ou ce format ; sortie standard utilisée.";
+"coreaudio_direct_hal_fallback_runtime" = "La sortie directe Core Audio n’a pas pu démarrer ou s’est arrêtée ; retour à la sortie standard.";
+"coreaudio_direct_hal_fallback_dop" = "Le DoP requiert un format entier non mixable d’au moins 24 bits ; passage à la conversion PCM.";
+"coreaudio_direct_hal_dsp_inactive" = "Inactif lorsque la sortie directe Core Audio (HAL) est utilisée.";
 "output_mode_effects_desc" = "Utilise toute la chaîne de traitement : égaliseur, dynamique, réverbération, audio spatial, ReplayGain, vitesse, fondu et visualisation.";
 "volume_high_fidelity_system_hint" = "Le mode Haute fidélité directe utilise un gain unitaire. Réglez le volume avec les commandes système.";
 "volume_output_device_hint" = "Règle le volume du périphérique de sortie ; le trajet direct reste bit-perfect.";

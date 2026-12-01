@@ -27,7 +27,8 @@ extension AudioPlayerService {
     var replayGainPlaybackInfo: ReplayGainPlaybackInfo {
         ReplayGainPlaybackInfo(
             enabled: playbackSettings.replayGainEnabled,
-            supported: playbackSettings.outputMode == .effects && !isSystemMediaPlaybackActive
+            supported: playbackSettings.outputMode == .effects && !audioEngine.isDirectHALActive
+                && !isSystemMediaPlaybackActive
                 && !isAppleMusicMode && !isLiveRadio && !isCastingMode
                 && currentSong.map(ReplayGainAnalysisService.supports) == true,
             snapshot: currentSong.flatMap { replayGainSnapshots[replayGainSnapshotKey($0)] },
