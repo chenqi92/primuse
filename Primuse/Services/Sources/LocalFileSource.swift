@@ -233,7 +233,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     }
 
     func listFiles(at path: String) async throws -> [RemoteFileItem] {
-        resolveReferenceRootsIfNeeded(checkReachability: true, forceRetryUnavailable: true)
+        resolveReferenceRootsIfNeeded(checkReachability: true)
         if isVirtualReferenceRoot(path) {
             let roots = try referenceRoots.map { root in
                 try Self.remoteFileItem(for: root.url, path: virtualPath(for: root))

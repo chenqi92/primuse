@@ -14,7 +14,10 @@ struct LocalReferenceResolutionState: Sendable {
     var lastUnavailableUptime: UInt64?
     var lastUnreachableAttemptUptime: UInt64?
     var unreachableObservedVolumeGeneration: UInt64?
+    var lastForcedRetryUptime: UInt64?
+    var forcedRetryObservedVolumeGeneration: UInt64?
     var unavailableRetryCooldownNanoseconds: UInt64 = defaultUnavailableRetryCooldownNanoseconds
+    var uptimeProvider: @Sendable () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }
     var resolutionCount = 0
     var resolveReferencesOverride: (@Sendable (String) -> [LocalBookmarkStore.ResolvedReference]?)?
 }
@@ -24,6 +27,10 @@ extension LocalFileSource {
 
     func setUnavailableRetryCooldownForTesting(_ nanoseconds: UInt64) {
         referenceState.unavailableRetryCooldownNanoseconds = nanoseconds
+    }
+
+    func setUptimeProviderForTesting(_ provider: (@Sendable () -> UInt64)?) {
+        referenceState.uptimeProvider = provider ?? { DispatchTime.now().uptimeNanoseconds }
     }
 
     func setReferenceResolverForTesting(
@@ -38,7 +45,16 @@ extension LocalFileSource {
     ) {
         #if os(iOS) || os(macOS)
         let currentGeneration = LocalVolumeEventLog.shared.currentGeneration
-        let nowUptime = DispatchTime.now().uptimeNanoseconds
+        let nowUptime = referenceState.uptimeProvider()
+        let canForceRetry: Bool = {
+            guard forceRetryUnavailable else { return false }
+            guard let lastForced = referenceState.lastForcedRetryUptime else { return true }
+            if let lastGeneration = referenceState.forcedRetryObservedVolumeGeneration,
+               currentGeneration != lastGeneration {
+                return true
+            }
+            return nowUptime &- lastForced >= referenceState.unavailableRetryCooldownNanoseconds
+        }()
         var volumeAffected = false
         var shouldRetryUnavailable = false
 
@@ -49,7 +65,7 @@ extension LocalFileSource {
                     guard let lastUptime = referenceState.lastUnavailableUptime else { return true }
                     return nowUptime &- lastUptime >= referenceState.unavailableRetryCooldownNanoseconds
                 }()
-                shouldRetryUnavailable = forceRetryUnavailable || generationChanged || cooldownElapsed
+                shouldRetryUnavailable = canForceRetry || generationChanged || cooldownElapsed
                 guard shouldRetryUnavailable else { return }
             } else if !referenceRoots.isEmpty {
                 #if os(macOS)
@@ -73,11 +89,13 @@ extension LocalFileSource {
         if checkReachability && !rootUnreachable && !referenceRoots.isEmpty {
             referenceState.lastUnreachableAttemptUptime = nil
             referenceState.unreachableObservedVolumeGeneration = nil
+            referenceState.lastForcedRetryUptime = nil
+            referenceState.forcedRetryObservedVolumeGeneration = nil
         }
 
         let shouldRetryUnreachable: Bool = {
             guard rootUnreachable else { return false }
-            if forceRetryUnavailable { return true }
+            if canForceRetry { return true }
             guard let lastAttempt = referenceState.lastUnreachableAttemptUptime else { return true }
             if let lastGeneration = referenceState.unreachableObservedVolumeGeneration,
                currentGeneration != lastGeneration {
@@ -112,16 +130,23 @@ extension LocalFileSource {
             referenceState.lastUnavailableUptime = nil
             referenceState.lastUnreachableAttemptUptime = nil
             referenceState.unreachableObservedVolumeGeneration = nil
+            referenceState.lastForcedRetryUptime = nil
+            referenceState.forcedRetryObservedVolumeGeneration = nil
             return
         }
 
         releaseReferenceRoots()
 
         if references.isEmpty {
+            let afterUptime = referenceState.uptimeProvider()
             referenceState.bookmarksUnavailable = true
-            referenceState.lastUnavailableUptime = DispatchTime.now().uptimeNanoseconds
+            referenceState.lastUnavailableUptime = afterUptime
             referenceState.lastUnreachableAttemptUptime = nil
             referenceState.unreachableObservedVolumeGeneration = nil
+            if forceRetryUnavailable {
+                referenceState.lastForcedRetryUptime = afterUptime
+                referenceState.forcedRetryObservedVolumeGeneration = resolvedGeneration
+            }
             hasCheckedPendingRewrites = false
             return
         }
@@ -144,11 +169,18 @@ extension LocalFileSource {
         }
 
         if referenceRoots.contains(where: { !referenceRootIsReachable($0) }) {
-            referenceState.lastUnreachableAttemptUptime = DispatchTime.now().uptimeNanoseconds
+            let afterUptime = referenceState.uptimeProvider()
+            referenceState.lastUnreachableAttemptUptime = afterUptime
             referenceState.unreachableObservedVolumeGeneration = resolvedGeneration
+            if forceRetryUnavailable {
+                referenceState.lastForcedRetryUptime = afterUptime
+                referenceState.forcedRetryObservedVolumeGeneration = resolvedGeneration
+            }
         } else {
             referenceState.lastUnreachableAttemptUptime = nil
             referenceState.unreachableObservedVolumeGeneration = nil
+            referenceState.lastForcedRetryUptime = nil
+            referenceState.forcedRetryObservedVolumeGeneration = nil
         }
 
         let currentPaths = referenceRoots.map { $0.url.standardizedFileURL.path }

@@ -391,6 +391,7 @@ targets:
     platform: macOS
     sources:
       - path: PrimuseTests/LocalReferenceFileChangeTests.swift
+      - path: PrimuseTests/LocalVolumeRecoveryTests.swift
       - path: PrimuseTests/ServerRatingSyncTests.swift
       - path: PrimuseTests/ReplayGainPlaybackTests.swift
       - path: PrimuseTests/AppleIntelligenceProviderTests.swift

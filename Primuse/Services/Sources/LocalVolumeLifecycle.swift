@@ -126,12 +126,26 @@ final class LocalVolumeEventLog: @unchecked Sendable {
         return (snapshot.generation, affected)
     }
 
+    /// Pure lexical normalization without filesystem syscalls so volume
+    /// notification handlers can match paths on the main actor even when a
+    /// target volume has just unmounted or stalled.
     static func normalizedPath(for url: URL) -> String {
-        let resolved = url.standardizedFileURL.resolvingSymlinksInPath().path
-            .precomposedStringWithCanonicalMapping
+        var resolved = url.standardizedFileURL.path.precomposedStringWithCanonicalMapping
         if resolved.count > 1, resolved.hasSuffix("/") {
-            return String(resolved.dropLast())
+            resolved.removeLast()
         }
+        #if os(macOS) || os(iOS)
+        for prefix in ["/private/var", "/private/tmp", "/private/etc"] {
+            if resolved == prefix {
+                resolved = String(resolved.dropFirst("/private".count))
+                break
+            }
+            if resolved.hasPrefix(prefix + "/") {
+                resolved = String(resolved.dropFirst("/private".count))
+                break
+            }
+        }
+        #endif
         return resolved
     }
 
@@ -228,17 +242,17 @@ extension LocalReferenceResolutionWorker {
         let isDirectory: Bool
     }
 
-    func unreachableSourceIDs(from probes: [PresenterProbe]) -> Set<String> {
-        var unreachable: Set<String> = []
-        for probe in probes {
-            if unreachable.contains(probe.sourceID) { continue }
-            let reachable = FileManager.default.fileExists(atPath: probe.url.path)
-                || (!probe.isDirectory && UbiquitousPlaybackFile.isEvictedPlaceholder(probe.url))
-            if !reachable {
-                unreachable.insert(probe.sourceID)
-            }
-        }
-        return unreachable
+    nonisolated static func hasUnreachableProbe(
+        _ probes: [PresenterProbe],
+        isReachable: (PresenterProbe) -> Bool = defaultProbeReachable
+    ) -> Bool {
+        probes.contains { !isReachable($0) }
+    }
+
+    nonisolated static func defaultProbeReachable(_ probe: PresenterProbe) -> Bool {
+        let fileManager = FileManager()
+        if fileManager.fileExists(atPath: probe.url.path) { return true }
+        return !probe.isDirectory && UbiquitousPlaybackFile.isEvictedPlaceholder(probe.url)
     }
 }
 
@@ -336,16 +350,17 @@ extension LocalReferenceRefreshService {
         _ probes: [LocalReferenceResolutionWorker.PresenterProbe],
         teardownBeforeReconcile: Bool
     ) {
-        let worker = resolutionWorker
-        Task { @MainActor [weak self] in
-            let unreachable = await worker.unreachableSourceIDs(from: probes)
-            guard let self, self.isPresenting, !unreachable.isEmpty else { return }
-            if teardownBeforeReconcile {
-                self.tearDownAndReconcileUnmounted(unreachable)
-            } else {
-                let monitored = unreachable.intersection(self.pendingPresenterSourceIDs)
-                if !monitored.isEmpty {
-                    self.reconcileSpecificSources(monitored, forceReplace: [])
+        let probesBySource = Dictionary(grouping: probes, by: \.sourceID)
+        for (sourceID, sourceProbes) in probesBySource {
+            Task { @MainActor [weak self] in
+                let unreachable = await Task.detached(priority: .utility) {
+                    LocalReferenceResolutionWorker.hasUnreachableProbe(sourceProbes)
+                }.value
+                guard unreachable, let self, self.isPresenting else { return }
+                if teardownBeforeReconcile {
+                    self.tearDownAndReconcileUnmounted([sourceID])
+                } else if self.pendingPresenterSourceIDs.contains(sourceID) {
+                    self.reconcileSpecificSources([sourceID], forceReplace: [])
                 }
             }
         }
