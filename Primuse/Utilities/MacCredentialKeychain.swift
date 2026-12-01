@@ -297,6 +297,7 @@ final class MacCredentialKeychain: @unchecked Sendable {
             }
         }
         if source.type == .plex { accounts.append(PlexAccountAPI.accountTokenKeychainAccount(sourceID: source.id)) }
+        if SourceCustomHeaders.isSupported(for: source.type) { accounts.append(SourceCustomHeaders.keychainAccount(sourceID: source.id)) }
         var recovered = false
         for account in accounts {
             guard !Task.isCancelled else { break }

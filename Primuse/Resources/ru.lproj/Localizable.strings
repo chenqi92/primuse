@@ -8351,3 +8351,17 @@
 "server_now_playing_empty" = "Сейчас никто ничего не слушает";
 "server_now_playing_load_failed" = "Не удалось загрузить список слушателей";
 "server_now_playing_song_not_in_library" = "Этого трека пока нет в локальной медиатеке";
+"custom_headers_title" = "Пользовательские HTTP-заголовки";
+"custom_headers_footer" = "Отправляются только с запросами к этому серверу, например CF-Access-Client-Id и CF-Access-Client-Secret для Cloudflare Access. Значения хранятся так же, как пароль.";
+"custom_headers_add" = "Добавить заголовок";
+"custom_header_name_placeholder" = "Имя";
+"custom_header_value_placeholder" = "Значение";
+"custom_headers_unreadable" = "Сохранённые заголовки сейчас не удаётся прочитать. Повторите позже; они не изменены.";
+"custom_header_error_empty_name" = "Введите имя заголовка.";
+"custom_header_error_invalid_name" = "В имени допустимы только латинские буквы, цифры и - _ . ~ ! # $ % & ' * + ^ ` |.";
+"custom_header_error_name_too_long" = "Имя слишком длинное (не более 128 байт).";
+"custom_header_error_reserved_name" = "Этот заголовок задаёт само приложение, изменить его нельзя.";
+"custom_header_error_duplicate_name" = "Заголовок с таким именем уже есть.";
+"custom_header_error_invalid_value" = "Значение не может содержать переводы строки и нулевые символы.";
+"custom_header_error_value_too_long" = "Значение слишком длинное (не более 4096 байт).";
+"custom_header_error_too_many" = "Можно добавить не более 16 заголовков.";

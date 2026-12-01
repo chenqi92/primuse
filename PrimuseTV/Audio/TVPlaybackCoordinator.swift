@@ -3723,7 +3723,7 @@ private final class TVPlaybackMediaSessionDelegate: NSObject, URLSessionTaskDele
             completionHandler(redirected)
             return
         }
-        completionHandler(request)
+        completionHandler(SourceCustomHeaderStore.shared.normalizing(request, redirectedFrom: response.url))
     }
 }
 

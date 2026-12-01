@@ -8207,3 +8207,17 @@
 "server_now_playing_empty" = "No One Listening Right Now";
 "server_now_playing_load_failed" = "Couldn’t load active listeners";
 "server_now_playing_song_not_in_library" = "This track isn’t in your local library yet";
+"custom_headers_title" = "Custom HTTP Headers";
+"custom_headers_footer" = "Sent with every request to this server only, for example CF-Access-Client-Id and CF-Access-Client-Secret for Cloudflare Access. Values are stored like the password.";
+"custom_headers_add" = "Add Header";
+"custom_header_name_placeholder" = "Name";
+"custom_header_value_placeholder" = "Value";
+"custom_headers_unreadable" = "The saved headers could not be read right now. Try again later; they have not been changed.";
+"custom_header_error_empty_name" = "Enter a header name.";
+"custom_header_error_invalid_name" = "Use only letters, digits and - _ . ~ ! # $ % & ' * + ^ ` | in the name.";
+"custom_header_error_name_too_long" = "The name is too long (128 bytes at most).";
+"custom_header_error_reserved_name" = "This header is set by the app itself and cannot be customized.";
+"custom_header_error_duplicate_name" = "Another header already uses this name.";
+"custom_header_error_invalid_value" = "The value cannot contain line breaks or null characters.";
+"custom_header_error_value_too_long" = "The value is too long (4,096 bytes at most).";
+"custom_header_error_too_many" = "At most 16 headers can be added.";

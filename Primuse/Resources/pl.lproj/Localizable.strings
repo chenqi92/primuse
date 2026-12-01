@@ -8351,3 +8351,17 @@
 "server_now_playing_empty" = "Nikt teraz nie słucha";
 "server_now_playing_load_failed" = "Nie udało się wczytać aktywnych słuchaczy";
 "server_now_playing_song_not_in_library" = "Tego utworu nie ma jeszcze w lokalnej bibliotece";
+"custom_headers_title" = "Własne nagłówki HTTP";
+"custom_headers_footer" = "Wysyłane tylko z żądaniami do tego serwera, np. CF-Access-Client-Id i CF-Access-Client-Secret dla Cloudflare Access. Wartości są przechowywane tak jak hasło.";
+"custom_headers_add" = "Dodaj nagłówek";
+"custom_header_name_placeholder" = "Nazwa";
+"custom_header_value_placeholder" = "Wartość";
+"custom_headers_unreadable" = "Nie można teraz odczytać zapisanych nagłówków. Spróbuj ponownie później; nie zostały zmienione.";
+"custom_header_error_empty_name" = "Wpisz nazwę nagłówka.";
+"custom_header_error_invalid_name" = "W nazwie dozwolone są tylko litery, cyfry i - _ . ~ ! # $ % & ' * + ^ ` |.";
+"custom_header_error_name_too_long" = "Nazwa jest za długa (maksymalnie 128 bajtów).";
+"custom_header_error_reserved_name" = "Ten nagłówek ustawia sama aplikacja i nie można go zmienić.";
+"custom_header_error_duplicate_name" = "Inny nagłówek ma już tę nazwę.";
+"custom_header_error_invalid_value" = "Wartość nie może zawierać podziałów wiersza ani znaków null.";
+"custom_header_error_value_too_long" = "Wartość jest za długa (maksymalnie 4096 bajtów).";
+"custom_header_error_too_many" = "Można dodać co najwyżej 16 nagłówków.";

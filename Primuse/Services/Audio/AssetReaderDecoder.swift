@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import PrimuseKit
 
 /// Fallback decoder using AVAssetReader — handles more MP3 variants and formats
 /// that AVAudioFile rejects (VBR, non-standard headers, etc.)
@@ -8,7 +9,11 @@ final class AssetReaderDecoder: Sendable {
 
     func canDecode(url: URL) -> Bool {
         // Remote URLs: let AVFoundation handle format detection
-        if url.scheme == "http" || url.scheme == "https" { return true }
+        if url.scheme == "http" || url.scheme == "https" {
+            // AVFoundation 自己发请求,没有公开的办法让它带上这个源站要求的自定义请求头:
+            // 这种地址不接,交给会带头的下载式解码。
+            return SourceCustomHeaderStore.shared.headers(for: url).isEmpty
+        }
         let ext = url.pathExtension.lowercased()
         // AVAssetReader supports all formats that AVFoundation/CoreMedia can handle
         return ["mp3", "aac", "m4a", "alac", "flac", "wav", "aiff", "aif", "m4b", "caf"].contains(ext)

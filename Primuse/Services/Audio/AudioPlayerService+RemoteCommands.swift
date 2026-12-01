@@ -672,7 +672,8 @@ extension AudioPlayerService {
                 supportsRangeStreaming: source.supportsRangeStreaming,
                 fileSize: song.fileSize,
                 isDiscImageTrack: song.isDiscImageTrack,
-                isStreamDescriptor: song.isStreamDescriptor
+                isStreamDescriptor: song.isStreamDescriptor,
+                requiresCustomHeaders: Self.castNeedsCustomHeaders(sourceID: source.id, url: directCandidate)
             )
             switch route {
             case .directHTTP(let directURL):
@@ -695,6 +696,8 @@ extension AudioPlayerService {
                 return CastResolvedMedia(metadata: meta, mediaToken: reg.token, artworkToken: artworkToken, usesLocalServer: true)
             case .fallbackResolvedURL:
                 break
+            case .unavailableWithoutProxy:
+                throw Self.castCannotUseCustomHeadersError(title: song.title)
             }
         }
 
@@ -712,6 +715,9 @@ extension AudioPlayerService {
             return try makeLocalMedia(url: url)
         }
         if url.scheme == "http" || url.scheme == "https" {
+            if Self.castNeedsCustomHeaders(sourceID: song.sourceID, url: url) {
+                throw Self.castCannotUseCustomHeadersError(title: song.title)
+            }
             return makeDirectMedia(url: url)
         }
         throw NSError(

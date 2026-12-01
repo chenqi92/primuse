@@ -8445,3 +8445,17 @@
 "server_now_playing_empty" = "현재 듣고 있는 사용자가 없습니다";
 "server_now_playing_load_failed" = "재생 중인 목록을 불러오지 못함";
 "server_now_playing_song_not_in_library" = "이 곡은 아직 로컬 보관함에 없습니다";
+"custom_headers_title" = "사용자 지정 HTTP 헤더";
+"custom_headers_footer" = "이 서버로 보내는 요청에만 포함됩니다(예: Cloudflare Access용 CF-Access-Client-Id, CF-Access-Client-Secret). 값은 비밀번호처럼 보관됩니다.";
+"custom_headers_add" = "헤더 추가";
+"custom_header_name_placeholder" = "이름";
+"custom_header_value_placeholder" = "값";
+"custom_headers_unreadable" = "저장된 헤더를 지금은 읽을 수 없습니다. 나중에 다시 시도하세요. 내용은 변경되지 않았습니다.";
+"custom_header_error_empty_name" = "헤더 이름을 입력하세요.";
+"custom_header_error_invalid_name" = "이름에는 영문, 숫자, - _ . ~ ! # $ % & ' * + ^ ` | 만 사용할 수 있습니다.";
+"custom_header_error_name_too_long" = "이름이 너무 깁니다(최대 128바이트).";
+"custom_header_error_reserved_name" = "이 헤더는 앱이 직접 설정하므로 지정할 수 없습니다.";
+"custom_header_error_duplicate_name" = "같은 이름의 헤더가 이미 있습니다.";
+"custom_header_error_invalid_value" = "값에는 줄바꿈이나 널 문자를 넣을 수 없습니다.";
+"custom_header_error_value_too_long" = "값이 너무 깁니다(최대 4,096바이트).";
+"custom_header_error_too_many" = "헤더는 최대 16개까지 추가할 수 있습니다.";

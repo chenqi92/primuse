@@ -1076,3 +1076,4 @@
 "listeningShare.error.invalidSettings" = "Додані налаштування недійсні або ними не можна поділитися.";
 "listeningShare.error.tooLarge" = "Поширений вміст перевищує обмеження розміру або містить аудіо, яке неможливо експортувати.";
 "listeningShare.error.incompleteFile" = "Файл неповний. Поділіться ним знову.";
+"send_to_tv_credential_custom_headers" = "власні HTTP-заголовки";

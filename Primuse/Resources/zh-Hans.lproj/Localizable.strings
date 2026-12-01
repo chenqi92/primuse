@@ -8538,3 +8538,17 @@
 "server_now_playing_empty" = "当前无人正在收听";
 "server_now_playing_load_failed" = "读不出正在收听列表";
 "server_now_playing_song_not_in_library" = "本地曲库中暂未收录这首歌";
+"custom_headers_title" = "自定义请求头";
+"custom_headers_footer" = "只会随发往这台服务器的请求发送,例如 Cloudflare Access 需要的 CF-Access-Client-Id 和 CF-Access-Client-Secret。值和密码一样妥善保存。";
+"custom_headers_add" = "添加请求头";
+"custom_header_name_placeholder" = "名称";
+"custom_header_value_placeholder" = "值";
+"custom_headers_unreadable" = "暂时读不出已保存的请求头,请稍后再试;它们没有被改动。";
+"custom_header_error_empty_name" = "请填写请求头名称。";
+"custom_header_error_invalid_name" = "名称只能包含字母、数字和 - _ . ~ ! # $ % & ' * + ^ ` |。";
+"custom_header_error_name_too_long" = "名称太长(最多 128 字节)。";
+"custom_header_error_reserved_name" = "这个请求头由 App 自己设置,不能自定义。";
+"custom_header_error_duplicate_name" = "已有另一行使用了这个名称。";
+"custom_header_error_invalid_value" = "值里不能包含换行或空字符。";
+"custom_header_error_value_too_long" = "值太长(最多 4,096 字节)。";
+"custom_header_error_too_many" = "最多只能添加 16 个请求头。";

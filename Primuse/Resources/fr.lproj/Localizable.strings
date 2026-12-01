@@ -8445,3 +8445,17 @@
 "server_now_playing_empty" = "Personne n’écoute en ce moment";
 "server_now_playing_load_failed" = "Impossible de charger les écoutes en cours";
 "server_now_playing_song_not_in_library" = "Ce morceau n’est pas encore dans votre bibliothèque locale";
+"custom_headers_title" = "En-têtes HTTP personnalisés";
+"custom_headers_footer" = "Envoyés uniquement avec les requêtes vers ce serveur, par exemple CF-Access-Client-Id et CF-Access-Client-Secret pour Cloudflare Access. Les valeurs sont stockées comme le mot de passe.";
+"custom_headers_add" = "Ajouter un en-tête";
+"custom_header_name_placeholder" = "Nom";
+"custom_header_value_placeholder" = "Valeur";
+"custom_headers_unreadable" = "Les en-têtes enregistrés sont illisibles pour le moment. Réessayez plus tard ; ils n’ont pas été modifiés.";
+"custom_header_error_empty_name" = "Saisissez un nom d’en-tête.";
+"custom_header_error_invalid_name" = "Le nom ne peut contenir que des lettres, chiffres et - _ . ~ ! # $ % & ' * + ^ ` |.";
+"custom_header_error_name_too_long" = "Le nom est trop long (128 octets maximum).";
+"custom_header_error_reserved_name" = "Cet en-tête est défini par l’app elle-même et ne peut pas être personnalisé.";
+"custom_header_error_duplicate_name" = "Un autre en-tête utilise déjà ce nom.";
+"custom_header_error_invalid_value" = "La valeur ne peut pas contenir de saut de ligne ni de caractère nul.";
+"custom_header_error_value_too_long" = "La valeur est trop longue (4 096 octets maximum).";
+"custom_header_error_too_many" = "16 en-têtes au maximum.";

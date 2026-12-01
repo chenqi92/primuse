@@ -8351,3 +8351,17 @@
 "server_now_playing_empty" = "لا أحد يستمع الآن";
 "server_now_playing_load_failed" = "تعذّر تحميل قائمة المستمعين الحاليين";
 "server_now_playing_song_not_in_library" = "هذا المقطع غير موجود في مكتبتك المحلية بعد";
+"custom_headers_title" = "رؤوس HTTP مخصصة";
+"custom_headers_footer" = "تُرسل فقط مع الطلبات إلى هذا الخادم، مثل CF-Access-Client-Id وCF-Access-Client-Secret لـ Cloudflare Access. تُحفظ القيم مثل كلمة المرور.";
+"custom_headers_add" = "إضافة رأس";
+"custom_header_name_placeholder" = "الاسم";
+"custom_header_value_placeholder" = "القيمة";
+"custom_headers_unreadable" = "تعذّرت قراءة الرؤوس المحفوظة الآن. حاول لاحقًا؛ لم يتم تغييرها.";
+"custom_header_error_empty_name" = "أدخل اسم الرأس.";
+"custom_header_error_invalid_name" = "يقبل الاسم الأحرف اللاتينية والأرقام و - _ . ~ ! # $ % & ' * + ^ ` | فقط.";
+"custom_header_error_name_too_long" = "الاسم طويل جدًا (128 بايت كحد أقصى).";
+"custom_header_error_reserved_name" = "هذا الرأس يضبطه التطبيق نفسه ولا يمكن تخصيصه.";
+"custom_header_error_duplicate_name" = "يوجد رأس آخر بهذا الاسم بالفعل.";
+"custom_header_error_invalid_value" = "لا يمكن أن تحتوي القيمة على فواصل أسطر أو أحرف فارغة.";
+"custom_header_error_value_too_long" = "القيمة طويلة جدًا (4096 بايت كحد أقصى).";
+"custom_header_error_too_many" = "يمكن إضافة 16 رأسًا كحد أقصى.";

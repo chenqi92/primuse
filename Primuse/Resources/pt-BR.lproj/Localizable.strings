@@ -8351,3 +8351,17 @@
 "server_now_playing_empty" = "Ninguém está ouvindo no momento";
 "server_now_playing_load_failed" = "Não foi possível carregar os ouvintes ativos";
 "server_now_playing_song_not_in_library" = "Esta faixa ainda não está na sua biblioteca local";
+"custom_headers_title" = "Cabeçalhos HTTP personalizados";
+"custom_headers_footer" = "Enviados apenas nas solicitações a este servidor, por exemplo CF-Access-Client-Id e CF-Access-Client-Secret para o Cloudflare Access. Os valores são guardados como a senha.";
+"custom_headers_add" = "Adicionar cabeçalho";
+"custom_header_name_placeholder" = "Nome";
+"custom_header_value_placeholder" = "Valor";
+"custom_headers_unreadable" = "Não foi possível ler agora os cabeçalhos salvos. Tente novamente mais tarde; eles não foram alterados.";
+"custom_header_error_empty_name" = "Digite um nome de cabeçalho.";
+"custom_header_error_invalid_name" = "O nome só aceita letras, dígitos e - _ . ~ ! # $ % & ' * + ^ ` |.";
+"custom_header_error_name_too_long" = "O nome é longo demais (máximo de 128 bytes).";
+"custom_header_error_reserved_name" = "Este cabeçalho é definido pelo próprio app e não pode ser personalizado.";
+"custom_header_error_duplicate_name" = "Outro cabeçalho já usa este nome.";
+"custom_header_error_invalid_value" = "O valor não pode conter quebras de linha nem caracteres nulos.";
+"custom_header_error_value_too_long" = "O valor é longo demais (máximo de 4.096 bytes).";
+"custom_header_error_too_many" = "É possível adicionar no máximo 16 cabeçalhos.";

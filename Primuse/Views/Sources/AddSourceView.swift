@@ -17,7 +17,7 @@ private enum FnConnectGatewayAccountMode: String, Hashable {
     case custom
 }
 
-private struct PreparedFnConnectGatewaySave {
+struct PreparedFnConnectGatewaySave {
     let binding: FnConnectGatewayBinding
     let credential: FnConnectGatewayCredential?
 }
@@ -68,6 +68,7 @@ struct AddSourceView: View {
     @State private var fnMusicConnectionMode: FnMusicConnectionMode = .fnConnect
     @State private var username = ""
     @State private var password = ""
+    @State private var customHeaders = SourceCustomHeadersDraft()
     @State private var fnConnectAccessCode = ""
     @State private var basePath = ""
     @State private var shareName = ""
@@ -271,6 +272,7 @@ struct AddSourceView: View {
             if supportsAdaptiveConnections {
                 guard addressFormIsValid else { return false }
                 guard fnConnectGatewayCanSave else { return false }
+                guard !sourceType.isSubsonicFamily || customHeaders.isValid else { return false }
             } else {
                 let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmedHost.isEmpty else { return false }
@@ -823,7 +825,7 @@ struct AddSourceView: View {
                 }
             }
         case .jellyfin, .emby, .plex, .subsonic, .navidrome, .airsonic, .gonic, .zspace:
-            EmptyView()
+            SourceCustomHeadersMacSection(draft: customHeaders, editingSourceID: editingSource?.id, isEnabled: sourceType.isSubsonicFamily)
         case .ftp:
             macSection("ftp_config") {
                 macCustomRow("encryption") {
@@ -1648,7 +1650,7 @@ struct AddSourceView: View {
                 }
             }
         case .jellyfin, .emby, .plex, .subsonic, .navidrome, .airsonic, .gonic, .zspace:
-            EmptyView()
+            SourceCustomHeadersSection(draft: customHeaders, editingSourceID: editingSource?.id, isEnabled: sourceType.isSubsonicFamily)
         case .ftp:
             Section("ftp_config") {
                 Picker("encryption", selection: $ftpEncryption) {
@@ -2388,7 +2390,8 @@ struct AddSourceView: View {
                 reading: reading,
                 sourceType: sourceType,
                 probing: probing,
-                extraHeaders: extraHeaders
+                extraHeaders: extraHeaders,
+                customHeaders: sourceType.isSubsonicFamily ? customHeaders.headers : []
             )
             guard !outcome.isCancelled, !Task.isCancelled, submittedSignature == addressProbeSignature else {
                 plog("🔎 Source address submit cancelled")
@@ -2919,6 +2922,15 @@ struct AddSourceView: View {
             }
         }
 
+        if sourceType.isSubsonicFamily, customHeaders.hasChanges {
+            guard prepareCredentialChange() else { return }
+            guard customHeaders.persist(for: source) else {
+                sourceManager.credentialsChangeOutcomeUncertain(for: source.id)
+                showCredentialSaveError = true
+                return
+            }
+        }
+
         if preparedCredentialChange {
             do {
                 try sourceManager.credentialsDidChange(for: source.id)
@@ -2946,25 +2958,6 @@ struct AddSourceView: View {
         #endif
 
         completeSave(source)
-    }
-
-    private static func persistFnConnectGatewayCredential(
-        _ payload: PreparedFnConnectGatewaySave?,
-        sourceID: String
-    ) -> Bool {
-        guard let payload else {
-            return FnConnectGatewayCredentialStore.deleteDedicatedCredential(sourceID: sourceID)
-        }
-        guard let credential = payload.credential else {
-            return true
-        }
-        switch payload.binding.scope {
-        case .shared:
-            guard FnConnectGatewayCredentialStore.saveSharedCredential(credential) else { return false }
-            return FnConnectGatewayCredentialStore.deleteDedicatedCredential(sourceID: sourceID)
-        case .dedicated:
-            return FnConnectGatewayCredentialStore.saveDedicatedCredential(credential, sourceID: sourceID)
-        }
     }
 
     private func cancelAndDismiss() {

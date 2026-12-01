@@ -8422,3 +8422,17 @@
 "server_now_playing_empty" = "目前無人正在收聽";
 "server_now_playing_load_failed" = "讀不出正在收聽列表";
 "server_now_playing_song_not_in_library" = "本機曲庫中尚未收錄這首歌";
+"custom_headers_title" = "自訂請求標頭";
+"custom_headers_footer" = "只會隨發往這台伺服器的請求送出,例如 Cloudflare Access 需要的 CF-Access-Client-Id 與 CF-Access-Client-Secret。值和密碼一樣妥善保存。";
+"custom_headers_add" = "新增請求標頭";
+"custom_header_name_placeholder" = "名稱";
+"custom_header_value_placeholder" = "值";
+"custom_headers_unreadable" = "暫時讀不出已儲存的請求標頭,請稍後再試;它們沒有被更動。";
+"custom_header_error_empty_name" = "請填寫請求標頭名稱。";
+"custom_header_error_invalid_name" = "名稱只能包含字母、數字和 - _ . ~ ! # $ % & ' * + ^ ` |。";
+"custom_header_error_name_too_long" = "名稱太長(最多 128 位元組)。";
+"custom_header_error_reserved_name" = "這個請求標頭由 App 自行設定,無法自訂。";
+"custom_header_error_duplicate_name" = "已有另一列使用了這個名稱。";
+"custom_header_error_invalid_value" = "值裡不能包含換行或空字元。";
+"custom_header_error_value_too_long" = "值太長(最多 4,096 位元組)。";
+"custom_header_error_too_many" = "最多只能新增 16 個請求標頭。";

@@ -1129,3 +1129,4 @@
 "listeningShare.error.invalidSettings" = "Die enthaltenen Einstellungen sind ungültig oder lassen sich nicht teilen.";
 "listeningShare.error.tooLarge" = "Der geteilte Inhalt ist zu groß oder enthält Audio, das sich nicht exportieren lässt.";
 "listeningShare.error.incompleteFile" = "Die Datei ist unvollständig. Bitte teile sie erneut.";
+"send_to_tv_credential_custom_headers" = "eigene HTTP-Header";

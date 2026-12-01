@@ -8445,3 +8445,17 @@
 "server_now_playing_empty" = "Gerade hört niemand Musik";
 "server_now_playing_load_failed" = "Aktive Hörer konnten nicht geladen werden";
 "server_now_playing_song_not_in_library" = "Dieser Titel ist noch nicht in deiner lokalen Mediathek";
+"custom_headers_title" = "Eigene HTTP-Header";
+"custom_headers_footer" = "Wird nur an Anfragen an diesen Server angehängt, z. B. CF-Access-Client-Id und CF-Access-Client-Secret für Cloudflare Access. Die Werte werden wie das Passwort gespeichert.";
+"custom_headers_add" = "Header hinzufügen";
+"custom_header_name_placeholder" = "Name";
+"custom_header_value_placeholder" = "Wert";
+"custom_headers_unreadable" = "Die gespeicherten Header konnten gerade nicht gelesen werden. Versuche es später erneut; sie wurden nicht verändert.";
+"custom_header_error_empty_name" = "Gib einen Header-Namen ein.";
+"custom_header_error_invalid_name" = "Im Namen sind nur Buchstaben, Ziffern und - _ . ~ ! # $ % & ' * + ^ ` | erlaubt.";
+"custom_header_error_name_too_long" = "Der Name ist zu lang (höchstens 128 Byte).";
+"custom_header_error_reserved_name" = "Dieser Header wird von der App selbst gesetzt und kann nicht angepasst werden.";
+"custom_header_error_duplicate_name" = "Ein anderer Header verwendet diesen Namen bereits.";
+"custom_header_error_invalid_value" = "Der Wert darf keine Zeilenumbrüche oder Nullzeichen enthalten.";
+"custom_header_error_value_too_long" = "Der Wert ist zu lang (höchstens 4.096 Byte).";
+"custom_header_error_too_many" = "Es können höchstens 16 Header hinzugefügt werden.";

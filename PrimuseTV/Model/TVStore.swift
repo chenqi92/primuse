@@ -1058,12 +1058,16 @@ final class TVStore {
     }
     var radioMetadataTitle = ""
     var credentialBundle: CredentialBundle? {   // 经 iCloud(CloudKit 加密)同步下来 / 局域网直传来的源凭据
-        didSet { credentialUsabilityMemo.removeAll(keepingCapacity: true) }
+        didSet {
+            credentialUsabilityMemo.removeAll(keepingCapacity: true)
+            refreshCustomHeaderRegistrations()
+        }
     }
     @ObservationIgnored private var cloudCredentialSourceIDs: Set<String> = []
     var sourcesRevision = 0 {   // 源启用/删除后 bump,强制 sources 视图重渲染(嵌套 store 观察传导不稳)
         didSet {
             credentialUsabilityMemo.removeAll(keepingCapacity: true)
+            refreshCustomHeaderRegistrations()
             NotificationCenter.default.post(name: .primuseTVSiriRadioCatalogDidChange, object: nil)
         }
     }

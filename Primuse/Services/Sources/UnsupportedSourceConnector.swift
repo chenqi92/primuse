@@ -103,6 +103,7 @@ func credentialProtectedConnector(
     for source: MusicSource,
     build: (String) -> any MusicSourceConnector
 ) -> any MusicSourceConnector {
+    if let blocked = SourceCustomHeaderCredentialStore.prepare(source) { return blocked }
     switch KeychainService.connectorCredential(for: source) {
     case .ready(let secret):
         return build(secret)

@@ -8351,3 +8351,17 @@
 "server_now_playing_empty" = "ไม่มีผู้กำลังฟังในขณะนี้";
 "server_now_playing_load_failed" = "โหลดรายการผู้กำลังฟังไม่ได้";
 "server_now_playing_song_not_in_library" = "ยังไม่มีเพลงนี้ในคลังเพลงในเครื่อง";
+"custom_headers_title" = "ส่วนหัว HTTP แบบกำหนดเอง";
+"custom_headers_footer" = "ส่งไปพร้อมคำขอที่ไปยังเซิร์ฟเวอร์นี้เท่านั้น เช่น CF-Access-Client-Id และ CF-Access-Client-Secret สำหรับ Cloudflare Access ค่าจะถูกเก็บไว้เหมือนรหัสผ่าน";
+"custom_headers_add" = "เพิ่มส่วนหัว";
+"custom_header_name_placeholder" = "ชื่อ";
+"custom_header_value_placeholder" = "ค่า";
+"custom_headers_unreadable" = "ขณะนี้อ่านส่วนหัวที่บันทึกไว้ไม่ได้ โปรดลองใหม่ภายหลัง ส่วนหัวยังไม่ถูกเปลี่ยนแปลง";
+"custom_header_error_empty_name" = "กรอกชื่อส่วนหัว";
+"custom_header_error_invalid_name" = "ชื่อใช้ได้เฉพาะตัวอักษร ตัวเลข และ - _ . ~ ! # $ % & ' * + ^ ` |";
+"custom_header_error_name_too_long" = "ชื่อยาวเกินไป (สูงสุด 128 ไบต์)";
+"custom_header_error_reserved_name" = "ส่วนหัวนี้แอปกำหนดเอง จึงปรับแต่งไม่ได้";
+"custom_header_error_duplicate_name" = "มีส่วนหัวอื่นใช้ชื่อนี้แล้ว";
+"custom_header_error_invalid_value" = "ค่าต้องไม่มีการขึ้นบรรทัดใหม่หรืออักขระ null";
+"custom_header_error_value_too_long" = "ค่ายาวเกินไป (สูงสุด 4,096 ไบต์)";
+"custom_header_error_too_many" = "เพิ่มส่วนหัวได้สูงสุด 16 รายการ";

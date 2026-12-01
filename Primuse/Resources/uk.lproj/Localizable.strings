@@ -8351,3 +8351,17 @@
 "server_now_playing_empty" = "Зараз ніхто нічого не слухає";
 "server_now_playing_load_failed" = "Не вдалося завантажити список слухачів";
 "server_now_playing_song_not_in_library" = "Цього треку ще немає в локальній медіатеці";
+"custom_headers_title" = "Власні HTTP-заголовки";
+"custom_headers_footer" = "Надсилаються лише із запитами до цього сервера, наприклад CF-Access-Client-Id і CF-Access-Client-Secret для Cloudflare Access. Значення зберігаються так само, як пароль.";
+"custom_headers_add" = "Додати заголовок";
+"custom_header_name_placeholder" = "Назва";
+"custom_header_value_placeholder" = "Значення";
+"custom_headers_unreadable" = "Збережені заголовки зараз не вдається прочитати. Спробуйте пізніше; їх не змінено.";
+"custom_header_error_empty_name" = "Введіть назву заголовка.";
+"custom_header_error_invalid_name" = "В назві дозволені лише латинські літери, цифри та - _ . ~ ! # $ % & ' * + ^ ` |.";
+"custom_header_error_name_too_long" = "Назва задовга (не більше 128 байтів).";
+"custom_header_error_reserved_name" = "Цей заголовок задає сам застосунок, змінити його не можна.";
+"custom_header_error_duplicate_name" = "Заголовок із такою назвою вже є.";
+"custom_header_error_invalid_value" = "Значення не може містити розривів рядка чи нульових символів.";
+"custom_header_error_value_too_long" = "Значення задовге (не більше 4096 байтів).";
+"custom_header_error_too_many" = "Можна додати щонайбільше 16 заголовків.";

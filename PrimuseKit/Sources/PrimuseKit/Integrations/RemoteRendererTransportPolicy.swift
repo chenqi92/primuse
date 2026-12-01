@@ -660,6 +660,9 @@ public enum DLNACastDeliveryRoute: Sendable, Equatable {
     case proxyRangeStream
     /// 退回通用 `resolvedURL`（本机文件、已缓存文件、SACD ISO 拆轨、无 Range 源或外部链接）。
     case fallbackResolvedURL
+    /// 源站要求自定义请求头而渲染器发不出来,又没有手机转发的路:这一首不能投,
+    /// 也不能把一个注定失败的 URL 交给渲染器。
+    case unavailableWithoutProxy
 }
 
 public enum DLNACastDeliveryPolicy {
@@ -674,8 +677,14 @@ public enum DLNACastDeliveryPolicy {
         supportsRangeStreaming: Bool,
         fileSize: Int64,
         isDiscImageTrack: Bool,
-        isStreamDescriptor: Bool
+        isStreamDescriptor: Bool,
+        requiresCustomHeaders: Bool = false
     ) -> DLNACastDeliveryRoute {
+        // 渲染器自己拉流时带不了用户配置的请求头:一律经手机转发,没有转发的路就不投。
+        if requiresCustomHeaders {
+            let canProxy = supportsRangeStreaming && fileSize > 0 && !isDiscImageTrack && !isStreamDescriptor
+            return canProxy ? .proxyRangeStream : .unavailableWithoutProxy
+        }
         if isDiscImageTrack || isStreamDescriptor {
             return .fallbackResolvedURL
         }

@@ -8351,3 +8351,17 @@
 "server_now_playing_empty" = "Şu anda kimse dinlemiyor";
 "server_now_playing_load_failed" = "Aktif dinleyiciler yüklenemedi";
 "server_now_playing_song_not_in_library" = "Bu parça henüz yerel arşivinize eklenmemiş";
+"custom_headers_title" = "Özel HTTP Üstbilgileri";
+"custom_headers_footer" = "Yalnızca bu sunucuya giden isteklerle gönderilir; örneğin Cloudflare Access için CF-Access-Client-Id ve CF-Access-Client-Secret. Değerler parola gibi saklanır.";
+"custom_headers_add" = "Üstbilgi Ekle";
+"custom_header_name_placeholder" = "Ad";
+"custom_header_value_placeholder" = "Değer";
+"custom_headers_unreadable" = "Kayıtlı üstbilgiler şu anda okunamadı. Daha sonra tekrar deneyin; değiştirilmediler.";
+"custom_header_error_empty_name" = "Bir üstbilgi adı girin.";
+"custom_header_error_invalid_name" = "Adda yalnızca harf, rakam ve - _ . ~ ! # $ % & ' * + ^ ` | kullanılabilir.";
+"custom_header_error_name_too_long" = "Ad çok uzun (en fazla 128 bayt).";
+"custom_header_error_reserved_name" = "Bu üstbilgiyi uygulamanın kendisi ayarlar, özelleştirilemez.";
+"custom_header_error_duplicate_name" = "Bu adı kullanan başka bir üstbilgi var.";
+"custom_header_error_invalid_value" = "Değer satır sonu veya boş karakter içeremez.";
+"custom_header_error_value_too_long" = "Değer çok uzun (en fazla 4.096 bayt).";
+"custom_header_error_too_many" = "En fazla 16 üstbilgi eklenebilir.";

@@ -8351,3 +8351,17 @@
 "server_now_playing_empty" = "अभी कोई नहीं सुन रहा है";
 "server_now_playing_load_failed" = "सक्रिय श्रोताओं की सूची लोड नहीं हो सकी";
 "server_now_playing_song_not_in_library" = "यह ट्रैक अभी आपकी लोकल लाइब्रेरी में नहीं है";
+"custom_headers_title" = "कस्टम HTTP हेडर";
+"custom_headers_footer" = "केवल इस सर्वर को भेजे जाने वाले अनुरोधों के साथ भेजे जाते हैं, जैसे Cloudflare Access के लिए CF-Access-Client-Id और CF-Access-Client-Secret। मान पासवर्ड की तरह सहेजे जाते हैं।";
+"custom_headers_add" = "हेडर जोड़ें";
+"custom_header_name_placeholder" = "नाम";
+"custom_header_value_placeholder" = "मान";
+"custom_headers_unreadable" = "सहेजे गए हेडर अभी पढ़े नहीं जा सके। बाद में फिर कोशिश करें; उनमें कोई बदलाव नहीं हुआ है।";
+"custom_header_error_empty_name" = "हेडर का नाम दर्ज करें।";
+"custom_header_error_invalid_name" = "नाम में केवल अक्षर, अंक और - _ . ~ ! # $ % & ' * + ^ ` | का उपयोग करें।";
+"custom_header_error_name_too_long" = "नाम बहुत लंबा है (अधिकतम 128 बाइट)।";
+"custom_header_error_reserved_name" = "यह हेडर ऐप स्वयं सेट करता है और इसे कस्टमाइज़ नहीं किया जा सकता।";
+"custom_header_error_duplicate_name" = "इसी नाम का एक और हेडर पहले से है।";
+"custom_header_error_invalid_value" = "मान में लाइन ब्रेक या नल वर्ण नहीं हो सकते।";
+"custom_header_error_value_too_long" = "मान बहुत लंबा है (अधिकतम 4,096 बाइट)।";
+"custom_header_error_too_many" = "अधिकतम 16 हेडर जोड़े जा सकते हैं।";

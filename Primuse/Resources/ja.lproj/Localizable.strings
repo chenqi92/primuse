@@ -8446,3 +8446,17 @@
 "server_now_playing_empty" = "現在再生中のユーザーはいません";
 "server_now_playing_load_failed" = "再生中リストを読み込めませんでした";
 "server_now_playing_song_not_in_library" = "この曲はまだローカルライブラリにありません";
+"custom_headers_title" = "カスタムHTTPヘッダー";
+"custom_headers_footer" = "このサーバーへのリクエストにのみ付加されます(例: Cloudflare Access 用の CF-Access-Client-Id と CF-Access-Client-Secret)。値はパスワードと同じように保存されます。";
+"custom_headers_add" = "ヘッダーを追加";
+"custom_header_name_placeholder" = "名前";
+"custom_header_value_placeholder" = "値";
+"custom_headers_unreadable" = "保存済みのヘッダーを今は読み取れません。後でもう一度お試しください。内容は変更されていません。";
+"custom_header_error_empty_name" = "ヘッダー名を入力してください。";
+"custom_header_error_invalid_name" = "名前には英数字と - _ . ~ ! # $ % & ' * + ^ ` | のみ使えます。";
+"custom_header_error_name_too_long" = "名前が長すぎます(最大128バイト)。";
+"custom_header_error_reserved_name" = "このヘッダーはアプリ自身が設定するため、変更できません。";
+"custom_header_error_duplicate_name" = "同じ名前のヘッダーがすでにあります。";
+"custom_header_error_invalid_value" = "値に改行や NUL 文字は使えません。";
+"custom_header_error_value_too_long" = "値が長すぎます(最大4,096バイト)。";
+"custom_header_error_too_many" = "ヘッダーは最大16個まで追加できます。";
