@@ -320,8 +320,8 @@ struct SearchCollectionDetailView: View {
             songLocation.cancel()
             pagedRows.stop()
         }
-        .navigationTitle(result.title)
         #if os(iOS)
+        .navigationTitle(result.title)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { locateCurrentButton }
         }

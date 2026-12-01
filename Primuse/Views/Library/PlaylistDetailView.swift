@@ -691,8 +691,8 @@ struct PlaylistDetailView: View {
             .songRowColumnsContainer(showsAlbum: showsRowAlbum)
             #endif
         }
-        .navigationTitle(currentPlaylist?.name ?? playlist.name)
         #if os(iOS)
+        .navigationTitle(currentPlaylist?.name ?? playlist.name)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .toolbar {

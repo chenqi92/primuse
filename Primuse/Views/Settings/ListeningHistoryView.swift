@@ -83,7 +83,9 @@ struct ListeningHistoryView: View {
             }
         }
         .pmExtendsUnderVerticalBar()
+        #if os(iOS)
         .navigationTitle("stats_title")
+        #endif
         .task(id: request) { await refresh(request) }
         .task(id: resolutionRequest) { await resolveMissingSongs(resolutionRequest) }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in

@@ -79,8 +79,8 @@ struct ListeningStatsScreen: View {
             #endif
             selectedContent
         }
-        .navigationTitle("stats_title")
         #if os(iOS)
+        .navigationTitle("stats_title")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if showsStylePicker {
@@ -208,8 +208,8 @@ struct ListeningStatsView: View {
                 YearlyReportBackdrop(top: .cover, bottom: .cover)
             }
         }
-        .navigationTitle(title)
         #if os(iOS)
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .task {

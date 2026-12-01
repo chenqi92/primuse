@@ -215,6 +215,7 @@ DEFAULT_HEADERS = {
     "file-size": "# file-size 的棘轮基线：文件\t行数。超过上限的文件只许变短；由 python3 -I scripts/gate/gate.py --update-baseline 生成。",
     "observable-class-body": "# observable-class-body 的棘轮基线：文件\t类\t类体里该放进扩展的成员数。只许变少；由 python3 -I scripts/gate/gate.py --update-baseline 生成。",
     "layering": "# layering 的棘轮基线：文件\t导入界面框架的次数。只许变少；由 python3 -I scripts/gate/gate.py --update-baseline 生成。",
+    "mac-window-chrome": "# mac-window-chrome 的棘轮基线：文件\t修饰符\tMac 上会编译到的次数（现存的：弹窗、独立窗口里的，和只在 iOS 外壳里用到的页面）。只许变少，改成 `#if os(iOS)` 就删一项；由 python3 -I scripts/gate/gate.py --update-baseline 生成。",
     "localization": "# localization 的棘轮基线：文件\t问题（种类:键）\t1。修好一项删一项；由 python3 -I scripts/gate/gate.py --update-baseline 生成。",
     "library-scale": "# library-scale 的棘轮基线：规则\t文件\t命中数。只许变少；由 python3 -I scripts/gate/gate.py --update-baseline 生成。",
 }

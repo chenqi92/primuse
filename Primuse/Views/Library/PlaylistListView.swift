@@ -587,6 +587,7 @@ struct PlaylistListView: View {
                 #endif
             }
         }
+        #if os(iOS)
         .toolbar {
             if isOrderingPlaylists {
                 ToolbarItem(placement: .cancellationAction) {
@@ -629,7 +630,6 @@ struct PlaylistListView: View {
                 }
             }
         }
-        #if os(iOS)
         .navigationBarBackButtonHidden(isOrderingPlaylists)
         // 极简模式根页没有导航栏：歌单数与上面两颗键排成页头。
         .minimalPageHeader {

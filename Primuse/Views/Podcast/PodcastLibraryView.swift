@@ -148,10 +148,10 @@ private struct PodcastNavigationDestinations: ViewModifier {
                 PodcastEpisodeFeedView()
             }
             .navigationDestination(isPresented: $navigation.pushedLikedEpisodes) {
-                PodcastLikedEpisodesView(navigation: navigation)
+                PodcastLikedEpisodesView(navigation: navigation).podcastPushedPageChrome()
             }
             .navigationDestination(item: $navigation.pushedLocalShowID) { showID in
-                SpokenWordBookDetailView(bookID: showID, collection: .localPodcasts)
+                SpokenWordBookDetailView(bookID: showID, collection: .localPodcasts).podcastPushedPageChrome()
             }
             .navigationDestination(item: $navigation.pushedDirectoryShow) { show in
                 PodcastShowDetailView(source: .directory(show))

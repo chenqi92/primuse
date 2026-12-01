@@ -62,8 +62,8 @@ struct ListeningStatsChartsView: View {
 
     var body: some View {
         localBody
-            .navigationTitle("stats_title")
             #if os(iOS)
+            .navigationTitle("stats_title")
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .onReceive(NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification)) { _ in
@@ -157,7 +157,6 @@ struct ListeningStatsChartsView: View {
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .background(PMColor.bg.ignoresSafeArea())
-        .navigationTitle("stats_title")
         .task(id: macRefreshTrigger) {
             await refreshMacSnapshot(trigger: macRefreshTrigger)
         }

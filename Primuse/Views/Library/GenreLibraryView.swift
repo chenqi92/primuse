@@ -511,11 +511,10 @@ struct GenreDetailView: View {
                 .padding(.bottom, 64)
             }
             .background(PMColor.bg.ignoresSafeArea())
-            .navigationTitle(Text(verbatim: genre.name))
             #endif
         }
-        .toolbarTitleDisplayMode(.inline)
         #if os(iOS)
+        .toolbarTitleDisplayMode(.inline)
         .toolbar {
             SongSelectionToolbarItems(
                 selection: selection,

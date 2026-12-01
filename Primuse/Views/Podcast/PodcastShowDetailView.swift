@@ -132,6 +132,7 @@ struct PodcastShowDetailView: View {
             }
         }
         .listStyle(.plain)
+        .podcastPushedPageChrome()
         #if os(iOS)
         .navigationTitle(show.title)
         #endif
@@ -639,5 +640,17 @@ struct PodcastShowSettingsView: View {
             get: { store.show(id: showID)?.settings[keyPath: keyPath] ?? show.settings[keyPath: keyPath] },
             set: { value in store.updateDefinition(showID) { $0.settings[keyPath: keyPath] = value } }
         )
+    }
+}
+
+extension View {
+    /// Mac 的窗口工具栏不放页面内容: 推进来的播客页自己画返回键(`PodcastInlineBackButton`), 系统的返回箭头要藏掉。
+    /// 其他平台原样返回。
+    func podcastPushedPageChrome() -> some View {
+        #if os(macOS)
+        navigationBarBackButtonHidden(true)
+        #else
+        self
+        #endif
     }
 }
