@@ -324,16 +324,21 @@ extension LibraryCatalog {
         defer { try? db.execute(sql: "PRAGMA cache_size = \(cacheSize)") }
         // 批量写入时攒下的页缓存先还掉,再开始排序。
         sqlite3_db_release_memory(db.sqliteConnection)
-        for index in indexes {
+        // 隔离中的本地化索引不建(它在这套系统上排不出一致的先后);建了新的索引就要重新验证一遍。
+        let quarantined = try quarantinedIndexNames(in: db)
+        try removeMeta(MetaKey.indexVerifiedIdentity, in: db)
+        for index in indexes where !quarantined.contains(index.name) {
             try LibraryCatalogImportProfile.measure("createIndexes.\(index.name)") { try db.execute(sql: index.sql) }
         }
     }
 
     /// 本地化排序索引(`LibraryCatalogSchema.localizedIndexes`)有没建的就记成待建,都在就清掉标记。
-    /// 迁移时留到后台的那几条、打开时因系统或语言变了拆掉的,都算在内。
+    /// 迁移时留到后台的那几条、打开时因系统或语言变了拆掉的,都算在内;隔离中的(见 `quarantinedIndexNames`)
+    /// 不算待建:它们不再补建,不然每一轮空闲都会重建一遍又验证失败。
     static func notePendingSortIndexes(in db: Database) throws {
         let existing = try Set(String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'index'"))
-        if LibraryCatalogSchema.localizedIndexNames.isSubset(of: existing) {
+        let wanted = try LibraryCatalogSchema.localizedIndexNames.subtracting(quarantinedIndexNames(in: db))
+        if wanted.isSubset(of: existing) {
             try removeMeta(MetaKey.sortIndexesPending, in: db)
         } else {
             try setMeta(MetaKey.sortIndexesPending, "1", in: db)
@@ -347,8 +352,10 @@ extension LibraryCatalog {
 
     /// 这一条排序的覆盖索引此刻能不能用。待建记号没立,都在;立着,看那一条本身在不在:缺的那几种排序
     /// 整表排序(同一句 `ORDER BY`,结果按修订号缓存,只是慢),已经补回来的不必等到全部补齐。
+    /// 隔离中的索引任何时候都不可用(已拆掉,也不会补建)。
     func sortIndexIsAvailable(named name: String) throws -> Bool {
         try pool.read { db in
+            if try Self.quarantinedIndexNames(in: db).contains(name) { return false }
             guard try Self.metaValue(MetaKey.sortIndexesPending, in: db) == "1" else { return true }
             return try Bool.fetchOne(
                 db, sql: "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?)", arguments: [name]
@@ -379,19 +386,25 @@ extension LibraryCatalog {
     ) throws -> Bool {
         let missing = try pool.read { db -> [(name: String, sql: String)] in
             let existing = try Set(String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'index'"))
-            return LibraryCatalogSchema.localizedIndexes.filter { !existing.contains($0.name) }
+            let quarantined = try Self.quarantinedIndexNames(in: db)
+            return LibraryCatalogSchema.localizedIndexes.filter { !existing.contains($0.name) && !quarantined.contains($0.name) }
         }
         for (position, index) in missing.enumerated() {
             if isCancelled() { return false }
             let startedAt = ProcessInfo.processInfo.systemUptime
-            let built: Bool = try pool.write { db in
+            let built: Bool? = try pool.write { db in
                 guard try Self.metaValue(MetaKey.importState, in: db) != "running",
                       try Self.metaValue(MetaKey.sortIndexesDeferred, in: db) != "1" else { return false }
+                // 读到「缺」到写进来之间被隔离了(验证或写入失败):这一条不建,接着下一条。
+                if try Self.quarantinedIndexNames(in: db).contains(index.name) { return nil }
+                // 新建的索引还没验证过:去掉「已验证」记号,与建索引同一个事务(被杀就一起回滚)。
+                try Self.removeMeta(MetaKey.indexVerifiedIdentity, in: db)
                 // 用连接平常的页缓存建(见 `createIndexesProfiled`:页缓存大了内存峰值随曲库变大)。
                 // IF NOT EXISTS:别的打开方已经补上了就什么也不做。
                 try LibraryCatalogImportProfile.measure("sortIndexes.\(index.name)") { try db.execute(sql: index.sql) }
                 return true
             }
+            guard let built else { continue }
             guard built else { return false }
             let milliseconds = (ProcessInfo.processInfo.systemUptime - startedAt) * 1_000
             let cumulative = localizedRebuildSpent.withLock { spent -> Double in

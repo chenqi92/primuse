@@ -371,6 +371,8 @@ extension LibraryCatalogMirror {
     ) {
         let pendingWrites = pendingWrites ?? defaultPendingWrites
         let syncFlushInvocation = isSyncFlush
+        // 这一圈写入失败后已经自愈重试过一次(成功落下一笔写入之后清掉)。
+        var corruptionRetryUsed = false
         while true {
             guard let catalog = lock.withLock({
                 state.authoritative && !state.stopped && !state.poisoned ? state.catalog : nil
@@ -431,6 +433,7 @@ extension LibraryCatalogMirror {
                     lock.withLock { state.songCount = updatedCount }
                 }
                 lock.withLock { state.transientWriteFailures = 0 }
+                corruptionRetryUsed = false
 
                 var needsDeferredMaintenanceRetry = false
                 if !skipIdleMaintenance, !isFlushingSync.isSet,
@@ -438,12 +441,13 @@ extension LibraryCatalogMirror {
                     if lock.withLock({ state.releaseCategoriesComplete == nil }) {
                         noteReleaseCategoryState(catalog)
                     }
-                    let hasPendingSorts = (try? catalog.hasPendingSortIndexes()) == true
+                    // 补建本地化索引,和补建/现有目录的一次性验证(`verifyLocalizedIndexesIfNeeded`)。
+                    let hasPendingSorts = (try? catalog.hasPendingIndexMaintenance()) == true
                     if hasPendingSorts {
                         if interaction.isSet {
                             needsDeferredMaintenanceRetry = true
                         } else if (try? runPendingSortIndexes(catalog: catalog)) != true {
-                            needsDeferredMaintenanceRetry = (try? catalog.hasPendingSortIndexes()) == true
+                            needsDeferredMaintenanceRetry = (try? catalog.hasPendingIndexMaintenance()) == true
                         }
                     }
                     if lock.withLock({ state.directOperations.isEmpty }),
@@ -469,6 +473,12 @@ extension LibraryCatalogMirror {
                 if LibraryCatalogWriteFailure.isTransient(error),
                    deferTransientWriteFailure(error, restoring: takenOperations, pendingWrites: pendingWrites) {
                     return
+                }
+                // 索引损坏(`SQLITE_CORRUPT`):多半是按系统本地化比较建的索引内部不一致,不是文件坏了。拆掉并隔离那些索引,
+                // 把取出的写入放回队首,同一笔写入只重试这一次;再失败才按下面的持久错误处理。
+                if !corruptionRetryUsed, healLocalizedIndexesForRetry(error, catalog: catalog, restoring: takenOperations) {
+                    corruptionRetryUsed = true
+                    continue
                 }
                 environment.log("⛔ catalog authoritative write failed: \(error.localizedDescription)")
                 lock.withLock { state.statistics.failures += 1 }
@@ -529,6 +539,22 @@ extension LibraryCatalogMirror {
                 return
             }
         }
+    }
+
+    /// 目录写入因 `SQLITE_CORRUPT` 失败:拆掉并隔离本地化索引(`LibraryCatalog.healLocalizedIndexesAfterCorruptWrite`),
+    /// 取出的写入按原顺序放回队首,返回 true 让调用方再试一次。不是这类错误、或自愈本身失败,返回 false(照原来的失败处理)。
+    func healLocalizedIndexesForRetry(_ error: Error, catalog: LibraryCatalog, restoring taken: [DirectOperation]) -> Bool {
+        guard (try? catalog.healLocalizedIndexesAfterCorruptWrite(error, onQuarantined: logQuarantine)) == true else { return false }
+        lock.withLock {
+            state.directOperations = taken + state.directOperations
+            state.idle = false
+        }
+        environment.log("📚 catalog write retried after quarantining the localized indexes")
+        return true
+    }
+
+    func logQuarantine(_ quarantine: LibraryCatalog.LocalizedIndexQuarantine) {
+        environment.log("📚 catalog localized index quarantined name=\(quarantine.name) reason=\(quarantine.reason.rawValue) detail=\(quarantine.detail)")
     }
 
     /// 一时的写入错误:把取出的写入按原顺序放回队首并安排一次退避后的重试。返回 false 表示试到次数用完,调用方照持久错误处理。

@@ -104,6 +104,29 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         await host.mirror.stop()
     }
 
+    /// 本地化排序索引的验证在镜像自己的后台队列上做(不占写入用的工作队列),目录空闲后做一次、记下来,不再重复。
+    func testLocalizedIndexesAreVerifiedInTheBackgroundOnceTheCatalogIsIdle() async throws {
+        let store = try IncrementalSongStore(path: storeURL.path)
+        try store.replaceAll(with: Self.makeSongs(40))
+        try store.markMigrationCompleted(version: 10)
+
+        let host = LibraryCatalogHost(directory: directory, startDelay: .zero, log: { _ in })
+        host.beginUpgradeMigrationIfNeeded(inputs: Self.defaultInputs, excludingSong: nil)
+        await host.mirror.waitUntilIdle()
+        let catalog = try XCTUnwrap(host.mirror.readableCatalog)
+
+        let deadline = ContinuousClock.now + .seconds(20)
+        while try catalog.needsLocalizedIndexVerification(), ContinuousClock.now < deadline {
+            await host.mirror.waitForLocalizedIndexVerificationForTesting()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertFalse(try catalog.needsLocalizedIndexVerification(), "verified once in the background")
+        XCTAssertTrue(try catalog.quarantinedLocalizedIndexNames().isEmpty, "indexes that verify cleanly are kept")
+        XCTAssertFalse(try catalog.hasPendingIndexMaintenance())
+        try assertCatalogMatchesStore(catalog)
+        await host.mirror.stop()
+    }
+
     func testUpgradeMigrationResumesFromCursorAfterInterruption() async throws {
         let store = try IncrementalSongStore(path: storeURL.path)
         try store.replaceAll(with: Self.makeSongs(30))
@@ -378,6 +401,44 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         XCTAssertNotNil(mirror.readableCatalog)
         XCTAssertEqual(pending.pendingCount, 0)
         XCTAssertNotNil(try catalog.song(id: songs[0].id))
+        await mirror.stop()
+    }
+
+    // MARK: - 索引损坏(SQLITE_CORRUPT)的写入拆掉本地化索引后重试一次
+
+    func testCorruptIndexWriteQuarantinesTheLocalizedIndexesAndRetriesOnce() async throws {
+        let calls = OSAllocatedCounter()
+        let (mirror, pending, catalog) = try makeWriteRetryMirror(backoff: [.seconds(3)]) {
+            if calls.increment() == 0 { throw LibraryCatalogWriteFailure.makeCorruptIndexErrorForTesting() }
+        }
+        let songs = Self.makeSongs(3, prefix: "healed")
+        let seq = pending.record(upserts: songs)
+        mirror.enqueueAuthoritativeApply(upserts: songs, deletingIDs: [], renaming: [:], throughSequence: seq, pendingWrites: pending)
+        await mirror.waitUntilIdle()
+
+        XCTAssertEqual(calls.increment(), 2, "the failed write is retried exactly once")
+        XCTAssertEqual(mirror.statistics.failures, 0, "a healed write is not a failure")
+        XCTAssertNotNil(mirror.readableCatalog, "the library stays usable")
+        XCTAssertEqual(pending.pendingCount, 0)
+        XCTAssertNotNil(try catalog.song(id: songs[0].id))
+        XCTAssertFalse(try catalog.quarantinedLocalizedIndexNames().isEmpty)
+        await mirror.stop()
+    }
+
+    func testCorruptIndexWriteThatKeepsFailingPoisonsAfterTheSingleRetry() async throws {
+        let calls = OSAllocatedCounter()
+        let (mirror, pending, _) = try makeWriteRetryMirror(backoff: [.milliseconds(10)]) {
+            _ = calls.increment()
+            throw LibraryCatalogWriteFailure.makeCorruptIndexErrorForTesting()
+        }
+        let songs = Self.makeSongs(2)
+        let seq = pending.record(upserts: songs)
+        mirror.enqueueAuthoritativeApply(upserts: songs, deletingIDs: [], renaming: [:], throughSequence: seq, pendingWrites: pending)
+        await mirror.waitUntilIdle()
+
+        XCTAssertEqual(calls.increment(), 2, "one attempt plus a single retry after healing")
+        XCTAssertEqual(mirror.statistics.failures, 1)
+        XCTAssertNil(mirror.readableCatalog)
         await mirror.stop()
     }
 

@@ -50,6 +50,8 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         var maintenanceRetryScheduled = false
         /// 日志维护(`runWriteAheadLogMaintenance`)最早的下一次时刻;冻结视图放掉时清零,让它在解冻后马上补上。
         var walMaintenanceNotBefore = Date.distantPast
+        /// 本地化索引的验证正在自己的后台队列上跑(`scheduleLocalizedIndexVerification`),同一时间只跑一个。
+        var indexVerificationRunning = false
     }
 
     /// 只在工作队列上读写(供首次升级追平 Case C2 使用)。
@@ -391,6 +393,9 @@ final class LibraryCatalogMirror: @unchecked Sendable {
                 format: "📚 catalog localized indexes all back total ms=%.0f", lastBuilt.cumulativeMilliseconds
             ))
         }
+        // 补建完(或本来就不缺)再验证:按系统比较建的索引可能内部不一致,验证不过的拆掉并隔离,不会再用也不再补建。
+        // 验证不在这条工作队列上做(见 `scheduleLocalizedIndexVerification`)。
+        if done { scheduleLocalizedIndexVerification(catalog: catalog) }
         environment.log(String(
             format: "📚 catalog sortIndexes stage=%@ ms=%.0f", done ? "done" : "deferred",
             (ProcessInfo.processInfo.systemUptime - startedAt) * 1_000

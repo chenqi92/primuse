@@ -112,9 +112,17 @@ public final class LibraryCatalog: @unchecked Sendable {
 
     /// 打开(不存在就新建)目录。打开只做迁移检查与 meta 读取,与曲库大小无关;
     /// 系统语言或系统版本与建索引时不同时拆掉本地化排序索引、记成待建(后台补建,打开不等它)。
-    public init(
+    public convenience init(
         path: String, locale: Locale = .current,
         systemVersion: String = ProcessInfo.processInfo.operatingSystemVersionString
+    ) throws {
+        try self.init(path: path, locale: locale, systemVersion: systemVersion, extraPrepare: nil)
+    }
+
+    /// `extraPrepare`:只给测试用,在每个连接上排在 GRDB 自带设置之后执行(例如换掉本地化比较,造出内部不一致的索引)。
+    init(
+        path: String, locale: Locale, systemVersion: String,
+        extraPrepare: (@Sendable (Database) throws -> Void)?
     ) throws {
         self.path = path
         var configuration = Configuration()
@@ -130,6 +138,7 @@ public final class LibraryCatalog: @unchecked Sendable {
                 PRAGMA journal_size_limit = \(SQLiteDiskReclaim.walLimitBytes);
                 """)
         }
+        if let extraPrepare { configuration.prepareDatabase(extraPrepare) }
         pool = try DatabasePool(path: path, configuration: configuration)
         reader = pool
         frozenFrom = nil
@@ -163,6 +172,8 @@ public final class LibraryCatalog: @unchecked Sendable {
                 // 没补齐之前依赖这些索引的查询照样给出正确的先后,只是整表排序(见 `sortIndexIsAvailable`)。
                 let startedAt = ProcessInfo.processInfo.systemUptime
                 let count = try Self.dropLocalizedIndexes(in: db)
+                // 隔离名单和「已验证」记号都是按旧身份记的:新身份下这些索引重新有一次机会(补建之后再验证一遍)。
+                try Self.clearIndexQuarantine(in: db)
                 try Self.setMeta(MetaKey.sortIndexesPending, "1", in: db)
                 try Self.setMeta(MetaKey.collationLocale, identifier, in: db)
                 try Self.setMeta(MetaKey.collationSystem, systemVersion, in: db)
