@@ -573,14 +573,21 @@ extension LibraryCatalogMirror {
 
             do {
                 if let configStep = nextAuthoritativeConfigurationStep(allowHeavyRebuild: allowHeavyRebuild) {
-                    try applyConfiguration(
-                        configStep.inputs,
-                        folderParents: configStep.parents,
-                        fileNameIndexes: configStep.fileNames,
-                        allowHeavyRebuild: allowHeavyRebuild,
-                        startedDuringSyncFlush: syncFlushInvocation,
-                        catalog: catalog
-                    )
+                    do {
+                        try applyConfiguration(
+                            configStep.inputs,
+                            folderParents: configStep.parents,
+                            fileNameIndexes: configStep.fileNames,
+                            allowHeavyRebuild: allowHeavyRebuild,
+                            startedDuringSyncFlush: syncFlushInvocation,
+                            catalog: catalog
+                        )
+                    } catch LibraryCatalogError.cancelled {
+                        // 整库重建让给了排着队的写入(`shouldCancelGroupingRebuild`)。这一圈接着往下把写入落进目录,
+                        // 下一圈再重建。直接跳到下一圈的话写入一直排着、重建一直让路:同步冲洗在调用方(主线程)上
+                        // 原地打转,后台这条路则占着工作队列空转,目录再也写不进去。
+                        guard lock.withLock({ !state.directOperations.isEmpty }) else { throw LibraryCatalogError.cancelled }
+                    }
                 }
 
                 let ops = lock.withLock { () -> [DirectOperation] in
