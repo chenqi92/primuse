@@ -7005,7 +7005,7 @@ extension MusicLibrary {
         }.value
     }
 
-    private enum ArtworkLookupKey: Hashable {
+    enum ArtworkLookupKey: Hashable {
         case album(String)
         case artist(String)
     }
@@ -7116,7 +7116,7 @@ extension MusicLibrary {
         return visibleArtistOutsideTheModel(artistID, onlyWhileUnloaded: false) ?? nil
     }
 
-    private func artworkLookupToken(for key: ArtworkLookupKey) -> LibraryArtworkLookupToken {
+    func artworkLookupToken(for key: ArtworkLookupKey) -> LibraryArtworkLookupToken {
         if let token = artworkLookupTokens[key] { return token }
         let token = LibraryArtworkLookupToken()
         artworkLookupTokens[key] = token

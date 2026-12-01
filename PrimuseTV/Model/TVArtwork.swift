@@ -1160,7 +1160,7 @@ struct TVArtworkView: View {
             return store.playableSong(id: requestedSongID)
         }
         // 只随这张专辑自己的首选封面失效, 扫描入库时整墙格子不跟着重算。
-        return store.library.scopedPreferredArtworkSong(forAlbumID: coverKey)
+        return store.library.memoizedScopedPreferredArtworkSong(forAlbumID: coverKey)
     }
 
     private var songID: String? { requestedSongID ?? sourceArtworkSong?.id }

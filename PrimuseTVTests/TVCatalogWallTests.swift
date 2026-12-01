@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import os
 import PrimuseKit
 import SwiftUI
 import UIKit
@@ -469,5 +471,92 @@ final class TVCatalogWallTests: XCTestCase {
             Notification(name: .primuseArtworkDidCache, object: nil, userInfo: ["songIDs": ["unrelated"]]),
             artistID: "art-1", reference: nil, fallbackSongID: "fallback-1", resolution: .automatic
         ))
+    }
+
+    /// 一张专辑卡、一张艺人卡的 `body` 会把「借哪一首歌的封面」读很多遍(歌曲 id、封面引用、身份串、任务键……)。
+    /// 以前每读一次就从目录取整张专辑(整个艺人)再比一遍,按读 `songID` / `coverRef` 的次数数,
+    /// 一次求值约 20 次;现在同一个封面令牌下只取一次,热了以后是 0 次;挑出来的歌与不缓存的比较结果一样。
+    func testArtworkSongIsResolvedOncePerTokenForAlbumAndArtistCards() async throws {
+        let fixture = try await makeFixture()
+        defer { fixture.cleanup() }
+        let library = fixture.library
+        let albumID = try XCTUnwrap(library.visibleAlbums.first?.id)
+        let artistID = try XCTUnwrap(library.visibleArtists.first?.id)
+        let memo = ArtworkSongResolutionMemo.shared
+        let evaluationsPerBody = 20
+
+        #if DEBUG
+        let before = memo.resolutionCount
+        #endif
+        let albumReads = (0..<evaluationsPerBody).map { _ in library.memoizedScopedPreferredArtworkSong(forAlbumID: albumID) }
+        let artistReads = (0..<evaluationsPerBody).map { _ in library.memoizedScopedPreferredArtworkSong(forArtistID: artistID) }
+        #if DEBUG
+        XCTAssertLessThanOrEqual(memo.resolutionCount - before, 2, "one resolution per card per invalidation token")
+        let warm = memo.resolutionCount
+        _ = library.memoizedScopedPreferredArtworkSong(forAlbumID: albumID)
+        _ = library.memoizedScopedPreferredArtworkSong(forArtistID: artistID)
+        XCTAssertEqual(memo.resolutionCount, warm, "a warm memo resolves nothing")
+        #endif
+
+        let expectedAlbum = library.scopedPreferredArtworkSong(forAlbumID: albumID)
+        let expectedArtist = library.scopedPreferredArtworkSong(forArtistID: artistID)
+        XCTAssertNotNil(expectedAlbum)
+        XCTAssertTrue(albumReads.allSatisfy { $0?.id == expectedAlbum?.id && $0?.coverArtFileName == expectedAlbum?.coverArtFileName })
+        XCTAssertTrue(artistReads.allSatisfy { $0?.id == expectedArtist?.id && $0?.coverArtFileName == expectedArtist?.coverArtFileName })
+        await library.stopCatalogMirror()
+    }
+
+    /// 备忘只在封面令牌变了、歌曲模型换代、换了曲库时重算,有上限。
+    func testArtworkSongMemoInvalidatesOnTokenGenerationAndLibrary() async throws {
+        let fixture = try await makeFixture()
+        defer { fixture.cleanup() }
+        let library = fixture.library
+        let memo = ArtworkSongResolutionMemo()
+        let key = MusicLibrary.ArtworkLookupKey.album("memo-album")
+        var resolutions = 0
+        func read(revision: Int, generation: UInt64) {
+            _ = memo.song(for: key, revision: revision, generation: generation, library: library) {
+                resolutions += 1
+                return nil
+            }
+        }
+        read(revision: 1, generation: 1)
+        read(revision: 1, generation: 1)
+        XCTAssertEqual(resolutions, 1, "same token, same answer, even when the answer is nil")
+        read(revision: 2, generation: 1)
+        XCTAssertEqual(resolutions, 2, "the album's own token changed")
+        read(revision: 2, generation: 2)
+        XCTAssertEqual(resolutions, 3, "the song model was released or reloaded")
+        for index in 0..<(ArtworkSongResolutionMemo.capacity + 10) {
+            _ = memo.song(for: .album("bulk-\(index)"), revision: 0, generation: 2, library: library) { nil }
+        }
+        XCTAssertLessThanOrEqual(memo.entryCount, ArtworkSongResolutionMemo.capacity)
+        await library.stopCatalogMirror()
+    }
+
+    /// 一个目录答案落地,只重绘读了它的视图:别的答案的读者不被牵动(以前所有读者共用一个修订号)。
+    func testCatalogLookupFillOnlyInvalidatesItsOwnReaders() async throws {
+        let fixture = try await makeFixture()
+        defer { fixture.cleanup() }
+        let lookups = fixture.store.catalogLookups
+        func settle<T>(_ read: () -> T?) async throws {
+            for _ in 0..<250 {
+                if read() != nil { return }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTFail("the lookup never landed")
+        }
+        try await settle { lookups.presence() }
+        let presenceReaderInvalidated = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = lookups.presence()
+        } onChange: {
+            presenceReaderInvalidated.withLock { $0 = true }
+        }
+        try await settle { lookups.totalMusicDuration() }
+        XCTAssertFalse(
+            presenceReaderInvalidated.withLock { $0 }, "filling another answer must not re-evaluate this reader"
+        )
+        await fixture.library.stopCatalogMirror()
     }
 }
