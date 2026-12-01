@@ -230,9 +230,19 @@ final class CatalogUpgradeSafetyTests: XCTestCase {
         XCTAssertNil(sync.automaticUploadFingerprint())
         XCTAssertFalse(sync.hasPendingAutomaticUpload())
 
-        // 对照:歌重新扫描补齐、记号去掉之后,同样的清理照常进行,自动上传也恢复。
-        library.catalogHost?.finishRebuildAfterCorruption()
+        // 只补齐了两个源里的一个:记号还在。
+        library.catalogHost?.noteSourceRefilled("source-a", requiredSourceIDs: ["source-a", "source-b"])
         library.catalogHost?.mirror.workQueue.sync {}
+        await Task.yield()
+        XCTAssertNotNil(library.catalogHost?.rebuiltAfterCorruptionAt)
+
+        // 对照:每个源都重新完整扫描过、记号去掉之后,同样的清理照常进行,自动上传也恢复。
+        library.catalogHost?.noteSourceRefilled("source-b", requiredSourceIDs: ["source-a", "source-b"])
+        library.catalogHost?.mirror.workQueue.sync {}
+        for _ in 0..<200 where library.catalogHost?.rebuiltAfterCorruptionAt != nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNil(library.catalogHost?.rebuiltAfterCorruptionAt)
         XCTAssertNotNil(sync.automaticUploadFingerprint())
         _ = await library.cleanPlaylistAndHistoryEntriesWithoutTheModel()
         XCTAssertEqual(library.playlistSongIDs["p-1"] ?? [], [])

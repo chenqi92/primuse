@@ -5880,7 +5880,7 @@ extension ScanService {
         if let folderRemovedSongIDs {
             detectedCatalogChanges = !songs.isEmpty || !folderRemovedSongIDs.isEmpty
         } else if let authoritativeSongIDs, source?.type.usesPagedCatalogStaging == true {
-            let existingIDs: Set<String>
+            let existingIDs: Set<String>?
             if let pagedCatalogExistingIDs {
                 existingIDs = pagedCatalogExistingIDs
             } else {
@@ -5891,8 +5891,9 @@ extension ScanService {
             // does not have — new songs, and the retained records of rows this
             // device removed locally — so set inequality would force a full
             // catalogue rewrite on every no-op scan.
+            // 目录没答上来(nil)按有变化提交, 不当「库里没有」。
             detectedCatalogChanges = !songs.isEmpty
-                || !existingIDs.subtracting(authoritativeSongIDs).subtracting(collectionOnlySongIDs).isEmpty
+                || existingIDs.map { !$0.subtracting(authoritativeSongIDs).subtracting(collectionOnlySongIDs).isEmpty } ?? true
         } else if pagedCatalogExistingIDs != nil {
             detectedCatalogChanges = !songs.isEmpty
         } else if let fileWalk {
@@ -5997,11 +5998,9 @@ extension ScanService {
             previousFolderMemberships = [:]
         }
         if let removedIDs = folderRemovedSongIDs, !removedIDs.isEmpty {
-            var keep = await catalogSourceSongIDs(sourceID: sourceID, library: library)
-            keep.formUnion(library.locallyRemovedEntries(forSourceID: sourceID).map { $0.song.id })
-            keep.formUnion(walkedSongIDs)
-            keep.subtract(removedIDs)
-            catalogAuthoritativeSongIDs = keep
+            catalogAuthoritativeSongIDs = try await folderRemovalKeepSet(
+                sourceID: sourceID, walked: walkedSongIDs, removed: removedIDs, library: library
+            )
         }
         // 没给权威集合时剪枝按这次交上来的歌算, 仅歌单的行要并进去才留得下。
         let prunedAgainstIDs: Set<String>? = pruneMissingSongs && !collectionOnlySongIDs.isEmpty
@@ -6087,6 +6086,9 @@ extension ScanService {
         sourceStore.updateLocal(sourceID) {
             $0.songCount = acceptedCount
             $0.lastScannedAt = Date()
+        }
+        if pruneMissingSongs, folderRemovedSongIDs == nil {
+            noteWholeSourceCommitted(sourceID, library: library, sourceStore: sourceStore)
         }
         postScanMaintenance.markPending(sourceID)
         // 注意: 这里不做整库 prewarm。之前会一首歌拉 1MB head + 256KB tail,

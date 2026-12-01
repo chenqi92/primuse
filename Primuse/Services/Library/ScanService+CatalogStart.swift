@@ -130,26 +130,63 @@ extension ScanService {
     }
 
     /// 单源在目录与在途写入中的有效歌曲 ID 集合(排除本机移除项与 `excluding`)。
+    /// 目录答不了(查询不可用或读失败)时返回 nil, 不是空集: 空集会被调用方当成「库里没有这些歌」去剪枝。
     func catalogSourceSongIDs(
         sourceID: String, excluding: Set<String> = [], library: MusicLibrary
-    ) async -> Set<String> {
+    ) async -> Set<String>? {
         if !library.isUsable { await library.whenUsable() }
-        guard let lookup = scanCatalogLookup(library) else { return [] }
+        guard let lookup = scanCatalogLookup(library) else { return nil }
         let pending = lookup.pendingWrites.pendingLookups()
         let catalog = lookup.catalog
         let admits = Self.deviceExclusionFilter(
             exclusions: library.deviceLocalExcludedSongIdentities,
             prefix: library.sourceIdentityResolver?(sourceID)
         )
-        return await Task.detached(priority: .utility) { () -> Set<String> in
+        return await Task.detached(priority: .utility) { () -> Set<String>? in
             guard let start = try? Self.readScanStart(
                 catalog: catalog, sourceID: sourceID, matchesOriginalPaths: false, pending: pending,
                 resumeSongs: [], hiddenTracks: [], excluded: excluding, admits: admits
-            ) else { return [] }
+            ) else { return nil }
             var ids = Set<String>(minimumCapacity: start.libraryRowCount)
             start.forEachLibraryID { ids.insert($0) }
             return ids
         }.value
+    }
+
+    /// 走查发现文件夹里有歌被删时, 收尾剪枝要保留的歌: 这个源现有的歌 + 本机移除项 + 这轮走到的歌, 减掉被删的。
+    /// 目录没答上来(`existing` 为 nil)时返回 nil, 调用方不得剪枝: 少了「现有的歌」这一项, 没走到的歌都会被当成要删的。
+    nonisolated static func folderRemovalKeepSet(
+        existing: Set<String>?, locallyRemoved: [String], walked: Set<String>, removed: Set<String>
+    ) -> Set<String>? {
+        guard var keep = existing else { return nil }
+        keep.formUnion(locallyRemoved)
+        keep.formUnion(walked)
+        keep.subtract(removed)
+        return keep
+    }
+
+    /// 目录读不出这个源现有的歌时直接抛出, 不剪枝: 同步状态与检查点此时都还没落盘, 下一轮扫描会重新发现
+    /// 这些被删的文件夹内容再剪, 比拿空集合当底把没走到的歌全剪掉安全。
+    func folderRemovalKeepSet(
+        sourceID: String, walked: Set<String>, removed: Set<String>, library: MusicLibrary
+    ) async throws -> Set<String> {
+        let existing = await catalogSourceSongIDs(sourceID: sourceID, library: library)
+        guard let keep = Self.folderRemovalKeepSet(
+            existing: existing, locallyRemoved: library.locallyRemovedEntries(forSourceID: sourceID).map { $0.song.id },
+            walked: walked, removed: removed
+        ) else {
+            plog("source=\(LogRedactionPolicy.digest(sourceID)) folder removal prune skipped: catalog could not list the source's songs")
+            throw LibraryCatalogReaderError.unavailable
+        }
+        return keep
+    }
+
+    /// 整个源提交了一遍(含剪枝,源里现有的歌都在目录里了)。曲库目录是从空重新开始的话(文件损坏或者不见了),
+    /// 这个源算补齐;扫描过、没删掉的源(含停用的)都补齐之后记号自己去掉,歌单清理和自动上传恢复。
+    func noteWholeSourceCommitted(_ sourceID: String, library: MusicLibrary, sourceStore: SourcesStore) {
+        guard let host = library.catalogHost, host.rebuiltAfterCorruptionAt != nil else { return }
+        let scanned = sourceStore.sources.filter { $0.lastScannedAt != nil }.map { $0.id }
+        host.noteSourceRefilled(sourceID, requiredSourceIDs: Set(scanned))
     }
 
     /// 单源在目录与在途写入中的歌曲列表(仅供非文件走查的整源快照比较回退使用)。

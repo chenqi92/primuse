@@ -333,6 +333,30 @@ struct LibraryCatalogAuthoritativeStateTests {
         #expect(try rebuilt.catalog.shouldCleanRetiredLegacyFiles(currentSessionID: "later-session", now: muchLater))
     }
 
+    @Test("The started-empty mark clears once every required source was rescanned")
+    func theStartedEmptyMarkClearsWhenEverySourceWasRescanned() throws {
+        let rebuilt = try TemporaryCatalog()
+        // 没有记号:什么都不记,也谈不上清。
+        #expect(try !rebuilt.catalog.noteSourceRefilled("src-a", required: ["src-a"]))
+
+        try rebuilt.catalog.markRebuiltAfterCorruption(at: Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(try !rebuilt.catalog.noteSourceRefilled("src-a", required: ["src-a", "src-b"]))
+        #expect(try rebuilt.catalog.rebuiltAfterCorruptionAt() != nil)
+        // 同一个源再扫一遍不算数;另一个源补齐、期间又多了一个要求的源,还得等它。
+        #expect(try !rebuilt.catalog.noteSourceRefilled("src-a", required: ["src-a", "src-b"]))
+        #expect(try !rebuilt.catalog.noteSourceRefilled("src-b", required: ["src-a", "src-b", "src-c"]))
+        #expect(try rebuilt.catalog.noteSourceRefilled("src-c", required: ["src-a", "src-b", "src-c"]))
+        #expect(try rebuilt.catalog.rebuiltAfterCorruptionAt() == nil)
+
+        // 重新打开也记得已经补齐过的源。
+        let again = try TemporaryCatalog()
+        try again.catalog.markRebuiltAfterCorruption()
+        #expect(try !again.catalog.noteSourceRefilled("src-a", required: ["src-a", "src-b"]))
+        let reopened = try LibraryCatalog(path: again.path)
+        #expect(try reopened.noteSourceRefilled("src-b", required: ["src-a", "src-b"]))
+        #expect(!LibraryCatalog.startedEmptyAndNotYetRefilled(atCatalogPath: again.path))
+    }
+
     @Test("A catalog promoted without a migration time starts its retention period when first asked")
     func migrationTimeIsStampedWhenMissing() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)

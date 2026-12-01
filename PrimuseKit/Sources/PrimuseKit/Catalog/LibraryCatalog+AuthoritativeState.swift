@@ -229,6 +229,27 @@ extension LibraryCatalog {
     public func clearRebuiltAfterCorruption() throws {
         try pool.write { db in
             try Self.removeMeta(MetaKey.rebuiltAfterCorruptionAt, in: db)
+            try Self.removeMeta(MetaKey.refilledSourceIDs, in: db)
+        }
+    }
+
+    /// 目录从空重新开始之后,`sourceID` 这个源完整扫描并提交了一遍(含剪枝,源里现有的歌都回到目录了)。
+    /// `required`(此刻要求补齐的源)都这样提交过之后去掉记号并返回 true;没有记号、或者还有源没补齐时返回 false。
+    public func noteSourceRefilled(_ sourceID: String, required: Set<String>) throws -> Bool {
+        try pool.write { db in
+            guard try Self.metaValue(MetaKey.rebuiltAfterCorruptionAt, in: db) != nil else { return false }
+            let stored = try Self.metaValue(MetaKey.refilledSourceIDs, in: db)
+                .flatMap { try? JSONDecoder().decode([String].self, from: Data($0.utf8)) } ?? []
+            var refilled = Set(stored)
+            refilled.insert(sourceID)
+            if required.isSubset(of: refilled) {
+                try Self.removeMeta(MetaKey.rebuiltAfterCorruptionAt, in: db)
+                try Self.removeMeta(MetaKey.refilledSourceIDs, in: db)
+                return true
+            }
+            let encoded = String(decoding: try JSONEncoder().encode(refilled.sorted()), as: UTF8.self)
+            try Self.setMeta(MetaKey.refilledSourceIDs, encoded, in: db)
+            return false
         }
     }
 

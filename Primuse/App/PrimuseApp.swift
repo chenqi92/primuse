@@ -642,6 +642,8 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
             AppServices.shared.playerService.flushSpokenWordPosition()
+            // 排在后台队列里还没落盘的目录写入, 退出前同步做完。
+            AppServices.shared.musicLibrary.commitQueuedCatalogWritesBeforeExit()
             // 独占的设备和改过的位深在退出时还回去。
             AppServices.shared.playerService.audioEngine.releaseExclusiveOutput(restoringFormats: true)
         }
@@ -2346,6 +2348,7 @@ struct PrimuseApp: App {
                         radioStationsStore.flushPendingPersist()
                         RadioTitleHistoryStore.shared.flush()
                         #if os(iOS)
+                        AppServices.shared.holdBackgroundTimeUntilCatalogWritesCommit()
                         // 主屏幕快捷菜单按现在的状态重新登记(「继续播放」写着这首歌)。
                         HomeScreenQuickActionCenter.shared.publishShortcutItems()
                         // Only iOS suspends the process, and it can do so while

@@ -240,6 +240,15 @@ final class LibraryCatalogHost {
         mirror.clearRebuiltAfterCorruptionMarker()
     }
 
+    /// 目录从空重新开始之后,一个源完整扫描并提交了一遍。`requiredSourceIDs`:此刻要求补齐的源
+    /// (扫描过、没删掉的,含停用的:停用源的歌也在目录里,歌单会引用到)。都补齐时记号自己去掉。
+    func noteSourceRefilled(_ sourceID: String, requiredSourceIDs: Set<String>) {
+        guard rebuiltAfterCorruptionAt != nil else { return }
+        mirror.noteSourceRefilled(sourceID, required: requiredSourceIDs) { [weak self] in
+            self?.rebuiltAfterCorruptionAt = nil
+        }
+    }
+
     func flushAuthoritativeWritesSync() {
         mirror.flushAuthoritativeWritesSync(pendingWrites: pendingWrites)
         relay.drain()

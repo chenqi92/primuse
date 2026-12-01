@@ -189,6 +189,18 @@ extension LibraryCatalogMirror {
         }
     }
 
+    /// 记下一个源完整扫描并提交过了;要求的源都补齐时去掉记号,回主线程告诉调用方。
+    func noteSourceRefilled(
+        _ sourceID: String, required: Set<String>, onCleared: @escaping @MainActor @Sendable () -> Void
+    ) {
+        workQueue.async { [self] in
+            guard let catalog = lock.withLock({ state.catalog }),
+                  (try? catalog.noteSourceRefilled(sourceID, required: required)) == true else { return }
+            environment.log("📚 every scanned source was rescanned after the catalog started empty; the mark is cleared")
+            Task { @MainActor in onCleared() }
+        }
+    }
+
     func prepareForUpgradeMigration(catalog: LibraryCatalog, ownerReady: Bool, pendingWrites: LibraryPendingSongWrites) {
         pendingWrites.suspend()
         lock.withLock {

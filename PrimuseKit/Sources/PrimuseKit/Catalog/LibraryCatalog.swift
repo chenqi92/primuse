@@ -78,6 +78,8 @@ public final class LibraryCatalog: @unchecked Sendable {
         /// 目录文件损坏、当时又没有旧库可以导回来而从空目录重新开始的时刻,Unix 秒。歌要靠重新扫描补回来,
         /// 这期间「目录里没有这首歌」不能当成歌不在了(歌单成员、播放记录不照它清)。
         static let rebuiltAfterCorruptionAt = "catalog.rebuiltAfterCorruptionAt"
+        /// 从空重新开始之后已经完整扫描并提交过一遍的源(JSON 数组),与上面那个记号一起清。
+        static let refilledSourceIDs = "catalog.refilledSourceIDs"
     }
 
     /// 专辑的发行类别(`album.releaseTitleFlags` + `albumSourceStat.releaseFlags`)此刻的状态。新写的专辑行
