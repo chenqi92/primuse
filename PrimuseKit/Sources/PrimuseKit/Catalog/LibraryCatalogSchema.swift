@@ -17,7 +17,7 @@ enum LibraryCatalogSchema {
     static let schemaVersion = 4
 
     /// GRDB 内置的本地化比较(每个连接打开时 GRDB 自动注册)。名字写进索引定义,
-    /// 系统语言变了要 `REINDEX` 这两个排序规则。
+    /// 系统语言或系统版本变了,用到它们的索引要拆掉重建(见 `localizedIndexes`)。
     static let localizedCollation = DatabaseCollation.localizedCompare.name
     static let localizedStandardCollation = DatabaseCollation.localizedStandardCompare.name
 
@@ -411,7 +411,8 @@ enum LibraryCatalogSchema {
     /// IF NOT EXISTS,幂等。
     static var deferredIndexes: [(name: String, sql: String)] { secondaryIndexes + groupingIndexes + sortIndexes }
 
-    /// 迁移时不建、迁移完后由 `LibraryCatalog.buildPendingSortIndexes` 在后台补的排序索引:头一列就是
+    /// 迁移时不建、迁移完后由 `LibraryCatalog.buildPendingSortIndexes` 在后台补的排序索引(只管迁移;
+    /// 打开时因系统或语言变了拆掉的是更大的一组,见 `localizedIndexes`):头一列就是
     /// 本地化比较的文本,建一条要回调比较上百万次(10 万首每条约 0.7–0.9 s,50 万首约 4 s),没有不改
     /// 排序结果又更快的建法。标题那条前面有读音键,多数比较按字节就分出先后,留在迁移里建。
     /// 没建好之前这几种排序照样走同一句 ORDER BY,只是要整表排序(结果按修订号缓存)。
@@ -426,8 +427,44 @@ enum LibraryCatalogSchema {
         deferredIndexes.filter { !backgroundSortIndexNames.contains($0.name) }
     }
 
-    static func createDeferredIndexes(_ db: Database, includingBackgroundSortIndexes: Bool = true) throws {
-        for index in includingBackgroundSortIndexes ? deferredIndexes : migrationIndexes {
+    /// 专辑、艺人两条本地化排序索引:v1 迁移里用普通 `CREATE INDEX` 建的(那段历史不改),这里是同一个定义的
+    /// `IF NOT EXISTS` 写法,打开时拆掉之后由后台补建。两边的列必须一字不差(有测试对比)。
+    static let albumArtistSortIndexes: [(name: String, sql: String)] = [
+        ("album_title", "CREATE INDEX IF NOT EXISTS album_title ON album(title COLLATE \(localizedCollation), firstRowid)"),
+        ("artist_name", """
+            CREATE INDEX IF NOT EXISTS artist_name ON artist(name COLLATE \(localizedCollation), firstRowid, firstOrdinal)
+            """),
+    ]
+
+    /// 补建本地化索引的先后:标题那条前面有读音键、专辑与艺人表比歌曲表小,先建,排序界面最先恢复;
+    /// 头一列就是本地化文本的三条(艺人、专辑、文件名)最慢,放在最后。
+    static let localizedIndexBuildOrder = [
+        "song_sort_title", "album_title", "artist_name", "song_sort_artist", "song_sort_album", "song_sort_fileName",
+    ]
+
+    /// 凡是索引定义里用了本地化排序规则的索引(`localizedCompare` / `localizedStandardCompare`)。
+    /// 系统或语言变了,它们里面的先后就是旧的:打开时统统拆掉(`LibraryCatalog.dropLocalizedIndexes`),后台按
+    /// `localizedIndexes` 的顺序补建。新加这类索引必须登记在这里(有测试检查目录里没有登记之外的)。
+    static var localizedIndexes: [(name: String, sql: String)] {
+        let all = albumArtistSortIndexes + sortIndexes
+        return localizedIndexBuildOrder.compactMap { name in all.first { $0.name == name } }
+    }
+
+    static var localizedIndexNames: Set<String> { Set(localizedIndexBuildOrder) }
+
+    /// 系统会随语言、系统版本改变先后的排序规则(GRDB 的名字)。
+    static let systemDependentCollations = [
+        localizedCollation, localizedStandardCollation, DatabaseCollation.localizedCaseInsensitiveCompare.name,
+    ]
+
+    /// `includingLocalizedIndexes: false`:本地化索引一条也不在这里建(打开时在主线程上,建一条要回调比较器上百万次),
+    /// 缺的留给后台补(`LibraryCatalog.buildPendingSortIndexes`)。
+    static func createDeferredIndexes(
+        _ db: Database, includingBackgroundSortIndexes: Bool = true, includingLocalizedIndexes: Bool = true
+    ) throws {
+        var indexes = includingBackgroundSortIndexes ? deferredIndexes : migrationIndexes
+        if !includingLocalizedIndexes { indexes.removeAll { localizedIndexNames.contains($0.name) } }
+        for index in indexes {
             try db.execute(sql: index.sql)
         }
     }

@@ -145,8 +145,11 @@ enum LibraryCatalogSongSort {
 
     /// 有覆盖索引的排序;其余的结果进 `LibraryCatalog` 的结果缓存。
     static let indexedCriteria: Set<LibrarySongSortCriterion> = [.title, .artist, .album, .dateAdded, .fileName]
-    /// 索引在迁移后由后台补建的那几种(`LibraryCatalogSchema.backgroundSortIndexNames`)。
-    static let backgroundIndexedCriteria: Set<LibrarySongSortCriterion> = [.artist, .album, .fileName]
+    /// 索引用本地化比较、会在迁移后或系统、语言变了之后由后台补建的那几种,以及各自的覆盖索引
+    /// (`LibraryCatalogSchema.localizedIndexes`)。索引不在时这几种整表排序。
+    static let localizedIndexNameByCriterion: [LibrarySongSortCriterion: String] = [
+        .title: "song_sort_title", .artist: "song_sort_artist", .album: "song_sort_album", .fileName: "song_sort_fileName",
+    ]
 
     /// 格式按 `displayName.compare` 的先后排名,显示名相同的同名次。
     static let formatRanks: [String: Int] = {
@@ -254,9 +257,10 @@ extension LibraryCatalog {
     ) throws -> LibraryRowList {
         // 别的排序与源名无关:都按 `name` 记缓存键,不为同一份结果存两份。
         let ranking: LibrarySongSourceRanking = order.criterion == .source ? sourceRanking : .name
-        // 有索引的排序直接扫索引,不缓存;迁移后排序索引还在后台补建时,这几种也要整表排序,先缓存。
+        // 有索引的排序直接扫索引,不缓存;迁移后、系统或语言变了之后排序索引还在后台补建时,这几种也要整表排序,先缓存。
         var indexed = LibraryCatalogSongSort.indexedCriteria.contains(order.criterion)
-        if indexed, LibraryCatalogSongSort.backgroundIndexedCriteria.contains(order.criterion), try hasPendingSortIndexes() {
+        if indexed, let indexName = LibraryCatalogSongSort.localizedIndexNameByCriterion[order.criterion],
+           try !sortIndexIsAvailable(named: indexName) {
             indexed = false
         }
         guard !indexed else {

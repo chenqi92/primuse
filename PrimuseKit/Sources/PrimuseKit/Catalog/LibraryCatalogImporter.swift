@@ -329,36 +329,79 @@ extension LibraryCatalog {
         }
     }
 
-    /// 留到后台的排序索引有没建的就记成待建,都在就清掉标记。
+    /// 本地化排序索引(`LibraryCatalogSchema.localizedIndexes`)有没建的就记成待建,都在就清掉标记。
+    /// 迁移时留到后台的那几条、打开时因系统或语言变了拆掉的,都算在内。
     static func notePendingSortIndexes(in db: Database) throws {
         let existing = try Set(String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'index'"))
-        if LibraryCatalogSchema.backgroundSortIndexNames.isSubset(of: existing) {
+        if LibraryCatalogSchema.localizedIndexNames.isSubset(of: existing) {
             try removeMeta(MetaKey.sortIndexesPending, in: db)
         } else {
             try setMeta(MetaKey.sortIndexesPending, "1", in: db)
         }
     }
 
-    /// 迁移后还有没建的排序索引(艺人、专辑、文件名)。没建好之前这几种排序要整表排序。
+    /// 还有没建的本地化排序索引(迁移后的艺人、专辑、文件名;系统或语言变了之后拆掉的全部)。
     public func hasPendingSortIndexes() throws -> Bool {
         try pool.read { db in try Self.metaValue(MetaKey.sortIndexesPending, in: db) == "1" }
     }
 
-    /// 补建迁移时留到后台的排序索引。每条一个写事务:被杀或取消后,下次从没建的那条接着建;
+    /// 这一条排序的覆盖索引此刻能不能用。待建记号没立,都在;立着,看那一条本身在不在:缺的那几种排序
+    /// 整表排序(同一句 `ORDER BY`,结果按修订号缓存,只是慢),已经补回来的不必等到全部补齐。
+    func sortIndexIsAvailable(named name: String) throws -> Bool {
+        try pool.read { db in
+            guard try Self.metaValue(MetaKey.sortIndexesPending, in: db) == "1" else { return true }
+            return try Bool.fetchOne(
+                db, sql: "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?)", arguments: [name]
+            ) ?? false
+        }
+    }
+
+    /// 补一条本地化排序索引建好后的记录(给日志)。
+    public struct LocalizedIndexBuild: Sendable, Equatable {
+        public let name: String
+        /// 这一条建了多少毫秒(写连接被占着的时间)。
+        public let milliseconds: Double
+        /// 本进程里补建本地化索引累计的毫秒数(几次让路加起来)。
+        public let cumulativeMilliseconds: Double
+        /// 这一条建完之后这一轮还要补几条;0 就是最后一条回来了。
+        public let remaining: Int
+    }
+
+    /// 补建本地化排序索引:迁移时留到后台的,和打开时因系统或语言变了拆掉的。每条一个写事务,按
+    /// `LibraryCatalogSchema.localizedIndexes` 的顺序;被杀或取消后,下次只补还缺的(已建好的不重做),
     /// 建一条时写连接被占着(10 万首约 0.8 s,50 万首约 4–5 s)。导入或批量写入还没收尾时不建,返回 false。
     /// 全部建好返回 true。索引内容与迁移时一起建的完全一样,不改排序结果、不改修订号。
+    /// `onIndexBuilt` 在每条建好(已提交)后调用,给日志;它抛错就带着错退出,已建好的留着,与中途被杀一样(测试用它模拟)。
     @discardableResult
-    public func buildPendingSortIndexes(isCancelled: () -> Bool = { false }) throws -> Bool {
-        for index in LibraryCatalogSchema.backgroundSortIndexes {
+    public func buildPendingSortIndexes(
+        isCancelled: () -> Bool = { false },
+        onIndexBuilt: (LocalizedIndexBuild) throws -> Void = { _ in }
+    ) throws -> Bool {
+        let missing = try pool.read { db -> [(name: String, sql: String)] in
+            let existing = try Set(String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'index'"))
+            return LibraryCatalogSchema.localizedIndexes.filter { !existing.contains($0.name) }
+        }
+        for (position, index) in missing.enumerated() {
             if isCancelled() { return false }
+            let startedAt = ProcessInfo.processInfo.systemUptime
             let built: Bool = try pool.write { db in
                 guard try Self.metaValue(MetaKey.importState, in: db) != "running",
                       try Self.metaValue(MetaKey.sortIndexesDeferred, in: db) != "1" else { return false }
                 // 用连接平常的页缓存建(见 `createIndexesProfiled`:页缓存大了内存峰值随曲库变大)。
+                // IF NOT EXISTS:别的打开方已经补上了就什么也不做。
                 try LibraryCatalogImportProfile.measure("sortIndexes.\(index.name)") { try db.execute(sql: index.sql) }
                 return true
             }
             guard built else { return false }
+            let milliseconds = (ProcessInfo.processInfo.systemUptime - startedAt) * 1_000
+            let cumulative = localizedRebuildSpent.withLock { spent -> Double in
+                spent += milliseconds
+                return spent
+            }
+            try onIndexBuilt(LocalizedIndexBuild(
+                name: index.name, milliseconds: milliseconds, cumulativeMilliseconds: cumulative,
+                remaining: missing.count - position - 1
+            ))
         }
         try pool.write { db in try Self.notePendingSortIndexes(in: db) }
         return true

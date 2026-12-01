@@ -133,6 +133,48 @@ final class DeferredMutationReplayTests: XCTestCase {
         )
     }
 
+    /// 系统升级之后的那次启动:打开目录时只拆掉按系统排序规则建的索引(不在启动路径上重排),曲库马上可用,
+    /// 缺的索引由目录镜像在空闲时补齐。
+    func testALibraryOpenedAfterASystemChangeIsUsableAtOnceAndGetsItsSortIndexesBackInTheBackground() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PrimuseCollationChange-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let seed = MusicLibrary(storageDirectory: directory)
+        seed.addSongs([song("one"), song("two"), song("three")], affectedSourceIDs: ["source-1"])
+        guard case .success = await seed.persistNowAndWait() else {
+            return XCTFail("The seed library did not finish persistence")
+        }
+        await seed.stopCatalogMirror()
+
+        // 把目录变成「在另一个系统版本上建好的」:用别的版本串打开一次(拆索引),当场补齐(索引都在、记的是那个版本)。
+        let catalogPath = directory.appendingPathComponent("library-catalog.sqlite").path
+        do {
+            let elsewhere = try LibraryCatalog(path: catalogPath, systemVersion: "Version 0.0 (Build elsewhere)")
+            XCTAssertNotNil(elsewhere.localizedIndexDropAtOpen)
+            XCTAssertTrue(try elsewhere.buildPendingSortIndexes())
+            XCTAssertFalse(try elsewhere.hasPendingSortIndexes())
+        }
+
+        let reopened = MusicLibrary(
+            disabledSourceIDs: [], storageDirectory: directory, artistNameConfiguration: .defaultValue,
+            deferredMaintenanceAllowed: { true }, catalogMirroring: .enabled(startDelay: .zero)
+        )
+        XCTAssertEqual(Set(reopened.songs.map(\.id)), ["one", "two", "three"], "usable at once, nothing lost")
+        let host = try XCTUnwrap(reopened.catalogHost)
+        await reopened.waitForCatalogMirror()
+        let catalog = try XCTUnwrap(host.mirror.readableCatalog)
+        XCTAssertEqual(try catalog.collationSystemVersion(), ProcessInfo.processInfo.operatingSystemVersionString)
+        let deadline = ContinuousClock.now + .seconds(30)
+        while try catalog.hasPendingSortIndexes(), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertFalse(try catalog.hasPendingSortIndexes(), "the mirror rebuilt the sort indexes while idle")
+        XCTAssertEqual(Set(reopened.songs.map(\.id)), ["one", "two", "three"])
+        await reopened.stopCatalogMirror()
+    }
+
     private func song(_ id: String) -> Song {
         Song(id: id, title: id, fileFormat: .mp3, filePath: "/music/\(id).mp3", sourceID: "source-1")
     }

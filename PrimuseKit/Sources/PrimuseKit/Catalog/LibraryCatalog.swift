@@ -37,6 +37,10 @@ public final class LibraryCatalog: @unchecked Sendable {
     /// 按 id 读一行专用的只读连接,第一次用到时才打开(见 `pointRead`)。
     private let pointReaderLock = NSLock()
     private var pointReader: DatabaseQueue?
+    /// 这次打开时因语言或系统版本变了而拆掉本地化排序索引的记录;没变则为 nil。给打开方写日志。
+    public private(set) var localizedIndexDropAtOpen: LocalizedIndexDrop?
+    /// 本进程里后台补建本地化排序索引累计花掉的毫秒数(几次让路加起来),给日志。
+    let localizedRebuildSpent = OSAllocatedUnfairLock(initialState: 0.0)
 
     /// 分组派生当前用的 App 输入。`setGroupingConfiguration` 换掉并按需整库重建。
     public var groupingConfiguration: LibraryGroupingConfiguration {
@@ -107,7 +111,7 @@ public final class LibraryCatalog: @unchecked Sendable {
     }
 
     /// 打开(不存在就新建)目录。打开只做迁移检查与 meta 读取,与曲库大小无关;
-    /// 系统语言或系统版本与建索引时不同时重建本地化排序索引。
+    /// 系统语言或系统版本与建索引时不同时拆掉本地化排序索引、记成待建(后台补建,打开不等它)。
     public init(
         path: String, locale: Locale = .current,
         systemVersion: String = ProcessInfo.processInfo.operatingSystemVersionString
@@ -135,7 +139,7 @@ public final class LibraryCatalog: @unchecked Sendable {
         var migrator = DatabaseMigrator()
         LibraryCatalogSchema.registerMigrations(in: &migrator)
         try migrator.migrate(pool)
-        try pool.write { db in
+        localizedIndexDropAtOpen = try pool.write { db -> LocalizedIndexDrop? in
             if try Self.metaValue(MetaKey.schemaVersion, in: db) == nil {
                 try Self.setMeta(MetaKey.schemaVersion, String(LibraryCatalogSchema.schemaVersion), in: db)
                 // 新建的空目录按默认输入算是已分好组;此后每次 `apply` 增量维护。
@@ -144,6 +148,7 @@ public final class LibraryCatalog: @unchecked Sendable {
             let identifier = locale.identifier
             let stored = try Self.metaValue(MetaKey.collationLocale, in: db)
             let storedSystem = try Self.metaValue(MetaKey.collationSystem, in: db)
+            var dropped: LocalizedIndexDrop?
             if stored == nil {
                 try Self.setMeta(MetaKey.collationLocale, identifier, in: db)
                 try Self.setMeta(MetaKey.collationSystem, systemVersion, in: db)
@@ -151,18 +156,34 @@ public final class LibraryCatalog: @unchecked Sendable {
                 // GRDB 的本地化比较跟随当前语言,也跟随系统自带的排序数据:换了语言、升级了系统(或者这份目录是
                 // 还没记系统版本的旧版建的),索引里的先后都要重排。不重排,之后往这些索引里增删行会报
                 // "database disk image is malformed"(真机:27.2 上建的目录到 27.3 上整库导入失败)。
-                try db.execute(sql: "REINDEX \(LibraryCatalogSchema.localizedCollation)")
-                try db.execute(sql: "REINDEX \(LibraryCatalogSchema.localizedStandardCollation)")
+                // 这里只拆不建:`REINDEX` 在 18 万首的库上要在主线程上占 9 秒多、写 500 MB(打开目录的是启动路径),
+                // 而拆索引不调用比较器,只把页挂回空闲链。拆掉之后「没有一条索引是按旧排序建的」立刻成立,新的身份与「待建」记号和
+                // 拆索引在同一个事务里提交:被杀就整个回滚,下次打开再来一遍;提交了,下次打开不再拆,
+                // 缺的索引由后台一条一条补(`buildPendingSortIndexes`,每条一个事务,补到哪算到哪)。
+                // 没补齐之前依赖这些索引的查询照样给出正确的先后,只是整表排序(见 `sortIndexIsAvailable`)。
+                let startedAt = ProcessInfo.processInfo.systemUptime
+                let count = try Self.dropLocalizedIndexes(in: db)
+                try Self.setMeta(MetaKey.sortIndexesPending, "1", in: db)
                 try Self.setMeta(MetaKey.collationLocale, identifier, in: db)
                 try Self.setMeta(MetaKey.collationSystem, systemVersion, in: db)
+                dropped = LocalizedIndexDrop(
+                    droppedCount: count,
+                    previous: "\(stored ?? "-") / \(storedSystem ?? "-")",
+                    current: "\(identifier) / \(systemVersion)",
+                    milliseconds: (ProcessInfo.processInfo.systemUptime - startedAt) * 1_000
+                )
             }
             if try Self.metaValue(MetaKey.sortIndexesDeferred, in: db) == "1",
                try Self.metaValue(MetaKey.importState, in: db) != "running" {
-                // 打开要快:建索引慢的那几条排序索引不在这里建,记成待建,由后台补。
-                try LibraryCatalogSchema.createDeferredIndexes(db, includingBackgroundSortIndexes: false)
+                // 打开要快:建索引慢的那几条排序索引不在这里建,记成待建,由后台补。本地化的索引一条也不在这里建
+                // (标题那条也一样:`includingLocalizedIndexes: false`),缺的由 `notePendingSortIndexes` 记成待建。
+                try LibraryCatalogSchema.createDeferredIndexes(
+                    db, includingBackgroundSortIndexes: false, includingLocalizedIndexes: false
+                )
                 try Self.setMeta(MetaKey.sortIndexesDeferred, "0", in: db)
                 try Self.notePendingSortIndexes(in: db)
             }
+            return dropped
         }
     }
 
@@ -255,6 +276,38 @@ public final class LibraryCatalog: @unchecked Sendable {
     /// 建(或上次重排)本地化排序索引时的系统版本;没记过的旧目录是 nil。
     public func collationSystemVersion() throws -> String? {
         try reader.read { db in try Self.metaValue(MetaKey.collationSystem, in: db) }
+    }
+
+    /// 打开时因语言或系统版本变了拆掉本地化排序索引的记录,给日志(不含个人数据:语言标识与系统版本串)。
+    public struct LocalizedIndexDrop: Sendable, Equatable {
+        /// 真正拆掉的索引条数(导入中途被杀的库里它们本来就不在,可以是 0)。
+        public let droppedCount: Int
+        /// 旧的语言标识 / 系统版本。
+        public let previous: String
+        /// 新的语言标识 / 系统版本。
+        public let current: String
+        /// 拆索引那个事务花的毫秒数。
+        public let milliseconds: Double
+    }
+
+    /// 把所有用本地化排序规则的索引拆掉(`LibraryCatalogSchema.localizedIndexes`),返回真正拆掉的条数。
+    /// 在调用方的写事务里做。登记之外还有索引定义里带这些规则的(以后有人加了索引忘记登记),退回去对
+    /// 那几个规则做 `REINDEX`:不能留下一条按旧排序建的索引。
+    static func dropLocalizedIndexes(in db: Database) throws -> Int {
+        let existing = try Set(String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'index'"))
+        var dropped = 0
+        for index in LibraryCatalogSchema.localizedIndexes where existing.contains(index.name) {
+            try db.execute(sql: "DROP INDEX IF EXISTS \(index.name)")
+            dropped += 1
+        }
+        let definitions = try String.fetchAll(
+            db, sql: "SELECT sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL"
+        )
+        for collation in LibraryCatalogSchema.systemDependentCollations {
+            guard definitions.contains(where: { $0.contains(collation) }) else { continue }
+            try db.execute(sql: "REINDEX \(collation)")
+        }
+        return dropped
     }
 
     /// 这个连接池现在的 SQLite 页缓存占用(字节),给诊断日志与规模测试。

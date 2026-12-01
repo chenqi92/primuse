@@ -375,9 +375,22 @@ final class LibraryCatalogMirror: @unchecked Sendable {
     func runPendingSortIndexes(catalog: LibraryCatalog) throws -> Bool {
         let startedAt = ProcessInfo.processInfo.systemUptime
         environment.log("📚 catalog sortIndexes stage=begin")
+        // 每条本地化索引补回来记一行;最后一条回来时多记累计毫秒(跨几次让路,杀掉重开的不算),与打开时拆索引那行对照。
+        var lastBuilt: LibraryCatalog.LocalizedIndexBuild?
         let done = try catalog.buildPendingSortIndexes(isCancelled: { [self] in
             bulkWorkShouldYield()
+        }, onIndexBuilt: { [self] built in
+            lastBuilt = built
+            environment.log(String(
+                format: "📚 catalog localized index back name=%@ ms=%.0f remaining=%d",
+                built.name, built.milliseconds, built.remaining
+            ))
         })
+        if done, let lastBuilt {
+            environment.log(String(
+                format: "📚 catalog localized indexes all back total ms=%.0f", lastBuilt.cumulativeMilliseconds
+            ))
+        }
         environment.log(String(
             format: "📚 catalog sortIndexes stage=%@ ms=%.0f", done ? "done" : "deferred",
             (ProcessInfo.processInfo.systemUptime - startedAt) * 1_000

@@ -90,8 +90,11 @@ struct LibraryCatalogSortParityTests {
 
     /// 每种排序、升降两个方向都与比较器逐行一致(键全等的组内都是 id 升序),分节索引与汇总一致。
     /// `scope` 为一个源时比的是那个源的歌。
-    static func check(_ fixture: Fixture, seed: UInt64, scope: LibrarySongScope = .everything) throws {
-        let catalog = fixture.temporary.catalog
+    /// `catalog` 给了就读它(同一个文件换了系统版本重新打开的那份),不给读夹具自己的。
+    static func check(
+        _ fixture: Fixture, catalog override: LibraryCatalog? = nil, seed: UInt64, scope: LibrarySongScope = .everything
+    ) throws {
+        let catalog = override ?? fixture.temporary.catalog
         var idByRowid: [Int32: String] = [:]
         let rowids = try catalog.rowids(forIDs: fixture.songs.map(\.id))
         for (song, rowid) in zip(fixture.songs, rowids) { idByRowid[rowid!] = song.id }
@@ -269,6 +272,11 @@ struct LibraryCatalogSortParityTests {
         let reopened = try LibraryCatalog(path: path, locale: .current)
         let stored = try reopened.collationLocaleIdentifier()
         #expect(stored == Locale.current.identifier)
+        // 打开时只拆索引、记成待建,不在打开里重排;后台补建之后索引都回来了。
+        #expect(reopened.localizedIndexDropAtOpen?.droppedCount == LibraryCatalogSchema.localizedIndexes.count)
+        #expect(try reopened.hasPendingSortIndexes())
+        #expect(try reopened.buildPendingSortIndexes())
+        #expect(try !reopened.hasPendingSortIndexes())
     }
 
     @Test("A system update rebuilds the localized indexes, and so does a catalog that never recorded its system")
@@ -283,16 +291,27 @@ struct LibraryCatalogSortParityTests {
             #expect(try catalog.collationSystemVersion() == "Version 1 (Build A)")
         }
         do {
-            // 同一语言、系统升级了:重排并记下新的系统版本。
+            // 同一语言、系统升级了:拆掉本地化索引并记下新的系统版本。
             let catalog = try LibraryCatalog(path: path, locale: locale, systemVersion: "Version 2 (Build B)")
             #expect(try catalog.collationSystemVersion() == "Version 2 (Build B)")
             #expect(try catalog.collationLocaleIdentifier() == locale.identifier)
+            // 打开只拆索引、记成待建(不在打开里 `REINDEX`):六条本地化索引都不在了。
+            #expect(catalog.localizedIndexDropAtOpen?.droppedCount == LibraryCatalogSchema.localizedIndexes.count)
+            #expect(try catalog.hasPendingSortIndexes())
             // 旧版建的目录没有这一项:抹掉它,下一次打开当成「系统变过」处理。
             try catalog.pool.write { db in try db.execute(sql: "DELETE FROM catalogMeta WHERE key = 'collationSystem'") }
             #expect(try catalog.collationSystemVersion() == nil)
         }
         let reopened = try LibraryCatalog(path: path, locale: locale, systemVersion: "Version 2 (Build B)")
         #expect(try reopened.collationSystemVersion() == "Version 2 (Build B)")
+        // 没记系统版本的旧目录也走同一条路(上一次打开拆的还没补,这次没有可拆的):记成待建,补建之后回到完整。
+        #expect(reopened.localizedIndexDropAtOpen?.droppedCount == 0)
+        #expect(try reopened.hasPendingSortIndexes())
+        #expect(try reopened.buildPendingSortIndexes())
+        #expect(try !reopened.hasPendingSortIndexes())
+        // 同一个系统再打开:不再拆。
+        let again = try LibraryCatalog(path: path, locale: locale, systemVersion: "Version 2 (Build B)")
+        #expect(again.localizedIndexDropAtOpen == nil)
     }
 
     @Test("Indexed orders use their covering index")
