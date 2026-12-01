@@ -1425,7 +1425,7 @@ struct PlaylistListView: View {
                 showNoScraperSourceAlert = true
                 return
             }
-            scraperService.scrapeMissingMetadata(songs: library.playlistSongs(playlist.id), in: library)
+            scraperService.scrapeMissingMetadata(playlistID: playlist.id, in: library)
         } label: {
             Label("scrape_missing_metadata", systemImage: "wand.and.stars")
         }
