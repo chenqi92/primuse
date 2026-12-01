@@ -509,6 +509,8 @@ struct ArtistDetailView: View {
                     if !appearsOnAlbums.isEmpty {
                         iosAlbumShelf(title: "artist_appears_on", albums: appearsOnAlbums, collection: .appearsOn)
                     }
+                    ArtistSimilarArtistsSectionView(artist: artist)
+                    ArtistMetadataSectionView(artist: artist, albums: releaseAlbums + appearsOnAlbums, tint: tint)
                     if !songs.isEmpty {
                         allSongsLink.padding(.horizontal, 20)
                     }
@@ -850,6 +852,8 @@ struct ArtistDetailView: View {
                                 albums: appearsOnAlbums
                             )
                         }
+                        ArtistSimilarArtistsSectionView(artist: artist)
+                        ArtistMetadataSectionView(artist: artist, albums: releaseAlbums + appearsOnAlbums)
                         if !songs.isEmpty { allSongsLink }
                     }
                 }

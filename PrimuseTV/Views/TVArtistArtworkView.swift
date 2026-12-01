@@ -328,10 +328,25 @@ struct TVArtistArtworkView: View {
            let data = await ArtworkFetchService.shared.fetchArtistImage(
             artistName: artist.name, artistID: artist.id, isAppleMusicArtist: true
            ) { return data }
-        let cached = await MetadataAssetStore.shared.cachedArtistImage(forArtistID: artist.id)
-        if SubsonicArtistArtworkRequest.isServerArtist(reference), let cached,
-           SourceArtworkDataValidator.isDefaultArtistPlaceholder(cached) { return nil }
-        return cached
+        if let cached = await MetadataAssetStore.shared.cachedArtistImage(forArtistID: artist.id) {
+            if !SubsonicArtistArtworkRequest.isServerArtist(reference)
+                || !SourceArtworkDataValidator.isDefaultArtistPlaceholder(cached) {
+                return cached
+            }
+        }
+        if let custom = await MetadataAssetStore.shared.cachedArtistImage(
+            forArtistID: ArtistArtworkResolutionPolicy.customScraperCacheID(artistID: artist.id)
+        ) {
+            return custom
+        }
+        if let fanart = await MetadataAssetStore.shared.cachedArtistImage(
+            forArtistID: ArtistArtworkResolutionPolicy.fanartCacheID(artistID: artist.id)
+        ) {
+            return fanart
+        }
+        return await MetadataAssetStore.shared.cachedArtistImage(
+            forArtistID: ArtistArtworkResolutionPolicy.wikimediaCacheID(artistID: artist.id)
+        )
     }
 
     private func sourceImageData(

@@ -1979,7 +1979,7 @@ struct CachedArtworkView: View {
                 maximumAge: SubsonicArtistArtworkRequest.isServerArtist(ref) ? SubsonicArtistArtworkRequest.refreshInterval : nil) != nil {
                 return nil
             }
-            for key in [requestedID, baseID, artistID] {
+            for key in [requestedID, baseID, artistID, ArtistArtworkResolutionPolicy.customScraperCacheID(artistID: artistID), ArtistArtworkResolutionPolicy.fanartCacheID(artistID: artistID), ArtistArtworkResolutionPolicy.wikimediaCacheID(artistID: artistID)] {
                 if let data = store.cachedArtistImage(forArtistID: key),
                    !SubsonicArtistArtworkRequest.isServerArtist(ref) || !SourceArtworkDataValidator.isDefaultArtistPlaceholder(data),
                    let image = decode(data, bucket: bucket) { return image }
@@ -2167,15 +2167,15 @@ struct CachedArtworkView: View {
                             return data
                         }
                     }
-                    // If no older portrait exists, try a single thumbnail request.
-                    // Its known medium/small fallback may be displayed, never promoted.
-                    guard pixels > SubsonicArtworkPolicy.thumbnailPixels, let owned,
-                          !Task.isCancelled,
-                          let data = await sourceManager.artworkData(for: owned.reference,
-                            sourceID: owned.sourceID, maximumBytes: maximumSourceArtworkBytes,
-                            purpose: .thumbnail), !Task.isCancelled else { return nil }
-                    _ = await store.storeArtistImage(data, forArtistID: baseID)
-                    return data
+                    if pixels > SubsonicArtworkPolicy.thumbnailPixels, let owned,
+                       !Task.isCancelled,
+                       let data = await sourceManager.artworkData(for: owned.reference,
+                         sourceID: owned.sourceID, maximumBytes: maximumSourceArtworkBytes,
+                         purpose: .thumbnail), !Task.isCancelled {
+                        _ = await store.storeArtistImage(data, forArtistID: baseID)
+                        return data
+                    }
+                    return await store.cachedArtistImage(forArtistID: ArtistArtworkResolutionPolicy.customScraperCacheID(artistID: artistID)) ?? store.cachedArtistImage(forArtistID: ArtistArtworkResolutionPolicy.fanartCacheID(artistID: artistID)) ?? store.cachedArtistImage(forArtistID: ArtistArtworkResolutionPolicy.wikimediaCacheID(artistID: artistID))
                 }
             )
             guard let result else { return nil }

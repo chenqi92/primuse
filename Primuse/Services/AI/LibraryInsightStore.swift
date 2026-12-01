@@ -425,10 +425,17 @@ extension LibraryInsightStore {
     }
 }
 
-/// 维基百科简介的三段请求:MusicBrainz 对上条目并取它的 Wikidata 链接,Wikidata 给出各语言的
-/// 条目名,维基百科给摘要。请求地址、匹配和解析都在 `WikipediaInsightPolicy`。
+/// 维基百科简介与 MusicBrainz / Wikidata 结构化艺人档案请求客户端。
+/// 请求地址、匹配和解析都在 `WikipediaInsightPolicy`、`ArtistMetadataPolicy` 与 `WikimediaArtistPortraitPolicy`。
 actor WikipediaInsightClient {
     static let shared = WikipediaInsightClient()
+
+    struct ArtistResolution: Sendable {
+        let profile: ArtistMetadataRecord?
+        let summary: LibraryInsightImportedDraft?
+    }
+
+    typealias RequestLoader = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
 
     enum LookupError: Error {
         case badResponse
@@ -436,52 +443,191 @@ actor WikipediaInsightClient {
         case unreachable
     }
 
-    private let session: URLSession
+    private let loader: RequestLoader
+    private let musicBrainzSpacing: TimeInterval
     private var lastMusicBrainzRequest: ContinuousClock.Instant?
 
-    init() {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 12
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.httpAdditionalHeaders = ["User-Agent": WikipediaInsightPolicy.userAgent]
-        session = URLSession(configuration: configuration)
+    init(
+        loader: RequestLoader? = nil,
+        musicBrainzSpacing: TimeInterval = WikipediaInsightPolicy.musicBrainzSpacing
+    ) {
+        self.musicBrainzSpacing = musicBrainzSpacing
+        if let loader {
+            self.loader = loader
+        } else {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.timeoutIntervalForRequest = 12
+            configuration.httpCookieStorage = nil
+            configuration.httpShouldSetCookies = false
+            configuration.httpAdditionalHeaders = ["User-Agent": WikipediaInsightPolicy.userAgent]
+            let session = URLSession(configuration: configuration)
+            self.loader = { request in
+                let (data, response) = try await session.data(for: request)
+                guard let http = response as? HTTPURLResponse else { throw LookupError.badResponse }
+                return (data, http)
+            }
+        }
     }
 
     func draft(for subject: LibraryInsightSubject, languageCode: String) async throws -> LibraryInsightImportedDraft? {
-        typealias Policy = WikipediaInsightPolicy
-        let entity: String
-        let matchedID: String?
-        if subject.kind == .album {
-            entity = "release-group"
-            guard !subject.albumTitle.isEmpty, !subject.artistName.isEmpty,
-                  let url = Policy.releaseGroupSearchURL(title: subject.albumTitle, artist: subject.artistName)
-            else { return nil }
-            let candidates = Policy.releaseGroupCandidates(fromSearch: try await musicBrainz(url))
-            matchedID = Policy.uniqueReleaseGroupID(
-                title: subject.albumTitle, artist: subject.artistName, in: candidates)
-        } else {
-            entity = "artist"
-            guard !subject.artistName.isEmpty,
-                  let url = Policy.artistSearchURL(name: subject.artistName) else { return nil }
-            let candidates = Policy.artistCandidates(fromSearch: try await musicBrainz(url))
-            matchedID = Policy.uniqueArtistID(name: subject.artistName, in: candidates)
+        if subject.kind == .artist {
+            let recordID = subject.recordID(unknownArtistName: String(localized: "unknown_artist"))
+            let knownMBID = await MainActor.run {
+                ArtistMetadataStore.shared.record(forArtistName: subject.artistName)?.musicBrainzID
+            }
+            let resolved = try await resolveArtist(
+                name: subject.artistName,
+                albums: subject.albums,
+                recordID: recordID,
+                languageCode: languageCode,
+                knownMBID: knownMBID,
+                includeSummary: true,
+                includePortrait: true
+            )
+            if let profile = resolved.profile {
+                await MainActor.run { ArtistMetadataStore.shared.save(profile) }
+            }
+            return resolved.summary
         }
-        guard let matchedID, let relationsURL = Policy.relationsURL(entity: entity, id: matchedID),
+
+        typealias Policy = WikipediaInsightPolicy
+        guard !subject.albumTitle.isEmpty, !subject.artistName.isEmpty,
+              let url = Policy.releaseGroupSearchURL(title: subject.albumTitle, artist: subject.artistName)
+        else { return nil }
+        let candidates = Policy.releaseGroupCandidates(fromSearch: try await musicBrainz(url))
+        let matchedID = Policy.uniqueReleaseGroupID(
+            title: subject.albumTitle, artist: subject.artistName, in: candidates)
+        guard let matchedID, let relationsURL = Policy.relationsURL(entity: "release-group", id: matchedID),
               let wikidataID = Policy.wikidataID(fromRelations: try await musicBrainz(relationsURL)),
               let sitelinksURL = Policy.sitelinksURL(wikidataID: wikidataID),
               let article = Policy.article(
                 fromSitelinks: try await get(sitelinksURL),
                 wikidataID: wikidataID, languageCode: languageCode),
               let summaryURL = Policy.summaryURL(for: article) else { return nil }
-        var request = URLRequest(url: summaryURL)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let variant = article.variant { request.setValue(variant, forHTTPHeaderField: "Accept-Language") }
-        guard let summary = Policy.summary(fromResponse: try await data(for: request, missingIsEmpty: true)) else {
+        guard let summary = try await fetchWikipediaSummary(article: article, summaryURL: summaryURL) else {
             return nil
         }
         return LibraryInsightImportedDraft(
             summary: summary.text, tags: [], sourceLabel: Policy.sourceLabel, sourceURL: summary.pageURL)
+    }
+
+    /// 一次解析艺人的 MusicBrainz 档案、Wikidata 链接、维基百科摘要与 Wikimedia Commons 肖像。
+    /// 同名艺人优先按曲库里的专辑交叉消歧；仍分不清时不猜。
+    func resolveArtist(
+        name: String,
+        albums: [LibraryInsightSubject.AlbumReference],
+        recordID: String,
+        languageCode: String,
+        knownMBID: String? = nil,
+        includeSummary: Bool,
+        includePortrait: Bool
+    ) async throws -> ArtistResolution {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { return ArtistResolution(profile: nil, summary: nil) }
+
+        let mbid: String?
+        if let knownMBID, ArtistMetadataPolicy.isValidMBID(knownMBID) {
+            mbid = knownMBID
+        } else {
+            mbid = try await resolveArtistMBID(name: trimmedName, albums: albums)
+        }
+        guard let mbid, let detailURL = ArtistMetadataPolicy.artistDetailURL(mbid: mbid) else {
+            return ArtistResolution(profile: nil, summary: nil)
+        }
+        let detailData = try await musicBrainz(detailURL)
+        guard var profile = ArtistMetadataPolicy.parseArtistProfile(
+            fromDetail: detailData,
+            recordID: recordID,
+            fallbackName: trimmedName
+        ) else {
+            return ArtistResolution(profile: nil, summary: nil)
+        }
+
+        var draft: LibraryInsightImportedDraft?
+        if (includeSummary || includePortrait),
+           let wikidataID = profile.wikidataID,
+           let entityURL = WikimediaArtistPortraitPolicy.entitySitelinksAndClaimsURL(wikidataID: wikidataID) {
+            let wikidataData = try await get(entityURL)
+            if includeSummary,
+               let article = WikipediaInsightPolicy.article(
+                fromSitelinks: wikidataData, wikidataID: wikidataID, languageCode: languageCode
+               ),
+               let summaryURL = WikipediaInsightPolicy.summaryURL(for: article),
+               let summary = try await fetchWikipediaSummary(article: article, summaryURL: summaryURL) {
+                draft = LibraryInsightImportedDraft(
+                    summary: summary.text,
+                    tags: [],
+                    sourceLabel: WikipediaInsightPolicy.sourceLabel,
+                    sourceURL: summary.pageURL
+                )
+                if !profile.links.contains(where: { $0.kind == .wikipedia }) {
+                    profile.links.insert(ArtistExternalLink(kind: .wikipedia, url: summary.pageURL), at: 0)
+                }
+            }
+            if includePortrait,
+               let fileName = WikimediaArtistPortraitPolicy.imageFileName(
+                fromWikidataEntity: wikidataData, wikidataID: wikidataID
+               ),
+               let infoURL = WikimediaArtistPortraitPolicy.imageInfoURL(fileName: fileName) {
+                if let infoData = try? await get(infoURL) {
+                    profile.portrait = WikimediaArtistPortraitPolicy.portraitAttribution(
+                        fromImageInfo: infoData,
+                        wikidataID: wikidataID,
+                        fileName: fileName
+                    )
+                }
+            }
+        }
+        return ArtistResolution(profile: profile, summary: draft)
+    }
+
+    private func resolveArtistMBID(
+        name: String,
+        albums: [LibraryInsightSubject.AlbumReference]
+    ) async throws -> String? {
+        guard let searchURL = WikipediaInsightPolicy.artistSearchURL(name: name) else { return nil }
+        let searchData = try await musicBrainz(searchURL)
+        let candidates = ArtistMetadataPolicy.artistCandidates(fromSearch: searchData)
+        let matches = ArtistMetadataPolicy.matchingArtistIDs(name: name, in: candidates)
+        if matches.count == 1 { return matches[0] }
+        guard matches.count > 1 else { return nil }
+
+        let albumTitles = ArtistMetadataPolicy.representativeAlbumTitles(from: albums)
+        guard !albumTitles.isEmpty else { return nil }
+        let allowed = Set(matches)
+        var confirmedByAlbum: [Set<String>] = []
+        var bestCount = 0
+        for albumTitle in albumTitles {
+            try Task.checkCancellation()
+            guard let releaseGroupURL = WikipediaInsightPolicy.releaseGroupSearchURL(
+                title: albumTitle, artist: name
+            ) else { continue }
+            let data = try await musicBrainz(releaseGroupURL)
+            let confirmed = ArtistMetadataPolicy.releaseGroupArtistIDs(
+                fromSearch: data,
+                matchingAlbumTitle: albumTitle,
+                artistName: name
+            ).intersection(allowed)
+            confirmedByAlbum.append(confirmed)
+            if confirmed.count == 1 {
+                bestCount += 1
+                if bestCount >= 2 { break }
+            }
+        }
+        return ArtistMetadataPolicy.disambiguatedArtistID(
+            candidateIDs: matches,
+            confirmedIDsByAlbum: confirmedByAlbum
+        )
+    }
+
+    private func fetchWikipediaSummary(
+        article: WikipediaInsightPolicy.Article,
+        summaryURL: URL
+    ) async throws -> WikipediaInsightPolicy.Summary? {
+        var request = URLRequest(url: summaryURL)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let variant = article.variant { request.setValue(variant, forHTTPHeaderField: "Accept-Language") }
+        return WikipediaInsightPolicy.summary(fromResponse: try await data(for: request, missingIsEmpty: true))
     }
 
     private static let unreachableCodes: Set<URLError.Code> = [
@@ -491,13 +637,15 @@ actor WikipediaInsightClient {
 
     private static func isWikimediaHost(_ url: URL?) -> Bool {
         guard let host = url?.host?.lowercased() else { return false }
-        return host.hasSuffix(".wikipedia.org") || host.hasSuffix(".wikidata.org")
+        return host.hasSuffix(".wikipedia.org")
+            || host.hasSuffix(".wikidata.org")
+            || host.hasSuffix(".wikimedia.org")
     }
 
     /// MusicBrainz 的请求排着队走,前后隔开规定的间隔。
     private func musicBrainz(_ url: URL) async throws -> Data {
-        if let last = lastMusicBrainzRequest {
-            let wait = last + .seconds(WikipediaInsightPolicy.musicBrainzSpacing) - ContinuousClock.now
+        if musicBrainzSpacing > 0, let last = lastMusicBrainzRequest {
+            let wait = last + .seconds(musicBrainzSpacing) - ContinuousClock.now
             if wait > .zero { try await Task.sleep(for: wait) }
         }
         lastMusicBrainzRequest = .now
@@ -512,13 +660,12 @@ actor WikipediaInsightClient {
 
     private func data(for request: URLRequest, missingIsEmpty: Bool) async throws -> Data {
         let data: Data
-        let response: URLResponse
+        let http: HTTPURLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            (data, http) = try await loader(request)
         } catch let error as URLError where Self.isWikimediaHost(request.url) && Self.unreachableCodes.contains(error.code) {
             throw LookupError.unreachable
         }
-        guard let http = response as? HTTPURLResponse else { throw LookupError.badResponse }
         if missingIsEmpty, http.statusCode == 404 { return Data() }
         guard (200...299).contains(http.statusCode) else { throw LookupError.badResponse }
         return data

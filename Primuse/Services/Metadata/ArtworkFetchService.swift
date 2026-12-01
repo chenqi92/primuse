@@ -305,6 +305,279 @@ actor ArtworkFetchService {
         return result
     }
 
+    /// Wikimedia Commons 上经许可核验的歌手肖像，供本地 / NAS / 非 Apple Music 曲库按需落盘缓存。
+    func fetchWikimediaArtistPortrait(
+        attribution: ArtistPortraitAttribution,
+        artistID: String,
+        forceRefresh: Bool = false
+    ) async -> Data? {
+        guard WikimediaArtistPortraitPolicy.isWikimediaUploadURL(attribution.imageURL),
+              !Task.isCancelled else { return nil }
+        let cacheID = ArtistArtworkResolutionPolicy.wikimediaCacheID(artistID: artistID)
+        if !forceRefresh, let cached = await assetStore.cachedArtistImage(forArtistID: cacheID),
+           ArtworkImageCompatibility.isCompleteImage(cached) {
+            return cached
+        }
+        if let existing = inFlightArtist[cacheID] { return await existing.value }
+        if !forceRefresh, let retryAfter = artistRetryAfter[cacheID], retryAfter > .now { return nil }
+        let imageURL = attribution.imageURL
+        let task = Task<Data?, Never> {
+            guard let data = await Self.downloadWikimediaPortrait(from: imageURL),
+                  ArtworkImageCompatibility.isCompleteImage(data) else { return nil }
+            return data
+        }
+        inFlightArtist[cacheID] = task
+        let result = await task.value
+        inFlightArtist[cacheID] = nil
+        if let result {
+            _ = await assetStore.storeArtistImage(result, forArtistID: cacheID)
+            artistRetryAfter[cacheID] = nil
+            #if os(iOS) || os(macOS)
+            await MainActor.run { CachedArtworkView.invalidateCache(for: artistID) }
+            #elseif os(tvOS)
+            await MainActor.run {
+                NotificationCenter.default.post(
+                    name: .primuseArtworkDidCache,
+                    object: nil,
+                    userInfo: ["artistID": artistID, "tokens": [artistID]]
+                )
+            }
+            #endif
+        } else {
+            artistRetryAfter = artistRetryAfter.filter { $0.value > .now }
+            artistRetryAfter[cacheID] = .now + .seconds(300)
+        }
+        return result
+    }
+
+    private nonisolated static func downloadWikimediaPortrait(from url: URL) async -> Data? {
+        guard WikimediaArtistPortraitPolicy.isWikimediaUploadURL(url) else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        request.setValue("image/*", forHTTPHeaderField: "Accept")
+        request.setValue(WikipediaInsightPolicy.userAgent, forHTTPHeaderField: "User-Agent")
+        do {
+            let (data, response) = try await TrustedHTTPTransport.data(
+                for: request,
+                session: artistPhotoSession,
+                maxBytes: WikimediaArtistPortraitPolicy.maximumImageBytes
+            )
+            guard let http = response as? HTTPURLResponse,
+                  (200...299).contains(http.statusCode),
+                  let finalURL = http.url,
+                  WikimediaArtistPortraitPolicy.isWikimediaUploadURL(finalURL),
+                  ArtworkImageCompatibility.isCompleteImage(data) else { return nil }
+            return compressJPEG(data)
+        } catch {
+            if !Self.isCancellation(error) {
+                plog("⚠️ ArtworkFetch: Wikimedia artist portrait download failed: \(error.localizedDescription)")
+            }
+            return nil
+        }
+    }
+
+    /// Fanart.tv 高清艺人肖像（仅在用户自行配置 API Key 时调用），独立命名空间落盘缓存。
+    func fetchFanartArtistPortrait(
+        artwork: FanartTvArtistArtwork,
+        artistID: String,
+        forceRefresh: Bool = false
+    ) async -> Data? {
+        guard let imageURL = artwork.thumbURL,
+              FanartTvPolicy.isAssetURL(imageURL),
+              !Task.isCancelled else { return nil }
+        let cacheID = ArtistArtworkResolutionPolicy.fanartCacheID(artistID: artistID)
+        if !forceRefresh, let cached = await assetStore.cachedArtistImage(forArtistID: cacheID),
+           ArtworkImageCompatibility.isCompleteImage(cached) {
+            return cached
+        }
+        if let existing = inFlightArtist[cacheID] { return await existing.value }
+        if !forceRefresh, let retryAfter = artistRetryAfter[cacheID], retryAfter > .now { return nil }
+        let task = Task<Data?, Never> {
+            guard let data = await Self.downloadFanartImage(from: imageURL, preserveAlpha: false),
+                  ArtworkImageCompatibility.isCompleteImage(data) else { return nil }
+            return data
+        }
+        inFlightArtist[cacheID] = task
+        let result = await task.value
+        inFlightArtist[cacheID] = nil
+        if let result {
+            _ = await assetStore.storeArtistImage(result, forArtistID: cacheID)
+            artistRetryAfter[cacheID] = nil
+            #if os(iOS) || os(macOS)
+            await MainActor.run { CachedArtworkView.invalidateCache(for: artistID) }
+            #elseif os(tvOS)
+            await MainActor.run {
+                NotificationCenter.default.post(
+                    name: .primuseArtworkDidCache,
+                    object: nil,
+                    userInfo: ["artistID": artistID, "tokens": [artistID]]
+                )
+            }
+            #endif
+        } else {
+            artistRetryAfter = artistRetryAfter.filter { $0.value > .now }
+            artistRetryAfter[cacheID] = .now + .seconds(300)
+        }
+        return result
+    }
+
+    /// Fanart.tv 透明 PNG 艺人文字 Logo（保留 Alpha 通道，不做 JPEG 压缩）。
+    func fetchFanartArtistLogo(
+        artwork: FanartTvArtistArtwork,
+        artistID: String,
+        forceRefresh: Bool = false
+    ) async -> Data? {
+        guard let imageURL = artwork.logoURL,
+              FanartTvPolicy.isAssetURL(imageURL),
+              !Task.isCancelled else { return nil }
+        let cacheID = ArtistArtworkResolutionPolicy.fanartLogoCacheID(artistID: artistID)
+        if !forceRefresh, let cached = await assetStore.cachedArtistImage(forArtistID: cacheID),
+           ArtworkImageCompatibility.isCompleteImage(cached) {
+            return cached
+        }
+        if let existing = inFlightArtist[cacheID] { return await existing.value }
+        if !forceRefresh, let retryAfter = artistRetryAfter[cacheID], retryAfter > .now { return nil }
+        let task = Task<Data?, Never> {
+            guard let data = await Self.downloadFanartImage(from: imageURL, preserveAlpha: true),
+                  ArtworkImageCompatibility.isCompleteImage(data) else { return nil }
+            return data
+        }
+        inFlightArtist[cacheID] = task
+        let result = await task.value
+        inFlightArtist[cacheID] = nil
+        if let result {
+            _ = await assetStore.storeArtistImage(result, forArtistID: cacheID)
+            artistRetryAfter[cacheID] = nil
+            await MainActor.run {
+                NotificationCenter.default.post(
+                    name: .primuseArtistWordmarkDidCache,
+                    object: nil,
+                    userInfo: ["artistID": artistID]
+                )
+            }
+        } else {
+            artistRetryAfter = artistRetryAfter.filter { $0.value > .now }
+            artistRetryAfter[cacheID] = .now + .seconds(300)
+        }
+        return result
+    }
+
+    private nonisolated static func downloadFanartImage(from url: URL, preserveAlpha: Bool) async -> Data? {
+        guard FanartTvPolicy.isAssetURL(url) else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        request.setValue("image/*", forHTTPHeaderField: "Accept")
+        request.setValue(WikipediaInsightPolicy.userAgent, forHTTPHeaderField: "User-Agent")
+        do {
+            let (data, response) = try await TrustedHTTPTransport.data(
+                for: request,
+                session: artistPhotoSession,
+                maxBytes: FanartTvPolicy.maximumImageBytes
+            )
+            guard let http = response as? HTTPURLResponse,
+                  (200...299).contains(http.statusCode),
+                  let finalURL = http.url,
+                  FanartTvPolicy.isAssetURL(finalURL),
+                  ArtworkImageCompatibility.isCompleteImage(data) else { return nil }
+            return preserveAlpha ? data : compressJPEG(data)
+        } catch {
+            if !Self.isCancellation(error) {
+                plog("⚠️ ArtworkFetch: Fanart.tv image download failed: \(error.localizedDescription)")
+            }
+            return nil
+        }
+    }
+
+    /// 用户导入的自定义艺人刮削源（`"artist"` 能力）返回的艺人肖像，独立命名空间落盘缓存。
+    func fetchCustomScraperArtistPortrait(
+        url: URL,
+        sourceConfig: ScraperSourceConfig,
+        artistID: String,
+        forceRefresh: Bool = false
+    ) async -> Data? {
+        guard !Task.isCancelled else { return nil }
+        let cacheID = ArtistArtworkResolutionPolicy.customScraperCacheID(artistID: artistID)
+        if !forceRefresh, let cached = await assetStore.cachedArtistImage(forArtistID: cacheID),
+           ArtworkImageCompatibility.isCompleteImage(cached) {
+            return cached
+        }
+        if let existing = inFlightArtist[cacheID] { return await existing.value }
+        if !forceRefresh, let retryAfter = artistRetryAfter[cacheID], retryAfter > .now { return nil }
+        let task = Task<Data?, Never> {
+            guard let raw = try? await ConfigurableScraper.downloadResource(
+                from: url.absoluteString,
+                sourceConfig: sourceConfig,
+                timeout: 15
+            ), ArtworkImageCompatibility.isCompleteImage(raw) else { return nil }
+            return Self.compressJPEG(raw)
+        }
+        inFlightArtist[cacheID] = task
+        let result = await task.value
+        inFlightArtist[cacheID] = nil
+        if let result {
+            _ = await assetStore.storeArtistImage(result, forArtistID: cacheID)
+            artistRetryAfter[cacheID] = nil
+            #if os(iOS) || os(macOS)
+            await MainActor.run { CachedArtworkView.invalidateCache(for: artistID) }
+            #elseif os(tvOS)
+            await MainActor.run {
+                NotificationCenter.default.post(
+                    name: .primuseArtworkDidCache,
+                    object: nil,
+                    userInfo: ["artistID": artistID, "tokens": [artistID]]
+                )
+            }
+            #endif
+        } else {
+            artistRetryAfter = artistRetryAfter.filter { $0.value > .now }
+            artistRetryAfter[cacheID] = .now + .seconds(300)
+        }
+        return result
+    }
+
+    /// 用户导入的自定义艺人刮削源返回的透明 PNG 文字 Logo（保留 Alpha 通道，不做 JPEG 压缩）。
+    func fetchCustomScraperArtistLogo(
+        url: URL,
+        sourceConfig: ScraperSourceConfig,
+        artistID: String,
+        forceRefresh: Bool = false
+    ) async -> Data? {
+        guard !Task.isCancelled else { return nil }
+        let cacheID = ArtistArtworkResolutionPolicy.customScraperLogoCacheID(artistID: artistID)
+        if !forceRefresh, let cached = await assetStore.cachedArtistImage(forArtistID: cacheID),
+           ArtworkImageCompatibility.isCompleteImage(cached) {
+            return cached
+        }
+        if let existing = inFlightArtist[cacheID] { return await existing.value }
+        if !forceRefresh, let retryAfter = artistRetryAfter[cacheID], retryAfter > .now { return nil }
+        let task = Task<Data?, Never> {
+            guard let raw = try? await ConfigurableScraper.downloadResource(
+                from: url.absoluteString,
+                sourceConfig: sourceConfig,
+                timeout: 15
+            ), ArtworkImageCompatibility.isCompleteImage(raw) else { return nil }
+            return raw
+        }
+        inFlightArtist[cacheID] = task
+        let result = await task.value
+        inFlightArtist[cacheID] = nil
+        if let result {
+            _ = await assetStore.storeArtistImage(result, forArtistID: cacheID)
+            artistRetryAfter[cacheID] = nil
+            await MainActor.run {
+                NotificationCenter.default.post(
+                    name: .primuseArtistWordmarkDidCache,
+                    object: nil,
+                    userInfo: ["artistID": artistID]
+                )
+            }
+        } else {
+            artistRetryAfter = artistRetryAfter.filter { $0.value > .now }
+            artistRetryAfter[cacheID] = .now + .seconds(300)
+        }
+        return result
+    }
+
     private func rememberArtistPhoto(_ data: Data, for cacheID: String) {
         artistPhotos[cacheID] = data
         artistPhotoOrder.removeAll { $0 == cacheID }

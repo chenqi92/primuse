@@ -38,7 +38,7 @@ struct LibraryInsightActions {
 
     /// 维基百科的文字要带着来源,不写回音乐源。
     func fetchWikipedia() {
-        Task { await store.fetchWikipedia(subject, library: library) }
+        Task { await store.fetchWikipedia(details(), library: library) }
     }
 
     func fetchAppleMusic() {
@@ -993,7 +993,7 @@ struct LibraryInsightEditorSheet: View {
         isFilling = true
         Task {
             defer { isFilling = false }
-            guard let draft = await store.wikipediaDraft(for: subject) else {
+            guard let draft = await store.wikipediaDraft(for: details()) else {
                 aiMessage = store.importFailure(for: subject)
                 store.clearFailure(for: subject)
                 return

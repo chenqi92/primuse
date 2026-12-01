@@ -46,6 +46,7 @@ final class LibraryInsightBatchFill {
     @ObservationIgnored private var context: Context?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var pending: ArraySlice<LibraryInsightBatchItem> = []
+    @ObservationIgnored private var mode: LibraryInsightBatchMode = .aiOnly
     @ObservationIgnored private var skipsBuiltIn = false
     @ObservationIgnored private var spacing: TimeInterval = 0
     @ObservationIgnored private var nextStartAt = Date.distantPast
@@ -70,6 +71,7 @@ extension LibraryInsightBatchFill {
     }
 
     struct Progress: Equatable {
+        var mode: LibraryInsightBatchMode = .aiOnly
         var kind: LibraryInsightKind
         var total: Int
         var done = 0
@@ -103,6 +105,7 @@ extension LibraryInsightBatchFill {
     func start(
         _ items: [LibraryInsightBatchItem],
         kind: LibraryInsightKind,
+        mode: LibraryInsightBatchMode = .aiOnly,
         skipsBuiltIn: Bool,
         library: MusicLibrary,
         intelligence: MusicIntelligenceService,
@@ -117,24 +120,31 @@ extension LibraryInsightBatchFill {
             sourcesStore: sourcesStore
         )
         pending = items[...]
+        self.mode = mode
         self.skipsBuiltIn = skipsBuiltIn
-        let usesBuiltIn = !skipsBuiltIn && intelligence.libraryInsightAsksBuiltIn
-        spacing = LibraryInsightBatchPolicy.minimumSpacing(usesBuiltIn: usesBuiltIn)
+        let usesBuiltIn = mode.usesAI && !skipsBuiltIn && intelligence.libraryInsightAsksBuiltIn
+        spacing = mode.usesAI ? LibraryInsightBatchPolicy.minimumSpacing(usesBuiltIn: usesBuiltIn) : 0
         nextStartAt = .distantPast
         resumeAt = .distantPast
         consecutiveFailures = 0
         savedAny = false
+        let initialProvider: String? = if !mode.usesAI {
+            String(localized: "library_insight_batch_public_sources_name")
+        } else if usesBuiltIn {
+            String(localized: "ai_primuse_relay_name")
+        } else {
+            intelligence.libraryInsightOwnServiceName
+        }
         progress = Progress(
+            mode: mode,
             kind: kind,
             total: items.count,
-            providerName: usesBuiltIn
-                ? String(localized: "ai_primuse_relay_name")
-                : intelligence.libraryInsightOwnServiceName
+            providerName: initialProvider
         )
         runID += 1
         let run = runID
-        let workers = LibraryInsightBatchPolicy.concurrency(usesBuiltIn: usesBuiltIn)
-        plog("✨ Library insight batch start kind=\(kind.rawValue) items=\(items.count) builtIn=\(usesBuiltIn) workers=\(workers)")
+        let workers = mode.usesPublicSources ? 1 : LibraryInsightBatchPolicy.concurrency(usesBuiltIn: usesBuiltIn)
+        plog("✨ Library insight batch start kind=\(kind.rawValue) mode=\(mode.rawValue) items=\(items.count) builtIn=\(usesBuiltIn) workers=\(workers)")
         task = Task { [weak self] in
             await withTaskGroup(of: Void.self) { group in
                 for _ in 0..<workers {
@@ -213,6 +223,17 @@ extension LibraryInsightBatchFill {
         }
 
         let details = details(for: item, songs: songs, library: library)
+        if mode.usesPublicSources {
+            if await fillFromPublicSources(item: item, details: details, songs: songs, context: context) {
+                return
+            }
+            guard !Task.isCancelled, isRunning else { return }
+            if !mode.usesAI {
+                progress?.unknown += 1
+                progress?.done += 1
+                return
+            }
+        }
         let languageCode = LibraryInsightStore.languageCode
         guard let request = LibraryInsightAIExchange.request(for: details, languageCode: languageCode) else {
             progress?.failed += 1
@@ -236,6 +257,66 @@ extension LibraryInsightBatchFill {
             sourcesStore: context.sourcesStore
         )
         store.setWritebackNote(written: report.written, failed: report.failed, for: item.subject)
+    }
+
+    private func fillFromPublicSources(
+        item: LibraryInsightBatchItem,
+        details: LibraryInsightSubject,
+        songs: [Song],
+        context: Context
+    ) async -> Bool {
+        let store = LibraryInsightStore.shared
+        let library = context.library
+        let id = store.recordID(for: item.subject)
+
+        let publicLabel = String(localized: "library_insight_batch_public_sources_name")
+        if progress?.providerName != publicLabel { progress?.providerName = publicLabel }
+
+        if await store.fetchWikipedia(details, library: library) {
+            store.clearFailure(for: details)
+            savedAny = true
+            progress?.imported += 1
+            progress?.done += 1
+            if let artistID = item.artistID {
+                let canFetchPortrait = !library.artistHasAppleMusicSongs(artistID)
+                let preferredReady = await ArtistMetadataStore.shared.enrichConfiguredArtworkSources(
+                    artistID: artistID,
+                    artistName: details.artistName,
+                    albums: details.albums,
+                    fetchPortrait: canFetchPortrait
+                )
+                if canFetchPortrait, !preferredReady,
+                   let portrait = ArtistMetadataStore.shared.record(forArtistName: details.artistName)?.portrait {
+                    _ = await ArtworkFetchService.shared.fetchWikimediaArtistPortrait(
+                        attribution: portrait, artistID: artistID
+                    )
+                }
+            }
+            return true
+        }
+        store.clearFailure(for: details)
+        guard !Task.isCancelled, isRunning else { return false }
+
+        if await store.fetchLastFm(details, library: library) {
+            store.clearFailure(for: details)
+            savedAny = true
+            progress?.imported += 1
+            progress?.done += 1
+            if let saved = library.storedLibraryInsightRecord(id: id), saved.hasContent {
+                let report = await LibraryInsightWriteback.write(
+                    saved,
+                    subject: details,
+                    songs: songs,
+                    library: library,
+                    sourceManager: context.sourceManager,
+                    sourcesStore: context.sourcesStore
+                )
+                store.setWritebackNote(written: report.written, failed: report.failed, for: item.subject)
+            }
+            return true
+        }
+        store.clearFailure(for: details)
+        return false
     }
 
     /// 问到答上来、跳过或整批停下为止。存下了就返回那份记录。

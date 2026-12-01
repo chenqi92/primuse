@@ -1468,11 +1468,8 @@ struct TVArtistDetailView: View {
                     ScrollView(.vertical, showsIndicators: false) {
                         LazyVStack(alignment: .leading, spacing: 10) {
                             TVLibraryInsightBlock(subject: insightIdentity, details: insightDetails)
-                            if let albumShelves {
-                                ForEach(albumShelves.shelves) { shelf in
-                                    albumShelf(shelf)
-                                }
-                            }
+                            TVArtistMetadataSectionView(artist: artist, albumTitles: albumShelves?.shelves.flatMap(\.albums).map(\.title) ?? [], openPlayer: openPlayer)
+                            if let albumShelves { ForEach(albumShelves.shelves) { albumShelf($0) } }
                             TVEyebrow(text: PMString("ext.tv.search.songs"))
                                 .padding(.bottom, 6)
                             if artistSongIDs.isEmpty {

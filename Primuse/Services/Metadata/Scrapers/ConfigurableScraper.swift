@@ -442,7 +442,7 @@ actor ConfigurableScraper: MusicScraper {
         config.secrets?[name] ?? ScraperNativeResolvers.protocolParameter(name, format: endpoint.rule?.format)
     }
 
-    private func executeRequest(endpoint: EndpointConfig, vars: [String: String]) async throws -> Data {
+    func executeRequest(endpoint: EndpointConfig, vars: [String: String]) async throws -> Data {
         do { try endpoint.validateRules() }
         catch { throw ScraperError.parseError(error.localizedDescription) }
         let data = try await executeRawRequest(endpoint: endpoint, vars: vars)
@@ -478,7 +478,7 @@ actor ConfigurableScraper: MusicScraper {
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
         request.httpMethod = method
-        request.allHTTPHeaderFields = endpoint.headers
+        request.allHTTPHeaderFields = endpoint.headers?.mapValues { Self.applyTemplate($0, vars: vars).replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "") }
         var params = endpoint.params?.mapValues { Self.applyTemplate($0, vars: vars) } ?? [:]
         var body = endpoint.bodyTemplate.map { Self.applyJSONTemplate($0, vars: vars) }
         if let sign = endpoint.sign {
@@ -619,7 +619,7 @@ actor ConfigurableScraper: MusicScraper {
         return result
     }
 
-    private func parse(endpoint: EndpointConfig, data: Data, externalId: String? = nil) throws -> Any? {
+    func parse(endpoint: EndpointConfig, data: Data, externalId: String? = nil) throws -> Any? {
         do {
             try endpoint.validateRules()
             return try (endpoint.rule ?? .init()).parse(data, externalID: externalId) { id in

@@ -19,6 +19,7 @@ struct ArtistHeroArtworkView: View {
     @State private var prepared: PreparedField?
     @State private var unprocessedArtistID: String?
     @State private var captionWeight = 1.0
+    @State private var wordmarkReloadToken: UInt = 0
 
     private struct LoadedSource {
         let artistID: String
@@ -58,6 +59,12 @@ struct ArtistHeroArtworkView: View {
                        width: geometry.width, height: geometry.photoHeight,
                        allowsMetadataNetwork: allowsMetadataNetwork,
                        networkGeneration: metadataNetworkGeneration)
+    }
+
+    private var wordmarkTaskID: String {
+        let settings = FanartTvSettingsStore.shared
+        let customSources = ScraperSettings.load().enabledArtistSources.map(\.id).joined(separator: ",")
+        return "\(artist.id)#\(settings.revision)#\(customSources)#\(wordmarkReloadToken)"
     }
 
     var body: some View {
@@ -138,7 +145,6 @@ struct ArtistHeroArtworkView: View {
                 captionWeight = 1
                 onImageChange(nil)
                 onAppearanceChange(nil, [])
-                onNameArtworkChange(nil)
                 return
             }
             guard let cgImage = image.cgImage else {
@@ -177,7 +183,6 @@ struct ArtistHeroArtworkView: View {
                 unprocessedArtistID = nil
                 onImageChange(image)
                 applyBackground(cachedBackground ?? result.sourceBackground ?? result.edgeColor)
-                onNameArtworkChange(nil)
             }
             // The portrait does not wait for the optional MusicKit metadata.
             // A matching, verified Apple color may refine the page background;
@@ -199,6 +204,47 @@ struct ArtistHeroArtworkView: View {
             withAnimation(.easeInOut(duration: 0.25)) {
                 if let official { applyBackground(official) }
             }
+        }
+        .task(id: wordmarkTaskID) {
+            let hasCustomArtistSource = !ScraperSettings.load().enabledArtistSources.isEmpty
+            let fanart = FanartTvSettingsStore.shared
+            let allowsFanartLogo = fanart.isActive && fanart.showsWordmarkLogo
+            guard hasCustomArtistSource || allowsFanartLogo else {
+                onNameArtworkChange(nil)
+                return
+            }
+            let artistID = artist.id
+            let decoded: UIImage? = await Task.detached(priority: .utility) {
+                let store = MetadataAssetStore.shared
+                if hasCustomArtistSource,
+                   let data = store.cachedArtistImage(
+                    forArtistID: ArtistArtworkResolutionPolicy.customScraperLogoCacheID(artistID: artistID)
+                   ),
+                   let image = UIImage(data: data) {
+                    return image
+                }
+                if allowsFanartLogo,
+                   let data = store.cachedArtistImage(
+                    forArtistID: ArtistArtworkResolutionPolicy.fanartLogoCacheID(artistID: artistID)
+                   ),
+                   let image = UIImage(data: data) {
+                    return image
+                }
+                return nil
+            }.value
+            guard !Task.isCancelled else { return }
+            onNameArtworkChange(decoded)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .primuseArtistWordmarkDidCache)) { note in
+            if (note.userInfo?["artistID"] as? String) == artist.id {
+                wordmarkReloadToken &+= 1
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .primuseScraperSettingsDidChange)) { _ in
+            wordmarkReloadToken &+= 1
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .primuseScraperConfigDidChange)) { _ in
+            wordmarkReloadToken &+= 1
         }
     }
 
@@ -226,7 +272,6 @@ struct ArtistHeroArtworkView: View {
         guard let color else {
             captionWeight = 1
             onAppearanceChange(nil, [])
-            onNameArtworkChange(nil)
             return
         }
         if let caption = prepared?.captionColor {

@@ -1212,6 +1212,11 @@ struct LibraryArtworkEditorSheet: View {
                     if owner.kind == .artist, appleMusicAuthorized, library.artistHasAppleMusicSongs(owner.id) {
                         appleMusicArtworkButton
                     }
+                    if owner.kind == .artist {
+                        WikimediaArtistArtworkButton(
+                            owner: owner, songs: songs, isProcessing: $isProcessing, errorMessage: $errorMessage
+                        ) { dismiss() }
+                    }
                     uploadControl
                 } footer: {
                     Text("artwork_storage_hint")
@@ -1388,6 +1393,11 @@ struct LibraryArtworkEditorSheet: View {
 
                         if owner.kind == .artist, appleMusicAuthorized, library.artistHasAppleMusicSongs(owner.id) {
                             appleMusicArtworkButton
+                        }
+                        if owner.kind == .artist {
+                            WikimediaArtistArtworkButton(
+                                owner: owner, songs: songs, isProcessing: $isProcessing, errorMessage: $errorMessage
+                            ) { dismiss() }
                         }
 
                         Button {

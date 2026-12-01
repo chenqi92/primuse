@@ -12,6 +12,7 @@ struct TVScraperSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showImport = false
     @State private var showsRules = false
+    @State private var showsFanartSettings = false
 
     private var settings: ScraperSettingsStore { store.scraperSettings }
 
@@ -38,12 +39,16 @@ struct TVScraperSettingsView: View {
         }
         .foregroundStyle(TVColor.text)
         // 扫码直传可能刚写过同一个键:打开时从 UserDefaults 重读一遍再显示。
-        .onAppear { settings.reloadFromDefaults() }
+        .onAppear {
+            settings.reloadFromDefaults()
+            FanartTvSettingsStore.shared.reload()
+        }
         .onExitCommand { dismiss() }
         .tvFullScreenCover(isPresented: $showImport) {
             TVScraperImportView().environment(store)
         }
         .tvFullScreenCover(isPresented: $showsRules) { ScrapeRulesEditor(settings: settings) }
+        .tvFullScreenCover(isPresented: $showsFanartSettings) { TVFanartTvSettingsView() }
         .onAppear {
             #if DEBUG
             // 截图:TV_SCREEN=settings 配 TV_SCRAPER_IMPORT=1 直接打开导入页。
@@ -106,6 +111,13 @@ struct TVScraperSettingsView: View {
                               isOn: Binding(get: { endpoint.isEnabled && artwork.isMotionArtworkServiceOn },
                                             set: { artwork.setStandaloneEndpoint(endpoint.id, enabled: $0) }))
             }
+            TVAIDivider()
+            TVAIActionRow(
+                icon: "sparkles.rectangle.stack",
+                title: String(localized: "fanart_tv_title"),
+                subtitle: String(localized: "fanart_tv_summary"),
+                value: fanartStatusLabel
+            ) { showsFanartSettings = true }
             TVAIDivider()
             TVAIActionRow(
                 icon: "plus.circle",
@@ -209,6 +221,7 @@ struct TVScraperSettingsView: View {
         if source.type.supportsCover { capabilities.append(String(localized: "cover")) }
         if source.type.supportsLyrics { capabilities.append(String(localized: "lyrics_word")) }
         if source.type.supportsDynamicCover { capabilities.append(String(localized: "motion_cover_title")) }
+        if source.type.supportsArtist { capabilities.append(String(localized: "scraper_capability_artist")) }
         return capabilities.joined(separator: " · ")
     }
 
@@ -243,6 +256,13 @@ struct TVScraperSettingsView: View {
     /// 设置页入口行右侧的一句概况。
     static func summary(enabledCount: Int) -> String {
         String(format: String(localized: "tv_scrape_enabled_count_format"), enabledCount)
+    }
+
+    private var fanartStatusLabel: String {
+        let fanart = FanartTvSettingsStore.shared
+        if fanart.isActive { return String(localized: "fanart_tv_status_ready") }
+        if fanart.isConfigured { return String(localized: "fanart_tv_status_disabled") }
+        return String(localized: "fanart_tv_status_not_set")
     }
 }
 

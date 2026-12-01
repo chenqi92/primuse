@@ -352,7 +352,7 @@ struct TVLibraryInsightBlock: View {
     }
 
     private func fetchWikipedia() {
-        Task { await store.fetchWikipedia(subject, library: tvStore.library) }
+        Task { await store.fetchWikipedia(details(), library: tvStore.library) }
     }
 }
 

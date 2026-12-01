@@ -1677,6 +1677,16 @@ struct MetadataScrapingView: View {
                                 .fixedSize()
                         }
 
+                        if source.type.supportsArtist {
+                            Text("scraper_capability_artist")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(source.type.themeColor.opacity(0.15)))
+                                .foregroundStyle(source.type.themeColor)
+                                .fixedSize()
+                        }
+
                         Spacer()
 
                         if source.type.supportsCookie {
@@ -1748,6 +1758,7 @@ struct MetadataScrapingView: View {
                 }
                 .onMove { scraperSettings.reorderSources(fromOffsets: $0, toOffset: $1) }
                 StandaloneArtworkSources()
+                FanartTvSettingsRow()
                 Button { showsScrapeRules = true } label: {
                     Label("scrape_field_rules", systemImage: "slider.horizontal.3")
                 }

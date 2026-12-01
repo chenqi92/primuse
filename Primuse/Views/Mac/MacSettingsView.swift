@@ -4528,6 +4528,7 @@ private struct MacSTScrapingView: View {
             }
 
             MacStandaloneArtworkSources()
+            MacFanartTvSettingsRow()
             MacSTGroup {
                 MacSTRow(String(localized: "scrape_field_rules")) {
                     MacSTButton(title: Lz("Configure"), systemImage: "slider.horizontal.3") { showsScrapeRules = true }
@@ -5663,7 +5664,7 @@ private struct MacScraperImportPreview {
     }
 
     private static func from(_ config: ScraperConfig) -> MacScraperImportPreview {
-        let scripts = [config.search?.script, config.detail?.script, config.cover?.script, config.lyrics?.script, config.dynamicCover?.script]
+        let scripts = [config.search?.script, config.detail?.script, config.cover?.script, config.lyrics?.script, config.dynamicCover?.script, config.artist?.script]
             .compactMap { $0 }
         return MacScraperImportPreview(
             name: config.name,
@@ -5694,6 +5695,7 @@ private struct MacScraperImportPreview {
             ("metadata", Lz("Metadata")),
             ("cover", Lz("Cover")),
             ("dynamicCover", String(localized: "motion_cover_title")),
+            ("artist", String(localized: "scraper_capability_artist")),
             ("lyrics", Lz("Lyrics"))
         ]
         let labels = mapping.compactMap { key, label in capabilities.contains(key) ? label : nil }
@@ -5910,6 +5912,7 @@ private struct MacScraperSourceRow: View {
         if source.type.supportsMetadata { result.append(Lz("Metadata")) }
         if source.type.supportsCover { result.append(Lz("Cover")) }
         if source.type.supportsDynamicCover { result.append(String(localized: "motion_cover_title")) }
+        if source.type.supportsArtist { result.append(String(localized: "scraper_capability_artist")) }
         if source.type.supportsLyrics { result.append(source.type.supportsWordLevelLyrics ? Lz("Word-by-Word Lyrics") : Lz("Lyrics")) }
         return result.isEmpty ? [Lz("Extension")] : result
     }

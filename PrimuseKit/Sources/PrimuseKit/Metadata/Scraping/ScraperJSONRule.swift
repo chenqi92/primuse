@@ -10,14 +10,16 @@ public struct ScraperJSONRule: Codable, Equatable, Sendable {
         case quotedCatalogSearch, quotedCatalogDetail, quotedCatalogCover, quotedCatalogLyrics
         case groupedCatalogSearch, groupedCatalogDetail, groupedCatalogCover
         case albumCatalogMotionArtwork, hashCatalogMotionArtwork
+        case fanartArtist
     }
     public struct Field: Codable, Equatable, Sendable {
         public var path: String?
+        public var paths: [String]?
         public var value: String?
         public var join: String?
         public var scale: Double?
-        public init(path: String? = nil, value: String? = nil, join: String? = nil, scale: Double? = nil) {
-            self.path = path; self.value = value; self.join = join; self.scale = scale
+        public init(path: String? = nil, paths: [String]? = nil, value: String? = nil, join: String? = nil, scale: Double? = nil) {
+            self.path = path; self.paths = paths; self.value = value; self.join = join; self.scale = scale
         }
     }
     public var format: Format
@@ -29,9 +31,25 @@ public struct ScraperJSONRule: Codable, Equatable, Sendable {
         self.format = format; self.path = path; self.fields = fields; self.array = array; self.artworkBaseURL = artworkBaseURL
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case format, path, fields, artworkBaseURL, array
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        format = try c.decodeIfPresent(Format.self, forKey: .format) ?? .json
+        path = try c.decodeIfPresent(String.self, forKey: .path)
+        fields = try c.decodeIfPresent([String: Field].self, forKey: .fields)
+        artworkBaseURL = try c.decodeIfPresent(String.self, forKey: .artworkBaseURL)
+        array = try c.decodeIfPresent(Bool.self, forKey: .array)
+    }
+
     public func validate() throws {
         guard (artworkBaseURL?.utf8.count ?? 0) <= 8192, (fields?.count ?? 0) <= 64, (path?.count ?? 0) <= 512,
-              fields?.values.allSatisfy({ ($0.path?.count ?? 0) <= 512 && ($0.value?.utf8.count ?? 0) <= 8192
+              fields?.values.allSatisfy({ ($0.path?.count ?? 0) <= 512
+                  && ($0.paths?.count ?? 0) <= 8
+                  && ($0.paths?.allSatisfy({ $0.count <= 512 }) != false)
+                  && ($0.value?.utf8.count ?? 0) <= 8192
                   && ($0.join?.count ?? 0) <= 32 && ($0.scale?.isFinite ?? true) }) != false else {
             throw RuleError.invalidRule
         }
@@ -56,6 +74,17 @@ public struct ScraperJSONRule: Codable, Equatable, Sendable {
         guard data.count <= Self.maximumBytes else { throw RuleError.tooLarge }
         if format == .empty { return [Any]() }
         if format == .none { return nil }
+        if format == .fanartArtist {
+            guard let mbid = externalID, !mbid.isEmpty,
+                  let artwork = FanartTvPolicy.parseArtistArtwork(from: data, expectedMBID: mbid) else {
+                return nil
+            }
+            var result: [String: Any] = ["mbid": artwork.mbid]
+            if let thumb = artwork.thumbURL?.absoluteString { result["portraitUrl"] = thumb }
+            if let bg = artwork.backgroundURL?.absoluteString { result["backgroundUrl"] = bg }
+            if let logo = artwork.logoURL?.absoluteString { result["logoUrl"] = logo }
+            return result
+        }
         let root: Any = format == .text ? String(decoding: data, as: UTF8.self) : try Self.decode(data, singleQuotedStrings: format == .quotedCatalogSearch)
         if format != .json && format != .text { return try native(root, externalID: externalID, coverURL: coverURL) }
         let selected = Self.lookup(path ?? "", in: root, externalID: externalID)
@@ -65,7 +94,21 @@ public struct ScraperJSONRule: Codable, Equatable, Sendable {
         let mapped = try rows.prefix(Self.maximumItems).map { row in
             let result = fields.reduce(into: [String: Any]()) { result, entry in
                 let field = entry.value
-                var value: Any? = field.value ?? Self.lookup(field.path ?? entry.key, in: row, externalID: externalID)
+                var value: Any? = field.value
+                if value == nil {
+                    let candidates: [String] = if let paths = field.paths, !paths.isEmpty {
+                        (field.path.map { [$0] } ?? []) + paths
+                    } else {
+                        [field.path ?? entry.key]
+                    }
+                    for candidate in candidates {
+                        let resolved = Self.lookup(candidate, in: row, externalID: externalID)
+                        if Self.hasNonEmptyValue(resolved) {
+                            value = resolved
+                            break
+                        }
+                    }
+                }
                 if let separator = field.join, let values = value as? [Any] {
                     value = values.prefix(Self.maximumItems).map(Self.text).joined(separator: separator)
                 }
@@ -144,6 +187,17 @@ public struct ScraperJSONRule: Codable, Equatable, Sendable {
         }
         return wildcard ? values : values.first
     }
+    private static func hasNonEmptyValue(_ value: Any?) -> Bool {
+        guard let value, !(value is NSNull) else { return false }
+        if let text = value as? String {
+            return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        if let list = value as? [Any] {
+            return !list.isEmpty
+        }
+        return true
+    }
+
     private static func text(_ value: Any?) -> String {
         if let value = value as? String { return value }
         if let value = value as? NSNumber { return value.stringValue }

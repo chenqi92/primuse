@@ -173,6 +173,7 @@ struct LibraryInsightBatchSheet: View {
                 Text(verbatim: countLine)
             }
             #endif
+            publicSourcesSection
             if intelligence.libraryInsightNeedsRemoteConsent {
                 consentSection
             } else if !intelligence.isLibraryInsightAvailable {
@@ -189,6 +190,30 @@ struct LibraryInsightBatchSheet: View {
         #endif
         .accessibilityIdentifier("libraryInsightBatch.sheet")
         .builtInAIConsentSheet($builtInConsent)
+    }
+
+    // MARK: 公开数据源
+
+    private var publicSourcesSection: some View {
+        Section {
+            Text("library_insight_batch_public_message")
+            if intelligence.isLibraryInsightAvailable && !intelligence.libraryInsightNeedsRemoteConsent {
+                Button {
+                    start(mode: .publicSourcesThenAI, skipsBuiltIn: false)
+                } label: {
+                    Label("library_insight_batch_public_then_ai_start", systemImage: "globe.badge.chevron.backward")
+                }
+                .accessibilityIdentifier("libraryInsightBatch.startPublicThenAI")
+            }
+            Button {
+                start(mode: .publicSourcesOnly, skipsBuiltIn: true)
+            } label: {
+                Label("library_insight_batch_public_only_start", systemImage: "book.closed")
+            }
+            .accessibilityIdentifier("libraryInsightBatch.startPublicOnly")
+        } header: {
+            Label("library_insight_batch_public_title", systemImage: "globe")
+        }
     }
 
     // MARK: 授权与配置
@@ -345,10 +370,11 @@ struct LibraryInsightBatchSheet: View {
         isCheckingAllowance = false
     }
 
-    private func start(skipsBuiltIn: Bool) {
+    private func start(mode: LibraryInsightBatchMode = .aiOnly, skipsBuiltIn: Bool) {
         LibraryInsightBatchFill.shared.start(
             plan.items,
             kind: plan.kind,
+            mode: mode,
             skipsBuiltIn: skipsBuiltIn,
             library: library,
             intelligence: intelligence,

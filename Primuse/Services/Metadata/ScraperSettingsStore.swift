@@ -384,6 +384,7 @@ extension ScraperSettingsStore {
         fieldRules = settings.fieldRules
         autoFetchOnlineLyrics = settings.autoFetchOnlineLyrics
         cookieSourceIDs = Self.sourceIDsWithCookie(in: sources)
+        NotificationCenter.default.post(name: .primuseScraperSettingsDidChange, object: nil)
     }
 
     func refreshSubscriptionsAfterLaunch() {
@@ -420,6 +421,12 @@ extension ScraperSettingsStore {
         sources.filter(\.isEnabled)
     }
 
+    var enabledArtistSources: [ScraperSourceConfig] {
+        sources
+            .sorted { $0.priority < $1.priority }
+            .filter { $0.isEnabled && $0.type.supportsArtist }
+    }
+
     /// 同 `ScraperSettings.gateSourceCount(for:)`，UI 读这一份以便开关变化时刷新。
     func gateSourceCount(for parts: ScrapeParts) -> Int {
         snapshot().gateSourceCount(for: parts)
@@ -427,7 +434,7 @@ extension ScraperSettingsStore {
 
     func isSourceEnabled(_ source: ScraperSourceConfig) -> Bool {
         guard source.type.supportsDynamicCover, !source.type.supportsMetadata,
-              !source.type.supportsCover, !source.type.supportsLyrics else { return source.isEnabled }
+              !source.type.supportsCover, !source.type.supportsLyrics, !source.type.supportsArtist else { return source.isEnabled }
         guard source.isEnabled, AnimatedArtworkPreferences.motionSourcesAreEnabled(in: defaults) else { return false }
         guard case .custom(let configID) = source.type else { return true }
         let saved = MotionArtworkEndpointList(data: defaults.data(forKey: PlayerAppearancePreferences.motionArtworkEndpointsKey))
@@ -548,10 +555,20 @@ extension ScraperSettingsStore {
         guard !suppressPersist else { return }
         snapshot().save(defaults: defaults)
         CloudKVSSync.shared.markChanged(key: ScraperSettings.defaultsKey)
+        NotificationCenter.default.post(name: .primuseScraperSettingsDidChange, object: nil)
     }
 }
 
+extension Notification.Name {
+    static let primuseScraperSettingsDidChange = Notification.Name("primuseScraperSettingsDidChange")
+}
+
 extension ScraperSettings {
+    var enabledArtistSources: [ScraperSourceConfig] {
+        sources
+            .sorted { $0.priority < $1.priority }
+            .filter { $0.isEnabled && $0.type.supportsArtist }
+    }
     /// 清掉失效引用之前再核一次：引用还是那个、本机确实读不到、也不是被容量清理掉的。
     /// 只查本机文件，调用方放在后台做。
     static func coverReferenceIsDead(_ reference: String, store: MetadataAssetStore = .shared) -> Bool {

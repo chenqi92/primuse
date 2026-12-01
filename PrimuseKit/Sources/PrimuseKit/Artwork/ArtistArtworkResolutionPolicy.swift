@@ -6,6 +6,26 @@ public enum ArtistArtworkResolutionPolicy {
         "artist-apple-music-v1\u{1F}" + artistID
     }
 
+    public static func wikimediaCacheID(artistID: String) -> String {
+        "artist-wikimedia-v1\u{1F}" + artistID
+    }
+
+    public static func fanartCacheID(artistID: String) -> String {
+        "artist-fanart-v1\u{1F}" + artistID
+    }
+
+    public static func fanartLogoCacheID(artistID: String) -> String {
+        "artist-fanart-logo-v1\u{1F}" + artistID
+    }
+
+    public static func customScraperCacheID(artistID: String) -> String {
+        "artist-custom-scraper-v1\u{1F}" + artistID
+    }
+
+    public static func customScraperLogoCacheID(artistID: String) -> String {
+        "artist-custom-scraper-logo-v1\u{1F}" + artistID
+    }
+
     public static func requestedPixels(for maximumPixels: Int) -> Int {
         maximumPixels > SubsonicArtworkPolicy.thumbnailPixels
             ? SubsonicArtworkPolicy.fullResolutionPixels

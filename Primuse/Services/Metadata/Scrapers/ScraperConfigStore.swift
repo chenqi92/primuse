@@ -305,6 +305,7 @@ final class ScraperConfigStore: @unchecked Sendable {
                 incoming.cover = preserved(incoming.cover, current.cover)
                 incoming.lyrics = preserved(incoming.lyrics, current.lyrics)
                 incoming.dynamicCover = preserved(incoming.dynamicCover, current.dynamicCover)
+                incoming.artist = preserved(incoming.artist, current.artist)
                 incoming.isDeleted = false
                 incoming.deletedAt = nil
                 incoming.modifiedAt = now
@@ -510,7 +511,7 @@ final class ScraperConfigStore: @unchecked Sendable {
     }
 
     private static func endpoints(in config: ScraperConfig) -> [EndpointConfig] {
-        [config.search, config.detail, config.cover, config.lyrics, config.dynamicCover].compactMap { $0 }
+        [config.search, config.detail, config.cover, config.lyrics, config.dynamicCover, config.artist].compactMap { $0 }
     }
 
     private static func hosts(in text: String) -> [String] {
@@ -841,7 +842,7 @@ final class ScraperConfigStore: @unchecked Sendable {
             throw ScraperConfigError.validationFailed("Config has no capabilities")
         }
         // At least one endpoint must be defined
-        guard config.search != nil || config.detail != nil || config.cover != nil || config.lyrics != nil || config.dynamicCover != nil else {
+        guard config.search != nil || config.detail != nil || config.cover != nil || config.lyrics != nil || config.dynamicCover != nil || config.artist != nil else {
             throw ScraperConfigError.validationFailed("Config has no endpoints defined")
         }
         for endpoint in Self.endpoints(in: config) {

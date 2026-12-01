@@ -169,6 +169,11 @@ enum MusicScraperType: Sendable, Identifiable, Hashable {
         return ScraperConfigStore.shared.config(for: id)?.dynamicCover != nil
     }
 
+    var supportsArtist: Bool {
+        guard case .custom(let id) = self else { return false }
+        return ScraperConfigStore.shared.config(for: id)?.supportsArtist == true
+    }
+
     var supportsCookie: Bool {
         switch self {
         case .musicBrainz, .lrclib, .amll, .itunes, .lyricsServer: false
