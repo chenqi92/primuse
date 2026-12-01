@@ -196,7 +196,9 @@ struct LibraryCatalogDerivedFields {
 
     static func flags(for song: Song, duration: Double) -> Int {
         var flags = 0
-        if duration > 0 || !song.filePath.isEmpty { flags |= LibraryCatalogSongFlags.playable }
+        if LibraryCatalogSongFlags.isPlayable(duration: duration, filePath: song.filePath) {
+            flags |= LibraryCatalogSongFlags.playable
+        }
         if song.hasMusicVideo { flags |= LibraryCatalogSongFlags.hasMusicVideo }
         if song.isStandaloneMusicVideo { flags |= LibraryCatalogSongFlags.standaloneMusicVideo }
         if song.isExternal == true { flags |= LibraryCatalogSongFlags.external }
@@ -212,6 +214,18 @@ struct LibraryCatalogDerivedFields {
 
 public enum LibraryCatalogSongFlags {
     public static let playable = 1 << 0
+
+    /// 「可播放」位的唯一判法:有时长或有路径。写入时(`flags(for:duration:)`)与按批增量维护按源歌数
+    /// (`MusicLibrary` 的歌数账本)都用它,两边不会各写一份。`duration` 是写入时用的那个(带播放区间的歌取区间对应的时长)。
+    public static func isPlayable(duration: Double, filePath: String) -> Bool {
+        duration > 0 || !filePath.isEmpty
+    }
+
+    /// 一首歌写进目录时它的「可播放」位(与 `LibraryCatalogDerivedFields.make` 取时长的口径相同)。
+    public static func isPlayable(_ song: Song) -> Bool {
+        isPlayable(duration: song.appliedPlaybackRange?.songDuration ?? song.duration, filePath: song.filePath)
+    }
+
     public static let hasMusicVideo = 1 << 1
     public static let standaloneMusicVideo = 1 << 2
     public static let external = 1 << 3

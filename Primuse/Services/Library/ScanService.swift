@@ -5889,7 +5889,7 @@ extension ScanService {
             } else if forcesCatalogCommit {
                 detectedCatalogChanges = false
             } else {
-                let librarySongCount = library.scanSongCount(forSourceID: sourceID)
+                let librarySongCount = await library.settledSongCount(forSourceID: sourceID)
                     .map { $0 - collectionOnlySongIDs.filter { library.storedSong(id: $0) != nil }.count }
                 detectedCatalogChanges = librarySongCount != fileWalk.knownSongCount
             }
@@ -6065,7 +6065,7 @@ extension ScanService {
         // present in the source card while the library actually filters it.
         // 最终提交要精确值: 缓存聚合只在"总数相等"时才被认为是新的, 并发扫描
         // 下这个条件可能被另一个源的中间 flush 偶然满足。仅歌单的行不算源里的歌。
-        let acceptedCount = (library.scanSongCount(forSourceID: sourceID) ?? library.songCountsBySourceID()[sourceID] ?? 0)
+        let acceptedCount = (await library.settledSongCount(forSourceID: sourceID) ?? library.songCountsBySourceID()[sourceID] ?? 0)
             - collectionOnlySongIDs.filter { library.storedSong(id: $0) != nil }.count
         sourceStore.updateLocal(sourceID) {
             $0.songCount = acceptedCount

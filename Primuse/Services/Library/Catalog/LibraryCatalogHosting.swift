@@ -402,7 +402,8 @@ struct LibraryCatalogSongLookup: Sendable {
         var start = 0
         while start < asked.count {
             let end = min(asked.count, start + LibraryScale.maxMaterializedRows)
-            stored.merge(try catalog.sourceIDs(forIDs: Array(asked[start..<end]))) { first, _ in first }
+            // 主线程上也会调:走按 id 读专用的连接,不排在连接池里被整表读占着的两条读连接后面。
+            stored.merge(try catalog.sourceIDsAtPoint(forIDs: Array(asked[start..<end]))) { first, _ in first }
             start = end
         }
         return ids.enumerated().map { offset, id in

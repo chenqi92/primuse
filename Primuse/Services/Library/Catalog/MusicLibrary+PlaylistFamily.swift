@@ -506,6 +506,8 @@ extension MusicLibrary {
     // MARK: - Disabled source visibility & targeted mutation revisions
 
     func resetDisabledSourceCaches() {
+        // 停用集合变了:账本里的可播放数是按旧集合记的。
+        invalidateSourceCountLedger()
         disabledSourcePlaylistCache = nil
         playlistVisibleSummaries.removeAll(keepingCapacity: true)
         likedPodcastIDsOutsideTheModelMemo = nil
@@ -656,6 +658,8 @@ extension MusicLibrary {
         var broadcastAllSources = false
         // crash-pattern: allow song-id-collection-property 单批按源就地替换通知 id 集
         var inPlaceBySource: [String: (ids: Set<String>, invalidatesSort: Bool)] = [:]
+        /// 这一批对每源歌数的改动(账本用,见 `MusicLibrary+SourceCountLedger`)。
+        var sourceCounts = SourceCountDelta()
     }
 
     func capturePrePersistSongChangeDelta(
@@ -689,8 +693,12 @@ extension MusicLibrary {
             delta.smartPlaylists = true
             delta.broadcastAllSources = !deletingIDs.isEmpty || !renaming.isEmpty
             for song in upserts { delta.structuralSources.insert(song.sourceID) }
+            delta.sourceCounts = .unknown(upserts: upserts, disabled: disabled)
             return delta
         }
+
+        // 每源歌数账本要的:要删的行、原来的行。读不出来的是 nil(账本不当成「没有」)。
+        var removedRows: [Song]? = []
 
         if !deletingIDs.isEmpty {
             delta.structuralMembership = true
@@ -700,7 +708,9 @@ extension MusicLibrary {
             delta.releaseCategoryMembership = true
             delta.artwork = true
             delta.smartPlaylists = true
-            let deletedList = (try? lookup.songs(ids: Array(deletingIDs)))?.compactMap { $0 } ?? []
+            let fetchedDeleted = try? lookup.songs(ids: Array(deletingIDs))
+            let deletedList = fetchedDeleted?.compactMap { $0 } ?? []
+            removedRows = fetchedDeleted == nil ? nil : deletedList
             if deletedList.count < deletingIDs.count { delta.broadcastAllSources = true }
             for del in deletedList {
                 delta.structuralSources.insert(del.sourceID)
@@ -751,7 +761,8 @@ extension MusicLibrary {
             }
         }
 
-        let previousRows = upserts.isEmpty ? [] : ((try? lookup.songs(ids: upserts.map(\.id))) ?? Array(repeating: nil, count: upserts.count))
+        let fetchedPrevious: [Song?]? = upserts.isEmpty ? [] : (try? lookup.songs(ids: upserts.map(\.id)))
+        let previousRows = fetchedPrevious ?? Array(repeating: nil, count: upserts.count)
         for (song, prev) in zip(upserts, previousRows) {
             let oldKind = prev.flatMap(visibleKind)
             let newKind = visibleKind(song)
@@ -861,6 +872,10 @@ extension MusicLibrary {
                 delta.smartPlaylists = true
             }
         }
+        delta.sourceCounts = SourceCountDelta.make(
+            upserts: upserts, previousRows: fetchedPrevious, removedRows: removedRows, hasRenames: !renaming.isEmpty,
+            hasExclusions: !deviceLocalExcludedSongIdentities.isEmpty, disabled: disabled
+        )
         return delta
     }
 
@@ -929,8 +944,9 @@ extension MusicLibrary {
             }
         }
 
-        // 入库批次在主线程上跑:总数与可播放数一次聚合读出(以前是两三次整表扫描)。
-        refreshSourceCounts(publishing: .lookup)
+        // 入库批次在主线程上跑:按这一批自己的改动更新每源歌数账本,不在主线程上整表聚合
+        // (账本不能信时请求一次主线程外的重数,见 `MusicLibrary+SourceCountLedger`)。
+        applySourceCountDelta(delta.sourceCounts)
         if delta.structuralMembership || classificationSetsChanged {
             PlayHistoryStore.shared.refreshClassification(library: self)
         }

@@ -575,6 +575,7 @@ extension MusicLibrary {
         if removedArtworkCatalog { automaticArtistArtworkCatalogRevision &+= 1 }
         disabledSourceIDs.subtract(sourceIDs)
         for sourceID in sourceIDs { songCountBySourceID.removeValue(forKey: sourceID) }
+        invalidateSourceCountLedger()
         if !disabledSourceIDs.isEmpty {
             host.mirror.updateDisabledSourceIDs(disabledSourceIDs)
         }
@@ -811,8 +812,11 @@ extension MusicLibrary {
     func catalogDidChangeWhileTheModelIsOut(_ change: LibraryCatalogChange? = nil) {
         releasedChapterTitles.removeAll(keepingCapacity: true)
         catalogCollectionLookups = CatalogCollectionLookups()
-        refreshSourceIDsWithPlayableSongs()
-        if let catalog = catalogHost?.mirror.caughtUpCatalog,
+        // 大库(账本里的总数过了物化上限)每个目录事件都在主线程上整表读两遍,扫描时两条读连接又常被占着:
+        // 请求一次主线程外的重数,也不再为判断库的大小读 `count(*)`;小库照旧同步读。
+        let isLarge = sourceCountLedgerIsLarge
+        if isLarge { requestSourceCountRecount() } else { refreshSourceIDsWithPlayableSongs() }
+        if !isLarge, let catalog = catalogHost?.mirror.caughtUpCatalog,
            catalogHost?.pendingWrites.pendingCount == 0,
            let total = try? catalog.songCount(.everything),
            total <= LibraryScale.maxMaterializedRows {
@@ -958,7 +962,7 @@ extension MusicLibrary {
             if hasMusicVideoContent != (state.musicVideoCount > 0) { hasMusicVideoContent = state.musicVideoCount > 0 }
             musicVideoContentRevision &+= 1
         }
-        refreshSourceIDsWithPlayableSongs()
+        refreshPlayableSourcesFollowingTheCatalog()
         if classificationSetsChanged {
             PlayHistoryStore.shared.refreshClassification(library: self)
         }

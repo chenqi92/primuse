@@ -6507,10 +6507,9 @@ extension MusicLibrary {
     }
 
     func songCountsBySourceID() -> [String: Int] {
-        if let lookup = lookupOutsideTheModel,
-           let counts = try? lookup.songCountsBySource() {
-            return counts
-        }
+        // 每源歌数账本有值就答它(入库的一批、视图每次求值都会问,不在主线程上整表读,见 `MusicLibrary+SourceCountLedger`)。
+        if let ledgerCounts = ledgerSongCountsBySourceID(allowingStale: false) { return ledgerCounts }
+        if let lookup = lookupOutsideTheModel, let counts = try? lookup.songCountsBySource() { return counts }
         if let catalog = catalogHost?.mirror.readableCatalog,
            let base = try? catalog.songCountsBySource(.everything) {
             return base

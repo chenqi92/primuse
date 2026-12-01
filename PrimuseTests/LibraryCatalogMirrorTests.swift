@@ -257,7 +257,9 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         mirror.updateInputs(Self.defaultInputs)
         await mirror.waitUntilIdle()
 
-        // Drive applyInteraction via incrementalApplyGate check or direct pause check:
+        // 用户开始滑动:闸门与标志一起设。只设标志不设闸门的话,任何一次延后维护的重试都会按闸门(「允许」)把标志
+        // 重新清掉,写入在 300 ms 之前就落下(构建机负载高时偶发)。
+        scrolling.set(true)
         mirror.applyInteraction.set(true)
         let added = Self.makeSongs(1, prefix: "scroll")[0]
         let startedAt = ContinuousClock.now
