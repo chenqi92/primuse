@@ -780,7 +780,10 @@
 "ext.tv.nowPlaying.artworkControls" = "聚焦封面後，按左 / 右鍵切換歌曲";
 
 "ext.tv.remote.transportButton" = "播放 / 暫停鍵";
-"ext.tv.remote.transportShortcuts" = "單擊：播放 / 暫停\n雙擊：下一首\n長按：調整進度（左 / 右）";
+"ext.tv.remote.transportShortcuts" = "單擊：播放 / 暫停\n雙擊：下一首\n三擊：上一首\n長按：調整進度（左 / 右）";
+"ext.tv.remote.transportShortcuts.instant" = "單擊：即時播放 / 暫停";
+"ext.tv.settings.remoteMultiPress" = "遙控器連按快速鍵";
+"ext.tv.settings.remoteMultiPress.desc" = "啟用雙擊下一首、三擊上一首與長按調整進度。關閉後單按播放/暫停鍵零延遲即時回應。";
 
 "tv_complete_artist_artwork" = "補全藝人圖片";
 

@@ -781,7 +781,10 @@
 "ext.tv.nowPlaying.artworkControls" = "Focus the cover · Left / right: previous / next track";
 
 "ext.tv.remote.transportButton" = "Play / Pause button";
-"ext.tv.remote.transportShortcuts" = "Press: play / pause\nDouble-press: next track\nHold: seek with left / right";
+"ext.tv.remote.transportShortcuts" = "Press: play / pause\nDouble-press: next track\nTriple-press: previous track\nHold: seek with left / right";
+"ext.tv.remote.transportShortcuts.instant" = "Press: play / pause immediately";
+"ext.tv.settings.remoteMultiPress" = "Remote Multi-Press Shortcuts";
+"ext.tv.settings.remoteMultiPress.desc" = "Use double-press for next track, triple-press for previous track, and hold to seek. Turn off for instant single-press play/pause.";
 
 "tv_complete_artist_artwork" = "Complete Artist Artwork";
 

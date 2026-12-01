@@ -2085,11 +2085,11 @@ final class TVRemoteTransportCoordinatorTests: XCTestCase {
         coordinator.configure(enabled: true) { _ in }
         coordinator.attach(to: first)
         coordinator.attach(to: first)
-        XCTAssertEqual(first.view.gestureRecognizers?.count, 3)
+        XCTAssertEqual(first.view.gestureRecognizers?.count, 4)
 
         coordinator.attach(to: second)
         XCTAssertTrue(first.view.gestureRecognizers?.isEmpty ?? true)
-        XCTAssertEqual(second.view.gestureRecognizers?.count, 3)
+        XCTAssertEqual(second.view.gestureRecognizers?.count, 4)
         XCTAssertTrue(coordinator.singlePress.view === second.view)
         coordinator.detach()
     }

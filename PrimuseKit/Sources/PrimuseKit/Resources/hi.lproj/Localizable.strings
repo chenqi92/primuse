@@ -730,7 +730,10 @@
 "ext.tv.nowPlaying.artworkControls" = "कवर पर फ़ोकस करें · बायाँ / दायाँ: पिछला / अगला गाना";
 
 "ext.tv.remote.transportButton" = "प्ले / पॉज़ बटन";
-"ext.tv.remote.transportShortcuts" = "एक बार दबाएँ: प्ले / पॉज़\nदो बार दबाएँ: अगला गाना\nदबाकर रखें: बाएँ / दाएँ से आगे या पीछे जाएँ";
+"ext.tv.remote.transportShortcuts" = "एक बार दबाएँ: प्ले / पॉज़\nदो बार दबाएँ: अगला गाना\nतीन बार दबाएँ: पिछला गाना\nदबाकर रखें: बाएँ / दाएँ से आगे या पीछे जाएँ";
+"ext.tv.remote.transportShortcuts.instant" = "एक बार दबाएँ: तुरंत प्ले / पॉज़";
+"ext.tv.settings.remoteMultiPress" = "रिमोट मल्टी-प्रेस शॉर्टकट";
+"ext.tv.settings.remoteMultiPress.desc" = "अगले गाने के लिए दो बार, पिछले गाने के लिए तीन बार दबाएँ और सीक के लिए दबाकर रखें। तुरंत सिंगल-प्रेस प्ले/पॉज़ के लिए इसे बंद करें।";
 
 "tv_complete_artist_artwork" = "कलाकारों की तस्वीरें पूरी करें";
 

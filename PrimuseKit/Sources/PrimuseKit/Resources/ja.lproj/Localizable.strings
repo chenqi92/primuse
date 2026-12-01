@@ -783,7 +783,10 @@
 "ext.tv.nowPlaying.artworkControls" = "カバーにフォーカスして左右キーで前後の曲に切り替え";
 
 "ext.tv.remote.transportButton" = "再生 / 一時停止ボタン";
-"ext.tv.remote.transportShortcuts" = "1回押す：再生 / 一時停止\n2回押す：次の曲\n長押し：左右で再生位置を調整";
+"ext.tv.remote.transportShortcuts" = "1回押す：再生 / 一時停止\n2回押す：次の曲\n3回押す：前の曲\n長押し：左右で再生位置を調整";
+"ext.tv.remote.transportShortcuts.instant" = "1回押す：すぐに再生 / 一時停止";
+"ext.tv.settings.remoteMultiPress" = "リモコンの連続押しショートカット";
+"ext.tv.settings.remoteMultiPress.desc" = "2回押しで次の曲、3回押しで前の曲、長押しでシークを有効にします。オフにすると1回押しの再生/一時停止が遅延なく反応します。";
 
 "tv_complete_artist_artwork" = "アーティスト画像を補完";
 

@@ -783,7 +783,10 @@
 "ext.tv.nowPlaying.artworkControls" = "Cover fokussieren · Links / rechts: vorheriger / nächster Titel";
 
 "ext.tv.remote.transportButton" = "Wiedergabe-/Pausetaste";
-"ext.tv.remote.transportShortcuts" = "Drücken: Wiedergabe / Pause\nDoppeldruck: nächster Titel\nHalten: mit links / rechts spulen";
+"ext.tv.remote.transportShortcuts" = "Drücken: Wiedergabe / Pause\nDoppeldruck: nächster Titel\nDreifachdruck: vorheriger Titel\nHalten: mit links / rechts spulen";
+"ext.tv.remote.transportShortcuts.instant" = "Drücken: sofortige Wiedergabe / Pause";
+"ext.tv.settings.remoteMultiPress" = "Mehrfachdruck-Kurzbefehle der Fernbedienung";
+"ext.tv.settings.remoteMultiPress.desc" = "Doppeldruck für nächsten Titel, Dreifachdruck für vorherigen Titel und Halten zum Spulen. Deaktivieren für sofortiges Abspielen/Pausieren ohne Verzögerung.";
 
 "tv_complete_artist_artwork" = "Künstlerbilder ergänzen";
 
