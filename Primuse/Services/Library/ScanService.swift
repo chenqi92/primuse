@@ -5891,9 +5891,9 @@ extension ScanService {
             // does not have — new songs, and the retained records of rows this
             // device removed locally — so set inequality would force a full
             // catalogue rewrite on every no-op scan.
-            // 目录没答上来(nil)按有变化提交, 不当「库里没有」。
+            // 目录此刻答不上来(nil): 这一轮不判「有没有行要删」, 不为此提交(提交自己也要读目录, 读不了整轮扫描就失败)。下一轮再比。
             detectedCatalogChanges = !songs.isEmpty
-                || existingIDs.map { !$0.subtracting(authoritativeSongIDs).subtracting(collectionOnlySongIDs).isEmpty } ?? true
+                || existingIDs.map { !$0.subtracting(authoritativeSongIDs).subtracting(collectionOnlySongIDs).isEmpty } ?? false
         } else if pagedCatalogExistingIDs != nil {
             detectedCatalogChanges = !songs.isEmpty
         } else if let fileWalk {

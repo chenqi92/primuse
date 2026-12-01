@@ -165,12 +165,22 @@ extension ScanService {
         return keep
     }
 
+    /// 目录答不上来时最多读几次(每次间隔半秒)才放弃这一轮。
+    nonisolated static let folderRemovalCatalogReadAttempts = 6
+
     /// 目录读不出这个源现有的歌时直接抛出, 不剪枝: 同步状态与检查点此时都还没落盘, 下一轮扫描会重新发现
     /// 这些被删的文件夹内容再剪, 比拿空集合当底把没走到的歌全剪掉安全。
     func folderRemovalKeepSet(
         sourceID: String, walked: Set<String>, removed: Set<String>, library: MusicLibrary
     ) async throws -> Set<String> {
-        let existing = await catalogSourceSongIDs(sourceID: sourceID, library: library)
+        // 目录可能只是一时答不上来(正在整库重新分组、写入还没跟上): 等几次再放弃, 不为一瞬间的不可读让整轮扫描失败。
+        var existing = await catalogSourceSongIDs(sourceID: sourceID, library: library)
+        var attempts = 1
+        while existing == nil, attempts < Self.folderRemovalCatalogReadAttempts, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(500))
+            existing = await catalogSourceSongIDs(sourceID: sourceID, library: library)
+            attempts += 1
+        }
         guard let keep = Self.folderRemovalKeepSet(
             existing: existing, locallyRemoved: library.locallyRemovedEntries(forSourceID: sourceID).map { $0.song.id },
             walked: walked, removed: removed
