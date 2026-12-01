@@ -989,7 +989,7 @@ struct MacHomeForYouSection: View {
         )
         return HStack(spacing: 12) {
             MacHomeDetailLink(album: album) {
-                AlbumArtworkView(album: album, size: 78, cornerRadius: PMRadius.m)
+                AlbumArtworkView(album: album, size: 78, cornerRadius: PMRadius.m).macFluentCoverSource(id: album.id)
             }
             .pmScrollingHelp(Text("go_to_album"))
 

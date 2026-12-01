@@ -48,6 +48,10 @@ enum PMMotion: Sendable {
     case entrance
     /// 红心点亮时向外散开的那圈光点：从心形飞出、减速、淡掉。
     case burst
+    /// Fluent 钻入详情页：封面沿弧线放大飞入、正文轻度上浮到位。
+    case drillIn
+    /// Fluent 退回总览页：正文先让位、封面逆向缩回原格位，节奏较钻入略干脆。
+    case drillOut
 
     var animation: Animation {
         switch self {
@@ -57,7 +61,7 @@ enum PMMotion: Sendable {
         case .pageSwitch: return .easeOut(duration: 0.18)
         case .contentAppear: return .easeOut(duration: 0.2)
         case .list: return .snappy(duration: 0.22)
-        case .panel: return .easeInOut(duration: 0.25)
+        case .panel: return .spring(duration: 0.28, bounce: 0)
         case .selection: return .spring(response: 0.3, dampingFraction: 0.86)
         case .trackChange: return .easeInOut(duration: 0.28)
         case .ambient: return .easeInOut(duration: 0.5)
@@ -67,6 +71,8 @@ enum PMMotion: Sendable {
         case .trackSwapGentle: return .spring(response: 0.7, dampingFraction: 0.92)
         case .entrance: return .spring(response: 0.5, dampingFraction: 0.86)
         case .burst: return .easeOut(duration: 0.62)
+        case .drillIn: return .timingCurve(0.10, 0.90, 0.20, 1.0, duration: FluentDrillTransitionPolicy.enterDuration)
+        case .drillOut: return .timingCurve(0.16, 0.88, 0.26, 1.0, duration: FluentDrillTransitionPolicy.exitDuration)
         }
     }
 
@@ -77,7 +83,7 @@ enum PMMotion: Sendable {
         case .control, .pageSwitch: return 0.18
         case .contentAppear: return 0.2
         case .list: return 0.22
-        case .panel: return 0.25
+        case .panel: return 0.3
         case .selection: return 0.3
         case .trackChange: return 0.28
         case .ambient: return 0.5
@@ -87,6 +93,8 @@ enum PMMotion: Sendable {
         case .trackSwapGentle: return 0.75
         case .entrance: return 0.55
         case .burst: return 0.62
+        case .drillIn: return FluentDrillTransitionPolicy.enterDuration + 0.05
+        case .drillOut: return FluentDrillTransitionPolicy.exitDuration + 0.04
         }
     }
 
@@ -94,7 +102,7 @@ enum PMMotion: Sendable {
     var involvesMovement: Bool {
         switch self {
         case .press, .list, .panel, .selection,
-             .pop, .toast, .trackSwap, .trackSwapGentle, .entrance, .burst:
+             .pop, .toast, .trackSwap, .trackSwapGentle, .entrance, .burst, .drillIn, .drillOut:
             return true
         case .hover, .control, .pageSwitch, .contentAppear, .trackChange, .ambient:
             return false
@@ -457,18 +465,19 @@ private struct PMPageEnterModifier: ViewModifier {
         content
             .environment(\.pmPageEntering, entering)
             .opacity(visible ? 1 : 0)
-            .offset(y: risen ? 0 : 8)
+            .offset(y: (risen || reduceMotion) ? 0 : 10)
             .onAppear {
-                withAnimation(PMMotion.pageSwitch.animation) { visible = true }
-                if let rise = PMMotion.list.resolved(reduceMotion: reduceMotion) {
-                    withAnimation(rise) { risen = true }
-                } else {
+                let anim: Animation = reduceMotion
+                    ? .easeOut(duration: 0.16)
+                    : .timingCurve(0.12, 0.90, 0.24, 1.0, duration: 0.22)
+                withAnimation(anim) {
+                    visible = true
                     risen = true
                 }
             }
             .task {
                 // 入场的时长之后, 再出现的内容各自淡入。
-                try? await Task.sleep(for: .milliseconds(260))
+                try? await Task.sleep(for: .milliseconds(240))
                 entering = false
             }
     }
@@ -770,6 +779,34 @@ extension View {
         onCancel: @escaping () -> Void
     ) -> some View {
         modifier(PMCancellableGestureModifier(gesture: gesture, attachment: attachment, mask: mask, onCancel: onCancel))
+    }
+}
+#endif
+
+#if os(iOS)
+extension View {
+    /// 详情页顶部全铺封面在下拉过卷时随阻力弹性拉伸，顶边贴齐屏顶不露缝（120Hz 纯图层变换）。
+    func pmHeroOverscrollStretch() -> some View {
+        modifier(PMHeroOverscrollStretchModifier())
+    }
+}
+
+private struct PMHeroOverscrollStretchModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let reduceMotion = reduceMotion
+        content.visualEffect { view, proxy in
+            let minY = proxy.frame(in: .scrollView(axis: .vertical)).minY
+            let frame = FluentDrillTransitionPolicy.heroOverscrollFrame(
+                pullOffset: Double(minY),
+                heroHeight: Double(proxy.size.height),
+                reduceMotion: reduceMotion
+            )
+            return view
+                .scaleEffect(frame.scale, anchor: .top)
+                .offset(y: frame.offsetY)
+        }
     }
 }
 #endif

@@ -935,9 +935,8 @@ struct HomeHeroRecommendationDetail: View {
                 if content == .albums, !model.albums.isEmpty {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), spacing: 16)], spacing: 20) {
                         ForEach(model.albums) { album in
-                            NavigationLink(value: album) { AlbumCardView(album: album, showsSongCount: true) }
+                            NavigationLink(value: album) { AlbumCardView(album: album, showsSongCount: true, usesCoverZoomSource: true) }
                                 .buttonStyle(.plain)
-                                .mediaZoomSource(.album, id: album.id)
                                 .accessibilityIdentifier("home.hero.recommendation.albumDetail.\(album.id)")
                         }
                     }

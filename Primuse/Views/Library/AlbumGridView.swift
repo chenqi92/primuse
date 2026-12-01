@@ -210,12 +210,6 @@ struct AlbumGridView: View {
         } else {
             #if os(macOS)
             macGrid
-                .onReceive(NotificationCenter.default.publisher(for: .primuseDetailOpenAlbum)) { note in
-                    guard let album = note.object as? Album,
-                          library.visibleAlbum(id: album.id) != nil else { return }
-                    albumFilter = ""
-                    openAlbum(album)
-                }
                 .task(id: offlineFilterTaskKey) {
                     await refreshOfflineAlbumIDs()
                 }
@@ -390,20 +384,21 @@ struct AlbumGridView: View {
 
     private func albumCell(_ album: Album) -> some View {
         NavigationLink(value: album) {
-            AlbumCardView(album: album)
+            AlbumCardView(album: album, usesCoverZoomSource: true)
         }
         .buttonStyle(.pmPressable)
         .contextMenu { albumMenu(album) }
         .accessibilityAction(named: Text(favorites.isLiked(album) ? "library_favorite_unlike" : "library_favorite_like")) {
             favorites.toggle(album)
         }
-        .mediaZoomSource(.album, id: album.id)
     }
     #endif
 
     #if os(macOS)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.macFluentAlbumDrill) private var fluentDrill
     @State private var albumViewMode: AlbumViewMode = .grid
-    @State private var selectedAlbumID: String?
+    @Namespace private var viewModeNamespace
 
     private enum AlbumViewMode: String, CaseIterable, Hashable {
         case grid, list
@@ -420,36 +415,13 @@ struct AlbumGridView: View {
         }
     }
 
-    /// 设计稿 LIB-02: 不再用带大封面的 hero header (那是全部歌曲/歌单的样式),
-    /// 而是左上角专辑标题 + 右上排序, 下面五列封面网格。
-    @ViewBuilder
-    private var macGrid: some View {
-        ZStack {
-            // Keep the overview mounted: replacing its branch destroys the
-            // scroll view and returns both grid and list modes to the top.
-            macAlbumOverview
-                .opacity(selectedAlbum == nil ? 1 : 0)
-                .disabled(selectedAlbum != nil)
-                .allowsHitTesting(selectedAlbum == nil)
-                .accessibilityHidden(selectedAlbum != nil)
-
-            if let selectedAlbum {
-                AlbumDetailView(
-                    album: selectedAlbum,
-                    onMacInlineBack: closeAlbum
-                )
-                // 淡入挂在 .id 里面: 换一张专辑时身份跟着重建, 修饰符的状态才会跟着重置。
-                .pmAppearFade()
-                .id(selectedAlbum.id)
-                .pmFadeTransition()
-                .zIndex(1)
-            }
-        }
+    private var activeSourceCornerRadius: Double {
+        albumViewMode == .grid ? Double(PMRadius.m) : 6
     }
 
-    private var selectedAlbum: Album? {
-        guard let selectedAlbumID else { return nil }
-        return library.visibleAlbum(id: selectedAlbumID)
+    /// 设计稿 LIB-02: 左上角专辑标题 + 右上排序，下面封面网格。
+    private var macGrid: some View {
+        macAlbumOverview
     }
 
     private var macAlbumOverview: some View {
@@ -531,13 +503,13 @@ struct AlbumGridView: View {
     }
 
     private func macAlbumGridButton(_ album: Album, artworkSize: CGFloat) -> some View {
-        PMScrollingButton {
+        PMScrollingButton(style: .pressable) {
             openAlbum(album)
         } label: {
             macAlbumTile(album, artworkSize: artworkSize)
         }
         .contextMenu { albumMenu(album) }
-        .pmHoverLift()
+        .pmHoverLift(scale: 1.022)
     }
 
     private func macAlbumListButton(_ album: Album) -> some View {
@@ -592,14 +564,15 @@ struct AlbumGridView: View {
     }
 
     private func openAlbum(_ album: Album) {
-        pmWithAnimation(.list) {
-            selectedAlbumID = album.id
-        }
-    }
-
-    private func closeAlbum() {
-        pmWithAnimation(.list) {
-            selectedAlbumID = nil
+        if let fluentDrill {
+            fluentDrill.open(
+                album,
+                sourceCornerRadius: activeSourceCornerRadius,
+                reduceMotion: reduceMotion,
+                library: library
+            )
+        } else {
+            NotificationCenter.default.post(name: .primuseDetailOpenAlbum, object: album)
         }
     }
 
@@ -648,10 +621,10 @@ struct AlbumGridView: View {
         HStack(spacing: 2) {
             ForEach(AlbumViewMode.allCases, id: \.self) { mode in
                 Button {
-                    albumViewMode = mode
+                    pmWithAnimation(.selection) { albumViewMode = mode }
                 } label: {
                     Image(systemName: mode.icon)
-                        .macSegment(selected: albumViewMode == mode, iconOnly: true)
+                        .macSegment(selected: albumViewMode == mode, iconOnly: true, namespace: viewModeNamespace)
                 }
                 .buttonStyle(.plain)
                 .help(Text(mode.label))
@@ -723,7 +696,8 @@ struct AlbumGridView: View {
     private func macAlbumTile(_ album: Album, artworkSize: CGFloat) -> some View {
         return VStack(alignment: .leading, spacing: 0) {
             AlbumArtworkView(album: album, size: artworkSize, cornerRadius: PMRadius.m)
-            .shadow(color: .black.opacity(0.22), radius: 8, y: 4)
+                .shadow(color: .black.opacity(0.22), radius: 8, y: 4)
+                .macFluentCoverSource(id: album.id)
 
             Text(album.title)
                 .font(.system(size: 12.5, weight: .semibold))
@@ -752,6 +726,7 @@ struct AlbumGridView: View {
     private func macAlbumListRow(_ album: Album) -> some View {
         return HStack(spacing: 12) {
             AlbumArtworkView(album: album, size: 44, cornerRadius: 6)
+                .macFluentCoverSource(id: album.id)
             VStack(alignment: .leading, spacing: 2) {
                 Text(album.title)
                     .font(.system(size: 12.5, weight: .semibold))

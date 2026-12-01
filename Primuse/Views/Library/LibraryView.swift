@@ -959,10 +959,10 @@ struct LibraryView: View {
             // `libraryStackRegistersCollectionDetails`）。登记在分类页里面时，极简模式下点流派
             // 卡片没有反应，经典模式下能进；专辑、艺人、歌单一直登记在这里，两种模式都正常。
             .navigationDestination(for: LibraryGenre.self) { genre in
-                GenreDetailView(genre: genre)
+                GenreDetailView(genre: genre).mediaZoomDestination(.genre, id: genre.id)
             }
             .navigationDestination(for: SmartPlaylist.self) { smart in
-                SmartPlaylistDetailView(smartPlaylistID: smart.id)
+                SmartPlaylistDetailView(smartPlaylistID: smart.id).mediaZoomDestination(.smartPlaylist, id: smart.id)
             }
             .onAppear {
                 if deepLink == nil, rootSection == nil {

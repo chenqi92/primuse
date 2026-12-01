@@ -89,6 +89,7 @@ struct MacHomeAlbumCard: View {
             AlbumArtworkView(album: album, cornerRadius: PMRadius.m)
                 .aspectRatio(1, contentMode: .fit)
                 .shadow(color: .black.opacity(0.22), radius: 8, y: 4)
+                .macFluentCoverSource(id: album.id)
 
             Text(album.title)
                 .font(.system(size: 12.5, weight: .medium))

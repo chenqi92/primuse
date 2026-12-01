@@ -42,6 +42,9 @@ struct MacHomeDetailLink<Label: View>: View {
 
     private let target: Target
     private let label: Label
+    @Environment(MusicLibrary.self) private var library
+    @Environment(\.macFluentAlbumDrill) private var fluentDrill
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(album: Album, @ViewBuilder label: () -> Label) {
         target = .album(album)
@@ -67,8 +70,22 @@ struct MacHomeDetailLink<Label: View>: View {
         if PMScrollingControls.usesButtons {
             switch target {
             case .album(let album):
-                NavigationLink(value: album) { label }
-                    .buttonStyle(.plain)
+                if let fluentDrill, !AppleMusicCatalogAlbumIdentity.isCatalogAlbum(album.id) {
+                    Button {
+                        fluentDrill.open(
+                            album,
+                            sourceCornerRadius: Double(PMRadius.m),
+                            reduceMotion: reduceMotion,
+                            library: library
+                        )
+                    } label: {
+                        label
+                    }
+                    .buttonStyle(.pmPressable)
+                } else {
+                    NavigationLink(value: album) { label }
+                        .buttonStyle(.plain)
+                }
             case .artist(let artist):
                 NavigationLink(value: artist) { label }
                     .buttonStyle(.plain)
@@ -87,7 +104,16 @@ struct MacHomeDetailLink<Label: View>: View {
     private func open() {
         switch target {
         case .album(let album):
-            NotificationCenter.default.post(name: .primuseDetailOpenAlbum, object: album)
+            if let fluentDrill, !AppleMusicCatalogAlbumIdentity.isCatalogAlbum(album.id) {
+                fluentDrill.open(
+                    album,
+                    sourceCornerRadius: Double(PMRadius.m),
+                    reduceMotion: reduceMotion,
+                    library: library
+                )
+            } else {
+                NotificationCenter.default.post(name: .primuseDetailOpenAlbum, object: album)
+            }
         case .artist(let artist):
             NotificationCenter.default.post(name: .primuseDetailOpenArtist, object: artist)
         case .playlist(let playlist):

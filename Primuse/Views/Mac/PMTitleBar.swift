@@ -321,6 +321,7 @@ private struct MacTitleBarBackdrop: View {
             Rectangle().fill(PMColor.divider).frame(height: 0.5)
         }
         .opacity(followsPlayer ? 0 : 1)
+        .pmAnimation(.ambient, value: followsPlayer)
         .contentShape(Rectangle())
     }
 }

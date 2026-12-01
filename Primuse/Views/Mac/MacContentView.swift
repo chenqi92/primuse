@@ -577,11 +577,11 @@ struct MacContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseDetailOpenAlbum)) { note in
             guard note.object is Album else { return }
-            nowPlayingPresented = false
+            pmWithAnimation(.panel) { nowPlayingPresented = false }
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseDetailOpenArtist)) { note in
             guard note.object is Artist else { return }
-            nowPlayingPresented = false
+            pmWithAnimation(.panel) { nowPlayingPresented = false }
         }
         // 在 Spotlight 里点开的一项:歌直接放,专辑、艺人、歌单打开详情;「在 Primuse 中搜索」带着字进搜索页。
         // 收到的时候记在路由上(见 `MacSystemActivityRouter`),主界面这时一定已经挂上。

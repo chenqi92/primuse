@@ -420,7 +420,7 @@ struct PlaylistListView: View {
     }
 
     private func smartPlaylistLink(_ smart: SmartPlaylist) -> some View {
-        NavigationLink(value: smart) { smartPlaylistRow(smart) }
+        NavigationLink(value: smart) { smartPlaylistRow(smart) }.mediaZoomSource(.smartPlaylist, id: smart.id)
             .disabled(isOrderingPlaylists)
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 if !isOrderingPlaylists {
@@ -1707,7 +1707,7 @@ private struct SmartPlaylistDestinationModifier: ViewModifier {
             content
         } else {
             content.navigationDestination(for: SmartPlaylist.self) { smart in
-                SmartPlaylistDetailView(smartPlaylistID: smart.id)
+                SmartPlaylistDetailView(smartPlaylistID: smart.id).mediaZoomDestination(.smartPlaylist, id: smart.id)
             }
         }
     }

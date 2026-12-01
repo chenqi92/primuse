@@ -1,4 +1,5 @@
 #if os(macOS)
+import AppKit
 import SwiftUI
 import PrimuseKit
 
@@ -137,7 +138,13 @@ struct MacLibraryHeader: View {
                         Button(action: favorite.toggle) {
                             Image(systemName: favorite.isLiked ? "heart.fill" : "heart")
                                 .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(favorite.isLiked ? Color.red : Color.white)
+                                .contentTransition(.symbolEffect(.replace))
+                                .pmLikeBurst(
+                                    isLiked: favorite.isLiked,
+                                    identity: coverAlbum?.id ?? coverArtist?.id ?? coverPlaylist?.id,
+                                    tint: .red
+                                )
                                 .frame(width: 32, height: 32)
                                 .background(Color.white.opacity(0.16), in: .rect(cornerRadius: 8))
                                 .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.22), lineWidth: 0.5) }
@@ -182,6 +189,7 @@ struct MacLibraryHeader: View {
                 }
                 .padding(.top, 8)
             }
+            .macFluentContinuumHeader()
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 36)
@@ -297,6 +305,7 @@ struct MacLibraryHeader: View {
                 presentationRole: .animatedHero
             )
             .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+            .macFluentCoverDestination(id: album.id)
         } else if let artist = coverArtist {
             ArtistArtworkView(
                 artist: artist,
@@ -467,8 +476,10 @@ private struct MacControlChrome: ViewModifier {
 private struct MacSegmentChrome: ViewModifier {
     let selected: Bool
     let iconOnly: Bool
+    let namespace: Namespace.ID?
     @Environment(\.macControlTier) private var tier
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         let inner = tier.height - 4
@@ -481,13 +492,18 @@ private struct MacSegmentChrome: ViewModifier {
             .frame(width: iconOnly ? tier.height - 2 : nil, height: inner)
             .background {
                 if selected {
-                    RoundedRectangle(cornerRadius: tier.cornerRadius - 2, style: .continuous)
+                    let pill = RoundedRectangle(cornerRadius: tier.cornerRadius - 2, style: .continuous)
                         .fill(colorScheme == .dark ? Color.white.opacity(0.16) : Color.white)
                         .shadow(color: .black.opacity(colorScheme == .dark ? 0.25 : 0.10), radius: 1.5, y: 0.5)
+                    if let namespace, !reduceMotion {
+                        pill.matchedGeometryEffect(id: "macSegmentHighlight", in: namespace)
+                    } else {
+                        pill
+                    }
                 }
             }
             .contentShape(Rectangle())
-            .pmAnimation(.hover, value: selected)
+            .pmAnimation(namespace == nil ? .hover : .selection, value: selected)
     }
 }
 
@@ -533,8 +549,8 @@ extension View {
         modifier(MacSegmentedContainerChrome())
     }
 
-    func macSegment(selected: Bool, iconOnly: Bool = false) -> some View {
-        modifier(MacSegmentChrome(selected: selected, iconOnly: iconOnly))
+    func macSegment(selected: Bool, iconOnly: Bool = false, namespace: Namespace.ID? = nil) -> some View {
+        modifier(MacSegmentChrome(selected: selected, iconOnly: iconOnly, namespace: namespace))
     }
 }
 
@@ -695,6 +711,287 @@ struct MacHeaderMoreMenu: View {
         .buttonStyle(.plain)
         .disabled(!item.enabled)
         .opacity(item.enabled ? 1 : 0.4)
+    }
+}
+
+// MARK: - Fluent 封面锚点、同步位图快照与 Continuum 错峰编排
+
+/// 详情页 Fluent Continuum 三层错峰实时数值（仅过渡期间更新，静止态保持 `.resting`）。
+struct MacFluentContinuumState: Equatable, Sendable {
+    var headerOpacity: Double = 1
+    var headerOffsetX: Double = 0
+    var contentOpacity: Double = 1
+    var contentOffsetY: Double = 0
+
+    static let resting = MacFluentContinuumState()
+}
+
+/// 记录可见源封面与详情头图封面的弱引用；不做 `@Observable`，滚动期间零回调、零重算。
+@MainActor
+final class MacFluentCoverRegistry {
+    enum Role: Equatable {
+        case source(String)
+        case destination(String)
+    }
+
+    private struct WeakEntry {
+        let id: String
+        weak var view: NSView?
+    }
+
+    weak var canvasView: NSView?
+    var onDestinationLayout: ((String) -> Void)?
+
+    private var sourceEntries: [WeakEntry] = []
+    private var destinationEntries: [WeakEntry] = []
+    private static let maxMountedSources = 128
+
+    func register(_ view: NSView, role: Role) {
+        switch role {
+        case .source(let id):
+            sourceEntries.removeAll { $0.view == nil || ($0.id == id && $0.view === view) }
+            sourceEntries.append(WeakEntry(id: id, view: view))
+            if sourceEntries.count > Self.maxMountedSources {
+                sourceEntries.removeFirst(sourceEntries.count - Self.maxMountedSources)
+            }
+        case .destination(let id):
+            destinationEntries.removeAll { $0.view == nil || $0.id == id }
+            destinationEntries.append(WeakEntry(id: id, view: view))
+        }
+    }
+
+    func unregister(_ view: NSView, role: Role) {
+        switch role {
+        case .source(let id):
+            sourceEntries.removeAll { $0.view == nil || ($0.id == id && $0.view === view) }
+        case .destination(let id):
+            destinationEntries.removeAll { $0.view == nil || ($0.id == id && $0.view === view) }
+        }
+    }
+
+    func notifyDestinationLayout(id: String) {
+        onDestinationLayout?(id)
+    }
+
+    func rect(forSource id: String) -> FluentDrillTransitionPolicy.Rect? {
+        guard let view = sourceEntries.last(where: { $0.id == id && $0.view?.window != nil })?.view else { return nil }
+        return rect(of: view)
+    }
+
+    func rect(forDestination id: String) -> FluentDrillTransitionPolicy.Rect? {
+        guard let view = destinationEntries.last(where: { $0.id == id && $0.view?.window != nil })?.view else { return nil }
+        return rect(of: view)
+    }
+
+    func viewportSize() -> FluentDrillTransitionPolicy.Size {
+        guard let canvasView else { return .init(width: 0, height: 0) }
+        return .init(width: Double(canvasView.bounds.width), height: Double(canvasView.bounds.height))
+    }
+
+    private func rect(of view: NSView) -> FluentDrillTransitionPolicy.Rect? {
+        guard let canvas = canvasView, view.window != nil, view.window === canvas.window else { return nil }
+        let frame = view.convert(view.bounds, to: canvas)
+        let rect = FluentDrillTransitionPolicy.Rect(
+            x: Double(frame.origin.x), y: Double(frame.origin.y),
+            width: Double(frame.size.width), height: Double(frame.size.height)
+        )
+        return rect.isValid ? rect : nil
+    }
+}
+
+/// 同步解析已解码封面位图，确保飞行层第 0 帧即显真图，不闪占位符也不走异步 `.task`。
+@MainActor
+enum MacFluentCoverSnapshot {
+    private static let cache: NSCache<NSString, NSImage> = {
+        let store = NSCache<NSString, NSImage>()
+        store.countLimit = 24
+        return store
+    }()
+
+    static func resolve(album: Album, library: MusicLibrary) -> NSImage? {
+        let key = "\(album.id)#\(library.artworkOverrideRevision)" as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+
+        let owner = LibraryArtworkOwner(kind: .album, id: album.id)
+        let presentation = library.artworkPresentation(for: owner)
+        if let contentID = presentation.uploadedContentID,
+           let data = MetadataAssetStore.shared.customArtworkData(contentID: contentID),
+           let image = NSImage(data: data) {
+            cache.setObject(image, forKey: key)
+            return image
+        }
+
+        let candidateSong: Song? = presentation.selectedSong
+            ?? ArtworkSongCatalogMemo.shared.cachedSongID(for: .album(album.id), library: library)
+                .flatMap { library.unobservedVisibleSong(id: $0) }
+        if let song = candidateSong {
+            for side: CGFloat in [196, 160, 112, 44] {
+                if let mem = CachedArtworkView.memoryCachedSongArtwork(
+                    coverRef: song.coverArtFileName, songID: song.id, size: side,
+                    sourceID: song.sourceID, filePath: song.filePath, fileFormat: song.fileFormat
+                ) {
+                    cache.setObject(mem, forKey: key)
+                    return mem
+                }
+            }
+            if let fileName = song.coverArtFileName,
+               let data = MetadataAssetStore.shared.readCoverData(named: fileName),
+               let image = NSImage(data: data) {
+                cache.setObject(image, forKey: key)
+                return image
+            }
+        }
+        if let path = album.coverArtPath,
+           let data = MetadataAssetStore.shared.readCoverData(named: path),
+           let image = NSImage(data: data) {
+            cache.setObject(image, forKey: key)
+            return image
+        }
+        return nil
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var macFluentCoverRegistry: MacFluentCoverRegistry? = nil
+    @Entry var macFluentHiddenCoverID: String? = nil
+    @Entry var macFluentContinuum = MacFluentContinuumState.resting
+    @Entry var macFluentAlbumDrill: MacFluentAlbumDrillCoordinator? = nil
+}
+
+extension View {
+    func macFluentCoverSource(id: String) -> some View {
+        modifier(MacFluentCoverAnchorModifier(role: .source(id), coverID: id))
+    }
+
+    func macFluentCoverDestination(id: String) -> some View {
+        modifier(MacFluentCoverAnchorModifier(role: .destination(id), coverID: id))
+    }
+
+    func macFluentContinuumHeader() -> some View {
+        modifier(MacFluentContinuumHeaderModifier())
+    }
+
+    func macFluentContinuumContent() -> some View {
+        modifier(MacFluentContinuumContentModifier())
+    }
+}
+
+private struct MacFluentContinuumHeaderModifier: ViewModifier {
+    @Environment(\.macFluentContinuum) private var continuum
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: continuum.headerOffsetX)
+            .opacity(continuum.headerOpacity)
+    }
+}
+
+private struct MacFluentContinuumContentModifier: ViewModifier {
+    @Environment(\.macFluentContinuum) private var continuum
+
+    func body(content: Content) -> some View {
+        content
+            .offset(y: continuum.contentOffsetY)
+            .opacity(continuum.contentOpacity)
+    }
+}
+
+private struct MacFluentCoverAnchorModifier: ViewModifier {
+    let role: MacFluentCoverRegistry.Role
+    let coverID: String
+    @Environment(\.macFluentCoverRegistry) private var registry
+    @Environment(\.macFluentHiddenCoverID) private var hiddenCoverID
+
+    func body(content: Content) -> some View {
+        if let registry {
+            content
+                .opacity(hiddenCoverID == coverID ? 0 : 1)
+                .background {
+                    MacFluentCoverAnchorProbe(role: role, registry: registry)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+        } else {
+            content
+        }
+    }
+}
+
+struct MacFluentCanvasProbe: NSViewRepresentable {
+    let registry: MacFluentCoverRegistry
+
+    func makeNSView(context: Context) -> MacFluentCanvasNSView {
+        let view = MacFluentCanvasNSView(frame: .zero)
+        registry.canvasView = view
+        return view
+    }
+
+    func updateNSView(_ nsView: MacFluentCanvasNSView, context: Context) {
+        registry.canvasView = nsView
+    }
+}
+
+final class MacFluentCanvasNSView: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+private struct MacFluentCoverAnchorProbe: NSViewRepresentable {
+    let role: MacFluentCoverRegistry.Role
+    let registry: MacFluentCoverRegistry
+
+    func makeNSView(context: Context) -> MacFluentCoverAnchorNSView {
+        let view = MacFluentCoverAnchorNSView(frame: .zero)
+        view.configure(role: role, registry: registry)
+        return view
+    }
+
+    func updateNSView(_ nsView: MacFluentCoverAnchorNSView, context: Context) {
+        nsView.configure(role: role, registry: registry)
+    }
+
+    static func dismantleNSView(_ nsView: MacFluentCoverAnchorNSView, coordinator: ()) {
+        nsView.unregister()
+    }
+}
+
+private final class MacFluentCoverAnchorNSView: NSView {
+    private var role: MacFluentCoverRegistry.Role?
+    private weak var registry: MacFluentCoverRegistry?
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func configure(role: MacFluentCoverRegistry.Role, registry: MacFluentCoverRegistry) {
+        if let previous = self.role, previous != role {
+            self.registry?.unregister(self, role: previous)
+        }
+        self.role = role
+        self.registry = registry
+        registry.register(self, role: role)
+        notifyIfDestination()
+    }
+
+    func unregister() {
+        if let role { registry?.unregister(self, role: role) }
+        role = nil
+        registry = nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let role { registry?.register(self, role: role) }
+        notifyIfDestination()
+    }
+
+    override func layout() {
+        super.layout()
+        notifyIfDestination()
+    }
+
+    private func notifyIfDestination() {
+        guard case .destination(let id) = role, window != nil,
+              bounds.width > 1, bounds.height > 1 else { return }
+        registry?.notifyDestinationLayout(id: id)
     }
 }
 #endif

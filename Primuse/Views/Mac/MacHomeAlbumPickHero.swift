@@ -74,6 +74,7 @@ struct MacHomeAlbumPickHero: View {
                 MacHomeDetailLink(album: album) {
                     AlbumArtworkView(album: album, size: 240, cornerRadius: PMRadius.l)
                         .shadow(color: .black.opacity(0.32), radius: 18, y: 8)
+                        .macFluentCoverSource(id: album.id)
                 }
                 .pmScrollingHelp(Text("go_to_album"))
                 .contextMenu { menu }

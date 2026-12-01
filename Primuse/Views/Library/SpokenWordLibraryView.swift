@@ -1434,9 +1434,9 @@ struct SpokenWordBookLink<Label: View>: View {
         NavigationLink(value: MacSpokenWordBookDestination(bookID: bookID), label: label)
         #else
         NavigationLink {
-            SpokenWordBookDetailView(bookID: bookID)
+            SpokenWordBookDetailView(bookID: bookID).mediaZoomDestination(.spokenWordBook, id: bookID)
         } label: {
-            label()
+            label().mediaZoomSource(.spokenWordBook, id: bookID)
         }
         #endif
     }

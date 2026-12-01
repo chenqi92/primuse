@@ -134,10 +134,9 @@ private struct RecentlyAddedAlbumsView: View {
                     // 走首页导航栈上的 Album 目的地,和资料库的专辑网格一样从卡片放大展开。
                     ForEach(filteredAlbums) { album in
                         NavigationLink(value: album) {
-                            AlbumCardView(album: album, showsSongCount: true)
+                            AlbumCardView(album: album, showsSongCount: true, usesCoverZoomSource: true)
                         }
                         .buttonStyle(.pmPressable)
-                        .mediaZoomSource(.album, id: album.id)
                         .contextMenu { Toggle("home_show_preview_albums", isOn: $showsExternalAlbums) }
                     }
                 }
@@ -2197,6 +2196,7 @@ struct HomeView: View {
             }
             .navigationDestination(for: SmartPlaylist.self) {
                 SmartPlaylistDetailView(smartPlaylistID: $0.id)
+                    .mediaZoomDestination(.smartPlaylist, id: $0.id)
             }
             .navigationDestination(for: HomeLibraryPage.self) { page in
                 switch page {
@@ -5555,11 +5555,10 @@ struct HomeView: View {
                     LazyHGrid(rows: carouselRows(.recentlyAdded, height: Self.coverCardHeight(width: cardWidth), itemCount: shownAlbums.count), spacing: 14) {
                         ForEach(shownAlbums) { tile in
                             NavigationLink(value: HomeLibraryPage.recentAlbum(tile.id)) {
-                                AlbumCardView(album: tile.album, showsSongCount: true)
+                                AlbumCardView(album: tile.album, showsSongCount: true, usesCoverZoomSource: true)
                                     .frame(width: cardWidth)
                             }
                             .buttonStyle(.pmPressable)
-                            .mediaZoomSource(.album, id: tile.album.id)
                             .contextMenu { Toggle("home_show_preview_albums", isOn: $showsExternalAlbums) }
                         }
                     }
@@ -5587,10 +5586,9 @@ struct HomeView: View {
                 LazyVGrid(columns: recentlyAddedGridColumns, spacing: 20) {
                     ForEach(albums.prefix(sectionItemCount(.recentlyAdded, usesPadMetrics ? 12 : 6))) { tile in
                         NavigationLink(value: HomeLibraryPage.recentAlbum(tile.id)) {
-                            AlbumCardView(album: tile.album, showsSongCount: true)
+                            AlbumCardView(album: tile.album, showsSongCount: true, usesCoverZoomSource: true)
                         }
                         .buttonStyle(.pmPressable)
-                        .mediaZoomSource(.album, id: tile.album.id)
                         .contextMenu { Toggle("home_show_preview_albums", isOn: $showsExternalAlbums) }
                     }
                 }

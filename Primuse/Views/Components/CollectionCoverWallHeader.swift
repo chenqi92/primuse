@@ -93,6 +93,7 @@ struct CollectionCoverWallHeader<Fallback: View>: View {
             .mask {
                 LinearGradient(stops: maskStops, startPoint: .top, endPoint: .bottom)
             }
+            .if(topInset > 0) { $0.pmHeroOverscrollStretch() }
             .accessibilityHidden(true)
 
             titleBlock

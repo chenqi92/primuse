@@ -196,18 +196,16 @@ struct ReleaseDateLibraryView: View {
     private func albumCell(_ album: Album) -> some View {
         #if os(iOS)
         NavigationLink(value: album) {
-            AlbumCardView(album: album)
+            AlbumCardView(album: album, usesCoverZoomSource: true)
         }
         .buttonStyle(.pmPressable)
         .contextMenu { albumMenu(album) }
-        .mediaZoomSource(.album, id: album.id)
         #else
-        NavigationLink(value: album) {
+        MacFluentAlbumLink(album: album, cornerRadius: 10) {
             AlbumCardView(album: album)
         }
-        .buttonStyle(.plain)
         .contextMenu { albumMenu(album) }
-        .pmHoverLift()
+        .pmHoverLift(scale: 1.022)
         #endif
     }
 

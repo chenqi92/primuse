@@ -400,10 +400,10 @@ private struct SearchAlbumResultsGrid<Actions: View>: View {
                     VStack(alignment: .leading, spacing: 2) {
                         NavigationLink(value: album) {
                             AlbumCardView(album: album, showsSongCount: true,
-                                          isIntelligentRecommendation: intelligentRecommendationIDs.contains(album.id))
+                                          isIntelligentRecommendation: intelligentRecommendationIDs.contains(album.id),
+                                          usesCoverZoomSource: true)
                         }
                         .buttonStyle(.plain)
-                        .mediaZoomSource(.album, id: album.id)
                         actions(album)
                     }
                 }
@@ -2310,8 +2310,7 @@ struct SearchView: View {
                 NavigationLink(value: artist) { macHeroCardBody(match) }
                     .buttonStyle(.plain)
             case .album(let album):
-                NavigationLink(value: album) { macHeroCardBody(match) }
-                    .buttonStyle(.plain)
+                MacFluentAlbumLink(album: album, cornerRadius: 10) { macHeroCardBody(match) }
             case .song(let result):
                 Button {
                     playSong(result.song, lyricsHint: result.lyricSnippet, matchKind: result.matchKind)
@@ -2410,7 +2409,7 @@ struct SearchView: View {
             ArtistArtworkView(artist: artist, size: 112, cornerRadius: 56)
                 .searchRecommendationOverlay(isRecommended: intelligentArtistIDs.contains(artist.id), iconOnly: true)
         case .album(let album):
-            AlbumArtworkView(album: album, size: 112, cornerRadius: 10)
+            AlbumArtworkView(album: album, size: 112, cornerRadius: 10).macFluentCoverSource(id: album.id)
                 .searchRecommendationOverlay(isRecommended: intelligentAlbumIDs.contains(album.id))
         case .song(let result):
             CachedArtworkView(
@@ -2442,7 +2441,7 @@ struct SearchView: View {
                 }
                 .buttonStyle(.plain)
             case .album(let album):
-                NavigationLink(value: album) {
+                MacFluentAlbumLink(album: album, cornerRadius: 10) {
                     macTopCard(
                         title: album.title,
                         subtitle: [album.artistName ?? "", String(localized: "tab_albums")]
@@ -2452,7 +2451,6 @@ struct SearchView: View {
                         album: album
                     )
                 }
-                .buttonStyle(.plain)
             case .song(let result):
                 Button {
                     playSong(result.song, lyricsHint: result.lyricSnippet, matchKind: result.matchKind)
@@ -3196,9 +3194,9 @@ struct SearchView: View {
 
     private func macAlbumCard(_ album: PrimuseKit.Album) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            NavigationLink(value: album) {
+            MacFluentAlbumLink(album: album, cornerRadius: 10) {
                 VStack(alignment: .leading, spacing: 7) {
-                    AlbumArtworkView(album: album, cornerRadius: 10)
+                    AlbumArtworkView(album: album, cornerRadius: 10).macFluentCoverSource(id: album.id)
                         .aspectRatio(1, contentMode: .fit)
                         .searchRecommendationOverlay(isRecommended: intelligentAlbumIDs.contains(album.id))
                     Text(album.title)
@@ -3218,8 +3216,7 @@ struct SearchView: View {
                     .lineLimit(1)
                 }
             }
-            .buttonStyle(.plain)
-            .pmHoverLift()
+            .pmHoverLift(scale: 1.022)
             resultActions(.album(album.id))
         }
     }
@@ -3325,7 +3322,7 @@ struct SearchView: View {
                                       filePath: song.filePath,
                                       fileFormat: song.fileFormat)
                 } else if let album {
-                    AlbumArtworkView(album: album, size: 80, cornerRadius: 10)
+                    AlbumArtworkView(album: album, size: 80, cornerRadius: 10).macFluentCoverSource(id: album.id)
                         .searchRecommendationOverlay(isRecommended: intelligentAlbumIDs.contains(album.id))
                 } else {
                     Circle()
@@ -4168,11 +4165,11 @@ struct SearchView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 NavigationLink(value: album) {
                                     AlbumCardView(album: album, showsSongCount: true,
-                                                  isIntelligentRecommendation: intelligentAlbumIDs.contains(album.id))
+                                                  isIntelligentRecommendation: intelligentAlbumIDs.contains(album.id),
+                                                  usesCoverZoomSource: true)
                                         .frame(width: albumCardWidth)
                                 }
                                 .buttonStyle(.plain)
-                                .mediaZoomSource(.album, id: album.id)
                                 resultActions(.album(album.id))
                             }
                         }

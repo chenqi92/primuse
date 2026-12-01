@@ -1753,7 +1753,7 @@ private extension View {
 
 /// 正在播那一行的波形。单独一个视图:播放、暂停只重画这一个图标;只有正在播的那一行会建它,
 /// 别的行不观察播放状态。播放时律动,暂停时停在完整的静止波形。
-private struct SongRowPlayingWaveform: View {
+struct SongRowPlayingWaveform: View {
     @Environment(AudioPlayerService.self) private var player
     let tint: Color
 
