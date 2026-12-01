@@ -96,6 +96,8 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
     /// earlier builds decode as `.fixed` below to preserve their exact sound.
     var crossfadeMode: CrossfadeMode = .smart
     var crossfadeDuration: Double = PlaybackSettings.defaultCrossfadeDuration
+    /// Smart mode joins an album's consecutive tracks gapless instead of blending them.
+    var keepAlbumsAsMastered: Bool = true
     var replayGainEnabled: Bool = false
     var replayGainMode: ReplayGainMode = .automatic
     var replayGainPreampDB: Double = 0
@@ -215,6 +217,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         crossfadeMode = try c.decodeIfPresent(CrossfadeMode.self, forKey: .crossfadeMode) ?? .fixed
         crossfadeDuration = try c.decodeIfPresent(Double.self, forKey: .crossfadeDuration)
             ?? Self.defaultCrossfadeDuration
+        keepAlbumsAsMastered = try c.decodeIfPresent(Bool.self, forKey: .keepAlbumsAsMastered) ?? true
         replayGainEnabled = try c.decodeIfPresent(Bool.self, forKey: .replayGainEnabled) ?? false
         replayGainMode = try c.decodeIfPresent(ReplayGainMode.self, forKey: .replayGainMode) ?? .track
         replayGainPreampDB = ReplayGainPolicy.sanitizedPreamp(try c.decodeIfPresent(Double.self, forKey: .replayGainPreampDB) ?? 0)
@@ -292,6 +295,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         crossfadeEnabled: Bool = false,
         crossfadeMode: CrossfadeMode = .smart,
         crossfadeDuration: Double = PlaybackSettings.defaultCrossfadeDuration,
+        keepAlbumsAsMastered: Bool = true,
         replayGainEnabled: Bool = false,
         replayGainMode: ReplayGainMode = .automatic,
         replayGainPreampDB: Double = 0,
@@ -357,6 +361,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         self.crossfadeEnabled = crossfadeEnabled
         self.crossfadeMode = crossfadeMode
         self.crossfadeDuration = crossfadeDuration
+        self.keepAlbumsAsMastered = keepAlbumsAsMastered
         self.replayGainEnabled = replayGainEnabled
         self.replayGainMode = replayGainMode
         self.replayGainPreampDB = ReplayGainPolicy.sanitizedPreamp(replayGainPreampDB)
@@ -536,6 +541,7 @@ final class PlaybackSettingsStore {
     }
     var crossfadeMode: CrossfadeMode { didSet { persist() } }
     var crossfadeDuration: Double { didSet { persist() } }
+    var keepAlbumsAsMastered: Bool { didSet { persist() } }
     var replayGainEnabled: Bool { didSet { persist() } }
     var replayGainMode: ReplayGainMode { didSet { persist() } }
     var replayGainPreampDB: Double { didSet { persist() } }
@@ -698,6 +704,7 @@ final class PlaybackSettingsStore {
         self.crossfadeEnabled = s.crossfadeEnabled
         self.crossfadeMode = s.crossfadeMode
         self.crossfadeDuration = s.crossfadeDuration
+        self.keepAlbumsAsMastered = s.keepAlbumsAsMastered
         self.replayGainEnabled = s.replayGainEnabled
         self.replayGainMode = s.replayGainMode
         self.replayGainPreampDB = s.replayGainPreampDB
@@ -831,6 +838,7 @@ extension PlaybackSettingsStore {
         crossfadeEnabled = s.crossfadeEnabled
         crossfadeMode = s.crossfadeMode
         crossfadeDuration = s.crossfadeDuration
+        keepAlbumsAsMastered = s.keepAlbumsAsMastered
         replayGainEnabled = s.replayGainEnabled
         replayGainMode = s.replayGainMode
         replayGainPreampDB = s.replayGainPreampDB
@@ -908,6 +916,7 @@ extension PlaybackSettingsStore {
             crossfadeEnabled: crossfadeEnabled,
             crossfadeMode: crossfadeMode,
             crossfadeDuration: crossfadeDuration,
+            keepAlbumsAsMastered: keepAlbumsAsMastered,
             replayGainEnabled: replayGainEnabled,
             replayGainMode: replayGainMode,
             replayGainPreampDB: replayGainPreampDB,

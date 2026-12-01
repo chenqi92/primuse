@@ -138,12 +138,34 @@ enum TVCredentialStore {
                 }
             }
         }
+        registerCustomHeaders(for: source, entry: entry, credential: &cred)
         if let relay = bundle?.relay, RelayStreamResolver.relayTypes.contains(source.type) {
             cred.extra["relay_host"] = relay.host
             cred.extra["relay_port"] = String(relay.port)
             cred.extra["relay_token"] = relay.token
         }
         return cred
+    }
+
+    /// 自定义请求头(Cloudflare Access 之类)随凭据包或可同步钥匙串来到电视。凭据包里有这个
+    /// 源的条目时以它为准(条目里没有这一项就是手机上删掉了),没有条目才回退钥匙串。
+    /// 每次读凭据都重新登记进进程内注册表:构建连接器、解析播放地址都先走这里,
+    /// 头先登记、后发请求;没有头就注销,删除也能传到电视。
+    private static func registerCustomHeaders(
+        for source: MusicSource,
+        entry: CredentialEntry?,
+        credential cred: inout SourceCredential
+    ) {
+        guard SourceCustomHeaders.isSupported(for: source.type) else { return }
+        let key = SourceCustomHeaders.credentialExtraKey
+        let json: String?
+        if let entry, !entry.isEmpty {
+            json = entry.extra[key]
+        } else {
+            json = keychainPassword(account: SourceCustomHeaders.keychainAccount(sourceID: source.id))
+        }
+        if let json, !json.isEmpty { cred.extra[key] = json } else { cred.extra[key] = nil }
+        SourceCustomHeaders.register(source: source, headers: SourceCustomHeaders.decode(json))
     }
 
     /// 是否已有 CloudTokenManager 格式的 OAuth 凭据。成功刷新后优先更新同一条

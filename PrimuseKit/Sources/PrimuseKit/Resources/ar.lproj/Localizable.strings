@@ -1076,3 +1076,4 @@
 "listeningShare.error.invalidSettings" = "الإعدادات المرفقة غير صالحة أو لا يمكن مشاركتها.";
 "listeningShare.error.tooLarge" = "يتجاوز المحتوى المشترك الحجم المدعوم أو يتضمن ملفات صوتية لا يمكن تصديرها.";
 "listeningShare.error.incompleteFile" = "الملف غير مكتمل. يرجى مشاركته مرة أخرى.";
+"send_to_tv_credential_custom_headers" = "رؤوس HTTP مخصصة";

@@ -14,26 +14,27 @@ struct ListeningStatsChartsView: View {
     private let usesInlineSourcePicker: Bool
     @Environment(SourcesStore.self) private var sourcesStore
     @AppStorage("stats.selectedServerSourceID")
-    private var selectedServerSourceID = ""
+    var selectedServerSourceID = ""
     @AppStorage(ArtistNameConfiguration.storageKey) private var artistNameConfigurationData: Data?
-    private var artistNameConfiguration: ArtistNameConfiguration {
+    var artistNameConfiguration: ArtistNameConfiguration {
         guard let data = artistNameConfigurationData,
               let configuration = try? JSONDecoder().decode(ArtistNameConfiguration.self, from: data),
               configuration.isSupported else { return .defaultValue }
         return configuration.normalized()
     }
     #if os(macOS)
-    @State private var range: PlayHistoryStore.Range
+    @State var range: PlayHistoryStore.Range
     @State private var statsRefreshGeneration = 0
     @State private var model: Model
     #else
-    @State private var range: PlayHistoryStore.Range
+    @State var range: PlayHistoryStore.Range
     @State private var activityChart: MobileActivityChart = .duration
     @Environment(\.pmHeightClass) private var heightClass
     #endif
-    @State private var statsCalendar = ListeningCalendar.current
-    @State private var prefersLocalSource: Bool
-    @State private var heatmapYear: Int?
+    @State var statsCalendar = ListeningCalendar.current
+    @State var prefersLocalSource: Bool
+    @State var heatmapYear: Int?
+    @State var merged = MergedListeningStatsModel()
     @State private var rankTab: RankTab = .songs
     @State private var showClearConfirm = false
     private var store: PlayHistoryStore { .shared }
@@ -101,7 +102,7 @@ struct ListeningStatsChartsView: View {
                         sourcePicker
                     } label: {
                         HStack(spacing: 4) {
-                            Text(selectedServerSource?.name ?? String(localized: "stats_source_local"))
+                            Text(sourceLabel)
                                 .lineLimit(1)
                                 .frame(maxWidth: 110)
                             Image(systemName: "chevron.down")
@@ -110,7 +111,7 @@ struct ListeningStatsChartsView: View {
                         .font(.subheadline)
                     }
                     .accessibilityLabel("stats_data_source")
-                    .accessibilityValue(selectedServerSource?.name ?? String(localized: "stats_source_local"))
+                    .accessibilityValue(sourceLabel)
                 }
             }
         }
@@ -121,8 +122,10 @@ struct ListeningStatsChartsView: View {
         .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
             statsCalendar = ListeningCalendar.current
         }
+        .modifier(mergedDriver)
         .onChange(of: serverSourceIDs, initial: true) { _, validIDs in
             if !selectedServerSourceID.isEmpty,
+               selectedServerSourceID != ListeningStatsSourceChoice.deviceStorageValue,
                !validIDs.contains(selectedServerSourceID) {
                 selectedServerSourceID = ""
             }
@@ -134,7 +137,7 @@ struct ListeningStatsChartsView: View {
         #if os(macOS)
         macBody
         #else
-        let snapshot = makeStatsSnapshot(rankLimit: 20)
+        let snapshot = mergedVisibleSnapshot ?? makeStatsSnapshot(rankLimit: 20)
         Form {
             Section {
                 if showsInlineSourcePicker {
@@ -148,7 +151,8 @@ struct ListeningStatsChartsView: View {
                 .pickerStyle(.segmented)
             }
 
-            if store.entries.isEmpty {
+            mergedNotesView
+            if !snapshot.hasHistory {
                 emptySection
             } else {
                 summarySection(snapshot: snapshot)
@@ -171,7 +175,7 @@ struct ListeningStatsChartsView: View {
         #endif
     }
 
-    private var serverSources: [MusicSource] {
+    var serverSources: [MusicSource] {
         sourcesStore.sources.filter {
             $0.isEnabled
                 && !$0.isDeleted
@@ -179,11 +183,11 @@ struct ListeningStatsChartsView: View {
         }
     }
 
-    private var serverSourceIDs: [String] {
+    var serverSourceIDs: [String] {
         serverSources.map(\.id)
     }
 
-    private var selectedServerSource: MusicSource? {
+    var selectedServerSource: MusicSource? {
         prefersLocalSource ? nil : serverSources.first { $0.id == selectedServerSourceID }
     }
 
@@ -217,10 +221,11 @@ struct ListeningStatsChartsView: View {
 
     private var sourcePicker: some View {
         Picker("stats_data_source", selection: Binding(
-            get: { prefersLocalSource ? "" : selectedServerSourceID },
+            get: { sourceChoice.storageValue },
             set: { selectedServerSourceID = $0; prefersLocalSource = false }
         )) {
-            Text("stats_source_local").tag("")
+            Text("stats_source_all").tag("")
+            Text("stats_source_local").tag(ListeningStatsSourceChoice.deviceStorageValue)
             ForEach(serverSources) { source in
                 Text(source.name).tag(source.id)
             }
@@ -233,6 +238,7 @@ struct ListeningStatsChartsView: View {
         return ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 24) {
                 macStatsHeader(snapshot: snapshot)
+                mergedNotesView
 
                 if let snapshot {
                     if snapshot.hasHistory {
@@ -964,7 +970,7 @@ struct ListeningStatsChartsView: View {
     }
 
     private var visibleMacSnapshot: StatsSnapshot? {
-        model.visibleSnapshot(for: macPresentationKey)
+        mergedVisibleSnapshot ?? model.visibleSnapshot(for: macPresentationKey)
     }
 
     private func refreshMacSnapshot(trigger: StatsRefreshTrigger) async {
@@ -1028,7 +1034,8 @@ struct ListeningStatsChartsView: View {
         now: Date,
         calendar: Calendar,
         rankLimit: Int = 6,
-        artistNameConfiguration: ArtistNameConfiguration = .defaultValue
+        artistNameConfiguration: ArtistNameConfiguration = .defaultValue,
+        mergedPlays: MergedListeningAssembly? = nil
     ) -> StatsSnapshot {
         let currentStart = range.statisticsStartDate(now: now, calendar: calendar)
         let previousInterval = statsPreviousRangeInterval(
@@ -1045,7 +1052,7 @@ struct ListeningStatsChartsView: View {
             && entry.playedAt.timeIntervalSinceReferenceDate >= currentStart.timeIntervalSinceReferenceDate && entry.playedAt.timeIntervalSinceReferenceDate <= now.timeIntervalSinceReferenceDate {
             spokenWordSec += entry.listenedSec.isFinite ? max(0, entry.listenedSec) : 0
         }
-        let entries = PlayHistoryStore.musicEntries(allEntries, classification: context)
+        let entries = PlayHistoryStore.musicEntries(allEntries, classification: context) + (mergedPlays?.serverEntries ?? [])
         var scopedEntries: [PlayHistoryStore.Entry] = []
         var previousPlayCount = 0
         for entry in entries {
@@ -1056,6 +1063,8 @@ struct ListeningStatsChartsView: View {
             }
         }
 
+        // 只有累计次数的来源多出来的次数没有时刻：排名和计数用，不进下面按天、按小时的时间线。
+        if range == .all, let undated = mergedPlays?.undated { scopedEntries += undated.map(\.entry) }
         let timeline = ListeningActivityTimeline(
             events: entries.map { .init(date: $0.playedAt, seconds: $0.listenedSec) },
             selectedStart: range == .all ? nil : currentStart,
@@ -1066,44 +1075,28 @@ struct ListeningStatsChartsView: View {
         // 同一首歌在几个源里各有一份时算一首；摘要、常听和三张榜共用一次分组。
         let songKeys = PlayHistoryStore.songIdentityKeys(scopedEntries)
         let playsBySong = Dictionary(grouping: scopedEntries) { songKeys[$0.songID] ?? $0.songID }
-        let summary = PlayHistoryStore.summary(for: scopedEntries, calendar: calendar, songKeys: songKeys)
+        // 累计次数每首歌只放了一条记录，其余几次按次数加在汇总、常听和榜单上（见 `MergedListeningAssembly.undated`）。
+        let extra = range == .all ? (mergedPlays?.undatedExtraPlays(songKeys: songKeys) ?? .init()) : .init()
+        let summary = extra.adding(to: PlayHistoryStore.summary(for: scopedEntries, calendar: calendar, songKeys: songKeys))
 
         var snapshot = StatsSnapshot(
-            hasHistory: !allEntries.isEmpty,
+            hasHistory: !allEntries.isEmpty || mergedPlays?.hasPlays == true,
             summary: summary,
             timeline: timeline,
             previousPlayCount: range == .all ? nil : previousPlayCount,
-            heavyRotationCount: playsBySong.values.lazy.filter { $0.count >= 5 }.count,
-            topSongs: PlayHistoryStore.rankedItems(from: scopedEntries, category: .songs, limit: rankLimit, songKeys: songKeys),
+            heavyRotationCount: playsBySong.lazy.filter { $0.value.count + (extra.byGroup[$0.key] ?? 0) >= 5 }.count,
+            topSongs: PlayHistoryStore.rankedItems(from: scopedEntries, category: .songs, limit: rankLimit, songKeys: songKeys,
+                                                 extraEvents: extra.events),
             topArtists: PlayHistoryStore.rankedItems(from: scopedEntries, category: .artists, limit: rankLimit,
-                                                   songKeys: songKeys, artistNameConfiguration: artistNameConfiguration),
-            topAlbums: PlayHistoryStore.rankedItems(from: scopedEntries, category: .albums, limit: rankLimit, songKeys: songKeys),
+                                                   songKeys: songKeys, artistNameConfiguration: artistNameConfiguration, extraEvents: extra.events),
+            topAlbums: PlayHistoryStore.rankedItems(from: scopedEntries, category: .albums, limit: rankLimit, songKeys: songKeys,
+                                                  extraEvents: extra.events),
             spokenWordSec: spokenWordSec
         )
         #if os(macOS)
         snapshot.heatmap = makeMacHeatmapSnapshot(timeline: timeline, range: range, now: now, calendar: calendar)
         #endif
         return snapshot
-    }
-
-    nonisolated private static func statsPreviousRangeInterval(
-        range: PlayHistoryStore.Range,
-        now: Date,
-        currentStart: Date,
-        calendar: Calendar
-    ) -> DateInterval? {
-        let component: Calendar.Component
-        switch range {
-        case .week: component = .weekOfYear
-        case .month: component = .month
-        case .year: component = .year
-        case .all: return nil
-        }
-        guard let start = calendar.date(byAdding: component, value: -1, to: currentStart),
-              let end = calendar.date(byAdding: component, value: -1, to: now) else {
-            return nil
-        }
-        return DateInterval(start: start, end: end)
     }
 
     // MARK: - Sections
@@ -1376,274 +1369,6 @@ private extension ListeningStatsChartsView {
         }
         .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) }
         .chartYScale(domain: 0...max(1, Double(timeline.hourlyCounts.max() ?? 0) * 1.12))
-    }
-}
-
-struct MobileListeningActivityView: View {
-    let counts: [(date: Date, count: Int)]
-    let range: ServerListeningStatsRange
-
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.pmHeightClass) private var heightClass
-    @State private var selectedYear: Int?
-    @State private var selectedDay: Date?
-    @State private var expandedMonth: Date?
-
-    var body: some View {
-        let model = ListeningActivityCalendar(counts: counts, now: Date(), calendar: ListeningCalendar.current)
-        let year = selectedYear.flatMap { model.availableYears.contains($0) ? $0 : nil }
-            ?? model.calendar.component(.year, from: model.today)
-        let maximum = counts.filter {
-            range != .all || model.calendar.component(.year, from: $0.date) == year
-        }.map(\.count).max() ?? 0
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                if range == .week {
-                    let days = model.days(in: .weekOfYear, containing: model.today)
-                    Text(dateRangeLabel(days: days))
-                        .font(.subheadline.weight(.medium))
-                } else if range == .month {
-                    Text(model.today, format: .dateTime.year().month(.wide))
-                        .font(.subheadline.weight(.medium))
-                } else if range == .all && model.availableYears.count > 1 {
-                    Text("stats_calendar_title")
-                        .font(.subheadline.weight(.medium))
-                } else {
-                    Text(verbatim: String(year))
-                        .font(.subheadline.weight(.medium).monospacedDigit())
-                }
-                Spacer(minLength: 8)
-                if range == .all && model.availableYears.count > 1 {
-                    Picker("stats_range_year", selection: Binding(
-                        get: { year }, set: { selectedYear = $0; selectedDay = nil }
-                    )) {
-                        ForEach(model.availableYears, id: \.self) { item in
-                            Text(verbatim: String(item)).tag(item)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                }
-            }
-
-            switch range {
-            case .week:
-                weekStrip(model: model, maximum: maximum)
-            case .month:
-                monthGrid(date: model.today, model: model, maximum: maximum)
-                dayDetail(model: model)
-            case .year, .all:
-                let months = model.months(in: year)
-                eagerGrid(count: months.count, columns: dynamicTypeSize.isAccessibilitySize ? 2 : 3,
-                          horizontalSpacing: 14, verticalSpacing: 16) { index in
-                    let month = months[index]
-                    Button { selectedDay = nil; expandedMonth = month } label: {
-                        miniMonth(date: month, model: model, maximum: maximum)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(month.formatted(.dateTime.year().month(.wide)))
-                    .accessibilityValue(playCountLabel(model.days(in: .month, containing: month).compactMap(\.count).reduce(0, +)))
-                }
-            }
-            legend
-        }
-        .onChange(of: range) { _, _ in
-            selectedYear = nil
-            selectedDay = nil
-            expandedMonth = nil
-        }
-        .sheet(isPresented: Binding(get: { expandedMonth != nil }, set: { if !$0 { expandedMonth = nil } })) {
-            if let month = expandedMonth {
-                NavigationStack {
-                    Form {
-                        Section {
-                            monthGrid(date: month, model: model, maximum: maximum)
-                            dayDetail(model: model)
-                        } footer: {
-                            Text("stats_heatmap_footer")
-                        }
-                    }
-                    .navigationTitle(month.formatted(.dateTime.year().month(.wide)))
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("done") { expandedMonth = nil }
-                        }
-                    }
-                }
-                .presentationDetents([.medium, .large])
-            }
-        }
-    }
-
-    private func weekStrip(model: ListeningActivityCalendar, maximum: Int) -> some View {
-        HStack(alignment: .top, spacing: 4) {
-            ForEach(model.days(in: .weekOfYear, containing: model.today)) { day in
-                VStack(spacing: 7) {
-                    Text(day.date, format: .dateTime.weekday(.narrow))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    VStack(spacing: 6) {
-                        Text(model.calendar.component(.day, from: day.date), format: .number.grouping(.never))
-                            .font(.caption2)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                        Text(day.count.map { $0.formatted() } ?? "—")
-                            .font(.callout.weight(.semibold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
-                    }
-                    .monospacedDigit()
-                    .frame(maxWidth: .infinity, minHeight: 62)
-                    .background(fill(day, maximum: maximum), in: .rect(cornerRadius: 8))
-                    .overlay {
-                        if model.calendar.isDate(day.date, inSameDayAs: model.today) {
-                            RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 1.5)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(day.date.formatted(date: .long, time: .omitted))
-                .accessibilityValue(day.count.map(playCountLabel) ?? "—")
-            }
-        }
-    }
-
-    private func monthGrid(date: Date, model: ListeningActivityCalendar, maximum: Int) -> some View {
-        let cells = model.monthCells(containing: date)
-        let count = ((cells.lastIndex { $0 != nil } ?? 0) / 7 + 1) * 7
-        // 六行日格加表头，40 一格在手机横屏就是一整屏。横屏每格横向反而宽得多，
-        // 收高度不会让它变得难点。留白格要跟着一起收，否则整月会错位。
-        let dayCellHeight = heightClass.value(40, compact: 28)
-        return eagerGrid(count: count + 7, columns: 7, horizontalSpacing: 5, verticalSpacing: 5) { index in
-            if index < 7 {
-                Text(model.calendar.veryShortStandaloneWeekdaySymbols[(model.calendar.firstWeekday - 1 + index) % 7])
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityHidden(true)
-            } else {
-                if let day = cells[index - 7] {
-                    Button { selectedDay = day.date } label: {
-                        Text(model.calendar.component(.day, from: day.date), format: .number.grouping(.never))
-                            .font(.callout.monospacedDigit())
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                            .foregroundStyle(day.count == nil ? .secondary : .primary)
-                            .frame(maxWidth: .infinity, minHeight: dayCellHeight)
-                            .background(fill(day, maximum: maximum), in: .rect(cornerRadius: 7))
-                            .overlay {
-                                if day.date == selectedDay || (selectedDay == nil && day.date == model.today) {
-                                    RoundedRectangle(cornerRadius: 7).strokeBorder(Color.accentColor, lineWidth: 1.5)
-                                }
-                            }
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(day.count == nil)
-                    .accessibilityLabel(day.date.formatted(date: .long, time: .omitted))
-                    .accessibilityValue(day.count.map(playCountLabel) ?? "—")
-                } else {
-                    Color.clear.frame(height: dayCellHeight).accessibilityHidden(true)
-                }
-            }
-        }
-    }
-
-    private func miniMonth(date: Date, model: ListeningActivityCalendar, maximum: Int) -> some View {
-        let cells = model.monthCells(containing: date)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 3) {
-                Text(date, format: .dateTime.month(.abbreviated))
-                    .font(.caption.weight(.medium))
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            eagerGrid(count: cells.count, columns: 7, horizontalSpacing: 2, verticalSpacing: 2) { index in
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(cells[index].map { fill($0, maximum: maximum) } ?? .clear)
-                    // 年视图一屏十二个小月历，横屏下每格再收一档才看得到一整行。
-                    .frame(height: heightClass.value(9, compact: 7))
-            }
-        }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .ignore)
-    }
-
-    // Form must measure every calendar row up front; lazy estimates can oscillate
-    // as the enclosing collection view repeatedly asks for the cell's height.
-    private func eagerGrid<Content: View>(
-        count: Int, columns: Int, horizontalSpacing: CGFloat, verticalSpacing: CGFloat,
-        @ViewBuilder content: @escaping (Int) -> Content
-    ) -> some View {
-        VStack(spacing: verticalSpacing) {
-            ForEach(0..<((count + columns - 1) / columns), id: \.self) { row in
-                HStack(alignment: .top, spacing: horizontalSpacing) {
-                    ForEach(0..<columns, id: \.self) { column in
-                        let index = row * columns + column
-                        if index < count {
-                            content(index).frame(maxWidth: .infinity)
-                        } else {
-                            Color.clear.frame(height: 0).frame(maxWidth: .infinity)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func dayDetail(model: ListeningActivityCalendar) -> some View {
-        let fallback = expandedMonth.flatMap {
-            model.days(in: .month, containing: $0).last(where: { $0.count != nil })?.date ?? $0
-        } ?? model.today
-        let date = selectedDay ?? fallback
-        let count = model.days(in: .month, containing: date).first { $0.date == date }?.count
-        return ViewThatFits(in: .horizontal) {
-            HStack {
-                Text(date, format: .dateTime.month().day().weekday())
-                Spacer()
-                Text(count.map(playCountLabel) ?? "—")
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(date, format: .dateTime.month().day().weekday())
-                Text(count.map(playCountLabel) ?? "—")
-            }
-        }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-    }
-
-    private func fill(_ day: ListeningActivityCalendar.Day, maximum: Int) -> Color {
-        guard let count = day.count else { return Color.secondary.opacity(0.035) }
-        guard count > 0, maximum > 0 else { return Color.secondary.opacity(0.10) }
-        return Color.accentColor.opacity(0.16 + 0.44 * log(Double(count) + 1) / log(Double(maximum) + 1))
-    }
-
-    private var legend: some View {
-        HStack(spacing: 4) {
-            Text("stats_legend_less")
-            ForEach(0..<5, id: \.self) { level in
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(level == 0 ? Color.secondary.opacity(0.10) : Color.accentColor.opacity(0.16 + Double(level) * 0.11))
-                    .frame(width: 10, height: 10)
-            }
-            Text("stats_legend_more")
-        }
-        .font(.caption2)
-        .foregroundStyle(.secondary)
-        .accessibilityHidden(true)
-    }
-
-    private func playCountLabel(_ count: Int) -> String {
-        String(format: String(localized: "stats_play_count_format"), count)
-    }
-
-    private func dateRangeLabel(days: [ListeningActivityCalendar.Day]) -> String {
-        guard let first = days.first, let last = days.last else { return "" }
-        return "\(first.date.formatted(.dateTime.month().day())) – \(last.date.formatted(.dateTime.month().day()))"
     }
 }
 #endif

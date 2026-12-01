@@ -149,7 +149,8 @@ final class SourceAddressProbeController {
         reading: SourceAddressFormPolicy.FormReading,
         sourceType: MusicSourceType,
         probing: Set<UUID>,
-        extraHeaders: (@Sendable (URL) -> [String: String])? = nil
+        extraHeaders: (@Sendable (URL) -> [String: String])? = nil,
+        customHeaders: [SourceCustomHeader] = []
     ) async -> Outcome {
         let plans = Self.plans(rows: rows, reading: reading, probing: probing)
         guard plans.isEmpty == false else { return Outcome() }
@@ -163,7 +164,9 @@ final class SourceAddressProbeController {
                 + "candidates=\(plans.map(\.candidates.count))"
         )
 
-        let resolver = SourceEndpointResolver(load: session.loader(extraHeaders: extraHeaders))
+        let resolver = SourceEndpointResolver(
+            load: Self.loader(session: session, extraHeaders: extraHeaders, customHeaders: customHeaders)
+        )
         var resolutions: [UUID: SourceEndpointResolver.Resolution] = [:]
         await withTaskGroup(of: (UUID, SourceEndpointResolver.Resolution?).self) { group in
             // 两行地址并发探,而不是一行等完再探下一行:每一轮最长要二十几秒,

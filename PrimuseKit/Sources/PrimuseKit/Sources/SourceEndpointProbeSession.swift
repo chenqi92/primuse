@@ -76,7 +76,7 @@ public final class SourceEndpointProbeSession: @unchecked Sendable {
         }
     }
 
-    private static func headerFields(of response: HTTPURLResponse) -> [String: String] {
+    static func headerFields(of response: HTTPURLResponse) -> [String: String] {
         var fields: [String: String] = [:]
         for (key, value) in response.allHeaderFields {
             guard let name = key as? String else { continue }
@@ -88,13 +88,13 @@ public final class SourceEndpointProbeSession: @unchecked Sendable {
     /// 正文只看开头几 KB:判定要的字段名都在最前面,而一个认错了的候选可能是一整页
     /// HTML。非 UTF-8 的正文(打到 TLS 端口时回来的二进制)按 latin-1 读,让子串
     /// 匹配仍能进行而不是整块丢掉。
-    private static func bodyPrefix(of data: Data, limit: Int) -> String {
+    static func bodyPrefix(of data: Data, limit: Int) -> String {
         let slice = data.prefix(limit)
         if let text = String(data: slice, encoding: .utf8) { return text }
         return String(data: slice, encoding: .isoLatin1) ?? ""
     }
 
-    private static func probeFailure(for error: any Error) -> SourceServiceProbeFailure {
+    static func probeFailure(for error: any Error) -> SourceServiceProbeFailure {
         guard let urlError = error as? URLError else {
             return SourceServiceProbeFailure(.connectionFailed)
         }
@@ -119,7 +119,7 @@ public final class SourceEndpointProbeSession: @unchecked Sendable {
     }
 }
 
-private final class SourceEndpointProbeDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+final class SourceEndpointProbeDelegate: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(
         _ session: URLSession,
         didReceive challenge: URLAuthenticationChallenge
@@ -172,7 +172,7 @@ private final class SourceEndpointProbeDelegate: NSObject, URLSessionTaskDelegat
         completionHandler(request)
     }
 
-    private static func isSameOrigin(_ lhs: URL, _ rhs: URL) -> Bool {
+    static func isSameOrigin(_ lhs: URL, _ rhs: URL) -> Bool {
         guard let lhsScheme = lhs.scheme?.lowercased(),
               let rhsScheme = rhs.scheme?.lowercased(),
               lhsScheme == rhsScheme,

@@ -1129,3 +1129,4 @@
 "listeningShare.error.invalidSettings" = "포함된 설정이 올바르지 않거나 공유할 수 없습니다.";
 "listeningShare.error.tooLarge" = "공유 콘텐츠가 크기 제한을 초과했거나 내보낼 수 없는 오디오가 포함되어 있습니다.";
 "listeningShare.error.incompleteFile" = "파일이 완전하지 않습니다. 다시 공유해 주세요.";
+"send_to_tv_credential_custom_headers" = "사용자 지정 HTTP 헤더";
