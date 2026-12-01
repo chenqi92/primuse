@@ -12,10 +12,16 @@ enum LibraryCatalogSlowStatementReporter {
         })
     }
 
-    /// 一行日志:语句压成一行,截到 300 个字符。
+    /// 语句最多留多少个字符:开头与结尾各一段。
+    static let headLength = 120
+    static let tailLength = 240
+
+    /// 一行日志:语句压成一行。太长的留开头和结尾,中间用「…」代替 —— 歌曲行的列清单就有三百多个字符,
+    /// 只留开头的话每条读歌曲行的语句看上去都一样,分不出是谁发的;区别在结尾的 WHERE / ORDER BY。
     static func line(connection: String, milliseconds: Double, sql: String) -> String {
         let flat = sql.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         let head = String(format: "🐢 catalog slow statement connection=%@ ms=%.0f sql=", connection, milliseconds)
-        return head + String(flat.prefix(300))
+        guard flat.count > headLength + tailLength + 3 else { return head + flat }
+        return head + String(flat.prefix(headLength)) + " … " + String(flat.suffix(tailLength))
     }
 }
