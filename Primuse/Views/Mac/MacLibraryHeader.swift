@@ -359,6 +359,7 @@ struct MacNavigationBackButton: View {
         .help(Text("back_to_options"))
         .accessibilityIdentifier(accessibilityIdentifier)
         .pmHoverLift()
+        .macSwipeBackHandler(priority: .detail, action: action)
     }
 
     private var foregroundColor: Color {

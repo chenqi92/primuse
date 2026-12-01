@@ -1,5 +1,6 @@
 #if os(macOS)
 import os
+import PrimuseKit
 import SwiftUI
 
 /// Native macOS slider that opts out of `isMovableByWindowBackground`.
@@ -200,6 +201,55 @@ final class PMWindowSafeSlider: NSSlider {
             }
         }
         super.mouseDown(with: event)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard isEnabled else {
+            super.scrollWheel(with: event)
+            return
+        }
+        guard event.momentumPhase.isEmpty else { return }
+        let endsEditing = event.phase.contains(.ended)
+            || event.phase.contains(.cancelled)
+            || !event.hasPreciseScrollingDeltas
+        if !applyScrollWheelDelta(
+            deltaX: Double(event.scrollingDeltaX),
+            deltaY: Double(event.scrollingDeltaY),
+            hasPreciseDeltas: event.hasPreciseScrollingDeltas,
+            isDirectionInverted: event.isDirectionInvertedFromDevice,
+            endsEditing: endsEditing
+        ) && endsEditing {
+            onEditingChanged(false)
+        }
+    }
+
+    @discardableResult
+    func applyScrollWheelDelta(
+        deltaX: Double,
+        deltaY: Double,
+        hasPreciseDeltas: Bool,
+        isDirectionInverted: Bool,
+        endsEditing: Bool
+    ) -> Bool {
+        guard isEnabled else { return false }
+        guard let next = MacVolumeScrollGesturePolicy.adjustedValue(
+            current: doubleValue,
+            range: minValue...maxValue,
+            deltaX: deltaX,
+            deltaY: deltaY,
+            hasPreciseDeltas: hasPreciseDeltas,
+            isDirectionInverted: isDirectionInverted
+        ) else {
+            return false
+        }
+        doubleValue = next
+        if let action {
+            sendAction(action, to: target)
+        }
+        if endsEditing {
+            onEditingChanged(false)
+        }
+        return true
     }
 }
 
