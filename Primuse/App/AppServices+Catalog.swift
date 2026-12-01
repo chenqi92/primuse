@@ -249,16 +249,12 @@ extension AppServices {
                 return nil
             }
 
-            let songs: [Song]
-            if let playlist = library.playlists.first(where: { $0.id == resolved.selected.id }) {
-                songs = library.playlistSongs(playlist.id)
-            } else if let smart = library.smartPlaylists.first(where: { $0.id == resolved.selected.id }) {
-                songs = await SmartPlaylistEngine.matchedSongIDs(smart, in: library, history: .shared)
-                    .compactMap { library.visibleSong(id: $0) }
-            } else {
-                return nil
+            // 按成员 id 排队,不取整张歌单的歌曲行。
+            guard let ids = await library.playbackMemberIDs(ofPlaylistOrSmart: resolved.selected.id) else { return nil }
+            playerService.shuffleEnabled = false
+            Task { @MainActor [playerService] in
+                await playerService.play(queueIDs: ids, caller: "AppIntent")
             }
-            guard startIntentQueue(songs) != nil else { return nil }
             return String(
                 format: String(localized: "intent_playing_playlist_format"),
                 resolved.selected.name

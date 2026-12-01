@@ -175,33 +175,11 @@ final class PlayMediaIntentHandler: NSObject,
                 )
 
             case .wholeLibrary(let shouldShuffle):
-                // 「播放音乐」:可播放的音乐(不含不喜欢的)在目录上拼成 id 列表、在主线程外打乱,
-                // 只物化第一窗,同资料库「随机播放全部」。队列装上之前就答复 Siri(开始放远端
-                // 的歌可能要几十秒,见下面 `.songs` 的说明);一首能放的都没有时答复没找到。
-                let library = AppServices.shared.musicLibrary
-                let request = CatalogLibraryQueueRequest(
-                    order: shouldShuffle ? .shuffled : .asGiven,
-                    kinds: [.music],
-                    excludedIDs: library.dislikedSongIDs
-                )
-                let outcome = await player.queueLibraryFromCatalog(request, caller: "SiriKit") {
-                    player.shuffleEnabled = shouldShuffle
-                    Self.respond(.success, completion: completion, startedAt: startedAt, detail: "library-queue")
-                }
-                switch outcome {
-                case .installed:
-                    return
-                case .superseded:
-                    // 准备的这一会儿又点了别的歌:那一个接着放,这次请求也算接下了。
-                    Self.respond(.success, completion: completion, startedAt: startedAt, detail: "library-queue-superseded")
-                    return
-                case .nothingToPlay:
-                    Self.respond(.failureUnknownMediaType, completion: completion, startedAt: startedAt, detail: "empty-queue")
-                    return
-                case .unavailable:
-                    Self.respond(.failureUnknownMediaType, completion: completion, startedAt: startedAt, detail: "unresolved")
-                    return
-                }
+                await Self.playWholeLibrary(shouldShuffle: shouldShuffle, player: player, completion: completion, startedAt: startedAt)
+
+            case .memberIDs(let ids, let shouldShuffle):
+                Self.playMemberIDs(ids, shouldShuffle: shouldShuffle, intent: intent, player: player)
+                Self.respond(.success, completion: completion, startedAt: startedAt, detail: "playlist-members")
 
             case .radio(let station):
                 let outcome = await AppServices.shared.startRadioForIntent(station)
@@ -984,20 +962,8 @@ final class PlayMediaIntentHandler: NSObject,
             return nil
         }
 
-        let songs: [Song]
-        if let playlist = library.playlists.first(where: { $0.id == result.selected.id }) {
-            songs = library.playlistSongs(playlist.id)
-        } else if let smart = library.smartPlaylists.first(where: { $0.id == result.selected.id }) {
-            // 在曲库目录上匹配出 id(主线程外),再按 id 取歌。
-            songs = await SmartPlaylistEngine.matchedSongIDs(smart, in: library, history: .shared)
-                .compactMap { library.visibleSong(id: $0) }
-        } else {
-            return nil
-        }
-
-        let playable = songs.filteredPlayable()
-        guard !playable.isEmpty else { return nil }
-        return .songs(playable, shouldShuffle: intent.playShuffled == true)
+        guard let ids = await library.playbackMemberIDs(ofPlaylistOrSmart: result.selected.id) else { return nil }
+        return .memberIDs(ids, shouldShuffle: intent.playShuffled == true)
     }
 
     @MainActor
@@ -1420,7 +1386,7 @@ final class PlayMediaIntentHandler: NSObject,
             + query.genreNames.count
     }
 
-    private static func respond(
+    static func respond(
         _ code: INPlayMediaIntentResponseCode,
         completion: UncheckedBox<(INPlayMediaIntentResponse) -> Void>,
         startedAt: Date,
@@ -1434,6 +1400,8 @@ final class PlayMediaIntentHandler: NSObject,
 
 private enum IntentTarget {
     case songs([Song], shouldShuffle: Bool)
+    /// 点名的歌单:只带成员 id,按 id 排队(歌单再大也不物化成歌曲数组)。
+    case memberIDs([String], shouldShuffle: Bool)
     /// 「播放音乐」什么都没点名、现在就放:整库在目录上排队,不先物化成歌曲数组。
     case wholeLibrary(shouldShuffle: Bool)
     case radio(RadioStation)
@@ -1443,7 +1411,7 @@ private enum IntentTarget {
 
     var isSongs: Bool {
         switch self {
-        case .songs, .wholeLibrary: return true
+        case .songs, .wholeLibrary, .memberIDs: return true
         case .radio, .book, .podcast: return false
         }
     }
@@ -1451,7 +1419,7 @@ private enum IntentTarget {
 
 /// Intents completion handlers aren't `@Sendable`; this box crosses into the
 /// main-actor task while keeping the protocol-facing signature unchanged.
-private final class UncheckedBox<T>: @unchecked Sendable {
+final class UncheckedBox<T>: @unchecked Sendable {
     let value: T
     init(_ value: T) { self.value = value }
 }

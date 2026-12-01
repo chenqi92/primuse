@@ -4338,67 +4338,16 @@ struct CloudSharingControllerView: View {
 @MainActor
 @Observable
 final class CompanionAssetDownloadFlow {
-    private var planningTask: Task<Void, Never>?
+    var planningTask: Task<Void, Never>?
     var isPlanning: Bool { planningTask != nil }
-    private var cancelledPlanning = false
+    var cancelledPlanning = false
     /// 数完发现封面和歌词都已经在本机了。
-    private(set) var foundNothingToDownload = false
+    var foundNothingToDownload = false
     var showsLimitPrompt = false
     var showsCellularPrompt = false
-    private(set) var plan: SourceManager.CompanionAssetPlan?
-    private(set) var suggestedLimit: Int64 = ArtworkStoreLimitPolicy.unlimitedBytes
-    @ObservationIgnored private weak var sourceManager: SourceManager?
-
-    func begin(library: MusicLibrary, sourceManager: SourceManager) {
-        guard !isPlanning, plan == nil, sourceManager.companionAssetProgress == nil else { return }
-        self.sourceManager = sourceManager
-        foundNothingToDownload = false
-        cancelledPlanning = false
-        let songs = library.catalogScopedSongs(.visible)
-        let artists = library.catalogArtists() + library.catalogAlbumArtists()
-        let playlists = library.playlists
-        planningTask = Task {
-            var candidates = [Artist]()
-            candidates.reserveCapacity(artists.count)
-            for (index, artist) in artists.enumerated() {
-                if index.isMultiple(of: 64) {
-                    await Task.yield()
-                    guard !Task.isCancelled else { return }
-                }
-                var candidate = artist
-                candidate.thumbnailPath = SubsonicArtistArtworkRequest.contextualReference(
-                    artist: artist, song: library.preferredArtworkSong(forArtistID: artist.id)
-                )
-                candidates.append(candidate)
-            }
-            guard !Task.isCancelled else { return }
-            let scan = Task.detached(priority: .userInitiated) { [candidates] in
-                try SourceManager.companionAssetPlan(for: songs, artists: candidates, playlists: playlists)
-            }
-            let plan = await withTaskCancellationHandler {
-                try? await scan.value
-            } onCancel: {
-                scan.cancel()
-            }
-            guard !Task.isCancelled else { return }
-            planningTask = nil
-            guard let plan else { return }
-            guard !plan.isEmpty else {
-                foundNothingToDownload = true
-                return
-            }
-            self.plan = plan
-            if let suggestion = ArtworkStoreLimitPolicy.suggestedLimit(
-                projectedBytes: plan.projectedCoverBytes,
-                currentLimit: ArtworkStoreLimitSetting.currentBytes
-            ) {
-                suggestedLimit = suggestion
-                showsLimitPrompt = true
-            } else {
-                confirmNetworkThenStart()
-            }
-        }
-    }
+    var plan: SourceManager.CompanionAssetPlan?
+    var suggestedLimit: Int64 = ArtworkStoreLimitPolicy.unlimitedBytes
+    @ObservationIgnored weak var sourceManager: SourceManager?
 
     func cancel() {
         if let planningTask {
@@ -4437,7 +4386,7 @@ final class CompanionAssetDownloadFlow {
         plan = nil
     }
 
-    private func confirmNetworkThenStart() {
+    func confirmNetworkThenStart() {
         if NetworkMonitor.shared.isExpensive {
             showsCellularPrompt = true
         } else {

@@ -5713,8 +5713,8 @@ extension MusicLibrary {
     func beginScanPruning(_ incoming: [Song], sourceID: String) -> ScanPruningRecovery {
         adoptScannedIDsForRetainedSongs(incoming, sourceID: sourceID)
         let incomingIDs = Set(incoming.map(\.id))
-        let existingInSource = sourceStoredSongs(sourceID)
-        let removed = existingInSource.filter { !incomingIDs.contains($0.id) }
+        // 走完整个源再筛:只看前 5,000 首时,排在后面的、已经不在这次扫描里的歌永远剪不掉。
+        let removed = sourceStoredSongs(sourceID, notIn: incomingIDs)
         let removedLocalSegments = deviceLocalExcludedSongsByID.values.compactMap { song -> SongLocalRemovalEntry? in
             guard song.sourceID == sourceID, !incomingIDs.contains(song.id),
                   SourceFileDeletionPolicy.isFileSegment(song) else { return nil }
@@ -5753,19 +5753,6 @@ extension MusicLibrary {
         )
         recovery.prunedMemberships = playlistSongIDs
         return recovery
-    }
-
-    private func sourceStoredSongs(_ sourceID: String) -> [Song] {
-        catalogHost?.flushAuthoritativeWritesSync()
-        guard let catalog = catalogHost?.mirror.caughtUpCatalog else { return [] }
-        var rows: [Song] = []
-        try? catalog.forEachSongBatchInSource(sourceID, batchSize: 1_000) { batch in
-            for song in batch where admittedOutsideTheModel(song) != nil {
-                rows.append(song)
-            }
-            return rows.count < Self.boundedCollectionSongLimit
-        }
-        return rows
     }
 
     private func adoptScannedIDsForRetainedSongs(_ incoming: [Song], sourceID: String) {
@@ -10787,12 +10774,9 @@ extension MusicLibrary {
               !sourceIDs.isEmpty else { return index }
         var present = Set<String>()
         for sourceID in sourceIDs {
-            for song in sourceVisibleSongs(sourceID) where requested.contains(song.filePath) {
-                index.deviceLocalPathCandidates[song.filePath, default: []].append(
-                    Self.deviceLocalPathCandidate(song)
-                )
-                present.insert(song.id)
-            }
+            // 走完整个源,不是前 5,000 首:截断会让排在后面的歌看起来不在库里,
+            // 等认领的歌单成员与播放记录因此认不出本机已有的歌。
+            collectDeviceLocalPathCandidates(sourceID, requested: requested, into: &index, present: &present)
         }
         if let exact = catalogExactIDResolutionIndex(for: identities)?.presentSongIDs {
             present.formUnion(exact)

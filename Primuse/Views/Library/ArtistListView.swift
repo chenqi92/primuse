@@ -260,7 +260,8 @@ struct ArtistListView: View {
             toggleLike: { favorites.toggle(artistNamed: artist.name) },
             songs: { library.artistSongs(artist.id) },
             player: player,
-            recentItem: .init(kind: .artist, entityID: artist.id)
+            recentItem: .init(kind: .artist, entityID: artist.id),
+            wholeCollectionIDs: { library.artistSongIDs(artist.id) }
         )
     }
 

@@ -2484,10 +2484,10 @@ extension TVStore {
         )
     }
     private func mapSmart(_ sp: SmartPlaylist) -> TVPlaylist {
-        let matches = SmartPlaylistEngine.currentMatchedSongs(sp, in: library, history: .shared)
-        return TVPlaylist(id: sp.id, name: sp.name, kind: .smart, count: matches.count,
+        let matchedIDs = SmartPlaylistEngine.currentMatchedSongIDs(sp, in: library, history: .shared)
+        return TVPlaylist(id: sp.id, name: sp.name, kind: .smart, count: matchedIDs.count,
                           artworkSignature: "smart:\(sp.id):\(libraryContentRevision):\(playHistoryRevision)",
-                          artworkCandidates: matches.prefix(4).map {
+                          artworkCandidates: matchedIDs.prefix(4).compactMap { library.visibleSong(id: $0) }.map {
             TVPlaylistArtworkCandidate(id: $0.id, kind: .song, songID: $0.id,
                                         coverRef: $0.coverArtFileName, sourceID: $0.sourceID)
         })

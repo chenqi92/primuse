@@ -405,7 +405,7 @@ enum SmartPlaylistEngine {
 
     /// 缓存里这张歌单的目录匹配结果(可能是规则或曲库变了之前的那份);不是眼下这份时在后台重算一次,
     /// 算好后改 `smartPlaylistCatalogMatchRevision` 让读它的界面重画。
-    private static func cachedCatalogMatch(
+    static func cachedCatalogMatch(
         _ smart: SmartPlaylist,
         inputs memoryInputs: MatchInputs,
         host: LibraryCatalogHost,
@@ -442,7 +442,7 @@ enum SmartPlaylistEngine {
     }
 
     /// 缓存里的 id 总数上限:超过时别的歌单只留曲数(下次要 id 时重新流式扫一遍),不常驻整份。
-    static let catalogMatchCachedIDLimit = 20_000
+    nonisolated(unsafe) static var catalogMatchCachedIDLimit = 20_000 // 只在测试里改
 
     private static func storeCatalogMatch(
         _ result: CatalogMatchResult,
@@ -497,7 +497,7 @@ enum SmartPlaylistEngine {
         fileprivate let key: CatalogMatchKey
         /// 随机排序时存的是没洗牌、没截断的结果;太多时不留(见 `catalogMatchCachedIDLimit`)。
         // crash-pattern: allow song-id-collection-property 所有歌单合起来不超过 catalogMatchCachedIDLimit 首
-        fileprivate let ids: [String]?
+        let ids: [String]?
         fileprivate let matchedCount: Int
         fileprivate let playableCount: Int
 
@@ -506,7 +506,7 @@ enum SmartPlaylistEngine {
         }
     }
 
-    private static func finalized(ids: [String], smart: SmartPlaylist) -> [String] {
+    static func finalized(ids: [String], smart: SmartPlaylist) -> [String] {
         guard smart.sortField == .random else { return ids }
         return Array(ids.shuffled().prefix(max(0, smart.limit ?? Int.max)))
     }

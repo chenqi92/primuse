@@ -51,7 +51,8 @@ struct AlbumGridView: View {
             toggleLike: { favorites.toggle(album) },
             songs: { library.albumSongs(album.id) },
             player: player,
-            donation: .album(id: album.id)
+            donation: .album(id: album.id),
+            wholeCollectionIDs: { library.albumSongIDs(album.id) }
         )
     }
 

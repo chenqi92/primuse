@@ -1737,28 +1737,7 @@ extension MusicScraperService {
         resumedTargetIDs: [String]?
     ) async {
         let assetStore = MetadataAssetStore.shared
-        let musicCount = library.catalogMusicSongCount()
-        let isWholeVisibleLibrary = musicCount > 0 && songs.count >= min(musicCount, MusicLibrary.boundedCollectionSongLimit)
-        let targetAlbumIDs = Set(songs.compactMap(\.albumID))
-        let targetArtistIDs = Set(songs.compactMap(\.artistID))
-        let targetArtistNames = Set(
-            songs.compactMap(\.artistName)
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-                .filter { !$0.isEmpty }
-        )
-        let albumsInScope = isWholeVisibleLibrary
-            ? library.catalogAlbums()
-            : targetAlbumIDs.sorted().compactMap { library.visibleAlbum(id: $0) }
-        var seenArtistIDs = Set<String>()
-        var artistsInScope = library.catalogArtists().filter { artist in
-            let name = artist.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let included = isWholeVisibleLibrary || targetArtistIDs.contains(artist.id) || targetArtistNames.contains(name)
-            if included { seenArtistIDs.insert(artist.id) }
-            return included
-        }
-        for artistID in targetArtistIDs.sorted() where !seenArtistIDs.contains(artistID) {
-            if let artist = library.visibleArtist(id: artistID) { artistsInScope.append(artist) }
-        }
+        let (albumsInScope, artistsInScope) = Self.artworkScope(of: songs, in: library)
 
         let targetIDs: [String]
         if let resumedTargetIDs {

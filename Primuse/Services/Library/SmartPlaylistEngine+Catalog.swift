@@ -207,4 +207,33 @@ extension SmartPlaylistEngine {
             return .empty
         }
     }
+
+    /// 同 `currentMatchedSongs`,但只给命中的歌的 id,全部命中,不截断也不整行物化:电视的歌单墙、搜索结果按它排队与计数。
+    /// 目录可读时是后台算好的那份(规则或曲库变了先给上次的、在后台重算;一次都没算过时为空);结果多到缓存没留 id
+    /// (见 `catalogMatchCachedIDLimit`)时在目录上同步算一遍 id(只有 id,不是歌曲行);AI 歌单、目录读不了时走内存匹配。
+    @MainActor
+    static func currentMatchedSongIDs(
+        _ smart: SmartPlaylist,
+        in library: MusicLibrary,
+        history: PlayHistoryStore
+    ) -> [String] {
+        guard smart.effectiveKind != .ai,
+              let memoryInputs = inputs(for: smart, in: library, history: history),
+              let host = library.catalogHost, host.revisions.isReadable else {
+            return match(smart, in: library, history: history).map(\.id)
+        }
+        guard let entry = cachedCatalogMatch(smart, inputs: memoryInputs, host: host, in: library, history: history) else {
+            return []
+        }
+        if let ids = entry.ids { return finalized(ids: ids, smart: smart) }
+        let plan = makeEvaluationPlan(for: smart, in: library, history: history)
+        let excludedSourceID = memoryInputs.includesAppleMusicLibrary ? nil : AppleMusicLibraryIdentity.sourceID
+        guard let catalog = library.authoritativeCatalogLookup?.catalog
+            ?? library.lookupOutsideTheModel?.catalog
+            ?? library.catalogHost?.mirror.caughtUpCatalog,
+              let result = try? catalogMatch(plan: plan, excludedSourceID: excludedSourceID, catalog: catalog) else {
+            return []
+        }
+        return finalized(ids: result.ids, smart: smart)
+    }
 }

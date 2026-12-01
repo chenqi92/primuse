@@ -71,8 +71,8 @@ final class CarPlaySceneDelegate: UIResponder {
     /// and present the shared Now Playing template. Without this ownership, a
     /// delayed older request can push the template again just after the user
     /// taps Back, making the system button appear unresponsive.
-    private var nowPlayingPresentationTask: Task<Void, Never>?
-    private var nowPlayingPresentationRequestID: UUID?
+    var nowPlayingPresentationTask: Task<Void, Never>?
+    var nowPlayingPresentationRequestID: UUID?
     private var isNowPlayingTransitionInFlight = false
     private var navigationTransitionInFlight = false
     private let folderLibraryOwner = UUID()
@@ -81,7 +81,7 @@ final class CarPlaySceneDelegate: UIResponder {
     private var spokenWordChangesObserver: NSObjectProtocol?
     private var podcastChangesObserver: NSObjectProtocol?
 
-    private var layout: CarPlayLayoutConfiguration { CarPlaySettingsStore.shared.configuration }
+    var layout: CarPlayLayoutConfiguration { CarPlaySettingsStore.shared.configuration }
 }
 
 // MARK: - Scene lifecycle
@@ -1272,12 +1272,13 @@ extension CarPlaySceneDelegate {
 
     /// `donating`: a whole album or playlist tells Siri what is playing, so
     /// it can be suggested again later.
-    private func playCollection(
+    func playCollection(
         _ songs: [Song],
         title: String,
         shuffled: Bool = false,
         donating donation: SiriMediaDonationContainer? = nil
     ) {
+        if playsLargePlaylistByIDs(songs, title: title, shuffled: shuffled, donation: donation) { return }
         let playable = songs.filteredPlayable()
         guard !playable.isEmpty else {
             presentPlayFailureAlert(songTitle: title)
@@ -1295,7 +1296,7 @@ extension CarPlaySceneDelegate {
         play(queue: shuffled ? player.shufflePlayOrder(playable) : playable, startAt: 0)
     }
 
-    private static func isSpokenWordOnly(_ songs: [Song]) -> Bool {
+    static func isSpokenWordOnly(_ songs: [Song]) -> Bool {
         let spokenWordIDs = AppServices.shared.musicLibrary.spokenWordSongIDs
         return !songs.isEmpty && !spokenWordIDs.isEmpty && songs.allSatisfy { spokenWordIDs.contains($0.id) }
     }
@@ -1981,36 +1982,9 @@ extension CarPlaySceneDelegate {
             presentPlayFailureAlert(songTitle: originalSong.title)
             return
         }
-        let player = AppServices.shared.playerService
         let song = filtered[newIndex]
-        let requestID = UUID()
-        nowPlayingPresentationTask?.cancel()
-        nowPlayingPresentationRequestID = requestID
-        nowPlayingPresentationTask = Task { @MainActor [weak self] in
+        presentPlayback(failureTitle: song.title) { player in
             await player.play(queue: filtered, startingAt: newIndex)
-            // play() returns once setup is kicked off, but actual playback
-            // (esp. for cloud sources) may take a few seconds. Poll briefly
-            // for the loading-or-playing state, then either push Now Playing
-            // or surface an alert. Without this, a 401 / network failure
-            // leaves the user staring at a blank Now Playing screen.
-            let deadline = Date().addingTimeInterval(5)
-            while Date() < deadline {
-                guard !Task.isCancelled else { return }
-                if player.isPlaying || player.isLoading { break }
-                try? await Task.sleep(for: .milliseconds(150))
-            }
-            guard let self,
-                  !Task.isCancelled,
-                  self.nowPlayingPresentationRequestID == requestID else { return }
-            if player.isPlaying || player.isLoading {
-                if self.layout.opensNowPlayingAfterSelection { self.pushNowPlayingIfNeeded() }
-            } else {
-                self.presentPlayFailureAlert(songTitle: song.title)
-            }
-            if self.nowPlayingPresentationRequestID == requestID {
-                self.nowPlayingPresentationTask = nil
-                self.nowPlayingPresentationRequestID = nil
-            }
         }
     }
 
@@ -2048,7 +2022,7 @@ extension CarPlaySceneDelegate {
     /// checking only `topTemplate` then pushes the same instance again and
     /// CarPlay rejects it. Pop to the existing instance when it is already in
     /// the navigation hierarchy, otherwise push it for the first time.
-    private func pushNowPlayingIfNeeded() {
+    func pushNowPlayingIfNeeded() {
         guard let ic = interfaceController else { return }
         let nowPlaying = CPNowPlayingTemplate.shared
         if ic.topTemplate === nowPlaying {
@@ -2103,7 +2077,7 @@ extension CarPlaySceneDelegate {
         }
     }
 
-    private func presentPlayFailureAlert(songTitle: String) {
+    func presentPlayFailureAlert(songTitle: String) {
         presentMessage(String(format: String(localized: "carplay_play_failed_format"), songTitle))
     }
 
