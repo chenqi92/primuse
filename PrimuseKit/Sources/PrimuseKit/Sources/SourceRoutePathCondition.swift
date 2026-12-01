@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Network
 
@@ -225,10 +226,244 @@ public enum SourceLocalHandshakeBackoff {
     }
 }
 
+/// Layer-2/Layer-3 snapshot of a BSD network interface read via `getifaddrs`.
+///
+/// Companion and control links (`awdl*`, `llw*`, `nan*`, `anpi*`, `anri*`, IDS
+/// `utun*`) carry either no L3 address or only RFC 3927 / RFC 4291 link-local
+/// addresses, while CoreDevice debug channels are point-to-point `mtu >= 16000`
+/// ULA-only links. Real user routes and third-party `NEPacketTunnelProvider`
+/// tunnels (including split-tunnel Tailscale, WireGuard, and TUN proxies) assign
+/// at least one non-link-local IPv4 or IPv6 address.
+public struct SourceInterfaceAddressSummary: Equatable, Sendable {
+    public enum IPv6Scope: Sendable, Equatable {
+        case nonRoutable
+        case uniqueLocal
+        case globalUnicast
+    }
+
+    public var isUp: Bool
+    public var isRunning: Bool
+    public var isLoopback: Bool
+    public var isPointToPoint: Bool
+    public var mtu: UInt32
+    public var hasRoutableIPv4: Bool
+    public var hasGlobalIPv6: Bool
+    public var hasUniqueLocalIPv6: Bool
+
+    public init(
+        isUp: Bool = true,
+        isRunning: Bool = true,
+        isLoopback: Bool = false,
+        isPointToPoint: Bool = false,
+        mtu: UInt32 = 1500,
+        hasRoutableIPv4: Bool = false,
+        hasGlobalIPv6: Bool = false,
+        hasUniqueLocalIPv6: Bool = false
+    ) {
+        self.isUp = isUp
+        self.isRunning = isRunning
+        self.isLoopback = isLoopback
+        self.isPointToPoint = isPointToPoint
+        self.mtu = mtu
+        self.hasRoutableIPv4 = hasRoutableIPv4
+        self.hasGlobalIPv6 = hasGlobalIPv6
+        self.hasUniqueLocalIPv6 = hasUniqueLocalIPv6
+    }
+
+    public var hasRoutableAddress: Bool {
+        guard isUp, isRunning else { return false }
+        if isLoopback { return true }
+        if hasRoutableIPv4 || hasGlobalIPv6 { return true }
+        if hasUniqueLocalIPv6 {
+            if isPointToPoint, mtu >= 16_000 { return false }
+            return true
+        }
+        return false
+    }
+
+    public static func isRoutableIPv4(_ hostOrderAddress: UInt32) -> Bool {
+        let firstOctet = hostOrderAddress >> 24
+        if firstOctet == 0 || firstOctet == 127 || firstOctet >= 224 { return false }
+        if (hostOrderAddress >> 16) == 0xA9FE { return false } // 169.254.0.0/16 link-local
+        return true
+    }
+
+    public static func classifyIPv6(_ bytes: [UInt8]) -> IPv6Scope {
+        guard bytes.count == 16 else { return .nonRoutable }
+        if bytes.dropLast().allSatisfy({ $0 == 0 }) && (bytes[15] == 0 || bytes[15] == 1) {
+            return .nonRoutable
+        }
+        let b0 = bytes[0]
+        let b1 = bytes[1]
+        if b0 == 0xFF || (b0 == 0xFE && (b1 & 0xC0) == 0x80) {
+            return .nonRoutable
+        }
+        if (b0 & 0xFE) == 0xFC {
+            return .uniqueLocal
+        }
+        return .globalUnicast
+    }
+
+    public static func currentInterfaces() -> [String: SourceInterfaceAddressSummary] {
+        var firstPointer: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&firstPointer) == 0, let firstPointer else { return [:] }
+        defer { freeifaddrs(firstPointer) }
+
+        var summaries: [String: SourceInterfaceAddressSummary] = [:]
+        var cursor: UnsafeMutablePointer<ifaddrs>? = firstPointer
+        while let current = cursor {
+            let entry = current.pointee
+            cursor = entry.ifa_next
+            guard let cName = entry.ifa_name else { continue }
+            let name = String(
+                decoding: UnsafeRawBufferPointer(start: cName, count: strlen(cName)),
+                as: UTF8.self
+            )
+            let flags = Int32(bitPattern: entry.ifa_flags)
+            var summary = summaries[name] ?? SourceInterfaceAddressSummary(
+                isUp: false, isRunning: false, mtu: 0
+            )
+            if (flags & IFF_UP) != 0 { summary.isUp = true }
+            if (flags & IFF_RUNNING) != 0 { summary.isRunning = true }
+            if (flags & IFF_LOOPBACK) != 0 { summary.isLoopback = true }
+            if (flags & IFF_POINTOPOINT) != 0 { summary.isPointToPoint = true }
+
+            if let addr = entry.ifa_addr {
+                switch Int32(addr.pointee.sa_family) {
+                case AF_LINK:
+                    if let data = entry.ifa_data?.assumingMemoryBound(to: if_data.self) {
+                        summary.mtu = max(summary.mtu, data.pointee.ifi_mtu)
+                    }
+                case AF_INET:
+                    let ipv4 = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
+                        UInt32(bigEndian: $0.pointee.sin_addr.s_addr)
+                    }
+                    if isRoutableIPv4(ipv4) { summary.hasRoutableIPv4 = true }
+                case AF_INET6:
+                    let bytes = addr.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { ptr in
+                        withUnsafeBytes(of: ptr.pointee.sin6_addr) { Array($0) }
+                    }
+                    switch classifyIPv6(bytes) {
+                    case .globalUnicast: summary.hasGlobalIPv6 = true
+                    case .uniqueLocal: summary.hasUniqueLocalIPv6 = true
+                    case .nonRoutable: break
+                    }
+                default:
+                    break
+                }
+            }
+            summaries[name] = summary
+        }
+        return summaries
+    }
+}
+
+/// Publishes the first material network change immediately (0ms latency) and opens
+/// a refractory cooldown window that coalesces rapid follow-up bring-up bursts or
+/// oscillations with bounded exponential backoff (`1s -> 2s -> 4s -> 8s`), resetting
+/// as soon as one quiet window elapses.
+public struct SourceNetworkPathStabilizer: Sendable {
+    public static let cooldownScheduleSeconds: [TimeInterval] = [1, 2, 4, 8]
+
+    public enum ObserveAction: Sendable, Equatable {
+        case none
+        case publishImmediately(
+            SourceNetworkPathFingerprint.Transition,
+            cooldownToken: UInt64?,
+            cooldownSeconds: TimeInterval
+        )
+    }
+
+    public enum CooldownResult: Sendable, Equatable {
+        case settled
+        case publishTrailing(
+            SourceNetworkPathFingerprint,
+            nextCooldownToken: UInt64,
+            cooldownSeconds: TimeInterval
+        )
+    }
+
+    public private(set) var committed: SourceNetworkPathFingerprint?
+    public private(set) var pendingFingerprint: SourceNetworkPathFingerprint?
+    public private(set) var activeCooldownToken: UInt64?
+    public private(set) var consecutiveCoalescedBursts: Int = 0
+    private var nextToken: UInt64 = 0
+
+    public init() {}
+
+    public static func cooldownSeconds(forBurstCount burstCount: Int) -> TimeInterval {
+        let index = min(max(burstCount, 0), cooldownScheduleSeconds.count - 1)
+        return cooldownScheduleSeconds[index]
+    }
+
+    public mutating func observe(_ fingerprint: SourceNetworkPathFingerprint) -> ObserveAction {
+        guard let committed else {
+            self.committed = fingerprint
+            self.pendingFingerprint = nil
+            self.activeCooldownToken = nil
+            self.consecutiveCoalescedBursts = 0
+            return .publishImmediately(.initial, cooldownToken: nil, cooldownSeconds: 0)
+        }
+        if committed.status != fingerprint.status {
+            self.committed = fingerprint
+            self.pendingFingerprint = nil
+            self.consecutiveCoalescedBursts = 0
+            nextToken &+= 1
+            self.activeCooldownToken = nextToken
+            let seconds = Self.cooldownSeconds(forBurstCount: 0)
+            return .publishImmediately(.changed, cooldownToken: nextToken, cooldownSeconds: seconds)
+        }
+        guard activeCooldownToken != nil else {
+            guard fingerprint != committed else { return .none }
+            self.committed = fingerprint
+            self.pendingFingerprint = nil
+            self.consecutiveCoalescedBursts = 0
+            nextToken &+= 1
+            self.activeCooldownToken = nextToken
+            let seconds = Self.cooldownSeconds(forBurstCount: 0)
+            return .publishImmediately(.changed, cooldownToken: nextToken, cooldownSeconds: seconds)
+        }
+        if fingerprint == committed {
+            self.pendingFingerprint = nil
+        } else {
+            self.pendingFingerprint = fingerprint
+        }
+        return .none
+    }
+
+    public mutating func finishCooldown(token: UInt64) -> CooldownResult {
+        guard activeCooldownToken == token else { return .settled }
+        guard let candidate = pendingFingerprint, candidate != committed else {
+            self.pendingFingerprint = nil
+            self.activeCooldownToken = nil
+            self.consecutiveCoalescedBursts = 0
+            return .settled
+        }
+        self.committed = candidate
+        self.pendingFingerprint = nil
+        self.consecutiveCoalescedBursts += 1
+        nextToken &+= 1
+        self.activeCooldownToken = nextToken
+        let seconds = Self.cooldownSeconds(forBurstCount: consecutiveCoalescedBursts)
+        return .publishTrailing(
+            candidate,
+            nextCooldownToken: nextToken,
+            cooldownSeconds: seconds
+        )
+    }
+}
+
 public extension SourceRoutePathCondition {
-    init(path: NWPath) {
+    init(
+        path: NWPath,
+        interfaceAddresses: [String: SourceInterfaceAddressSummary] = SourceInterfaceAddressSummary.currentInterfaces()
+    ) {
         let satisfied = path.status == .satisfied
-        let usesTunnel = path.usesInterfaceType(.other)
+        let available = path.availableInterfaces
+        let hasRoutableTunnel = available.contains {
+            $0.type == .other && (interfaceAddresses[$0.name]?.hasRoutableAddress == true)
+        }
+        let usesTunnel = path.usesInterfaceType(.other) || (satisfied && hasRoutableTunnel)
         let interfaceClass: SourceRouteInterfaceClass
         if satisfied == false {
             interfaceClass = .unavailable
@@ -241,10 +476,13 @@ public extension SourceRoutePathCondition {
         } else {
             interfaceClass = .unknown
         }
-        let available = path.availableInterfaces
-        let hasCellular = available.contains { $0.type == .cellular }
+        let hasCellular = available.contains {
+            $0.type == .cellular
+                && (interfaceAddresses.isEmpty || interfaceAddresses[$0.name]?.hasRoutableAddress == true)
+        }
         let hasDirectLocal = available.contains {
-            $0.type == .wifi || $0.type == .wiredEthernet
+            ($0.type == .wifi || $0.type == .wiredEthernet)
+                && (interfaceAddresses.isEmpty || interfaceAddresses[$0.name]?.hasRoutableAddress == true)
         }
         self.init(
             interfaceClass: interfaceClass,
@@ -301,7 +539,29 @@ public enum SourceRouteFailureReason: String, Sendable, Equatable {
 }
 
 public extension SourceNetworkPathFingerprint {
-    init(path: NWPath) {
+    /// Retains only interfaces that hold a routable L3 IPv4/IPv6 address in `getifaddrs`,
+    /// avoiding interface-name blacklists while preserving split-tunnel third-party
+    /// extensions (`NEPacketTunnelProvider` / `DriverKit`) even when the default route
+    /// remains on Wi-Fi or cellular.
+    static func routableInterfaces(
+        _ interfaces: [(type: String, name: String)],
+        interfaceAddresses: [String: SourceInterfaceAddressSummary]
+    ) -> [String] {
+        guard !interfaceAddresses.isEmpty else {
+            return interfaces.map { "\($0.type):\($0.name)" }
+        }
+        return interfaces.compactMap { entry in
+            guard interfaceAddresses[entry.name]?.hasRoutableAddress == true else {
+                return nil
+            }
+            return "\(entry.type):\(entry.name)"
+        }
+    }
+
+    init(
+        path: NWPath,
+        interfaceAddresses: [String: SourceInterfaceAddressSummary] = SourceInterfaceAddressSummary.currentInterfaces()
+    ) {
         let status: String
         switch path.status {
         case .satisfied: status = "satisfied"
@@ -311,7 +571,10 @@ public extension SourceNetworkPathFingerprint {
         }
         self.init(
             status: status,
-            interfaces: path.availableInterfaces.map { "\(Self.typeName($0.type)):\($0.name)" },
+            interfaces: Self.routableInterfaces(
+                path.availableInterfaces.map { (Self.typeName($0.type), $0.name) },
+                interfaceAddresses: interfaceAddresses
+            ),
             gateways: path.gateways.map { "\($0)" },
             supportsIPv4: path.supportsIPv4,
             supportsIPv6: path.supportsIPv6,

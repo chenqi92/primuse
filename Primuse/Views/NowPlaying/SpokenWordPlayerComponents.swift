@@ -1416,7 +1416,7 @@ enum SpokenWordTranscriptTheme: String, CaseIterable, Identifiable {
 /// 有声书、播客的文稿全屏读:字幕一样的短行并成段落,章节名单独成段。
 ///
 /// 跟着播放走到正在念的那一句(或那一段);自己滑开了就不再拉回,点底下的「跟随播放」再接上。
-/// 点一段从那里播(暂停着也开始播)。顶上只有关闭与章节名,底下是进度与一排键:跟随播放 · 快退 · 播放 ·
+/// 点一段从那里播(暂停着也开始播)。底下是进度与一排键:跟随播放 · 快退 · 播放 ·
 /// 快进 · 菜单;3 秒不碰就收起(暂停着也收),点空白处、暂停、拖进度时再出来,上下滑动默认不叫出来(可在设置里改)。
 /// 顶栏往下拖一段退出全屏。iPhone、iPad 上点屏幕左右两边只叫出或收起控件、不跳播,控件在时左右扫一下
 /// 退出全屏(这两种拖法整页都跟着手指走,见 `SpokenWordTranscriptDismissDrag`);控件收起时状态栏一起藏起来(同 Apple 图书)。
@@ -2026,7 +2026,7 @@ struct SpokenWordTranscriptReader: View {
     }
     #endif
 
-    /// 顶上只有关闭键与章节名(菜单在底下那一排)。整条往下拖一段就退出全屏,和拉下一张卡片一样
+    /// 顶栏往下拖一段就退出全屏,和拉下一张卡片一样
     /// (见 `SpokenWordTranscriptPullDown`)。
     @ViewBuilder
     private func topBar(palette: SpokenWordTranscriptPalette) -> some View {
@@ -2045,10 +2045,7 @@ struct SpokenWordTranscriptReader: View {
                         .foregroundStyle(palette.dimmedText)
                         .lineLimit(1)
                     Spacer(minLength: 8)
-                    // 和左边的关闭键一样宽,章节名才居中。
-                    Color.clear
-                        .frame(width: 38, height: 38)
-                        .accessibilityHidden(true)
+                    SpokenWordTranscriptSelectionButton(title: title, paragraphs: paragraphs, palette: palette)
                 }
                 .contentShape(Rectangle())
                 .modifier(SpokenWordTranscriptPullDown(

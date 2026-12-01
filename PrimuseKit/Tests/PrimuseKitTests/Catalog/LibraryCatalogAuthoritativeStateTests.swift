@@ -277,21 +277,109 @@ struct LibraryCatalogAuthoritativeStateTests {
         #expect(try !freshInstall.catalog.shouldCleanRetiredLegacyFiles(currentSessionID: "session-1"))
         #expect(try !freshInstall.catalog.shouldCleanRetiredLegacyFiles(currentSessionID: "session-2"))
 
+        let migratedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let retention = LibraryCatalog.retiredLegacyFilesRetention
+        let afterRetention = migratedAt.addingTimeInterval(retention)
         let upgraded = try TemporaryCatalog()
-        #expect(try !upgraded.catalog.shouldCleanRetiredLegacyFiles(currentSessionID: "upgrade-session"))
+        #expect(try !upgraded.catalog.shouldCleanRetiredLegacyFiles(currentSessionID: "upgrade-session", now: afterRetention))
         try upgraded.catalog.markAuthoritative(
             migratedInSession: "upgrade-session",
-            minimumSongsContentRevision: 15
+            minimumSongsContentRevision: 15,
+            migratedAt: migratedAt
         )
         #expect(try upgraded.catalog.songsContentRevision() == 15)
-        #expect(try !upgraded.catalog.shouldCleanRetiredLegacyFiles(currentSessionID: "upgrade-session"))
-        #expect(try upgraded.catalog.shouldCleanRetiredLegacyFiles(currentSessionID: "next-launch-session"))
+        #expect(try !upgraded.catalog.shouldCleanRetiredLegacyFiles(currentSessionID: "upgrade-session", now: afterRetention))
+        // 下一次启动还在保留期里:旧文件留着。
+        #expect(try !upgraded.catalog.shouldCleanRetiredLegacyFiles(
+            currentSessionID: "next-launch-session", now: migratedAt.addingTimeInterval(retention - 1)
+        ))
+        #expect(try upgraded.catalog.shouldCleanRetiredLegacyFiles(currentSessionID: "next-launch-session", now: afterRetention))
 
         let reopened = try LibraryCatalog(path: upgraded.path)
-        #expect(try reopened.shouldCleanRetiredLegacyFiles(currentSessionID: "next-launch-session"))
+        #expect(try reopened.shouldCleanRetiredLegacyFiles(currentSessionID: "next-launch-session", now: afterRetention))
         try reopened.markRetiredLegacyFilesCleaned()
-        #expect(try !reopened.shouldCleanRetiredLegacyFiles(currentSessionID: "next-launch-session"))
-        #expect(try !reopened.shouldCleanRetiredLegacyFiles(currentSessionID: "third-launch-session"))
+        #expect(try !reopened.shouldCleanRetiredLegacyFiles(currentSessionID: "next-launch-session", now: afterRetention))
+        #expect(try !reopened.shouldCleanRetiredLegacyFiles(currentSessionID: "third-launch-session", now: afterRetention))
+    }
+
+    @Test("Retired legacy files are kept when the upgrade recorded a discrepancy or the catalog was rebuilt after corruption")
+    func retiredLegacyFilesAreKeptWhenTheUpgradeCannotBeTrusted() throws {
+        let migratedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let muchLater = migratedAt.addingTimeInterval(LibraryCatalog.retiredLegacyFilesRetention * 10)
+
+        let mismatched = try TemporaryCatalog()
+        try mismatched.catalog.markAuthoritative(
+            migratedInSession: "upgrade-session", minimumSongsContentRevision: 1,
+            migratedAt: migratedAt, upgradeDiscrepancy: "store=10 catalog=9"
+        )
+        #expect(try mismatched.catalog.upgradeDiscrepancy() == "store=10 catalog=9")
+        #expect(try !mismatched.catalog.shouldCleanRetiredLegacyFiles(currentSessionID: "later-session", now: muchLater))
+
+        let rebuilt = try TemporaryCatalog()
+        try rebuilt.catalog.markAuthoritative(
+            migratedInSession: "upgrade-session", minimumSongsContentRevision: 1, migratedAt: migratedAt
+        )
+        #expect(try rebuilt.catalog.upgradeDiscrepancy() == nil)
+        #expect(try rebuilt.catalog.rebuiltAfterCorruptionAt() == nil)
+        try rebuilt.catalog.markRebuiltAfterCorruption(at: migratedAt)
+        try rebuilt.catalog.markRebuiltAfterCorruption(at: muchLater)
+        #expect(try rebuilt.catalog.rebuiltAfterCorruptionAt() == migratedAt)
+        #expect(try !rebuilt.catalog.shouldCleanRetiredLegacyFiles(currentSessionID: "later-session", now: muchLater))
+        #expect(LibraryCatalog.startedEmptyAndNotYetRefilled(atCatalogPath: rebuilt.path))
+        try rebuilt.catalog.clearRebuiltAfterCorruption()
+        #expect(try rebuilt.catalog.rebuiltAfterCorruptionAt() == nil)
+        #expect(!LibraryCatalog.startedEmptyAndNotYetRefilled(atCatalogPath: rebuilt.path))
+        #expect(!LibraryCatalog.startedEmptyAndNotYetRefilled(atCatalogPath: rebuilt.path + ".missing"))
+        #expect(try rebuilt.catalog.shouldCleanRetiredLegacyFiles(currentSessionID: "later-session", now: muchLater))
+    }
+
+    @Test("The started-empty mark clears once every required source was rescanned")
+    func theStartedEmptyMarkClearsWhenEverySourceWasRescanned() throws {
+        let rebuilt = try TemporaryCatalog()
+        // 没有记号:什么都不记,也谈不上清。
+        #expect(try !rebuilt.catalog.noteSourceRefilled("src-a", required: ["src-a"]))
+
+        try rebuilt.catalog.markRebuiltAfterCorruption(at: Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(try !rebuilt.catalog.noteSourceRefilled("src-a", required: ["src-a", "src-b"]))
+        #expect(try rebuilt.catalog.rebuiltAfterCorruptionAt() != nil)
+        // 同一个源再扫一遍不算数;另一个源补齐、期间又多了一个要求的源,还得等它。
+        #expect(try !rebuilt.catalog.noteSourceRefilled("src-a", required: ["src-a", "src-b"]))
+        #expect(try !rebuilt.catalog.noteSourceRefilled("src-b", required: ["src-a", "src-b", "src-c"]))
+        #expect(try rebuilt.catalog.noteSourceRefilled("src-c", required: ["src-a", "src-b", "src-c"]))
+        #expect(try rebuilt.catalog.rebuiltAfterCorruptionAt() == nil)
+
+        // 重新打开也记得已经补齐过的源。
+        let again = try TemporaryCatalog()
+        try again.catalog.markRebuiltAfterCorruption()
+        #expect(try !again.catalog.noteSourceRefilled("src-a", required: ["src-a", "src-b"]))
+        let reopened = try LibraryCatalog(path: again.path)
+        #expect(try reopened.noteSourceRefilled("src-b", required: ["src-a", "src-b"]))
+        #expect(!LibraryCatalog.startedEmptyAndNotYetRefilled(atCatalogPath: again.path))
+    }
+
+    @Test("A catalog promoted without a migration time starts its retention period when first asked")
+    func migrationTimeIsStampedWhenMissing() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let retention = LibraryCatalog.retiredLegacyFilesRetention
+
+        let fresh = try TemporaryCatalog()
+        try fresh.catalog.markAuthoritative(minimumSongsContentRevision: 0)
+        #expect(try !fresh.catalog.stampMigrationTimeIfMissing(now))
+
+        let earlierBuild = try TemporaryCatalog()
+        try earlierBuild.catalog.markAuthoritative(migratedInSession: "upgrade-session", minimumSongsContentRevision: 1)
+        try earlierBuild.catalog.pool.write { try LibraryCatalog.removeMeta(LibraryCatalog.MetaKey.migratedAt, in: $0) }
+        #expect(try !earlierBuild.catalog.shouldCleanRetiredLegacyFiles(
+            currentSessionID: "later-session", now: now.addingTimeInterval(retention * 10)
+        ))
+        #expect(try earlierBuild.catalog.stampMigrationTimeIfMissing(now))
+        #expect(try !earlierBuild.catalog.stampMigrationTimeIfMissing(now.addingTimeInterval(60)))
+        #expect(try !earlierBuild.catalog.shouldCleanRetiredLegacyFiles(
+            currentSessionID: "later-session", now: now.addingTimeInterval(retention - 1)
+        ))
+        #expect(try earlierBuild.catalog.shouldCleanRetiredLegacyFiles(
+            currentSessionID: "later-session", now: now.addingTimeInterval(retention)
+        ))
     }
 
     @Test("removeSongs(inSourceIDs:referencingIDs:) matches apply(deletingIDs:) across rows, grouping, revisions, and chunked references")

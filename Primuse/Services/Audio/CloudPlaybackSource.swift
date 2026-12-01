@@ -759,6 +759,7 @@ enum CloudPlaybackSource {
 
         // Ownership is revoked before deletion while the per-path coordinator
         // excludes old writers and newer initializers.
+        state?.closeCacheWriteHandle()
         try? FileManager.default.removeItem(atPath: partialPath)
         try? FileManager.default.removeItem(
             atPath: partialPath + prewarmMarkerSuffix
@@ -1495,6 +1496,9 @@ private final class State: @unchecked Sendable {
     /// 后用它去 AudioCacheManager.recordAccess 给本曲打访问时间戳, 让
     /// 后续 evict 能正确按 LRU 淘汰。nil 表示不持久化 (cache 关掉了)。
     private let cacheRelativePath: String?
+    private let writeHandleLock = NSLock()
+    private var cacheWriteHandle: FileHandle?
+    private var cacheWriteHandleURL: URL?
     private let lock = NSLock()
     /// Disjoint sorted byte ranges already in the cache file. Coalesced
     /// after each write.
@@ -1660,9 +1664,8 @@ private final class State: @unchecked Sendable {
     }
 
     deinit {
-        if let detachedURL {
-            try? FileManager.default.removeItem(at: detachedURL)
-        }
+        try? cacheWriteHandle?.close()
+        if let detachedURL { try? FileManager.default.removeItem(at: detachedURL) }
     }
 
     fileprivate static func coalescedRanges(_ ranges: [Range<Int64>]) -> [Range<Int64>] {
@@ -2333,6 +2336,7 @@ private final class State: @unchecked Sendable {
         sequentialFillID = nil
         sequentialFillActive = false
         lock.unlock()
+        closeCacheWriteHandle()
         return tasks
     }
 
@@ -2722,6 +2726,7 @@ private final class State: @unchecked Sendable {
         persistOnComplete = false
         let trailingFill = trailingFillTask
         lock.unlock()
+        closeCacheWriteHandle()
         trailingFill?.cancel()
         if let previousPrivate {
             try? FileManager.default.removeItem(at: previousPrivate)
@@ -2733,6 +2738,7 @@ private final class State: @unchecked Sendable {
     /// Called with the path coordinator held. Moves the bytes this session
     /// holds out of the cache file family before the caller deletes it.
     fileprivate func detachFromCache() {
+        closeCacheWriteHandle()
         let destination = Self.makeDetachedURL()
         lock.lock()
         guard !closed, detachedURL == nil else {
@@ -2761,12 +2767,20 @@ private final class State: @unchecked Sendable {
     }
 
     private func discardDetachedFile() {
+        closeCacheWriteHandle()
         lock.lock()
         let url = detachedURL
         lock.unlock()
-        if let url {
-            try? FileManager.default.removeItem(at: url)
-        }
+        if let url { try? FileManager.default.removeItem(at: url) }
+    }
+
+    fileprivate func closeCacheWriteHandle() {
+        writeHandleLock.lock()
+        let handle = cacheWriteHandle
+        cacheWriteHandle = nil
+        cacheWriteHandleURL = nil
+        writeHandleLock.unlock()
+        try? handle?.close()
     }
 
     private func writeToCache(offset: Int64, data: Data, allowClosedPromotion: Bool = false) {
@@ -2782,16 +2796,16 @@ private final class State: @unchecked Sendable {
                     allowClosedPromotion: allowClosedPromotion
                 )
                 // Keep the active-State → tracked-fill transition inside the
-                // same path transaction as the write that requested it. A
-                // concurrent finalize can then observe either the active
-                // State or the registered task, never a gate-only Prepared
-                // task whose writer token has already been retired.
+                // same path transaction as the write that requested it.
                 if let prepared = outcome.preparedTrailingFill {
                     CloudPlaybackSource.registerPreparedTrailingFill(prepared)
                 }
                 return outcome
             }
-        ) else { return }
+        ) else {
+            closeCacheWriteHandle()
+            return
+        }
 
         if let path = outcome.renamedRelativePath {
             Task { await AudioCacheManager.shared.recordAccess(path: path) }
@@ -2814,8 +2828,37 @@ private final class State: @unchecked Sendable {
 
         var written: Int64 = 0
         if !missing.isEmpty {
-            guard let handle = try? FileHandle(forWritingTo: url) else { return .noChange }
-            defer { try? handle.close() }
+            writeHandleLock.lock()
+            lock.lock()
+            let canReuse = !closed && !cacheUnwritable && activeURL == url
+            let canWriteOnce = closed && allowClosedPromotion && !cacheUnwritable && activeURL == url
+            lock.unlock()
+            guard canReuse || canWriteOnce else {
+                let stale = cacheWriteHandle
+                cacheWriteHandle = nil
+                cacheWriteHandleURL = nil
+                writeHandleLock.unlock()
+                try? stale?.close()
+                return .noChange
+            }
+            let handle: FileHandle
+            if canReuse, cacheWriteHandleURL == url, let existing = cacheWriteHandle {
+                handle = existing
+            } else {
+                let stale = cacheWriteHandle
+                cacheWriteHandle = nil
+                cacheWriteHandleURL = nil
+                try? stale?.close()
+                guard let opened = try? FileHandle(forWritingTo: url) else {
+                    writeHandleLock.unlock()
+                    return .noChange
+                }
+                if canReuse {
+                    cacheWriteHandle = opened
+                    cacheWriteHandleURL = url
+                }
+                handle = opened
+            }
             do {
                 for range in missing {
                     try handle.seek(toOffset: UInt64(range.lowerBound))
@@ -2824,7 +2867,13 @@ private final class State: @unchecked Sendable {
                     try handle.write(contentsOf: data[start..<stop])
                     written += range.upperBound - range.lowerBound
                 }
+                if !canReuse { try? handle.close() }
+                writeHandleLock.unlock()
             } catch {
+                cacheWriteHandle = nil
+                cacheWriteHandleURL = nil
+                writeHandleLock.unlock()
+                try? handle.close()
                 lock.lock()
                 cacheWriteBytes += written
                 let firstFailure = !cacheUnwritable
@@ -2839,30 +2888,17 @@ private final class State: @unchecked Sendable {
         lock.lock()
         cacheWriteBytes += written
         cacheWriteSkippedBytes += Int64(data.count) - written
-        lock.unlock()
-
-        lock.lock()
         // The bytes went to a file the session has since left (detached or
         // vanished); they must not be claimed for the file it reads now.
         guard activeURL == url else {
             lock.unlock()
+            closeCacheWriteHandle()
             return .noChange
         }
         if let end = SafeByteRange.exclusiveEnd(offset: offset, length: Int64(data.count)) {
             mergeRange(offset..<end)
         }
-        // Once the entire file is covered AND we're allowed to persist,
-        // rename .partial → final so the canonical cache path is only
-        // ever populated when truly complete. Future plays of this song
-        // hit the SourceManager Priority-1 local-cache fast path.
-        // When `persistOnComplete` is off (Audio Cache disabled), skip the
-        // rename. `finalizeSession` discards the partial deterministically.
         var outcome = CacheWriteOutcome.noChange
-        // A State retired by closeForRebuild() / finalizeSession() (`closed`)
-        // no longer owns the .partial — a newer same-session seek State may
-        // already be writing it. Never rename or schedule trailing fill from a
-        // retired State, or its stale cachedRanges could promote a half-empty
-        // file to the canonical cache path.
         if closed && !allowClosedPromotion {
             // retired — leave the partial to the active owner
         } else if persistOnComplete,
@@ -2889,18 +2925,6 @@ private final class State: @unchecked Sendable {
                   !cacheUnwritable,
                   !trailingFillScheduled,
                   cachedRanges.first?.lowerBound == 0 {
-            // Streaming prefetch already owns future chunks. Let those writes
-            // complete the cache; finalization can fill any remaining footer.
-            // A live bulk fill would overlap the outstanding chunk requests.
-            // 「就差一小段就能 rename」的常见模式:
-            // 1) 单段 [0, X), X 接近 totalLength — 用户播完歌但 SFB 没读
-            //    最末尾几 KB (e.g., mp3 ID3v1 trailing); 缺 [X, totalLength)
-            // 2) 双段 [0, X) + [Y, totalLength), Y - X 较小 — 顺序播没追上
-            //    prewarm tail; 缺 [X, Y)
-            //
-            // 只在缺口 < autoFillThreshold 时主动补, 避免对真正大段没下完
-            // 的歌 (用户跳过) 还浪费带宽硬下完。补完 writeToCache 会再回来
-            // 走 rename 分支。
             let firstUpper = cachedRanges[0].upperBound
             if cachedRanges.count == 1,
                firstUpper < totalLength,
@@ -2913,17 +2937,16 @@ private final class State: @unchecked Sendable {
             } else if cachedRanges.count == 2,
                       cachedRanges[1].upperBound == totalLength,
                       (cachedRanges[1].lowerBound - firstUpper) < Self.autoFillThreshold {
-                let request = (
-                    offset: firstUpper,
-                    length: cachedRanges[1].lowerBound - firstUpper
-                )
+                let request = (offset: firstUpper, length: cachedRanges[1].lowerBound - firstUpper)
                 trailingFillScheduled = true
                 let prepared = prepareTrailingFillTask(request: request)
                 trailingFillTask = prepared.task
                 outcome.preparedTrailingFill = prepared
             }
         }
+        let shouldCloseHandle = closed || outcome.renamedRelativePath != nil
         lock.unlock()
+        if shouldCloseHandle { closeCacheWriteHandle() }
         return outcome
     }
 
@@ -2934,32 +2957,21 @@ private final class State: @unchecked Sendable {
         let fetch = connectorFetch
         let stateLabel = label
         return CloudPlaybackSource.prepareTrackedTrailingFillTask(
-            sourceID: sourceID,
-            streamEpoch: streamEpoch,
-            partialPath: partialURL.path,
-            writerToken: pathWriterToken,
-            disablePersistence: { [self] in
-                disablePersistence()
-            }
+            sourceID: sourceID, streamEpoch: streamEpoch,
+            partialPath: partialURL.path, writerToken: pathWriterToken,
+            disablePersistence: { [self] in disablePersistence() }
         ) { [weak self, fetch, stateLabel] in
             guard let self else { return }
             if waitsForPlaybackQuiet {
-                // The song that replaced this one is starting right now; let
-                // its first reads have the network before completing ours.
                 await CloudPlaybackSource.waitForPlaybackNetworkQuiet(maximumWait: .seconds(20))
                 guard !Task.isCancelled else { return }
             }
             do {
-                let data = try await fetch(
-                    request.offset,
-                    request.length,
-                    .background
-                )
+                let data = try await fetch(request.offset, request.length, .background)
                 guard !Task.isCancelled else { return }
                 if !data.isEmpty {
                     self.writeToCache(
-                        offset: request.offset,
-                        data: data,
+                        offset: request.offset, data: data,
                         allowClosedPromotion: self.closedPromotionIsAllowed()
                     )
                 }
@@ -2970,47 +2982,26 @@ private final class State: @unchecked Sendable {
     }
 
     private func closedPromotionIsAllowed() -> Bool {
-        lock.lock()
-        let allowed = finalizedForPlaybackEnd
-        lock.unlock()
-        return allowed
+        lock.withLock { finalizedForPlaybackEnd }
     }
 
-    /// 由 AudioPlayerService 切歌 / 停止时通过 finalizeSession(partialPath:)
-    /// 触发, 主动结束这个 session 的 .partial 状态。三种结果:
-    /// - 已经是 final: 啥也不做
-    /// - 缺口在 autoFillThreshold 内: 后台拉缺失字节, 拉完 writeToCache
-    ///   会自动 rename。这里只触发, 不等待。
-    /// - 缺口太大 (用户跳过没听到那段): 不动, .partial 留着 LRU / pruneStale
-    ///   后续清理。
+    /// 切歌 / 停止时通过 finalizeSession(partialPath:) 结束 .partial 状态。
     fileprivate func finalizeSession() -> Task<Void, Never>? {
-        // 不论结果如何, finalize 时机一律输出一次 session summary, 用来对照
-        // 本首歌的 fetch / cache / prefetch 表现。emitSessionSummary 内部
-        // dedupe, 多次调用只输出一次。
         emitSessionSummary()
         lock.lock()
         finalizedForPlaybackEnd = true
         lock.unlock()
         closeAndCancelForegroundFetches().forEach { $0.cancel() }
-        // Audio Cache 关闭时 streaming 文件只作为本次 SFB 解码的 sparse
-        // 临时数据。会话结束后立即删除, 不依赖系统稍后回收；也不要
-        // 继续补齐临时文件, 否则会把"边播边取"退化成后台整首下载。
-        lock.lock()
-        let shouldPersist = persistOnComplete
-        lock.unlock()
-        guard shouldPersist else {
+        guard lock.withLock({ persistOnComplete }) else {
             discardUnpersistedPartial()
             return nil
         }
-        // A prefetched seed can already hold the whole file (a short song)
-        // without a single write in this session; promote it now instead of
-        // leaving a complete `.partial` behind.
-        lock.lock()
-        let coversWholeFile = activeURL == partialURL
-            && cachedRanges.count == 1
-            && cachedRanges[0].lowerBound == 0
-            && cachedRanges[0].upperBound == totalLength
-        lock.unlock()
+        let coversWholeFile = lock.withLock {
+            activeURL == partialURL
+                && cachedRanges.count == 1
+                && cachedRanges[0].lowerBound == 0
+                && cachedRanges[0].upperBound == totalLength
+        }
         if coversWholeFile {
             writeToCache(offset: 0, data: Data(), allowClosedPromotion: true)
             return nil
@@ -3023,37 +3014,25 @@ private final class State: @unchecked Sendable {
             discardUnpersistedPartial()
             return nil
         }
-        // 已经 rename 过了, 啥也不做。
-        if activeURL == finalURL {
-            lock.unlock()
-            return nil
-        }
-        // 已经派发过 trailing fill task, 不重复触发。
+        if activeURL == finalURL { lock.unlock(); return nil }
         if trailingFillScheduled {
             let task = trailingFillTask
             lock.unlock()
             return task
         }
-        guard !cachedRanges.isEmpty,
-              cachedRanges[0].lowerBound == 0 else {
+        guard !cachedRanges.isEmpty, cachedRanges[0].lowerBound == 0 else {
             lock.unlock()
             return nil
         }
         var fillRequest: (offset: Int64, length: Int64)?
         var preparedTrailingFill: CloudPlaybackSource.PreparedTrailingFill?
         let firstUpper = cachedRanges[0].upperBound
-        let playedSeconds = playbackStartedAt.map {
-            ProcessInfo.processInfo.systemUptime - $0
-        } ?? 0
-        // Only complete songs heard (almost) to the end. A song skipped early
-        // would otherwise download most of itself at the very moment the
-        // next song starts.
+        let playedSeconds = playbackStartedAt.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0
+        // Only complete songs heard (almost) to the end.
         if cachedRanges.count == 1,
            firstUpper < totalLength,
            StreamingSessionCompletionFillPolicy.allowsFill(
-               missingBytes: totalLength - firstUpper,
-               totalLength: totalLength,
-               playedSeconds: playedSeconds
+               missingBytes: totalLength - firstUpper, totalLength: totalLength, playedSeconds: playedSeconds
            ) {
             fillRequest = (firstUpper, totalLength - firstUpper)
             trailingFillScheduled = true
@@ -3061,17 +3040,13 @@ private final class State: @unchecked Sendable {
                   cachedRanges[1].upperBound == totalLength,
                   StreamingSessionCompletionFillPolicy.allowsFill(
                       missingBytes: cachedRanges[1].lowerBound - firstUpper,
-                      totalLength: totalLength,
-                      playedSeconds: playedSeconds
+                      totalLength: totalLength, playedSeconds: playedSeconds
                   ) {
             fillRequest = (firstUpper, cachedRanges[1].lowerBound - firstUpper)
             trailingFillScheduled = true
         }
         if let fillRequest {
-            let prepared = prepareTrailingFillTask(
-                request: fillRequest,
-                waitsForPlaybackQuiet: true
-            )
+            let prepared = prepareTrailingFillTask(request: fillRequest, waitsForPlaybackQuiet: true)
             trailingFillTask = prepared.task
             preparedTrailingFill = prepared
         }
@@ -3081,7 +3056,6 @@ private final class State: @unchecked Sendable {
         if let preparedTrailingFill {
             CloudPlaybackSource.registerPreparedTrailingFill(preparedTrailingFill)
         }
-
         guard let req = fillRequest else { return task }
         plog("☁️ finalizeSession '\(label)' fill missing range [\(req.offset)..\(req.offset + req.length)) (\(req.length / 1024)KB)")
         return task
@@ -3156,6 +3130,7 @@ private final class State: @unchecked Sendable {
             partialPath: partialURL.path,
             writerToken: pathWriterToken
         ) {
+            closeCacheWriteHandle()
             try? FileManager.default.removeItem(at: partialURL)
         }
     }

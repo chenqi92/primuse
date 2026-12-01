@@ -43,4 +43,44 @@ struct ArtworkCacheReloadPolicyTests {
             hasResolvedImage: false
         ))
     }
+
+    @Test("Network changes retry only settled unresolved covers that have a source")
+    func networkChangeRetryPolicy() {
+        #expect(!ArtworkCacheReloadPolicy.shouldRetryAfterNetworkChange(
+            hasResolvedArtwork: true,
+            hasCompletedAttempt: true,
+            hasArtworkSource: true
+        ))
+        #expect(!ArtworkCacheReloadPolicy.shouldRetryAfterNetworkChange(
+            hasResolvedArtwork: false,
+            hasCompletedAttempt: false,
+            hasArtworkSource: true
+        ))
+        #expect(!ArtworkCacheReloadPolicy.shouldRetryAfterNetworkChange(
+            hasResolvedArtwork: false,
+            hasCompletedAttempt: true,
+            hasArtworkSource: false
+        ))
+        #expect(ArtworkCacheReloadPolicy.shouldRetryAfterNetworkChange(
+            hasResolvedArtwork: false,
+            hasCompletedAttempt: true,
+            hasArtworkSource: true
+        ))
+    }
+
+    @Test("Negative animation cache clears on network change only for unresolved animated heroes")
+    func animationCacheNetworkChangePolicy() {
+        #expect(ArtworkCacheReloadPolicy.shouldClearNegativeAnimationCacheAfterNetworkChange(
+            isAnimatedHero: true,
+            hasResolvedAnimation: false
+        ))
+        #expect(!ArtworkCacheReloadPolicy.shouldClearNegativeAnimationCacheAfterNetworkChange(
+            isAnimatedHero: true,
+            hasResolvedAnimation: true
+        ))
+        #expect(!ArtworkCacheReloadPolicy.shouldClearNegativeAnimationCacheAfterNetworkChange(
+            isAnimatedHero: false,
+            hasResolvedAnimation: false
+        ))
+    }
 }

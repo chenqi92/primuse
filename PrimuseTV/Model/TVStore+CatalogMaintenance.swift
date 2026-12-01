@@ -325,7 +325,7 @@ extension TVStore {
 
     func smartPlaylistMatchedSongIDs(for playlistID: String) -> [String] {
         guard let sp = library.smartPlaylists.first(where: { $0.id == playlistID }) else { return [] }
-        return SmartPlaylistEngine.currentMatchedSongs(sp, in: library, history: .shared).map(\.id)
+        return SmartPlaylistEngine.currentMatchedSongIDs(sp, in: library, history: .shared)
     }
 
     #if DEBUG

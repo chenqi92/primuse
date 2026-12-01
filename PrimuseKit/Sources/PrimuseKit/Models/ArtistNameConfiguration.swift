@@ -7,7 +7,8 @@ public struct ArtistNameConfiguration: Codable, Hashable, Sendable {
     public static let defaultValue = ArtistNameConfiguration(
         separators: [";", "；", "/", "、"],
         protectedNames: ["AC/DC"],
-        displaySeparator: " / "
+        displaySeparator: " / ",
+        mergesCollaborativeAlbums: true
     )
 
     public var schemaVersion: Int
@@ -22,7 +23,7 @@ public struct ArtistNameConfiguration: Codable, Hashable, Sendable {
         separators: [String],
         protectedNames: [String],
         displaySeparator: String,
-        mergesCollaborativeAlbums: Bool = false,
+        mergesCollaborativeAlbums: Bool = true,
         mergesSameNamedAlbums: Bool = false
     ) {
         self.schemaVersion = schemaVersion
@@ -44,7 +45,7 @@ public struct ArtistNameConfiguration: Codable, Hashable, Sendable {
         separators = try values.decode([String].self, forKey: .separators)
         protectedNames = try values.decode([String].self, forKey: .protectedNames)
         displaySeparator = try values.decode(String.self, forKey: .displaySeparator)
-        mergesCollaborativeAlbums = try values.decodeIfPresent(Bool.self, forKey: .mergesCollaborativeAlbums) ?? false
+        mergesCollaborativeAlbums = try values.decodeIfPresent(Bool.self, forKey: .mergesCollaborativeAlbums) ?? true
         mergesSameNamedAlbums = try values.decodeIfPresent(Bool.self, forKey: .mergesSameNamedAlbums) ?? false
     }
 
@@ -131,7 +132,7 @@ public struct ArtistNameConfiguration: Codable, Hashable, Sendable {
             .map { "\($0.utf8.count):\($0)" }
             .joined(separator: "|")
         // Matching semantics are part of the cache key even when saved rules have not changed.
-        var signature = rules + "|separatorWidth:1"
+        var signature = rules + "|separatorWidth:1|albumGrouping:2"
         if value.mergesCollaborativeAlbums { signature += "|mergeCollaborativeAlbums:1" }
         if value.mergesSameNamedAlbums { signature += "|mergeSameNamedAlbums:1" }
         return signature

@@ -166,30 +166,40 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
                 .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
 
         case .share(let shareName, let relativePath):
-            // Convert raw entries to Sendable RemoteFileItem inside the retry block —
-            // the AMSMB2 dictionaries contain `Any` values that can't cross the closure boundary.
-            return try await runWithRetry {
-                let client = try await self.ensureConnectedShare(named: shareName)
-                return try await Self.awaitRequest(stallTimeout: RemoteRequestDeadline.listingStallTimeout) { _ in
-                    let items = try await client.contentsOfDirectory(atPath: relativePath)
-                    return items
-                        .filter { Self.isUserVisibleEntry(($0[.nameKey] as? String) ?? "") }
-                        .map { item -> RemoteFileItem in
-                            let name = item[.nameKey] as? String ?? ""
-                            let isDir = (item[.fileResourceTypeKey] as? URLFileResourceType) == .directory
-                            let size = item[.fileSizeKey] as? Int64 ?? 0
-                            let modified = item[.contentModificationDateKey] as? Date
-                            return RemoteFileItem(
-                                name: name,
-                                path: Self.appendPathComponent(name, to: normalizedPath),
-                                isDirectory: isDir,
-                                size: size,
-                                modifiedDate: modified,
-                                revision: Self.fileRevision(size: size, modifiedDate: modified)
-                            )
-                        }
-                        .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+            let depth = relativePath.split(separator: "/").count
+            do {
+                let entries = try await runWithRetry {
+                    let client = try await self.ensureConnectedShare(named: shareName)
+                    return try await Self.awaitRequest(stallTimeout: RemoteRequestDeadline.listingStallTimeout) { _ in
+                        let items = try await client.contentsOfDirectory(atPath: relativePath)
+                        return items
+                            .filter { Self.isUserVisibleEntry(($0[.nameKey] as? String) ?? "") }
+                            .map { item -> RemoteFileItem in
+                                let name = item[.nameKey] as? String ?? ""
+                                let isDir = (item[.fileResourceTypeKey] as? URLFileResourceType) == .directory
+                                let size = item[.fileSizeKey] as? Int64 ?? 0
+                                let modified = item[.contentModificationDateKey] as? Date
+                                return RemoteFileItem(
+                                    name: name,
+                                    path: Self.appendPathComponent(name, to: normalizedPath),
+                                    isDirectory: isDir,
+                                    size: size,
+                                    modifiedDate: modified,
+                                    revision: Self.fileRevision(size: size, modifiedDate: modified)
+                                )
+                            }
+                            .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+                    }
                 }
+                if relativePath == "/" {
+                    plog("✅ SMB foreground listFiles root succeeded host=\(host):\(port) count=\(entries.count)")
+                }
+                return entries
+            } catch {
+                if !OperationCancellationPolicy.isCancellation(error) {
+                    plog("⚠️ SMB foreground listFiles failed host=\(host):\(port) depth=\(depth) error=\(SMBURLPolicy.errorSummary(error))")
+                }
+                throw error
             }
         }
     }
@@ -1036,11 +1046,15 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
             }
             try Task.checkCancellation()
         } catch {
+            if !OperationCancellationPolicy.isCancellation(error) {
+                plog("⚠️ SMB foreground connectShare failed host=\(host):\(port) error=\(SMBURLPolicy.errorSummary(error))")
+            }
             retireClientIfRequestAbandoned(error)
             await invalidateConnection()
             throw error
         }
         connectedShareName = normalizedShareName
+        plog("✅ SMB foreground connected share on \(host):\(port)")
         return client
     }
 
@@ -1086,10 +1100,17 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
         try Task.checkCancellation()
         let client = try await ensureServerConnection()
         do {
-            let shares = try await Self.awaitRequest { _ in try await client.listShares() }
+            let shares = try await Self.awaitRequest { _ in
+                try await client.listShares(enumerateHidden: true)
+            }
             try Task.checkCancellation()
+            let visible = shares.filter { Self.isUserVisibleShare($0.name) }.count
+            plog("✅ SMB foreground listShares succeeded host=\(host):\(port) total=\(shares.count) visible=\(visible)")
             return shares
         } catch {
+            if !OperationCancellationPolicy.isCancellation(error) {
+                plog("⚠️ SMB foreground listShares failed host=\(host):\(port) error=\(SMBURLPolicy.errorSummary(error))")
+            }
             retireClientIfRequestAbandoned(error)
             await invalidateConnection()
             throw error
@@ -1304,90 +1325,33 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
         return SourceError.connectionFailed("SMB: \(ns.localizedDescription)")
     }
 
-    /// Hide system / administrative shares from the source picker. Hidden shares
-    /// end with `$` (C$, ADMIN$, IPC$, print$ ...) — none of which contain
-    /// user-browsable music files.
     private static func isUserVisibleShare(_ name: String) -> Bool {
-        !name.hasSuffix("$")
+        SMBURLPolicy.isUserVisibleShare(name)
     }
 
     private static func isUserVisibleEntry(_ name: String) -> Bool {
-        if name.isEmpty { return false }
-        if name.hasPrefix(".") { return false }
-        let lower = name.lowercased()
-        if lower == "thumbs.db" { return false }
-        if lower == "desktop.ini" { return false }
-        return true
+        SMBURLPolicy.isUserVisibleEntry(name)
     }
 
     private func resolve(path: String) throws -> ResolvedPath {
-        let normalizedPath = Self.normalizeRemotePath(path)
-
-        if sharePath.isEmpty == false {
-            let prefixedShareRoot = "/\(sharePath)"
-            if normalizedPath == prefixedShareRoot {
-                return .share(name: sharePath, relativePath: "/")
-            }
-            if normalizedPath.hasPrefix(prefixedShareRoot + "/") {
-                let relativePath = String(normalizedPath.dropFirst(prefixedShareRoot.count))
-                return .share(name: sharePath, relativePath: relativePath.isEmpty ? "/" : relativePath)
-            }
-            return .share(name: sharePath, relativePath: normalizedPath)
-        }
-
-        guard normalizedPath != "/" else {
+        switch SMBURLPolicy.resolvePath(path, configuredShare: sharePath) {
+        case .serverRoot:
             return .serverRoot
+        case let .share(name, relativePath):
+            return .share(name: name, relativePath: relativePath)
         }
-
-        let components = normalizedPath
-            .split(separator: "/", omittingEmptySubsequences: true)
-            .map(String.init)
-
-        guard let shareName = components.first else {
-            return .serverRoot
-        }
-
-        let relativeComponents = components.dropFirst()
-        let relativePath = relativeComponents.isEmpty ? "/" : "/" + relativeComponents.joined(separator: "/")
-        return .share(name: shareName, relativePath: relativePath)
     }
 
     private static func normalizeShareName(_ shareName: String) -> String {
-        shareName
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        SMBURLPolicy.normalizeShareName(shareName)
     }
 
     private static func normalizeRemotePath(_ path: String) -> String {
-        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.isEmpty == false else {
-            return "/"
-        }
-
-        let components = trimmed
-            .split(separator: "/", omittingEmptySubsequences: true)
-            .map(String.init)
-
-        guard components.isEmpty == false else {
-            return "/"
-        }
-
-        return "/" + components.joined(separator: "/")
+        SMBURLPolicy.normalizeRemotePath(path)
     }
 
     private static func appendPathComponent(_ component: String, to path: String) -> String {
-        let normalizedBase = normalizeRemotePath(path)
-        let sanitizedComponent = component.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-
-        guard sanitizedComponent.isEmpty == false else {
-            return normalizedBase
-        }
-
-        if normalizedBase == "/" {
-            return "/" + sanitizedComponent
-        }
-
-        return normalizedBase + "/" + sanitizedComponent
+        SMBURLPolicy.appendPathComponent(component, to: path)
     }
 
     private static func cacheFileName(for path: String) -> String {
@@ -1395,20 +1359,10 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
     }
 
     // MARK: - SMB URL Construction
-    //
-    // Supports hostname, IPv4, and IPv6. AMSMB2/libsmb2 has a bug where it
-    // concatenates host:port as a flat string, breaking IPv6 (e.g. "::1:445").
-    // Workaround: when the input is an IPv6 literal, resolve to IPv4 via
-    // reverse-DNS → forward-DNS. If the host only has IPv6 (no IPv4 record),
-    // pass the hostname (from reverse-DNS) so libsmb2 can resolve it natively.
 
     private static func buildSMBUrl(host: String, port: Int) throws -> URL {
-        let isIPv4 = host.range(of: #"^\d{1,3}(\.\d{1,3}){3}$"#, options: .regularExpression) != nil
-        let isIPv6 = host.contains(":") && !isIPv4
-
         var connectHost = host
-
-        if isIPv6 {
+        if SMBURLPolicy.isIPv6Literal(host) {
             if let hostname = reverseResolve(ipv6: host) {
                 plog("ℹ️ SMB: Reverse DNS '\(host)' → '\(hostname)'")
                 if let ipv4 = forwardResolveIPv4(hostname) {
@@ -1422,17 +1376,8 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
                 plog("⚠️ SMB: Reverse DNS failed for '\(host)', using bracketed IPv6")
             }
         }
-
-        let hostPart: String
-        if connectHost.contains(":") {
-            hostPart = "[\(connectHost)]"
-        } else {
-            hostPart = connectHost
-        }
-
-        let urlString = "smb://\(hostPart):\(port)"
-        guard let url = URL(string: urlString) else {
-            throw SourceError.connectionFailed("Invalid SMB URL: \(urlString)")
+        guard let url = SMBURLPolicy.serverURL(connectHost: connectHost, port: port) else {
+            throw SourceError.connectionFailed("Invalid SMB server configuration")
         }
         return url
     }

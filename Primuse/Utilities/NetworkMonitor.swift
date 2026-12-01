@@ -10,8 +10,6 @@ import PrimuseKit
 @MainActor
 @Observable
 final class NetworkMonitor {
-    static let shared = NetworkMonitor()
-
     private(set) var isExpensive: Bool = false   // cellular / personal hotspot
     private(set) var isConstrained: Bool = false // Low Data Mode
     private(set) var isReachable: Bool = false
@@ -24,9 +22,12 @@ final class NetworkMonitor {
     /// router so both agree on what a tunnel means.
     private(set) var routePathCondition: SourceRoutePathCondition = .unknown
 
-    private let monitor = NWPathMonitor()
-    private let queue = DispatchQueue(label: "com.welape.primuse.network-monitor")
-    private var pathFingerprint: SourceNetworkPathFingerprint?
+    @ObservationIgnored private let monitor = NWPathMonitor()
+    @ObservationIgnored private let queue = DispatchQueue(label: "com.welape.primuse.network-monitor")
+    @ObservationIgnored private var stabilizer = SourceNetworkPathStabilizer()
+    @ObservationIgnored private var pendingPublishTask: Task<Void, Never>?
+    @ObservationIgnored private var latestCondition: SourceRoutePathCondition = .unknown
+    @ObservationIgnored private var latestUnsatisfiedReason: String?
 
     private init() {
         monitor.pathUpdateHandler = { [weak self] path in
@@ -35,8 +36,9 @@ final class NetworkMonitor {
             let unsatisfiedReason = unsatisfied ? Self.describe(path.unsatisfiedReason) : nil
             let expensive = path.isExpensive
             let constrained = path.isConstrained
-            let condition = SourceRoutePathCondition(path: path)
-            let fingerprint = SourceNetworkPathFingerprint(path: path)
+            let interfaceAddresses = SourceInterfaceAddressSummary.currentInterfaces()
+            let condition = SourceRoutePathCondition(path: path, interfaceAddresses: interfaceAddresses)
+            let fingerprint = SourceNetworkPathFingerprint(path: path, interfaceAddresses: interfaceAddresses)
             // 取数线程不等主线程转一圈就要知道「没网了」，在回调线程上直接记下。
             NetworkPathState.record(unsatisfied: unsatisfied)
             Task { @MainActor [weak self] in
@@ -53,6 +55,10 @@ final class NetworkMonitor {
         }
         monitor.start(queue: queue)
     }
+}
+
+extension NetworkMonitor {
+    static let shared = NetworkMonitor()
 
     private func apply(
         reachable: Bool,
@@ -63,24 +69,74 @@ final class NetworkMonitor {
         condition: SourceRoutePathCondition,
         fingerprint: SourceNetworkPathFingerprint
     ) {
-        // Assign only real changes: every observed write re-evaluates the
-        // views and services that read these values.
         if !hasDeterminedPath { hasDeterminedPath = true }
         if isReachable != reachable { isReachable = reachable }
         if isUnsatisfied != unsatisfied { isUnsatisfied = unsatisfied }
         if isExpensive != expensive { isExpensive = expensive }
         if isConstrained != constrained { isConstrained = constrained }
         if routePathCondition != condition { routePathCondition = condition }
-        // The same comparison the source router's observer uses, so both
-        // agree on when the network changed. Interfaces and gateways tell two
-        // Wi-Fi networks apart; a repeated callback for the same path does
-        // not throw away route verdicts, artwork retries or radio probes.
-        let transition = SourceNetworkPathFingerprint.transition(from: pathFingerprint, to: fingerprint)
-        pathFingerprint = fingerprint
-        guard transition != .unchanged else { return }
+        latestCondition = condition
+        latestUnsatisfiedReason = unsatisfiedReason
+
+        switch stabilizer.observe(fingerprint) {
+        case .none:
+            break
+        case .publishImmediately(let transition, let cooldownToken, let cooldownSeconds):
+            pendingPublishTask?.cancel()
+            pendingPublishTask = nil
+            publishGeneration(
+                transition: transition,
+                fingerprint: fingerprint,
+                condition: condition,
+                unsatisfiedReason: unsatisfiedReason
+            )
+            if let cooldownToken, cooldownSeconds > 0 {
+                armCooldown(token: cooldownToken, seconds: cooldownSeconds)
+            }
+        }
+    }
+
+    private func armCooldown(token: UInt64, seconds: TimeInterval) {
+        pendingPublishTask?.cancel()
+        pendingPublishTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(Int((seconds * 1000).rounded())))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.handleCooldownExpiry(token: token)
+        }
+    }
+
+    private func handleCooldownExpiry(token: UInt64) {
+        switch stabilizer.finishCooldown(token: token) {
+        case .settled:
+            pendingPublishTask = nil
+        case .publishTrailing(let committed, let nextToken, let nextSeconds):
+            publishGeneration(
+                transition: .changed,
+                fingerprint: committed,
+                condition: latestCondition,
+                unsatisfiedReason: latestUnsatisfiedReason
+            )
+            armCooldown(token: nextToken, seconds: nextSeconds)
+        }
+    }
+
+    private func publishGeneration(
+        transition: SourceNetworkPathFingerprint.Transition,
+        fingerprint: SourceNetworkPathFingerprint,
+        condition: SourceRoutePathCondition,
+        unsatisfiedReason: String?
+    ) {
         pathGeneration &+= 1
         let reason = unsatisfiedReason.map { " unsatisfiedReason=\($0)" } ?? ""
         plog("🌐 Network path \(transition == .initial ? "initial" : "changed") generation=\(pathGeneration) \(fingerprint.diagnosticSummary(condition: condition))\(reason)")
+    }
+
+    func simulatePathGenerationBumpForTesting() {
+        pathGeneration &+= 1
     }
 
     /// `wifiDenied` / `cellularDenied` 是用户在系统设置里不让这个 App 联网（国行机型的

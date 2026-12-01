@@ -35,26 +35,14 @@ public struct PlaybackSessionSnapshot: Codable, Equatable, Sendable {
 
     public init(
         version: Int = PlaybackSessionSnapshot.currentVersion,
-        queueSongIDs: [String],
-        currentSongID: String,
-        currentIndex: Int,
-        currentTime: TimeInterval,
-        duration: TimeInterval,
-        wasPlaying: Bool,
-        shuffleEnabled: Bool,
-        shuffledIndices: [Int],
-        shufflePosition: Int,
-        pendingNextShuffleIndices: [Int]? = nil,
-        repeatMode: RepeatMode,
-        isAtTrackEnd: Bool,
-        updatedAt: Date = Date(),
-        queueContinuationToken: String? = nil,
-        radioStation: RadioStation? = nil,
-        radioStationOrderIDs: [String]? = nil,
-        podcastQueue: [Song]? = nil,
-        eachTrackStop: EachTrackStop? = nil,
-        remembersMusicQueue: Bool? = nil,
-        queueIdentity: UUID? = nil
+        queueSongIDs: [String], currentSongID: String, currentIndex: Int,
+        currentTime: TimeInterval, duration: TimeInterval, wasPlaying: Bool,
+        shuffleEnabled: Bool, shuffledIndices: [Int], shufflePosition: Int,
+        pendingNextShuffleIndices: [Int]? = nil, repeatMode: RepeatMode, isAtTrackEnd: Bool,
+        updatedAt: Date = Date(), queueContinuationToken: String? = nil,
+        radioStation: RadioStation? = nil, radioStationOrderIDs: [String]? = nil,
+        podcastQueue: [Song]? = nil, eachTrackStop: EachTrackStop? = nil,
+        remembersMusicQueue: Bool? = nil, queueIdentity: UUID? = nil
     ) {
         self.version = version
         self.queueSongIDs = queueSongIDs
@@ -184,15 +172,34 @@ public struct PlaybackSessionRestorationPlan: Equatable, Sendable {
 }
 
 public enum PlaybackSessionRestorationPolicy {
+    public static let remembersMusicPositionOnLaunchKey = "primuse.playback.remembersMusicPositionOnLaunch"
+    public static let remembersMusicPositionOnLaunchByDefault = true
     /// Positions this close to the beginning are transport jitter, not useful
     /// resume points. Keeping a fractional launch snapshot would send an
     /// uncached remote track through exact-seek recovery and can block first
     /// playback while the complete file is materialized.
     public static let minimumMeaningfulResumeTime: TimeInterval = 3
 
+    public static func remembersMusicPositionOnLaunch(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: remembersMusicPositionOnLaunchKey) as? Bool ?? remembersMusicPositionOnLaunchByDefault
+    }
+
+    public static func restoresPositionOnLaunch(
+        space: ListeningSpace,
+        remembersMusicPositionOnLaunch: Bool
+    ) -> Bool {
+        switch space {
+        case .spokenWord, .podcast: return true
+        case .music, .ambient: return remembersMusicPositionOnLaunch
+        case .radio: return false
+        }
+    }
+
     public static func plan(
         snapshot: PlaybackSessionSnapshot,
-        availableSongIDs: Set<String>
+        availableSongIDs: Set<String>,
+        listeningSpace: ListeningSpace = .music,
+        remembersMusicPositionOnLaunch: Bool = true
     ) -> PlaybackSessionRestorationPlan? {
         guard snapshot.version == PlaybackSessionSnapshot.currentVersion,
               snapshot.queueSongIDs.indices.contains(snapshot.currentIndex),
@@ -253,7 +260,11 @@ public enum PlaybackSessionRestorationPolicy {
         let safeDuration = snapshot.duration.isFinite ? max(0, snapshot.duration) : 0
         let unclampedTime = snapshot.currentTime.isFinite ? max(0, snapshot.currentTime) : 0
         let safeTime = safeDuration > 0 ? min(unclampedTime, safeDuration) : unclampedTime
-        let restorableTime = safeTime > minimumMeaningfulResumeTime ? safeTime : 0
+        let restoresPosition = restoresPositionOnLaunch(
+            space: listeningSpace,
+            remembersMusicPositionOnLaunch: remembersMusicPositionOnLaunch
+        )
+        let restorableTime = restoresPosition && safeTime > minimumMeaningfulResumeTime ? safeTime : 0
 
         return PlaybackSessionRestorationPlan(
             queueSongIDs: restoredIDs,
@@ -342,11 +353,7 @@ public struct PlaybackSessionPersistenceOutcome: Sendable, Equatable {
     /// means nothing has ever been written successfully.
     public let lastSuccessfulGeneration: UInt64?
 
-    public init(
-        performedWrites: Int,
-        failureDescription: String?,
-        lastSuccessfulGeneration: UInt64? = nil
-    ) {
+    public init(performedWrites: Int, failureDescription: String?, lastSuccessfulGeneration: UInt64? = nil) {
         self.performedWrites = performedWrites
         self.failureDescription = failureDescription
         self.lastSuccessfulGeneration = lastSuccessfulGeneration
@@ -602,26 +609,18 @@ public enum LargeQueueRequestPlanner {
     ///     按设了开关的一边补进来。
     ///   - shuffle: Injected for tests.
     public static func plan<Item: Sendable>(
-        ids: [String],
-        startIndex: Int,
-        order: LargeQueueRequestOrder,
-        includes: (String) -> Bool,
-        resolve: (String) -> Item?,
-        linkGraph: ShuffleLinkGraph = .empty,
-        shuffle: ([String]) -> [String]
+        ids: [String], startIndex: Int, order: LargeQueueRequestOrder,
+        includes: (String) -> Bool, resolve: (String) -> Item?,
+        linkGraph: ShuffleLinkGraph = .empty, shuffle: ([String]) -> [String]
     ) -> PreparedQueueRequest<Item>? {
         plan(ids: ids, startIndex: startIndex, order: order, includes: includes, resolve: resolve,
              linkGraph: linkGraph, shuffleInPlace: { $0 = shuffle($0) })
     }
 
     public static func plan<Item: Sendable>(
-        ids: [String],
-        startIndex: Int,
-        order: LargeQueueRequestOrder,
-        includes: (String) -> Bool,
-        resolve: (String) -> Item?,
-        linkGraph: ShuffleLinkGraph = .empty,
-        shuffleInPlace: (inout [String]) -> Void = { $0.shuffle() }
+        ids: [String], startIndex: Int, order: LargeQueueRequestOrder,
+        includes: (String) -> Bool, resolve: (String) -> Item?,
+        linkGraph: ShuffleLinkGraph = .empty, shuffleInPlace: (inout [String]) -> Void = { $0.shuffle() }
     ) -> PreparedQueueRequest<Item>? {
         var sequence: [String] = []
         sequence.reserveCapacity(ids.count)
@@ -732,12 +731,8 @@ public struct QueueContinuation: Codable, Equatable, Sendable {
     }
 
     init(
-        token: String,
-        storage: QueueContinuationIDStorage,
-        nextOffset: Int,
-        leadingEnd: Int,
-        leadingOffset: Int,
-        musicSourceIDs: Set<String>?
+        token: String, storage: QueueContinuationIDStorage, nextOffset: Int,
+        leadingEnd: Int, leadingOffset: Int, musicSourceIDs: Set<String>?
     ) {
         self.token = token
         self.musicSourceIDs = musicSourceIDs

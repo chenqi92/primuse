@@ -11,7 +11,7 @@ struct MenuBarPlayerView: View {
     @Environment(MusicLibrary.self) private var library
 
     @AppStorage("desktopLyricsLocked") private var desktopLyricsLocked: Bool = false
-    @AppStorage("desktopLyricsVisible") private var desktopLyricsVisible: Bool = false
+    @AppStorage(MacLyricsVisibilityPreferences.desktopKey) private var keepsDesktopLyricsVisible = false
     @AppStorage(DesktopLyricsWindowController.islandVisibleKey) private var desktopLyricsIsland = false
     @State private var shortcutStore = MacKeyboardShortcutStore.shared
     @AppStorage("miniPlayerVisible") private var miniPlayerVisible: Bool = false
@@ -23,6 +23,7 @@ struct MenuBarPlayerView: View {
     @State private var libraryActions = NowPlayingLibraryActions()
 
     var body: some View {
+        let desktopLyricsVisible = keepsDesktopLyricsVisible || MacPlaybackBarPlacement.shared.mode == .desktopLyrics
         VStack(alignment: .leading, spacing: 12) {
             coverRow
             scrubber

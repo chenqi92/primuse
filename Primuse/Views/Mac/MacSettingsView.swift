@@ -3010,6 +3010,8 @@ private struct MacSpokenWordListeningAidRows: View {
 
 private struct MacSTPlaybackView: View {
     @AppStorage(PlaybackSessionRestoreLifecycle.launchAutoplayKey) private var autoplayOnLaunch = false
+    @AppStorage(PlaybackSessionRestorationPolicy.remembersMusicPositionOnLaunchKey)
+    private var remembersMusicPositionOnLaunch = PlaybackSessionRestorationPolicy.remembersMusicPositionOnLaunchByDefault
     @AppStorage(PlayerAppearancePreferences.opensNowPlayingOnPlayKey)
     private var opensNowPlayingOnPlay = PlayerAppearancePreferences.opensNowPlayingOnPlayByDefault
     @AppStorage(PlayerAppearancePreferences.musicVideoStartsFullScreenKey)
@@ -3030,11 +3032,8 @@ private struct MacSTPlaybackView: View {
             get: { store.outputMode },
             set: { newValue in
                 guard newValue != store.outputMode else { return }
-                if newValue == .highFidelity {
-                    highFidelityConfirmShown = true
-                } else {
-                    store.outputMode = newValue
-                }
+                if newValue == .highFidelity { highFidelityConfirmShown = true }
+                else { store.outputMode = newValue }
             }
         )
     }
@@ -3042,8 +3041,7 @@ private struct MacSTPlaybackView: View {
     /// 独占这一行的说明：开着却没拿到独占时说原因。
     private var exclusiveOutputHint: String {
         if store.exclusiveOutputEnabled,
-           let reason = AppServices.shared.playerService.audioEngine
-            .exclusiveOutputStatus.fallbackDescription {
+           let reason = AppServices.shared.playerService.audioEngine.exclusiveOutputStatus.fallbackDescription {
             return reason
         }
         return Lz("While playing, other apps and alerts can't use the device and its bit depth follows each song; released when paused")
@@ -3051,23 +3049,25 @@ private struct MacSTPlaybackView: View {
 
     var body: some View {
         @Bindable var s = store
+        let isHighFidelity = s.outputMode == .highFidelity
 
         MacSTSection(String(localized: "playback_settings")) {
             MacSTGroup {
                 MacSTRow(String(localized: "playback_autoplay_on_launch"), divider: false) {
-                    MacSTToggle(isOn: $autoplayOnLaunch)
-                        .accessibilityIdentifier("playback.autoplayOnLaunch")
+                    MacSTToggle(isOn: $autoplayOnLaunch).accessibilityIdentifier("playback.autoplayOnLaunch")
                 }
                 .settingsAnchor("playback.autoplayOnLaunch")
+                MacSTRow(String(localized: "playback_remember_position_on_launch")) {
+                    MacSTToggle(isOn: $remembersMusicPositionOnLaunch)
+                        .accessibilityIdentifier("playback.rememberPositionOnLaunch")
+                }
+                .settingsAnchor("playback.rememberPositionOnLaunch")
                 MacSTRow(String(localized: "playback_open_now_playing_on_play")) {
-                    MacSTToggle(isOn: $opensNowPlayingOnPlay)
-                        .accessibilityIdentifier("playback.opensNowPlayingOnPlay")
+                    MacSTToggle(isOn: $opensNowPlayingOnPlay).accessibilityIdentifier("playback.opensNowPlayingOnPlay")
                 }
                 .settingsAnchor("playback.opensNowPlayingOnPlay")
-                MacSTRow(
-                    String(localized: "music_video_starts_full_screen"),
-                    hint: String(localized: "music_video_starts_full_screen_hint")
-                ) {
+                MacSTRow(String(localized: "music_video_starts_full_screen"),
+                         hint: String(localized: "music_video_starts_full_screen_hint")) {
                     MacSTToggle(isOn: $musicVideoStartsFullScreen)
                         .accessibilityIdentifier("playback.musicVideoStartsFullScreen")
                 }
@@ -3077,32 +3077,26 @@ private struct MacSTPlaybackView: View {
 
         MacSTSection(Lz("Audio Output")) {
             MacSTGroup {
-                MacSTRow(Lz("Output Mode"), hint: s.outputMode == .highFidelity
+                MacSTRow(Lz("Output Mode"), hint: isHighFidelity
                     ? (player?.highFidelityDirectStatusNotice ?? Lz("Direct output · Unity gain · DSP bypass"))
                     : Lz("EQ · Spatial · ReplayGain · Crossfade"), hintLineLimit: 3, divider: false) {
-                    MacSTPicker(
-                        selection: outputModeSelection,
-                        options: AudioOutputMode.allCases.map { ($0, $0.displayName) },
-                        width: 180
-                    )
+                    MacSTPicker(selection: outputModeSelection,
+                                options: AudioOutputMode.allCases.map { ($0, $0.displayName) }, width: 180)
                 }
                 .settingsAnchor("playback.outputMode")
                 MacSTRow(Lz("DSD Playback"), hint: Lz("DoP requires a compatible USB DAC")) {
-                    MacSTPicker(
-                        selection: $s.dsdPlaybackMode,
-                        options: DSDPlaybackMode.allCases.map { ($0, $0.displayName) },
-                        width: 180
-                    )
+                    MacSTPicker(selection: $s.dsdPlaybackMode,
+                                options: DSDPlaybackMode.allCases.map { ($0, $0.displayName) }, width: 180)
                 }
                 .settingsAnchor("playback.dsdMode")
                 MacSTRow(Lz("Match Hardware Sample Rate"), hint: Lz("Switches the output device to each song's sample rate; some devices ignore it")) {
                     MacSTToggle(isOn: Binding(
-                        snapshot: s.outputMode == .highFidelity || s.matchOutputSampleRate,
+                        snapshot: isHighFidelity || s.matchOutputSampleRate,
                         set: { store.matchOutputSampleRate = $0 }
                     ))
                 }
                 .settingsAnchor("playback.matchSampleRate")
-                .disabled(s.outputMode == .highFidelity)
+                .disabled(isHighFidelity)
                 MacSTRow(Lz("Exclusive Output Device"), hint: exclusiveOutputHint) {
                     MacSTToggle(isOn: $s.exclusiveOutputEnabled)
                 }
@@ -3118,84 +3112,106 @@ private struct MacSTPlaybackView: View {
 
         MacSTSection(Lz("Playback Rate & Quality")) {
             MacSTGroup {
-                MacSTRow(Lz("Playback Rate"), divider: false) {
-                    MacSTSlider(
-                        value: Binding(
-                            get: { Double((s.outputMode == .highFidelity ? 1 : s.playbackRate) * 100) },
-                            set: { s.playbackRate = Float($0 / 100) }
-                        ),
-                        in: 50...200,
-                        formatter: { String(format: "%.2fx", $0 / 100) }
-                    )
-                    .accessibilityHint(Text(verbatim: Lz("0.5x – 2.0x · Preserve Pitch")))
-                }
-                .settingsAnchor("playback.speed")
-                .disabled(s.outputMode == .highFidelity)
-                // 升降调(#332):和速度同一个变调节点,高保真直通下显示原调、不能改。
-                MacSTRow(String(localized: "karaoke_key"), hint: String(localized: "playback_pitch_desc")) {
+                MacSTRow(String(localized: "speed_pitch_mode"), divider: false) {
                     MacSTPicker(
-                        selection: Binding(
-                            get: { s.outputMode == .highFidelity ? 0 : s.pitchSemitones },
-                            set: { s.pitchSemitones = $0 }
-                        ),
-                        options: PlaybackPitchPolicy.choices.map { (value: $0, label: PlaybackPitchText.valueLabel($0)) }
+                        selection: $s.speedPitchMode.pmAnimated(),
+                        options: PlaybackSpeedPitchMode.allCases.map { ($0, VarispeedText.modeTitle($0)) },
+                        width: 180
                     )
                 }
-                .settingsAnchor("playback.pitch")
-                .disabled(s.outputMode == .highFidelity)
+                .settingsAnchor("playback.varispeedMode")
+                .disabled(isHighFidelity)
+                if s.speedPitchMode == .independent {
+                    MacSTRow(Lz("Playback Rate")) {
+                        MacSTSlider(
+                            value: Binding(
+                                get: { Double((isHighFidelity ? 1 : s.playbackRate) * 100) },
+                                set: { s.playbackRate = Float($0 / 100) }
+                            ),
+                            in: 50...200,
+                            formatter: { String(format: "%.2fx", $0 / 100) }
+                        )
+                        .accessibilityHint(Text(verbatim: Lz("0.5x – 2.0x · Preserve Pitch")))
+                    }
+                    .settingsAnchor("playback.speed")
+                    .disabled(isHighFidelity)
+                    // 升降调(#332):和速度同一个变调节点,高保真直通下显示原调、不能改。
+                    MacSTRow(String(localized: "karaoke_key"), hint: String(localized: "playback_pitch_desc")) {
+                        MacSTPicker(
+                            selection: Binding(
+                                get: { isHighFidelity ? 0 : s.pitchSemitones },
+                                set: { s.pitchSemitones = $0 }
+                            ),
+                            options: PlaybackPitchPolicy.choices.map { (value: $0, label: PlaybackPitchText.valueLabel($0)) }
+                        )
+                    }
+                    .settingsAnchor("playback.pitch")
+                    .disabled(isHighFidelity)
+                } else {
+                    let rate = isHighFidelity ? VarispeedPolicy.defaultRate : s.varispeedRate
+                    let selectedSemitone = VarispeedPolicy.nearestSemitone(forRate: rate)
+                        ?? Int(VarispeedPolicy.semitones(forRate: rate).rounded())
+                    MacSTRow(String(localized: "varispeed_percent"), hint: VarispeedText.semitoneDisplay(forRate: rate)) {
+                        if VarispeedPolicy.isActiveRate(rate) {
+                            Button("varispeed_reset") { s.resetVarispeed() }
+                                .buttonStyle(.borderless).controlSize(.small)
+                        }
+                        MacSTSlider(
+                            value: Binding(
+                                get: { VarispeedPolicy.percentChange(forRate: rate) },
+                                set: { s.setVarispeed(percentChange: $0) }
+                            ),
+                            in: VarispeedPolicy.percentChangeRange,
+                            width: 220,
+                            formatter: { VarispeedPolicy.signedPercentLabel(forRate: VarispeedPolicy.rate(forPercentChange: $0)) }
+                        )
+                    }
+                    .settingsAnchor("playback.speed")
+                    .disabled(isHighFidelity)
+                    MacSTRow(String(localized: "varispeed_align_pitch")) {
+                        MacSTPicker(
+                            selection: Binding(get: { selectedSemitone }, set: { s.setVarispeed(semitones: $0) }),
+                            options: VarispeedPolicy.pitchPresets.map { ($0.semitones, VarispeedText.semitoneWithPercentLabel($0)) },
+                            width: 180
+                        )
+                    }
+                    .settingsAnchor("playback.pitch")
+                    .disabled(isHighFidelity)
+                    MacSTRow(String(localized: "varispeed_align_speed")) {
+                        MacVarispeedPresetButtons(playbackSettings: s, compact: true)
+                    }
+                    .disabled(isHighFidelity)
+                }
                 MacSTRow(Lz("Spatial Audio")) {
-                    MacSTToggle(isOn: $s.spatialAudioEnabled)
-                        .accessibilityHint(Text(verbatim: Lz("Apple AirPods · Head Tracking")))
+                    MacSTToggle(isOn: $s.spatialAudioEnabled).accessibilityHint(Text(verbatim: Lz("Apple AirPods · Head Tracking")))
                 }
                 .settingsAnchor("playback.spatialAudio")
-                .disabled(s.outputMode == .highFidelity)
+                .disabled(isHighFidelity)
                 MacSTRow(String(localized: "replay_gain"), hint: s.replayGainEnabled ? player?.directProcessingBypassNotice : nil, hintLineLimit: 3) {
-                    MacSTToggle(isOn: $s.replayGainEnabled.pmAnimated())
-                        .accessibilityHint(Text(verbatim: Lz("Automatic Volume Balancing")))
+                    MacSTToggle(isOn: $s.replayGainEnabled.pmAnimated()).accessibilityHint(Text(verbatim: Lz("Automatic Volume Balancing")))
                 }
                 .settingsAnchor("playback.replayGain")
                 if s.replayGainEnabled {
                     MacSTRow(Lz("RG Mode")) {
-                        MacSTPicker(
-                            selection: $s.replayGainMode,
-                            options: ReplayGainMode.allCases.map { ($0, $0.displayName) },
-                            width: 160
-                        )
+                        MacSTPicker(selection: $s.replayGainMode, options: ReplayGainMode.allCases.map { ($0, $0.displayName) }, width: 160)
                     }
                     .pmSlideTransition(edge: .top)
                     MacSTRow(String(localized: "rg_preamp")) {
                         Slider(value: $s.replayGainPreampDB, in: ReplayGainPolicy.preampRange, step: 0.5)
-                            .frame(width: 160)
-                            .accessibilityLabel(Text("rg_preamp"))
-                        Text(String(format: "%+.1f dB", s.replayGainPreampDB))
-                            .monospacedDigit().frame(width: 72, alignment: .trailing)
+                            .frame(width: 160).accessibilityLabel(Text("rg_preamp"))
+                        Text(String(format: "%+.1f dB", s.replayGainPreampDB)).monospacedDigit().frame(width: 72, alignment: .trailing)
                     }
                 }
-                MacSTRow(
-                    String(localized: "streaming_quality_wifi"),
-                    hint: String(localized: "streaming_quality_desc")
-                ) {
-                    MacSTPicker(
-                        selection: $s.wifiStreamQuality,
-                        options: StreamQualityPreference.allCases.map { ($0, $0.displayName) },
-                        width: 160
-                    )
+                MacSTRow(String(localized: "streaming_quality_wifi"), hint: String(localized: "streaming_quality_desc")) {
+                    MacSTPicker(selection: $s.wifiStreamQuality, options: StreamQualityPreference.allCases.map { ($0, $0.displayName) }, width: 160)
                 }
                 .settingsAnchor("playback.wifiStreamQuality")
                 MacSTRow(String(localized: "streaming_quality_cellular")) {
-                    MacSTPicker(
-                        selection: $s.cellularStreamQuality,
-                        options: StreamQualityPreference.allCases.map { ($0, $0.displayName) },
-                        width: 160
-                    )
+                    MacSTPicker(selection: $s.cellularStreamQuality, options: StreamQualityPreference.allCases.map { ($0, $0.displayName) }, width: 160)
                 }
                 .settingsAnchor("playback.cellularStreamQuality")
                 MacSTRow(String(localized: "stream_transcode_format")) {
-                    MacSTPicker(
-                        selection: $s.streamTranscodeFormat,
-                        options: StreamTranscodeFormat.allCases.map { ($0, $0.displayName) },
-                        width: 160
-                    )
+                    MacSTPicker(selection: $s.streamTranscodeFormat, options: StreamTranscodeFormat.allCases.map { ($0, $0.displayName) }, width: 160)
                 }
                 .settingsAnchor("playback.streamTranscodeFormat")
             }
@@ -3203,51 +3219,28 @@ private struct MacSTPlaybackView: View {
 
         MacSTSection(String(localized: "spoken_word_settings_section")) {
             MacSTGroup {
-                MacSTRow(
-                    String(localized: "spoken_word_playback_rate"),
-                    hint: String(localized: "spoken_word_settings_footer"),
-                    hintLineLimit: 3,
-                    divider: false
-                ) {
-                    MacSTPicker(
-                        selection: $s.spokenWordPlaybackRate,
-                        options: SpokenWordPlaybackRatePolicy.presets.map {
-                            ($0, SpokenWordPlaybackRatePolicy.label(for: $0))
-                        },
-                        width: 120
-                    )
+                MacSTRow(String(localized: "spoken_word_playback_rate"),
+                         hint: String(localized: "spoken_word_settings_footer"), hintLineLimit: 3, divider: false) {
+                    MacSTPicker(selection: $s.spokenWordPlaybackRate,
+                                options: SpokenWordPlaybackRatePolicy.presets.map { ($0, SpokenWordPlaybackRatePolicy.label(for: $0)) }, width: 120)
                 }
                 // 有声内容总走效果链,高保真设置下照样能调速。
                 .settingsAnchor("playback.spokenWordRate")
                 MacSTRow(String(localized: "spoken_word_lock_screen_controls")) {
-                    MacSTPicker(
-                        selection: $s.spokenWordLockScreenUsesChapters,
-                        options: [
-                            (true, String(localized: "player_controls_spoken_chapters")),
-                            (false, String(localized: "spoken_word_lock_screen_skip"))
-                        ],
-                        width: 220
-                    )
+                    MacSTPicker(selection: $s.spokenWordLockScreenUsesChapters, options: [
+                        (true, String(localized: "player_controls_spoken_chapters")),
+                        (false, String(localized: "spoken_word_lock_screen_skip"))
+                    ], width: 220)
                 }
                 .settingsAnchor("playback.spokenWordLockScreen")
                 MacSTRow(String(localized: "spoken_word_skip_backward")) {
-                    MacSTPicker(
-                        selection: $s.spokenWordSkipBackwardSeconds,
-                        options: SpokenWordSkipPolicy.allowedIntervals.map {
-                            ($0, String(format: String(localized: "seconds_value_format"), $0))
-                        },
-                        width: 120
-                    )
+                    MacSTPicker(selection: $s.spokenWordSkipBackwardSeconds,
+                                options: SpokenWordSkipPolicy.allowedIntervals.map { ($0, String(format: String(localized: "seconds_value_format"), $0)) }, width: 120)
                 }
                 .settingsAnchor("playback.spokenWordSkip")
                 MacSTRow(String(localized: "spoken_word_skip_forward")) {
-                    MacSTPicker(
-                        selection: $s.spokenWordSkipForwardSeconds,
-                        options: SpokenWordSkipPolicy.allowedIntervals.map {
-                            ($0, String(format: String(localized: "seconds_value_format"), $0))
-                        },
-                        width: 120
-                    )
+                    MacSTPicker(selection: $s.spokenWordSkipForwardSeconds,
+                                options: SpokenWordSkipPolicy.allowedIntervals.map { ($0, String(format: String(localized: "seconds_value_format"), $0)) }, width: 120)
                 }
                 MacSTRow(
                     String(localized: "spoken_word_smart_rewind"),
@@ -6645,7 +6638,7 @@ private struct MacSTAppleMusicView: View {
     @Environment(SourcesStore.self) private var sourceStore
     @AppStorage(AppleMusicFeatureSettings.syncUserLibraryKey) private var syncUserLibrary = true
     @AppStorage(AppleMusicFeatureSettings.catalogSearchEnabledKey) private var catalogSearchEnabled = true
-    @AppStorage(AppleMusicFeatureSettings.autoAddToSmartPlaylistsKey) private var autoAddToSmartPlaylists = false
+    @AppStorage(AppleMusicFeatureSettings.autoAddToSmartPlaylistsKey) private var autoAddToSmartPlaylists = AppleMusicFeatureSettings.autoAddToSmartPlaylistsByDefault
 
     var body: some View {
         MacSTSection(Lz("Account")) {

@@ -770,18 +770,12 @@ final class CarPlayEditorRenderingTests: XCTestCase {
         XCTAssertLessThan(pixel(daySymbol, x: 50, y: 50)[0], 30)
         XCTAssertGreaterThan(pixel(nightSymbol, x: 50, y: 50)[0], 225)
         for (name, image) in [("CarPlay-placeholder-light", light), ("CarPlay-placeholder-dark", dark)] {
-            let attachment = XCTAttachment(image: image)
-            attachment.name = name
-            attachment.lifetime = .keepAlways
-            add(attachment)
+            let attachment = XCTAttachment(image: image); attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
         }
-        XCTAssertEqual(pixel(light, x: 0, y: 0)[3], 255)
-        XCTAssertEqual(pixel(dark, x: 0, y: 0)[3], 255)
+        XCTAssertEqual(pixel(light, x: 0, y: 0)[3], 255); XCTAssertEqual(pixel(dark, x: 0, y: 0)[3], 255)
         let fixture = UIGraphicsImageRenderer(size: CGSize(width: 200, height: 100)).image { context in
-            UIColor.green.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 200, height: 100))
-            UIColor.red.setFill()
-            context.cgContext.fillEllipse(in: CGRect(x: 80, y: 30, width: 40, height: 40))
+            UIColor.green.setFill(); context.fill(CGRect(x: 0, y: 0, width: 200, height: 100))
+            UIColor.red.setFill(); context.cgContext.fillEllipse(in: CGRect(x: 80, y: 30, width: 40, height: 40))
         }
         let square = CarPlayTemplateImages.square(fixture, side: 100, scale: 1)
         XCTAssertEqual(square.size, light.size)
@@ -868,12 +862,9 @@ final class CarPlayEditorRenderingTests: XCTestCase {
     }
 
     private actor ArtworkDecodeProbe {
-        var active = 0
-        var maximumActive = 0
-
+        var active = 0, maximumActive = 0
         func load() async -> UIImage? {
-            active += 1
-            maximumActive = max(maximumActive, active)
+            active += 1; maximumActive = max(maximumActive, active)
             defer { active -= 1 }
             try? await Task.sleep(for: .milliseconds(20))
             return UIImage()
@@ -881,18 +872,10 @@ final class CarPlayEditorRenderingTests: XCTestCase {
     }
 
     func testCarPlayArtworkSchedulerSerializesDecodeWork() async {
-        let scheduler = CarPlayArtworkScheduler(
-            minimumCooldown: 0,
-            maximumCooldown: 0,
-            dynamicCooldownMultiplier: 0
-        )
+        let scheduler = CarPlayArtworkScheduler(minimumCooldown: 0, maximumCooldown: 0, dynamicCooldownMultiplier: 0)
         let probe = ArtworkDecodeProbe()
         await withTaskGroup(of: Void.self) { group in
-            for _ in 0..<12 {
-                group.addTask {
-                    _ = await scheduler.image { await probe.load() }
-                }
-            }
+            for _ in 0..<12 { group.addTask { _ = await scheduler.image { await probe.load() } } }
         }
         let maximumActive = await probe.maximumActive
         XCTAssertEqual(maximumActive, 1)
@@ -1035,6 +1018,29 @@ final class CarPlayEditorRenderingTests: XCTestCase {
         XCTAssertNotNil(cachedArt, "Listing cached audio must populate the same cover cache as playback")
     }
 
+    func testNowPlayingTrackSwitchAndRemoteSeekPreventStaleProgress() async throws {
+        let player = AudioPlayerService(activateAudioSession: { _ in })
+        let center = MPNowPlayingInfoCenter.default()
+        let songA = Song(id: UUID().uuidString, title: "Outgoing", duration: 236, fileFormat: .flac, filePath: "a.flac", sourceID: "local")
+        let songB = Song(id: UUID().uuidString, title: "Incoming", duration: 184, fileFormat: .flac, filePath: "b.flac", sourceID: "local")
+        addTeardownBlock { @MainActor in player.currentSong = nil; player.clearNowPlayingInfo() }
+        player.currentSong = songA; player.duration = 236; player.currentTime = 236
+        player.updateNowPlayingInfo()
+        XCTAssertEqual(center.nowPlayingInfo?[MPMediaItemPropertyPlaybackDuration] as? TimeInterval, 236)
+        XCTAssertEqual(center.nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? TimeInterval, 236)
+        player.currentSong = songB
+        player.updateNowPlayingInfo()
+        XCTAssertEqual(center.nowPlayingInfo?[MPMediaItemPropertyPlaybackDuration] as? TimeInterval, 184)
+        XCTAssertEqual(center.nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? TimeInterval, 0)
+        XCTAssertTrue(player.applyResolvedDuration(186.5, toSongID: songB.id))
+        player.updateNowPlayingInfo()
+        XCTAssertEqual(center.nowPlayingInfo?[MPMediaItemPropertyPlaybackDuration] as? TimeInterval, 186.5)
+        player.currentTime = 22; player.activeDecoderKind = .streaming
+        center.nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime] = 140.0
+        XCTAssertEqual(player.handleRemoteChangePlaybackPositionCommand(140), .commandFailed)
+        XCTAssertEqual(center.nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? TimeInterval, 22)
+    }
+
     private func render(_ view: some View, size: CGSize, name: String, scheme: ColorScheme = .light,
                         interact: ((UIView) async throws -> Void)? = nil) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -1045,26 +1051,17 @@ final class CarPlayEditorRenderingTests: XCTestCase {
         window.rootViewController = host
         window.frame = CGRect(origin: .zero, size: size)
         window.isHidden = false
-        defer {
-            window.isHidden = true
-            window.rootViewController = nil
-        }
+        defer { window.isHidden = true; window.rootViewController = nil }
         host.view.frame = CGRect(origin: .zero, size: size)
-        host.view.setNeedsLayout()
-        host.view.layoutIfNeeded()
+        host.view.setNeedsLayout(); host.view.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(150))
         try await interact?(host.view)
         host.view.layoutIfNeeded()
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let renderer = UIGraphicsImageRenderer(size: size, format: format)
-        let image = renderer.image { context in
-            host.view.layer.render(in: context.cgContext)
-        }
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { host.view.layer.render(in: $0.cgContext) }
         XCTAssertEqual(image.size, size)
         let attachment = XCTAttachment(image: image)
-        attachment.name = name
-        attachment.lifetime = .keepAlways
+        attachment.name = name; attachment.lifetime = .keepAlways
         add(attachment)
     }
 }

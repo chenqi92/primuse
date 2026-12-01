@@ -17,14 +17,15 @@ actor ConfigurableScraper: MusicScraper {
     private let anonymousDeviceID = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     nonisolated static let maxEndpointResponseBytes = 5 * 1024 * 1024
     nonisolated static let maxResourceResponseBytes = 20 * 1024 * 1024
-    /// RFC-reserved example domains are commonly used by scraper manifests to
-    /// mark an unsupported optional endpoint. Treat them as absent instead of
-    /// issuing a real request and trying to parse the Example Domain HTML.
-    nonisolated private static func isPlaceholderEndpoint(_ value: String) -> Bool {
+    /// RFC-reserved example domains mark an unsupported optional endpoint in manifests.
+    nonisolated static func isPlaceholderEndpoint(_ value: String) -> Bool {
         guard let host = URLComponents(string: value)?.host?.lowercased() else { return false }
         return ["example.com", "example.net", "example.org"].contains { reserved in
             host == reserved || host.hasSuffix(".\(reserved)")
         }
+    }
+    nonisolated static func responsePreview(_ data: Data, maxCharacters: Int = 200) -> String {
+        ScraperStageRoutingPolicy.responsePreview(data, maxCharacters: maxCharacters)
     }
 
     init(
@@ -113,6 +114,7 @@ actor ConfigurableScraper: MusicScraper {
     private func searchItems(endpoint: EndpointConfig, keyword: String, title: String, artist: String?, album: String?, limit: Int) async throws -> [ScraperSearchItem] {
         let vars = ["query": keyword, "title": title, "limit": String(limit), "artist": artist ?? "", "album": album ?? ""]
         let data = try await executeRequest(endpoint: endpoint, vars: vars)
+        pdiag("🔧 \(config.id) search: \(data.count)B preview=\(Self.responsePreview(data))")
         let parsed = try parse(endpoint: endpoint, data: data)
         guard let items = parsed as? [[String: Any]] else { return [] }
         return items.compactMap { item in
@@ -184,18 +186,8 @@ actor ConfigurableScraper: MusicScraper {
 
         guard let dict = parsed as? [String: Any] else { return nil }
 
-        // === 通用二次请求 + 二进制解密分支 ===
-        // 第一步 script 返回 `{_fetchEncryptedLyrics: true, vars: {...}}` 标记后,
-        // framework 用 secrets 提供的 URL 模板拉二进制，再用 secrets 提供的
-        // magic + xorKey 解密、按相对偏移格式转 A2 LRC。
-        //
-        // 新配置也可用 _fetchLyrics 标记请求配置中的明文回退。
+        // 二次请求解密或明文回退分支:单 candidate 直接拉,多 candidate 选最长完整歌词。
         if dict["_fetchEncryptedLyrics"] as? Bool == true || dict["_fetchLyrics"] as? Bool == true {
-            // vars 支持两种形式:
-            // - dict（单个 candidate）: 直接 fetch
-            // - array（多个 candidate）: 依次 try, 选 lrcContent 最长的 (有些
-            //   源 candidates 按 score 排但 score 高 ≠ 完整, 常出现"官方推荐
-            //   4 行残缺, ugc 投稿版才是全曲"的情况)
             if let varsList = dict["vars"] as? [[String: Any]], !varsList.isEmpty {
                 plog("🔐 \(config.id) getLyrics → _fetchEncryptedLyrics with \(varsList.count) candidates")
                 let result = try await fetchBestEncryptedLyrics(varsList: varsList)
@@ -290,7 +282,7 @@ actor ConfigurableScraper: MusicScraper {
         }
         plog("🔐 Encrypted lyrics: fetched \(data.count) bytes from \(Self.redactedURLDescription(url))")
         guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            plog("Encrypted lyrics: invalid JSON response")
+            plog("Encrypted lyrics: invalid JSON response (\(data.count)B) preview=\(Self.responsePreview(data))")
             return nil
         }
         guard let base64 = json[contentField] as? String, !base64.isEmpty else {
@@ -634,7 +626,10 @@ actor ConfigurableScraper: MusicScraper {
                 guard let seed = config.secrets?["coverSeedHex"], let template = config.secrets?["coverUrlTemplate"] else { return nil }
                 return ScraperNativeResolvers.coverURL(id: id, seed: seed, template: template)
             }
-        } catch { throw ScraperError.parseError(error.localizedDescription) }
+        } catch {
+            pdiag("🔧 \(config.id) parse failed (\(data.count)B): \(error.localizedDescription) preview=\(Self.responsePreview(data))")
+            throw ScraperError.parseError(error.localizedDescription)
+        }
     }
 
     nonisolated private static func buildResourceRequest(

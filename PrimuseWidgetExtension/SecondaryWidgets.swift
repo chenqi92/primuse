@@ -206,26 +206,30 @@ struct LyricsWidgetView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             }
         } else if family == .systemLarge {
-            WidgetCanvas(padding: 20, showsContours: false, coverImageName: snap.coverImageName, tint: WidgetDesign.brandTint) {
-                VStack(alignment: .leading, spacing: 18) {
-                    HStack(spacing: 14) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Image(systemName: "quote.opening")
-                                .font(.system(size: 26, weight: .bold))
-                                .foregroundStyle(WidgetDesign.brandTint).widgetAccentable()
-                                .accessibilityHidden(true)
-                            Text(snap.title).font(.system(size: 18, weight: .bold))
-                                .foregroundStyle(.primary).lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text(snap.artist).font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.secondary).lineLimit(2)
+            WidgetCanvas(padding: 16, showsContours: false, coverImageName: snap.coverImageName, tint: WidgetDesign.brandTint) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        WidgetCoverImageView(coverImageName: snap.coverImageName, cornerRadius: 8, maxPixelSize: 160)
+                            .frame(width: 36, height: 36)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: snap.title)
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(WidgetDesign.strongText)
+                                .lineLimit(1)
+                            if !snap.artist.isEmpty {
+                                Text(verbatim: snap.artist)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(WidgetDesign.secondaryText)
+                                    .lineLimit(1)
+                            }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        WidgetRecordSleeve(coverImageName: snap.coverImageName, isPlaying: snap.isPlaying)
-                            .frame(width: 132, height: 132)
                     }
-                    Capsule().fill(WidgetDesign.brandTint.opacity(0.45))
-                        .frame(width: 28, height: 3).widgetAccentable()
+                    Rectangle()
+                        .fill(WidgetDesign.hairline)
+                        .frame(height: 1)
+                        .accessibilityHidden(true)
                     AdaptiveWidgetLyricsView(lines: snap.lines, anchorIndex: snap.anchorIndex,
                                              preferredDirection: snap.writingDirection, typography: .standaloneLarge)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -280,6 +284,8 @@ struct AdaptiveWidgetLyricsView: View {
     let preferredDirection: LyricWritingDirection?
     let typography: WidgetLyricsTypography
 
+    @ScaledMetric(relativeTo: .headline) private var largeCurrentSize: CGFloat = 17.5
+    @ScaledMetric(relativeTo: .subheadline) private var largeAdjacentSize: CGFloat = 13.5
     @ScaledMetric(relativeTo: .headline) private var standaloneCurrentSize: CGFloat = 18
     @ScaledMetric(relativeTo: .subheadline) private var standaloneAdjacentSize: CGFloat = 13
     @ScaledMetric(relativeTo: .subheadline) private var compactCurrentSize: CGFloat = 12.5
@@ -299,30 +305,64 @@ struct AdaptiveWidgetLyricsView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            ViewThatFits(in: .vertical) {
-                lyricRows(maximumRowCount: 3, currentLineLimit: nil, adjacentLineLimit: 1)
-                    .frame(width: geometry.size.width)
-                lyricRows(maximumRowCount: 2, currentLineLimit: nil, adjacentLineLimit: 1)
-                    .frame(width: geometry.size.width)
-                lyricRows(
-                    maximumRowCount: 1,
-                    currentLineLimit: nil,
-                    adjacentLineLimit: 1
-                )
-                .frame(width: geometry.size.width)
-                lyricRows(
-                    maximumRowCount: 1,
-                    currentLineLimit: max(1, min(typography == .compact ? 3 : 5,
-                                               Int(geometry.size.height / (currentFontSize * 1.25)))),
-                    adjacentLineLimit: 1,
-                    currentMinimumScaleFactor: 0.78
-                )
-                .frame(width: geometry.size.width)
+            Group {
+                if typography == .standaloneLarge {
+                    ViewThatFits(in: .vertical) {
+                        lyricRows(maximumRowCount: 8, currentLineLimit: 3, adjacentLineLimit: 1)
+                            .frame(width: geometry.size.width)
+                        lyricRows(maximumRowCount: 7, currentLineLimit: 3, adjacentLineLimit: 1)
+                            .frame(width: geometry.size.width)
+                        lyricRows(maximumRowCount: 6, currentLineLimit: nil, adjacentLineLimit: 1)
+                            .frame(width: geometry.size.width)
+                        lyricRows(maximumRowCount: 5, currentLineLimit: nil, adjacentLineLimit: 1)
+                            .frame(width: geometry.size.width)
+                        lyricRows(maximumRowCount: 4, currentLineLimit: nil, adjacentLineLimit: 1)
+                            .frame(width: geometry.size.width)
+                        lyricRows(maximumRowCount: 3, currentLineLimit: nil, adjacentLineLimit: 1)
+                            .frame(width: geometry.size.width)
+                        lyricRows(maximumRowCount: 2, currentLineLimit: nil, adjacentLineLimit: 1)
+                            .frame(width: geometry.size.width)
+                        lyricRows(maximumRowCount: 1, currentLineLimit: nil, adjacentLineLimit: 1)
+                            .frame(width: geometry.size.width)
+                        lyricRows(
+                            maximumRowCount: 1,
+                            currentLineLimit: max(1, min(6, Int(geometry.size.height / (currentFontSize * 1.25)))),
+                            adjacentLineLimit: 1,
+                            currentMinimumScaleFactor: 0.78
+                        )
+                        .frame(width: geometry.size.width)
+                    }
+                } else {
+                    ViewThatFits(in: .vertical) {
+                        lyricRows(
+                            maximumRowCount: WidgetLyricsPresentationPolicy.compactMaximumRowCount,
+                            currentLineLimit: nil,
+                            adjacentLineLimit: 1
+                        )
+                        .frame(width: geometry.size.width)
+                        lyricRows(maximumRowCount: 2, currentLineLimit: nil, adjacentLineLimit: 1)
+                            .frame(width: geometry.size.width)
+                        lyricRows(
+                            maximumRowCount: 1,
+                            currentLineLimit: nil,
+                            adjacentLineLimit: 1
+                        )
+                        .frame(width: geometry.size.width)
+                        lyricRows(
+                            maximumRowCount: 1,
+                            currentLineLimit: max(1, min(typography == .compact ? 3 : 5,
+                                                       Int(geometry.size.height / (currentFontSize * 1.25)))),
+                            adjacentLineLimit: 1,
+                            currentMinimumScaleFactor: 0.78
+                        )
+                        .frame(width: geometry.size.width)
+                    }
+                }
             }
             .frame(
                 width: geometry.size.width,
                 height: geometry.size.height,
-                alignment: typography == .standaloneLarge ? .leading : .topLeading
+                alignment: .topLeading
             )
             .modifier(WidgetLyricsDirectionModifier(direction: writingDirection))
         }
@@ -336,19 +376,53 @@ struct AdaptiveWidgetLyricsView: View {
     }
 
     private var currentFontSize: CGFloat {
-        typography == .standaloneLarge ? standaloneCurrentSize * 1.55 : (typography == .standalone ? standaloneCurrentSize : compactCurrentSize)
+        switch typography {
+        case .standaloneLarge: largeCurrentSize
+        case .standalone: standaloneCurrentSize
+        case .compact: compactCurrentSize
+        }
     }
 
     private var adjacentFontSize: CGFloat {
-        typography == .standaloneLarge ? standaloneAdjacentSize * 1.25 : (typography == .standalone ? standaloneAdjacentSize : compactAdjacentSize)
+        switch typography {
+        case .standaloneLarge: largeAdjacentSize
+        case .standalone: standaloneAdjacentSize
+        case .compact: compactAdjacentSize
+        }
     }
 
     private var rowSpacing: CGFloat {
-        typography == .compact ? 3 : (typography == .standaloneLarge ? 10 : 5)
+        switch typography {
+        case .compact: 3
+        case .standaloneLarge: 6
+        case .standalone: 5
+        }
     }
 
     private var currentColor: Color {
         typography == .compact ? WidgetDesign.strongText : WidgetDesign.brandTint
+    }
+
+    private func rowWeight(for role: WidgetLyricPresentationRole) -> Font.Weight {
+        switch role {
+        case .current:
+            .bold
+        case .previous:
+            typography == .standaloneLarge ? .regular : .medium
+        case .next:
+            .medium
+        }
+    }
+
+    private func rowColor(for role: WidgetLyricPresentationRole) -> Color {
+        switch role {
+        case .current:
+            currentColor
+        case .previous:
+            typography == .standaloneLarge ? WidgetDesign.tertiaryText.opacity(0.68) : WidgetDesign.tertiaryText
+        case .next:
+            typography == .standaloneLarge ? WidgetDesign.secondaryText : WidgetDesign.tertiaryText
+        }
     }
 
     private func lyricRows(
@@ -369,14 +443,15 @@ struct AdaptiveWidgetLyricsView: View {
                 Text(verbatim: row.text)
                     .font(.system(
                         size: isCurrent ? currentFontSize : adjacentFontSize,
-                        weight: isCurrent ? .bold : .medium
+                        weight: rowWeight(for: row.role)
                     ))
-                    .foregroundStyle(isCurrent ? currentColor : WidgetDesign.tertiaryText)
+                    .foregroundStyle(rowColor(for: row.role))
                     .multilineTextAlignment(.leading)
                     .lineLimit(isCurrent ? currentLineLimit : adjacentLineLimit)
                     .minimumScaleFactor(isCurrent ? currentMinimumScaleFactor : 1)
                     .truncationMode(.tail)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, isCurrent && typography == .standaloneLarge ? 1.5 : 0)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .layoutPriority(isCurrent ? 2 : 1)
             }

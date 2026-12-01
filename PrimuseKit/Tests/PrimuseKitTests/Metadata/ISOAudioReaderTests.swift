@@ -78,6 +78,35 @@ struct ISOAudioReaderTests {
         #expect(try await ISOAudioReader.sheet(fileName: "Data.iso", size: Int64(unrelated.count), read: reader(unrelated)) == nil)
     }
 
+    @Test func bridgeFileSystemWithoutAudioFallsBackToScarletBookTOC() async throws {
+        var bridge = iso(["MASTER1.TOC": Data("bridge".utf8)])
+        bridge.append(Data(repeating: 0, count: 40 * 2048))
+        let master = 510 * 2048, text = 511 * 2048, area = 520 * 2048
+        bridge.replaceSubrange(master..<(master + 8), with: Data("SACDMTOC".utf8))
+        bridge[master + 8] = 1
+        put(&bridge, master + 64, 520, 4, big: true)
+        bridge[master + 128] = 1; bridge[master + 138] = 2
+        bridge.replaceSubrange(text..<(text + 8), with: Data("SACDText".utf8))
+        put(&bridge, text + 16, 64, 2, big: true)
+        bridge.replaceSubrange((text + 64)..<(text + 75), with: Data("Bridge SACD".utf8))
+        bridge.replaceSubrange(area..<(area + 8), with: Data("TWOCHTOC".utf8))
+        put(&bridge, area + 10, 4, 2, big: true)
+        bridge[area + 20] = 4; bridge[area + 32] = 2; bridge[area + 69] = 1; bridge[area + 90] = 2
+        put(&bridge, area + 72, 540, 4, big: true); put(&bridge, area + 76, 545, 4, big: true)
+        bridge.replaceSubrange((521 * 2048)..<(521 * 2048 + 8), with: Data("SACDTRL1".utf8))
+        put(&bridge, 521 * 2048 + 8, 540, 4, big: true); put(&bridge, 521 * 2048 + 1028, 6, 4, big: true)
+        bridge.replaceSubrange((522 * 2048)..<(522 * 2048 + 8), with: Data("SACDTRL2".utf8))
+        bridge[522 * 2048 + 1028 + 2] = 75
+        bridge.replaceSubrange((523 * 2048)..<(523 * 2048 + 8), with: Data("SACDTTxt".utf8))
+        put(&bridge, 523 * 2048 + 8, 64, 2, big: true)
+        bridge[523 * 2048 + 64] = 1; bridge[523 * 2048 + 68] = 1; bridge[523 * 2048 + 69] = 0x20
+        bridge.replaceSubrange((523 * 2048 + 70)..<(523 * 2048 + 77), with: Data("Opening".utf8))
+        let sheet = try #require(await ISOAudioReader.sheet(fileName: "Bridge.iso", size: Int64(bridge.count), read: reader(bridge)))
+        #expect(sheet.title == "Bridge SACD")
+        #expect(sheet.files.first?.type == "SACD")
+        #expect(sheet.files.first?.tracks.map(\.title) == ["Opening"])
+    }
+
     @Test func dvdAudioTracksShareContinuousTitleAcrossAOBBoundaries() async throws {
         let first = Data([0x12,0x34,0xfe,0xdc,0x01,0x23,0xff,0x00])
         let second = Data([0x00,0x02,0x00,0x03,0xff,0xfe,0xff,0xfd])

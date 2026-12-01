@@ -1,0 +1,74 @@
+import SwiftUI
+import PrimuseKit
+
+/// 歌单页上对整张歌单做的事(播放、排队、下载、导出、刮削)。列表一次只列前 `LibraryScale.maxMaterializedRows` 首;
+/// 歌单比这还大时,播放与排队按成员 id、导出分批写文件,不默默只管前 5,000 首。下载与刮削一次只接一份歌曲数组,仍按列表这一段。
+extension PlaylistDetailView {
+    /// 歌单是不是比一批的上限还大。
+    var exceedsMaterializationLimit: Bool {
+        library.playlistMemberIDs(playlist.id).count > LibraryScale.maxMaterializedRows
+    }
+
+    /// 导出歌单文件:没超过上限时就是眼前这一列(按看到的顺序);超过时分批读全部可见成员(歌单顺序)逐批写进文件,
+    /// 不把整张歌单装进数组。读不出来时导出失败并提示,不会导出一份缺了后半的文件。
+    func exportedFile(of target: Playlist, format: PlaylistExporter.Format) throws -> URL {
+        guard exceedsMaterializationLimit else {
+            return try PlaylistExporter.export(playlist: target, songs: songs, format: format, sourcesStore: sourcesStore)
+        }
+        let playlistID = playlist.id
+        let library = library
+        return try PlaylistExporter.export(playlist: target, format: format, sourcesStore: sourcesStore) { visit in
+            library.forEachPlaylistSongBatch(playlistID, visit)
+        }
+    }
+
+    func appendPlaylistToQueue() {
+        guard exceedsMaterializationLimit else {
+            player.appendToQueue(songs.filteredPlayable())
+            return
+        }
+        player.appendPlaylistMembers(playlist.id, in: library)
+    }
+
+    func insertPlaylistNext() {
+        guard exceedsMaterializationLimit else {
+            _ = player.insertNextInQueue(songs.filteredPlayable())
+            return
+        }
+        player.insertNextPlaylistMembers(playlist.id, in: library)
+    }
+
+    func playAll(shuffled: Bool = false) {
+        if exceedsMaterializationLimit {
+            guard player.playPlaylistMembers(playlist.id, in: library, shuffled: shuffled) else { return }
+            SiriMediaInteractionDonor.donate(.playlist(id: playlist.id), shuffled: shuffled)
+            return
+        }
+        let playable = songs.filteredPlayable()
+        let queue = shuffled ? player.shufflePlayOrder(playable) : playable
+        guard !queue.isEmpty else { return }
+        if shuffled { player.shuffleEnabled = true }
+        SiriMediaInteractionDonor.donate(.playlist(id: playlist.id), shuffled: shuffled)
+        Task { await player.play(queue: queue, startingAt: 0, recentItem: .init(kind: .playlist, entityID: playlist.id)) }
+    }
+
+    func playSong(_ song: Song) {
+        if exceedsMaterializationLimit {
+            let ids = library.playlistMemberIDs(playlist.id)
+            guard let index = ids.firstIndex(of: song.id) else { return }
+            SiriMediaInteractionDonor.donate(.playlist(id: playlist.id), shuffled: false)
+            Task {
+                await player.play(
+                    queueIDs: ids, startingAt: index, order: .rotatedToStart, playableOnly: false,
+                    recentItem: .init(kind: .playlist, entityID: playlist.id)
+                )
+            }
+            return
+        }
+        let queue = songs.filteredPlayable()
+        guard let index = queue.firstIndex(where: { $0.id == song.id }) else { return }
+        // 从歌单里点一首也是在放这个歌单, 捐歌单而不是这一首。
+        SiriMediaInteractionDonor.donate(.playlist(id: playlist.id), shuffled: false)
+        Task { await player.play(queue: queue, startingAt: index, recentItem: .init(kind: .playlist, entityID: playlist.id)) }
+    }
+}

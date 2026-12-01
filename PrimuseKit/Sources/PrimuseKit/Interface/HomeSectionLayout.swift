@@ -965,7 +965,7 @@ public enum HomeFaceSwipePolicy {
 
 public struct HomeOverviewPullPolicy: Sendable {
     public static let activationDistance: Double = 64
-    public static let holdDuration: TimeInterval = 1.2
+    public static let holdDuration: TimeInterval = 0.55
 
     public private(set) var holdStartedAt: TimeInterval?
     public private(set) var suppressesRefresh = false

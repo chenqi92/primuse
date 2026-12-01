@@ -2,11 +2,7 @@
 import SwiftUI
 import PrimuseKit
 
-/// macOS-native sources management aligned with design SRC-23..28: an eyebrow
-/// + "Connected" title, a status-breakdown summary line, an attention banner
-/// for sources that need re-auth, and adaptive waterfall columns. Each card
-/// carries a status dot, a mono host line, a stats / scan-progress body, and a
-/// row of text pills (rescan / browse / settings) plus an enable switch.
+/// macOS-native sources management view (SRC-23..28).
 struct MacSourcesView: View {
     @Environment(SourceManager.self) private var sourceManager
     @Environment(SourcesStore.self) private var sourceStore
@@ -33,6 +29,7 @@ struct MacSourcesView: View {
     @State private var sourceToDelete: MusicSource?
     @State private var cloudDirectoryNameRefreshID = UUID()
     @State private var detailSource: MusicSource?
+    @State private var nowPlayingSource: MusicSource?
 
     private static let relativeFormatter: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
@@ -90,16 +87,9 @@ struct MacSourcesView: View {
             }
         }
         .sheet(item: $editingSource) { source in
-            // 不要再套外层 .frame —— AddSourceView 自己已经定了 560/620/660 的尺寸,
-            // 外面再压一个更小的 520×460 会把内容挤变形 (编辑态错位的根因)。新增
-            // 走 SourceTypeSelectionView 也是不套 frame, 这样两条路径表现一致。
             editSheet(for: source)
         }
         .sheet(item: $connectingSource, onDismiss: finishConnectionSheet) { source in
-            // 这个 sheet 里既有 (云盘/Synology 的) 授权小步骤, 也有 940 宽的树形
-            // 目录浏览器。macOS 的 sheet 会按"首屏内容"定窗宽, 之后切到更宽的浏览
-            // 步骤时不会自己变大 → 浏览器被挤到溢出、左右两侧裁切。把固定 ideal
-            // 尺寸放在最外层 (不随步骤变), 让窗口一开始就按浏览器的尺寸来。
             connectionSheet(
                 for: source,
                 onEditAddress: { requestAddressEdit(for: source) }
@@ -121,6 +111,15 @@ struct MacSourcesView: View {
                     }
             }
             .frame(minWidth: 720, idealWidth: 820, minHeight: 560, idealHeight: 680)
+        }
+        .sheet(item: $nowPlayingSource) { source in
+            MacSourceCredentialAccess(source: source) {
+                NavigationStack {
+                    ServerNowPlayingPage(source: currentSource(for: source))
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("done") { nowPlayingSource = nil } } }
+                }
+            }
+            .frame(minWidth: 520, idealWidth: 600, minHeight: 400, idealHeight: 500)
         }
         .sheet(item: $inspectingHiddenPlaylistsSource) { source in
             SourceHiddenPlaylistsView(source: source)
@@ -378,13 +377,8 @@ struct MacSourcesView: View {
     // MARK: - Card
 
     private func sourceCard(_ source: MusicSource) -> some View {
-        // CloudDirectoryNameStore 不是可观察对象, 目录名变化只能靠这个令牌把 body 拉回来重算。
-        // 卡片是本视图的私有方法, 令牌在这里读到即可; 拼进 .id 会让任意一个源改名都销毁
-        // 重建全部卡片, 卡片上的任何过渡也就无从谈起。
+        // CloudDirectoryNameStore 靠令牌刷新目录名; 卡片主体不直接订阅 scanStates 以免扫描期间频繁重建。
         _ = cloudDirectoryNameRefreshID
-        // 卡片主体刻意不读 `scanStates`: 扫描期间进度一秒发布好几次, 读一下就
-        // 意味着整张卡片连同长按菜单一起重建, 跟滚动抢主线程。跟着进度动的那
-        // 几块各自向下订阅。
         let dirs = source.scannedDirectories
 
         return VStack(alignment: .leading, spacing: 12) {
@@ -451,6 +445,9 @@ struct MacSourcesView: View {
                 if SourceFileBrowserPolicy.browsesFiles(source.type) {
                     pill("source_card_mac_files", systemImage: "folder") { detailSource = source }
                 } else if source.type.isServerLibrary {
+                    if source.type.isSubsonicFamily, source.isEnabled {
+                        pill("server_now_playing_title", systemImage: "dot.radiowaves.left.and.right") { nowPlayingSource = source }
+                    }
                     pill("source_card_open_manage", systemImage: "server.rack") { detailSource = source }
                 } else if source.type == .appleMusic {
                     pill("source_card_open_library", systemImage: "music.note.list") { detailSource = source }
@@ -552,6 +549,11 @@ struct MacSourcesView: View {
                     Label("audio_station_sign_in", systemImage: "person.badge.key")
                 }
             }
+            if source.type.isSubsonicFamily, source.isEnabled {
+                Button { nowPlayingSource = source } label: {
+                    Label("server_now_playing_title", systemImage: "dot.radiowaves.left.and.right")
+                }
+            }
             if source.type != .appleMusic {
                 Button { diagnosingSource = source } label: {
                     Label("source_diagnostics", systemImage: "stethoscope")
@@ -601,14 +603,14 @@ struct MacSourcesView: View {
                     Spacer(minLength: 10)
                     Picker("source_auto_refresh_interval", selection: refresh.intervalBinding(for: source.id)) {
                         ForEach(SourceAutomaticRefreshInterval.allCases, id: \.self) { interval in
-                            Text(Duration.seconds(interval.timeInterval), format: .units(allowed: [.hours], width: .wide))
-                                .tag(interval)
+                            if interval.isOnAppOpen {
+                                Text("source_auto_refresh_on_app_open").tag(interval)
+                            } else {
+                                Text(Duration.seconds(interval.timeInterval), format: .units(allowed: [.hours], width: .wide)).tag(interval)
+                            }
                         }
                     }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .fixedSize()
+                    .pickerStyle(.menu).labelsHidden().controlSize(.small).fixedSize()
                 }
             }
         }
@@ -617,7 +619,6 @@ struct MacSourcesView: View {
     }
 
     // MARK: - Card body
-
     private func displayedSongCount(_ source: MusicSource, scanning: ScanService.ScanState?) -> Int {
         if let scanning, scanning.isScanning || scanning.canResume {
             return scanning.scannedCount
@@ -1313,14 +1314,8 @@ struct MacSourcesView: View {
     }
 
     private func setEnabled(_ source: MusicSource, _ enabled: Bool) {
-        if !enabled {
-            pauseBackgroundWork(for: source.id)
-        }
-        // Disable only removes the source from active views/scans. Deleting
-        // source library rows and caches belongs to deleteSource(_:).
-        // 改源会同步发出源变更通知,曲库的可见内容由 AppServices 在后台重算,
-        // 回填等落地之后再由它通知;这里再同步重建一遍会让后台那次作废、在主线程卡几百毫秒。
-        // 启用 / 停用只作用于这台设备,不经 iCloud 带到别的设备上。
+        if !enabled { pauseBackgroundWork(for: source.id) }
+        // 仅在本设备切换启用态,不删除已入库数据,也不经 iCloud 同步到其它设备。
         sourceStore.setEnabledOnThisDevice(source.id, enabled)
     }
 
@@ -1430,67 +1425,6 @@ private struct MacSourceCredentialAccess<Content: View>: View {
             guard !Task.isCancelled else { return }
             if recovered { await manager.refreshConnector(for: source.id, force: true) }
             readyID = source.id
-        }
-    }
-}
-
-private struct MacSourceWaterfallLayout: Layout {
-    let minimumColumnWidth: CGFloat
-    let spacing: CGFloat
-
-    /// 上一次按哪个宽度排的。一次布局里外面的栈会按同一宽度问好几次尺寸、再摆一次,
-    /// 每次都把每张卡量一遍的话,进音乐源页那一帧光量卡片就要几十毫秒。卡片内容一变
-    /// (扫描进度、开关)SwiftUI 会先调 `updateCache`,这里随之清空重排。
-    struct Cache {
-        var width: CGFloat?
-        var frames: [CGRect] = []
-    }
-
-    func makeCache(subviews: Subviews) -> Cache { Cache() }
-
-    func updateCache(_ cache: inout Cache, subviews: Subviews) {
-        cache = Cache()
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
-        let proposedWidth = proposal.width ?? minimumColumnWidth
-        let width = proposedWidth.isFinite ? max(proposedWidth, 1) : minimumColumnWidth
-        let frames = cardFrames(width: width, subviews: subviews, cache: &cache)
-        return CGSize(width: width, height: frames.map(\.maxY).max() ?? 0)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
-        let frames = cardFrames(width: bounds.width, subviews: subviews, cache: &cache)
-        for (index, subview) in subviews.enumerated() {
-            let frame = frames[index]
-            subview.place(
-                at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
-                anchor: .topLeading,
-                proposal: ProposedViewSize(width: frame.width, height: frame.height)
-            )
-        }
-    }
-
-    private func cardFrames(width: CGFloat, subviews: Subviews, cache: inout Cache) -> [CGRect] {
-        if cache.width == width, cache.frames.count == subviews.count { return cache.frames }
-        let frames = cardFrames(width: width, subviews: subviews)
-        cache = Cache(width: width, frames: frames)
-        return frames
-    }
-
-    private func cardFrames(width: CGFloat, subviews: Subviews) -> [CGRect] {
-        let columns = max(1, Int((width + spacing) / (minimumColumnWidth + spacing)))
-        let columnWidth = max(1, (width - CGFloat(columns - 1) * spacing) / CGFloat(columns))
-        var nextY = [CGFloat](repeating: 0, count: columns)
-
-        return subviews.enumerated().map { index, subview in
-            // 保持列归属，扫描状态改变高度时只推动同列卡片，避免操作按钮跨列跳动。
-            let column = index % columns
-            let height = subview.sizeThatFits(ProposedViewSize(width: columnWidth, height: nil)).height
-            let frame = CGRect(x: CGFloat(column) * (columnWidth + spacing),
-                               y: nextY[column], width: columnWidth, height: height)
-            nextY[column] = frame.maxY + spacing
-            return frame
         }
     }
 }

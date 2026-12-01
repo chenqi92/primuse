@@ -1,26 +1,215 @@
 #if os(iOS)
+import PrimuseKit
 import SwiftUI
 import UIKit
 
+/// 播放页的宿主控制器。SwiftUI 的根控制器自己没定状态栏时，交给最后加进来的子控制器，播放页第一次
+/// 展开后就是这一个；下层导航栏在状态栏显隐链上始终保持归属，需要白字时仅在主窗口内由本控制器声明
+/// `.lightContent`（见 `PlayerStatusBarOwnershipPolicy`），不再新建抢占状态栏归属的独立窗口（留言 #19）。
+final class PlayerRenderHostController<Content: View>: UIHostingController<Content> {
+    private(set) var isShowing = false
+    private(set) var prefersLightStatusBar = false
+
+    private var hostWindow: UIWindow? { viewIfLoaded?.window ?? parent?.viewIfLoaded?.window }
+
+    func applyStatusBarState(isShowing: Bool, prefersLightStatusBar: Bool) {
+        let showingChanged = self.isShowing != isShowing
+        let lightChanged = self.prefersLightStatusBar != prefersLightStatusBar
+        guard showingChanged || lightChanged else { return }
+        self.isShowing = isShowing
+        self.prefersLightStatusBar = prefersLightStatusBar
+        PlayerStatusBarOverlay.shared.apply(
+            prefersLightContent: isShowing && prefersLightStatusBar,
+            from: self,
+            in: hostWindow,
+            animated: lightChanged,
+            showingChanged: showingChanged,
+            isShowing: isShowing
+        )
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if isShowing && prefersLightStatusBar {
+            PlayerStatusBarOverlay.shared.apply(
+                prefersLightContent: true,
+                from: self,
+                in: hostWindow,
+                animated: false,
+                showingChanged: false,
+                isShowing: true
+            )
+        }
+        PlayerUnderlyingLayoutProbe.record("appear", in: hostWindow, player: self)
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        PlayerStatusBarOverlay.shared.release(from: self)
+        PlayerUnderlyingLayoutProbe.record("disappear", in: hostWindow, player: self)
+    }
+
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        let inner = super.preferredStatusBarStyle
+        if inner != .default { return inner }
+        return isShowing && prefersLightStatusBar ? .lightContent : .default
+    }
+
+    override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
+
+    /// 和播放页并排挂在根控制器下的页面（标签页、极简外壳、平板分栏）。
+    private var underlyingContent: UIViewController? {
+        parent?.children.last { $0 !== self && $0.isViewLoaded && $0.view.window != nil }
+    }
+
+    /// 只看播放页自己这一支时，系统最终问到的那个控制器（全屏效果、MV 可能挂在更里面的子控制器上）。
+    private func playerEffectiveController(_ child: (UIViewController) -> UIViewController?, first: UIViewController?) -> UIViewController {
+        var current: UIViewController = self
+        var next = first
+        var steps = 0
+        while let candidate = next, candidate !== current, steps < 16 {
+            current = candidate
+            next = child(candidate)
+            steps += 1
+        }
+        return current
+    }
+
+    private var playerHidesStatusBar: Bool {
+        playerEffectiveController({ $0.childForStatusBarHidden }, first: super.childForStatusBarHidden).prefersStatusBarHidden
+    }
+
+    override var childForStatusBarHidden: UIViewController? {
+        let underlying = underlyingContent
+        switch PlayerStatusBarOwnershipPolicy.visibilityOwner(
+            isPlayerShowing: isShowing,
+            playerHidesStatusBar: playerHidesStatusBar,
+            hasUnderlyingContent: underlying != nil
+        ) {
+        case .underlyingContent: return underlying
+        case .player: return super.childForStatusBarHidden
+        }
+    }
+
+    override var childForStatusBarStyle: UIViewController? {
+        let underlying = underlyingContent
+        let styleSource = playerEffectiveController({ $0.childForStatusBarStyle }, first: super.childForStatusBarStyle)
+        let innerDeclaresStyle = styleSource !== self && styleSource.preferredStatusBarStyle != .default
+        let declaresStyle = prefersLightStatusBar || super.preferredStatusBarStyle != .default || innerDeclaresStyle
+        switch PlayerStatusBarOwnershipPolicy.styleOwner(
+            isPlayerShowing: isShowing,
+            playerHidesStatusBar: playerHidesStatusBar,
+            playerDeclaresStyle: declaresStyle,
+            hasUnderlyingContent: underlying != nil
+        ) {
+        case .underlyingContent: return underlying
+        case .player: return innerDeclaresStyle ? super.childForStatusBarStyle : nil
+        }
+    }
+}
+
 /// 「播放页始终用深色」而系统是浅色时,播放页开着的那段时间状态栏换成白字(#313 那时只能整个藏起来)。
 ///
-/// 状态栏用黑字还是白字,由「管状态栏的那个窗口」的根控制器决定;SwiftUI 的主窗口只跟着整个窗口的深浅走,
-/// 只把播放页这一层换成深色时它照样给黑字。整个窗口换成深色又会让底下的 App 跟着重算一遍。
-/// 所以这时在主窗口上面盖一层透明、不接触摸、不当主窗口的小窗口,由它的根控制器要白字。
-/// 藏不藏状态栏、主屏指示条仍听主窗口的(播放页里的全屏效果、MV 要藏);主窗口全屏弹出的页面(卡拉OK、文稿)
-/// 连样式也交回它自己。
+/// 主路径直接由主窗口里的 `PlayerRenderHostController` 通过 `preferredStatusBarStyle = .lightContent`
+/// 与 `childForStatusBarStyle` 驱动,不新建额外 `UIWindow`:iOS 18 灵动岛机型上一旦盖上 `windowLevel = .normal + 1`
+/// 的独立状态栏窗口,主窗口会失去场景的状态栏归属,里面的 `UINavigationController` 随即在状态栏底(54pt)
+/// 与安全区顶(59pt)之间来回重算而跳动(留言 #19 / REQ-165)。
+///
+/// 仅在 iOS 26 起(无 54pt↔59pt 归属跳变)且根控制器显式锁死了 `preferredColorScheme(.light)` 不把样式链
+/// 往下传给 `PlayerRenderHostController` 时,才退回透明覆盖窗口兜底。
 @MainActor
 final class PlayerStatusBarOverlay {
     static let shared = PlayerStatusBarOverlay()
 
     private var window: PassthroughWindow?
     private let controller = StatusBarStyleController()
-    /// 主窗口改了藏不藏状态栏时只通知它自己那个窗口,系统不会回头来问这一层,所以这一层盖着时隔一会儿对一下。
+    /// 仅兜底小窗口盖着时用来跟主窗口对状态栏显隐与边缘手势。
     private var hostWatch: Timer?
+    private weak var activePlayer: UIViewController?
+    private var lastLightContent = false
 
     private init() {}
 
+    func apply(
+        prefersLightContent: Bool,
+        from player: UIViewController,
+        in host: UIWindow?,
+        animated: Bool,
+        showingChanged: Bool,
+        isShowing: Bool
+    ) {
+        activePlayer = player
+        let lightChanged = lastLightContent != prefersLightContent
+        lastLightContent = prefersLightContent
+
+        let refreshHost = {
+            player.setNeedsStatusBarAppearanceUpdate()
+            player.parent?.setNeedsStatusBarAppearanceUpdate()
+            host?.rootViewController?.setNeedsStatusBarAppearanceUpdate()
+        }
+        if animated, host != nil {
+            UIView.animate(withDuration: 0.25, animations: refreshHost)
+        } else {
+            refreshHost()
+        }
+
+        let needsOverlayFallback: Bool
+        if prefersLightContent, #available(iOS 26.0, *), let host {
+            needsOverlayFallback = !Self.styleChainReaches(player, from: host.rootViewController)
+        } else {
+            needsOverlayFallback = false
+        }
+        setLightContent(needsOverlayFallback, over: host)
+
+        if showingChanged {
+            PlayerUnderlyingLayoutProbe.record(
+                isShowing ? "show" : "dormant",
+                in: host,
+                player: player,
+                followUps: true
+            )
+        } else if lightChanged, !needsOverlayFallback {
+            PlayerUnderlyingLayoutProbe.record(
+                prefersLightContent ? "statusBarStyle on" : "statusBarStyle off",
+                in: host,
+                player: player,
+                followUps: true
+            )
+        }
+    }
+
+    func release(from player: UIViewController) {
+        guard activePlayer === nil || activePlayer === player else { return }
+        activePlayer = nil
+        lastLightContent = false
+        let host = controller.host ?? player.viewIfLoaded?.window ?? player.parent?.viewIfLoaded?.window
+        setLightContent(false, over: host)
+        host?.rootViewController?.setNeedsStatusBarAppearanceUpdate()
+    }
+
+    private static func styleChainReaches(_ target: UIViewController, from root: UIViewController?) -> Bool {
+        var current = root
+        var steps = 0
+        while let vc = current, steps < 12 {
+            if vc === target { return true }
+            let next = vc.childForStatusBarStyle
+            current = next === vc ? nil : next
+            steps += 1
+        }
+        return false
+    }
+
     func setLightContent(_ isOn: Bool, over host: UIWindow?) {
+        guard #available(iOS 26.0, *) else {
+            // iOS 18 等旧系统绝不启用额外状态栏窗口，保持主窗口的状态栏归属恒定。
+            if let window, !window.isHidden {
+                hostWatch?.invalidate()
+                hostWatch = nil
+                window.isHidden = true
+                controller.host = nil
+            }
+            return
+        }
         if isOn, let host, let scene = host.windowScene, scene.session.role == .windowApplication {
             controller.host = host
             let window: PassthroughWindow

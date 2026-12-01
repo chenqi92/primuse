@@ -40,6 +40,32 @@ final class SongFileRenameTests: XCTestCase {
         }
     }
 
+    func testSynologyScanSkipsDiscFormatErrorAndRetainsExistingTracks() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SynologyDiscFormatErrorProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let sourceID = UUID().uuidString
+        let api = SynologyAPI(host: "synology-disc.invalid", port: 443, useSsl: true, session: session)
+        let login = await api.login(account: "qa", password: "fixture")
+        XCTAssertTrue(login.success)
+        let saved = [1, 2].map { number in
+            Song(id: "saved-\(number)", title: "Saved \(number)", fileFormat: .sacdISO,
+                 filePath: "/Music/Broken.iso", sourceID: sourceID, cueSheetPath: "/Music/Broken.iso",
+                 cueStartTime: 0, sacdTrackNumber: number)
+        }
+        let scanner = SynologyScanner(api: api, sourceID: sourceID)
+        var terminal: SynologyScanner.ScanUpdate?
+        for try await update in await scanner.scan(directories: ["/Music"], existingSongs: saved) {
+            terminal = update
+        }
+        let final = try XCTUnwrap(terminal)
+        XCTAssertEqual(final.resumeState?.pendingDirectories, [])
+        XCTAssertEqual(final.songs.filter { $0.filePath == "/Music/Broken.iso" }, saved)
+        XCTAssertTrue(final.songs.contains { $0.filePath == "/Music/Sibling.flac" })
+        XCTAssertEqual(final.resumeState?.index["path:/music/broken.iso"]?.songIDs, saved.map(\.id))
+    }
+
     func testRenamedIdentityRemainsReservedAcrossSnapshotUpdatesAndRepeatedCollisions() {
         let songs = [
             Song(id: "original", title: "First", fileFormat: .flac, filePath: "/renamed.flac", sourceID: "source"),
@@ -643,6 +669,44 @@ private final class SynologyMovedFilesProtocol: URLProtocol, @unchecked Sendable
         let body = try! JSONSerialization.data(withJSONObject: ["success": true, "data": payload])
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
                                                               headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+private final class SynologyDiscFormatErrorProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        guard let url = request.url else { return }
+        if url.path == "/webapi/auth.cgi" {
+            let body = try! JSONSerialization.data(withJSONObject: ["success": true, "data": ["sid": "fixture"]])
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: body)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        if query.first(where: { $0.name == "api" })?.value == "SYNO.FileStation.Download" {
+            let range = request.value(forHTTPHeaderField: "Range") ?? ""
+            var sector = Data(repeating: 0, count: 2048)
+            if range.hasPrefix("bytes=1044480-") {
+                sector.replaceSubrange(0..<8, with: Data("SACDMTOC".utf8))
+                sector[8] = 1 // Master TOC with no playable area triggers Failure.invalidTable.
+            }
+            let headers = ["Content-Type": "application/octet-stream", "Content-Range": "\(range.replacingOccurrences(of: "=", with: " "))/\(600 * 2048)"]
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 206, httpVersion: nil, headerFields: headers)!, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: sector)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
+        let files: [[String: Any]] = [
+            ["name": "Broken.iso", "path": "/Music/Broken.iso", "isdir": false, "additional": ["size": 600 * 2048]],
+            ["name": "Sibling.flac", "path": "/Music/Sibling.flac", "isdir": false, "additional": ["size": 4096]]
+        ]
+        let body = try! JSONSerialization.data(withJSONObject: ["success": true, "data": ["total": 2, "files": files]])
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: body)
         client?.urlProtocolDidFinishLoading(self)
     }

@@ -130,6 +130,27 @@ public enum DiscFolderPolicy {
         return parent
     }
 
+    /// 专辑分组推断所看的目录:分碟子文件夹(`CD1`、`Disc 2`、`第2碟`)归到上一层专辑目录;
+    /// 直接挂在根(`""` 或 `"/"`)下的分碟目录不往上合。
+    public static func albumScopeDirectory(ofFolder directory: String) -> String {
+        guard let parent = parentDirectory(ofDiscFolder: directory),
+              !parent.isEmpty, parent != "/" else {
+            return directory
+        }
+        return parent
+    }
+
+    /// 分碟子文件夹里暗含的碟号(曲目未标碟号时区分 `CD1/01` 与 `CD2/01`)。
+    public static func inferredDiscNumber(ofFolder directory: String) -> Int? {
+        guard let parent = parentDirectory(ofDiscFolder: directory),
+              !parent.isEmpty, parent != "/" else {
+            return nil
+        }
+        var trimmed = directory
+        while trimmed.count > 1, trimmed.hasSuffix("/") { trimmed.removeLast() }
+        return discNumber(fromFolderName: (trimmed as NSString).lastPathComponent)
+    }
+
     private static func digits(_ text: Substring) -> Int? {
         guard !text.isEmpty, text.allSatisfy({ ("0"..."9").contains($0) }) else { return nil }
         return Int(text)

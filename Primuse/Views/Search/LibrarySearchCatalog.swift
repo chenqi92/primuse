@@ -132,7 +132,9 @@ struct SearchCollectionResult: Identifiable, Hashable, Sendable {
     func songIDs(in library: MusicLibrary) -> [String] {
         switch target {
         case .playlist(let id): library.songIDs(forPlaylist: id)
-        case .smartPlaylist: songs(in: library).map(\.id)
+        case .smartPlaylist(let id):
+            library.smartPlaylists.first { $0.id == id }
+                .map { SmartPlaylistEngine.currentMatchedSongIDs($0, in: library, history: PlayHistoryStore.shared) } ?? []
         case .folder: folderSongIDs
         }
     }

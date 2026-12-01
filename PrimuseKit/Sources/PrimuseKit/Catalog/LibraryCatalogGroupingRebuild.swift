@@ -255,6 +255,7 @@ extension LibraryCatalog {
         }
         boundaries.append(fields.count)
         let sources = try grouping.allSources()
+        let folderPaths = try grouping.resolveFolderPaths(for: fields)
         let configuration = grouping.configuration
         let targetSlice = max(64, (fields.count + max(1, ProcessInfo.processInfo.activeProcessorCount * 4) - 1)
             / max(1, ProcessInfo.processInfo.activeProcessorCount * 4))
@@ -272,7 +273,7 @@ extension LibraryCatalog {
                         continue
                     }
                     out.set(chunk, GroupingMaintenance.albumIdentities(
-                        for: fields[chunks[chunk]], sources: sources, configuration: configuration
+                        for: fields[chunks[chunk]], sources: sources, folderPaths: folderPaths, configuration: configuration
                     ))
                 }
             }.flatMap { $0 }

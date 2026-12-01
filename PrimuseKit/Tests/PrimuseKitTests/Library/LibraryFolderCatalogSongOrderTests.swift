@@ -10,7 +10,8 @@ struct LibraryFolderCatalogSongOrderTests {
     static let orders: [HomeFolderSongOrder] = [
         .trackOrder, .originalName(ascending: true), .originalName(ascending: false),
         .sorted(.title), .sorted(.titleDescending), .sorted(.artist), .sorted(.artistDescending),
-        .sorted(.album), .sorted(.albumDescending), .sorted(.dateAdded), .sorted(.dateAddedOldest),
+        .sorted(.album), .sorted(.albumDescending), .sorted(.genre), .sorted(.genreDescending),
+        .sorted(.dateAdded), .sorted(.dateAddedOldest),
         .sorted(.sourceDate), .sorted(.sourceDateOldest), .sorted(.format), .sorted(.formatDescending),
         .titleLanguageFirst(.englishFirst, ascending: true), .titleLanguageFirst(.chineseFirst, ascending: false),
     ]
@@ -23,6 +24,7 @@ struct LibraryFolderCatalogSongOrderTests {
             song.albumTitle = rng.pick(["Blue", "blue", "Café", "Cafe\u{301}", "第一季", ""] as [String?] + [nil])
             song.albumID = song.albumTitle.map { "album-\($0)-\(rng.int(0...1))" }
             song.artistName = rng.pick(["Ada", "ada", "Ben", "周杰伦", ""] as [String?] + [nil])
+            song.genre = rng.pick(["Ambient", "Rock", "rock", "古典", "", "  "] as [String?] + [nil])
             song.dateAdded = Date(timeIntervalSince1970: Double(rng.int(0...5)))
             song.lastModified = rng.maybe(70) { Date(timeIntervalSince1970: Double($0.int(0...4))) }
             song.fileFormat = rng.pick([.flac, .mp3, .m4a, .wav])

@@ -735,4 +735,133 @@ final class SmartPlaylistEngineCacheTests: XCTestCase {
         Song(id: id, title: title, artistName: "Artist", duration: 180,
              fileFormat: .flac, filePath: "/\(id).flac", sourceID: "local-source")
     }
+
+    func testAppleMusicSmartPlaylistDefaultIsTrueAndRespectsExplicitFalse() {
+        let suite = "AppleMusicSmartPlaylistPref-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertTrue(AppleMusicFeatureSettings.autoAddToSmartPlaylistsByDefault)
+        XCTAssertTrue(AppleMusicFeatureSettings.autoAddToSmartPlaylistsEnabled(in: defaults))
+
+        defaults.set(false, forKey: AppleMusicFeatureSettings.autoAddToSmartPlaylistsKey)
+        XCTAssertFalse(AppleMusicFeatureSettings.autoAddToSmartPlaylistsEnabled(in: defaults))
+
+        defaults.set(true, forKey: AppleMusicFeatureSettings.autoAddToSmartPlaylistsKey)
+        XCTAssertTrue(AppleMusicFeatureSettings.autoAddToSmartPlaylistsEnabled(in: defaults))
+    }
+
+    func testSmartPlaylistDirectoryRuleMatchesNormalizedParentDirectories() async throws {
+        let storageDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PrimuseSmartPlaylistDir-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: storageDirectory) }
+
+        let library = MusicLibrary(storageDirectory: storageDirectory)
+        let rock = Song(
+            id: "rock", title: "Rock Song", artistName: "Artist", duration: 180,
+            fileFormat: .flac, filePath: "/Music/Lossless/Rock/01.flac", sourceID: "nas"
+        )
+        let jazz = Song(
+            id: "jazz", title: "Jazz Song", artistName: "Artist", duration: 180,
+            fileFormat: .flac, filePath: "/Music/Lossless/Jazz/01.flac", sourceID: "nas"
+        )
+        library.addSongs([rock, jazz])
+        for _ in 0..<100 where library.visibleSongs.count != 2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        let exactRock = SmartPlaylist(
+            name: "Rock Folder",
+            rules: [.init(field: .directory, op: .equals, value: "music/lossless/rock/")]
+        )
+        XCTAssertEqual(SmartPlaylistEngine.match(exactRock, in: library, history: .shared).map(\.id), ["rock"])
+
+        let containsLossless = SmartPlaylist(
+            name: "Lossless",
+            rules: [
+                .init(field: .directory, op: .contains, value: "/Lossless/"),
+                .init(field: .directory, op: .notContains, value: "jazz")
+            ]
+        )
+        let catalogIDs = await SmartPlaylistEngine.matchedSongIDs(containsLossless, in: library, history: .shared)
+        XCTAssertEqual(catalogIDs, ["rock"])
+    }
+
+    func testNestedRuleGroupsAndFavoriteInvalidationMatchCatalogAndMemory() async throws {
+        let storageDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PrimuseSmartPlaylistNestedFav-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: storageDirectory) }
+
+        let library = MusicLibrary(storageDirectory: storageDirectory)
+        var rockFav = Song(
+            id: "rock-fav", title: "Thunder", artistName: "Band", albumArtistName: "Band",
+            discNumber: 1, duration: 200, fileFormat: .flac, filePath: "/rock1.flac",
+            sourceID: "nas", sampleRate: 96_000, genre: "Rock"
+        )
+        rockFav.mood = "Energetic"
+        rockFav.bpm = 132
+
+        var metalSad = Song(
+            id: "metal-sad", title: "Elegy", artistName: "Band", albumArtistName: "Band",
+            discNumber: 1, duration: 240, fileFormat: .flac, filePath: "/metal1.flac",
+            sourceID: "nas", sampleRate: 48_000, genre: "Metal"
+        )
+        metalSad.mood = "Sad"
+        metalSad.bpm = 120
+
+        var metalFast = Song(
+            id: "metal-fast", title: "Blaze", artistName: "Band", albumArtistName: "Band",
+            discNumber: 2, duration: 190, fileFormat: .flac, filePath: "/metal2.flac",
+            sourceID: "nas", sampleRate: 48_000, genre: "Metal"
+        )
+        metalFast.mood = "Aggressive"
+        metalFast.bpm = 160
+
+        library.addSongs([rockFav, metalSad, metalFast])
+        for _ in 0..<100 where library.visibleSongs.count != 3 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        library.setLiked(songID: "rock-fav", isLiked: true, propagatesServerMutation: false)
+
+        let nested = SmartPlaylist(
+            name: "Liked Workout Rock/Metal",
+            ruleGroups: [
+                SmartPlaylistRuleGroup(
+                    rules: [SmartPlaylistRule(field: .isFavorite, op: .equals, value: "true")],
+                    combinator: .all,
+                    subgroups: [
+                        SmartPlaylistRuleGroup(
+                            rules: [
+                                SmartPlaylistRule(field: .genre, op: .equals, value: "Rock"),
+                                SmartPlaylistRule(field: .genre, op: .equals, value: "Metal"),
+                            ],
+                            combinator: .any
+                        ),
+                        SmartPlaylistRuleGroup(
+                            rules: [
+                                SmartPlaylistRule(field: .mood, op: .contains, value: "Sad"),
+                                SmartPlaylistRule(field: .bpm, op: .lessThan, value: "90"),
+                            ],
+                            combinator: .any,
+                            isExcluded: true
+                        ),
+                    ]
+                )
+            ],
+            sortField: .title,
+            sortDirection: .ascending
+        )
+
+        XCTAssertEqual(SmartPlaylistEngine.match(nested, in: library, history: .shared).map(\.id), ["rock-fav"])
+        let initialCatalog = await SmartPlaylistEngine.matchedSongIDs(nested, in: library, history: .shared)
+        XCTAssertEqual(initialCatalog, ["rock-fav"])
+
+        // Liking metal-fast invalidates the cache even when rules are nested and immediately includes it
+        library.setLiked(songID: "metal-fast", isLiked: true, propagatesServerMutation: false)
+        XCTAssertEqual(SmartPlaylistEngine.match(nested, in: library, history: .shared).map(\.id), ["metal-fast", "rock-fav"])
+        let updatedCatalog = await SmartPlaylistEngine.matchedSongIDs(nested, in: library, history: .shared)
+        XCTAssertEqual(updatedCatalog, ["metal-fast", "rock-fav"])
+    }
 }

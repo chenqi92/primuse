@@ -128,14 +128,11 @@ final class HomeScreenQuickActionCenter {
         let services = AppServices.shared
         // 6c: 等「可用」(不装模型):「我喜欢」的歌按 id 取,歌曲模型不在内存里时由曲库目录答。
         _ = await services.musicLibrary.whenUsable(timeout: .seconds(8))
-        let queue = services.playerService.shufflePlayOrder(
-            services.musicLibrary
-                .playlistSongs(MusicLibrary.likedSongsPlaylistID)
-                .filteredPlayable()
-        )
-        guard !queue.isEmpty else { return }
+        // 按成员 id 排队:「我喜欢」再大也整张放,不止前 5,000 首。
+        let ids = services.musicLibrary.playlistMemberIDs(MusicLibrary.likedSongsPlaylistID)
+        guard !ids.isEmpty else { return }
         services.playerService.shuffleEnabled = true
-        await services.playerService.play(queue: queue, startingAt: 0, caller: "QuickAction")
+        await services.playerService.play(queueIDs: ids, order: .shuffled, caller: "QuickAction")
     }
 }
 

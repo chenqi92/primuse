@@ -244,6 +244,8 @@ public struct PodcastShowSettings: Codable, Hashable, Sendable {
     public var episodeOrder: PodcastEpisodeOrder?
     /// 刷新到新单集时自动下载。
     public var autoDownloadsNewEpisodes: Bool
+    /// 仅保留最新一集未播与本地下载,更早的单集自动标为已播并清理下载。
+    public var keepOnlyLatestEpisode: Bool
     /// 从这一档的每一集开头跳过多少秒(片头)。
     public var skipIntroSeconds: Int
     /// 离结尾还剩多少秒就当播完(片尾)。
@@ -252,29 +254,97 @@ public struct PodcastShowSettings: Codable, Hashable, Sendable {
     public init(
         episodeOrder: PodcastEpisodeOrder? = nil,
         autoDownloadsNewEpisodes: Bool = false,
+        keepOnlyLatestEpisode: Bool = false,
         skipIntroSeconds: Int = 0,
         skipOutroSeconds: Int = 0
     ) {
         self.episodeOrder = episodeOrder
         self.autoDownloadsNewEpisodes = autoDownloadsNewEpisodes
+        self.keepOnlyLatestEpisode = keepOnlyLatestEpisode
         self.skipIntroSeconds = skipIntroSeconds
         self.skipOutroSeconds = skipOutroSeconds
     }
 
     private enum CodingKeys: String, CodingKey {
-        case episodeOrder, autoDownloadsNewEpisodes, skipIntroSeconds, skipOutroSeconds
+        case episodeOrder, autoDownloadsNewEpisodes, keepOnlyLatestEpisode, skipIntroSeconds, skipOutroSeconds
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         episodeOrder = try c.decodeIfPresent(PodcastEpisodeOrder.self, forKey: .episodeOrder)
         autoDownloadsNewEpisodes = try c.decodeIfPresent(Bool.self, forKey: .autoDownloadsNewEpisodes) ?? false
+        keepOnlyLatestEpisode = try c.decodeIfPresent(Bool.self, forKey: .keepOnlyLatestEpisode) ?? false
         skipIntroSeconds = try c.decodeIfPresent(Int.self, forKey: .skipIntroSeconds) ?? 0
         skipOutroSeconds = try c.decodeIfPresent(Int.self, forKey: .skipOutroSeconds) ?? 0
     }
 
     /// 片头/片尾可选的秒数,设置页的菜单用。
     public static let skipChoices = [0, 5, 10, 15, 20, 30, 45, 60, 90, 120]
+}
+
+/// 单档节目「仅保留最新一集」的纯清理策略。
+/// 这个开关只限制自动下载:不标已播、不动播放位置、不动已播水位线(这些会同步到别的设备,
+/// 是用户对收听状态的决定)。只删「自动下载」下来的旧集;用户手动下载的、正在放的、
+/// 放到一半(有已存位置)的不碰。
+public enum PodcastKeepLatestPolicy {
+    public struct Plan: Equatable, Sendable {
+        public var keptEpisodeID: String?
+        public var downloadEpisodeIDsToRemove: Set<String>
+        public var autoDownloadEpisodeIDs: Set<String>
+
+        public init(
+            keptEpisodeID: String? = nil,
+            downloadEpisodeIDsToRemove: Set<String> = [],
+            autoDownloadEpisodeIDs: Set<String> = []
+        ) {
+            self.keptEpisodeID = keptEpisodeID
+            self.downloadEpisodeIDsToRemove = downloadEpisodeIDsToRemove
+            self.autoDownloadEpisodeIDs = autoDownloadEpisodeIDs
+        }
+    }
+
+    /// - Parameters:
+    ///   - downloadedOrQueuedEpisodeIDs: 已下载或排队中的单集。
+    ///   - automaticDownloadEpisodeIDs: 其中由「自动下载」产生的。没有这条记录的(含升级前下的)一律按手动算,保留。
+    ///   - inProgressEpisodeIDs: 有已存播放位置的单集,保留。
+    ///   - includesManualDownloads: 用户在打开开关时确认过「把这档节目已有的较早下载也删掉」的那一次传 true:
+    ///     较早的下载不分手动自动都删(正在放的、听到一半的照旧保留)。平时为 false。
+    public static func evaluate(
+        show: PodcastShow,
+        episodes: [PodcastEpisode],
+        downloadedOrQueuedEpisodeIDs: Set<String>,
+        automaticDownloadEpisodeIDs: Set<String> = [],
+        inProgressEpisodeIDs: Set<String> = [],
+        includesManualDownloads: Bool = false,
+        addedEpisodeIDs: Set<String> = [],
+        nowPlayingEpisodeID: String? = nil
+    ) -> Plan {
+        guard show.settings.keepOnlyLatestEpisode else {
+            return Plan(autoDownloadEpisodeIDs: addedEpisodeIDs)
+        }
+        guard !episodes.isEmpty else { return Plan() }
+        let ordered = episodes.enumerated().sorted { lhs, rhs in
+            switch (lhs.element.publishedAt, rhs.element.publishedAt) {
+            case let (l?, r?) where l != r: return l > r
+            case (.some, nil): return true
+            case (nil, .some): return false
+            default: return lhs.offset < rhs.offset
+            }
+        }.map(\.element)
+
+        let kept = ordered.first(where: { $0.kind != .trailer }) ?? ordered[0]
+        let downloadsToRemove = downloadedOrQueuedEpisodeIDs.filter { id in
+            id != kept.id && id != nowPlayingEpisodeID
+                && (includesManualDownloads || automaticDownloadEpisodeIDs.contains(id))
+                && !inProgressEpisodeIDs.contains(id)
+        }
+        let autoDownload: Set<String> = addedEpisodeIDs.contains(kept.id) ? [kept.id] : []
+        return Plan(
+            keptEpisodeID: kept.id,
+            downloadEpisodeIDsToRemove: downloadsToRemove,
+            autoDownloadEpisodeIDs: autoDownload
+        )
+    }
 }
 
 public enum PodcastEpisodeOrder: String, Codable, CaseIterable, Sendable {

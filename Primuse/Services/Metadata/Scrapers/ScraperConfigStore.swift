@@ -40,6 +40,9 @@ final class ScraperConfigStore: @unchecked Sendable {
     static let shared = ScraperConfigStore()
 
     private static let maxRemoteImportBytes = 2 * 1024 * 1024
+    private static let persistenceQueue = DispatchQueue(label: "com.primuse.ScraperConfigStore.persistence", qos: .utility)
+    private static let pendingLock = NSLock()
+    nonisolated(unsafe) private static var pendingWritesByDir: [String: Int] = [:]
 
     private let configDir: URL
     private var cache: [String: ScraperConfig] = [:]
@@ -56,6 +59,12 @@ final class ScraperConfigStore: @unchecked Sendable {
     private let manifestLoader: (@Sendable (URL) async throws -> String)?
     private var subscriptionsURL: URL { configDir.appendingPathComponent("auto-update.subscriptions") }
 
+    private static func flushPendingWrites(for directory: URL) {
+        let key = directory.standardizedFileURL.path
+        let hasPending = pendingLock.withLock { (pendingWritesByDir[key] ?? 0) > 0 }
+        if hasPending { persistenceQueue.sync {} }
+    }
+
     private convenience init() {
         #if os(tvOS)
         let appSupport = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
@@ -68,6 +77,7 @@ final class ScraperConfigStore: @unchecked Sendable {
     init(configDirectory: URL, manifestLoader: (@Sendable (URL) async throws -> String)? = nil) {
         configDir = configDirectory
         self.manifestLoader = manifestLoader
+        Self.flushPendingWrites(for: configDirectory)
         try? FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
         loadAll()
         if let data = try? Data(contentsOf: subscriptionsURL),
@@ -83,45 +93,28 @@ final class ScraperConfigStore: @unchecked Sendable {
 
     /// Live (non-deleted) imported configs for normal UI use.
     var allConfigs: [ScraperConfig] {
-        lock.lock()
-        defer { lock.unlock() }
-        return cache.values
-            .filter { $0.isDeleted != true }
-            .sorted { $0.name < $1.name }
+        lock.withLock { cache.values.filter { $0.isDeleted != true }.sorted { $0.name < $1.name } }
     }
 
-    /// Includes soft-deleted entries — used by CloudKit sync to push the full
-    /// state (including the soft-delete tombstone) to other devices.
+    /// Includes soft-deleted entries for CloudKit sync tombstones.
     var allConfigsIncludingDeleted: [ScraperConfig] {
-        lock.lock()
-        defer { lock.unlock() }
-        return Array(cache.values).sorted { $0.name < $1.name }
+        lock.withLock { Array(cache.values).sorted { $0.name < $1.name } }
     }
 
     /// Soft-deleted configs, newest deletion first.
     var recentlyDeletedConfigs: [ScraperConfig] {
-        lock.lock()
-        defer { lock.unlock() }
-        return cache.values
-            .filter { $0.isDeleted == true }
-            .sorted { ($0.deletedAt ?? .distantPast) > ($1.deletedAt ?? .distantPast) }
+        lock.withLock {
+            cache.values.filter { $0.isDeleted == true }
+                .sorted { ($0.deletedAt ?? .distantPast) > ($1.deletedAt ?? .distantPast) }
+        }
     }
 
-    /// Get config by ID — also returns soft-deleted entries so the cloud sync
-    /// path can re-push them. UI callers should look it up via `allConfigs`.
+    /// Get config by ID (including soft-deleted entries for cloud sync).
     func config(for id: String) -> ScraperConfig? {
-        lock.lock()
-        defer { lock.unlock() }
-        return ScraperConfig.builtInConfigs.first { $0.id == id } ?? cache[id]
+        lock.withLock { ScraperConfig.builtInConfigs.first { $0.id == id } ?? cache[id] }
     }
 
-    /// Import one or more configs from a JSON string.
-    ///
-    /// Accepts these input shapes (with arbitrary leading/trailing/inter-object whitespace):
-    /// - Single object:   `{ ... }`
-    /// - JSON array:      `[{...}, {...}]`
-    /// - Concatenated:    `{...}\n{...}` or `{...} {...}`
-    /// - Bundle manifest: `{ "schema": N, "sources": [{...}, ...] }`
+    /// Import one or more configs from single object, array, concatenated objects, or bundle manifest JSON.
     @discardableResult
     func importFromJSON(_ jsonString: String) throws -> [ScraperConfig] {
         try importConfigs(parseConfigs(from: jsonString))
@@ -213,6 +206,7 @@ final class ScraperConfigStore: @unchecked Sendable {
                 try Task.checkCancellation()
                 updated += try applySubscriptionRefresh(preview.configs, url: url, snapshots: snapshots, now: now)
             } catch ScraperConfigError.legacyScriptUnsupported {
+                Self.flushPendingWrites(for: configDir)
                 lock.withLock {
                     var next = subscriptions
                     for (id, snapshot) in snapshots where next[id]?.generation == snapshot.subscription.generation {
@@ -222,7 +216,6 @@ final class ScraperConfigStore: @unchecked Sendable {
                     try? saveSubscriptionsUnlocked(next)
                 }
             } catch {
-                // Keep the installed configuration and retry later. URLs may contain private query parameters.
                 plog("Scraper subscription refresh failed; keeping installed configs")
             }
             _ = lock.withLock { updatingURLs.remove(url) }
@@ -241,7 +234,8 @@ final class ScraperConfigStore: @unchecked Sendable {
     }
 
     private func beginSubscriptionRefresh(now: Date) -> [URL: [String: SubscriptionSnapshot]] {
-        lock.withLock {
+        Self.flushPendingWrites(for: configDir)
+        return lock.withLock {
             var batches: [URL: [String: SubscriptionSnapshot]] = [:]
             var next = subscriptions
             for (id, subscription) in subscriptions {
@@ -266,6 +260,7 @@ final class ScraperConfigStore: @unchecked Sendable {
         guard Set(configs.map(\.id)).count == configs.count else {
             throw ScraperConfigError.validationFailed("Duplicate source IDs")
         }
+        Self.flushPendingWrites(for: configDir)
         return try lock.withLock {
             var next = subscriptions
             var updated: [ScraperConfig] = []
@@ -540,9 +535,9 @@ final class ScraperConfigStore: @unchecked Sendable {
         return trimmed
     }
 
-    /// Soft-delete a config — flag and persist, propagated to other devices as
-    /// an update. Use `permanentlyDelete(id:)` for the real removal.
+    /// Soft-delete a config — flag and persist, propagated to other devices as an update.
     func delete(id: String) {
+        Self.flushPendingWrites(for: configDir)
         lock.lock()
         guard var config = cache[id] else { lock.unlock(); return }
         config.isDeleted = true
@@ -558,15 +553,12 @@ final class ScraperConfigStore: @unchecked Sendable {
             return
         }
         lock.unlock()
-        NotificationCenter.default.post(
-            name: .primuseScraperConfigDidChange,
-            object: nil,
-            userInfo: ["ids": [id]]
-        )
+        NotificationCenter.default.post(name: .primuseScraperConfigDidChange, object: nil, userInfo: ["ids": [id]])
     }
 
     /// Restore a soft-deleted config.
     func restore(id: String) {
+        Self.flushPendingWrites(for: configDir)
         lock.lock()
         guard var config = cache[id] else { lock.unlock(); return }
         config.isDeleted = false
@@ -581,25 +573,18 @@ final class ScraperConfigStore: @unchecked Sendable {
             return
         }
         lock.unlock()
-        NotificationCenter.default.post(
-            name: .primuseScraperConfigDidChange,
-            object: nil,
-            userInfo: ["ids": [id]]
-        )
+        NotificationCenter.default.post(name: .primuseScraperConfigDidChange, object: nil, userInfo: ["ids": [id]])
     }
 
-    /// Permanently remove a config — drops the file from disk and notifies
-    /// CloudKit sync to delete the record. Also removes the sibling
-    /// `<id>.secrets.json` if present.
+    /// Permanently remove a config and its sibling `<id>.secrets.json` if present.
     func permanentlyDelete(id: String) {
         permanentlyDelete(ids: [id])
     }
 
-    /// Batch removal shares the exact file and secret cleanup semantics with
-    /// the single-item action while holding the cache lock only once.
     @discardableResult
     func permanentlyDelete(ids: Set<String>) -> Set<String> {
         guard !ids.isEmpty else { return [] }
+        Self.flushPendingWrites(for: configDir)
         var deletedIDs: Set<String> = []
         lock.lock()
         for id in ids.sorted() {
@@ -621,11 +606,7 @@ final class ScraperConfigStore: @unchecked Sendable {
         }
         lock.unlock()
         for id in deletedIDs {
-            NotificationCenter.default.post(
-                name: .primuseScraperConfigDidDelete,
-                object: nil,
-                userInfo: ["id": id]
-            )
+            NotificationCenter.default.post(name: .primuseScraperConfigDidDelete, object: nil, userInfo: ["id": id])
         }
         return deletedIDs
     }
@@ -655,9 +636,7 @@ final class ScraperConfigStore: @unchecked Sendable {
         try data.write(to: fileURL, options: .atomic)
     }
 
-    /// Apply a config pulled from CloudKit. Skips notification — caller is the
-    /// remote-apply path. Compares `modifiedAt` last-writer-wins so a slow
-    /// remote arrival doesn't clobber a fresher local edit.
+    /// Apply a config pulled from CloudKit (skips notification; `modifiedAt` last-writer-wins).
     func applyRemoteConfig(_ config: ScraperConfig) {
         do {
             try validate(config)
@@ -665,7 +644,7 @@ final class ScraperConfigStore: @unchecked Sendable {
             plog("📦 ScraperConfigStore applyRemoteConfig skipped invalid id=\(config.id): \(error.localizedDescription)")
             return
         }
-
+        Self.flushPendingWrites(for: configDir)
         var resolved = config
         injectSecrets(into: &resolved, context: "applyRemoteConfig")
 
@@ -688,9 +667,9 @@ final class ScraperConfigStore: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// 本机旁路文件里的 secrets(不含 `AppSecrets` 的内置兜底,那份两端都编进了包里)。
-    /// 扫码直传把它们随配置一起带给 Apple TV。
+    /// 本机旁路文件里的 secrets(不含 `AppSecrets` 内置兜底)。扫码直传随配置带给 Apple TV。
     func sideFileSecrets(for id: String) -> [String: String]? {
+        Self.flushPendingWrites(for: configDir)
         guard let url = try? secretsFileURL(for: id),
               let data = try? Data(contentsOf: url),
               let secrets = try? JSONDecoder().decode([String: String].self, from: data),
@@ -698,10 +677,10 @@ final class ScraperConfigStore: @unchecked Sendable {
         return secrets
     }
 
-    /// An explicit offline restore replaces the selected configs, preserving local credentials.
-    /// Publish no CloudKit mutation; filesystem writes complete before the cache is changed.
+    /// Explicit offline restore replaces selected configs, preserving local credentials.
     func restoreOfflineConfigs(_ configs: [ScraperConfig], additionalFiles: [URL: Data]) throws {
         for config in configs { try validate(config) }
+        Self.flushPendingWrites(for: configDir)
         lock.lock()
         defer { lock.unlock() }
         var files = additionalFiles
@@ -723,10 +702,7 @@ final class ScraperConfigStore: @unchecked Sendable {
         for config in restored { cache[config.id] = config }
     }
 
-    /// 局域网扫码直传来的配置。与 `applyRemoteConfig` 同一套语义:校验、按 `modifiedAt`
-    /// 后写者胜、不发变更通知 —— 发了会被 CloudKit 同步当成本机导入,推进这台 Apple TV
-    /// 登录的(可能是另一个)iCloud 账号。带来的 secrets 写进旁路文件,本机那份配置更新时
-    /// 也照样补上 secrets。
+    /// 局域网扫码直传来的配置:校验、按 `modifiedAt` 后写者胜、不发变更通知,带来的 secrets 写进旁路文件。
     @discardableResult
     func applyTransferredConfig(_ config: ScraperConfig, secrets: [String: String]?) -> Bool {
         do {
@@ -735,6 +711,7 @@ final class ScraperConfigStore: @unchecked Sendable {
             plog("📦 ScraperConfigStore applyTransferredConfig skipped invalid id=\(config.id): \(error.localizedDescription)")
             return false
         }
+        Self.flushPendingWrites(for: configDir)
         lock.lock()
         defer { lock.unlock() }
         if let secrets, !secrets.isEmpty {
@@ -770,6 +747,7 @@ final class ScraperConfigStore: @unchecked Sendable {
 
     /// Delete a config in response to a remote deletion. Skips notification.
     func deleteFromRemote(id: String) {
+        Self.flushPendingWrites(for: configDir)
         lock.lock()
         do {
             let fileURL = try configFileURL(for: id)
@@ -875,71 +853,89 @@ final class ScraperConfigStore: @unchecked Sendable {
         }
     }
 
-    /// Validate everything before writing anything — avoid half-imported state.
+    /// Validate synchronously, update memory atomically, and encode/persist on the background serial queue.
     private func persistAll(_ configs: [ScraperConfig], subscriptionURL: URL? = nil) throws -> [ScraperConfig] {
         guard !configs.isEmpty else {
             throw ScraperConfigError.invalidJSON("No config object found")
         }
         for config in configs { try validate(config) }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let filePairs = try configs.map { (try configFileURL(for: $0.id), try secretsFileURL(for: $0.id)) }
         let now = Date()
-        var prepared: [(config: ScraperConfig, data: Data, secretsData: Data?)] = []
-        for var config in configs {
-            // Stamp with import time so conflict resolution can compare wall-clock
-            // edit times across devices.
+        let dirKey = configDir.standardizedFileURL.path
+        let subsURL = subscriptionsURL
+
+        struct PendingDiskItem: Sendable {
+            let config: ScraperConfig
+            let fileURL: URL
+            let secretsURL: URL
+            let inlineSecrets: [String: String]?
+        }
+        var diskItems: [PendingDiskItem] = []
+        var stamped: [ScraperConfig] = []
+        let subscriptionsSnapshot: [String: Subscription]?
+
+        lock.lock()
+        var next = subscriptions
+        for (index, var config) in configs.enumerated() {
             config.modifiedAt = now
-            // 主 config encode 时 secrets 自动剥离（见 ScraperConfig.encode(to:)）
-            let data = try encoder.encode(config)
-            let secretsData: Data?
-            if let secrets = config.secrets, !secrets.isEmpty {
-                secretsData = try encoder.encode(secrets)
-            } else {
-                secretsData = nil
+            let inlineSecrets = (config.secrets?.isEmpty == false) ? config.secrets : nil
+            if inlineSecrets == nil {
+                if let cached = cache[config.id]?.secrets, !cached.isEmpty {
+                    config.secrets = cached
+                } else {
+                    injectSecrets(into: &config, context: "import")
+                }
             }
-            prepared.append((config, data, secretsData))
+            cache[config.id] = config
+            stamped.append(config)
+            diskItems.append(PendingDiskItem(
+                config: config, fileURL: filePairs[index].0,
+                secretsURL: filePairs[index].1, inlineSecrets: inlineSecrets
+            ))
+            if let subscriptionURL, config.isDeleted != true,
+               !ScraperConfig.builtInConfigs.contains(where: { $0.id == config.id }) {
+                next[config.id] = Subscription(url: subscriptionURL, generation: UUID(),
+                    version: config.version, nextCheck: now.addingTimeInterval(86400))
+            } else {
+                next.removeValue(forKey: config.id)
+            }
+        }
+        subscriptionsSnapshot = (next != subscriptions) ? next : nil
+        subscriptions = next
+        Self.pendingLock.withLock { Self.pendingWritesByDir[dirKey, default: 0] += 1 }
+        lock.unlock()
+
+        Self.persistenceQueue.async {
+            defer {
+                Self.pendingLock.withLock {
+                    let left = (Self.pendingWritesByDir[dirKey] ?? 1) - 1
+                    if left <= 0 { Self.pendingWritesByDir.removeValue(forKey: dirKey) }
+                    else { Self.pendingWritesByDir[dirKey] = left }
+                }
+            }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            for item in diskItems {
+                do {
+                    try encoder.encode(item.config).write(to: item.fileURL, options: .atomic)
+                    if let inlineSecrets = item.inlineSecrets {
+                        try encoder.encode(inlineSecrets).write(to: item.secretsURL, options: .atomic)
+                    }
+                } catch {
+                    plog("ScraperConfigStore async import write failed id=\(item.config.id): \(error.localizedDescription)")
+                }
+            }
+            if let subscriptionsSnapshot {
+                do {
+                    try JSONEncoder().encode(subscriptionsSnapshot)
+                        .write(to: subsURL, options: [.atomic, .completeFileProtectionUnlessOpen])
+                } catch {
+                    plog("ScraperConfigStore async subscription write failed: \(error.localizedDescription)")
+                }
+            }
         }
 
-        // Serialize the complete disk+cache mutation. Without this, two imports
-        // or a CloudKit apply can persist an older snapshot after a newer one.
-        lock.lock()
-        do {
-            var next = subscriptions
-            for item in prepared {
-                if let subscriptionURL, item.config.isDeleted != true,
-                   !ScraperConfig.builtInConfigs.contains(where: { $0.id == item.config.id }) {
-                    next[item.config.id] = Subscription(url: subscriptionURL, generation: UUID(),
-                        version: item.config.version, nextCheck: now.addingTimeInterval(86400))
-                } else {
-                    next.removeValue(forKey: item.config.id)
-                }
-            }
-            let importedIDs = Set(configs.map(\.id))
-            try saveSubscriptionsUnlocked(subscriptions.filter { !importedIDs.contains($0.key) })
-            for item in prepared {
-                try item.data.write(to: configFileURL(for: item.config.id), options: .atomic)
-                if let secretsData = item.secretsData {
-                    try secretsData.write(to: secretsFileURL(for: item.config.id), options: .atomic)
-                }
-            }
-            for index in prepared.indices {
-                if prepared[index].config.secrets == nil {
-                    injectSecrets(into: &prepared[index].config, context: "import")
-                }
-                cache[prepared[index].config.id] = prepared[index].config
-            }
-            try saveSubscriptionsUnlocked(next)
-        } catch {
-            lock.unlock()
-            throw error
-        }
-        lock.unlock()
-        let stamped = prepared.map(\.config)
-        NotificationCenter.default.post(
-            name: .primuseScraperConfigDidChange,
-            object: nil,
-            userInfo: ["ids": stamped.map(\.id)]
-        )
+        NotificationCenter.default.post(name: .primuseScraperConfigDidChange, object: nil, userInfo: ["ids": stamped.map(\.id)])
         return stamped
     }
 

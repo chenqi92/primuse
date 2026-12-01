@@ -21,13 +21,11 @@ actor SMBByteReader: ByteRangeReader {
         let host = (source.host ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !host.isEmpty else { return nil }
         let port = source.port ?? 445
-        // IPv6 字面量加方括号;IPv4 / 主机名直用(libsmb2 的 IPv6 拼接 bug 在局域网 IPv4 不触发)。
-        let hostPart = (host.contains(":") && !host.hasPrefix("[")) ? "[\(host)]" : host
-        guard let url = URL(string: "smb://\(hostPart):\(port)") else { return nil }
+        guard let url = SMBURLPolicy.serverURL(connectHost: host, port: port) else { return nil }
         serverURL = url
 
-        let user = (cred?.username ?? source.username ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let pass = (cred?.password ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let user = NetworkCredentialPolicy.username(cred?.username ?? source.username ?? "")
+        let pass = NetworkCredentialPolicy.password(cred?.password ?? "")
         let isGuest = user.isEmpty && pass.isEmpty
         credential = URLCredential(user: isGuest ? "guest" : user, password: pass, persistence: .forSession)
 

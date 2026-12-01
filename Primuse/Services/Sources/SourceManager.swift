@@ -10700,70 +10700,18 @@ extension SourceManager {
     }
 
     /// 挑出本机还没存下的封面与歌词。只查文件在不在,不联网;整库几万首也只是一轮目录查询。
+    /// 整库的歌分批喂给 `CompanionAssetPlanBuilder`(见 `SourceManager+CompanionAssetPlanning.swift`),这里是一次给齐的写法。
     nonisolated static func companionAssetPlan(
         for songs: [Song], artists: [Artist] = [], playlists: [Playlist] = [],
         store: MetadataAssetStore = .shared
     ) throws -> CompanionAssetPlan {
-        try Task.checkCancellation()
-        var groupIndex: [String: Int] = [:]
-        var coverGroups: [[Song]] = []
-        var lyricsSongs: [Song] = []
-        for song in songs {
-            try Task.checkCancellation()
-            guard song.sourceID != AppleMusicLibraryIdentity.sourceID else { continue }
-            if let reference = song.coverArtFileName, !reference.isEmpty,
-               !CachedArtworkView.shouldIgnoreGenericFolderCover(ref: reference, filePath: song.filePath),
-               !hasStoredCover(song, reference: reference, store: store) {
-                let key = song.sourceID + "\u{1F}" + reference
-                if let index = groupIndex[key] {
-                    coverGroups[index].append(song)
-                } else {
-                    groupIndex[key] = coverGroups.count
-                    coverGroups.append([song])
-                }
-            }
-            if !PodcastPlaybackSong.isEpisode(song),
-               !store.hasCachedLyricsFile(forSongID: song.id),
-               !store.hasConfirmedSourceLyricsAbsence(for: song),
-               !(song.lyricsFileName.map { store.hasLyricsFile(named: $0) } ?? false) {
-                lyricsSongs.append(song)
-            }
-        }
-        var collectionArtwork: [CompanionCollectionArtwork] = []
-        var seen = Set<CompanionCollectionArtwork>()
-        for artist in artists {
-            try Task.checkCancellation()
-            guard let reference = artist.thumbnailPath,
-                  let owned = SourceOwnedArtworkReference.resolve(reference),
-                  owned.sourceID != AppleMusicLibraryIdentity.sourceID else { continue }
-            let baseID = SubsonicArtistArtworkRequest.cacheID(artistID: artist.id, reference: reference)
-            let fullID = ArtistArtworkResolutionPolicy.cacheID(baseID: baseID, maximumPixels: 1536)
-            guard !store.hasReadableArtistImage(forArtistID: baseID),
-                  !store.hasReadableArtistImage(forArtistID: fullID) else { continue }
-            let item = CompanionCollectionArtwork(sourceID: owned.sourceID, reference: owned.reference, artistCacheID: baseID)
-            if seen.insert(item).inserted { collectionArtwork.append(item) }
-        }
-        for playlist in playlists {
-            try Task.checkCancellation()
-            guard !playlist.isDeleted, playlist.hasDedicatedCoverArt, let reference = playlist.coverArtPath,
-                  let sourceID = MirrorPlaylistSuppressionPolicy.key(forPlaylistID: playlist.id)?.sourceID,
-                  sourceID != AppleMusicLibraryIdentity.sourceID,
-                  !store.hasFreshSourceCover(sourceID: sourceID, reference: reference, maximumPixels: 480, checksAge: false),
-                  groupIndex[sourceID + "\u{1F}" + reference] == nil else { continue }
-            let item = CompanionCollectionArtwork(sourceID: sourceID, reference: reference)
-            if seen.insert(item).inserted { collectionArtwork.append(item) }
-        }
-        let usage = try store.artworkContentUsage()
-        return CompanionAssetPlan(
-            coverGroups: coverGroups,
-            lyricsSongs: lyricsSongs,
-            collectionArtwork: collectionArtwork,
-            existingCoverCount: usage.count,
-            existingCoverBytes: usage.bytes
-        )
+        var builder = CompanionAssetPlanBuilder()
+        try builder.add(songs, store: store)
+        try builder.addArtists(artists, store: store)
+        return try builder.finish(playlists: playlists, store: store)
     }
 
-    private nonisolated static func hasStoredCover(
+    nonisolated static func hasStoredCover(
         _ song: Song,
         reference: String,
         store: MetadataAssetStore

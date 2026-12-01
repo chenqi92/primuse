@@ -156,6 +156,17 @@ struct AlbumGridCatalogKey: Hashable, Sendable {
 }
 
 extension AlbumGridCatalogKey {
+    /// 读目录失败后自动重读的间隔,用完了才给「重试」。
+    static let retryDelays: [Duration] = [.seconds(2), .seconds(5), .seconds(10)]
+
+    /// 专辑页该不该说「没有专辑」:目录给出了确切的 0 才算。目录还读不好、读失败不是「没有」,
+    /// 页面转圈或给重试;没有目录(没装目录的构建)时才拿不到答案就当没有。
+    static func libraryHasNoAlbums(readableCount: Int?, hasCatalog: Bool, listCount: Int?) -> Bool {
+        if let readableCount { return readableCount == 0 }
+        if !hasCatalog { return true }
+        return listCount == 0
+    }
+
     /// 专辑页此刻能不能走目录:目录可读;按发行类别筛时还要目录里的发行类别算齐了(RC-b,在视图里读会跟着变)。
     /// 不能时页面照旧排内存里的专辑(模型不在内存里时先占用装回来)。
     @MainActor
@@ -197,32 +208,51 @@ enum AlbumGridIntroFill {
 }
 
 /// 一组页面条件对应的目录列表(专辑页、艺人页)。条件变了先在后台把新列表取好,再换下旧的
-/// (打字搜索时不闪成转圈);读目录失败的那组条件记下来,页面改走内存路径。
+/// (打字搜索时不闪成转圈);读目录失败的那组条件记下来(`failedKey`),页面据此显示「读取失败」。
+/// 带 `retryDelays` 时失败后按这些间隔自动重读,用完了停下来等用户点重试(`retry()`)。
 @MainActor
 @Observable
 final class LibraryCatalogBrowseList<Query: LibraryListQuery, Key: Hashable & Sendable> {
     private(set) var model: LibraryListModel<Query>?
     private(set) var key: Key?
     private(set) var failedKey: Key?
+    /// 同一组条件连着读失败的次数;换了条件、读成功、`reset()` 后归零。
+    private(set) var failureCount = 0
 
     @ObservationIgnored private var pendingKey: Key?
     @ObservationIgnored private var pendingTask: Task<Void, Never>?
+    @ObservationIgnored private var retryTask: Task<Void, Never>?
+    @ObservationIgnored private var lastRequest: (key: Key, reader: LibraryCatalogReader, revisions: LibraryCatalogRevisions?, query: Query)?
     @ObservationIgnored private var railCache: (generation: UInt64, offers: Bool, model: LibraryIndexRailModel?)?
     @ObservationIgnored private let pageSize: Int
     /// 目录变了等多久再重查(要整表重排的列表放长一点:连着变的时候停下来才排一次)。
     @ObservationIgnored private let debounce: Duration
+    @ObservationIgnored private let retryDelays: [Duration]
 
-    init(pageSize: Int = 120, debounce: Duration = .milliseconds(250)) {
+    init(pageSize: Int = 120, debounce: Duration = .milliseconds(250), retryDelays: [Duration] = []) {
         self.pageSize = pageSize
         self.debounce = debounce
+        self.retryDelays = retryDelays
+    }
+}
+
+extension LibraryCatalogBrowseList {
+    func update(_ next: Key, host: LibraryCatalogHost, query: @autoclosure () -> Query) {
+        update(next, reader: host.reader, revisions: host.revisions, query: query())
     }
 
-    func update(_ next: Key, host: LibraryCatalogHost, query: @autoclosure () -> Query) {
-        guard next != key, next != pendingKey else { return }
+    func update(_ next: Key, reader: LibraryCatalogReader, revisions: LibraryCatalogRevisions?, query: Query) {
+        guard next != key, next != pendingKey, next != failedKey else { return }
+        // 换了一组条件:旧的失败记录作废(回到那组条件时要能重读)。
+        failedKey = nil
+        if lastRequest?.key != next { failureCount = 0 }
+        retryTask?.cancel()
+        retryTask = nil
         pendingTask?.cancel()
         pendingKey = next
+        lastRequest = (next, reader, revisions, query)
         let model = LibraryListModel(
-            query: query(), reader: host.reader, revisions: host.revisions,
+            query: query, reader: reader, revisions: revisions,
             pageSize: pageSize, prefetchDistance: pageSize, debounce: debounce
         )
         pendingTask = Task { [weak self] in
@@ -230,8 +260,10 @@ final class LibraryCatalogBrowseList<Query: LibraryListQuery, Key: Hashable & Se
             guard let self, !Task.isCancelled, self.pendingKey == next else { return }
             self.pendingKey = nil
             if let error = model.lastError {
-                plog("📚 catalog browse list read failed (\(error)); using the in-memory library")
+                plog("📚 catalog browse list read failed (\(error))")
                 self.failedKey = next
+                self.failureCount += 1
+                self.scheduleRetry()
                 return
             }
             model.activate(initialReload: false)
@@ -239,8 +271,31 @@ final class LibraryCatalogBrowseList<Query: LibraryListQuery, Key: Hashable & Se
             self.model = model
             self.key = next
             self.railCache = nil
+            self.failureCount = 0
             if self.failedKey == next { self.failedKey = nil }
             previous?.deactivate()
+        }
+    }
+
+    /// 读失败之后用户点了重试:按同一组条件马上再读一次,失败的次数重新数。
+    func retry() {
+        guard let request = lastRequest, failedKey == request.key else { return }
+        failureCount = 0
+        failedKey = nil
+        update(request.key, reader: request.reader, revisions: request.revisions, query: request.query)
+    }
+
+    /// 自动重读用完了,只能等用户点重试。
+    var hasGivenUp: Bool { failedKey != nil && failureCount > retryDelays.count }
+
+    private func scheduleRetry() {
+        guard failureCount <= retryDelays.count, let request = lastRequest, failedKey == request.key else { return }
+        let delay = retryDelays[failureCount - 1]
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, !Task.isCancelled, self.failedKey == request.key else { return }
+            self.failedKey = nil
+            self.update(request.key, reader: request.reader, revisions: request.revisions, query: request.query)
         }
     }
 
@@ -248,7 +303,12 @@ final class LibraryCatalogBrowseList<Query: LibraryListQuery, Key: Hashable & Se
     func reset() {
         pendingTask?.cancel()
         pendingTask = nil
+        retryTask?.cancel()
+        retryTask = nil
         pendingKey = nil
+        lastRequest = nil
+        failedKey = nil
+        failureCount = 0
         model?.deactivate()
         model = nil
         key = nil
@@ -283,5 +343,56 @@ struct AlbumCardPlaceholder: View {
             .redacted(reason: .placeholder)
         }
         .accessibilityHidden(true)
+    }
+}
+
+@MainActor
+final class AlbumGridFilterCache {
+    static let shared = AlbumGridFilterCache()
+    private var latest: AlbumGridFilteredAlbums?
+
+    func entry(for request: AlbumGridFilterRequest) -> AlbumGridFilteredAlbums? {
+        latest?.request == request ? latest : nil
+    }
+
+    func store(_ entry: AlbumGridFilteredAlbums) {
+        let previous = latest
+        latest = entry
+        Task.detached(priority: .utility) { withExtendedLifetime(previous) {} }
+    }
+}
+
+extension ArtistNameSettingsStore {
+    var mergesCollaborativeBinding: Binding<Bool> {
+        Binding(
+            get: { self.configuration.mergesCollaborativeAlbums },
+            set: { self.setMergesCollaborativeAlbums($0) }
+        )
+    }
+
+    var mergesSameNamedBinding: Binding<Bool> {
+        Binding(
+            get: { self.configuration.mergesSameNamedAlbums },
+            set: { self.setMergesSameNamedAlbums($0) }
+        )
+    }
+}
+
+/// 专辑页顶栏菜单里的两个合并开关(只收 Binding,不读环境,满足工具栏环境门禁)。
+struct AlbumMergeMenuSection: View {
+    @Binding var mergesCollaborative: Bool
+    @Binding var mergesSameNamed: Bool
+
+    var body: some View {
+        Section {
+            Toggle(isOn: $mergesCollaborative) {
+                Label("artist_name_settings_merge_collaborative_albums", systemImage: "square.stack")
+            }
+            .accessibilityIdentifier("albumGrid.mergeCollaborativeAlbums")
+            Toggle(isOn: $mergesSameNamed) {
+                Label("artist_name_settings_merge_same_named_albums", systemImage: "rectangle.stack")
+            }
+            .accessibilityIdentifier("albumGrid.mergeSameNamedAlbums")
+        }
     }
 }

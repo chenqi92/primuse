@@ -24,7 +24,8 @@ struct AlbumGridView: View {
     /// 后台准备好的筛选结果。
     @State private var displayedAlbums: AlbumGridFilteredAlbums?
     /// 目录路径的列表(P3)。
-    @State private var catalogList = AlbumGridCatalogList()
+    @State private var catalogList = AlbumGridCatalogList(retryDelays: AlbumGridCatalogKey.retryDelays)
+    @State private var artistNameSettings = ArtistNameSettingsStore.shared
     private let favorites = LibraryFavoritesStore.shared
 
     private var showsLikedFilter: Bool { showsLikedOnly || favorites.hasLikedAlbums }
@@ -50,7 +51,8 @@ struct AlbumGridView: View {
             toggleLike: { favorites.toggle(album) },
             songs: { library.albumSongs(album.id) },
             player: player,
-            donation: .album(id: album.id)
+            donation: .album(id: album.id),
+            wholeCollectionIDs: { library.albumSongIDs(album.id) }
         )
     }
 
@@ -108,7 +110,7 @@ struct AlbumGridView: View {
 
     /// 目录可读时读目录;按发行类别筛要目录里的发行类别算齐了(RC-b,见 `AlbumGridCatalogKey.catalogAnswers`),
     /// 没齐时照旧排内存里的专辑。读目录失败的那组条件改走内存路径。
-    private var catalogKey: AlbumGridCatalogKey? {
+    private var desiredCatalogKey: AlbumGridCatalogKey? {
         guard AlbumGridCatalogKey.catalogAnswers(AlbumReleaseCategory(rawValue: releaseCategory), library: library) else { return nil }
         let key = AlbumGridCatalogKey(
             order: albumOrder.browseOrder ?? .title, bySongCount: albumOrder == .songCount,
@@ -119,7 +121,12 @@ struct AlbumGridView: View {
             releaseCategory: AlbumReleaseCategory(rawValue: releaseCategory),
             releaseChoicesRevision: releaseCategory.isEmpty ? 0 : AlbumReleaseCategoryStore.shared.revision
         )
-        return catalogList.failedKey == key ? nil : key
+        return key
+    }
+
+    /// 读失败的那组条件不当目录键用,页面转圈等自动重读,重读用完了给重试(`catalogList.hasGivenUp`)。
+    private var catalogKey: AlbumGridCatalogKey? {
+        desiredCatalogKey.flatMap { catalogList.failedKey == $0 ? nil : $0 }
     }
 
     /// 正在显示的目录列表;条件刚变时先留着上一份,新的取好再换。
@@ -128,7 +135,7 @@ struct AlbumGridView: View {
     }
 
     private func updateCatalogList() {
-        guard let key = catalogKey, let host = library.catalogHost else {
+        guard let key = desiredCatalogKey, let host = library.catalogHost else {
             catalogList.reset()
             return
         }
@@ -191,7 +198,10 @@ struct AlbumGridView: View {
     #endif
 
     var body: some View {
-        if totalAlbumCount == 0 {
+        if AlbumGridCatalogKey.libraryHasNoAlbums(
+            readableCount: LibraryHubCatalogCountsModel.shared(for: library)?.readableCounts?.albums,
+            hasCatalog: library.catalogHost != nil, listCount: catalogKey == nil ? nil : catalogModel?.count
+        ) {
             EmptyStateView(
                 titleKey: "no_albums",
                 descriptionKey: "no_albums_desc",
@@ -219,12 +229,9 @@ struct AlbumGridView: View {
                 }
             #else
             Group {
-                if catalogKey != nil {
-                    iosCatalogGrid(catalogModel)
-                } else {
-                    iosGrid(displayedResult, isPreparing: isPreparing)
-                }
+                if catalogList.hasGivenUp { LibraryReadFailedView { catalogList.retry() } } else if catalogKey != nil { iosCatalogGrid(catalogModel) } else { iosGrid(displayedResult, isPreparing: isPreparing) }
             }
+                .serverCatalogPullToRefresh()
                 .safeAreaInset(edge: .top, spacing: 0) {
                     LibraryInsightBatchStatusCard(
                         kind: .album,
@@ -244,6 +251,8 @@ struct AlbumGridView: View {
                             showsOfflineOnly: $showsOfflineOnly,
                             isGlobalOfflineMode: sourceManager.isGlobalOfflineMode,
                             hidesSingleSongAlbums: $hidesSingleSongAlbums,
+                            mergesCollaborative: artistNameSettings.mergesCollaborativeBinding,
+                            mergesSameNamed: artistNameSettings.mergesSameNamedBinding,
                             offersLikedFilter: showsLikedFilter,
                             offersIntroFill: offersIntroFill,
                             fillIntros: { requestsIntroFill = true }
@@ -266,6 +275,8 @@ struct AlbumGridView: View {
                                 showsOfflineOnly: $showsOfflineOnly,
                                 isGlobalOfflineMode: sourceManager.isGlobalOfflineMode,
                                 hidesSingleSongAlbums: $hidesSingleSongAlbums,
+                                mergesCollaborative: artistNameSettings.mergesCollaborativeBinding,
+                                mergesSameNamed: artistNameSettings.mergesSameNamedBinding,
                                 offersLikedFilter: showsLikedFilter,
                                 offersIntroFill: offersIntroFill,
                                 fillIntros: { requestsIntroFill = true }
@@ -460,7 +471,9 @@ struct AlbumGridView: View {
                             outerPadding: EdgeInsets(top: 0, leading: PMSpace.xxxl, bottom: 0, trailing: PMSpace.xxxl)
                         )
 
-                        if preparing {
+                        if catalogList.hasGivenUp {
+                            LibraryReadFailedView { catalogList.retry() }.frame(maxWidth: .infinity, minHeight: 280)
+                        } else if preparing {
                             ProgressView()
                                 .controlSize(.small)
                                 .frame(maxWidth: .infinity, minHeight: 280)
@@ -693,6 +706,10 @@ struct AlbumGridView: View {
                 }
                 .accessibilityIdentifier("albumGrid.hideSingleSongAlbums")
             }
+            AlbumMergeMenuSection(
+                mergesCollaborative: artistNameSettings.mergesCollaborativeBinding,
+                mergesSameNamed: artistNameSettings.mergesSameNamedBinding
+            )
         } label: {
             MacControlMenuLabel(
                 verbatim: albumOrder.label,
@@ -1020,22 +1037,6 @@ struct AlbumGridFilteredAlbums: Sendable {
     }
 }
 
-@MainActor
-final class AlbumGridFilterCache {
-    static let shared = AlbumGridFilterCache()
-    private var latest: AlbumGridFilteredAlbums?
-
-    func entry(for request: AlbumGridFilterRequest) -> AlbumGridFilteredAlbums? {
-        latest?.request == request ? latest : nil
-    }
-
-    func store(_ entry: AlbumGridFilteredAlbums) {
-        let previous = latest
-        latest = entry
-        Task.detached(priority: .utility) { withExtendedLifetime(previous) {} }
-    }
-}
-
 #if !os(macOS)
 /// 工具栏条目跑在自己的视图图里，只收 Binding 与闭包、不读环境。
 private struct AlbumGridDisplayMenu: View {
@@ -1044,6 +1045,8 @@ private struct AlbumGridDisplayMenu: View {
     @Binding var showsOfflineOnly: Bool
     let isGlobalOfflineMode: Bool
     @Binding var hidesSingleSongAlbums: Bool
+    @Binding var mergesCollaborative: Bool
+    @Binding var mergesSameNamed: Bool
     let offersLikedFilter: Bool
     let offersIntroFill: Bool
     let fillIntros: () -> Void
@@ -1053,19 +1056,16 @@ private struct AlbumGridDisplayMenu: View {
         Menu {
             Picker("sort_by", selection: $order) {
                 ForEach(AlbumGridOrder.menuCases, id: \.self) { option in
-                    Label(option.label, systemImage: option.systemImage)
-                        .tag(option)
+                    Label(option.label, systemImage: option.systemImage).tag(option)
                 }
             }
             .pickerStyle(.inline)
 
             Section {
-                Toggle(
-                    isOn: Binding(
-                        get: { effectiveOffline },
-                        set: { if !isGlobalOfflineMode { showsOfflineOnly = $0 } }
-                    )
-                ) {
+                Toggle(isOn: Binding(
+                    get: { effectiveOffline },
+                    set: { if !isGlobalOfflineMode { showsOfflineOnly = $0 } }
+                )) {
                     Label("filter_offline_available", systemImage: "wifi.slash")
                 }
                 .disabled(isGlobalOfflineMode)
@@ -1080,10 +1080,10 @@ private struct AlbumGridDisplayMenu: View {
                 .accessibilityIdentifier("albumGrid.hideSingleSongAlbums")
             }
 
+            AlbumMergeMenuSection(mergesCollaborative: $mergesCollaborative, mergesSameNamed: $mergesSameNamed)
+
             if offersIntroFill {
-                Section {
-                    LibraryInsightBatchMenuItem(start: fillIntros)
-                }
+                Section { LibraryInsightBatchMenuItem(start: fillIntros) }
             }
         } label: {
             Label(

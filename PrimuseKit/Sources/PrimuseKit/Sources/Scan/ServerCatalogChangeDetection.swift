@@ -62,12 +62,25 @@ public enum ServerCatalogRefreshPolicy {
 }
 
 public enum SourceAutomaticRefreshInterval: Int, CaseIterable, Codable, Sendable {
+    case onAppOpen = -1
     case oneHour = 1
     case sixHours = 6
     case twelveHours = 12
     case twentyFourHours = 24
 
-    public var timeInterval: TimeInterval { TimeInterval(rawValue * 60 * 60) }
+    public var isOnAppOpen: Bool { self == .onAppOpen }
+
+    public var timeInterval: TimeInterval {
+        switch self {
+        case .onAppOpen: 0
+        case .oneHour, .sixHours, .twelveHours, .twentyFourHours:
+            TimeInterval(rawValue * 60 * 60)
+        }
+    }
+
+    public static var periodicCases: [Self] {
+        [.oneHour, .sixHours, .twelveHours, .twentyFourHours]
+    }
 
     public static func storedValue(_ hours: Int?) -> Self {
         hours.flatMap(Self.init(rawValue:)) ?? .sixHours
@@ -95,6 +108,21 @@ public enum SourceAutomaticRefreshPolicy {
         return optedInSourceIDs.contains(sourceID)
     }
 
+    /// Manual pull-to-refresh applies to every enabled source that supports
+    /// incremental checking, even when periodic automatic refresh is off.
+    public static func supportsManualRefresh(
+        for type: MusicSourceType,
+        isEnabled: Bool,
+        isDeleted: Bool,
+        isManuallyOffline: Bool,
+        lastScannedAt: Date?
+    ) -> Bool {
+        guard supportsAutomaticRefresh(type), isEnabled, !isDeleted, !isManuallyOffline else {
+            return false
+        }
+        return ServerCatalogAutoRefreshPolicy.supportsStatusProbe(type) || lastScannedAt != nil
+    }
+
     public static func shouldRefreshFiles(
         lastScannedAt: Date?,
         lastAttemptAt: Date?,
@@ -115,7 +143,8 @@ public enum ServerCatalogAutoRefreshPolicy {
 
     /// A completed scan also starts the interval, including one resumed after
     /// relaunch. Failed probes retain their attempt time without advancing the
-    /// applied catalogue marker.
+    /// applied catalogue marker. When `interval` is `.onAppOpen`, cold launches
+    /// check immediately while foreground returns and retries honor `checkCooldown`.
     public static func remainingCheckDelay(
         trigger: ServerCatalogRefreshTrigger,
         lastScannedAt: Date?,
@@ -124,10 +153,12 @@ public enum ServerCatalogAutoRefreshPolicy {
         interval: SourceAutomaticRefreshInterval,
         now: Date = Date()
     ) -> TimeInterval {
-        guard trigger.honorsCooldown,
-              let baseline = [lastScannedAt, lastCheckedAt, lastAttemptAt].compactMap({ $0 }).max()
+        guard trigger.honorsCooldown else { return 0 }
+        if interval == .onAppOpen, trigger == .launch { return 0 }
+        guard let baseline = [lastScannedAt, lastCheckedAt, lastAttemptAt].compactMap({ $0 }).max()
         else { return 0 }
-        return max(0, baseline.addingTimeInterval(interval.timeInterval).timeIntervalSince(now))
+        let spacing = interval == .onAppOpen ? checkCooldown : interval.timeInterval
+        return max(0, baseline.addingTimeInterval(spacing).timeIntervalSince(now))
     }
 
     /// Subsonic-family servers expose `getScanStatus`: one request, a scan flag,
@@ -205,10 +236,19 @@ public enum ServerCatalogRefreshEligibility: Sendable, Equatable {
 public enum ServerCatalogRefreshWorkPolicy {
     public static let minimumFreeDiskBytes: Int64 = 512 * 1_024 * 1_024
 
+    /// Steady listening (`isPlaybackActive && !isLoading`) may run alongside a
+    /// lightweight catalogue status probe; only initial track loading defers it.
+    public static func isPlaybackBusy(
+        isLoading: Bool,
+        isPlaybackActive: Bool = false
+    ) -> Bool {
+        isLoading
+    }
+
     /// Automatic checks stay out of the way: no cellular or Low Data Mode, no
-    /// low-power or hot device, nothing while music is playing or loading. A
-    /// check the person asked for only needs a network and room to write the
-    /// library — they chose the moment.
+    /// low-power or hot device, and nothing while initial playback loading is
+    /// in flight (ordinary steady playback is allowed). A check the person
+    /// asked for only needs a network and room to write the library.
     public static func eligibility(
         trigger: ServerCatalogRefreshTrigger,
         applicationIsActive: Bool,
@@ -239,6 +279,35 @@ public enum ServerCatalogRefreshWorkPolicy {
         guard !hasSeriousThermalPressure else { return .deferred(.thermalPressure) }
         guard !isPlaybackBusy else { return .deferred(.playbackActive) }
         return .allowed
+    }
+
+    public static func eligibility(
+        trigger: ServerCatalogRefreshTrigger,
+        applicationIsActive: Bool,
+        hasDeterminedNetwork: Bool,
+        isReachable: Bool,
+        isOnUnmeteredNetwork: Bool,
+        isLowPowerModeEnabled: Bool,
+        hasSeriousThermalPressure: Bool,
+        availableDiskBytes: Int64,
+        isLoading: Bool,
+        isPlaybackActive: Bool,
+        requiresNetwork: Bool = true,
+        continuingScanInBackground: Bool = false
+    ) -> ServerCatalogRefreshEligibility {
+        eligibility(
+            trigger: trigger,
+            applicationIsActive: applicationIsActive,
+            hasDeterminedNetwork: hasDeterminedNetwork,
+            isReachable: isReachable,
+            isOnUnmeteredNetwork: isOnUnmeteredNetwork,
+            isLowPowerModeEnabled: isLowPowerModeEnabled,
+            hasSeriousThermalPressure: hasSeriousThermalPressure,
+            availableDiskBytes: availableDiskBytes,
+            isPlaybackBusy: isPlaybackBusy(isLoading: isLoading, isPlaybackActive: isPlaybackActive),
+            requiresNetwork: requiresNetwork,
+            continuingScanInBackground: continuingScanInBackground
+        )
     }
 }
 

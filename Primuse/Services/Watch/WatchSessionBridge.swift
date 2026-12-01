@@ -10,23 +10,7 @@ import SwiftUI
 @preconcurrency import WatchConnectivity
 import PrimuseKit
 
-/// iPhone 端的 Apple Watch 桥。
-///
-/// 投递策略:
-/// - **状态推送**走 `sendMessage` 优先, 在 simulator 间和真机上都是实时的;
-///   `updateApplicationContext` 在 simulator 间投递经常滞后好几秒, 不能作为
-///   主路径。Watch 不可达时降级到 applicationContext 留个最新快照, watch
-///   下次唤醒时能拿到。
-/// - **封面 JPEG** (200×200, ~25KB) 直接塞进 sendMessage 一起推。WCSession
-///   sendMessage 限 ~65KB, 封面 + 字段一起塞得下, 不再走 transferUserInfo
-///   排队 ── 之前那条路在 simulator 上延迟到秒级, 用户看到的就是 watch
-///   永远不出封面。
-/// - **当前歌词行**: 从 `MetadataAssetStore.lyrics(named:)` 读, 二分定位
-///   当前 timestamp 对应行, 跟状态一起推。
-/// - **专辑动态色**: 把 `ThemeService.accentColor` 拆成 RGB 推到 watch,
-///   watch 端用作主色, 跟 iPhone 视觉一致。
-/// - **控制指令** Watch → iPhone 仍是 sendMessage, 不可达降级到
-///   transferUserInfo 队列投递。
+/// iPhone 端的 Apple Watch 桥（可达走 `sendMessage`，不可达走 `updateApplicationContext` / `transferUserInfo`）。
 @MainActor
 final class WatchSessionBridge: NSObject {
     static let shared = WatchSessionBridge()
@@ -59,30 +43,20 @@ final class WatchSessionBridge: NSObject {
     /// 收到它才亮出来, 停下一会儿再淡出。手表 App 自己收不到表冠转动, 只能靠这边告诉它。
     private var lastVolumeChangeSignal: Date?
     private var volumeObservation: NSKeyValueObservation?
-    /// 最近一次成功推送的封面 songID。换歌后 cover 推送一次就够。
-    private var lastSentCoverSongID: String?
-    /// 最近一次编码好的封面 JPEG + 其 songID。watch 不可达走 applicationContext
-    /// (latest-only) 时, 用它给每条快照都补上封面 ── 否则后续不带 cover 的歌词
-    /// 推送会把含 cover 的快照覆盖掉, watch 下次唤醒只剩占位渐变。
+    /// 最近一次已投递封面或确认无封面的 lookup key (`songID|coverRef`)。
+    private var lastSentCoverKey: String?
+    private var missingCoverKey: String?
+    /// 最近一次编码好的封面 JPEG + 其 songID（不可达走 applicationContext 时补上封面）。
     private var lastCoverJPEG: Data?
     private var lastCoverJPEGSongID: String?
-    /// 正在取封面的 songID。Apple Music 的封面要联网取, 期间每换一行歌词都会再
-    /// 要一次封面, 同一首在取的时候不再另起一份。
     private var coverLoadingSongID: String?
-    /// 最近播放列表 hash, 不变就不重发。
     private var lastLibraryHash: Int = 0
     private var lastQueueSnapshotRevision: Int?
     private var queueDeliveryRetryNotBefore: Date?
     private var queueDeliveryFailureCount = 0
-    /// 排队投递的队列快照编号。新快照排进去时撤掉还没送出的旧快照,
-    /// 撤掉那条的回调不算投递失败。
     private var queueTransferSequence = 0
-    /// watch 一次启动会连发好几次 requestState (激活、可达性变化、页面出现),
-    /// 合并成一次回应, 不然每次都把整份队列和封面重发一遍。
+    private var queueDigestDebounceTask: Task<Void, Never>?
     private var stateRequestResponseTask: Task<Void, Never>?
-    /// 当前歌曲的歌词缓存 (换歌时异步刷新, tick 从这里 sync 查找)。
-    /// MetadataAssetStore.lyrics(named:) 是 actor-isolated 不能 sync 调,
-    /// 所以预读到 bridge 自己的内存里。
     private var cachedLyricsForSongID: String?
     private var cachedLyrics: [LyricLine] = []
     private var cachedLyricsHasBackground = false
@@ -176,6 +150,8 @@ final class WatchSessionBridge: NSObject {
               session.isWatchAppInstalled else {
             stateTickerTask?.cancel()
             stateTickerTask = nil
+            queueDigestDebounceTask?.cancel()
+            queueDigestDebounceTask = nil
             lastLibraryHash = 0
             lastQueueSnapshotRevision = nil
             resetQueueDeliveryRetry()
@@ -273,18 +249,22 @@ final class WatchSessionBridge: NSObject {
         let extras = currentExtras(song: song, time: player.currentTime)
 
         let songChanged = songID != lastPushedSongID
-        let stateChanged = force
-            || songChanged
+        let coreStateChanged = songChanged
             || isPlaying != lastPushedIsPlaying
             || isLoading != lastPushedIsLoading
             || isLiveStream != lastPushedIsLiveStream
             || title != lastPushedTitle
             || artist != lastPushedArtist
-            || lyric != lastPushedLyric
             || accentSignature != lastPushedAccentSignature
-            || extras != lastPushedExtras
+            || extras.withoutTransientFields != lastPushedExtras?.withoutTransientFields
+        let lyricOrTransientChanged = lyric != lastPushedLyric || extras != lastPushedExtras
 
-        if !stateChanged { return }
+        guard WatchBridgeDeliveryPolicy.shouldDeliverStateUpdate(
+            force: force,
+            isReachable: session.isReachable,
+            coreStateChanged: coreStateChanged,
+            lyricOrTransientChanged: lyricOrTransientChanged
+        ) else { return }
 
         if songChanged {
             refreshLyricsCache(for: song)
@@ -300,13 +280,14 @@ final class WatchSessionBridge: NSObject {
         lastPushedAccentSignature = accentSignature
         lastPushedExtras = extras
 
-        // 封面带不带取决于 watch 是否已经拿到这首的封面 ── 用
-        // lastSentCoverSongID 而不是 songChanged 判断: watch 冷启动 / 重连后发
-        // requestState 时 song 并没换 (songChanged=false), 但 watch 端是全新
-        // 实例 (coverImage=nil), 此时必须补发封面。songChanged 只是其中一种
-        // "需要封面" 的情形。注意 song?.id 是可选: 有歌时只有 id 跟上次成功
-        // 投递的 cover songID 不同才补发, 无歌时 (nil) 不重复推空封面。
-        let needCover = song != nil && song?.id != lastSentCoverSongID
+        let coverKey = WatchBridgeDeliveryPolicy.coverLookupKey(songID: song?.id, coverArtFileName: song?.coverArtFileName)
+        let needCover = WatchBridgeDeliveryPolicy.shouldFetchCover(
+            currentKey: coverKey,
+            lastDeliveredCoverKey: lastSentCoverKey,
+            missingCoverKey: missingCoverKey,
+            inFlightCoverSongID: coverLoadingSongID,
+            currentSongID: song?.id
+        )
         push(song: song, isPlaying: isPlaying, isLoading: isLoading,
              lyric: lyric, includeCover: needCover)
     }
@@ -315,31 +296,35 @@ final class WatchSessionBridge: NSObject {
                       lyric: String, includeCover: Bool) {
         guard player != nil else { return }
 
-        // 先发不带封面的状态: 文字 / 播放状态 / 歌词立刻到 watch, 不被封面
-        // 磁盘读取 + 解码 + 缩放 + JPEG 编码 (可能数百毫秒) 阻塞。
         let payload = stateScalars(song: song, isPlaying: isPlaying,
                                    isLoading: isLoading, lyric: lyric)
         plog("⌚️ deliver payload reachable=\(session?.isReachable ?? false) (cover pending=\(includeCover))")
         deliver(payload)
 
-        guard includeCover else { return }
         guard let song else {
-            // 无歌 ── 直接补一条空封面状态让 watch 清掉旧封面。
-            var clear = stateScalars(song: nil, isPlaying: isPlaying,
-                                     isLoading: isLoading, lyric: lyric)
-            clear["coverJPEG"] = Data()
-            lastSentCoverSongID = nil
+            lastSentCoverKey = nil
+            missingCoverKey = nil
             lastCoverJPEG = nil
             lastCoverJPEGSongID = nil
-            deliver(clear)
+            if includeCover {
+                var clear = stateScalars(song: nil, isPlaying: isPlaying, isLoading: isLoading, lyric: lyric)
+                clear["coverJPEG"] = Data()
+                deliver(clear)
+            }
             return
         }
+        guard includeCover else { return }
 
-        // 封面整条链路 (磁盘 IO / UIImage 解码 / UIGraphicsImageRenderer 重绘 /
-        // JPEG 编码) 放到 detached utility 队列, 别卡 main actor。完成后回 main
-        // actor 用当时的 player 状态重新组装一条完整状态 (含封面) 再投递 ──
-        // 复用现成 applyContext 路径, watch 不需要单独处理 "只含封面" 的消息。
         let songID = song.id
+        let expectedKey = WatchBridgeDeliveryPolicy.coverLookupKey(songID: songID, coverArtFileName: song.coverArtFileName)
+        if lastCoverJPEGSongID == songID, let cachedCover = lastCoverJPEG {
+            var withCover = payload
+            withCover["coverJPEG"] = cachedCover
+            lastSentCoverKey = expectedKey
+            missingCoverKey = nil
+            deliver(withCover)
+            return
+        }
         guard coverLoadingSongID != songID else { return }
         coverLoadingSongID = songID
         let songTitle = song.title
@@ -349,9 +334,23 @@ final class WatchSessionBridge: NSObject {
             await MainActor.run {
                 let bridge = Self.shared
                 if bridge.coverLoadingSongID == songID { bridge.coverLoadingSongID = nil }
-                // 期间用户切歌就丢弃这张封面, 避免把旧封面盖到新歌上。
                 guard bridge.player?.currentSong?.id == songID else { return }
+                let liveKey = WatchBridgeDeliveryPolicy.coverLookupKey(
+                    songID: songID, coverArtFileName: bridge.player?.currentSong?.coverArtFileName
+                ) ?? expectedKey
                 guard let cover else {
+                    bridge.missingCoverKey = liveKey
+                    if bridge.lastCoverJPEGSongID != nil && bridge.lastCoverJPEGSongID != songID {
+                        bridge.lastCoverJPEG = nil
+                        bridge.lastCoverJPEGSongID = nil
+                        var clear = bridge.stateScalars(
+                            song: bridge.player?.currentSong,
+                            isPlaying: bridge.player?.isPlaying ?? false,
+                            isLoading: bridge.player?.isLoading ?? false,
+                            lyric: bridge.lastPushedLyric)
+                        clear["coverJPEG"] = Data()
+                        bridge.deliver(clear)
+                    }
                     plog("⌚️ no cover available for \(songTitle) (ref=\(coverRef ?? "nil"))")
                     return
                 }
@@ -361,7 +360,8 @@ final class WatchSessionBridge: NSObject {
                     isLoading: bridge.player?.isLoading ?? false,
                     lyric: bridge.lastPushedLyric)
                 withCover["coverJPEG"] = cover
-                bridge.lastSentCoverSongID = songID
+                bridge.missingCoverKey = nil
+                bridge.lastSentCoverKey = liveKey
                 bridge.lastCoverJPEG = cover
                 bridge.lastCoverJPEGSongID = songID
                 plog("⌚️ pushing cover \(cover.count)B for \(songTitle)")
@@ -439,45 +439,35 @@ final class WatchSessionBridge: NSObject {
         }
     }
 
-    /// 把整个当前播放队列的简化数据推到 Watch, 跟 iPhone 端 NowPlayingView
-    /// 看到的"播放列表"保持一致 (含顺序)。
-    ///
-    /// 投递通道: reachable 走 sendMessage 即时投递, 否则走 transferUserInfo
-    /// 排队投递。两个通道的 payload 上限都约 65KB, 所以无论走哪条都先按累计
-    /// 字节把队列截断到 55KB 安全线 (带 totalCount/truncated 标记), 避免超大
-    /// 队列 payloadTooLarge 失败导致 watch 列表整页空白。单首条目大约 50-200
-    /// 字节 (中文 UTF-8 偏长), 55KB 大约能塞 300-350 首。
+    /// 推送当前播放队列摘要（reachable 走 sendMessage，不可达走 transferUserInfo，55KB 安全截断并短窗口防抖合并）。
     func pushLibraryDigest() {
         guard let session, session.activationState == .activated, session.isPaired,
-              session.isWatchAppInstalled else { return }
-        guard let player else { return }
-        if let retryNotBefore = queueDeliveryRetryNotBefore,
-           Date() < retryNotBefore {
-            return
+              session.isWatchAppInstalled, let player else { return }
+        if let retryNotBefore = queueDeliveryRetryNotBefore, Date() < retryNotBefore { return }
+        guard lastLibraryHash == 0 || lastQueueSnapshotRevision != player.watchQueueSnapshotRevision else { return }
+        guard queueDigestDebounceTask == nil else { return }
+        let delay = WatchBridgeDeliveryPolicy.queueDigestCoalesceDelay(isReachable: session.isReachable)
+        queueDigestDebounceTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            self.queueDigestDebounceTask = nil
+            self.flushLibraryDigestNow()
         }
+    }
 
+    private func flushLibraryDigestNow() {
+        guard let session, session.activationState == .activated, session.isPaired,
+              session.isWatchAppInstalled, let player else { return }
+        if let retryNotBefore = queueDeliveryRetryNotBefore, Date() < retryNotBefore { return }
         let queueRevision = player.watchQueueSnapshotRevision
-        guard lastLibraryHash == 0 || lastQueueSnapshotRevision != queueRevision else {
-            return
-        }
+        guard lastLibraryHash == 0 || lastQueueSnapshotRevision != queueRevision else { return }
 
-        // sendMessage 和 transferUserInfo 的 payload 上限都约 65KB ── 超大队列
-        // (约 400 首以上) 走任一通道都会 payloadTooLarge 失败, 之前错误被吞,
-        // watch 播放列表永远为空。这里按累计字节截断到安全上限, 带 totalCount /
-        // truncated 标记, watch 端至少能显示前若干首而非整页空白。
-        // (理想方案是分片 + watch 端拼装, 但拼装逻辑在 WatchPlayerStore, 不在
-        //  本簇可编辑范围; 截断是当前可安全落地的退路。)
-        let byteBudget = 55_000
-        let perItemOverhead = 24  // 字典 / NSArray 元数据估算
         let snapshot = player.makeWatchQueueDigestSnapshot(
-            byteBudget: byteBudget,
-            perItemOverhead: perItemOverhead,
+            byteBudget: 55_000,
+            perItemOverhead: 24,
             artistConfiguration: library?.artistNameConfiguration ?? .defaultValue
         )
         if snapshot.digest == lastLibraryHash {
-            // A duration/artwork-only Song mutation still advances the queue
-            // revision. Mark it observed so the 0.5s ticker does not rebuild
-            // the unchanged Watch projection forever.
             lastQueueSnapshotRevision = queueRevision
             return
         }
@@ -492,23 +482,16 @@ final class WatchSessionBridge: NSObject {
         ]
         plog("⌚️ pushQueueDigest sent=\(snapshot.songIDs.count)/\(snapshot.totalCount) bytes~\(snapshot.estimatedPayloadBytes) truncated=\(snapshot.isTruncated) reachable=\(session.isReachable)")
 
-        // 排队投递条条都会送到, 不像 applicationContext 只留最新: 还没送出的旧快照
-        // 已经过时, 留着会晚于这次的新快照到达, 把 watch 上的列表盖回旧的。
         for transfer in session.outstandingUserInfoTransfers
         where transfer.userInfo["libraryKind"] as? String == "queue" {
             transfer.cancel()
         }
         queueTransferSequence &+= 1
 
-        // 投递确认前不更新 lastLibraryHash ── sendMessage 失败时回滚 (置 0,
-        // 下个 tick 重发), 否则失败的这版队列永远不会重发。
         if session.isReachable {
-            session.sendMessage(payload, replyHandler: nil,
-                                errorHandler: Self.libraryDigestErrorHandler)
+            session.sendMessage(payload, replyHandler: nil, errorHandler: Self.libraryDigestErrorHandler)
             queueDeliveryRetryNotBefore = nil
         } else {
-            // 不可达: 排队投递。watch 端 didReceiveUserInfo 同样能消化。
-            // transferUserInfo 失败由 session(_:didFinish:error:) 统一回滚重试。
             var queued = payload
             queued["queueSequence"] = queueTransferSequence
             _ = session.transferUserInfo(queued)
@@ -828,6 +811,13 @@ struct WatchStateExtras: Equatable {
     var playbackRate = 1.0
     var volumeChangedAt: TimeInterval = 0
 
+    var withoutTransientFields: Self {
+        var copy = self
+        copy.nextLyric = ""
+        copy.volumeChangedAt = 0
+        return copy
+    }
+
     var payload: [String: Any] {
         [
             "canLike": canLike,
@@ -1000,16 +990,13 @@ extension WatchSessionBridge: WCSessionDelegate {
             guard !player.isLiveRadio else { return }
             if let t = cmd.time { player.seek(to: t) }
         case "requestState":
-            // watch 主动拉状态 (冷启动 / 重新可达 / 前台) ── 视为 watch 端
-            // 缓存全失效: 清空封面去重戳强制补发封面, 清空 library hash 强制
-            // 重发队列。否则正在播歌时打开 watch 只能看到占位渐变。
-            // 0.3 秒内接连到的几次合成一次回应。
             guard stateRequestResponseTask == nil else { return }
             stateRequestResponseTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(300))
                 guard let self else { return }
                 self.stateRequestResponseTask = nil
-                self.lastSentCoverSongID = nil
+                self.lastSentCoverKey = nil
+                self.missingCoverKey = nil
                 self.lastLibraryHash = 0
                 if self.lyricsLoadTask == nil {
                     self.refreshLyricsCache(for: self.player?.currentSong)

@@ -16,6 +16,11 @@ import UniformTypeIdentifiers
 import WidgetKit
 #endif
 
+@MainActor
+private enum NowPlayingTimelineRegistry {
+    static var states: [ObjectIdentifier: NowPlayingTrackTimelineState] = [:]
+}
+
 extension AudioPlayerService {
     var audiobookNowPlayingPresentation: NowPlayingLyricsMetadataPresentation? {
         guard currentItemIsAudiobook, let song = currentSong else { return nil }
@@ -73,6 +78,7 @@ extension AudioPlayerService {
     ) {
         let signpost = PrimuseSignposts.hitch.beginInterval("player.nowPlayingPublish")
         defer { PrimuseSignposts.hitch.endInterval("player.nowPlayingPublish", signpost) }
+        applyLaunchPositionPreferenceIfRestoring()
         #if os(iOS)
         publishLyricsActivityProbe()
         #endif
@@ -102,11 +108,15 @@ extension AudioPlayerService {
 
         #if os(iOS)
         let playbackTime = systemLyricsPlaybackTime()
-        let lyricsPresentation = lockScreenLyricsPresentation(at: playbackTime)
         #else
         let playbackTime = currentTime
         #endif
-        let elapsedTime = max(0, min(playbackTime, duration > 0 ? duration : playbackTime))
+        let timeline = resolveNowPlayingTimeline(for: song, playbackTime: playbackTime)
+        let publishedDuration = timeline.duration
+        let elapsedTime = timeline.elapsed
+        #if os(iOS)
+        let lyricsPresentation = lockScreenLyricsPresentation(at: elapsedTime)
+        #endif
 
         #if os(iOS)
         // 歌词行推进只改标题/副标题与进度。复用上一份快照与其中同一个
@@ -115,7 +125,7 @@ extension AudioPlayerService {
         if lyricsLineOnly,
            artwork == nil,
            let cachedKey = cachedNowPlayingInfoKey,
-           cachedKey == currentNowPlayingInfoSnapshotKey(),
+           cachedKey == currentNowPlayingInfoSnapshotKey(publishedDuration: publishedDuration),
            var info = cachedNowPlayingInfo {
             info[MPMediaItemPropertyTitle] = lyricsPresentation.title
             info[MPMediaItemPropertyArtist] = lyricsPresentation.artist
@@ -159,7 +169,7 @@ extension AudioPlayerService {
             info[MPNowPlayingInfoPropertyIsLiveStream] = true
         } else {
             info[MPMediaItemPropertyAlbumTitle] = systemNowPlayingAlbumTitle
-            info[MPMediaItemPropertyPlaybackDuration] = duration
+            info[MPMediaItemPropertyPlaybackDuration] = publishedDuration
             info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsedTime
         }
         if !isLiveRadio, queueEntries.indices.contains(currentIndex) {
@@ -197,10 +207,56 @@ extension AudioPlayerService {
         logCarPlayNowPlayingSnapshot(info, event: "publish.full")
         logNowPlayingPublishIfNeeded(info, songID: song.id, songTitle: song.title)
         cachedNowPlayingInfo = info
-        cachedNowPlayingInfoKey = currentNowPlayingInfoSnapshotKey()
+        cachedNowPlayingInfoKey = currentNowPlayingInfoSnapshotKey(publishedDuration: publishedDuration)
         #if os(iOS)
         noteLockScreenLyricsPublished()
         #endif
+    }
+
+    private func resolveNowPlayingTimeline(
+        for song: Song,
+        playbackTime: TimeInterval
+    ) -> NowPlayingTimelineResolution {
+        if isLiveRadio {
+            return NowPlayingTimelineResolution(
+                duration: 0,
+                elapsed: 0,
+                discardedStaleDuration: false,
+                discardedStaleElapsed: false
+            )
+        }
+        let songMetadataDuration: TimeInterval
+        if song.appliedPlaybackRange != nil || medleySongIDs.contains(song.id) {
+            songMetadataDuration = song.duration.sanitizedDuration
+        } else {
+            songMetadataDuration = AudioDurationPolicy.playbackHandoffDuration(
+                snapshot: song.duration,
+                latestLibrary: library?.song(id: song.id)?.duration
+            ).sanitizedDuration
+        }
+        let hasPendingSeekForSong = (playID != nil && pendingLocalSeek?.playID == playID)
+            || pendingSystemAudioSeek?.songID == song.id
+            || pendingAppleMusicRestoredPosition?.songID == song.id
+        let preservesInitialPosition = isRestoringPlaybackSession
+            || needsPlaybackRecovery
+            || currentItemIsSpokenWord
+            || hasPendingSeekForSong
+        let key = ObjectIdentifier(self)
+        var state = NowPlayingTimelineRegistry.states[key] ?? NowPlayingTrackTimelineState()
+        let resolution = state.resolve(
+            songID: song.id,
+            songDuration: songMetadataDuration,
+            playerDuration: duration,
+            playbackTime: playbackTime,
+            openingTime: song.appliedPlaybackRange?.start ?? 0,
+            preservesInitialPosition: preservesInitialPosition
+        )
+        if resolution.discardedStaleDuration {
+            duration = resolution.duration
+            state.notePlayerDurationSanitized()
+        }
+        NowPlayingTimelineRegistry.states[key] = state
+        return resolution
     }
 
     private func synchronizeSystemPlaybackState(_ state: MPNowPlayingPlaybackState, with center: MPNowPlayingInfoCenter) {
@@ -215,14 +271,14 @@ extension AudioPlayerService {
         #endif
     }
 
-    private func currentNowPlayingInfoSnapshotKey() -> NowPlayingInfoSnapshotKey? {
+    private func currentNowPlayingInfoSnapshotKey(publishedDuration: TimeInterval? = nil) -> NowPlayingInfoSnapshotKey? {
         guard let songID = currentSong?.id else { return nil }
         let hasQueuePosition = !isLiveRadio && queueEntries.indices.contains(currentIndex)
         return NowPlayingInfoSnapshotKey(
             songID: songID,
             artworkRevision: nowPlayingArtworkRevision,
             albumTitle: systemNowPlayingAlbumTitle,
-            duration: duration,
+            duration: publishedDuration ?? duration,
             isLiveStream: isLiveRadio,
             isMusicVideo: isMusicVideoPlaybackActive,
             queueCount: hasQueuePosition ? queueEntries.count : 0,
@@ -256,6 +312,7 @@ extension AudioPlayerService {
         nowPlayingArtworkLoadTokens.removeAll()
         lastArtworkSongID = nil
         publishedArtworkSongID = nil
+        NowPlayingTimelineRegistry.states[ObjectIdentifier(self)] = nil
         invalidateCachedNowPlayingInfo()
         lockScreenMotionArtworkPublisher.reset()
         let nowPlayingCenter = MPNowPlayingInfoCenter.default()

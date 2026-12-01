@@ -5713,8 +5713,8 @@ extension MusicLibrary {
     func beginScanPruning(_ incoming: [Song], sourceID: String) -> ScanPruningRecovery {
         adoptScannedIDsForRetainedSongs(incoming, sourceID: sourceID)
         let incomingIDs = Set(incoming.map(\.id))
-        let existingInSource = sourceStoredSongs(sourceID)
-        let removed = existingInSource.filter { !incomingIDs.contains($0.id) }
+        // 走完整个源再筛:只看前 5,000 首时,排在后面的、已经不在这次扫描里的歌永远剪不掉。
+        let removed = sourceStoredSongs(sourceID, notIn: incomingIDs)
         let removedLocalSegments = deviceLocalExcludedSongsByID.values.compactMap { song -> SongLocalRemovalEntry? in
             guard song.sourceID == sourceID, !incomingIDs.contains(song.id),
                   SourceFileDeletionPolicy.isFileSegment(song) else { return nil }
@@ -5753,19 +5753,6 @@ extension MusicLibrary {
         )
         recovery.prunedMemberships = playlistSongIDs
         return recovery
-    }
-
-    private func sourceStoredSongs(_ sourceID: String) -> [Song] {
-        catalogHost?.flushAuthoritativeWritesSync()
-        guard let catalog = catalogHost?.mirror.caughtUpCatalog else { return [] }
-        var rows: [Song] = []
-        try? catalog.forEachSongBatchInSource(sourceID, batchSize: 1_000) { batch in
-            for song in batch where admittedOutsideTheModel(song) != nil {
-                rows.append(song)
-            }
-            return rows.count < Self.boundedCollectionSongLimit
-        }
-        return rows
     }
 
     private func adoptScannedIDsForRetainedSongs(_ incoming: [Song], sourceID: String) {
@@ -9101,9 +9088,9 @@ extension MusicLibrary {
         Set(playlistSongIDs[Self.likedSongsPlaylistID] ?? [])
     }
 
-    func likedSongIDs(fromSourceID sourceID: String) -> [String] {
+    func likedSongIDs(fromSourceID sourceID: String) -> [String]? {
         let liked = playlistSongIDs[Self.likedSongsPlaylistID] ?? []
-        guard !liked.isEmpty, let lookup = lookupOutsideTheModel else { return [] }
+        guard let lookup = lookupOutsideTheModel, !liked.isEmpty else { return liked.isEmpty ? [] : nil }
         if deviceLocalExcludedSongIdentities.isEmpty,
            let sources = try? lookup.sourceIDs(ids: liked) {
             return zip(liked, sources).compactMap { id, src in src == sourceID ? id : nil }
@@ -9111,7 +9098,7 @@ extension MusicLibrary {
         if let rows = rowsForWritingWithoutTheModel(liked, lookup: lookup) {
             return liked.filter { rows[$0]?.sourceID == sourceID }
         }
-        return []
+        return nil
     }
 
     func setLiked(
@@ -10787,12 +10774,9 @@ extension MusicLibrary {
               !sourceIDs.isEmpty else { return index }
         var present = Set<String>()
         for sourceID in sourceIDs {
-            for song in sourceVisibleSongs(sourceID) where requested.contains(song.filePath) {
-                index.deviceLocalPathCandidates[song.filePath, default: []].append(
-                    Self.deviceLocalPathCandidate(song)
-                )
-                present.insert(song.id)
-            }
+            // 走完整个源,不是前 5,000 首:截断会让排在后面的歌看起来不在库里,
+            // 等认领的歌单成员与播放记录因此认不出本机已有的歌。
+            collectDeviceLocalPathCandidates(sourceID, requested: requested, into: &index, present: &present)
         }
         if let exact = catalogExactIDResolutionIndex(for: identities)?.presentSongIDs {
             present.formUnion(exact)
@@ -13735,11 +13719,11 @@ extension MusicLibrary {
 
     /// 清理歌单成员、最近播放用的「这个 id 还在不在曲库里」(口径同 `songForSynchronization`)。
     /// 模型在内存里:逐个查索引,与以前一样。不在内存里:把要问的 id 一次交给目录(不是一首一查)。
-    /// nil:此刻答不了,调用方什么都别删。
-
+    /// nil:此刻答不了(含目录是从空重建、歌还没重新扫描补齐的这段时间),调用方什么都别删。
     private func librarySongPresence<IDs: Sequence>(among ids: () -> IDs) -> ((String) -> Bool)? where IDs.Element == String {
         let asked = Array(ids())
         guard !asked.isEmpty else { return { _ in false } }
+        guard catalogHost?.rebuiltAfterCorruptionAt == nil else { return nil }
         if let present = presentSongIDsOutsideTheModel(asked) { return { present.contains($0) } }
         guard let lookup = lookupOutsideTheModel,
               let stored = storedSongsOutsideTheModel(asked, lookup: lookup, observed: false) else { return nil }
@@ -15258,7 +15242,7 @@ extension MusicLibrary {
     ///
     /// 返回清掉的成员数与最近播放条数;nil:没做(模型在内存里、目录这条路不通、读失败、期间状态变了)。
     func cleanPlaylistAndHistoryEntriesWithoutTheModel() async -> (members: Int, history: Int)? {
-        guard let lookup = smallStateWritesWithoutTheModel, let host = catalogHost else { return nil }
+        guard let lookup = smallStateWritesWithoutTheModel, let host = catalogHost, host.rebuiltAfterCorruptionAt == nil else { return nil }
         let asked = Array(Set(playlistSongIDs.values.joined()).union(recentPlaybackSongIDs))
         guard !asked.isEmpty else { return (0, 0) }
         let inputs = playlistCleanupInputs

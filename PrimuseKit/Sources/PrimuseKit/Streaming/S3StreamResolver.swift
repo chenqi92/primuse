@@ -35,6 +35,45 @@ public enum S3ClockSkewPolicy {
               abs(offset) <= maximumAdjustment else { return nil }
         return offset
     }
+
+    public static func learnedOffset(
+        statusCode: Int,
+        serverDateHeader: String?,
+        responseBody: Data?,
+        for sourceID: String,
+        localDate: Date = Date()
+    ) -> TimeInterval? {
+        guard statusCode == 400 || statusCode == 403,
+              let serverDateHeader else { return nil }
+        if let responseBody, !responseBody.isEmpty {
+            let text = String(decoding: responseBody, as: UTF8.self).lowercased()
+            let isClockRelated = text.contains("requesttimetoo")
+                || text.contains("requestexpired")
+                || text.contains("signaturedoesnotmatch")
+            guard isClockRelated else { return nil }
+        }
+        guard let offset = adjustment(serverDateHeader: serverDateHeader, localDate: localDate) else {
+            return nil
+        }
+        store(offset: offset, for: sourceID)
+        return offset
+    }
+
+    @discardableResult
+    public static func synchronizeIfNeeded(
+        statusCode: Int,
+        serverDateHeader: String?,
+        currentOffset: TimeInterval,
+        for sourceID: String,
+        localDate: Date = Date()
+    ) -> TimeInterval? {
+        guard (200...299).contains(statusCode),
+              let serverDateHeader,
+              let offset = adjustment(serverDateHeader: serverDateHeader, localDate: localDate),
+              abs(offset - currentOffset) >= 1 else { return nil }
+        store(offset: offset, for: sourceID)
+        return offset
+    }
 }
 
 /// S3 / S3 兼容(MinIO 等)的流式解析 —— 生成 SigV4 **预签名 GET URL**(鉴权放 query,
@@ -57,9 +96,11 @@ public struct S3StreamResolver: StreamResolver {
             throw StreamResolveError.missingCredential
         }
         let endpoint = (source.host ?? "s3.amazonaws.com").trimmingCharacters(in: .whitespaces)
-        let bucket = (source.basePath ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " /"))
+        let bucket = (source.basePath ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let region = Self.region(from: source.extraConfig)
-        let key = song.filePath.trimmingCharacters(in: CharacterSet(charactersIn: " /"))
+        let key = Self.normalizedObjectKey(song.filePath)
         guard !bucket.isEmpty, !key.isEmpty else { throw StreamResolveError.cannotBuildURL }
 
         let scheme = source.useSsl ? "https" : "http"
@@ -193,16 +234,29 @@ public struct S3StreamResolver: StreamResolver {
         return normalized.isEmpty ? nil : normalized
     }
 
+    public static func normalizedObjectKey(_ rawPath: String) -> String {
+        var key = rawPath
+        while key.hasPrefix("/") { key.removeFirst() }
+        return key
+    }
+
     public static func canonicalObjectPath(
         endpointPrefix: String?,
         bucket: String,
         key: String
     ) -> String {
-        let components = [endpointPrefix, bucket, key]
+        var segments = [endpointPrefix, bucket]
             .compactMap { $0 }
-            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " /")) }
+            .map {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            }
             .filter { $0.isEmpty == false }
-        return "/" + components.joined(separator: "/")
+        let objectKey = normalizedObjectKey(key)
+        if objectKey.isEmpty == false {
+            segments.append(objectKey)
+        }
+        return "/" + segments.joined(separator: "/")
     }
 
     public static func timestamps(_ date: Date) -> (amzDate: String, dateStamp: String) {
