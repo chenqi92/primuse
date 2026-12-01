@@ -8320,6 +8320,11 @@
 "smart_field_directory" = "مسار المجلد";
 "playback_remember_position_on_launch" = "تذكّر موضع التشغيل الأخير";
 "podcast_keep_only_latest_episode" = "الاحتفاظ بأحدث حلقة فقط";
+"podcast_keep_latest_footer" = "عند تشغيل «الاحتفاظ بأحدث حلقة فقط» تُحذف الحلقات الأقدم التي نُزّلت تلقائيًا. الحلقات التي نزّلتها بنفسك أو بدأت الاستماع إليها تبقى، ولا يتغيّر تقدّم الاستماع.";
+"podcast_keep_latest_confirm_title" = "حذف التنزيلات الأقدم؟";
+"podcast_keep_latest_confirm_message" = "لهذا البرنامج تنزيلات لحلقات أقدم. يمكنك حذفها الآن أو الاحتفاظ بها. تبقى أحدث حلقة والحلقة المشغّلة حاليًا والحلقات التي بدأتها، ولا يتغيّر تقدّم الاستماع.";
+"podcast_keep_latest_confirm_remove" = "حذف التنزيلات";
+"podcast_keep_latest_confirm_keep" = "احتفاظ";
 "smart_field_albumArtist" = "فنان الألبوم";
 "smart_field_composer" = "الملحن";
 "smart_field_mood" = "المزاج";

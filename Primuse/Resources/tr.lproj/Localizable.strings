@@ -8320,6 +8320,11 @@
 "smart_field_directory" = "Dosya Dizini";
 "playback_remember_position_on_launch" = "Son oynatma konumunu hatırla";
 "podcast_keep_only_latest_episode" = "Yalnızca en yeni bölümü tut";
+"podcast_keep_latest_footer" = "“Yalnızca en yeni bölümü tut” açıkken, otomatik indirilen eski bölümler kaldırılır. Kendi indirdiğiniz veya dinlemeye başladığınız bölümler kalır ve dinleme ilerlemeniz değişmez.";
+"podcast_keep_latest_confirm_title" = "Eski indirmeler kaldırılsın mı?";
+"podcast_keep_latest_confirm_message" = "Bu programın daha eski bölümlerine ait indirmeler var. Bunları şimdi kaldırabilir veya tutabilirsiniz. En yeni bölüm, çalmakta olan bölüm ve dinlemeye başladığınız bölümler kalır; dinleme ilerlemeniz değişmez.";
+"podcast_keep_latest_confirm_remove" = "İndirmeleri kaldır";
+"podcast_keep_latest_confirm_keep" = "Tut";
 "smart_field_albumArtist" = "Albüm Sanatçısı";
 "smart_field_composer" = "Besteci";
 "smart_field_mood" = "Ruh Hali";

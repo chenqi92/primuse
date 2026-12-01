@@ -8414,6 +8414,11 @@
 "smart_field_directory" = "Répertoire";
 "playback_remember_position_on_launch" = "Mémoriser la dernière position de lecture";
 "podcast_keep_only_latest_episode" = "Ne garder que le dernier épisode";
+"podcast_keep_latest_footer" = "Lorsque « Ne garder que le dernier épisode » est activé, les anciens épisodes téléchargés automatiquement sont supprimés. Les épisodes que vous avez téléchargés vous-même ou commencés sont conservés, et votre progression d’écoute ne change pas.";
+"podcast_keep_latest_confirm_title" = "Supprimer les anciens téléchargements ?";
+"podcast_keep_latest_confirm_message" = "Cette émission a des téléchargements d’épisodes plus anciens. Vous pouvez les supprimer maintenant ou les conserver. Le dernier épisode, celui en cours de lecture et les épisodes commencés sont conservés, et votre progression d’écoute ne change pas.";
+"podcast_keep_latest_confirm_remove" = "Supprimer les téléchargements";
+"podcast_keep_latest_confirm_keep" = "Conserver";
 "smart_field_albumArtist" = "Artiste de l’album";
 "smart_field_composer" = "Compositeur";
 "smart_field_mood" = "Ambiance";

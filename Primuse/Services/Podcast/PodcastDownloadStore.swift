@@ -17,6 +17,9 @@ final class PodcastDownloadStore {
     @ObservationIgnored private var lastProgressPublish: [String: Date] = [:]
     /// 已经开始(含还在解析地址)的下载。并发上限按它算,`tasks` 要等地址解析完才有。
     @ObservationIgnored private var active: Set<String> = []
+    /// 排队或下载中、由「自动下载」发起的单集。下完写进 `Record.automatic`;
+    /// 用户手动点了同一集就从这里拿掉,从此按手动算。
+    @ObservationIgnored private var pendingAutomatic: Set<String> = []
     @ObservationIgnored private let session: URLSession
 
     let directory: URL
@@ -65,6 +68,9 @@ extension PodcastDownloadStore {
         var fileName: String
         var bytes: Int64
         var downloadedAt: Date
+        /// 是不是「自动下载」下来的。旧版本写的记录没有这个字段(nil),一律按手动算,
+        /// 「仅保留最新一集」只清理明确标了自动的。
+        var automatic: Bool?
     }
 
     private static let maximumConcurrent = 2
@@ -90,7 +96,28 @@ extension PodcastDownloadStore {
 
     // MARK: - Writing
 
-    func download(_ episode: PodcastEpisode) {
+    /// 自动下载过、还没被用户手动认领的单集:已下载的看记录,排队中的看待定集合。
+    func automaticEpisodeIDs() -> Set<String> {
+        Set(records.values.lazy.filter { $0.automatic == true }.map(\.episodeID)).union(pendingAutomatic)
+    }
+
+    func download(_ episode: PodcastEpisode, automatic: Bool = false) {
+        if automatic {
+            // 已经排着或在下的(可能是用户手动排的)不改成自动;失败的重来按这次的发起方算。
+            var inFlight = false
+            switch states[episode.id] {
+            case .queued, .downloading: inFlight = true
+            case .failed, nil: break
+            }
+            if records[episode.id] == nil, !inFlight { pendingAutomatic.insert(episode.id) }
+        } else {
+            // 用户亲手要的:之前自动排上的、自动下好的都改成手动,不再被自动清理。
+            pendingAutomatic.remove(episode.id)
+            if records[episode.id]?.automatic == true {
+                records[episode.id]?.automatic = false
+                persist()
+            }
+        }
         guard records[episode.id] == nil else { return }
         if case .downloading = states[episode.id] { return }
         if states[episode.id] == .queued { return }
@@ -107,6 +134,7 @@ extension PodcastDownloadStore {
         }
         states.removeValue(forKey: episodeID)
         active.remove(episodeID)
+        pendingAutomatic.remove(episodeID)
         pump()
     }
 
@@ -148,7 +176,7 @@ extension PodcastDownloadStore {
         guard !episodes.isEmpty else { return }
         let wifiOnly = UserDefaults.standard.object(forKey: Self.wifiOnlyKey) as? Bool ?? true
         if wifiOnly, NetworkMonitor.shared.isExpensive || NetworkMonitor.shared.isConstrained { return }
-        for episode in episodes.prefix(10) { download(episode) }
+        for episode in episodes.prefix(10) { download(episode, automatic: true) }
         #endif
     }
 
@@ -207,7 +235,8 @@ extension PodcastDownloadStore {
             try? FileManager.default.removeItem(at: destination)
             try FileManager.default.moveItem(at: temporaryURL, to: destination)
             let bytes = (try? FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? Int64) ?? 0
-            records[episodeID] = Record(episodeID: episodeID, showID: showID, fileName: fileName, bytes: bytes, downloadedAt: Date())
+            records[episodeID] = Record(episodeID: episodeID, showID: showID, fileName: fileName, bytes: bytes, downloadedAt: Date(),
+                                       automatic: pendingAutomatic.remove(episodeID) != nil)
             states.removeValue(forKey: episodeID)
             active.remove(episodeID)
             persist()

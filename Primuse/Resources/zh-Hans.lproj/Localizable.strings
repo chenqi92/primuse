@@ -8507,6 +8507,11 @@
 "smart_field_directory" = "文件目录";
 "playback_remember_position_on_launch" = "记住上次播放位置";
 "podcast_keep_only_latest_episode" = "仅保留最新一集";
+"podcast_keep_latest_footer" = "开启「仅保留最新一集」后，自动下载的较早单集会被清理。你手动下载的、听到一半的单集会保留，收听进度不受影响。";
+"podcast_keep_latest_confirm_title" = "删除较早单集的下载？";
+"podcast_keep_latest_confirm_message" = "这档节目有较早单集的下载，可以现在删除，也可以保留。最新一集、正在播放和听到一半的单集会保留，收听进度不受影响。";
+"podcast_keep_latest_confirm_remove" = "删除下载";
+"podcast_keep_latest_confirm_keep" = "保留";
 "smart_field_albumArtist" = "专辑艺术家";
 "smart_field_composer" = "作曲";
 "smart_field_mood" = "情绪";

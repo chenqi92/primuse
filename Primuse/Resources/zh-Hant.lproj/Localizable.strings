@@ -8391,6 +8391,11 @@
 "smart_field_directory" = "檔案目錄";
 "playback_remember_position_on_launch" = "記住上次播放位置";
 "podcast_keep_only_latest_episode" = "僅保留最新一集";
+"podcast_keep_latest_footer" = "開啟「僅保留最新一集」後，自動下載的較早單集會被清理。你手動下載的、聽到一半的單集會保留，收聽進度不受影響。";
+"podcast_keep_latest_confirm_title" = "刪除較早單集的下載？";
+"podcast_keep_latest_confirm_message" = "這個節目有較早單集的下載，可以現在刪除，也可以保留。最新一集、正在播放和聽到一半的單集會保留，收聽進度不受影響。";
+"podcast_keep_latest_confirm_remove" = "刪除下載";
+"podcast_keep_latest_confirm_keep" = "保留";
 "smart_field_albumArtist" = "專輯演出者";
 "smart_field_composer" = "作曲";
 "smart_field_mood" = "情境";

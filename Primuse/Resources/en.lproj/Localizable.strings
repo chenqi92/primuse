@@ -8176,6 +8176,11 @@
 "smart_field_directory" = "Directory";
 "playback_remember_position_on_launch" = "Remember last playback position";
 "podcast_keep_only_latest_episode" = "Keep Only Latest Episode";
+"podcast_keep_latest_footer" = "With Keep Only Latest Episode on, older episodes that were downloaded automatically are removed. Episodes you downloaded yourself or have started stay, and your listening progress is not changed.";
+"podcast_keep_latest_confirm_title" = "Remove Older Downloads?";
+"podcast_keep_latest_confirm_message" = "This show has downloads of older episodes. You can remove them now or keep them. The latest episode, the one that is playing and episodes you have started are kept, and your listening progress is not changed.";
+"podcast_keep_latest_confirm_remove" = "Remove Downloads";
+"podcast_keep_latest_confirm_keep" = "Keep";
 "smart_field_albumArtist" = "Album Artist";
 "smart_field_composer" = "Composer";
 "smart_field_mood" = "Mood";

@@ -282,60 +282,47 @@ public struct PodcastShowSettings: Codable, Hashable, Sendable {
     public static let skipChoices = [0, 5, 10, 15, 20, 30, 45, 60, 90, 120]
 }
 
-/// 单档节目「仅保留最新一集」的纯清理与水位判定策略。
+/// 单档节目「仅保留最新一集」的纯清理策略。
+/// 这个开关只限制自动下载:不标已播、不动播放位置、不动已播水位线(这些会同步到别的设备,
+/// 是用户对收听状态的决定)。只删「自动下载」下来的旧集;用户手动下载的、正在放的、
+/// 放到一半(有已存位置)的不碰。
 public enum PodcastKeepLatestPolicy {
     public struct Plan: Equatable, Sendable {
         public var keptEpisodeID: String?
-        public var playedThrough: Date?
-        public var reopenedEpisodeIDs: Set<String>
-        public var additionalFinishedEpisodeIDs: Set<String>
         public var downloadEpisodeIDsToRemove: Set<String>
         public var autoDownloadEpisodeIDs: Set<String>
 
         public init(
             keptEpisodeID: String? = nil,
-            playedThrough: Date? = nil,
-            reopenedEpisodeIDs: Set<String> = [],
-            additionalFinishedEpisodeIDs: Set<String> = [],
             downloadEpisodeIDsToRemove: Set<String> = [],
             autoDownloadEpisodeIDs: Set<String> = []
         ) {
             self.keptEpisodeID = keptEpisodeID
-            self.playedThrough = playedThrough
-            self.reopenedEpisodeIDs = reopenedEpisodeIDs
-            self.additionalFinishedEpisodeIDs = additionalFinishedEpisodeIDs
             self.downloadEpisodeIDsToRemove = downloadEpisodeIDsToRemove
             self.autoDownloadEpisodeIDs = autoDownloadEpisodeIDs
         }
     }
 
+    /// - Parameters:
+    ///   - downloadedOrQueuedEpisodeIDs: 已下载或排队中的单集。
+    ///   - automaticDownloadEpisodeIDs: 其中由「自动下载」产生的。没有这条记录的(含升级前下的)一律按手动算,保留。
+    ///   - inProgressEpisodeIDs: 有已存播放位置的单集,保留。
+    ///   - includesManualDownloads: 用户在打开开关时确认过「把这档节目已有的较早下载也删掉」的那一次传 true:
+    ///     较早的下载不分手动自动都删(正在放的、听到一半的照旧保留)。平时为 false。
     public static func evaluate(
         show: PodcastShow,
         episodes: [PodcastEpisode],
         downloadedOrQueuedEpisodeIDs: Set<String>,
+        automaticDownloadEpisodeIDs: Set<String> = [],
+        inProgressEpisodeIDs: Set<String> = [],
+        includesManualDownloads: Bool = false,
         addedEpisodeIDs: Set<String> = [],
         nowPlayingEpisodeID: String? = nil
     ) -> Plan {
         guard show.settings.keepOnlyLatestEpisode else {
-            return Plan(
-                keptEpisodeID: nil,
-                playedThrough: show.playedThrough,
-                reopenedEpisodeIDs: show.reopenedEpisodeIDs,
-                additionalFinishedEpisodeIDs: [],
-                downloadEpisodeIDsToRemove: [],
-                autoDownloadEpisodeIDs: addedEpisodeIDs
-            )
+            return Plan(autoDownloadEpisodeIDs: addedEpisodeIDs)
         }
-        guard !episodes.isEmpty else {
-            return Plan(
-                keptEpisodeID: nil,
-                playedThrough: show.playedThrough,
-                reopenedEpisodeIDs: show.reopenedEpisodeIDs,
-                additionalFinishedEpisodeIDs: [],
-                downloadEpisodeIDsToRemove: [],
-                autoDownloadEpisodeIDs: []
-            )
-        }
+        guard !episodes.isEmpty else { return Plan() }
         let ordered = episodes.enumerated().sorted { lhs, rhs in
             switch (lhs.element.publishedAt, rhs.element.publishedAt) {
             case let (l?, r?) where l != r: return l > r
@@ -346,48 +333,14 @@ public enum PodcastKeepLatestPolicy {
         }.map(\.element)
 
         let kept = ordered.first(where: { $0.kind != .trailer }) ?? ordered[0]
-        let older = ordered.filter { $0.id != kept.id }
-
-        var nextPlayedThrough = show.playedThrough
-        if let keptDate = kept.publishedAt {
-            let olderMax = older.compactMap(\.publishedAt).filter {
-                $0.timeIntervalSinceReferenceDate < keptDate.timeIntervalSinceReferenceDate
-            }.max()
-            if let olderMax {
-                if let current = nextPlayedThrough {
-                    if olderMax.timeIntervalSinceReferenceDate > current.timeIntervalSinceReferenceDate {
-                        nextPlayedThrough = olderMax
-                    }
-                } else {
-                    nextPlayedThrough = olderMax
-                }
-            }
-        }
-
-        let nextReopened = show.reopenedEpisodeIDs.intersection([kept.id])
-        var additionalFinished: Set<String> = []
-        for episode in older where episode.id != nowPlayingEpisodeID {
-            let coveredByWatermark: Bool
-            if let watermark = nextPlayedThrough, let published = episode.publishedAt {
-                coveredByWatermark = published.timeIntervalSinceReferenceDate <= watermark.timeIntervalSinceReferenceDate
-            } else {
-                coveredByWatermark = false
-            }
-            if !coveredByWatermark {
-                additionalFinished.insert(episode.id)
-            }
-        }
-
         let downloadsToRemove = downloadedOrQueuedEpisodeIDs.filter { id in
             id != kept.id && id != nowPlayingEpisodeID
+                && (includesManualDownloads || automaticDownloadEpisodeIDs.contains(id))
+                && !inProgressEpisodeIDs.contains(id)
         }
         let autoDownload: Set<String> = addedEpisodeIDs.contains(kept.id) ? [kept.id] : []
-
         return Plan(
             keptEpisodeID: kept.id,
-            playedThrough: nextPlayedThrough,
-            reopenedEpisodeIDs: nextReopened,
-            additionalFinishedEpisodeIDs: additionalFinished,
             downloadEpisodeIDsToRemove: downloadsToRemove,
             autoDownloadEpisodeIDs: autoDownload
         )

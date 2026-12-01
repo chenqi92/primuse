@@ -8320,6 +8320,11 @@
 "smart_field_directory" = "फ़ाइल निर्देशिका";
 "playback_remember_position_on_launch" = "पिछली प्लेबैक स्थिति याद रखें";
 "podcast_keep_only_latest_episode" = "केवल नवीनतम एपिसोड रखें";
+"podcast_keep_latest_footer" = "“केवल नवीनतम एपिसोड रखें” चालू होने पर अपने-आप डाउनलोड हुए पुराने एपिसोड हटा दिए जाते हैं। जो एपिसोड आपने ख़ुद डाउनलोड किए हैं या सुनना शुरू कर चुके हैं वे बने रहते हैं, और आपकी सुनने की प्रगति नहीं बदलती।";
+"podcast_keep_latest_confirm_title" = "पुराने डाउनलोड हटाएँ?";
+"podcast_keep_latest_confirm_message" = "इस शो के पुराने एपिसोड डाउनलोड हैं। आप इन्हें अभी हटा सकते हैं या रख सकते हैं। नवीनतम एपिसोड, चल रहा एपिसोड और शुरू किए जा चुके एपिसोड बने रहते हैं, और आपकी सुनने की प्रगति नहीं बदलती।";
+"podcast_keep_latest_confirm_remove" = "डाउनलोड हटाएँ";
+"podcast_keep_latest_confirm_keep" = "रखें";
 "smart_field_albumArtist" = "एल्बम कलाकार";
 "smart_field_composer" = "संगीतकार";
 "smart_field_mood" = "मूड";

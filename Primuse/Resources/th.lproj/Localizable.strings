@@ -8320,6 +8320,11 @@
 "smart_field_directory" = "โฟลเดอร์ไฟล์";
 "playback_remember_position_on_launch" = "จำตำแหน่งเล่นล่าสุด";
 "podcast_keep_only_latest_episode" = "เก็บเฉพาะตอนล่าสุดเท่านั้น";
+"podcast_keep_latest_footer" = "เมื่อเปิด “เก็บเฉพาะตอนล่าสุดเท่านั้น” ตอนเก่าที่ดาวน์โหลดโดยอัตโนมัติจะถูกลบ ตอนที่คุณดาวน์โหลดเองหรือเริ่มฟังไปแล้วจะยังอยู่ และความคืบหน้าการฟังจะไม่เปลี่ยนแปลง";
+"podcast_keep_latest_confirm_title" = "ลบรายการดาวน์โหลดตอนเก่าหรือไม่";
+"podcast_keep_latest_confirm_message" = "รายการนี้มีตอนเก่าที่ดาวน์โหลดไว้ คุณสามารถลบตอนนี้หรือเก็บไว้ก็ได้ ตอนล่าสุด ตอนที่กำลังเล่น และตอนที่เริ่มฟังไปแล้วจะยังอยู่ และความคืบหน้าการฟังจะไม่เปลี่ยนแปลง";
+"podcast_keep_latest_confirm_remove" = "ลบรายการดาวน์โหลด";
+"podcast_keep_latest_confirm_keep" = "เก็บไว้";
 "smart_field_albumArtist" = "ศิลปินอัลบั้ม";
 "smart_field_composer" = "ผู้ประพันธ์";
 "smart_field_mood" = "อารมณ์";

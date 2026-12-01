@@ -176,7 +176,7 @@ enum SmartPlaylistEngine {
         in library: MusicLibrary,
         history: PlayHistoryStore
     ) -> EvaluationPlan {
-        let allRules = smart.allRules.filter { !$0.isEffectivelyEmpty }
+        let allRules = smart.allRules
         let usesPlayStats = smart.sortField == .playCount
             || smart.sortField == .lastPlayedAt
             || allRules.contains { $0.field == .playCount || $0.field == .lastPlayedAt }

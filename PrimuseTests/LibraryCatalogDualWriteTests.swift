@@ -71,7 +71,8 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
         let host = try XCTUnwrap(library.catalogHost)
         let unknown = String(localized: "unknown_artist")
         let year = Calendar.current.component(.year, from: Date())
-        XCTAssertGreaterThan(library.visibleAlbums.count, 3)
+        // 同一个文件夹里每首歌艺人都不同的专辑(「Mixtape」)现在归成一张合辑,不再按艺人拆成几张。
+        XCTAssertGreaterThanOrEqual(library.visibleAlbums.count, 3)
         for order in [LibraryAlbumBrowseOrder.artist, .title, .year] {
             for (query, hidesSingles) in [("", false), ("", true), ("o", false), ("zzz-no-match", false)] {
                 let predicate = AlbumGridAlbumPredicate(
@@ -881,7 +882,9 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
         await assertShadowMatches(library, "fixture")
         let various = try XCTUnwrap(library.visibleAlbumArtists.first { $0.name == "Various Artists" })
         let resolved = library.songs(forArtist: various.id).map(\.id)
-        XCTAssertEqual(Set(resolved), Set(compilation.map(\.id)))
+        // 夹具里的「Mixtape」没有专辑艺人、三首歌艺人各不相同:按同一文件夹归成合辑,也算在「Various Artists」名下。
+        let mixtape = songs.filter { $0.albumTitle == "Mixtape" }.map(\.id)
+        XCTAssertEqual(Set(resolved), Set(compilation.map(\.id)).union(mixtape))
     }
 }
 

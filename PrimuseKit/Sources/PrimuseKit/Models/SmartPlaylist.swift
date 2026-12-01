@@ -304,14 +304,27 @@ public enum ListeningSceneTemplate: String, CaseIterable, Identifiable, Sendable
 // MARK: - Rule
 
 public struct SmartPlaylistRule: Codable, Hashable, Sendable, Identifiable {
+    /// 本版本不认识的字段或运算符的原文(更新的版本写的规则)。规则照原样留着、保存时原样写回,
+    /// 引擎不求值它。改动 `field` / `op` 即视为用户重新编辑,原文随之作废。
+    public struct Unrecognized: Hashable, Sendable {
+        public var field: String
+        public var op: String
+    }
+
     public var id: String
-    public var field: SmartPlaylistField
-    public var op: SmartPlaylistOperator
+    public var field: SmartPlaylistField {
+        didSet { unrecognized = nil }
+    }
+    public var op: SmartPlaylistOperator {
+        didSet { unrecognized = nil }
+    }
     /// 字符串化的值 ── integer / double / date 由 engine 按 field.valueKind
     /// 解析。这样 rules JSON 可以稳定 round-trip 跨设备 (Swift Date 编码差异
     /// 导致直接 Codable Any 不可行)。
     /// between 用 "min|max" 编码。
     public var value: String
+    /// 非 nil 时 `field` / `op` 只是占位,真实内容是这里的原文。
+    public private(set) var unrecognized: Unrecognized?
 
     public init(
         id: String = UUID().uuidString,
@@ -323,9 +336,43 @@ public struct SmartPlaylistRule: Codable, Hashable, Sendable, Identifiable {
         self.field = field
         self.op = op
         self.value = value
+        self.unrecognized = nil
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case id, field, op, value
+    }
+
+    /// 字段或运算符的原始值不认识时不让整条歌单(进而整份同步记录、整份曲库快照)解码失败:
+    /// 保留原文,规则本身不参与求值。
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        let rawField = try c.decode(String.self, forKey: .field)
+        let rawOp = try c.decode(String.self, forKey: .op)
+        value = try c.decode(String.self, forKey: .value)
+        let knownField = SmartPlaylistField(rawValue: rawField)
+        let knownOp = SmartPlaylistOperator(rawValue: rawOp)
+        field = knownField ?? .title
+        op = knownOp ?? .equals
+        unrecognized = (knownField == nil || knownOp == nil) ? Unrecognized(field: rawField, op: rawOp) : nil
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(unrecognized?.field ?? field.rawValue, forKey: .field)
+        try c.encode(unrecognized?.op ?? op.rawValue, forKey: .op)
+        try c.encode(value, forKey: .value)
+    }
+
+    /// 本版本无法求值的规则(见 `unrecognized`)。
+    public var isUnrecognized: Bool { unrecognized != nil }
+
+    /// 没填值的草稿行:编辑器保存前清掉(`SmartPlaylistRuleGroup.sanitizedForSave`),与以前一样不看运算符。
     public var isEffectivelyEmpty: Bool {
+        // 不认识的规则不是草稿行,保存时不能丢。
+        if isUnrecognized { return false }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return true }
         if op == .between {
@@ -335,6 +382,15 @@ public struct SmartPlaylistRule: Codable, Hashable, Sendable, Identifiable {
             return lo.isEmpty && hi.isEmpty
         }
         return false
+    }
+
+    /// 求值时可以当没有的空值规则。已经存下来的规则(别的设备、旧版本、导入来的)里,文本字段的
+    /// equals / notEquals 配空值有确定含义(「没有流派 / 没有备注的歌」,以前的引擎也这样求值),不算;
+    /// 其余(contains、数字、日期、between 的空值)没有可用含义,在有别的有效规则的歌单里忽略
+    /// (见 `SmartPlaylistCompiledFilter.compile`)。
+    public var isIgnorableBlank: Bool {
+        guard isEffectivelyEmpty else { return false }
+        return !(field.valueKind == .text && (op == .equals || op == .notEquals))
     }
 }
 
@@ -637,7 +693,12 @@ public struct SmartPlaylistCompiledFilter: Sendable {
         _ smart: SmartPlaylist,
         context: SmartPlaylistEvaluationContext = .init()
     ) -> SmartPlaylistCompiledFilter {
-        let groups = smart.effectiveRuleGroups.compactMap { compileGroup($0, depth: 0, context: context) }
+        // 草稿行(没有含义的空值)只在歌单里还有别的有效规则时忽略;全是这类规则时照旧求值,
+        // 不让一个原本选得很窄的歌单忽然变成「全部歌曲」。
+        let dropsBlankRules = smart.allRules.contains { !$0.isUnrecognized && !$0.isIgnorableBlank }
+        let groups = smart.effectiveRuleGroups.compactMap {
+            compileGroup($0, depth: 0, dropsBlankRules: dropsBlankRules, context: context)
+        }
         return SmartPlaylistCompiledFilter(
             activeGroups: groups,
             groupCombinator: smart.effectiveGroupCombinator,
@@ -656,12 +717,17 @@ public struct SmartPlaylistCompiledFilter: Sendable {
     private static func compileGroup(
         _ group: SmartPlaylistRuleGroup,
         depth: Int,
+        dropsBlankRules: Bool,
         context: SmartPlaylistEvaluationContext
     ) -> CompiledGroup? {
         guard depth <= SmartPlaylistRuleGroup.maxDepth else { return nil }
-        let compiledRules = group.rules.filter { !$0.isEffectivelyEmpty }.map { compileRule($0, context: context) }
+        // 文本 equals / notEquals 的空值有确定含义,从不丢;本版本不认识的规则(更新版本写的字段)
+        // 原样保留但不求值。
+        let compiledRules = group.rules
+            .filter { !$0.isUnrecognized && !(dropsBlankRules && $0.isIgnorableBlank) }
+            .map { compileRule($0, context: context) }
         let compiledSubgroups = depth < SmartPlaylistRuleGroup.maxDepth
-            ? group.subgroups.compactMap { compileGroup($0, depth: depth + 1, context: context) }
+            ? group.subgroups.compactMap { compileGroup($0, depth: depth + 1, dropsBlankRules: dropsBlankRules, context: context) }
             : []
         guard !compiledRules.isEmpty || !compiledSubgroups.isEmpty else { return nil }
         return CompiledGroup(

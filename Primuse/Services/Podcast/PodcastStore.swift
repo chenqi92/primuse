@@ -678,16 +678,12 @@ extension PodcastStore {
             rebuildIndex()
         }
         let added = Set(merged.addedEpisodeIDs)
-        var keepLatestChanged = false
         var autoDownloadTargets = added
         if show.settings.keepOnlyLatestEpisode, !added.isEmpty || episodesChanged {
-            let outcome = enforceKeepOnlyLatest(at: index, addedEpisodeIDs: added)
-            keepLatestChanged = outcome.definitionChanged
-            autoDownloadTargets = outcome.autoDownloadIDs
-            if keepLatestChanged { subscribedShows[index].definitionModifiedAt = Date() }
+            autoDownloadTargets = enforceKeepOnlyLatest(at: index, addedEpisodeIDs: added)
         }
         markDirty(showID: episodesChanged ? show.id : nil, showsChanged: subscribedShows[index] != current)
-        if feedMoved || keepLatestChanged { pushSubscriptions() }
+        if feedMoved { pushSubscriptions() }
         if !merged.addedEpisodeIDs.isEmpty {
             plog("🎙️ '\(show.title)': \(merged.addedEpisodeIDs.count) new episodes")
             if show.settings.autoDownloadsNewEpisodes, !autoDownloadTargets.isEmpty {
@@ -714,52 +710,60 @@ extension PodcastStore {
     }
 
     private func purgeKeepLatestDownloads() {
-        var changed = false
         for index in subscribedShows.indices where subscribedShows[index].settings.keepOnlyLatestEpisode {
-            if enforceKeepOnlyLatest(at: index).definitionChanged {
-                subscribedShows[index].definitionModifiedAt = Date()
-                changed = true
-            }
-        }
-        if changed {
-            markDirty(showID: nil, showsChanged: true)
-            pushSubscriptions()
-            postChange()
+            enforceKeepOnlyLatest(at: index)
         }
     }
 
+    /// 「仅保留最新一集」只管自动下载:删掉自动下来的旧集的文件,返回该自动下载的单集。
+    /// 不标已播、不清位置、不动水位线,也就没有任何收听状态要同步出去。
     @discardableResult
-    private func enforceKeepOnlyLatest(
-        at index: Int,
-        addedEpisodeIDs: Set<String> = []
-    ) -> (definitionChanged: Bool, autoDownloadIDs: Set<String>) {
-        let show = subscribedShows[index]
+    private func enforceKeepOnlyLatest(at index: Int, addedEpisodeIDs: Set<String> = []) -> Set<String> {
+        let plan = keepLatestPlan(for: subscribedShows[index], addedEpisodeIDs: addedEpisodeIDs)
+        removeDownloads(plan.downloadEpisodeIDsToRemove)
+        return plan.autoDownloadEpisodeIDs
+    }
+
+    /// `includesManualDownloads`:用户确认过把这档节目已有的较早下载也删掉的那一次(见下面两个入口)。
+    private func keepLatestPlan(
+        for show: PodcastShow, addedEpisodeIDs: Set<String> = [], includesManualDownloads: Bool = false
+    ) -> PodcastKeepLatestPolicy.Plan {
         let episodes = episodesByShow[show.id] ?? []
         let downloads = PodcastDownloadStore.shared
         var candidates = Set(downloads.records.values.lazy.filter { $0.showID == show.id }.map(\.episodeID))
         for ep in episodes where downloads.states[ep.id] != nil { candidates.insert(ep.id) }
-        let plan = PodcastKeepLatestPolicy.evaluate(
+        let spokenWord = SpokenWordStore.shared
+        let inProgress = candidates.filter { !spokenWord.isFinished(songID: $0) && spokenWord.position(forSongID: $0) != nil }
+        return PodcastKeepLatestPolicy.evaluate(
             show: show, episodes: episodes,
             downloadedOrQueuedEpisodeIDs: candidates,
+            automaticDownloadEpisodeIDs: downloads.automaticEpisodeIDs(),
+            inProgressEpisodeIDs: inProgress,
+            includesManualDownloads: includesManualDownloads,
             addedEpisodeIDs: addedEpisodeIDs,
             nowPlayingEpisodeID: nowPlayingEpisodeID()
         )
-        var definitionChanged = false
-        if subscribedShows[index].playedThrough != plan.playedThrough
-            || subscribedShows[index].reopenedEpisodeIDs != plan.reopenedEpisodeIDs {
-            subscribedShows[index].playedThrough = plan.playedThrough
-            subscribedShows[index].reopenedEpisodeIDs = plan.reopenedEpisodeIDs
-            definitionChanged = true
-        }
-        if !plan.additionalFinishedEpisodeIDs.isEmpty {
-            let spokenWord = SpokenWordStore.shared
-            spokenWord.markFinished(true, songIDs: Array(plan.additionalFinishedEpisodeIDs))
-            for id in plan.additionalFinishedEpisodeIDs { spokenWord.clearPosition(forSongID: id) }
-        }
-        for id in plan.downloadEpisodeIDsToRemove {
+    }
+
+    private func removeDownloads(_ episodeIDs: Set<String>) {
+        let downloads = PodcastDownloadStore.shared
+        for id in episodeIDs {
             if downloads.isDownloaded(id) { downloads.delete(id) } else { downloads.cancel(id) }
         }
-        return (definitionChanged, plan.autoDownloadEpisodeIDs)
+    }
+
+    /// 这档节目现在有多少较早单集的下载(不分手动自动;最新一集、正在放的、听到一半的不算)。
+    /// 设置页在用户打开「仅保留最新一集」时拿它决定要不要问一句「已有的这些也删掉吗」。
+    func olderDownloadCountForKeepLatest(showID: String) -> Int {
+        guard var show = show(id: showID) else { return 0 }
+        show.settings.keepOnlyLatestEpisode = true
+        return keepLatestPlan(for: show, includesManualDownloads: true).downloadEpisodeIDsToRemove.count
+    }
+
+    /// 用户在那一问里选了删除:这档节目已有的较早下载现在删掉。只删文件,不动已听状态和播放位置。
+    func removeOlderDownloadsForKeepLatest(showID: String) {
+        guard let show = show(id: showID), show.settings.keepOnlyLatestEpisode else { return }
+        removeDownloads(keepLatestPlan(for: show, includesManualDownloads: true).downloadEpisodeIDsToRemove)
     }
 
     private func purgeUnsubscribedDownloads() {
