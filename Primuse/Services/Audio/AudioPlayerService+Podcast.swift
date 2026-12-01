@@ -299,6 +299,8 @@ final class PodcastPlaybackState {
     /// 这一条刚标成听完、正在换下一条(或续播时换去了别的设备听到的那条):换走时别再给它记位置
     /// (记位置会把听完重新打开,或把它变成最新的一条)。换到别的条目时清掉。
     var positionSaveSuppressedEpisodeID: String?
+    /// 最近一次因睡眠定时到点而暂停的有声条目 ID：下次继续播放时多回退一段，补回淡出入睡前的片段。
+    var sleepTimerPausedSongID: String?
 }
 
 /// Reads episode metadata saved by older versions before it was included in

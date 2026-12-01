@@ -388,6 +388,9 @@ extension AudioPlayerService {
                     SleepTimerShakeExtender.shared.stop()
                     return
                 }
+                if self.currentItemIsSpokenWord {
+                    PodcastPlaybackState.shared.sleepTimerPausedSongID = self.currentSong?.id
+                }
                 self.pause()
                 self.sleepTimerEndDate = nil
                 self.sleepTimerStartDate = nil
@@ -409,6 +412,9 @@ extension AudioPlayerService {
                     self.setPlaybackVolume(restoreVolume, persist: false)
                     return
                 }
+            }
+            if self.currentItemIsSpokenWord {
+                PodcastPlaybackState.shared.sleepTimerPausedSongID = self.currentSong?.id
             }
             self.pause()
             self.setPlaybackVolume(restoreVolume, persist: false)

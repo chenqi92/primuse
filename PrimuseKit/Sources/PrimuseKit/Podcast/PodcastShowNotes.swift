@@ -30,6 +30,113 @@ public enum PodcastShowNotes {
         return TimeInterval(value)
     }
 
+    // MARK: - Synthesized Chapters
+
+    /// Extracts chapter markers from show-note timestamp lists (e.g. `00:00 Intro`,
+    /// `(12:34) - Deep Dive`, `00:00 - 05:30 Opening`, or `Topic Name 12:34`) when
+    /// an episode does not carry feed, JSON, or embedded audio chapters. Requires at
+    /// least two strictly ascending entries so isolated timestamps in prose are ignored.
+    public static func chapters(from raw: String?, duration: TimeInterval? = nil) -> [MediaChapter] {
+        guard let raw, !raw.isEmpty else { return [] }
+        let maxDuration: TimeInterval? = duration.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        var candidates: [(title: String, startTime: TimeInterval, webURL: URL?)] = []
+        for block in blocks(from: raw) {
+            guard let entry = chapterEntry(from: block.runs) else { continue }
+            if let maxDuration, entry.startTime >= maxDuration { continue }
+            if let last = candidates.last {
+                guard entry.startTime > last.startTime else { continue }
+            }
+            candidates.append(entry)
+        }
+        guard candidates.count >= 2 else { return [] }
+        return candidates.enumerated().map { index, item in
+            let endTime: TimeInterval?
+            if index + 1 < candidates.count {
+                endTime = candidates[index + 1].startTime
+            } else if let maxDuration, maxDuration > item.startTime {
+                endTime = maxDuration
+            } else {
+                endTime = nil
+            }
+            return MediaChapter(
+                startTime: item.startTime,
+                title: item.title,
+                endTime: endTime,
+                url: item.webURL
+            )
+        }
+    }
+
+    private static func chapterEntry(from runs: [Run]) -> (title: String, startTime: TimeInterval, webURL: URL?)? {
+        let timestamps: [(index: Int, seconds: TimeInterval)] = runs.enumerated().compactMap { index, run in
+            guard case .timestamp(_, let seconds) = run else { return nil }
+            return (index, seconds)
+        }
+        guard !timestamps.isEmpty, timestamps.count <= 2 else { return nil }
+
+        let startTime = timestamps[0].seconds
+        let firstIndex = timestamps[0].index
+        let lastIndex: Int
+        if timestamps.count == 2 {
+            let between = runs[(firstIndex + 1)..<timestamps[1].index].map(\.plainText).joined()
+            guard isRangeSeparator(between) else { return nil }
+            lastIndex = timestamps[1].index
+        } else {
+            lastIndex = firstIndex
+        }
+
+        let before = runs[..<firstIndex].map(\.plainText).joined()
+        let after = runs[(lastIndex + 1)...].map(\.plainText).joined()
+        let rawTitle: String
+        if isTimestampWrapperOnly(before) {
+            rawTitle = after
+        } else if isTimestampWrapperOnly(after) {
+            rawTitle = before
+        } else {
+            return nil
+        }
+
+        let title = cleanedChapterTitle(rawTitle)
+        guard !title.isEmpty, title.count <= 200 else { return nil }
+        let webURL: URL? = runs.compactMap { run -> URL? in
+            guard case .link(_, let url) = run,
+                  let scheme = url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https" else { return nil }
+            return url
+        }.first
+        return (title, startTime, webURL)
+    }
+
+    private static func isRangeSeparator(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return trimmed.isEmpty || ["-", "–", "—", "~", "to", "->"].contains(trimmed)
+    }
+
+    private static func isTimestampWrapperOnly(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        let wrappers = CharacterSet(charactersIn: "()[]{}（）【】-–—:|•·., ")
+        if trimmed.unicodeScalars.allSatisfy({ wrappers.contains($0) }) { return true }
+        // Accept short leading chapter numbering such as "1." or "02)" before the timestamp.
+        let stripped = trimmed.trimmingCharacters(in: wrappers)
+        return stripped.count <= 3 && stripped.allSatisfy(\.isNumber)
+    }
+
+    private static func cleanedChapterTitle(_ text: String) -> String {
+        let separators = CharacterSet.whitespacesAndNewlines.union(
+            CharacterSet(charactersIn: "-–—:|•·()[]（）【】")
+        )
+        var result = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        while let first = result.unicodeScalars.first, separators.contains(first) {
+            result.unicodeScalars.removeFirst()
+        }
+        while let last = result.unicodeScalars.last,
+              CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-–—:|•·([（【")).contains(last) {
+            result.unicodeScalars.removeLast()
+        }
+        return PodcastText.collapsingWhitespace(result)
+    }
+
     // MARK: - Plain text
 
     /// 列表行里那一两行摘要:去标签、解实体、合并空白。单遍扫描,读够 `limit` 个字就停 ——
@@ -416,6 +523,15 @@ public extension PodcastShowNotes.Run {
         case .text(let text, _, _): return text
         case .link(let text, _): return text
         case .timestamp(let text, _): return text
+        }
+    }
+}
+
+public extension PodcastShowNotes.Block {
+    var runs: [PodcastShowNotes.Run] {
+        switch self {
+        case .paragraph(let runs), .heading(let runs), .listItem(let runs, _), .quote(let runs):
+            return runs
         }
     }
 }

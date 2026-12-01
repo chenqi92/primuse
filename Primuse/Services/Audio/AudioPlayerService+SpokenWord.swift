@@ -42,6 +42,7 @@ extension AudioPlayerService {
         let playbackState = PodcastPlaybackState.shared
         if playbackState.outroHandledEpisodeID != song?.id { playbackState.outroHandledEpisodeID = nil }
         if playbackState.positionSaveSuppressedEpisodeID != song?.id { playbackState.positionSaveSuppressedEpisodeID = nil }
+        if playbackState.sleepTimerPausedSongID != song?.id { playbackState.sleepTimerPausedSongID = nil }
 
         let wasSpokenWord = currentItemIsSpokenWord
         smartSpeedSavingsMeter.reset()
@@ -706,6 +707,7 @@ extension AudioPlayerService {
         if isPlaying {
             spokenWordStoppedAt = nil
             spokenWordRepositionedWhilePaused = false
+            PodcastPlaybackState.shared.sleepTimerPausedSongID = nil
         } else if currentItemIsSpokenWord, let songID = currentSong?.id {
             spokenWordStoppedAt = (songID, Date())
         }
@@ -717,6 +719,7 @@ extension AudioPlayerService {
         guard !isRecovery, !isPlaying, currentItemIsSpokenWord,
               time.isFinite, abs(time - currentTime) > 0.5 else { return }
         spokenWordRepositionedWhilePaused = true
+        PodcastPlaybackState.shared.sleepTimerPausedSongID = nil
     }
 
     /// 继续播放有声内容时从哪里接着放:停得越久往回退得越多。nil 表示原地接着放 —— 没开智能回退、
@@ -728,16 +731,23 @@ extension AudioPlayerService {
         guard currentItemIsSpokenWord, !isPlaying, !isAtTrackEnd, !spokenWordRepositionedWhilePaused,
               let limit = spokenWordSmartRewindLimit, position.isFinite, position > 0 else { return nil }
         if seeksInPlace, activeDecoderKind == .streaming, completedFullDownloadURL(for: song) == nil { return nil }
+        let triggeredBySleepTimer = PodcastPlaybackState.shared.sleepTimerPausedSongID == song.id
         let stoppedAt = spokenWordStoppedAt.flatMap { $0.songID == song.id ? $0.at : nil }
         let storedAt = SpokenWordStore.shared.position(forSongID: song.id)?.updatedAt
-        guard let lastHeard = [stoppedAt, storedAt].compactMap({ $0 }).max() else { return nil }
-        let away = Date().timeIntervalSince(lastHeard)
-        let rewound = SpokenWordSmartRewindPolicy.resumePosition(from: position, away: away, limit: limit)
+        let lastHeard = [stoppedAt, storedAt].compactMap({ $0 }).max()
+        if !triggeredBySleepTimer, lastHeard == nil { return nil }
+        let away = lastHeard.map { Date().timeIntervalSince($0) } ?? 0
+        let rewound = SpokenWordSmartRewindPolicy.resumePosition(
+            from: position,
+            away: away,
+            limit: limit,
+            triggeredBySleepTimer: triggeredBySleepTimer
+        )
         let target = spokenWordIntroOutro(for: song).flatMap {
             SpokenWordIntroOutroPolicy.startPosition(resume: rewound, duration: song.duration, skip: $0)
         } ?? rewound
         guard position - target >= 1 else { return nil }
-        plog("🎧 Spoken word: smart rewind \(Int(position - target))s after \(Int(away))s away on '\(song.title)'")
+        plog("🎧 Spoken word: smart rewind \(Int(position - target))s after \(Int(away))s away\(triggeredBySleepTimer ? " (sleep-wake)" : "") on '\(song.title)'")
         return target
     }
 
@@ -1522,7 +1532,7 @@ extension AudioPlayerService {
         let index = spokenWordChapters.chapterIndex(at: currentTime)
         guard index != currentChapterIndex else { return }
         currentChapterIndex = index
-        if currentItemIsAudiobook { updateNowPlayingInfo() }
+        if currentItemIsSpokenWord { updateNowPlayingInfo() }
     }
 
     func seekToChapter(at index: Int) {

@@ -381,20 +381,33 @@ enum PodcastChapterLoader {
         } else if readsRemoteFile {
             // 探过、明确不认 Range 的地址,要文件头就等于把整集下下来。
             let probe = PodcastEnclosureProbeCache.shared.probe(forEpisodeID: episode.id)
-            guard probe?.supportsRange != false else { return [] }
-            embedded = await PodcastNetwork.embeddedChapters(from: probe?.finalURL ?? episode.enclosureURL)
+            if probe?.supportsRange == false {
+                embedded = []
+            } else {
+                embedded = await PodcastNetwork.embeddedChapters(from: probe?.finalURL ?? episode.enclosureURL)
+            }
         } else {
-            return []
+            embedded = nil
         }
-        guard let embedded else { return [] }
-        // feed 指了 JSON 却拿回空的,可能只是这次没取到:文件里也没有时不记,下次两样都再试。
-        if !embedded.isEmpty || episode.chaptersURL == nil {
+        if let embedded, !embedded.isEmpty {
             remember(embedded, for: episode.id)
-        }
-        if !embedded.isEmpty {
             plog("🎙️ Chapters: \(embedded.count) marks in the audio file of '\(episode.title)'")
+            return embedded
         }
-        return embedded
+        let synthesized = PodcastShowNotes.chapters(from: episode.showNotes, duration: episode.duration)
+        if !synthesized.isEmpty {
+            // 仅在已完成音频内嵌章节检查且无待重试 JSON 时缓存合成章节，避免遮蔽真正的内嵌章节。
+            if embedded != nil && episode.chaptersURL == nil {
+                remember(synthesized, for: episode.id)
+            }
+            plog("🎙️ Chapters: \(synthesized.count) synthesized from show notes of '\(episode.title)'")
+            return synthesized
+        }
+        // feed 指了 JSON 却拿回空的,可能只是这次没取到:文件里也没有时不记,下次两样都再试。
+        if embedded != nil, episode.chaptersURL == nil {
+            remember([], for: episode.id)
+        }
+        return []
     }
 
     private static func remember(_ chapters: [MediaChapter], for episodeID: String) {

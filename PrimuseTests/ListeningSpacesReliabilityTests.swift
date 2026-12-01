@@ -377,4 +377,59 @@ final class ListeningSpacesReliabilityTests: XCTestCase {
         XCTAssertEqual(Int(decodedFrames), frameCount)
         XCTAssertGreaterThan(peakAmplitude, 0.25)
     }
+
+    func testSleepWakeAutoRewindRewindsSpokenWordEvenOnImmediateResume() async throws {
+        let player = AudioPlayerService()
+        let prevEnabled = player.playbackSettings.spokenWordSmartRewindEnabled
+        let prevLimit = player.playbackSettings.spokenWordSmartRewindLimitSeconds
+        cleanups.append {
+            player.playbackSettings.spokenWordSmartRewindEnabled = prevEnabled
+            player.playbackSettings.spokenWordSmartRewindLimitSeconds = prevLimit
+            PodcastPlaybackState.shared.sleepTimerPausedSongID = nil
+        }
+
+        player.playbackSettings.spokenWordSmartRewindEnabled = true
+        player.playbackSettings.spokenWordSmartRewindLimitSeconds = 60
+
+        let song = Song(
+            id: "sleep-wake-\(UUID().uuidString)",
+            title: "Chapter 1",
+            albumTitle: "Audiobook",
+            artistName: "Author",
+            duration: 1800,
+            fileFormat: .m4a,
+            filePath: "/tmp/sleep-wake.m4b",
+            sourceID: "local-test",
+            genre: "Audiobook"
+        )
+        player.currentSong = song
+        player.currentItemIsSpokenWord = true
+        player.isPlaying = false
+        player.isAtTrackEnd = false
+        player.spokenWordStoppedAt = (song.id, Date())
+
+        // Without sleep-timer pause, immediate resume (0s away) does not rewind.
+        PodcastPlaybackState.shared.sleepTimerPausedSongID = nil
+        XCTAssertNil(player.spokenWordSmartRewindTarget(for: song, from: 600, seeksInPlace: false))
+
+        // After sleep-timer pause, immediate resume rewinds by at least sleepWakeMinimumRewind (30s).
+        PodcastPlaybackState.shared.sleepTimerPausedSongID = song.id
+        let target = try XCTUnwrap(player.spokenWordSmartRewindTarget(for: song, from: 600, seeksInPlace: false))
+        XCTAssertEqual(target, 570, accuracy: 0.5)
+
+        // Show-note chapter fallback returns synthesized chapters without remote file probing.
+        let episode = PodcastEpisode(
+            id: "notes-chapters-\(UUID().uuidString)",
+            showID: "show-1",
+            guid: "guid-1",
+            title: "Episode With Timestamps",
+            showNotes: "00:00 Intro\n10:00 Main Discussion\n25:00 Wrap Up",
+            duration: 1800,
+            enclosureURL: URL(string: "https://example.com/ep.mp3")!,
+            firstSeenAt: Date()
+        )
+        let chapters = await PodcastChapterLoader.chapters(for: episode, readsRemoteFile: false)
+        XCTAssertEqual(chapters.map(\.title), ["Intro", "Main Discussion", "Wrap Up"])
+        XCTAssertEqual(chapters.map(\.startTime), [0, 600, 1500])
+    }
 }
