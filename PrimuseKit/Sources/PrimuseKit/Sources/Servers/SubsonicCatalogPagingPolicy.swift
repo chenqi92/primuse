@@ -203,7 +203,7 @@ public struct PagedSongCatalogStageDelta: Sendable, Equatable {
 
 /// Durable private SQLite staging for authoritative server pages.
 public final class PagedSongCatalogStagingStore: @unchecked Sendable {
-    private let database: DatabaseQueue
+    let database: DatabaseQueue
     // PMC v1 stores zlib-compressed JSON; unprefixed rows are legacy JSON.
     private static let compressedPayloadPrefix = Data([0x50, 0x4D, 0x43, 0x01])
 

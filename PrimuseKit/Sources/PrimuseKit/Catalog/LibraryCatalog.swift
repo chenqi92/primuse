@@ -123,6 +123,7 @@ public final class LibraryCatalog: @unchecked Sendable {
                 PRAGMA temp_store = FILE;
                 PRAGMA mmap_size = \(LibraryScale.mmapSize);
                 PRAGMA threads = \(LibraryCatalogSchema.sorterThreads);
+                PRAGMA journal_size_limit = \(SQLiteDiskReclaim.walLimitBytes);
                 """)
         }
         pool = try DatabasePool(path: path, configuration: configuration)

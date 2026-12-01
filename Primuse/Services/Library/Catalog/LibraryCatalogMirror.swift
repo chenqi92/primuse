@@ -48,6 +48,8 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         /// 专辑的发行类别在目录里算齐了没有;nil:还没看过。齐了不会再变回去(之后写的专辑都连同发行类别一起写)。
         var releaseCategoriesComplete: Bool?
         var maintenanceRetryScheduled = false
+        /// 日志维护(`runWriteAheadLogMaintenance`)最早的下一次时刻;冻结视图放掉时清零,让它在解冻后马上补上。
+        var walMaintenanceNotBefore = Date.distantPast
     }
 
     /// 只在工作队列上读写(供首次升级追平 Case C2 使用)。
@@ -307,6 +309,7 @@ final class LibraryCatalogMirror: @unchecked Sendable {
             return wasFrozen
         }
         if wasFrozen { environment.log("📚 catalog reads thawed (\(reason))") }
+        if wasFrozen { frozenViewReleasedForWriteAheadLogMaintenance() }
     }
 
     func setReadable(_ readable: Bool) {

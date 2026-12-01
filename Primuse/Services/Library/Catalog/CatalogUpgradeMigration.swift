@@ -455,6 +455,9 @@ extension LibraryCatalogMirror {
                         }
                     }
                 }
+                if !skipIdleMaintenance, !isFlushingSync.isSet, !interaction.isSet {
+                    runWriteAheadLogMaintenance(catalog: catalog)
+                }
                 if needsDeferredMaintenanceRetry {
                     scheduleDeferredMaintenanceRetry()
                 }

@@ -635,9 +635,7 @@ final class ScanService {
                         keepingStageSessionIDs: resumableStageSessions,
                         afterBatch: Self.waitForCatalogCleanupWindow
                     )
-                    if !discarded.isEmpty {
-                        plog("🗂️ Discarded \(discarded.count) unresumable catalogue stage(s)")
-                    }
+                    Self.noteDiscardedStagesAndReclaim(discarded, store: pagedCatalogStore)
                 } catch {
                     plog("⚠️ Catalogue stage cleanup failed: \(error.localizedDescription)")
                 }
@@ -2717,6 +2715,7 @@ extension ScanService {
             do {
                 try await store.discardInBatches(sourceID: sourceID, stageSessionID: stageSessionID,
                                                 afterBatch: waitForCatalogCleanupWindow)
+                store.reclaimDiskLoggingSizes()
             } catch is CancellationError { }
             catch { plog("⚠️ Catalogue stage cleanup deferred: \(error.localizedDescription)") }
         }

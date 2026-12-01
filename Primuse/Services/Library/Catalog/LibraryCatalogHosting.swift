@@ -327,6 +327,8 @@ final class LibraryCatalogHost {
         mirror.ownerBecameReady()
         if mirror.isAuthoritativeReady {
             revisions.setReadable(true)
+            // 曲库能用了:磁盘整理(日志、搜索索引、遗留临时文件)排在一分钟之后,不挡启动。
+            LibraryDiskReclaim.catalogDidAttach()
         }
     }
 
