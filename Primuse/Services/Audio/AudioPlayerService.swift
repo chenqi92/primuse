@@ -932,9 +932,7 @@ final class AudioPlayerService {
                 ListeningPlayModeStore.shared.update { $0.shuffleChanged() }
             }
             defer {
-                if !isRestoringPlaybackSession {
-                    persistPlaybackSession()
-                }
+                if !isRestoringPlaybackSession { persistPlaybackSession(); syncRemoteTransportModesIfNeeded() }
             }
             // mirror task 同步 Apple Music shuffle 时跳过 — 不要再写回 AM
             // 触发 polling 抖动。本地播放时正常重建 shuffle order。
@@ -957,9 +955,7 @@ final class AudioPlayerService {
                 ListeningPlayModeStore.shared.update { $0.repeatChanged() }
             }
             defer {
-                if !isRestoringPlaybackSession {
-                    updatePlaybackState()
-                }
+                if !isRestoringPlaybackSession { updatePlaybackState(); syncRemoteTransportModesIfNeeded() }
             }
             if isMirroringFromAppleMusic { return }
             if isAppleMusicMode && !isPrimuseManagingAppleMusicQueue {

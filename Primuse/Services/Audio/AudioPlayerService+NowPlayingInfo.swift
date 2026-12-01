@@ -337,15 +337,33 @@ extension AudioPlayerService {
         let skipBackward: Bool
         let like: Bool
         let likeIsActive: Bool
+        let changeShuffleMode: Bool
+        let shuffleType: RemoteShuffleType
+        let changeRepeatMode: Bool
+        let repeatType: RemoteRepeatType
+        let changePlaybackRate: Bool
+    }
+
+    func syncRemoteTransportModesIfNeeded() {
+        if currentSong != nil {
+            updateNowPlayingInfo()
+        } else {
+            let projection = NowPlayingPlaybackProjectionPolicy.projection(
+                hasCurrentItem: false,
+                isPlaying: false,
+                isLoading: false,
+                preferredPlaybackRate: 1
+            )
+            synchronizeRemoteCommandAvailability(projection)
+        }
     }
 
     private func synchronizeRemoteCommandAvailability(
         _ projection: NowPlayingPlaybackProjection
     ) {
-        #if os(iOS)
         // 播客单集不在曲库里,喜欢记在播客自己那份。
         let isPodcastEpisode = PodcastPlaybackSong.isEpisode(currentSong)
-        // 搜索里点播的 Apple Music 歌按它同步进曲库的那一行算;还没加进资料库时锁屏不给喜欢。
+        // 搜索里点播的 Apple Music 歌按它同步进曲库的那一行算;还没加进资料库时不给喜欢。
         let likeRowID = library.flatMap { library in
             currentSong.flatMap { NowPlayingLibraryActions.libraryRowID(for: $0, library: library) }
         }
@@ -356,10 +374,6 @@ extension AudioPlayerService {
                     ? PodcastStore.shared.isLiked(episodeID: $0.id)
                     : likeRowID.map { library?.isLiked(songID: $0) ?? false } ?? false
             } ?? false)
-        #else
-        let canLikeCurrentSong = false
-        let likeIsActive = false
-        #endif
         let skipContent: NowPlayingSkipControlsPolicy.Content = isLiveRadio ? .liveRadio
             : currentListeningSpace == .podcast ? .podcast
             : currentItemIsAudiobook ? .audiobook
@@ -391,7 +405,19 @@ extension AudioPlayerService {
                 canLike: canLikeCurrentSong,
                 likeVisible: playbackSettings.lockScreenShowsLike
             ),
-            likeIsActive: likeIsActive
+            likeIsActive: likeIsActive,
+            changeShuffleMode: RemoteCommandTransportPolicy.canChangeShuffleMode(
+                hasCurrentItem: currentSong != nil,
+                isLiveRadio: isLiveRadio,
+                isSpokenWord: currentItemIsSpokenWord
+            ),
+            shuffleType: RemoteCommandTransportPolicy.remoteShuffleType(shuffleEnabled: shuffleEnabled),
+            changeRepeatMode: RemoteCommandTransportPolicy.canChangeRepeatMode(
+                hasCurrentItem: currentSong != nil,
+                isLiveRadio: isLiveRadio
+            ),
+            repeatType: RemoteCommandTransportPolicy.remoteRepeatType(for: repeatMode),
+            changePlaybackRate: canChangeRemotePlaybackRate
         )
         // 本进程是这些属性的唯一写者, 缓存值因此就是系统当前状态。切歌、
         // 队列变化、喜欢状态变化都会让投影变化并立刻写下去。
@@ -407,10 +433,19 @@ extension AudioPlayerService {
         center.previousTrackCommand.isEnabled = availability.previousTrack
         center.skipForwardCommand.isEnabled = availability.skipForward
         center.skipBackwardCommand.isEnabled = availability.skipBackward
-        #if os(iOS)
         center.likeCommand.isEnabled = availability.like
         center.likeCommand.isActive = availability.likeIsActive
-        #endif
+        center.changeShuffleModeCommand.isEnabled = availability.changeShuffleMode
+        center.changeShuffleModeCommand.currentShuffleType =
+            Self.mediaPlayerShuffleType(from: availability.shuffleType)
+        center.changeRepeatModeCommand.isEnabled = availability.changeRepeatMode
+        center.changeRepeatModeCommand.currentRepeatType =
+            Self.mediaPlayerRepeatType(from: availability.repeatType)
+        if availability.changePlaybackRate, center.changePlaybackRateCommand.supportedPlaybackRates.isEmpty {
+            center.changePlaybackRateCommand.supportedPlaybackRates =
+                RemoteCommandTransportPolicy.supportedPlaybackRates.map { NSNumber(value: $0) }
+        }
+        center.changePlaybackRateCommand.isEnabled = availability.changePlaybackRate
     }
 
     /// Loads cover art for a track transition or an explicit same-track refresh.
