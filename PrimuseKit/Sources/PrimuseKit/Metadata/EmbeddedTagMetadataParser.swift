@@ -267,6 +267,10 @@ public enum EmbeddedTagMetadataParser {
         return result.isEmpty ? nil : result
     }
 
+    /// The song name every tracker stores at a fixed offset of its header,
+    /// NUL- or space-padded 8-bit text. A module has no artist, album or
+    /// cover field; composers who sign their work do it in sample names,
+    /// which are free text and not read here.
     static func trackerModuleTitle(_ data: Data, fileExtension: String) -> String? {
         let field: (offset: Int, length: Int)
         switch fileExtension {
@@ -275,17 +279,27 @@ public enum EmbeddedTagMetadataParser {
         case "mtm": guard data.starts(with: Data("MTM".utf8)) else { return nil }; field = (4, 20)
         case "s3m": guard TrackerModuleSignature.ascii(data, at: 44, count: 4) == "SCRM" else { return nil }; field = (0, 28)
         case "ptm": guard TrackerModuleSignature.ascii(data, at: 44, count: 4) == "PTMF" else { return nil }; field = (0, 28)
-        case "mod", "stm": guard TrackerModuleSignature.matches(data) else { return nil }; field = (0, 20)
+        case "mod", "stm":
+            // Neither has a tag at offset 0; the signature check vouches for
+            // the header before the first 20 bytes are taken as a name.
+            guard TrackerModuleSignature.matches(data) else { return nil }; field = (0, 20)
         default: return nil
         }
         guard data.count >= field.offset + field.length else { return nil }
         let start = data.startIndex + field.offset
         let raw = data[start..<(start + field.length)].prefix { $0 != 0 }
         let title = String(decoding: raw.map { $0 < 0x20 ? 0x20 : $0 }, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        // Latin-1 bytes that are not valid UTF-8 decode as U+FFFD; such a
+        // name is better replaced by the file name than shown garbled.
         guard title.contains(where: { $0.isLetter || $0.isNumber }), !title.contains("\u{FFFD}") else { return nil }
         return title
     }
 
+    /// Folds the tags an FFmpeg demuxer exported onto the shared field map.
+    /// Used for containers no bounded parser here reads (Matroska/WebM,
+    /// RealAudio, Wave64, RF64). Keys arrive in FFmpeg's spelling: mixed case,
+    /// and for Matroska tags scoped to a target type, a prefix such as
+    /// `ALBUM/TITLE` — which is the album name, not the song title.
     public static func parseContainerTags(_ entries: [(key: String, value: String)], coverArtData: Data? = nil) -> EmbeddedTagMetadata? {
         let fields = entries.compactMap { entry -> (key: String, value: String)? in
             containerTagKey(entry.key).map { ($0, entry.value) }
@@ -299,6 +313,7 @@ public enum EmbeddedTagMetadataParser {
         let key = normalizedKey(rawKey)
         guard let slash = key.lastIndex(of: "/") else {
             return switch key {
+            // Matroska's own names, where FFmpeg left them unconverted.
             case "PART_NUMBER": "TRACKNUMBER"
             case "DATE_RELEASED", "DATE_RECORDED": "DATE"
             default: key
@@ -316,10 +331,15 @@ public enum EmbeddedTagMetadataParser {
             }
         case "TRACK", "SONG": return containerTagKey(name)
         case "PART", "SESSION": return name == "PART_NUMBER" ? "DISCNUMBER" : nil
-        default: return key
+        default:
+            // `WM/…` and other vendor keys contain a slash of their own.
+            return key
         }
     }
 
+    /// Returns the next exact/bounded prefix size required to complete an ASF
+    /// header or an Ogg comment packet. A nil result means the relevant tag
+    /// region is already complete or the format has no head-size declaration.
     public static func expandedHeadReadSize(fileSize: Int64, currentData: Data, fileExtension: String) -> Int? {
         let ext = normalizedExtension(fileExtension)
         let fileLimit = boundedFileLimit(fileSize)
@@ -334,18 +354,23 @@ public enum EmbeddedTagMetadataParser {
         return wanted > currentData.count ? wanted : nil
     }
 
+    /// Both APE and Lyrics3v2 declare their size at EOF, optionally before ID3v1.
     public static func expandedTailReadSize(fileSize: Int64, currentData: Data, fileExtension: String) -> Int? {
         guard let needed = trailingTags(in: currentData, fileExtension: normalizedExtension(fileExtension)).needed else { return nil }
         let wanted = min(boundedFileLimit(fileSize), needed)
         return wanted > currentData.count ? wanted : nil
     }
 
+    /// DSF stores an absolute ID3 pointer in its fixed 28-byte `DSD ` header.
     public static func dsfMetadataOffset(in data: Data) -> Int64? {
         guard data.count >= 28, data.prefix(4).elementsEqual(Data("DSD ".utf8)) else { return nil }
         let offset = readUInt64LE(data, at: 20)
         return (offset > 0 && offset <= UInt64(Int64.max)) ? Int64(offset) : nil
     }
 
+    /// Extracts a structurally complete ID3v2 tag embedded in DSF/DFF, AIFF,
+    /// or RIFF/WAVE ranges. The caller can then reuse its full ID3 text/artwork
+    /// decoder rather than maintaining container-specific frame mappings.
     public static func embeddedID3Data(head: Data, tail: Data? = nil, fileExtension: String) -> Data? {
         let ext = normalizedExtension(fileExtension)
         if ext == "wav" || ext == "wave" {
@@ -1414,6 +1439,8 @@ public enum EmbeddedTagMetadataParser {
         return result.isEmpty ? nil : result
     }
 
+    /// Adobe Dynamic Media defines its lyrics property as text. Other fields
+    /// in the RDF packet (such as comments or rights) describe the asset itself.
     public static func xmpLyricFields(in data: Data) -> [EmbeddedLyricField] {
         guard !data.isEmpty else { return [] }
         let reader = XMPLyricReader(), parser = XMLParser(data: data)
@@ -1470,6 +1497,8 @@ public enum EmbeddedTagMetadataParser {
 
     // MARK: - Embedded ID3 chunks
 
+    /// DSDIFF writers put ID3 at the top level or inside PROP/SND. Chunk sizes
+    /// are 64-bit and exclude the pad byte, even on files larger than 4 GB.
     private struct DSDIFFChunks {
         let end: Int64
         private var pending: [Range<Int64>]
@@ -1683,153 +1712,6 @@ public enum EmbeddedTagMetadataParser {
         return values.isEmpty ? nil : (desc, values)
     }
 
-    private static func parseISOBaseMediaTags(head: Data, tail: Data?) -> EmbeddedTagMetadata? {
-        var out = EmbeddedTagMetadata()
-        let slices = [head, tail].compactMap { $0 }.filter { !$0.isEmpty }
-        for slice in slices {
-            for moov in isoMoovRanges(in: slice) {
-                var metas: [Range<Int>] = []
-                for child in isoBoxes(in: slice, range: moov) {
-                    if child.type == 0x6D657461 { metas.append(child.payload) }
-                    else if child.type == 0x75647461 {
-                        metas += isoBoxes(in: slice, range: child.payload).filter { $0.type == 0x6D657461 }.map(\.payload)
-                    }
-                }
-                for meta in metas where meta.count >= 4 {
-                    let children = isoBoxes(in: slice, range: (meta.lowerBound + 4)..<meta.upperBound)
-                    let keys = children.first { $0.type == 0x6B657973 }.map { isoKeys(in: slice, range: $0.payload) } ?? [:]
-                    for list in children where list.type == 0x696C7374 {
-                        for item in isoBoxes(in: slice, range: list.payload) {
-                            applyISOItem(type: item.type, payload: item.payload, in: slice, keys: keys, to: &out)
-                        }
-                    }
-                }
-            }
-        }
-        return out.isEmpty ? nil : out
-    }
-
-    private static func applyISOItem(type: UInt32, payload: Range<Int>, in data: Data, keys: [UInt32: String], to out: inout EmbeddedTagMetadata) {
-        switch type {
-        case 0xA9636D74:
-            if let text = isoItemTexts(in: data, range: payload).first, let c = cleanComment(text) { out.comment = out.comment ?? c }
-        case 0xA9777274:
-            let texts = isoItemTexts(in: data, range: payload)
-            if !texts.isEmpty { out.composer = out.composer ?? texts.joined(separator: "; ") }
-        case 0x746D706F:
-            out.bpm = out.bpm ?? isoItemBPM(in: data, range: payload)
-        case 0x2D2D2D2D:
-            let subs = isoBoxes(in: data, range: payload)
-            let mean = subs.first { $0.type == 0x6D65616E && $0.payload.count >= 4 }
-                .flatMap { String(data: data.subdata(in: ($0.payload.lowerBound + 4)..<$0.payload.upperBound), encoding: .utf8) }
-            guard mean == nil || mean?.isEmpty == true || mean?.caseInsensitiveCompare("com.apple.iTunes") == .orderedSame,
-                  let nameBox = subs.first(where: { $0.type == 0x6E616D65 && $0.payload.count >= 4 }),
-                  let name = String(data: data.subdata(in: (nameBox.payload.lowerBound + 4)..<nameBox.payload.upperBound), encoding: .utf8) else { return }
-            applyKeyedISOTexts(name: name, texts: isoItemTexts(in: data, range: payload), to: &out)
-        default:
-            guard var key = keys[type] else { return }
-            for prefix in ["com.apple.quicktime.", "com.apple.itunes."] where key.lowercased().hasPrefix(prefix) {
-                key = String(key.dropFirst(prefix.count))
-            }
-            applyKeyedISOTexts(name: key, texts: isoItemTexts(in: data, range: payload), to: &out)
-        }
-    }
-
-    private static func applyKeyedISOTexts(name: String, texts: [String], to out: inout EmbeddedTagMetadata) {
-        guard !texts.isEmpty, !isIgnoredCommentDescriptor(name) else { return }
-        switch normalizedKey(name) {
-        case "MOOD": out.mood = out.mood ?? texts.joined(separator: "; ")
-        case "LANGUAGE": out.language = out.language ?? texts.joined(separator: "; ")
-        case "COMPOSER": out.composer = out.composer ?? texts.joined(separator: "; ")
-        case "COMMENT", "DESCRIPTION":
-            if let c = cleanComment(texts[0]) { out.comment = out.comment ?? c }
-        case "BPM", "TEMPO": out.bpm = out.bpm ?? parsedBPM(texts[0])
-        default: break
-        }
-    }
-
-    private static func isoBoxes(in data: Data, range: Range<Int>) -> [(type: UInt32, payload: Range<Int>)] {
-        var result: [(UInt32, Range<Int>)] = []
-        var cursor = range.lowerBound
-        while cursor + 8 <= range.upperBound {
-            let size32 = UInt32(bitPattern: Int32(truncatingIfNeeded: readUInt32BE(data, at: cursor)))
-            let type = UInt32(bitPattern: Int32(truncatingIfNeeded: readUInt32BE(data, at: cursor + 4)))
-            var header = 8, size = Int(size32)
-            if size32 == 1 {
-                guard cursor + 16 <= range.upperBound, let wide = Int(exactly: readUInt64BE(data, at: cursor + 8)) else { break }
-                size = wide; header = 16
-            } else if size32 == 0 { size = range.upperBound - cursor }
-            guard size >= header, size <= range.upperBound - cursor else { break }
-            result.append((type, (cursor + header)..<(cursor + size)))
-            cursor += size
-        }
-        return result
-    }
-
-    private static func isoMoovRanges(in data: Data) -> [Range<Int>] {
-        let top = isoBoxes(in: data, range: 0..<data.count).filter { $0.type == 0x6D6F6F76 }.map(\.payload)
-        if !top.isEmpty { return top }
-        let moovSig = Data("moov".utf8)
-        let childTypes: Set<UInt32> = [0x6D766864, 0x7472616B, 0x75647461, 0x6D657461, 0x6D766578]
-        var found: [Range<Int>] = []
-        var search = 4
-        while search <= data.count - 12, let hit = data.range(of: moovSig, in: search..<data.count) {
-            let start = hit.lowerBound - 4
-            let boxes = isoBoxes(in: data, range: start..<data.count)
-            if let first = boxes.first, first.type == 0x6D6F6F76,
-               let child = isoBoxes(in: data, range: first.payload).first, childTypes.contains(child.type) {
-                found.append(first.payload); search = first.payload.upperBound
-            } else { search = hit.lowerBound + 1 }
-        }
-        return found
-    }
-
-    private static func isoKeys(in data: Data, range: Range<Int>) -> [UInt32: String] {
-        guard range.count >= 8 else { return [:] }
-        let count = readUInt32BE(data, at: range.lowerBound + 4)
-        guard count > 0, count <= (range.count - 8) / 8 else { return [:] }
-        var cursor = range.lowerBound + 8, map: [UInt32: String] = [:]
-        for idx in 1...count {
-            guard cursor + 8 <= range.upperBound else { return [:] }
-            let entrySize = readUInt32BE(data, at: cursor)
-            guard entrySize >= 8, entrySize <= range.upperBound - cursor else { return [:] }
-            if let key = String(data: data.subdata(in: (cursor + 8)..<(cursor + entrySize)), encoding: .utf8) {
-                map[UInt32(idx)] = key
-            }
-            cursor += entrySize
-        }
-        return map
-    }
-
-    private static func isoItemTexts(in data: Data, range: Range<Int>) -> [String] {
-        var result: [String] = []
-        for box in isoBoxes(in: data, range: range) where box.type == 0x64617461 && box.payload.count > 8 {
-            let kind = UInt32(bitPattern: Int32(truncatingIfNeeded: readUInt32BE(data, at: box.payload.lowerBound))) & 0x00FF_FFFF
-            let bytes = data.subdata(in: (box.payload.lowerBound + 8)..<box.payload.upperBound)
-            let decoded: String? = if [2, 5].contains(kind) || (bytes.count >= 2 && ([0xFE, 0xFF].contains(bytes[0]) && [0xFE, 0xFF].contains(bytes[1]) && bytes[0] != bytes[1])) {
-                TextEncodingRepair.bestDecoding(of: bytes, encodings: [.utf16, .utf16BigEndian, .utf16LittleEndian])
-            } else if [0, 1, 3, 4].contains(kind) {
-                TextEncodingRepair.bestDecoding(of: bytes, encodings: TextEncodingRepair.legacyTextEncodings)
-            } else { nil }
-            if let text = decoded?.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\0\u{FEFF}"))), !text.isEmpty {
-                result.append(TextEncodingRepair.repaired(text) ?? text)
-            }
-        }
-        return result
-    }
-
-    private static func isoItemBPM(in data: Data, range: Range<Int>) -> Int? {
-        for box in isoBoxes(in: data, range: range) where box.type == 0x64617461 && box.payload.count > 8 {
-            let kind = UInt32(bitPattern: Int32(truncatingIfNeeded: readUInt32BE(data, at: box.payload.lowerBound))) & 0x00FF_FFFF
-            let raw = data[(box.payload.lowerBound + 8)..<box.payload.upperBound]
-            if [0, 21, 22].contains(kind), (1...4).contains(raw.count) {
-                let value = raw.reduce(0) { ($0 << 8) | Int($1) }
-                if value > 0 { return value }
-            }
-        }
-        return isoItemTexts(in: data, range: range).first.flatMap(parsedBPM)
-    }
-
     // MARK: - Shared field mapping
 
     private static func metadata(from values: [String: [String]], orderedFields: [EmbeddedLyricField]? = nil) -> EmbeddedTagMetadata {
@@ -1902,14 +1784,14 @@ public enum EmbeddedTagMetadataParser {
         return result
     }
 
-    private static func isIgnoredCommentDescriptor(_ raw: String) -> Bool {
+    static func isIgnoredCommentDescriptor(_ raw: String) -> Bool {
         let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters)).lowercased()
         guard !lower.isEmpty else { return false }
         return lower.hasPrefix("itun") || lower.hasPrefix("accuraterip")
             || lower.hasPrefix("musicmatch") || lower.hasPrefix("songs-db") || lower == "cddb"
     }
 
-    private static func cleanComment(_ raw: String?) -> String? {
+    static func cleanComment(_ raw: String?) -> String? {
         guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters)), !trimmed.isEmpty else { return nil }
         let parts = trimmed.split(whereSeparator: \.isWhitespace)
         if parts.count >= 9, parts.allSatisfy({ $0.count == 8 && $0.unicodeScalars.allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) || ("A"..."F").contains($0) } }) {
@@ -1918,7 +1800,7 @@ public enum EmbeddedTagMetadataParser {
         return trimmed
     }
 
-    private static func parsedBPM(_ value: String) -> Int? {
+    static func parsedBPM(_ value: String) -> Int? {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !trimmed.hasPrefix("-") else { return nil }
         if let exact = Int(trimmed), exact > 0 { return exact }
@@ -1937,6 +1819,9 @@ public enum EmbeddedTagMetadataParser {
         var lyricsVariants: [EmbeddedLyricsVariant] = []
     }
 
+    /// Keeps explicitly translated fields separate from the canonical lyric
+    /// body. Language-suffixed variants are retained even when there is not
+    /// enough information to decide which one is the source language.
     private static func resolvedLyricFields(from values: [String: [String]], fields: [EmbeddedLyricField]) -> ResolvedLyricFields {
         let translationRoots = [
             "TRANSLATEDLYRICS", "TRANSLATED LYRICS", "TRANSLATION",
@@ -2043,7 +1928,7 @@ public enum EmbeddedTagMetadataParser {
         }
     }
 
-    private static func normalizedKey(_ value: String) -> String {
+    static func normalizedKey(_ value: String) -> String {
         value.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters)).uppercased()
     }
 
@@ -2094,7 +1979,7 @@ public enum EmbeddedTagMetadataParser {
         return Int(data[offset]) | (Int(data[offset + 1]) << 8) | (Int(data[offset + 2]) << 16) | (Int(data[offset + 3]) << 24)
     }
 
-    private static func readUInt32BE(_ data: Data, at offset: Int) -> Int {
+    static func readUInt32BE(_ data: Data, at offset: Int) -> Int {
         guard offset >= 0, offset <= data.count - 4 else { return 0 }
         return (Int(data[offset]) << 24) | (Int(data[offset + 1]) << 16) | (Int(data[offset + 2]) << 8) | Int(data[offset + 3])
     }
@@ -2104,7 +1989,7 @@ public enum EmbeddedTagMetadataParser {
         return (0..<8).reduce(UInt64(0)) { $0 | (UInt64(data[offset + $1]) << UInt64($1 * 8)) }
     }
 
-    private static func readUInt64BE(_ data: Data, at offset: Int) -> UInt64 {
+    static func readUInt64BE(_ data: Data, at offset: Int) -> UInt64 {
         guard offset >= 0, offset <= data.count - 8 else { return 0 }
         return (0..<8).reduce(UInt64(0)) { ($0 << 8) | UInt64(data[offset + $1]) }
     }

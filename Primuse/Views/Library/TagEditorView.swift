@@ -1936,6 +1936,7 @@ struct TagEditorView: View {
     }
 
     /// - Parameter resolvedConflict: 文件在别处也改过、用户在冲突面板里选好之后要写的两行和封面。
+    ///   批量编辑留下的冲突在打开时就问,这时表单里可以没有别的改动。
     @MainActor
     private func save(
         allowLyricsRemoval: Bool = false,
@@ -1943,6 +1944,8 @@ struct TagEditorView: View {
         saveID: UUID
     ) async -> Bool {
         var isSaveActive: Bool { activeSaveID == saveID && !Task.isCancelled }
+        // 冲突判断按库里记的文件身份做：从正在播放或列表打开时拿到的那份可能是
+        // 重扫前的旧行，拿它去写回会一直判成「编辑期间已发生变化」。
         var original = resolvedConflict?.original ?? library.storedSong(id: song.id) ?? song
         let renameStem = requestedRenameStem
         let lyricsChanged = hasDefaultLyricsChanges
@@ -1958,6 +1961,7 @@ struct TagEditorView: View {
             }
         }
 
+        // 冲突里选了文件里现在的封面:这张不写,资料库的封面换成文件里那张。
         let coverData: Data? = resolvedConflict != nil
             ? (resolvedConflict?.coverData == nil ? nil : pickedCoverData)
             : pickedCoverData
@@ -1994,26 +1998,42 @@ struct TagEditorView: View {
         let extEdits = extendedTagEdits
         Self.applyingExtended(extEdits, to: &updated)
         let standardTagOrCoverChanged = coverData != nil || SongUserMetadataPolicy.editableFieldsChanged(from: original, to: updated)
+        // Do not update that reference before remote verification: otherwise a
+        // failed WebDAV replacement would still make the app show the new cover.
         let tagOrCoverChanged = standardTagOrCoverChanged || extEdits.hasChanges
+        // 只有真的写了用户的值才打「用户编辑」标记;冲突里全选文件里的值,资料库只是跟上文件。
         if tagOrCoverChanged { updated.userMetadataEditedAt = Date() }
 
         var sourceMutationOccurred = false
         var metadataSavedLocally = false
         var metadataWritebackNotice: String?
         if standardTagOrCoverChanged {
+            // 写不进源的修改(只读源、拒绝写入、连不上、写到一半失败)照样存在 Primuse,
+            // 和批量编辑同一套判断;没写成的说明原因,记进补写清单,音乐源能连上时自动再写。
             let written: BatchTagEditService.Written
             var explainsKeptLocal = false
-            let extScope = extEdits.hasChanges ? EmbeddedExtendedTagScope.stage(extEdits) : nil
-            defer { if let extScope { EmbeddedExtendedTagScope.clear(extScope) } }
             do {
-                let report = try await sourceManager.writeTagMetadata(
-                    original: original, updated: updated, coverData: coverData
-                )
+                // 扩展标签跟着这一次写入走（任务本地值），不放进进程共享的状态：
+                // 批量编辑或刮削写回同时进行时，不会把这首歌的扩展标签写进别的文件。
+                let report = try await EmbeddedExtendedTagScope.run(extEdits) {
+                    try await sourceManager.writeTagMetadata(
+                        original: original, updated: updated, coverData: coverData
+                    )
+                }
                 guard isSaveActive else { return false }
-                if let conflict = report.conflict { tagConflict = conflict; return false }
-                if report.conflictRereadFailed { writebackErrorMessage = report.issueMessage; return false }
+                if let conflict = report.conflict {
+                    // 同一项两边都改了:不写、不关页面,草稿留着,让用户选保留哪边。
+                    tagConflict = conflict
+                    return false
+                }
+                if report.conflictRereadFailed {
+                    // 文件被别处改过、重读也没成:如实说明,草稿留着,稍后再保存。
+                    writebackErrorMessage = report.issueMessage
+                    return false
+                }
                 written = BatchTagEditService.written(from: report)
                 sourceMutationOccurred = report.remoteMutationOccurred
+                // 拒绝写入、只读源的说明里已经写了「只保存在 Primuse」。
                 explainsKeptLocal = written.missedWrite && report.localSaveNotice == nil
             } catch {
                 guard isSaveActive, !OperationCancellationPolicy.isCancellation(error) else { return false }
@@ -2024,6 +2044,7 @@ struct TagEditorView: View {
             Self.applyingExtended(extEdits, to: &updated)
             metadataSavedLocally = written.isLocalOnly
             metadataWritebackNotice = written.notice
+            // 补写只写文字标签,只换了封面的不进补写清单。
             let rewritesLater = written.missedWrite && SongUserMetadataPolicy.editableFieldsChanged(from: original, to: updated)
             if explainsKeptLocal {
                 Self.appendNotice(&metadataWritebackNotice, String(localized: rewritesLater
@@ -2031,6 +2052,8 @@ struct TagEditorView: View {
                     : "tag_editor_metadata_writeback_kept_local"))
             }
             if rewritesLater {
+                // Written again on its own once the source takes writes,
+                // like a batch edit the source did not take.
                 PendingTagWritebackStore.shared.record(BatchTagEditService.LocalOnlyWrite(
                     songID: updated.id, title: updated.title, artist: updated.artistName,
                     sourceID: updated.sourceID, filePath: updated.filePath, reason: written.notice,
@@ -2046,10 +2069,10 @@ struct TagEditorView: View {
                 case .keep: commentEdit = .keep
                 case .set(let s): commentEdit = s.map { .set($0) } ?? .remove
                 }
-                let extScope = EmbeddedExtendedTagScope.stage(extEdits)
-                defer { EmbeddedExtendedTagScope.clear(extScope) }
                 do {
-                    let rewritten = try await sourceManager.writeEmbeddedComment(commentEdit, for: original)
+                    let rewritten = try await EmbeddedExtendedTagScope.run(extEdits) {
+                        try await sourceManager.writeEmbeddedComment(commentEdit, for: original)
+                    }
                     guard isSaveActive else { return false }
                     updated.filePath = rewritten.filePath; updated.fileSize = rewritten.fileSize
                     updated.lastModified = rewritten.lastModified; updated.revision = rewritten.revision
@@ -2078,6 +2101,9 @@ struct TagEditorView: View {
         }
         if let coverData = localDisplayPicture ?? coverData {
             guard let newFileName = await MetadataAssetStore.shared.storeAttributedCover(coverData, songID: song.id, origin: .selected) else {
+                // Embedded writeback may already have succeeded. Keep the
+                // durable library fields aligned with the verified media file,
+                // but never leave the previous local cover reference visible.
                 if sourceMutationOccurred {
                     updated.coverArtFileName = nil
                     library.replaceSong(updated)
@@ -2088,6 +2114,7 @@ struct TagEditorView: View {
             }
             updated.coverArtFileName = newFileName
             library.replaceSong(updated, choosingCover: newFileName)
+            // 换的图在其它设备上也换(iCloud 同步手改的标签)。
             SongTagEditStore.shared.recordUserChosenCovers(songIDs: [song.id])
             if localDisplayPicture != nil {
                 displayPictureID = nil
@@ -2096,8 +2123,12 @@ struct TagEditorView: View {
             }
         }
 
+        // 冲突里选了「文件里的值」的那几项没写文件,资料库这一行也要跟着文件。
         var needsLibraryReplace = tagOrCoverChanged || resolvedConflict != nil
         if lyricsChanged {
+            // Lyrics persistence merges into the latest library row. Publish
+            // accepted tags first so that merge retains this editor's changes,
+            // including a local-only edit after the source refused write access.
             if sourceMutationOccurred || metadataSavedLocally { library.replaceSong(updated) }
             guard isSaveActive else { return false }
             let target: LyricsWriteback.Target
@@ -2116,6 +2147,9 @@ struct TagEditorView: View {
             )
             guard isSaveActive else { return false }
             guard outcome.succeeded else {
+                // The media object may already have been atomically replaced.
+                // Keep the library aligned with that verified source state even
+                // if the independent lyrics sidecar operation failed afterward.
                 if sourceMutationOccurred {
                     if let latest = library.storedSong(id: updated.id) {
                         updated.filePath = latest.filePath
@@ -2132,17 +2166,21 @@ struct TagEditorView: View {
             updated = outcome.updatedSong
             lyricsCacheSnapshot = outcome.cacheSnapshot
             if let lyricsNotice = outcome.notice {
+                // 清空后的如实说明(文件里的歌词还在、只在 Primuse 里隐藏了等)，不套「只存在本机」那句。
                 Self.appendNotice(&metadataWritebackNotice, lyricsNotice)
             } else if outcome.persistence == .localOnly {
                 Self.appendNotice(&metadataWritebackNotice, LyricsWriteback.keptLocallyMessage(requested: target))
                 postSaveRemedies = target.plan.remedies
             } else if target.plan.reason != .none {
+                // 落点和设置不一样(单独添加的文件只嵌入了、格式不能嵌入只写了歌词文件):说一声。
                 Self.appendNotice(&metadataWritebackNotice, target.fullNotice)
                 postSaveRemedies = target.plan.remedies
             }
             if let embeddedCopyError = outcome.embeddedCopyError {
                 Self.appendNotice(&metadataWritebackNotice, String(format: String(localized: "lyrics_embed_copy_failed_format"), embeddedCopyError))
             }
+            // LyricsWriteback 已经把标签与歌词一起写回 MusicLibrary；只有后面
+            // 封面又发生变化时，才需要再 replace 一次。
             needsLibraryReplace = false
         }
 
@@ -2444,14 +2482,19 @@ struct TagEditorView: View {
 
     // MARK: - 文字编码修正
 
+    /// 表单里受编码影响的文本字段, 顺序与 `applyEncodingFix` 一一对应。
+    /// 曲号/碟号/年份是数字, 不会有乱码问题。
     private var encodingFixableFields: [String] {
         [title, artist, album, genre, composer, mood, language, comment]
     }
 
+    /// 整批重解的候选方案。自动修复必须保守, 猜错会把好数据改坏; 这里让用户
+    /// 看着预览选, 所以列得比自动模式宽。
     private var encodingFixes: [TextEncodingRepair.EncodingFix] {
         TextEncodingRepair.availableFixes(for: encodingFixableFields)
     }
 
+    /// 只在文本看着像乱码时才把入口显亮 —— 启发式会漏, 所以入口始终可点。
     private var encodingLooksSuspicious: Bool {
         encodingFixableFields.contains { field in
             !field.isEmpty && (TextEncodingRepair.looksCorrupted(field) || TextEncodingRepair.hasUnrecoverableReplacement(in: field))
@@ -2522,6 +2565,7 @@ struct SaveLocationRemedyPrompts: ViewModifier {
 }
 
 /// 标签编辑器里和保存位置有关的几个弹出:授权所在文件夹的选择器、改成嵌入的确认、标签冲突的选择。
+/// 合成一个修饰器挂上去,不把编辑器本身的视图类型一层层加深。
 private struct TagEditorSaveLocationPrompts: ViewModifier {
     @Binding var showsFolderPicker: Bool
     @Binding var pendingEmbedRemedy: SaveLocationPolicy.Remedy?
@@ -2550,7 +2594,8 @@ private struct TagEditorSaveLocationPrompts: ViewModifier {
     }
 }
 
-/// 文件在编辑期间被别处改过、同一项两边都改了:逐项选保留哪边,默认保留你的修改。
+/// 文件在编辑期间被别处改过、同一项两边都改了:把「文件里现在的值」和「你的修改」摆出来,
+/// 逐项选保留哪边。默认保留你的修改;别的修改不受影响。
 private struct TagWriteConflictSheet: View {
     let conflict: TagWriteConflict
     let onCancel: () -> Void

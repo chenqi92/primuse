@@ -16,6 +16,14 @@ enum EmbeddedLyricsEdit: Sendable, Equatable {
     case field(EmbeddedLyricsFieldRequest)
     case ordered([String: String?])
 
+    /// 按字段或按顺序改歌词的写入只能单独做，不和标签改动一起。
+    var isFieldOrOrdered: Bool {
+        switch self {
+        case .field, .ordered: return true
+        case .keep, .set, .remove: return false
+        }
+    }
+
     var logName: String {
         switch self {
         case .ordered: return "ordered"
@@ -41,8 +49,11 @@ struct EmbeddedLyricsFieldRequest: Sendable, Equatable {
 
 /// 写入器这次按字段改写实际做了什么。
 enum EmbeddedLyricsFieldReport: Sendable, Equatable {
+    /// 改好了。`remainingOriginals`：清空之后按 Primuse 读标签的办法读回来，文件里还读得到原文（删不掉的字段）。
     case done(EmbeddedLyricsFieldEditor.Result, remainingOriginals: Bool)
+    /// 认不准是哪一个字段（或者这种标签结构不支持按字段改），文件没动。
     case notLocated
+    /// 写进去之后读回来选中的还是别的那份，已经放回原样。
     case notPreferred
 }
 
@@ -64,23 +75,18 @@ enum EmbeddedLyricsFieldReports {
 }
 
 /// 在单曲保存链路中跨协调器传递扩展内嵌标签改动（Comment / Mood / Language / Composer / BPM）。
+/// 值挂在发起这次写入的任务上（任务本地值），随这一次调用往下传，调用结束即消失：
+/// 同时进行的另一次写入（批量编辑、刮削写回、另一首的保存）是别的任务，读到的是它自己的值或空，
+/// 不会把这首歌的扩展标签写进别的文件。协调器在进入分离任务之前读走它，放进 `EmbeddedMetadataEdits.extended`。
 enum EmbeddedExtendedTagScope {
-    private final class Storage: @unchecked Sendable {
-        let lock = NSLock()
-        var active: (id: UUID, edits: EmbeddedMetadataEdits.ExtendedTagEdits)?
-    }
-    private static let storage = Storage()
-    static func stage(_ edits: EmbeddedMetadataEdits.ExtendedTagEdits) -> UUID {
-        let id = UUID(); storage.lock.lock(); defer { storage.lock.unlock() }
-        storage.active = (id, edits); return id
-    }
-    static func current() -> EmbeddedMetadataEdits.ExtendedTagEdits? {
-        storage.lock.lock(); defer { storage.lock.unlock() }
-        return storage.active?.edits
-    }
-    static func clear(_ id: UUID) {
-        storage.lock.lock(); defer { storage.lock.unlock() }
-        if storage.active?.id == id { storage.active = nil }
+    @TaskLocal static var current: EmbeddedMetadataEdits.ExtendedTagEdits?
+
+    static func run<T>(
+        _ edits: EmbeddedMetadataEdits.ExtendedTagEdits,
+        isolation: isolated (any Actor)? = #isolation,
+        operation: () async throws -> T
+    ) async rethrows -> T {
+        try await $current.withValue(edits.hasChanges ? edits : nil, operation: operation, isolation: isolation)
     }
 }
 
@@ -95,10 +101,18 @@ struct EmbeddedMetadataEdits: Sendable, Equatable {
         var language: Value<String> = .keep; var composer: Value<String> = .keep; var bpm: Value<Int> = .keep
         var hasChanges: Bool { comment != .keep || mood != .keep || language != .keep || composer != .keep || bpm != .keep }
     }
+    /// `nil` leaves the file's text tags alone, for saves that only touch lyrics.
     let tags: Tags?
     let coverData: Data?
     let lyrics: EmbeddedLyricsEdit
+    /// The text fields the caller actually changed. Only these are written;
+    /// every other tag keeps what the file already holds. A library row can
+    /// lag behind its file (tags not read yet, a reader that missed a field),
+    /// and writing the row's value for an untouched field would replace the
+    /// file's real tag with that gap. `nil` writes every field.
     var changedFields: Set<TagMetadataWritebackField>? = nil
+    /// The comment tag, kept / set / removed like the lyrics; album intros
+    /// are written into each track with it.
     var comment: EmbeddedLyricsEdit = .keep
     var pictureEdits: [String: Data] = [:]
     var extended: ExtendedTagEdits = .init()
@@ -113,7 +127,11 @@ struct EmbeddedMetadataVerification: Sendable, Equatable {
 }
 
 enum EmbeddedMetadataWriterError: LocalizedError {
-    case unsupportedFormat(String), verificationFailed(String), lyricsFieldNotLocated, lyricsNotPreferred
+    case unsupportedFormat(String), verificationFailed(String)
+    /// 认不准文件里哪一个字段是要改的那一份，为免改错没有动文件。
+    case lyricsFieldNotLocated
+    /// 写进去之后，文件里另一份歌词仍会被优先读出，已经放回原样。
+    case lyricsNotPreferred
     var errorDescription: String? {
         switch self {
         case .unsupportedFormat: return String(localized: "metadata_writeback_error_unsupported")
@@ -140,9 +158,34 @@ enum EmbeddedMetadataWriter {
         )
     }
 
+    /// Writes the edits into `fileURL` and reads the result back. Either the
+    /// file ends up carrying the edits and passing the read-back, or it keeps
+    /// its original bytes: every failure, a failed verification included,
+    /// restores the file from a backup taken beforehand. Per-field lyrics
+    /// writes keep their own transaction.
+    /// `beforeVerification` runs after the last byte is written and before the
+    /// read-back; tests use it to inject a failed verification.
     static func writeAndVerify(
         _ edits: EmbeddedMetadataEdits,
-        to fileURL: URL
+        to fileURL: URL,
+        beforeVerification: (@Sendable (URL) throws -> Void)? = nil
+    ) async throws -> EmbeddedMetadataVerification {
+        let fileExtension = fileURL.pathExtension.lowercased()
+        guard supportedExtensions.contains(fileExtension) else {
+            throw EmbeddedMetadataWriterError.unsupportedFormat(fileExtension)
+        }
+        if case .field = edits.lyrics {
+            return try await writeInPlace(edits, to: fileURL, beforeVerification: beforeVerification)
+        }
+        return try await EmbeddedWriteBackup.protecting(fileURL) {
+            try await writeInPlace(edits, to: fileURL, beforeVerification: beforeVerification)
+        }
+    }
+
+    private static func writeInPlace(
+        _ edits: EmbeddedMetadataEdits,
+        to fileURL: URL,
+        beforeVerification: (@Sendable (URL) throws -> Void)?
     ) async throws -> EmbeddedMetadataVerification {
         let fileExtension = fileURL.pathExtension.lowercased()
         guard supportedExtensions.contains(fileExtension) else {
@@ -182,6 +225,7 @@ enum EmbeddedMetadataWriter {
             }
             let changed = try EmbeddedLyricsArchive.replacing(in: fileData, fileExtension: fileExtension, edits: entries)
             try changed.write(to: fileURL, options: .atomic)
+            try beforeVerification?(fileURL)
             return try currentTags(at: fileURL)
         }
         if !edits.pictureEdits.isEmpty {
@@ -191,6 +235,7 @@ enum EmbeddedMetadataWriter {
             }
             let changed = try EmbeddedPictureArchive.replacing(in: fileData, format: format, edits: edits.pictureEdits)
             try changed.write(to: fileURL, options: .atomic)
+            try beforeVerification?(fileURL)
             return try currentTags(at: fileURL)
         }
 
@@ -285,7 +330,7 @@ enum EmbeddedMetadataWriter {
             expectedM4ALyrics = nil
         }
 
-        var effectiveExtended = edits.extended.hasChanges ? edits.extended : (EmbeddedExtendedTagScope.current() ?? .init())
+        var effectiveExtended = edits.extended
         switch edits.comment {
         case .ordered, .field: throw EmbeddedMetadataWriterError.verificationFailed("comment")
         case .keep: break
@@ -301,8 +346,12 @@ enum EmbeddedMetadataWriter {
         if case .set(let bpmVal) = effectiveExtended.bpm { metadata.bpm = bpmVal.flatMap { $0 > 0 ? $0 : nil } }
 
         if let coverData = edits.coverData, existingCoverEdit == nil {
-            if fileExtension == "m4a" { metadata.removeAllAttachedPictures() }
-            else { metadata.removeAttachedPicturesOfType(.frontCover) }
+            if fileExtension == "m4a" {
+                // MP4 `covr` entries do not retain ID3/FLAC picture roles.
+                metadata.removeAllAttachedPictures()
+            } else {
+                metadata.removeAttachedPicturesOfType(.frontCover)
+            }
             metadata.attachPicture(AttachedPicture(imageData: coverData, type: .frontCover))
         }
 
@@ -344,6 +393,7 @@ enum EmbeddedMetadataWriter {
             try applyExtendedContainerEdits(effectiveExtended, originalSnapshot: original, at: fileURL, fileExtension: fileExtension)
         }
 
+        try beforeVerification?(fileURL)
         let verifiedFile = try AudioFile(readingPropertiesAndMetadataFrom: fileURL)
         let savedBytes = try Data(contentsOf: fileURL, options: .mappedIfSafe)
         let parsedExtended = EmbeddedTagMetadataParser.parse(head: savedBytes, fileExtension: fileExtension)
@@ -370,6 +420,8 @@ enum EmbeddedMetadataWriter {
         if case .set(let expected) = effectiveExtended.bpm { try require(verified.bpm == expected.flatMap({ $0 > 0 ? $0 : nil }), field: "BPM") }
 
         if fileExtension == "m4a" {
+            // The library's own reading of MP4 lyrics is the faulty one, so the
+            // result is checked against the atoms in the file.
             if verifiesStoredM4ALyrics {
                 let written = ISOBaseMediaLyricsParser.storedITunesTextItems(in: try Data(contentsOf: fileURL, options: .mappedIfSafe))
                 try require(comparableLyrics(written.lyrics) == comparableLyrics(expectedM4ALyrics), field: "lyrics")
@@ -389,6 +441,8 @@ enum EmbeddedMetadataWriter {
         return verified
     }
 
+    /// Returns whether the file was rewritten. A saved tag in a shape this code
+    /// does not restructure is left as the library wrote it.
     private static func restoreID3LyricsFrames(_ frames: [Data], at fileURL: URL) throws -> Bool {
         let saved = try Data(contentsOf: fileURL)
         guard ID3LyricsFramePreservation.lyricsFrameBodies(in: saved) != frames,
@@ -397,6 +451,7 @@ enum EmbeddedMetadataWriter {
         return true
     }
 
+    /// Line endings and outer whitespace are not part of what was asked for.
     private static func comparableLyrics(_ value: String?) -> String? {
         guard let value else { return nil }
         let unified = value.replacingOccurrences(of: "\r\n", with: "\n")
@@ -404,7 +459,16 @@ enum EmbeddedMetadataWriter {
         return unified.isEmpty ? nil : unified
     }
 
-    /// Remove empty atoms and legacy `©ALB` boxes emitted by SFBAudioEngine, turning freed bytes into padding after `ilst`.
+    /// SFBAudioEngine writes empty items for unset fields, including an empty
+    /// `covr` box, and 0.12.1 wrote the MP4 album as `©ALB` (leaving any old
+    /// `©alb` behind); files saved then still carry it. AVFoundation stops
+    /// reading the item list at an empty or `free` box, so system and
+    /// third-party readers saw no tags at all. The item list is fixed in place
+    /// and the freed bytes become padding right after it, so the file keeps
+    /// its length and layout. This replaces an AVFoundation passthrough export
+    /// that rebuilt the file from what AVFoundation could read — after such a
+    /// write that was nothing, and every other edited tag was lost (the edit
+    /// then failed verification).
     private static func repairM4AItemList(at fileURL: URL, albumWasWritten: Bool) throws {
         let data = try Data(contentsOf: fileURL, options: .mappedIfSafe)
         guard let rewrites = M4AMetadataAtomRepair.rewrites(in: data, albumWasWritten: albumWasWritten), !rewrites.isEmpty else { return }
@@ -799,176 +863,5 @@ enum EmbeddedMetadataWriter {
         guard condition() else {
             throw EmbeddedMetadataWriterError.verificationFailed(field)
         }
-    }
-}
-
-/// 按字段改写歌词。直接改用户的音频文件，所以：
-/// - 定位只认规整后全文完全相同（`EmbeddedLyricsFieldEditor`），认不准就不动文件；
-/// - 文件按自身格式只改可定位的歌词，替换后核对实际读出的各版本，删除后核对旧版本是否消失。
-private enum EmbeddedLyricsFieldWriter {
-    static func apply(
-        _ operation: EmbeddedLyricsFieldEditor.Operation,
-        to url: URL,
-        fileExtension: String
-    ) async throws -> EmbeddedLyricsFieldReport {
-        let backup = url.deletingLastPathComponent()
-            .appendingPathComponent(".primuse-lyrics-backup-\(UUID().uuidString)")
-            .appendingPathExtension(fileExtension)
-        try FileManager.default.copyItem(at: url, to: backup)
-        defer { try? FileManager.default.removeItem(at: backup) }
-        var modified = false
-        do {
-            let result: EmbeddedLyricsFieldEditor.Result
-            switch fileExtension {
-            case "flac":
-                result = try rewriteFLAC(operation, at: url)
-            case "mp3":
-                result = try rewriteFields(operation, at: url, using: EmbeddedLyricsFieldEditor.editID3)
-            case "m4a":
-                result = try rewriteFields(operation, at: url, using: ISOBaseMediaLyricsParser.editingOriginals)
-            default:
-                throw EmbeddedMetadataWriterError.unsupportedFormat(fileExtension)
-            }
-            modified = true
-            let reread = await readBack(url, fileExtension: fileExtension)
-            let readTexts = reread.lyricsVariants.map(\.text) + [reread.lyricsText].compactMap { $0 }
-            switch operation {
-            case .replace(let text, _):
-                let stored = readTexts + Array(reread.languageTaggedLyrics.values)
-                guard stored.contains(where: { EmbeddedLyricsFieldEditor.sameLyrics($0, text) }) else {
-                    plog("⚠️ Edited embedded lyrics field could not be read back; restored")
-                    throw EmbeddedMetadataWriterError.lyricsNotPreferred
-                }
-                return .done(result, remainingOriginals: false)
-            case .removeOne(let text):
-                if let text, readTexts.contains(where: { EmbeddedLyricsFieldEditor.sameLyrics($0, text) }) {
-                    throw EmbeddedMetadataWriterError.verificationFailed("lyrics")
-                }
-                return .done(result, remainingOriginals: false)
-            case .removeAllOriginals:
-                return .done(result, remainingOriginals: reread.lyricsText != nil)
-            }
-        } catch {
-            if modified {
-                _ = try FileManager.default.replaceItemAt(url, withItemAt: backup)
-            }
-            throw error
-        }
-    }
-
-    /// 用 Primuse 读标签的同一套办法读回来（映射整个文件，不整份读进内存）。
-    private static func readBack(_ url: URL, fileExtension: String) async -> FileMetadataReader.Metadata {
-        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
-            return FileMetadataReader.Metadata()
-        }
-        return await FileMetadataReader.read(from: data, fileExtension: fileExtension)
-    }
-
-    // MARK: FLAC
-
-    private static func rewriteFLAC(
-        _ operation: EmbeddedLyricsFieldEditor.Operation,
-        at url: URL
-    ) throws -> EmbeddedLyricsFieldEditor.Result {
-        let input = try FileHandle(forReadingFrom: url)
-        defer { try? input.close() }
-        guard let regionLength = try flacRegionLength(input) else {
-            throw EmbeddedMetadataWriterError.lyricsFieldNotLocated
-        }
-        try input.seek(toOffset: 0)
-        guard let region = try input.read(upToCount: regionLength), region.count == regionLength else {
-            throw EmbeddedMetadataWriterError.verificationFailed("FLAC metadata")
-        }
-        guard let edit = EmbeddedLyricsFieldEditor.editFLAC(region: region, operation) else {
-            throw EmbeddedMetadataWriterError.lyricsFieldNotLocated
-        }
-        if case .removedOriginals(0) = edit.result { return edit.result }
-        guard EmbeddedLyricsFieldEditor.verifyFLAC(
-            original: region,
-            edited: edit.region,
-            operation,
-            result: edit.result
-        ) else {
-            throw EmbeddedMetadataWriterError.verificationFailed("FLAC metadata")
-        }
-        let audioLength = try input.seekToEnd() - UInt64(regionLength)
-        let audioDigest = try digest(of: input, from: UInt64(regionLength))
-
-        let temporary = url.deletingLastPathComponent()
-            .appendingPathComponent(".primuse-lyrics-edit-\(UUID().uuidString)")
-            .appendingPathExtension("flac")
-        guard FileManager.default.createFile(atPath: temporary.path, contents: nil) else {
-            throw EmbeddedMetadataWriterError.verificationFailed("FLAC")
-        }
-        do {
-            try writeEdited(region: edit.region, audioFrom: input, offset: UInt64(regionLength), to: temporary)
-            try verifyAudio(in: temporary, regionLength: edit.region.count, length: audioLength, digest: audioDigest)
-            _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
-        } catch {
-            try? FileManager.default.removeItem(at: temporary)
-            throw error
-        }
-        return edit.result
-    }
-
-    private static func flacRegionLength(_ handle: FileHandle) throws -> Int? {
-        try handle.seek(toOffset: 0)
-        guard let magic = try handle.read(upToCount: 4), magic == Data("fLaC".utf8) else { return nil }
-        var offset = 4
-        for _ in 0..<4096 {
-            try handle.seek(toOffset: UInt64(offset))
-            guard let header = try handle.read(upToCount: 4), header.count == 4 else { return nil }
-            let bytes = [UInt8](header)
-            let length = Int(bytes[1]) << 16 | Int(bytes[2]) << 8 | Int(bytes[3])
-            offset += 4 + length
-            if bytes[0] & 0x80 != 0 { return offset }
-        }
-        return nil
-    }
-
-    private static func writeEdited(region: Data, audioFrom input: FileHandle, offset: UInt64, to url: URL) throws {
-        let output = try FileHandle(forWritingTo: url)
-        defer { try? output.close() }
-        try output.write(contentsOf: region)
-        try input.seek(toOffset: offset)
-        while let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty {
-            try output.write(contentsOf: chunk)
-        }
-        try output.synchronize()
-    }
-
-    private static func verifyAudio(in url: URL, regionLength: Int, length: UInt64, digest expected: [UInt8]) throws {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        let total = try handle.seekToEnd()
-        guard total >= UInt64(regionLength),
-              total - UInt64(regionLength) == length,
-              try digest(of: handle, from: UInt64(regionLength)) == expected else {
-            throw EmbeddedMetadataWriterError.verificationFailed("audio data")
-        }
-    }
-
-    private static func digest(of handle: FileHandle, from offset: UInt64) throws -> [UInt8] {
-        try handle.seek(toOffset: offset)
-        var hasher = SHA256()
-        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
-            hasher.update(data: chunk)
-        }
-        return Array(hasher.finalize())
-    }
-
-    private static func rewriteFields(
-        _ operation: EmbeddedLyricsFieldEditor.Operation,
-        at url: URL,
-        using edit: (Data, EmbeddedLyricsFieldEditor.Operation) -> EmbeddedLyricsFieldEditor.FileEdit?
-    ) throws -> EmbeddedLyricsFieldEditor.Result {
-        let original = try Data(contentsOf: url, options: .mappedIfSafe)
-        guard let change = edit(original, operation) else {
-            throw EmbeddedMetadataWriterError.lyricsFieldNotLocated
-        }
-        if change.result != .removedOriginals(0) {
-            try change.data.write(to: url, options: .atomic)
-        }
-        return change.result
     }
 }
