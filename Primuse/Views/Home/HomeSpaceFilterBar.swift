@@ -540,7 +540,7 @@ private struct HomeFilterWrapIndicatorLayer<Indicator: View>: View, Animatable {
         self.indicator = indicator
     }
 
-    var animatableData: CGFloat {
+    nonisolated var animatableData: CGFloat {
         get { phase }
         set { phase = newValue }
     }

@@ -963,6 +963,7 @@ struct ServerNowPlayingPage: View {
     }
 }
 
+@MainActor
 enum ServerNowPlayingBridge {
     static func fetch(for source: MusicSource, sourceManager: SourceManager) async throws -> [ServerNowPlayingEntry] {
         let connector = sourceManager.connector(for: source)

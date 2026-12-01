@@ -311,7 +311,7 @@ extension ManualCatalogRefreshController {
             return services.scanService.scanStates[source.id]?.isScanning == true ? .alreadyScanning : .postponed
         }
 
-        let fingerprint = "\(source.id)|\(source.type.rawValue)|\(source.serverURL ?? "")|\(source.username ?? "")"
+        let fingerprint = MusicSourceSecurityRevision.scopedFingerprint(for: source)
         let existing = markers[source.id].flatMap { $0.fingerprint == fingerprint ? $0 : nil }
         do {
             let status = try await services.sourceManager.serverCatalogScanStatus(

@@ -204,7 +204,8 @@ struct MiniPlayerSwipeContent: View {
                 VStack(alignment: .leading, spacing: 1) {
                     MarqueeText(
                         text: isSpokenWord ? SpokenWordPlayerText.bookTitle(player) : (player.currentSong?.title ?? ""),
-                        font: titleFont.weight(.semibold)
+                        font: titleFont.weight(.semibold),
+                        isPaused: scenePhase != .active
                     )
                     .foregroundStyle(.primary)
                     .contentTransition(.opacity)
@@ -240,7 +241,7 @@ struct MiniPlayerSwipeContent: View {
                            FloatingLyricsService.shared.hasTimedLyrics {
                             MiniPlayerLyricsSubtitle(artist: artist)
                         } else if !artist.isEmpty {
-                            MarqueeText(text: artist, font: .caption2)
+                            MarqueeText(text: artist, font: .caption2, isPaused: scenePhase != .active)
                                 .foregroundStyle(.secondary)
                                 .contentTransition(.opacity)
                                 .allowsHitTesting(false)
@@ -253,7 +254,6 @@ struct MiniPlayerSwipeContent: View {
                             .padding(.top, 5)
                     }
                 }
-                .environment(\.accessibilityReduceMotion, reduceMotion || scenePhase != .active)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .pmAnimation(.trackChange, value: player.currentSong?.id)
             }

@@ -29,7 +29,7 @@ extension HomeFolderSongs {
         guard let reader = library.readableCatalogReader else { return nil }
         do {
             let limit = max(catalogSongLimit, LibraryScale.maxMaterializedRows)
-            let answer = try await reader.readCancellable { catalog, cancellation in
+            let answer = try await reader.readCancellable { catalog, cancellation -> LibraryFolderCatalogSongOrder.Ordered? in
                 if let ordered = try LibraryFolderCatalogSongOrder.ordered(
                     in: nodeID, scope: scope, index: index, order: order, spokenWordSongIDs: spokenWordSongIDs,
                     catalog: catalog, songLimit: limit, isCancelled: { cancellation.isCancelled }

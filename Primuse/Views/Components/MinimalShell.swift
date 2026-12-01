@@ -828,7 +828,7 @@ private struct MinimalSectionUnderlineBar: View, Animatable {
     var centerX: CGFloat
     var width: CGFloat
 
-    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+    nonisolated var animatableData: AnimatablePair<CGFloat, CGFloat> {
         get { AnimatablePair(centerX, width) }
         set {
             centerX = newValue.first

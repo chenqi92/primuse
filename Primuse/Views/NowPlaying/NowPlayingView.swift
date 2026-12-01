@@ -12131,9 +12131,8 @@ struct NowPlayingView: View {
     }
 
     private func playerMarquee(_ text: String, font: Font) -> some View {
-        MarqueeText(text: text, font: font)
+        MarqueeText(text: text, font: font, isPaused: !isVisualSceneActive)
             .allowsHitTesting(false)
-            .environment(\.accessibilityReduceMotion, reduceMotion || !isVisualSceneActive)
     }
 
     /// - Parameter lineLimit: 手机横屏的右栏按固定高度排版，多出来的一行会顶开
