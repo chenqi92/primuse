@@ -106,6 +106,7 @@ final class MacOutputRoutingTests: XCTestCase {
         try engine.configure(
             outputMode: .highFidelity,
             directSourceFormat: format,
+            isDSDCarrier: false,
             includeDirectProcessor: true
         )
         XCTAssertNil(engine.effectsMainMixer)
@@ -135,12 +136,12 @@ final class MacOutputRoutingTests: XCTestCase {
         XCTAssertEqual(output.floatChannelData![1][128], -0.1, accuracy: 0.0001)
 
         // Combine 64-bit EQ preamp (-6 dB) with positive ReplayGain (+3.52 dB linear 1.5).
-        try engine.configure(outputMode: .highFidelity, directSourceFormat: format, includeDirectProcessor: false)
+        try engine.configure(outputMode: .highFidelity, directSourceFormat: format, isDSDCarrier: false, includeDirectProcessor: false)
         XCTAssertNil(engine.eqNode)
         XCTAssertNil(engine.effectsMainMixer)
         XCTAssertTrue(engine.visualizerTapNode is AVAudioPlayerNode)
 
-        try engine.configure(outputMode: .highFidelity, directSourceFormat: format, includeDirectProcessor: true)
+        try engine.configure(outputMode: .highFidelity, directSourceFormat: format, isDSDCarrier: false, includeDirectProcessor: true)
         let peq = ParametricEQ(
             preamp: -6,
             filters: [PEQFilter(kind: .peak, frequency: 1_000, gain: 0, q: 1)]
@@ -168,7 +169,7 @@ final class MacOutputRoutingTests: XCTestCase {
         })
         defer { engine.stop() }
 
-        try engine.configure(outputMode: .highFidelity, directSourceFormat: format, includeDirectProcessor: true)
+        try engine.configure(outputMode: .highFidelity, directSourceFormat: format, isDSDCarrier: false, includeDirectProcessor: true)
         XCTAssertNotNil(engine.eqNode)
 
         XCTAssertTrue(try engine.prepareDSDCarrier(format))
@@ -249,6 +250,7 @@ final class MacOutputRoutingTests: XCTestCase {
         try engine.configure(
             outputMode: .highFidelity,
             directSourceFormat: tenChannelFormat,
+            isDSDCarrier: false,
             includeDirectProcessor: true
         )
         XCTAssertNil(engine.eqNode)
@@ -333,7 +335,7 @@ final class MacOutputRoutingTests: XCTestCase {
         XCTAssertEqual(pcmTarget, ReplayGainPolicy.linearGain(gainDB: -6, peak: nil), accuracy: 0.0001)
 
         let pcmFormat = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
-        try engine.configure(outputMode: .highFidelity, directSourceFormat: pcmFormat, includeDirectProcessor: true)
+        try engine.configure(outputMode: .highFidelity, directSourceFormat: pcmFormat, isDSDCarrier: false, includeDirectProcessor: true)
         player.currentSong = pcmSong
         engine.applyProgramVolume(pcmTarget)
         XCTAssertEqual(engine.primaryProgramVolume, pcmTarget, accuracy: 0.0001)
@@ -384,7 +386,7 @@ final class MacOutputRoutingTests: XCTestCase {
         defer { engine.stop() }
         XCTAssertFalse(try engine.prepareDSDCarrier(format))
         XCTAssertFalse(engine.usesDSDCarrier)
-        try engine.configure(outputMode: .highFidelity, directSourceFormat: format)
+        try engine.configure(outputMode: .highFidelity, directSourceFormat: format, isDSDCarrier: false)
         try engine.start()
         let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 256))
         pcm.frameLength = pcm.frameCapacity
@@ -443,10 +445,10 @@ final class MacOutputRoutingTests: XCTestCase {
                 restored.setVolume(0.23)
                 for mode in [AudioOutputMode.effects, .highFidelity, .effects] {
                     print("Restore graph: \(device.name), mode=\(mode)")
-                    try restored.configure(outputMode: mode)
+                    try restored.configure(outputMode: mode, isDSDCarrier: false)
                     XCTAssertEqual(restored.currentOutputDeviceID, device.id, device.name)
                     restored.markHardwareConfigurationChanged()
-                    try restored.configure(outputMode: mode)
+                    try restored.configure(outputMode: mode, isDSDCarrier: false)
                     XCTAssertEqual(restored.currentOutputDeviceID, device.id, device.name)
                     XCTAssertEqual(restored.userVolume, 0.23, accuracy: 0.0001)
                 }
@@ -463,7 +465,7 @@ final class MacOutputRoutingTests: XCTestCase {
         for mode in [AudioOutputMode.effects, .highFidelity] {
             for device in outputs + outputs.reversed() {
                 try engine.setOutputDevice(deviceID: device.id)
-                try engine.configure(outputMode: mode)
+                try engine.configure(outputMode: mode, isDSDCarrier: false)
                 try Self.startSilence(engine)
                 try await Task.sleep(for: .milliseconds(150))
                 XCTAssertEqual(engine.selectedOutputDeviceID, device.id)
@@ -492,7 +494,7 @@ final class MacOutputRoutingTests: XCTestCase {
         XCTAssertNil(engine.selectedOutputDeviceID)
         let system = try XCTUnwrap(AudioOutputDeviceManager().systemDefaultID)
         XCTAssertEqual(engine.effectiveOutputDeviceID, system)
-        try engine.configure(outputMode: .effects)
+        try engine.configure(outputMode: .effects, isDSDCarrier: false)
         XCTAssertEqual(engine.currentOutputDeviceID, system)
         XCTAssertEqual(engine.selectedOutputDeviceUID, saved)
         XCTAssertEqual(makeEngine().selectedOutputDeviceUID, saved)
@@ -514,7 +516,7 @@ final class MacOutputRoutingTests: XCTestCase {
                 engine.stopPlayback()
                 engine.markHardwareConfigurationChanged()
                 do {
-                    try engine.configure(outputMode: recovery.mode)
+                    try engine.configure(outputMode: recovery.mode, isDSDCarrier: false)
                     try Self.startSilence(engine)
                 } catch {
                     XCTFail("Configuration recovery failed: \(error)")
@@ -530,7 +532,7 @@ final class MacOutputRoutingTests: XCTestCase {
             for device in try devices() {
                 recovery.count = 0
                 try engine.setOutputDevice(deviceID: device.id)
-                try engine.configure(outputMode: mode)
+                try engine.configure(outputMode: mode, isDSDCarrier: false)
                 try Self.startSilence(engine)
                 let configuredGraph = try XCTUnwrap(engine.engineForVisualizer)
                 NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange,
@@ -562,7 +564,7 @@ final class MacOutputRoutingTests: XCTestCase {
         let engine = makeEngine()
         defer { engine.stop() }
         try engine.setOutputDevice(deviceID: outputs[0].id)
-        try engine.configure(outputMode: .highFidelity)
+        try engine.configure(outputMode: .highFidelity, isDSDCarrier: false)
         try Self.startSilence(engine)
         let previousGraph = try XCTUnwrap(engine.engineForVisualizer)
         let previousID = ObjectIdentifier(previousGraph)
@@ -578,7 +580,7 @@ final class MacOutputRoutingTests: XCTestCase {
         XCTAssertEqual(engine.currentOutputDeviceID, outputs[1].id)
         XCTAssertEqual(engine.selectedOutputDeviceID, outputs[1].id)
         await fulfillment(of: [recovery], timeout: 2)
-        try engine.configure(outputMode: .highFidelity)
+        try engine.configure(outputMode: .highFidelity, isDSDCarrier: false)
         try Self.startSilence(engine)
         XCTAssertTrue(engine.isActuallyPlaying)
         XCTAssertEqual(engine.currentOutputDeviceID, outputs[1].id)
@@ -602,7 +604,7 @@ final class MacOutputRoutingTests: XCTestCase {
         let engine = makeEngine()
         defer { engine.stop() }
         try engine.setOutputDevice(deviceID: outputs[0].id)
-        try engine.configure(outputMode: .highFidelity)
+        try engine.configure(outputMode: .highFidelity, isDSDCarrier: false)
         let savedUID = engine.selectedOutputDeviceUID
         let unit = try XCTUnwrap(engine.engineForVisualizer?.outputNode.audioUnit)
         var fallbackID = outputs[1].id
@@ -611,7 +613,7 @@ final class MacOutputRoutingTests: XCTestCase {
         XCTAssertEqual(engine.currentOutputDeviceID, fallbackID)
 
         engine.refreshOutputRouting()
-        try engine.configure(outputMode: .highFidelity)
+        try engine.configure(outputMode: .highFidelity, isDSDCarrier: false)
 
         XCTAssertEqual(engine.currentOutputDeviceID, outputs[0].id)
         XCTAssertEqual(engine.selectedOutputDeviceUID, savedUID)
@@ -645,7 +647,7 @@ final class MacOutputRoutingTests: XCTestCase {
         let restored = makeEngine()
         defer { restored.stop() }
         XCTAssertTrue(restored.followsSystemOutput)
-        try restored.configure(outputMode: .highFidelity)
+        try restored.configure(outputMode: .highFidelity, isDSDCarrier: false)
         XCTAssertEqual(restored.currentOutputDeviceID, AudioOutputDeviceManager().systemDefaultID)
     }
 
@@ -685,7 +687,7 @@ final class MacOutputRoutingTests: XCTestCase {
             }
             XCTAssertNil(manager.systemDefaultID)
         }
-        try engine.configure(outputMode: .highFidelity)
+        try engine.configure(outputMode: .highFidelity, isDSDCarrier: false)
         try Self.startSilence(engine)
         try await Task.sleep(for: .milliseconds(250))
         XCTAssertTrue(engine.isActuallyPlaying)
@@ -709,7 +711,7 @@ final class MacOutputRoutingTests: XCTestCase {
         for device in outputs + outputs.reversed() {
             try engine.setOutputDevice(deviceID: device.id)
             engine.prepareExclusiveOutput(requested: true, graphMode: .highFidelity)
-            try engine.configure(outputMode: .highFidelity)
+            try engine.configure(outputMode: .highFidelity, isDSDCarrier: false)
             try Self.startSilence(engine)
             try await Task.sleep(for: .milliseconds(150))
             XCTAssertEqual(engine.currentOutputDeviceID, device.id, device.name)
@@ -735,7 +737,7 @@ final class MacOutputRoutingTests: XCTestCase {
             XCTAssertEqual(engine.selectedOutputDeviceID, device.id)
             print("Exclusive restore: \(device.name)")
             engine.prepareExclusiveOutput(requested: true, graphMode: .highFidelity)
-            try engine.configure(outputMode: .highFidelity)
+            try engine.configure(outputMode: .highFidelity, isDSDCarrier: false)
             try Self.startSilence(engine)
             XCTAssertEqual(engine.currentOutputDeviceID, device.id)
             engine.stopPlayback()
@@ -751,7 +753,7 @@ final class MacOutputRoutingTests: XCTestCase {
         for device in outputs + outputs.reversed() {
             try engine.setOutputDevice(deviceID: device.id)
             engine.prepareExclusiveOutput(requested: true, graphMode: .highFidelity)
-            try engine.configure(outputMode: .highFidelity)
+            try engine.configure(outputMode: .highFidelity, isDSDCarrier: false)
             try Self.startSilence(engine)
             try await Task.sleep(for: .milliseconds(150))
             XCTAssertTrue(engine.isActuallyPlaying, device.name)
@@ -776,7 +778,7 @@ final class MacOutputRoutingTests: XCTestCase {
         fallback.prepareExclusiveOutput(requested: true, graphMode: .highFidelity)
         for _ in 0..<2 {
             fallback.markHardwareConfigurationChanged()
-            try fallback.configure(outputMode: .highFidelity)
+            try fallback.configure(outputMode: .highFidelity, isDSDCarrier: false)
             XCTAssertEqual(fallback.currentOutputDeviceID, fallbackDevice)
             try Self.startSilence(fallback)
             XCTAssertEqual(fallback.currentOutputDeviceID, fallbackDevice)

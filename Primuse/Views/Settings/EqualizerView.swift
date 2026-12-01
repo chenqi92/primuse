@@ -492,15 +492,24 @@ extension View {
     /// (切过去当场在原位置重建播放图,不用等下一首)。iOS 与 Mac 的「更多」共用。
     func equalizerHighFidelityNotice(
         isPresented: Binding<Bool>,
+        player: AudioPlayerService,
         playbackSettings: PlaybackSettingsStore
     ) -> some View {
-        alert("eq_high_fidelity_alert_title", isPresented: isPresented) {
+        alert(
+            player.directProcessingBypassTitle ?? String(localized: "eq_high_fidelity_alert_title"),
+            isPresented: isPresented
+        ) {
+            if player.needsHighFidelityDirectDSPOptIn {
+                Button("output_mode_high_fidelity_dsp_optin_action") {
+                    playbackSettings.confirmHighFidelityDirectDSP()
+                }
+            }
             Button("eq_use_effects_output") {
                 playbackSettings.outputMode = .effects
             }
             Button("cancel", role: .cancel) {}
         } message: {
-            Text("eq_high_fidelity_alert_message")
+            Text(verbatim: player.directProcessingBypassNotice ?? String(localized: "eq_high_fidelity_alert_message"))
         }
     }
 

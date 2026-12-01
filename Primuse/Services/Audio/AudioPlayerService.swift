@@ -1464,6 +1464,10 @@ final class AudioPlayerService {
         self.activateAudioSession = activateAudioSession
         self.audioEngine = audioEngine
         equalizerService = EqualizerService(audioEngine: audioEngine, outputMode: playbackSettings.outputMode)
+        equalizerService.setCalibrationOutputMode(
+            playbackSettings.outputMode,
+            highFidelityDirectDSPAllowed: playbackSettings.highFidelityDirectDSPOptIn
+        )
         audioEffectsService = AudioEffectsService(audioEngine: audioEngine, settingsStore: playbackSettings)
         musicHapticsEngine = MusicHapticsEngine()
         applySpatialAudioSettings()
@@ -1475,7 +1479,10 @@ final class AudioPlayerService {
         configureAirPlayBufferedPlaybackObservers()
         observeShufflePreference()
         #if os(macOS)
-        audioEngine.exclusiveOutputRequested = playbackSettings.exclusiveOutputEnabled
+        audioEngine.exclusiveOutputRequested = effectiveExclusiveOutputRequested(
+            playbackSettings.snapshot(),
+            graphMode: playbackSettings.outputMode
+        )
         #endif
         observeOutputPipelineSettings()
         observeReplayGainSettings()
@@ -3240,7 +3247,7 @@ extension AudioPlayerService {
         logPlayStage("session-activated", playID: expectedPlayID)
         #if os(macOS)
         audioEngine.prepareExclusiveOutput(
-            requested: settings.exclusiveOutputEnabled,
+            requested: effectiveExclusiveOutputRequested(settings, graphMode: graphMode),
             graphMode: graphMode
         )
         #endif
@@ -3325,6 +3332,7 @@ extension AudioPlayerService {
         try audioEngine.configure(
             outputMode: graphMode,
             directSourceFormat: directPCMFormat,
+            isDSDCarrier: false,
             preferAirPlaySampleBuffer: shouldUseAirPlaySampleBufferBackend(for: song),
             includeDirectProcessor: includeDirectProcessor
         )
@@ -3386,16 +3394,24 @@ extension AudioPlayerService {
         withObservationTracking {
             _ = playbackSettings.outputMode
             _ = playbackSettings.dsdPlaybackMode
+            _ = playbackSettings.highFidelityDirectDSPOptIn
             #if os(macOS)
             _ = playbackSettings.exclusiveOutputEnabled
+            _ = playbackSettings.exclusiveOutputInEffectsOptIn
             #endif
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 #if os(macOS)
-                self.audioEngine.exclusiveOutputRequested = self.playbackSettings.exclusiveOutputEnabled
+                let activeMode = self.outputMode(for: self.currentSong)
+                self.audioEngine.exclusiveOutputRequested = self.effectiveExclusiveOutputRequested(
+                    self.playbackSettings.snapshot(), graphMode: activeMode
+                )
                 #endif
-                self.equalizerService.setCalibrationOutputMode(self.playbackSettings.outputMode)
+                self.equalizerService.setCalibrationOutputMode(
+                    self.playbackSettings.outputMode,
+                    highFidelityDirectDSPAllowed: self.playbackSettings.highFidelityDirectDSPOptIn
+                )
                 if self.canRebuildOutputPipelineForSettingsChange {
                     self.seek(to: self.currentTime, startPlaying: self.isPlaying)
                 } else {
@@ -7328,7 +7344,7 @@ extension AudioPlayerService {
             }
             // 有声内容从记忆位置直接起播时,时钟也从那里读。
             audioEngine.timelineOrigin = song.appliedPlaybackRange?.start ?? spokenWordOpening ?? 0
-            let initialProgramVolume = await targetProgramVolume(for: song, url: url, allowFileRead: url.isFileURL, isDSDCarrier: activeDSDMode == .dop)
+            let initialProgramVolume = await targetProgramVolume(for: song, url: url, allowFileRead: url.isFileURL, isDSDCarrier: activeDSDMode == .dop, directProcessorFormatUnsupported: audioEngine.directProcessorFormatUnsupported)
             guard !Task.isCancelled, playID == id else { await gate.drain(); return }
             audioEngine.applyProgramVolume(initialProgramVolume)
             let didStartPlayback = audioEngine.play()
@@ -7947,7 +7963,7 @@ extension AudioPlayerService {
                 return
             }
             audioEngine.timelineOrigin = song.appliedPlaybackRange?.start ?? 0
-            let initialProgramVolume = await targetProgramVolume(for: song, url: url, allowFileRead: url.isFileURL, isDSDCarrier: false)
+            let initialProgramVolume = await targetProgramVolume(for: song, url: url, allowFileRead: url.isFileURL, isDSDCarrier: false, directProcessorFormatUnsupported: audioEngine.directProcessorFormatUnsupported)
             guard !Task.isCancelled, playID == id else { await gate.drain(); return }
             audioEngine.applyProgramVolume(initialProgramVolume)
             let didStartPlayback = audioEngine.play()
@@ -8882,7 +8898,7 @@ extension AudioPlayerService {
                 return
             }
             audioEngine.timelineOrigin = song.appliedPlaybackRange?.start ?? 0
-            let initialProgramVolume = await targetProgramVolume(for: song, url: url, allowFileRead: url.isFileURL, isDSDCarrier: false)
+            let initialProgramVolume = await targetProgramVolume(for: song, url: url, allowFileRead: url.isFileURL, isDSDCarrier: false, directProcessorFormatUnsupported: audioEngine.directProcessorFormatUnsupported)
             guard !Task.isCancelled, playID == id else { await gate.drain(); return }
             audioEngine.applyProgramVolume(initialProgramVolume)
             let didStartPlayback = audioEngine.play()
@@ -9204,7 +9220,7 @@ extension AudioPlayerService {
         guard let next else { return .seamless }
 
         let isHighFidelity = outputMode(for: next) == .highFidelity
-        let currentIsDSD = currentSong.map { $0.audioQuality == .dsd } ?? false
+        let currentIsDSD = audioEngine.usesDSDCarrier || (currentSong.map { $0.audioQuality == .dsd } ?? false)
         let nextIsDSD = next.audioQuality == .dsd
         let nextRate = nextSourceSampleRate ?? next.sampleRate.map(Double.init)
         let isSameAlbum = currentSong.map {

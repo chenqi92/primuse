@@ -20,7 +20,8 @@
 "cannotSave" = "Saisissez un nom et libérez de la place dans la bibliothèque de préréglages.";
 "response" = "Courbe de correction";
 "unavailablePlayback" = "La calibration n’est pas disponible pour cette sortie de lecture.";
-"effectsRequired" = "La calibration audio est contournée pendant la lecture DSD directe (DoP).";
+"effectsRequired" = "Passez au mode de sortie Effets pour utiliser la calibration.";
+"dopBypassed" = "La calibration audio est contournée pendant la lecture DSD directe (DoP).";
 "unsupportedRate" = "Ce préréglage contient des fréquences dépassant la limite du taux d’échantillonnage actuel.";
 "applied" = "%@ appliqué";
 "selected" = "%@ sélectionné";

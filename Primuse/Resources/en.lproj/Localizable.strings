@@ -2544,6 +2544,12 @@
 "output_mode_high_fidelity_rg_active_notice" = "ReplayGain is active; output is no longer bit-perfect.";
 "output_mode_high_fidelity_dsp_unsupported_format" = "Current output format cannot run 64-bit EQ or ReplayGain; playing bit-perfect direct.";
 "output_mode_dop_dsp_bypass_notice" = "Bypassed during DSD direct (DoP) playback to keep the carrier bit-perfect.";
+"output_mode_high_fidelity_short_hint" = "Direct output · 64-bit EQ & ReplayGain · Auto sample rate";
+"output_mode_high_fidelity_dsp_optin_notice" = "64-bit EQ and ReplayGain stay off in High Fidelity Direct after updating to preserve bit-perfect output. Enable them here when ready.";
+"output_mode_high_fidelity_dsp_optin_action" = "Enable 64-bit EQ & ReplayGain";
+"exclusive_output_effects_optin_notice" = "Exclusive output stayed limited to High Fidelity Direct after updating so Effects playback does not take over your output device automatically.";
+"exclusive_output_effects_optin_action" = "Allow Exclusive Output in Effects Mode";
+"now_playing_exclusive_output_active" = "Exclusive output active";
 "output_mode_effects_desc" = "Uses the full processing graph for EQ, dynamics, reverb, spatial audio, ReplayGain, playback speed, crossfade, app volume, and visualization.";
 "volume_high_fidelity_system_hint" = "High Fidelity Direct uses unity gain. Adjust volume with the system controls.";
 "volume_output_device_hint" = "Adjusts the output device volume, keeping the direct signal path bit-perfect.";
@@ -3928,7 +3934,7 @@
 // macOS settings and shared labels
 "Audio Output" = "Audio Output";
 "Output Mode" = "Output Mode";
-"Direct output · Unity gain · DSP bypass" = "Direct output · 64-bit EQ & ReplayGain · Auto sample rate";
+"Direct output · Unity gain · DSP bypass" = "Direct output · Unity gain · DSP bypass";
 "EQ · Spatial · ReplayGain · Crossfade" = "EQ · Spatial · ReplayGain · Crossfade";
 "DSD Playback" = "DSD Playback";
 "DoP requires a compatible USB DAC" = "DoP requires a compatible USB DAC";
@@ -6070,8 +6076,11 @@
 "eq_menu_off" = "Off";
 "eq_menu_adjust" = "Adjust Equalizer…";
 "eq_menu_high_fidelity_unavailable" = "Unavailable in High Fidelity Direct";
-"eq_high_fidelity_alert_title" = "Equalizer Is Off During DSD Direct (DoP)";
-"eq_high_fidelity_alert_message" = "DSD direct (DoP) sends the 1-bit stream to the DAC untouched, bypassing the equalizer. Switch to DSD-to-PCM or effects output to use the equalizer.";
+"eq_high_fidelity_alert_title" = "Equalizer Is Off in High Fidelity Direct";
+"eq_high_fidelity_alert_message" = "High Fidelity Direct sends audio to the output device untouched, bypassing the equalizer. Switch to effects output to use the equalizer.";
+"eq_dop_bypass_title" = "Equalizer Is Off During DSD Direct (DoP)";
+"eq_dop_bypass_message" = "DSD direct (DoP) sends the 1-bit stream to the DAC untouched, bypassing the equalizer. Switch to DSD-to-PCM or effects output to use the equalizer.";
+"eq_direct_unsupported_format_title" = "Equalizer Bypassed for Current Format";
 "eq_use_effects_output" = "Switch to Effects Output";
 
 // MARK: - Listening recap (听歌回顾)

@@ -213,7 +213,7 @@ struct MacEqualizerMenuPanel: View {
 
     private var bypassNotice: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("eq_high_fidelity_alert_title")
+            Text(verbatim: player.directProcessingBypassTitle ?? String(localized: "eq_high_fidelity_alert_title"))
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(PMColor.text)
                 .fixedSize(horizontal: false, vertical: true)
@@ -221,6 +221,14 @@ struct MacEqualizerMenuPanel: View {
                 .font(.caption)
                 .foregroundStyle(PMColor.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
+            if player.needsHighFidelityDirectDSPOptIn {
+                Button("output_mode_high_fidelity_dsp_optin_action") {
+                    player.playbackSettings.confirmHighFidelityDirectDSP()
+                    onPicked()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
             Button("eq_use_effects_output") {
                 player.playbackSettings.outputMode = .effects
             }

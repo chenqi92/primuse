@@ -3040,6 +3040,7 @@ private struct MacSTPlaybackView: View {
 
     /// 独占这一行的说明：开着却没拿到独占时说原因。
     private var exclusiveOutputHint: String {
+        if player?.needsExclusiveOutputInEffectsOptIn == true { return String(localized: "exclusive_output_effects_optin_notice") }
         if store.exclusiveOutputEnabled,
            let reason = AppServices.shared.playerService.audioEngine.exclusiveOutputStatus.fallbackDescription {
             return reason
@@ -3078,12 +3079,17 @@ private struct MacSTPlaybackView: View {
         MacSTSection(Lz("Audio Output")) {
             MacSTGroup {
                 MacSTRow(Lz("Output Mode"), hint: isHighFidelity
-                    ? (player?.highFidelityDirectStatusNotice ?? Lz("Direct output · Unity gain · DSP bypass"))
+                    ? (player?.highFidelityDirectStatusNotice ?? String(localized: "output_mode_high_fidelity_short_hint"))
                     : Lz("EQ · Spatial · ReplayGain · Crossfade"), hintLineLimit: 3, divider: false) {
                     MacSTPicker(selection: outputModeSelection,
                                 options: AudioOutputMode.allCases.map { ($0, $0.displayName) }, width: 180)
                 }
                 .settingsAnchor("playback.outputMode")
+                if player?.needsHighFidelityDirectDSPOptIn == true {
+                    MacSTRow(String(localized: "output_mode_high_fidelity_dsp_optin_action")) {
+                        Button(String(localized: "enable")) { store.confirmHighFidelityDirectDSP() }.buttonStyle(.borderedProminent).controlSize(.small)
+                    }
+                }
                 MacSTRow(Lz("DSD Playback"), hint: Lz("DoP requires a compatible USB DAC")) {
                     MacSTPicker(selection: $s.dsdPlaybackMode,
                                 options: DSDPlaybackMode.allCases.map { ($0, $0.displayName) }, width: 180)
@@ -3097,15 +3103,20 @@ private struct MacSTPlaybackView: View {
                 }
                 .settingsAnchor("playback.matchSampleRate")
                 .disabled(isHighFidelity)
-                MacSTRow(Lz("Exclusive Output Device"), hint: exclusiveOutputHint) {
-                    MacSTToggle(isOn: $s.exclusiveOutputEnabled)
+                MacSTRow(Lz("Exclusive Output Device"), hint: exclusiveOutputHint, hintLineLimit: 3) {
+                    MacSTToggle(isOn: Binding(get: { s.exclusiveOutputEnabled }, set: { store.exclusiveOutputEnabled = $0; store.confirmExclusiveOutputInEffects() }))
                 }
                 .settingsAnchor("playback.exclusiveOutput")
+                if player?.needsExclusiveOutputInEffectsOptIn == true {
+                    MacSTRow(String(localized: "exclusive_output_effects_optin_action")) {
+                        Button(String(localized: "enable")) { store.confirmExclusiveOutputInEffects() }.buttonStyle(.borderedProminent).controlSize(.small)
+                    }
+                }
             }
         }
         .alert("output_mode_high_fidelity_confirm_title", isPresented: $highFidelityConfirmShown) {
             Button("cancel", role: .cancel) {}
-            Button("enable") { store.outputMode = .highFidelity }
+            Button("enable") { store.outputMode = .highFidelity; store.confirmHighFidelityDirectDSP() }
         } message: {
             Text(verbatim: AudioOutputMode.highFidelityExplanation)
         }

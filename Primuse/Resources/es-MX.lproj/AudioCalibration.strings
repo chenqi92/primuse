@@ -20,7 +20,8 @@
 "cannotSave" = "Ingresa un nombre y libera espacio en la biblioteca de ajustes.";
 "response" = "Curva de compensación";
 "unavailablePlayback" = "La calibración no está disponible para esta ruta de reproducción.";
-"effectsRequired" = "La calibración de audio se omite durante la reproducción DSD directa (DoP).";
+"effectsRequired" = "Cambia al modo de salida Efectos para usar la calibración.";
+"dopBypassed" = "La calibración de audio se omite durante la reproducción DSD directa (DoP).";
 "unsupportedRate" = "Este ajuste contiene frecuencias superiores al límite de la frecuencia de muestreo actual.";
 "applied" = "Se aplicó %@";
 "selected" = "Se seleccionó %@";

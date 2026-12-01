@@ -344,7 +344,7 @@ struct MenuBarPlayerView: View {
                         .font(.system(size: 12.5))
                         .foregroundStyle(isBypassed ? PMColor.textMuted : PMColor.text)
                     if isBypassed {
-                        Text("eq_high_fidelity_alert_title")
+                        Text(verbatim: player.directProcessingBypassTitle ?? String(localized: "eq_high_fidelity_alert_title"))
                             .font(.system(size: 10.5))
                             .foregroundStyle(PMColor.textFaint)
                             .lineLimit(2)

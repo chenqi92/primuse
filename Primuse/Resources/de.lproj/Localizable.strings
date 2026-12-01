@@ -2726,6 +2726,12 @@
 "output_mode_high_fidelity_rg_active_notice" = "ReplayGain ist aktiv; die Ausgabe ist nicht mehr bitgenau.";
 "output_mode_high_fidelity_dsp_unsupported_format" = "Das aktuelle Ausgabeformat unterstützt 64-Bit-EQ und ReplayGain nicht; es wird bitgenau direkt wiedergegeben.";
 "output_mode_dop_dsp_bypass_notice" = "Während der DSD-Direktwiedergabe (DoP) umgangen, um den Datenstrom bitgenau zu halten.";
+"output_mode_high_fidelity_short_hint" = "Direktausgabe · 64-Bit-EQ & ReplayGain · Auto-Abtastrate";
+"output_mode_high_fidelity_dsp_optin_notice" = "Nach dem Update bleiben 64-Bit-EQ und ReplayGain im High-Fidelity-Direktmodus aus, um bitgenaue Ausgabe zu bewahren. Aktiviere sie hier bei Bedarf.";
+"output_mode_high_fidelity_dsp_optin_action" = "64-Bit-EQ & ReplayGain aktivieren";
+"exclusive_output_effects_optin_notice" = "Nach dem Update bleibt die exklusive Ausgabe auf High-Fidelity-Direkt beschränkt, damit der Effektmodus das Gerät nicht automatisch übernimmt.";
+"exclusive_output_effects_optin_action" = "Exklusive Ausgabe im Effektmodus erlauben";
+"now_playing_exclusive_output_active" = "Exklusive Ausgabe aktiv";
 "output_mode_effects_desc" = "Verwendet die vollständige Verarbeitungskette für EQ, Dynamik, Hall, Spatial Audio, ReplayGain, Tempo, Crossfade und Visualisierung.";
 "volume_high_fidelity_system_hint" = "Die Hi-Fi-Direktausgabe verwendet unveränderte Verstärkung. Regeln Sie die Lautstärke über das System.";
 "volume_output_device_hint" = "Regelt die Lautstärke des Ausgabegeräts; der Direktpfad bleibt bit-perfekt.";
@@ -4152,7 +4158,7 @@
 // macOS settings and shared labels
 "Audio Output" = "Audioausgabe";
 "Output Mode" = "Ausgabemodus";
-"Direct output · Unity gain · DSP bypass" = "Direktausgabe · 64-Bit-EQ & ReplayGain · Auto-Abtastrate";
+"Direct output · Unity gain · DSP bypass" = "Direktausgabe · Unity Gain · DSP umgangen";
 "EQ · Spatial · ReplayGain · Crossfade" = "Equalizer · 3D-Audio · ReplayGain · Überblenden";
 "DSD Playback" = "DSD-Wiedergabe";
 "DoP requires a compatible USB DAC" = "DoP erfordert einen kompatiblen USB-DAC";
@@ -6308,8 +6314,11 @@
 "eq_menu_off" = "Aus";
 "eq_menu_adjust" = "Equalizer anpassen …";
 "eq_menu_high_fidelity_unavailable" = "Bei Hi-Fi-Direktausgabe nicht verfügbar";
-"eq_high_fidelity_alert_title" = "Equalizer bei DSD-Direktausgabe (DoP) inaktiv";
-"eq_high_fidelity_alert_message" = "Die DSD-Direktausgabe (DoP) sendet den 1-Bit-Stream unverändert an den DAC und umgeht den Equalizer. Wechsle zu DSD-zu-PCM oder Effektausgabe, um den Equalizer zu verwenden.";
+"eq_high_fidelity_alert_title" = "Equalizer bei Hi-Fi-Direktausgabe inaktiv";
+"eq_high_fidelity_alert_message" = "Die Hi-Fi-Direktausgabe leitet den Ton unverändert an das Ausgabegerät und umgeht den Equalizer. Wechsle zur Effektausgabe, um den Equalizer zu verwenden.";
+"eq_dop_bypass_title" = "Equalizer bei DSD-Direktausgabe (DoP) inaktiv";
+"eq_dop_bypass_message" = "Die DSD-Direktausgabe (DoP) sendet den 1-Bit-Stream unverändert an den DAC und umgeht den Equalizer. Wechsle zu DSD-zu-PCM oder Effektausgabe, um den Equalizer zu verwenden.";
+"eq_direct_unsupported_format_title" = "Equalizer für aktuelles Format umgangen";
 "eq_use_effects_output" = "Zur Effektausgabe wechseln";
 
 // MARK: - Listening recap (听歌回顾)

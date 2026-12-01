@@ -1,0 +1,402 @@
+import AVFoundation
+import Foundation
+import PrimuseKit
+import XCTest
+@testable import Primuse
+
+@MainActor
+final class HighFidelityDirectProcessingTests: XCTestCase {
+    private func makeOfflineEngine(defaults: UserDefaults) -> AudioEngine {
+        AudioEngine(
+            volumeDefaults: defaults,
+            outputDefaults: defaults,
+            connectDirectOutput: { graph, source, format in
+                try graph.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4096)
+                try AudioEngine.connect(source, to: graph.outputNode, format: format, in: graph)
+            }
+        )
+    }
+
+    private func writeConstantFloatWAV(
+        to url: URL,
+        sampleRate: Double = 48_000,
+        channels: Int = 2,
+        frames: Int = 4096,
+        amplitude: Float = 0.5
+    ) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let layoutTag: AudioChannelLayoutTag = channels == 2
+            ? kAudioChannelLayoutTag_Stereo
+            : (kAudioChannelLayoutTag_Unknown | UInt32(channels))
+        let layout = AVAudioChannelLayout(layoutTag: layoutTag)!
+        let format = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: sampleRate,
+            interleaved: false,
+            channelLayout: layout
+        )
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
+        buffer.frameLength = AVAudioFrameCount(frames)
+        let channelData = try XCTUnwrap(buffer.floatChannelData)
+        for ch in 0..<channels {
+            for frame in 0..<frames {
+                channelData[ch][frame] = amplitude
+            }
+        }
+        let file = try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        try file.write(from: buffer)
+    }
+
+    private func writeDSF64Fixture(to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let blockSize = 4096
+        let blockCount = 3
+        let bytesPerChannel = blockSize * blockCount
+        let payloadSize = bytesPerChannel * 2
+        var dsf = Data("DSD ".utf8)
+        func appendLE<T: FixedWidthInteger>(_ value: T) {
+            withUnsafeBytes(of: value.littleEndian) { dsf.append(contentsOf: $0) }
+        }
+        appendLE(UInt64(28))
+        appendLE(UInt64(92 + payloadSize))
+        appendLE(UInt64(0))
+        dsf.append(contentsOf: "fmt ".utf8)
+        appendLE(UInt64(52))
+        for field: UInt32 in [1, 0, 2, 2, 2_822_400, 8] { appendLE(field) }
+        appendLE(UInt64(bytesPerChannel * 8))
+        appendLE(UInt32(blockSize))
+        appendLE(UInt32(0))
+        dsf.append(contentsOf: "data".utf8)
+        appendLE(UInt64(12 + payloadSize))
+        dsf.append(Data(repeating: 0x69, count: payloadSize))
+        try dsf.write(to: url)
+    }
+
+    func testMixerFreePlayerNodeVolumeDoesNotScaleOutputAndTransportFadeSkipsDeadDelay() throws {
+        func measureMixerFreePeak(playerVolume: Float) throws -> Float {
+            let graph = AVAudioEngine()
+            let player = AVAudioPlayerNode()
+            let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+            graph.attach(player)
+            try AudioEngine.connect(player, to: graph.outputNode, format: format, in: graph)
+            try graph.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 1024)
+            try graph.start()
+            defer { graph.stop() }
+
+            let input = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024))
+            input.frameLength = 1024
+            let ptr = try XCTUnwrap(input.floatChannelData)
+            for ch in 0..<2 {
+                for i in 0..<1024 { ptr[ch][i] = 0.5 }
+            }
+            player.volume = playerVolume
+            player.scheduleBuffer(input, at: nil, options: [])
+            XCTAssertTrue(PrimuseStartPlayerNode(player))
+
+            let output = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024))
+            XCTAssertEqual(try graph.renderOffline(1024, to: output), .success)
+            let outData = try XCTUnwrap(output.floatChannelData)
+            var peak: Float = 0
+            for i in 0..<Int(output.frameLength) { peak = max(peak, abs(outData[0][i])) }
+            return peak
+        }
+
+        // Empirical proof: AVAudioPlayerNode.volume is ignored on mixer-free direct graphs.
+        XCTAssertEqual(try measureMixerFreePeak(playerVolume: 1.0), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(try measureMixerFreePeak(playerVolume: 0.25), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(try measureMixerFreePeak(playerVolume: 0.0), 0.5, accuracy: 0.0001)
+
+        let suite = "hifi-fade-policy-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let engine = makeOfflineEngine(defaults: defaults)
+        engine.hardwareSupportsDoPCarrierOverride = { _ in true }
+        defer { engine.stop() }
+
+        let pcmFormat = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        try engine.configure(outputMode: .highFidelity, directSourceFormat: pcmFormat, isDSDCarrier: false, includeDirectProcessor: false)
+        XCTAssertFalse(engine.supportsTransportGainFade, "Plain High-Fidelity Direct must skip dead fade delay")
+
+        try engine.configure(outputMode: .highFidelity, directSourceFormat: pcmFormat, isDSDCarrier: false, includeDirectProcessor: true)
+        XCTAssertTrue(engine.supportsTransportGainFade, "Direct processor mailbox supports real pause/resume gain fades")
+
+        let dopFormat = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 176_400, channels: 2))
+        try engine.configure(outputMode: .highFidelity, directSourceFormat: dopFormat, isDSDCarrier: true, includeDirectProcessor: false)
+        XCTAssertFalse(engine.supportsTransportGainFade, "DoP carriers must never ramp gain")
+    }
+
+    func testExistingInstallRolloutPreservesBitPerfectAndHighFidelityScopedExclusiveUntilOptIn() throws {
+        // 1. Fresh install: both opt-ins default to true.
+        let freshSuite = "hifi-fresh-\(UUID().uuidString)"
+        let freshDefaults = try XCTUnwrap(UserDefaults(suiteName: freshSuite))
+        defer { freshDefaults.removePersistentDomain(forName: freshSuite) }
+        let freshSettings = PlaybackSettingsStore(
+            defaults: freshDefaults,
+            cloudSync: CloudKVSSync(store: nil, defaults: freshDefaults, observing: nil)
+        )
+        XCTAssertTrue(freshSettings.highFidelityDirectDSPOptIn)
+        XCTAssertTrue(freshSettings.exclusiveOutputInEffectsOptIn)
+
+        // 2. Existing install upgrading from main with High-Fidelity + ReplayGain + Exclusive enabled:
+        //    must stay bit-perfect and keep Exclusive scoped to High-Fidelity until explicitly opted in.
+        let legacySuite = "hifi-legacy-\(UUID().uuidString)"
+        let legacyDefaults = try XCTUnwrap(UserDefaults(suiteName: legacySuite))
+        defer { legacyDefaults.removePersistentDomain(forName: legacySuite) }
+        let legacyPayload = PlaybackSettings(
+            outputMode: .highFidelity,
+            replayGainEnabled: true,
+            exclusiveOutputEnabled: true,
+            highFidelityDirectDSPOptIn: true,
+            exclusiveOutputInEffectsOptIn: true
+        )
+        legacyPayload.save(defaults: legacyDefaults)
+        // Ensure rollout key is absent (simulating pre-update defaults).
+        legacyDefaults.removeObject(forKey: PlaybackSettings.highFidelityDecouplingRolloutKey)
+
+        let sessionURL = FileManager.default.temporaryDirectory.appendingPathComponent("hifi-rollout-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: sessionURL) }
+        let upgraded = PlaybackSettingsStore(
+            defaults: legacyDefaults,
+            cloudSync: CloudKVSSync(store: nil, defaults: legacyDefaults, observing: nil)
+        )
+        XCTAssertFalse(upgraded.highFidelityDirectDSPOptIn)
+        XCTAssertFalse(upgraded.exclusiveOutputInEffectsOptIn)
+
+        let engine = makeOfflineEngine(defaults: legacyDefaults)
+        defer { engine.stop() }
+        let player = AudioPlayerService(
+            playbackSettings: upgraded,
+            playbackSessionStore: PlaybackSessionStore(url: sessionURL),
+            audioEngine: engine,
+            activateAudioSession: { _ in }
+        )
+        player.equalizerService.isEnabled = true
+
+        XCTAssertFalse(player.shouldIncludeDirectProcessor(graphMode: .highFidelity, settings: upgraded.snapshot()))
+        XCTAssertFalse(player.shouldApplyReplayGain(upgraded.snapshot(), isDSDCarrier: false))
+        XCTAssertTrue(player.isEqualizerBypassedByOutput)
+        XCTAssertEqual(player.directProcessingBypassReason, .pendingHighFidelityOptIn)
+        XCTAssertTrue(player.needsHighFidelityDirectDSPOptIn)
+        XCTAssertFalse(player.equalizerService.calibrationAvailable)
+
+        // Exclusive remains active for High-Fidelity, but inactive for Effects until confirmed.
+        XCTAssertTrue(player.effectiveExclusiveOutputRequested(upgraded.snapshot(), graphMode: .highFidelity))
+        XCTAssertFalse(player.effectiveExclusiveOutputRequested(upgraded.snapshot(), graphMode: .effects))
+
+        // Confirm High-Fidelity 64-bit DSP opt-in.
+        upgraded.confirmHighFidelityDirectDSP()
+        XCTAssertTrue(player.shouldIncludeDirectProcessor(graphMode: .highFidelity, settings: upgraded.snapshot()))
+        XCTAssertTrue(player.shouldApplyReplayGain(upgraded.snapshot(), isDSDCarrier: false))
+        XCTAssertFalse(player.isEqualizerBypassedByOutput)
+        XCTAssertNil(player.directProcessingBypassReason)
+        XCTAssertFalse(player.needsHighFidelityDirectDSPOptIn)
+
+        // Switch to Effects while Exclusive was previously checked: still gated until confirmed.
+        upgraded.outputMode = .effects
+        XCTAssertFalse(player.effectiveExclusiveOutputRequested(upgraded.snapshot(), graphMode: .effects))
+        #if os(macOS)
+        XCTAssertTrue(player.needsExclusiveOutputInEffectsOptIn)
+        #endif
+        upgraded.confirmExclusiveOutputInEffects()
+        XCTAssertTrue(player.effectiveExclusiveOutputRequested(upgraded.snapshot(), graphMode: .effects))
+        XCTAssertFalse(player.needsExclusiveOutputInEffectsOptIn)
+    }
+
+    func testRealPipelineDoPToPCMAndPCMToDoPHandOffAndUnsupportedFormatGaplessBypass() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("hifi-handoff-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let pcmURL = tempDir.appendingPathComponent("TrackPCM.wav")
+        let dsfURL = tempDir.appendingPathComponent("TrackDSD.dsf")
+        let multiAURL = tempDir.appendingPathComponent("Multi10A.wav")
+        let multiBURL = tempDir.appendingPathComponent("Multi10B.wav")
+        try writeConstantFloatWAV(to: pcmURL, sampleRate: 48_000, channels: 2, frames: 4096, amplitude: 0.5)
+        try writeDSF64Fixture(to: dsfURL)
+        try writeConstantFloatWAV(to: multiAURL, sampleRate: 48_000, channels: 10, frames: 4096, amplitude: 0.5)
+        try writeConstantFloatWAV(to: multiBURL, sampleRate: 48_000, channels: 10, frames: 4096, amplitude: 0.5)
+
+        let sourceID = "local-hifi-\(UUID().uuidString)"
+        let source = MusicSource(id: sourceID, name: "HiFi Test", type: .local, basePath: tempDir.path)
+        let local = LocalFileSource(sourceID: sourceID, basePath: tempDir)
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in local })
+
+        var pcmSong = Song(
+            id: "pcm-\(UUID())", title: "PCM Track", duration: 1, fileFormat: .wav,
+            filePath: "/TrackPCM.wav", sourceID: sourceID, sampleRate: 48_000, bitDepth: 32
+        )
+        pcmSong.replayGainTrackGain = -6
+        var dsdSong = Song(
+            id: "dsd-\(UUID())", title: "DSD Track", duration: 1, fileFormat: .dsf,
+            filePath: "/TrackDSD.dsf", sourceID: sourceID, sampleRate: 2_822_400, bitDepth: 1
+        )
+        dsdSong.replayGainTrackGain = -6
+        var multiASong = Song(
+            id: "multiA-\(UUID())", title: "Multi10 A", duration: 1, fileFormat: .wav,
+            filePath: "/Multi10A.wav", sourceID: sourceID, sampleRate: 48_000, bitDepth: 32
+        )
+        multiASong.replayGainTrackGain = -6
+        var multiBSong = Song(
+            id: "multiB-\(UUID())", title: "Multi10 B", duration: 1, fileFormat: .wav,
+            filePath: "/Multi10B.wav", sourceID: sourceID, sampleRate: 48_000, bitDepth: 32
+        )
+        multiBSong.replayGainTrackGain = -6
+
+        let suite = "hifi-handoff-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = PlaybackSettingsStore(
+            defaults: defaults,
+            cloudSync: CloudKVSSync(store: nil, defaults: defaults, observing: nil)
+        )
+        settings.outputMode = .highFidelity
+        settings.dsdPlaybackMode = .automatic
+        settings.gaplessEnabled = true
+        settings.replayGainEnabled = true
+        settings.replayGainMode = .track
+
+        let engine = makeOfflineEngine(defaults: defaults)
+        engine.hardwareSupportsDoPCarrierOverride = { _ in true }
+        defer { engine.stop() }
+        let player = AudioPlayerService(
+            sourceManager: manager,
+            playbackSettings: settings,
+            playbackSessionStore: PlaybackSessionStore(url: tempDir.appendingPathComponent("session.json")),
+            audioEngine: engine,
+            activateAudioSession: { _ in }
+        )
+
+        // 1. DoP -> PCM hand-off through real transition planning & output pipeline configuration.
+        let dopFormat = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 176_400, channels: 2))
+        try engine.configure(outputMode: .highFidelity, directSourceFormat: dopFormat, isDSDCarrier: true)
+        player.setQueue([dsdSong, pcmSong], startAt: 0)
+        player.currentSong = dsdSong
+        XCTAssertEqual(player.continuousTransitionPlan(settings: settings.snapshot()), .restart)
+
+        let pcmPlayID = UUID()
+        player.playID = pcmPlayID
+        let pcmMode = try await player.configureOutputPipeline(
+            for: pcmSong, url: pcmURL, expectedPlayID: pcmPlayID, forceDSDToPCM: false
+        )
+        XCTAssertEqual(pcmMode, .pcm)
+        XCTAssertFalse(engine.usesDSDCarrier)
+        XCTAssertNotNil(engine.eqNode)
+        let pcmGain = await player.targetProgramVolume(
+            for: pcmSong, url: pcmURL, allowFileRead: true,
+            isDSDCarrier: pcmMode == .dop,
+            directProcessorFormatUnsupported: engine.directProcessorFormatUnsupported
+        )
+        XCTAssertEqual(pcmGain, ReplayGainPolicy.linearGain(gainDB: -6, peak: nil), accuracy: 0.0005)
+
+        // 2. PCM -> DoP hand-off through real transition planning & output pipeline configuration.
+        player.setQueue([pcmSong, dsdSong], startAt: 0)
+        player.currentSong = pcmSong
+        XCTAssertEqual(player.continuousTransitionPlan(settings: settings.snapshot()), .restart)
+
+        let dsdPlayID = UUID()
+        player.playID = dsdPlayID
+        let dsdMode = try await player.configureOutputPipeline(
+            for: dsdSong, url: dsfURL, expectedPlayID: dsdPlayID, forceDSDToPCM: false
+        )
+        XCTAssertEqual(dsdMode, .dop)
+        XCTAssertTrue(engine.usesDSDCarrier)
+        XCTAssertNil(engine.eqNode)
+        let dsdGain = await player.targetProgramVolume(
+            for: dsdSong, url: dsfURL, allowFileRead: true,
+            isDSDCarrier: dsdMode == .dop,
+            directProcessorFormatUnsupported: engine.directProcessorFormatUnsupported
+        )
+        XCTAssertEqual(dsdGain, 1.0, accuracy: 0.0001)
+
+        // 3. Unsupported >8-ch Float32 format through REAL gapless successor preparation:
+        //    engine reports directProcessorFormatUnsupported and successor samples must NOT be scaled.
+        let layout10 = try XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_Unknown | 10))
+        let format10 = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: 48_000,
+            interleaved: false,
+            channelLayout: layout10
+        )
+        try engine.configure(
+            outputMode: .highFidelity,
+            directSourceFormat: format10,
+            isDSDCarrier: false,
+            includeDirectProcessor: true
+        )
+        XCTAssertTrue(engine.directProcessorFormatUnsupported)
+        XCTAssertNil(engine.eqNode)
+        XCTAssertFalse(player.replayGainPlaybackInfo.supported)
+
+        player.setQueue([multiASong, multiBSong], startAt: 0)
+        player.currentSong = multiASong
+        let gaplessPlayID = UUID()
+        player.playID = gaplessPlayID
+        try engine.start()
+        let ticket = player.beginAutomaticAdvanceTransport(itemID: multiASong.id, reason: "test-gapless-unsupported-format")
+        let transition = GaplessTransitionState(queueGeneration: player.queueGeneration, advanceTicket: ticket)
+        player.startGaplessPreparation(playID: gaplessPlayID, transition: transition)
+        await player.gaplessPreparationTask?.value
+
+        XCTAssertNotNil(transition.prepared, "Real gapless preparation should prepare the 10-channel successor")
+        XCTAssertTrue(engine.play())
+        let graph = try XCTUnwrap(engine.engineForVisualizer)
+        let rendered = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format10, frameCapacity: 1024))
+        XCTAssertEqual(try graph.renderOffline(1024, to: rendered), .success)
+        let outData = try XCTUnwrap(rendered.floatChannelData)
+        var peak: Float = 0
+        for i in 0..<Int(rendered.frameLength) { peak = max(peak, abs(outData[0][i])) }
+        XCTAssertEqual(peak, 0.5, accuracy: 0.001,
+                       "Unsupported direct-processor format must keep gapless successor samples unscaled at unity")
+    }
+
+    func testBypassTitlesAndNoticesDifferentiateDoPAndUnsupportedFormatAndPendingOptIn() throws {
+        let suite = "hifi-titles-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = PlaybackSettingsStore(
+            defaults: defaults,
+            cloudSync: CloudKVSSync(store: nil, defaults: defaults, observing: nil)
+        )
+        settings.outputMode = .highFidelity
+        let engine = makeOfflineEngine(defaults: defaults)
+        engine.hardwareSupportsDoPCarrierOverride = { _ in true }
+        defer { engine.stop() }
+        let sessionURL = FileManager.default.temporaryDirectory.appendingPathComponent("hifi-titles-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: sessionURL) }
+        let player = AudioPlayerService(
+            playbackSettings: settings,
+            playbackSessionStore: PlaybackSessionStore(url: sessionURL),
+            audioEngine: engine,
+            activateAudioSession: { _ in }
+        )
+
+        // Pending opt-in
+        settings.highFidelityDirectDSPOptIn = false
+        let optInTitle = try XCTUnwrap(player.directProcessingBypassTitle)
+        let optInNotice = try XCTUnwrap(player.directProcessingBypassNotice)
+
+        // DoP carrier
+        settings.highFidelityDirectDSPOptIn = true
+        let dopFormat = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 176_400, channels: 2))
+        try engine.configure(outputMode: .highFidelity, directSourceFormat: dopFormat, isDSDCarrier: true)
+        let dopTitle = try XCTUnwrap(player.directProcessingBypassTitle)
+        let dopNotice = try XCTUnwrap(player.directProcessingBypassNotice)
+
+        // Unsupported >8-ch format
+        let layout10 = try XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_Unknown | 10))
+        let format10 = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: 48_000,
+            interleaved: false,
+            channelLayout: layout10
+        )
+        try engine.configure(outputMode: .highFidelity, directSourceFormat: format10, isDSDCarrier: false, includeDirectProcessor: true)
+        let unsupportedTitle = try XCTUnwrap(player.directProcessingBypassTitle)
+        let unsupportedNotice = try XCTUnwrap(player.directProcessingBypassNotice)
+
+        XCTAssertNotEqual(unsupportedTitle, dopTitle, "Unsupported-format bypass must not show DoP title")
+        XCTAssertNotEqual(unsupportedNotice, dopNotice, "Unsupported-format bypass must not show DoP notice")
+        XCTAssertNotEqual(optInTitle, dopTitle)
+        XCTAssertNotEqual(optInNotice, dopNotice)
+    }
+}

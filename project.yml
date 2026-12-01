@@ -393,6 +393,7 @@ targets:
       - path: PrimuseTests/LocalReferenceFileChangeTests.swift
       - path: PrimuseTests/ServerRatingSyncTests.swift
       - path: PrimuseTests/ReplayGainPlaybackTests.swift
+      - path: PrimuseTests/HighFidelityDirectProcessingTests.swift
       - path: PrimuseTests/AppleIntelligenceProviderTests.swift
       - path: PrimuseTests/SpokenChapterGeneratorTests.swift
       - path: PrimuseMacTests

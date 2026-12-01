@@ -236,6 +236,18 @@ extension AudioEngine {
         usesDSDCarrier || directProcessorFormatUnsupported
     }
 
+    /// Mixer-free `AVAudioPlayerNode -> outputNode` graphs ignore `playerNode.volume`
+    /// (`AVAudioMixing` gain lives on the downstream mixer). Only run transport gain
+    /// ramps when an active mixer or 64-bit direct processor can actually scale audio;
+    /// plain High-Fidelity Direct pauses/resumes immediately without a dead delay.
+    var supportsTransportGainFade: Bool {
+        guard !usesDSDCarrier, !usesAirPlaySampleBufferBackend else { return false }
+        if outputMode == .highFidelity {
+            return eqNode?.auAudioUnit is ParametricEqualizerUnit
+        }
+        return playerNode != nil
+    }
+
     static func canAttachDirectProcessor(for format: AVAudioFormat) -> Bool {
         format.commonFormat == .pcmFormatFloat32
             && !format.isInterleaved

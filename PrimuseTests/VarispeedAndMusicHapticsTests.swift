@@ -100,7 +100,7 @@ final class VarispeedAndMusicHapticsTests: XCTestCase {
     /// the feature on.
     func testEffectsGraphGainsVarispeedAndHapticsNodesOnlyAfterTheyAreTurnedOn() throws {
         let engine = AudioEngine()
-        try engine.configure(outputMode: .effects)
+        try engine.configure(outputMode: .effects, isDSDCarrier: false)
         defer { engine.stop() }
         let spectral = try XCTUnwrap(engine.timePitchProcessor?.spectralNode)
         let graph = try XCTUnwrap(engine.engine)
@@ -119,7 +119,7 @@ final class VarispeedAndMusicHapticsTests: XCTestCase {
         engine.graphIncludesHapticsTap = true
         #endif
         XCTAssertTrue(engine.effectsGraphExtrasNeedRebuild)
-        try engine.configure(outputMode: .effects)
+        try engine.configure(outputMode: .effects, isDSDCarrier: false)
         let rebuilt = try XCTUnwrap(engine.engine)
         let varispeed = try XCTUnwrap(engine.varispeedNode)
         XCTAssertFalse(engine.effectsGraphExtrasNeedRebuild)
@@ -139,7 +139,7 @@ final class VarispeedAndMusicHapticsTests: XCTestCase {
         #if os(iOS)
         engine.graphIncludesHapticsTap = false
         #endif
-        try engine.configure(outputMode: .effects)
+        try engine.configure(outputMode: .effects, isDSDCarrier: false)
         XCTAssertNil(engine.varispeedNode)
         XCTAssertNil(engine.hapticsTapNode)
     }

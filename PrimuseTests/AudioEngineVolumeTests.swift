@@ -27,7 +27,7 @@ final class AudioEngineVolumeTests: XCTestCase {
             XCTAssertFalse(engine.isSetUp)
             XCTAssertNil(engine.outputFormat)
 
-            try engine.configure(outputMode: .highFidelity, directSourceFormat: format)
+            try engine.configure(outputMode: .highFidelity, directSourceFormat: format, isDSDCarrier: false)
             try engine.start()
             XCTAssertEqual(attempts, 2)
             XCTAssertFalse(engine.usesDSDCarrier)
@@ -85,7 +85,7 @@ final class AudioEngineVolumeTests: XCTestCase {
             XCTAssertFalse(engine.usesDSDCarrier)
             XCTAssertNil(engine.outputFormat)
             let pcm = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
-            try engine.configure(outputMode: .highFidelity, directSourceFormat: pcm)
+            try engine.configure(outputMode: .highFidelity, directSourceFormat: pcm, isDSDCarrier: false)
             try engine.start()
             XCTAssertEqual(starts, 1)
             XCTAssertEqual(engine.outputFormat, pcm)
@@ -199,13 +199,13 @@ final class AudioEngineVolumeTests: XCTestCase {
         try withDefaults { defaults in
             let engine = AudioEngine(volumeDefaults: defaults)
             engine.volume = 0.3
-            try engine.configure(outputMode: .effects)
+            try engine.configure(outputMode: .effects, isDSDCarrier: false)
             engine.setVolume(0.72, persist: false)
 
             XCTAssertEqual(try XCTUnwrap(engine.effectsMainMixer).outputVolume, 0.72, accuracy: 0.0001)
             XCTAssertEqual(defaults.float(forKey: "primuse_volume"), 0.3, accuracy: 0.0001)
             engine.markHardwareConfigurationChanged()
-            try engine.configure(outputMode: .effects)
+            try engine.configure(outputMode: .effects, isDSDCarrier: false)
             XCTAssertEqual(try XCTUnwrap(engine.effectsMainMixer).outputVolume, 0.72, accuracy: 0.0001)
 
             engine.persistVolume()
@@ -233,14 +233,14 @@ final class AudioEngineVolumeTests: XCTestCase {
         try withDefaults { defaults in
             let engine = AudioEngine(volumeDefaults: defaults)
             engine.volume = 0.32
-            try engine.configure(outputMode: .effects)
+            try engine.configure(outputMode: .effects, isDSDCarrier: false)
             let originalMixer = try XCTUnwrap(engine.effectsMainMixer)
             XCTAssertEqual(originalMixer.outputVolume, 0.32, accuracy: 0.0001)
 
             engine.volume = 0.58
             XCTAssertEqual(originalMixer.outputVolume, 0.58, accuracy: 0.0001)
             engine.markHardwareConfigurationChanged()
-            try engine.configure(outputMode: .effects)
+            try engine.configure(outputMode: .effects, isDSDCarrier: false)
 
             let rebuiltMixer = try XCTUnwrap(engine.effectsMainMixer)
             XCTAssertFalse(rebuiltMixer === originalMixer)
@@ -254,7 +254,7 @@ final class AudioEngineVolumeTests: XCTestCase {
         try withDefaults { defaults in
             let engine = AudioEngine(volumeDefaults: defaults)
             engine.volume = 0.43
-            try engine.configure(outputMode: .highFidelity)
+            try engine.configure(outputMode: .highFidelity, isDSDCarrier: false)
             XCTAssertNil(engine.effectsMainMixer)
             // 直通图没有混音器,频谱 tap 改挂在主播放节点上,否则声音响应画面永远静止。
             XCTAssertTrue(engine.visualizerTapNode is AVAudioPlayerNode)
@@ -267,7 +267,7 @@ final class AudioEngineVolumeTests: XCTestCase {
                 XCTAssertEqual(engine.volume, 1)
             }
 
-            try engine.configure(outputMode: .effects)
+            try engine.configure(outputMode: .effects, isDSDCarrier: false)
             XCTAssertEqual(engine.volume, 0.43, accuracy: 0.0001)
             let mixer = try XCTUnwrap(engine.effectsMainMixer)
             XCTAssertEqual(mixer.outputVolume, 0.43, accuracy: 0.0001)
@@ -294,7 +294,7 @@ final class AudioEngineVolumeTests: XCTestCase {
             XCTAssertEqual(engine.volume, 1)
 
             // 用户音量本身没丢,换回能加增益的图就该原样回来。
-            try engine.configure(outputMode: .effects)
+            try engine.configure(outputMode: .effects, isDSDCarrier: false)
             XCTAssertFalse(engine.usesDSDCarrier)
             XCTAssertEqual(engine.volume, 0.43, accuracy: 0.0001)
         }
@@ -406,6 +406,7 @@ final class AudioEngineVolumeTests: XCTestCase {
         try engine.configure(
             outputMode: .highFidelity,
             directSourceFormat: pcmFormat,
+            isDSDCarrier: false,
             includeDirectProcessor: true
         )
         player.currentSong = pcmSong

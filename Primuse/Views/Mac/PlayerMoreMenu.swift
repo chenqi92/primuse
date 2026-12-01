@@ -1278,7 +1278,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         return submenuRow(
             id: "equalizer", symbol: "slider.vertical.3", title: "equalizer",
             value: player.equalizerService.menuSelectionTitle,
-            unavailableReason: isBypassed ? String(localized: "eq_high_fidelity_alert_title") : nil
+            unavailableReason: isBypassed ? (player.directProcessingBypassTitle ?? String(localized: "eq_high_fidelity_alert_title")) : nil
         ) {
             MacEqualizerMenuPanel(
                 player: player,

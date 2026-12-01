@@ -1094,6 +1094,12 @@
 "output_mode_high_fidelity_rg_active_notice" = "ReplayGain etkin; çıkış artık bit-perfect değil.";
 "output_mode_high_fidelity_dsp_unsupported_format" = "Geçerli çıkış biçimi 64 bit EQ veya ReplayGain desteklemiyor; bit-perfect doğrudan çalma kullanılıyor.";
 "output_mode_dop_dsp_bypass_notice" = "Akışı bit-perfect tutmak için DSD doğrudan (DoP) çalma sırasında atlanır.";
+"output_mode_high_fidelity_short_hint" = "Doğrudan çıkış · 64 bit EQ ve ReplayGain · Otomatik örnekleme";
+"output_mode_high_fidelity_dsp_optin_notice" = "Güncellemeden sonra bit-perfect çıkışı korumak için Yüksek Kalite Doğrudan modunda 64 bit EQ ve ReplayGain kapalı kalır. Hazır olduğunuzda buradan etkinleştirin.";
+"output_mode_high_fidelity_dsp_optin_action" = "64 bit EQ ve ReplayGain’i Etkinleştir";
+"exclusive_output_effects_optin_notice" = "Güncellemeden sonra Efektler modunun çıkış aygıtını otomatik devralmaması için özel çıkış Yüksek Kalite Doğrudan ile sınırlı tutuldu.";
+"exclusive_output_effects_optin_action" = "Efektler Modunda Özel Çıkışa İzin Ver";
+"now_playing_exclusive_output_active" = "Özel çıkış etkin";
 "metadata_status_state_source_unavailable" = "Kaynak Mevcut Değil";
 "ai_primuse_relay_diagnostic_credential_detail" = "Yerel cihaz kimlik bilgisi okunamadı veya kaydedilemedi. Primuse bir sonraki testte onu yeniden oluşturacak; Bu devam ederse Anahtarlık erişiminin mevcut olduğunu onaylayın.";
 "lyrics_editor_empty_live" = "Dinlerken yaz";
@@ -2299,7 +2305,7 @@
 "Previous" = "Önceki";
 "encoding_fix_title" = "Metin Kodlama";
 "Play Song" = "Şarkıyı Çal";
-"Direct output · Unity gain · DSP bypass" = "Doğrudan çıkış · 64 bit EQ ve ReplayGain · Otomatik örnekleme";
+"Direct output · Unity gain · DSP bypass" = "Doğrudan çıkış · Birlik kazancı · DSP bypass";
 "ai_primuse_relay_test_not_run" = "Yerleşik hizmet test edilmedi";
 "ST-10 · Trust self-signed certificates for this domain only" = "ST-10 · Yalnızca bu alan adı için kendinden imzalı sertifikalara güvenin";
 "lyrics_transcription_status_ready" = "Hazır";
@@ -6214,8 +6220,11 @@
 "eq_menu_off" = "Kapalı";
 "eq_menu_adjust" = "Ekolayzırı Ayarla…";
 "eq_menu_high_fidelity_unavailable" = "Yüksek doğruluklu modda kullanılamaz";
-"eq_high_fidelity_alert_title" = "DSD doğrudan (DoP) sırasında ekolayzır devre dışı";
-"eq_high_fidelity_alert_message" = "DSD doğrudan (DoP), 1 bit akışı ekolayzırdan geçirmeden DAC aygıtına gönderir. Ekolayzırı kullanmak için DSD'den PCM'ye veya efektli çıkışa geçin.";
+"eq_high_fidelity_alert_title" = "Yüksek doğruluklu modda ekolayzır devre dışı";
+"eq_high_fidelity_alert_message" = "Yüksek doğruluklu doğrudan oynatma, sesi ekolayzırdan geçirmeden olduğu gibi çıkış aygıtına gönderir. Ekolayzırı kullanmak için efektli çıkışa geçin.";
+"eq_dop_bypass_title" = "DSD doğrudan (DoP) sırasında ekolayzır devre dışı";
+"eq_dop_bypass_message" = "DSD doğrudan (DoP), 1 bit akışı ekolayzırdan geçirmeden DAC aygıtına gönderir. Ekolayzırı kullanmak için DSD'den PCM'ye veya efektli çıkışa geçin.";
+"eq_direct_unsupported_format_title" = "Mevcut format için ekolayzer atlandı";
 "eq_use_effects_output" = "Efektli çıkışa geç";
 
 // MARK: - Listening recap (听歌回顾)

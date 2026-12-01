@@ -207,11 +207,17 @@ private struct NowPlayingCarouselEqualizerCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 if isBypassed {
                     NowPlayingCarouselCardNotice(
-                        message: String(localized: "eq_high_fidelity_alert_title"),
-                        actionTitle: "eq_use_effects_output",
+                        message: player.directProcessingBypassTitle ?? String(localized: "eq_high_fidelity_alert_title"),
+                        actionTitle: player.needsHighFidelityDirectDSPOptIn
+                            ? "output_mode_high_fidelity_dsp_optin_action"
+                            : "eq_use_effects_output",
                         appearance: appearance
                     ) {
-                        playbackSettings.outputMode = .effects
+                        if player.needsHighFidelityDirectDSPOptIn {
+                            playbackSettings.confirmHighFidelityDirectDSP()
+                        } else {
+                            playbackSettings.outputMode = .effects
+                        }
                     }
                     .padding(.horizontal, 16)
                 }

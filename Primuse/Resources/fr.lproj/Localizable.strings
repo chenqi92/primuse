@@ -2726,6 +2726,12 @@
 "output_mode_high_fidelity_rg_active_notice" = "ReplayGain est actif ; la sortie n’est plus bit-perfect.";
 "output_mode_high_fidelity_dsp_unsupported_format" = "Le format de sortie actuel ne prend pas en charge l’égaliseur 64 bits ni ReplayGain ; lecture directe bit-perfect active.";
 "output_mode_dop_dsp_bypass_notice" = "Contourné pendant la lecture DSD directe (DoP) afin de préserver un flux bit-perfect.";
+"output_mode_high_fidelity_short_hint" = "Sortie directe · Égaliseur 64 bits et ReplayGain · Fréquence auto";
+"output_mode_high_fidelity_dsp_optin_notice" = "Après la mise à jour, l’égaliseur 64 bits et ReplayGain restent désactivés en Haute fidélité directe pour préserver la sortie bit-perfect. Activez-les ici si souhaité.";
+"output_mode_high_fidelity_dsp_optin_action" = "Activer l’EQ 64 bits et ReplayGain";
+"exclusive_output_effects_optin_notice" = "Après la mise à jour, la sortie exclusive reste limitée à la Haute fidélité directe afin que le mode Effets ne monopolise pas votre appareil automatiquement.";
+"exclusive_output_effects_optin_action" = "Autoriser la sortie exclusive en mode Effets";
+"now_playing_exclusive_output_active" = "Sortie exclusive active";
 "output_mode_effects_desc" = "Utilise toute la chaîne de traitement : égaliseur, dynamique, réverbération, audio spatial, ReplayGain, vitesse, fondu et visualisation.";
 "volume_high_fidelity_system_hint" = "Le mode Haute fidélité directe utilise un gain unitaire. Réglez le volume avec les commandes système.";
 "volume_output_device_hint" = "Règle le volume du périphérique de sortie ; le trajet direct reste bit-perfect.";
@@ -4152,7 +4158,7 @@
 // macOS settings and shared labels
 "Audio Output" = "Sortie audio";
 "Output Mode" = "Mode de sortie";
-"Direct output · Unity gain · DSP bypass" = "Sortie directe · Égaliseur 64 bits et ReplayGain · Fréquence auto";
+"Direct output · Unity gain · DSP bypass" = "Sortie directe · Gain unitaire · Contournement du DSP";
 "EQ · Spatial · ReplayGain · Crossfade" = "Égaliseur · Audio spatial · ReplayGain · Fondu enchaîné";
 "DSD Playback" = "Lecture DSD";
 "DoP requires a compatible USB DAC" = "DoP nécessite un DAC USB compatible";
@@ -6308,8 +6314,11 @@
 "eq_menu_off" = "Désactivé";
 "eq_menu_adjust" = "Régler l’égaliseur…";
 "eq_menu_high_fidelity_unavailable" = "Indisponible en Haute fidélité directe";
-"eq_high_fidelity_alert_title" = "L’égaliseur est inactif en DSD direct (DoP)";
-"eq_high_fidelity_alert_message" = "Le mode DSD direct (DoP) envoie le flux 1 bit tel quel au DAC, sans passer par l’égaliseur. Passez en DSD vers PCM ou à la sortie avec effets pour utiliser l’égaliseur.";
+"eq_high_fidelity_alert_title" = "L’égaliseur est inactif en Haute fidélité directe";
+"eq_high_fidelity_alert_message" = "La Haute fidélité directe envoie l’audio tel quel à l’appareil de sortie, sans passer par l’égaliseur. Passez à la sortie avec effets pour utiliser l’égaliseur.";
+"eq_dop_bypass_title" = "L’égaliseur est inactif en DSD direct (DoP)";
+"eq_dop_bypass_message" = "Le mode DSD direct (DoP) envoie le flux 1 bit tel quel au DAC, sans passer par l’égaliseur. Passez en DSD vers PCM ou à la sortie avec effets pour utiliser l’égaliseur.";
+"eq_direct_unsupported_format_title" = "Égaliseur contourné pour ce format";
 "eq_use_effects_output" = "Passer à la sortie avec effets";
 
 // MARK: - Listening recap (听歌回顾)

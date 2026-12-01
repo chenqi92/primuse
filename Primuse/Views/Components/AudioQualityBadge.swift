@@ -91,6 +91,10 @@ struct NowPlayingAudioTagRow: View {
     var activeEqualizerName: String? = nil
     /// 均衡器开启但被当前输出模式旁路（高保真直通）时用于详情卡提示。
     var bypassedEqualizerName: String? = nil
+    /// 高保真直通下启用了 64 位处理或因格式不支持回退时的实时信号链提示。
+    var highFidelitySignalNotice: String? = nil
+    /// macOS 独占模式此刻生效中（包括在音效模式下显式开启）。
+    var isExclusiveOutputActive = false
     let tint: Color
 
     @AppStorage(PlayerAppearancePreferences.audioInfoTagStyleKey)
@@ -300,6 +304,26 @@ struct NowPlayingAudioTagRow: View {
                 Text(verbatim: outputText)
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
+            }
+            if let highFidelitySignalNotice, !highFidelitySignalNotice.isEmpty {
+                Label {
+                    Text(verbatim: highFidelitySignalNotice)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "waveform")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            if isExclusiveOutputActive {
+                Label {
+                    Text("now_playing_exclusive_output_active")
+                } icon: {
+                    Image(systemName: "lock.fill")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
             if let activeEqualizerName, !activeEqualizerName.isEmpty {
                 Label {

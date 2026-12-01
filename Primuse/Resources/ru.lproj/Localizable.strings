@@ -1094,6 +1094,12 @@
 "output_mode_high_fidelity_rg_active_notice" = "Включён ReplayGain; вывод больше не является побитовым (bit-perfect).";
 "output_mode_high_fidelity_dsp_unsupported_format" = "Текущий формат вывода не поддерживает 64-битный эквалайзер и ReplayGain; используется прямой побитовый вывод.";
 "output_mode_dop_dsp_bypass_notice" = "Отключено при прямом воспроизведении DSD (DoP) для сохранения побитового потока.";
+"output_mode_high_fidelity_short_hint" = "Прямой выход · 64-битный EQ и ReplayGain · Авточастота";
+"output_mode_high_fidelity_dsp_optin_notice" = "После обновления 64-битный EQ и ReplayGain остаются выключенными в режиме высокой точности для сохранения bit-perfect вывода. Включите их здесь при желании.";
+"output_mode_high_fidelity_dsp_optin_action" = "Включить 64-битный EQ и ReplayGain";
+"exclusive_output_effects_optin_notice" = "После обновления монопольный вывод остаётся ограничен режимом высокой точности, чтобы режим эффектов не захватывал устройство автоматически.";
+"exclusive_output_effects_optin_action" = "Разрешить монопольный вывод в режиме эффектов";
+"now_playing_exclusive_output_active" = "Монопольный вывод активен";
 "metadata_status_state_source_unavailable" = "Источник недоступен";
 "ai_primuse_relay_diagnostic_credential_detail" = "Не удалось прочитать или сохранить учетные данные локального устройства. Primuse воссоздаст его в следующем тесте; подтвердите, что доступ к связке ключей доступен, если это продолжится.";
 "lyrics_editor_empty_live" = "Вводить во время прослушивания";
@@ -2299,7 +2305,7 @@
 "Previous" = "Назад";
 "encoding_fix_title" = "Кодировка текста";
 "Play Song" = "Воспроизвести песню";
-"Direct output · Unity gain · DSP bypass" = "Прямой выход · 64-битный EQ и ReplayGain · Авточастота";
+"Direct output · Unity gain · DSP bypass" = "Прямой выход · Единичный коэффициент · Обход DSP";
 "ai_primuse_relay_test_not_run" = "Встроенный сервис не тестировался";
 "ST-10 · Trust self-signed certificates for this domain only" = "ST-10 · Доверять самозаверяющим сертификатам только для этого домена.";
 "lyrics_transcription_status_ready" = "Готово";
@@ -6214,8 +6220,11 @@
 "eq_menu_off" = "Выключен";
 "eq_menu_adjust" = "Настроить эквалайзер…";
 "eq_menu_high_fidelity_unavailable" = "Недоступно в режиме высокой точности";
-"eq_high_fidelity_alert_title" = "Эквалайзер не действует при прямом выводе DSD (DoP)";
-"eq_high_fidelity_alert_message" = "Прямой вывод DSD (DoP) передаёт 1-битный поток на ЦАП без изменений, минуя эквалайзер. Чтобы пользоваться эквалайзером, переключитесь на DSD в PCM или вывод с эффектами.";
+"eq_high_fidelity_alert_title" = "Эквалайзер не действует при прямом воспроизведении";
+"eq_high_fidelity_alert_message" = "Прямое воспроизведение высокой точности передаёт звук на устройство вывода без изменений, минуя эквалайзер. Чтобы пользоваться эквалайзером, переключитесь на вывод с эффектами.";
+"eq_dop_bypass_title" = "Эквалайзер не действует при прямом выводе DSD (DoP)";
+"eq_dop_bypass_message" = "Прямой вывод DSD (DoP) передаёт 1-битный поток на ЦАП без изменений, минуя эквалайзер. Чтобы пользоваться эквалайзером, переключитесь на DSD в PCM или вывод с эффектами.";
+"eq_direct_unsupported_format_title" = "Эквалайзер обойдён для текущего формата";
 "eq_use_effects_output" = "Переключиться на вывод с эффектами";
 
 // MARK: - Listening recap (听歌回顾)

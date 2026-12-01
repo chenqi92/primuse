@@ -140,7 +140,7 @@ final class AudioCalibrationTests: XCTestCase {
             restored.chooseCalibration(.jazz, for: sony.id)
             XCTAssertNil(restored.currentDeviceBinding)
 
-            try engine.configure(outputMode: .highFidelity, includeDirectProcessor: true)
+            try engine.configure(outputMode: .highFidelity, isDSDCarrier: false, includeDirectProcessor: true)
             XCTAssertTrue(restored.calibrationAvailable)
             restored.chooseCalibration(.jazz, for: sony.id)
             XCTAssertEqual(restored.currentDeviceBinding?.presetID, EQPreset.jazz.id)

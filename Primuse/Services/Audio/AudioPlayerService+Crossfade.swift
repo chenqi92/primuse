@@ -589,7 +589,11 @@ extension AudioPlayerService {
             // 音量, 而不是先淡到 1.0、换节点后再跳一次; 出去那首同样从自己的
             // 稳态音量淡出, 而不是第一拍先跳回 1.0。
             let startupSettings = playbackSettings.snapshot()
-            let replayGainResolution: Task<ReplayGainValues, Never>? = shouldApplyReplayGain(startupSettings, isDSDCarrier: false)
+            let replayGainResolution: Task<ReplayGainValues, Never>? = shouldApplyReplayGain(
+                startupSettings,
+                isDSDCarrier: false,
+                directProcessorFormatUnsupported: false
+            )
                 ? Task { [nextSong, nextURL] in
                     await self.resolveReplayGainValues(
                         for: nextSong,
@@ -655,7 +659,7 @@ extension AudioPlayerService {
             // 让 ramp 拿到确定的目标音量; 等完要重验一次尝试是否仍然有效。
             let commitSettings = playbackSettings.snapshot()
             var incomingReplayGain = ReplayGainValues()
-            if shouldApplyReplayGain(commitSettings, isDSDCarrier: false) {
+            if shouldApplyReplayGain(commitSettings, isDSDCarrier: false, directProcessorFormatUnsupported: false) {
                 if let replayGainResolution {
                     incomingReplayGain = await replayGainResolution.value
                 } else {

@@ -2544,6 +2544,11 @@ struct PlaybackSettingsView: View {
                 Picker("dsd_playback_mode", selection: $settings.dsdPlaybackMode) {
                     ForEach(DSDPlaybackMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }.settingsAnchor("playback.dsdMode")
+                if player?.needsHighFidelityDirectDSPOptIn == true {
+                    Button("output_mode_high_fidelity_dsp_optin_action") {
+                        playbackSettings.confirmHighFidelityDirectDSP()
+                    }
+                }
             } header: {
                 SettingsInfoHeader("audio_output_section") {
                     if settings.outputMode == .highFidelity {
@@ -2891,7 +2896,10 @@ struct PlaybackSettingsView: View {
         #endif
         .alert("output_mode_high_fidelity_confirm_title", isPresented: $highFidelityConfirmShown) {
             Button("cancel", role: .cancel) {}
-            Button("enable") { playbackSettings.outputMode = .highFidelity }
+            Button("enable") {
+                playbackSettings.outputMode = .highFidelity
+                playbackSettings.confirmHighFidelityDirectDSP()
+            }
         } message: {
             Text(verbatim: AudioOutputMode.highFidelityExplanation)
         }

@@ -443,18 +443,46 @@ struct HighFidelityOutputPolicyTests {
         ))
     }
 
-    @Test("ReplayGain and 64-bit EQ run on PCM and bypass for DoP DSD or unsupported direct formats")
+    @Test("ReplayGain and 64-bit EQ run on PCM and bypass for DoP DSD, pending opt-in, or unsupported direct formats")
     func replayGainAndEqualizerBypass() {
         #expect(HighFidelityOutputPolicy.allowsReplayGain(replayGainEnabled: true, isDSDCarrier: false))
         #expect(!HighFidelityOutputPolicy.allowsReplayGain(replayGainEnabled: true, isDSDCarrier: true))
         #expect(!HighFidelityOutputPolicy.allowsReplayGain(
             replayGainEnabled: true, isDSDCarrier: false, directProcessorFormatUnsupported: true
         ))
+        #expect(!HighFidelityOutputPolicy.allowsReplayGain(
+            outputModeIsHighFidelity: true,
+            replayGainEnabled: true,
+            isDSDCarrier: false,
+            highFidelityDirectDSPAllowed: false
+        ))
+        #expect(HighFidelityOutputPolicy.allowsReplayGain(
+            outputModeIsHighFidelity: false,
+            replayGainEnabled: true,
+            isDSDCarrier: false,
+            highFidelityDirectDSPAllowed: false
+        ))
         #expect(!HighFidelityOutputPolicy.allowsReplayGain(replayGainEnabled: false, isDSDCarrier: false))
         #expect(!HighFidelityOutputPolicy.isEqualizerBypassed(isDSDCarrier: false))
         #expect(HighFidelityOutputPolicy.isEqualizerBypassed(isDSDCarrier: true))
         #expect(HighFidelityOutputPolicy.isEqualizerBypassed(
             isDSDCarrier: false, directProcessorFormatUnsupported: true
+        ))
+        #expect(HighFidelityOutputPolicy.bypassReason(
+            outputModeIsHighFidelity: true, isDSDCarrier: true, highFidelityDirectDSPAllowed: false
+        ) == .dsdCarrier)
+        #expect(HighFidelityOutputPolicy.bypassReason(
+            outputModeIsHighFidelity: true, isDSDCarrier: false, highFidelityDirectDSPAllowed: false
+        ) == .pendingHighFidelityOptIn)
+        #expect(HighFidelityOutputPolicy.bypassReason(
+            outputModeIsHighFidelity: true, isDSDCarrier: false, directProcessorFormatUnsupported: true
+        ) == .unsupportedFormat)
+        #expect(!HighFidelityOutputPolicy.requiresDirectProcessor(
+            outputModeIsHighFidelity: true,
+            isDSDCarrier: false,
+            equalizerEnabled: true,
+            replayGainEnabled: true,
+            highFidelityDirectDSPAllowed: false
         ))
     }
 }

@@ -480,6 +480,7 @@ final class AudioEngine {
     @ObservationIgnored private let startGraph: (AVAudioEngine) throws -> Void
     @ObservationIgnored private let makeHeadphoneMotionManager: () -> CMHeadphoneMotionManager?
     @ObservationIgnored private let connectDirectOutput: @MainActor (AVAudioEngine, AVAudioNode, AVAudioFormat) throws -> Void
+    @ObservationIgnored var hardwareSupportsDoPCarrierOverride: ((AVAudioFormat) -> Bool)?
 
     init(
         volumeDefaults: UserDefaults = .standard,
@@ -1060,7 +1061,7 @@ extension AudioEngine {
     func configure(
         outputMode: AudioOutputMode,
         directSourceFormat: AVAudioFormat? = nil,
-        isDSDCarrier: Bool = false,
+        isDSDCarrier: Bool,
         preferAirPlaySampleBuffer: Bool = false,
         includeDirectProcessor: Bool = false
     ) throws {
@@ -1803,6 +1804,7 @@ extension AudioEngine {
     }
 
     func hardwareSupportsDoPCarrier(_ format: AVAudioFormat) -> Bool {
+        if let override = hardwareSupportsDoPCarrierOverride { return override(format) }
         #if os(macOS)
         guard let deviceID = hardwareOutputDeviceID,
               exclusiveOutputController.supportsDoPCarrier(
@@ -2095,7 +2097,7 @@ extension AudioEngine {
     /// command. The node's program volume (including ReplayGain) is restored
     /// while paused and reused as the target of the next fade-in.
     func pauseWithFade() {
-        guard !usesDSDCarrier, isActuallyPlaying, playerNode != nil else {
+        guard supportsTransportGainFade, isActuallyPlaying, playerNode != nil else {
             pause()
             return
         }
@@ -2152,7 +2154,7 @@ extension AudioEngine {
     /// current level instead of producing a gain jump.
     @discardableResult
     func resumeWithFade() -> Bool {
-        if usesDSDCarrier || usesAirPlaySampleBufferBackend { return resume() }
+        if !supportsTransportGainFade { return resume() }
         let wasPlaying = isActuallyPlaying
         let currentVolume = primaryNodeGain
         let targetVolume = transportFadeRestoreVolume ?? currentVolume

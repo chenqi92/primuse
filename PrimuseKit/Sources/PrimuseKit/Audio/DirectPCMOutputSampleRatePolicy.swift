@@ -223,36 +223,78 @@ public enum AirPlayBufferedPlaybackPolicy {
 /// Defines which minimal 64-bit processing is permitted on the High-Fidelity
 /// Direct output path without materializing the full effects graph.
 public enum HighFidelityOutputPolicy {
+    /// Specific reason why 64-bit EQ / ReplayGain are bypassed on the active
+    /// output path so UI alerts and playback gain logic share one predicate.
+    public enum DirectProcessingBypassReason: Equatable, Sendable {
+        case dsdCarrier
+        case unsupportedFormat
+        case pendingHighFidelityOptIn
+    }
+
+    public static func bypassReason(
+        outputModeIsHighFidelity: Bool = false,
+        isDSDCarrier: Bool,
+        directProcessorFormatUnsupported: Bool = false,
+        highFidelityDirectDSPAllowed: Bool = true
+    ) -> DirectProcessingBypassReason? {
+        if isDSDCarrier { return .dsdCarrier }
+        if outputModeIsHighFidelity && !highFidelityDirectDSPAllowed {
+            return .pendingHighFidelityOptIn
+        }
+        if directProcessorFormatUnsupported { return .unsupportedFormat }
+        return nil
+    }
+
     /// Whether High-Fidelity Direct mode should splice the 64-bit
     /// `ParametricEqualizerUnit` between the primary player and output node.
-    /// DoP DSD carriers always stay strictly bit-perfect direct.
+    /// DoP DSD carriers always stay strictly bit-perfect direct, and upgrading
+    /// High-Fidelity Direct installs stay bit-perfect until opted in.
     public static func requiresDirectProcessor(
         outputModeIsHighFidelity: Bool,
         isDSDCarrier: Bool,
         equalizerEnabled: Bool,
-        replayGainEnabled: Bool
+        replayGainEnabled: Bool,
+        highFidelityDirectDSPAllowed: Bool = true
     ) -> Bool {
-        outputModeIsHighFidelity && !isDSDCarrier && (equalizerEnabled || replayGainEnabled)
+        outputModeIsHighFidelity
+            && highFidelityDirectDSPAllowed
+            && !isDSDCarrier
+            && (equalizerEnabled || replayGainEnabled)
     }
 
     /// Whether ReplayGain may scale the audio stream.
-    /// Active in both Effects and High-Fidelity PCM; bypassed for DoP DSD carriers
-    /// or when the active High-Fidelity Direct format cannot attach the 64-bit processor.
+    /// Active in both Effects and High-Fidelity PCM; bypassed for DoP DSD carriers,
+    /// pending High-Fidelity opt-in, or unsupported direct-processor formats.
     public static func allowsReplayGain(
+        outputModeIsHighFidelity: Bool = false,
         replayGainEnabled: Bool,
         isDSDCarrier: Bool,
-        directProcessorFormatUnsupported: Bool = false
+        directProcessorFormatUnsupported: Bool = false,
+        highFidelityDirectDSPAllowed: Bool = true
     ) -> Bool {
-        replayGainEnabled && !isDSDCarrier && !directProcessorFormatUnsupported
+        replayGainEnabled
+            && bypassReason(
+                outputModeIsHighFidelity: outputModeIsHighFidelity,
+                isDSDCarrier: isDSDCarrier,
+                directProcessorFormatUnsupported: directProcessorFormatUnsupported,
+                highFidelityDirectDSPAllowed: highFidelityDirectDSPAllowed
+            ) == nil
     }
 
     /// Whether 64-bit Parametric EQ is bypassed by the active output path.
-    /// Active in both Effects and High-Fidelity PCM; bypassed for DoP DSD carriers
-    /// or when the active High-Fidelity Direct format cannot attach the 64-bit processor.
+    /// Active in both Effects and High-Fidelity PCM; bypassed for DoP DSD carriers,
+    /// pending High-Fidelity opt-in, or unsupported direct-processor formats.
     public static func isEqualizerBypassed(
+        outputModeIsHighFidelity: Bool = false,
         isDSDCarrier: Bool,
-        directProcessorFormatUnsupported: Bool = false
+        directProcessorFormatUnsupported: Bool = false,
+        highFidelityDirectDSPAllowed: Bool = true
     ) -> Bool {
-        isDSDCarrier || directProcessorFormatUnsupported
+        bypassReason(
+            outputModeIsHighFidelity: outputModeIsHighFidelity,
+            isDSDCarrier: isDSDCarrier,
+            directProcessorFormatUnsupported: directProcessorFormatUnsupported,
+            highFidelityDirectDSPAllowed: highFidelityDirectDSPAllowed
+        ) != nil
     }
 }

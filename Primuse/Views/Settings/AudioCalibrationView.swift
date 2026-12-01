@@ -68,7 +68,9 @@ struct CalibrationAvailabilityView: View {
             } else if engine.directProcessorFormatUnsupported {
                 Text("output_mode_high_fidelity_dsp_unsupported_format").font(.caption).foregroundStyle(.secondary)
             } else if engine.usesDSDCarrier {
-                Text(EQText("effectsRequired")).font(.caption).foregroundStyle(.secondary)
+                Text(EQText("dopBypassed")).font(.caption).foregroundStyle(.secondary)
+            } else if player.needsHighFidelityDirectDSPOptIn {
+                Text("output_mode_high_fidelity_dsp_optin_notice").font(.caption).foregroundStyle(.secondary)
             } else if eq.unsupportedSampleRate {
                 Text(EQText("unsupportedRate")).font(.caption).foregroundStyle(.secondary)
             }
