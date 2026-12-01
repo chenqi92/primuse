@@ -30,10 +30,19 @@ extension HomeFolderSongs {
         do {
             let limit = max(catalogSongLimit, LibraryScale.maxMaterializedRows)
             let answer = try await reader.readCancellable { catalog, cancellation in
-                try LibraryFolderCatalogSongOrder.ordered(
+                if let ordered = try LibraryFolderCatalogSongOrder.ordered(
                     in: nodeID, scope: scope, index: index, order: order, spokenWordSongIDs: spokenWordSongIDs,
                     catalog: catalog, songLimit: limit, isCancelled: { cancellation.isCancelled }
-                )
+                ) {
+                    return ordered
+                }
+                if let listOrder = order.listOrder, listOrder.criterion == .genre {
+                    return try catalog.folderGenreOrdered(
+                        in: nodeID, scope: scope, index: index, ascending: listOrder.isAscending,
+                        isCancelled: { cancellation.isCancelled }
+                    )
+                }
+                return nil
             }
             guard let answer else { return nil }
             return Ordered(ids: answer.ids, rowids: answer.rowids)

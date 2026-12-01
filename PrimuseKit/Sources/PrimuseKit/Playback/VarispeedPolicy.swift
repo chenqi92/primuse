@@ -277,3 +277,184 @@ public enum VarispeedPolicy {
         return String(format: "%+.1f", st)
     }
 }
+
+public enum RemoteSeekCommandDecision: Equatable, Sendable {
+    case noActionableItem
+    case rejectAndRepublishCurrentProgress
+    case acceptSeek(TimeInterval)
+}
+
+/// Evaluates whether a system/CarPlay `changePlaybackPositionCommand` can be
+/// honored immediately. When an uncached full-download stream cannot seek yet,
+/// the command fails and the player republishes its true current position so
+/// CarPlay and Control Center do not display a phantom scrubbed timestamp (#424).
+public enum RemoteSeekCommandPolicy {
+    public static func decision(
+        hasCurrentItem: Bool,
+        canSeek: Bool,
+        isRemoteRouteManaged: Bool,
+        hasActiveStreamingDownloadPreparation: Bool,
+        isFullDownloadStreamingDecoder: Bool,
+        hasCompletedFullDownloadFile: Bool,
+        requestedPosition: TimeInterval
+    ) -> RemoteSeekCommandDecision {
+        guard hasCurrentItem else { return .noActionableItem }
+        guard canSeek, requestedPosition.isFinite else {
+            return .rejectAndRepublishCurrentProgress
+        }
+        if !isRemoteRouteManaged {
+            if hasActiveStreamingDownloadPreparation {
+                return .rejectAndRepublishCurrentProgress
+            }
+            if isFullDownloadStreamingDecoder,
+               FullDownloadSeekPolicy.decision(
+                   hasSeekableFile: hasCompletedFullDownloadFile,
+                   isInterruptionRecovery: false
+               ) != .proceed {
+                return .rejectAndRepublishCurrentProgress
+            }
+        }
+        return .acceptSeek(max(0, requestedPosition))
+    }
+}
+
+public struct NowPlayingTimelineResolution: Equatable, Sendable {
+    public let duration: TimeInterval
+    public let elapsed: TimeInterval
+    public let discardedStaleDuration: Bool
+    public let discardedStaleElapsed: Bool
+
+    public init(
+        duration: TimeInterval,
+        elapsed: TimeInterval,
+        discardedStaleDuration: Bool,
+        discardedStaleElapsed: Bool
+    ) {
+        self.duration = duration
+        self.elapsed = elapsed
+        self.discardedStaleDuration = discardedStaleDuration
+        self.discardedStaleElapsed = discardedStaleElapsed
+    }
+}
+
+/// Guards Now Playing publications across automatic and manual track switches
+/// against carrying over the outgoing track's decoder duration or end-of-track
+/// elapsed time (`REQ-193`: `elapsed=236 duration=236`).
+///
+/// On a track transition (`previousSongID -> newSongID`) that does not
+/// intentionally restore a mid-track position:
+/// - `duration` starts from the incoming `song.duration` until the incoming
+///   track's decoder/transport writes its own measured duration;
+/// - `elapsed` resets to `openingTime` (`0` for standard tracks) until the
+///   incoming track's clock resets away from the outgoing position.
+public struct NowPlayingTrackTimelineState: Equatable, Sendable {
+    public private(set) var songID: String?
+    public private(set) var staleCarryoverDuration: TimeInterval?
+    public private(set) var staleCarryoverElapsed: TimeInterval?
+
+    public init() {}
+
+    public mutating func reset() {
+        songID = nil
+        staleCarryoverDuration = nil
+        staleCarryoverElapsed = nil
+    }
+
+    public mutating func resolve(
+        songID: String,
+        songDuration: TimeInterval,
+        playerDuration: TimeInterval,
+        playbackTime: TimeInterval,
+        openingTime: TimeInterval = 0,
+        preservesInitialPosition: Bool = false
+    ) -> NowPlayingTimelineResolution {
+        let safeSongDuration = songDuration.isFinite ? max(0, songDuration) : 0
+        let safePlayerDuration = playerDuration.isFinite ? max(0, playerDuration) : 0
+        let safePlaybackTime = playbackTime.isFinite ? max(0, playbackTime) : 0
+        let safeOpeningTime = openingTime.isFinite ? max(0, openingTime) : 0
+
+        if self.songID != songID {
+            let isTrackSwitch = self.songID != nil
+            self.songID = songID
+
+            guard isTrackSwitch, !preservesInitialPosition else {
+                staleCarryoverDuration = nil
+                staleCarryoverElapsed = nil
+                let initialDuration = safePlayerDuration > 0 ? safePlayerDuration : safeSongDuration
+                let clamped = clampElapsed(safePlaybackTime, duration: initialDuration)
+                return NowPlayingTimelineResolution(
+                    duration: initialDuration,
+                    elapsed: clamped,
+                    discardedStaleDuration: false,
+                    discardedStaleElapsed: false
+                )
+            }
+
+            let hasResidualDuration = abs(safePlayerDuration - safeSongDuration) > 0.05
+            staleCarryoverDuration = hasResidualDuration ? safePlayerDuration : nil
+
+            let hasResidualElapsed = safePlaybackTime > safeOpeningTime + 0.5
+            staleCarryoverElapsed = hasResidualElapsed ? safePlaybackTime : nil
+
+            let clamped = clampElapsed(safeOpeningTime, duration: safeSongDuration)
+            return NowPlayingTimelineResolution(
+                duration: safeSongDuration,
+                elapsed: clamped,
+                discardedStaleDuration: hasResidualDuration,
+                discardedStaleElapsed: hasResidualElapsed
+            )
+        }
+
+        var discardedElapsed = false
+        let rawElapsed: TimeInterval
+        if let staleElapsed = staleCarryoverElapsed {
+            if preservesInitialPosition
+                || safePlaybackTime <= safeOpeningTime + 2.0
+                || abs(safePlaybackTime - staleElapsed) > 2.0 {
+                staleCarryoverElapsed = nil
+                rawElapsed = safePlaybackTime
+            } else {
+                discardedElapsed = true
+                rawElapsed = safeOpeningTime
+            }
+        } else {
+            rawElapsed = safePlaybackTime
+        }
+
+        var discardedDuration = false
+        let resolvedDuration: TimeInterval
+        if let staleDuration = staleCarryoverDuration {
+            if abs(safePlayerDuration - staleDuration) > 0.05 {
+                staleCarryoverDuration = nil
+                resolvedDuration = safePlayerDuration > 0 ? safePlayerDuration : safeSongDuration
+            } else {
+                discardedDuration = true
+                resolvedDuration = safeSongDuration
+            }
+        } else {
+            resolvedDuration = safePlayerDuration > 0 ? safePlayerDuration : safeSongDuration
+        }
+
+        let clamped = clampElapsed(rawElapsed, duration: resolvedDuration)
+        return NowPlayingTimelineResolution(
+            duration: resolvedDuration,
+            elapsed: clamped,
+            discardedStaleDuration: discardedDuration,
+            discardedStaleElapsed: discardedElapsed
+        )
+    }
+
+    /// Called when the player immediately overwrites its residual `duration`
+    /// storage with the incoming song's metadata duration, so a later decoder
+    /// measurement of the incoming track is accepted even if both tracks
+    /// happen to share the exact same length (once the clock has reset).
+    public mutating func notePlayerDurationSanitized() {
+        if staleCarryoverElapsed == nil {
+            staleCarryoverDuration = nil
+        }
+    }
+
+    private func clampElapsed(_ elapsed: TimeInterval, duration: TimeInterval) -> TimeInterval {
+        max(0, min(elapsed, duration > 0 ? duration : elapsed))
+    }
+}

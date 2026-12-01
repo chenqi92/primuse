@@ -52,6 +52,8 @@ final class DesktopLyricsWindowController {
     private var panel: NSPanel?
     private var hostingController: NSViewController?
     private var clickThrough = UserDefaults.standard.bool(forKey: DesktopLyricsInteraction.clickThroughKey)
+    private weak var playbackBarWindow: NSWindow?
+    private var playbackBarReturn: (frame: NSRect, wasShowing: Bool)?
 
     private lazy var island: DesktopLyricsIslandController = {
         let island = DesktopLyricsIslandController()
@@ -174,14 +176,46 @@ final class DesktopLyricsWindowController {
     func hide(notifyUser: Bool = true) {
         let wasShowing = isShowing
         MacLyricsVisibilityPreferences.setDesktopVisible(false)
+        if let saved = playbackBarReturn {
+            playbackBarReturn = nil
+            playbackBarWindow = nil
+            panel?.setFrame(saved.frame, display: false)
+            MacPlaybackBarPlacement.shared.desktopLyricsDidClose()
+        }
+        dismissFloatingPanel()
+        if notifyUser && wasShowing {
+            presentVisibilityFeedback(shown: false)
+        }
+    }
+
+    private func dismissFloatingPanel() {
+        dragAnchor = nil
         stopPointerTracking()
         DesktopLyricsInteraction.shared.contentRect = .null
         panel?.orderOut(nil)
         panel?.contentView = nil
         hostingController = nil
-        if notifyUser && wasShowing {
-            presentVisibilityFeedback(shown: false)
+    }
+
+    func detachPlaybackBar(from window: NSWindow, at point: NSPoint?) {
+        let wasShowing = isShowing
+        playbackBarWindow = window
+        showFloatingPanel { panel in
+            playbackBarReturn = (panel.frame, wasShowing)
+            if let point, let screen = NSScreen.screens.first(where: { $0.visibleFrame.contains(point) }) {
+                let frame = MacPlaybackBarDrop.screenFrame(size: panel.frame.size, at: point, in: screen.visibleFrame)
+                panel.setFrame(frame, display: false)
+            }
         }
+    }
+
+    func reattachPlaybackBar() {
+        guard let saved = playbackBarReturn else { return }
+        playbackBarReturn = nil
+        playbackBarWindow = nil
+        if !saved.wasShowing { dismissFloatingPanel() }
+        panel?.setFrame(saved.frame, display: saved.wasShowing)
+        if let panel { moveOnScreenIfNeeded(panel) }
     }
 
     private func presentVisibilityFeedback(shown: Bool) {
@@ -240,7 +274,7 @@ final class DesktopLyricsWindowController {
         }
     }
 
-    private func showFloatingPanel() {
+    private func showFloatingPanel(prepare: (NSPanel) -> Void = { _ in }) {
         let panel: NSPanel
         if let existing = self.panel {
             panel = existing
@@ -251,6 +285,7 @@ final class DesktopLyricsWindowController {
         if panel.contentView == nil {
             panel.contentView = makeContentView(for: panel)
         }
+        prepare(panel)
         panel.alphaValue = 1
         panel.ignoresMouseEvents = clickThrough
         panel.orderFrontRegardless()
@@ -451,9 +486,24 @@ final class DesktopLyricsWindowController {
     private func endWindowDrag() {
         guard dragAnchor != nil else { return }
         dragAnchor = nil
+        if playbackBarReturn != nil {
+            if let panel, isOverPlaybackBarDock(below: panel) {
+                MacPlaybackBarPlacement.shared.set(.docked)
+            }
+            return
+        }
         // setFrameOrigin 是代码改的 frame,不会触发 autosave 的自动落盘,
         // 松手时显式存一次,下次打开才回到用户拖好的位置。
         panel?.saveFrame(usingName: Self.frameAutosaveName)
+    }
+
+    private func isOverPlaybackBarDock(below panel: NSPanel) -> Bool {
+        let pointer = NSEvent.mouseLocation
+        let target = NSWindow.windowNumber(at: pointer, belowWindowWithWindowNumber: panel.windowNumber)
+        return [playbackBarWindow, NSApp.mainWindow].compactMap { $0 }.contains { window in
+            window.windowNumber == target && window.isVisible && window.isOnActiveSpace && !window.isMiniaturized
+                && MacPlaybackBarDrop.canReattach(at: pointer, in: MacPlaybackBarDrop.contentFrame(of: window))
+        }
     }
 
     /// 存下来的 frame 可能整块落在屏幕外 (拔掉外接屏、换分辨率、显示器重新排列),
@@ -547,6 +597,252 @@ final class DesktopLyricsWindowController {
         host.view.autoresizingMask = [.width, .height]
         hostingController = host
         return host.view
+    }
+}
+
+enum MacPlaybackBarMode: Int {
+    case docked, floating, desktopLyrics, hidden
+
+    var isInWindow: Bool { self == .docked || self == .floating }
+    var windowInset: CGFloat { self == .floating ? 10 : 0 }
+
+    var menuTitle: String {
+        switch self {
+        case .docked: String(localized: "playback_bar_dock")
+        case .floating: String(localized: "playback_bar_float")
+        case .desktopLyrics: String(localized: "desktop_lyrics_title")
+        case .hidden: String(localized: "playback_bar_hide")
+        }
+    }
+}
+
+enum MacPlaybackBarDrop {
+    struct Preview: Equatable {
+        let mode: MacPlaybackBarMode
+        let bottomInset: CGFloat
+    }
+
+    static func preview(
+        at point: CGPoint,
+        from start: CGPoint,
+        mode: MacPlaybackBarMode,
+        window: CGRect,
+        screens: [CGRect]
+    ) -> Preview {
+        let depth = mode.windowInset + point.y - start.y
+        let dragInset = min(max(depth, 0), max(window.height - PMSize.bottomBar - 12, 0))
+        if !window.insetBy(dx: -18, dy: -18).contains(point),
+           screens.contains(where: { $0.contains(point) }) {
+            return Preview(mode: .desktopLyrics, bottomInset: dragInset)
+        }
+        let snapDepth: CGFloat = mode == .floating ? 6 : 18
+        if depth <= snapDepth { return Preview(mode: .docked, bottomInset: 0) }
+        return Preview(mode: .floating, bottomInset: dragInset)
+    }
+
+    static func canReattach(at point: CGPoint, in window: CGRect) -> Bool {
+        window.contains(point) && point.y <= window.minY + PMSize.bottomBar
+    }
+
+    static func screenFrame(size: CGSize, at point: CGPoint, in screen: CGRect) -> CGRect {
+        let width = min(size.width, screen.width)
+        let height = min(size.height, screen.height)
+        return CGRect(
+            x: min(max(point.x - width / 2, screen.minX), screen.maxX - width),
+            y: min(max(point.y - height / 2, screen.minY), screen.maxY - height),
+            width: width,
+            height: height
+        )
+    }
+
+    @MainActor static func contentFrame(of window: NSWindow) -> CGRect {
+        guard let content = window.contentView else { return window.frame }
+        return window.convertToScreen(content.convert(content.bounds, to: nil))
+    }
+}
+
+@MainActor
+@Observable
+final class MacPlaybackBarPlacement {
+    private(set) var mode = MacPlaybackBarMode.docked
+    @ObservationIgnored private weak var desktopLyrics: DesktopLyricsWindowController?
+}
+
+extension MacPlaybackBarPlacement {
+    static let shared = MacPlaybackBarPlacement()
+
+    func set(_ newMode: MacPlaybackBarMode, from window: NSWindow? = nil, at point: NSPoint? = nil) {
+        guard newMode != mode else { return }
+        if newMode == .desktopLyrics {
+            guard let window, let controller = PrimuseAppDelegate.shared?.desktopLyrics else { return }
+            desktopLyrics = controller
+            controller.detachPlaybackBar(from: window, at: point)
+        } else if mode == .desktopLyrics {
+            desktopLyrics?.reattachPlaybackBar()
+            desktopLyrics = nil
+        }
+        pmWithAnimation(.panel) { mode = newMode }
+    }
+
+    func desktopLyricsDidClose() {
+        guard mode == .desktopLyrics else { return }
+        desktopLyrics = nil
+        pmWithAnimation(.panel) { mode = .docked }
+    }
+}
+
+final class MacPlaybackBarDragHandleView: NSView {
+    var onPreview: (MacPlaybackBarDrop.Preview?) -> Void = { _ in }
+    private var start: (point: CGPoint, mode: MacPlaybackBarMode)?
+    private var didDrag = false
+    private var previewPanel: NSPanel?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        let title = String(localized: "playback_bar_position")
+        toolTip = title
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(title)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(appDidResignActive(_:)),
+            name: NSApplication.didResignActiveNotification, object: nil
+        )
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let grip = NSRect(x: bounds.midX - 14, y: bounds.midY - 1.5, width: 28, height: 3)
+        NSColor.tertiaryLabelColor.setFill()
+        NSBezierPath(roundedRect: grip, xRadius: 1.5, yRadius: 1.5).fill()
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .openHand)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let window else { return }
+        window.makeFirstResponder(self)
+        start = (window.convertPoint(toScreen: event.locationInWindow), MacPlaybackBarPlacement.shared.mode)
+        didDrag = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let window, let start else { return }
+        let point = window.convertPoint(toScreen: event.locationInWindow)
+        guard didDrag || hypot(point.x - start.point.x, point.y - start.point.y) >= 5 else { return }
+        didDrag = true
+        let preview = drop(at: point, from: start, in: window)
+        onPreview(preview)
+        updatePreviewPanel(at: preview.mode == .desktopLyrics ? point : nil)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let window, let start else { return }
+        let dragged = didDrag
+        let point = window.convertPoint(toScreen: event.locationInWindow)
+        cancelDrag()
+        if dragged {
+            MacPlaybackBarPlacement.shared.set(drop(at: point, from: start, in: window).mode, from: window, at: point)
+        } else if bounds.contains(convert(event.locationInWindow, from: nil)) {
+            showMenu()
+        }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 53 where start != nil: cancelDrag()
+        case 36, 49: showMenu()
+        default: super.keyDown(with: event)
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            start = nil
+            previewPanel?.orderOut(nil)
+            previewPanel = nil
+        }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        showMenu()
+        return true
+    }
+
+    @objc private func appDidResignActive(_ notification: Notification) {
+        cancelDrag()
+    }
+
+    private func cancelDrag() {
+        guard start != nil else { return }
+        start = nil
+        didDrag = false
+        previewPanel?.orderOut(nil)
+        previewPanel = nil
+        onPreview(nil)
+    }
+
+    private func drop(at point: CGPoint, from start: (point: CGPoint, mode: MacPlaybackBarMode), in window: NSWindow)
+        -> MacPlaybackBarDrop.Preview {
+        MacPlaybackBarDrop.preview(
+            at: point, from: start.point, mode: start.mode,
+            window: MacPlaybackBarDrop.contentFrame(of: window), screens: NSScreen.screens.map(\.visibleFrame)
+        )
+    }
+
+    private func showMenu() {
+        let menu = NSMenu()
+        let current = MacPlaybackBarPlacement.shared.mode
+        for mode in [MacPlaybackBarMode.docked, .floating, .desktopLyrics, .hidden] {
+            let item = NSMenuItem(title: mode.menuTitle, action: #selector(selectMode(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = mode.rawValue
+            item.state = current == mode ? .on : .off
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.maxY), in: self)
+    }
+
+    @objc private func selectMode(_ item: NSMenuItem) {
+        guard let mode = MacPlaybackBarMode(rawValue: item.tag) else { return }
+        MacPlaybackBarPlacement.shared.set(mode, from: window)
+    }
+
+    private func updatePreviewPanel(at point: CGPoint?) {
+        guard let point, let screen = NSScreen.screens.first(where: { $0.visibleFrame.contains(point) }) else {
+            previewPanel?.orderOut(nil)
+            return
+        }
+        let frame = MacPlaybackBarDrop.screenFrame(size: CGSize(width: 190, height: 44), at: point, in: screen.visibleFrame)
+        if let previewPanel {
+            previewPanel.setFrame(frame, display: true)
+            if !previewPanel.isVisible { previewPanel.orderFrontRegardless() }
+            return
+        }
+        let panel = NSPanel(
+            contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
+        )
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.ignoresMouseEvents = true
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        panel.contentView = NSHostingView(rootView:
+            Label("desktop_lyrics_title", systemImage: "captions.bubble.fill")
+                .font(.callout.weight(.semibold))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(.regularMaterial, in: Capsule())
+        )
+        previewPanel = panel
+        panel.orderFrontRegardless()
     }
 }
 #endif

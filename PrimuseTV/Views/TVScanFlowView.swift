@@ -568,20 +568,19 @@ struct TVScanFlowView: View {
                 plog("📂 TV scan picker listed depth=\(parentPaths.count) entries=\(loaded.count) dirs=\(loaded.filter(\.isDir).count)")
             } catch {
                 guard path == p else { return }
+                let nsError = error as NSError
+                let chain = SMBURLPolicy.errorSummary(error)
                 if TVSourceErrorText.isSilent(error) {
                     // 被新的一次加载或离开页面取消时什么也不做;请求自己被中止
                     // (比如证书确认没通过)则不能一直转圈,给出错误和重试。
                     guard !Task.isCancelled else { return }
-                    plog("📂 TV scan picker list aborted depth=\(parentPaths.count)")
+                    plog("📂 TV scan picker list aborted type=\(source.type.rawValue) depth=\(parentPaths.count) domain=\(nsError.domain) code=\(nsError.code) chain=\(chain)")
                     entries = []
                     browseError = PMString("ext.tv.scan.connectFailed")
                     loading = false
                     return
                 }
-                let nsError = error as NSError
-                let underlying = (nsError.userInfo[NSUnderlyingErrorKey] as? NSError)
-                    .map { " underlying=\($0.domain)/\($0.code)" } ?? ""
-                plog("📂 TV scan picker list failed depth=\(parentPaths.count) error=\(type(of: error)) domain=\(nsError.domain) code=\(nsError.code)\(underlying)")
+                plog("📂 TV scan picker list failed type=\(source.type.rawValue) depth=\(parentPaths.count) error=\(type(of: error)) domain=\(nsError.domain) code=\(nsError.code) chain=\(chain)")
                 entries = []
                 // 服务端要验证码时直接把用户送进输入页 —— 先报一条错、再让他退出去
                 // 长按菜单里找「两步验证登录」,是上一版最让人困惑的地方。

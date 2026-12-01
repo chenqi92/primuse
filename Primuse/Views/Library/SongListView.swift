@@ -1579,7 +1579,7 @@ struct SongListView: View {
                     carryReusableFolderIndex(from: previousToken, to: token)
                 }
                 let technicalOrderNeedsRefresh: Bool = switch sortOrder.criterion {
-                case .fileName, .dateAdded, .sourceDate, .duration, .serverPlayCount, .year,
+                case .fileName, .genre, .dateAdded, .sourceDate, .duration, .serverPlayCount, .year,
                         .bitRate, .bitDepth:
                     true
                 case .title, .artist, .album, .format, .playCount, .source, .downloaded:
@@ -2160,13 +2160,9 @@ struct SongListView: View {
             }
         } else {
             #if os(iOS)
-            // 工具栏、页内查找和极简页头挂在转圈与列表共同的这一层：推入的第一帧（列表还在排序，或刚从
-            // 缓存摆上）就带着它们，换成列表时也不动。挂在列表上时第一帧还是转圈，导航栏要等推入动画走完
-            // 才补上按钮和查找框。页头要挂在查找框外面，才排在它上面。
+            // 工具栏、页内查找和极简页头挂在转圈与列表共同层，页头挂在查找框外面排在上方。
             preparedContent
-                .toolbar {
-                    iosToolbar
-                }
+                .toolbar { iosToolbar }
                 .libraryPageFind(text: $searchText, prompt: "filter_songs_placeholder")
                 .minimalPageHeader { minimalHeader }
             #else
@@ -2207,6 +2203,7 @@ struct SongListView: View {
                 #endif
             #else
             iosSongList
+                .serverCatalogPullToRefresh(isEnabled: !selection.isActive)
                 .pmAppearFade(.contentAppear)
                 #if DEBUG
                 .onAppear { LibrarySectionSwitchTrace.mark("songs content") }
@@ -5934,14 +5931,11 @@ private struct LibraryFolderNodeView: View {
                 .padding(.bottom, 112)
                 #endif
             }
+            .serverCatalogPullToRefresh(isEnabled: !selection.isActive)
             .pmExtendsUnderVerticalBar()
             .background(LibraryFolderNodePresentation.background.ignoresSafeArea())
         } else {
-            ContentUnavailableView(
-                "no_songs",
-                systemImage: "folder.badge.questionmark",
-                description: Text("no_songs_desc")
-            )
+            ContentUnavailableView("no_songs", systemImage: "folder.badge.questionmark", description: Text("no_songs_desc"))
         }
     }
 

@@ -142,6 +142,7 @@ struct MiniPlayerSwipeContent: View {
     @Environment(MusicLibrary.self) private var library
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.scenePhase) private var scenePhase
     @State private var feedbackOffset: CGFloat = 0
     @State private var directionHint: MiniPlayerSwipeAction?
     @State private var contentWidth: CGFloat = 0
@@ -201,12 +202,13 @@ struct MiniPlayerSwipeContent: View {
                 }
 
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(isSpokenWord ? SpokenWordPlayerText.bookTitle(player) : (player.currentSong?.title ?? ""))
-                        .font(titleFont)
-                        .fontWeight(.semibold)
-                        .lineLimit(1)
-                        .foregroundStyle(.primary)
-                        .contentTransition(.opacity)
+                    MarqueeText(
+                        text: isSpokenWord ? SpokenWordPlayerText.bookTitle(player) : (player.currentSong?.title ?? ""),
+                        font: titleFont.weight(.semibold)
+                    )
+                    .foregroundStyle(.primary)
+                    .contentTransition(.opacity)
+                    .allowsHitTesting(false)
 
                     if showsSubtitle || miniPlayerLyrics, let error = player.lastPlaybackError {
                         // A song picked from a list can fail with the player
@@ -232,7 +234,18 @@ struct MiniPlayerSwipeContent: View {
                     } else if showsProgress, player.isLiveRadio {
                         MiniPlayerLiveRadioSubtitle()
                     } else if showsSubtitle || miniPlayerLyrics, let song = player.currentSong {
-                        MiniPlayerLyricsSubtitle(artist: library.artistDisplayName(for: song) ?? "")
+                        let artist = library.artistDisplayName(for: song) ?? ""
+                        if miniPlayerLyrics,
+                           FloatingLyricsService.shared.songID == song.id,
+                           FloatingLyricsService.shared.hasTimedLyrics {
+                            MiniPlayerLyricsSubtitle(artist: artist)
+                        } else if !artist.isEmpty {
+                            MarqueeText(text: artist, font: .caption2)
+                                .foregroundStyle(.secondary)
+                                .contentTransition(.opacity)
+                                .allowsHitTesting(false)
+                                .accessibilityIdentifier("miniPlayerLyricLine")
+                        }
                     }
 
                     if showsProgress, !player.isLiveRadio {
@@ -240,6 +253,7 @@ struct MiniPlayerSwipeContent: View {
                             .padding(.top, 5)
                     }
                 }
+                .environment(\.accessibilityReduceMotion, reduceMotion || scenePhase != .active)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .pmAnimation(.trackChange, value: player.currentSong?.id)
             }

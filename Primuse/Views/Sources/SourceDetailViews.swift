@@ -8,22 +8,16 @@ import AppKit
 
 // MARK: - 来源页交给详情页的几件事
 
-/// 音乐源卡片点进去的那一页,要借来源页的几件事:扫描、连接与选目录、编辑连接。
-/// 这几张表单由来源页搭好、详情页自己弹 —— 压在导航栈下面的来源页弹不出表单。
 struct SourceDetailActions {
     var scan: (MusicSource, SourceSyncMode) -> Void
-    /// 连接与选目录页。`onEditAddress` 由详情页给:关掉这一页,再打开编辑表单。
     var connectionSheet: (MusicSource, _ onEditAddress: @escaping () -> Void) -> AnyView
-    /// 连接页关掉以后(目录可能改了),由来源页决定要不要重扫。
     var connectionSheetDidClose: () -> Void
     var editSheet: (MusicSource) -> AnyView
 }
 
-/// 卡片点进去:有文件的源进文件页,音乐服务器进概览,Apple Music 进资料库页。
 struct SourceDetailPage: View {
     let source: MusicSource
     let actions: SourceDetailActions
-    /// 卡片上的「选择目录」「管理目录」:文件页一进来就在勾选扫描目录。
     var startsScopeEditing = false
 
     @Environment(SourcesStore.self) private var sourcesStore
@@ -31,9 +25,6 @@ struct SourceDetailPage: View {
     var body: some View {
         let current = sourcesStore.source(id: source.id) ?? source
         if SourceFileBrowserPolicy.browsesFiles(current.type) {
-            // 文件页按这个源的整份歌建路径索引(哪些文件已入库、各目录几首),改名、删目录也按整份歌判断:还读整库数组。
-            // 歌曲模型不在内存里时文件页从曲库目录答,目录答不了时它自己盖着加载、占用;推进去的各级目录页、元数据状态页
-            // 同样(U12;U10 是整页占用。iPhone 设置里的来源页与 Mac 的弹框是同一个页面)。
             SourceFilesRootPage(source: current, actions: actions, startsScopeEditing: startsScopeEditing)
         } else if current.type == .appleMusic {
             AppleMusicSourcePage(source: current)
@@ -45,12 +36,10 @@ struct SourceDetailPage: View {
 
 // MARK: - 详情页共用的弹出页
 
-/// 诊断、编辑连接、连接与选目录:几个详情页都要。
 struct SourceDetailSheets: ViewModifier {
     let source: MusicSource
     let actions: SourceDetailActions
     @Binding var presented: SourceDetailSheet?
-    /// 连接页或编辑表单关上以后(可能重新登录、改了地址),给详情页重新读一次的机会。
     var onConnectionChanged: (() -> Void)?
 
     @State private var connectionWasOpen = false
@@ -58,62 +47,39 @@ struct SourceDetailSheets: ViewModifier {
     @State private var editAfterConnection = false
 
     func body(content: Content) -> some View {
-        content
-            .sheet(item: $presented, onDismiss: didDismiss) { sheet in
-                switch sheet {
-                case .diagnostics:
-                    SourceDiagnosticsView(source: source)
-                case .edit:
-                    actions.editSheet(source)
-                        .onAppear { editWasOpen = true }
-                case .connection:
-                    actions.connectionSheet(source) {
-                        editAfterConnection = true
-                        presented = nil
-                    }
+        content.sheet(item: $presented, onDismiss: didDismiss) { sheet in
+            switch sheet {
+            case .diagnostics: SourceDiagnosticsView(source: source)
+            case .edit: actions.editSheet(source).onAppear { editWasOpen = true }
+            case .connection:
+                actions.connectionSheet(source) { editAfterConnection = true; presented = nil }
                     .onAppear { connectionWasOpen = true }
-                }
             }
+        }
     }
 
     private func didDismiss() {
-        if editWasOpen {
-            editWasOpen = false
-            onConnectionChanged?()
-        }
+        if editWasOpen { editWasOpen = false; onConnectionChanged?() }
         guard connectionWasOpen else { return }
         connectionWasOpen = false
         actions.connectionSheetDidClose()
-        // 连接页里点了「修改地址」:等它关完再开编辑表单,同一处不能一边关一边开。
-        if editAfterConnection {
-            editAfterConnection = false
-            presented = .edit
-            return
-        }
+        if editAfterConnection { editAfterConnection = false; presented = .edit; return }
         onConnectionChanged?()
     }
 }
 
 enum SourceDetailSheet: String, Identifiable {
-    case diagnostics
-    case edit
-    case connection
-
+    case diagnostics, edit, connection
     var id: String { rawValue }
 }
 
 extension View {
     func sourceDetailSheets(
-        source: MusicSource,
-        actions: SourceDetailActions,
-        presented: Binding<SourceDetailSheet?>,
-        onConnectionChanged: (() -> Void)? = nil
+        source: MusicSource, actions: SourceDetailActions,
+        presented: Binding<SourceDetailSheet?>, onConnectionChanged: (() -> Void)? = nil
     ) -> some View {
         modifier(SourceDetailSheets(
-            source: source,
-            actions: actions,
-            presented: presented,
-            onConnectionChanged: onConnectionChanged
+            source: source, actions: actions, presented: presented, onConnectionChanged: onConnectionChanged
         ))
     }
 }
@@ -352,6 +318,8 @@ struct SourceOverviewPage: View {
     @State private var adminAccess: ServerAdmin.Access?
     @State private var adminUserCount: Int?
     @State private var showsUsers = false
+    @State private var nowPlayingCount: Int?
+    @State private var showsNowPlaying = false
     @State private var storage: SourceStorageUsageModel
     @State private var toasts = PMToastPresenter()
 
@@ -379,6 +347,20 @@ struct SourceOverviewPage: View {
                 SourceScanButtonRow(source: source) { mode in actions.scan(source, mode) }
             } header: {
                 Text("source_overview_scan_section")
+            }
+
+            if source.type.isSubsonicFamily {
+                Section {
+                    Button { showsNowPlaying = true } label: {
+                        SourceNavigationRow(
+                            title: String(localized: "server_now_playing_title"),
+                            systemImage: "dot.radiowaves.left.and.right",
+                            value: nowPlayingCount.flatMap { $0 > 0 ? $0.formatted() : nil }
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!source.isEnabled)
+                }
             }
 
             if let adminAccess, adminAccess.isAdmin {
@@ -451,7 +433,13 @@ struct SourceOverviewPage: View {
         .navigationDestination(isPresented: $showsUsers) {
             if let adminAccess { ServerUsersPage(source: source, access: adminAccess) }
         }
+        .navigationDestination(isPresented: $showsNowPlaying) { ServerNowPlayingPage(source: source) }
         .sheet(isPresented: $showsHiddenPlaylists) { SourceHiddenPlaylistsView(source: source) }
+        .task(id: "\(source.id)-\(showsNowPlaying)-\(source.isEnabled)") {
+            guard !showsNowPlaying, source.type.isSubsonicFamily, source.isEnabled,
+                  !sourceManager.isSourceManuallyOffline(source) else { return }
+            nowPlayingCount = (try? await ServerNowPlayingBridge.fetch(for: source, sourceManager: sourceManager))?.count
+        }
         .task(id: "\(source.id)-\(showsUsers)") {
             // 从用户页回来时再数一次人数。
             guard !showsUsers, source.isEnabled,
@@ -564,6 +552,10 @@ enum SourceDateText {
         }
         return formatter.localizedString(for: date, relativeTo: .now)
     }
+
+    static func minutesAgo(_ minutes: Int) -> String {
+        minutes > 0 ? formatter.localizedString(fromTimeInterval: -Double(minutes) * 60) : String(localized: "source_date_just_now")
+    }
 }
 
 // MARK: - 服务器自动刷新
@@ -592,8 +584,14 @@ struct SourceAutoRefreshPicker: View {
         )) {
             Text("source_card_metric_off").tag(nil as SourceAutomaticRefreshInterval?)
             ForEach(SourceAutomaticRefreshInterval.allCases, id: \.self) { interval in
-                Text(Duration.seconds(interval.timeInterval), format: .units(allowed: [.hours], width: .wide))
-                    .tag(Optional(interval))
+                Group {
+                    if interval.isOnAppOpen {
+                        Text("source_auto_refresh_on_app_open")
+                    } else {
+                        Text(Duration.seconds(interval.timeInterval), format: .units(allowed: [.hours], width: .wide))
+                    }
+                }
+                .tag(Optional(interval))
             }
         } label: {
             Label("server_auto_refresh", systemImage: "clock.arrow.circlepath")
@@ -617,8 +615,14 @@ struct ServerCatalogAutoRefreshControl: View {
         if refresh.isEnabled(for: source.id) {
             Picker("source_auto_refresh_interval", selection: refresh.intervalBinding(for: source.id)) {
                 ForEach(SourceAutomaticRefreshInterval.allCases, id: \.self) { interval in
-                    Text(Duration.seconds(interval.timeInterval), format: .units(allowed: [.hours], width: .wide))
-                        .tag(interval)
+                    Group {
+                        if interval.isOnAppOpen {
+                            Text("source_auto_refresh_on_app_open")
+                        } else {
+                            Text(Duration.seconds(interval.timeInterval), format: .units(allowed: [.hours], width: .wide))
+                        }
+                    }
+                    .tag(interval)
                 }
             }
             .pickerStyle(.menu)
@@ -656,7 +660,7 @@ struct AppleMusicSourcePage: View {
     @Environment(AppleMusicService.self) private var appleMusic
     @Environment(AppleMusicLibraryService.self) private var appleMusicLibrary
     @AppStorage(AppleMusicFeatureSettings.catalogSearchEnabledKey) private var catalogSearchEnabled = true
-    @AppStorage(AppleMusicFeatureSettings.autoAddToSmartPlaylistsKey) private var autoAddToSmartPlaylists = false
+    @AppStorage(AppleMusicFeatureSettings.autoAddToSmartPlaylistsKey) private var autoAddToSmartPlaylists = AppleMusicFeatureSettings.autoAddToSmartPlaylistsByDefault
     @State private var isAuthorizing = false
     @State private var storage: SourceStorageUsageModel
     @State private var toasts = PMToastPresenter()
@@ -851,5 +855,134 @@ struct AppleMusicSyncStateRow: View {
                     .foregroundStyle(.red)
             }
         }
+    }
+}
+
+// MARK: - Subsonic 同服务器正在收听
+
+struct ServerNowPlayingPage: View {
+    let source: MusicSource
+    @Environment(SourceManager.self) private var sourceManager
+    @Environment(MusicLibrary.self) private var library
+    @State private var entries: [ServerNowPlayingEntry] = []
+    @State private var isLoading = true
+    @State private var loadError: String?
+    @State private var playingEntryID: String?
+    @State private var toasts = PMToastPresenter()
+
+    var body: some View {
+        List {
+            if let loadError, entries.isEmpty {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("server_now_playing_load_failed", systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Text(loadError).font(.footnote).foregroundStyle(.secondary)
+                        Button("retry") { Task { await reload() } }.buttonStyle(.borderless)
+                    }
+                }
+            } else if isLoading && entries.isEmpty {
+                Section {
+                    HStack { Spacer(); ProgressView(); Spacer() }.padding(.vertical, 20)
+                }
+            } else if entries.isEmpty {
+                ContentUnavailableView("server_now_playing_empty", systemImage: "waveform.slash")
+                    .listRowBackground(Color.clear)
+            } else {
+                Section {
+                    ForEach(entries) { entry in
+                        Button { play(entry) } label: { row(entry) }
+                            .buttonStyle(.plain)
+                            .disabled(playingEntryID != nil)
+                    }
+                }
+            }
+        }
+        #if os(iOS)
+        .listStyle(.insetGrouped).navigationBarTitleDisplayMode(.inline)
+        #endif
+        .navigationTitle("server_now_playing_title")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button { Task { await reload() } } label: { Label("refresh", systemImage: "arrow.clockwise") }.disabled(isLoading)
+            }
+        }
+        .refreshable { await reload() }
+        .task(id: source.id) { await reload() }
+        .pmToastHost(toasts)
+    }
+
+    private func row(_ entry: ServerNowPlayingEntry) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Image(systemName: "person.wave.2").font(.caption).foregroundStyle(.secondary)
+                Text(entry.username).font(.subheadline.weight(.semibold)).lineLimit(1)
+                if let player = entry.playerName {
+                    Text(verbatim: "· \(player)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                if playingEntryID == entry.id { ProgressView().controlSize(.small) }
+                Text(SourceDateText.minutesAgo(entry.minutesAgo)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            }
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.title).font(.body.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+                    if let subtitle = entry.subtitleText {
+                        Text(subtitle).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 8)
+                if let badge = entry.formatBadgeText {
+                    Text(verbatim: badge).font(.caption2.weight(.medium).monospacedDigit()).foregroundStyle(.secondary)
+                        .padding(.horizontal, 6).padding(.vertical, 2).background(.quaternary, in: Capsule())
+                }
+                Image(systemName: "play.fill").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2).contentShape(Rectangle())
+    }
+
+    private func reload() async {
+        isLoading = true
+        do { entries = try await ServerNowPlayingBridge.fetch(for: source, sourceManager: sourceManager); loadError = nil }
+        catch { loadError = ServerAdminErrorText.message(for: error) }
+        isLoading = false
+    }
+
+    private func play(_ entry: ServerNowPlayingEntry) {
+        guard playingEntryID == nil else { return }
+        playingEntryID = entry.id
+        Task { @MainActor in
+            defer { playingEntryID = nil }
+            guard let song = await ServerNowPlayingBridge.resolveSong(for: entry, sourceID: source.id, library: library) else {
+                toasts.show(PMToastItem(key: "server-now-playing-missing", message: String(localized: "server_now_playing_song_not_in_library"), systemImage: "exclamationmark.circle", tint: .orange))
+                return
+            }
+            await AppServices.shared.playerService.play(song: song)
+        }
+    }
+}
+
+enum ServerNowPlayingBridge {
+    static func fetch(for source: MusicSource, sourceManager: SourceManager) async throws -> [ServerNowPlayingEntry] {
+        let connector = sourceManager.connector(for: source)
+        if let subsonic = connector as? SubsonicSource { return try await subsonic.fetchNowPlaying() }
+        if let proxy = connector as? any RoutedConnectorProxy {
+            return try await proxy.routing.withRead { inner in
+                guard let subsonic = inner as? SubsonicSource else { throw ServerAdmin.Failure.unavailable }
+                return try await subsonic.fetchNowPlaying()
+            }
+        }
+        throw ServerAdmin.Failure.unavailable
+    }
+
+    static func resolveSong(for entry: ServerNowPlayingEntry, sourceID: String, library: MusicLibrary) async -> Song? {
+        if let reader = library.readableCatalogReader {
+            return try? await reader.read {
+                try ServerNowPlayingParser.resolveCatalogSong(for: entry, sourceID: sourceID, in: $0)
+            }
+        }
+        let ids = ServerNowPlayingParser.candidateSongIDs(for: entry, sourceID: sourceID)
+        return ids.lazy.compactMap { library.song(id: $0) }.first { $0.sourceID == sourceID }
     }
 }

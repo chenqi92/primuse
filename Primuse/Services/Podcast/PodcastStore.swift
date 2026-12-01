@@ -72,6 +72,9 @@ final class PodcastStore {
     @ObservationIgnored private var likeDocument = PodcastLikeDocument()
     /// 单集 id → 喜欢时留的快照。
     @ObservationIgnored private var likedSnapshots: [String: PodcastLikedEpisode] = [:]
+    @ObservationIgnored nonisolated(unsafe) private var spokenWordObserver: NSObjectProtocol?
+    @ObservationIgnored private var lastSpokenWordNonProgressRevision = -1
+    @ObservationIgnored private var deferredKeepLatestTask: Task<Void, Never>?
     /// 正在放的那一集。删已播下载时要跳过它;各端启动时接上自己的播放器。
     @ObservationIgnored var nowPlayingEpisodeID: @MainActor () -> String? = { nil }
 
@@ -90,6 +93,10 @@ final class PodcastStore {
             #endif
             self.directory = base.appendingPathComponent("Primuse/Podcasts", isDirectory: true)
         }
+    }
+
+    deinit {
+        if let spokenWordObserver { NotificationCenter.default.removeObserver(spokenWordObserver) }
     }
 }
 
@@ -142,20 +149,39 @@ extension PodcastStore {
             self.episodesByShow = loaded.1
             if let liked = loaded.2 {
                 self.likeDocument = liked.document
-                self.likedSnapshots = Dictionary(
-                    liked.snapshots.map { ($0.episode.id, $0) },
-                    uniquingKeysWith: { first, _ in first }
-                )
+                self.likedSnapshots = Dictionary(liked.snapshots.map { ($0.episode.id, $0) }, uniquingKeysWith: { first, _ in first })
                 self.likedEpisodeIDs = Set(liked.document.liked.keys)
             }
             self.rebuildIndex()
             self.isLoaded = true
             self.loadTask = nil
+            self.observeSpokenWordCompletionIfNeeded()
             self.registerWithCloud()
             self.postChange()
             self.purgeUnsubscribedDownloads()
+            self.purgeKeepLatestDownloads()
             self.verifyRegionalAvailabilityIfNeeded()
             plog("🎙️ Podcasts loaded: \(self.subscribedShows.count) shows, \(self.episodeShowIndex.count) episodes")
+        }
+    }
+
+    private func observeSpokenWordCompletionIfNeeded() {
+        guard spokenWordObserver == nil else { return }
+        lastSpokenWordNonProgressRevision = SpokenWordStore.shared.nonProgressRevision
+        spokenWordObserver = NotificationCenter.default.addObserver(
+            forName: .primuseSpokenWordDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let rev = SpokenWordStore.shared.nonProgressRevision
+                guard rev != self.lastSpokenWordNonProgressRevision else { return }
+                self.lastSpokenWordNonProgressRevision = rev
+                self.deferredKeepLatestTask?.cancel()
+                self.deferredKeepLatestTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(2))
+                    if !Task.isCancelled { self?.purgeKeepLatestDownloads() }
+                }
+            }
         }
     }
 
@@ -172,35 +198,25 @@ extension PodcastStore {
 
     // MARK: - Reading
 
-    /// 当前店面能显示的订阅。中国大陆店面只显示在中国区 Apple 播客目录里查得到的节目:
-    /// 别的设备同步来的手填地址、换店面前订的,都留在 `subscribedShows` 里但不显示、不刷新。
     var shows: [PodcastShow] {
         let policy = PodcastAvailabilityService.shared.policy
         guard !policy.allowsCustomFeeds else { return subscribedShows }
         return subscribedShows.filter { PodcastRegionGate.isVisible($0, policy: policy, check: regionChecks[$0.id]) }
     }
 
-    /// 订着、但当前店面不显示的节目数。资料库底下据此说明一句。
     var regionHiddenShowCount: Int {
         PodcastAvailabilityService.shared.policy.allowsCustomFeeds ? 0 : subscribedShows.count - shows.count
     }
 
-    func show(id: String) -> PodcastShow? {
-        shows.first { $0.id == id } ?? previews[id]?.show
-    }
-
-    func isSubscribed(_ showID: String) -> Bool {
-        shows.contains { $0.id == showID }
-    }
+    func show(id: String) -> PodcastShow? { shows.first { $0.id == id } ?? previews[id]?.show }
+    func isSubscribed(_ showID: String) -> Bool { shows.contains { $0.id == showID } }
 
     func isSubscribed(feedURL: URL) -> PodcastShow? {
         let key = PodcastFeedURL.identityKey(for: feedURL)
         return shows.first { PodcastFeedURL.identityKey(for: $0.feedURL) == key || $0.id == PodcastIdentity.showID(feedURL: feedURL) }
     }
 
-    func subscribedShow(directoryID: Int) -> PodcastShow? {
-        shows.first { $0.directoryID == directoryID }
-    }
+    func subscribedShow(directoryID: Int) -> PodcastShow? { shows.first { $0.directoryID == directoryID } }
 
     func episodes(forShowID showID: String) -> [PodcastEpisode] {
         guard show(id: showID) != nil else { return [] }
@@ -208,12 +224,10 @@ extension PodcastStore {
     }
 
     func episode(id: String) -> (episode: PodcastEpisode, show: PodcastShow)? {
-        if let location = episodeShowIndex[id],
-           let show = show(id: location.showID),
-           let episodes = episodesByShow[location.showID],
-           episodes.indices.contains(location.index),
-           episodes[location.index].id == id {
-            return (episodes[location.index], show)
+        if let loc = episodeShowIndex[id], let show = show(id: loc.showID),
+           let episodes = episodesByShow[loc.showID], episodes.indices.contains(loc.index),
+           episodes[loc.index].id == id {
+            return (episodes[loc.index], show)
         }
         for preview in previews.values {
             if let episode = preview.episodes.first(where: { $0.id == id }) { return (episode, preview.show) }
@@ -221,7 +235,6 @@ extension PodcastStore {
         return nil
     }
 
-    /// 这档节目的集号能不能显示成「第 N 集」;按单集列表的长度和最新一集记一份,列表没变就不重算。
     func showsEpisodeNumbers(forShowID showID: String) -> Bool {
         let episodes = episodes(forShowID: showID)
         if let cached = numberingTrust[showID], cached.count == episodes.count, cached.firstID == episodes.first?.id {
@@ -232,11 +245,9 @@ extension PodcastStore {
         return trusted
     }
 
-    /// 一集在本机的状态:进度与听完来自有声那份账,水位线来自节目,下载来自下载账。
     func state(for episode: PodcastEpisode) -> PodcastEpisodeState {
         let spokenWord = SpokenWordStore.shared
-        let markedPlayed = show(id: episode.showID)?.isMarkedPlayed(episode) ?? false
-        let finished = spokenWord.isFinished(songID: episode.id) || markedPlayed
+        let finished = spokenWord.isFinished(songID: episode.id) || (show(id: episode.showID)?.isMarkedPlayed(episode) ?? false)
         return PodcastEpisodeState(
             position: finished ? nil : spokenWord.position(forSongID: episode.id)?.position,
             isFinished: finished,
@@ -249,34 +260,26 @@ extension PodcastStore {
         return PodcastEpisodeListPolicy.newEpisodeCount(show: show, episodes: episodes(forShowID: showID), state: state(for:))
     }
 
-    /// 打开了这档节目的单集列表:列表里的新单集都看到了,封面上的角标清掉。
-    /// 没有新单集时不写,免得每进一次节目页就推一遍 iCloud。
     func markNewEpisodesSeen(showID: String) {
         guard isSubscribed(showID), newEpisodeCount(showID: showID) > 0 else { return }
         updateDefinition(showID) { $0.newEpisodesSeenAt = Date() }
     }
 
-    /// 所有订阅里最近发布、还没听完的单集。
     func latestEpisodes(limit: Int, includeFinished: Bool = false) -> [PodcastEpisode] {
         PodcastEpisodeListPolicy.latest(
-            episodesByShow: visibleEpisodesByShow,
-            state: state(for:),
-            excludingFinished: !includeFinished,
-            limit: limit
+            episodesByShow: visibleEpisodesByShow, state: state(for:),
+            excludingFinished: !includeFinished, limit: limit
         )
     }
 
-    /// 当前店面能显示的节目的单集。
     private var visibleEpisodesByShow: [String: [PodcastEpisode]] {
         guard !PodcastAvailabilityService.shared.policy.allowsCustomFeeds else { return episodesByShow }
         let visible = Set(shows.map(\.id))
         return episodesByShow.filter { visible.contains($0.key) }
     }
 
-    /// 听到一半的单集,最近听的在前。
     func inProgressEpisodes(limit: Int = 20) -> [(episode: PodcastEpisode, show: PodcastShow, updatedAt: Date)] {
-        let spokenWord = SpokenWordStore.shared
-        return spokenWord.positions
+        SpokenWordStore.shared.positions
             .filter { PodcastIdentity.isEpisodeID($0.key) }
             .sorted { $0.value.updatedAt > $1.value.updatedAt }
             .compactMap { id, stored -> (PodcastEpisode, PodcastShow, Date)? in
@@ -287,7 +290,6 @@ extension PodcastStore {
             .map { ($0.0, $0.1, $0.2) }
     }
 
-    /// 最近听过的那一集(首页「接着听」的播客卡)。
     var mostRecentInProgress: (episode: PodcastEpisode, show: PodcastShow, updatedAt: Date)? {
         inProgressEpisodes(limit: 1).first
     }
@@ -339,19 +341,15 @@ extension PodcastStore {
 
     func preview(directoryShow: PodcastDirectoryShow) async throws -> PodcastShow {
         if let existing = subscribedShow(directoryID: directoryShow.id) { return existing }
-        let feedURL: URL
+        let resolvedFeedURL: URL?
         if let known = directoryShow.feedURL {
-            feedURL = known
-        } else if let looked = try await PodcastDirectoryService.shared.lookup(directoryShow.id)?.feedURL {
-            feedURL = looked
+            resolvedFeedURL = known
         } else {
-            throw SubscribeError.notInDirectory
+            resolvedFeedURL = try await PodcastDirectoryService.shared.lookup(directoryShow.id)?.feedURL
         }
+        guard let feedURL = resolvedFeedURL else { throw SubscribeError.notInDirectory }
         let show = try await preview(feedURL: feedURL, directoryID: directoryShow.id)
-        // 从本店面目录里找到的:就是在这个店面能显示的节目(同步来、之前藏着的同一档也随之显示)。
-        if !PodcastAvailabilityService.shared.allowsCustomFeeds {
-            recordRegionCheck(showID: show.id, available: true)
-        }
+        if !PodcastAvailabilityService.shared.allowsCustomFeeds { recordRegionCheck(showID: show.id, available: true) }
         return show
     }
 
@@ -424,10 +422,14 @@ extension PodcastStore {
     /// 改一档节目的设置或水位线。算用户的决定:推 iCloud。
     func updateDefinition(_ showID: String, mutate: (inout PodcastShow) -> Void) {
         guard let index = subscribedShows.firstIndex(where: { $0.id == showID }) else { return }
+        let wasKeepLatest = subscribedShows[index].settings.keepOnlyLatestEpisode
         var show = subscribedShows[index]
         mutate(&show)
         show.definitionModifiedAt = Date()
         subscribedShows[index] = show
+        if !wasKeepLatest, show.settings.keepOnlyLatestEpisode {
+            _ = enforceKeepOnlyLatest(at: index)
+        }
         markDirty(showID: nil, showsChanged: true)
         pushSubscriptions()
         postChange()
@@ -435,21 +437,10 @@ extension PodcastStore {
 
     // MARK: - Folders and tags
 
-    /// 现有文件夹(按名称排)和各装了几档。只算当前店面显示的节目。
-    var folders: [PodcastShowFolderSummary] {
-        PodcastShowOrganization.folders(in: shows)
-    }
+    var folders: [PodcastShowFolderSummary] { PodcastShowOrganization.folders(in: shows) }
+    var ungroupedShowCount: Int { PodcastShowOrganization.ungroupedCount(in: shows) }
+    var tags: [PodcastShowTagSummary] { PodcastShowOrganization.tags(in: shows) }
 
-    var ungroupedShowCount: Int {
-        PodcastShowOrganization.ungroupedCount(in: shows)
-    }
-
-    var tags: [PodcastShowTagSummary] {
-        PodcastShowOrganization.tags(in: shows)
-    }
-
-    /// 把几档节目归进一个文件夹;`nil` 是移出文件夹。没有这个文件夹就等于新建 ——
-    /// 节目的文件夹不另建记录,见 `PodcastShowOrganization`。
     func setFolder(_ rawName: String?, forShowIDs ids: [String]) {
         let name = RadioStationOrganization.normalizedFolderName(rawName)
         organize(ids: ids) { show in
@@ -459,24 +450,16 @@ extension PodcastStore {
         }
     }
 
-    /// 改名和删除对全部订阅生效,含当前店面不显示的:换回能显示的店面时,它们不该还待在旧名字的文件夹里。
     func renameFolder(_ rawOldName: String, to rawNewName: String) {
         guard let oldName = RadioStationOrganization.normalizedFolderName(rawOldName),
               let newName = RadioStationOrganization.normalizedFolderName(rawNewName),
               oldName != newName else { return }
-        organize(ids: showIDs(inFolder: oldName)) { show in
-            show.folderName = newName
-            return true
-        }
+        organize(ids: showIDs(inFolder: oldName)) { $0.folderName = newName; return true }
     }
 
-    /// 删掉文件夹,里面的节目退回未分组 —— 不退订。
     func deleteFolder(_ rawName: String) {
         guard let name = RadioStationOrganization.normalizedFolderName(rawName) else { return }
-        organize(ids: showIDs(inFolder: name)) { show in
-            show.folderName = nil
-            return true
-        }
+        organize(ids: showIDs(inFolder: name)) { $0.folderName = nil; return true }
     }
 
     func addTag(_ rawName: String, toShowIDs ids: [String]) {
@@ -502,18 +485,14 @@ extension PodcastStore {
               let newName = RadioStationOrganization.normalizedTagName(rawNewName) else { return }
         organize(ids: subscribedShows.map(\.id)) { show in
             guard case .updated(let updated) = RadioStationOrganization.renaming(
-                tag: oldName,
-                to: newName,
-                in: show.tagNames
+                tag: oldName, to: newName, in: show.tagNames
             ) else { return false }
             show.tagNames = updated
             return true
         }
     }
 
-    func deleteTag(_ rawName: String) {
-        removeTag(rawName, fromShowIDs: subscribedShows.map(\.id))
-    }
+    func deleteTag(_ rawName: String) { removeTag(rawName, fromShowIDs: subscribedShows.map(\.id)) }
 
     private func showIDs(inFolder name: String) -> [String] {
         subscribedShows
@@ -698,13 +677,21 @@ extension PodcastStore {
             episodesByShow[show.id] = merged.episodes
             rebuildIndex()
         }
-        markDirty(showID: episodesChanged ? show.id : nil, showsChanged: show != current)
-        if feedMoved { pushSubscriptions() }
+        let added = Set(merged.addedEpisodeIDs)
+        var keepLatestChanged = false
+        var autoDownloadTargets = added
+        if show.settings.keepOnlyLatestEpisode, !added.isEmpty || episodesChanged {
+            let outcome = enforceKeepOnlyLatest(at: index, addedEpisodeIDs: added)
+            keepLatestChanged = outcome.definitionChanged
+            autoDownloadTargets = outcome.autoDownloadIDs
+            if keepLatestChanged { subscribedShows[index].definitionModifiedAt = Date() }
+        }
+        markDirty(showID: episodesChanged ? show.id : nil, showsChanged: subscribedShows[index] != current)
+        if feedMoved || keepLatestChanged { pushSubscriptions() }
         if !merged.addedEpisodeIDs.isEmpty {
             plog("🎙️ '\(show.title)': \(merged.addedEpisodeIDs.count) new episodes")
-            if show.settings.autoDownloadsNewEpisodes {
-                let added = Set(merged.addedEpisodeIDs)
-                PodcastDownloadStore.shared.autoDownload(merged.episodes.filter { added.contains($0.id) })
+            if show.settings.autoDownloadsNewEpisodes, !autoDownloadTargets.isEmpty {
+                PodcastDownloadStore.shared.autoDownload(merged.episodes.filter { autoDownloadTargets.contains($0.id) })
             }
         }
         postChange()
@@ -719,45 +706,83 @@ extension PodcastStore {
     func purgePlayedDownloads() {
         PodcastDownloadStore.shared.deletePlayedDownloads { [weak self] id in
             guard let self, let found = self.episode(id: id) else { return false }
-            // 正在放的那集不删。
             if self.nowPlayingEpisodeID() == id { return false }
             return self.state(for: found.episode).isFinished
         }
+        purgeKeepLatestDownloads()
         purgeUnsubscribedDownloads()
     }
 
-    /// 退订时正在放的那一集,下载先留着;换到别的以后,下次清理(启动、刷新完)再删。
-    /// 退订后还开着当预览看的节目先不动:用户可能又从预览里下了一集。
+    private func purgeKeepLatestDownloads() {
+        var changed = false
+        for index in subscribedShows.indices where subscribedShows[index].settings.keepOnlyLatestEpisode {
+            if enforceKeepOnlyLatest(at: index).definitionChanged {
+                subscribedShows[index].definitionModifiedAt = Date()
+                changed = true
+            }
+        }
+        if changed {
+            markDirty(showID: nil, showsChanged: true)
+            pushSubscriptions()
+            postChange()
+        }
+    }
+
+    @discardableResult
+    private func enforceKeepOnlyLatest(
+        at index: Int,
+        addedEpisodeIDs: Set<String> = []
+    ) -> (definitionChanged: Bool, autoDownloadIDs: Set<String>) {
+        let show = subscribedShows[index]
+        let episodes = episodesByShow[show.id] ?? []
+        let downloads = PodcastDownloadStore.shared
+        var candidates = Set(downloads.records.values.lazy.filter { $0.showID == show.id }.map(\.episodeID))
+        for ep in episodes where downloads.states[ep.id] != nil { candidates.insert(ep.id) }
+        let plan = PodcastKeepLatestPolicy.evaluate(
+            show: show, episodes: episodes,
+            downloadedOrQueuedEpisodeIDs: candidates,
+            addedEpisodeIDs: addedEpisodeIDs,
+            nowPlayingEpisodeID: nowPlayingEpisodeID()
+        )
+        var definitionChanged = false
+        if subscribedShows[index].playedThrough != plan.playedThrough
+            || subscribedShows[index].reopenedEpisodeIDs != plan.reopenedEpisodeIDs {
+            subscribedShows[index].playedThrough = plan.playedThrough
+            subscribedShows[index].reopenedEpisodeIDs = plan.reopenedEpisodeIDs
+            definitionChanged = true
+        }
+        if !plan.additionalFinishedEpisodeIDs.isEmpty {
+            let spokenWord = SpokenWordStore.shared
+            spokenWord.markFinished(true, songIDs: Array(plan.additionalFinishedEpisodeIDs))
+            for id in plan.additionalFinishedEpisodeIDs { spokenWord.clearPosition(forSongID: id) }
+        }
+        for id in plan.downloadEpisodeIDsToRemove {
+            if downloads.isDownloaded(id) { downloads.delete(id) } else { downloads.cancel(id) }
+        }
+        return (definitionChanged, plan.autoDownloadEpisodeIDs)
+    }
+
     private func purgeUnsubscribedDownloads() {
         let downloads = PodcastDownloadStore.shared
         let playing = nowPlayingEpisodeID()
         let leftovers = downloads.records.values.filter { record in
-            removed[record.showID] != nil
-                && !subscribedShows.contains(where: { $0.id == record.showID })
-                && previews[record.showID] == nil
-                && record.episodeID != playing
+            removed[record.showID] != nil && !subscribedShows.contains(where: { $0.id == record.showID })
+                && previews[record.showID] == nil && record.episodeID != playing
         }
         guard !leftovers.isEmpty else { return }
         for record in leftovers { downloads.delete(record.episodeID) }
         plog("🎙️ Removed \(leftovers.count) downloads of unsubscribed podcasts")
     }
 
-    private var nowPlayingEpisodeIDs: Set<String> {
-        guard let id = nowPlayingEpisodeID() else { return [] }
-        return [id]
-    }
+    private var nowPlayingEpisodeIDs: Set<String> { nowPlayingEpisodeID().map { [$0] } ?? [] }
 
     // MARK: - OPML
 
-    func exportOPML() -> Data {
-        PodcastOPML.export(shows)
-    }
+    func exportOPML() -> Data { PodcastOPML.export(shows) }
 
-    /// 逐个订阅,失败的跳过。返回成功的数量。
     func importOPML(_ entries: [PodcastOPML.Entry]) async -> (added: Int, failed: Int) {
         guard PodcastAvailabilityService.shared.allowsCustomFeeds else { return (0, entries.count) }
-        var added = 0
-        var failed = 0
+        var added = 0, failed = 0
         for entry in entries {
             if Task.isCancelled { break }
             if isSubscribed(feedURL: entry.feedURL) != nil { continue }
@@ -765,9 +790,8 @@ extension PodcastStore {
                 let knownIDs = Set(subscribedShows.map(\.id))
                 let show = try await subscribe(feedURL: entry.feedURL)
                 if !knownIDs.contains(show.id) { added += 1 }
-            } catch is CancellationError {
-                break
-            } catch {
+            } catch is CancellationError { break }
+            catch {
                 failed += 1
                 plog("🎙️ OPML import skipped \(entry.feedURL.host ?? "?"): \(error.localizedDescription)")
             }
@@ -799,6 +823,7 @@ extension PodcastStore {
             dirtyShowIDs.insert(id)
         }
         rebuildIndex()
+        purgeKeepLatestDownloads()
         if before != subscribedShows || !outcome.removedShowIDs.isEmpty {
             showsDirty = true
             scheduleSave()
@@ -886,11 +911,8 @@ extension PodcastStore {
 
     // MARK: - Liked episodes
 
-    func isLiked(episodeID: String) -> Bool {
-        likedEpisodeIDs.contains(episodeID)
-    }
+    func isLiked(episodeID: String) -> Bool { likedEpisodeIDs.contains(episodeID) }
 
-    /// 喜欢或取消一集。算用户的决定:推 iCloud。
     func setLiked(_ liked: Bool, episode: PodcastEpisode) {
         guard isLoaded, likeDocument.set(liked, episodeID: episode.id, at: Date()) else { return }
         if liked {
@@ -905,16 +927,12 @@ extension PodcastStore {
         plog("🎙️ \(liked ? "Liked" : "Unliked") episode '\(episode.title)'")
     }
 
-    /// 正在放的、菜单里点的那一集:按 id 找,feed 里没有了就用快照。
     func toggleLiked(episodeID: String) {
         guard let episode = episode(id: episodeID)?.episode ?? likedSnapshots[episodeID]?.episode else { return }
         setLiked(!isLiked(episodeID: episodeID), episode: episode)
     }
 
-    /// 喜欢的单集,最近喜欢的在前。feed 里还有就用 feed 里的内容,没有了用快照;
-    /// 别的设备喜欢、本机还没见过的那几集先不列。
     func likedEpisodes() -> [PodcastLikedEpisodeItem] {
-        // 账本本身不被观察;读一下这个,喜欢或取消后列表跟着刷新。
         _ = likedEpisodeIDs
         let ordered = likeDocument.liked.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
         var items: [PodcastLikedEpisodeItem] = []
@@ -924,31 +942,20 @@ extension PodcastStore {
                 items.append(PodcastLikedEpisodeItem(episode: found.episode, show: found.show, showTitle: found.show.title))
             } else if let snapshot = likedSnapshots[entry.key] {
                 items.append(PodcastLikedEpisodeItem(
-                    episode: snapshot.episode,
-                    show: show(id: snapshot.episode.showID),
-                    showTitle: snapshot.showTitle
+                    episode: snapshot.episode, show: show(id: snapshot.episode.showID), showTitle: snapshot.showTitle
                 ))
             }
         }
         return items
     }
 
-    /// 喜欢的单集的封面地址,节目退订后也还有。
-    func likedShowArtworkURL(episodeID: String) -> URL? {
-        likedSnapshots[episodeID]?.showArtworkURL
-    }
+    func likedShowArtworkURL(episodeID: String) -> URL? { likedSnapshots[episodeID]?.showArtworkURL }
 
     private func likedSnapshot(of episode: PodcastEpisode, likedAt: Date) -> PodcastLikedEpisode {
         let show = show(id: episode.showID)
-        return PodcastLikedEpisode(
-            episode: episode,
-            showTitle: show?.title ?? "",
-            showArtworkURL: show?.artworkURL,
-            likedAt: likedAt
-        )
+        return PodcastLikedEpisode(episode: episode, showTitle: show?.title ?? "", showArtworkURL: show?.artworkURL, likedAt: likedAt)
     }
 
-    /// 别的设备喜欢的、本机刚刷新出来的单集补上快照。
     private func captureLikedSnapshots() {
         var captured = false
         for (id, likedAt) in likeDocument.liked where likedSnapshots[id] == nil {
@@ -982,10 +989,7 @@ extension PodcastStore {
 
     private func saveLikes() {
         guard isLoaded else { return }
-        let library = LikedLibrary(
-            document: likeDocument,
-            snapshots: likedSnapshots.values.sorted { $0.likedAt > $1.likedAt }
-        )
+        let library = LikedLibrary(document: likeDocument, snapshots: likedSnapshots.values.sorted { $0.likedAt > $1.likedAt })
         let directory = directory
         let url = likedURL
         Task.detached(priority: .utility) {
@@ -1021,7 +1025,6 @@ extension PodcastStore {
         }
     }
 
-    /// 退后台时立刻写。
     func flush() {
         saveTask?.cancel()
         saveTask = nil
@@ -1038,7 +1041,6 @@ extension PodcastStore {
         guard library != nil || !episodes.isEmpty || !deletedIDs.isEmpty else { return }
         let directory = directory
         let episodesDirectory = episodesDirectory
-        // A later snapshot must never finish before an earlier one and then be overwritten.
         let previous = persistenceTask
         persistenceTask = Task { [weak self] in
             await previous?.value
@@ -1062,9 +1064,8 @@ extension PodcastStore {
                 }
                 for id in deletedIDs {
                     let url = episodesDirectory.appendingPathComponent(Self.episodesFileName(for: id))
-                    do {
-                        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
-                    } catch { failedShows.insert(id) }
+                    do { if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) } }
+                    catch { failedShows.insert(id) }
                 }
                 return (failedLibrary, failedShows)
             }.value
@@ -1077,13 +1078,8 @@ extension PodcastStore {
         }
     }
 
-    private func postChange() {
-        NotificationCenter.default.post(name: .primusePodcastsDidChange, object: nil)
-    }
-
-    nonisolated private static func episodesFileName(for showID: String) -> String {
-        PodcastIdentity.digest(showID) + ".json"
-    }
+    private func postChange() { NotificationCenter.default.post(name: .primusePodcastsDidChange, object: nil) }
+    nonisolated private static func episodesFileName(for showID: String) -> String { PodcastIdentity.digest(showID) + ".json" }
 
     nonisolated private static func makeEncoder() -> JSONEncoder {
         let encoder = JSONEncoder()

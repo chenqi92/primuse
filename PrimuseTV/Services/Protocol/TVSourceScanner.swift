@@ -938,8 +938,7 @@ actor TVSMBLister: TVDirectoryLister {
         let host = (source.host ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !host.isEmpty else { return nil }
         let port = source.port ?? 445
-        let hostPart = (host.contains(":") && !host.hasPrefix("[")) ? "[\(host)]" : host
-        guard let url = URL(string: "smb://\(hostPart):\(port)") else { return nil }
+        guard let url = SMBURLPolicy.serverURL(connectHost: host, port: port) else { return nil }
         serverURL = url
         // 和 iOS 的 SMBSource 一样:用户名去掉两端空白,密码原样用(密码里的空格也是密码)。
         let user = NetworkCredentialPolicy.username(cred?.username ?? source.username ?? "")
@@ -1007,9 +1006,9 @@ actor TVSMBLister: TVDirectoryLister {
         let (share, rel) = SMBByteReader.resolve(share: configuredShare, path: path)
         // 服务器根(未指定 share):列出可见共享当作一级目录。
         if share.isEmpty {
-            let shares = try await Self.awaitRequest { _ in try await m.listShares() }
+            let shares = try await Self.awaitRequest { _ in try await m.listShares(enumerateHidden: true) }
             return shares
-                .filter { !$0.name.hasSuffix("$") && !$0.name.isEmpty }
+                .filter { SMBURLPolicy.isUserVisibleShare($0.name) }
                 .map { TVDirEntry(name: $0.name, isDir: true, size: 0, path: "/\($0.name)") }
                 .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
         }

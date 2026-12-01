@@ -29,75 +29,47 @@ public struct EmbeddedTagMetadata: Equatable, Sendable {
     public var replayGainTrackPeak: Double?
     public var replayGainAlbumGain: Double?
     public var replayGainAlbumPeak: Double?
+    public var comment: String?
+    public var mood: String?
+    public var language: String?
+    public var composer: String?
+    public var bpm: Int?
 
     public init(
-        title: String? = nil,
-        artist: String? = nil,
-        artists: [String]? = nil,
-        albumTitle: String? = nil,
-        releaseType: String? = nil,
-        albumArtist: String? = nil,
-        trackNumber: Int? = nil,
-        discNumber: Int? = nil,
-        year: Int? = nil,
-        genre: String? = nil,
-        lyrics: String? = nil,
-        lyricsLanguageCode: String? = nil,
-        translatedLyrics: String? = nil,
-        translatedLyricsLanguageCode: String? = nil,
-        languageTaggedLyrics: [String: String] = [:],
-        languageTaggedTranslations: [String: String] = [:],
-        lyricsVariants: [EmbeddedLyricsVariant] = [],
-        coverArtData: Data? = nil,
-        replayGainTrackGain: Double? = nil,
-        replayGainTrackPeak: Double? = nil,
-        replayGainAlbumGain: Double? = nil,
-        replayGainAlbumPeak: Double? = nil
+        title: String? = nil, artist: String? = nil, artists: [String]? = nil,
+        albumTitle: String? = nil, releaseType: String? = nil, albumArtist: String? = nil,
+        trackNumber: Int? = nil, discNumber: Int? = nil, year: Int? = nil, genre: String? = nil,
+        lyrics: String? = nil, lyricsLanguageCode: String? = nil,
+        translatedLyrics: String? = nil, translatedLyricsLanguageCode: String? = nil,
+        languageTaggedLyrics: [String: String] = [:], languageTaggedTranslations: [String: String] = [:],
+        lyricsVariants: [EmbeddedLyricsVariant] = [], coverArtData: Data? = nil,
+        replayGainTrackGain: Double? = nil, replayGainTrackPeak: Double? = nil,
+        replayGainAlbumGain: Double? = nil, replayGainAlbumPeak: Double? = nil,
+        comment: String? = nil, mood: String? = nil, language: String? = nil,
+        composer: String? = nil, bpm: Int? = nil
     ) {
-        self.title = title
-        self.artist = artist
-        self.artists = artists
-        self.albumTitle = albumTitle
-        self.releaseType = releaseType
-        self.albumArtist = albumArtist
-        self.trackNumber = trackNumber
-        self.discNumber = discNumber
-        self.year = year
-        self.genre = genre
-        self.lyrics = lyrics
-        self.lyricsLanguageCode = lyricsLanguageCode
-        self.translatedLyrics = translatedLyrics
-        self.translatedLyricsLanguageCode = translatedLyricsLanguageCode
+        self.title = title; self.artist = artist; self.artists = artists
+        self.albumTitle = albumTitle; self.releaseType = releaseType; self.albumArtist = albumArtist
+        self.trackNumber = trackNumber; self.discNumber = discNumber; self.year = year; self.genre = genre
+        self.lyrics = lyrics; self.lyricsLanguageCode = lyricsLanguageCode
+        self.translatedLyrics = translatedLyrics; self.translatedLyricsLanguageCode = translatedLyricsLanguageCode
         self.languageTaggedLyrics = languageTaggedLyrics
         self.languageTaggedTranslations = languageTaggedTranslations
-        self.lyricsVariants = lyricsVariants
-        self.coverArtData = coverArtData
-        self.replayGainTrackGain = replayGainTrackGain
-        self.replayGainTrackPeak = replayGainTrackPeak
-        self.replayGainAlbumGain = replayGainAlbumGain
-        self.replayGainAlbumPeak = replayGainAlbumPeak
+        self.lyricsVariants = lyricsVariants; self.coverArtData = coverArtData
+        self.replayGainTrackGain = replayGainTrackGain; self.replayGainTrackPeak = replayGainTrackPeak
+        self.replayGainAlbumGain = replayGainAlbumGain; self.replayGainAlbumPeak = replayGainAlbumPeak
+        self.comment = comment; self.mood = mood; self.language = language
+        self.composer = composer; self.bpm = bpm
     }
 
     public var isEmpty: Bool {
-        title == nil
-            && artist == nil
-            && albumTitle == nil
-            && releaseType == nil
-            && albumArtist == nil
-            && trackNumber == nil
-            && discNumber == nil
-            && year == nil
-            && genre == nil
-            && lyrics == nil
-            && translatedLyrics == nil
-            && languageTaggedLyrics.isEmpty
-            && languageTaggedTranslations.isEmpty
-            && lyricFields.isEmpty
-            && coverArtData == nil
-            && replayGainTrackGain == nil
-            && replayGainTrackPeak == nil
-            && replayGainAlbumGain == nil
-            && replayGainAlbumPeak == nil
+        title == nil && artist == nil && albumTitle == nil && releaseType == nil && albumArtist == nil
+            && trackNumber == nil && discNumber == nil && year == nil && genre == nil
+            && lyrics == nil && translatedLyrics == nil
+            && languageTaggedLyrics.isEmpty && languageTaggedTranslations.isEmpty && lyricFields.isEmpty
+            && coverArtData == nil && replayGainTrackGain == nil && replayGainTrackPeak == nil
+            && replayGainAlbumGain == nil && replayGainAlbumPeak == nil
+            && comment == nil && mood == nil && language == nil && composer == nil && bpm == nil
     }
 
     mutating func fillMissing(from fallback: EmbeddedTagMetadata) {
@@ -111,6 +83,11 @@ public struct EmbeddedTagMetadata: Equatable, Sendable {
         discNumber = discNumber ?? fallback.discNumber
         year = year ?? fallback.year
         genre = genre ?? fallback.genre
+        comment = comment ?? fallback.comment
+        mood = mood ?? fallback.mood
+        language = language ?? fallback.language
+        composer = composer ?? fallback.composer
+        bpm = bpm ?? fallback.bpm
         EmbeddedLyricField.merge(fallback.lyricFields, into: &lyricFields)
         if lyrics == nil {
             lyrics = fallback.lyrics
@@ -129,14 +106,11 @@ public struct EmbeddedTagMetadata: Equatable, Sendable {
         if translatedLyrics == nil {
             translatedLyrics = fallback.translatedLyrics
             translatedLyricsLanguageCode = fallback.translatedLyricsLanguageCode
-        } else if translatedLyrics == fallback.translatedLyrics,
-                  translatedLyricsLanguageCode == nil {
+        } else if translatedLyrics == fallback.translatedLyrics, translatedLyricsLanguageCode == nil {
             translatedLyricsLanguageCode = fallback.translatedLyricsLanguageCode
         }
         languageTaggedLyrics.merge(fallback.languageTaggedLyrics) { current, _ in current }
-        languageTaggedTranslations.merge(fallback.languageTaggedTranslations) { current, _ in
-            current
-        }
+        languageTaggedTranslations.merge(fallback.languageTaggedTranslations) { current, _ in current }
         coverArtData = coverArtData ?? fallback.coverArtData
         replayGainTrackGain = replayGainTrackGain ?? fallback.replayGainTrackGain
         replayGainTrackPeak = replayGainTrackPeak ?? fallback.replayGainTrackPeak
@@ -206,9 +180,12 @@ public enum EmbeddedTagMetadataParser {
         let ext = normalizedExtension(fileExtension)
         var result = EmbeddedTagMetadata()
         let leadingID3Size = id3TagByteCount(in: head)
-        if let leadingID3Size, leadingID3Size <= head.count {
-            let fields = ID3EmbeddedLyrics.fields(in: head)
-            if !fields.isEmpty { result.fillMissing(from: metadata(from: [:], orderedFields: fields)) }
+        if let leadingID3Size {
+            if leadingID3Size <= head.count {
+                let fields = ID3EmbeddedLyrics.fields(in: head)
+                if !fields.isEmpty { result.fillMissing(from: metadata(from: [:], orderedFields: fields)) }
+            }
+            if let id3Tags = parseID3ExtendedTags(in: head) { result.fillMissing(from: id3Tags) }
         }
         let leadingAPE = leadingAPEItems(in: head)
         if let leadingAPE, leadingAPE.end <= head.count,
@@ -218,37 +195,40 @@ public enum EmbeddedTagMetadataParser {
 
         switch ext {
         case "flac":
-            if let parsed = parseFLACComments(head) {
-                result.fillMissing(from: parsed)
-            }
+            if let parsed = parseFLACComments(head) { result.fillMissing(from: parsed) }
         case "ogg", "opus", "speex":
-            if let parsed = parseOggComments(head) {
+            if let parsed = parseOggComments(head) { result.fillMissing(from: parsed) }
+        case "m4a", "mp4", "m4b", "alac", "m4r", "m4v", "mov", "3gp", "mp4a":
+            if let parsed = parseISOBaseMediaTags(head: head, tail: tail) { result.fillMissing(from: parsed) }
+        case "dsf":
+            if let offset = dsfMetadataOffset(in: head), offset >= 0, offset + 10 <= Int64(head.count) {
+                let slice = head.subdata(in: Int(offset)..<head.count)
+                if let parsed = parseID3Slice(slice) { result.fillMissing(from: parsed) }
+            }
+            if let tail, let parsed = parseID3Slice(completeID3Tag(in: tail) ?? tail) {
                 result.fillMissing(from: parsed)
             }
         case "mod", "xm", "it", "s3m", "stm", "mtm", "ptm":
             result.title = trackerModuleTitle(head, fileExtension: ext)
         case "wma":
-            if let parsed = parseASF(head) {
-                result.fillMissing(from: parsed)
-            }
+            if let parsed = parseASF(head) { result.fillMissing(from: parsed) }
         case "wav", "wave":
-            if let parsed = parseRIFFInfo(head) {
-                result.fillMissing(from: parsed)
-            }
-            if let tail, let parsed = parseRIFFInfo(tail) {
-                result.fillMissing(from: parsed)
+            if let parsed = parseRIFFInfo(head) { result.fillMissing(from: parsed) }
+            if let tail {
+                if let parsed = parseRIFFInfo(tail) { result.fillMissing(from: parsed) }
+                else if let parsed = parseID3Slice(tail) { result.fillMissing(from: parsed) }
             }
         case "aiff", "aif":
-            if let parsed = parseAIFFText(head) {
-                result.fillMissing(from: parsed)
-            }
-            if let tail, let parsed = parseAIFFText(tail) {
-                result.fillMissing(from: parsed)
+            if let parsed = parseAIFFText(head) { result.fillMissing(from: parsed) }
+            if let tail {
+                if let parsed = parseAIFFText(tail) { result.fillMissing(from: parsed) }
+                else if let parsed = parseID3Slice(tail) { result.fillMissing(from: parsed) }
             }
         case "dff":
             for data in [head, tail].compactMap({ $0 }) {
                 let chunks = dsdiffID3Chunks(in: data).map(ChunkField.id3)
                 if let parsed = metadata(from: chunks) { result.fillMissing(from: parsed) }
+                else if let parsed = parseID3Slice(data) { result.fillMissing(from: parsed) }
             }
         default:
             break
@@ -259,12 +239,15 @@ public enum EmbeddedTagMetadataParser {
         var suffixFields: [EmbeddedLyricField] = []
         let precedingFields = result.lyricFields
         for tag in trailingTags(in: suffix, fileExtension: ext).tags.reversed() {
-            let parsed: EmbeddedTagMetadata?
+            var parsed: EmbeddedTagMetadata?
             switch tag {
             case .id3(let range):
                 if range.lowerBound == 0, leadingID3Size == range.count, (tail == nil || head == suffix) { continue }
-                let fields = ID3EmbeddedLyrics.fields(in: suffix.subdata(in: range), mpegFrameDuration: frameDuration)
-                parsed = metadata(from: [:], orderedFields: fields)
+                let id3Bytes = suffix.subdata(in: range)
+                let fields = ID3EmbeddedLyrics.fields(in: id3Bytes, mpegFrameDuration: frameDuration)
+                var combined = metadata(from: [:], orderedFields: fields)
+                if let extTags = parseID3ExtendedTags(in: id3Bytes) { combined.fillMissing(from: extTags) }
+                parsed = combined
             case .ape(let footer):
                 if let leadingAPE, leadingAPE.end == footer + 32, leadingAPE.items.upperBound == footer,
                    (tail == nil || head == suffix) { continue }
@@ -284,157 +267,87 @@ public enum EmbeddedTagMetadataParser {
         return result.isEmpty ? nil : result
     }
 
-    /// The song name every tracker stores at a fixed offset of its header,
-    /// NUL- or space-padded 8-bit text. A module has no artist, album or
-    /// cover field; composers who sign their work do it in sample names,
-    /// which are free text and not read here.
     static func trackerModuleTitle(_ data: Data, fileExtension: String) -> String? {
         let field: (offset: Int, length: Int)
         switch fileExtension {
-        case "xm":
-            guard data.starts(with: Data("Extended Module: ".utf8)) else { return nil }
-            field = (17, 20)
-        case "it":
-            guard data.starts(with: Data("IMPM".utf8)) else { return nil }
-            field = (4, 26)
-        case "mtm":
-            guard data.starts(with: Data("MTM".utf8)) else { return nil }
-            field = (4, 20)
-        case "s3m":
-            guard TrackerModuleSignature.ascii(data, at: 44, count: 4) == "SCRM" else { return nil }
-            field = (0, 28)
-        case "ptm":
-            guard TrackerModuleSignature.ascii(data, at: 44, count: 4) == "PTMF" else { return nil }
-            field = (0, 28)
-        case "mod", "stm":
-            // Neither has a tag at offset 0; the signature check vouches for
-            // the header before the first 20 bytes are taken as a name.
-            guard TrackerModuleSignature.matches(data) else { return nil }
-            field = (0, 20)
-        default:
-            return nil
+        case "xm": guard data.starts(with: Data("Extended Module: ".utf8)) else { return nil }; field = (17, 20)
+        case "it": guard data.starts(with: Data("IMPM".utf8)) else { return nil }; field = (4, 26)
+        case "mtm": guard data.starts(with: Data("MTM".utf8)) else { return nil }; field = (4, 20)
+        case "s3m": guard TrackerModuleSignature.ascii(data, at: 44, count: 4) == "SCRM" else { return nil }; field = (0, 28)
+        case "ptm": guard TrackerModuleSignature.ascii(data, at: 44, count: 4) == "PTMF" else { return nil }; field = (0, 28)
+        case "mod", "stm": guard TrackerModuleSignature.matches(data) else { return nil }; field = (0, 20)
+        default: return nil
         }
         guard data.count >= field.offset + field.length else { return nil }
         let start = data.startIndex + field.offset
         let raw = data[start..<(start + field.length)].prefix { $0 != 0 }
-        let title = String(decoding: raw.map { $0 < 0x20 ? 0x20 : $0 }, as: UTF8.self)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        // Latin-1 bytes that are not valid UTF-8 decode as U+FFFD; such a
-        // name is better replaced by the file name than shown garbled.
-        guard title.contains(where: { $0.isLetter || $0.isNumber }),
-              !title.contains("\u{FFFD}") else { return nil }
+        let title = String(decoding: raw.map { $0 < 0x20 ? 0x20 : $0 }, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard title.contains(where: { $0.isLetter || $0.isNumber }), !title.contains("\u{FFFD}") else { return nil }
         return title
     }
 
-    /// Folds the tags an FFmpeg demuxer exported onto the shared field map.
-    /// Used for containers no bounded parser here reads (Matroska/WebM,
-    /// RealAudio, Wave64, RF64). Keys arrive in FFmpeg's spelling: mixed case,
-    /// and for Matroska tags scoped to a target type, a prefix such as
-    /// `ALBUM/TITLE` — which is the album name, not the song title.
-    public static func parseContainerTags(
-        _ entries: [(key: String, value: String)],
-        coverArtData: Data? = nil
-    ) -> EmbeddedTagMetadata? {
+    public static func parseContainerTags(_ entries: [(key: String, value: String)], coverArtData: Data? = nil) -> EmbeddedTagMetadata? {
         let fields = entries.compactMap { entry -> (key: String, value: String)? in
-            guard let key = containerTagKey(entry.key) else { return nil }
-            return (key, entry.value)
+            containerTagKey(entry.key).map { ($0, entry.value) }
         }
         var result = metadata(fromOrderedTagValues: fields)
-        if result.coverArtData == nil, let coverArtData {
-            result.coverArtData = normalizedImageData(coverArtData)
-        }
+        if result.coverArtData == nil, let coverArtData { result.coverArtData = normalizedImageData(coverArtData) }
         return result.isEmpty ? nil : result
     }
 
     private static func containerTagKey(_ rawKey: String) -> String? {
         let key = normalizedKey(rawKey)
         guard let slash = key.lastIndex(of: "/") else {
-            switch key {
-            // Matroska's own names, where FFmpeg left them unconverted.
-            case "PART_NUMBER": return "TRACKNUMBER"
-            case "DATE_RELEASED", "DATE_RECORDED": return "DATE"
-            default: return key
+            return switch key {
+            case "PART_NUMBER": "TRACKNUMBER"
+            case "DATE_RELEASED", "DATE_RECORDED": "DATE"
+            default: key
             }
         }
         let name = String(key[key.index(after: slash)...])
         switch key[..<slash] {
         case "ALBUM":
-            switch name {
-            case "TITLE": return "ALBUM"
-            case "ARTIST": return "ALBUMARTIST"
-            case "DATE", "DATE_RELEASED", "DATE_RECORDED": return "DATE"
-            case "GENRE": return "GENRE"
-            default: return nil
+            return switch name {
+            case "TITLE": "ALBUM"
+            case "ARTIST": "ALBUMARTIST"
+            case "DATE", "DATE_RELEASED", "DATE_RECORDED": "DATE"
+            case "GENRE": "GENRE"
+            default: nil
             }
-        case "TRACK", "SONG":
-            return containerTagKey(name)
-        case "PART", "SESSION":
-            return name == "PART_NUMBER" ? "DISCNUMBER" : nil
-        default:
-            // `WM/…` and other vendor keys contain a slash of their own.
-            return key
+        case "TRACK", "SONG": return containerTagKey(name)
+        case "PART", "SESSION": return name == "PART_NUMBER" ? "DISCNUMBER" : nil
+        default: return key
         }
     }
 
-    /// Returns the next exact/bounded prefix size required to complete an ASF
-    /// header or an Ogg comment packet. A nil result means the relevant tag
-    /// region is already complete or the format has no head-size declaration.
-    public static func expandedHeadReadSize(
-        fileSize: Int64,
-        currentData: Data,
-        fileExtension: String
-    ) -> Int? {
+    public static func expandedHeadReadSize(fileSize: Int64, currentData: Data, fileExtension: String) -> Int? {
         let ext = normalizedExtension(fileExtension)
         let fileLimit = boundedFileLimit(fileSize)
         guard currentData.count < fileLimit else { return nil }
-
-        if let header = leadingAPEItems(in: currentData), header.end > currentData.count {
-            return min(fileLimit, header.end)
-        }
+        if let header = leadingAPEItems(in: currentData), header.end > currentData.count { return min(fileLimit, header.end) }
         if ext == "wma", let declared = asfHeaderByteCount(in: currentData) {
             let wanted = min(fileLimit, declared)
             return wanted > currentData.count ? wanted : nil
         }
-
-        guard ["ogg", "opus", "speex"].contains(ext) else { return nil }
-        guard let required = scanOggComments(currentData).nextReadSize else { return nil }
-        let doubled = max(currentData.count + 64 * 1024, currentData.count * 2)
-        let wanted = min(fileLimit, max(doubled, required))
+        guard ["ogg", "opus", "speex"].contains(ext), let required = scanOggComments(currentData).nextReadSize else { return nil }
+        let wanted = min(fileLimit, max(max(currentData.count + 64 * 1024, currentData.count * 2), required))
         return wanted > currentData.count ? wanted : nil
     }
 
-    /// Both APE and Lyrics3v2 declare their size at EOF, optionally before ID3v1.
-    public static func expandedTailReadSize(
-        fileSize: Int64,
-        currentData: Data,
-        fileExtension: String
-    ) -> Int? {
+    public static func expandedTailReadSize(fileSize: Int64, currentData: Data, fileExtension: String) -> Int? {
         guard let needed = trailingTags(in: currentData, fileExtension: normalizedExtension(fileExtension)).needed else { return nil }
         let wanted = min(boundedFileLimit(fileSize), needed)
         return wanted > currentData.count ? wanted : nil
     }
 
-    /// DSF stores an absolute ID3 pointer in its fixed 28-byte `DSD ` header.
     public static func dsfMetadataOffset(in data: Data) -> Int64? {
-        guard data.count >= 28,
-              data.prefix(4).elementsEqual(Data("DSD ".utf8)) else {
-            return nil
-        }
+        guard data.count >= 28, data.prefix(4).elementsEqual(Data("DSD ".utf8)) else { return nil }
         let offset = readUInt64LE(data, at: 20)
-        guard offset > 0, offset <= UInt64(Int64.max) else { return nil }
-        return Int64(offset)
+        return (offset > 0 && offset <= UInt64(Int64.max)) ? Int64(offset) : nil
     }
 
-    /// Extracts a structurally complete ID3v2 tag embedded in DSF/DFF, AIFF,
-    /// or RIFF/WAVE ranges. The caller can then reuse its full ID3 text/artwork
-    /// decoder rather than maintaining container-specific frame mappings.
-    public static func embeddedID3Data(
-        head: Data,
-        tail: Data? = nil,
-        fileExtension: String
-    ) -> Data? {
+    public static func embeddedID3Data(head: Data, tail: Data? = nil, fileExtension: String) -> Data? {
         let ext = normalizedExtension(fileExtension)
-
         if ext == "wav" || ext == "wave" {
             if let tag = riffID3Chunk(in: head) { return tag }
             if let tail, let tag = riffID3Chunk(in: tail) { return tag }
@@ -442,30 +355,16 @@ public enum EmbeddedTagMetadataParser {
             if let tag = bigEndianID3Chunk(in: head, dsdiff: ext == "dff") { return tag }
             if let tail, let tag = bigEndianID3Chunk(in: tail, dsdiff: ext == "dff") { return tag }
         } else {
-            if let tag = completeLeadingID3Tag(in: head) { return tag }
-            if let tail, let tag = completeTrailingID3Tag(in: tail) { return tag }
-            return nil
+            return completeLeadingID3Tag(in: head) ?? tail.flatMap(completeTrailingID3Tag)
         }
-
-        if let tag = completeID3Tag(in: head) { return tag }
-        if let tail, let tag = completeID3Tag(in: tail) { return tag }
-        return nil
+        return completeID3Tag(in: head) ?? tail.flatMap(completeID3Tag)
     }
 
     public static func id3TagByteCount(in data: Data) -> Int? {
-        guard data.count >= 10,
-              data.prefix(3).elementsEqual(id3Signature),
-              (2...4).contains(data[3]),
-              data[6] < 0x80, data[7] < 0x80,
-              data[8] < 0x80, data[9] < 0x80 else {
-            return nil
-        }
-        let payload = (Int(data[6]) << 21)
-            | (Int(data[7]) << 14)
-            | (Int(data[8]) << 7)
-            | Int(data[9])
-        let footer = (data[5] & 0x10) != 0 ? 10 : 0
-        let (count, overflow) = 10.addingReportingOverflow(payload + footer)
+        guard data.count >= 10, data.prefix(3).elementsEqual(id3Signature), (2...4).contains(data[3]),
+              data[6] < 0x80, data[7] < 0x80, data[8] < 0x80, data[9] < 0x80 else { return nil }
+        let payload = (Int(data[6]) << 21) | (Int(data[7]) << 14) | (Int(data[8]) << 7) | Int(data[9])
+        let (count, overflow) = 10.addingReportingOverflow(payload + ((data[5] & 0x10) != 0 ? 10 : 0))
         return overflow ? nil : count
     }
 
@@ -1094,38 +993,14 @@ public enum EmbeddedTagMetadataParser {
 
     // MARK: - ASF/WMA
 
-    private static let asfHeaderGUID = Data([
-        0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11,
-        0xA6, 0xD9, 0x00, 0xAA, 0x00, 0x62, 0xCE, 0x6C,
-    ])
-    private static let asfContentDescriptionGUID = Data([
-        0x33, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11,
-        0xA6, 0xD9, 0x00, 0xAA, 0x00, 0x62, 0xCE, 0x6C,
-    ])
-    private static let asfExtendedContentDescriptionGUID = Data([
-        0x40, 0xA4, 0xD0, 0xD2, 0x07, 0xE3, 0xD2, 0x11,
-        0x97, 0xF0, 0x00, 0xA0, 0xC9, 0x5E, 0xA8, 0x50,
-    ])
-    private static let asfHeaderExtensionGUID = Data([
-        0xB5, 0x03, 0xBF, 0x5F, 0x2E, 0xA9, 0xCF, 0x11,
-        0x8E, 0xE3, 0x00, 0xC0, 0x0C, 0x20, 0x53, 0x65,
-    ])
-    private static let asfMetadataGUID = Data([
-        0xEA, 0xCB, 0xF8, 0xC5, 0xAF, 0x5B, 0x77, 0x48,
-        0x84, 0x67, 0xAA, 0x8C, 0x44, 0xFA, 0x4C, 0xCA,
-    ])
-    private static let asfMetadataLibraryGUID = Data([
-        0x94, 0x1C, 0x23, 0x44, 0x98, 0x94, 0xD1, 0x49,
-        0xA1, 0x41, 0x1D, 0x13, 0x4E, 0x45, 0x70, 0x54,
-    ])
-    private static let asfLanguageListGUID = Data([
-        0xA9, 0x46, 0x43, 0x7C, 0xE0, 0xEF, 0xFC, 0x4B,
-        0xB2, 0x29, 0x39, 0x3E, 0xDE, 0x41, 0x5C, 0x85,
-    ])
-    private static let asfXMPGUID = Data([
-        0xCB, 0xCF, 0x7A, 0xBE, 0xA9, 0x97, 0xE8, 0x42,
-        0x9C, 0x71, 0x99, 0x94, 0x91, 0xE3, 0xAF, 0xAC,
-    ])
+    private static let asfHeaderGUID = Data([0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11, 0xA6, 0xD9, 0x00, 0xAA, 0x00, 0x62, 0xCE, 0x6C])
+    private static let asfContentDescriptionGUID = Data([0x33, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11, 0xA6, 0xD9, 0x00, 0xAA, 0x00, 0x62, 0xCE, 0x6C])
+    private static let asfExtendedContentDescriptionGUID = Data([0x40, 0xA4, 0xD0, 0xD2, 0x07, 0xE3, 0xD2, 0x11, 0x97, 0xF0, 0x00, 0xA0, 0xC9, 0x5E, 0xA8, 0x50])
+    private static let asfHeaderExtensionGUID = Data([0xB5, 0x03, 0xBF, 0x5F, 0x2E, 0xA9, 0xCF, 0x11, 0x8E, 0xE3, 0x00, 0xC0, 0x0C, 0x20, 0x53, 0x65])
+    private static let asfMetadataGUID = Data([0xEA, 0xCB, 0xF8, 0xC5, 0xAF, 0x5B, 0x77, 0x48, 0x84, 0x67, 0xAA, 0x8C, 0x44, 0xFA, 0x4C, 0xCA])
+    private static let asfMetadataLibraryGUID = Data([0x94, 0x1C, 0x23, 0x44, 0x98, 0x94, 0xD1, 0x49, 0xA1, 0x41, 0x1D, 0x13, 0x4E, 0x45, 0x70, 0x54])
+    private static let asfLanguageListGUID = Data([0xA9, 0x46, 0x43, 0x7C, 0xE0, 0xEF, 0xFC, 0x4B, 0xB2, 0x29, 0x39, 0x3E, 0xDE, 0x41, 0x5C, 0x85])
+    private static let asfXMPGUID = Data([0xCB, 0xCF, 0x7A, 0xBE, 0xA9, 0x97, 0xE8, 0x42, 0x9C, 0x71, 0x99, 0x94, 0x91, 0xE3, 0xAF, 0xAC])
 
     private static func asfHeaderByteCount(in data: Data) -> Int? {
         guard data.count >= 24,
@@ -1342,19 +1217,11 @@ public enum EmbeddedTagMetadataParser {
 
     private static func decodedASFValue(_ data: Data, type: Int) -> String? {
         switch type {
-        case 0:
-            return decodedUTF16LE(data)
-        case 2, 3:
-            guard data.count >= 4 else { return nil }
-            return String(readUInt32LE(data, at: 0))
-        case 4:
-            guard data.count >= 8 else { return nil }
-            return String(readUInt64LE(data, at: 0))
-        case 5:
-            guard data.count >= 2 else { return nil }
-            return String(readUInt16LE(data, at: 0))
-        default:
-            return nil
+        case 0: decodedUTF16LE(data)
+        case 2, 3: data.count >= 4 ? String(readUInt32LE(data, at: 0)) : nil
+        case 4: data.count >= 8 ? String(readUInt64LE(data, at: 0)) : nil
+        case 5: data.count >= 2 ? String(readUInt16LE(data, at: 0)) : nil
+        default: nil
         }
     }
 
@@ -1486,24 +1353,17 @@ public enum EmbeddedTagMetadataParser {
     }
 
     private static func parseAIFFText(_ data: Data) -> EmbeddedTagMetadata? {
-        guard data.count >= 12,
-              data.prefix(4).elementsEqual(Data("FORM".utf8)),
-              (data[8..<12].elementsEqual(Data("AIFF".utf8))
-                || data[8..<12].elementsEqual(Data("AIFC".utf8))) else { return nil }
-        var cursor = 12
-        var fields: [ChunkField] = []
+        guard data.count >= 12, data.prefix(4).elementsEqual(Data("FORM".utf8)),
+              data[8..<12].elementsEqual(Data("AIFF".utf8)) || data[8..<12].elementsEqual(Data("AIFC".utf8)) else { return nil }
+        var cursor = 12, fields: [ChunkField] = []
         let end = min(data.count, 8 + readUInt32BE(data, at: 4))
         while cursor + 8 <= end {
             guard let identifier = ascii(data, at: cursor, count: 4) else { break }
             let length = readUInt32BE(data, at: cursor + 4)
-            let bodyStart = cursor + 8
-            let bodyEnd = bodyStart + length
+            let bodyStart = cursor + 8, bodyEnd = bodyStart + length
             guard bodyEnd <= end else { break }
             let mappedKey: String? = switch identifier {
-            case "NAME": "TITLE"
-            case "AUTH": "ARTIST"
-            case "(c) ": "COPYRIGHT"
-            case "ANNO": "COMMENT"
+            case "NAME": "TITLE"; case "AUTH": "ARTIST"; case "(c) ": "COPYRIGHT"; case "ANNO": "COMMENT"
             default: nil
             }
             if let mappedKey {
@@ -1531,40 +1391,33 @@ public enum EmbeddedTagMetadataParser {
     private enum ChunkField { case text(String, Data), id3(Data), xmp(Data) }
 
     private static func metadata(from chunks: [ChunkField]) -> EmbeddedTagMetadata? {
-        let bytes = chunks.compactMap { field -> Data? in
-            if case .text(_, let value) = field { return value }
-            return nil
-        }
+        let bytes = chunks.compactMap { field -> Data? in if case .text(_, let v) = field { return v }; return nil }
         var decoded = TextEncodingRepair.decodeTagValues(bytes).makeIterator()
-        var values: [String: [String]] = [:]
-        var lyrics: [EmbeddedLyricField] = []
+        var values: [String: [String]] = [:], lyrics: [EmbeddedLyricField] = [], id3Extended = EmbeddedTagMetadata()
         for field in chunks {
             switch field {
             case .id3(let payload):
                 lyrics.append(contentsOf: ID3EmbeddedLyrics.fields(in: payload))
-            case .xmp(let payload):
-                lyrics.append(contentsOf: xmpLyricFields(in: payload))
+                if let ext = parseID3ExtendedTags(in: payload) { id3Extended.fillMissing(from: ext) }
+            case .xmp(let payload): lyrics.append(contentsOf: xmpLyricFields(in: payload))
             case .text(let name, _):
                 guard let item = decoded.next(), let text = item else { continue }
                 values[name, default: []].append(text)
-                if let role = ISOBaseMediaLyricsParser.lyricFieldRole(name, text: text) {
-                    lyrics.append(role.field(name: name, text: text))
-                }
+                if let role = ISOBaseMediaLyricsParser.lyricFieldRole(name, text: text) { lyrics.append(role.field(name: name, text: text)) }
             }
         }
-        let result = metadata(from: values, orderedFields: lyrics)
+        var result = metadata(from: values, orderedFields: lyrics)
+        if !id3Extended.isEmpty {
+            let orderedLyrics = result.lyricFields
+            id3Extended.fillMissing(from: result); id3Extended.lyricFields = orderedLyrics; result = id3Extended
+        }
         return result.isEmpty ? nil : result
     }
 
-    /// Adobe Dynamic Media defines its lyrics property as text. Other fields
-    /// in the RDF packet (such as comments or rights) describe the asset itself.
     public static func xmpLyricFields(in data: Data) -> [EmbeddedLyricField] {
         guard !data.isEmpty else { return [] }
-        let reader = XMPLyricReader()
-        let parser = XMLParser(data: data)
-        parser.shouldProcessNamespaces = true
-        parser.shouldReportNamespacePrefixes = true
-        parser.delegate = reader
+        let reader = XMPLyricReader(), parser = XMLParser(data: data)
+        parser.shouldProcessNamespaces = true; parser.shouldReportNamespacePrefixes = true; parser.delegate = reader
         if parser.parse(), !reader.fields.isEmpty { return reader.fields }
         guard let packet = CGImageMetadataCreateFromXMPData(data as CFData) else { return [] }
         var result: [EmbeddedLyricField] = []
@@ -1574,9 +1427,9 @@ public enum EmbeddedTagMetadataParser {
                   let text = CGImageMetadataTagCopyValue(tag) as? String,
                   !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return true }
             let qualifiers = CGImageMetadataTagCopyQualifiers(tag) as? [CGImageMetadataTag] ?? []
-            let language = qualifiers.first { qualifier in
-                CGImageMetadataTagCopyName(qualifier) as String? == "lang"
-                    && CGImageMetadataTagCopyNamespace(qualifier) as String? == "http://www.w3.org/XML/1998/namespace"
+            let language = qualifiers.first {
+                CGImageMetadataTagCopyName($0) as String? == "lang"
+                    && CGImageMetadataTagCopyNamespace($0) as String? == "http://www.w3.org/XML/1998/namespace"
             }.flatMap { CGImageMetadataTagCopyValue($0) as? String }.flatMap(LyricLanguageCodePolicy.canonicalIdentifier)
             result.append(.init(name: "xmpDM:lyrics", text: text, languageCode: language))
             return true
@@ -1585,95 +1438,55 @@ public enum EmbeddedTagMetadataParser {
     }
 
     private final class XMPLyricReader: NSObject, XMLParserDelegate {
-        private let rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
-        private let dynamicMedia = "http://ns.adobe.com/xmp/1.0/DynamicMedia/"
-        private var prefixes: [String: [String]] = [:]
-        private var languages: [String?] = []
-        private var lyricDepth: Int?
-        private var valueDepth: Int?
-        private var value = ""
+        private let rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#", dynamicMedia = "http://ns.adobe.com/xmp/1.0/DynamicMedia/"
+        private var prefixes: [String: [String]] = [:], languages: [String?] = [], lyricDepth: Int?, valueDepth: Int?, value = ""
         var fields: [EmbeddedLyricField] = []
-
-        func parser(_ parser: XMLParser, didStartMappingPrefix prefix: String, toURI uri: String) {
-            prefixes[prefix, default: []].append(uri)
-        }
-
-        func parser(_ parser: XMLParser, didEndMappingPrefix prefix: String) {
-            _ = prefixes[prefix]?.popLast()
-        }
-
-        func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI uri: String?,
-                    qualifiedName: String?, attributes: [String: String]) {
-            let language = attributes["xml:lang"].flatMap(LyricLanguageCodePolicy.canonicalIdentifier) ?? languages.last ?? nil
-            languages.append(language)
+        func parser(_ parser: XMLParser, didStartMappingPrefix prefix: String, toURI uri: String) { prefixes[prefix, default: []].append(uri) }
+        func parser(_ parser: XMLParser, didEndMappingPrefix prefix: String) { _ = prefixes[prefix]?.popLast() }
+        func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI uri: String?, qualifiedName: String?, attributes: [String: String]) {
+            languages.append(attributes["xml:lang"].flatMap(LyricLanguageCodePolicy.canonicalIdentifier) ?? languages.last ?? nil)
             if uri == rdf && name == "Description" {
-                for (attribute, text) in attributes {
-                    let parts = attribute.split(separator: ":", maxSplits: 1)
-                    if parts.count == 2, parts[1] == "lyrics", prefixes[String(parts[0])]?.last == dynamicMedia {
-                        add(text)
-                    }
+                for (attr, text) in attributes {
+                    let parts = attr.split(separator: ":", maxSplits: 1)
+                    if parts.count == 2, parts[1] == "lyrics", prefixes[String(parts[0])]?.last == dynamicMedia { add(text) }
                 }
             }
-            if uri == dynamicMedia && name == "lyrics" {
-                lyricDepth = languages.count
-                valueDepth = languages.count
-                value = ""
-            } else if lyricDepth != nil, uri == rdf && (name == "li" || name == "value") {
-                valueDepth = languages.count
-                value = ""
-            }
+            if uri == dynamicMedia && name == "lyrics" { lyricDepth = languages.count; valueDepth = languages.count; value = "" }
+            else if lyricDepth != nil, uri == rdf && (name == "li" || name == "value") { valueDepth = languages.count; value = "" }
         }
-
-        func parser(_ parser: XMLParser, foundCharacters text: String) {
-            if valueDepth == languages.count { value += text }
-        }
-
-        func parser(_ parser: XMLParser, foundCDATA bytes: Data) {
-            if valueDepth == languages.count { value += String(decoding: bytes, as: UTF8.self) }
-        }
-
+        func parser(_ parser: XMLParser, foundCharacters text: String) { if valueDepth == languages.count { value += text } }
+        func parser(_ parser: XMLParser, foundCDATA bytes: Data) { if valueDepth == languages.count { value += String(decoding: bytes, as: UTF8.self) } }
         func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI uri: String?, qualifiedName: String?) {
             if valueDepth == languages.count { add(value); value = ""; valueDepth = nil }
             if lyricDepth == languages.count { lyricDepth = nil }
             _ = languages.popLast()
         }
-
         private func add(_ text: String) {
-            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-            fields.append(.init(name: "xmpDM:lyrics", text: text, languageCode: languages.last ?? nil))
+            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                fields.append(.init(name: "xmpDM:lyrics", text: text, languageCode: languages.last ?? nil))
+            }
         }
     }
 
     // MARK: - Embedded ID3 chunks
 
-    /// DSDIFF writers put ID3 at the top level or inside PROP/SND. Chunk sizes
-    /// are 64-bit and exclude the pad byte, even on files larger than 4 GB.
     private struct DSDIFFChunks {
         let end: Int64
         private var pending: [Range<Int64>]
-
         init?(_ head: Data) {
             guard head.count >= 16, head.starts(with: "FRM8".utf8), head[12..<16].elementsEqual("DSD ".utf8),
                   let size = Int64(exactly: readUInt64BE(head, at: 4)), size >= 4, size <= Int64.max - 12 else { return nil }
-            end = size + 12
-            pending = end >= 28 ? [16..<end] : []
+            end = size + 12; pending = end >= 28 ? [16..<end] : []
         }
-
         var nextOffset: Int64? { pending.last?.lowerBound }
         var headerLength: Int { pending.last.map { Int(min(16, $0.upperBound - $0.lowerBound)) } ?? 0 }
-
         mutating func advance(_ header: Data) -> Range<Int64>? {
-            guard let remaining = pending.popLast(), header.count >= 12,
-                  let size = Int64(exactly: readUInt64BE(header, at: 4)) else { return nil }
+            guard let remaining = pending.popLast(), header.count >= 12, let size = Int64(exactly: readUInt64BE(header, at: 4)) else { return nil }
             let start = remaining.lowerBound + 12
             guard size <= remaining.upperBound - start else { return nil }
             let end = start + size
-            if remaining.upperBound - end >= 12 + size % 2 {
-                pending.append((end + size % 2)..<remaining.upperBound)
-            }
-            if header.starts(with: "PROP".utf8), size >= 16, header.count >= 16, header[12..<16].elementsEqual("SND ".utf8) {
-                pending.append((start + 4)..<end)
-            }
+            if remaining.upperBound - end >= 12 + size % 2 { pending.append((end + size % 2)..<remaining.upperBound) }
+            if header.starts(with: "PROP".utf8), size >= 16, header.count >= 16, header[12..<16].elementsEqual("SND ".utf8) { pending.append((start + 4)..<end) }
             return header.starts(with: "ID3 ".utf8) || header.starts(with: "id3 ".utf8) ? start..<end : nil
         }
     }
@@ -1683,51 +1496,35 @@ public enum EmbeddedTagMetadataParser {
         var result: [Data] = []
         while let offset = scan.nextOffset, offset <= data.count - scan.headerLength {
             let header = data.subdata(in: Int(offset)..<(Int(offset) + scan.headerLength))
-            if let range = scan.advance(header), range.upperBound <= data.count {
-                result.append(data.subdata(in: Int(range.lowerBound)..<Int(range.upperBound)))
-            }
+            if let range = scan.advance(header), range.upperBound <= data.count { result.append(data.subdata(in: Int(range.lowerBound)..<Int(range.upperBound))) }
         }
         return result
     }
 
     private static func riffID3Chunk(in data: Data) -> Data? {
-        guard data.count >= 12,
-              data.prefix(4).elementsEqual(Data("RIFF".utf8)) else {
-            return completeID3Tag(in: data)
-        }
+        guard data.count >= 12, data.prefix(4).elementsEqual(Data("RIFF".utf8)) else { return completeID3Tag(in: data) }
         var cursor = 12
         while cursor + 8 <= data.count {
-            guard let identifier = ascii(data, at: cursor, count: 4) else { break }
-            let length = readUInt32LE(data, at: cursor + 4)
-            let bodyStart = cursor + 8
-            let bodyEnd = bodyStart + length
+            guard let id = ascii(data, at: cursor, count: 4) else { break }
+            let length = readUInt32LE(data, at: cursor + 4), bodyStart = cursor + 8, bodyEnd = bodyStart + length
             guard bodyEnd <= data.count else { break }
-            if ["id3 ", "ID3 "].contains(identifier) {
-                return completeID3Tag(in: data.subdata(in: bodyStart..<bodyEnd))
-            }
+            if id == "id3 " || id == "ID3 " { return completeID3Tag(in: data.subdata(in: bodyStart..<bodyEnd)) }
             cursor = bodyEnd + (length.isMultiple(of: 2) ? 0 : 1)
         }
         return completeID3Tag(in: data)
     }
 
     private static func bigEndianID3Chunk(in data: Data, dsdiff: Bool) -> Data? {
-        if dsdiff, DSDIFFChunks(data) != nil, let embedded = dsdiffID3Chunks(in: data).first {
-            return completeLeadingID3Tag(in: embedded)
-        }
-        var cursor = 0
-        if data.starts(with: "FORM".utf8) { cursor = 12 }
-        else if dsdiff, data.starts(with: "FRM8".utf8) { cursor = 16 }
+        if dsdiff, DSDIFFChunks(data) != nil, let embedded = dsdiffID3Chunks(in: data).first { return completeLeadingID3Tag(in: embedded) }
+        var cursor = data.starts(with: "FORM".utf8) ? 12 : (dsdiff && data.starts(with: "FRM8".utf8) ? 16 : 0)
         let headerSize = dsdiff ? 12 : 8
         while cursor <= data.count - headerSize {
-            guard let identifier = ascii(data, at: cursor, count: 4) else { break }
+            guard let id = ascii(data, at: cursor, count: 4) else { break }
             let bodyStart = cursor + headerSize
             let size = dsdiff ? readUInt64BE(data, at: cursor + 4) : UInt64(readUInt32BE(data, at: cursor + 4))
             guard size <= UInt64(data.count - bodyStart) else { break }
-            let length = Int(size)
-            let bodyEnd = bodyStart + length
-            if identifier == "ID3 " || identifier == "id3 " {
-                if let tag = completeLeadingID3Tag(in: data.subdata(in: bodyStart..<bodyEnd)) { return tag }
-            }
+            let length = Int(size), bodyEnd = bodyStart + length
+            if (id == "ID3 " || id == "id3 "), let tag = completeLeadingID3Tag(in: data.subdata(in: bodyStart..<bodyEnd)) { return tag }
             cursor = bodyEnd + (length.isMultiple(of: 2) ? 0 : 1)
         }
         return completeID3Tag(in: data)
@@ -1735,43 +1532,302 @@ public enum EmbeddedTagMetadataParser {
 
     private static func completeID3Tag(in data: Data) -> Data? {
         var searchStart = 0
-        while searchStart + 10 <= data.count,
-              let range = data.range(of: id3Signature, in: searchStart..<data.count) {
-            let start = range.lowerBound
-            let candidate = data.subdata(in: start..<data.count)
-            if let byteCount = id3TagByteCount(in: candidate), byteCount <= candidate.count {
-                return candidate.subdata(in: 0..<byteCount)
-            }
-            searchStart = start + 1
+        while searchStart + 10 <= data.count, let range = data.range(of: id3Signature, in: searchStart..<data.count) {
+            let candidate = data.subdata(in: range.lowerBound..<data.count)
+            if let byteCount = id3TagByteCount(in: candidate), byteCount <= candidate.count { return candidate.subdata(in: 0..<byteCount) }
+            searchStart = range.lowerBound + 1
         }
         return nil
     }
 
     private static func completeLeadingID3Tag(in data: Data) -> Data? {
-        guard let byteCount = id3TagByteCount(in: data), byteCount <= data.count else {
-            return nil
-        }
+        guard let byteCount = id3TagByteCount(in: data), byteCount <= data.count else { return nil }
         return data.subdata(in: 0..<byteCount)
     }
 
     private static func completeTrailingID3Tag(in data: Data) -> Data? {
-        var end = data.count
-        if end >= 128, data[(end - 128)..<(end - 125)].elementsEqual("TAG".utf8) { end -= 128 }
+        let end = (data.count >= 128 && data[(data.count - 128)..<(data.count - 125)].elementsEqual("TAG".utf8)) ? data.count - 128 : data.count
         return trailingID3Range(in: data, endingAt: end).map { data.subdata(in: $0) }
     }
 
     private static func trailingID3Range(in data: Data, endingAt end: Int) -> Range<Int>? {
         if id3TagByteCount(in: data) == end { return 0..<end }
         var searchStart = max(0, end - maximumRangeByteCount)
-        while searchStart <= end - 10,
-              let range = data.range(of: id3Signature, in: searchStart..<(end - 7)) {
-            let start = range.lowerBound
-            if let byteCount = id3TagByteCount(in: data.subdata(in: start..<(start + 10))), byteCount == end - start {
-                return start..<end
+        while searchStart <= end - 10, let range = data.range(of: id3Signature, in: searchStart..<(end - 7)) {
+            if let count = id3TagByteCount(in: data.subdata(in: range.lowerBound..<(range.lowerBound + 10))), count == end - range.lowerBound {
+                return range.lowerBound..<end
             }
-            searchStart = start + 1
+            searchStart = range.lowerBound + 1
         }
         return nil
+    }
+
+    // MARK: - ID3v2 & ISO Base Media extended tags
+
+    private static func parseID3Slice(_ data: Data) -> EmbeddedTagMetadata? {
+        guard id3TagByteCount(in: data) != nil else { return nil }
+        let fields = ID3EmbeddedLyrics.fields(in: data)
+        var result = fields.isEmpty ? EmbeddedTagMetadata() : metadata(from: [:], orderedFields: fields)
+        if let ext = parseID3ExtendedTags(in: data) { result.fillMissing(from: ext) }
+        return result.isEmpty ? nil : result
+    }
+
+    private static func parseID3ExtendedTags(in data: Data) -> EmbeddedTagMetadata? {
+        guard data.count >= 10, data.starts(with: id3Signature), (2...4).contains(data[3]) else { return nil }
+        let version = Int(data[3])
+        let tagEnd = min(data.count, id3TagByteCount(in: data) ?? data.count)
+        guard tagEnd > 10 else { return nil }
+        var tag = data.subdata(in: 10..<tagEnd)
+        if (data[5] & 0x80) != 0 { tag = ID3TextMetadataParser.removingUnsynchronization(from: tag) }
+        var cursor = ID3TextMetadataParser.extendedHeaderLength(in: tag, version: version, flags: data[5])
+        var emptyDescComment: String?
+        var namedDescComment: String?
+        var moods: [String] = [], languages: [String] = [], composers: [String] = []
+        var bpm: Int?
+        var customValues: [String: [String]] = [:]
+
+        while cursor < tag.count {
+            let frameID: String
+            var payload: Data
+            if version == 2 {
+                guard cursor + 6 <= tag.count, let id = ascii(tag, at: cursor, count: 3),
+                      !id.trimmingCharacters(in: CharacterSet(charactersIn: "\0")).isEmpty else { break }
+                let size = (Int(tag[cursor + 3]) << 16) | (Int(tag[cursor + 4]) << 8) | Int(tag[cursor + 5])
+                guard size > 0, cursor + 6 + size <= tag.count else { break }
+                frameID = id; payload = tag.subdata(in: (cursor + 6)..<(cursor + 6 + size)); cursor += 6 + size
+            } else {
+                guard cursor + 10 <= tag.count, let id = ascii(tag, at: cursor, count: 4),
+                      !id.trimmingCharacters(in: CharacterSet(charactersIn: "\0")).isEmpty else { break }
+                let syncValid = tag[(cursor + 4)..<(cursor + 8)].allSatisfy { $0 < 0x80 }
+                let size = (version == 4 && syncValid) ? ID3TextMetadataParser.syncSafeInt(tag, at: cursor + 4) : readUInt32BE(tag, at: cursor + 4)
+                let flags = tag[cursor + 9]
+                let end = cursor + 10 + size
+                guard size > 0, end <= tag.count else { break }
+                let blocked = version == 3 ? (flags & 0xC0) != 0 : (flags & 0x0C) != 0
+                var start = cursor + 10
+                if version == 3, (flags & 0x20) != 0 { start += 1 }
+                if version == 4 {
+                    if (flags & 0x40) != 0 { start += 1 }
+                    if (flags & 0x01) != 0 { start += 4 }
+                }
+                cursor = end
+                guard !blocked, start < end else { continue }
+                frameID = id; payload = tag.subdata(in: start..<end)
+                if version == 4, (flags & 0x02) != 0 { payload = ID3TextMetadataParser.removingUnsynchronization(from: payload) }
+            }
+            switch frameID {
+            case "COMM", "COM":
+                guard payload.count >= 4, payload[0] <= 3,
+                      let pair = splitID3DescribedText(payload.subdata(in: 4..<payload.count), encoding: payload[0]),
+                      !isIgnoredCommentDescriptor(pair.desc), let cleaned = cleanComment(pair.values.joined(separator: "\n")) else { continue }
+                if pair.desc.isEmpty { emptyDescComment = emptyDescComment ?? cleaned }
+                else { namedDescComment = namedDescComment ?? cleaned }
+            case "TMOO": appendID3Values(payload, to: &moods)
+            case "TLAN", "TLA": appendID3Values(payload, to: &languages)
+            case "TCOM", "TCM": appendID3Values(payload, to: &composers)
+            case "TBPM", "TBP":
+                if bpm == nil { bpm = decodeID3Values(payload).first.flatMap(parsedBPM) }
+            case "TXXX", "TXX":
+                guard payload.count >= 2, payload[0] <= 3,
+                      let pair = splitID3DescribedText(Data(payload.dropFirst()), encoding: payload[0]),
+                      !isIgnoredCommentDescriptor(pair.desc) else { continue }
+                let key = normalizedKey(pair.desc)
+                if ["MOOD", "LANGUAGE", "COMPOSER", "BPM", "TEMPO", "COMMENT", "DESCRIPTION"].contains(key) {
+                    customValues[key, default: []].append(contentsOf: pair.values)
+                }
+            default: break
+            }
+        }
+        let custom = customValues.isEmpty ? EmbeddedTagMetadata() : metadata(from: customValues)
+        let result = EmbeddedTagMetadata(
+            comment: emptyDescComment ?? namedDescComment ?? custom.comment,
+            mood: moods.isEmpty ? custom.mood : moods.joined(separator: "; "),
+            language: languages.isEmpty ? custom.language : languages.joined(separator: "; "),
+            composer: composers.isEmpty ? custom.composer : composers.joined(separator: "; "),
+            bpm: bpm ?? custom.bpm
+        )
+        return result.isEmpty ? nil : result
+    }
+
+    private static func decodeID3Values(_ payload: Data) -> [String] {
+        guard let enc = payload.first, enc <= 3 else { return [] }
+        return TextEncodingRepair.decodeID3TextValues(Data(payload.dropFirst()), encodingByte: enc)
+    }
+
+    private static func appendID3Values(_ payload: Data, to target: inout [String]) {
+        for v in decodeID3Values(payload) where !target.contains(where: { $0.caseInsensitiveCompare(v) == .orderedSame }) {
+            target.append(v)
+        }
+    }
+
+    private static func splitID3DescribedText(_ data: Data, encoding: UInt8) -> (desc: String, values: [String])? {
+        let step = (encoding == 1 || encoding == 2) ? 2 : 1
+        guard data.count >= step else { return nil }
+        var nulPos: Int?
+        for idx in stride(from: 0, through: data.count - step, by: step) where data[idx] == 0 && (step == 1 || data[idx + 1] == 0) {
+            nulPos = idx; break
+        }
+        guard let nulPos else { return nil }
+        let descData = data.subdata(in: 0..<nulPos)
+        var valData = data.subdata(in: (nulPos + step)..<data.count)
+        if encoding == 1, descData.count >= 2 {
+            let bom = descData.prefix(2)
+            if (bom.elementsEqual([0xFF, 0xFE]) || bom.elementsEqual([0xFE, 0xFF])),
+               !(valData.starts(with: [0xFF, 0xFE]) || valData.starts(with: [0xFE, 0xFF])) {
+                valData = Data(bom) + valData
+            }
+        }
+        let desc = (TextEncodingRepair.decodeID3Text(descData, encodingByte: encoding) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
+        let values = TextEncodingRepair.decodeID3TextValues(valData, encodingByte: encoding)
+        return values.isEmpty ? nil : (desc, values)
+    }
+
+    private static func parseISOBaseMediaTags(head: Data, tail: Data?) -> EmbeddedTagMetadata? {
+        var out = EmbeddedTagMetadata()
+        let slices = [head, tail].compactMap { $0 }.filter { !$0.isEmpty }
+        for slice in slices {
+            for moov in isoMoovRanges(in: slice) {
+                var metas: [Range<Int>] = []
+                for child in isoBoxes(in: slice, range: moov) {
+                    if child.type == 0x6D657461 { metas.append(child.payload) }
+                    else if child.type == 0x75647461 {
+                        metas += isoBoxes(in: slice, range: child.payload).filter { $0.type == 0x6D657461 }.map(\.payload)
+                    }
+                }
+                for meta in metas where meta.count >= 4 {
+                    let children = isoBoxes(in: slice, range: (meta.lowerBound + 4)..<meta.upperBound)
+                    let keys = children.first { $0.type == 0x6B657973 }.map { isoKeys(in: slice, range: $0.payload) } ?? [:]
+                    for list in children where list.type == 0x696C7374 {
+                        for item in isoBoxes(in: slice, range: list.payload) {
+                            applyISOItem(type: item.type, payload: item.payload, in: slice, keys: keys, to: &out)
+                        }
+                    }
+                }
+            }
+        }
+        return out.isEmpty ? nil : out
+    }
+
+    private static func applyISOItem(type: UInt32, payload: Range<Int>, in data: Data, keys: [UInt32: String], to out: inout EmbeddedTagMetadata) {
+        switch type {
+        case 0xA9636D74:
+            if let text = isoItemTexts(in: data, range: payload).first, let c = cleanComment(text) { out.comment = out.comment ?? c }
+        case 0xA9777274:
+            let texts = isoItemTexts(in: data, range: payload)
+            if !texts.isEmpty { out.composer = out.composer ?? texts.joined(separator: "; ") }
+        case 0x746D706F:
+            out.bpm = out.bpm ?? isoItemBPM(in: data, range: payload)
+        case 0x2D2D2D2D:
+            let subs = isoBoxes(in: data, range: payload)
+            let mean = subs.first { $0.type == 0x6D65616E && $0.payload.count >= 4 }
+                .flatMap { String(data: data.subdata(in: ($0.payload.lowerBound + 4)..<$0.payload.upperBound), encoding: .utf8) }
+            guard mean == nil || mean?.isEmpty == true || mean?.caseInsensitiveCompare("com.apple.iTunes") == .orderedSame,
+                  let nameBox = subs.first(where: { $0.type == 0x6E616D65 && $0.payload.count >= 4 }),
+                  let name = String(data: data.subdata(in: (nameBox.payload.lowerBound + 4)..<nameBox.payload.upperBound), encoding: .utf8) else { return }
+            applyKeyedISOTexts(name: name, texts: isoItemTexts(in: data, range: payload), to: &out)
+        default:
+            guard var key = keys[type] else { return }
+            for prefix in ["com.apple.quicktime.", "com.apple.itunes."] where key.lowercased().hasPrefix(prefix) {
+                key = String(key.dropFirst(prefix.count))
+            }
+            applyKeyedISOTexts(name: key, texts: isoItemTexts(in: data, range: payload), to: &out)
+        }
+    }
+
+    private static func applyKeyedISOTexts(name: String, texts: [String], to out: inout EmbeddedTagMetadata) {
+        guard !texts.isEmpty, !isIgnoredCommentDescriptor(name) else { return }
+        switch normalizedKey(name) {
+        case "MOOD": out.mood = out.mood ?? texts.joined(separator: "; ")
+        case "LANGUAGE": out.language = out.language ?? texts.joined(separator: "; ")
+        case "COMPOSER": out.composer = out.composer ?? texts.joined(separator: "; ")
+        case "COMMENT", "DESCRIPTION":
+            if let c = cleanComment(texts[0]) { out.comment = out.comment ?? c }
+        case "BPM", "TEMPO": out.bpm = out.bpm ?? parsedBPM(texts[0])
+        default: break
+        }
+    }
+
+    private static func isoBoxes(in data: Data, range: Range<Int>) -> [(type: UInt32, payload: Range<Int>)] {
+        var result: [(UInt32, Range<Int>)] = []
+        var cursor = range.lowerBound
+        while cursor + 8 <= range.upperBound {
+            let size32 = UInt32(bitPattern: Int32(truncatingIfNeeded: readUInt32BE(data, at: cursor)))
+            let type = UInt32(bitPattern: Int32(truncatingIfNeeded: readUInt32BE(data, at: cursor + 4)))
+            var header = 8, size = Int(size32)
+            if size32 == 1 {
+                guard cursor + 16 <= range.upperBound, let wide = Int(exactly: readUInt64BE(data, at: cursor + 8)) else { break }
+                size = wide; header = 16
+            } else if size32 == 0 { size = range.upperBound - cursor }
+            guard size >= header, size <= range.upperBound - cursor else { break }
+            result.append((type, (cursor + header)..<(cursor + size)))
+            cursor += size
+        }
+        return result
+    }
+
+    private static func isoMoovRanges(in data: Data) -> [Range<Int>] {
+        let top = isoBoxes(in: data, range: 0..<data.count).filter { $0.type == 0x6D6F6F76 }.map(\.payload)
+        if !top.isEmpty { return top }
+        let moovSig = Data("moov".utf8)
+        let childTypes: Set<UInt32> = [0x6D766864, 0x7472616B, 0x75647461, 0x6D657461, 0x6D766578]
+        var found: [Range<Int>] = []
+        var search = 4
+        while search <= data.count - 12, let hit = data.range(of: moovSig, in: search..<data.count) {
+            let start = hit.lowerBound - 4
+            let boxes = isoBoxes(in: data, range: start..<data.count)
+            if let first = boxes.first, first.type == 0x6D6F6F76,
+               let child = isoBoxes(in: data, range: first.payload).first, childTypes.contains(child.type) {
+                found.append(first.payload); search = first.payload.upperBound
+            } else { search = hit.lowerBound + 1 }
+        }
+        return found
+    }
+
+    private static func isoKeys(in data: Data, range: Range<Int>) -> [UInt32: String] {
+        guard range.count >= 8 else { return [:] }
+        let count = readUInt32BE(data, at: range.lowerBound + 4)
+        guard count > 0, count <= (range.count - 8) / 8 else { return [:] }
+        var cursor = range.lowerBound + 8, map: [UInt32: String] = [:]
+        for idx in 1...count {
+            guard cursor + 8 <= range.upperBound else { return [:] }
+            let entrySize = readUInt32BE(data, at: cursor)
+            guard entrySize >= 8, entrySize <= range.upperBound - cursor else { return [:] }
+            if let key = String(data: data.subdata(in: (cursor + 8)..<(cursor + entrySize)), encoding: .utf8) {
+                map[UInt32(idx)] = key
+            }
+            cursor += entrySize
+        }
+        return map
+    }
+
+    private static func isoItemTexts(in data: Data, range: Range<Int>) -> [String] {
+        var result: [String] = []
+        for box in isoBoxes(in: data, range: range) where box.type == 0x64617461 && box.payload.count > 8 {
+            let kind = UInt32(bitPattern: Int32(truncatingIfNeeded: readUInt32BE(data, at: box.payload.lowerBound))) & 0x00FF_FFFF
+            let bytes = data.subdata(in: (box.payload.lowerBound + 8)..<box.payload.upperBound)
+            let decoded: String? = if [2, 5].contains(kind) || (bytes.count >= 2 && ([0xFE, 0xFF].contains(bytes[0]) && [0xFE, 0xFF].contains(bytes[1]) && bytes[0] != bytes[1])) {
+                TextEncodingRepair.bestDecoding(of: bytes, encodings: [.utf16, .utf16BigEndian, .utf16LittleEndian])
+            } else if [0, 1, 3, 4].contains(kind) {
+                TextEncodingRepair.bestDecoding(of: bytes, encodings: TextEncodingRepair.legacyTextEncodings)
+            } else { nil }
+            if let text = decoded?.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\0\u{FEFF}"))), !text.isEmpty {
+                result.append(TextEncodingRepair.repaired(text) ?? text)
+            }
+        }
+        return result
+    }
+
+    private static func isoItemBPM(in data: Data, range: Range<Int>) -> Int? {
+        for box in isoBoxes(in: data, range: range) where box.type == 0x64617461 && box.payload.count > 8 {
+            let kind = UInt32(bitPattern: Int32(truncatingIfNeeded: readUInt32BE(data, at: box.payload.lowerBound))) & 0x00FF_FFFF
+            let raw = data[(box.payload.lowerBound + 8)..<box.payload.upperBound]
+            if [0, 21, 22].contains(kind), (1...4).contains(raw.count) {
+                let value = raw.reduce(0) { ($0 << 8) | Int($1) }
+                if value > 0 { return value }
+            }
+        }
+        return isoItemTexts(in: data, range: range).first.flatMap(parsedBPM)
     }
 
     // MARK: - Shared field mapping
@@ -1786,41 +1842,39 @@ public enum EmbeddedTagMetadataParser {
         func all(_ keys: String...) -> [String]? {
             var result: [String] = []
             for key in keys {
-                for value in values[normalizedKey(key)] ?? [] where !result.contains(value) {
-                    result.append(value)
-                }
+                for value in values[normalizedKey(key)] ?? [] where !result.contains(value) { result.append(value) }
             }
             return result.isEmpty ? nil : result
         }
+        func firstComment(_ keys: String...) -> String? {
+            for key in keys {
+                for value in values[normalizedKey(key)] ?? [] {
+                    if let cleaned = cleanComment(value) { return cleaned }
+                }
+            }
+            return nil
+        }
 
         let artists = all("ARTIST", "AUTHOR", "WM/AUTHOR", "IART")
-        let albumArtists = all("ALBUMARTIST")
-            ?? all("ALBUM ARTIST")
-            ?? all("ALBUM_ARTIST")
-            ?? all("WM/ALBUMARTIST")
+        let albumArtists = all("ALBUMARTIST") ?? all("ALBUM ARTIST") ?? all("ALBUM_ARTIST") ?? all("WM/ALBUMARTIST")
         let track = first("TRACKNUMBER", "TRACK", "WM/TRACKNUMBER", "IPRT", "ITRK")
         let disc = first("DISCNUMBER", "DISC", "WM/PARTOFSET")
         let date = first("DATE", "YEAR", "WM/YEAR", "ICRD")
         // Dictionary-only decoders do not have file order; retain the legacy order of known keys.
         let fields = orderedFields ?? (originalLyricKeys + values.keys.sorted().filter { !originalLyricKeys.contains($0) }).flatMap { key in
-            (values[key] ?? []).compactMap { text in
-                ISOBaseMediaLyricsParser.lyricFieldRole(key, text: text)?.field(name: key, text: text)
-            }
+            (values[key] ?? []).compactMap { ISOBaseMediaLyricsParser.lyricFieldRole(key, text: $0)?.field(name: key, text: $0) }
         }
         let lyricFields = resolvedLyricFields(from: values, fields: fields)
         var result = EmbeddedTagMetadata(
             title: first("TITLE", "WM/TITLE", "INAM"),
-            artist: artists?.joined(separator: "; "),
-            artists: artists,
+            artist: artists?.joined(separator: "; "), artists: artists,
             albumTitle: first("ALBUM", "ALBUMTITLE", "WM/ALBUMTITLE", "IPRD"),
             releaseType: all("RELEASETYPE", "RELEASE TYPE", "MUSICBRAINZ_ALBUMTYPE", "MusicBrainz Album Type", "ALBUMTYPE")?.joined(separator: "; "),
             albumArtist: albumArtists?.joined(separator: "; "),
-            trackNumber: track.flatMap(leadingInteger),
-            discNumber: disc.flatMap(leadingInteger),
+            trackNumber: track.flatMap(leadingInteger), discNumber: disc.flatMap(leadingInteger),
             year: date.flatMap(year),
             genre: GenreTagValues.joined(all("GENRE") ?? all("WM/GENRE") ?? all("IGNR") ?? []),
-            lyrics: lyricFields.lyrics,
-            lyricsLanguageCode: lyricFields.lyricsLanguageCode,
+            lyrics: lyricFields.lyrics, lyricsLanguageCode: lyricFields.lyricsLanguageCode,
             translatedLyrics: lyricFields.translatedLyrics,
             translatedLyricsLanguageCode: lyricFields.translatedLyricsLanguageCode,
             languageTaggedLyrics: lyricFields.languageTaggedLyrics,
@@ -1829,54 +1883,68 @@ public enum EmbeddedTagMetadataParser {
             replayGainTrackGain: first("REPLAYGAIN_TRACK_GAIN").flatMap(replayGain),
             replayGainTrackPeak: first("REPLAYGAIN_TRACK_PEAK").flatMap(Double.init),
             replayGainAlbumGain: first("REPLAYGAIN_ALBUM_GAIN").flatMap(replayGain),
-            replayGainAlbumPeak: first("REPLAYGAIN_ALBUM_PEAK").flatMap(Double.init)
+            replayGainAlbumPeak: first("REPLAYGAIN_ALBUM_PEAK").flatMap(Double.init),
+            comment: firstComment("COMMENT", "DESCRIPTION", "WM/DESCRIPTION", "ICMT"),
+            mood: all("MOOD", "WM/MOOD")?.joined(separator: "; "),
+            language: all("LANGUAGE", "TLAN", "WM/LANGUAGE", "ILNG")?.joined(separator: "; "),
+            composer: all("COMPOSER", "TCOM", "WM/COMPOSER", "IMUS")?.joined(separator: "; "),
+            bpm: first("BPM", "TEMPO", "TBPM", "WM/BEATSPERMINUTE").flatMap(parsedBPM)
         )
-
         result.lyricFields = fields
-
         if let encoded = first("METADATA_BLOCK_PICTURE"),
            let picture = Data(base64Encoded: encoded, options: .ignoreUnknownCharacters) {
             result.coverArtData = parseFLACPicture(picture)
         }
-        if result.coverArtData == nil,
-           let encoded = first("COVERART"),
+        if result.coverArtData == nil, let encoded = first("COVERART"),
            let picture = Data(base64Encoded: encoded, options: .ignoreUnknownCharacters) {
             result.coverArtData = normalizedImageData(picture)
         }
         return result
     }
 
+    private static func isIgnoredCommentDescriptor(_ raw: String) -> Bool {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters)).lowercased()
+        guard !lower.isEmpty else { return false }
+        return lower.hasPrefix("itun") || lower.hasPrefix("accuraterip")
+            || lower.hasPrefix("musicmatch") || lower.hasPrefix("songs-db") || lower == "cddb"
+    }
+
+    private static func cleanComment(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters)), !trimmed.isEmpty else { return nil }
+        let parts = trimmed.split(whereSeparator: \.isWhitespace)
+        if parts.count >= 9, parts.allSatisfy({ $0.count == 8 && $0.unicodeScalars.allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) || ("A"..."F").contains($0) } }) {
+            return nil
+        }
+        return trimmed
+    }
+
+    private static func parsedBPM(_ value: String) -> Int? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("-") else { return nil }
+        if let exact = Int(trimmed), exact > 0 { return exact }
+        if let number = Double(trimmed), number.isFinite, number > 0 {
+            let rounded = Int(number.rounded())
+            return rounded > 0 ? rounded : nil
+        }
+        if let leading = leadingInteger(trimmed), leading > 0 { return leading }
+        return nil
+    }
+
     private struct ResolvedLyricFields {
-        var lyrics: String?
-        var lyricsLanguageCode: String?
-        var translatedLyrics: String?
-        var translatedLyricsLanguageCode: String?
-        var languageTaggedLyrics: [String: String] = [:]
-        var languageTaggedTranslations: [String: String] = [:]
+        var lyrics: String?, lyricsLanguageCode: String?
+        var translatedLyrics: String?, translatedLyricsLanguageCode: String?
+        var languageTaggedLyrics: [String: String] = [:], languageTaggedTranslations: [String: String] = [:]
         var lyricsVariants: [EmbeddedLyricsVariant] = []
     }
 
-    /// Keeps explicitly translated fields separate from the canonical lyric
-    /// body. Language-suffixed variants are retained even when there is not
-    /// enough information to decide which one is the source language.
-    private static func resolvedLyricFields(
-        from values: [String: [String]],
-        fields: [EmbeddedLyricField]
-    ) -> ResolvedLyricFields {
+    private static func resolvedLyricFields(from values: [String: [String]], fields: [EmbeddedLyricField]) -> ResolvedLyricFields {
         let translationRoots = [
             "TRANSLATEDLYRICS", "TRANSLATED LYRICS", "TRANSLATION",
             "LYRICS TRANSLATION", "WM/TRANSLATEDLYRICS", "WM/TRANSLATION",
         ]
-
         func first(_ keys: [String]) -> String? {
-            for key in keys {
-                if let value = values[normalizedKey(key)]?.first, !value.isEmpty {
-                    return value
-                }
-            }
-            return nil
+            keys.lazy.compactMap { values[normalizedKey($0)]?.first }.first { !$0.isEmpty }
         }
-
         func taggedValues(for role: EmbeddedLyricField.Role) -> [String: String] {
             var result: [String: String] = [:]
             for field in fields where field.role == role {
@@ -1887,86 +1955,54 @@ public enum EmbeddedTagMetadataParser {
 
         let taggedLyrics = taggedValues(for: .original)
         let taggedTranslations = taggedValues(for: .translation)
-        let declaredLyricsLanguage = normalizedLyricLanguageCode(
-            first(["LYRICS_LANGUAGE", "LYRICS LANGUAGE"])
-        )
-        let declaredTranslationLanguage = normalizedLyricLanguageCode(
-            first([
-                "TRANSLATEDLYRICS_LANGUAGE", "TRANSLATED LYRICS LANGUAGE",
-                "TRANSLATION_LANGUAGE", "TRANSLATION LANGUAGE",
-            ])
-        )
-
+        let declaredLyricsLanguage = normalizedLyricLanguageCode(first(["LYRICS_LANGUAGE", "LYRICS LANGUAGE"]))
+        let declaredTranslationLanguage = normalizedLyricLanguageCode(first([
+            "TRANSLATEDLYRICS_LANGUAGE", "TRANSLATED LYRICS LANGUAGE", "TRANSLATION_LANGUAGE", "TRANSLATION LANGUAGE",
+        ]))
         let originals = fields.filter { $0.role == .original }
         let untaggedTexts = Set(originals.filter { $0.languageCode == nil }.map(\.text))
         let sourceLanguage: String?
         if let declaredLyricsLanguage {
             sourceLanguage = declaredLyricsLanguage
         } else {
-            let possibleLanguages = Set(originals.compactMap { entry in
-                untaggedTexts.isEmpty || untaggedTexts.contains(entry.text) ? entry.languageCode : nil
-            })
-            sourceLanguage = possibleLanguages.count == 1 ? possibleLanguages.first
-                : (untaggedTexts.isEmpty ? originals.first?.languageCode : nil)
+            let possible = Set(originals.compactMap { untaggedTexts.isEmpty || untaggedTexts.contains($0.text) ? $0.languageCode : nil })
+            sourceLanguage = possible.count == 1 ? possible.first : (untaggedTexts.isEmpty ? originals.first?.languageCode : nil)
         }
         var variants: [EmbeddedLyricsVariant] = []
         for entry in originals where entry.languageCode == nil || entry.languageCode == sourceLanguage {
             EmbeddedLyricsVariantPolicy.append(entry.text, languageCode: sourceLanguage, to: &variants)
         }
         var result = ResolvedLyricFields(
-            lyrics: EmbeddedLyricsVariantPolicy.preferred(
-                in: variants,
-                priority: EmbeddedLyricsVariantPriority.current()
-            )?.text,
+            lyrics: EmbeddedLyricsVariantPolicy.preferred(in: variants, priority: EmbeddedLyricsVariantPriority.current())?.text,
             lyricsLanguageCode: sourceLanguage,
             translatedLyrics: first(translationRoots) ?? fields.first { $0.role == .translation && $0.languageCode == nil }?.text,
             translatedLyricsLanguageCode: declaredTranslationLanguage,
-            languageTaggedLyrics: taggedLyrics,
-            languageTaggedTranslations: taggedTranslations,
-            lyricsVariants: variants
+            languageTaggedLyrics: taggedLyrics, languageTaggedTranslations: taggedTranslations, lyricsVariants: variants
         )
-
         if result.lyrics == nil {
-            if let declaredLyricsLanguage,
-               let tagged = taggedLyrics[declaredLyricsLanguage] {
-                result.lyrics = tagged
-                result.lyricsLanguageCode = declaredLyricsLanguage
-            } else if taggedLyrics.count == 1,
-                      let only = taggedLyrics.first {
-                result.lyrics = only.value
-                result.lyricsLanguageCode = only.key
+            if let declaredLyricsLanguage, let tagged = taggedLyrics[declaredLyricsLanguage] {
+                result.lyrics = tagged; result.lyricsLanguageCode = declaredLyricsLanguage
+            } else if taggedLyrics.count == 1, let only = taggedLyrics.first {
+                result.lyrics = only.value; result.lyricsLanguageCode = only.key
             }
-        } else if result.lyricsLanguageCode == nil,
-                  let matching = taggedLyrics.first(where: { $0.value == result.lyrics }) {
+        } else if result.lyricsLanguageCode == nil, let matching = taggedLyrics.first(where: { $0.value == result.lyrics }) {
             result.lyricsLanguageCode = matching.key
         }
-
         if result.translatedLyrics == nil {
-            if let declaredTranslationLanguage,
-               let tagged = taggedTranslations[declaredTranslationLanguage] {
-                result.translatedLyrics = tagged
-                result.translatedLyricsLanguageCode = declaredTranslationLanguage
-            } else if taggedTranslations.count == 1,
-                      let only = taggedTranslations.first {
-                result.translatedLyrics = only.value
-                result.translatedLyricsLanguageCode = only.key
+            if let declaredTranslationLanguage, let tagged = taggedTranslations[declaredTranslationLanguage] {
+                result.translatedLyrics = tagged; result.translatedLyricsLanguageCode = declaredTranslationLanguage
+            } else if taggedTranslations.count == 1, let only = taggedTranslations.first {
+                result.translatedLyrics = only.value; result.translatedLyricsLanguageCode = only.key
             } else if result.lyrics != nil {
-                let distinctAlternates = taggedLyrics.filter { languageCode, text in
-                    text != result.lyrics && languageCode != result.lyricsLanguageCode
-                }
-                if distinctAlternates.count == 1,
-                   let only = distinctAlternates.first {
-                    result.translatedLyrics = only.value
-                    result.translatedLyricsLanguageCode = only.key
+                let alts = taggedLyrics.filter { $0.value != result.lyrics && $0.key != result.lyricsLanguageCode }
+                if alts.count == 1, let only = alts.first {
+                    result.translatedLyrics = only.value; result.translatedLyricsLanguageCode = only.key
                 }
             }
         } else if result.translatedLyricsLanguageCode == nil,
-                  let matching = taggedTranslations.first(where: {
-                      $0.value == result.translatedLyrics
-                  }) {
+                  let matching = taggedTranslations.first(where: { $0.value == result.translatedLyrics }) {
             result.translatedLyricsLanguageCode = matching.key
         }
-
         return result
     }
 
@@ -1994,31 +2030,21 @@ public enum EmbeddedTagMetadataParser {
 
     private static func normalizedImageData(_ data: Data) -> Data? {
         guard data.count >= 4 else { return nil }
-        if data.starts(with: Data([0xFF, 0xD8, 0xFF])) { return data }
-        if data.starts(with: Data([0x89, 0x50, 0x4E, 0x47])) { return data }
-        if data.starts(with: Data("GIF8".utf8)) { return data }
-        if data.count >= 12,
-           data.prefix(4).elementsEqual(Data("RIFF".utf8)),
-           data[8..<12].elementsEqual(Data("WEBP".utf8)) { return data }
-        if data.starts(with: Data("BM".utf8)) { return data }
+        if data.starts(with: Data([0xFF, 0xD8, 0xFF])) || data.starts(with: Data([0x89, 0x50, 0x4E, 0x47]))
+            || data.starts(with: Data("GIF8".utf8)) || data.starts(with: Data("BM".utf8)) { return data }
+        if data.count >= 12, data.prefix(4).elementsEqual(Data("RIFF".utf8)), data[8..<12].elementsEqual(Data("WEBP".utf8)) { return data }
         return nil
     }
 
     private static func normalizedExtension(_ value: String) -> String {
         switch value.lowercased() {
-        case "asf": "wma"
-        case "oga": "ogg"
-        case "mpp": "mpc"
-        case "spx": "speex"
-        case "aifc": "aiff"
-        case "bwf": "wav"
+        case "asf": "wma"; case "oga": "ogg"; case "mpp": "mpc"; case "spx": "speex"; case "aifc": "aiff"; case "bwf": "wav"
         default: value.lowercased()
         }
     }
 
     private static func normalizedKey(_ value: String) -> String {
-        value.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
-            .uppercased()
+        value.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters)).uppercased()
     }
 
     private static func leadingInteger(_ value: String) -> Int? {
@@ -2028,86 +2054,58 @@ public enum EmbeddedTagMetadataParser {
 
     private static func year(_ value: String) -> Int? {
         let digits = value.filter(\.isNumber)
-        guard digits.count >= 4 else { return nil }
-        return Int(digits.prefix(4))
+        return digits.count >= 4 ? Int(digits.prefix(4)) : nil
     }
 
     private static func replayGain(_ value: String) -> Double? {
-        Double(value.lowercased().replacingOccurrences(of: "db", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines))
+        Double(value.lowercased().replacingOccurrences(of: "db", with: "").trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     private static func decodedUTF16LE(_ data: Data) -> String? {
-        guard let value = String(data: data, encoding: .utf16LittleEndian) else { return nil }
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
-        return trimmed.isEmpty ? nil : trimmed
+        let trimmed = String(data: data, encoding: .utf16LittleEndian)?.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
+        return trimmed?.isEmpty == false ? trimmed : nil
     }
 
     private static func utf16NullOffset(in data: Data, from start: Int) -> Int? {
         guard start >= 0, start < data.count else { return nil }
-        var cursor = start
-        while cursor + 1 < data.count {
-            if data[cursor] == 0, data[cursor + 1] == 0 { return cursor }
-            cursor += 2
-        }
-        return nil
+        return stride(from: start, to: data.count - 1, by: 2).first { data[$0] == 0 && data[$0 + 1] == 0 }
     }
 
     private static func boundedFileLimit(_ fileSize: Int64) -> Int {
-        guard fileSize > 0 else { return maximumRangeByteCount }
-        return min(Int(clamping: fileSize), maximumRangeByteCount)
+        fileSize > 0 ? min(Int(clamping: fileSize), maximumRangeByteCount) : maximumRangeByteCount
     }
 
     private static func ascii(_ data: Data, at offset: Int, count: Int) -> String? {
-        guard offset >= 0, count >= 0, offset <= data.count - count else { return nil }
-        return String(data: data.subdata(in: offset..<(offset + count)), encoding: .isoLatin1)
+        (offset >= 0 && count >= 0 && offset <= data.count - count) ? String(data: data.subdata(in: offset..<(offset + count)), encoding: .isoLatin1) : nil
     }
 
     private static func readBoundedUInt32LE(_ data: Data, at offset: Int) -> Int? {
-        guard offset >= 0, offset <= data.count - 4 else { return nil }
-        return readUInt32LE(data, at: offset)
+        (offset >= 0 && offset <= data.count - 4) ? readUInt32LE(data, at: offset) : nil
     }
 
     private static func readUInt16LE(_ data: Data, at offset: Int) -> Int {
-        guard offset >= 0, offset <= data.count - 2 else { return 0 }
-        return Int(data[offset]) | (Int(data[offset + 1]) << 8)
+        (offset >= 0 && offset <= data.count - 2) ? (Int(data[offset]) | (Int(data[offset + 1]) << 8)) : 0
     }
 
-    private static func readUInt16BE(_ data: Data, at offset: Int) -> Int {
-        Int(data[offset]) << 8 | Int(data[offset + 1])
-    }
+    private static func readUInt16BE(_ data: Data, at offset: Int) -> Int { Int(data[offset]) << 8 | Int(data[offset + 1]) }
 
     private static func readUInt32LE(_ data: Data, at offset: Int) -> Int {
         guard offset >= 0, offset <= data.count - 4 else { return 0 }
-        return Int(data[offset])
-            | (Int(data[offset + 1]) << 8)
-            | (Int(data[offset + 2]) << 16)
-            | (Int(data[offset + 3]) << 24)
+        return Int(data[offset]) | (Int(data[offset + 1]) << 8) | (Int(data[offset + 2]) << 16) | (Int(data[offset + 3]) << 24)
     }
 
     private static func readUInt32BE(_ data: Data, at offset: Int) -> Int {
         guard offset >= 0, offset <= data.count - 4 else { return 0 }
-        return (Int(data[offset]) << 24)
-            | (Int(data[offset + 1]) << 16)
-            | (Int(data[offset + 2]) << 8)
-            | Int(data[offset + 3])
+        return (Int(data[offset]) << 24) | (Int(data[offset + 1]) << 16) | (Int(data[offset + 2]) << 8) | Int(data[offset + 3])
     }
 
     private static func readUInt64LE(_ data: Data, at offset: Int) -> UInt64 {
         guard offset >= 0, offset <= data.count - 8 else { return 0 }
-        var value: UInt64 = 0
-        for index in 0..<8 {
-            value |= UInt64(data[offset + index]) << UInt64(index * 8)
-        }
-        return value
+        return (0..<8).reduce(UInt64(0)) { $0 | (UInt64(data[offset + $1]) << UInt64($1 * 8)) }
     }
 
     private static func readUInt64BE(_ data: Data, at offset: Int) -> UInt64 {
         guard offset >= 0, offset <= data.count - 8 else { return 0 }
-        var value: UInt64 = 0
-        for index in 0..<8 {
-            value = (value << 8) | UInt64(data[offset + index])
-        }
-        return value
+        return (0..<8).reduce(UInt64(0)) { ($0 << 8) | UInt64(data[offset + $1]) }
     }
 }

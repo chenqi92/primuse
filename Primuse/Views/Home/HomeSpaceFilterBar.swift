@@ -47,6 +47,7 @@ struct HomeSpaceFilterBar: View {
     @ScaledMetric(relativeTo: .body) private var typeScale = 1.0
     @State private var viewportWidth: CGFloat = 390
     @State private var tuningIndex: CGFloat?
+    @State private var wrapTracker = HomeFilterWrapStateTracker()
 
     private var progress: CGFloat { reduceMotion ? 0 : (motion?.progress ?? 0) }
     private var transitionTarget: ListeningSpace? { motion?.target }
@@ -62,11 +63,20 @@ struct HomeSpaceFilterBar: View {
     private func tint(for space: ListeningSpace) -> Color {
         monochrome ? .primary : space.tint
     }
-    private var selectedIndex: CGFloat? {
-        if let tuningIndex { return tuningIndex }
-        guard let selection, let index = spaces.firstIndex(of: selection) else { return nil }
-        let target = transitionTarget.flatMap { spaces.firstIndex(of: $0) } ?? index
-        return CGFloat(index) + CGFloat(target - index) * progress
+    private var indicatorState: HomeFilterWrapIndicatorPolicy.State? {
+        if let tuningIndex {
+            return .init(
+                anchor: Int(tuningIndex.rounded()),
+                phase: Double(tuningIndex),
+                isWrapping: false
+            )
+        }
+        return wrapTracker.resolve(
+            spaces: spaces,
+            selection: selection,
+            target: transitionTarget,
+            progress: progress
+        )
     }
 
     private func emphasis(_ space: ListeningSpace) -> CGFloat {
@@ -162,11 +172,6 @@ struct HomeSpaceFilterBar: View {
         }
     }
 
-    private func physicalPosition(_ index: CGFloat, in total: CGFloat) -> CGFloat {
-        let x = (index + 0.5) * total / CGFloat(max(spaces.count, 1))
-        return layoutDirection == .rightToLeft ? total - x : x
-    }
-
     private var underline: some View {
         HStack(spacing: 0) {
             ForEach(spaces, id: \.self) { space in
@@ -178,14 +183,17 @@ struct HomeSpaceFilterBar: View {
             }
         }
         .overlay {
-            if let selectedIndex {
-                GeometryReader { geometry in
+            if let indicatorState {
+                HomeFilterWrapIndicatorLayer(
+                    state: indicatorState,
+                    count: spaces.count,
+                    totalWidth: width,
+                    isRightToLeft: layoutDirection == .rightToLeft,
+                    verticalPosition: { $0 - 1.5 }
+                ) {
                     Capsule().fill(accent)
                         .frame(width: 26 * typeScale, height: 3)
-                        .position(x: physicalPosition(selectedIndex, in: width), y: geometry.size.height - 1.5)
                 }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
             }
         }
     }
@@ -201,13 +209,19 @@ struct HomeSpaceFilterBar: View {
             }
         }
         .background {
-            if let selectedIndex {
-                GeometryReader { geometry in
+            if let indicatorState {
+                HomeFilterWrapIndicatorLayer(
+                    state: indicatorState,
+                    count: spaces.count,
+                    totalWidth: width,
+                    isRightToLeft: layoutDirection == .rightToLeft
+                ) {
                     Capsule().fill(colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.70))
                         .overlay { Capsule().strokeBorder(.white.opacity(colorScheme == .dark ? 0.20 : 0.80), lineWidth: 0.5) }
                         .frame(width: width / CGFloat(spaces.count), height: 44 * typeScale)
-                        .position(x: physicalPosition(selectedIndex, in: width), y: geometry.size.height / 2)
                 }
+                .clipShape(Capsule())
+                .clipped()
             }
         }
         .padding(3)
@@ -320,14 +334,17 @@ struct HomeSpaceFilterBar: View {
             }
             .frame(width: width, height: 43 * typeScale)
             .overlay {
-                if let selectedIndex {
-                    GeometryReader { _ in
+                if let indicatorState {
+                    HomeFilterWrapIndicatorLayer(
+                        state: indicatorState,
+                        count: spaces.count,
+                        totalWidth: width,
+                        isRightToLeft: layoutDirection == .rightToLeft
+                    ) {
                         HomeFilterMaterialImage("HomeFilterNeedle", crop: CGRect(x: 221.0 / 803, y: 145.0 / 1959, width: 360.0 / 803, height: 1745.0 / 1959))
                             .frame(width: 10 * typeScale, height: 43 * typeScale)
                             .shadow(color: .red.opacity(0.3), radius: 9, y: 1)
-                            .position(x: physicalPosition(selectedIndex, in: width), y: 21.5 * typeScale)
                     }
-                    .allowsHitTesting(false)
                 }
             }
             .accessibilityHidden(true)
@@ -451,6 +468,108 @@ struct HomeSpaceFilterBar: View {
         .saturation(monochrome ? 0 : 1)
     }
 
+}
+
+@MainActor
+private final class HomeFilterWrapStateTracker {
+    private var spaces: [ListeningSpace] = []
+    private var previousIndex: Int?
+    private var anchor = 0
+    private var isWrapping = false
+
+    func resolve(
+        spaces: [ListeningSpace],
+        selection: ListeningSpace?,
+        target: ListeningSpace?,
+        progress: CGFloat
+    ) -> HomeFilterWrapIndicatorPolicy.State? {
+        if self.spaces != spaces {
+            self.spaces = spaces
+            previousIndex = nil
+            anchor = 0
+            isWrapping = false
+        }
+        guard let selection, let selectedIndex = spaces.firstIndex(of: selection) else {
+            previousIndex = nil
+            anchor = 0
+            isWrapping = false
+            return nil
+        }
+        let targetIndex = target.flatMap { spaces.firstIndex(of: $0) }
+        let state = HomeFilterWrapIndicatorPolicy.resolve(
+            previousIndex: previousIndex,
+            previousAnchor: anchor,
+            previousWrapping: isWrapping,
+            selectedIndex: selectedIndex,
+            targetIndex: targetIndex,
+            progress: Double(progress),
+            count: spaces.count
+        )
+        previousIndex = selectedIndex
+        anchor = state.anchor
+        isWrapping = state.isWrapping
+        return state
+    }
+}
+
+private struct HomeFilterWrapIndicatorLayer<Indicator: View>: View, Animatable {
+    var phase: CGFloat
+    let anchor: Int
+    let count: Int
+    let isWrapping: Bool
+    let totalWidth: CGFloat
+    let isRightToLeft: Bool
+    let verticalPosition: (CGFloat) -> CGFloat
+    @ViewBuilder let indicator: () -> Indicator
+
+    init(
+        state: HomeFilterWrapIndicatorPolicy.State,
+        count: Int,
+        totalWidth: CGFloat,
+        isRightToLeft: Bool,
+        verticalPosition: @escaping (CGFloat) -> CGFloat = { $0 / 2 },
+        @ViewBuilder indicator: @escaping () -> Indicator
+    ) {
+        self.phase = CGFloat(state.phase)
+        self.anchor = state.anchor
+        self.count = count
+        self.isWrapping = state.isWrapping
+        self.totalWidth = totalWidth
+        self.isRightToLeft = isRightToLeft
+        self.verticalPosition = verticalPosition
+        self.indicator = indicator
+    }
+
+    var animatableData: CGFloat {
+        get { phase }
+        set { phase = newValue }
+    }
+
+    var body: some View {
+        let indices = HomeFilterWrapIndicatorPolicy.visibleIndices(
+            phase: Double(phase),
+            anchor: anchor,
+            count: count,
+            isWrapping: isWrapping
+        )
+        GeometryReader { geometry in
+            ForEach(Array(indices.enumerated()), id: \.offset) { _, index in
+                indicator()
+                    .position(
+                        x: CGFloat(HomeFilterWrapIndicatorPolicy.centerX(
+                            index: index,
+                            count: count,
+                            totalWidth: Double(totalWidth),
+                            isRightToLeft: isRightToLeft
+                        )),
+                        y: verticalPosition(geometry.size.height)
+                    )
+            }
+        }
+        .clipped()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
 }
 
 private struct HomeFilterGlassSurface<S: InsettableShape>: ViewModifier {

@@ -276,7 +276,7 @@ struct AlbumTrackOrderTests {
         // Sorts that need play counts or download state are not offered for folders.
         #expect(HomeFolderSongOrder(storageValue: "playCountDescending") == .trackOrder)
         #expect(HomeFolderSongOrder(storageValue: "downloadedFirst") == .trackOrder)
-        for order in [HomeFolderSongOrder.trackOrder, .sorted(.album), .sorted(.dateAddedOldest)] {
+        for order in [HomeFolderSongOrder.trackOrder, .sorted(.album), .sorted(.genre), .sorted(.genreDescending), .sorted(.dateAddedOldest)] {
             #expect(HomeFolderSongOrder(storageValue: order.storageValue) == order)
         }
 
@@ -398,5 +398,23 @@ struct AlbumTrackOrderTests {
         #expect(byTitle.withAscending(false) == .sorted(.titleDescending))
         #expect(byTitle.withAscending(true) == .sorted(.title))
         #expect(HomeFolderSongOrder.trackOrder.withAscending(false) == .trackOrder)
+
+        let byGenre = HomeFolderSongOrder.trackOrder.selecting(.genre)
+        #expect(byGenre == .sorted(.genre))
+        #expect(byGenre.withAscending(false) == .sorted(.genreDescending))
+        var jazzB = song("g-jazz-2", disc: 1, track: 2, title: "Two")
+        jazzB.genre = "Jazz"
+        var jazzA = song("g-jazz-1", disc: 1, track: 1, title: "One")
+        jazzA.genre = "Jazz"
+        var rock = song("g-rock", disc: 1, track: 3, title: "Three")
+        rock.genre = "Rock"
+        var blank = song("g-empty-2", disc: 1, track: 4, title: "Four")
+        blank.genre = ""
+        let missing = song("g-empty-1", disc: 1, track: 5, title: "Five")
+        let genreMixed = [blank, rock, jazzB, missing, jazzA]
+        #expect(LibraryFolderBrowsePolicy.sortedSongs(genreMixed, order: .sorted(.genre)).map(\.id)
+            == ["g-jazz-1", "g-jazz-2", "g-rock", "g-empty-1", "g-empty-2"])
+        #expect(LibraryFolderBrowsePolicy.sortedSongs(genreMixed, order: .sorted(.genreDescending)).map(\.id)
+            == ["g-rock", "g-jazz-1", "g-jazz-2", "g-empty-1", "g-empty-2"])
     }
 }

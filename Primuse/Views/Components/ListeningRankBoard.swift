@@ -134,6 +134,7 @@ struct ListeningRankArtwork: View {
             retryIfAffected(note, candidates: candidates)
         }
         .onChange(of: NetworkMonitor.shared.pathGeneration) { _, _ in
+            guard !failedFallbacks.identities.isEmpty else { return }
             failedFallbacks = ArtworkFallbackAttempts()
             reloadRevision &+= 1
         }

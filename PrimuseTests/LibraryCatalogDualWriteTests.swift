@@ -558,6 +558,10 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
         let artists = ["Ada", "Ada、Ben", "ben", "The Night", "周杰伦", "Carla feat. Ada"]
         let albums = ["Blue Room", "Mixtape", "Harbour Lights", "夜的第七章", "Zero"]
         let genres = ["Pop", "Rock/Pop", "Jazz", "Electronic", "Mandopop"]
+        let composers = ["Zimmer", "Hisaishi", "Sakamoto", "Bach"]
+        let moods = ["Chill", "Sad", "Energetic", "Romantic"]
+        let languages = ["English", "Mandarin", "Japanese", "Instrumental"]
+        let comments = ["Remaster", "Live", "24bit Studio", "Demo"]
         let sources = [Self.sourceA, Self.sourceB, disabledSource, AppleMusicLibraryService.systemSourceID]
         let now = Date()
         var songs: [Song] = []
@@ -570,7 +574,7 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
                 artistName: random.chance(90) ? random.pick(artists) : nil,
                 albumArtistName: random.chance(40) ? random.pick(artists) : nil,
                 trackNumber: random.chance(80) ? random.int(14) + 1 : nil,
-                discNumber: random.chance(15) ? 2 : 1,
+                discNumber: random.chance(25) ? 2 : 1,
                 duration: Double(60 + random.int(400)),
                 fileFormat: random.pick([AudioFormat.flac, .mp3, .m4a]),
                 filePath: "/Music/\(album ?? "Loose")/\(String(format: "%02d", random.int(20))) \(index).flac",
@@ -580,6 +584,12 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
             )
             song.fileSize = Int64(1_000_000 + random.int(40) * 250_000)
             song.bitRate = random.chance(80) ? random.pick([128, 256, 320, 900, 1411]) : nil
+            song.sampleRate = random.chance(80) ? random.pick([44_100, 48_000, 96_000, 192_000]) : nil
+            song.composer = random.chance(55) ? random.pick(composers) : nil
+            song.mood = random.chance(60) ? random.pick(moods) : nil
+            song.language = random.chance(65) ? random.pick(languages) : nil
+            song.comment = random.chance(45) ? random.pick(comments) : nil
+            song.bpm = random.chance(70) ? 70 + random.int(110) : nil
             song.dateAdded = now.addingTimeInterval(-Double(random.int(90)) * 86_400 - Double(random.int(80_000)))
             songs.append(song)
         }
@@ -591,6 +601,10 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
             history.record(song: song, startedAt: now.addingTimeInterval(-3_600), listenedSec: 120)
         }
         let playlist = library.createPlaylist(name: "Parity", songIDs: songs.filter { _ in random.chance(25) }.map(\.id))
+        let likedIDs = songs.filter { _ in random.chance(30) }.map(\.id)
+        if !likedIDs.isEmpty {
+            library.add(songIDs: likedIDs, toPlaylist: MusicLibrary.likedSongsPlaylistID)
+        }
 
         func rule() -> SmartPlaylistRule {
             let field = random.pick(SmartPlaylistField.allCases)
@@ -600,35 +614,55 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
             case .title: return SmartPlaylistRule(field: field, op: random.pick(textOps), value: random.pick(titles + ["blue", "e"]))
             case .artistName: return SmartPlaylistRule(field: field, op: random.pick(textOps), value: random.pick(artists + ["ada"]))
             case .albumTitle: return SmartPlaylistRule(field: field, op: random.pick(textOps), value: random.pick(albums + ["room"]))
+            case .albumArtist: return SmartPlaylistRule(field: field, op: random.pick(textOps), value: random.pick(artists + ["ada"]))
+            case .composer: return SmartPlaylistRule(field: field, op: random.pick(textOps), value: random.pick(composers + ["zimmer"]))
             case .genre: return SmartPlaylistRule(field: field, op: random.pick(textOps), value: random.pick(genres + ["pop"]))
+            case .mood: return SmartPlaylistRule(field: field, op: random.pick(textOps), value: random.pick(moods + ["sad"]))
+            case .language: return SmartPlaylistRule(field: field, op: random.pick(textOps), value: random.pick(languages + ["english"]))
+            case .comment: return SmartPlaylistRule(field: field, op: random.pick(textOps), value: random.pick(comments + ["live"]))
+            case .directory: return SmartPlaylistRule(field: field, op: random.pick(textOps), value: random.pick(["/music", "album", "disc"]))
             case .fileFormat: return SmartPlaylistRule(field: field, op: random.pick(textOps), value: random.pick(["flac", "mp3", "m4a", "alac"]))
             case .sourceID: return SmartPlaylistRule(field: field, op: random.pick(textOps), value: random.pick(sources))
             case .year:
                 let low = 1990 + random.int(30)
                 return SmartPlaylistRule(field: field, op: random.pick(numberOps), value: random.chance(50) ? "\(low)|\(low + 8)" : "\(low)")
+            case .discNumber:
+                return SmartPlaylistRule(field: field, op: random.pick(numberOps), value: random.chance(50) ? "1|2" : "\(1 + random.int(2))")
+            case .bpm:
+                return SmartPlaylistRule(field: field, op: random.pick(numberOps), value: random.chance(50) ? "85|140" : "110")
             case .fileSize:
                 return SmartPlaylistRule(field: field, op: random.pick(numberOps), value: "2000000|6000000")
             case .bitRate:
                 return SmartPlaylistRule(field: field, op: random.pick(numberOps), value: "200|1000")
+            case .sampleRate:
+                return SmartPlaylistRule(field: field, op: random.pick(numberOps), value: random.chance(50) ? "44100|96000" : "48000")
             case .playCount:
                 return SmartPlaylistRule(field: field, op: random.pick(numberOps), value: "1|2")
             case .durationSec:
                 return SmartPlaylistRule(field: field, op: random.pick(numberOps), value: "100.5|300")
             case .dateAdded, .lastPlayedAt:
                 return SmartPlaylistRule(field: field, op: random.pick([.equals, .notEquals, .greaterThan, .lessThan]), value: "days:\(random.int(60))")
+            case .isFavorite:
+                return SmartPlaylistRule(field: field, op: random.pick([.equals, .notEquals]), value: random.chance(50) ? "true" : "false")
             case .isInPlaylist:
                 return SmartPlaylistRule(field: field, op: random.pick([.equals, .notEquals]), value: playlist.id)
             }
         }
 
+        func makeGroup(depth: Int) -> SmartPlaylistRuleGroup {
+            let subgroups = (depth < 2 && random.chance(35))
+                ? (0..<(1 + random.int(2))).map { _ in makeGroup(depth: depth + 1) }
+                : []
+            return SmartPlaylistRuleGroup(
+                rules: (0..<(1 + random.int(2))).map { _ in rule() },
+                combinator: random.chance(50) ? .and : .or,
+                isExcluded: random.chance(20),
+                subgroups: subgroups
+            )
+        }
+
         for step in 0..<60 {
-            let groups = (0..<random.int(3)).map { _ in
-                SmartPlaylistRuleGroup(
-                    rules: (0..<(1 + random.int(2))).map { _ in rule() },
-                    combinator: random.chance(50) ? .and : .or,
-                    isExcluded: random.chance(20)
-                )
-            }
+            let groups = (0..<random.int(3)).map { _ in makeGroup(depth: 0) }
             let smart = SmartPlaylist(
                 id: "parity-\(step)", name: "Parity \(step)", ruleGroups: groups,
                 groupCombinator: random.chance(50) ? .and : .or,

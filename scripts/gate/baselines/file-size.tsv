@@ -18,7 +18,7 @@ Primuse/Services/Audio/AudioPlayerService+Casting.swift	3171
 Primuse/Services/Audio/AudioPlayerService+Helpers.swift	1186
 Primuse/Services/Audio/AudioPlayerService+SharedPlaybackState.swift	1109
 Primuse/Services/Audio/AudioPlayerService+SpokenWord.swift	1895
-Primuse/Services/Audio/AudioPlayerService.swift	9982
+Primuse/Services/Audio/AudioPlayerService.swift	9969
 Primuse/Services/Audio/CloudPlaybackSource.swift	3353
 Primuse/Services/Audio/KaraokeSeparationService.swift	1066
 Primuse/Services/Audio/KaraokeSession.swift	2075
@@ -73,7 +73,7 @@ Primuse/Services/Watch/WatchSessionBridge.swift	1045
 Primuse/Utilities/FileLogger.swift	1170
 Primuse/Views/Components/BatchSelection/BatchTagEditorView.swift	1482
 Primuse/Views/Components/BatchSelection/SongBatchActionBar.swift	1089
-Primuse/Views/Components/CachedArtworkView.swift	3000
+Primuse/Views/Components/CachedArtworkView.swift	2938
 Primuse/Views/Components/MediaDetailActionBar.swift	1644
 Primuse/Views/Components/MinimalShell.swift	1256
 Primuse/Views/Components/SongPlaybackRangeEditor.swift	1147
@@ -109,7 +109,7 @@ Primuse/Views/Mac/MacImmersivePlayerView.swift	2365
 Primuse/Views/Mac/MacMiniPlayerView.swift	1249
 Primuse/Views/Mac/MacNowPlayingView.swift	3500
 Primuse/Views/Mac/MacSettingsView.swift	11339
-Primuse/Views/Mac/MacSourcesView.swift	1511
+Primuse/Views/Mac/MacSourcesView.swift	1481
 Primuse/Views/Mac/PlayerMoreMenu.swift	2468
 Primuse/Views/Mac/Theme/PrimuseTheme.swift	2390
 Primuse/Views/NowPlaying/ImmersiveKineticShaderSource.swift	1378

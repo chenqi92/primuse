@@ -285,3 +285,54 @@ struct AlbumCardPlaceholder: View {
         .accessibilityHidden(true)
     }
 }
+
+@MainActor
+final class AlbumGridFilterCache {
+    static let shared = AlbumGridFilterCache()
+    private var latest: AlbumGridFilteredAlbums?
+
+    func entry(for request: AlbumGridFilterRequest) -> AlbumGridFilteredAlbums? {
+        latest?.request == request ? latest : nil
+    }
+
+    func store(_ entry: AlbumGridFilteredAlbums) {
+        let previous = latest
+        latest = entry
+        Task.detached(priority: .utility) { withExtendedLifetime(previous) {} }
+    }
+}
+
+extension ArtistNameSettingsStore {
+    var mergesCollaborativeBinding: Binding<Bool> {
+        Binding(
+            get: { self.configuration.mergesCollaborativeAlbums },
+            set: { self.setMergesCollaborativeAlbums($0) }
+        )
+    }
+
+    var mergesSameNamedBinding: Binding<Bool> {
+        Binding(
+            get: { self.configuration.mergesSameNamedAlbums },
+            set: { self.setMergesSameNamedAlbums($0) }
+        )
+    }
+}
+
+/// 专辑页顶栏菜单里的两个合并开关(只收 Binding,不读环境,满足工具栏环境门禁)。
+struct AlbumMergeMenuSection: View {
+    @Binding var mergesCollaborative: Bool
+    @Binding var mergesSameNamed: Bool
+
+    var body: some View {
+        Section {
+            Toggle(isOn: $mergesCollaborative) {
+                Label("artist_name_settings_merge_collaborative_albums", systemImage: "square.stack")
+            }
+            .accessibilityIdentifier("albumGrid.mergeCollaborativeAlbums")
+            Toggle(isOn: $mergesSameNamed) {
+                Label("artist_name_settings_merge_same_named_albums", systemImage: "rectangle.stack")
+            }
+            .accessibilityIdentifier("albumGrid.mergeSameNamedAlbums")
+        }
+    }
+}

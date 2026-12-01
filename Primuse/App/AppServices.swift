@@ -545,13 +545,7 @@ extension ServerCatalogAutoRefreshCoordinator {
                 interval: refreshInterval(for: source.id)
             )
             if remainingDelay > 0 {
-                if trigger == .retry {
-                    scheduleRetry(
-                        sourceID: source.id,
-                        retryCount: retryCount,
-                        minimumDelay: Int(ceil(remainingDelay))
-                    )
-                }
+                scheduleRetry(sourceID: source.id, retryCount: retryCount, minimumDelay: Int(ceil(remainingDelay)))
                 return .postponed
             }
         }
@@ -878,7 +872,7 @@ extension ServerCatalogAutoRefreshCoordinator {
         for trigger: ServerCatalogRefreshTrigger,
         requiresNetwork: Bool = true,
         continuingScanInBackground: Bool = false,
-        allowsSteadyPlayback: Bool = false
+        allowsSteadyPlayback: Bool = true
     ) -> ServerCatalogRefreshEligibility {
         let network = NetworkMonitor.shared
         return ServerCatalogRefreshWorkPolicy.eligibility(

@@ -91,6 +91,21 @@ enum SidecarMetadataLoader {
             }
         }
 
+        // 有声书/播客目录下额外支持带语言后缀或按集数/章节序号对应的同目录字幕文件。
+        if SpokenTranscriptImportMatcher.directoryNamesSpokenWord(
+            path: audioURL.path,
+            fileNames: [audioURL.lastPathComponent]
+        ), let cached = directoryLyricsIndex(in: directory) {
+            if let tagged = cached.index.bestMatch(baseName: baseName) {
+                let candidate = directory.appendingPathComponent(tagged)
+                if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+            }
+            if let matched = cached.spokenWordMatches[audioURL.lastPathComponent] {
+                let candidate = directory.appendingPathComponent(matched)
+                if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+            }
+        }
+
         return nil
     }
 
@@ -144,23 +159,33 @@ enum SidecarMetadataLoader {
 
     private struct DirectoryLyricsIndex {
         let directory: URL
-        let modified: Date
+        let modified: Date?
         let index: LanguageTaggedLyricsIndex
+        let spokenWordMatches: [String: String]
     }
 
     private static let lastDirectory = OSAllocatedUnfairLock<DirectoryLyricsIndex?>(initialState: nil)
 
     /// A scan reads many songs from one directory. Reuse its names until the directory changes.
-    private static func lyricsIndex(in directory: URL) -> LanguageTaggedLyricsIndex? {
+    private static func directoryLyricsIndex(in directory: URL) -> DirectoryLyricsIndex? {
         let modified = try? directory.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         if let modified, let cached = lastDirectory.withLock({ $0 }),
-           cached.directory == directory, cached.modified == modified { return cached.index }
+           cached.directory == directory, cached.modified == modified { return cached }
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return nil }
-        let index = LanguageTaggedLyricsIndex(fileNames: names)
-        if let modified {
-            lastDirectory.withLock { $0 = DirectoryLyricsIndex(directory: directory, modified: modified, index: index) }
+        let entry = DirectoryLyricsIndex(
+            directory: directory,
+            modified: modified,
+            index: LanguageTaggedLyricsIndex(fileNames: names),
+            spokenWordMatches: SpokenTranscriptImportMatcher.directorySidecarMatches(fileNames: names)
+        )
+        if modified != nil {
+            lastDirectory.withLock { $0 = entry }
         }
-        return index
+        return entry
+    }
+
+    private static func lyricsIndex(in directory: URL) -> LanguageTaggedLyricsIndex? {
+        directoryLyricsIndex(in: directory)?.index
     }
 
     static func loadLyrics(at url: URL) -> [LyricLine]? {

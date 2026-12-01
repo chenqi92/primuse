@@ -360,19 +360,54 @@ extension LibrarySnapshotSync {
         }
         // 导出在它自己的任务里跑完,不看取消;这一次已经被取消了就停在这里,不再整理。
         guard !Task.isCancelled else { return .failure(.cancelled) }
-        guard let cloudSources = cloudSnapshotSources(),
+        let excluded = Self.deviceSettings(in: directory).optedOutSourceIDs
+        let cloudSources = cloudSnapshotSources()
+        guard let cloudSources,
               let preparedSnapshot = await MusicLibrary
                   .preparePortableSnapshotDataIncludingArtworkAssets(
                       rawLibraryData,
                       cloudSources: cloudSources,
-                      excludedSourceIDs: Self.deviceSettings(in: directory).optedOutSourceIDs
+                      excludedSourceIDs: excluded
                   ) else {
             guard !Task.isCancelled else { return .failure(.cancelled) }
-            plog("LibrarySnapshotSync: cloud snapshot source filtering failed")
+            logCloudSnapshotSourceFilteringFailure(
+                stage: "explicitOrOneShot",
+                cloudSources: cloudSources,
+                excludedSourceIDs: excluded,
+                exportData: rawLibraryData
+            )
             return .failure(.snapshotPreparationFailed)
         }
         guard !Task.isCancelled else { return .failure(.cancelled) }
         return .success(PreparedLibraryUpload(snapshot: preparedSnapshot, fingerprint: fingerprint, keptFileURL: nil))
+    }
+
+    func logCloudSnapshotSourceFilteringFailure(
+        stage: String,
+        cloudSources: [MusicSource]?,
+        excludedSourceIDs: Set<String>,
+        exportData: Data?
+    ) {
+        var headDecodeDetail: String?
+        if cloudSources != nil, let exportData {
+            do {
+                let reader = try TopLevelJSONArrayReader(data: exportData, key: "songs")
+                _ = try PortableSnapshotPreparationRun.decoder()
+                    .decode(MusicLibrary.Snapshot.self, from: reader.objectWithEmptyArray())
+            } catch {
+                headDecodeDetail = SnapshotSourceFilterDiagnosticsPolicy.describeError(error)
+            }
+        }
+        let diagnosis = SnapshotSourceFilterDiagnosticsPolicy.diagnose(
+            stage: stage,
+            sourcesURL: sourcesURL,
+            deletionsURL: directory.appendingPathComponent(MusicSourceDeletionRecord.fileName),
+            cloudSources: cloudSources,
+            excludedSourceIDs: excludedSourceIDs,
+            exportData: exportData,
+            preparationFailureDetail: headDecodeDetail
+        )
+        plog(diagnosis.message)
     }
 
     /// 被打断而不是失败:取消了,或者系统取消了还没做完的 CloudKit 操作(挂起之后常见)。

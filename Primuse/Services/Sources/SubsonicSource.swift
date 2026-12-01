@@ -4452,9 +4452,7 @@ extension SubsonicSource: ServerSongSearchingConnector {
         if let included = libraryScope?.includedLibraryIDs {
             if included.isEmpty { return [] }
             folderIDs = included.map(Optional.some)
-        } else {
-            folderIDs = [nil]
-        }
+        } else { folderIDs = [nil] }
 
         var songs: [Song] = []
         var seenIDs = Set<String>()
@@ -4462,11 +4460,7 @@ extension SubsonicSource: ServerSongSearchingConnector {
             try Task.checkCancellation()
             let remaining = capped - songs.count
             guard remaining > 0 else { break }
-            let children = try await requestSearchSongs(
-                query: trimmed,
-                limit: remaining,
-                musicFolderID: folderID
-            )
+            let children = try await requestSearchSongs(query: trimmed, limit: remaining, musicFolderID: folderID)
             for child in children {
                 guard seenIDs.insert(child.id).inserted else { continue }
                 songs.append(buildSong(from: child))
@@ -4476,11 +4470,7 @@ extension SubsonicSource: ServerSongSearchingConnector {
         return songs
     }
 
-    private func requestSearchSongs(
-        query: String,
-        limit: Int,
-        musicFolderID: String?
-    ) async throws -> [SubsonicChild] {
+    private func requestSearchSongs(query: String, limit: Int, musicFolderID: String?) async throws -> [SubsonicChild] {
         var items = [
             URLQueryItem(name: "query", value: query),
             URLQueryItem(name: "artistCount", value: "0"),
@@ -4488,24 +4478,14 @@ extension SubsonicSource: ServerSongSearchingConnector {
             URLQueryItem(name: "songCount", value: String(limit)),
             URLQueryItem(name: "songOffset", value: "0"),
         ]
-        if let musicFolderID {
-            items.append(URLQueryItem(name: "musicFolderId", value: musicFolderID))
-        }
+        if let musicFolderID { items.append(URLQueryItem(name: "musicFolderId", value: musicFolderID)) }
         do {
             let container: Search3Container = try await requestJSON("search3", query: items)
-            if let songs = container.searchResult3?.song {
-                return songs
-            }
-            if container.searchResult3 != nil {
-                return []
-            }
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch SourceError.authenticationFailed {
-            throw SourceError.authenticationFailed
-        } catch {
-            // Fall through to legacy search2 when a server omits search3.
-        }
+            if let songs = container.searchResult3?.song { return songs }
+            if container.searchResult3 != nil { return [] }
+        } catch is CancellationError { throw CancellationError() }
+        catch SourceError.authenticationFailed { throw SourceError.authenticationFailed }
+        catch {}
         let fallback: Search2Container = try await requestJSON("search2", query: items)
         return fallback.searchResult2?.song ?? []
     }
@@ -4515,9 +4495,22 @@ extension SubsonicSource: ServerSongPathProvidingConnector {
     func fetchServerFilePath(for path: String) async throws -> String? {
         guard let id = songID(from: path) else { return nil }
         try await connect()
-        let response: GetSongContainer = try await requestJSON("getSong", query: [
-            URLQueryItem(name: "id", value: id)
-        ])
+        let response: GetSongContainer = try await requestJSON("getSong", query: [URLQueryItem(name: "id", value: id)])
         return SongPathPresentationPolicy.providerPath(response.song?.path)
+    }
+}
+
+extension SubsonicSource {
+    func fetchNowPlaying() async throws -> [ServerNowPlayingEntry] {
+        try await connect()
+        guard let url = buildRESTURL(method: "getNowPlaying", query: []) else {
+            throw SourceError.connectionFailed("Invalid URL for getNowPlaying")
+        }
+        let executor = ServerRequestScheduler.shared.executor(baseURL: baseURL, account: "subsonic:" + username)
+        let (data, response) = try await executor.execute(replay: .idempotent) { [session] in
+            try await TrustedHTTPTransport.data(from: url, session: session)
+        }
+        try validate(response)
+        return try ServerNowPlayingParser.parse(data: data)
     }
 }

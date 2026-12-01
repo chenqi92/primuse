@@ -393,6 +393,19 @@ enum LibraryCatalogSchema {
     /// 比较器把 nil 当 "":与列里存的文本(NUL 已换成 U+FFFD)按同一口径比。索引与查询必须写成同一个表达式。
     static let albumSortExpression = "coalesce(albumTitle, '')"
     static let albumIDSortExpression = "coalesce(albumID, '')"
+    static let genreSortExpression = "nullif(trim(s.genre, ' ' || char(9) || char(10) || char(13)), '')"
+
+    static func sortGenre(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        var scalars = Substring.UnicodeScalarView(raw.unicodeScalars)
+        while let first = scalars.first, first == " " || first == "\t" || first == "\n" || first == "\r" {
+            scalars.removeFirst()
+        }
+        while let last = scalars.last, last == " " || last == "\t" || last == "\n" || last == "\r" {
+            scalars.removeLast()
+        }
+        return scalars.isEmpty ? nil : String(scalars)
+    }
 
     /// 批量导入时先拆掉、导完一次建好(建索引走排序器,比逐行维护快得多)。都用
     /// IF NOT EXISTS,幂等。

@@ -100,18 +100,8 @@ private struct MinimalPageSwitchMotionKey: EnvironmentKey {
 
 // MARK: - 换页过渡
 
-/// 点选换页的过渡：极简导航点顶上的去处、音乐的分类、「有声」里的切换；普通模式点顶上那排资料库
-/// 分类（首页上的、分类页上的）和在分类页上横滑换分类。
-///
-/// 顶栏和页面都是每一页各挂一份：换分类时新页连同它头上那份顶栏是刚建出来的，首页与资料库之间
-/// 是刚露出来的，都没有「上一帧」可以接着做动画。所以这里记下刚发生的这一次换页，新页、新顶栏
-/// 出现时来认领：
-/// - 旧页：换页前在窗口最上面盖一张截屏（系统合成器里的快照，App 里不重画），下一拍淡出。新页在底下
-///   第一帧就是完整的样子，不用给整页挂透明度，也没有新旧两棵页面树同时活着；
-/// - 新页：从它在顶栏上的那一侧轻推进来一小段（绘制位移，不动布局，见 `MinimalPageSwitchPolicy`）；
-/// - 顶栏、页头：选中块、分类下划线先停在上一格，再滑到这一格。
-///
-/// 普通引用，不是 @Observable：记录、认领都不会让任何视图重算。换页本身不进动画事务。
+/// 点选或横滑换页时的过渡协调：新页与顶栏各自挂载，记录最近一次切换供旧页快照淡出、新页轻推与顶栏指示认领。
+/// 普通引用（非 `@Observable`），记录与认领不会触发无关视图重算。
 @MainActor
 final class MinimalPageSwitchMotion {
     struct Entry: Equatable {
@@ -246,10 +236,7 @@ enum MinimalBarEdgeEffect {
     case hard
 }
 
-/// 调试构建专用：启动时带 `PRIMUSE_DEBUG_LEGACY_CHROME=1`，iOS 26 起的系统也走 26.1 以前那套底部
-/// chrome —— 标签栏上方自绘的迷你条与它的让位、极简外壳的 `safeAreaInset` 与底板、迷你条的磨砂底。
-/// 编译机没有 iOS 18 运行时，老系统这条路只能这样在新系统上看；标签栏、搜索框、键盘这些系统自己
-/// 画的东西仍是新系统的样子。正式构建恒为 false。
+/// 调试构建专用：启动时带 `PRIMUSE_DEBUG_LEGACY_CHROME=1` 时走 iOS 26.1 以前的底部 chrome。正式构建恒为 false。
 enum LegacyBottomChromeDebug {
     #if DEBUG
     static let isForced = ProcessInfo.processInfo.environment["PRIMUSE_DEBUG_LEGACY_CHROME"] == "1"
@@ -699,45 +686,63 @@ struct StandardLibrarySectionTabs: View {
         if !sections.isEmpty {
             MinimalSectionTabs(
                 sections: sections, selection: selection, onSelect: onSelect,
-                accessibilityPrefix: "library.sectionTab"
+                accessibilityPrefix: "library.sectionTab", tracksSectionSwipe: false
             )
             .pmPinnedRowStopsAtVerticalBar()
         }
     }
 }
 
-/// 音乐下面的分类：选中的字加粗变墨色，底下一道主题色短线。
+/// 音乐下面的分类：选中的字加粗变墨色，底下一道主题色短线，横滑时按实时进度线性插值位移与宽度。
 private struct MinimalSectionTabs: View {
+    private static let coordinateSpaceName = "MinimalSectionTabsSpace"
+
     let sections: [LibrarySection]
     let selection: LibrarySection?
     let onSelect: (LibrarySection) -> Void
     var accessibilityPrefix = "minimal.section"
+    var tracksSectionSwipe = true
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.minimalPageSwitchMotion) private var switchMotion
-    @Namespace private var underline
-    /// 下划线暂时停在这个分类，为空就是跟着 `selection`。换分类时新页上这份顶栏是刚建的：
-    /// 先停在上一个分类（这一排也滚到那里），下一拍再滑过来。
+    @Environment(\.librarySectionSwipeMotion) private var swipeMotion
+    /// 下划线暂时停在这个分类，为空就是跟着 `selection`。
     @State private var heldSection: LibrarySection?
+    @State private var itemSpans: [LibrarySection: MinimalSectionUnderlinePolicy.Span] = [:]
 
     private var shownSection: LibrarySection? { heldSection ?? selection }
+
+    private var currentSpan: MinimalSectionUnderlinePolicy.Span? {
+        guard let shown = shownSection, let from = itemSpans[shown] else { return nil }
+        guard tracksSectionSwipe, !reduceMotion, swipeMotion.source == shown,
+              let target = swipeMotion.target, let to = itemSpans[target] else {
+            return from
+        }
+        return MinimalSectionUnderlinePolicy.interpolated(
+            from: from, to: to, progress: Double(swipeMotion.progress)
+        )
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 22) {
                     ForEach(sections) { section in
-                        item(section)
-                            .id(section)
+                        item(section).id(section)
                     }
                 }
                 .padding(.horizontal, 20)
+                .coordinateSpace(name: Self.coordinateSpaceName)
+                .overlay(alignment: .bottomLeading) {
+                    if let span = currentSpan {
+                        MinimalSectionUnderlineBar(centerX: span.centerX, width: span.width)
+                    }
+                }
             }
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             .onAppear {
                 let origin = switchMotion?.origin(arrivingAt: { page in
-                    guard let selection else { return false }
-                    return page == .librarySection(selection)
+                    selection.map { page == .librarySection($0) } ?? false
                 })
                 if case .librarySection(let section)? = origin {
                     slide(from: section, proxy: proxy)
@@ -745,17 +750,26 @@ private struct MinimalSectionTabs: View {
                     slide(from: nil, proxy: proxy)
                 }
             }
-            .onChange(of: selection) { previous, _ in
-                slide(from: previous, proxy: proxy)
+            .onChange(of: selection) { previous, _ in slide(from: previous, proxy: proxy) }
+            .onChange(of: swipeMotion.settlingTarget) { _, target in
+                guard tracksSectionSwipe, let target, sections.contains(target) else { return }
+                withAnimation(reduceMotion ? nil : PMMotion.selection.animation) {
+                    proxy.scrollTo(target, anchor: .center)
+                }
             }
         }
         .frame(height: 42)
     }
 
-    /// 下划线从 `origin` 滑到选中的分类，这一排跟着把它滚到中间。没有起点或者减少动态效果时
-    /// 直接落在选中的分类上，不从行首滚过去。
     private func slide(from origin: LibrarySection?, proxy: ScrollViewProxy) {
         guard let selection else { return }
+        if tracksSectionSwipe, swipeMotion.didJustSettle(at: selection) {
+            minimalSetWithoutAnimation {
+                if heldSection != nil { heldSection = nil }
+                proxy.scrollTo(selection, anchor: .center)
+            }
+            return
+        }
         guard let origin, origin != selection, sections.contains(origin),
               let animation = PMMotion.selection.resolved(reduceMotion: reduceMotion) else {
             minimalSetWithoutAnimation {
@@ -768,7 +782,6 @@ private struct MinimalSectionTabs: View {
             heldSection = origin
             proxy.scrollTo(origin, anchor: .center)
         }
-        // 先在起点画一帧，下一拍再滑（两次改动并进同一帧就成了原地跳过去）。
         Task { @MainActor in
             guard heldSection == origin else { return }
             withAnimation(animation) {
@@ -781,6 +794,7 @@ private struct MinimalSectionTabs: View {
     private func item(_ section: LibrarySection) -> some View {
         let isShown = section == shownSection
         return Button {
+            if tracksSectionSwipe { swipeMotion.clearSettled() }
             onSelect(section)
         } label: {
             Text(section.title)
@@ -790,19 +804,45 @@ private struct MinimalSectionTabs: View {
                 .fixedSize()
                 .frame(maxHeight: .infinity)
                 .overlay(alignment: .bottom) {
-                    if isShown {
-                        Capsule()
-                            .fill(Color.accentColor)
-                            .frame(width: 20, height: 3)
-                            .matchedGeometryEffect(id: "underline", in: underline)
-                            .padding(.bottom, 2)
+                    if isShown, itemSpans[section] == nil {
+                        Capsule().fill(Color.accentColor).frame(width: 20, height: 3).padding(.bottom, 2)
                     }
                 }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .named(Self.coordinateSpaceName))
+        } action: { frame in
+            guard let span = MinimalSectionUnderlinePolicy.span(
+                itemMinX: Double(frame.minX), itemWidth: Double(frame.width)
+            ) else { return }
+            minimalSetWithoutAnimation { itemSpans[section] = span }
+        }
         .accessibilityAddTraits(section == selection ? .isSelected : [])
         .accessibilityIdentifier("\(accessibilityPrefix).\(section.rawValue)")
+    }
+}
+
+private struct MinimalSectionUnderlineBar: View, Animatable {
+    var centerX: CGFloat
+    var width: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(centerX, width) }
+        set {
+            centerX = newValue.first
+            width = newValue.second
+        }
+    }
+
+    var body: some View {
+        Capsule()
+            .fill(Color.accentColor)
+            .frame(width: max(0, width), height: 3)
+            .offset(x: centerX - width * 0.5, y: -2)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -964,16 +1004,12 @@ final class MinimalPageFindState {
 }
 
 extension View {
-    /// 极简模式根页的页头：系统导航栏藏起来以后，页面自己的标题与操作排在顶栏下面。
-    /// 不在极简根页上时什么都不做，页面照旧用系统导航栏与工具栏。
-    /// 要挂在 `libraryPageFind` 的外面，页头才排在查找框上面。
+    /// 极简模式根页页头（挂在 `libraryPageFind` 外面，不在极简根页时不做任何处理）。
     func minimalPageHeader<Header: View>(@ViewBuilder _ header: @escaping () -> Header) -> some View {
         modifier(MinimalPageHeaderModifier(isPresented: nil, header: header))
     }
 
-    /// 只在 `isPresented` 成立时才有的页头（搜索页多选时的全选与退出）。不成立时栏里没有内容、
-    /// 高度为零，收边和顶栏一样；修饰符一直挂着，页面内容不换身份，滚动位置与输入框都留着。
-    /// `isPresented` 在修饰符里求值：它读到的可观察状态只让这一层重画，不牵动整页。
+    /// 仅在 `isPresented` 成立时展示极简根页页头，修饰符常驻以保持页面身份与滚动状态。
     func minimalPageHeader<Header: View>(
         isPresented: @escaping () -> Bool,
         @ViewBuilder _ header: @escaping () -> Header
@@ -1017,20 +1053,11 @@ private struct MinimalPageHeaderModifier<Header: View>: ViewModifier {
 struct MinimalPageTitle: View {
     private let title: Text
 
-    init(_ key: LocalizedStringKey) {
-        title = Text(key)
-    }
-
-    init(verbatim: String) {
-        title = Text(verbatim: verbatim)
-    }
+    init(_ key: LocalizedStringKey) { title = Text(key) }
+    init(verbatim: String) { title = Text(verbatim: verbatim) }
 
     var body: some View {
-        title
-            .font(.largeTitle.weight(.bold))
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .accessibilityAddTraits(.isHeader)
+        title.font(.largeTitle.weight(.bold)).lineLimit(1).minimumScaleFactor(0.7).accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -1039,21 +1066,17 @@ struct MinimalHeaderActions<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        HStack(spacing: 2) {
-            content
-        }
-        .labelStyle(.iconOnly)
-        .font(.title3.weight(.regular))
-        .buttonStyle(MinimalHeaderIconButtonStyle())
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .fixedSize()
+        HStack(spacing: 2) { content }
+            .labelStyle(.iconOnly)
+            .font(.title3.weight(.regular))
+            .buttonStyle(MinimalHeaderIconButtonStyle())
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .fixedSize()
     }
 }
 
-/// 页头右边那一组键，规则同顶栏的 `PMCollapsibleToolbar`：查找由页面注册，加上它实际可见的键恰好四颗时，
-/// `content` 里的键都收进最后那颗系统菜单「⋯」（`primary` 拿到 true，给出 `PMToolbarMoreMenu`），
-/// 其它时候照旧都摆在页头。`otherActionCount` 是查找以外的键数，连最后那颗一起算。
+/// 页头右边那一组键，规则同顶栏的 `PMCollapsibleToolbar`：加上页内查找共四颗时收进「⋯」。
 struct MinimalCollapsibleHeaderActions<Content: View, Primary: View>: View {
     let otherActionCount: Int
     @ViewBuilder let content: () -> Content
@@ -1063,9 +1086,7 @@ struct MinimalCollapsibleHeaderActions<Content: View, Primary: View>: View {
     var body: some View {
         let collapses = otherActionCount + (findState?.isAvailable == true ? 1 : 0) == 4
         MinimalHeaderActions {
-            if !collapses {
-                content()
-            }
+            if !collapses { content() }
             primary(collapses)
         }
     }
@@ -1090,8 +1111,7 @@ private struct MinimalHeaderIconButtonBody: View {
     }
 }
 
-/// 页头里的「在本页里找」：点开页内查找。图标是带文字行的放大镜，和顶栏上全局搜索的放大镜、
-/// 专辑艺人页「显示」菜单的筛选图标都分开。页面没挂 `libraryPageFind` 时不出现。
+/// 页头里的「在本页里找」：点开页内查找。页面没挂 `libraryPageFind` 时不出现。
 struct MinimalPageFindButton: View {
     @Environment(MinimalPageFindState.self) private var findState: MinimalPageFindState?
 
@@ -1108,8 +1128,7 @@ struct MinimalPageFindButton: View {
     }
 }
 
-/// 页头收成一颗「⋯」时菜单里的「在本页里找」（见 `MinimalCollapsibleHeaderActions`）。菜单里画不出
-/// 页头那颗键的主题色，文字用短的那条，完整说法给旁白。页面没挂 `libraryPageFind` 时不出现。
+/// 页头收成一颗「⋯」时菜单里的「在本页里找」。页面没挂 `libraryPageFind` 时不出现。
 struct MinimalPageFindMenuButton: View {
     @Environment(MinimalPageFindState.self) private var findState: MinimalPageFindState?
 
@@ -1131,7 +1150,6 @@ struct MinimalPlayAllButton: View {
     var titleKey: LocalizedStringKey = "play_all"
     var subtitle: String? = nil
     let action: () -> Void
-
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
@@ -1139,22 +1157,15 @@ struct MinimalPlayAllButton: View {
             HStack(spacing: 8) {
                 ZStack {
                     Circle().fill(Color.accentColor)
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 13, weight: .bold))
-                        .prominentLabelOnAccent()
+                    Image(systemName: "play.fill").font(.system(size: 13, weight: .bold)).prominentLabelOnAccent()
                 }
                 .foregroundStyle(.white)
                 .frame(width: 32, height: 32)
 
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(titleKey)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
+                    Text(titleKey).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                     if let subtitle {
-                        Text(verbatim: subtitle)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
+                        Text(verbatim: subtitle).font(.caption2).foregroundStyle(.secondary).monospacedDigit()
                     }
                 }
                 .lineLimit(1)
@@ -1174,12 +1185,8 @@ struct MinimalHeaderCount: View {
     let text: String
 
     var body: some View {
-        Text(verbatim: text)
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .monospacedDigit()
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
+        Text(verbatim: text).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+            .lineLimit(1).minimumScaleFactor(0.8)
     }
 }
 
@@ -1193,8 +1200,6 @@ struct MinimalSpokenSwitcher: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.minimalPageSwitchMotion) private var switchMotion
     @Namespace private var indicator
-    /// 白块暂时停在这一页，为空就是停在 `current`。切过来时这是新页上刚建的一份：
-    /// 先停在切换前那一页，下一拍再滑过来（见 `MinimalPageSwitchMotion`）。
     @State private var heldSection: LibrarySection?
 
     var body: some View {
@@ -1215,13 +1220,8 @@ struct MinimalSpokenSwitcher: View {
                             .background {
                                 if isShown {
                                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(colorScheme == .dark
-                                            ? Color(uiColor: .systemGray3)
-                                            : Color(uiColor: .systemBackground))
-                                        .shadow(
-                                            color: .black.opacity(colorScheme == .dark ? 0 : 0.1),
-                                            radius: 3, y: 1
-                                        )
+                                        .fill(colorScheme == .dark ? Color(uiColor: .systemGray3) : Color(uiColor: .systemBackground))
+                                        .shadow(color: .black.opacity(colorScheme == .dark ? 0 : 0.1), radius: 3, y: 1)
                                         .matchedGeometryEffect(id: "selection", in: indicator)
                                 }
                             }
@@ -1233,10 +1233,7 @@ struct MinimalSpokenSwitcher: View {
                 }
             }
             .padding(3)
-            .background(
-                Color(uiColor: .secondarySystemFill),
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-            )
+            .background(Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .onAppear(perform: slideInFromPreviousPage)
         }
     }

@@ -572,13 +572,12 @@ struct PlaylistListView: View {
             } else {
                 let sections = pageSections
                 List { playlistSections(sections) }
+                .serverCatalogPullToRefresh(isEnabled: !isOrderingPlaylists && !isManagingPlaylists)
                 #if os(iOS)
                 .environment(\.editMode, .constant(isOrderingPlaylists ? .active : .inactive))
                 #endif
                 .overlay {
-                    if findQuery != nil && sections.isEmpty {
-                        ContentUnavailableView.search(text: findText)
-                    }
+                    if findQuery != nil && sections.isEmpty { ContentUnavailableView.search(text: findText) }
                 }
                 #if os(iOS)
                 .libraryPageFind(text: $findText, prompt: "filter_playlists_placeholder")

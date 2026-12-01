@@ -131,3 +131,208 @@ public struct ScrapeFieldRequest: Sendable, Equatable, Codable {
         return result
     }
 }
+
+/// Pure routing, stage-timing, and UTF-8 response preview policies for metadata scraping.
+public enum ScraperStageRoutingPolicy {
+    private static let lyricsOnlyDomainSuffixes: [String] = [
+        "lrclib.net",
+        "amll.dev",
+        "lrc.cx",
+    ]
+
+    public static func isLyricsOnlyEndpointHost(_ rawHost: String?) -> Bool {
+        guard let rawHost else { return false }
+        let host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !host.isEmpty else { return false }
+        return lyricsOnlyDomainSuffixes.contains { domain in
+            host == domain || host.hasSuffix("." + domain)
+        }
+    }
+
+    /// True when a custom scraper configuration can only serve lyrics (either by
+    /// declared capabilities or because all remote endpoints target lyrics-only services).
+    public static func isLyricsOnlyCustomConfig(
+        capabilities: [String],
+        endpointURLs: [String]
+    ) -> Bool {
+        let normalizedCaps = Set(
+            capabilities.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty }
+        )
+        let declaresMetadataOrCover = normalizedCaps.contains("metadata") || normalizedCaps.contains("cover")
+        if !declaresMetadataOrCover {
+            return true
+        }
+        let hosts = endpointURLs.compactMap { raw -> String? in
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            return URLComponents(string: trimmed)?.host
+        }
+        return !hosts.isEmpty && hosts.allSatisfy(isLyricsOnlyEndpointHost)
+    }
+
+    /// Whether a scraper source should participate at all for the current `needs` flags.
+    public static func shouldIncludeSource(
+        needsMetadata: Bool,
+        needsCover: Bool,
+        needsLyrics: Bool,
+        usesDirectLyricsLookup: Bool,
+        isLyricsOnlyCustom: Bool
+    ) -> Bool {
+        guard needsMetadata || needsCover || needsLyrics else { return false }
+        if !needsLyrics && (usesDirectLyricsLookup || isLyricsOnlyCustom) {
+            return false
+        }
+        return true
+    }
+
+    /// Checks whether a custom scraper's configured rules can populate at least one requested tag field.
+    public static func canProduceAnyMetadataField(
+        _ requestedFields: Set<ScrapeField>,
+        searchRule: ScraperJSONRule?,
+        detailRule: ScraperJSONRule?,
+        hasLiveDetailEndpoint: Bool
+    ) -> Bool {
+        guard !requestedFields.isEmpty else { return false }
+        var producible = producibleSearchFields(for: searchRule)
+        if hasLiveDetailEndpoint {
+            producible.formUnion(producibleDetailFields(for: detailRule))
+        } else if let detailRule {
+            switch detailRule.format {
+            case .hashCatalogDetail, .quotedCatalogDetail, .groupedCatalogDetail:
+                producible.formUnion([.title, .artist, .album])
+            default:
+                break
+            }
+        }
+        return !producible.isDisjoint(with: requestedFields)
+    }
+
+    private static func producibleSearchFields(for rule: ScraperJSONRule?) -> Set<ScrapeField> {
+        guard let rule else {
+            return [.title, .artist, .album, .year, .track, .genre]
+        }
+        switch rule.format {
+        case .albumCatalogSearch:
+            return [.title, .artist, .album, .year, .genre]
+        case .envelopeCatalogSearch:
+            return [.title, .artist, .album, .year, .track, .genre]
+        case .hashCatalogSearch, .quotedCatalogSearch, .groupedCatalogSearch:
+            return [.title, .artist, .album]
+        case .json:
+            guard let fields = rule.fields else {
+                return [.title, .artist, .album, .year, .track, .genre]
+            }
+            return mappedFields(from: fields.keys, allowsDetailOnlyFields: false)
+        default:
+            return []
+        }
+    }
+
+    private static func producibleDetailFields(for rule: ScraperJSONRule?) -> Set<ScrapeField> {
+        guard let rule else { return ScrapeField.tags }
+        switch rule.format {
+        case .albumCatalogDetail:
+            return [.title, .artist, .album, .year, .genre]
+        case .envelopeCatalogDetail:
+            return [.title, .artist, .album, .year, .track, .genre]
+        case .hashCatalogDetail, .quotedCatalogDetail, .groupedCatalogDetail:
+            return [.title, .artist, .album]
+        case .json:
+            guard let fields = rule.fields else { return ScrapeField.tags }
+            return mappedFields(from: fields.keys, allowsDetailOnlyFields: true)
+        default:
+            return []
+        }
+    }
+
+    private static func mappedFields<S: Sequence>(
+        from keys: S,
+        allowsDetailOnlyFields: Bool
+    ) -> Set<ScrapeField> where S.Element == String {
+        var result: Set<ScrapeField> = []
+        for key in keys {
+            switch key {
+            case "title": result.insert(.title)
+            case "artist": result.insert(.artist)
+            case "album": result.insert(.album)
+            case "year": result.insert(.year)
+            case "trackNumber": result.insert(.track)
+            case "genres": result.insert(.genre)
+            case "albumArtist" where allowsDetailOnlyFields: result.insert(.albumArtist)
+            case "discNumber" where allowsDetailOnlyFields: result.insert(.disc)
+            default: break
+            }
+        }
+        return result
+    }
+
+    /// Decodes a bounded prefix of `data` without splitting multi-byte UTF-8 sequences
+    /// and truncates strictly on Swift `Character` boundaries.
+    public static func responsePreview(_ data: Data, maxCharacters: Int = 200) -> String {
+        guard !data.isEmpty, maxCharacters > 0 else { return "" }
+        let byteCap = max(64, maxCharacters * 4 + 16)
+        let boundedSlice: Data
+        let hitByteCap: Bool
+        if data.count > byteCap {
+            boundedSlice = trimIncompleteUTF8Tail(Data(data.prefix(byteCap)))
+            hitByteCap = true
+        } else {
+            boundedSlice = trimIncompleteUTF8Tail(data)
+            hitByteCap = boundedSlice.count < data.count
+        }
+        guard !boundedSlice.isEmpty else { return "<binary \(data.count)B>" }
+        guard let decoded = String(data: boundedSlice, encoding: .utf8) else {
+            return "<non-utf8 \(data.count)B>"
+        }
+        if decoded.count > maxCharacters {
+            return String(decoded.prefix(maxCharacters)) + "…"
+        }
+        return hitByteCap ? decoded + "…" : decoded
+    }
+
+    private static func trimIncompleteUTF8Tail(_ bytes: Data) -> Data {
+        guard !bytes.isEmpty else { return bytes }
+        let array = [UInt8](bytes)
+        var index = array.count - 1
+        var continuationCount = 0
+        while index >= 0, (array[index] & 0b1100_0000) == 0b1000_0000, continuationCount < 3 {
+            continuationCount += 1
+            index -= 1
+        }
+        guard index >= 0 else { return bytes }
+        let lead = array[index]
+        let expectedLength: Int
+        switch lead {
+        case 0x00...0x7F: expectedLength = 1
+        case 0xC2...0xDF: expectedLength = 2
+        case 0xE0...0xEF: expectedLength = 3
+        case 0xF0...0xF4: expectedLength = 4
+        default: return bytes
+        }
+        let actualLength = array.count - index
+        if actualLength < expectedLength {
+            return Data(array.prefix(index))
+        }
+        return bytes
+    }
+
+    public static func stageTimingSummary(
+        metadataMs: Int,
+        coverMs: Int,
+        lyricsMs: Int,
+        totalMs: Int,
+        skippedLyricsOnlyCount: Int = 0
+    ) -> String {
+        var parts = [
+            "total=\(totalMs)ms",
+            "metadata=\(metadataMs)ms",
+            "cover=\(coverMs)ms",
+            "lyrics=\(lyricsMs)ms",
+        ]
+        if skippedLyricsOnlyCount > 0 {
+            parts.append("skippedLyricsOnly=\(skippedLyricsOnlyCount)")
+        }
+        return parts.joined(separator: " ")
+    }
+}

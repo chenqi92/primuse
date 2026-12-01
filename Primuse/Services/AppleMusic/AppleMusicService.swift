@@ -7,21 +7,21 @@ enum AppleMusicFeatureSettings {
     static let syncUserLibraryKey = AppleMusicLibraryPreferences.syncUserLibraryKey
     static let catalogSearchEnabledKey = "primuse.appleMusic.catalogSearchEnabled"
     static let autoAddToSmartPlaylistsKey = "primuse.appleMusic.autoAddToSmartPlaylists"
+    static let autoAddToSmartPlaylistsByDefault = true
 
     static var syncUserLibraryEnabled: Bool {
         AppleMusicLibraryPreferences.syncUserLibraryEnabled
     }
-
     static var catalogSearchEnabled: Bool {
         bool(forKey: catalogSearchEnabledKey, defaultValue: true)
     }
-
     static var autoAddToSmartPlaylistsEnabled: Bool {
-        bool(forKey: autoAddToSmartPlaylistsKey, defaultValue: false)
+        autoAddToSmartPlaylistsEnabled(in: .standard)
     }
-
-    private static func bool(forKey key: String, defaultValue: Bool) -> Bool {
-        let defaults = UserDefaults.standard
+    static func autoAddToSmartPlaylistsEnabled(in defaults: UserDefaults) -> Bool {
+        bool(forKey: autoAddToSmartPlaylistsKey, defaultValue: autoAddToSmartPlaylistsByDefault, in: defaults)
+    }
+    private static func bool(forKey key: String, defaultValue: Bool, in defaults: UserDefaults = .standard) -> Bool {
         guard defaults.object(forKey: key) != nil else { return defaultValue }
         return defaults.bool(forKey: key)
     }

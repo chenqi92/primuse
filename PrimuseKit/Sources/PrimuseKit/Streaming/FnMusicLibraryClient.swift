@@ -24,7 +24,8 @@ public struct FnMusicPlaylist: Sendable {
     /// 能按曲目 id 直接播的歌，和曲库扫描建出来的同一形态。曲库走查（`/track/list`）里没有的曲目
     /// 靠它也能播：飞牛音乐扩展这类插件只把在线歌曲塞进歌单、收藏，不进曲库，播放仍走 `/track/stream`。
     public func playableSongs(sourceID: String) -> [String: Song] {
-        catalogTracks.compactMapValues { $0.makeSong(sourceID: sourceID) }
+        FnMusicCueTrackGroups.resolveInMemory(catalogTracks)
+            .compactMapValues { $0.makeSong(sourceID: sourceID) }
     }
 }
 
@@ -44,7 +45,201 @@ public struct FnMusicFavoriteSnapshot: Sendable {
     public let catalogTracks: [String: FnMusicCatalogTrack]
 
     public func playableSongs(sourceID: String) -> [String: Song] {
-        catalogTracks.compactMapValues { $0.makeSong(sourceID: sourceID) }
+        FnMusicCueTrackGroups.resolveInMemory(catalogTracks)
+            .compactMapValues { $0.makeSong(sourceID: sourceID) }
+    }
+}
+
+/// 飞牛 `/track/list` 等接口常省略 CUE 分轨的 `startTime`，但 `/track/stream?guid=` 返回的是
+/// 底层整轨文件（从 0:00 开始）。按同一整轨镜像聚合分轨，兼容 CD 首轨前隙（INDEX 00 / HTOA）、
+/// DATA 首轨与毫秒舍入误差，必要时从专辑详情补齐缺失分轨后再推算起止时间。
+public struct FnMusicCueTrackGroups: Sendable {
+    private static let maximumLeadingPregapSeconds: TimeInterval = 15.0
+
+    private var images: [String: [FnMusicCatalogTrack]] = [:]
+    private var imageOrder: [String] = []
+
+    public init() {}
+
+    private static func groupKey(for track: FnMusicCatalogTrack) -> String? {
+        guard track.isCue else { return nil }
+        if let path = track.imagePath, !path.isEmpty { return path }
+        if let album = track.albumGUID, !album.isEmpty { return "album:\(album)" }
+        return nil
+    }
+
+    public mutating func buffer(_ track: FnMusicCatalogTrack) -> Bool {
+        guard let key = Self.groupKey(for: track) else { return false }
+        if images[key] == nil { imageOrder.append(key) }
+        images[key, default: []].append(track)
+        return true
+    }
+
+    public func resolvedCatalog(using library: FnMusicLibraryClient) async throws
+        -> (tracks: [FnMusicCatalogTrack], complete: Bool) {
+        let initial = resolvedTracks()
+        var albums = Set(initial.lazy.filter { $0.cueStartTime == nil }.compactMap(\.albumGUID))
+        for group in images.values {
+            guard let image = group.compactMap(\.imageDurationMilliseconds).first,
+                  group.allSatisfy({ ($0.imageDurationMilliseconds ?? image) == image && $0.durationMilliseconds != nil }) else {
+                albums.formUnion(group.compactMap(\.albumGUID))
+                continue
+            }
+            let listedDuration = group.reduce(0.0) { $0 + Double($1.durationMilliseconds ?? 0) }
+            if Double(image) - listedDuration > 1_000.0 / 75 {
+                albums.formUnion(group.compactMap(\.albumGUID))
+            }
+        }
+        guard !albums.isEmpty else { return (initial, true) }
+        var merged = FnMusicCueTrackGroups()
+        var bufferedByID: [String: FnMusicCatalogTrack] = [:]
+        var orderedSeedIDs: [String] = []
+        for key in imageOrder {
+            for track in images[key] ?? [] where bufferedByID[track.guid] == nil {
+                bufferedByID[track.guid] = track
+                orderedSeedIDs.append(track.guid)
+            }
+        }
+        var extraAlbumTracks: [FnMusicCatalogTrack] = []
+        var complete = true
+        for album in albums.sorted() {
+            try Task.checkCancellation()
+            do {
+                for detailTrack in try await library.albumTracks(id: album) where detailTrack.isCue {
+                    if let existing = bufferedByID[detailTrack.guid] {
+                        bufferedByID[detailTrack.guid] = Self.merging(existing: existing, detail: detailTrack)
+                    } else {
+                        let matchesSeedImage = orderedSeedIDs.contains { id in
+                            guard let seed = bufferedByID[id], seed.albumGUID == album else { return false }
+                            guard let seedPath = seed.imagePath, let detailPath = detailTrack.imagePath else { return true }
+                            return seedPath == detailPath
+                        }
+                        if matchesSeedImage {
+                            bufferedByID[detailTrack.guid] = detailTrack
+                            extraAlbumTracks.append(detailTrack)
+                        }
+                    }
+                }
+            } catch {
+                if OperationCancellationPolicy.isCancellation(error) { throw CancellationError() }
+                complete = false
+            }
+        }
+        for id in orderedSeedIDs {
+            if let track = bufferedByID[id] { _ = merged.buffer(track) }
+        }
+        for track in extraAlbumTracks {
+            _ = merged.buffer(track)
+        }
+        return (merged.resolvedTracks(), complete)
+    }
+
+    public func resolvedTracks() -> [FnMusicCatalogTrack] {
+        imageOrder.flatMap { key -> [FnMusicCatalogTrack] in
+            let tracks = images[key] ?? []
+            guard tracks.contains(where: { $0.cueStartTime == nil }) else { return tracks }
+            let knownImageDurations = Set(tracks.compactMap(\.imageDurationMilliseconds))
+            guard knownImageDurations.count <= 1 else { return tracks }
+            let imageSeconds = knownImageDurations.first.map { Double($0) / 1_000 }
+            let ordered = tracks.sorted {
+                ($0.cueTrackIndex ?? $0.trackNumber ?? 0) < ($1.cueTrackIndex ?? $1.trackNumber ?? 0)
+            }
+            var indices: [Int] = []
+            var segmentDurations: [TimeInterval] = []
+            for track in ordered {
+                guard let number = track.cueTrackIndex ?? track.trackNumber, number > 0,
+                      let ms = track.durationMilliseconds, ms > 0,
+                      indices.last.map({ number > $0 }) ?? true else { return tracks }
+                indices.append(number)
+                segmentDurations.append(Double(ms) / 1_000)
+            }
+            let contiguousFromOne = indices.enumerated().allSatisfy { $0.element == $0.offset + 1 }
+            let contiguous = indices.count >= 2
+                && zip(indices, indices.dropFirst()).allSatisfy { $1 - $0 == 1 }
+            let totalDuration = segmentDurations.reduce(0, +)
+            let roundingTolerance = max(1.5, Double(ordered.count) * 0.025)
+            let initialOffset: TimeInterval
+            if let imageSeconds {
+                let gap = imageSeconds - totalDuration
+                if abs(gap) <= roundingTolerance, contiguousFromOne || contiguous {
+                    initialOffset = 0
+                } else if gap > roundingTolerance,
+                          gap <= Self.maximumLeadingPregapSeconds,
+                          contiguousFromOne,
+                          ordered.count >= 2 {
+                    initialOffset = gap
+                } else {
+                    return tracks
+                }
+            } else if contiguousFromOne, ordered.count >= 2 {
+                initialOffset = 0
+            } else {
+                return tracks
+            }
+
+            var resolved: [FnMusicCatalogTrack] = []
+            resolved.reserveCapacity(ordered.count)
+            var elapsed = initialOffset
+            for (index, var track) in ordered.enumerated() {
+                let start = track.cueStartTime ?? elapsed
+                guard abs(start - elapsed) <= roundingTolerance else { return tracks }
+                track.cueStartTime = start
+                var end = track.cueEndTime ?? (start + segmentDurations[index])
+                if let imageSeconds, index == ordered.count - 1, abs(end - imageSeconds) <= roundingTolerance {
+                    end = imageSeconds
+                } else if let imageSeconds, end > imageSeconds, end - imageSeconds <= roundingTolerance {
+                    end = imageSeconds
+                }
+                guard end > start else { return tracks }
+                track.cueEndTime = end
+                elapsed = end
+                resolved.append(track)
+            }
+            if let imageSeconds {
+                guard abs(elapsed - imageSeconds) <= roundingTolerance else { return tracks }
+            }
+            return resolved
+        }
+    }
+
+    public static func resolveInMemory(
+        _ catalog: [String: FnMusicCatalogTrack]
+    ) -> [String: FnMusicCatalogTrack] {
+        guard catalog.values.contains(where: { $0.isCue && $0.cueStartTime == nil }) else { return catalog }
+        var groups = FnMusicCueTrackGroups()
+        for track in catalog.values where track.isCue {
+            _ = groups.buffer(track)
+        }
+        var updated = catalog
+        for track in groups.resolvedTracks() where updated[track.guid] != nil {
+            updated[track.guid] = track
+        }
+        return updated
+    }
+
+    public static func resolveSubset(
+        _ tracks: [FnMusicCatalogTrack],
+        using library: FnMusicLibraryClient
+    ) async throws -> [FnMusicCatalogTrack] {
+        guard tracks.contains(where: { $0.isCue && $0.cueStartTime == nil }) else { return tracks }
+        var groups = FnMusicCueTrackGroups()
+        for track in tracks where track.isCue {
+            _ = groups.buffer(track)
+        }
+        let resolvedByID = Dictionary(
+            uniqueKeysWithValues: try await groups.resolvedCatalog(using: library).tracks.map { ($0.guid, $0) }
+        )
+        return tracks.map { resolvedByID[$0.guid] ?? $0 }
+    }
+
+    private static func merging(
+        existing: FnMusicCatalogTrack,
+        detail: FnMusicCatalogTrack
+    ) -> FnMusicCatalogTrack {
+        if detail.cueStartTime != nil && existing.cueStartTime == nil { return detail }
+        if existing.imagePath == nil && detail.imagePath != nil { return detail }
+        if existing.imageDurationMilliseconds == nil && detail.imageDurationMilliseconds != nil { return detail }
+        return existing
     }
 }
 
@@ -153,8 +348,22 @@ public struct FnMusicLibraryClient: Sendable {
             diagnosticLogger: diagnosticLogger,
             parse: Track.init
         )
+        let catalog = await resolvedCueCatalog(Self.catalogTracks(rows.items))
         return PlaylistTracks(ids: rows.items.map(\.id), metadata: rows.items.map(\.metadata), listed: rows.listed,
-                              catalog: Self.catalogTracks(rows.items))
+                              catalog: catalog)
+    }
+
+    private func resolvedCueCatalog(_ catalog: [String: FnMusicCatalogTrack]) async -> [String: FnMusicCatalogTrack] {
+        let inMemory = FnMusicCueTrackGroups.resolveInMemory(catalog)
+        guard inMemory.values.contains(where: { $0.isCue && $0.cueStartTime == nil }) else { return inMemory }
+        guard let resolved = try? await FnMusicCueTrackGroups.resolveSubset(Array(inMemory.values), using: self) else {
+            return inMemory
+        }
+        var updated = inMemory
+        for track in resolved where updated[track.guid] != nil {
+            updated[track.guid] = track
+        }
+        return updated
     }
 
     private static func catalogTracks(_ items: [Track]) -> [String: FnMusicCatalogTrack] {
@@ -187,8 +396,9 @@ public struct FnMusicLibraryClient: Sendable {
         do {
             let rows: Rows<Track> = try await pages(path: "/favorite-track/list", diagnosticLogger: log, parse: Track.init)
             log("stage=fetch result=complete received=\(rows.items.count) id_shape=\(Self.identifierShape(rows.items.first?.id))")
+            let catalog = await resolvedCueCatalog(Self.catalogTracks(rows.items))
             return FnMusicFavoriteSnapshot(trackIDs: rows.items.map(\.id), isComplete: rows.items.count == rows.listed,
-                                           catalogTracks: Self.catalogTracks(rows.items))
+                                           catalogTracks: catalog)
         } catch {
             let result = OperationCancellationPolicy.isCancellation(error) ? "cancelled" : "failed"
             log("stage=fetch result=\(result) \(LogRedactionPolicy.errorSummary(error))")

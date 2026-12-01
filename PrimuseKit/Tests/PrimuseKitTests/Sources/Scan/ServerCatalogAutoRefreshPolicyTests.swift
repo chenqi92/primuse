@@ -6,9 +6,13 @@ struct SourceAutomaticRefreshPolicyTests {
     @Test func intervalDefaultsAndInvalidStoredValuesAreConservative() {
         #expect(SourceAutomaticRefreshInterval.storedValue(nil) == .sixHours)
         #expect(SourceAutomaticRefreshInterval.storedValue(0) == .sixHours)
-        #expect(SourceAutomaticRefreshInterval.storedValue(-1) == .sixHours)
+        #expect(SourceAutomaticRefreshInterval.storedValue(-1) == .onAppOpen)
+        #expect(SourceAutomaticRefreshInterval.storedValue(-2) == .sixHours)
         #expect(SourceAutomaticRefreshInterval.storedValue(2) == .sixHours)
-        #expect(SourceAutomaticRefreshInterval.allCases.map(\.rawValue) == [1, 6, 12, 24])
+        #expect(SourceAutomaticRefreshInterval.allCases.map(\.rawValue) == [-1, 1, 6, 12, 24])
+        #expect(SourceAutomaticRefreshInterval.periodicCases.map(\.rawValue) == [1, 6, 12, 24])
+        #expect(SourceAutomaticRefreshInterval.onAppOpen.isOnAppOpen)
+        #expect(!SourceAutomaticRefreshInterval.sixHours.isOnAppOpen)
     }
 
     @Test func selectedIntervalStartsAfterCompletionEvenIfTheScanTookLonger() throws {
@@ -66,6 +70,30 @@ struct SourceAutomaticRefreshPolicyTests {
         #expect(!SourceAutomaticRefreshPolicy.shouldRefreshFiles(lastScannedAt: due.addingTimeInterval(1), lastAttemptAt: nil, now: now))
         #expect(!SourceAutomaticRefreshPolicy.shouldRefreshFiles(lastScannedAt: due, lastAttemptAt: now.addingTimeInterval(-60), now: now))
         #expect(SourceAutomaticRefreshPolicy.shouldRefreshFiles(lastScannedAt: due, lastAttemptAt: due, now: now))
+    }
+
+    @Test func manualPullToRefreshIncludesEnabledSourcesEvenWhenAutoRefreshIsOff() {
+        let scannedAt = Date(timeIntervalSince1970: 100_000)
+        // 服务器目录源即使未扫过、自动刷新关着，只要启用且未离线即可下拉检查。
+        #expect(SourceAutomaticRefreshPolicy.supportsManualRefresh(
+            for: .navidrome, isEnabled: true, isDeleted: false, isManuallyOffline: false, lastScannedAt: nil
+        ))
+        #expect(!SourceAutomaticRefreshPolicy.supportsManualRefresh(
+            for: .navidrome, isEnabled: false, isDeleted: false, isManuallyOffline: false, lastScannedAt: scannedAt
+        ))
+        #expect(!SourceAutomaticRefreshPolicy.supportsManualRefresh(
+            for: .navidrome, isEnabled: true, isDeleted: false, isManuallyOffline: true, lastScannedAt: scannedAt
+        ))
+        // 文件与网盘源在已完成首次建库后允许手动下拉增量对账。
+        #expect(!SourceAutomaticRefreshPolicy.supportsManualRefresh(
+            for: .webdav, isEnabled: true, isDeleted: false, isManuallyOffline: false, lastScannedAt: nil
+        ))
+        #expect(SourceAutomaticRefreshPolicy.supportsManualRefresh(
+            for: .webdav, isEnabled: true, isDeleted: false, isManuallyOffline: false, lastScannedAt: scannedAt
+        ))
+        #expect(!SourceAutomaticRefreshPolicy.supportsManualRefresh(
+            for: .appleMusic, isEnabled: true, isDeleted: false, isManuallyOffline: false, lastScannedAt: scannedAt
+        ))
     }
 }
 
@@ -141,7 +169,7 @@ struct ServerCatalogAutoRefreshPolicyTests {
 
     @Test func selectedIntervalAppliesToLaunchForegroundAndRetries() {
         let checkedAt = Date(timeIntervalSince1970: 100_000)
-        for interval in SourceAutomaticRefreshInterval.allCases {
+        for interval in SourceAutomaticRefreshInterval.periodicCases {
             for trigger in [ServerCatalogRefreshTrigger.launch, .foreground, .retry] {
                 #expect(ServerCatalogAutoRefreshPolicy.remainingCheckDelay(
                     trigger: trigger, lastScannedAt: nil, lastCheckedAt: checkedAt,
@@ -154,6 +182,27 @@ struct ServerCatalogAutoRefreshPolicyTests {
                     now: checkedAt.addingTimeInterval(interval.timeInterval)
                 ) == 0)
             }
+        }
+    }
+
+    @Test func onAppOpenRunsImmediatelyOnLaunchAndHonorsCooldownOnForegroundAndRetries() {
+        let checkedAt = Date(timeIntervalSince1970: 100_000)
+        #expect(ServerCatalogAutoRefreshPolicy.remainingCheckDelay(
+            trigger: .launch, lastScannedAt: checkedAt, lastCheckedAt: checkedAt,
+            lastAttemptAt: checkedAt, interval: .onAppOpen,
+            now: checkedAt.addingTimeInterval(5)
+        ) == 0)
+        for trigger in [ServerCatalogRefreshTrigger.foreground, .retry] {
+            #expect(ServerCatalogAutoRefreshPolicy.remainingCheckDelay(
+                trigger: trigger, lastScannedAt: nil, lastCheckedAt: checkedAt,
+                lastAttemptAt: nil, interval: .onAppOpen,
+                now: checkedAt.addingTimeInterval(60)
+            ) == ServerCatalogAutoRefreshPolicy.checkCooldown - 60)
+            #expect(ServerCatalogAutoRefreshPolicy.remainingCheckDelay(
+                trigger: trigger, lastScannedAt: nil, lastCheckedAt: checkedAt,
+                lastAttemptAt: nil, interval: .onAppOpen,
+                now: checkedAt.addingTimeInterval(ServerCatalogAutoRefreshPolicy.checkCooldown)
+            ) == 0)
         }
     }
 
@@ -244,13 +293,43 @@ struct ServerCatalogRefreshWorkPolicyTests {
         )
     }
 
-    @Test func automaticChecksStayOutOfTheWay() {
+    @Test func automaticChecksStayOutOfTheWayDuringLoadingButAllowSteadyListening() {
+        #expect(!ServerCatalogRefreshWorkPolicy.isPlaybackBusy(isLoading: false, isPlaybackActive: false))
+        #expect(!ServerCatalogRefreshWorkPolicy.isPlaybackBusy(isLoading: false, isPlaybackActive: true))
+        #expect(ServerCatalogRefreshWorkPolicy.isPlaybackBusy(isLoading: true, isPlaybackActive: false))
+        #expect(ServerCatalogRefreshWorkPolicy.isPlaybackBusy(isLoading: true, isPlaybackActive: true))
+
         for trigger in [ServerCatalogRefreshTrigger.launch, .foreground, .retry] {
             #expect(eligibility(trigger) == .allowed)
             #expect(eligibility(trigger, unmetered: false) == .deferred(.meteredNetwork))
             #expect(eligibility(trigger, lowPower: true) == .deferred(.lowPower))
             #expect(eligibility(trigger, hot: true) == .deferred(.thermalPressure))
             #expect(eligibility(trigger, playing: true) == .deferred(.playbackActive))
+
+            #expect(ServerCatalogRefreshWorkPolicy.eligibility(
+                trigger: trigger,
+                applicationIsActive: true,
+                hasDeterminedNetwork: true,
+                isReachable: true,
+                isOnUnmeteredNetwork: true,
+                isLowPowerModeEnabled: false,
+                hasSeriousThermalPressure: false,
+                availableDiskBytes: 10 * 1_024 * 1_024 * 1_024,
+                isLoading: false,
+                isPlaybackActive: true
+            ) == .allowed)
+            #expect(ServerCatalogRefreshWorkPolicy.eligibility(
+                trigger: trigger,
+                applicationIsActive: true,
+                hasDeterminedNetwork: true,
+                isReachable: true,
+                isOnUnmeteredNetwork: true,
+                isLowPowerModeEnabled: false,
+                hasSeriousThermalPressure: false,
+                availableDiskBytes: 10 * 1_024 * 1_024 * 1_024,
+                isLoading: true,
+                isPlaybackActive: true
+            ) == .deferred(.playbackActive))
         }
     }
 

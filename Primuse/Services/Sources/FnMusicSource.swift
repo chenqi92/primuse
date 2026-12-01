@@ -839,10 +839,9 @@ extension FnMusicSource: ServerSongSearchingConnector {
             tracks = try await api.searchTracks(query: trimmed, limit: capped)
         }
         var seen = Set<String>()
-        return tracks.compactMap { track -> Song? in
-            guard seen.insert(track.guid).inserted else { return nil }
-            return track.makeSong(sourceID: sourceID, albumArtistName: nil)
-        }
+        let unique = tracks.filter { seen.insert($0.guid).inserted }
+        let resolved = (try? await FnMusicCueTrackGroups.resolveSubset(unique, using: libraryClient)) ?? unique
+        return resolved.compactMap { $0.makeSong(sourceID: sourceID, albumArtistName: nil) }
     }
 }
 

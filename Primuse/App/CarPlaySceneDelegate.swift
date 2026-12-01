@@ -257,6 +257,9 @@ extension CarPlaySceneDelegate: CPInterfaceControllerDelegate {
                     self.markRootTemplatesStale()
                     self.markDrillDownTemplatesStale()
                 }
+                let player = AppServices.shared.playerService
+                guard player.currentSong != nil else { return }
+                player.updateNowPlayingInfo()
                 return
             }
             self.refreshVisibleRootTemplateIfStale(aTemplate)
@@ -2109,10 +2112,7 @@ extension CarPlaySceneDelegate {
         let alert = CPAlertTemplate(
             titleVariants: [title],
             actions: [
-                CPAlertAction(
-                    title: String(localized: "carplay_ok"),
-                    style: .default
-                ) { [weak self] _ in
+                CPAlertAction(title: String(localized: "carplay_ok"), style: .default) { [weak self] _ in
                     Task { @MainActor in
                         self?.interfaceController?.dismissTemplate(animated: true, completion: nil)
                     }

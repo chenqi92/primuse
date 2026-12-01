@@ -5536,16 +5536,26 @@ extension ScanService {
                 try Task.checkCancellation()
                 var song = row.song
                 guard isInScope(song.filePath) else { continue }
+                if row.titleMetadataInspected, !song.isCueTrack,
+                   let url = try? await local.localURL(for: song.filePath),
+                   let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+                   let parsed = EmbeddedTagMetadataParser.parse(head: data, fileExtension: url.pathExtension.isEmpty ? song.fileFormat.rawValue : url.pathExtension) {
+                    song.comment = song.comment ?? parsed.comment; song.mood = song.mood ?? parsed.mood
+                    song.language = song.language ?? parsed.language; song.composer = song.composer ?? parsed.composer
+                    song.bpm = song.bpm ?? parsed.bpm
+                }
                 let old = priorScopedIDs.contains(song.id) ? existingCatalog.startSong(song.id) : nil
                 if let old {
+                    song.contentMetadata = SongContentMetadata.merging(previous: old.contentMetadata, incoming: song.contentMetadata)
                     song = SongUserMetadataPolicy.preservingUserEdits(from: old, in: song)
+                    if old.userMetadataEditedAt != nil {
+                        song.comment = old.comment; song.mood = old.mood; song.language = old.language
+                        song.composer = old.composer; song.bpm = old.bpm
+                    }
                     song.dateAdded = old.dateAdded
                 }
-                visited.append(song)
-                visitedIDs.insert(song.id)
-                if old != song {
-                    upserts.append(song)
-                }
+                visited.append(song); visitedIDs.insert(song.id)
+                if old != song { upserts.append(song) }
             }
         }
         try existingCatalog.checkFailure()
@@ -6774,59 +6784,35 @@ extension ScanService {
         scopeFingerprint: String,
         sourceStore: SourcesStore
     ) throws {
-        guard let currentSource = sourceStore.source(id: sourceID),
-              currentSource.isEnabled,
-              !currentSource.isDeleted,
-              Self.scopeFingerprint(
-                for: currentSource,
-                directories: normalizedDirectories(directories)
-              ) == scopeFingerprint else {
+        guard let currentSource = sourceStore.source(id: sourceID), currentSource.isEnabled, !currentSource.isDeleted,
+              Self.scopeFingerprint(for: currentSource, directories: normalizedDirectories(directories)) == scopeFingerprint else {
             throw CancellationError()
         }
     }
 
     private func checkScanCommitFence(
-        sourceID: String,
-        generation: Int,
-        expectedScopeFingerprint: String?,
-        expectedScopeDirectories: [String],
-        sourceStore: SourcesStore
+        sourceID: String, generation: Int, expectedScopeFingerprint: String?, expectedScopeDirectories: [String], sourceStore: SourcesStore
     ) throws {
         try Task.checkCancellation()
-        guard isCurrentScan(sourceID, generation: generation) else {
-            throw CancellationError()
-        }
+        guard isCurrentScan(sourceID, generation: generation) else { throw CancellationError() }
         if let expectedScopeFingerprint {
             try checkSourceScope(
-                sourceID: sourceID,
-                directories: expectedScopeDirectories,
-                scopeFingerprint: expectedScopeFingerprint,
-                sourceStore: sourceStore
+                sourceID: sourceID, directories: expectedScopeDirectories, scopeFingerprint: expectedScopeFingerprint, sourceStore: sourceStore
             )
         }
     }
 
     private nonisolated static func isMissingConnectorRootError(_ error: Error) -> Bool {
         switch error {
-        case CloudDriveError.fileNotFound,
-             SourceError.pathNotFound,
-             SourceError.fileNotFound:
-            return true
-        default:
-            return false
+        case CloudDriveError.fileNotFound, SourceError.pathNotFound, SourceError.fileNotFound: return true
+        default: return false
         }
     }
 
-    private func resumeCheckpoint(
-        for sourceID: String,
-        directories: [String],
-        scopeFingerprint: String
-    ) -> ScanCheckpoint? {
+    private func resumeCheckpoint(for sourceID: String, directories: [String], scopeFingerprint: String) -> ScanCheckpoint? {
         guard let checkpoint = checkpoints[sourceID] else { return nil }
-        guard checkpoint.directories == directories,
-              checkpoint.scopeFingerprint == scopeFingerprint else {
-            removeCheckpoint(for: sourceID)
-            return nil
+        guard checkpoint.directories == directories, checkpoint.scopeFingerprint == scopeFingerprint else {
+            removeCheckpoint(for: sourceID); return nil
         }
         return checkpoint
     }
@@ -6838,8 +6824,7 @@ extension ScanService {
 
     private func checkSourceStillEnabled(_ sourceID: String, sourceStore: SourcesStore) throws {
         guard let live = sourceStore.source(id: sourceID), !live.isDeleted else {
-            removeCheckpoint(for: sourceID)
-            throw CancellationError()
+            removeCheckpoint(for: sourceID); throw CancellationError()
         }
         guard live.isEnabled else { throw CancellationError() }
     }

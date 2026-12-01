@@ -549,6 +549,8 @@ struct PodcastShowSettingsView: View {
                         Text("podcast_order_oldest").tag(PodcastEpisodeOrder?.some(.oldestFirst))
                     }
                     Toggle("podcast_auto_download", isOn: binding(\.autoDownloadsNewEpisodes, show: show))
+                    Toggle("podcast_keep_only_latest_episode", isOn: binding(\.keepOnlyLatestEpisode, show: show))
+                        .accessibilityIdentifier("podcast.show.keepOnlyLatest")
                 } footer: {
                     Text("podcast_auto_download_footer")
                 }

@@ -176,6 +176,9 @@ public struct DaoLiYuCatalogTrack: Sendable {
             coverArtFileName: coverURL?.absoluteString,
             revision: "daoliyu:\(Self.revisionValue(revisionDate)):\(fileSize)",
             serverDateAdded: addedDate,
+            serverCatalogAlbum: (albumTitle == nil ? nil : albumID).map {
+                ServerCatalogAlbumReference(id: $0, taggedArtist: albumArtist)
+            },
             serverFilePath: serverFilePath
         )
     }

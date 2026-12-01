@@ -56,6 +56,58 @@ struct WidgetLyricsPresentationPolicyTests {
         #expect(rows.map(\.role) == [.previous, .current])
     }
 
+    @Test func largeWidgetWindowShowsSevenToEightRowsWithBalancedContext() {
+        let verseLines = (0..<12).map { WidgetLyricLine(time: Double($0) * 3, text: "line-\($0)") }
+
+        let introEight = WidgetLyricsPresentationPolicy.rows(
+            in: verseLines,
+            anchorIndex: -1,
+            maximumRowCount: 8
+        )
+        #expect(introEight.map(\.index) == Array(0..<8))
+        #expect(introEight.map(\.role) == [.current] + Array(repeating: .next, count: 7))
+
+        let midEight = WidgetLyricsPresentationPolicy.rows(
+            in: verseLines,
+            anchorIndex: 5,
+            maximumRowCount: 8
+        )
+        #expect(midEight.map(\.index) == Array(2...9))
+        #expect(midEight.map(\.role) == [.previous, .previous, .previous, .current, .next, .next, .next, .next])
+
+        let midSeven = WidgetLyricsPresentationPolicy.rows(
+            in: verseLines,
+            anchorIndex: 5,
+            maximumRowCount: 7
+        )
+        #expect(midSeven.map(\.index) == Array(2...8))
+        #expect(midSeven.map(\.role) == [.previous, .previous, .previous, .current, .next, .next, .next])
+
+        let outroEight = WidgetLyricsPresentationPolicy.rows(
+            in: verseLines,
+            anchorIndex: 11,
+            maximumRowCount: 8
+        )
+        #expect(outroEight.map(\.index) == Array(4...11))
+        #expect(outroEight.map(\.role) == Array(repeating: .previous, count: 7) + [.current])
+
+        let clampedAboveMax = WidgetLyricsPresentationPolicy.rows(
+            in: verseLines,
+            anchorIndex: 5,
+            maximumRowCount: 20
+        )
+        #expect(clampedAboveMax.count == WidgetLyricsPresentationPolicy.largeMaximumRowCount)
+        #expect(clampedAboveMax.map(\.index) == Array(2...9))
+
+        let compactUnchanged = WidgetLyricsPresentationPolicy.rows(
+            in: verseLines,
+            anchorIndex: 5,
+            maximumRowCount: WidgetLyricsPresentationPolicy.compactMaximumRowCount
+        )
+        #expect(compactUnchanged.map(\.index) == [4, 5, 6])
+        #expect(compactUnchanged.map(\.role) == [.previous, .current, .next])
+    }
+
     @Test func timelinePositionUsesExactPlaybackAnchorAndLegacyFallback() {
         let exact = LyricsSnapshot(
             songID: "song",

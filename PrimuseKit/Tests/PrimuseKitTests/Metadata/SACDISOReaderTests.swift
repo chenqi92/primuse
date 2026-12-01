@@ -462,6 +462,59 @@ struct SACDISOReaderTests {
         #expect(sheet.files.count == 2)
     }
 
+    @Test
+    func toleratesAuthoredTrackBoundaryMismatchesAndMasterTOCSize() async throws {
+        var image = fixture()
+        // Authoring quirks seen on commercial/DIY SACD ISOs:
+        // 1) Area_TOC header reports size = 1 while Master_TOC area_1_toc_size = 4;
+        // 2) sample_frequency = 0 and TWOCHTOC channel_count = 0;
+        // 3) Track 1 starts before area_toc.track_start (pre-gap), and Track 2's
+        //    start + length - 1 exceeds area_toc.track_end while still inside imageSize;
+        // 4) SACDTRL2 duration carries unrounded frames == 75 (1 second).
+        put(&image, 510 * 2048 + 84, 4, bytes: 2)
+        put(&image, 520 * 2048 + 10, 1, bytes: 2)
+        image[520 * 2048 + 20] = 0
+        image[520 * 2048 + 32] = 0
+        put(&image, 520 * 2048 + 72, 542, bytes: 4)
+        put(&image, 520 * 2048 + 76, 550, bytes: 4)
+        image[522 * 2048 + 1028 + 2] = 75
+        let reader = Reads(image)
+        let disc = try await SACDISOReader.open(size: Int64(image.count)) { try await reader.read($0, $1) }
+        #expect(disc.channels == 2)
+        #expect(disc.tracks.count == 2)
+        #expect(disc.tracks[0].firstSector == 540)
+        #expect(disc.tracks[0].frameCount == 75)
+        #expect(disc.tracks[0].duration == 1.0)
+        #expect(disc.tracks[1].firstSector + disc.tracks[1].sectorCount - 1 == 551)
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        try await SACDISOReader.extract(disc: disc, trackNumber: 2, to: url) { try await reader.read($0, $1) }
+        #expect(try Data(contentsOf: url).suffix(9408) == Data(repeating: 0x96, count: 9408))
+    }
+
+    @Test(arguments: [1, 3, 4])
+    func extractsAdditionalChannelLayoutsAndCompletesSpilloverFrame(channels: Int) async throws {
+        var image = fixture(channels: channels)
+        // Shorten Track 1's declared sectorCount by 1 sector when its audio frame spans >= 2 sectors
+        // so the final packet spills into the following sector.
+        let sectorsPerTrack = max(6, (channels * 4704 + 1799) / 1800)
+        let usedSectors = (channels * 4704 + 1799) / 1800
+        #expect(usedSectors >= 3)
+        put(&image, 521 * 2048 + 1028, usedSectors - 1, bytes: 4)
+        let reader = Reads(image)
+        let disc = try await SACDISOReader.open(size: Int64(image.count)) { try await reader.read($0, $1) }
+        #expect(disc.channels == channels)
+        #expect(disc.tracks[0].sectorCount == usedSectors - 1)
+        #expect(disc.tracks[1].firstSector == 540 + sectorsPerTrack)
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        try await SACDISOReader.extract(disc: disc, trackNumber: 1, to: url) { try await reader.read($0, $1) }
+        let dff = try Data(contentsOf: url)
+        let channelChunk = try #require(dff.range(of: Data("CHNL".utf8))?.lowerBound)
+        #expect(bigEndian(dff, channelChunk + 12, 2) == channels)
+        #expect(dff.suffix(channels * 4704) == Data(repeating: 0x69, count: channels * 4704))
+    }
+
     private actor Reads {
         let image: Data
         let shortReads: Bool

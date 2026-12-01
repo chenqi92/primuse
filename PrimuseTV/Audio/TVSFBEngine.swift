@@ -148,6 +148,12 @@ final class TVSFBEngine: NSObject, @unchecked Sendable {
     private static func position(_ decoder: any PCMDecoding, at seconds: Double) {
         let sampleRate = decoder.processingFormat.sampleRate
         guard seconds > 0, seconds.isFinite, sampleRate > 0, decoder.supportsSeeking else { return }
+        if let flacClass = NSClassFromString("SFBFLACDecoder"),
+           (decoder as? NSObject)?.isKind(of: flacClass) == true,
+           decoder.position == 0,
+           let prime = AVAudioPCMBuffer(pcmFormat: decoder.processingFormat, frameCapacity: 1) {
+            try? decoder.decode(into: prime, length: 1)
+        }
         var frame = AVAudioFramePosition(seconds * sampleRate)
         if decoder.length > 0 {
             frame = min(frame, decoder.length - 1)

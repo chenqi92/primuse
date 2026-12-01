@@ -615,7 +615,7 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
     /// 用一个 weak shared 引用绕开这个坑,SwiftUI 视图直接拿。
     @MainActor static weak var shared: PrimuseAppDelegate?
     @MainActor private var menuBar: MacMenuBarController?
-    @MainActor private var desktopLyrics: DesktopLyricsWindowController?
+    @MainActor private(set) var desktopLyrics: DesktopLyricsWindowController?
     @MainActor private var miniPlayer: MiniPlayerWindowController?
     @MainActor private var keyboardShortcutMonitor: Any?
 
@@ -771,6 +771,9 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
             let output: MacKeyboardEventBox? = MainActor.assumeIsolated {
                 let event = input.event
                 let window = event.window ?? NSApp.keyWindow
+                if window?.firstResponder is MacPlaybackBarDragHandleView,
+                   event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+                   [36, 49, 53].contains(event.keyCode) { return input }
                 let shortcutStore = MacKeyboardShortcutStore.shared
                 guard MacKeyboardShortcutPolicy.shouldHandleEvent(
                     isEditingText: Self.isEditingText(in: window),
@@ -2808,58 +2811,6 @@ struct PrimuseApp: App {
 
     }
 }
-
-#if os(macOS)
-private struct MacDesktopLyricsCommands: Commands {
-    @AppStorage(MacLyricsVisibilityPreferences.desktopKey)
-    private var desktopLyricsVisible = false
-    @AppStorage("desktopLyricsLocked")
-    private var desktopLyricsLocked = false
-    @AppStorage(MacLyricsVisibilityPreferences.islandKey)
-    private var desktopLyricsIslandVisible = false
-
-    var body: some Commands {
-        CommandGroup(after: .toolbar) {
-            Button(desktopLyricsVisible ? "hide_desktop_lyrics" : "show_desktop_lyrics") {
-                PrimuseAppDelegate.shared?.toggleDesktopLyrics()
-            }
-
-            Toggle("lock_desktop_lyrics", isOn: $desktopLyricsLocked)
-
-            Toggle(
-                "desktop_lyrics_island",
-                isOn: Binding(
-                    get: { desktopLyricsIslandVisible },
-                    set: { visible in
-                        if visible != desktopLyricsIslandVisible {
-                            PrimuseAppDelegate.shared?.toggleDesktopLyricsIsland()
-                        }
-                    }
-                )
-            )
-
-            Divider()
-
-            Button("server_refresh_menu_item") {
-                Task {
-                    await AppServices.shared.serverCatalogAutoRefresh
-                        .refreshNow(reportsNothingToCheck: true)
-                }
-            }
-            .keyboardShortcut("r", modifiers: .command)
-
-            Divider()
-
-            Button("library_recommendations_title") {
-                NotificationCenter.default.post(name: .primuseToggleRecommendationsPanel, object: nil)
-            }
-            Button("stats_title") {
-                NotificationCenter.default.post(name: .primuseOpenListeningStats, object: nil)
-            }
-        }
-    }
-}
-#endif
 
 #if os(iOS)
 /// Keep scene-side service and preference updates from recreating the navigation root.

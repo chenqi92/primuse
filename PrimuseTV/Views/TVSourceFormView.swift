@@ -1728,10 +1728,8 @@ final class TVSourceAddressProbeController {
             }
             outcome.selected[plan.id] = candidate
             collectedVerdicts[plan.id] = resolution.verdict
-            plog(
-                "🔎 Address probe row=\(index + 1) selected=\(candidate.httpScheme):\(candidate.port) "
-                    + "verdict=\(resolution.verdict?.logTag ?? "-") tried=[\(tried)]"
-            )
+            let selectionLabel = SMBURLPolicy.probeSelectionLabel(sourceType: sourceType, candidate: candidate)
+            plog("🔎 Address probe row=\(index + 1) selected=\(selectionLabel) verdict=\(resolution.verdict?.logTag ?? "-") tried=[\(tried)]")
         }
 
         attempts = collectedAttempts
@@ -1775,48 +1773,29 @@ enum TVSourceAddressReadingText {
     /// 空地址时那一行提示。群晖 / 飞牛的地址框还认厂商远程接入标识,而「连接方式」
     /// 分段选择器已经不在了 —— 这里是唯一能把「也能填 ID」说出来又不多占一行的地方。
     static func addressPlaceholder(for sourceType: MusicSourceType) -> String {
-        guard sourceType.supportsVendorRemoteAccess else {
-            return PMString("source_address_placeholder")
-        }
-        return PMString(
-            "source_address_placeholder_vendor %@",
-            PMString(sourceType.usesSynologyConnectionMode
-                ? "synology_quickconnect_id"
-                : "fnmusic_fnid")
-        )
+        guard sourceType.supportsVendorRemoteAccess else { return PMString("source_address_placeholder") }
+        let vendorKey = sourceType.usesSynologyConnectionMode ? "synology_quickconnect_id" : "fnmusic_fnid"
+        return PMString("source_address_placeholder_vendor %@", PMString(vendorKey))
     }
 
     /// 地址框下面那一行。nil 表示这一行还没什么可说的(空输入)。
-    static func line(
-        for reading: SourceAddressFormPolicy.Reading,
-        sourceType: MusicSourceType
-    ) -> String? {
+    static func line(for reading: SourceAddressFormPolicy.Reading, sourceType: MusicSourceType) -> String? {
         switch reading {
-        case .empty:
-            return nil
-        case let .invalid(reason):
-            return invalidText(reason)
+        case .empty: return nil
+        case let .invalid(reason): return invalidText(reason)
         case let .vendor(vendor):
-            if vendor.isRedundant {
-                return PMString("source_address_reading_vendor_redundant")
-            }
-            return vendorText(vendor.kind)
-        case let .endpoint(endpoint):
-            return endpointText(endpoint, sourceType: sourceType)
+            return vendor.isRedundant ? PMString("source_address_reading_vendor_redundant") : vendorText(vendor.kind)
+        case let .endpoint(endpoint): return endpointText(endpoint, sourceType: sourceType)
         }
     }
 
     /// 解读行该不该按「出错了」来显示。
     static func isProblem(_ reading: SourceAddressFormPolicy.Reading) -> Bool {
         switch reading {
-        case .invalid:
-            return true
-        case let .vendor(vendor):
-            return vendor.isRedundant
-        case let .endpoint(endpoint):
-            return endpoint.slot == nil
-        case .empty:
-            return false
+        case .invalid: return true
+        case let .vendor(vendor): return vendor.isRedundant
+        case let .endpoint(endpoint): return endpoint.slot == nil
+        case .empty: return false
         }
     }
 

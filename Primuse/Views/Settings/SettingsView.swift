@@ -2488,6 +2488,8 @@ private struct SpokenWordSmartSpeedSavedRow: View {
 
 struct PlaybackSettingsView: View {
     @AppStorage(PlaybackSessionRestoreLifecycle.launchAutoplayKey) private var autoplayOnLaunch = false
+    @AppStorage(PlaybackSessionRestorationPolicy.remembersMusicPositionOnLaunchKey)
+    private var remembersMusicPositionOnLaunch = PlaybackSessionRestorationPolicy.remembersMusicPositionOnLaunchByDefault
     @Environment(PlaybackSettingsStore.self) private var playbackSettings
     @State private var highFidelityConfirmShown = false
     /// 串烧开始前的流量提醒里选「不再提醒」写的就是这个键。
@@ -2525,15 +2527,15 @@ struct PlaybackSettingsView: View {
                 Toggle("playback_autoplay_on_launch", isOn: $autoplayOnLaunch)
                     .settingsAnchor("playback.autoplayOnLaunch")
                     .accessibilityIdentifier("playback.autoplayOnLaunch")
+                Toggle("playback_remember_position_on_launch", isOn: $remembersMusicPositionOnLaunch)
+                    .settingsAnchor("playback.rememberPositionOnLaunch")
+                    .accessibilityIdentifier("playback.rememberPositionOnLaunch")
             }
             Section {
                 Picker("audio_output_mode", selection: outputModeSelection) {
-                    ForEach(AudioOutputMode.allCases, id: \.self) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
+                    ForEach(AudioOutputMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
                 .settingsAnchor("playback.outputMode")
-
                 // 高保真直通本来就按歌曲切采样率，这时开关只显示为开着。
                 Toggle("output_sr_matching", isOn: Binding(
                     get: { settings.outputMode == .highFidelity || settings.matchOutputSampleRate },
@@ -2541,11 +2543,8 @@ struct PlaybackSettingsView: View {
                 ))
                 .settingsAnchor("playback.matchSampleRate")
                 .disabled(settings.outputMode == .highFidelity)
-
                 Picker("dsd_playback_mode", selection: $settings.dsdPlaybackMode) {
-                    ForEach(DSDPlaybackMode.allCases, id: \.self) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
+                    ForEach(DSDPlaybackMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
                 .settingsAnchor("playback.dsdMode")
             } header: {

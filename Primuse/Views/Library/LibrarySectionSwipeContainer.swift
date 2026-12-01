@@ -19,6 +19,96 @@ final class LibrarySectionPagingDrag {
     @ObservationIgnored var generation = 0
 }
 
+/// 极简模式分类页横滑的归一化实时进度，供顶栏 `MinimalSectionTabs` 下划线跟手线性插值。
+@MainActor
+@Observable
+final class LibrarySectionSwipeMotion {
+    var source: LibrarySection?
+    var target: LibrarySection?
+    var progress: CGFloat = 0
+    /// 松手确认翻页后正落向的目标分类，供顶栏把对应标签同步滚入视野。
+    var settlingTarget: LibrarySection?
+    @ObservationIgnored private var settledSection: LibrarySection?
+    @ObservationIgnored private var settledAt: TimeInterval = 0
+
+    init() {}
+}
+
+extension LibrarySectionSwipeMotion {
+    static let shared = LibrarySectionSwipeMotion()
+
+    func updateInteractive(source: LibrarySection, target: LibrarySection?, offset: CGFloat, width: CGFloat) {
+        settledSection = nil
+        settlingTarget = nil
+        guard let target else {
+            self.source = source
+            self.target = nil
+            progress = 0
+            return
+        }
+        self.source = source
+        self.target = target
+        progress = CGFloat(MinimalSectionUnderlinePolicy.normalizedProgress(
+            offset: Double(offset),
+            width: Double(width)
+        ))
+    }
+
+    func settleToTarget(source: LibrarySection, target: LibrarySection) {
+        settledSection = nil
+        self.source = source
+        self.target = target
+        settlingTarget = target
+        progress = 1
+    }
+
+    func settleBack() {
+        settlingTarget = nil
+        progress = 0
+    }
+
+    func completeCommit(to destination: LibrarySection) {
+        settledSection = destination
+        settledAt = ProcessInfo.processInfo.systemUptime
+        source = nil
+        target = nil
+        settlingTarget = nil
+        progress = 0
+    }
+
+    func reset() {
+        source = nil
+        target = nil
+        settlingTarget = nil
+        progress = 0
+    }
+
+    func clearSettled() {
+        settledSection = nil
+    }
+
+    func didJustSettle(
+        at section: LibrarySection,
+        now: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) -> Bool {
+        guard settledSection == section else { return false }
+        return now - settledAt < 0.45
+    }
+}
+
+private struct LibrarySectionSwipeMotionKey: EnvironmentKey {
+    static var defaultValue: LibrarySectionSwipeMotion {
+        MainActor.assumeIsolated { LibrarySectionSwipeMotion.shared }
+    }
+}
+
+extension EnvironmentValues {
+    var librarySectionSwipeMotion: LibrarySectionSwipeMotion {
+        get { self[LibrarySectionSwipeMotionKey.self] }
+        set { self[LibrarySectionSwipeMotionKey.self] = newValue }
+    }
+}
+
 #if DEBUG
 /// 取证：极简导航换分类要多久才有内容。点分类（或滑过去）那一刻起表，新页出现、歌曲页的转圈、
 /// 目录索引（复用上一页的还是重新分的）、列表出来各记一笔：`🧪 section <分类> <事件> +<毫秒>ms`。
@@ -65,6 +155,7 @@ struct LibrarySectionSwipeContainer<Content: View>: View {
     let enabled: Bool
     /// 这一页右缘有字母索引（歌曲、专辑、艺人页）：贴着后沿起手的留给索引。
     var excludesTrailingEdge = false
+    var swipeMotion: LibrarySectionSwipeMotion?
     /// 某一页往后（`true`）或往前翻到的分类；那一侧没有分类时返回 nil。
     let neighbor: (LibrarySection, Bool) -> LibrarySection?
     /// 相邻那一页已经滑到原位，导航栈换成这一个分类。
@@ -73,6 +164,7 @@ struct LibrarySectionSwipeContainer<Content: View>: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.librarySectionSwipeMotion) private var environmentSwipeMotion
     @State private var drag = LibrarySectionPagingDrag()
     @State private var width: CGFloat = 0
     @State private var batchSelecting = false
@@ -80,6 +172,10 @@ struct LibrarySectionSwipeContainer<Content: View>: View {
     @State private var attached: Attachment?
     /// 刚翻过去、导航栈还没换过来的那一次。
     @State private var committed: Commit?
+
+    private var activeSwipeMotion: LibrarySectionSwipeMotion {
+        swipeMotion ?? environmentSwipeMotion
+    }
 
     private struct Attachment: Equatable {
         let section: LibrarySection
@@ -201,11 +297,15 @@ struct LibrarySectionSwipeContainer<Content: View>: View {
            let slot = LibrarySectionPagingPolicy.neighborSlot(contentOffset: Double(movement.localTranslation)) {
             attach(next, slot: CGFloat(slot))
         }
-        drag.anchor = shown
-        drag.offset = CGFloat(LibrarySectionPagingPolicy.interactiveOffset(
+        let offset = CGFloat(LibrarySectionPagingPolicy.interactiveOffset(
             translationX: Double(movement.localTranslation),
             canMove: next != nil
         ))
+        drag.anchor = shown
+        drag.offset = offset
+        withoutAnimation {
+            activeSwipeMotion.updateInteractive(source: shown, target: next, offset: offset, width: width)
+        }
     }
 
     /// 把相邻分类挂上。换了方向就换成那一侧的分类，原来挂着的拆掉。
@@ -227,7 +327,10 @@ struct LibrarySectionSwipeContainer<Content: View>: View {
         UISelectionFeedbackGenerator().selectionChanged()
         guard !reduceMotion, width > 0, let attached, attached.section == next, drag.anchor == shown else {
             // 减少动态效果（不跟手），或者相邻那一页没挂上：直接换页。
-            withoutAnimation { drag.offset = 0 }
+            withoutAnimation {
+                drag.offset = 0
+                activeSwipeMotion.reset()
+            }
             onCommit(next)
             return
         }
@@ -250,6 +353,7 @@ struct LibrarySectionSwipeContainer<Content: View>: View {
         // 用定时长的曲线而不是弹簧：它在算完的那一刻正好停在终点，收尾换算位置时画面一点不跳。
         withAnimation(.timingCurve(curve.x1, curve.y1, curve.x2, curve.y2, duration: duration)) {
             drag.offset = destination
+            activeSwipeMotion.settleToTarget(source: shown, target: next)
         } completion: {
             finishCommit(from: shown, to: next, generation: generation)
         }
@@ -264,6 +368,7 @@ struct LibrarySectionSwipeContainer<Content: View>: View {
             attached = nil
             drag.anchor = next
             drag.offset = 0
+            activeSwipeMotion.completeCommit(to: next)
         }
         drag.isSettling = false
         onCommit(next)
@@ -294,6 +399,7 @@ struct LibrarySectionSwipeContainer<Content: View>: View {
             attached = nil
             drag.anchor = newSection
             drag.offset = 0
+            activeSwipeMotion.reset()
         }
     }
 
@@ -302,8 +408,11 @@ struct LibrarySectionSwipeContainer<Content: View>: View {
         let generation = drag.generation
         let detach = {
             guard drag.generation == generation, !drag.isDragging, !drag.isSettling,
-                  drag.offset == 0, attached != nil else { return }
-            withoutAnimation { attached = nil }
+                  drag.offset == 0 else { return }
+            withoutAnimation {
+                attached = nil
+                activeSwipeMotion.reset()
+            }
         }
         guard drag.offset != 0 else {
             detach()
@@ -311,6 +420,7 @@ struct LibrarySectionSwipeContainer<Content: View>: View {
         }
         withAnimation(reduceMotion ? nil : PMMotion.selection.animation) {
             drag.offset = 0
+            activeSwipeMotion.settleBack()
         } completion: {
             detach()
         }
@@ -325,6 +435,9 @@ struct LibrarySectionSwipeContainer<Content: View>: View {
             committed = nil
             attached = nil
             drag.offset = 0
+            if activeSwipeMotion.source == section {
+                activeSwipeMotion.reset()
+            }
         }
     }
 

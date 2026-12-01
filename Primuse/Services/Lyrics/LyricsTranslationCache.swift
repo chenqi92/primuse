@@ -298,6 +298,10 @@ final class LyricsTranslationCache {
         Self.writeQueue.async {
             do {
                 let data = try JSONEncoder().encode(snapshot)
+                try FileManager.default.createDirectory(
+                    at: url.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
                 try data.write(to: url, options: .atomic)
             } catch {
                 plog("⚠️ LyricsTranslationCache save failed: \(error.localizedDescription)")

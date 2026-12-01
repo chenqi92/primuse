@@ -7293,7 +7293,7 @@ struct NowPlayingView: View {
         metrics: NowPlayingCompactLandscapeLayoutPolicy.Metrics
     ) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            compactLandscapeTitle(lineLimit: metrics.titleLineLimit)
+            compactLandscapeTitle
 
             compactLandscapeArtistRow
                 .padding(.top, CGFloat(NowPlayingCompactLandscapeLayoutPolicy.titleBottomSpacing))
@@ -7338,19 +7338,12 @@ struct NowPlayingView: View {
                 .lyricsHeaderReveal(isArtwork: true)
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(player.currentSong?.title ?? "")
-                        .font(.title3.weight(.bold))
+                    playerMarquee(player.currentSong?.title ?? "", font: .title3.weight(.bold))
                         .foregroundStyle(appearance.primary)
-                        .lineLimit(metrics.titleLineLimit)
-                        .minimumScaleFactor(0.8)
-                        .multilineTextAlignment(.leading)
                         .contentTransition(.opacity)
                         .pmAnimation(.trackChange, value: player.currentSong?.id)
-
-                    Text(currentArtistDisplayName)
-                        .font(.subheadline)
+                    playerMarquee(currentArtistDisplayName, font: .subheadline)
                         .foregroundStyle(appearance.secondary)
-                        .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .lyricsHeaderReveal()
@@ -7362,27 +7355,23 @@ struct NowPlayingView: View {
         .accessibilityLabel(Text("a11y_close_lyrics"))
     }
 
-    private func compactLandscapeTitle(lineLimit: Int) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(player.currentSong?.title ?? "")
-                .font(.largeTitle.weight(.bold))
+    private var compactLandscapeTitle: some View {
+        HStack(spacing: 8) {
+            playerMarquee(player.currentSong?.title ?? "", font: .largeTitle.weight(.bold))
                 .foregroundStyle(appearance.primary)
-                .lineLimit(lineLimit)
-                .minimumScaleFactor(0.7)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
                 .contentTransition(.opacity)
                 .pmAnimation(.trackChange, value: player.currentSong?.id)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let song = player.currentSong {
                 SongContentRatingBadge(song: library.song(id: song.id) ?? song)
+                    .fixedSize()
             }
         }
     }
 
     /// 艺人 / 专辑沿用竖屏那套可点跳转的 Menu，横屏只是压成一行。音质与来源在进度条下的标签里。
     private var compactLandscapeArtistRow: some View {
-        nowPlayingMetadataLinks(font: .title3, lineLimit: 1)
+        nowPlayingMetadataLinks(font: .title3, scrolls: true)
     }
 
     private func compactLandscapeLyricLine(
@@ -8268,11 +8257,9 @@ struct NowPlayingView: View {
                         .animation(.spring(response: 0.5, dampingFraction: 0.76), value: artworkAppearsPlaying)
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(player.currentSong?.title ?? "")
-                            .font(.title3.weight(.bold))
-                            .lineLimit(1)
+                        playerMarquee(player.currentSong?.title ?? "", font: .title3.weight(.bold))
                             .foregroundStyle(appearance.primary)
-                        nowPlayingMetadataLinks(font: .subheadline)
+                        nowPlayingMetadataLinks(font: .subheadline, scrolls: true)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -8650,11 +8637,10 @@ struct NowPlayingView: View {
                     .if(usesTransitionReveal) { $0.lyricsHeaderReveal(isArtwork: true) }
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(player.currentSong?.title ?? "")
-                            .font(.subheadline).fontWeight(.semibold).lineLimit(1)
+                        playerMarquee(player.currentSong?.title ?? "", font: .subheadline.weight(.semibold))
                             .foregroundStyle(appearance.primary)
-                        Text(currentArtistDisplayName)
-                            .font(.caption).foregroundStyle(appearance.secondary).lineLimit(1)
+                        playerMarquee(currentArtistDisplayName, font: .caption)
+                            .foregroundStyle(appearance.secondary)
                     }
                     .if(usesTransitionReveal) { $0.lyricsHeaderReveal() }
                 }
@@ -8663,39 +8649,40 @@ struct NowPlayingView: View {
             .contentShape(Rectangle())
             .accessibilityLabel(Text("a11y_close_lyrics"))
 
-            Spacer()
-
-            musicVideoToggleButton(font: .title3, trailing: 4)
-                .if(usesTransitionReveal) { $0.lyricsHeaderReveal() }
-
-            if let headerExtra {
-                lyricsHeaderExtraButton(headerExtra)
+            HStack(spacing: 10) {
+                musicVideoToggleButton(font: .title3, trailing: 4)
                     .if(usesTransitionReveal) { $0.lyricsHeaderReveal() }
-            }
 
-            if !usesToolColumn {
-                let spokenControls = usesSpokenWordTransport
-                    ? spokenWordControlLayout.resolved(in: spokenWordPortraitControlContext())
-                    : nil
-                if let spokenControls {
-                    spokenWordLikeButton(
-                        shows: spokenControls.headerShowsLike,
-                        idleTint: appearance.routePickerTint
-                    )
-                    .if(usesTransitionReveal) { $0.lyricsHeaderReveal() }
-                } else if let action = headerLayout.action(in: .header) {
-                    controlButton(action, style: .header)
+                if let headerExtra {
+                    lyricsHeaderExtraButton(headerExtra)
                         .if(usesTransitionReveal) { $0.lyricsHeaderReveal() }
                 }
 
-                if spokenControls?.headerShowsMore ?? true {
-                    makeMoreMenu(
-                        controlSurface: .portraitLyrics(headerExtra: headerExtra),
-                        plainLabel: spokenWordMoreMenuLabel
-                    )
-                    .if(usesTransitionReveal) { $0.lyricsHeaderReveal() }
+                if !usesToolColumn {
+                    let spokenControls = usesSpokenWordTransport
+                        ? spokenWordControlLayout.resolved(in: spokenWordPortraitControlContext())
+                        : nil
+                    if let spokenControls {
+                        spokenWordLikeButton(
+                            shows: spokenControls.headerShowsLike,
+                            idleTint: appearance.routePickerTint
+                        )
+                        .if(usesTransitionReveal) { $0.lyricsHeaderReveal() }
+                    } else if let action = headerLayout.action(in: .header) {
+                        controlButton(action, style: .header)
+                            .if(usesTransitionReveal) { $0.lyricsHeaderReveal() }
+                    }
+
+                    if spokenControls?.headerShowsMore ?? true {
+                        makeMoreMenu(
+                            controlSurface: .portraitLyrics(headerExtra: headerExtra),
+                            plainLabel: spokenWordMoreMenuLabel
+                        )
+                        .if(usesTransitionReveal) { $0.lyricsHeaderReveal() }
+                    }
                 }
             }
+            .fixedSize()
         }
         .modifier(NowPlayingControlDragCancellation())
         .padding(.horizontal, 20).padding(.bottom, 6)
@@ -11864,7 +11851,7 @@ struct NowPlayingView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 // 歌名与下面的艺人都只占一行,放不下时慢慢滚动(#192)。
-                MarqueeText(text: player.currentSong?.title ?? "", font: titleFont.weight(.bold))
+                playerMarquee(player.currentSong?.title ?? "", font: titleFont.weight(.bold))
                     .foregroundStyle(appearance.primary)
                     .contentTransition(.opacity)
                     .pmAnimation(.trackChange, value: player.currentSong?.id)
@@ -12143,6 +12130,12 @@ struct NowPlayingView: View {
         }
     }
 
+    private func playerMarquee(_ text: String, font: Font) -> some View {
+        MarqueeText(text: text, font: font)
+            .allowsHitTesting(false)
+            .environment(\.accessibilityReduceMotion, reduceMotion || !isVisualSceneActive)
+    }
+
     /// - Parameter lineLimit: 手机横屏的右栏按固定高度排版，多出来的一行会顶开
     ///   下面的进度条与传输键，所以那边传 1。
     @ViewBuilder
@@ -12156,7 +12149,7 @@ struct NowPlayingView: View {
         let metadata = [artistName, albumTitle].filter { !$0.isEmpty }.joined(separator: " · ")
         let label = Group {
             if scrolls {
-                MarqueeText(text: metadata, font: font)
+                playerMarquee(metadata, font: font)
             } else {
                 Text(verbatim: metadata)
                     .font(font)

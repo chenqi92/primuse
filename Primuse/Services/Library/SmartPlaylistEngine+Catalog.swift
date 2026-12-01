@@ -2,6 +2,91 @@ import Foundation
 import PrimuseKit
 
 extension SmartPlaylistEngine {
+    nonisolated static func catalogMatch(
+        plan: EvaluationPlan,
+        excludedSourceID: String?,
+        catalog: LibraryCatalog
+    ) throws -> CatalogMatchResult {
+        let kept = try catalogMatchKeys(plan: plan, excludedSourceID: excludedSourceID, catalog: catalog)
+        return CatalogMatchResult(ids: kept.map(\.id), playableCount: kept.reduce(0) { $0 + ($1.isPlayable ? 1 : 0) })
+    }
+
+    nonisolated static func catalogMatch(
+        plan: EvaluationPlan,
+        excludedSourceID: String?,
+        forEachSong: (_ body: (Song) throws -> Void) throws -> Void
+    ) throws -> CatalogMatchResult {
+        var matched: [MatchedSongKey] = []
+        try forEachSong { song in
+            if let excludedSourceID, song.sourceID == excludedSourceID { return }
+            guard passesEvaluation(song: song, inferenceDirectory: nil, plan: plan) else { return }
+            matched.append(matchedKey(for: song, plan: plan))
+        }
+        let kept = sortMatchedKeys(matched, plan: plan)
+        return CatalogMatchResult(ids: kept.map(\.id), playableCount: kept.reduce(0) { $0 + ($1.isPlayable ? 1 : 0) })
+    }
+
+    nonisolated static func catalogMatchKeys(
+        plan: EvaluationPlan,
+        excludedSourceID: String?,
+        catalog: LibraryCatalog
+    ) throws -> [MatchedSongKey] {
+        var matched: [MatchedSongKey] = []
+        try catalog.forEachSmartPlaylistCandidate(
+            .visible,
+            excludedSourceID: excludedSourceID,
+            requiredDirectoryRules: plan.filter.requiredDirectoryRules,
+            sqlPrefilters: plan.filter.sqlPrefilters
+        ) { song, inferenceDirectory in
+            if passesEvaluation(song: song, inferenceDirectory: inferenceDirectory, plan: plan) {
+                matched.append(matchedKey(for: song, plan: plan))
+            }
+            return true
+        }
+        return sortMatchedKeys(matched, plan: plan)
+    }
+
+    nonisolated static func catalogMatchKeys(
+        plan: EvaluationPlan,
+        excludedSourceID: String?,
+        forEachSong: (_ body: (Song, String?) throws -> Void) throws -> Void
+    ) throws -> [MatchedSongKey] {
+        var matched: [MatchedSongKey] = []
+        try forEachSong { song, inferenceDirectory in
+            if let excludedSourceID, song.sourceID == excludedSourceID { return }
+            guard passesEvaluation(song: song, inferenceDirectory: inferenceDirectory, plan: plan) else { return }
+            matched.append(matchedKey(for: song, plan: plan))
+        }
+        return sortMatchedKeys(matched, plan: plan)
+    }
+
+    nonisolated private static func sortMatchedKeys(
+        _ matched: [MatchedSongKey],
+        plan: EvaluationPlan
+    ) -> [MatchedSongKey] {
+        let sorted: [MatchedSongKey]
+        switch plan.sortField {
+        case .title, .artistName:
+            sorted = matched.sorted { $0.text < $1.text }
+        case .albumTitle:
+            sorted = matched.sorted { lhs, rhs in
+                if lhs.text != rhs.text { return lhs.text < rhs.text }
+                if lhs.albumID != rhs.albumID { return lhs.albumID < rhs.albumID }
+                if lhs.disc != rhs.disc { return lhs.disc < rhs.disc }
+                if lhs.track != rhs.track { return lhs.track < rhs.track }
+                let titleOrder = lhs.title.localizedStandardCompare(rhs.title)
+                if titleOrder != .orderedSame { return titleOrder == .orderedAscending }
+                return lhs.id < rhs.id
+            }
+        case .dateAdded, .duration, .lastPlayedAt, .playCount:
+            sorted = matched.sorted { $0.number < $1.number }
+        case .random:
+            return matched
+        }
+        let directional = plan.sortDirection == .descending ? Array(sorted.reversed()) : sorted
+        return Array(directional.prefix(max(0, plan.limit ?? Int.max)))
+    }
+
     static func resolveAIIdentities(_ identities: [SongIdentity], in library: MusicLibrary) -> [Song] {
         guard !identities.isEmpty else { return [] }
         if let host = library.catalogHost, host.pendingWrites.pendingCount > 0 {
@@ -103,12 +188,7 @@ extension SmartPlaylistEngine {
         #endif
         do {
             return try await Task.detached(priority: .userInitiated) {
-                var keys = try catalogMatchKeys(plan: plan, excludedSourceID: excludedSourceID) { body in
-                    try catalog.forEachSong(.visible) { _, song in
-                        try body(song)
-                        return true
-                    }
-                }
+                var keys = try catalogMatchKeys(plan: plan, excludedSourceID: excludedSourceID, catalog: catalog)
                 if plan.sortField == .random {
                     keys = Array(keys.shuffled().prefix(max(0, plan.limit ?? Int.max)))
                 }

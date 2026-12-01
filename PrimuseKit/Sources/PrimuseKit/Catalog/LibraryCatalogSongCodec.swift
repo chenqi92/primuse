@@ -234,12 +234,23 @@ enum LibraryCatalogSongCodec {
         if value.embeddedChapterCount != nil { presence |= 16 }
         let tracks = value.embeddedMediaTracks.flatMap { try? jsonEncoder.encode($0) }
         if tracks != nil { presence |= 32 }
+        let auxTags = SongAuxiliaryTags(
+            embeddedMediaTracks: nil,
+            comment: value.comment,
+            mood: value.mood,
+            language: value.language,
+            composer: value.composer,
+            bpm: value.bpm
+        )
+        let auxData = auxTags.hasTagValues ? (try? jsonEncoder.encode(auxTags)) : nil
+        if auxData != nil { presence |= 64 }
         payload.byte(presence)
         if let text = value.releaseType { payload.rawString(text) }
         if let text = value.copyright { payload.rawString(text) }
         if let number = value.iTunesAdvisory { payload.varint(zigzag(Int64(number))) }
         if let number = value.embeddedChapterCount { payload.varint(zigzag(Int64(number))) }
         if let tracks { payload.rawData(tracks) }
+        if let auxData { payload.rawData(auxData) }
         extra.data(Tag.contentMetadata, payload.data)
     }
 
@@ -552,6 +563,14 @@ enum LibraryCatalogSongCodec {
         if presence & 32 != 0 {
             value.embeddedMediaTracks = try jsonDecoder().decode(EmbeddedMediaTrackInventory.self, from: try reader.rawData())
         }
+        if presence & 64 != 0 {
+            let aux = try jsonDecoder().decode(SongAuxiliaryTags.self, from: try reader.rawData())
+            value.comment = aux.comment
+            value.mood = aux.mood
+            value.language = aux.language
+            value.composer = aux.composer
+            value.bpm = aux.bpm
+        }
         return value
     }
 
@@ -733,4 +752,165 @@ struct ExtraReader {
     }
 
     mutating func rawData() throws -> Data { try data() }
+}
+
+public struct SongAuxiliaryTags: Codable, Hashable, Sendable {
+    public var embeddedMediaTracks: EmbeddedMediaTrackInventory?
+    public var comment: String?
+    public var mood: String?
+    public var language: String?
+    public var composer: String?
+    public var bpm: Int?
+
+    public init(
+        embeddedMediaTracks: EmbeddedMediaTrackInventory? = nil,
+        comment: String? = nil,
+        mood: String? = nil,
+        language: String? = nil,
+        composer: String? = nil,
+        bpm: Int? = nil
+    ) {
+        self.embeddedMediaTracks = embeddedMediaTracks
+        self.comment = Self.clean(comment)
+        self.mood = Self.clean(mood)
+        self.language = Self.clean(language)
+        self.composer = Self.clean(composer)
+        self.bpm = bpm.flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    public var hasTagValues: Bool {
+        comment != nil || mood != nil || language != nil || composer != nil || bpm != nil
+    }
+    public var isEmpty: Bool { embeddedMediaTracks == nil && !hasTagValues }
+
+    public static func clean(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+}
+
+extension SongContentMetadata {
+    public var comment: String? {
+        get { auxiliaryTags?.comment }
+        set { var next = auxiliaryTags ?? SongAuxiliaryTags(); next.comment = SongAuxiliaryTags.clean(newValue); auxiliaryTags = next }
+    }
+    public var mood: String? {
+        get { auxiliaryTags?.mood }
+        set { var next = auxiliaryTags ?? SongAuxiliaryTags(); next.mood = SongAuxiliaryTags.clean(newValue); auxiliaryTags = next }
+    }
+    public var language: String? {
+        get { auxiliaryTags?.language }
+        set { var next = auxiliaryTags ?? SongAuxiliaryTags(); next.language = SongAuxiliaryTags.clean(newValue); auxiliaryTags = next }
+    }
+    public var composer: String? {
+        get { auxiliaryTags?.composer }
+        set { var next = auxiliaryTags ?? SongAuxiliaryTags(); next.composer = SongAuxiliaryTags.clean(newValue); auxiliaryTags = next }
+    }
+    public var bpm: Int? {
+        get { auxiliaryTags?.bpm }
+        set { var next = auxiliaryTags ?? SongAuxiliaryTags(); next.bpm = newValue.flatMap { $0 > 0 ? $0 : nil }; auxiliaryTags = next }
+    }
+
+    public func fillingMissing(from fallback: Self?) -> Self {
+        Self(iTunesAdvisory: iTunesAdvisory ?? fallback?.iTunesAdvisory,
+             copyright: copyright ?? fallback?.copyright,
+             isFileInspectionComplete: isFileInspectionComplete || fallback?.isFileInspectionComplete == true,
+             releaseType: releaseType ?? fallback?.releaseType,
+             embeddedChapterCount: embeddedChapterCount ?? fallback?.embeddedChapterCount,
+             embeddedMediaTracks: embeddedMediaTracks ?? fallback?.embeddedMediaTracks,
+             comment: comment ?? fallback?.comment, mood: mood ?? fallback?.mood,
+             language: language ?? fallback?.language, composer: composer ?? fallback?.composer,
+             bpm: bpm ?? fallback?.bpm)
+    }
+
+    public static func merging(previous: Self?, incoming: Self?) -> Self? {
+        guard let incoming else { return previous }
+        if incoming.isFileInspectionComplete {
+            var complete = incoming
+            complete.embeddedMediaTracks = incoming.embeddedMediaTracks ?? previous?.embeddedMediaTracks
+            complete.comment = incoming.comment ?? previous?.comment
+            complete.mood = incoming.mood ?? previous?.mood
+            complete.language = incoming.language ?? previous?.language
+            complete.composer = incoming.composer ?? previous?.composer
+            complete.bpm = incoming.bpm ?? previous?.bpm
+            return complete
+        }
+        return incoming.fillingMissing(from: previous)
+    }
+
+    public static let chapterLookupMinimumDuration: TimeInterval = 20 * 60
+
+    public static func needsInspection(_ song: Song) -> Bool {
+        guard [.m4a, .alac].contains(song.fileFormat),
+              !song.isStreamDescriptor, !song.isStandaloneMusicVideo else { return false }
+        guard let content = song.contentMetadata, content.isFileInspectionComplete else { return true }
+        return content.embeddedChapterCount == nil && mayCarryChapters(song)
+    }
+
+    static func mayCarryChapters(_ song: Song) -> Bool {
+        if song.duration >= chapterLookupMinimumDuration { return true }
+        let suffix = song.filePath.utf8.suffix(4)
+        return suffix.count == 4 && suffix.lazy.map { $0 | 0x20 }.elementsEqual(".m4b".utf8)
+    }
+
+    public static func copyrightNotices<S: Sequence>(for songs: S) -> [String] where S.Element == Song {
+        var seen = Set<String>()
+        return songs.compactMap { song in
+            guard let text = song.contentMetadata?.copyright, seen.insert(text).inserted else { return nil }
+            return text
+        }
+    }
+}
+
+extension Song {
+    public var comment: String? {
+        get { contentMetadata?.comment }
+        set {
+            let cleaned = SongAuxiliaryTags.clean(newValue)
+            guard cleaned != contentMetadata?.comment else { return }
+            var content = contentMetadata ?? SongContentMetadata()
+            content.comment = cleaned
+            contentMetadata = content
+        }
+    }
+    public var mood: String? {
+        get { contentMetadata?.mood }
+        set {
+            let cleaned = SongAuxiliaryTags.clean(newValue)
+            guard cleaned != contentMetadata?.mood else { return }
+            var content = contentMetadata ?? SongContentMetadata()
+            content.mood = cleaned
+            contentMetadata = content
+        }
+    }
+    public var language: String? {
+        get { contentMetadata?.language }
+        set {
+            let cleaned = SongAuxiliaryTags.clean(newValue)
+            guard cleaned != contentMetadata?.language else { return }
+            var content = contentMetadata ?? SongContentMetadata()
+            content.language = cleaned
+            contentMetadata = content
+        }
+    }
+    public var composer: String? {
+        get { contentMetadata?.composer }
+        set {
+            let cleaned = SongAuxiliaryTags.clean(newValue)
+            guard cleaned != contentMetadata?.composer else { return }
+            var content = contentMetadata ?? SongContentMetadata()
+            content.composer = cleaned
+            contentMetadata = content
+        }
+    }
+    public var bpm: Int? {
+        get { contentMetadata?.bpm }
+        set {
+            let cleaned = newValue.flatMap { $0 > 0 ? $0 : nil }
+            guard cleaned != contentMetadata?.bpm else { return }
+            var content = contentMetadata ?? SongContentMetadata()
+            content.bpm = cleaned
+            contentMetadata = content
+        }
+    }
 }

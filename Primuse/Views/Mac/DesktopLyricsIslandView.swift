@@ -34,7 +34,7 @@ struct DesktopLyricsIslandView: View {
     /// 与浮动桌面歌词共用颜色设置：用户挑了颜色就用它，否则在墨黑底上用白字。
     @AppStorage("desktopLyricsColor") private var colorHex: String = "#FFFFFF"
     @AppStorage("desktopLyricsUsesArtworkColor") private var usesArtworkColor = true
-    @AppStorage(MacLyricsVisibilityPreferences.desktopKey) private var desktopLyricsVisible = false
+    @AppStorage(MacLyricsVisibilityPreferences.desktopKey) private var keepsDesktopLyricsVisible = false
 
     private var metrics: DesktopLyricsIslandMetrics { state.metrics }
 
@@ -636,7 +636,8 @@ struct DesktopLyricsIslandView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 10) {
+        let desktopLyricsVisible = keepsDesktopLyricsVisible || MacPlaybackBarPlacement.shared.mode == .desktopLyrics
+        return HStack(spacing: 10) {
             if player.isLiveRadio {
                 HStack(spacing: 6) {
                     Circle().fill(Color.red).frame(width: 6, height: 6)
@@ -678,11 +679,8 @@ struct DesktopLyricsIslandView: View {
                 onToggleDesktop()
             }
             .accessibilityIdentifier("lyricsIsland.desktopLyrics")
-            .accessibilityValue(Text(
-                desktopLyricsVisible
-                    ? "desktop_widget_sync_status_enabled"
-                    : "desktop_widget_sync_status_disabled"
-            ))
+            .accessibilityValue(Text(desktopLyricsVisible
+                ? "desktop_widget_sync_status_enabled" : "desktop_widget_sync_status_disabled"))
             islandButton("xmark", size: 11, help: "hide_lyrics_island") {
                 onClose()
             }
