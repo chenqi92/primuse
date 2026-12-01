@@ -886,6 +886,9 @@ struct MacDesktopLyricsCommands: Commands {
     private var desktopLyricsLocked = false
     @AppStorage(MacLyricsVisibilityPreferences.islandKey)
     private var desktopLyricsIslandVisible = false
+    @AppStorage(MacMenuBarController.lyricsEnabledKey)
+    private var menuBarLyricsEnabled = false
+    @State private var shortcutStore = MacKeyboardShortcutStore.shared
 
     var body: some Commands {
         let placement = MacPlaybackBarPlacement.shared
@@ -894,6 +897,7 @@ struct MacDesktopLyricsCommands: Commands {
             Button(desktopLyricsVisible ? "hide_desktop_lyrics" : "show_desktop_lyrics") {
                 PrimuseAppDelegate.shared?.toggleDesktopLyrics()
             }
+            .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .showDesktopLyrics))
 
             Button("playback_bar_show") {
                 placement.set(.docked)
@@ -902,6 +906,7 @@ struct MacDesktopLyricsCommands: Commands {
             .disabled(placement.mode.isInWindow)
 
             Toggle("lock_desktop_lyrics", isOn: $desktopLyricsLocked)
+                .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .toggleDesktopLyricsLock))
 
             Toggle(
                 "desktop_lyrics_island",
@@ -914,6 +919,54 @@ struct MacDesktopLyricsCommands: Commands {
                     }
                 )
             )
+            .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .toggleLyricsIsland))
+
+            Toggle("menu_bar_lyrics", isOn: $menuBarLyricsEnabled)
+                .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .toggleMenuBarLyrics))
+
+            Divider()
+
+            Button("mini_player") {
+                PrimuseAppDelegate.shared?.performKeyboardShortcut(.showMiniPlayer)
+            }
+            .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .showMiniPlayer))
+
+            Button("keyboard_shortcut_toggle_queue") {
+                PrimuseAppDelegate.shared?.performKeyboardShortcut(.toggleQueuePanel)
+            }
+            .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .toggleQueuePanel))
+
+            Button("keyboard_shortcut_toggle_now_playing") {
+                PrimuseAppDelegate.shared?.performKeyboardShortcut(.toggleNowPlaying)
+            }
+            .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .toggleNowPlaying))
+
+            Button("full_screen_player") {
+                PrimuseAppDelegate.shared?.performKeyboardShortcut(.toggleFullScreenPlayer)
+            }
+            .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .toggleFullScreenPlayer))
+
+            Button("open_main_window") {
+                PrimuseAppDelegate.shared?.performKeyboardShortcut(.openMainWindow)
+            }
+            .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .openMainWindow))
+
+            Divider()
+
+            Button("search_title") {
+                PrimuseAppDelegate.shared?.performKeyboardShortcut(.focusSearch)
+            }
+            .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .focusSearch))
+
+            Button("keyboard_shortcut_navigate_back") {
+                PrimuseAppDelegate.shared?.performKeyboardShortcut(.navigateBack)
+            }
+            .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .navigateBack))
+
+            Button("keyboard_shortcut_navigate_forward") {
+                PrimuseAppDelegate.shared?.performKeyboardShortcut(.navigateForward)
+            }
+            .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .navigateForward))
 
             Divider()
 

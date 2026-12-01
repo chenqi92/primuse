@@ -15,6 +15,7 @@ struct MacQueuePanel: View {
     // MusicLibrary 与 SourceManager。
     @Environment(SourceManager.self) private var sourceManager
     @State private var dropTarget: QueueReorderOccurrenceID?
+    @FocusState private var focusedUpcomingID: QueueReorderOccurrenceID?
     /// 已播放最多画几首(从最近的往前数),点「显示更早的」往上加一页。
     @State private var historyLimit = QueueHistoryLayout.pageSize
 
@@ -426,6 +427,20 @@ struct MacQueuePanel: View {
                 }
             if allowsRemoval {
                 accessibleRow
+                    .focusable()
+                    .focused($focusedUpcomingID, equals: reorderID)
+                    .focusEffectDisabled()
+                    .overlay {
+                        if focusedUpcomingID == reorderID {
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(PMColor.brand.opacity(0.65), lineWidth: 1)
+                        }
+                    }
+                    .onDeleteCommand {
+                        pmWithAnimation(.list) {
+                            _ = player.removeUpcomingQueueEntry(reorderID)
+                        }
+                    }
                     .accessibilityAction(named: Text("remove_from_queue")) {
                         pmWithAnimation(.list) {
                             _ = player.removeUpcomingQueueEntry(reorderID)

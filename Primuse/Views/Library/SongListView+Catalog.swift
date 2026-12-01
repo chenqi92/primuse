@@ -739,6 +739,7 @@ final class MacSongNativeTableNSView: NSTableView {
     var onClickRow: (@MainActor (Int, NSEvent.ModifierFlags, Int) -> Void)?
     var onKeyNavigateRow: (@MainActor (_ previousRow: Int?, _ nextRow: Int, _ modifiers: NSEvent.ModifierFlags) -> Void)?
     var onKeyActivateRow: (@MainActor (_ row: Int, _ isSpace: Bool) -> Void)?
+    var isSelectionActive: (@MainActor () -> Bool)?
     var onSelectAllRows: (@MainActor () -> Void)?
     var onCancelSelection: (@MainActor () -> Void)?
     var onHoverRowChanged: (@MainActor (Int?) -> Void)?
@@ -866,8 +867,10 @@ final class MacSongNativeTableNSView: NSTableView {
         case 53: // Escape
             onCancelSelection?()
         case 49: // Space
-            if let focusedRow, (0..<count).contains(focusedRow) {
+            if isSelectionActive?() == true, let focusedRow, (0..<count).contains(focusedRow) {
                 onKeyActivateRow?(focusedRow, true)
+            } else {
+                super.keyDown(with: event)
             }
         case 36, 76: // Return / Enter
             if let focusedRow, (0..<count).contains(focusedRow) {

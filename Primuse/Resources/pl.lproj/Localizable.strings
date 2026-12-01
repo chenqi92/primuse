@@ -1861,6 +1861,17 @@
 "keyboard_shortcuts_conflict_title" = "Skrót jest już używany";
 "keyboard_shortcuts_modifier_required" = "Dodaj polecenie, opcję, sterowanie lub Shift do tego klawisza.";
 "keyboard_shortcuts_not_set" = "Nie ustawiono";
+"keyboard_shortcuts_navigation_section" = "Nawigacja i panele";
+"keyboard_shortcuts_builtin_hint" = "Wbudowane skróty: ⌘1–⌘6 przełączają sekcje paska bocznego; w edytorze tekstu: Spacja (Odtwórz/Wstrzymaj), Return lub T (Znacznik czasu), ←/→ (Zmień wers), ⌥←/⌥→ (Przewiń 3 s), [ / ] (Korekta ±0,1 s), ⌘Z/⇧⌘Z (Cofnij/Ponów) i ⌘S (Zapisz).";
+"keyboard_shortcut_seek_forward" = "Przewiń do przodu o 10 s";
+"keyboard_shortcut_seek_backward" = "Przewiń do tyłu o 10 s";
+"keyboard_shortcut_toggle_mute" = "Wycisz / wyłącz wyciszenie";
+"keyboard_shortcut_toggle_like" = "Polub / usuń polubienie utworu";
+"keyboard_shortcut_toggle_queue" = "Pokaż / ukryj kolejkę";
+"keyboard_shortcut_toggle_now_playing" = "Pokaż / ukryj Teraz odtwarzane";
+"keyboard_shortcut_edit_tags" = "Edytuj tagi utworu";
+"keyboard_shortcut_navigate_back" = "Wstecz";
+"keyboard_shortcut_navigate_forward" = "Dalej";
 "keyboard_shortcuts_playback_section" = "Sterowanie odtwarzaniem";
 "keyboard_shortcuts_press_combination" = "Naciśnij teraz nową kombinację klawiszy.";
 "keyboard_shortcuts_recorder_hint" = "Wybierz akcję poniżej, a następnie naciśnij skrót, którego chcesz użyć.";

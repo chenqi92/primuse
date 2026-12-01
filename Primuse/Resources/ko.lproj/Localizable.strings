@@ -3411,6 +3411,17 @@
 "keyboard_shortcuts_clear" = "단축키 지우기";
 "keyboard_shortcuts_recording_short" = "기록 중…";
 "keyboard_shortcuts_not_set" = "설정 안 함";
+"keyboard_shortcuts_navigation_section" = "탐색 및 패널";
+"keyboard_shortcuts_builtin_hint" = "기본 단축키: ⌘1–⌘6 사이드바 전환; 가사 편집기에서 스페이스(재생/일시정지), Return 또는 T(타임스탬프), ←/→(줄 이동), ⌥←/⌥→(3초 이동), [ / ](±0.1초 미세 조정), ⌘Z/⇧⌘Z(실행 취소/다시 실행), ⌘S(저장).";
+"keyboard_shortcut_seek_forward" = "10초 앞으로 이동";
+"keyboard_shortcut_seek_backward" = "10초 뒤로 이동";
+"keyboard_shortcut_toggle_mute" = "음소거 / 음소거 해제";
+"keyboard_shortcut_toggle_like" = "현재 곡 좋아요 / 취소";
+"keyboard_shortcut_toggle_queue" = "재생 대기열 표시 / 숨기기";
+"keyboard_shortcut_toggle_now_playing" = "지금 재생 중 표시 / 숨기기";
+"keyboard_shortcut_edit_tags" = "곡 태그 편집";
+"keyboard_shortcut_navigate_back" = "뒤로 이동";
+"keyboard_shortcut_navigate_forward" = "앞으로 이동";
 
 /* MARK: - macOS 가사 형식 변환 */
 "lyrics_converter_title" = "가사 형식 변환";

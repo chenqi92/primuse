@@ -30,10 +30,14 @@ public enum MacKeyboardShortcutAction: String, Codable, CaseIterable, Sendable {
     case playPause
     case nextTrack
     case previousTrack
+    case seekForward
+    case seekBackward
     case shuffle
     case repeatMode
     case volumeUp
     case volumeDown
+    case toggleMute
+    case toggleLike
     case focusSearch
     case showMiniPlayer
     case showDesktopLyrics
@@ -42,6 +46,13 @@ public enum MacKeyboardShortcutAction: String, Codable, CaseIterable, Sendable {
     case toggleMenuBarLyrics
     case toggleFullScreenPlayer
     case openMainWindow
+    case toggleQueuePanel
+    case toggleNowPlaying
+    case openEqualizer
+    case locateCurrentSong
+    case editCurrentSongTags
+    case navigateBack
+    case navigateForward
 
     public var defaultShortcut: MacKeyboardShortcut {
         switch self {
@@ -57,6 +68,18 @@ public enum MacKeyboardShortcutAction: String, Codable, CaseIterable, Sendable {
             return MacKeyboardShortcut(
                 keyCode: 123,
                 modifiers: MacKeyboardShortcut.commandModifier,
+                keyEquivalent: "\u{F702}"
+            )
+        case .seekForward:
+            return MacKeyboardShortcut(
+                keyCode: 124,
+                modifiers: MacKeyboardShortcut.commandModifier | MacKeyboardShortcut.optionModifier,
+                keyEquivalent: "\u{F703}"
+            )
+        case .seekBackward:
+            return MacKeyboardShortcut(
+                keyCode: 123,
+                modifiers: MacKeyboardShortcut.commandModifier | MacKeyboardShortcut.optionModifier,
                 keyEquivalent: "\u{F702}"
             )
         case .shuffle:
@@ -82,6 +105,18 @@ public enum MacKeyboardShortcutAction: String, Codable, CaseIterable, Sendable {
                 keyCode: 125,
                 modifiers: MacKeyboardShortcut.commandModifier,
                 keyEquivalent: "\u{F701}"
+            )
+        case .toggleMute:
+            return MacKeyboardShortcut(
+                keyCode: 125,
+                modifiers: MacKeyboardShortcut.commandModifier | MacKeyboardShortcut.optionModifier,
+                keyEquivalent: "\u{F701}"
+            )
+        case .toggleLike:
+            return MacKeyboardShortcut(
+                keyCode: 4,
+                modifiers: MacKeyboardShortcut.commandModifier | MacKeyboardShortcut.shiftModifier,
+                keyEquivalent: "h"
             )
         case .focusSearch:
             return MacKeyboardShortcut(
@@ -131,6 +166,48 @@ public enum MacKeyboardShortcutAction: String, Codable, CaseIterable, Sendable {
                 modifiers: MacKeyboardShortcut.commandModifier,
                 keyEquivalent: "0"
             )
+        case .toggleQueuePanel:
+            return MacKeyboardShortcut(
+                keyCode: 32,
+                modifiers: MacKeyboardShortcut.commandModifier | MacKeyboardShortcut.shiftModifier,
+                keyEquivalent: "u"
+            )
+        case .toggleNowPlaying:
+            return MacKeyboardShortcut(
+                keyCode: 35,
+                modifiers: MacKeyboardShortcut.commandModifier | MacKeyboardShortcut.shiftModifier,
+                keyEquivalent: "p"
+            )
+        case .openEqualizer:
+            return MacKeyboardShortcut(
+                keyCode: 14,
+                modifiers: MacKeyboardShortcut.commandModifier | MacKeyboardShortcut.optionModifier,
+                keyEquivalent: "e"
+            )
+        case .locateCurrentSong:
+            return MacKeyboardShortcut(
+                keyCode: 38,
+                modifiers: MacKeyboardShortcut.commandModifier | MacKeyboardShortcut.shiftModifier,
+                keyEquivalent: "j"
+            )
+        case .editCurrentSongTags:
+            return MacKeyboardShortcut(
+                keyCode: 34,
+                modifiers: MacKeyboardShortcut.commandModifier,
+                keyEquivalent: "i"
+            )
+        case .navigateBack:
+            return MacKeyboardShortcut(
+                keyCode: 33,
+                modifiers: MacKeyboardShortcut.commandModifier,
+                keyEquivalent: "["
+            )
+        case .navigateForward:
+            return MacKeyboardShortcut(
+                keyCode: 30,
+                modifiers: MacKeyboardShortcut.commandModifier,
+                keyEquivalent: "]"
+            )
         }
     }
 }
@@ -159,6 +236,14 @@ public enum MacKeyboardShortcutPolicy {
         MacKeyboardShortcut(keyCode: 43, modifiers: MacKeyboardShortcut.commandModifier, keyEquivalent: ","),
         MacKeyboardShortcut(keyCode: 48, modifiers: MacKeyboardShortcut.commandModifier, keyEquivalent: "\t"),
         MacKeyboardShortcut(keyCode: 49, modifiers: MacKeyboardShortcut.commandModifier, keyEquivalent: " "),
+        // Standard macOS Edit menu & fixed app menu commands.
+        MacKeyboardShortcut(keyCode: 0, modifiers: MacKeyboardShortcut.commandModifier, keyEquivalent: "a"),
+        MacKeyboardShortcut(keyCode: 8, modifiers: MacKeyboardShortcut.commandModifier, keyEquivalent: "c"),
+        MacKeyboardShortcut(keyCode: 9, modifiers: MacKeyboardShortcut.commandModifier, keyEquivalent: "v"),
+        MacKeyboardShortcut(keyCode: 7, modifiers: MacKeyboardShortcut.commandModifier, keyEquivalent: "x"),
+        MacKeyboardShortcut(keyCode: 6, modifiers: MacKeyboardShortcut.commandModifier, keyEquivalent: "z"),
+        MacKeyboardShortcut(keyCode: 15, modifiers: MacKeyboardShortcut.commandModifier, keyEquivalent: "r"),
+        MacKeyboardShortcut(keyCode: 1, modifiers: MacKeyboardShortcut.commandModifier, keyEquivalent: "s"),
     ]
 
     private struct StoragePayload: Codable {
@@ -215,9 +300,22 @@ public enum MacKeyboardShortcutPolicy {
         guard lhs.modifiers == rhs.modifiers else { return false }
         if let lhsKey = lhs.keyEquivalent, !lhsKey.isEmpty,
            let rhsKey = rhs.keyEquivalent, !rhsKey.isEmpty {
-            return lhsKey.lowercased() == rhsKey.lowercased()
+            if lhsKey.lowercased() == rhsKey.lowercased() {
+                return true
+            }
+            // Non-Latin keyboard layouts (Cyrillic, Greek, Arabic, Hebrew, etc.) produce
+            // non-ASCII charactersIgnoringModifiers; fall back to physical keyCode while
+            // keeping semantic matching across Latin layouts (e.g. QWERTY/AZERTY) intact.
+            if isASCIIOrFunctionKey(lhsKey) != isASCIIOrFunctionKey(rhsKey) {
+                return lhs.keyCode == rhs.keyCode
+            }
+            return false
         }
         return lhs.keyCode == rhs.keyCode
+    }
+
+    private static func isASCIIOrFunctionKey(_ value: String) -> Bool {
+        value.unicodeScalars.allSatisfy { $0.isASCII || (0xF700...0xF8FF).contains($0.value) }
     }
 
     public static func assigning(
@@ -299,7 +397,99 @@ public enum MacKeyboardShortcutPolicy {
         action: MacKeyboardShortcutAction,
         isRepeat: Bool
     ) -> Bool {
-        !isRepeat || action == .volumeUp || action == .volumeDown
+        !isRepeat
+            || action == .volumeUp
+            || action == .volumeDown
+            || action == .seekForward
+            || action == .seekBackward
+    }
+}
+
+/// Maps `⌘1`–`⌘6` to top-level macOS sidebar destinations (Home + first five visible library sections).
+public enum MacSidebarShortcutPolicy {
+    private static let keyCodeToIndex: [UInt16: Int] = [
+        18: 0, // 1
+        19: 1, // 2
+        20: 2, // 3
+        21: 3, // 4
+        23: 4, // 5
+        22: 5, // 6
+    ]
+
+    public static func destinationIndex(
+        for shortcut: MacKeyboardShortcut,
+        customShortcuts: [MacKeyboardShortcutAction: MacKeyboardShortcut]
+    ) -> Int? {
+        guard shortcut.modifiers == MacKeyboardShortcut.commandModifier else { return nil }
+        // User-assigned custom shortcuts always take precedence over sidebar quick-jump digits.
+        if MacKeyboardShortcutPolicy.action(matching: shortcut, in: customShortcuts) != nil {
+            return nil
+        }
+        if let key = shortcut.keyEquivalent, key.count == 1,
+           let digit = Int(key), (1...6).contains(digit) {
+            return digit - 1
+        }
+        return keyCodeToIndex[shortcut.keyCode]
+    }
+}
+
+/// Keyboard shortcuts active inside `LyricsEditorView` when no text field is being edited.
+public enum MacLyricsEditorShortcutPolicy {
+    public enum Action: Equatable, Sendable {
+        case togglePlayPause
+        case seekBackward
+        case seekForward
+        case stampCurrentUnit
+        case previousUnit
+        case nextUnit
+        case nudgeEarlier
+        case nudgeLater
+        case undoTiming
+        case redoTiming
+        case save
+    }
+
+    public static func action(
+        keyCode: UInt16,
+        modifiers: Int,
+        characters: String?,
+        isTimingMode: Bool,
+        isEditingText: Bool
+    ) -> Action? {
+        let key = characters?.lowercased()
+        if modifiers == MacKeyboardShortcut.commandModifier, key == "s" || keyCode == 1 {
+            return .save
+        }
+        guard !isEditingText else { return nil }
+        if isTimingMode {
+            if modifiers == MacKeyboardShortcut.commandModifier, key == "z" || keyCode == 6 {
+                return .undoTiming
+            }
+            if modifiers == (MacKeyboardShortcut.commandModifier | MacKeyboardShortcut.shiftModifier),
+               key == "z" || keyCode == 6 {
+                return .redoTiming
+            }
+        }
+        if modifiers == MacKeyboardShortcut.optionModifier {
+            if keyCode == 123 || key == "\u{F702}" { return .seekBackward }
+            if keyCode == 124 || key == "\u{F703}" { return .seekForward }
+            if isTimingMode {
+                if keyCode == 126 || key == "\u{F700}" { return .nudgeEarlier }
+                if keyCode == 125 || key == "\u{F701}" { return .nudgeLater }
+            }
+            return nil
+        }
+        guard modifiers == 0 else { return nil }
+        if keyCode == 49 || key == " " { return .togglePlayPause }
+        guard isTimingMode else { return nil }
+        if keyCode == 36 || keyCode == 76 || key == "\r" || key == "t" || keyCode == 17 {
+            return .stampCurrentUnit
+        }
+        if keyCode == 123 || key == "\u{F702}" { return .previousUnit }
+        if keyCode == 124 || key == "\u{F703}" { return .nextUnit }
+        if key == "[" || keyCode == 33 { return .nudgeEarlier }
+        if key == "]" || keyCode == 30 { return .nudgeLater }
+        return nil
     }
 }
 

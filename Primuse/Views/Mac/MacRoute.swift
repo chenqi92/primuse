@@ -56,6 +56,8 @@ final class MacRouteSwitch {
     var isSwitching = false
     /// 排着等第二步的那一页。
     @ObservationIgnored var pending: MacRoute?
+    @ObservationIgnored var backStack: [MacRoute] = []
+    @ObservationIgnored var forwardStack: [MacRoute] = []
     /// 侧栏每一行各订一份「是不是我」: 换高亮时只惊动新旧两行, 不是二十来行全部重算。
     @ObservationIgnored private var rowHighlights: [String: MacRouteRowHighlight] = [:]
     /// `requested` 的不观察副本: 侧栏建行时取一份高亮要看它, 读 `requested` 的话侧栏自己就订上了。
@@ -75,6 +77,46 @@ final class MacRouteSwitch {
             let isSelected = key == requestedKey
             if highlight.isSelected != isSelected { highlight.isSelected = isSelected }
         }
+    }
+}
+
+extension MacRouteSwitch {
+    private static let maxHistoryDepth = 50
+
+    var canGoBack: Bool { !backStack.isEmpty }
+    var canGoForward: Bool { !forwardStack.isEmpty }
+
+    func recordTransition(from previous: MacRoute, to destination: MacRoute) {
+        guard previous.stableID != destination.stableID else { return }
+        if backStack.last?.stableID != previous.stableID {
+            backStack.append(previous)
+            if backStack.count > Self.maxHistoryDepth {
+                backStack.removeFirst(backStack.count - Self.maxHistoryDepth)
+            }
+        }
+        forwardStack.removeAll()
+    }
+
+    func popBack(current: MacRoute) -> MacRoute? {
+        guard let previous = backStack.popLast() else { return nil }
+        if forwardStack.last?.stableID != current.stableID {
+            forwardStack.append(current)
+            if forwardStack.count > Self.maxHistoryDepth {
+                forwardStack.removeFirst(forwardStack.count - Self.maxHistoryDepth)
+            }
+        }
+        return previous
+    }
+
+    func popForward(current: MacRoute) -> MacRoute? {
+        guard let next = forwardStack.popLast() else { return nil }
+        if backStack.last?.stableID != current.stableID {
+            backStack.append(current)
+            if backStack.count > Self.maxHistoryDepth {
+                backStack.removeFirst(backStack.count - Self.maxHistoryDepth)
+            }
+        }
+        return next
     }
 }
 

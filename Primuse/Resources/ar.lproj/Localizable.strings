@@ -1861,6 +1861,17 @@
 "keyboard_shortcuts_conflict_title" = "الاختصار قيد الاستخدام بالفعل";
 "keyboard_shortcuts_modifier_required" = "إضافة أمر أو خيار أو تحكم أو Shift إلى هذا المفتاح.";
 "keyboard_shortcuts_not_set" = "غير محدد";
+"keyboard_shortcuts_navigation_section" = "التنقل واللوحات";
+"keyboard_shortcuts_builtin_hint" = "اختصارات مدمجة: ⌘1–⌘6 لتبديل أقسام الشريط الجانبي؛ في محرر الكلمات: مسافة (تشغيل/إيقاف)، Return أو T (توقيت)، ←/→ (تبديل السطر)، ⌥←/⌥→ (تقديم/إرجاع 3 ثوانٍ)، [ / ] (تعديل ±0.1 ث)، ⌘Z/⇧⌘Z (تراجع/إعادة)، ⌘S (حفظ).";
+"keyboard_shortcut_seek_forward" = "تقديم 10 ثوانٍ";
+"keyboard_shortcut_seek_backward" = "إرجاع 10 ثوانٍ";
+"keyboard_shortcut_toggle_mute" = "كتم / إلغاء كتم الصوت";
+"keyboard_shortcut_toggle_like" = "إعجاب / إلغاء الإعجاب بالأغنية الحالية";
+"keyboard_shortcut_toggle_queue" = "إظهار / إخفاء قائمة الانتظار";
+"keyboard_shortcut_toggle_now_playing" = "إظهار / إخفاء قيد التشغيل";
+"keyboard_shortcut_edit_tags" = "تعديل وسوم الأغنية";
+"keyboard_shortcut_navigate_back" = "رجوع";
+"keyboard_shortcut_navigate_forward" = "إلى الأمام";
 "keyboard_shortcuts_playback_section" = "ضوابط التشغيل";
 "keyboard_shortcuts_press_combination" = "اضغط على مجموعة المفاتيح الجديدة الآن.";
 "keyboard_shortcuts_recorder_hint" = "اختر الإجراء أدناه، ثم اضغط على الاختصار الذي تريد استخدامه.";
