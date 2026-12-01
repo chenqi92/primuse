@@ -371,8 +371,10 @@ extension LibraryCatalogMirror {
     ) {
         let pendingWrites = pendingWrites ?? defaultPendingWrites
         let syncFlushInvocation = isSyncFlush
-        // 这一圈写入失败后已经自愈重试过一次(成功落下一笔写入之后清掉)。
-        var corruptionRetryUsed = false
+        // 这一圈写入失败后已经自愈重试过几次(成功落下一笔写入之后清零)。至多两次:有一条「已建、未验证」的索引时
+        // 第一次只拆它(嫌疑),元凶若是另一条,第二次才拆掉其余的;第三次还失败就按持久错误处理。
+        var corruptionHeals = 0
+        let maximumCorruptionHeals = 2
         while true {
             guard let catalog = lock.withLock({
                 state.authoritative && !state.stopped && !state.poisoned ? state.catalog : nil
@@ -433,7 +435,7 @@ extension LibraryCatalogMirror {
                     lock.withLock { state.songCount = updatedCount }
                 }
                 lock.withLock { state.transientWriteFailures = 0 }
-                corruptionRetryUsed = false
+                corruptionHeals = 0
 
                 var needsDeferredMaintenanceRetry = false
                 if !skipIdleMaintenance, !isFlushingSync.isSet,
@@ -475,9 +477,11 @@ extension LibraryCatalogMirror {
                     return
                 }
                 // 索引损坏(`SQLITE_CORRUPT`):多半是按系统本地化比较建的索引内部不一致,不是文件坏了。拆掉并隔离那些索引,
-                // 把取出的写入放回队首,同一笔写入只重试这一次;再失败才按下面的持久错误处理。
-                if !corruptionRetryUsed, healLocalizedIndexesForRetry(error, catalog: catalog, restoring: takenOperations) {
-                    corruptionRetryUsed = true
+                // 把取出的写入放回队首,同一笔写入最多自愈重试 `maximumCorruptionHeals` 次;自愈没动任何索引、或次数用完
+                // 还失败,才按下面的持久错误处理。
+                if corruptionHeals < maximumCorruptionHeals,
+                   healLocalizedIndexesForRetry(error, catalog: catalog, restoring: takenOperations) {
+                    corruptionHeals += 1
                     continue
                 }
                 environment.log("⛔ catalog authoritative write failed: \(error.localizedDescription)")

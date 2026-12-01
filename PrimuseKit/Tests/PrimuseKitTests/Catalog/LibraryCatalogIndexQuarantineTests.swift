@@ -208,7 +208,10 @@ struct LibraryCatalogIndexQuarantineTests {
         #expect(events.allSatisfy { $0.reason == .writeFailure && !$0.detail.isEmpty })
         #expect(try Self.present(catalog).isEmpty)
         #expect(try catalog.quarantinedLocalizedIndexNames() == LibraryCatalogSchema.localizedIndexNames)
-        #expect(try !catalog.hasPendingIndexMaintenance())
+        // 隔离下来的索引在后台再得一次机会(重验),不是补建:没有待建的,但还有事要做。
+        #expect(try !catalog.hasPendingSortIndexes())
+        #expect(try catalog.hasPendingIndexRequalification())
+        #expect(try catalog.hasPendingIndexMaintenance())
         for name in Self.allLocalized {
             #expect(try !catalog.sortIndexIsAvailable(named: name))
         }
@@ -234,6 +237,7 @@ struct LibraryCatalogIndexQuarantineTests {
         }
         let changed = try LibraryCatalog(path: path, systemVersion: Self.newSystem)
         #expect(try changed.quarantinedLocalizedIndexNames().isEmpty)
+        #expect(try !changed.hasPendingIndexRequalification())
         #expect(try changed.buildPendingSortIndexes())
         #expect(try Self.present(changed) == LibraryCatalogSchema.localizedIndexNames)
     }

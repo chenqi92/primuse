@@ -45,7 +45,8 @@ extension LibraryCatalog {
         public let otherFindings: Int
     }
 
-    private struct IndexVerificationTarget: Sendable {
+    /// 一条要验证的本地化索引(重验也用,见 `LibraryCatalog+IndexRequalification.swift`)。
+    struct IndexVerificationTarget: Sendable {
         let name: String
         let table: String
         let rootPage: Int
@@ -73,6 +74,7 @@ extension LibraryCatalog {
         try removeMeta(MetaKey.indexQuarantineNames, in: db)
         try removeMeta(MetaKey.indexQuarantineIdentity, in: db)
         try removeMeta(MetaKey.indexVerifiedIdentity, in: db)
+        try removeRequalification(in: db)
     }
 
     /// 拆掉这些索引并记进隔离名单(在调用方的写事务里)。返回这次新加进名单的名字。
@@ -103,9 +105,10 @@ extension LibraryCatalog {
         try pool.read { db in try Self.verificationIdentityIfNeeded(in: db) != nil }
     }
 
-    /// 后台还有没做完的索引维护:补建或验证。空闲维护按它决定要不要再来一轮。
+    /// 后台还有没做完的索引维护:补建、验证或重验(写入失败自愈后隔离的索引再得一次机会)。
+    /// 空闲维护按它决定要不要再来一轮。
     public func hasPendingIndexMaintenance() throws -> Bool {
-        try hasPendingSortIndexes() || needsLocalizedIndexVerification()
+        try hasPendingSortIndexes() || needsLocalizedIndexVerification() || hasPendingIndexRequalification()
     }
 
     private static func verificationIdentityIfNeeded(in db: Database) throws -> String? {
@@ -163,6 +166,8 @@ extension LibraryCatalog {
             // 身份在验证期间变了(同一进程里不会发生,保险):结果作废,不记「已验证」。
             guard try Self.collationIdentity(in: db) == plan.identity else { return [] }
             let added = try Self.quarantineIndexes(failures.keys.sorted(), in: db)
+            // 验证隔离的是已知不可用:不进重验名单,正在重验的也作罢。
+            try Self.forgetRequalification(of: failures.keys.sorted(), in: db)
             try Self.setMeta(MetaKey.indexVerifiedIdentity, plan.identity, in: db)
             return added
         }
@@ -178,7 +183,7 @@ extension LibraryCatalog {
     }
 
     /// 把一张表的 `integrity_check` 报告分到各条本地化索引上。一行报告里没有「索引名」与「根页」时对不上。
-    private static func attribute(
+    static func attribute(
         _ messages: [String], to targets: [IndexVerificationTarget]
     ) -> (failed: [String: String], other: Int) {
         var failed: [String: String] = [:]
@@ -213,7 +218,9 @@ extension LibraryCatalog {
     /// 都隔离了(再失败说明是文件真的坏了,不重试)。
     ///
     /// 为什么一律全隔离、不先验证找出元凶:错误里没有索引名;验证要扫表十几秒,而这条路可能在主线程的同步冲洗上。
-    /// 代价是没问题的那几条也暂时不用(整表排序、结果按修订号缓存),直到系统或语言变了、名单作废为止。
+    /// 代价是没问题的那几条也暂时不用(整表排序、结果按修订号缓存),直到后台把它们一条一条验证后补回来
+    /// (`requalifyLocalizedIndexesIfNeeded`);验证不过的留在名单里,直到系统或语言变了、名单作废为止。
+    /// 有一条「已建、未验证」的索引时嫌疑在它身上:只拆它,其余不动;同一笔写入因此可能自愈两次。
     /// 拆索引在自己的一个事务里,不调用比较器;被杀就回滚,下次写入照样失败、照样自愈。
     /// 失败的写入本身随事务回滚,什么也没写进去。
     @discardableResult
@@ -223,9 +230,24 @@ extension LibraryCatalog {
         guard LibraryCatalogWriteFailure.isIndexCorruption(error) else { return false }
         let detail = (error as? DatabaseError)?.message ?? "-"
         let added = try pool.write { db -> [String] in
+            var requalification = try Self.requalificationState(in: db)
+            if let suspect = requalification.current {
+                requalification.current = nil
+                if try Self.presentLocalizedIndexNames(in: db).contains(suspect) {
+                    // 有一条「已建、未验证」的索引:嫌疑在它身上,只拆它(定论,不再重验),别的原样留着。
+                    // 真正的元凶若是另一条,重试还会失败,下一次自愈没有嫌疑了,再全部拆掉(镜像允许同一笔写入两次)。
+                    requalification.names.remove(suspect)
+                    try Self.saveRequalificationState(requalification, in: db)
+                    return try Self.quarantineIndexes([suspect], in: db)
+                }
+                // 记号还在、索引已不在:只清记号,按没有嫌疑处理。
+                try Self.saveRequalificationState(requalification, in: db)
+            }
             let added = try Self.quarantineIndexes(LibraryCatalogSchema.localizedIndexes.map(\.name), in: db)
             // 没有剩下的本地化索引可验证了。
             try Self.setMeta(MetaKey.indexVerifiedIdentity, try Self.collationIdentity(in: db), in: db)
+            // 这次新隔离的(不含早就隔离的,尤其不含验证隔离的)再得一次机会,在后台一条一条验证。
+            try Self.offerForRequalification(added, in: db)
             return added
         }
         for name in added {
