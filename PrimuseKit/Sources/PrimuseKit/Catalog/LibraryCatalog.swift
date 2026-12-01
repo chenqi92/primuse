@@ -50,6 +50,7 @@ public final class LibraryCatalog: @unchecked Sendable {
     enum MetaKey {
         static let schemaVersion = "schemaVersion"
         static let collationLocale = "collationLocale"
+        static let collationSystem = "collationSystem"
         static let revision = "revision"
         static let generation = "generation"
         static let sortIndexesDeferred = "sortIndexesDeferred"
@@ -106,8 +107,11 @@ public final class LibraryCatalog: @unchecked Sendable {
     }
 
     /// 打开(不存在就新建)目录。打开只做迁移检查与 meta 读取,与曲库大小无关;
-    /// 系统语言与建索引时不同时重建本地化排序索引。
-    public init(path: String, locale: Locale = .current) throws {
+    /// 系统语言或系统版本与建索引时不同时重建本地化排序索引。
+    public init(
+        path: String, locale: Locale = .current,
+        systemVersion: String = ProcessInfo.processInfo.operatingSystemVersionString
+    ) throws {
         self.path = path
         var configuration = Configuration()
         configuration.label = "Primuse library catalog"
@@ -138,13 +142,18 @@ public final class LibraryCatalog: @unchecked Sendable {
             }
             let identifier = locale.identifier
             let stored = try Self.metaValue(MetaKey.collationLocale, in: db)
+            let storedSystem = try Self.metaValue(MetaKey.collationSystem, in: db)
             if stored == nil {
                 try Self.setMeta(MetaKey.collationLocale, identifier, in: db)
-            } else if stored != identifier {
-                // GRDB 的本地化比较跟随当前语言,索引里的先后要跟着重排。
+                try Self.setMeta(MetaKey.collationSystem, systemVersion, in: db)
+            } else if stored != identifier || storedSystem != systemVersion {
+                // GRDB 的本地化比较跟随当前语言,也跟随系统自带的排序数据:换了语言、升级了系统(或者这份目录是
+                // 还没记系统版本的旧版建的),索引里的先后都要重排。不重排,之后往这些索引里增删行会报
+                // "database disk image is malformed"(真机:27.2 上建的目录到 27.3 上整库导入失败)。
                 try db.execute(sql: "REINDEX \(LibraryCatalogSchema.localizedCollation)")
                 try db.execute(sql: "REINDEX \(LibraryCatalogSchema.localizedStandardCollation)")
                 try Self.setMeta(MetaKey.collationLocale, identifier, in: db)
+                try Self.setMeta(MetaKey.collationSystem, systemVersion, in: db)
             }
             if try Self.metaValue(MetaKey.sortIndexesDeferred, in: db) == "1",
                try Self.metaValue(MetaKey.importState, in: db) != "running" {
@@ -240,6 +249,11 @@ public final class LibraryCatalog: @unchecked Sendable {
 
     public func collationLocaleIdentifier() throws -> String? {
         try reader.read { db in try Self.metaValue(MetaKey.collationLocale, in: db) }
+    }
+
+    /// 建(或上次重排)本地化排序索引时的系统版本;没记过的旧目录是 nil。
+    public func collationSystemVersion() throws -> String? {
+        try reader.read { db in try Self.metaValue(MetaKey.collationSystem, in: db) }
     }
 
     /// 这个连接池现在的 SQLite 页缓存占用(字节),给诊断日志与规模测试。

@@ -271,6 +271,30 @@ struct LibraryCatalogSortParityTests {
         #expect(stored == Locale.current.identifier)
     }
 
+    @Test("A system update rebuilds the localized indexes, and so does a catalog that never recorded its system")
+    func systemVersionReindex() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("catalog-system-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("c.sqlite").path
+        let locale = Locale(identifier: "zz_TEST")
+        do {
+            let catalog = try LibraryCatalog(path: path, locale: locale, systemVersion: "Version 1 (Build A)")
+            #expect(try catalog.collationSystemVersion() == "Version 1 (Build A)")
+        }
+        do {
+            // 同一语言、系统升级了:重排并记下新的系统版本。
+            let catalog = try LibraryCatalog(path: path, locale: locale, systemVersion: "Version 2 (Build B)")
+            #expect(try catalog.collationSystemVersion() == "Version 2 (Build B)")
+            #expect(try catalog.collationLocaleIdentifier() == locale.identifier)
+            // 旧版建的目录没有这一项:抹掉它,下一次打开当成「系统变过」处理。
+            try catalog.pool.write { db in try db.execute(sql: "DELETE FROM catalogMeta WHERE key = 'collationSystem'") }
+            #expect(try catalog.collationSystemVersion() == nil)
+        }
+        let reopened = try LibraryCatalog(path: path, locale: locale, systemVersion: "Version 2 (Build B)")
+        #expect(try reopened.collationSystemVersion() == "Version 2 (Build B)")
+    }
+
     @Test("Indexed orders use their covering index")
     func queryPlans() throws {
         let temporary = try TemporaryCatalog()

@@ -4625,6 +4625,9 @@ extension MusicLibrary {
             let pending = deferredMutations
             deferredMutations.removeAll(keepingCapacity: false)
             for work in pending { work() }
+            // 还得等(整库导入失败在等重试、还在准备、在删源)时,重放的修改会把自己排回来:留给下一次重放。
+            // 在这里接着转就是主线程死循环 —— 真机上启动即卡死,被系统看门狗杀掉。
+            if isPreparing || sourceRemovalInProgress || catalogRequiresExternalSnapshotRetry { return }
         }
         if !queuedSongFieldEdits.isEmpty { queuedSongFieldEdits = [:] }
     }
@@ -11775,6 +11778,13 @@ extension MusicLibrary {
             }
 
             guard var snapshot = resolvedSnapshot else { return }
+            // 快照里一首歌都没有、也没有「歌另存在目录里」的记号,而目录是权威的且写过歌:记号丢了。
+            // 照内嵌快照走就是拿空表整库替换(曲库删空),再按「没有的歌」清歌单和播放记录 —— 以目录为准。
+            if snapshot.separateSongStore != true, snapshot.songs.isEmpty,
+               LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogPath) != nil {
+                snapshot.separateSongStore = true
+                plog("⚠️ Library snapshot has no songs and no catalog marker while the catalog holds the library; keeping the catalog")
+            }
             let separateStoreRevision = snapshot.separateSongStore == true
                 ? (authoritativeCatalogRevision ?? LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogPath, includeZeroRevision: true))
                 : authoritativeCatalogRevision
