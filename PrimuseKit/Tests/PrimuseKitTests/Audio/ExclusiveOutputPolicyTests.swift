@@ -265,6 +265,28 @@ struct ExclusiveOutputPolicyTests {
             targetSampleRate: 96_000,
             isDSDCarrier: false
         ))
+        // Direct DSP processing (EQ/ReplayGain in High-Fidelity) keeps PCM off Direct HAL
+        // so DSP is never silently dropped, while DoP (which bypasses DSP) remains eligible.
+        #expect(!CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
+            directHALEnabled: true,
+            outputModeIsHighFidelity: true,
+            isExclusiveOutputHeld: true,
+            usesAirPlaySampleBuffer: false,
+            isSystemManagedWireless: false,
+            targetSampleRate: 96_000,
+            isDSDCarrier: false,
+            hasDirectDSPProcessing: true
+        ))
+        #expect(CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
+            directHALEnabled: true,
+            outputModeIsHighFidelity: true,
+            isExclusiveOutputHeld: true,
+            usesAirPlaySampleBuffer: false,
+            isSystemManagedWireless: false,
+            targetSampleRate: 176_400,
+            isDSDCarrier: true,
+            hasDirectDSPProcessing: true
+        ))
     }
 
     @Test("Direct HAL DoP requires a non-mixable integer format of at least 24 bits")
@@ -632,6 +654,266 @@ struct ExclusiveOutputPolicyTests {
                 | (UInt32(out32[base + 7]) << 24)
             #expect(l == expected32[i])
             #expect(r == expected32[i])
+        }
+    }
+
+    @Test("DoP marker phase stays alternating after odd idle runs and fills extra hardware channels with DoP idle")
+    func ringBufferDoPMarkerPhaseContinuousAcrossOddIdleAndMultichannel() {
+        // 4-channel non-mixable 24-bit hardware fed by a 2-channel DoP stream.
+        let ring = CoreAudioPCMRingBuffer(channelCount: 4, minimumFrameCapacity: 32)
+        let format4ch = CoreAudioHardwareSampleFormat(
+            encoding: .signedInt24Packed,
+            channelCount: 4,
+            isInterleaved: true,
+            isBigEndian: false,
+            isNonMixable: true,
+            bytesPerFrame: 12
+        )
+
+        func encodeWord(_ word24: Int32) -> Float {
+            let signed = (word24 & 0x80_0000) != 0 ? (word24 | ~0x00FF_FFFF) : word24
+            return Float(signed) / 8_388_608.0
+        }
+
+        // Write 2 real DoP frames (0x05_1122, 0xFA_3344), read 5 frames -> 3 (ODD!) idle frames:
+        // expected: 0x05_1122, 0xFA_3344, 0x05_6969, 0xFA_6969, 0x05_6969.
+        let firstBatch = [encodeWord(0x05_1122), encodeWord(0xFA_3344)]
+        firstBatch.withUnsafeBufferPointer { buf in
+            let channels = [buf.baseAddress!, buf.baseAddress!]
+            channels.withUnsafeBufferPointer { chPtr in
+                _ = ring.write(sourceChannels: chPtr.baseAddress!, sourceChannelCount: 2, frameCount: 2)
+            }
+        }
+
+        var out1 = [UInt8](repeating: 0, count: 5 * 12)
+        var prng: UInt64 = 1
+        var dopOdd = false
+        let rendered1 = out1.withUnsafeMutableBytes { dst in
+            var ptr = dst.baseAddress!
+            return ring.readAndPack(
+                frameCount: 5,
+                destinationBuffers: &ptr,
+                destinationBufferCount: 1,
+                format: format4ch,
+                gain: 1.0,
+                isDSDCarrier: true,
+                ditherState: &prng,
+                dopMarkerOdd: &dopOdd
+            )
+        }
+        #expect(rendered1 == 2)
+        // Channels 0-1 carry real frames then idle; channels 2-3 ALWAYS carry phase-aligned DoP idle (never zeros!).
+        let expectedFirstPrimary: [Int32] = [0x05_1122, 0xFA_3344, 0x05_6969, 0xFA_6969, 0x05_6969]
+        let expectedFirstExtra: [Int32] = [0x05_6969, 0xFA_6969, 0x05_6969, 0xFA_6969, 0x05_6969]
+        for f in 0..<5 {
+            for ch in 0..<4 {
+                let off = f * 12 + ch * 3
+                let word = Int32(out1[off]) | (Int32(out1[off + 1]) << 8) | (Int32(out1[off + 2]) << 16)
+                #expect(word == (ch < 2 ? expectedFirstPrimary[f] : expectedFirstExtra[f]))
+            }
+        }
+
+        // Now resume with real DoP frames whose pre-packed markers start at 0x05 (which would
+        // duplicate 0x05 right after 0x05_6969!). The packer must restamp 0xFA / 0x05 while
+        // preserving all 16 DSD payload bits (0xABCD, 0xEF01) bit-for-bit.
+        let resumedBatch = [encodeWord(0x05_ABCD), encodeWord(0xFA_EF01)]
+        resumedBatch.withUnsafeBufferPointer { buf in
+            let channels = [buf.baseAddress!, buf.baseAddress!]
+            channels.withUnsafeBufferPointer { chPtr in
+                _ = ring.write(sourceChannels: chPtr.baseAddress!, sourceChannelCount: 2, frameCount: 2)
+            }
+        }
+        var out2 = [UInt8](repeating: 0, count: 2 * 12)
+        let rendered2 = out2.withUnsafeMutableBytes { dst in
+            var ptr = dst.baseAddress!
+            return ring.readAndPack(
+                frameCount: 2,
+                destinationBuffers: &ptr,
+                destinationBufferCount: 1,
+                format: format4ch,
+                gain: 1.0,
+                isDSDCarrier: true,
+                ditherState: &prng,
+                dopMarkerOdd: &dopOdd
+            )
+        }
+        #expect(rendered2 == 2)
+        let expectedResumedPrimary: [Int32] = [0xFA_ABCD, 0x05_EF01]
+        let expectedResumedExtra: [Int32] = [0xFA_6969, 0x05_6969]
+        for f in 0..<2 {
+            for ch in 0..<4 {
+                let off = f * 12 + ch * 3
+                let word = Int32(out2[off]) | (Int32(out2[off + 1]) << 8) | (Int32(out2[off + 2]) << 16)
+                #expect(word == (ch < 2 ? expectedResumedPrimary[f] : expectedResumedExtra[f]))
+            }
+        }
+    }
+
+    @Test("Sample packer dithers scaled 24-bit and 32-bit PCM, ramps gain smoothly, and stays bit-exact at unity")
+    func samplePackerInt24AndInt32DitherAndGainRamp() {
+        let count = 64
+        let dc = [Float](repeating: 0.5, count: count)
+
+        // 1) Unity 24-bit packed must not consume dither PRNG and must be bit-exact.
+        let int24Fmt = CoreAudioHardwareSampleFormat(
+            encoding: .signedInt24Packed, channelCount: 1, isInterleaved: true,
+            isBigEndian: false, isNonMixable: true, bytesPerFrame: 3
+        )
+        var unity24 = [UInt8](repeating: 0, count: count * 3)
+        var prng: UInt64 = 0xCAFE_BABE_1234_5678
+        dc.withUnsafeBufferPointer { buf in
+            var srcPtr = buf.baseAddress!
+            unity24.withUnsafeMutableBytes { dst in
+                var dstPtr = dst.baseAddress!
+                CoreAudioSamplePacker.pack(
+                    sourceChannels: &srcPtr, sourceChannelCount: 1, frameCount: count,
+                    destinationBuffers: &dstPtr, destinationBufferCount: 1,
+                    format: int24Fmt, gain: 1.0, isDSDCarrier: false, ditherState: &prng
+                )
+            }
+        }
+        #expect(prng == 0xCAFE_BABE_1234_5678)
+        for i in 0..<count {
+            let off = i * 3
+            let word = Int32(unity24[off]) | (Int32(unity24[off + 1]) << 8) | (Int32(unity24[off + 2]) << 16)
+            #expect(word == 4_194_304) // 0.5 * 2^23
+        }
+
+        // 2) Attenuated 24-bit packed applies 1-LSB TPDF dither around 0.25 * 2^23 = 2_097_152.
+        var dither24 = [UInt8](repeating: 0, count: count * 3)
+        dc.withUnsafeBufferPointer { buf in
+            var srcPtr = buf.baseAddress!
+            dither24.withUnsafeMutableBytes { dst in
+                var dstPtr = dst.baseAddress!
+                CoreAudioSamplePacker.pack(
+                    sourceChannels: &srcPtr, sourceChannelCount: 1, frameCount: count,
+                    destinationBuffers: &dstPtr, destinationBufferCount: 1,
+                    format: int24Fmt, gain: 0.5, isDSDCarrier: false, ditherState: &prng
+                )
+            }
+        }
+        #expect(prng != 0xCAFE_BABE_1234_5678)
+        var sawNonZeroDither24 = false
+        for i in 0..<count {
+            let off = i * 3
+            let word = Int32(dither24[off]) | (Int32(dither24[off + 1]) << 8) | (Int32(dither24[off + 2]) << 16)
+            let diff = abs(Int(word) - 2_097_152)
+            #expect(diff <= 2)
+            if diff != 0 { sawNonZeroDither24 = true }
+        }
+        #expect(sawNonZeroDither24)
+
+        // 3) Unity 32-bit stays bit-exact; scaled 32-bit applies 1-LSB TPDF dither; ramp moves monotonically.
+        let int32Fmt = CoreAudioHardwareSampleFormat(
+            encoding: .signedInt32, channelCount: 1, isInterleaved: true,
+            isBigEndian: false, isNonMixable: true, bytesPerFrame: 4
+        )
+        let prngBeforeUnity32 = prng
+        var unity32 = [Int32](repeating: 0, count: count)
+        dc.withUnsafeBufferPointer { buf in
+            var srcPtr = buf.baseAddress!
+            unity32.withUnsafeMutableBytes { dst in
+                var dstPtr = dst.baseAddress!
+                CoreAudioSamplePacker.pack(
+                    sourceChannels: &srcPtr, sourceChannelCount: 1, frameCount: count,
+                    destinationBuffers: &dstPtr, destinationBufferCount: 1,
+                    format: int32Fmt, gain: 1.0, isDSDCarrier: false, ditherState: &prng
+                )
+            }
+        }
+        #expect(prng == prngBeforeUnity32)
+        #expect(unity32.allSatisfy { $0 == 1_073_741_824 })
+
+        var dither32 = [Int32](repeating: 0, count: count)
+        dc.withUnsafeBufferPointer { buf in
+            var srcPtr = buf.baseAddress!
+            dither32.withUnsafeMutableBytes { dst in
+                var dstPtr = dst.baseAddress!
+                CoreAudioSamplePacker.pack(
+                    sourceChannels: &srcPtr, sourceChannelCount: 1, frameCount: count,
+                    destinationBuffers: &dstPtr, destinationBufferCount: 1,
+                    format: int32Fmt, gain: 0.5, isDSDCarrier: false, ditherState: &prng
+                )
+            }
+        }
+        #expect(prng != prngBeforeUnity32)
+        var sawNonZeroDither32 = false
+        for s in dither32 {
+            let diff = abs(Int64(s) - 536_870_912)
+            #expect(diff <= 2)
+            if diff != 0 { sawNonZeroDither32 = true }
+        }
+        #expect(sawNonZeroDither32)
+
+        // 4) Smooth gain ramp from 1.0 -> 0.0 decreases linearly across frames.
+        var ramped32 = [Int32](repeating: 0, count: count)
+        dc.withUnsafeBufferPointer { buf in
+            var srcPtr = buf.baseAddress!
+            ramped32.withUnsafeMutableBytes { dst in
+                var dstPtr = dst.baseAddress!
+                CoreAudioSamplePacker.pack(
+                    sourceChannels: &srcPtr, sourceChannelCount: 1, frameCount: count,
+                    destinationBuffers: &dstPtr, destinationBufferCount: 1,
+                    format: int32Fmt, gain: 1.0, endGain: 0.0, isDSDCarrier: false, ditherState: &prng
+                )
+            }
+        }
+        #expect(ramped32.first! > 1_000_000_000)
+        #expect(ramped32.last! < 20_000_000)
+        for i in 1..<count {
+            #expect(ramped32[i] < ramped32[i - 1])
+        }
+    }
+
+    @Test("Ring buffer readRawFloat drains unread frames in order across wrap-around")
+    func ringBufferReadRawFloatPreservesOrderAcrossWrapAround() {
+        let ring = CoreAudioPCMRingBuffer(channelCount: 2, minimumFrameCapacity: 16)
+        let dummy = [Float](repeating: 0, count: 12)
+        dummy.withUnsafeBufferPointer { buf in
+            let ch = [buf.baseAddress!, buf.baseAddress!]
+            ch.withUnsafeBufferPointer { ptr in
+                _ = ring.write(sourceChannels: ptr.baseAddress!, sourceChannelCount: 2, frameCount: 12)
+            }
+        }
+        // Advance readCursor by 12 so the next 10-frame write wraps around capacity 16.
+        var discardL = [Float](repeating: 0, count: 12)
+        var discardR = [Float](repeating: 0, count: 12)
+        let drained0 = discardL.withUnsafeMutableBufferPointer { lb in
+            discardR.withUnsafeMutableBufferPointer { rb in
+                let dst = [lb.baseAddress!, rb.baseAddress!]
+                return dst.withUnsafeBufferPointer { ptr in
+                    ring.readRawFloat(into: ptr.baseAddress!, channelCount: 2, maxFrames: 12)
+                }
+            }
+        }
+        #expect(drained0 == 12)
+
+        let lIn = (0..<10).map { Float($0 + 1) * 0.1 }
+        let rIn = (0..<10).map { -Float($0 + 1) * 0.1 }
+        lIn.withUnsafeBufferPointer { lb in
+            rIn.withUnsafeBufferPointer { rb in
+                let ch = [lb.baseAddress!, rb.baseAddress!]
+                ch.withUnsafeBufferPointer { ptr in
+                    #expect(ring.write(sourceChannels: ptr.baseAddress!, sourceChannelCount: 2, frameCount: 10) == 10)
+                }
+            }
+        }
+
+        var lOut = [Float](repeating: 0, count: 10)
+        var rOut = [Float](repeating: 0, count: 10)
+        let drained1 = lOut.withUnsafeMutableBufferPointer { lb in
+            rOut.withUnsafeMutableBufferPointer { rb in
+                let dst = [lb.baseAddress!, rb.baseAddress!]
+                return dst.withUnsafeBufferPointer { ptr in
+                    ring.readRawFloat(into: ptr.baseAddress!, channelCount: 2, maxFrames: 10)
+                }
+            }
+        }
+        #expect(drained1 == 10)
+        #expect(ring.availableToRead == 0)
+        for i in 0..<10 {
+            #expect(abs(lOut[i] - lIn[i]) < 1e-6)
+            #expect(abs(rOut[i] - rIn[i]) < 1e-6)
         }
     }
     #endif

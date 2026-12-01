@@ -141,6 +141,7 @@ final class PlayerNodeRegistry: @unchecked Sendable {
                 buffer: buffer,
                 startFrame: startFrame,
                 endFrame: primaryTimeline.scheduledFrameCursor,
+                completionCallbackType: completionCallbackType,
                 completionHandler: completionHandler
             )
             return token
@@ -353,14 +354,14 @@ final class AudioEngine {
     var coreAudioDirectHALRequested = false {
         didSet {
             if coreAudioDirectHALRequested != oldValue {
-                clearCoreAudioDirectFallback()
+                handleCoreAudioDirectHALRequestedChanged()
             }
         }
     }
     /// Core Audio Direct HAL 启动失败、格式不支持或中途回退到 AVAudioEngine 时的说明，供输出设置页展示。
     var coreAudioDirectFallbackReason: String?
     @ObservationIgnored var coreAudioDirectSessionSuppressed = false
-    @ObservationIgnored var onCoreAudioDirectFallback: (@MainActor (String) -> Void)?
+    @ObservationIgnored var pendingCoreAudioDirectReconfigure = false
     @ObservationIgnored var makeCoreAudioDirectBackendOverride: (
         @MainActor (AVAudioFormat?, Bool) throws -> (backend: CoreAudioDirectOutputBackend, format: AVAudioFormat)
     )?
@@ -456,8 +457,8 @@ final class AudioEngine {
     #endif
     // A retained manager owns a request, including the interval before Core Motion reports it active.
     @ObservationIgnored private var headphoneMotionManager: CMHeadphoneMotionManager?
-    private var transportFadeTask: Task<Void, Never>?
-    private var transportFadeRestoreVolume: Float?
+    var transportFadeTask: Task<Void, Never>?
+    var transportFadeRestoreVolume: Float?
     /// The primary node's steady-state volume: unity, or the ReplayGain volume
     /// of the song it started playing. Transport fades and crossfade ramps move
     /// the node away from it and come back to it. Gapless successors keep it
@@ -552,8 +553,8 @@ final class AudioEngine {
 }
 
 extension AudioEngine {
-    private static let transportFadeStepCount = 6
-    private static let transportFadeStepDuration: Duration = .milliseconds(8)
+    static let transportFadeStepCount = 6
+    static let transportFadeStepDuration: Duration = .milliseconds(8)
     /// How long the render graph stays live after a transport pause: long
     /// enough for the effect chain to drain its tail, and for a quick
     /// Play/Pause reversal to reuse the live graph. It must stay short —
@@ -901,16 +902,15 @@ extension AudioEngine {
     }
 
     /// 独占时让设备的物理位深跟随这首歌。在采样率协商之后、配图之前调用。
-    func matchExclusiveOutputBitDepth(_ targetBitDepth: Int, preferNonMixable: Bool? = nil) async {
+    func matchExclusiveOutputBitDepth(_ targetBitDepth: Int, preferNonMixable: Bool = false) async {
         guard exclusiveOutputRequested,
               case .exclusive(let deviceName, _) = exclusiveOutputStatus,
               let deviceID = exclusiveOutputController.heldDeviceID,
               deviceID == hardwareOutputDeviceID else { return }
-        let requestNonMixable = preferNonMixable ?? (coreAudioDirectHALRequested && !coreAudioDirectSessionSuppressed)
         let bitDepth = await exclusiveOutputController.matchPhysicalBitDepth(
             targetBitDepth,
             deviceID: deviceID,
-            preferNonMixable: requestNonMixable
+            preferNonMixable: preferNonMixable
         )
         guard case .exclusive = exclusiveOutputStatus,
               exclusiveOutputController.heldDeviceID == deviceID else { return }
@@ -921,14 +921,12 @@ extension AudioEngine {
     /// 设备改回去，跟随系统输出时下一次配图也不再钉在那台设备上。
     func releaseExclusiveOutput(restoringFormats: Bool) {
         cancelExclusiveOutputIdleRelease()
+        restoreCoreAudioDirectStateBeforeExclusiveRelease(restoringFormats: restoringFormats)
         exclusiveOutputController.release()
-        if restoringFormats {
-            exclusiveOutputController.restorePhysicalFormats()
-            if exclusiveSessionDeviceID != nil {
-                exclusiveSessionDeviceID = nil
-                stopObservingSystemDefaultOutput()
-                hardwareConfigurationRecoveryState.configurationChanged()
-            }
+        if restoringFormats, exclusiveSessionDeviceID != nil {
+            exclusiveSessionDeviceID = nil
+            stopObservingSystemDefaultOutput()
+            hardwareConfigurationRecoveryState.configurationChanged()
         }
         if exclusiveOutputStatus != .inactive {
             exclusiveOutputStatus = .inactive
@@ -940,7 +938,8 @@ extension AudioEngine {
     func scheduleExclusiveOutputIdleRelease() {
         cancelExclusiveOutputIdleRelease()
         guard exclusiveOutputController.heldDeviceID != nil
-                || exclusiveOutputStatus != .inactive else { return }
+                || exclusiveOutputStatus != .inactive
+                || hasPendingDirectHALHardwareCleanup else { return }
         exclusiveOutputIdleReleaseTask = Task { @MainActor [weak self] in
             do {
                 try await Task.sleep(for: Self.exclusiveOutputIdleReleaseDelay)
@@ -1607,6 +1606,7 @@ extension AudioEngine {
         )
         try Task.checkCancellation()
         let actual = result.snapshot?.sampleRate ?? 0
+        recordDirectHALSampleRateOverrideIfNeeded(deviceID: deviceID, original: currentRate, applied: actual)
         plog("🎧 Hardware rate settled device=\(result.snapshot?.deviceID ?? 0) target=\(targetHz) actual=\(actual) result=\(result.reason.rawValue) elapsed=\(startedAt.duration(to: .now))")
         return actual
         #else
@@ -2017,6 +2017,9 @@ extension AudioEngine {
     /// command. The node's program volume (including ReplayGain) is restored
     /// while paused and reused as the target of the next fade-in.
     func pauseWithFade() {
+        #if os(macOS)
+        if usesCoreAudioDirectBackend { pauseCoreAudioDirectWithFade(); return }
+        #endif
         guard !usesDSDCarrier, isActuallyPlaying, let playerNode else {
             pause()
             return
@@ -2047,7 +2050,7 @@ extension AudioEngine {
         }
     }
 
-    private func pauseImmediately(releasingHardware: Bool = true) {
+    func pauseImmediately(releasingHardware: Bool = true) {
         playbackClockReadsSuspended = true
         if usesAirPlaySampleBufferBackend {
             sampleBufferBackend?.pause()
@@ -2082,7 +2085,7 @@ extension AudioEngine {
     @discardableResult
     func resumeWithFade() -> Bool {
         #if os(macOS)
-        if usesCoreAudioDirectBackend { return resume() }
+        if usesCoreAudioDirectBackend { return resumeCoreAudioDirectWithFade() }
         #endif
         if usesDSDCarrier || usesAirPlaySampleBufferBackend { return resume() }
         let wasPlaying = isActuallyPlaying
@@ -2121,7 +2124,7 @@ extension AudioEngine {
     }
 
     @discardableResult
-    private func resumeImmediately() -> Bool {
+    func resumeImmediately() -> Bool {
         cancelEngineIdleShutdown()
         if usesAirPlaySampleBufferBackend {
             let rate: Float = outputMode == .effects ? VarispeedPolicy.clampedRate(playbackRate) : 1
@@ -2437,21 +2440,24 @@ extension AudioEngine {
         engineIdleShutdownTask = nil
     }
 
-    private func cancelTransportFade(restoreVolume: Bool) {
+    func cancelTransportFade(restoreVolume: Bool) {
         transportFadeTask?.cancel()
         transportFadeTask = nil
         if restoreVolume, let targetVolume = transportFadeRestoreVolume {
             playerNode?.volume = targetVolume
         }
+        #if os(macOS)
+        restoreCoreAudioDirectTransportFadeIfNeeded(restoreVolume: restoreVolume)
+        #endif
         transportFadeRestoreVolume = nil
     }
 
-    private static func fadeInGain(at progress: Float) -> Float {
+    static func fadeInGain(at progress: Float) -> Float {
         let clamped = max(0, min(progress, 1))
         return clamped * clamped * (3 - 2 * clamped)
     }
 
-    private static func fadeOutGain(at progress: Float) -> Float {
+    static func fadeOutGain(at progress: Float) -> Float {
         1 - fadeInGain(at: progress)
     }
 
@@ -2680,6 +2686,7 @@ extension AudioEngine {
     /// 凭空创建并接线),改取主播放节点的输出:直通时那就是送去硬件的原样信号。
     /// nil 表示 engine 还没 setup,visualizer 直接 stop。
     var visualizerTapNode: AVAudioNode? {
+        if isDirectHALActive { return nil }
         if outputMode == .effects {
             return effectsMainMixer
         }

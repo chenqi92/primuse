@@ -158,6 +158,8 @@ extension AudioPlayerService {
             if audioEngine.resume() {
                 plog("Remote playback buffer refilled after \(String(format: "%.2f", elapsed))s; resumed existing stream")
                 updateNowPlayingInfo()
+            } else if audioEngine.consumePendingCoreAudioDirectReconfigure() {
+                handleCoreAudioDirectFallback()
             } else {
                 suspendPlaybackPreservingSelection(reason: "remote-buffering-resume-failed", resumeTime: currentTime)
                 showPlaybackError(String(localized: "playback_error_connection"))

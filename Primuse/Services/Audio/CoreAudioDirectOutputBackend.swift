@@ -1,4 +1,5 @@
 #if os(macOS)
+import AppKit
 import AVFoundation
 import CoreAudio
 import Foundation
@@ -77,20 +78,26 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
     final class RenderState: @unchecked Sendable {
         let ringBuffer: CoreAudioPCMRingBuffer
         let hardwareFormat: CoreAudioHardwareSampleFormat
+        let sampleRate: Double
         let isDSDCarrier: Bool
         let playing = Atomic<Bool>(false)
         let renderedFrames = Atomic<Int64>(0)
         private let volumeBits = Atomic<UInt64>(Double(1.0).bitPattern)
+        private let transportFadeBits = Atomic<UInt64>(Double(1.0).bitPattern)
+        private let snapGainFlag = Atomic<Bool>(true)
+        private var renderedGain: Double = 1.0
         var ditherState: UInt64 = 0x517c_c1b7_2722_0a95
         var dopMarkerOdd = false
 
         init(
             ringBuffer: CoreAudioPCMRingBuffer,
             hardwareFormat: CoreAudioHardwareSampleFormat,
+            sampleRate: Double,
             isDSDCarrier: Bool
         ) {
             self.ringBuffer = ringBuffer
             self.hardwareFormat = hardwareFormat
+            self.sampleRate = max(8_000, sampleRate)
             self.isDSDCarrier = isDSDCarrier
         }
 
@@ -101,6 +108,18 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
 
         var currentVolume: Float {
             Float(Double(bitPattern: volumeBits.load(ordering: .acquiring)))
+        }
+
+        func setTransportFadeGain(_ value: Float, snapRenderedGain: Bool = false) {
+            let clamped = isDSDCarrier ? 1.0 : (value.isFinite ? Double(min(max(value, 0), 1)) : 1.0)
+            transportFadeBits.store(clamped.bitPattern, ordering: .releasing)
+            if snapRenderedGain {
+                snapGainFlag.store(true, ordering: .releasing)
+            }
+        }
+
+        var currentTransportFadeGain: Float {
+            Float(Double(bitPattern: transportFadeBits.load(ordering: .acquiring)))
         }
 
         func render(into outputList: UnsafeMutablePointer<AudioBufferList>) {
@@ -138,13 +157,37 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
                     }
                     return
                 }
-                let gain = isDSDCarrier ? 1.0 : Double(bitPattern: volumeBits.load(ordering: .acquiring))
+                let startGain: Double
+                let endGain: Double
+                if isDSDCarrier {
+                    startGain = 1.0
+                    endGain = 1.0
+                    renderedGain = 1.0
+                } else {
+                    let userGain = Double(bitPattern: volumeBits.load(ordering: .acquiring))
+                    let fadeGain = Double(bitPattern: transportFadeBits.load(ordering: .acquiring))
+                    let targetGain = userGain * fadeGain
+                    if snapGainFlag.exchange(false, ordering: .acquiringAndReleasing)
+                        || abs(targetGain - renderedGain) <= 1e-7 {
+                        startGain = targetGain
+                        endGain = targetGain
+                        renderedGain = targetGain
+                    } else {
+                        startGain = renderedGain
+                        let rampFrames = max(64.0, sampleRate * 0.005)
+                        let fraction = min(1.0, Double(frameCount) / rampFrames)
+                        let nextGain = renderedGain + (targetGain - renderedGain) * fraction
+                        endGain = abs(targetGain - nextGain) <= 1e-6 ? targetGain : nextGain
+                        renderedGain = endGain
+                    }
+                }
                 let rendered = ringBuffer.readAndPack(
                     frameCount: frameCount,
                     destinationBuffers: UnsafePointer(rawPtrs),
                     destinationBufferCount: dstCount,
                     format: hardwareFormat,
-                    gain: gain,
+                    gain: startGain,
+                    endGain: endGain,
                     isDSDCarrier: isDSDCarrier,
                     ditherState: &ditherState,
                     dopMarkerOdd: &dopMarkerOdd
@@ -170,8 +213,15 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
         let endFrame: Int64
     }
 
+    private struct ReplayEntry {
+        let buffer: AVAudioPCMBuffer
+        let callbackType: AVAudioPlayerNodeCompletionCallbackType
+        let completion: (@Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void)?
+    }
+
     private struct PendingCompletion {
         let endFrame: Int64
+        let callbackType: AVAudioPlayerNodeCompletionCallbackType
         let handler: @Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void
     }
 
@@ -186,13 +236,16 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
     private let feederQueue = DispatchQueue(label: "com.primuse.coreaudio-direct-feeder", qos: .userInitiated)
     private let stateLock = NSLock()
     private let startIOProc: (AudioDeviceID, AudioDeviceIOProcID) -> OSStatus
+    private let isOfflineTestBackend: Bool
     private let simulatesStartFailure: Bool
     private var ioProcID: AudioDeviceIOProcID?
     private var retainedClientData: UnsafeMutableRawPointer?
     private var feederTimer: DispatchSourceTimer?
     private var propertyListeners: [(objectID: AudioObjectID, address: AudioObjectPropertyAddress, block: AudioObjectPropertyListenerBlock)] = []
+    private var workspaceObservers: [NSObjectProtocol] = []
 
     private var stagedBuffers: [StagedBuffer] = []
+    private var preStartReplayEntries: [ReplayEntry] = []
     private var pendingCompletions: [PendingCompletion] = []
     private var isStarted = false
     private var isTornDown = false
@@ -203,12 +256,24 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
         stateLock.withLock { isStarted && !isTornDown } && renderState.playing.load(ordering: .acquiring)
     }
 
+    var isIOProcStarted: Bool {
+        stateLock.withLock { isStarted && !isTornDown }
+    }
+
+    var renderedFrameCount: Int64 {
+        renderState.renderedFrames.load(ordering: .acquiring)
+    }
+
     var isIntegerMode: Bool {
         hardwareFormat.isNonMixable && hardwareFormat.encoding != .float32
     }
 
     var currentVolume: Float {
         renderState.currentVolume
+    }
+
+    var currentTransportFadeGain: Float {
+        renderState.currentTransportFadeGain
     }
 
     static func validateHardwareFormat(
@@ -255,13 +320,19 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
         self.hardwareFormat = hwFormat
         self.isDSDCarrier = isDSDCarrier
         self.startIOProc = startIOProc
+        self.isOfflineTestBackend = false
         self.simulatesStartFailure = false
         self.onNeedsRecovery = onNeedsRecovery
 
         // ~0.5 s lock-free ring buffer, bounded to <= 524,288 frames (~4 MB stereo).
         let targetFrames = min(max(16_384, Int((virtualASBD.mSampleRate * 0.5).rounded())), 524_288)
         let ring = CoreAudioPCMRingBuffer(channelCount: hwFormat.channelCount, minimumFrameCapacity: targetFrames)
-        let state = RenderState(ringBuffer: ring, hardwareFormat: hwFormat, isDSDCarrier: isDSDCarrier)
+        let state = RenderState(
+            ringBuffer: ring,
+            hardwareFormat: hwFormat,
+            sampleRate: virtualASBD.mSampleRate,
+            isDSDCarrier: isDSDCarrier
+        )
         self.renderState = state
 
         let clientData = Unmanaged.passRetained(state).toOpaque()
@@ -298,10 +369,16 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
         self.hardwareFormat = offlineFormat
         self.isDSDCarrier = isDSDCarrier
         self.startIOProc = AudioDeviceStart
+        self.isOfflineTestBackend = true
         self.simulatesStartFailure = simulatesStartFailure
         self.onNeedsRecovery = { _ in }
         let ring = CoreAudioPCMRingBuffer(channelCount: offlineFormat.channelCount, minimumFrameCapacity: 16_384)
-        self.renderState = RenderState(ringBuffer: ring, hardwareFormat: offlineFormat, isDSDCarrier: isDSDCarrier)
+        self.renderState = RenderState(
+            ringBuffer: ring,
+            hardwareFormat: offlineFormat,
+            sampleRate: sampleRate,
+            isDSDCarrier: isDSDCarrier
+        )
     }
 
     deinit {
@@ -312,27 +389,58 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
         renderState.setVolume(value)
     }
 
+    func setTransportFadeGain(_ value: Float, snapRenderedGain: Bool = false) {
+        renderState.setTransportFadeGain(value, snapRenderedGain: snapRenderedGain)
+    }
+
     func enqueue(
         buffer: AVAudioPCMBuffer,
         startFrame: Int64,
         endFrame: Int64,
         completionHandler: (@Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void)?
     ) {
+        enqueue(
+            buffer: buffer,
+            startFrame: startFrame,
+            endFrame: endFrame,
+            completionCallbackType: .dataPlayedBack,
+            completionHandler: completionHandler
+        )
+    }
+
+    func enqueue(
+        buffer: AVAudioPCMBuffer,
+        startFrame: Int64,
+        endFrame: Int64,
+        completionCallbackType: AVAudioPlayerNodeCompletionCallbackType,
+        completionHandler: (@Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void)?
+    ) {
         feederQueue.async { [weak self] in
             guard let self else {
-                completionHandler?(.dataPlayedBack)
+                completionHandler?(completionCallbackType)
                 return
             }
             let tornDown = self.stateLock.withLock { self.isTornDown }
             guard !tornDown else {
-                completionHandler?(.dataPlayedBack)
+                completionHandler?(completionCallbackType)
                 return
             }
             if buffer.frameLength > 0 {
                 self.stagedBuffers.append(StagedBuffer(buffer: buffer, consumedFrames: 0, endFrame: endFrame))
+                if self.renderState.renderedFrames.load(ordering: .acquiring) == 0 {
+                    self.preStartReplayEntries.append(ReplayEntry(
+                        buffer: buffer,
+                        callbackType: completionCallbackType,
+                        completion: completionHandler
+                    ))
+                }
             }
             if let completionHandler {
-                self.pendingCompletions.append(PendingCompletion(endFrame: endFrame, handler: completionHandler))
+                self.pendingCompletions.append(PendingCompletion(
+                    endFrame: endFrame,
+                    callbackType: completionCallbackType,
+                    handler: completionHandler
+                ))
             }
             self.pumpFeederLockedOnQueue()
         }
@@ -341,7 +449,14 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
     func play() -> Bool {
         if simulatesStartFailure { return false }
         let tornDown = stateLock.withLock { isTornDown }
-        guard !tornDown, let procID = ioProcID else { return false }
+        guard !tornDown else { return false }
+        if isOfflineTestBackend {
+            feederQueue.sync { [weak self] in self?.pumpFeederLockedOnQueue() }
+            renderState.playing.store(true, ordering: .releasing)
+            stateLock.withLock { isStarted = true }
+            return true
+        }
+        guard let procID = ioProcID else { return false }
         // Drain any already-enqueued buffers into the ring before starting DMA.
         feederQueue.sync { [weak self] in self?.pumpFeederLockedOnQueue() }
         renderState.playing.store(true, ordering: .releasing)
@@ -362,6 +477,19 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
     func pause() {
         renderState.playing.store(false, ordering: .releasing)
         stopFeederTimer()
+        // Keep a DoP IOProc running so the render callback emits valid alternating
+        // DoP idle frames while paused; `stopDeviceIfIdle()` stops it once the
+        // idle-release grace window expires (or on stop / teardown / sleep).
+        guard !isDSDCarrier else { return }
+        stopDeviceIOProcIfStarted()
+    }
+
+    func stopDeviceIfIdle() {
+        guard !renderState.playing.load(ordering: .acquiring) else { return }
+        stopDeviceIOProcIfStarted()
+    }
+
+    private func stopDeviceIOProcIfStarted() {
         let shouldStop = stateLock.withLock { () -> Bool in
             guard isStarted else { return false }
             isStarted = false
@@ -378,16 +506,117 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
 
     func stopAndFlush() {
         pause()
+        stopDeviceIOProcIfStarted()
         feederQueue.sync { [weak self] in
             guard let self else { return }
+            self.preStartReplayEntries.removeAll(keepingCapacity: false)
             self.stagedBuffers.removeAll(keepingCapacity: false)
             let completions = self.pendingCompletions
             self.pendingCompletions.removeAll(keepingCapacity: false)
             self.renderState.ringBuffer.reset()
             self.renderState.renderedFrames.store(0, ordering: .releasing)
+            self.renderState.setTransportFadeGain(1.0, snapRenderedGain: true)
             for item in completions {
                 item.handler(.dataPlayedBack)
             }
+        }
+    }
+
+    struct FallbackBuffer {
+        let buffer: AVAudioPCMBuffer
+        let callbackType: AVAudioPlayerNodeCompletionCallbackType
+        let completion: (@Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void)?
+    }
+
+    /// Transfers unplayed PCM buffers and completion handlers out of this backend
+    /// without invoking them prematurely, so a synchronous start-failure fallback
+    /// can replay the exact queued audio on `AVAudioEngine`.
+    func drainUnplayedBuffersForFallback() -> [FallbackBuffer] {
+        feederQueue.sync { () -> [FallbackBuffer] in
+            let played = renderState.renderedFrames.load(ordering: .acquiring)
+            if played == 0, !preStartReplayEntries.isEmpty {
+                let entries = preStartReplayEntries.map {
+                    FallbackBuffer(buffer: $0.buffer, callbackType: $0.callbackType, completion: $0.completion)
+                }
+                preStartReplayEntries.removeAll(keepingCapacity: false)
+                stagedBuffers.removeAll(keepingCapacity: false)
+                pendingCompletions.removeAll(keepingCapacity: false)
+                renderState.ringBuffer.reset()
+                return entries
+            }
+
+            var result: [FallbackBuffer] = []
+            let ringFrames = renderState.ringBuffer.availableToRead
+            if ringFrames > 0,
+               let pcmFormat = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: channelCount),
+               let ringBuffer = AVAudioPCMBuffer(pcmFormat: pcmFormat, frameCapacity: AVAudioFrameCount(ringFrames)),
+               let channelData = ringBuffer.floatChannelData {
+                let chCount = Int(channelCount)
+                let ptrs = (0..<chCount).map { channelData[$0] }
+                let read = ptrs.withUnsafeBufferPointer { buf in
+                    renderState.ringBuffer.readRawFloat(into: buf.baseAddress!, channelCount: chCount, maxFrames: ringFrames)
+                }
+                if read > 0 {
+                    ringBuffer.frameLength = AVAudioFrameCount(read)
+                    result.append(FallbackBuffer(buffer: ringBuffer, callbackType: .dataPlayedBack, completion: nil))
+                }
+            }
+
+            var remainingCompletions = pendingCompletions
+            for entry in stagedBuffers {
+                let total = Int(entry.buffer.frameLength)
+                let unread = total - entry.consumedFrames
+                guard unread > 0 else { continue }
+                let outBuffer: AVAudioPCMBuffer
+                if entry.consumedFrames == 0 {
+                    outBuffer = entry.buffer
+                } else if let sliced = AVAudioPCMBuffer(pcmFormat: entry.buffer.format, frameCapacity: AVAudioFrameCount(unread)),
+                          let srcData = entry.buffer.floatChannelData,
+                          let dstData = sliced.floatChannelData {
+                    let channels = Int(entry.buffer.format.channelCount)
+                    for ch in 0..<channels {
+                        dstData[ch].update(from: srcData[ch].advanced(by: entry.consumedFrames), count: unread)
+                    }
+                    sliced.frameLength = AVAudioFrameCount(unread)
+                    outBuffer = sliced
+                } else {
+                    continue
+                }
+                var matched: [PendingCompletion] = []
+                while let first = remainingCompletions.first, first.endFrame <= entry.endFrame {
+                    matched.append(first)
+                    remainingCompletions.removeFirst()
+                }
+                let capturedMatched = matched
+                let callbackType = capturedMatched.last?.callbackType ?? .dataPlayedBack
+                let completion: (@Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void)? = capturedMatched.isEmpty
+                    ? nil
+                    : { @Sendable type in
+                        for item in capturedMatched { item.handler(type) }
+                    }
+                result.append(FallbackBuffer(buffer: outBuffer, callbackType: callbackType, completion: completion))
+            }
+
+            if !remainingCompletions.isEmpty, let lastIndex = result.indices.last {
+                let trailing = remainingCompletions.map(\.handler)
+                let existing = result[lastIndex].completion
+                let callbackType = remainingCompletions.last?.callbackType ?? result[lastIndex].callbackType
+                let merged: @Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void = { @Sendable type in
+                    existing?(type)
+                    for handler in trailing { handler(type) }
+                }
+                result[lastIndex] = FallbackBuffer(
+                    buffer: result[lastIndex].buffer,
+                    callbackType: callbackType,
+                    completion: merged
+                )
+            }
+
+            preStartReplayEntries.removeAll(keepingCapacity: false)
+            stagedBuffers.removeAll(keepingCapacity: false)
+            pendingCompletions.removeAll(keepingCapacity: false)
+            renderState.ringBuffer.reset()
+            return result
         }
     }
 
@@ -410,6 +639,8 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
             if wasStarted { _ = AudioDeviceStop(deviceID, procID) }
             _ = AudioDeviceDestroyIOProcID(deviceID, procID)
             ioProcID = nil
+        } else {
+            stateLock.withLock { isStarted = false }
         }
         if let clientData = retainedClientData {
             Unmanaged<RenderState>.fromOpaque(clientData).release()
@@ -417,6 +648,7 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
         }
         feederQueue.async { [weak self] in
             guard let self else { return }
+            self.preStartReplayEntries.removeAll(keepingCapacity: false)
             self.stagedBuffers.removeAll(keepingCapacity: false)
             let completions = self.pendingCompletions
             self.pendingCompletions.removeAll(keepingCapacity: false)
@@ -525,6 +757,9 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
 
     private func drainCompletionsOnQueue() {
         let played = renderState.renderedFrames.load(ordering: .acquiring)
+        if played > 0, !preStartReplayEntries.isEmpty {
+            preStartReplayEntries.removeAll(keepingCapacity: false)
+        }
         while let first = pendingCompletions.first, first.endFrame <= played {
             pendingCompletions.removeFirst()
             first.handler(.dataPlayedBack)
@@ -575,6 +810,68 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
                 propertyListeners.append((objectID, addr, block))
             }
         }
+
+        // Observe unexpected IOProc stops (driver crash, USB reset, daemon restart).
+        let isRunningAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceIsRunning,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var mutableRunningAddr = isRunningAddr
+        let runningBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            guard let self else { return }
+            let tornDown = self.stateLock.withLock { self.isTornDown }
+            guard !tornDown, self.isPlaying, !Self.deviceIsRunning(self.deviceID) else { return }
+            self.renderState.playing.store(false, ordering: .releasing)
+            self.stateLock.withLock { self.isStarted = false }
+            self.stopFeederTimer()
+            self.onNeedsRecovery("deviceStoppedUnexpectedly")
+        }
+        if AudioObjectAddPropertyListenerBlock(deviceID, &mutableRunningAddr, DispatchQueue.main, runningBlock) == noErr {
+            propertyListeners.append((deviceID, isRunningAddr, runningBlock))
+        }
+
+        // Observe HAL processor overloads while actively playing.
+        let overloadAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDeviceProcessorOverload,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var mutableOverloadAddr = overloadAddr
+        let overloadBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            guard let self else { return }
+            let tornDown = self.stateLock.withLock { self.isTornDown }
+            guard !tornDown, self.isPlaying else { return }
+            self.onNeedsRecovery("processorOverload")
+        }
+        if AudioObjectAddPropertyListenerBlock(deviceID, &mutableOverloadAddr, DispatchQueue.main, overloadBlock) == noErr {
+            propertyListeners.append((deviceID, overloadAddr, overloadBlock))
+        }
+
+        // Observe system sleep / wake so DMA & non-mixable formats are restored cleanly before sleep
+        // and rebuilt after wake instead of silently hanging.
+        let center = NSWorkspace.shared.notificationCenter
+        let sleepToken = center.addObserver(
+            forName: NSWorkspace.willSleepNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            let tornDown = self.stateLock.withLock { self.isTornDown }
+            guard !tornDown else { return }
+            self.onNeedsRecovery("systemWillSleep")
+        }
+        let wakeToken = center.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            let tornDown = self.stateLock.withLock { self.isTornDown }
+            guard !tornDown else { return }
+            self.onNeedsRecovery("systemDidWake")
+        }
+        workspaceObservers.append(contentsOf: [sleepToken, wakeToken])
     }
 
     private func removePropertyListeners() {
@@ -584,6 +881,23 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
             var addr = item.address
             _ = AudioObjectRemovePropertyListenerBlock(item.objectID, &addr, DispatchQueue.main, item.block)
         }
+        let observers = workspaceObservers
+        workspaceObservers.removeAll()
+        let center = NSWorkspace.shared.notificationCenter
+        for observer in observers {
+            center.removeObserver(observer)
+        }
+    }
+
+    private static func deviceIsRunning(_ deviceID: AudioDeviceID) -> Bool {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceIsRunning,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var running: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        return AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &running) == noErr && running != 0
     }
 }
 #endif

@@ -180,12 +180,14 @@ public enum CoreAudioDirectOutputPolicy {
         usesAirPlaySampleBuffer: Bool,
         isSystemManagedWireless: Bool,
         targetSampleRate: Double,
-        isDSDCarrier: Bool
+        isDSDCarrier: Bool,
+        hasDirectDSPProcessing: Bool = false
     ) -> Bool {
         guard directHALEnabled,
               outputModeIsHighFidelity,
               !usesAirPlaySampleBuffer,
               !isSystemManagedWireless,
+              (!hasDirectDSPProcessing || isDSDCarrier),
               isValidSampleRate(targetSampleRate, isDSDCarrier: isDSDCarrier) else {
             return false
         }
@@ -252,9 +254,11 @@ public struct CoreAudioHardwareSampleFormat: Equatable, Sendable {
 /// Real-time-safe (zero-allocation, zero-lock) sample packer converting
 /// non-interleaved `Float32` frames into any Core Audio HAL virtual format.
 ///
-/// - DoP DSD carriers recover and pack exact 24-bit words with zero gain and zero dither.
-/// - Unity PCM (`gain == 1.0`) converts bit-exactly with zero dither.
-/// - Scaled 16-bit non-DoP PCM (`gain != 1.0`) applies 1-LSB TPDF dither in 64-bit Double.
+/// - DoP DSD carriers recover and pack exact 24-bit words with zero gain and zero dither,
+///   maintaining continuous `0x05`/`0xFA` marker phase across idle/underrun boundaries and
+///   filling any extra hardware channels (`ch >= sourceChannelCount`) with phase-matched DoP idle words.
+/// - Unity PCM (`gain == 1.0`, no ramp) converts bit-exactly with zero dither.
+/// - Scaled integer non-DoP PCM (`gain != 1.0` or active ramp) applies 1-LSB TPDF dither in 64-bit Double.
 public enum CoreAudioSamplePacker {
     public static func pack(
         sourceChannels: UnsafePointer<UnsafePointer<Float>>,
@@ -266,21 +270,50 @@ public enum CoreAudioSamplePacker {
         destinationFrameOffset: Int = 0,
         format: CoreAudioHardwareSampleFormat,
         gain: Double,
+        endGain: Double? = nil,
         isDSDCarrier: Bool,
-        ditherState: inout UInt64
+        ditherState: inout UInt64,
+        dopMarkerOdd: UnsafeMutablePointer<Bool>? = nil
     ) {
         guard frameCount > 0, format.channelCount > 0, sourceChannelCount > 0, destinationBufferCount > 0 else { return }
-        let effectiveGain: Double = isDSDCarrier ? 1.0 : (gain.isFinite ? max(0, gain) : 1.0)
-        let isUnity = abs(effectiveGain - 1.0) < 1e-9
-        let shouldDither16 = !isDSDCarrier && !isUnity && format.encoding == .signedInt16
+        let startGain: Double = isDSDCarrier ? 1.0 : (gain.isFinite ? max(0, gain) : 1.0)
+        let resolvedEndGain: Double = isDSDCarrier ? 1.0 : ((endGain?.isFinite == true ? max(0, endGain!) : startGain))
+        let isRamping = !isDSDCarrier && abs(resolvedEndGain - startGain) > 1e-9
+        let constantUnity = !isRamping && abs(startGain - 1.0) < 1e-9
         let channels = format.channelCount
         let bytesPerSample = format.bytesPerSample
+        let denom = Double(max(1, frameCount))
 
         for frame in 0..<frameCount {
             let srcIndex = frameOffset + frame
             let dstFrame = destinationFrameOffset + frame
+            let frameGain = isRamping
+                ? (startGain + (resolvedEndGain - startGain) * (Double(frame) / denom))
+                : startGain
+            let isUnity = constantUnity || (!isRamping && abs(frameGain - 1.0) < 1e-9)
+            let shouldDither = !isDSDCarrier && !isUnity
+
+            let frameDoPOdd: Bool?
+            if isDSDCarrier {
+                if let phasePtr = dopMarkerOdd {
+                    let currentOdd = phasePtr.pointee
+                    phasePtr.pointee = !currentOdd
+                    frameDoPOdd = currentOdd
+                } else {
+                    frameDoPOdd = nil
+                }
+            } else {
+                frameDoPOdd = nil
+            }
+
+            let inferredFallbackOdd: Bool = {
+                guard isDSDCarrier, frameDoPOdd == nil, channels > sourceChannelCount else { return false }
+                let refWord = Int32((Double(sourceChannels[0][srcIndex]) * 8_388_608.0).rounded())
+                let marker = UInt8(truncatingIfNeeded: refWord >> 16)
+                return marker == 0xFA
+            }()
+
             for ch in 0..<channels {
-                let sample: Float = ch < sourceChannelCount ? sourceChannels[ch][srcIndex] : 0
                 let dstPtr: UnsafeMutableRawPointer
                 if format.isInterleaved {
                     dstPtr = destinationBuffers[0].advanced(by: dstFrame * format.bytesPerFrame + ch * bytesPerSample)
@@ -288,15 +321,34 @@ public enum CoreAudioSamplePacker {
                     guard ch < destinationBufferCount else { continue }
                     dstPtr = destinationBuffers[ch].advanced(by: dstFrame * bytesPerSample)
                 }
+
+                if isDSDCarrier {
+                    let word: Int32
+                    if ch < sourceChannelCount {
+                        let sample = sourceChannels[ch][srcIndex]
+                        let finite = sample.isFinite ? sample : 0
+                        let rawWord = Int32((Double(finite) * 8_388_608.0).rounded())
+                        if let odd = frameDoPOdd {
+                            word = stampDoPMarker(word: rawWord, oddPhase: odd)
+                        } else {
+                            word = rawWord
+                        }
+                    } else {
+                        word = dopIdleWord(oddPhase: frameDoPOdd ?? inferredFallbackOdd)
+                    }
+                    write24BitWord(word, to: dstPtr, encoding: format.encoding, isBigEndian: format.isBigEndian)
+                    continue
+                }
+
+                let sample: Float = ch < sourceChannelCount ? sourceChannels[ch][srcIndex] : 0
                 writeSample(
                     sample,
                     to: dstPtr,
                     encoding: format.encoding,
                     isBigEndian: format.isBigEndian,
-                    gain: effectiveGain,
+                    gain: frameGain,
                     isUnity: isUnity,
-                    isDSDCarrier: isDSDCarrier,
-                    shouldDither16: shouldDither16,
+                    shouldDither: shouldDither,
                     ditherState: &ditherState
                 )
             }
@@ -311,14 +363,13 @@ public enum CoreAudioSamplePacker {
         isBigEndian: Bool,
         gain: Double,
         isUnity: Bool,
-        isDSDCarrier: Bool,
-        shouldDither16: Bool,
+        shouldDither: Bool,
         ditherState: inout UInt64
     ) {
         let finite = sample.isFinite ? sample : 0
         switch encoding {
         case .float32:
-            let out: Float = (isDSDCarrier || isUnity) ? finite : Float(Double(finite) * gain)
+            let out: Float = isUnity ? finite : Float(Double(finite) * gain)
             let bits = isBigEndian ? out.bitPattern.bigEndian : out.bitPattern.littleEndian
             dst.storeBytes(of: bits, as: UInt32.self)
 
@@ -326,7 +377,7 @@ public enum CoreAudioSamplePacker {
             let scaled = isUnity ? Double(finite) : Double(finite) * gain
             let clamped = min(max(scaled, -1.0), 1.0)
             let raw: Double
-            if shouldDither16 {
+            if shouldDither {
                 let dither = nextUniform(&ditherState) - nextUniform(&ditherState)
                 raw = (clamped * 32_768.0 + dither).rounded(.toNearestOrEven)
             } else {
@@ -337,7 +388,7 @@ public enum CoreAudioSamplePacker {
             dst.storeBytes(of: bits, as: Int16.self)
 
         case .signedInt24Packed:
-            let word = quantize24(finite, gain: gain, isUnity: isUnity, isDSDCarrier: isDSDCarrier)
+            let word = quantize24(finite, gain: gain, isUnity: isUnity, shouldDither: shouldDither, ditherState: &ditherState)
             let b0 = UInt8(truncatingIfNeeded: word)
             let b1 = UInt8(truncatingIfNeeded: word >> 8)
             let b2 = UInt8(truncatingIfNeeded: word >> 16)
@@ -349,31 +400,41 @@ public enum CoreAudioSamplePacker {
             }
 
         case .signedInt24In32Low:
-            let word = quantize24(finite, gain: gain, isUnity: isUnity, isDSDCarrier: isDSDCarrier)
+            let word = quantize24(finite, gain: gain, isUnity: isUnity, shouldDither: shouldDither, ditherState: &ditherState)
             let bits = isBigEndian ? word.bigEndian : word.littleEndian
             dst.storeBytes(of: bits, as: Int32.self)
 
         case .signedInt24In32High:
-            let word = quantize24(finite, gain: gain, isUnity: isUnity, isDSDCarrier: isDSDCarrier)
+            let word = quantize24(finite, gain: gain, isUnity: isUnity, shouldDither: shouldDither, ditherState: &ditherState)
             let shifted = UInt32(bitPattern: word) << 8
             let bits = isBigEndian ? shifted.bigEndian : shifted.littleEndian
             dst.storeBytes(of: bits, as: UInt32.self)
 
         case .signedInt32:
-            if isDSDCarrier {
-                let word = quantize24(finite, gain: 1.0, isUnity: true, isDSDCarrier: true)
-                let shifted = UInt32(bitPattern: word) << 8
-                let bits = isBigEndian ? shifted.bigEndian : shifted.littleEndian
-                dst.storeBytes(of: bits, as: UInt32.self)
+            let scaled = isUnity ? Double(finite) : Double(finite) * gain
+            let clamped = min(max(scaled, -1.0), 1.0)
+            let raw: Double
+            if shouldDither {
+                let dither = nextUniform(&ditherState) - nextUniform(&ditherState)
+                raw = (clamped * 2_147_483_648.0 + dither).rounded(.toNearestOrEven)
             } else {
-                let scaled = isUnity ? Double(finite) : Double(finite) * gain
-                let clamped = min(max(scaled, -1.0), 1.0)
-                let raw = (clamped * 2_147_483_648.0).rounded(.toNearestOrEven)
-                let value = Int32(min(max(raw, -2_147_483_648.0), 2_147_483_647.0))
-                let bits = isBigEndian ? value.bigEndian : value.littleEndian
-                dst.storeBytes(of: bits, as: Int32.self)
+                raw = (clamped * 2_147_483_648.0).rounded(.toNearestOrEven)
             }
+            let value = Int32(min(max(raw, -2_147_483_648.0), 2_147_483_647.0))
+            let bits = isBigEndian ? value.bigEndian : value.littleEndian
+            dst.storeBytes(of: bits, as: Int32.self)
         }
+    }
+
+    /// Stamps the required DoP 1.1 marker (`0x05` even / `0xFA` odd) onto bits 23..16
+    /// while preserving all 16 DSD payload bits (`0x0000_FFFF`) intact, guaranteeing
+    /// unbroken marker alternation when real DoP data resumes after any idle/underrun length.
+    @inline(__always)
+    public static func stampDoPMarker(word: Int32, oddPhase: Bool) -> Int32 {
+        let payload = UInt32(bitPattern: word) & 0x0000_FFFF
+        let marker: UInt32 = oddPhase ? 0x00FA_0000 : 0x0005_0000
+        let combined = marker | payload
+        return Int32(bitPattern: (combined & 0x0080_0000) != 0 ? (combined | 0xFF00_0000) : combined)
     }
 
     /// Returns the 24-bit signed DoP 1.1 idle word (`0x056969` for even phase,
@@ -461,13 +522,22 @@ public enum CoreAudioSamplePacker {
     }
 
     @inline(__always)
-    private static func quantize24(_ sample: Float, gain: Double, isUnity: Bool, isDSDCarrier: Bool) -> Int32 {
-        if isDSDCarrier {
-            return Int32((Double(sample) * 8_388_608.0).rounded())
-        }
+    private static func quantize24(
+        _ sample: Float,
+        gain: Double,
+        isUnity: Bool,
+        shouldDither: Bool,
+        ditherState: inout UInt64
+    ) -> Int32 {
         let scaled = isUnity ? Double(sample) : Double(sample) * gain
         let clamped = min(max(scaled, -1.0), 1.0)
-        let raw = (clamped * 8_388_608.0).rounded(.toNearestOrEven)
+        let raw: Double
+        if shouldDither {
+            let dither = nextUniform(&ditherState) - nextUniform(&ditherState)
+            raw = (clamped * 8_388_608.0 + dither).rounded(.toNearestOrEven)
+        } else {
+            raw = (clamped * 8_388_608.0).rounded(.toNearestOrEven)
+        }
         return Int32(min(max(raw, -8_388_608.0), 8_388_607.0))
     }
 
@@ -497,6 +567,7 @@ public final class CoreAudioPCMRingBuffer: @unchecked Sendable {
     private let readCursor = Atomic<Int64>(0)
     private let writeCursor = Atomic<Int64>(0)
     private let underrunCounter = Atomic<Int64>(0)
+    private let activeSourceChannelCount: Atomic<Int>
 
     public init(channelCount: Int, minimumFrameCapacity: Int) {
         let safeChannels = max(1, channelCount)
@@ -506,6 +577,7 @@ public final class CoreAudioPCMRingBuffer: @unchecked Sendable {
         self.channelCount = safeChannels
         self.capacityFrames = cap
         self.mask = cap - 1
+        self.activeSourceChannelCount = Atomic<Int>(safeChannels)
         self.storage = .allocate(capacity: safeChannels * cap)
         self.storage.initialize(repeating: 0, count: safeChannels * cap)
         self.channelBases = .allocate(capacity: safeChannels)
@@ -541,6 +613,41 @@ public final class CoreAudioPCMRingBuffer: @unchecked Sendable {
         writeCursor.store(0, ordering: .releasing)
     }
 
+    /// Drains up to `maxFrames` unread Float32 frames into non-interleaved channel buffers.
+    /// Used off the audio thread when transferring buffered audio to a fallback backend.
+    public func readRawFloat(
+        into destinationChannels: UnsafePointer<UnsafeMutablePointer<Float>>,
+        channelCount destinationChannelCount: Int,
+        maxFrames: Int
+    ) -> Int {
+        guard maxFrames > 0, destinationChannelCount > 0 else { return 0 }
+        let r = readCursor.load(ordering: .relaxed)
+        let w = writeCursor.load(ordering: .acquiring)
+        let available = max(0, Int(w - r))
+        let toRead = min(maxFrames, available)
+        guard toRead > 0 else { return 0 }
+
+        let startIndex = Int(r) & mask
+        let firstPart = min(toRead, capacityFrames - startIndex)
+        let secondPart = toRead - firstPart
+        let srcChannels = activeSourceChannelCount.load(ordering: .acquiring)
+
+        for ch in 0..<destinationChannelCount {
+            let dst = destinationChannels[ch]
+            if ch < min(srcChannels, channelCount) {
+                let srcBase = storage.advanced(by: ch * capacityFrames)
+                dst.update(from: srcBase.advanced(by: startIndex), count: firstPart)
+                if secondPart > 0 {
+                    dst.advanced(by: firstPart).update(from: srcBase, count: secondPart)
+                }
+            } else {
+                dst.update(repeating: 0, count: toRead)
+            }
+        }
+        readCursor.store(r + Int64(toRead), ordering: .releasing)
+        return toRead
+    }
+
     @discardableResult
     public func write(
         sourceChannels: UnsafePointer<UnsafePointer<Float>>,
@@ -559,6 +666,8 @@ public final class CoreAudioPCMRingBuffer: @unchecked Sendable {
         let firstPart = min(toWrite, capacityFrames - startIndex)
         let secondPart = toWrite - firstPart
 
+        let clampedSourceChannels = min(max(1, sourceChannelCount), channelCount)
+        activeSourceChannelCount.store(clampedSourceChannels, ordering: .releasing)
         for ch in 0..<channelCount {
             let dstBase = storage.advanced(by: ch * capacityFrames)
             if ch < sourceChannelCount {
@@ -589,6 +698,7 @@ public final class CoreAudioPCMRingBuffer: @unchecked Sendable {
         destinationBufferCount: Int,
         format: CoreAudioHardwareSampleFormat,
         gain: Double,
+        endGain: Double? = nil,
         isDSDCarrier: Bool,
         ditherState: inout UInt64,
         dopMarkerOdd: inout Bool
@@ -598,47 +708,50 @@ public final class CoreAudioPCMRingBuffer: @unchecked Sendable {
         let w = writeCursor.load(ordering: .acquiring)
         let available = max(0, Int(w - r))
         let toRead = min(frameCount, available)
+        let srcChannels = activeSourceChannelCount.load(ordering: .acquiring)
 
         if toRead > 0 {
             let startIndex = Int(r) & mask
             let firstPart = min(toRead, capacityFrames - startIndex)
             let secondPart = toRead - firstPart
+            let finalGain = endGain ?? gain
+            let splitGain = secondPart > 0
+                ? (gain + (finalGain - gain) * (Double(firstPart) / Double(toRead)))
+                : finalGain
 
-            CoreAudioSamplePacker.pack(
-                sourceChannels: UnsafePointer(channelBases),
-                sourceChannelCount: channelCount,
-                frameOffset: startIndex,
-                frameCount: firstPart,
-                destinationBuffers: destinationBuffers,
-                destinationBufferCount: destinationBufferCount,
-                destinationFrameOffset: 0,
-                format: format,
-                gain: gain,
-                isDSDCarrier: isDSDCarrier,
-                ditherState: &ditherState
-            )
-            if secondPart > 0 {
+            withUnsafeMutablePointer(to: &dopMarkerOdd) { phasePtr in
                 CoreAudioSamplePacker.pack(
                     sourceChannels: UnsafePointer(channelBases),
-                    sourceChannelCount: channelCount,
-                    frameOffset: 0,
-                    frameCount: secondPart,
+                    sourceChannelCount: srcChannels,
+                    frameOffset: startIndex,
+                    frameCount: firstPart,
                     destinationBuffers: destinationBuffers,
                     destinationBufferCount: destinationBufferCount,
-                    destinationFrameOffset: firstPart,
+                    destinationFrameOffset: 0,
                     format: format,
                     gain: gain,
+                    endGain: splitGain,
                     isDSDCarrier: isDSDCarrier,
-                    ditherState: &ditherState
+                    ditherState: &ditherState,
+                    dopMarkerOdd: isDSDCarrier ? phasePtr : nil
                 )
-            }
-            if isDSDCarrier {
-                let lastIndex = (startIndex + toRead - 1) & mask
-                let lastSample = channelBases[0][lastIndex]
-                dopMarkerOdd = CoreAudioSamplePacker.nextDoPMarkerPhase(
-                    afterSample: lastSample,
-                    fallbackOdd: ((toRead & 1) == 1) ? !dopMarkerOdd : dopMarkerOdd
-                )
+                if secondPart > 0 {
+                    CoreAudioSamplePacker.pack(
+                        sourceChannels: UnsafePointer(channelBases),
+                        sourceChannelCount: srcChannels,
+                        frameOffset: 0,
+                        frameCount: secondPart,
+                        destinationBuffers: destinationBuffers,
+                        destinationBufferCount: destinationBufferCount,
+                        destinationFrameOffset: firstPart,
+                        format: format,
+                        gain: splitGain,
+                        endGain: finalGain,
+                        isDSDCarrier: isDSDCarrier,
+                        ditherState: &ditherState,
+                        dopMarkerOdd: isDSDCarrier ? phasePtr : nil
+                    )
+                }
             }
             readCursor.store(r + Int64(toRead), ordering: .releasing)
         }

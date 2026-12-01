@@ -138,14 +138,14 @@ extension AudioPlayerService {
         return audioEngine.directPCMFormat(sampleRate: resolvedRate)
     }
 
-    #if os(macOS)
-    func handleCoreAudioDirectFallback() {
+    func handleCoreAudioDirectFallback(targetTime: TimeInterval? = nil) {
+        #if os(macOS)
         guard currentSong != nil, !isAppleMusicMode, !isCastingMode, !isLiveRadio else { return }
-        let resumeAt = max(0, currentTime)
+        let resumeAt = max(0, targetTime ?? currentTime)
         plog("🔧 Continuing playback on standard AVAudioEngine output at \(String(format: "%.2fs", resumeAt)) after Direct HAL failure")
         seek(to: resumeAt, startPlaying: true, isRecovery: true)
+        #endif
     }
-    #endif
 
     // MARK: - AirPlay 2 Sample-Buffer Backend
 
