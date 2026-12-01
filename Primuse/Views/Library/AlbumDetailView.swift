@@ -47,6 +47,8 @@ struct AlbumDetailView: View {
     #if os(macOS)
     /// 曲目右键菜单里的刮削数据、编辑标签、编辑歌词、重新读取文件标签，交给 `macSongActionHost`。
     @State private var macSongAction: SongRowActionRequest?
+    @State private var showViewOptions = false
+    private var tableLayout: MacSongTableLayout { .sharedLibrary }
     #endif
 
     init(album: Album, onMacInlineBack: (() -> Void)? = nil) {
@@ -1199,6 +1201,13 @@ struct AlbumDetailView: View {
                     toggleOfflineBatch()
                 }
             }
+            MacControlIconButton(systemImage: "slider.horizontal.3", help: "songs_view_options") {
+                showViewOptions.toggle()
+            }
+            .accessibilityIdentifier("albumDetail.viewOptions")
+            .popover(isPresented: $showViewOptions, arrowEdge: .bottom) {
+                MacSongTableViewOptionsPopover(layout: tableLayout)
+            }
         }
         // 表格正上方的工具条, 和歌单、智能歌单页同一档(`MacControlTier.toolbar`)。
         .macControlTier(.toolbar)
@@ -1213,26 +1222,22 @@ struct AlbumDetailView: View {
             discs.flatMap(\.songs).compactMap { AlbumTrackOrder.trackNumber(for: $0) }.max() ?? 1
         )
         let ordinalWidth = MacOrdinalColumn.width(
-            for: largestTrackNumber, minimum: 28, fontSize: 11, locale: locale, showsNumbers: showsRowNumbers
+            for: largestTrackNumber, minimum: 32, fontSize: 11, locale: locale, showsNumbers: showsRowNumbers
         )
-        return VStack(spacing: 0) {
-            HStack(spacing: PMSpace.s10) {
-                Text(showsRowNumbers ? "#" : "").frame(width: ordinalWidth, alignment: .center)
-                if showsTrackArtwork { Color.clear.frame(width: 36) }
-                Text("sort_title").frame(maxWidth: .infinity, alignment: .leading)
-                Text("sort_artist").frame(width: 180, alignment: .leading)
-                Text("sort_format").frame(width: 70, alignment: .leading)
-                Text("track_duration_short").frame(width: 58, alignment: .trailing)
-            }
-            .font(.system(size: 10.5, weight: .semibold))
-            .textCase(.uppercase)
-            .foregroundStyle(PMColor.textFaint)
-            .padding(.horizontal, PMSpace.s8)
-            .padding(.vertical, 6)
-
-            Rectangle().fill(PMColor.divider).frame(height: 0.5)
-
-            LazyVStack(spacing: 1) {
+        let columns = tableLayout.activeColumns
+        let columnWidths = Dictionary(uniqueKeysWithValues: columns.map { ($0, tableLayout.width($0)) })
+        let rowHeight = tableLayout.rowDensity.rowHeight
+        let playCounts = columns.contains(.plays) ? PlayHistoryStore.shared.playCountsBySongID : [:]
+        let sourcesByID = columns.contains(.source)
+            ? Dictionary(uniqueKeysWithValues: sourcesStore.sources.map { ($0.id, $0) })
+            : [:]
+        return MacSongTableHorizontalContainer(
+            layout: tableLayout,
+            ordinalWidth: ordinalWidth,
+            showsArtwork: showsTrackArtwork,
+            isSelectionActive: selection.isActive
+        ) { rowWidth in
+            VStack(alignment: .leading, spacing: 1) {
                 ForEach(discs) { disc in
                     if showsDiscHeaders {
                         macDiscHeader(disc, isFirst: disc.id == discs.first?.id)
@@ -1240,14 +1245,26 @@ struct AlbumDetailView: View {
 
                     ForEach(Array(disc.songs.enumerated()), id: \.element.id) { index, song in
                         let nextSongID = index < disc.songs.count - 1 ? disc.songs[index + 1].id : nil
+                        let row = macTrackRow(
+                            song,
+                            index: index,
+                            nextSongID: nextSongID,
+                            ordinalWidth: ordinalWidth,
+                            rowWidth: rowWidth,
+                            rowHeight: rowHeight,
+                            columns: columns,
+                            columnWidths: columnWidths,
+                            playCount: playCounts[song.id, default: 0],
+                            source: sourcesByID[song.sourceID]
+                        )
                         if isCatalogOnly(song) {
-                            macTrackRow(song, index: index, nextSongID: nextSongID, ordinalWidth: ordinalWidth)
+                            row
                                 .songLocationRow(song.id)
                                 .contextMenu {
                                     macCatalogTrackMenu(for: song)
                                 }
                         } else {
-                            macTrackRow(song, index: index, nextSongID: nextSongID, ordinalWidth: ordinalWidth)
+                            row
                                 .songLocationRow(song.id)
                                 .songSelectable(
                                     songID: song.id,
@@ -1409,7 +1426,7 @@ struct AlbumDetailView: View {
                 .textCase(.uppercase)
                 .foregroundStyle(PMColor.textMuted)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, PMSpace.s8)
+                .padding(.horizontal, MacSongTableLayout.horizontalPadding)
                 .padding(.top, PMSpace.m)
                 .padding(.bottom, PMSpace.s8)
                 .accessibilityAddTraits(.isHeader)
@@ -1417,86 +1434,45 @@ struct AlbumDetailView: View {
     }
 
     /// 资料库里没有、按 Apple Music 目录补上的那几首压淡一档,格式那一列换成 Apple Music 标记。
-    private func macTrackRow(_ song: Song, index: Int, nextSongID: String?, ordinalWidth: CGFloat) -> some View {
+    private func macTrackRow(
+        _ song: Song,
+        index: Int,
+        nextSongID: String?,
+        ordinalWidth: CGFloat,
+        rowWidth: CGFloat,
+        rowHeight: CGFloat,
+        columns: [MacSongsColumn],
+        columnWidths: [MacSongsColumn: CGFloat],
+        playCount: Int,
+        source: MusicSource?
+    ) -> some View {
         let isCurrent = player.currentSong?.id == song.id
         let catalogOnly = isCatalogOnly(song)
         let trackNumber = AlbumTrackOrder.displayNumber(for: song, indexInDisc: index)
-        return Button { playSong(song) } label: {
-            HStack(spacing: PMSpace.s10) {
-                ZStack {
-                    if isCurrent {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(PMColor.brand)
-                            .pmFadeTransition()
-                    } else if showsRowNumbers {
-                        Text(verbatim: trackNumber.formatted(.number.locale(locale)))
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(PMColor.textFaint)
-                            .lineLimit(1)
-                            .pmFadeTransition()
-                    }
-                }
-                .frame(width: ordinalWidth, alignment: .center)
-
-                if showsTrackArtwork {
-                    CachedArtworkView(
-                        coverRef: song.coverArtFileName, songID: song.id,
-                        size: 32, cornerRadius: PMRadius.xs,
-                        sourceID: song.sourceID, filePath: song.filePath,
-                        fileFormat: song.fileFormat
-                    )
-                    .opacity(catalogOnly ? 0.7 : 1)
-                }
-
-                HStack(spacing: 6) {
-                    Text(song.title)
-                        .font(.system(size: 12.5, weight: isCurrent ? .semibold : .regular))
-                        .foregroundStyle(isCurrent ? PMColor.brand : (catalogOnly ? PMColor.textMuted : PMColor.text))
-                        .lineLimit(1)
-                    SongContentRatingBadge(song: song)
-                    // 随机时和下一首连着放(#335)。
-                    AlbumShuffleLinkGlyph(songID: song.id, nextSongID: nextSongID)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Text(library.artistDisplayName(for: song) ?? "—")
-                    .font(.system(size: 12))
-                    .foregroundStyle(PMColor.textMuted)
-                    .lineLimit(1)
-                    .frame(width: 180, alignment: .leading)
-
-                Group {
-                    if catalogOnly {
-                        Label {
-                            Text(verbatim: "Apple Music")
-                        } icon: {
-                            Image(systemName: "applelogo")
-                        }
-                        .labelStyle(.iconOnly)
-                        .font(.system(size: 11))
-                        .foregroundStyle(PMColor.textFaint)
-                        .help(Text(verbatim: "Apple Music"))
-                    } else {
-                        PMFormatPill.forFormat(song.codecFormat.displayName)
-                    }
-                }
-                .frame(width: 70, alignment: .leading)
-
-                Text(song.duration.formattedDuration)
-                    .font(.system(size: 11, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(PMColor.textFaint)
-                    .frame(width: 58, alignment: .trailing)
-            }
-            .padding(.horizontal, PMSpace.s8)
-            .padding(.vertical, 6)
-            .pmRowBackground(selected: isCurrent)
-            .contentShape(Rectangle())
-            // 行底色自带 0.12 的高亮动画, 序号与字色不跟上就会分两段到达。
-            .pmAnimation(.hover, value: isCurrent)
+        return MacSongTableRowButton(
+            number: trackNumber,
+            isCurrent: isCurrent,
+            ordinalWidth: ordinalWidth,
+            rowWidth: rowWidth,
+            rowHeight: rowHeight,
+            cells: MacSongTableRowCells(
+                song: song,
+                isEmphasized: isCurrent,
+                isCatalogOnly: catalogOnly,
+                showsArtwork: showsTrackArtwork,
+                liked: !catalogOnly && library.isLiked(songID: song.id),
+                plays: playCount,
+                artistName: columns.contains(.artist) ? library.artistDisplayName(for: song) : nil,
+                sourceName: source.map(MacSongTableLayout.sourceDisplayName(for:)),
+                sourceDotColor: source.map(MacSongTableLayout.sourceDotColor(for:)),
+                nextSongID: nextSongID,
+                currentAlbumID: album.id,
+                columns: columns,
+                columnWidths: columnWidths
+            )
+        ) {
+            playSong(song)
         }
-        .buttonStyle(.plain)
     }
     #endif
 
@@ -1744,6 +1720,7 @@ extension MusicLibrary {
     }
 }
 
+#if os(iOS)
 /// 随机时这首和下一首连着放(#335)的链环。单独成一个视图:只有它读那两份记录,
 /// 改了连播只重画这一个小图标,不重画整张曲目表。
 private struct AlbumShuffleLinkGlyph: View {
@@ -1760,3 +1737,4 @@ private struct AlbumShuffleLinkGlyph: View {
         }
     }
 }
+#endif

@@ -2921,24 +2921,16 @@ private struct MacPlaylistSongCells: View, Equatable {
                         .foregroundStyle(isEmphasized ? PMColor.brand : PMColor.text)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    if liked {
+                    if liked && !columns.contains(.liked) {
                         Image(systemName: "heart.fill")
                             .font(.system(size: 10))
                             .foregroundStyle(PMColor.brand)
                     }
                 }
             case .artist:
-                Text(artistName ?? "—")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(PMColor.textMuted)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                MacSongTableArtistCell(song: song, displayName: artistName)
             case .album:
-                Text(song.albumTitle ?? "—")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(PMColor.textMuted)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                MacSongTableAlbumCell(song: song)
             case .format:
                 HStack(spacing: 6) {
                     PMFormatPill.forFormat(song.codecFormat.displayName)
@@ -2948,6 +2940,8 @@ private struct MacPlaylistSongCells: View, Equatable {
                             .foregroundStyle(PMColor.textFaint)
                     }
                 }
+            case .liked:
+                MacSongTableLikeButton(songID: song.id, isLiked: liked)
             case .duration:
                 Text(song.duration.formattedDuration)
                     .font(.system(size: 11.5, design: .monospaced))

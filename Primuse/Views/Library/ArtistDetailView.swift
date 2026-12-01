@@ -117,12 +117,14 @@ struct ArtistDetailView: View {
 
     @State private var selection = SongSelectionModel()
     @State private var songLocation = SongListLocation()
+    #if os(iOS)
     @State private var allSongsLocationID: String?
+    /// 「全部歌曲」从页面根上推进去:链接在染色正文里(深色外观),从那里推的页面会带着深色外观。
+    @State private var showsAllSongs = false
+    #endif
     @State private var showArtworkEditor = false
     /// 「批量编辑标签」:这位歌手的全部歌一起改同一项,不用先进多选。
     @State private var showsBatchTagEditor = false
-    /// 「全部歌曲」从页面根上推进去:链接在染色正文里(深色外观),从那里推的页面会带着深色外观。
-    @State private var showsAllSongs = false
     @State private var expandedAlbumCollections: Set<ArtistAlbumCollection> = []
     @State private var serverMediaShareTarget: ServerMediaShareTarget?
     @State private var listeningSnapshot = ArtistListeningSnapshot()
@@ -131,8 +133,11 @@ struct ArtistDetailView: View {
     @State private var catalogShelves: ArtistCatalogShelves?
     @State private var songsCache = ArtistSongsCache()
     #if os(macOS)
+    @Environment(\.locale) private var locale
     /// 热门歌曲右键菜单里的刮削数据、编辑标签、编辑歌词、重新读取文件标签，交给 `macSongActionHost`。
     @State private var macSongAction: SongRowActionRequest?
+    @State private var showViewOptions = false
+    private var tableLayout: MacSongTableLayout { .sharedLibrary }
     #endif
 
     init(
@@ -286,6 +291,18 @@ struct ArtistDetailView: View {
         )
     }
 
+    private func openAllSongs(locating songID: String? = nil) {
+        #if os(macOS)
+        NotificationCenter.default.post(
+            name: .primuseDetailOpenArtistAllSongs,
+            object: MacArtistAllSongsDestination(artist: artist, initialLocationID: songID)
+        )
+        #else
+        allSongsLocationID = songID
+        showsAllSongs = true
+        #endif
+    }
+
     private var locateCurrentButton: some View {
         LocateCurrentSongButton(
             player: player, library: library, isEditing: selection.isActive,
@@ -294,8 +311,7 @@ struct ArtistDetailView: View {
             if topSongs.contains(where: { $0.id == songID }) {
                 songLocation.locate(songID)
             } else {
-                allSongsLocationID = songID
-                showsAllSongs = true
+                openAllSongs(locating: songID)
             }
         }
     }
@@ -356,9 +372,11 @@ struct ArtistDetailView: View {
         .onReceive(NotificationCenter.default.publisher(for: .primuseListeningStatsDidChange)) { _ in
             refreshListeningSnapshot()
         }
+        #if os(iOS)
         .navigationDestination(isPresented: $showsAllSongs) {
             ArtistAllSongsView(artist: artist, initialLocationID: allSongsLocationID)
         }
+        #endif
         #if os(iOS) || os(macOS)
         .sheet(isPresented: $showsBatchTagEditor) {
             BatchTagEditorView(songs: songs)
@@ -915,18 +933,37 @@ struct ArtistDetailView: View {
     }
 
     private var macTopSongs: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let popular = topSongs
+        let ordinalWidth = MacOrdinalColumn.width(
+            for: max(1, popular.count), minimum: 32, fontSize: 11, locale: locale, showsNumbers: showsRowNumbers
+        )
+        let columns = tableLayout.activeColumns
+        let columnWidths = Dictionary(uniqueKeysWithValues: columns.map { ($0, tableLayout.width($0)) })
+        let rowHeight = tableLayout.rowDensity.rowHeight
+        let sourcesByID = columns.contains(.source)
+            ? Dictionary(uniqueKeysWithValues: sourcesStore.sources.map { ($0.id, $0) })
+            : [:]
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 macSectionTitle(String(localized: "artist_popular"))
                 Text("artist_most_played_period")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(PMColor.textFaint)
                 Spacer()
-                locateCurrentButton
-                    .macControlTier(.toolbar)
+                HStack(spacing: 8) {
+                    locateCurrentButton
+                    MacControlIconButton(systemImage: "slider.horizontal.3", help: "songs_view_options") {
+                        showViewOptions.toggle()
+                    }
+                    .accessibilityIdentifier("artistDetail.viewOptions")
+                    .popover(isPresented: $showViewOptions, arrowEdge: .bottom) {
+                        MacSongTableViewOptionsPopover(layout: tableLayout)
+                    }
+                }
+                .macControlTier(.toolbar)
             }
 
-            if topSongs.isEmpty {
+            if popular.isEmpty {
                 Text("artist_most_played_empty")
                     .font(.system(size: 12))
                     .foregroundStyle(PMColor.textMuted)
@@ -940,26 +977,41 @@ struct ArtistDetailView: View {
                     }
                     .accessibilityIdentifier("artistDetail.mostPlayedEmpty")
             } else {
-                VStack(spacing: 1) {
-                    ForEach(Array(topSongs.enumerated()), id: \.element.id) { index, song in
-                        macTopSongRow(
-                            song,
-                            index: index,
-                            // 这一栏按本地次数排（相同再看服务器次数），显示的也是本地次数，数字才跟着顺序走。
-                            playCount: listeningSnapshot.playCountsBySongID[song.id, default: 0]
-                        )
-                        .songLocationRow(song.id)
-                        .songSelectable(
-                            songID: song.id,
-                            selection: selection,
-                            orderedIDs: { selectableSongIDs },
-                            defaultAction: { playSong(song) }
-                        )
-                        .contextMenu {
-                            // 菜单里读曲库、离线状态、多选状态：放进小视图，建行时不读。
-                            MacDeferredSongMenu { macTopSongContextMenu(for: song) }
+                MacSongTableHorizontalContainer(
+                    layout: tableLayout,
+                    ordinalWidth: ordinalWidth,
+                    isSelectionActive: selection.isActive
+                ) { rowWidth in
+                    VStack(alignment: .leading, spacing: 1) {
+                        ForEach(Array(popular.enumerated()), id: \.element.id) { index, song in
+                            let isCurrent = player.currentSong?.id == song.id
+                            let source = sourcesByID[song.sourceID]
+                            MacSongTableRowButton(
+                                number: index + 1, isCurrent: isCurrent,
+                                ordinalWidth: ordinalWidth, rowWidth: rowWidth, rowHeight: rowHeight,
+                                cells: MacSongTableRowCells(
+                                    song: song, isEmphasized: isCurrent, liked: library.isLiked(songID: song.id),
+                                    // 这一栏按本地次数排（相同再看服务器次数），显示的也是本地次数，数字才跟着顺序走。
+                                    plays: listeningSnapshot.playCountsBySongID[song.id, default: 0],
+                                    artistName: columns.contains(.artist) ? library.artistDisplayName(for: song) : nil,
+                                    sourceName: source.map(MacSongTableLayout.sourceDisplayName(for:)),
+                                    sourceDotColor: source.map(MacSongTableLayout.sourceDotColor(for:)),
+                                    currentArtistID: artist.id,
+                                    columns: columns, columnWidths: columnWidths
+                                )
+                            ) { playSong(song) }
+                            .songLocationRow(song.id)
+                            .songSelectable(
+                                songID: song.id, selection: selection,
+                                orderedIDs: { selectableSongIDs }, defaultAction: { playSong(song) }
+                            )
+                            .contextMenu {
+                                // 菜单里读曲库、离线状态、多选状态：放进小视图，建行时不读。
+                                MacDeferredSongMenu { macTopSongContextMenu(for: song) }
+                            }
                         }
                     }
+                    .padding(.vertical, 4)
                 }
             }
         }
@@ -993,58 +1045,6 @@ struct ArtistDetailView: View {
         Text(verbatim: title)
             .font(.system(size: 14, weight: .semibold))
             .foregroundStyle(PMColor.text)
-    }
-
-    private func macTopSongRow(_ song: Song, index: Int, playCount: Int) -> some View {
-        let isCurrent = player.currentSong?.id == song.id
-        return Button { playSong(song) } label: {
-            HStack(spacing: 12) {
-                if showsRowNumbers {
-                    Text("\(index + 1)")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(PMColor.textFaint)
-                        .frame(width: 24)
-                }
-
-                CachedArtworkView(
-                    coverRef: song.coverArtFileName,
-                    songID: song.id,
-                    size: 32,
-                    cornerRadius: 4,
-                    sourceID: song.sourceID,
-                    filePath: song.filePath,
-                    fileFormat: song.fileFormat
-                )
-
-                Text(verbatim: song.title)
-                    .font(.system(size: 12.5, weight: isCurrent ? .semibold : .medium))
-                    .foregroundStyle(isCurrent ? PMColor.brand : PMColor.text)
-                    .lineLimit(1)
-
-                Spacer(minLength: 12)
-                PMFormatPill.forFormat(song.codecFormat.displayName)
-                    .frame(width: 70, alignment: .leading)
-
-                Text(verbatim: LibraryCountText.plays(playCount))
-                .font(.system(size: 11, design: .monospaced))
-                .monospacedDigit()
-                .foregroundStyle(PMColor.textMuted)
-                .frame(width: 72, alignment: .trailing)
-
-                Text(verbatim: song.duration.formattedDuration)
-                    .font(.system(size: 11, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(PMColor.textMuted)
-                    .frame(width: 58, alignment: .trailing)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .pmRowBackground(selected: isCurrent)
-            .contentShape(Rectangle())
-            // 行底色自带 0.12 的高亮动画, 字色不跟上就会分两段到达。
-            .pmAnimation(.hover, value: isCurrent)
-        }
-        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -1162,7 +1162,7 @@ struct ArtistDetailView: View {
 
     private var allSongsLink: some View {
         Button {
-            showsAllSongs = true
+            openAllSongs()
         } label: {
             HStack(spacing: 14) {
                 Image(systemName: "music.note.list")

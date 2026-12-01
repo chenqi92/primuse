@@ -4,13 +4,13 @@ import SwiftUI
 import PrimuseKit
 
 enum MacSongsColumn: String, CaseIterable, Hashable, Identifiable {
-    case title, artist, album, format, duration, plays, sourcePlays, downloaded
+    case title, artist, album, format, liked, duration, plays, sourcePlays, downloaded
     case source, year, rating, dateAdded, bitRate, bitDepth
 
     var id: String { rawValue }
 
     static let defaultVisible: Set<MacSongsColumn> = [
-        .title, .artist, .album, .format, .duration, .plays, .sourcePlays,
+        .title, .artist, .album, .format, .liked, .duration, .plays, .sourcePlays,
         .downloaded, .source, .bitRate, .bitDepth,
     ]
 
@@ -20,6 +20,7 @@ enum MacSongsColumn: String, CaseIterable, Hashable, Identifiable {
         case .artist: String(localized: "artist_label")
         case .album: String(localized: "album_label")
         case .format: String(localized: "songs_column_format_sample_rate")
+        case .liked: String(localized: "smart_field_isFavorite")
         case .duration: String(localized: "duration_label")
         case .plays: String(localized: "stats_play_count")
         case .sourcePlays: String(localized: "server_play_count_label")
@@ -39,6 +40,7 @@ enum MacSongsColumn: String, CaseIterable, Hashable, Identifiable {
         case .artist: .artist
         case .album: .album
         case .format: .format
+        case .liked: nil
         case .duration: .duration
         case .plays: .playCount
         case .sourcePlays: .serverPlayCount
@@ -55,7 +57,7 @@ enum MacSongsColumn: String, CaseIterable, Hashable, Identifiable {
     var alignment: Alignment {
         switch self {
         case .title, .artist, .album, .format, .source: .leading
-        case .downloaded: .center
+        case .liked, .downloaded: .center
         default: .trailing
         }
     }
@@ -66,6 +68,7 @@ enum MacSongsColumn: String, CaseIterable, Hashable, Identifiable {
         case .artist: 170
         case .album: 210
         case .format: 110
+        case .liked: 64
         case .duration, .plays: 72
         case .sourcePlays, .source: 110
         case .downloaded: 88
@@ -81,6 +84,7 @@ enum MacSongsColumn: String, CaseIterable, Hashable, Identifiable {
         case .title: 120
         case .artist, .album: 90
         case .format: 96
+        case .liked: 48
         case .sourcePlays: 90
         case .downloaded: 76
         case .source: 72
@@ -96,31 +100,41 @@ enum MacSongsColumn: String, CaseIterable, Hashable, Identifiable {
     }
 }
 
-@MainActor
-@Observable
-final class MacSongTableLayout {
-    enum Scope {
-        case library, playlist
+enum MacSongsRowDensity: String, CaseIterable, Hashable, Identifiable {
+    case compact, standard, relaxed
 
-        var keyPrefix: String {
-            switch self {
-            case .library: "library.macSongTable"
-            case .playlist: "playlist.macSongTable"
-            }
-        }
+    var id: String { rawValue }
 
-        var defaultVisible: Set<MacSongsColumn> {
-            switch self {
-            case .library: MacSongsColumn.defaultVisible
-            case .playlist: [.title, .artist, .album, .format, .duration, .plays, .source]
-            }
+    var title: String {
+        switch self {
+        case .compact: String(localized: "songs_row_compact")
+        case .standard: String(localized: "songs_row_standard")
+        case .relaxed: String(localized: "songs_row_relaxed")
         }
     }
 
-    static let spacing: CGFloat = 12
-    static let artworkWidth: CGFloat = 32
-    static let horizontalPadding: CGFloat = 10
+    var icon: String {
+        switch self {
+        case .compact: "chevron.up"
+        case .standard: "line.3.horizontal"
+        case .relaxed: "chevron.down"
+        }
+    }
 
+    var verticalPadding: CGFloat {
+        switch self {
+        case .compact: 3
+        case .standard: 6
+        case .relaxed: 10
+        }
+    }
+
+    var rowHeight: CGFloat { 28 + verticalPadding * 2 }
+}
+
+@MainActor
+@Observable
+final class MacSongTableLayout {
     var visibleColumns: Set<MacSongsColumn> {
         didSet { defaults.set(visibleColumns.map(\.rawValue).sorted(), forKey: key("visibleColumns")) }
     }
@@ -129,6 +143,9 @@ final class MacSongTableLayout {
     }
     var showsHeader: Bool {
         didSet { defaults.set(showsHeader, forKey: key("showsHeader")) }
+    }
+    var rowDensity: MacSongsRowDensity {
+        didSet { defaults.set(rowDensity.rawValue, forKey: key("rowDensity")) }
     }
     private(set) var columnWidths: [MacSongsColumn: CGFloat]
 
@@ -154,7 +171,49 @@ final class MacSongTableLayout {
             return (column, column.clampedWidth(width))
         })
         showsHeader = defaults.object(forKey: "\(prefix).showsHeader.v1") as? Bool ?? true
+        rowDensity = defaults.string(forKey: "\(prefix).rowDensity.v1")
+            .flatMap(MacSongsRowDensity.init(rawValue:)) ?? .standard
     }
+}
+
+extension MacSongTableLayout {
+    enum Scope {
+        case library, playlist
+
+        var keyPrefix: String {
+            switch self {
+            case .library: "library.macSongTable"
+            case .playlist: "playlist.macSongTable"
+            }
+        }
+
+        var defaultVisible: Set<MacSongsColumn> {
+            switch self {
+            case .library: MacSongsColumn.defaultVisible
+            case .playlist: [.title, .artist, .album, .format, .duration, .plays, .source]
+            }
+        }
+    }
+
+    static let sharedLibrary: MacSongTableLayout = {
+        let layout = MacSongTableLayout(scope: .library)
+        layout.migrateDefaultLibraryColumnsIfNeeded()
+        return layout
+    }()
+
+    func migrateDefaultLibraryColumnsIfNeeded() {
+        guard scope == .library else { return }
+        let migrationKey = key("migratedLikedColumn")
+        guard !defaults.bool(forKey: migrationKey) else { return }
+        defaults.set(true, forKey: migrationKey)
+        if defaults.stringArray(forKey: key("visibleColumns")) != nil {
+            visibleColumns.insert(.liked)
+        }
+    }
+
+    static let spacing: CGFloat = 12
+    static let artworkWidth: CGFloat = 32
+    static let horizontalPadding: CGFloat = 10
 
     var activeColumns: [MacSongsColumn] { columnOrder.filter(visibleColumns.contains) }
 
@@ -162,9 +221,10 @@ final class MacSongTableLayout {
         column.clampedWidth(columnWidths[column] ?? column.defaultWidth)
     }
 
-    func contentWidth(ordinalWidth: CGFloat) -> CGFloat {
-        ordinalWidth + Self.artworkWidth + activeColumns.reduce(0) { $0 + width($1) }
-            + CGFloat(activeColumns.count + 1) * Self.spacing
+    func contentWidth(ordinalWidth: CGFloat, showsArtwork: Bool = true) -> CGFloat {
+        let artworkPortion: CGFloat = showsArtwork ? Self.artworkWidth + Self.spacing : 0
+        return ordinalWidth + artworkPortion + activeColumns.reduce(0) { $0 + width($1) }
+            + CGFloat(activeColumns.count) * Self.spacing
     }
 
     func toggle(_ column: MacSongsColumn) {
@@ -196,7 +256,29 @@ final class MacSongTableLayout {
         columnOrder = MacSongsColumn.allCases
         columnWidths = Dictionary(uniqueKeysWithValues: MacSongsColumn.allCases.map { ($0, $0.defaultWidth) })
         showsHeader = true
+        rowDensity = .standard
         saveWidths()
+    }
+
+    static func sourceDotColor(for source: MusicSource) -> Color {
+        let palette: [Color] = [
+            PMColor.flac, PMColor.dsd, PMColor.warn, PMColor.brand,
+            Color(red: 0.4, green: 0.7, blue: 0.95),
+            Color(red: 0.7, green: 0.6, blue: 0.95),
+        ]
+        let hash = source.type.rawValue.utf8.reduce(0) { ($0 + Int($1)) % palette.count }
+        return palette[hash]
+    }
+
+    static func sourceDisplayName(for source: MusicSource) -> String {
+        source.name.components(separatedBy: "·").first?
+            .trimmingCharacters(in: .whitespaces) ?? source.name
+    }
+
+    static func sourceDisplayLookup(for sources: [MusicSource]) -> [String: (name: String, color: NSColor)] {
+        Dictionary(uniqueKeysWithValues: sources.map { source in
+            (source.id, (name: sourceDisplayName(for: source), color: NSColor(sourceDotColor(for: source))))
+        })
     }
 
     private func key(_ name: String) -> String { "\(scope.keyPrefix).\(name).v1" }
@@ -207,6 +289,7 @@ struct MacSongTableHeader: View {
     private var showsRowNumbers = LibraryRowNumberPreferences.defaultValue
     let layout: MacSongTableLayout
     let ordinalWidth: CGFloat
+    var showsArtwork = true
     var isSelectionActive = false
     let sortOrder: LibrarySongSortOrder?
     var sortableCriteria: Set<LibrarySongSortCriterion>?
@@ -219,12 +302,14 @@ struct MacSongTableHeader: View {
     var body: some View {
         HStack(spacing: MacSongTableLayout.spacing) {
             Text(isSelectionActive || !showsRowNumbers ? "" : "#").frame(width: ordinalWidth, alignment: .leading)
-            Color.clear.frame(width: MacSongTableLayout.artworkWidth, height: 1)
+            if showsArtwork {
+                Color.clear.frame(width: MacSongTableLayout.artworkWidth, height: 1)
+            }
             ForEach(layout.activeColumns) { column in
                 columnHeader(column)
             }
         }
-        .frame(width: layout.contentWidth(ordinalWidth: ordinalWidth), alignment: .leading)
+        .frame(width: layout.contentWidth(ordinalWidth: ordinalWidth, showsArtwork: showsArtwork), alignment: .leading)
         .font(.system(size: 10.5, weight: .semibold))
         .tracking(0.6)
         .textCase(.uppercase)
@@ -333,6 +418,57 @@ struct MacSongTableColumnOptions: View {
         }
         .font(.system(size: 11.5))
         .foregroundStyle(PMColor.text)
+    }
+}
+
+struct MacSongTableViewOptionsPopover: View {
+    @Bindable var layout: MacSongTableLayout
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("songs_view_options")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(PMColor.text)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("songs_row_height")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .tracking(0.6)
+                    .textCase(.uppercase)
+                    .foregroundStyle(PMColor.textFaint)
+
+                HStack(spacing: 2) {
+                    ForEach(MacSongsRowDensity.allCases) { density in
+                        let isSelected = layout.rowDensity == density
+                        Button {
+                            layout.rowDensity = density
+                        } label: {
+                            VStack(spacing: 2) {
+                                Image(systemName: density.icon)
+                                    .font(.system(size: 13, weight: .medium))
+                                Text(verbatim: density.title)
+                                    .font(.system(size: 9, weight: isSelected ? .semibold : .medium))
+                            }
+                            .foregroundStyle(isSelected ? PMColor.brand : PMColor.textMuted)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 30)
+                            .background(isSelected ? PMColor.bgElev : .clear, in: .rect(cornerRadius: 6))
+                            .shadow(color: isSelected ? .black.opacity(0.12) : .clear, radius: 2, y: 1)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    }
+                }
+                .padding(3)
+                .background(PMColor.glassBtn, in: .rect(cornerRadius: 8))
+            }
+
+            MacSongTableColumnOptions(layout: layout)
+        }
+        .padding(16)
+        .frame(width: 280)
+        .background(PMColor.bg)
     }
 }
 

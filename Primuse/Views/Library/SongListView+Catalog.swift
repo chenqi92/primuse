@@ -663,7 +663,7 @@ struct MacSongNativeTableConfig {
     let showsHeader: Bool
     let columns: [MacSongsColumn]
     let columnWidths: [MacSongsColumn: CGFloat]
-    let sortOrder: LibrarySongSortOrder
+    let sortOrder: LibrarySongSortOrder?
     let currentSongID: String?
     let locatedSongID: String?
     let selectionIsActive: Bool
@@ -687,6 +687,8 @@ struct MacSongNativeTableConfig {
     let onPrefetchRange: @MainActor (Range<Int>) -> Void
     let onPlay: @MainActor (Song) -> Void
     let onSort: @MainActor (LibrarySongSortCriterion) -> Void
+    var onOpenArtist: (@MainActor (Song) -> Void)? = nil
+    var onOpenAlbum: (@MainActor (Song) -> Void)? = nil
     let buildContextMenu: @MainActor (Song) -> NSMenu
     let onScrollInteractionChanged: @MainActor (Bool) -> Void
     let onLocateRevealed: @MainActor (String, UUID?) -> Void

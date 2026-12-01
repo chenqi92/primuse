@@ -83,7 +83,9 @@ enum MacSongTableCellID {
     static let artwork = NSUserInterfaceItemIdentifier("pm.song.artwork")
     static let title = NSUserInterfaceItemIdentifier("pm.song.title")
     static let text = NSUserInterfaceItemIdentifier("pm.song.text")
+    static let linkText = NSUserInterfaceItemIdentifier("pm.song.linkText")
     static let format = NSUserInterfaceItemIdentifier("pm.song.format")
+    static let liked = NSUserInterfaceItemIdentifier("pm.song.liked")
     static let downloaded = NSUserInterfaceItemIdentifier("pm.song.downloaded")
     static let source = NSUserInterfaceItemIdentifier("pm.song.source")
 }
@@ -513,11 +515,11 @@ final class MacSongFormatCellView: NSTableCellView {
 
     override func layout() {
         super.layout()
-        let pillTextWidth = ceil(pillLabel.attributedStringValue.size().width)
-        let pillWidth = min(bounds.width, pillTextWidth + 12)
+        let labelWidth = ceil(pillLabel.fittingSize.width)
+        let pillWidth = min(bounds.width, labelWidth + 8)
         let pillHeight: CGFloat = 15
         pillContainer.frame = NSRect(x: 0, y: (bounds.height - pillHeight) / 2, width: pillWidth, height: pillHeight)
-        pillLabel.frame = NSRect(x: 6, y: 1, width: max(0, pillWidth - 12), height: 13)
+        pillLabel.frame = NSRect(x: 4, y: 1, width: max(0, pillWidth - 8), height: 13)
         if !sampleRateLabel.isHidden {
             let x = pillWidth + 5
             sampleRateLabel.frame = NSRect(x: x, y: (bounds.height - 14) / 2, width: max(0, bounds.width - x), height: 14)
