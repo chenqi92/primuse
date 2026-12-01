@@ -131,7 +131,7 @@ enum CloudDriveError: Error, LocalizedError {
     }
 }
 
-/// 哪些云盘源这个月的下载流量已经用完。流量用完时解码器只能看到读不到数据,
+/// 哪些云盘源当前下载流量不足。流量不足时解码器只能看到读不到数据,
 /// 报的是「格式无法识别」;播放失败时据此说出真正的原因。只在内存里记:
 /// 连接器再拿到下载链接就清掉,重启后也从头再看服务端怎么说。
 final class CloudDownloadQuotaState: @unchecked Sendable {

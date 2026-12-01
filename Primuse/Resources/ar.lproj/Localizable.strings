@@ -7009,12 +7009,12 @@
 "player_preview_sample_station" = "اسم المحطة";
 "player_preview_sample_station_now" = "على الهواء الآن";
 
-"cloud_download_quota_exceeded %@" = "استنفد %@ حصة التنزيل لهذا الشهر. يمكنك التشغيل مجددًا عند إعادة تعيينها الشهر القادم.";
+"cloud_download_quota_exceeded %@" = "رصيد التنزيل في %@ غير كافٍ. أضف رصيد تنزيل أو اشترك في باقة لاستئناف التشغيل.";
 "source_diag_download_title" = "التنزيل";
-"source_diag_download_ok" = "التنزيل يعمل. لم تُستنفد حصة التنزيل لهذا الشهر بعد.";
+"source_diag_download_ok" = "التنزيل يعمل. رصيد التنزيل متاح.";
 "source_diag_download_no_song" = "لم يُعثر على أغانٍ في المجلدات المحددة، لذلك لم يُختبر التنزيل.";
-"source_diag_advice_download_quota_title" = "استُنفدت حصة التنزيل";
-"source_diag_advice_download_quota_suggestion" = "انتظر إعادة تعيين الحصة الشهر القادم أو اشترك في عضوية خدمة التخزين السحابي هذه. تبقى الأغاني المخزنة مؤقتًا والمتاحة دون اتصال قابلة للتشغيل.";
+"source_diag_advice_download_quota_title" = "رصيد التنزيل غير كافٍ";
+"source_diag_advice_download_quota_suggestion" = "اشترِ رصيد تنزيل أو اشترك في باقة لدى خدمة التخزين السحابي هذه. تبقى الأغاني المخزنة مؤقتًا والمتاحة دون اتصال قابلة للتشغيل.";
 
 "source_skip_countdown %@ %lld" = "%1$@ بعد %2$lld ث سيتم تخطي أغاني مصدر الموسيقى هذا وتشغيل أغانٍ من مصادر أخرى.";
 "source_skip_now" = "تخطَّ الآن";

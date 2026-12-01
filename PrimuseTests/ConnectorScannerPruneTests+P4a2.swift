@@ -15,6 +15,8 @@ final class ConnectorScannerPruneTests: XCTestCase {
         private var failing: Set<String> = []
         private var missing: Set<String> = []
         private var contents: [String: Data] = [:]
+        private var quotaExhausted = false
+        private(set) var readAttempts = 0
 
         init(_ listings: [String: [RemoteFileItem]]) { self.listings = listings }
 
@@ -25,6 +27,10 @@ final class ConnectorScannerPruneTests: XCTestCase {
         }
 
         func read(_ path: String) throws -> Data {
+            readAttempts += 1
+            if quotaExhausted {
+                throw CloudDriveError.downloadQuotaExceeded(service: "123 云盘", detail: "自用下载流量不足，请购买自用下载流量或套餐")
+            }
             guard let data = contents[path] else { throw SourceError.fileNotFound(path) }
             return data
         }
@@ -33,6 +39,7 @@ final class ConnectorScannerPruneTests: XCTestCase {
         func fail(_ path: String) { failing.insert(path) }
         func remove(_ path: String) { missing.insert(path) }
         func write(_ path: String, _ data: Data) { contents[path] = data }
+        func setQuotaExhausted(_ value: Bool) { quotaExhausted = value; readAttempts = 0 }
     }
 
     private struct TreeConnector: MusicSourceConnector {
@@ -292,5 +299,78 @@ final class ConnectorScannerPruneTests: XCTestCase {
         XCTAssertFalse(result.failed)
         XCTAssertEqual(result.songs.first { $0.id == legacy.id }?.filePath, "/home/moved.flac")
         XCTAssertEqual(result.changes.first { $0.id == legacy.id }?.filePath, "/home/moved.flac")
+    }
+
+    func testDownloadQuotaExhaustedShortCircuitsCueReadsRetainsTracksAndRecoversOnReconcile() async throws {
+        func cueData(_ imageName: String, _ t1: String, _ t2: String) -> Data {
+            Data("""
+            FILE "\(imageName)" WAVE
+              TRACK 01 AUDIO
+                TITLE "\(t1)"
+                INDEX 01 00:00:00
+              TRACK 02 AUDIO
+                TITLE "\(t2)"
+                INDEX 01 02:30:00
+            """.utf8)
+        }
+        let cue1 = cueData("disc1.flac", "Harbor Dawn", "Cedar Wind")
+        let cue2 = cueData("disc2.flac", "North Ridge", "Silver Tide")
+        let cue3 = cueData("disc3.flac", "Quiet Valley", "Lantern Step")
+        let tree = Tree([
+            "/": [Self.file("/solo.flac"), Self.directory("/d1"), Self.directory("/d2"), Self.directory("/d3")],
+            "/d1": [Self.file("/d1/disc1.flac", size: 60_000), Self.file("/d1/disc1.cue", size: Int64(cue1.count))],
+            "/d2": [],
+            "/d3": [],
+        ])
+        await tree.write("/d1/disc1.cue", cue1)
+        await tree.write("/d2/disc2.cue", cue2)
+        await tree.write("/d3/disc3.cue", cue3)
+
+        let sourceID = "prune-quota-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(at: CueSheetScanCache.directory(sourceID: sourceID)) }
+        let initial = await scan(tree, sourceID: sourceID)
+        XCTAssertFalse(initial.failed)
+        let d1CueTracks = initial.songs.filter { $0.filePath == "/d1/disc1.flac" && $0.isCueTrack }
+        XCTAssertEqual(d1CueTracks.map(\.title), ["Harbor Dawn", "Cedar Wind"])
+
+        // 模拟多端同步或缓存失效后遇到云盘下载流量不足:d1 已有分轨但本地无 CUE 缓存,d2/d3 新增整轨+CUE。
+        try? FileManager.default.removeItem(at: CueSheetScanCache.directory(sourceID: sourceID))
+        await tree.set("/d2", [Self.file("/d2/disc2.flac", size: 70_000), Self.file("/d2/disc2.cue", size: Int64(cue2.count))])
+        await tree.set("/d3", [Self.file("/d3/disc3.flac", size: 80_000), Self.file("/d3/disc3.cue", size: Int64(cue3.count))])
+        await tree.setQuotaExhausted(true)
+
+        let quotaScan = await scan(tree, sourceID: sourceID, existing: initial.songs, identityIndex: initial.index)
+        XCTAssertFalse(quotaScan.failed)
+        // scan() 内部跑了快照与非快照两遍,每遍对三个未缓存 CUE 目录只发 1 次范围读请求。
+        let attempts = await tree.readAttempts
+        XCTAssertEqual(attempts, 2)
+        XCTAssertEqual(
+            Set(quotaScan.songs.filter { $0.filePath == "/d1/disc1.flac" }.map(\.id)),
+            Set(d1CueTracks.map(\.id))
+        )
+        XCTAssertTrue(quotaScan.songs.contains { $0.filePath == "/solo.flac" })
+        let provisionalD2 = try XCTUnwrap(quotaScan.songs.first { $0.filePath == "/d2/disc2.flac" && !$0.isCueTrack })
+        let provisionalD3 = try XCTUnwrap(quotaScan.songs.first { $0.filePath == "/d3/disc3.flac" && !$0.isCueTrack })
+        for item in quotaScan.index.values where ["/d1/disc1.flac", "/d2/disc2.flac", "/d3/disc3.flac"].contains(item.path) {
+            XCTAssertEqual(item.sidecarFingerprint, "quota-pending-cue")
+        }
+
+        // 流量恢复后对账这些目录:原先暂按整首入库的 d2/d3 自动拆回分轨并移除整首占位,d1 继续保持两条分轨。
+        await tree.setQuotaExhausted(false)
+        let scanner = ConnectorScanner(connector: TreeConnector(tree: tree, sourceID: sourceID), sourceID: sourceID)
+        let reconciled = try await scanner.reconcileChangedDirectories(
+            ["/d1", "/d2", "/d3"], deletedStableKeys: [], existingSongs: quotaScan.songs,
+            existingIndex: quotaScan.index, scanEpoch: 2
+        )
+        XCTAssertTrue(reconciled.removedSongIDs.contains(provisionalD2.id))
+        XCTAssertTrue(reconciled.removedSongIDs.contains(provisionalD3.id))
+        XCTAssertEqual(reconciled.songs.filter { $0.filePath == "/d1/disc1.flac" && $0.isCueTrack }.count, 2)
+        let d2Tracks = reconciled.songs.filter { $0.filePath == "/d2/disc2.flac" && $0.isCueTrack }.sorted { ($0.trackNumber ?? 0) < ($1.trackNumber ?? 0) }
+        let d3Tracks = reconciled.songs.filter { $0.filePath == "/d3/disc3.flac" && $0.isCueTrack }.sorted { ($0.trackNumber ?? 0) < ($1.trackNumber ?? 0) }
+        let quotaError = CloudDriveError.downloadQuotaExceeded(service: "123 云盘", detail: "自用下载流量不足，请购买自用下载流量或套餐")
+        XCTAssertFalse(quotaError.localizedDescription.contains("下月"))
+        XCTAssertFalse(quotaError.localizedDescription.contains("next month"))
+        XCTAssertEqual(d2Tracks.map(\.title), ["North Ridge", "Silver Tide"])
+        XCTAssertEqual(d3Tracks.map(\.title), ["Quiet Valley", "Lantern Step"])
     }
 }

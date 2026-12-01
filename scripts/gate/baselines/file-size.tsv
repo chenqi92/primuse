@@ -53,7 +53,7 @@ Primuse/Services/Sources/CloudDrive/AliyunDriveSource.swift	1093
 Primuse/Services/Sources/CloudDrive/BaiduPanSource.swift	1976
 Primuse/Services/Sources/CloudDrive/DrimeSource.swift	1087
 Primuse/Services/Sources/CloudDrive/U115Source.swift	1133
-Primuse/Services/Sources/ConnectorScanner.swift	2463
+Primuse/Services/Sources/ConnectorScanner.swift	2449
 Primuse/Services/Sources/FnMusicAPI.swift	1159
 Primuse/Services/Sources/LocalBookmarkStore.swift	1354
 Primuse/Services/Sources/LocalFileSource.swift	2351

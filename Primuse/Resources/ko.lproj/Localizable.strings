@@ -7103,12 +7103,12 @@
 "player_preview_sample_station" = "방송국 이름";
 "player_preview_sample_station_now" = "지금 방송 중";
 
-"cloud_download_quota_exceeded %@" = "%@의 이번 달 다운로드 용량을 모두 사용했습니다. 다음 달에 초기화되면 다시 재생할 수 있습니다.";
+"cloud_download_quota_exceeded %@" = "%@의 다운로드 용량이 부족합니다. 다운로드 용량을 추가하거나 요금제에 가입하면 계속 재생할 수 있습니다.";
 "source_diag_download_title" = "다운로드";
-"source_diag_download_ok" = "다운로드할 수 있습니다. 이번 달 다운로드 용량이 남아 있습니다.";
+"source_diag_download_ok" = "다운로드할 수 있습니다. 다운로드 용량을 사용할 수 있습니다.";
 "source_diag_download_no_song" = "선택한 폴더에서 노래를 찾지 못해 다운로드를 확인하지 않았습니다.";
-"source_diag_advice_download_quota_title" = "다운로드 용량 소진";
-"source_diag_advice_download_quota_suggestion" = "다음 달 초기화를 기다리거나 이 클라우드 드라이브의 멤버십에 가입하세요. 캐시된 노래와 오프라인 노래는 계속 재생됩니다.";
+"source_diag_advice_download_quota_title" = "다운로드 용량 부족";
+"source_diag_advice_download_quota_suggestion" = "이 클라우드 드라이브에서 다운로드 용량을 구매하거나 요금제에 가입하세요. 캐시된 노래와 오프라인 노래는 계속 재생됩니다.";
 
 "source_skip_countdown %@ %lld" = "%1$@ %2$lld초 후 이 음악 소스의 노래를 건너뛰고 다른 소스의 노래를 재생합니다.";
 "source_skip_now" = "지금 건너뛰기";

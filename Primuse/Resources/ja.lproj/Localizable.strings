@@ -7104,12 +7104,12 @@
 "player_preview_sample_station" = "局名";
 "player_preview_sample_station_now" = "放送中の番組";
 
-"cloud_download_quota_exceeded %@" = "%@ の今月のダウンロード容量を使い切りました。来月リセットされると再生できます。";
+"cloud_download_quota_exceeded %@" = "%@ のダウンロード容量が不足しています。容量を追加するかプランに加入すると再生できます。";
 "source_diag_download_title" = "ダウンロード";
-"source_diag_download_ok" = "ダウンロードできます。今月のダウンロード容量はまだ残っています。";
+"source_diag_download_ok" = "ダウンロードできます。ダウンロード容量は利用可能です。";
 "source_diag_download_no_song" = "選択したフォルダに曲が見つからないため、ダウンロードは確認していません。";
-"source_diag_advice_download_quota_title" = "ダウンロード容量の上限に達しました";
-"source_diag_advice_download_quota_suggestion" = "来月のリセットを待つか、このクラウドストレージの会員になってください。キャッシュ済みの曲とオフラインの曲は再生できます。";
+"source_diag_advice_download_quota_title" = "ダウンロード容量不足";
+"source_diag_advice_download_quota_suggestion" = "このクラウドストレージでダウンロード容量を追加するかプランに加入してください。キャッシュ済みの曲とオフラインの曲は再生できます。";
 
 "source_skip_countdown %@ %lld" = "%1$@ %2$lld 秒後にこのミュージックソースの曲をスキップし、ほかのソースの曲を再生します。";
 "source_skip_now" = "今すぐスキップ";

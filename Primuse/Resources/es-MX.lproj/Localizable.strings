@@ -7009,12 +7009,12 @@
 "player_preview_sample_station" = "Nombre de la estación";
 "player_preview_sample_station_now" = "Al aire ahora";
 
-"cloud_download_quota_exceeded %@" = "%@: se agotó la cuota de descarga de este mes. Podrás reproducir de nuevo cuando se restablezca el próximo mes.";
+"cloud_download_quota_exceeded %@" = "%@: tráfico de descarga insuficiente. Compra tráfico de descarga o contrata un plan en la nube para seguir reproduciendo.";
 "source_diag_download_title" = "Descarga";
-"source_diag_download_ok" = "Las descargas funcionan. La cuota de este mes aún no se agota.";
+"source_diag_download_ok" = "Las descargas funcionan. Hay tráfico de descarga disponible.";
 "source_diag_download_no_song" = "No se encontraron canciones en las carpetas seleccionadas, así que no se probó la descarga.";
-"source_diag_advice_download_quota_title" = "Cuota de descarga agotada";
-"source_diag_advice_download_quota_suggestion" = "Espera a que se restablezca el próximo mes o contrata la membresía de este almacenamiento en la nube. Las canciones en caché y sin conexión se siguen reproduciendo.";
+"source_diag_advice_download_quota_title" = "Tráfico de descarga insuficiente";
+"source_diag_advice_download_quota_suggestion" = "Compra tráfico de descarga o contrata un plan en este almacenamiento en la nube. Las canciones en caché y sin conexión se siguen reproduciendo.";
 
 "source_skip_countdown %@ %lld" = "%1$@ En %2$lld s se omitirán las canciones de esta fuente de música y se reproducirán canciones de otras fuentes.";
 "source_skip_now" = "Omitir ahora";

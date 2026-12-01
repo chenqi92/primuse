@@ -7009,12 +7009,12 @@
 "player_preview_sample_station" = "İstasyon Adı";
 "player_preview_sample_station_now" = "Şu An Yayında";
 
-"cloud_download_quota_exceeded %@" = "%@ bu ayki indirme kotasını doldurdu. Kota gelecek ay sıfırlandığında yeniden oynatabilirsiniz.";
+"cloud_download_quota_exceeded %@" = "%@ indirme trafiği yetersiz. Oynatmaya devam etmek için bulut depolamada indirme trafiği veya paket satın alın.";
 "source_diag_download_title" = "İndirme";
-"source_diag_download_ok" = "İndirme çalışıyor. Bu ayki indirme kotası henüz dolmadı.";
+"source_diag_download_ok" = "İndirme çalışıyor. İndirme trafiği kullanılabilir.";
 "source_diag_download_no_song" = "Seçilen klasörlerde şarkı bulunamadı, bu yüzden indirme denenmedi.";
-"source_diag_advice_download_quota_title" = "İndirme kotası doldu";
-"source_diag_advice_download_quota_suggestion" = "Kotanın gelecek ay sıfırlanmasını bekleyin veya bu bulut depolamanın üyeliğine geçin. Önbellekteki ve çevrimdışı şarkılar çalmaya devam eder.";
+"source_diag_advice_download_quota_title" = "İndirme trafiği yetersiz";
+"source_diag_advice_download_quota_suggestion" = "Bu bulut depolamada indirme trafiği veya paket satın alın. Önbellekteki ve çevrimdışı şarkılar çalmaya devam eder.";
 
 "source_skip_countdown %@ %lld" = "%1$@ %2$lld sn sonra bu müzik kaynağındaki şarkılar atlanacak ve diğer kaynaklardaki şarkılar çalınacak.";
 "source_skip_now" = "Şimdi atla";

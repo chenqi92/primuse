@@ -7080,12 +7080,12 @@
 "player_preview_sample_station" = "電台名稱";
 "player_preview_sample_station_now" = "正在播出的節目";
 
-"cloud_download_quota_exceeded %@" = "%@本月的下載流量已用完，要等下個月重設後才能繼續播放。";
+"cloud_download_quota_exceeded %@" = "%@下載流量不足，補充下載流量或開通方案後可繼續播放。";
 "source_diag_download_title" = "下載";
-"source_diag_download_ok" = "可以正常下載，本月下載流量還沒用完。";
+"source_diag_download_ok" = "可以正常下載，下載流量可用。";
 "source_diag_download_no_song" = "所選目錄裡沒有找到歌曲，沒有試下載。";
-"source_diag_advice_download_quota_title" = "下載流量已用完";
-"source_diag_advice_download_quota_suggestion" = "等下個月流量重設，或開通這個雲端硬碟的會員；已快取和離線下載的歌曲照常播放。";
+"source_diag_advice_download_quota_title" = "下載流量不足";
+"source_diag_advice_download_quota_suggestion" = "前往這個雲端硬碟購買下載流量或開通方案；已快取和離線下載的歌曲照常播放。";
 
 "source_skip_countdown %@ %lld" = "%1$@%2$lld 秒後跳過這個音樂來源的歌，接著播放其他音樂來源的歌曲。";
 "source_skip_now" = "立即跳過";
