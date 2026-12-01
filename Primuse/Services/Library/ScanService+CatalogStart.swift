@@ -450,6 +450,33 @@ extension ScanService {
         return changed
     }
 
+    /// 分页曲库提交前等目录安定下来的耐心。
+    nonisolated static let pagedCommitCatalogPatience: Duration = .seconds(90)
+
+    /// 提交前要一份安定的目录读。目录只是一时答不了(为配置变更冻结着读取、路上的写还没被确认)时等它,
+    /// 不让整轮扫描为这一会儿报成「音乐源响应异常」:分页都已经暂存好,只差这一步,大曲库上重新分组要好几秒。
+    /// 每 250 毫秒问一次,至多等 `patience`;扫描被取消、换了代即停;目录根本没有可问的句柄时不等。
+    func settledCatalogReadForPagedCommit(
+        sourceID: String, generation: Int, library: MusicLibrary,
+        patience: Duration = ScanService.pagedCommitCatalogPatience
+    ) async -> MusicLibrary.ServerSyncReadToken? {
+        let deadline = ContinuousClock.now + patience
+        var waited = false
+        while true {
+            if let token = await library.settledAuthoritativeServerSyncRead() {
+                if waited { plog("📚 Paged commit: the catalog settled source=\(LogRedactionPolicy.digest(sourceID))") }
+                return token
+            }
+            guard scanCatalogLookup(library) != nil, ContinuousClock.now < deadline, !Task.isCancelled,
+                  isCurrentScan(sourceID, generation: generation) else { return nil }
+            if !waited {
+                waited = true
+                plog("📚 Paged commit: waiting for the catalog to settle source=\(LogRedactionPolicy.digest(sourceID))")
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+    }
+
     /// 分页服务器目录收尾的对账(`stagingStore.delta` + 层级索引 + 这个源此刻已有的 id):等中间页的写被目录确认后,
     /// 在目录的一个稳定版本里按 500 首一批流式比对暂存表。
     func preparePagedCatalogCommitFromCatalogOrModel(
@@ -476,7 +503,7 @@ extension ScanService {
         for _ in 0..<3 {
             try Task.checkCancellation()
             guard isCurrentScan(sourceID, generation: generation) else { throw CancellationError() }
-            guard let token = await library.settledAuthoritativeServerSyncRead(),
+            guard let token = await settledCatalogReadForPagedCommit(sourceID: sourceID, generation: generation, library: library),
                   let lookup = scanCatalogLookup(library) else {
                 lastError = LibraryCatalogReaderError.unavailable
                 break
