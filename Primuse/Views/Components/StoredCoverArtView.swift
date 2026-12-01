@@ -63,14 +63,14 @@ private struct QuickAccessCustomArtworkView: View {
     @Environment(SourceManager.self) private var sourceManager
     @State private var collage: [PlaylistArtworkResource] = []
     @State private var watchedArtworkTokens = Set<String>()
+    @State private var collageNeedsRetry = false
     @State private var reloadRevision = 0
 
     private var radius: CGFloat { style == .circle ? size / 2 : cornerRadius }
 
     private var loadIdentity: String {
-        [item.id, style.rawValue, library.songReplacementToken.uuidString,
-         String(library.playlistCollectionRevision), String(library.albumArtworkLookupRevision),
-         String(NetworkMonitor.shared.pathGeneration), String(reloadRevision)].joined(separator: "#")
+        [item.id, style.rawValue, String(library.playlistCollectionRevision),
+         String(library.albumArtworkLookupRevision), String(reloadRevision)].joined(separator: "#")
     }
 
     var body: some View {
@@ -93,7 +93,6 @@ private struct QuickAccessCustomArtworkView: View {
         .task(id: loadIdentity) {
             guard style == .collage else { return }
             let identity = loadIdentity
-            // Collapse metadata/cache bursts before collecting member artwork.
             do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
             let songs = memberSongs()
             let itemID = item.id
@@ -109,11 +108,18 @@ private struct QuickAccessCustomArtworkView: View {
                     playlist: PrimuseKit.Playlist(id: item.id, name: ""),
                     plan: PlaylistArtworkResolutionPlan(signature: plan.signature, candidates: [candidate]),
                     songs: [song], size: size / 2, sourceManager: sourceManager,
-                    cacheDiscriminator: identity
+                    cacheDiscriminator: String(reloadRevision)
                 )?.value
             }
             guard !Task.isCancelled, identity == loadIdentity else { return }
             collage = resolved
+            collageNeedsRetry = resolved.count < min(4, plan.candidates.count)
+        }
+        .onChange(of: library.songReplacementToken) { _, _ in
+            if style == .collage, !watchedArtworkTokens.isDisjoint(with: library.lastReplacedSongIDs) { reloadRevision &+= 1 }
+        }
+        .onChange(of: NetworkMonitor.shared.pathGeneration) { _, _ in
+            if style == .collage, collageNeedsRetry { reloadRevision &+= 1 }
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidCache), perform: artworkChanged)
         .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidInvalidate), perform: artworkChanged)
@@ -322,29 +328,18 @@ struct PlaylistArtworkView: View {
     @State private var frameworkFallbackResource: PlaylistArtworkResource?
     @State private var uploadedImage: PlatformImage?
     @State private var resolvedPlanSignature: String?
+    @State private var resolvedCandidate: PlaylistArtworkCandidate?
+    @State private var needsNetworkRetry = false
     @State private var reloadRevision = 0
     @State private var artworkWatch: PlaylistArtworkWatch?
 
-    private var currentPlaylist: PrimuseKit.Playlist {
-        library.playlist(id: playlist.id) ?? playlist
-    }
-
-    private var songs: [PrimuseKit.Song] {
-        library.playlistSongs(playlist.id)
-    }
-
-    private var overrideOwner: LibraryArtworkOwner {
-        LibraryArtworkOwner(kind: .playlist, id: playlist.id)
-    }
+    private var currentPlaylist: PrimuseKit.Playlist { library.playlist(id: playlist.id) ?? playlist }
+    private var songs: [PrimuseKit.Song] { library.playlistSongs(playlist.id) }
+    private var overrideOwner: LibraryArtworkOwner { LibraryArtworkOwner(kind: .playlist, id: playlist.id) }
 
     private var loadRevisionIdentity: String {
-        [
-            playlist.id,
-            String(library.playlistCollectionRevision),
-            String(library.artworkOverrideRevision),
-            String(NetworkMonitor.shared.pathGeneration),
-            String(reloadRevision),
-        ].joined(separator: "#")
+        [playlist.id, String(library.playlistCollectionRevision),
+         String(library.artworkOverrideRevision), String(reloadRevision)].joined(separator: "#")
     }
 
     var body: some View {
@@ -364,43 +359,30 @@ struct PlaylistArtworkView: View {
             let currentSongs = songs
             let memberIDs = library.rawSongIDs(forPlaylist: playlist.id)
             let (currentPlan, fullWatch) = await Task.detached(priority: .userInitiated) {
-                let plan = PlaylistArtworkResolutionPolicy.makePlan(
-                    playlist: playlistSnapshot,
-                    songs: currentSongs
-                )
-                let members = Set(memberIDs)
-                return (plan, PlaylistArtworkWatch(candidates: plan.candidates[...], memberIDs: members))
+                let plan = PlaylistArtworkResolutionPolicy.makePlan(playlist: playlistSnapshot, songs: currentSongs)
+                return (plan, PlaylistArtworkWatch(candidates: plan.candidates[...], memberIDs: Set(memberIDs)))
             }.value
             guard !Task.isCancelled, loadRevisionIdentity == identity else { return }
-            // 解析期间到的封面通知照旧对整张歌单的候选判断; 解析完再收窄。
             artworkWatch = fullWatch
-            let cacheDiscriminator = [
-                String(playlistSnapshot.updatedAt.timeIntervalSinceReferenceDate),
-                String(reloadRevision),
-            ].joined(separator: "#")
+            let cacheDiscriminator = "\(playlistSnapshot.updatedAt.timeIntervalSinceReferenceDate)#\(reloadRevision)"
             if resolvedPlanSignature != currentPlan.signature {
                 resource = nil
                 frameworkFallbackResource = nil
+                resolvedCandidate = nil
+                needsNetworkRetry = false
             }
-            if let preview = await PlaylistArtworkResourceResolver.cachedPreview(
+            if resource == nil,
+               let preview = await PlaylistArtworkResourceResolver.cachedPreview(
                 playlist: playlistSnapshot, plan: currentPlan, songs: currentSongs, size: size
-            ) {
+               ) {
                 guard !Task.isCancelled, loadRevisionIdentity == identity else { return }
                 resource = preview
             }
             let resolved = await PlaylistArtworkResourceResolver.resolve(
-                playlist: playlistSnapshot,
-                plan: currentPlan,
-                songs: currentSongs,
-                size: size,
-                sourceManager: sourceManager,
-                cacheDiscriminator: cacheDiscriminator
+                playlist: playlistSnapshot, plan: currentPlan, songs: currentSongs,
+                size: size, sourceManager: sourceManager, cacheDiscriminator: cacheDiscriminator
             )
-            // ArtworkImage has no public load/failure callback. Keep the next
-            // actually resolvable candidate underneath it so a failed or
-            // temporarily transparent MusicKit render never becomes a blank.
             let frameworkFallback: PlaylistArtworkResource?
-            // 决定画面的候选: 用上的那个; MusicKit 的还要算上垫在下面的那个。
             let decisiveCandidate: PlaylistArtworkCandidate?
             if let resolved,
                case .musicKit = resolved.value,
@@ -411,12 +393,8 @@ struct PlaylistArtworkView: View {
                     candidates: Array(currentPlan.candidates[(index + 1)...])
                 )
                 let fallbackResolution = await PlaylistArtworkResourceResolver.resolve(
-                    playlist: playlistSnapshot,
-                    plan: fallbackPlan,
-                    songs: currentSongs,
-                    size: size,
-                    sourceManager: sourceManager,
-                    cacheDiscriminator: cacheDiscriminator
+                    playlist: playlistSnapshot, plan: fallbackPlan, songs: currentSongs,
+                    size: size, sourceManager: sourceManager, cacheDiscriminator: cacheDiscriminator
                 )
                 frameworkFallback = fallbackResolution?.value
                 decisiveCandidate = fallbackResolution?.candidate
@@ -425,49 +403,41 @@ struct PlaylistArtworkView: View {
                 decisiveCandidate = resolved?.candidate
             }
             guard !Task.isCancelled, loadRevisionIdentity == identity else { return }
-            // 只有真正解析完的这一次才淡入；上面换方案时的清空保持瞬间生效，
-            // 否则占位会先淡出再淡入，闪两下。
-            withAnimation(PMMotion.contentAppear.animation) {
-                resource = resolved?.value
-                frameworkFallbackResource = frameworkFallback
+            resolvedCandidate = resolved?.candidate
+            needsNetworkRetry = !currentPlan.candidates.isEmpty && resolved?.candidate != currentPlan.candidates.first
+            if resolved != nil || resource == nil {
+                withAnimation(PMMotion.contentAppear.animation) {
+                    resource = resolved?.value
+                    frameworkFallbackResource = frameworkFallback
+                }
             }
             resolvedPlanSignature = currentPlan.signature
-            // 候选按顺序试到第一张能用的为止: 排在它后面的封面再怎么变也轮不到,
-            // 之后只盯它和排在它前面的。什么都没解析出来就继续盯整张歌单。
             if let decisiveCandidate,
                let decisiveIndex = currentPlan.candidates.firstIndex(of: decisiveCandidate) {
                 artworkWatch = PlaylistArtworkWatch(
-                    candidates: currentPlan.candidates[...decisiveIndex],
-                    memberIDs: fullWatch.memberIDs
+                    candidates: currentPlan.candidates[...decisiveIndex], memberIDs: fullWatch.memberIDs
                 )
             }
         }
         .task(id: "\(uploadedContentID ?? "")#\(library.artworkOverrideRevision)#\(reloadRevision)") {
-            await UploadedArtworkLoader.load(contentID: uploadedContentID) {
-                uploadedImage = $0
-            }
+            await UploadedArtworkLoader.load(contentID: uploadedContentID) { uploadedImage = $0 }
         }
         .onChange(of: library.songReplacementToken) { _, _ in
-            // 只在这一批里有本歌单的歌时才重来。原来替换令牌直接进任务键和缓存键:
-            // 后台每写回一批标签(不管是谁的歌), 屏幕上每个歌单封面都整套重排、
-            // 换缓存键重新解码再淡入一遍。
             guard replacementAffectsPlaylist(library.lastReplacedSongIDs) else { return }
             reloadRevision &+= 1
         }
+        .onChange(of: NetworkMonitor.shared.pathGeneration) { _, _ in
+            if needsNetworkRetry { reloadRevision &+= 1 }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidCache)) { note in
-            guard notification(
-                note,
-                affects: currentPlaylist,
-                uploadedContentID: uploadedContentID
-            ) else { return }
+            if resource != nil, note.userInfo == nil, let songID = note.object as? String,
+               songID == resolvedCandidate?.songID { return }
+            guard notification(note, affects: currentPlaylist, uploadedContentID: uploadedContentID) else { return }
             reloadRevision &+= 1
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidInvalidate)) { note in
-            guard notification(
-                note,
-                affects: currentPlaylist,
-                uploadedContentID: uploadedContentID
-            ) else { return }
+            guard notification(note, affects: currentPlaylist, uploadedContentID: uploadedContentID) else { return }
+            resolvedPlanSignature = nil
             reloadRevision &+= 1
         }
     }

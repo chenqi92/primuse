@@ -109,11 +109,11 @@ struct LibraryCatalogRelocationsTests {
         }.value
 
         #expect(resolved.authority == ["s1", "cloud"], "s1 and cloud now span two folders; s2 collapsed into one")
-        #expect(resolved.directories[.init(sourceID: "s1", filePath: "/BrandNew/02.flac")] == "p:/BrandNew")
+        #expect(resolved.directories[.init(sourceID: "s1", filePath: "/BrandNew/02.flac")] == "/BrandNew")
         let existingA = resolved.directories[.init(sourceID: "s2", filePath: "/A/01.flac")] ?? nil
         let movedIntoA = resolved.directories[.init(sourceID: "s2", filePath: "/A/02.flac")] ?? nil
-        #expect(existingA != nil && existingA?.hasPrefix("f") == true)
-        #expect(movedIntoA == existingA, "moving into an existing folder shares its f<key> token with unmoved siblings")
+        let regroupA = try catalog.readingOneVersion { try $0.regroupRows(ids: ["s2-1"]) }.value["s2-1"]?.directory
+        #expect(existingA == "/A" && movedIntoA == existingA && movedIntoA == regroupA)
         #expect(resolved.directories[.init(sourceID: "cloud", filePath: "fid-2-new")] == "folder-b")
     }
 

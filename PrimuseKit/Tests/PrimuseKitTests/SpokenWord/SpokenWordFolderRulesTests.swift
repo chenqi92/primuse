@@ -505,4 +505,62 @@ struct SpokenWordFolderRulesTests {
             #expect(SpokenWordContentPolicy.pathHasAudiobookExtension(path) == expected, "\(path)")
         }
     }
+
+    @Test("ServerLibraryChoice distinguishes podcasts from audiobooks across server types")
+    func serverLibraryPodcastChoice() {
+        let podcastLib = ServerLibraryDescriptor(id: "pod", name: "Podcasts", kind: .podcasts)
+        let bookLib = ServerLibraryDescriptor(id: "book", name: "Audiobooks", kind: .audiobooks)
+        let mixedLib = ServerLibraryDescriptor(id: "mix", name: "Shows", kind: .mixed)
+
+        #expect(ServerLibraryChoice.initialChoice(
+            for: podcastLib, sourceType: .jellyfin, isExcluded: false,
+            storedKind: nil, hasExplicitDecision: false
+        ) == .podcast)
+        #expect(ServerLibraryChoice.initialChoice(
+            for: podcastLib, sourceType: .audiobookshelf, isExcluded: false,
+            storedKind: .spokenWord, hasExplicitDecision: true, hasExplicitPodcastDecision: false
+        ) == .podcast)
+        #expect(ServerLibraryChoice.initialChoice(
+            for: podcastLib, sourceType: .jellyfin, isExcluded: false,
+            storedKind: .spokenWord, hasExplicitDecision: true, hasExplicitPodcastDecision: true
+        ) == .spokenWord)
+        #expect(ServerLibraryChoice.initialChoice(
+            for: bookLib, sourceType: .navidrome, isExcluded: false,
+            storedKind: nil, hasExplicitDecision: false
+        ) == .spokenWord)
+
+        #expect(ServerLibraryChoice.podcast.storedLibraryKind(
+            for: mixedLib, sourceType: .jellyfin, existingStoredKind: nil
+        ) == .podcast)
+        #expect(ServerLibraryChoice.podcast.storedLibraryKind(
+            for: podcastLib, sourceType: .audiobookshelf, existingStoredKind: nil
+        ) == .podcast)
+        #expect(ServerLibraryChoice.music.storedLibraryKind(
+            for: podcastLib, sourceType: .plex, existingStoredKind: .podcast
+        ) == .music)
+        #expect(ServerLibraryChoice.music.storedLibraryKind(
+            for: ServerLibraryDescriptor(id: "m", name: "Music", kind: .music),
+            sourceType: .jellyfin, existingStoredKind: nil
+        ) == nil)
+    }
+
+    @Test("Whole-source content choice applies to hierarchical and opaque sources while subfolder tags still win")
+    func wholeSourceContentKinds() {
+        #expect(SpokenWordFolderTag.supportsWholeSourceContentChoice(for: .subsonic))
+        #expect(SpokenWordFolderTag.supportsWholeSourceContentChoice(for: .local))
+        #expect(!SpokenWordFolderTag.supportsWholeSourceContentChoice(for: .appleMusic))
+
+        let localRules = SpokenWordFolderRules(
+            folderTags: ["loc": ["/": .podcast, "/Music": .music]],
+            sources: [descriptor("loc", .local)]
+        )
+        #expect(localRules.kind(sourceID: "loc", filePath: "/Episode01.mp3") == .podcast)
+        #expect(localRules.kind(sourceID: "loc", filePath: "/Music/Track01.flac") == .music)
+
+        let subsonicRules = SpokenWordFolderRules(
+            folderTags: ["sub": [SpokenWordFolderTag.wholeSourcePath: .podcast]],
+            sources: [descriptor("sub", .subsonic)]
+        )
+        #expect(subsonicRules.kind(sourceID: "sub", filePath: "/songs/42") == .podcast)
+    }
 }

@@ -4179,10 +4179,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         let serverDateAdded = item.dateCreated.map(ServerSongCatalogMergePolicy.normalizedAddedDate)
         let dateAdded = serverDateAdded ?? dateAddedFallback
         let coverArtFileName = coverArtURL(for: item)?.absoluteString
-        let artistArtworkFileName = artistArtworkReference(
-            for: item,
-            artistName: sourceArtistNames.first ?? artist
-        )
+        let artistArtworkFileName = artistArtworkReference(for: item, artistName: sourceArtistNames.first ?? artist)
 
         return Song(
             id: songID,
@@ -4215,8 +4212,8 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
                 ContainerAudioCodecPolicy.codec(named: audioStream?.codec), container: format
             ),
             serverDateAdded: serverDateAdded,
-            serverFilePath: SongPathPresentationPolicy.providerPath(item.path)
-                ?? item.mediaSources?.first?.path,
+            serverCatalogAlbum: albumID.map { ServerCatalogAlbumReference(id: $0, taggedArtist: explicitAlbumArtist) },
+            serverFilePath: SongPathPresentationPolicy.providerPath(item.path) ?? item.mediaSources?.first?.path,
             sourceAlbumArtistNames: sourceAlbumArtistNames.count > 1 ? sourceAlbumArtistNames : nil
         )
     }
@@ -4235,18 +4232,15 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
             ?? MediaMetadataTextRepair.fileNameTitle(from: part?.file)
             ?? item.title
         let artist = PlexTrackArtistPolicy.trackArtist(
-            originalTitle: item.originalTitle,
-            grandparentTitle: item.grandparentTitle,
-            filePath: part?.file
+            originalTitle: item.originalTitle, grandparentTitle: item.grandparentTitle, filePath: part?.file
         )
+        let explicitAlbumArtist = MediaMetadataTextRepair.repaired(item.grandparentTitle)
         let albumArtist = AlbumGroupingPolicy.resolvedAlbumArtistName(
-            albumArtistName: MediaMetadataTextRepair.repaired(item.grandparentTitle),
-            trackArtistName: artist
+            albumArtistName: explicitAlbumArtist, trackArtistName: artist
         )
         let album = MediaMetadataTextRepair.repaired(item.parentTitle)
-        let genres = item.genres?
-            .compactMap(MediaMetadataTextRepair.repaired)
-            .filter { !$0.isEmpty }
+        let serverAlbumID = album == nil ? nil : item.parentRatingKey
+        let genres = item.genres?.compactMap(MediaMetadataTextRepair.repaired).filter { !$0.isEmpty }
 
         return Song(
             id: hash("\(sourceID):\(relativePath)"),
@@ -4276,6 +4270,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
                 container: format
             ),
             serverDateAdded: serverDateAdded,
+            serverCatalogAlbum: serverAlbumID.map { ServerCatalogAlbumReference(id: $0, taggedArtist: explicitAlbumArtist) },
             serverFilePath: part?.file
         )
     }

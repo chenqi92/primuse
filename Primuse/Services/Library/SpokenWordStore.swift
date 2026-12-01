@@ -1,5 +1,10 @@
 import Foundation
+import os
 import PrimuseKit
+
+private let sharedClassificationSnapshotLock = OSAllocatedUnfairLock<SpokenWordClassificationInputs>(
+    initialState: .empty
+)
 
 /// 进度不随书目数量变化；启动、回前台与手动刷新单独读取，按服务端时间合并。
 @MainActor
@@ -205,6 +210,7 @@ final class SpokenWordStore {
         loadTaggedFolderFiles()
         loadBookItemFolders()
         if syncsThroughICloud {
+            publishSharedClassificationSnapshot()
             CloudKVSSync.shared.register(key: Self.cloudStorageKey) { [weak self] in
                 guard let self else { return }
                 if self.isRegisteredWithCloud {
@@ -302,15 +308,22 @@ extension SpokenWordStore {
 
     static let shared = SpokenWordStore()
 
+    nonisolated static var currentClassificationSnapshot: SpokenWordClassificationInputs {
+        sharedClassificationSnapshotLock.withLock { $0 }
+    }
+
+    private func publishSharedClassificationSnapshot() {
+        guard syncsThroughICloud else { return }
+        let snapshot = classificationSnapshot
+        sharedClassificationSnapshotLock.withLock { $0 = snapshot }
+    }
+
     // MARK: - Classification
 
     func kind(for song: Song) -> ListeningContentKind {
         classificationSnapshot.kind(
-            songID: song.id,
-            sourceID: song.sourceID,
-            filePath: song.filePath,
-            genre: song.genre,
-            serverLibraryID: song.serverLibraryID
+            songID: song.id, sourceID: song.sourceID, filePath: song.filePath,
+            genre: song.genre, serverLibraryID: song.serverLibraryID
         )
     }
 
@@ -338,6 +351,7 @@ extension SpokenWordStore {
         separatesAmbient = enabled
         revision &+= 1
         nonProgressRevision &+= 1
+        publishSharedClassificationSnapshot()
         NotificationCenter.default.post(name: .primuseSpokenWordDidChange, object: nil)
         scheduleFolderTagReclassification()
     }
@@ -347,10 +361,8 @@ extension SpokenWordStore {
     /// an explicit correction rather than clear one.
     func inferredKind(for song: Song) -> ListeningContentKind {
         classificationSnapshot.inferredKind(
-            sourceID: song.sourceID,
-            filePath: song.filePath,
-            genre: song.genre,
-            serverLibraryID: song.serverLibraryID
+            sourceID: song.sourceID, filePath: song.filePath,
+            genre: song.genre, serverLibraryID: song.serverLibraryID
         )
     }
 
@@ -477,6 +489,7 @@ extension SpokenWordStore {
         let regroupsBooks = reportBookItemFolders(bookFolders)
         guard affectsTags || regroupsBooks else { return }
         if affectsTags { cachedFolderRules = nil }
+        publishSharedClassificationSnapshot()
         scheduleFolderTagReclassification()
     }
 
@@ -655,58 +668,54 @@ extension SpokenWordStore {
 
     // MARK: - Whole-source and server-library tags
 
-    /// id 寻址、没有目录可标的源(Navidrome…):整个来源都是有声内容。
-    func isWholeSourceSpokenWord(sourceID: String) -> Bool {
-        isSpokenWordFolder(sourceID: sourceID, path: SpokenWordFolderTag.wholeSourcePath)
+    func wholeSourceKind(sourceID: String) -> ListeningContentKind? {
+        overrides[SpokenWordFolderTag.overrideKey(sourceID: sourceID, path: SpokenWordFolderTag.wholeSourcePath)]
     }
 
-    func setWholeSourceSpokenWord(_ isSpokenWord: Bool, sourceID: String) {
-        setFolderTag(isSpokenWord ? .spokenWord : .music, sourceID: sourceID, path: SpokenWordFolderTag.wholeSourcePath)
+    func setWholeSourceKind(_ kind: ListeningContentKind?, sourceID: String) {
+        setFolderTag(kind, sourceID: sourceID, path: SpokenWordFolderTag.wholeSourcePath)
     }
 
-    /// 按库组织的服务器(Jellyfin/Emby/Plex…):这一库归有声。
-    func isSpokenWordLibrary(sourceID: String, libraryID: String) -> Bool {
-        isSpokenWordFolder(sourceID: sourceID, path: SpokenWordFolderTag.libraryPath(libraryID: libraryID))
+    func libraryKind(sourceID: String, libraryID: String) -> ListeningContentKind? {
+        overrides[SpokenWordFolderTag.overrideKey(sourceID: sourceID, path: SpokenWordFolderTag.libraryPath(libraryID: libraryID))]
     }
 
     /// 这一库的归属有没有定过(用户选的,或第一次见到时的默认)。
     func hasSpokenWordLibraryDecision(sourceID: String, libraryID: String) -> Bool {
-        let key = SpokenWordFolderTag.overrideKey(
-            sourceID: sourceID,
-            path: SpokenWordFolderTag.libraryPath(libraryID: libraryID)
-        )
+        let key = SpokenWordFolderTag.overrideKey(sourceID: sourceID, path: SpokenWordFolderTag.libraryPath(libraryID: libraryID))
         return overrides[key] != nil || ledger.overrideChangedAt[key] != nil
     }
 
-    /// 按库选「音乐 / 有声」。两种选择都存成显式值:选了「音乐」的库之后再见到也不会再
-    /// 按「服务端说是有声书就默认归有声」处理。
-    func setSpokenWordLibrary(_ isSpokenWord: Bool, sourceID: String, libraryID: String) {
-        setFolderTag(
-            isSpokenWord ? .spokenWord : .music,
-            sourceID: sourceID,
-            path: SpokenWordFolderTag.libraryPath(libraryID: libraryID)
-        )
+    func hasExplicitPodcastLibraryDecision(sourceID: String, libraryID: String) -> Bool {
+        let key = SpokenWordFolderTag.overrideKey(sourceID: sourceID, path: SpokenWordFolderTag.libraryPath(libraryID: libraryID))
+        return ledger.podcastMarkChangedAt[key] != nil
     }
 
-    /// 这一库归到环境音(白噪音、雨声的库)。
-    func isAmbientLibrary(sourceID: String, libraryID: String) -> Bool {
-        folderKind(sourceID: sourceID, path: SpokenWordFolderTag.libraryPath(libraryID: libraryID)) == .ambient
-    }
-
-    func setAmbientLibrary(sourceID: String, libraryID: String) {
-        setFolderTag(.ambient, sourceID: sourceID, path: SpokenWordFolderTag.libraryPath(libraryID: libraryID))
+    func setLibraryKind(
+        _ kind: ListeningContentKind?,
+        sourceID: String,
+        libraryID: String,
+        marksPodcastDecision: Bool = false
+    ) {
+        let path = SpokenWordFolderTag.libraryPath(libraryID: libraryID)
+        let key = SpokenWordFolderTag.overrideKey(sourceID: sourceID, path: path)
+        if marksPodcastDecision, overrides[key] == kind {
+            ledger.podcastMarkChangedAt[key] = Date()
+            didChange(cloud: .prompt)
+            return
+        }
+        setFolderTag(kind, sourceID: sourceID, path: path)
+        if marksPodcastDecision {
+            ledger.podcastMarkChangedAt[key] = Date()
+        }
     }
 
     /// 服务端自己标成有声书的库第一次见到就归到有声;用户动过的(含改回音乐的)不碰。
     func registerDefaultSpokenWordLibraries(sourceID: String, libraryIDs: [String]) {
         var changed = false
         let now = Date()
-        for libraryID in libraryIDs
-        where !hasSpokenWordLibraryDecision(sourceID: sourceID, libraryID: libraryID) {
-            let key = SpokenWordFolderTag.overrideKey(
-                sourceID: sourceID,
-                path: SpokenWordFolderTag.libraryPath(libraryID: libraryID)
-            )
+        for libraryID in libraryIDs where !hasSpokenWordLibraryDecision(sourceID: sourceID, libraryID: libraryID) {
+            let key = SpokenWordFolderTag.overrideKey(sourceID: sourceID, path: SpokenWordFolderTag.libraryPath(libraryID: libraryID))
             overrides[key] = .spokenWord
             ledger.overrideChangedAt[key] = now
             changed = true
@@ -716,13 +725,7 @@ extension SpokenWordStore {
         scheduleFolderTagReclassification()
     }
 
-    /// Takes the current source list: path spelling for the rules, and tags
-    /// on folders a source no longer scans are dropped, so a tag never keeps
-    /// acting through a folder that was deselected. A source whose folders
-    /// are still being chosen (none saved yet) keeps its tags.
-    ///
-    /// `pruningStaleTags: false` 只更新路径写法、不清标签:Apple TV 各源自己扫描,
-    /// 扫的目录可以和手机不同,在那里按本机目录清标签会把手机上的标签同步删掉。
+    /// `pruningStaleTags: false` 只更新路径写法、不清标签(Apple TV 各源扫描范围可与手机不同)。
     func updateFolderTagSources(_ sources: [MusicSource], pruningStaleTags: Bool = true) {
         let descriptors = sources.filter { !$0.isDeleted }.map(LibraryFolderSourceDescriptor.init(source:))
         let scanned = Dictionary(
@@ -732,13 +735,12 @@ extension SpokenWordStore {
         var removed = false
         let now = Date()
         for key in overrides.keys where pruningStaleTags && SpokenWordFolderTag.isFolderKey(key) {
-            // 标签所在目录仍在某个扫描目录之下(勾了它的上级,它显示为「已包含」)就留着;
-            // 只有整棵都不再扫描才清掉。按文件 ID 寻址的网盘从 ID 看不出上下级,目录标签
-            // 一律留着 —— 不在扫描范围里的目录本来就匹配不到歌。
+            // 保留整源与分库保留路径;按文件 ID 寻址的网盘目录标签也一律留着。
             guard let tag = SpokenWordFolderTag.parse(overrideKey: key),
+                  !SpokenWordFolderTag.isReservedPath(tag.path),
                   let entry = scanned[tag.sourceID],
                   !entry.directories.isEmpty,
-                  !(entry.type.usesOpaqueDirectoryIdentifiers && !SpokenWordFolderTag.isReservedPath(tag.path)),
+                  !entry.type.usesOpaqueDirectoryIdentifiers,
                   !entry.directories.contains(where: {
                       SourceDirectorySelectionPolicy.covers($0, tag.path, for: entry.type)
                   }) else { continue }
@@ -794,6 +796,7 @@ extension SpokenWordStore {
             didChange(cloud: .prompt)
         } else if descriptorsChanged || declaredChanged || opaqueChanged {
             cachedFolderRules = nil
+            publishSharedClassificationSnapshot()
         }
         let hasTags = overrides.keys.contains(where: SpokenWordFolderTag.isFolderKey)
         if removed || ((descriptorsChanged || opaqueChanged) && hasTags) || declaredChanged
@@ -836,25 +839,16 @@ extension SpokenWordStore {
         didChange(cloud: .prompt)
     }
 
-    /// Moves songs to `kind` the way a song's own menu does: a song whose tags
-    /// or folder already say `kind` just drops its correction and keeps
-    /// following them; the rest get one.
     func move(_ songs: [Song], to kind: ListeningContentKind) {
         let inputs = classificationSnapshot
         var corrected: [String] = []
         var inferred: [String] = []
         for song in songs {
             let inferredKind = inputs.inferredKind(
-                sourceID: song.sourceID,
-                filePath: song.filePath,
-                genre: song.genre,
-                serverLibraryID: song.serverLibraryID
+                sourceID: song.sourceID, filePath: song.filePath,
+                genre: song.genre, serverLibraryID: song.serverLibraryID
             )
-            if inferredKind == kind {
-                inferred.append(song.id)
-            } else {
-                corrected.append(song.id)
-            }
+            if inferredKind == kind { inferred.append(song.id) } else { corrected.append(song.id) }
         }
         setKind(kind, forSongIDs: corrected)
         setKind(nil, forSongIDs: inferred)
@@ -864,15 +858,11 @@ extension SpokenWordStore {
 
     func position(forSongID songID: String) -> StoredPosition? { positions[songID] }
 
-    /// The progress a book item carries for `songID`, the same fields the
-    /// shelf builds its items from.
     func progress(forSongID songID: String) -> SpokenWordItemProgress {
         let stored = positions[songID]
         return SpokenWordItemProgress(
-            knownDuration: stored?.duration,
-            position: stored?.position,
-            positionUpdatedAt: stored?.updatedAt,
-            finishedAt: finishedAt[songID]
+            knownDuration: stored?.duration, position: stored?.position,
+            positionUpdatedAt: stored?.updatedAt, finishedAt: finishedAt[songID]
         )
     }
 
@@ -1197,7 +1187,10 @@ extension SpokenWordStore {
 
     private func didChange(cloud urgency: CloudUrgency?, progressOnly: Bool = false) {
         revision &+= 1
-        if !progressOnly { nonProgressRevision &+= 1 }
+        if !progressOnly {
+            nonProgressRevision &+= 1
+            publishSharedClassificationSnapshot()
+        }
         scheduleSave()
         if let urgency { scheduleCloudPush(urgency) }
         NotificationCenter.default.post(name: .primuseSpokenWordDidChange, object: nil)
@@ -1254,16 +1247,11 @@ extension SpokenWordStore {
 
     private func saveNow() {
         let payload = Payload(
-            overrides: storedOverrideValues,
-            positions: positions,
-            bookmarks: bookmarks,
-            finishedAt: finishedAt,
-            bookRates: bookRates,
-            archivedAt: archivedAt,
+            overrides: storedOverrideValues, positions: positions, bookmarks: bookmarks,
+            finishedAt: finishedAt, bookRates: bookRates, archivedAt: archivedAt,
             podcastSongIDs: podcastOverrideIDs.sorted(),
             ambientSongIDs: SpokenWordOverrideStorage.ambientIDs(overrides).sorted(),
-            ledger: ledger,
-            remoteListeningAt: remoteListeningAt.filter { lastChange(forSongID: $0.key) == $0.value }
+            ledger: ledger, remoteListeningAt: remoteListeningAt.filter { lastChange(forSongID: $0.key) == $0.value }
         )
         guard let data = try? JSONEncoder().encode(payload) else { return }
         try? data.write(to: storeURL, options: .atomic)
@@ -1273,17 +1261,10 @@ extension SpokenWordStore {
 
     private var localRecords: SpokenWordLocalRecords {
         SpokenWordLocalRecords(
-            positions: positions.mapValues {
-                .init(position: $0.position, duration: $0.duration, updatedAt: $0.updatedAt)
-            },
-            finishedAt: finishedAt,
-            bookmarks: bookmarks,
-            overrides: storedOverrideValues,
-            bookRates: bookRates,
-            archivedAt: archivedAt,
-            podcastSongIDs: podcastOverrideIDs,
-            ambientSongIDs: SpokenWordOverrideStorage.ambientIDs(overrides),
-            ledger: ledger
+            positions: positions.mapValues { .init(position: $0.position, duration: $0.duration, updatedAt: $0.updatedAt) },
+            finishedAt: finishedAt, bookmarks: bookmarks, overrides: storedOverrideValues,
+            bookRates: bookRates, archivedAt: archivedAt, podcastSongIDs: podcastOverrideIDs,
+            ambientSongIDs: SpokenWordOverrideStorage.ambientIDs(overrides), ledger: ledger
         )
     }
 

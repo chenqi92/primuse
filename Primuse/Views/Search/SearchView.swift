@@ -623,6 +623,8 @@ struct SearchView: View {
     /// 出来时显示 loading 占位, 避免 200ms+ 窗口里先闪一下 "无匹配" 再
     /// 跳到结果。
     @State private var isSearching: Bool = false
+    /// 本地搜索读不了曲库的那个词(不是「没有匹配」,界面给重试)。
+    @State private var localSearchFailedQuery: String?
     @State private var isIntelligenceSearching: Bool = false
     @State private var semanticSearchFeedback: SemanticSearchFeedback = .idle
     /// 当前已经渲染的结果对应的 query。如果它与 searchText 不一致, 说明
@@ -1716,10 +1718,10 @@ struct SearchView: View {
             } else if isSearching && renderedQuery != searchText {
                 searchingPlaceholder
             } else if !hasVisibleSearchResults {
-                if isSearching || renderedQuery != searchText {
+                if isSearching || (renderedQuery != searchText && localSearchFailedQuery != searchText) {
                     searchingPlaceholder
                 } else {
-                    ContentUnavailableView.search(text: searchText)
+                    SearchNoMatchesView(text: searchText, failed: localSearchFailedQuery == searchText) { performSearch(query: searchText) }
                         .pmAppearFade(.contentAppear)
                 }
             } else {
@@ -1883,10 +1885,10 @@ struct SearchView: View {
         } else if isSearching && renderedQuery != searchText {
             macSearchingPlaceholder
         } else if !hasVisibleSearchResults {
-            if isSearching || renderedQuery != searchText {
+            if isSearching || (renderedQuery != searchText && localSearchFailedQuery != searchText) {
                 macSearchingPlaceholder
             } else {
-                ContentUnavailableView.search(text: searchText)
+                SearchNoMatchesView(text: searchText, failed: localSearchFailedQuery == searchText) { performSearch(query: searchText) }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .pmAppearFade(.contentAppear)
             }
@@ -4863,8 +4865,8 @@ struct SearchView: View {
                     songsSnapshot = try await catalogReader.songsInLibraryOrder(ids: scopeSnapshot.songIDs, scope: .visible)
                 } catch {
                     guard !Task.isCancelled else { return }
-                    plog("🔎 Catalog scoped search failed: \(error.localizedDescription)")
-                    songsSnapshot = []
+                    localSearchFailedQuery = LibrarySearchCatalogFallback.failed(query, "scoped search", error)
+                    return
                 }
             } else {
                 songsSnapshot = memorySnapshot?.songs ?? []
@@ -4907,21 +4909,18 @@ struct SearchView: View {
             }
             guard !Task.isCancelled else { return }
 
-            var lyricsFallback: Task<LibrarySearchOutput, Never>?
+            var lyricsFallback: Task<LibrarySearchOutput?, Never>?
             defer { lyricsFallback?.cancel() }
             let output: LibrarySearchOutput
+            // 目录路径下兜底也读目录(分批流式),不再拿一份永远是空的内存快照。
+            let fallbackReader = literalFromMemory ? catalogReader : nil
+            let fallbackSongs = literalFromMemory ? [] : songsSnapshot
             if let indexed {
                 if !indexed.lyricsIndexComplete, matchKinds.contains(.lyrics) {
-                    let lyricsSongs = literalFromMemory ? library.searchSongSnapshot(musicOnly: true).songs : songsSnapshot
                     lyricsFallback = Task.detached(priority: .utility) {
-                        LibrarySearchWorker.compute(
-                            query: query,
-                            songs: lyricsSongs,
-                            albums: [],
-                            cache: cacheSnapshot,
-                            includeMetadata: false,
-                            includeLyrics: true,
-                            albumLimit: 0
+                        await LibrarySearchCatalogFallback.compute(
+                            query: query, songs: fallbackSongs, reader: fallbackReader, albums: [], cache: cacheSnapshot,
+                            includeMetadata: false, includeLyrics: true, albumLimit: 0, emptyMeansUnreadable: catalogReader == nil
                         )
                     }
                 }
@@ -4930,23 +4929,20 @@ struct SearchView: View {
                 // FTS5/trigram is unavailable only on an unsupported SQLite
                 // runtime. Keep the corrected cancellable worker as a safe
                 // compatibility fallback.
-                let fallbackSongs = literalFromMemory ? library.searchSongSnapshot(musicOnly: true).songs : songsSnapshot
                 let fallbackWorker = Task.detached(priority: .userInitiated) {
-                    LibrarySearchWorker.compute(
-                        query: query,
-                        songs: fallbackSongs,
-                        albums: albumsSnapshot,
-                        cache: cacheSnapshot,
-                        sourceTypes: sourceTypes,
-                        matchKinds: matchKinds,
-                        songLimit: scopedSearch ? fallbackSongs.count : 120
+                    await LibrarySearchCatalogFallback.compute(
+                        query: query, songs: fallbackSongs, reader: fallbackReader, albums: albumsSnapshot, cache: cacheSnapshot,
+                        sourceTypes: sourceTypes, matchKinds: matchKinds, songLimit: scopedSearch ? fallbackSongs.count : 120,
+                        emptyMeansUnreadable: catalogReader == nil
                     )
                 }
-                output = await withTaskCancellationHandler {
+                let computed = await withTaskCancellationHandler {
                     await fallbackWorker.value
                 } onCancel: {
                     fallbackWorker.cancel()
                 }
+                guard let computed else { localSearchFailedQuery = LibrarySearchCatalogFallback.failed(query, "fallback search", nil); return }
+                output = computed
             }
             guard !Task.isCancelled else { return }
             guard myGen == workCoordinator.generation else { return }
@@ -4955,6 +4951,7 @@ struct SearchView: View {
             keywordArtists = []
             if renderedQuery != query { collectionResults = [] }
             renderedQuery = query
+            localSearchFailedQuery = nil
             if startupSourceIDs != nil { return }
             let songsFinishedAt = ProcessInfo.processInfo.systemUptime
             let catalog = await SearchCatalogSupport.collections(
@@ -4996,6 +4993,7 @@ struct SearchView: View {
                     lyricsFallback.cancel()
                 }
                 guard !Task.isCancelled, myGen == workCoordinator.generation else { return }
+                guard let fallback else { localSearchFailedQuery = searchResults.isEmpty ? query : nil; return }
                 searchResults = mergeIndexedSearch(output, literalFallback: fallback).songResults
                 workCoordinator.lyricsCache = fallback.cache
             }

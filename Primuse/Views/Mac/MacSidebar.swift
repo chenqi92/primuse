@@ -568,14 +568,14 @@ struct MacSidebar: View {
         .disabled(isEmpty)
 
         Button {
-            player.appendToQueue(library.playlistSongs(playlist.id).filteredPlayable())
+            player.appendPlaylistMembers(playlist.id, in: library)
         } label: {
             Label("add_to_queue", systemImage: "text.line.last.and.arrowtriangle.forward")
         }
         .disabled(isEmpty)
 
         Button {
-            player.insertNextInQueue(library.playlistSongs(playlist.id).filteredPlayable())
+            player.insertNextPlaylistMembers(playlist.id, in: library)
         } label: {
             Label("up_next", systemImage: "text.line.first.and.arrowtriangle.forward")
         }
@@ -672,11 +672,7 @@ struct MacSidebar: View {
     }
 
     private func playPlaylist(_ playlist: Playlist, shuffled: Bool = false) {
-        let playable = library.playlistSongs(playlist.id).filteredPlayable()
-        let queue = shuffled ? player.shufflePlayOrder(playable) : playable
-        guard !queue.isEmpty else { return }
-        if shuffled { player.shuffleEnabled = true }
-        Task { await player.play(queue: queue, startingAt: 0, recentItem: .init(kind: .playlist, entityID: playlist.id)) }
+        player.playPlaylistMembers(playlist.id, in: library, shuffled: shuffled)
     }
 
     /// 「歌单」分区展示的歌单 —— 过滤掉 liked 系统歌单, 因为它已经作为

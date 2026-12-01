@@ -84,11 +84,16 @@ extension LibrarySnapshotSync {
 
         // 3. 整理。
         noteAutomaticUploadStage(.preparation)
+        let excluded = Self.deviceSettings(in: directory).optedOutSourceIDs
         guard let cloudSources = cloudSnapshotSources() else {
-            plog("LibrarySnapshotSync: cloud snapshot source filtering failed")
+            logCloudSnapshotSourceFilteringFailure(
+                stage: "stagedSourcesLookup",
+                cloudSources: nil,
+                excludedSourceIDs: excluded,
+                exportData: exportData
+            )
             return .failure(.snapshotPreparationFailed)
         }
-        let excluded = Self.deviceSettings(in: directory).optedOutSourceIDs
         guard let keptExport = exportManifest else {
             return await prepareInOneGo(exportData, cloudSources: cloudSources, excluded: excluded, fingerprint: fingerprint)
         }
@@ -163,7 +168,12 @@ extension LibrarySnapshotSync {
         noteRunTimings(run.timing)
         switch outcome {
         case .finished(nil):
-            plog("LibrarySnapshotSync: cloud snapshot source filtering failed")
+            logCloudSnapshotSourceFilteringFailure(
+                stage: "stagedPreparationRun",
+                cloudSources: cloudSources,
+                excludedSourceIDs: excluded,
+                exportData: exportData
+            )
             return .failure(.snapshotPreparationFailed)
         case .finished(let prepared?):
             let total = run.timing.totalWorkMilliseconds > 0 ? run.timing.totalWorkMilliseconds : run.timing.workMilliseconds
@@ -216,12 +226,22 @@ extension LibrarySnapshotSync {
             maximumArtworkBytes: MusicLibrary.portableArtworkBudgetBytes, limits: .standard,
             pageSize: automaticPreparationPageSize, resumable: nil
         ) else {
-            plog("LibrarySnapshotSync: cloud snapshot source filtering failed")
+            logCloudSnapshotSourceFilteringFailure(
+                stage: "oneGoPreparationInit",
+                cloudSources: cloudSources,
+                excludedSourceIDs: excluded,
+                exportData: export
+            )
             return .failure(.snapshotPreparationFailed)
         }
         guard case .finished(let prepared?) = await run.run() else {
             guard !Task.isCancelled else { return .failure(.cancelled) }
-            plog("LibrarySnapshotSync: cloud snapshot source filtering failed")
+            logCloudSnapshotSourceFilteringFailure(
+                stage: "oneGoPreparationRun",
+                cloudSources: cloudSources,
+                excludedSourceIDs: excluded,
+                exportData: export
+            )
             return .failure(.snapshotPreparationFailed)
         }
         // 整理好了先留下,再看取消:这一次就停在这里,下一次直接传留着的那份。

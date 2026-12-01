@@ -39,6 +39,11 @@ struct TagEditorView: View {
     @State private var yearText: String
     @State private var trackText: String
     @State private var discText: String
+    @State private var composer: String
+    @State private var bpmText: String
+    @State private var mood: String
+    @State private var language: String
+    @State private var comment: String
     @State private var lyricsText = ""
     @State private var originalLyricsText = ""
     @State private var initialLyricsLines: [LyricLine]?
@@ -71,6 +76,8 @@ struct TagEditorView: View {
     @State private var writebackNoticeMessage: String?
     @State private var savedSongPendingNotice: Song?
     @State private var isSaving = false
+    @State private var saveTask: Task<Void, Never>?
+    @State private var activeSaveID: UUID?
     @State private var resolvedServerFilePath: String?
     @State private var coverImportID = UUID()
     @State private var isLoadingCover = false
@@ -112,24 +119,21 @@ struct TagEditorView: View {
     @State private var cachedGenreChips: [String] = []
     @State private var initialSong: Song
 
-    init(
-        song: Song,
-        queue: [Song] = [],
-        onSave: ((Song) -> Void)? = nil,
-        onNavigate: ((Song) -> Void)? = nil
-    ) {
-        self.song = song
-        self.queue = queue
-        self.onSave = onSave
-        self.onNavigate = onNavigate
+    init(song: Song, queue: [Song] = [], onSave: ((Song) -> Void)? = nil, onNavigate: ((Song) -> Void)? = nil) {
+        self.song = song; self.queue = queue; self.onSave = onSave; self.onNavigate = onNavigate
         _title = State(initialValue: song.title)
         _fileNameStem = State(initialValue: ((song.filePath as NSString).lastPathComponent as NSString).deletingPathExtension)
         _artist = State(initialValue: song.artistName ?? "")
         _album = State(initialValue: song.albumTitle ?? "")
         _genre = State(initialValue: song.genre ?? "")
-        _yearText = State(initialValue: song.year.map { String($0) } ?? "")
-        _trackText = State(initialValue: song.trackNumber.map { String($0) } ?? "")
-        _discText = State(initialValue: song.discNumber.map { String($0) } ?? "")
+        _yearText = State(initialValue: song.year.map(String.init) ?? "")
+        _trackText = State(initialValue: song.trackNumber.map(String.init) ?? "")
+        _discText = State(initialValue: song.discNumber.map(String.init) ?? "")
+        _composer = State(initialValue: song.composer ?? "")
+        _bpmText = State(initialValue: song.bpm.map(String.init) ?? "")
+        _mood = State(initialValue: song.mood ?? "")
+        _language = State(initialValue: song.language ?? "")
+        _comment = State(initialValue: song.comment ?? "")
         _initialSong = State(initialValue: song)
     }
 
@@ -198,44 +202,25 @@ struct TagEditorView: View {
                 tagConflict = remembered
             }
         }
-        .alert(
-            String(localized: "tag_editor_lyrics_error_title"),
-            isPresented: Binding(
-                get: { lyricsErrorMessage != nil },
-                set: { if !$0 { lyricsErrorMessage = nil } }
-            )
-        ) {
+        .onDisappear { cancelActiveSave() }
+        .alert(String(localized: "tag_editor_lyrics_error_title"), isPresented: Binding(
+            get: { lyricsErrorMessage != nil }, set: { if !$0 { lyricsErrorMessage = nil } }
+        )) {
             Button(String(localized: "done"), role: .cancel) { finishIfSaveCompleted() }
-        } message: {
-            Text(lyricsErrorMessage ?? "")
-        }
-        .alert(
-            String(localized: "tag_editor_writeback_error_title"),
-            isPresented: Binding(
-                get: { writebackErrorMessage != nil },
-                set: { if !$0 { writebackErrorMessage = nil } }
-            )
-        ) {
+        } message: { Text(lyricsErrorMessage ?? "") }
+        .alert(String(localized: "tag_editor_writeback_error_title"), isPresented: Binding(
+            get: { writebackErrorMessage != nil }, set: { if !$0 { writebackErrorMessage = nil } }
+        )) {
             Button(String(localized: "done"), role: .cancel) { finishIfSaveCompleted() }
-        } message: {
-            Text(writebackErrorMessage ?? "")
-        }
-        .alert(
-            String(localized: "tag_editor_writeback_notice_title"),
-            isPresented: Binding(
-                get: { writebackNoticeMessage != nil },
-                set: { if !$0 { writebackNoticeMessage = nil } }
-            )
-        ) {
+        } message: { Text(writebackErrorMessage ?? "") }
+        .alert(String(localized: "tag_editor_writeback_notice_title"), isPresented: Binding(
+            get: { writebackNoticeMessage != nil }, set: { if !$0 { writebackNoticeMessage = nil } }
+        )) {
             ForEach(postSaveRemedies, id: \.self) { remedy in
                 Button(remedy.title) { startRemedy(remedy, resavingLyrics: true) }
             }
-            Button(String(localized: "done"), role: .cancel) {
-                finishAfterNotice()
-            }
-        } message: {
-            Text(writebackNoticeMessage ?? "")
-        }
+            Button(String(localized: "done"), role: .cancel) { finishAfterNotice() }
+        } message: { Text(writebackNoticeMessage ?? "") }
         .modifier(TagEditorSaveLocationPrompts(
             showsFolderPicker: $showFolderAccessPicker,
             pendingEmbedRemedy: $pendingEmbedRemedy,
@@ -245,7 +230,7 @@ struct TagEditorView: View {
             onEmbedCancelled: { cancelRemedy() },
             onConflictResolved: { resolution in
                 forgetRememberedConflict()
-                Task { _ = await save(resolvedConflict: resolution) }
+                startSave(resolvedConflict: resolution)
             },
             onConflictCancelled: { forgetRememberedConflict() }
         ))
@@ -285,7 +270,7 @@ struct TagEditorView: View {
     @ViewBuilder
     private var lyricsDeleteConfirmActions: some View {
         Button(String(localized: "tag_editor_lyrics_delete"), role: .destructive) {
-            Task { _ = await save(allowLyricsRemoval: true) }
+            startSave(allowLyricsRemoval: true)
         }
         Button(String(localized: "cancel"), role: .cancel) {}
     }
@@ -366,7 +351,7 @@ struct TagEditorView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "cancel")) { cancelEditing() }
-                        .disabled(isSaving || isLoadingCover)
+                        .disabled(isLoadingCover)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button { requestSave() } label: {
@@ -851,7 +836,7 @@ struct TagEditorView: View {
     }
 
     private var moreFieldsSection: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 7) {
                     fieldLabel("tag_editor_track")
@@ -861,10 +846,30 @@ struct TagEditorView: View {
                     fieldLabel("tag_editor_disc")
                     editableField(text: $discText, placeholder: "tag_editor_disc", keyboard: .numberPad)
                 }
+                VStack(alignment: .leading, spacing: 7) {
+                    fieldLabel("tag_editor_bpm")
+                    editableField(text: $bpmText, placeholder: "tag_editor_bpm", keyboard: .numberPad)
+                }
             }
-
-            encodingFixButton
-                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 7) {
+                fieldLabel("tag_editor_composer")
+                editableField(text: $composer, placeholder: "tag_editor_composer")
+            }
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 7) {
+                    fieldLabel("tag_editor_mood")
+                    editableField(text: $mood, placeholder: "tag_editor_mood")
+                }
+                VStack(alignment: .leading, spacing: 7) {
+                    fieldLabel("tag_editor_language")
+                    editableField(text: $language, placeholder: "tag_editor_language")
+                }
+            }
+            VStack(alignment: .leading, spacing: 7) {
+                fieldLabel("tag_editor_comment")
+                editableField(text: $comment, placeholder: "tag_editor_comment")
+            }
+            encodingFixButton.padding(.top, 2)
         }
     }
 
@@ -1094,11 +1099,7 @@ struct TagEditorView: View {
     private func navigate(to target: Song) {
         guard let onNavigate else { return }
         if canSubmitChanges {
-            Task {
-                if await save() {
-                    onNavigate(target)
-                }
-            }
+            startSave { if $0 { onNavigate(target) } }
         } else {
             onNavigate(target)
         }
@@ -1181,6 +1182,7 @@ struct TagEditorView: View {
                     macField(String(localized: "tag_editor_title"), text: $title, original: initialSong.title)
                     macField(String(localized: "tag_editor_artist"), text: $artist, original: initialSong.artistName ?? "")
                     macField(String(localized: "tag_editor_album"), text: $album, original: initialSong.albumTitle ?? "")
+                    macField(String(localized: "tag_editor_composer"), text: $composer, original: initialSong.composer ?? "")
                     macEncodingFixRow
                     macReadOnlyField(String(localized: "tag_editor_field_format"), value: song.detailedFormatName)
                     macReadOnlyField(String(localized: "tag_editor_field_audio_spec"), value: macAudioSpec)
@@ -1192,6 +1194,10 @@ struct TagEditorView: View {
                         macField(String(localized: "tag_editor_track"), text: $trackText, original: initialSong.trackNumber.map(String.init) ?? "")
                         macField(String(localized: "tag_editor_disc"), text: $discText, original: initialSong.discNumber.map(String.init) ?? "")
                     }
+                    macField(String(localized: "tag_editor_bpm"), text: $bpmText, original: initialSong.bpm.map(String.init) ?? "")
+                    macField(String(localized: "tag_editor_mood"), text: $mood, original: initialSong.mood ?? "")
+                    macField(String(localized: "tag_editor_language"), text: $language, original: initialSong.language ?? "")
+                    macField(String(localized: "tag_editor_comment"), text: $comment, original: initialSong.comment ?? "")
 
                     macLyricsEditor
 
@@ -1258,7 +1264,8 @@ struct TagEditorView: View {
                         .padding(.horizontal, 14)
                 }
                 .buttonStyle(.plain)
-                .disabled(isSaving || isLoadingCover)
+                .keyboardShortcut(.cancelAction)
+                .disabled(isLoadingCover)
 
                 Button {
                     requestSave()
@@ -1397,7 +1404,7 @@ struct TagEditorView: View {
     }
 
     private var macChangedCount: Int {
-        metadataEdits.count + (requestedRenameStem == nil ? 0 : 1)
+        metadataEdits.count + extendedChangeCount + (requestedRenameStem == nil ? 0 : 1)
             + (pickedCoverData == nil ? 0 : 1) + stagedPictures.count + (displayPictureID == nil ? 0 : 1) + (hasLyricsChanges ? 1 : 0)
     }
 
@@ -1789,8 +1796,40 @@ struct TagEditorView: View {
         }
     }
 
+    private var parsedBPM: Int? {
+        guard let v = Self.trimmedOrNil(bpmText).flatMap(Int.init), v > 0 else { return nil }
+        return v
+    }
+
+    private var extendedTagEdits: EmbeddedMetadataEdits.ExtendedTagEdits {
+        var edits = EmbeddedMetadataEdits.ExtendedTagEdits()
+        let newComment = Self.trimmedOrNil(comment), newMood = Self.trimmedOrNil(mood)
+        let newLanguage = Self.trimmedOrNil(language), newComposer = Self.trimmedOrNil(composer), newBPM = parsedBPM
+        if newComment != Self.trimmedOrNil(initialSong.comment ?? "") { edits.comment = .set(newComment) }
+        if newMood != Self.trimmedOrNil(initialSong.mood ?? "") { edits.mood = .set(newMood) }
+        if newLanguage != Self.trimmedOrNil(initialSong.language ?? "") { edits.language = .set(newLanguage) }
+        if newComposer != Self.trimmedOrNil(initialSong.composer ?? "") { edits.composer = .set(newComposer) }
+        if newBPM != initialSong.bpm { edits.bpm = .set(newBPM) }
+        return edits
+    }
+
+    private var extendedChangeCount: Int {
+        let e = extendedTagEdits
+        return (e.comment == .keep ? 0 : 1) + (e.mood == .keep ? 0 : 1) + (e.language == .keep ? 0 : 1)
+            + (e.composer == .keep ? 0 : 1) + (e.bpm == .keep ? 0 : 1)
+    }
+
+    private static func applyingExtended(_ edits: EmbeddedMetadataEdits.ExtendedTagEdits, to song: inout Song) {
+        if case .set(let v) = edits.comment { song.comment = v }
+        if case .set(let v) = edits.mood { song.mood = v }
+        if case .set(let v) = edits.language { song.language = v }
+        if case .set(let v) = edits.composer { song.composer = v }
+        if case .set(let v) = edits.bpm { song.bpm = v }
+    }
+
     private var hasChanges: Bool {
-        !metadataEdits.isEmpty || requestedRenameStem != nil || pickedCoverData != nil || !stagedPictures.isEmpty || displayPictureID != nil || hasLyricsChanges
+        !metadataEdits.isEmpty || extendedChangeCount > 0 || requestedRenameStem != nil || pickedCoverData != nil
+            || !stagedPictures.isEmpty || displayPictureID != nil || hasLyricsChanges
     }
 
     private var hasLyricsChanges: Bool {
@@ -1868,7 +1907,32 @@ struct TagEditorView: View {
             showLyricsDeleteConfirm = true
             return
         }
-        Task { _ = await save() }
+        startSave()
+    }
+
+    @MainActor
+    private func startSave(
+        allowLyricsRemoval: Bool = false,
+        resolvedConflict: TagWriteConflict.Resolution? = nil,
+        onSaved: ((Bool) -> Void)? = nil
+    ) {
+        guard canSubmitChanges || (resolvedConflict != nil && !isSaving && !isLoadingCover) else { return }
+        let saveID = UUID()
+        activeSaveID = saveID
+        isSaving = true
+        saveTask = Task { @MainActor in
+            let succeeded = await save(allowLyricsRemoval: allowLyricsRemoval, resolvedConflict: resolvedConflict, saveID: saveID)
+            guard activeSaveID == saveID else { return }
+            activeSaveID = nil
+            saveTask = nil
+            isSaving = false
+            onSaved?(succeeded)
+        }
+    }
+
+    private static func appendNotice(_ current: inout String?, _ addition: String?) {
+        let parts = [current, addition].compactMap { $0 }.filter { !$0.isEmpty }
+        current = parts.isEmpty ? nil : parts.joined(separator: "\n")
     }
 
     /// - Parameter resolvedConflict: 文件在别处也改过、用户在冲突面板里选好之后要写的两行和封面。
@@ -1876,12 +1940,10 @@ struct TagEditorView: View {
     @MainActor
     private func save(
         allowLyricsRemoval: Bool = false,
-        resolvedConflict: TagWriteConflict.Resolution? = nil
+        resolvedConflict: TagWriteConflict.Resolution? = nil,
+        saveID: UUID
     ) async -> Bool {
-        guard canSubmitChanges || (resolvedConflict != nil && !isSaving && !isLoadingCover) else { return false }
-        isSaving = true
-        defer { isSaving = false }
-
+        var isSaveActive: Bool { activeSaveID == saveID && !Task.isCancelled }
         // 冲突判断按库里记的文件身份做：从正在播放或列表打开时拿到的那份可能是
         // 重扫前的旧行，拿它去写回会一直判成「编辑期间已发生变化」。
         var original = resolvedConflict?.original ?? library.storedSong(id: song.id) ?? song
@@ -1891,26 +1953,23 @@ struct TagEditorView: View {
         if let renameStem {
             do {
                 try await sourceManager.validateSongFileRename(original, stem: renameStem)
+                guard isSaveActive else { return false }
             } catch {
+                guard isSaveActive, !OperationCancellationPolicy.isCancellation(error) else { return false }
                 writebackErrorMessage = error.localizedDescription
                 return false
             }
         }
 
         // 冲突里选了文件里现在的封面:这张不写,资料库的封面换成文件里那张。
-        let coverData: Data?
-        if let resolvedConflict {
-            coverData = resolvedConflict.coverData == nil ? nil : pickedCoverData
-        } else {
-            coverData = pickedCoverData
-        }
-
-        let localDisplayPicture = displayPictureID.flatMap { id in
-            stagedPictures[id] ?? savedDisplayPicture
-        }
+        let coverData: Data? = resolvedConflict != nil
+            ? (resolvedConflict?.coverData == nil ? nil : pickedCoverData)
+            : pickedCoverData
+        let localDisplayPicture = displayPictureID.flatMap { stagedPictures[$0] ?? savedDisplayPicture }
         if !stagedPictures.isEmpty {
             do {
                 let current = try await sourceManager.writeEmbeddedPictures(stagedPictures, for: original)
+                guard isSaveActive else { return false }
                 var refreshed = current
                 if let main = (coverSlots.first(where: { $0.picture.role == 3 }) ?? coverSlots.first)?.picture,
                    let replacement = stagedPictures[main.id],
@@ -1928,33 +1987,40 @@ struct TagEditorView: View {
                 stagedPictures = [:]
                 savedDisplayPicture = localDisplayPicture
                 await loadEmbeddedPictures(for: refreshed)
+                guard isSaveActive else { return false }
             } catch {
+                guard isSaveActive, !OperationCancellationPolicy.isCancellation(error) else { return false }
                 writebackErrorMessage = error.localizedDescription
                 return false
             }
         }
 
+        let extEdits = extendedTagEdits
+        Self.applyingExtended(extEdits, to: &updated)
+        let standardTagOrCoverChanged = coverData != nil || SongUserMetadataPolicy.editableFieldsChanged(from: original, to: updated)
         // Do not update that reference before remote verification: otherwise a
         // failed WebDAV replacement would still make the app show the new cover.
-        let tagOrCoverChanged = coverData != nil
-            || SongUserMetadataPolicy.editableFieldsChanged(from: original, to: updated)
+        let tagOrCoverChanged = standardTagOrCoverChanged || extEdits.hasChanges
         // 只有真的写了用户的值才打「用户编辑」标记;冲突里全选文件里的值,资料库只是跟上文件。
         if tagOrCoverChanged { updated.userMetadataEditedAt = Date() }
 
         var sourceMutationOccurred = false
         var metadataSavedLocally = false
         var metadataWritebackNotice: String?
-        if tagOrCoverChanged {
+        if standardTagOrCoverChanged {
             // 写不进源的修改(只读源、拒绝写入、连不上、写到一半失败)照样存在 Primuse,
             // 和批量编辑同一套判断;没写成的说明原因,记进补写清单,音乐源能连上时自动再写。
             let written: BatchTagEditService.Written
             var explainsKeptLocal = false
             do {
-                let report = try await sourceManager.writeTagMetadata(
-                    original: original,
-                    updated: updated,
-                    coverData: coverData
-                )
+                // 扩展标签跟着这一次写入走（任务本地值），不放进进程共享的状态：
+                // 批量编辑或刮削写回同时进行时，不会把这首歌的扩展标签写进别的文件。
+                let report = try await EmbeddedExtendedTagScope.run(extEdits) {
+                    try await sourceManager.writeTagMetadata(
+                        original: original, updated: updated, coverData: coverData
+                    )
+                }
+                guard isSaveActive else { return false }
                 if let conflict = report.conflict {
                     // 同一项两边都改了:不写、不关页面,草稿留着,让用户选保留哪边。
                     tagConflict = conflict
@@ -1970,38 +2036,61 @@ struct TagEditorView: View {
                 // 拒绝写入、只读源的说明里已经写了「只保存在 Primuse」。
                 explainsKeptLocal = written.missedWrite && report.localSaveNotice == nil
             } catch {
+                guard isSaveActive, !OperationCancellationPolicy.isCancellation(error) else { return false }
                 written = BatchTagEditService.written(after: error, song: updated, coverChanged: coverData != nil)
                 explainsKeptLocal = true
             }
             updated = written.song
+            Self.applyingExtended(extEdits, to: &updated)
             metadataSavedLocally = written.isLocalOnly
             metadataWritebackNotice = written.notice
             // 补写只写文字标签,只换了封面的不进补写清单。
-            let rewritesLater = written.missedWrite
-                && SongUserMetadataPolicy.editableFieldsChanged(from: original, to: updated)
+            let rewritesLater = written.missedWrite && SongUserMetadataPolicy.editableFieldsChanged(from: original, to: updated)
             if explainsKeptLocal {
-                let keptLocal = rewritesLater
-                    ? String(localized: "tag_editor_metadata_writeback_kept_local_retry")
-                    : String(localized: "tag_editor_metadata_writeback_kept_local")
-                metadataWritebackNotice = [written.notice, keptLocal]
-                    .compactMap { $0 }
-                    .joined(separator: "\n")
+                Self.appendNotice(&metadataWritebackNotice, String(localized: rewritesLater
+                    ? "tag_editor_metadata_writeback_kept_local_retry"
+                    : "tag_editor_metadata_writeback_kept_local"))
             }
             if rewritesLater {
                 // Written again on its own once the source takes writes,
                 // like a batch edit the source did not take.
                 PendingTagWritebackStore.shared.record(BatchTagEditService.LocalOnlyWrite(
-                    songID: updated.id,
-                    title: updated.title,
-                    artist: updated.artistName,
-                    sourceID: updated.sourceID,
-                    filePath: updated.filePath,
-                    reason: written.notice,
-                    canRetry: true,
-                    refused: written.wasRefused,
-                    missedWrite: true,
-                    original: original
+                    songID: updated.id, title: updated.title, artist: updated.artistName,
+                    sourceID: updated.sourceID, filePath: updated.filePath, reason: written.notice,
+                    canRetry: true, refused: written.wasRefused, missedWrite: true, original: original
                 ))
+            }
+        } else if extEdits.hasChanges {
+            let mode = await sourceManager.tagMetadataPersistenceMode(for: original)
+            guard isSaveActive else { return false }
+            if mode == .embedded, await sourceManager.supportsEmbeddedTagWrite(for: original) {
+                let commentEdit: EmbeddedLyricsEdit
+                switch extEdits.comment {
+                case .keep: commentEdit = .keep
+                case .set(let s): commentEdit = s.map { .set($0) } ?? .remove
+                }
+                do {
+                    let rewritten = try await EmbeddedExtendedTagScope.run(extEdits) {
+                        try await sourceManager.writeEmbeddedComment(commentEdit, for: original)
+                    }
+                    guard isSaveActive else { return false }
+                    updated.filePath = rewritten.filePath; updated.fileSize = rewritten.fileSize
+                    updated.lastModified = rewritten.lastModified; updated.revision = rewritten.revision
+                    sourceMutationOccurred = true
+                } catch {
+                    guard isSaveActive, !OperationCancellationPolicy.isCancellation(error) else { return false }
+                    let fallback = BatchTagEditService.written(after: error, song: updated, coverChanged: false)
+                    metadataSavedLocally = fallback.isLocalOnly
+                    metadataWritebackNotice = fallback.notice
+                    if fallback.missedWrite {
+                        Self.appendNotice(&metadataWritebackNotice, String(localized: "tag_editor_metadata_writeback_kept_local"))
+                    }
+                }
+            } else if mode == .localOnly {
+                metadataSavedLocally = true
+                Self.appendNotice(&metadataWritebackNotice, String(localized: "save_location_tags_read_only_source"))
+            } else {
+                metadataSavedLocally = true
             }
         }
 
@@ -2011,9 +2100,7 @@ struct TagEditorView: View {
             CachedArtworkView.invalidateCache(for: song.id)
         }
         if let coverData = localDisplayPicture ?? coverData {
-            guard let newFileName = await MetadataAssetStore.shared.storeAttributedCover(
-                coverData, songID: song.id, origin: .selected
-            ) else {
+            guard let newFileName = await MetadataAssetStore.shared.storeAttributedCover(coverData, songID: song.id, origin: .selected) else {
                 // Embedded writeback may already have succeeded. Keep the
                 // durable library fields aligned with the verified media file,
                 // but never leave the previous local cover reference visible.
@@ -2043,6 +2130,7 @@ struct TagEditorView: View {
             // accepted tags first so that merge retains this editor's changes,
             // including a local-only edit after the source refused write access.
             if sourceMutationOccurred || metadataSavedLocally { library.replaceSong(updated) }
+            guard isSaveActive else { return false }
             let target: LyricsWriteback.Target
             switch lyricsTarget.mode {
             case .checking, .temporarilyUnavailable:
@@ -2050,17 +2138,14 @@ struct TagEditorView: View {
             default:
                 target = lyricsTarget
             }
+            guard isSaveActive else { return false }
             let outcome = await LyricsWriteback.save(
-                text: lyricsText,
-                for: updated,
-                mode: target.mode,
-                allowRemoval: allowLyricsRemoval,
+                text: lyricsText, for: updated, mode: target.mode, allowRemoval: allowLyricsRemoval,
                 structuredLines: pendingLyricsLines ?? initialLyricsLines,
-                sourceSnapshot: lyricsSourceSnapshot,
-                cacheSnapshot: lyricsCacheSnapshot,
-                sourceManager: sourceManager,
-                library: library
+                sourceSnapshot: lyricsSourceSnapshot, cacheSnapshot: lyricsCacheSnapshot,
+                sourceManager: sourceManager, library: library
             )
+            guard isSaveActive else { return false }
             guard outcome.succeeded else {
                 // The media object may already have been atomically replaced.
                 // Keep the library aligned with that verified source state even
@@ -2082,59 +2167,47 @@ struct TagEditorView: View {
             lyricsCacheSnapshot = outcome.cacheSnapshot
             if let lyricsNotice = outcome.notice {
                 // 清空后的如实说明(文件里的歌词还在、只在 Primuse 里隐藏了等)，不套「只存在本机」那句。
-                metadataWritebackNotice = [metadataWritebackNotice, lyricsNotice]
-                    .compactMap { $0 }
-                    .joined(separator: "\n")
+                Self.appendNotice(&metadataWritebackNotice, lyricsNotice)
             } else if outcome.persistence == .localOnly {
-                let lyricsNotice = LyricsWriteback.keptLocallyMessage(requested: target)
-                metadataWritebackNotice = [metadataWritebackNotice, lyricsNotice]
-                    .compactMap { $0 }
-                    .joined(separator: "\n")
+                Self.appendNotice(&metadataWritebackNotice, LyricsWriteback.keptLocallyMessage(requested: target))
                 postSaveRemedies = target.plan.remedies
             } else if target.plan.reason != .none {
                 // 落点和设置不一样(单独添加的文件只嵌入了、格式不能嵌入只写了歌词文件):说一声。
-                metadataWritebackNotice = [metadataWritebackNotice, target.fullNotice]
-                    .compactMap { $0 }
-                    .joined(separator: "\n")
+                Self.appendNotice(&metadataWritebackNotice, target.fullNotice)
                 postSaveRemedies = target.plan.remedies
             }
             if let embeddedCopyError = outcome.embeddedCopyError {
-                let embedNotice = String(
-                    format: String(localized: "lyrics_embed_copy_failed_format"),
-                    embeddedCopyError
-                )
-                metadataWritebackNotice = [metadataWritebackNotice, embedNotice]
-                    .compactMap { $0 }
-                    .joined(separator: "\n")
+                Self.appendNotice(&metadataWritebackNotice, String(format: String(localized: "lyrics_embed_copy_failed_format"), embeddedCopyError))
             }
             // LyricsWriteback 已经把标签与歌词一起写回 MusicLibrary；只有后面
             // 封面又发生变化时，才需要再 replace 一次。
             needsLibraryReplace = false
         }
 
-        if needsLibraryReplace {
-            library.replaceSong(updated)
-        }
+        if needsLibraryReplace { library.replaceSong(updated) }
         if !stagedLyricVersions.isEmpty {
             do {
                 for id in stagedLyricVersions.keys.sorted() {
+                    guard isSaveActive else { return false }
                     guard let draft = stagedLyricVersions[id] else { continue }
                     try await draft.save(for: library.storedSong(id: updated.id) ?? updated, sourceManager: sourceManager, library: library)
                     stagedLyricVersions.removeValue(forKey: id)
                 }
                 updated = library.storedSong(id: updated.id) ?? updated
             } catch {
+                guard isSaveActive, !OperationCancellationPolicy.isCancellation(error) else { return false }
                 lyricsErrorMessage = error.localizedDescription
                 return false
             }
         }
         if let renameStem {
             do {
+                guard isSaveActive else { return false }
                 let result = try await sourceManager.renameSongFile(updated, stem: renameStem)
+                guard isSaveActive else { return false }
                 updated = result.song
                 library.replaceSong(updated)
-                metadataWritebackNotice = [metadataWritebackNotice, result.notice].compactMap { $0 }.joined(separator: "\n")
-                if metadataWritebackNotice?.isEmpty == true { metadataWritebackNotice = nil }
+                Self.appendNotice(&metadataWritebackNotice, result.notice)
             } catch SongFileRenameError.partial(let result, let message) {
                 library.replaceSong(result.song)
                 fileNameStem = ((result.song.filePath as NSString).lastPathComponent as NSString).deletingPathExtension
@@ -2142,10 +2215,12 @@ struct TagEditorView: View {
                 writebackNoticeMessage = message
                 return false
             } catch {
+                guard isSaveActive, !OperationCancellationPolicy.isCancellation(error) else { return false }
                 writebackErrorMessage = error.localizedDescription
                 return false
             }
         }
+        guard isSaveActive else { return false }
         invalidateSelectedCoverIfNeeded()
         if let metadataWritebackNotice {
             savedSongPendingNotice = updated
@@ -2240,14 +2315,23 @@ struct TagEditorView: View {
         PendingTagConflictStore.shared.clear(songID: song.id)
     }
 
-    /// 取消:保存已经做完、只差补救的,照样把存好的那一行交给调用方。
+    /// 取消:正在写回远端时先中断上传并退出保存态;保存已完成只差补救的把结果交给调用方。
     private func cancelEditing() {
-        if savedSongPendingNotice != nil {
+        if isSaving {
+            cancelActiveSave()
+        } else if savedSongPendingNotice != nil {
             resavesLyricsAfterRemedy = false
             finishAfterNotice()
         } else {
             dismiss()
         }
+    }
+
+    private func cancelActiveSave() {
+        activeSaveID = nil
+        saveTask?.cancel()
+        saveTask = nil
+        isSaving = false
     }
 
     /// 报错框关掉时:保存已经做完、是补救那一步出的错,照样收尾。
@@ -2314,32 +2398,36 @@ struct TagEditorView: View {
             postSaveRemedies = []
             return
         }
+        let saveID = UUID()
+        activeSaveID = saveID
         isSaving = true
-        let outcome = await LyricsWriteback.save(
-            text: lyricsText,
-            for: current,
-            mode: target.mode,
-            allowRemoval: false,
-            structuredLines: pendingLyricsLines ?? initialLyricsLines,
-            sourceSnapshot: lyricsSourceSnapshot,
-            cacheSnapshot: lyricsCacheSnapshot,
-            sourceManager: sourceManager,
-            library: library
-        )
-        isSaving = false
-        postSaveRemedies = []
-        guard outcome.succeeded else {
-            finishesAfterAlert = true
-            lyricsErrorMessage = outcome.errorMessage
-            return
+        let task = Task { @MainActor in
+            let outcome = await LyricsWriteback.save(
+                text: lyricsText, for: current, mode: target.mode, allowRemoval: false,
+                structuredLines: pendingLyricsLines ?? initialLyricsLines,
+                sourceSnapshot: lyricsSourceSnapshot, cacheSnapshot: lyricsCacheSnapshot,
+                sourceManager: sourceManager, library: library
+            )
+            guard activeSaveID == saveID, !Task.isCancelled else { return }
+            activeSaveID = nil
+            saveTask = nil
+            isSaving = false
+            postSaveRemedies = []
+            guard outcome.succeeded else {
+                finishesAfterAlert = true
+                lyricsErrorMessage = outcome.errorMessage
+                return
+            }
+            lyricsCacheSnapshot = outcome.cacheSnapshot
+            savedSongPendingNotice = outcome.updatedSong
+            if let embeddedCopyError = outcome.embeddedCopyError {
+                writebackNoticeMessage = String(format: String(localized: "lyrics_embed_copy_failed_format"), embeddedCopyError)
+                return
+            }
+            finishAfterNotice()
         }
-        lyricsCacheSnapshot = outcome.cacheSnapshot
-        savedSongPendingNotice = outcome.updatedSong
-        if let embeddedCopyError = outcome.embeddedCopyError {
-            writebackNoticeMessage = String(format: String(localized: "lyrics_embed_copy_failed_format"), embeddedCopyError)
-            return
-        }
-        finishAfterNotice()
+        saveTask = task
+        await task.value
     }
 
     /// 关掉保存后的提示:把存好的那一行交给调用方,关页面。
@@ -2352,72 +2440,36 @@ struct TagEditorView: View {
     }
 
     private func resetFromOriginal() {
-        initialSong = song
-        title = song.title
-        fileNameStem = (fileNameDisplay as NSString).deletingPathExtension
-        artist = song.artistName ?? ""
-        album = song.albumTitle ?? ""
-        genre = song.genre ?? ""
-        yearText = song.year.map { String($0) } ?? ""
-        trackText = song.trackNumber.map { String($0) } ?? ""
-        discText = song.discNumber.map { String($0) } ?? ""
-        lyricsText = originalLyricsText
-        pendingLyricsLines = initialLyricsLines
-        stagedLyricVersions = [:]
-        stagedPictures = [:]
-        displayPictureID = nil
-        savedDisplayPicture = nil
-        pickedCoverData = nil
-        coverPickerItem = nil
+        initialSong = song; title = song.title; fileNameStem = (fileNameDisplay as NSString).deletingPathExtension
+        artist = song.artistName ?? ""; album = song.albumTitle ?? ""; genre = song.genre ?? ""
+        yearText = song.year.map(String.init) ?? ""; trackText = song.trackNumber.map(String.init) ?? ""
+        discText = song.discNumber.map(String.init) ?? ""; composer = song.composer ?? ""
+        bpmText = song.bpm.map(String.init) ?? ""; mood = song.mood ?? ""
+        language = song.language ?? ""; comment = song.comment ?? ""
+        lyricsText = originalLyricsText; pendingLyricsLines = initialLyricsLines; stagedLyricVersions = [:]
+        stagedPictures = [:]; displayPictureID = nil; savedDisplayPicture = nil
+        pickedCoverData = nil; coverPickerItem = nil
     }
 
     @MainActor
     private func resetEditorState(for song: Song) {
-        initialSong = song
-        coverSlots = []
-        visibleCoverIndex = 0
-        coverImportID = UUID()
-        isLoadingCover = false
-        title = song.title
-        fileNameStem = ((song.filePath as NSString).lastPathComponent as NSString).deletingPathExtension
-        canRenameFile = false
-        artist = song.artistName ?? ""
-        album = song.albumTitle ?? ""
-        genre = song.genre ?? ""
-        yearText = song.year.map(String.init) ?? ""
-        trackText = song.trackNumber.map(String.init) ?? ""
-        discText = song.discNumber.map(String.init) ?? ""
-        lyricsText = ""
-        originalLyricsText = ""
-        stagedLyricVersions = [:]
-        initialLyricsLines = nil
-        pendingLyricsLines = nil
-        lyricsHaveSourceConflict = false
-        lyricsSourceSnapshot = .unknown
-        lyricsCacheSnapshot = nil
-        lyricsLoading = true
-        lyricsTarget = .checking
-        tagMetadataPersistenceMode = nil
-        saveLocationAccess = .unknown
-        postSaveRemedies = []
-        resavesLyricsAfterRemedy = false
-        pendingEmbedRemedy = nil
-        tagConflict = nil
-        conflictIsRemembered = false
-        lyricsErrorMessage = nil
-        writebackErrorMessage = nil
-        writebackNoticeMessage = nil
-        savedSongPendingNotice = nil
-        showLyricsDeleteConfirm = false
-        showLyricsEditor = false
-        showResetConfirm = false
-        showEncodingFixes = false
-        stagedPictures = [:]
-        displayPictureID = nil
-        savedDisplayPicture = nil
-        pickedCoverData = nil
-        coverPickerItem = nil
-        didApplySplit = false
+        cancelActiveSave()
+        initialSong = song; coverSlots = []; visibleCoverIndex = 0; coverImportID = UUID(); isLoadingCover = false
+        title = song.title; fileNameStem = ((song.filePath as NSString).lastPathComponent as NSString).deletingPathExtension
+        canRenameFile = false; artist = song.artistName ?? ""; album = song.albumTitle ?? ""; genre = song.genre ?? ""
+        yearText = song.year.map(String.init) ?? ""; trackText = song.trackNumber.map(String.init) ?? ""
+        discText = song.discNumber.map(String.init) ?? ""; composer = song.composer ?? ""
+        bpmText = song.bpm.map(String.init) ?? ""; mood = song.mood ?? ""
+        language = song.language ?? ""; comment = song.comment ?? ""
+        lyricsText = ""; originalLyricsText = ""; stagedLyricVersions = [:]
+        initialLyricsLines = nil; pendingLyricsLines = nil; lyricsHaveSourceConflict = false
+        lyricsSourceSnapshot = .unknown; lyricsCacheSnapshot = nil; lyricsLoading = true; lyricsTarget = .checking
+        tagMetadataPersistenceMode = nil; saveLocationAccess = .unknown; postSaveRemedies = []
+        resavesLyricsAfterRemedy = false; pendingEmbedRemedy = nil; tagConflict = nil; conflictIsRemembered = false
+        lyricsErrorMessage = nil; writebackErrorMessage = nil; writebackNoticeMessage = nil; savedSongPendingNotice = nil
+        showLyricsDeleteConfirm = false; showLyricsEditor = false; showResetConfirm = false; showEncodingFixes = false
+        stagedPictures = [:]; displayPictureID = nil; savedDisplayPicture = nil
+        pickedCoverData = nil; coverPickerItem = nil; didApplySplit = false
         cachedSiblingNames.removeAll(keepingCapacity: true)
         cachedArtistChips.removeAll(keepingCapacity: true)
         cachedGenreChips.removeAll(keepingCapacity: true)
@@ -2433,7 +2485,7 @@ struct TagEditorView: View {
     /// 表单里受编码影响的文本字段, 顺序与 `applyEncodingFix` 一一对应。
     /// 曲号/碟号/年份是数字, 不会有乱码问题。
     private var encodingFixableFields: [String] {
-        [title, artist, album, genre]
+        [title, artist, album, genre, composer, mood, language, comment]
     }
 
     /// 整批重解的候选方案。自动修复必须保守, 猜错会把好数据改坏; 这里让用户
@@ -2445,18 +2497,14 @@ struct TagEditorView: View {
     /// 只在文本看着像乱码时才把入口显亮 —— 启发式会漏, 所以入口始终可点。
     private var encodingLooksSuspicious: Bool {
         encodingFixableFields.contains { field in
-            !field.isEmpty
-                && (TextEncodingRepair.looksCorrupted(field)
-                    || TextEncodingRepair.hasUnrecoverableReplacement(in: field))
+            !field.isEmpty && (TextEncodingRepair.looksCorrupted(field) || TextEncodingRepair.hasUnrecoverableReplacement(in: field))
         }
     }
 
     private func applyEncodingFix(_ fix: TextEncodingRepair.EncodingFix) {
-        guard fix.fields.count == 4 else { return }
-        title = fix.fields[0]
-        artist = fix.fields[1]
-        album = fix.fields[2]
-        genre = fix.fields[3]
+        guard fix.fields.count == 8 else { return }
+        title = fix.fields[0]; artist = fix.fields[1]; album = fix.fields[2]; genre = fix.fields[3]
+        composer = fix.fields[4]; mood = fix.fields[5]; language = fix.fields[6]; comment = fix.fields[7]
     }
 
     private func presentCoverPicker() {
@@ -2531,27 +2579,15 @@ private struct TagEditorSaveLocationPrompts: ViewModifier {
     func body(content: Content) -> some View {
         content
             .modifier(SaveLocationRemedyPrompts(
-                showsFolderPicker: $showsFolderPicker,
-                pendingEmbedRemedy: $pendingEmbedRemedy,
-                onFolderPicked: onFolderPicked,
-                onEmbedConfirmed: onEmbedConfirmed,
-                onCancelled: onEmbedCancelled
+                showsFolderPicker: $showsFolderPicker, pendingEmbedRemedy: $pendingEmbedRemedy,
+                onFolderPicked: onFolderPicked, onEmbedConfirmed: onEmbedConfirmed, onCancelled: onEmbedCancelled
             ))
-            .sheet(isPresented: Binding(
-                get: { conflict != nil },
-                set: { if !$0 { conflict = nil } }
-            )) {
+            .sheet(isPresented: Binding(get: { conflict != nil }, set: { if !$0 { conflict = nil } })) {
                 if let current = conflict {
                     TagWriteConflictSheet(
                         conflict: current,
-                        onCancel: {
-                            conflict = nil
-                            onConflictCancelled()
-                        },
-                        onSave: { resolution in
-                            conflict = nil
-                            onConflictResolved(resolution)
-                        }
+                        onCancel: { conflict = nil; onConflictCancelled() },
+                        onSave: { resolution in conflict = nil; onConflictResolved(resolution) }
                     )
                 }
             }
@@ -2569,45 +2605,30 @@ private struct TagWriteConflictSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(String(localized: "save_location_conflict_title"))
-                .font(.headline)
+            Text(String(localized: "save_location_conflict_title")).font(.headline)
             Text(String(localized: "save_location_conflict_message"))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+                .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    ForEach(conflict.fields, id: \.self) { field in
-                        row(field)
-                    }
+                    ForEach(conflict.fields, id: \.self) { row($0) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(spacing: 16) {
-                Button(String(localized: "save_location_conflict_keep_file")) {
-                    keepsFile = Set(conflict.fields)
-                }
-                Button(String(localized: "save_location_conflict_keep_mine")) {
-                    keepsFile = []
-                }
+                Button(String(localized: "save_location_conflict_keep_file")) { keepsFile = Set(conflict.fields) }
+                Button(String(localized: "save_location_conflict_keep_mine")) { keepsFile = [] }
             }
-            .font(.caption.weight(.semibold))
-            .buttonStyle(.plain)
-            .foregroundStyle(.tint)
+            .font(.caption.weight(.semibold)).buttonStyle(.plain).foregroundStyle(.tint)
             HStack(spacing: 12) {
                 Spacer()
                 Button(String(localized: "cancel"), role: .cancel) { onCancel() }
-                Button(String(localized: "save")) {
-                    onSave(conflict.resolved(keepingFileValueFor: keepsFile))
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
+                Button(String(localized: "save")) { onSave(conflict.resolved(keepingFileValueFor: keepsFile)) }
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
         #if os(macOS)
-        .frame(width: 460)
-        .frame(minHeight: 320)
+        .frame(width: 460).frame(minHeight: 320)
         #else
         .presentationDetents([.medium, .large])
         #endif
@@ -2615,9 +2636,7 @@ private struct TagWriteConflictSheet: View {
 
     private func row(_ field: TagMetadataWritebackField) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(field.localizedName)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+            Text(field.localizedName).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             option(field, keepsFileValue: true)
             option(field, keepsFileValue: false)
         }
@@ -2625,9 +2644,7 @@ private struct TagWriteConflictSheet: View {
 
     private func option(_ field: TagMetadataWritebackField, keepsFileValue: Bool) -> some View {
         let selected = keepsFile.contains(field) == keepsFileValue
-        let label = keepsFileValue
-            ? String(localized: "save_location_conflict_file_value")
-            : String(localized: "save_location_conflict_your_value")
+        let label = String(localized: keepsFileValue ? "save_location_conflict_file_value" : "save_location_conflict_your_value")
         let value = keepsFileValue ? conflict.fileValue(field) : conflict.editedValue(field)
         let shown = TagWriteConflictPolicy.normalized(value) ?? String(localized: "save_location_conflict_empty_value")
         let cover: PlatformImage? = field == .cover
@@ -2635,28 +2652,17 @@ private struct TagWriteConflictSheet: View {
             : nil
         let mark: AnyShapeStyle = selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary)
         return Button {
-            if keepsFileValue {
-                keepsFile.insert(field)
-            } else {
-                keepsFile.remove(field)
-            }
+            if keepsFileValue { keepsFile.insert(field) } else { keepsFile.remove(field) }
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(mark)
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle").foregroundStyle(mark)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(label)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Text(label).font(.caption).foregroundStyle(.secondary)
                     if let cover {
-                        Image(platformImage: cover)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: 56, height: 56)
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        Image(platformImage: cover).resizable().aspectRatio(contentMode: .fill)
+                            .frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     } else {
-                        Text(field == .cover ? String(localized: "save_location_conflict_empty_value") : shown)
-                            .lineLimit(3)
+                        Text(field == .cover ? String(localized: "save_location_conflict_empty_value") : shown).lineLimit(3)
                     }
                 }
                 Spacer(minLength: 0)
@@ -2669,38 +2675,25 @@ private struct TagWriteConflictSheet: View {
 
 #if os(iOS)
 @MainActor
-private final class TagEditorCoverPickerSession: NSObject,
-    PHPickerViewControllerDelegate,
-    @unchecked Sendable {
+private final class TagEditorCoverPickerSession: NSObject, PHPickerViewControllerDelegate, @unchecked Sendable {
     private static var activeSessions: [ObjectIdentifier: TagEditorCoverPickerSession] = [:]
-
     private let onPick: @MainActor (Data) -> Void
-
-    private init(onPick: @escaping @MainActor (Data) -> Void) {
-        self.onPick = onPick
-    }
+    private init(onPick: @escaping @MainActor (Data) -> Void) { self.onPick = onPick }
 
     static func present(onPick: @escaping @MainActor (Data) -> Void) {
         guard let presenter = activePresenter() else { return }
         var configuration = PHPickerConfiguration(photoLibrary: .shared())
-        configuration.filter = .images
-        configuration.selectionLimit = 1
+        configuration.filter = .images; configuration.selectionLimit = 1
         configuration.preferredAssetRepresentationMode = .current
-
         let picker = PHPickerViewController(configuration: configuration)
         let session = TagEditorCoverPickerSession(onPick: onPick)
-        picker.delegate = session
-        picker.modalPresentationStyle = .fullScreen
+        picker.delegate = session; picker.modalPresentationStyle = .fullScreen
         activeSessions[ObjectIdentifier(picker)] = session
         presenter.present(picker, animated: true)
     }
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-        guard let provider = results.first?.itemProvider else {
-            finish(picker: picker, data: nil)
-            return
-        }
-
+        guard let provider = results.first?.itemProvider else { finish(picker: picker, data: nil); return }
         let type = provider.hasItemConformingToTypeIdentifier(UTType.gif.identifier)
             ? UTType.gif.identifier : UTType.image.identifier
         provider.loadDataRepresentation(forTypeIdentifier: type) { [weak self, weak picker] data, _ in
@@ -2712,33 +2705,23 @@ private final class TagEditorCoverPickerSession: NSObject,
     }
 
     private func finish(picker: PHPickerViewController, data: Data?) {
-        if let data {
-            onPick(data)
-        }
-        picker.dismiss(animated: true) {
-            Self.activeSessions[ObjectIdentifier(picker)] = nil
-        }
+        if let data { onPick(data) }
+        picker.dismiss(animated: true) { Self.activeSessions[ObjectIdentifier(picker)] = nil }
     }
 
     private static func activePresenter() -> UIViewController? {
-        let keyWindow = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-            .first(where: \.isKeyWindow)
+        let keyWindow = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows).first(where: \.isKeyWindow)
         guard let root = keyWindow?.rootViewController else { return nil }
         return topmostViewController(from: root)
     }
 
     private static func topmostViewController(from controller: UIViewController) -> UIViewController {
-        if let presented = controller.presentedViewController {
-            return topmostViewController(from: presented)
-        }
-        if let navigation = controller as? UINavigationController,
-           let visible = navigation.visibleViewController {
+        if let presented = controller.presentedViewController { return topmostViewController(from: presented) }
+        if let navigation = controller as? UINavigationController, let visible = navigation.visibleViewController {
             return topmostViewController(from: visible)
         }
-        if let tab = controller as? UITabBarController,
-           let selected = tab.selectedViewController {
+        if let tab = controller as? UITabBarController, let selected = tab.selectedViewController {
             return topmostViewController(from: selected)
         }
         return controller

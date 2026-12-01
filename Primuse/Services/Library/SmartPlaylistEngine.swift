@@ -39,9 +39,9 @@ enum SmartPlaylistEngine {
         #else
         let includesAppleMusicLibrary = AppleMusicFeatureSettings.autoAddToSmartPlaylistsEnabled
         #endif
-        let rules = smart.effectiveRuleGroups.flatMap(\.rules)
+        let rules = smart.allRules
         let usesRelativeDates = rules.contains { $0.value.hasPrefix("days:") }
-        let usesPlaylists = rules.contains { $0.field == .isInPlaylist }
+        let usesPlaylists = rules.contains { $0.field == .isInPlaylist || $0.field == .isFavorite }
         let usesPlayStats = rules.contains { $0.field == .playCount || $0.field == .lastPlayedAt }
             || smart.sortField == .playCount || smart.sortField == .lastPlayedAt
         return MatchInputs(
@@ -69,12 +69,15 @@ enum SmartPlaylistEngine {
             host.flushAuthoritativeWritesSync()
         }
         guard let inputs = inputs(for: smart, in: library, history: history) else {
-            return computeMatch(smart, in: library, history: history)
+            return computeMatch(smart, in: library, history: history) ?? []
         }
         if let entry = library.smartPlaylistMatchCache[smart.id], entry.inputs == inputs {
             return finalized(entry.songs, smart: smart)
         }
-        let songs = computeMatch(smart, in: library, history: history)
+        // 算不出来(目录读不了)不是「没有匹配的歌」:不记进缓存,有上一份算好的就继续给它,下次再算。
+        guard let songs = computeMatch(smart, in: library, history: history) else {
+            return library.smartPlaylistMatchCache[smart.id].map { finalized($0.songs, smart: smart) } ?? []
+        }
         if library.smartPlaylistMatchCache.count >= 64 {
             library.smartPlaylistMatchCache.removeAll(keepingCapacity: true)
         }
@@ -100,10 +103,9 @@ enum SmartPlaylistEngine {
         static let empty = PreviewSummary(count: 0, totalDuration: 0, sourceCount: 0, previewCovers: [])
     }
 
-    /// 供规则匹配与排序复用的已编译计划，只保存预解析后的规则和按需播放统计。
+    /// 供规则匹配与排序复用的已编译计划，只保存预解析后的递归规则树和按需播放统计。
     struct EvaluationPlan: Sendable {
-        fileprivate let activeGroups: [CompiledRuleGroup]
-        fileprivate let groupCombinator: SmartPlaylistCombinator
+        let filter: SmartPlaylistCompiledFilter
         let sortField: SmartPlaylistSortField
         let sortDirection: SmartPlaylistSortDirection
         let limit: Int?
@@ -147,7 +149,10 @@ enum SmartPlaylistEngine {
         _ smart: SmartPlaylist,
         in library: MusicLibrary,
         history: PlayHistoryStore
-    ) -> [Song] {
+    ) -> [Song]? {
+        #if DEBUG
+        if catalogEvaluationFailsForTesting { return nil }
+        #endif
         if let host = library.catalogHost, host.pendingWrites.pendingCount > 0 {
             host.flushAuthoritativeWritesSync()
         }
@@ -165,44 +170,56 @@ enum SmartPlaylistEngine {
             let excludedSourceID = AppleMusicFeatureSettings.autoAddToSmartPlaylistsEnabled
                 ? nil : AppleMusicLibraryIdentity.sourceID
             #endif
-            if let matched = try? catalogMatch(plan: plan, excludedSourceID: excludedSourceID, forEachSong: { body in
-                try catalog.forEachSong(.visible) { _, song in
-                    try body(song)
-                    return true
-                }
-            }) {
+            if let matched = try? catalogMatch(plan: plan, excludedSourceID: excludedSourceID, catalog: catalog) {
                 return matched.ids.prefix(MusicLibrary.boundedCollectionSongLimit).compactMap { library.unobservedVisibleSong(id: $0) }
             }
         }
-        return []
+        return nil
     }
+
+    #if DEBUG
+    /// 测试用:让目录上的匹配当作读失败。
+    nonisolated(unsafe) static var catalogEvaluationFailsForTesting = false
+    #endif
 
     static func makeEvaluationPlan(
         for smart: SmartPlaylist,
         in library: MusicLibrary,
         history: PlayHistoryStore
     ) -> EvaluationPlan {
-        let now = Date()
-        let calendar = Calendar.current
-        // 空组 (无规则) 不参与组合 —— 在循环前一次性剔除并预编译所有规则值，避免逐首重复解析日期与分配格式化器。
-        let activeGroups = smart.effectiveRuleGroups.compactMap { group -> CompiledRuleGroup? in
-            guard !group.rules.isEmpty else { return nil }
-            let compiledRules = group.rules.map { compile($0, in: library, now: now, calendar: calendar) }
-            return CompiledRuleGroup(
-                rules: compiledRules,
-                combinator: group.combinator,
-                isExcluded: group.isExcluded
-            )
-        }
+        let allRules = smart.allRules
         let usesPlayStats = smart.sortField == .playCount
             || smart.sortField == .lastPlayedAt
-            || activeGroups.contains { group in
-                group.rules.contains { $0.field == .playCount || $0.field == .lastPlayedAt }
-            }
+            || allRules.contains { $0.field == .playCount || $0.field == .lastPlayedAt }
         let stats = usesPlayStats ? PlayStats(history: history) : nil
+
+        var playlistMembersByID: [String: Set<String>] = [:]
+        for rule in allRules where rule.field == .isInPlaylist && playlistMembersByID[rule.value] == nil {
+            playlistMembersByID[rule.value] = Set(library.songIDs(forPlaylist: rule.value))
+                .subtracting(library.locallyRemovedMirrorSongs(in: rule.value))
+        }
+
+        let likedMembers: Set<String>
+        if allRules.contains(where: { $0.field == .isFavorite }) {
+            likedMembers = library.likedSongIDSnapshot()
+                .subtracting(library.locallyRemovedMirrorSongs(in: MusicLibrary.likedSongsPlaylistID))
+        } else {
+            likedMembers = []
+        }
+
+        let context = SmartPlaylistEvaluationContext(
+            artistConfiguration: library.artistNameConfiguration,
+            unknownArtistName: String(localized: "unknown_artist"),
+            countBySongID: stats?.countBySongID ?? [:],
+            lastPlayedBySongID: stats?.lastPlayedBySongID ?? [:],
+            playlistMembersByID: playlistMembersByID,
+            likedMembers: likedMembers,
+            now: Date(),
+            calendar: .current
+        )
+        let filter = SmartPlaylistCompiledFilter.compile(smart, context: context)
         return EvaluationPlan(
-            activeGroups: activeGroups,
-            groupCombinator: smart.effectiveGroupCombinator,
+            filter: filter,
             sortField: smart.sortField,
             sortDirection: smart.sortDirection,
             limit: smart.limit,
@@ -216,20 +233,8 @@ enum SmartPlaylistEngine {
         plan: EvaluationPlan,
         finalizeRandom: Bool
     ) -> [Song] {
-        let matched = plan.activeGroups.isEmpty ? songs : filterSongs(songs, plan: plan)
+        let matched = plan.filter.isEmpty ? songs : songs.filter { plan.filter.matches(song: $0) }
         return sortAndLimit(matched, plan: plan, finalizeRandom: finalizeRandom)
-    }
-
-    nonisolated private static func filterSongs(_ songs: [Song], plan: EvaluationPlan) -> [Song] {
-        songs.filter { song in
-            evaluate(
-                groups: plan.activeGroups,
-                groupCombinator: plan.groupCombinator,
-                song: song,
-                stats: plan.stats,
-                artistConfiguration: plan.artistConfiguration
-            )
-        }
     }
 
     // MARK: - Streaming evaluation (catalog)
@@ -248,7 +253,7 @@ enum SmartPlaylistEngine {
         var number = 0.0
     }
 
-    nonisolated private static func matchedKey(for song: Song, plan: EvaluationPlan) -> MatchedSongKey {
+    nonisolated static func matchedKey(for song: Song, plan: EvaluationPlan) -> MatchedSongKey {
         var key = MatchedSongKey(id: song.id, isPlayable: song.isPlayable, duration: song.duration, sourceID: song.sourceID)
         switch plan.sortField {
         case .title:
@@ -284,61 +289,6 @@ enum SmartPlaylistEngine {
         let playableCount: Int
     }
 
-    /// 同 `execute(_:plan:finalizeRandom: false)`,歌由 `forEachSong` 按库内顺序逐首给出
-    /// (可见歌曲),只留命中那些的 id 与排序值,不留整份歌曲。比较规则与内存匹配逐项相同,
-    /// 同样的输入顺序得到同样的结果。随机排序不洗牌也不截断(取用时做,同 `finalized`)。
-    /// `excludedSourceID`:不算进来的源(没开「自动加进智能歌单」时的 Apple Music 资料库)。
-    nonisolated static func catalogMatch(
-        plan: EvaluationPlan,
-        excludedSourceID: String?,
-        forEachSong: (_ body: (Song) throws -> Void) throws -> Void
-    ) throws -> CatalogMatchResult {
-        let kept = try catalogMatchKeys(plan: plan, excludedSourceID: excludedSourceID, forEachSong: forEachSong)
-        return CatalogMatchResult(ids: kept.map(\.id), playableCount: kept.reduce(0) { $0 + ($1.isPlayable ? 1 : 0) })
-    }
-
-    /// `catalogMatch` 的那一列(排好序、截断;随机排序时没洗牌、没截断)。
-    nonisolated static func catalogMatchKeys(
-        plan: EvaluationPlan,
-        excludedSourceID: String?,
-        forEachSong: (_ body: (Song) throws -> Void) throws -> Void
-    ) throws -> [MatchedSongKey] {
-        var matched: [MatchedSongKey] = []
-        try forEachSong { song in
-            if let excludedSourceID, song.sourceID == excludedSourceID { return }
-            guard plan.activeGroups.isEmpty || evaluate(
-                groups: plan.activeGroups,
-                groupCombinator: plan.groupCombinator,
-                song: song,
-                stats: plan.stats,
-                artistConfiguration: plan.artistConfiguration
-            ) else { return }
-            matched.append(matchedKey(for: song, plan: plan))
-        }
-        let sorted: [MatchedSongKey]
-        switch plan.sortField {
-        case .title, .artistName:
-            sorted = matched.sorted { $0.text < $1.text }
-        case .albumTitle:
-            // 同 `sortAndLimit`:专辑名、专辑 id,再按 `AlbumTrackOrder.isOrderedBefore`(碟号、曲号、歌名、id)。
-            sorted = matched.sorted { lhs, rhs in
-                if lhs.text != rhs.text { return lhs.text < rhs.text }
-                if lhs.albumID != rhs.albumID { return lhs.albumID < rhs.albumID }
-                if lhs.disc != rhs.disc { return lhs.disc < rhs.disc }
-                if lhs.track != rhs.track { return lhs.track < rhs.track }
-                let titleOrder = lhs.title.localizedStandardCompare(rhs.title)
-                if titleOrder != .orderedSame { return titleOrder == .orderedAscending }
-                return lhs.id < rhs.id
-            }
-        case .dateAdded, .duration, .lastPlayedAt, .playCount:
-            sorted = matched.sorted { $0.number < $1.number }
-        case .random:
-            return matched
-        }
-        let directional = plan.sortDirection == .descending ? Array(sorted.reversed()) : sorted
-        return Array(directional.prefix(max(0, plan.limit ?? Int.max)))
-    }
-
     /// 智能歌单命中的歌的 id(排好序、截断;随机排序时每次重新洗牌、截断)。
     ///
     /// 曲库目录可读时在主线程外流式匹配目录里的可见歌曲,结果与内存匹配相同(目录跟写内存有一小段
@@ -364,12 +314,7 @@ enum SmartPlaylistEngine {
         let result: CatalogMatchResult
         do {
             result = try await host.reader.read { catalog in
-                try catalogMatch(plan: plan, excludedSourceID: excludedSourceID) { body in
-                    try catalog.forEachSong(.visible) { _, song in
-                        try body(song)
-                        return true
-                    }
-                }
+                try catalogMatch(plan: plan, excludedSourceID: excludedSourceID, catalog: catalog)
             }
         } catch {
             plog("🎯 SmartPlaylist '\(smart.name)' catalog match failed (\(error)); using the in-memory library")
@@ -460,7 +405,7 @@ enum SmartPlaylistEngine {
 
     /// 缓存里这张歌单的目录匹配结果(可能是规则或曲库变了之前的那份);不是眼下这份时在后台重算一次,
     /// 算好后改 `smartPlaylistCatalogMatchRevision` 让读它的界面重画。
-    private static func cachedCatalogMatch(
+    static func cachedCatalogMatch(
         _ smart: SmartPlaylist,
         inputs memoryInputs: MatchInputs,
         host: LibraryCatalogHost,
@@ -497,7 +442,7 @@ enum SmartPlaylistEngine {
     }
 
     /// 缓存里的 id 总数上限:超过时别的歌单只留曲数(下次要 id 时重新流式扫一遍),不常驻整份。
-    static let catalogMatchCachedIDLimit = 20_000
+    nonisolated(unsafe) static var catalogMatchCachedIDLimit = 20_000 // 只在测试里改
 
     private static func storeCatalogMatch(
         _ result: CatalogMatchResult,
@@ -552,7 +497,7 @@ enum SmartPlaylistEngine {
         fileprivate let key: CatalogMatchKey
         /// 随机排序时存的是没洗牌、没截断的结果;太多时不留(见 `catalogMatchCachedIDLimit`)。
         // crash-pattern: allow song-id-collection-property 所有歌单合起来不超过 catalogMatchCachedIDLimit 首
-        fileprivate let ids: [String]?
+        let ids: [String]?
         fileprivate let matchedCount: Int
         fileprivate let playableCount: Int
 
@@ -561,7 +506,7 @@ enum SmartPlaylistEngine {
         }
     }
 
-    private static func finalized(ids: [String], smart: SmartPlaylist) -> [String] {
+    static func finalized(ids: [String], smart: SmartPlaylist) -> [String] {
         guard smart.sortField == .random else { return ids }
         return Array(ids.shuffled().prefix(max(0, smart.limit ?? Int.max)))
     }
@@ -581,299 +526,16 @@ enum SmartPlaylistEngine {
         #endif
     }
 
-    // MARK: - Rule compilation & evaluation
+    // MARK: - Rule tree evaluation bridges
 
-    private static func compile(
-        _ rule: SmartPlaylistRule,
-        in library: MusicLibrary,
-        now: Date,
-        calendar: Calendar
-    ) -> CompiledRule {
-        let matcher: CompiledMatcher
-        switch rule.field {
-        case .title, .artistName, .albumTitle, .genre, .fileFormat, .sourceID:
-            matcher = .string(rule.value.lowercased())
-        case .year, .fileSize, .bitRate, .playCount:
-            if rule.op == .between {
-                let parts = rule.value.split(separator: "|")
-                if parts.count == 2, let lo = Int(parts[0]), let hi = Int(parts[1]) {
-                    matcher = .intRange(lo, hi)
-                } else {
-                    matcher = .never
-                }
-            } else if let target = Int(rule.value) {
-                matcher = .intValue(target)
-            } else {
-                matcher = .never
-            }
-        case .durationSec:
-            if rule.op == .between {
-                let parts = rule.value.split(separator: "|")
-                if parts.count == 2, let lo = Double(parts[0]), let hi = Double(parts[1]) {
-                    matcher = .doubleRange(lo, hi)
-                } else {
-                    matcher = .never
-                }
-            } else if let target = Double(rule.value) {
-                matcher = .doubleValue(target)
-            } else {
-                matcher = .never
-            }
-        case .dateAdded, .lastPlayedAt:
-            matcher = .date(compileDateMatcher(value: rule.value, op: rule.op, now: now, calendar: calendar))
-        case .isInPlaylist:
-            if rule.op == .equals || rule.op == .notEquals {
-                let members = Set(library.songIDs(forPlaylist: rule.value))
-                    .subtracting(library.locallyRemovedMirrorSongs(in: rule.value))
-                matcher = .playlistMembers(members)
-            } else {
-                matcher = .never
-            }
-        }
-        return CompiledRule(field: rule.field, op: rule.op, matcher: matcher)
+    nonisolated static func requiredDirectoryRules(
+        for plan: EvaluationPlan
+    ) -> [(op: SmartPlaylistOperator, normalizedTarget: String)] {
+        plan.filter.requiredDirectoryRules
     }
 
-    private static func compileDateMatcher(
-        value: String,
-        op: SmartPlaylistOperator,
-        now: Date,
-        calendar: Calendar
-    ) -> CompiledDateMatcher {
-        if value.hasPrefix("days:"),
-           let threshold = parseDate(value, now: now, calendar: calendar) {
-            switch op {
-            case .equals, .greaterThan:
-                return .atOrAfter(threshold)
-            case .notEquals, .lessThan:
-                return .before(threshold)
-            default:
-                return .never
-            }
-        }
-
-        switch op {
-        case .equals:
-            guard let target = parseDate(value, now: now, calendar: calendar),
-                  let dayInterval = calendar.dateInterval(of: .day, for: target) else { return .never }
-            return .inDay(dayInterval.start, dayInterval.end)
-        case .notEquals:
-            guard let target = parseDate(value, now: now, calendar: calendar),
-                  let dayInterval = calendar.dateInterval(of: .day, for: target) else { return .never }
-            return .notInDay(dayInterval.start, dayInterval.end)
-        case .greaterThan:
-            guard let target = parseDate(value, now: now, calendar: calendar) else { return .never }
-            return .after(target)
-        case .lessThan:
-            guard let target = parseDate(value, now: now, calendar: calendar) else { return .never }
-            return .before(target)
-        case .between:
-            let parts = value.split(separator: "|")
-            guard parts.count == 2,
-                  let lo = parseDate(String(parts[0]), now: now, calendar: calendar),
-                  let hi = parseDate(String(parts[1]), now: now, calendar: calendar) else { return .never }
-            return .between(lo, hi)
-        default:
-            return .never
-        }
-    }
-
-    nonisolated private static func evaluate(
-        groups: [CompiledRuleGroup],
-        groupCombinator: SmartPlaylistCombinator,
-        song: Song,
-        stats: PlayStats?,
-        artistConfiguration: ArtistNameConfiguration
-    ) -> Bool {
-        let matches: (CompiledRuleGroup) -> Bool = { group in
-            let matched = evaluate(
-                rules: group.rules,
-                combinator: group.combinator,
-                song: song,
-                stats: stats,
-                artistConfiguration: artistConfiguration
-            )
-            return group.isExcluded ? !matched : matched
-        }
-
-        switch groupCombinator {
-        case .and:
-            return groups.allSatisfy(matches)
-        case .or:
-            return groups.contains(where: matches)
-        }
-    }
-
-    nonisolated private static func evaluate(
-        rules: [CompiledRule],
-        combinator: SmartPlaylistCombinator,
-        song: Song,
-        stats: PlayStats?,
-        artistConfiguration: ArtistNameConfiguration
-    ) -> Bool {
-        switch combinator {
-        case .and:
-            return rules.allSatisfy {
-                evaluate($0, song: song, stats: stats, artistConfiguration: artistConfiguration)
-            }
-        case .or:
-            return rules.contains {
-                evaluate($0, song: song, stats: stats, artistConfiguration: artistConfiguration)
-            }
-        }
-    }
-
-    nonisolated private static func evaluate(
-        _ rule: CompiledRule,
-        song: Song,
-        stats: PlayStats?,
-        artistConfiguration: ArtistNameConfiguration
-    ) -> Bool {
-        switch rule.field {
-        case .title:
-            return compareString(song.title, rule)
-        case .artistName:
-            return compareStrings(
-                MusicLibrary.resolvedArtistNames(for: song, configuration: artistConfiguration),
-                rule
-            )
-        case .albumTitle:
-            return compareString(song.albumTitle ?? "", rule)
-        case .genre:
-            return compareStrings(GenreTagValues.browseNames(for: song), rule)
-        case .fileFormat:
-            // M4A 里的 ALAC 既算 M4A，也算 ALAC。
-            let codec = song.codecFormat
-            return compareStrings(
-                codec == song.fileFormat ? [codec.rawValue] : [song.fileFormat.rawValue, codec.rawValue],
-                rule
-            )
-        case .sourceID:
-            return compareString(song.sourceID, rule)
-        case .year:
-            return compareInt(song.year, rule)
-        case .fileSize:
-            return compareInt(Int(song.fileSize), rule)
-        case .bitRate:
-            return compareInt(song.bitRate, rule)
-        case .durationSec:
-            return compareDouble(song.duration, rule)
-        case .dateAdded:
-            return compareDate(song.dateAdded, rule)
-        case .playCount:
-            let count = stats?.countBySongID[song.id] ?? 0
-            return compareInt(count, rule)
-        case .lastPlayedAt:
-            return compareDate(stats?.lastPlayedBySongID[song.id], rule)
-        case .isInPlaylist:
-            guard case .playlistMembers(let members) = rule.matcher else { return false }
-            let inSet = members.contains(song.id)
-            switch rule.op {
-            case .equals: return inSet
-            case .notEquals: return !inSet
-            default: return false
-            }
-        }
-    }
-
-    // MARK: - Comparators
-
-    nonisolated private static func compareString(_ value: String, _ rule: CompiledRule) -> Bool {
-        guard case .string(let target) = rule.matcher else { return false }
-        // 大小写不敏感, 配合用户随手输入。
-        let v = value.lowercased()
-        switch rule.op {
-        case .equals: return v == target
-        case .notEquals: return v != target
-        case .contains: return v.contains(target)
-        case .notContains: return !v.contains(target)
-        default: return false
-        }
-    }
-
-    nonisolated private static func compareStrings(_ values: [String], _ rule: CompiledRule) -> Bool {
-        let values = values.isEmpty ? [""] : values
-        switch rule.op {
-        case .notEquals, .notContains:
-            return values.allSatisfy { compareString($0, rule) }
-        default:
-            return values.contains { compareString($0, rule) }
-        }
-    }
-
-    nonisolated private static func compareInt(_ value: Int?, _ rule: CompiledRule) -> Bool {
-        let v = value ?? 0
-        switch (rule.op, rule.matcher) {
-        case (.equals, .intValue(let target)):
-            return target == v
-        case (.notEquals, .intValue(let target)):
-            return target != v
-        case (.greaterThan, .intValue(let target)):
-            return v > target
-        case (.lessThan, .intValue(let target)):
-            return v < target
-        case (.between, .intRange(let lo, let hi)):
-            return v >= lo && v <= hi
-        default:
-            return false
-        }
-    }
-
-    nonisolated private static func compareDouble(_ value: Double, _ rule: CompiledRule) -> Bool {
-        switch (rule.op, rule.matcher) {
-        case (.equals, .doubleValue(let target)):
-            return abs(target - value) < 0.0001
-        case (.notEquals, .doubleValue(let target)):
-            return abs(target - value) >= 0.0001
-        case (.greaterThan, .doubleValue(let target)):
-            return value > target
-        case (.lessThan, .doubleValue(let target)):
-            return value < target
-        case (.between, .doubleRange(let lo, let hi)):
-            return value >= lo && value <= hi
-        default:
-            return false
-        }
-    }
-
-    nonisolated private static func compareDate(_ value: Date?, _ rule: CompiledRule) -> Bool {
-        guard let value, case .date(let matcher) = rule.matcher else { return false }
-        switch matcher {
-        case .atOrAfter(let threshold):
-            return value.timeIntervalSinceReferenceDate >= threshold.timeIntervalSinceReferenceDate
-        case .after(let threshold):
-            return value > threshold
-        case .before(let threshold):
-            return value < threshold
-        case .inDay(let start, let end):
-            return value >= start && value < end
-        case .notInDay(let start, let end):
-            return value < start || value >= end
-        case .between(let lo, let hi):
-            return value.timeIntervalSinceReferenceDate >= lo.timeIntervalSinceReferenceDate
-                && value.timeIntervalSinceReferenceDate <= hi.timeIntervalSinceReferenceDate
-        case .never:
-            return false
-        }
-    }
-
-    private static let isoFormatter: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
-    }()
-
-    private static let plainISOFormatter: ISO8601DateFormatter = {
-        ISO8601DateFormatter()
-    }()
-
-    private static func parseDate(_ text: String, now: Date, calendar: Calendar) -> Date? {
-        if text.hasPrefix("days:"),
-           let days = Int(text.dropFirst("days:".count)),
-           days >= 0 {
-            return calendar.date(byAdding: .day, value: -days, to: now)
-        }
-        if let d = isoFormatter.date(from: text) { return d }
-        return plainISOFormatter.date(from: text)
+    nonisolated static func passesEvaluation(song: Song, inferenceDirectory: String?, plan: EvaluationPlan) -> Bool {
+        plan.filter.matches(song: song, inferenceDirectory: inferenceDirectory)
     }
 
     // MARK: - Sort + Limit
@@ -929,39 +591,6 @@ enum SmartPlaylistEngine {
         }
         return directional
     }
-}
-
-private struct CompiledRuleGroup: Sendable {
-    let rules: [CompiledRule]
-    let combinator: SmartPlaylistCombinator
-    let isExcluded: Bool
-}
-
-private struct CompiledRule: Sendable {
-    let field: SmartPlaylistField
-    let op: SmartPlaylistOperator
-    let matcher: CompiledMatcher
-}
-
-private enum CompiledMatcher: Sendable {
-    case string(String)
-    case intValue(Int)
-    case intRange(Int, Int)
-    case doubleValue(Double)
-    case doubleRange(Double, Double)
-    case date(CompiledDateMatcher)
-    case playlistMembers(Set<String>)
-    case never
-}
-
-private enum CompiledDateMatcher: Sendable {
-    case atOrAfter(Date)
-    case after(Date)
-    case before(Date)
-    case inDay(Date, Date)
-    case notInDay(Date, Date)
-    case between(Date, Date)
-    case never
 }
 
 // MARK: - Aggregated stats

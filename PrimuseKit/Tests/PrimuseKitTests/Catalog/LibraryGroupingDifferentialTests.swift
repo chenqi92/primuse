@@ -793,7 +793,13 @@ struct LibraryGroupingDifferentialTests {
                       server: .init(id: "al-3", taggedArtist: nil)),
             Self.song("6", source: "server", path: "/songs/6", album: "ost", artist: "Composer Z", albumArtist: "Composer Y", track: 3,
                       server: .init(id: "al-3", taggedArtist: nil)),
-        ], label: "server")
+            Self.song("7", source: "server", path: "/songs/7", album: "untagged-ost", artist: "Singer 1", track: 1,
+                      server: .init(id: "al-4", taggedArtist: nil)),
+            Self.song("8", source: "server", path: "/songs/8", album: "untagged-ost", artist: "Singer 2", track: 2,
+                      server: .init(id: "al-4", taggedArtist: nil)),
+            Self.song("9", source: "nas", path: "/music/box/CD1/01.flac", album: "Box Set", artist: "Artist 1", track: 1),
+            Self.song("10", source: "nas", path: "/music/box/CD2/01.flac", album: "Box Set", artist: "Artist 2", track: 1),
+        ], label: "server-and-discs")
     }
 
     @Test("Merge toggles: collaborative and same-named albums across sources and folders")

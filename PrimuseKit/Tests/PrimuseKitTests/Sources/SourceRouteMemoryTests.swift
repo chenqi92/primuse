@@ -202,4 +202,129 @@ struct SourceRouteMemoryTests {
             verifiedGeneration: signedInOn, currentGeneration: await runtime.routeGeneration()))
         #expect(SourceSessionRouteValidation.needsRevalidation(verifiedGeneration: nil, currentGeneration: 0))
     }
+
+    @Test func routableAddressClassificationFiltersCompanionLinksWhilePreservingSplitTunnels() {
+        #expect(!SourceInterfaceAddressSummary.isRoutableIPv4(0x0000_0000)) // 0.0.0.0
+        #expect(!SourceInterfaceAddressSummary.isRoutableIPv4(0x7F00_0001)) // 127.0.0.1
+        #expect(!SourceInterfaceAddressSummary.isRoutableIPv4(0xA9FE_0102)) // 169.254.1.2
+        #expect(!SourceInterfaceAddressSummary.isRoutableIPv4(0xE000_0001)) // 224.0.0.1
+        #expect(SourceInterfaceAddressSummary.isRoutableIPv4(0x6440_0007))  // 100.64.0.7 Tailscale
+        #expect(SourceInterfaceAddressSummary.isRoutableIPv4(0xC612_0001))  // 198.18.0.1 TUN
+        #expect(SourceInterfaceAddressSummary.isRoutableIPv4(0xC0A8_010A))  // 192.168.1.10 LAN
+
+        let linkLocalV6: [UInt8] = [0xFE, 0x80] + Array(repeating: 0, count: 13) + [1]
+        let ulaV6: [UInt8] = [0xFD, 0x7A] + Array(repeating: 0, count: 13) + [2]
+        let globalV6: [UInt8] = [0x24, 0x0E] + Array(repeating: 0, count: 13) + [3]
+        #expect(SourceInterfaceAddressSummary.classifyIPv6(linkLocalV6) == .nonRoutable)
+        #expect(SourceInterfaceAddressSummary.classifyIPv6(ulaV6) == .uniqueLocal)
+        #expect(SourceInterfaceAddressSummary.classifyIPv6(globalV6) == .globalUnicast)
+
+        let addresses: [String: SourceInterfaceAddressSummary] = [
+            "en0": .init(hasRoutableIPv4: true, hasGlobalIPv6: true),
+            "pdp_ip0": .init(hasGlobalIPv6: true), // IPv6-only NAT64 carrier
+            "awdl0": .init(), // link-local only
+            "anpi0": .init(), // no L3 IP
+            "anri0": .init(), // unenumerated Apple companion interface
+            "utun0": .init(isPointToPoint: true), // IDS fe80:: control channel
+            "utun10": .init(isPointToPoint: true, mtu: 16_000, hasUniqueLocalIPv6: true), // CoreDevice debug tunnel
+            "utun4": .init(isPointToPoint: true, mtu: 1280, hasRoutableIPv4: true, hasUniqueLocalIPv6: true), // Split-tunnel Tailscale
+            "utun5": .init(isPointToPoint: true, mtu: 1420, hasUniqueLocalIPv6: true), // IPv6-only WireGuard ULA
+            "awdl_custom0": .init(hasRoutableIPv4: true), // Hypothetical 3rd-party NIC with arbitrary name
+        ]
+
+        let baseline = SourceNetworkPathFingerprint.routableInterfaces(
+            [("cellular", "pdp_ip0"), ("wifi", "en0"), ("wifi", "awdl0")],
+            interfaceAddresses: addresses
+        )
+        let companionFlap = SourceNetworkPathFingerprint.routableInterfaces(
+            [
+                ("cellular", "pdp_ip0"), ("other", "utun0"), ("other", "utun10"),
+                ("other", "anpi0"), ("other", "anri0"), ("wifi", "en0"), ("wifi", "awdl0"),
+            ],
+            interfaceAddresses: addresses
+        )
+        #expect(baseline == ["cellular:pdp_ip0", "wifi:en0"])
+        #expect(companionFlap == baseline)
+
+        // Split-tunnel and custom-named extensions are retained even when default route stays on Wi-Fi.
+        let withSplitTunnels = SourceNetworkPathFingerprint.routableInterfaces(
+            [
+                ("cellular", "pdp_ip0"), ("other", "utun0"), ("other", "utun4"),
+                ("other", "utun5"), ("other", "awdl_custom0"), ("wifi", "en0"),
+            ],
+            interfaceAddresses: addresses
+        )
+        #expect(withSplitTunnels == [
+            "cellular:pdp_ip0", "other:utun4", "other:utun5", "other:awdl_custom0", "wifi:en0",
+        ])
+        #expect(!SourceInterfaceAddressSummary.currentInterfaces().isEmpty)
+    }
+
+    @Test func stabilizerPublishesLeadingChangeWithZeroDelayAndCoalescesFollowUpBursts() {
+        func path(_ interfaces: [String], status: String = "satisfied") -> SourceNetworkPathFingerprint {
+            SourceNetworkPathFingerprint(
+                status: status, interfaces: interfaces, gateways: ["192.168.1.1"],
+                supportsIPv4: true, supportsIPv6: true, isExpensive: false, isConstrained: false,
+                usedInterfaceTypes: [.wifi]
+            )
+        }
+
+        var stabilizer = SourceNetworkPathStabilizer()
+        let wifi = path(["wifi:en0"])
+        let tunnelV4 = path(["wifi:en0", "other:utun4"])
+        let tunnelDualStack = path(["wifi:en0", "other:utun4", "other:utun5"])
+        let offline = path([], status: "unsatisfied")
+
+        // Initial path publishes immediately without arming a cooldown, so a VPN/Wi-Fi
+        // switch right after launch also takes effect with 0ms latency.
+        #expect(stabilizer.observe(wifi) == .publishImmediately(.initial, cooldownToken: nil, cooldownSeconds: 0))
+        #expect(stabilizer.observe(wifi) == .none)
+
+        // First real switch (Wi-Fi change / split-tunnel toggle) publishes in 0ms.
+        guard case .publishImmediately(.changed, let token1?, let seconds1) = stabilizer.observe(tunnelV4) else {
+            Issue.record("Expected 0ms leading-edge publish for idle route change")
+            return
+        }
+        #expect(seconds1 == 1)
+
+        // Round-trip oscillation inside cooldown (tunnelV4 -> wifi -> tunnelV4) emits nothing.
+        #expect(stabilizer.observe(wifi) == .none)
+        #expect(stabilizer.observe(tunnelV4) == .none)
+        #expect(stabilizer.finishCooldown(token: token1) == .settled)
+        #expect(stabilizer.activeCooldownToken == nil)
+
+        // Idle again: next real switch is 0ms instant again; follow-up bursts inside
+        // cooldown coalesce and escalate cooldown duration (1s -> 2s -> 4s), then reset.
+        guard case .publishImmediately(.changed, let token2?, let seconds2) = stabilizer.observe(wifi) else {
+            Issue.record("Expected 0ms leading-edge publish after quiet window")
+            return
+        }
+        #expect(seconds2 == 1)
+        #expect(stabilizer.observe(tunnelV4) == .none)
+        #expect(stabilizer.observe(tunnelDualStack) == .none)
+        guard case .publishTrailing(let trailing1, let token3, let seconds3) = stabilizer.finishCooldown(token: token2) else {
+            Issue.record("Expected single trailing settle for tunnelDualStack")
+            return
+        }
+        #expect(trailing1 == tunnelDualStack)
+        #expect(seconds3 == 2)
+
+        #expect(stabilizer.observe(wifi) == .none)
+        guard case .publishTrailing(let trailing2, let token4, let seconds4) = stabilizer.finishCooldown(token: token3) else {
+            Issue.record("Expected escalated trailing settle for sustained oscillation")
+            return
+        }
+        #expect(trailing2 == wifi)
+        #expect(seconds4 == 4)
+
+        // Offline/online status transitions always publish immediately even mid-cooldown.
+        guard case .publishImmediately(.changed, let offlineToken?, let offlineSeconds) = stabilizer.observe(offline) else {
+            Issue.record("Expected immediate offline publish during active cooldown")
+            return
+        }
+        #expect(offlineSeconds == 1)
+        #expect(stabilizer.finishCooldown(token: token4) == .settled)
+        #expect(stabilizer.finishCooldown(token: offlineToken) == .settled)
+        #expect(stabilizer.activeCooldownToken == nil)
+    }
 }

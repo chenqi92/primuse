@@ -1681,28 +1681,29 @@ public struct SongContentMetadata: Codable, Hashable, Sendable {
     public var embeddedChapterCount: Int?
 
     public var embeddedMediaTracks: EmbeddedMediaTrackInventory? {
-        get { mediaTracksStorage?.inventory }
-        set { mediaTracksStorage = newValue.map(MediaTracksStorage.init) }
+        get { mediaTracksStorage?.payload.embeddedMediaTracks }
+        set {
+            var next = mediaTracksStorage?.payload ?? SongAuxiliaryTags()
+            next.embeddedMediaTracks = newValue
+            mediaTracksStorage = next.isEmpty ? nil : MediaTracksStorage(next)
+        }
+    }
+    internal var auxiliaryTags: SongAuxiliaryTags? {
+        get { mediaTracksStorage?.payload }
+        set { mediaTracksStorage = newValue.flatMap { $0.isEmpty ? nil : MediaTracksStorage($0) } }
     }
 
-    /// 大多数歌没有内嵌音轨清单;有的才多分配一块。
     private indirect enum MediaTracksStorage: Hashable, Sendable {
-        case value(EmbeddedMediaTrackInventory)
-
-        init(_ inventory: EmbeddedMediaTrackInventory) { self = .value(inventory) }
-
-        var inventory: EmbeddedMediaTrackInventory {
-            switch self {
-            case .value(let inventory): inventory
-            }
-        }
+        case value(SongAuxiliaryTags)
+        init(_ payload: SongAuxiliaryTags) { self = .value(payload) }
+        var payload: SongAuxiliaryTags { switch self { case .value(let p): p } }
     }
 
     private enum CodingKeys: String, CodingKey {
         case releaseType, iTunesAdvisory, copyright, isFileInspectionComplete
-        // 每首 m4a 都带这一项,存短一点。
         case embeddedChapterCount = "chapters"
         case embeddedMediaTracks = "mediaTracks"
+        case comment, mood, language, composer, bpm
     }
 
     public init(from decoder: Decoder) throws {
@@ -1712,7 +1713,16 @@ public struct SongContentMetadata: Codable, Hashable, Sendable {
         iTunesAdvisory = try container.decodeIfPresent(Int.self, forKey: .iTunesAdvisory)
         isFileInspectionComplete = try container.decode(Bool.self, forKey: .isFileInspectionComplete)
         embeddedChapterCount = try container.decodeIfPresent(Int.self, forKey: .embeddedChapterCount)
-        embeddedMediaTracks = try container.decodeIfPresent(EmbeddedMediaTrackInventory.self, forKey: .embeddedMediaTracks)
+        let tracks = try container.decodeIfPresent(EmbeddedMediaTrackInventory.self, forKey: .embeddedMediaTracks)
+        let aux = SongAuxiliaryTags(
+            embeddedMediaTracks: tracks,
+            comment: try container.decodeIfPresent(String.self, forKey: .comment),
+            mood: try container.decodeIfPresent(String.self, forKey: .mood),
+            language: try container.decodeIfPresent(String.self, forKey: .language),
+            composer: try container.decodeIfPresent(String.self, forKey: .composer),
+            bpm: try container.decodeIfPresent(Int.self, forKey: .bpm)
+        )
+        auxiliaryTags = aux
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -1723,6 +1733,11 @@ public struct SongContentMetadata: Codable, Hashable, Sendable {
         try container.encode(isFileInspectionComplete, forKey: .isFileInspectionComplete)
         try container.encodeIfPresent(embeddedChapterCount, forKey: .embeddedChapterCount)
         try container.encodeIfPresent(embeddedMediaTracks, forKey: .embeddedMediaTracks)
+        try container.encodeIfPresent(comment, forKey: .comment)
+        try container.encodeIfPresent(mood, forKey: .mood)
+        try container.encodeIfPresent(language, forKey: .language)
+        try container.encodeIfPresent(composer, forKey: .composer)
+        try container.encodeIfPresent(bpm, forKey: .bpm)
     }
 
     public init(
@@ -1731,7 +1746,12 @@ public struct SongContentMetadata: Codable, Hashable, Sendable {
         isFileInspectionComplete: Bool = false,
         releaseType: String? = nil,
         embeddedChapterCount: Int? = nil,
-        embeddedMediaTracks: EmbeddedMediaTrackInventory? = nil
+        embeddedMediaTracks: EmbeddedMediaTrackInventory? = nil,
+        comment: String? = nil,
+        mood: String? = nil,
+        language: String? = nil,
+        composer: String? = nil,
+        bpm: Int? = nil
     ) {
         self.releaseType = releaseType
         self.isFileInspectionComplete = isFileInspectionComplete
@@ -1739,59 +1759,14 @@ public struct SongContentMetadata: Codable, Hashable, Sendable {
         let text = copyright?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.copyright = text?.isEmpty == false ? text : nil
         self.embeddedChapterCount = embeddedChapterCount.map { max(0, $0) }
-        self.embeddedMediaTracks = embeddedMediaTracks
+        self.auxiliaryTags = SongAuxiliaryTags(
+            embeddedMediaTracks: embeddedMediaTracks, comment: comment, mood: mood,
+            language: language, composer: composer, bpm: bpm
+        )
     }
 
     public var isExplicit: Bool { iTunesAdvisory == 1 || iTunesAdvisory == 4 }
-    public var hasValues: Bool { iTunesAdvisory != nil || copyright != nil || releaseType != nil }
-
-    public func fillingMissing(from fallback: Self?) -> Self {
-        Self(iTunesAdvisory: iTunesAdvisory ?? fallback?.iTunesAdvisory,
-             copyright: copyright ?? fallback?.copyright,
-             isFileInspectionComplete: isFileInspectionComplete || fallback?.isFileInspectionComplete == true,
-             releaseType: releaseType ?? fallback?.releaseType,
-             embeddedChapterCount: embeddedChapterCount ?? fallback?.embeddedChapterCount,
-             embeddedMediaTracks: embeddedMediaTracks ?? fallback?.embeddedMediaTracks)
-    }
-
-    public static func merging(previous: Self?, incoming: Self?) -> Self? {
-        guard let incoming else { return previous }
-        if incoming.isFileInspectionComplete {
-            var complete = incoming
-            complete.embeddedMediaTracks = incoming.embeddedMediaTracks ?? previous?.embeddedMediaTracks
-            return complete
-        }
-        return incoming.fillingMissing(from: previous)
-    }
-
-    /// 播放器只在这么长的条目里找章节(有声内容不限长短);长 MP3 读标签时也只在这个长度以上数 CHAP 帧。
-    public static let chapterLookupMinimumDuration: TimeInterval = 20 * 60
-
-    /// 没有内嵌音轨清单不算没读完:新文件第一次读标签时顺带记下,老行等播放、K 歌或手动重读时
-    /// 再读。拿它当补读理由会把整库的 m4a、ALAC 和视频容器重读一遍,读不出清单的行还会每轮重读。
-    public static func needsInspection(_ song: Song) -> Bool {
-        guard [.m4a, .alac].contains(song.fileFormat),
-              !song.isStreamDescriptor, !song.isStandaloneMusicVideo else { return false }
-        guard let content = song.contentMetadata, content.isFileInspectionComplete else { return true }
-        // 数章节之前就读完的有声书文件再读一遍 moov,只为补上章节数。短的音乐 m4a 不在其列,
-        // 不为它们把整库重读一遍。
-        return content.embeddedChapterCount == nil && mayCarryChapters(song)
-    }
-
-    /// `.m4b`,或够长、值得写章节的 m4a。按字节比扩展名,整库逐首判断时不分配字符串。
-    static func mayCarryChapters(_ song: Song) -> Bool {
-        if song.duration >= chapterLookupMinimumDuration { return true }
-        let suffix = song.filePath.utf8.suffix(4)
-        return suffix.count == 4
-            && suffix.lazy.map { $0 | 0x20 }.elementsEqual(".m4b".utf8)
-    }
-
-    public static func copyrightNotices<S: Sequence>(for songs: S) -> [String] where S.Element == Song {
-        var seen = Set<String>()
-        return songs.compactMap { song in
-            guard let text = song.contentMetadata?.copyright,
-                  seen.insert(text).inserted else { return nil }
-            return text
-        }
+    public var hasValues: Bool {
+        iTunesAdvisory != nil || copyright != nil || releaseType != nil || auxiliaryTags?.hasTagValues == true
     }
 }

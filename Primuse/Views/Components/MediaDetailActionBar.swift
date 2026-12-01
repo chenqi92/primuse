@@ -1554,6 +1554,8 @@ struct LibraryCollectionMenuItems: View {
     /// 整张专辑或整个歌单时告诉 Siri 放的是什么; 艺人、目录没有对应的。
     var donation: SiriMediaDonationContainer? = nil
     var recentItem: RecentPlaybackItem? = nil
+    /// 整个集合的歌曲 id(艺人、专辑):`songs()` 读满一批(5,000 首)时改按它排队,集合再大也整个放。
+    var wholeCollectionIDs: (() -> [String]?)? = nil
 
     var body: some View {
         Button {
@@ -1577,33 +1579,15 @@ struct LibraryCollectionMenuItems: View {
             Label("shuffle", systemImage: "shuffle")
         }
         Button {
-            _ = player.insertNextInQueue(songs().filteredPlayable())
+            queueNext()
         } label: {
             Label("up_next", systemImage: "text.line.first.and.arrowtriangle.forward")
         }
         Button {
-            player.appendToQueue(songs().filteredPlayable())
+            queueEnd()
         } label: {
             Label("add_to_queue", systemImage: "text.line.last.and.arrowtriangle.forward")
         }
-    }
-
-    private func play(shuffled: Bool) {
-        let playable = songs().filteredPlayable()
-        guard !playable.isEmpty else { return }
-        let queue = shuffled ? player.shufflePlayOrder(playable) : playable
-        if shuffled { player.shuffleEnabled = true }
-        if let donation { SiriMediaInteractionDonor.donate(donation, shuffled: shuffled) }
-        let item: RecentPlaybackItem?
-        if let recentItem { item = recentItem }
-        else {
-            switch donation {
-            case .album(let id): item = .init(kind: .album, entityID: id)
-            case .playlist(let id): item = .init(kind: .playlist, entityID: id)
-            case nil: item = nil
-            }
-        }
-        Task { await player.play(queue: queue, startingAt: 0, recentItem: item) }
     }
 }
 

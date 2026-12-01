@@ -153,6 +153,10 @@ final class DetailPagesCatalogTests: LibraryReadyCatalogFixture {
         let undatedAlbum = try XCTUnwrap(library.visibleAlbums.first { $0.title == "未标年专辑" })
         let singleAlbum = try XCTUnwrap(library.visibleAlbums.first { $0.title == "当你望向我 - Single" })
 
+        // 有曲库目录时分类从目录异步读(e41ebc163),第一次问先给默认的「专辑」;等读回来再比,不是同步给出。
+        try await waitUntil("single release category read from the catalog") {
+            ReleaseCategoryCatalog.categories(for: singleAlbum, in: library).contains(.singleEP)
+        }
         let albumCategories = ReleaseCategoryCatalog.categories(for: datedAlbum, in: library)
         let singleCategories = ReleaseCategoryCatalog.categories(for: singleAlbum, in: library)
         XCTAssertTrue(albumCategories.contains(.album))

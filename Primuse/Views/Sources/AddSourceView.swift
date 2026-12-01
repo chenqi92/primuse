@@ -100,10 +100,9 @@ struct AddSourceView: View {
     /// 打开时各库的选择,保存时比较哪些改过。
     @State private var initialServerLibraryChoices: [String: ServerLibraryChoice] = [:]
     @State private var serverLibrariesLoad: ServerLibrariesLoadState = .idle
-    /// 旧版「整个来源都是有声内容」开关。服务器源现在按服务端给的流派与文件自己判断、
-    /// 网盘在选目录页按目录标,不再提供;只给已经开着的源留着,好让它能关掉。
-    @State private var wholeSourceSpokenWord = false
-    @State private var wholeSourceSpokenWordWasOn = false
+    @State private var wholeSourceKind: ListeningContentKind = .music
+    @State private var initialWholeSourceKind: ListeningContentKind = .music
+    @State private var initialWholeSourceStored: ListeningContentKind?
     /// 这个源在这台设备上是否经 iCloud 同步。编辑已有的、能跨设备同步的源时才显示;
     /// 保存时生效(关掉在写凭据之前,打开在保存之后)。
     @State private var syncsViaICloud = true
@@ -163,8 +162,10 @@ struct AddSourceView: View {
     private var showsServerLibrarySection: Bool {
         isEditing && sourceType.organizesCatalogByServerLibrary
     }
-    private var showsWholeSourceSpokenWordToggle: Bool {
-        sourceType.supportsWholeSourceSpokenWordTag && wholeSourceSpokenWordWasOn
+    private var showsWholeSourceContentPicker: Bool {
+        guard isEditing, SpokenWordFolderTag.supportsWholeSourceContentChoice(for: sourceType) else { return false }
+        return !showsServerLibrarySection || initialWholeSourceStored != nil
+            || serverLibrariesLoad == .failed || (serverLibrariesLoad == .loaded && serverLibraries.isEmpty)
     }
     private var supportsAdaptiveConnections: Bool { sourceType.supportsAdaptiveConnections }
     private var supportsSSLToggle: Bool {
@@ -781,9 +782,10 @@ struct AddSourceView: View {
             if sourceType.supports2FA {
                 macToggleRow("remember_device", isOn: $rememberDevice)
             }
-            if showsWholeSourceSpokenWordToggle {
-                macToggleRow("whole_source_spoken_word", isOn: $wholeSourceSpokenWord)
-                macInfoRow("whole_source_spoken_word_hint")
+            if showsWholeSourceContentPicker {
+                macCustomRow("carplay_content_type") {
+                    wholeSourceContentPicker.labelsHidden().fixedSize()
+                }
             }
             if showsICloudSyncToggle {
                 MacSourceICloudSyncRow(isOn: $syncsViaICloud)
@@ -1192,18 +1194,27 @@ struct AddSourceView: View {
         }
     }
 
+    private var wholeSourceContentPicker: some View {
+        Picker("carplay_content_type", selection: $wholeSourceKind) {
+            Text("listening_space_music").tag(ListeningContentKind.music)
+            Text("listening_space_spoken_word").tag(ListeningContentKind.spokenWord)
+            Text("listening_space_podcast").tag(ListeningContentKind.podcast)
+            if SpokenWordStore.shared.separatesAmbient || wholeSourceKind == .ambient {
+                Text("listening_space_ambient").tag(ListeningContentKind.ambient)
+            }
+        }
+        .pickerStyle(.menu)
+    }
+
     private func serverLibraryChoicePicker(_ library: ServerLibraryDescriptor) -> some View {
-        let spokenWordLabel: LocalizedStringKey = sourceType == .audiobookshelf && library.kind == .podcasts
-            ? "listening_space_podcast" : "library_kind_spoken_word"
-        return Picker("", selection: serverLibraryChoiceBinding(library.id)) {
-            // 有声书服务器里没有音乐库,只剩「同步成有声 / 不同步」两种。
-            if sourceType.declaredListeningContentKind == nil {
+        Picker("", selection: serverLibraryChoiceBinding(library.id)) {
+            if sourceType.declaredListeningContentKind == nil || serverLibraryChoices[library.id] == .music {
                 Text("library_kind_music").tag(ServerLibraryChoice.music)
             }
-            Text(spokenWordLabel).tag(ServerLibraryChoice.spokenWord)
-            // 整库都是白噪音、雨声这类声音:归到环境音(关了「单独归类环境音」时不给,已经选了的照样列出)。
-            if sourceType.declaredListeningContentKind == nil,
-               SpokenWordStore.shared.separatesAmbient || serverLibraryChoices[library.id] == .ambient {
+            Text("library_kind_spoken_word").tag(ServerLibraryChoice.spokenWord)
+            Text("listening_space_podcast").tag(ServerLibraryChoice.podcast)
+            if (sourceType.declaredListeningContentKind == nil && SpokenWordStore.shared.separatesAmbient)
+                || serverLibraryChoices[library.id] == .ambient {
                 Text("listening_space_ambient").tag(ServerLibraryChoice.ambient)
             }
             Text("library_kind_excluded").tag(ServerLibraryChoice.excluded)
@@ -1239,15 +1250,14 @@ struct AddSourceView: View {
             let excluded = Set(editingSource.excludedServerLibraryIDs)
             var choices: [String: ServerLibraryChoice] = [:]
             for library in libraries {
-                if excluded.contains(library.id) {
-                    choices[library.id] = .excluded
-                } else if store.isAmbientLibrary(sourceID: editingSource.id, libraryID: library.id) {
-                    choices[library.id] = .ambient
-                } else if Self.libraryIsSpokenWord(library, sourceID: editingSource.id, store: store) {
-                    choices[library.id] = .spokenWord
-                } else {
-                    choices[library.id] = .music
-                }
+                choices[library.id] = ServerLibraryChoice.initialChoice(
+                    for: library,
+                    sourceType: sourceType,
+                    isExcluded: excluded.contains(library.id),
+                    storedKind: store.libraryKind(sourceID: editingSource.id, libraryID: library.id),
+                    hasExplicitDecision: store.hasSpokenWordLibraryDecision(sourceID: editingSource.id, libraryID: library.id),
+                    hasExplicitPodcastDecision: store.hasExplicitPodcastLibraryDecision(sourceID: editingSource.id, libraryID: library.id)
+                )
             }
             serverLibraries = libraries
             serverLibraryChoices = choices
@@ -1259,39 +1269,27 @@ struct AddSourceView: View {
         }
     }
 
-    /// 已标成有声,或服务端说是有声书库而用户还没定过(第一次见到就按有声算)。
-    private static func libraryIsSpokenWord(
-        _ library: ServerLibraryDescriptor,
-        sourceID: String,
-        store: SpokenWordStore
-    ) -> Bool {
-        store.isSpokenWordLibrary(sourceID: sourceID, libraryID: library.id)
-            || (library.defaultsToSpokenWord
-                && !store.hasSpokenWordLibraryDecision(sourceID: sourceID, libraryID: library.id))
-    }
-
-    /// 保存时落标签:旧的整源开关(还开着才显示)直接写;按库的选择只在列表真的加载过时写,没加载到就保持原样。
+    /// 保存时落整源与分库的内容类型标签。
     private func applySpokenWordChoices(sourceID: String) {
         let store = SpokenWordStore.shared
-        if showsWholeSourceSpokenWordToggle {
-            store.setWholeSourceSpokenWord(wholeSourceSpokenWord, sourceID: sourceID)
+        if showsWholeSourceContentPicker, wholeSourceKind != initialWholeSourceKind {
+            let defaultKind = sourceType.declaredListeningContentKind ?? .music
+            let target: ListeningContentKind? = showsServerLibrarySection && wholeSourceKind == defaultKind
+                ? nil : wholeSourceKind
+            store.setWholeSourceKind(target, sourceID: sourceID)
         }
-        // 源类型已经声明了内容种类(有声书服务器),库标签没有意义;只有排除项要存。
-        guard serverLibrariesLoad == .loaded, sourceType.declaredListeningContentKind == nil else { return }
+        guard serverLibrariesLoad == .loaded else { return }
+        let whole = store.wholeSourceKind(sourceID: sourceID)
         for library in serverLibraries {
-            switch serverLibraryChoices[library.id] ?? .music {
-            case .spokenWord:
-                store.setSpokenWordLibrary(true, sourceID: sourceID, libraryID: library.id)
-            case .music:
-                // 只在它现在算有声或环境音时才写一条显式的「音乐」,免得给每个音乐库都留一条记录。
-                if Self.libraryIsSpokenWord(library, sourceID: sourceID, store: store)
-                    || store.isAmbientLibrary(sourceID: sourceID, libraryID: library.id) {
-                    store.setSpokenWordLibrary(false, sourceID: sourceID, libraryID: library.id)
-                }
-            case .ambient:
-                store.setAmbientLibrary(sourceID: sourceID, libraryID: library.id)
-            case .excluded:
-                break
+            let choice = serverLibraryChoices[library.id] ?? .music
+            guard choice != .excluded else { continue }
+            let existing = store.libraryKind(sourceID: sourceID, libraryID: library.id)
+            let stored = choice.storedLibraryKind(
+                for: library, sourceType: sourceType, existingStoredKind: existing, wholeSourceKind: whole
+            )
+            let marksPodcastDecision = library.kind == .podcasts && choice == .spokenWord
+            if stored != existing || marksPodcastDecision {
+                store.setLibraryKind(stored, sourceID: sourceID, libraryID: library.id, marksPodcastDecision: marksPodcastDecision)
             }
         }
     }
@@ -1508,11 +1506,8 @@ struct AddSourceView: View {
             if sourceType.supports2FA {
                 Toggle("remember_device", isOn: $rememberDevice)
             }
-            if showsWholeSourceSpokenWordToggle {
-                Toggle("whole_source_spoken_word", isOn: $wholeSourceSpokenWord)
-                Text("whole_source_spoken_word_hint")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            if showsWholeSourceContentPicker {
+                wholeSourceContentPicker
             }
             if showsICloudSyncToggle {
                 SourceICloudSyncToggle(isOn: $syncsViaICloud)
@@ -1778,8 +1773,10 @@ struct AddSourceView: View {
             username = s.username ?? ""
             basePath = s.basePath ?? ""
             plexServerIdentifier = s.plexServerIdentifier
-            wholeSourceSpokenWord = SpokenWordStore.shared.isWholeSourceSpokenWord(sourceID: s.id)
-            wholeSourceSpokenWordWasOn = wholeSourceSpokenWord
+            let storedWhole = SpokenWordStore.shared.wholeSourceKind(sourceID: s.id)
+            initialWholeSourceStored = storedWhole
+            wholeSourceKind = storedWhole ?? sourceType.declaredListeningContentKind ?? .music
+            initialWholeSourceKind = wholeSourceKind
             syncsViaICloud = AppServices.shared.sourcesStore.syncsViaICloud(s.id)
             if supportsAdaptiveConnections {
                 loadAdaptiveConnectionFields(from: s)
@@ -3128,19 +3125,8 @@ final class AddSourceDraftRestoration {
     }
 }
 
-/// 源设置里一个服务端资料库的去向。
-enum ServerLibraryChoice: Hashable {
-    case music
-    case spokenWord
-    case ambient
-    case excluded
-}
-
 enum ServerLibrariesLoadState: Equatable {
-    case idle
-    case loading
-    case loaded
-    case failed
+    case idle, loading, loaded, failed
 }
 
 /// 编辑页「高级」里的「通过 iCloud 同步」。说明收在圈问号里;iCloud 设置里「音乐源」同步

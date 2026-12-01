@@ -41,20 +41,84 @@ enum PlaylistExporter {
         format: Format,
         sourcesStore: SourcesStore
     ) throws -> URL {
+        try export(playlist: playlist, format: format, sourcesStore: sourcesStore) { visit in
+            _ = visit(songs)
+            return true
+        }
+    }
+
+    enum ExportError: LocalizedError {
+        /// 歌单的歌读到一半读不出来:不导出一份缺了后半的文件。
+        case unreadable
+
+        var errorDescription: String? { String(localized: "library_preparing") }
+    }
+
+    /// 分批导出:`batches` 把歌一批一批交给 `visit`(返回 `false` 表示读不出来),每一批写进文件就放掉,
+    /// 整张歌单不在内存里。读失败时抛 `ExportError.unreadable` 并删掉写了一半的文件。
+    static func export(
+        playlist: Playlist,
+        format: Format,
+        sourcesStore: SourcesStore,
+        batches: (_ visit: ([Song]) -> Bool) -> Bool
+    ) throws -> URL {
         let safeName = sanitizeFileName(playlist.name)
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("\(safeName).\(format.fileExtension)")
         try? FileManager.default.removeItem(at: url)
+        guard FileManager.default.createFile(atPath: url.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+        let handle = try FileHandle(forWritingTo: url)
+        var succeeded = false
+        defer {
+            try? handle.close()
+            if !succeeded { try? FileManager.default.removeItem(at: url) }
+        }
+        var failure: Error?
+        func write(_ text: String) {
+            guard failure == nil else { return }
+            do { try handle.write(contentsOf: Data(text.utf8)) } catch { failure = error }
+        }
 
-        let data: Data
         switch format {
         case .m3u8:
-            data = makeM3U8(playlist: playlist, songs: songs, sourcesStore: sourcesStore)
+            write(m3u8Header(playlist: playlist).joined(separator: "\n"))
+            let complete = batches { songs in
+                for line in m3u8Lines(for: songs, sourcesStore: sourcesStore) { write("\n" + line) }
+                return failure == nil
+            }
+            guard complete else { throw ExportError.unreadable }
         case .json:
-            data = try makeJSON(playlist: playlist, songs: songs)
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            // 与整份一次编码时同样的排版(键按字母序、缩进两格):头部、歌单、逐条歌曲各自编码后按层级缩进拼起来。
+            let entry = PrimusePlaylistFile.PlaylistEntry(
+                name: playlist.name, createdAt: playlist.createdAt, updatedAt: playlist.updatedAt,
+                kind: playlist.id == MusicLibrary.likedSongsPlaylistID ? PlaylistImportDestinationPolicy.likedKindMarker : nil
+            )
+            let playlistJSON = indented(String(decoding: try encoder.encode(entry), as: UTF8.self), by: 2).dropFirst(2)
+            write("{\n  \"exportedAt\" : \"\(ISO8601DateFormatter().string(from: Date()))\",\n  \"format\" : \"primuse-playlist\",\n")
+            write("  \"playlist\" : \(playlistJSON),\n  \"tracks\" : [\n")
+            var wroteTrack = false
+            let complete = batches { songs in
+                for song in songs {
+                    guard let data = try? encoder.encode(trackEntry(for: song)) else { failure = CocoaError(.coderInvalidValue); break }
+                    write((wroteTrack ? ",\n" : "") + indented(String(decoding: data, as: UTF8.self), by: 4))
+                    wroteTrack = true
+                }
+                return failure == nil
+            }
+            guard complete else { throw ExportError.unreadable }
+            write("\n  ],\n  \"version\" : 1\n}")
         }
-        try data.write(to: url, options: .atomic)
+        if let failure { throw failure }
+        succeeded = true
         return url
+    }
+
+    private static func indented(_ text: String, by spaces: Int) -> String {
+        let pad = String(repeating: " ", count: spaces)
+        return text.split(separator: "\n", omittingEmptySubsequences: false).map { pad + $0 }.joined(separator: "\n")
     }
 
     #if os(macOS)
@@ -82,7 +146,7 @@ enum PlaylistExporter {
 
     // MARK: - m3u8
 
-    private static func makeM3U8(playlist: Playlist, songs: [Song], sourcesStore: SourcesStore) -> Data {
+    private static func m3u8Header(playlist: Playlist) -> [String] {
         var lines: [String] = []
         lines.append("#EXTM3U")
         lines.append("#PLAYLIST:\(sanitizeM3ULine(playlist.name))")
@@ -92,6 +156,11 @@ enum PlaylistExporter {
                 marker: PlaylistImportDestinationPolicy.likedKindMarker
             ))
         }
+        return lines
+    }
+
+    private static func m3u8Lines(for songs: [Song], sourcesStore: SourcesStore) -> [String] {
+        var lines: [String] = []
         for song in songs {
             // EXTINF: 时长 (秒, 整数), 艺术家 - 歌曲名
             let duration = max(0, song.duration.rounded().finiteInt())
@@ -106,7 +175,7 @@ enum PlaylistExporter {
             let exportedPath = "\(sourceName)\(relPath)"
             lines.append(exportedPath.hasPrefix("#") ? "./\(exportedPath)" : exportedPath)
         }
-        return lines.joined(separator: "\n").data(using: .utf8) ?? Data()
+        return lines
     }
 
     // MARK: - JSON
@@ -144,41 +213,21 @@ enum PlaylistExporter {
         }
     }
 
-    private static func makeJSON(playlist: Playlist, songs: [Song]) throws -> Data {
-        let tracks = songs.map { song in
-            PrimusePlaylistFile.TrackEntry(
-                songID: song.id,
-                title: song.title,
-                artistName: song.artistName,
-                albumTitle: song.albumTitle,
-                durationSec: song.duration.isFinite && song.duration > 0
-                    ? song.duration.finiteInt()
-                    : nil,
-                trackNumber: song.trackNumber,
-                discNumber: song.discNumber,
-                fileFormat: song.fileFormat.displayName,
-                filePath: song.filePath,
-                sourceName: nil
-            )
-        }
-        let file = PrimusePlaylistFile(
-            format: "primuse-playlist",
-            version: 1,
-            exportedAt: Date(),
-            playlist: PrimusePlaylistFile.PlaylistEntry(
-                name: playlist.name,
-                createdAt: playlist.createdAt,
-                updatedAt: playlist.updatedAt,
-                kind: playlist.id == MusicLibrary.likedSongsPlaylistID
-                    ? PlaylistImportDestinationPolicy.likedKindMarker
-                    : nil
-            ),
-            tracks: tracks
+    private static func trackEntry(for song: Song) -> PrimusePlaylistFile.TrackEntry {
+        PrimusePlaylistFile.TrackEntry(
+            songID: song.id,
+            title: song.title,
+            artistName: song.artistName,
+            albumTitle: song.albumTitle,
+            durationSec: song.duration.isFinite && song.duration > 0
+                ? song.duration.finiteInt()
+                : nil,
+            trackNumber: song.trackNumber,
+            discNumber: song.discNumber,
+            fileFormat: song.fileFormat.displayName,
+            filePath: song.filePath,
+            sourceName: nil
         )
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return try encoder.encode(file)
     }
 
     // MARK: - Helpers

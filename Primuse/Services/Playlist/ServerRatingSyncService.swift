@@ -47,10 +47,6 @@ final class ServerRatingSyncService {
     private var freshMutations = Set<UUID>()
     /// 正在反查服务端专辑 id 的本机专辑;查完时把那一刻最新的评分发出去。
     private var albumTargetResolutions: [String: Task<Void, Never>] = [:]
-    /// 各源曲库里现有歌曲的服务端条目 id,曲库一改(`songMutationGeneration` 前进)就作废。
-    /// 每条评分都整库逐首解析一遍路径时,评分一多启动、回前台都把主线程卡上十几秒(#182)。
-    private var songItemIDsGeneration: UInt64?
-    private var songItemIDsBySource: [String: (sourceType: MusicSourceType, itemIDs: Set<String>)] = [:]
     /// 歌曲模型不在内存里时的续传(S7e)一次只跑一份:后来的接在前一份后面。
     private var resumeWithoutTheModelTask: Task<Void, Never>?
     private var resumeWithoutTheModelGeneration: UInt64 = 0
@@ -515,66 +511,6 @@ final class ServerRatingSyncService {
         return source
     }
 
-    private func isCurrent(_ entry: Entry) -> Bool {
-        guard entries[entry.target]?.id == entry.id,
-              let review = library.review(forServerRatingTarget: entry.target),
-              review.ratingVersion == entry.version, review.rating == entry.rating,
-              hasItem(for: entry) else { return false }
-        return true
-    }
-
-    /// 歌曲目标看曲库里还有没有这首;专辑目标看绑着它的那张本机专辑在这个源上还有没有歌。
-    private func hasItem(for entry: Entry) -> Bool {
-        let target = entry.target
-        guard target.isAlbum else { return hasSong(for: target, ratedSongID: entry.review.subject.entityID) }
-        guard let review = library.review(forServerRatingTarget: target),
-              review.subject.kind == .album else { return false }
-        return library.albumSongs(review.subject.entityID).contains { $0.sourceID == target.sourceID }
-    }
-
-    private func hasSong(for target: ServerSongRatingTarget, ratedSongID: String) -> Bool {
-        guard let sourceType = sourcesStore.source(id: target.sourceID)?.type else { return false }
-        // 打分的那首通常还在,按 id 直接看它;换了 id 或已不在时才查整个源。
-        if let song = library.storedSong(id: ratedSongID),
-           Self.itemID(of: song, sourceID: target.sourceID, sourceType: sourceType) == target.itemID {
-            return true
-        }
-        return songItemIDs(sourceID: target.sourceID, sourceType: sourceType).contains(target.itemID)
-    }
-
-    private func songItemIDs(sourceID: String, sourceType: MusicSourceType) -> Set<String> {
-        let generation = library.songMutationGenerationForMaintenance
-        if songItemIDsGeneration != generation {
-            songItemIDsGeneration = generation
-            songItemIDsBySource.removeAll()
-        }
-        if let cached = songItemIDsBySource[sourceID], cached.sourceType == sourceType {
-            return cached.itemIDs
-        }
-        guard let catalog = library.authoritativeCatalogLookup?.catalog
-                ?? library.lookupOutsideTheModel?.catalog
-                ?? library.catalogHost?.mirror.caughtUpCatalog else { return [] }
-        var itemIDs = Set<String>()
-        do {
-            try catalog.forEachSongPathAndCueFlag(.source(sourceID)) { _, filePath, isCueTrack in
-                guard !isCueTrack,
-                      let itemID = ServerRatingWritebackPolicy.songID(fromConnectorPath: filePath, sourceType: sourceType)
-                else { return true }
-                itemIDs.insert(itemID)
-                return true
-            }
-        } catch {
-            return []
-        }
-        songItemIDsBySource[sourceID] = (sourceType, itemIDs)
-        return itemIDs
-    }
-
-    private static func itemID(of song: Song, sourceID: String, sourceType: MusicSourceType) -> String? {
-        guard song.sourceID == sourceID, !song.isCueTrack, !song.isStreamDescriptor else { return nil }
-        return ServerRatingWritebackPolicy.songID(fromConnectorPath: song.filePath, sourceType: sourceType)
-    }
-
     private func finish(_ entry: Entry, confirmed: Int? = nil) {
         guard entries[entry.target]?.id == entry.id else { return }
         entries[entry.target]?.pending = false
@@ -731,7 +667,7 @@ extension ServerRatingSyncService {
         return (candidates, previouslyBoundTargets)
     }
 
-    /// 上传逐条核对用的 `isCurrent(entry)`:模型在内存里照旧;不在时小状态那一半(条目还是这一条、曲库里的评价还是这个
+    /// 上传逐条核对用的(原 `isCurrent(entry)`):模型在内存里照旧;不在时小状态那一半(条目还是这一条、曲库里的评价还是这个
     /// 时钟与值)照旧判,「这首 / 这张专辑还在不在」从目录答。nil:答不了 —— 调用方不了结、不上传,停下等下一次。
     private func currentForDrain(_ entry: Entry) async -> Bool? {
         func smallStateHolds() -> Bool {
@@ -747,7 +683,7 @@ extension ServerRatingSyncService {
         return present
     }
 
-    /// 这几条各自的 `hasItem(for:)`,模型不在内存里时(与输入一一对应)。不用问曲库就答得出「不在」的(源已不在、专辑目标
+    /// 这几条各自「条目还在不在」(原 `hasItem(for:)`),模型不在内存里时(与输入一一对应)。不用问曲库就答得出「不在」的(源已不在、专辑目标
     /// 没有绑着的本机专辑)当场答;其余一次交给 `serverRatingItemPresence`。nil:答不了。
     private func itemPresence(of entries: [Entry]) async -> [Bool]? {
         let probes = entries.map { entry -> MusicLibrary.ServerRatingItemProbe? in

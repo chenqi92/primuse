@@ -45,20 +45,11 @@ extension AudioPlayerService {
             self?.handleRemotePreviousTrackCommand() ?? .noActionableNowPlayingItem
         }
         center.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let self else { return .noActionableNowPlayingItem }
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
-            self?.logRemoteCommand(
-                "changePlaybackPositionCommand",
-                detail: "target=\(String(format: "%.1f", event.positionTime))"
-            )
-            guard self?.playbackCapabilities.canSeek == true else { return .commandFailed }
-            self?.logCarPlayNowPlayingSnapshot(
-                MPNowPlayingInfoCenter.default().nowPlayingInfo, event: "seek.received"
-            )
-            self?.seek(to: event.positionTime)
-            self?.logCarPlayNowPlayingSnapshot(
-                MPNowPlayingInfoCenter.default().nowPlayingInfo, event: "seek.returned"
-            )
-            return .success
+            let status = self.handleRemoteChangePlaybackPositionCommand(event.positionTime)
+            self.scheduleNowPlayingTransportRepublish(command: "changePlaybackPosition", status: status)
+            return status
         }
         #if os(iOS)
         center.likeCommand.addTarget { [weak self] event in
@@ -91,6 +82,47 @@ extension AudioPlayerService {
             Task { [weak self] in await self?.previous() }
         }
         return .success
+    }
+
+    func handleRemoteChangePlaybackPositionCommand(
+        _ positionTime: TimeInterval
+    ) -> MPRemoteCommandHandlerStatus {
+        logRemoteCommand(
+            "changePlaybackPositionCommand",
+            detail: "target=\(String(format: "%.1f", positionTime))"
+        )
+        let hasCompletedDownload = currentSong.map { completedFullDownloadURL(for: $0) != nil } ?? false
+        let decision = RemoteSeekCommandPolicy.decision(
+            hasCurrentItem: currentSong != nil,
+            canSeek: playbackCapabilities.canSeek,
+            isRemoteRouteManaged: isAppleMusicMode || isCastingMode,
+            hasActiveStreamingDownloadPreparation: activeStreamingDownloadPreparation != nil,
+            isFullDownloadStreamingDecoder: activeDecoderKind == .streaming,
+            hasCompletedFullDownloadFile: hasCompletedDownload,
+            requestedPosition: positionTime
+        )
+        switch decision {
+        case .noActionableItem:
+            return .noActionableNowPlayingItem
+        case .rejectAndRepublishCurrentProgress:
+            updateNowPlayingInfo()
+            logCarPlayNowPlayingSnapshot(
+                MPNowPlayingInfoCenter.default().nowPlayingInfo,
+                event: "seek.rejected"
+            )
+            return .commandFailed
+        case .acceptSeek(let targetTime):
+            logCarPlayNowPlayingSnapshot(
+                MPNowPlayingInfoCenter.default().nowPlayingInfo,
+                event: "seek.received"
+            )
+            seek(to: targetTime)
+            logCarPlayNowPlayingSnapshot(
+                MPNowPlayingInfoCenter.default().nowPlayingInfo,
+                event: "seek.returned"
+            )
+            return .success
+        }
     }
 
     /// 系统转来的遥控指令不带来源, 只能靠当时的现场推断是谁发的:
@@ -557,9 +589,16 @@ extension AudioPlayerService {
         castingSession.clearPreloadedNext()
         DLNAMediaServer.shared.setPinnedTokens(castingSession.pinnedMediaTokens)
 
+        let outgoingDuration = duration
+        let incomingSongDuration = preloaded.song.duration.sanitizedDuration
+        let relativeTime = max(0, reportedTime - castingSession.cueStartOffset)
+        let looksLikeOutgoingTail = (outgoingDuration > 0 && abs(reportedDuration - outgoingDuration) < 0.5 && relativeTime >= outgoingDuration - 2)
+            || (incomingSongDuration > 0 && relativeTime >= incomingSongDuration)
         currentSong = preloaded.song
-        currentTime = max(0, reportedTime - castingSession.cueStartOffset)
-        duration = reportedDuration > 0 ? reportedDuration : preloaded.song.duration.sanitizedDuration
+        currentTime = looksLikeOutgoingTail ? 0 : relativeTime
+        duration = incomingSongDuration > 0
+            ? incomingSongDuration
+            : (looksLikeOutgoingTail ? 0 : max(0, reportedDuration))
         castingObservedRendererPlayback = true
         beginAutomaticAdvanceTransport(itemID: preloaded.song.id, reason: "cast-gapless-next")
         syncCastingRuntimeKeepAlive()

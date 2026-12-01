@@ -259,4 +259,53 @@ struct SongCompactStorageTests {
         #expect(a.hashValue == b.hashValue)
         #expect(Set([a, b]).count == 1)
     }
+
+    @Test("Extended embedded tags share indirect content metadata box and round-trip through SQLite catalog")
+    func extendedAudioTagsRoundTripAndCompactLayout() throws {
+        #expect(MemoryLayout<Song>.stride <= 64)
+        #expect(SongStorageLayout.coreFieldsSize + 16 <= 280)
+        #expect(SongStorageLayout.rareFieldsSize + 16 <= 512)
+
+        let base = full()
+        var tagged = base
+        tagged.comment = "  Remastered at Abbey Road  "
+        tagged.mood = "Melancholic"
+        tagged.language = "Japanese"
+        tagged.composer = "久石譲"
+        tagged.bpm = 128
+
+        #expect(tagged.comment == "Remastered at Abbey Road")
+        #expect(tagged.mood == "Melancholic")
+        #expect(tagged.language == "Japanese")
+        #expect(tagged.composer == "久石譲")
+        #expect(tagged.bpm == 128)
+        #expect(base.comment == nil && base.mood == nil && base.language == nil && base.composer == nil && base.bpm == nil)
+
+        let temporary = try TemporaryCatalog()
+        _ = try temporary.catalog.apply(upserts: [tagged])
+        let loaded = try #require(try temporary.catalog.songs(ids: [tagged.id]).first)
+        #expect(loaded == tagged)
+        #expect(loaded.comment == "Remastered at Abbey Road")
+        #expect(loaded.mood == "Melancholic")
+        #expect(loaded.language == "Japanese")
+        #expect(loaded.composer == "久石譲")
+        #expect(loaded.bpm == 128)
+
+        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
+        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+        #expect(try decoder.decode(Song.self, from: try encoder.encode(tagged)) == tagged)
+
+        var cleared = tagged
+        cleared.comment = "   "
+        cleared.mood = nil
+        cleared.language = ""
+        cleared.composer = nil
+        cleared.bpm = 0
+        #expect(cleared.comment == nil && cleared.mood == nil && cleared.language == nil && cleared.composer == nil && cleared.bpm == nil)
+        #expect(cleared.contentMetadata?.hasValues != true)
+        _ = try temporary.catalog.apply(upserts: [cleared])
+        let reloadedCleared = try #require(try temporary.catalog.songs(ids: [cleared.id]).first)
+        #expect(reloadedCleared.comment == nil && reloadedCleared.mood == nil && reloadedCleared.language == nil
+            && reloadedCleared.composer == nil && reloadedCleared.bpm == nil)
+    }
 }

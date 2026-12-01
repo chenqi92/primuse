@@ -57,6 +57,8 @@ final class AIPlaylistCandidateFinder {
         return uniqueQueries(queries)
     }
 
+    /// 候选池要覆盖整个曲库,不是目录顺序里的前 5,000 首:一批一批地挑(每批用完即放),各批挑出的候选再合在一起
+    /// 重挑一遍,得到整库的样本。曲库没超过一批时就是一遍。
     private static func candidates(
         for queries: [String],
         library: MusicLibrary,
@@ -65,7 +67,43 @@ final class AIPlaylistCandidateFinder {
         history: PlayHistoryStore = .shared,
         salt: UInt64
     ) async -> [Song] {
-        let pool = library.catalogScopedSongs(.visibleMusic)
+        guard var pager = CatalogSongPager(library: library, scope: .visibleMusic) else {
+            MusicLibrary.reportWholeCollectionReadFailure("AI playlist candidates: the catalog cannot answer")
+            return []
+        }
+        var merged: [Song] = []
+        var batches = 0
+        while let batch = pager.next() {
+            guard !Task.isCancelled else { return [] }
+            batches += 1
+            merged += await candidates(
+                in: batch, for: queries, library: library, excluding: excludedSongIDs,
+                excludedPathsBySource: excludedPathsBySource, history: history, salt: salt
+            )
+            // 合起来的候选随批数增长:多了就先重挑一遍压回去,内存不随曲库大小涨。
+            if merged.count > AIPlaylistCandidatePoolPolicy.poolSize * 4 {
+                merged = await candidates(
+                    in: merged, for: queries, library: library, excluding: excludedSongIDs,
+                    excludedPathsBySource: excludedPathsBySource, history: history, salt: salt
+                )
+            }
+        }
+        guard batches > 1 else { return merged }
+        return await candidates(
+            in: merged, for: queries, library: library, excluding: excludedSongIDs,
+            excludedPathsBySource: excludedPathsBySource, history: history, salt: salt
+        )
+    }
+
+    private static func candidates(
+        in pool: [Song],
+        for queries: [String],
+        library: MusicLibrary,
+        excluding excludedSongIDs: Set<String>,
+        excludedPathsBySource: [String: Set<String>],
+        history: PlayHistoryStore,
+        salt: UInt64
+    ) async -> [Song] {
         guard !Task.isCancelled, !pool.isEmpty else { return [] }
         let maximumCount = AIPlaylistCandidatePoolPolicy.poolSize
         let snapshot = LibrarySearchSongSnapshot(pool, sourceTypes: [:])

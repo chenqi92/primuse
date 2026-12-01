@@ -13,6 +13,7 @@ extension SongListView {
         case fileName, fileNameDescending
         case artist, artistDescending
         case album, albumDescending
+        case genre, genreDescending
         case dateAdded, dateAddedOldest
         case sourceDate, sourceDateOldest
         case format, formatDescending
@@ -35,6 +36,8 @@ extension SongListView {
             case .artistDescending: return .artistDescending
             case .album: return .album
             case .albumDescending: return .albumDescending
+            case .genre: return .genre
+            case .genreDescending: return .genreDescending
             case .dateAdded: return .dateAdded
             case .dateAddedOldest: return .dateAddedOldest
             case .sourceDate: return .sourceDate
@@ -70,6 +73,8 @@ extension SongListView {
             case .artistDescending: self = .artistDescending
             case .album: self = .album
             case .albumDescending: self = .albumDescending
+            case .genre: self = .genre
+            case .genreDescending: self = .genreDescending
             case .dateAdded: self = .dateAdded
             case .dateAddedOldest: self = .dateAddedOldest
             case .sourceDate: self = .sourceDate
@@ -125,6 +130,7 @@ extension LibrarySongSortCriterion {
         case .fileName: return String(localized: "sort_file_name")
         case .artist: return String(localized: "sort_artist")
         case .album: return String(localized: "sort_album")
+        case .genre: return String(localized: "smart_field_genre")
         case .dateAdded: return String(localized: "sort_date_added")
         case .sourceDate: return String(localized: "sort_source_date")
         case .format: return String(localized: "sort_format")

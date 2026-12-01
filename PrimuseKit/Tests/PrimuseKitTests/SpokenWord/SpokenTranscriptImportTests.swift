@@ -53,4 +53,58 @@ struct SpokenTranscriptImportTests {
         #expect(Matcher.lastNumber(in: "lesson 12 part 2") == "2")
         #expect(Matcher.lastNumber(in: "第03章") == "3")
     }
+
+    @Test("A single episode or chapter matches a single readable transcript even when their names differ")
+    func singleTrackMatchesSingleTranscript() {
+        typealias Matcher = SpokenTranscriptImportMatcher
+        let tracks = [Matcher.Track(id: "rss:ep-42", fileName: "audio_stream_98765.mp3", title: "Vol. 42 Deep Dive")]
+        let readable = Matcher.match(
+            files: [Matcher.File(name: "exported_subtitle.srt", level: .line)],
+            tracks: tracks
+        )
+        #expect(readable.matches == [Matcher.Match(fileIndex: 0, trackID: "rss:ep-42", rule: .singleTrack)])
+        #expect(readable.skipped.isEmpty)
+
+        let unreadable = Matcher.match(
+            files: [Matcher.File(name: "broken.srt", level: nil)],
+            tracks: tracks
+        )
+        #expect(unreadable.matches.isEmpty)
+        #expect(unreadable.skipped == [Matcher.Skip(fileIndex: 0, reason: .unreadable)])
+    }
+
+    @Test("Spoken-word directory sidecar matching resolves episode numbers and single-episode subtitles")
+    func directorySidecarMatching() {
+        typealias Matcher = SpokenTranscriptImportMatcher
+        #expect(Matcher.directoryNamesSpokenWord(path: "/Podcasts/Show/EP01.mp3", fileNames: ["EP01.mp3"]))
+        #expect(Matcher.directoryNamesSpokenWord(path: "/Books/01.m4b", fileNames: ["01.m4b"]))
+        #expect(!Matcher.directoryNamesSpokenWord(path: "/Albums/Band/01.flac", fileNames: ["01.flac"]))
+
+        let matches = Matcher.directorySidecarMatches(fileNames: [
+            "EP01_2026-11-01_Intro.mp3",
+            "EP02_2026-11-08_Guest.mp3",
+            "01.srt",
+            "EP02.vtt",
+        ])
+        #expect(matches == [
+            "EP01_2026-11-01_Intro.mp3": "01.srt",
+            "EP02_2026-11-08_Guest.mp3": "EP02.vtt",
+        ])
+
+        let single = Matcher.directorySidecarMatches(fileNames: ["feed_audio.m4a", "notes.srt"])
+        #expect(single == ["feed_audio.m4a": "notes.srt"])
+    }
+
+    @Test("Transcript text decoding falls back across UTF-8, UTF-16 and GB18030")
+    func transcriptTextDecoding() throws {
+        let sample = "1\n00:00:01,000 --> 00:00:03,000\n第一期：播客文字稿测试"
+        let utf8Data = Data(sample.utf8)
+        #expect(SpokenTranscriptImportPolicy.decodeTranscriptText(utf8Data)?.contains("第一期：播客文字稿测试") == true)
+
+        let utf16Data = try #require(sample.data(using: .utf16))
+        #expect(SpokenTranscriptImportPolicy.decodeTranscriptText(utf16Data)?.contains("第一期：播客文字稿测试") == true)
+
+        let gbData = try #require(sample.data(using: TextEncodingRepair.gb18030))
+        #expect(SpokenTranscriptImportPolicy.decodeTranscriptText(gbData)?.contains("第一期：播客文字稿测试") == true)
+    }
 }

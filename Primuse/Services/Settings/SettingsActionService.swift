@@ -26,7 +26,7 @@ struct SettingsActionService {
         "playback.autoContinueSimilar", "playback.previousRestarts", "playback.gapless", "playback.crossfade",
         "playback.skipLeadingSilence", "playback.skipTrailingSilence", "playback.replayGain",
         "playback.spatialAudio", "playback.headTracking", "lyrics.lockScreen", "playback.lockScreenLike",
-        "playback.mixWithOthers", "playback.appVolume", "playback.autoplayOnLaunch",
+        "playback.mixWithOthers", "playback.appVolume", "playback.autoplayOnLaunch", "playback.rememberPositionOnLaunch",
         "playback.opensNowPlayingOnPlay", "playback.musicVideoStartsFullScreen", "playback.smartNudges",
         "storage.audioCacheEnabled", "effects.chain", "effects.reverb", "effects.compressor",
         "lyrics.exploreWordTiming", "appearance.activityStatus", "lyrics.translationEnabled",
@@ -154,6 +154,7 @@ struct SettingsActionService {
         case "playback.autoContinueSimilar": playback.autoContinueSimilarEnabled
         case "playback.previousRestarts": playback.previousRestartsCurrentSong
         case "playback.autoplayOnLaunch": preference(PlaybackSessionRestoreLifecycle.launchAutoplayKey, fallback: false)
+        case "playback.rememberPositionOnLaunch": PlaybackSessionRestorationPolicy.remembersMusicPositionOnLaunch(in: defaults)
         case "playback.opensNowPlayingOnPlay": preference(PlayerAppearancePreferences.opensNowPlayingOnPlayKey, fallback: PlayerAppearancePreferences.opensNowPlayingOnPlayByDefault)
         case "playback.musicVideoStartsFullScreen": preference(PlayerAppearancePreferences.musicVideoStartsFullScreenKey, fallback: PlayerAppearancePreferences.musicVideoStartsFullScreenByDefault)
         case "playback.smartNudges": SmartNudgeCenter.shared.isEnabled
@@ -224,6 +225,7 @@ struct SettingsActionService {
         case "playback.autoContinueSimilar": playback.autoContinueSimilarEnabled = enabled
         case "playback.previousRestarts": playback.previousRestartsCurrentSong = enabled
         case "playback.autoplayOnLaunch": defaults.set(enabled, forKey: PlaybackSessionRestoreLifecycle.launchAutoplayKey)
+        case "playback.rememberPositionOnLaunch": defaults.set(enabled, forKey: PlaybackSessionRestorationPolicy.remembersMusicPositionOnLaunchKey)
         case "playback.opensNowPlayingOnPlay": defaults.set(enabled, forKey: PlayerAppearancePreferences.opensNowPlayingOnPlayKey)
         case "playback.musicVideoStartsFullScreen": defaults.set(enabled, forKey: PlayerAppearancePreferences.musicVideoStartsFullScreenKey)
         case "playback.smartNudges": SmartNudgeCenter.shared.isEnabled = enabled

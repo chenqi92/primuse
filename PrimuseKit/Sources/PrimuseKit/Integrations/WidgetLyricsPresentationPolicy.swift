@@ -23,6 +23,9 @@ public struct WidgetLyricPresentationRow: Identifiable, Hashable, Sendable {
 /// Chooses a stable lyric window for fixed-height widgets. Reducing the row
 /// budget always preserves the current line before dropping surrounding lines.
 public enum WidgetLyricsPresentationPolicy {
+    public static let compactMaximumRowCount = 3
+    public static let largeMaximumRowCount = 8
+
     /// Returns the last line that has started at `playbackPosition`.
     public static func anchorIndex(
         for playbackPosition: TimeInterval,
@@ -145,19 +148,9 @@ public enum WidgetLyricsPresentationPolicy {
         guard !lines.isEmpty, maximumRowCount > 0 else { return [] }
 
         let currentIndex = min(max(anchorIndex, 0), lines.count - 1)
-        let rowCount = min(lines.count, min(maximumRowCount, 3))
-
-        let startIndex: Int
-        switch rowCount {
-        case 1:
-            startIndex = currentIndex
-        case 2:
-            startIndex = currentIndex < lines.count - 1
-                ? currentIndex
-                : max(0, currentIndex - 1)
-        default:
-            startIndex = min(max(0, currentIndex - 1), lines.count - rowCount)
-        }
+        let rowCount = min(lines.count, min(maximumRowCount, largeMaximumRowCount))
+        let preferredPreviousCount = (rowCount - 1) / 2
+        let startIndex = min(max(0, currentIndex - preferredPreviousCount), lines.count - rowCount)
 
         return (startIndex..<(startIndex + rowCount)).map { index in
             let role: WidgetLyricPresentationRole
@@ -217,5 +210,101 @@ public enum WidgetLyricsDemandSignal {
             true
         )
         #endif
+    }
+}
+
+/// Bounds repeated ListenBrainz `submit-listens` HTTP 401 retries when `/1/validate-token`
+/// disagrees (e.g. reverse-proxy auth mismatch or read-only token scope).
+public enum ListenBrainzUnauthorizedPolicy {
+    public static let circuitBreakerThreshold = 3
+    public static let firstRetryDelay: TimeInterval = 300
+    public static let secondRetryDelay: TimeInterval = 900
+    public static let circuitBreakerCooldown: TimeInterval = 86_400
+
+    public enum Resolution: Equatable, Sendable {
+        case rejectImmediately
+        case deferRetry(attempt: Int, delay: TimeInterval)
+        case tripCredentialCircuitBreaker(attempt: Int, cooldownDelay: TimeInterval)
+        case longBackoff(attempt: Int, delay: TimeInterval)
+    }
+
+    public struct State: Sendable {
+        private var countsByFingerprint: [String: Int] = [:]
+
+        public init() {}
+
+        public mutating func recordSuccess(fingerprint: String) {
+            countsByFingerprint.removeValue(forKey: fingerprint)
+        }
+
+        public mutating func recordUnauthorized(
+            fingerprint: String,
+            validated: Bool?
+        ) -> Resolution {
+            if validated == false {
+                countsByFingerprint.removeValue(forKey: fingerprint)
+                return .rejectImmediately
+            }
+            let attempt = (countsByFingerprint[fingerprint] ?? 0) + 1
+            countsByFingerprint[fingerprint] = attempt
+            if attempt >= ListenBrainzUnauthorizedPolicy.circuitBreakerThreshold {
+                if validated == true {
+                    return .tripCredentialCircuitBreaker(
+                        attempt: attempt,
+                        cooldownDelay: ListenBrainzUnauthorizedPolicy.circuitBreakerCooldown
+                    )
+                }
+                return .longBackoff(
+                    attempt: attempt,
+                    delay: ListenBrainzUnauthorizedPolicy.circuitBreakerCooldown
+                )
+            }
+            let delay = attempt == 1
+                ? ListenBrainzUnauthorizedPolicy.firstRetryDelay
+                : ListenBrainzUnauthorizedPolicy.secondRetryDelay
+            return .deferRetry(attempt: attempt, delay: delay)
+        }
+
+        public func consecutiveCount(for fingerprint: String) -> Int {
+            countsByFingerprint[fingerprint] ?? 0
+        }
+    }
+}
+
+/// Pure state-delivery, negative-cover-cache, and queue-digest coalescing rules for `WatchSessionBridge`.
+public enum WatchBridgeDeliveryPolicy {
+    public static func coverLookupKey(songID: String?, coverArtFileName: String?) -> String? {
+        guard let songID, !songID.isEmpty else { return nil }
+        return "\(songID)|\(coverArtFileName ?? "")"
+    }
+
+    public static func shouldFetchCover(
+        currentKey: String?,
+        lastDeliveredCoverKey: String?,
+        missingCoverKey: String?,
+        inFlightCoverSongID: String?,
+        currentSongID: String?
+    ) -> Bool {
+        guard let currentKey, let currentSongID, !currentSongID.isEmpty else { return false }
+        if inFlightCoverSongID == currentSongID { return false }
+        if lastDeliveredCoverKey == currentKey { return false }
+        if missingCoverKey == currentKey { return false }
+        return true
+    }
+
+    /// Suppresses high-frequency lyric/progress `updateApplicationContext` writes while Watch is unreachable,
+    /// while still delivering song, play/pause, route, mode, like, and accent updates immediately.
+    public static func shouldDeliverStateUpdate(
+        force: Bool,
+        isReachable: Bool,
+        coreStateChanged: Bool,
+        lyricOrTransientChanged: Bool
+    ) -> Bool {
+        if force || coreStateChanged { return true }
+        return isReachable && lyricOrTransientChanged
+    }
+
+    public static func queueDigestCoalesceDelay(isReachable: Bool) -> Duration {
+        isReachable ? .milliseconds(350) : .milliseconds(1_200)
     }
 }

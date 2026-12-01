@@ -167,18 +167,18 @@ import Testing
     #expect(!value.isSupported)
 }
 
-@Test func collaborationAlbumSettingDefaultsOffForExistingRulesAndPersists() throws {
+@Test func collaborationAlbumSettingDefaultsOnAndCanBeDisabledAndPersisted() throws {
     let data = Data(#"{"schemaVersion":1,"separators":["|"],"protectedNames":["AC/DC"],"displaySeparator":" + "}"#.utf8)
     var value = try JSONDecoder().decode(ArtistNameConfiguration.self, from: data)
-    #expect(!value.mergesCollaborativeAlbums)
+    #expect(value.mergesCollaborativeAlbums)
     #expect(value.separators == ["|"])
     let originalSignature = value.cacheSignature
-    value.mergesCollaborativeAlbums = true
+    value.mergesCollaborativeAlbums = false
     let restored = try JSONDecoder().decode(ArtistNameConfiguration.self, from: value.encodedData())
-    #expect(restored.mergesCollaborativeAlbums)
+    #expect(!restored.mergesCollaborativeAlbums)
     #expect(restored.cacheSignature != originalSignature)
     #expect(restored.protectedNames == ["AC/DC"])
-    value.mergesCollaborativeAlbums = false
+    value.mergesCollaborativeAlbums = true
     #expect(value.cacheSignature == originalSignature)
 }
 

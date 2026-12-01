@@ -325,8 +325,9 @@ struct MacPlaybackRatePanel: View {
 
     static func currentRate(_ player: AudioPlayerService) -> Float {
         guard canChangeRate(player) else { return 1 }
-        return player.currentItemIsSpokenWord
-            ? player.currentSpokenWordRate
+        if player.currentItemIsSpokenWord { return player.currentSpokenWordRate }
+        return player.playbackSettings.speedPitchMode == .varispeed
+            ? player.playbackSettings.varispeedRate
             : player.playbackSettings.playbackRate
     }
 
@@ -363,6 +364,8 @@ struct MacPlaybackRatePanel: View {
         return Button {
             if player.currentItemIsSpokenWord {
                 player.setSpokenWordRateForCurrentBook(rate)
+            } else if player.playbackSettings.speedPitchMode == .varispeed {
+                player.playbackSettings.setVarispeed(speedPercent: Double(rate * 100))
             } else {
                 player.playbackSettings.playbackRate = rate
             }
@@ -469,7 +472,32 @@ struct MacPlaybackPitchPanel: View {
         )
     }
 
+    static func isVarispeed(_ player: AudioPlayerService) -> Bool {
+        !player.currentItemIsSpokenWord && player.playbackSettings.speedPitchMode == .varispeed
+    }
+
+    static func displayedValue(_ player: AudioPlayerService) -> String {
+        isVarispeed(player)
+            ? VarispeedText.semitoneDisplay(forRate: player.playbackSettings.varispeedRate)
+            : PlaybackPitchText.valueLabel(player.playbackSettings.pitchSemitones)
+    }
+
+    static func nextVarispeedSemitone(forRate rate: Float, step: Int) -> Int? {
+        let exact = VarispeedPolicy.semitones(forRate: rate)
+        if step > 0 {
+            let next = Int(floor(exact + 0.04)) + 1
+            return next <= VarispeedPolicy.semitoneRange.upperBound ? next : nil
+        }
+        let prev = Int(ceil(exact - 0.04)) - 1
+        return prev >= VarispeedPolicy.semitoneRange.lowerBound ? prev : nil
+    }
+
+    private var varispeedActive: Bool { Self.isVarispeed(player) }
     private var semitones: Int { player.playbackSettings.pitchSemitones }
+    private var varispeedRate: Float { player.playbackSettings.varispeedRate }
+    private var isOriginalKey: Bool {
+        varispeedActive ? !VarispeedPolicy.isActiveRate(varispeedRate) : semitones == 0
+    }
 
     var body: some View {
         let availability = Self.availability(player)
@@ -490,34 +518,61 @@ struct MacPlaybackPitchPanel: View {
     }
 
     private var stepper: some View {
-        VStack(spacing: 8) {
+        let labelText = Self.displayedValue(player)
+        let downTarget = varispeedActive ? Self.nextVarispeedSemitone(forRate: varispeedRate, step: -1) : nil
+        let upTarget = varispeedActive ? Self.nextVarispeedSemitone(forRate: varispeedRate, step: 1) : nil
+        return VStack(spacing: 8) {
             HStack(spacing: 14) {
-                stepButton(symbol: "minus", label: "karaoke_key_down",
-                           enabled: semitones > PlaybackPitchPolicy.range.lowerBound) {
-                    player.playbackSettings.pitchSemitones = semitones - 1
+                stepButton(
+                    symbol: "minus", label: "karaoke_key_down",
+                    enabled: varispeedActive ? downTarget != nil : semitones > PlaybackPitchPolicy.range.lowerBound
+                ) {
+                    if let downTarget {
+                        player.playbackSettings.setVarispeed(semitones: downTarget)
+                    } else {
+                        player.playbackSettings.pitchSemitones = semitones - 1
+                    }
                 }
-                Text(verbatim: PlaybackPitchText.valueLabel(semitones))
-                    .font(.title3.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(semitones == 0 ? PMColor.text : PMColor.brand)
-                    .frame(minWidth: 56)
-                    .contentTransition(.numericText())
-                    .accessibilityLabel(Text("karaoke_key"))
-                    .accessibilityValue(Text(verbatim: PlaybackPitchText.valueLabel(semitones)))
-                stepButton(symbol: "plus", label: "karaoke_key_up",
-                           enabled: semitones < PlaybackPitchPolicy.range.upperBound) {
-                    player.playbackSettings.pitchSemitones = semitones + 1
+                VStack(spacing: 2) {
+                    Text(verbatim: labelText)
+                        .font(.title3.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(isOriginalKey ? PMColor.text : PMColor.brand)
+                        .contentTransition(.numericText())
+                    if varispeedActive {
+                        Text(verbatim: VarispeedPolicy.signedPercentLabel(forRate: varispeedRate))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(PMColor.textMuted)
+                    }
+                }
+                .frame(minWidth: 64)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(Text("karaoke_key"))
+                .accessibilityValue(Text(verbatim: labelText))
+                stepButton(
+                    symbol: "plus", label: "karaoke_key_up",
+                    enabled: varispeedActive ? upTarget != nil : semitones < PlaybackPitchPolicy.range.upperBound
+                ) {
+                    if let upTarget {
+                        player.playbackSettings.setVarispeed(semitones: upTarget)
+                    } else {
+                        player.playbackSettings.pitchSemitones = semitones + 1
+                    }
                 }
             }
             Button("karaoke_key_original") {
-                player.playbackSettings.pitchSemitones = 0
+                if varispeedActive {
+                    player.playbackSettings.resetVarispeed()
+                } else {
+                    player.playbackSettings.pitchSemitones = 0
+                }
             }
             .buttonStyle(.borderless)
             .controlSize(.small)
-            .disabled(semitones == 0)
+            .disabled(isOriginalKey)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
-        .frame(width: 200)
+        .frame(width: 216)
     }
 
     private func stepButton(
@@ -538,6 +593,167 @@ struct MacPlaybackPitchPanel: View {
         .buttonStyle(.plain)
         .disabled(!enabled)
         .accessibilityLabel(Text(label))
+    }
+}
+
+/// 桌面端速度预设按钮组(减速 75% / 原速 100% / 夜核 125% 等),供播放器子菜单与设置页共用(#494)。
+struct MacVarispeedPresetButtons: View {
+    let playbackSettings: PlaybackSettingsStore
+    var compact: Bool = false
+
+    var body: some View {
+        let rate = playbackSettings.varispeedRate
+        let mode = playbackSettings.speedPitchMode
+        HStack(spacing: compact ? 4 : 5) {
+            ForEach(VarispeedPolicy.speedPresets) { preset in
+                let isSelected = mode == .varispeed
+                    && VarispeedPolicy.matchingSpeedPreset(forRate: rate)?.id == preset.id
+                Button {
+                    playbackSettings.setVarispeed(speedPercent: Double(preset.speedPercent))
+                } label: {
+                    VStack(spacing: 1) {
+                        Text(verbatim: "\(preset.speedPercent)%")
+                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        if !compact, let name = VarispeedText.speedPresetShortName(preset) {
+                            Text(verbatim: name)
+                                .font(.system(size: 9))
+                                .lineLimit(1)
+                        }
+                    }
+                    .foregroundStyle(isSelected ? Color.white : PMColor.text)
+                    .padding(.horizontal, compact ? 7 : 8)
+                    .padding(.vertical, compact ? 4 : 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(isSelected ? PMColor.brand : PMColor.bgElev)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(isSelected ? Color.clear : PMColor.dividerStrong, lineWidth: 0.5)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help(Text(verbatim: VarispeedText.speedPresetMenuTitle(preset)))
+                .accessibilityLabel(Text(verbatim: VarispeedText.speedPresetMenuTitle(preset)))
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+    }
+}
+
+/// 「更多」里 Varispeed 的第二层(#494):模式切换、百分比滑杆、速度预设(减速 75% / 夜核 125%)与半音对齐。
+struct MacVarispeedPanel: View {
+    let player: AudioPlayerService
+
+    private var settings: PlaybackSettingsStore { player.playbackSettings }
+
+    var body: some View {
+        let availability = player.varispeedAvailability
+        Group {
+            if let message = PlaybackPitchText.message(availability) {
+                MacPlaybackUnavailableNotice(
+                    title: String(localized: "varispeed_title"),
+                    message: message,
+                    offersEffectsOutput: availability == .highFidelity,
+                    playbackSettings: settings
+                )
+            } else {
+                controls
+            }
+        }
+        .padding(.vertical, 6)
+        .focusEffectDisabled()
+    }
+
+    private var controls: some View {
+        let rate = settings.varispeedRate
+        let mode = settings.speedPitchMode
+        let selectedSemitone = VarispeedPolicy.nearestSemitone(forRate: rate)
+            ?? Int(VarispeedPolicy.semitones(forRate: rate).rounded())
+        return VStack(alignment: .leading, spacing: 10) {
+            MacSheetSegmentedControl(
+                selection: Binding(
+                    get: { settings.speedPitchMode },
+                    set: { settings.setSpeedPitchMode($0) }
+                ),
+                segments: PlaybackSpeedPitchMode.allCases.map {
+                    .init(value: $0, title: VarispeedText.modeTitle($0))
+                },
+                fillsWidth: true
+            )
+            .accessibilityLabel(Text("speed_pitch_mode"))
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("varispeed_percent")
+                        .font(.caption)
+                        .foregroundStyle(PMColor.textMuted)
+                    Spacer()
+                    Text(verbatim: VarispeedPolicy.signedPercentLabel(forRate: rate))
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(VarispeedPolicy.isActiveRate(rate) ? PMColor.brand : PMColor.text)
+                    Text(verbatim: "·")
+                        .font(.caption)
+                        .foregroundStyle(PMColor.textFaint)
+                    Text(verbatim: VarispeedText.semitoneDisplay(forRate: rate))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(PMColor.textMuted)
+                }
+                Slider(
+                    value: Binding(
+                        get: { VarispeedPolicy.percentChange(forRate: rate) },
+                        set: { settings.setVarispeed(percentChange: $0) }
+                    ),
+                    in: VarispeedPolicy.percentChangeRange,
+                    step: 0.5
+                )
+                .controlSize(.small)
+                .accessibilityLabel(Text("varispeed_percent"))
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("varispeed_align_speed")
+                    .font(.caption)
+                    .foregroundStyle(PMColor.textMuted)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    MacVarispeedPresetButtons(playbackSettings: settings)
+                }
+            }
+
+            HStack {
+                Text("varispeed_align_pitch")
+                    .font(.caption)
+                    .foregroundStyle(PMColor.textMuted)
+                Spacer()
+                Picker(
+                    "",
+                    selection: Binding(
+                        get: { selectedSemitone },
+                        set: { settings.setVarispeed(semitones: $0) }
+                    )
+                ) {
+                    ForEach(VarispeedPolicy.pitchPresets) { preset in
+                        Text(verbatim: VarispeedText.semitoneWithPercentLabel(preset)).tag(preset.semitones)
+                    }
+                }
+                .labelsHidden()
+                .controlSize(.small)
+                .frame(width: 148)
+                .accessibilityLabel(Text("varispeed_align_pitch"))
+            }
+
+            if mode == .varispeed && VarispeedPolicy.isActiveRate(rate) {
+                Button("varispeed_reset") {
+                    settings.resetVarispeed()
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .frame(width: 296, alignment: .leading)
+        .tint(PMColor.brand)
     }
 }
 

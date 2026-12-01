@@ -368,13 +368,22 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
         guard !path.isEmpty else { throw SourceError.fileNotFound(path) }
         let (data, http) = try await performDataRequest(url: objectURL(for: path), method: "DELETE")
         guard (200...299).contains(http.statusCode) else {
-            let detail = String(data: data, encoding: .utf8) ?? ""
-            throw SourceError.connectionFailed("S3 delete failed: HTTP \(http.statusCode) \(detail)")
+            switch S3ErrorResponseClassifier.classifyMutationFailure(statusCode: http.statusCode, body: data) {
+            case .permissionDenied:
+                throw SourceFileMutationError.permissionDenied
+            case .authenticationFailed:
+                throw SourceError.authenticationFailed
+            case .missingObject:
+                await invalidateMetadataWritebackCache(for: path)
+                throw SourceError.fileNotFound(path)
+            case .missingBucket:
+                throw SourceError.pathNotFound(bucket)
+            case .other:
+                let detail = String(data: data.prefix(4_096), encoding: .utf8) ?? ""
+                throw SourceError.connectionFailed("S3 delete failed: HTTP \(http.statusCode) \(detail)")
+            }
         }
-        let cacheName = CacheFileNamePolicy.make(path: path)
-        try? FileManager.default.removeItem(at: cacheDirectory.appendingPathComponent(cacheName))
-        let legacyName = CacheFileNamePolicy.legacySanitized(path: path)
-        try? FileManager.default.removeItem(at: cacheDirectory.appendingPathComponent(legacyName))
+        await invalidateMetadataWritebackCache(for: path)
         plog("🗑️ S3 object deleted: \(path)")
     }
 
@@ -557,12 +566,12 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
     }
 
     nonisolated static func uploadAccessError(status: Int, body: Data) -> any Error {
-        let xml = String(decoding: body.prefix(4096), as: UTF8.self)
-        if status == 403, xml.contains("<Code>AccessDenied</Code>") {
+        switch S3ErrorResponseClassifier.classifyMutationFailure(statusCode: status, body: body) {
+        case .permissionDenied:
             return SourceFileMutationError.permissionDenied
+        case .authenticationFailed, .missingObject, .missingBucket, .other:
+            return SourceError.authenticationFailed
         }
-        // Invalid signatures and expired credentials also use HTTP 403.
-        return SourceError.authenticationFailed
     }
 
     private func resetDirectorySession() {
@@ -604,33 +613,28 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
     }
 
     private func updateClockOffsetIfNeeded(from response: HTTPURLResponse, body: Data?) -> Bool {
-        guard response.statusCode == 400 || response.statusCode == 403,
-              let serverDate = response.value(forHTTPHeaderField: "Date") else { return false }
-
-        if let body, !body.isEmpty {
-            let text = String(data: body, encoding: .utf8)?.lowercased() ?? ""
-            let isClockRelated = text.contains("requesttimetoo")
-                || text.contains("requestexpired")
-                || text.contains("signaturedoesnotmatch")
-            guard isClockRelated else { return false }
-        }
-
-        guard let offset = S3ClockSkewPolicy.adjustment(serverDateHeader: serverDate) else {
+        guard let offset = S3ClockSkewPolicy.learnedOffset(
+            statusCode: response.statusCode,
+            serverDateHeader: response.value(forHTTPHeaderField: "Date"),
+            responseBody: body,
+            for: sourceID
+        ) else {
             return false
         }
         clockOffset = offset
-        S3ClockSkewPolicy.store(offset: offset, for: sourceID)
         plog("🕒 S3 clock adjusted by \(offset.finiteInt())s for source \(sourceID)")
         return true
     }
 
     private func synchronizeClockOffset(from response: HTTPURLResponse) {
-        guard (200...299).contains(response.statusCode),
-              let serverDate = response.value(forHTTPHeaderField: "Date"),
-              let offset = S3ClockSkewPolicy.adjustment(serverDateHeader: serverDate),
-              abs(offset - clockOffset) >= 1 else { return }
-        clockOffset = offset
-        S3ClockSkewPolicy.store(offset: offset, for: sourceID)
+        if let offset = S3ClockSkewPolicy.synchronizeIfNeeded(
+            statusCode: response.statusCode,
+            serverDateHeader: response.value(forHTTPHeaderField: "Date"),
+            currentOffset: clockOffset,
+            for: sourceID
+        ) {
+            clockOffset = offset
+        }
     }
 
     private func signedRequest(
@@ -783,28 +787,28 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
     }
 
     private func parseListResponse(data: Data, prefix: String) throws -> S3ListPage {
-        let parser = S3ListParser(prefix: prefix)
-        let xmlParser = XMLParser(data: data)
-        xmlParser.shouldProcessNamespaces = true
-        xmlParser.delegate = parser
-        let parsed = xmlParser.parse()
-        guard parser.isStructurallyValid,
-              S3ListResponseValidationPolicy.isValid(
-                xmlParsed: parsed,
-                sawListBucketResult: parser.sawListBucketResult,
-                hasValidIsTruncatedMarker: parser.sawValidIsTruncatedMarker,
-                isTruncated: parser.isTruncated,
-                hasContinuationToken: parser.nextContinuationToken != nil
-              ) else {
-            let detail = xmlParser.parserError?.localizedDescription
-                ?? "incomplete ListBucketResult"
+        do {
+            let page = try S3ListBucketResultParser.parse(data: data, prefix: prefix)
+            let items = page.entries.map { entry in
+                RemoteFileItem(
+                    name: entry.name,
+                    path: entry.path,
+                    isDirectory: entry.isDirectory,
+                    size: entry.size,
+                    modifiedDate: entry.modifiedDate,
+                    revision: entry.revision
+                )
+            }
+            return S3ListPage(
+                items: items,
+                isTruncated: page.isTruncated,
+                nextContinuationToken: page.nextContinuationToken
+            )
+        } catch let S3ListBucketResultError.invalidXML(detail) {
             throw SourceError.connectionFailed("Invalid S3 list response: \(detail)")
+        } catch {
+            throw SourceError.connectionFailed(error.localizedDescription)
         }
-        return S3ListPage(
-            items: parser.items,
-            isTruncated: parser.isTruncated,
-            nextContinuationToken: parser.nextContinuationToken
-        )
     }
 
     // MARK: - Private scan
@@ -826,129 +830,6 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
             ) {
                 continuation.yield(scannable)
             }
-        }
-    }
-}
-
-// MARK: - S3 XML Response Parser
-
-/// Text is collected per element and read when that element closes. Backblaze
-/// B2 indents its ListBucketResult, and the whitespace between `</Key>` and the
-/// next tag must never become part of the key: `"song.mp3\n        "` has no
-/// audio extension and `"Music/\n    "` lists nothing, so a scan finds 0 songs.
-/// Keys themselves are kept byte-exact (no trimming), since S3 keys may
-/// legitimately start or end with spaces.
-final class S3ListParser: NSObject, XMLParserDelegate {
-    let prefix: String
-    var items: [RemoteFileItem] = []
-    var isTruncated = false
-    var nextContinuationToken: String?
-    var sawListBucketResult = false
-    var sawValidIsTruncatedMarker = false
-    var isStructurallyValid = true
-
-    private var currentKey = ""
-    private var currentSize: Int64 = 0
-    private var currentETag = ""
-    private var currentLastModified = ""
-    private var currentPrefix = ""
-    private var currentText = ""
-    private var inContents = false
-    private var inCommonPrefix = false
-    private var depth = 0
-
-    init(prefix: String) {
-        self.prefix = prefix
-    }
-
-    func parser(_ parser: XMLParser, didStartElement element: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String] = [:]) {
-        if depth == 0, element == "ListBucketResult" {
-            sawListBucketResult = true
-        }
-        depth += 1
-        currentText = ""
-        if element == "Contents" {
-            if inContents { isStructurallyValid = false }
-            inContents = true
-            currentKey = ""
-            currentSize = 0
-            currentETag = ""
-            currentLastModified = ""
-        }
-        if element == "CommonPrefixes" {
-            if inCommonPrefix { isStructurallyValid = false }
-            inCommonPrefix = true
-            currentPrefix = ""
-        }
-    }
-
-    func parser(_ parser: XMLParser, foundCharacters string: String) {
-        currentText += string
-    }
-
-    func parser(_ parser: XMLParser, didEndElement element: String, namespaceURI: String?, qualifiedName: String?) {
-        defer {
-            depth = max(0, depth - 1)
-            currentText = ""
-        }
-        let text = currentText
-        let scalar = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if inContents {
-            switch element {
-            case "Key": currentKey = text
-            case "Size": currentSize = Int64(scalar) ?? 0
-            case "ETag": currentETag = text
-            case "LastModified": currentLastModified = text
-            default: break
-            }
-        }
-        if inCommonPrefix, element == "Prefix" { currentPrefix = text }
-        // Top-level pagination markers (children of ListBucketResult, not inside
-        // Contents/CommonPrefixes) — drive continuation-token paging.
-        if !inContents, !inCommonPrefix, element == "IsTruncated" {
-            switch scalar.lowercased() {
-            case "true":
-                isTruncated = true
-                sawValidIsTruncatedMarker = true
-            case "false":
-                isTruncated = false
-                sawValidIsTruncatedMarker = true
-            default:
-                isStructurallyValid = false
-            }
-        }
-        if !inContents, !inCommonPrefix, element == "NextContinuationToken" {
-            nextContinuationToken = scalar.isEmpty ? nil : scalar
-        }
-        if element == "Contents" {
-            if currentKey.isEmpty {
-                isStructurallyValid = false
-            } else {
-                let name = (currentKey as NSString).lastPathComponent
-                let modifiedDate = ISO8601DateFormatter().date(
-                    from: currentLastModified.trimmingCharacters(in: .whitespacesAndNewlines)
-                )
-                let etag = currentETag.trimmingCharacters(in: .whitespacesAndNewlines)
-                items.append(RemoteFileItem(
-                    name: name,
-                    path: currentKey,
-                    isDirectory: false,
-                    size: currentSize,
-                    modifiedDate: modifiedDate,
-                    revision: etag.isEmpty ? nil : etag
-                ))
-            }
-            inContents = false
-        }
-        if element == "CommonPrefixes" {
-            if currentPrefix.isEmpty {
-                isStructurallyValid = false
-            } else {
-                let trimmedPrefix = currentPrefix.hasSuffix("/") ? String(currentPrefix.dropLast()) : currentPrefix
-                let name = (trimmedPrefix as NSString).lastPathComponent
-                items.append(RemoteFileItem(name: name, path: currentPrefix, isDirectory: true, size: 0, modifiedDate: nil))
-            }
-            inCommonPrefix = false
         }
     }
 }
