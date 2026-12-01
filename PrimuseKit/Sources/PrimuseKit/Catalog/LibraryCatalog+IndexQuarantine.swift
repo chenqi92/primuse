@@ -211,6 +211,7 @@ extension LibraryCatalog {
                 PRAGMA temp_store = FILE;
                 PRAGMA mmap_size = \(LibraryScale.mmapSize);
                 """)
+            Self.traceSlowStatements(on: db, connection: "index-check")
         }
         if let extraPrepare = base.connectionExtraPrepare { configuration.prepareDatabase(extraPrepare) }
         let connection = try DatabaseQueue(path: base.path, configuration: configuration)

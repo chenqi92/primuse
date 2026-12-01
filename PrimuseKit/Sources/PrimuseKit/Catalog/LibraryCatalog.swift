@@ -140,6 +140,7 @@ public final class LibraryCatalog: @unchecked Sendable {
                 PRAGMA threads = \(LibraryCatalogSchema.sorterThreads);
                 PRAGMA journal_size_limit = \(SQLiteDiskReclaim.walLimitBytes);
                 """)
+            Self.traceSlowStatements(on: db, connection: "pool")
         }
         if let extraPrepare { configuration.prepareDatabase(extraPrepare) }
         pool = try DatabasePool(path: path, configuration: configuration)
@@ -266,6 +267,7 @@ public final class LibraryCatalog: @unchecked Sendable {
                     PRAGMA cache_size = -\(LibraryScale.pointReaderCacheKiB);
                     PRAGMA mmap_size = \(LibraryScale.mmapSize);
                     """)
+                Self.traceSlowStatements(on: db, connection: "by-id")
             }
             let opened = try DatabaseQueue(path: base.path, configuration: configuration)
             base.pointReader = opened

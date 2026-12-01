@@ -117,6 +117,8 @@ final class LibraryCatalogHost {
         log: @escaping @Sendable (String) -> Void
     ) {
         self.directory = directory
+        // 诊断日志模式下记耗时长的目录语句;只对这之后准备的连接生效,所以放在打开目录之前。
+        LibraryCatalogSlowStatementReporter.installIfDiagnosing()
         let link = LibraryCatalogOwnerLink()
         let revisions = LibraryCatalogRevisions()
         let rowCache = LibraryRowCache()
