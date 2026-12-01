@@ -271,6 +271,101 @@ final class MacOutputRoutingTests: XCTestCase {
         )
     }
 
+    func testDoPAndPCMHandOffDerivesReplayGainFromPreparedTrack() async throws {
+        let settings = PlaybackSettingsStore(
+            defaults: defaults,
+            cloudSync: CloudKVSSync(store: nil, defaults: defaults, observing: nil)
+        )
+        settings.outputMode = .highFidelity
+        settings.replayGainEnabled = true
+        settings.replayGainMode = .track
+        let sessionURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mac-rg-handoff-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: sessionURL) }
+        let engine = AudioEngine(volumeDefaults: defaults, outputDefaults: defaults, connectDirectOutput: {
+            graph, source, format in
+            try graph.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 256)
+            try AudioEngine.connect(source, to: graph.outputNode, format: format, in: graph)
+        })
+        defer { engine.stop() }
+        let player = AudioPlayerService(
+            playbackSettings: settings,
+            playbackSessionStore: PlaybackSessionStore(url: sessionURL),
+            audioEngine: engine
+        )
+        let eqService = player.equalizerService
+        let previousEQEnabled = eqService.isEnabled
+        defer { eqService.setEnabled(previousEQEnabled) }
+        eqService.setEnabled(false)
+
+        var pcmSong = Song(
+            id: UUID().uuidString,
+            title: "PCM Track",
+            duration: 30,
+            fileFormat: .flac,
+            filePath: "pcm.flac",
+            sourceID: "test"
+        )
+        pcmSong.replayGainTrackGain = -6
+        var dsdSong = Song(
+            id: UUID().uuidString,
+            title: "DSD Track",
+            duration: 30,
+            fileFormat: .dsf,
+            filePath: "dsd.dsf",
+            sourceID: "test"
+        )
+        dsdSong.replayGainTrackGain = -6
+
+        let dopFormat = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 176_400, channels: 2))
+        try engine.configure(outputMode: .highFidelity, directSourceFormat: dopFormat, isDSDCarrier: true)
+        player.currentSong = dsdSong
+        XCTAssertTrue(engine.usesDSDCarrier)
+        XCTAssertFalse(player.replayGainPlaybackInfo.isActive)
+        XCTAssertNil(player.highFidelityDirectStatusNotice)
+        XCTAssertTrue(player.shouldApplyReplayGain(settings.snapshot(), isDSDCarrier: false))
+        let pcmTarget = await player.targetProgramVolume(
+            for: pcmSong,
+            url: URL(fileURLWithPath: "/unused.flac"),
+            allowFileRead: false,
+            isDSDCarrier: false
+        )
+        XCTAssertEqual(pcmTarget, ReplayGainPolicy.linearGain(gainDB: -6, peak: nil), accuracy: 0.0001)
+
+        let pcmFormat = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        try engine.configure(outputMode: .highFidelity, directSourceFormat: pcmFormat, includeDirectProcessor: true)
+        player.currentSong = pcmSong
+        engine.applyProgramVolume(pcmTarget)
+        XCTAssertEqual(engine.primaryProgramVolume, pcmTarget, accuracy: 0.0001)
+        XCTAssertTrue(player.replayGainPlaybackInfo.isActive)
+        XCTAssertEqual(
+            player.highFidelityDirectStatusNotice,
+            String(localized: "output_mode_high_fidelity_rg_active_notice")
+        )
+
+        XCTAssertFalse(player.shouldApplyReplayGain(settings.snapshot(), isDSDCarrier: true))
+        let dopTarget = await player.targetProgramVolume(
+            for: dsdSong,
+            url: URL(fileURLWithPath: "/unused.dsf"),
+            allowFileRead: false,
+            isDSDCarrier: true
+        )
+        XCTAssertEqual(dopTarget, 1, accuracy: 0.0001)
+
+        eqService.setEnabled(true)
+        XCTAssertEqual(
+            player.highFidelityDirectStatusNotice,
+            String(localized: "output_mode_high_fidelity_eq_rg_active_notice")
+        )
+        settings.replayGainEnabled = false
+        XCTAssertEqual(
+            player.highFidelityDirectStatusNotice,
+            String(localized: "output_mode_high_fidelity_eq_active_notice")
+        )
+        eqService.setEnabled(false)
+        XCTAssertNil(player.highFidelityDirectStatusNotice)
+    }
+
     func testDisconnectedDoPPlayerRejectsCarrierAndAllowsPCMPlayback() throws {
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 176_400, channels: 2))
         var firstConnection = true

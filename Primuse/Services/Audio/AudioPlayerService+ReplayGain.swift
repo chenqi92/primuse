@@ -331,6 +331,7 @@ extension AudioPlayerService {
 
     private var shouldRebuildForReplayGainChange: Bool {
         canRebuildOutputPipelineForSettingsChange
+            && activeDSDPlaybackMode != .dop
             && !audioEngine.usesDSDCarrier
             && !isAppleMusicMode
             && !isLiveRadio
