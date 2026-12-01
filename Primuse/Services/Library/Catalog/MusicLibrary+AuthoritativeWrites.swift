@@ -883,10 +883,7 @@ extension MusicLibrary {
             if hasMusicVideoContent != (musicVideos > 0) { hasMusicVideoContent = musicVideos > 0 }
             musicVideoContentRevision &+= 1
         }
-        if let lookup = lookupOutsideTheModel, let counts = try? lookup.songCountsBySource() {
-            songCountBySourceID = counts
-        }
-        refreshSourceIDsWithPlayableSongs()
+        refreshSourceCounts(publishing: .lookupOutsideTheModel)
         if structuralChange || classificationSetsChanged {
             PlayHistoryStore.shared.refreshClassification(library: self)
         }

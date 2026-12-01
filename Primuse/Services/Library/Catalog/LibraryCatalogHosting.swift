@@ -416,15 +416,31 @@ struct LibraryCatalogSongLookup: Sendable {
     /// 按音乐源数存着的歌(含停用源),还在路上的改动算在内;`removedIDs` 里的当作已经删掉。
     /// 先取覆盖层快照,再在同一个读版本里读计数与这些 id 所在的源:后台镜像刚落盘并清掉覆盖层时,不会一边读到旧计数一边看到空覆盖层。
     func songCountsBySource(treatingAsRemoved removedIDs: Set<String> = []) throws -> [String: Int] {
+        let (pending, ids) = try pendingOverlayIDs(treatingAsRemoved: removedIDs)
+        guard !ids.isEmpty else { return try catalog.songCountsBySource(.everything) }
+        let (rawCounts, catalogSource) = try catalog.readingOneVersion { version in
+            try version.songCountsAndSources(.everything, forIDs: ids)
+        }.value
+        return Self.counts(rawCounts, applying: pending, treatingAsRemoved: removedIDs, ids: ids, catalogSource: catalogSource)
+    }
+
+    /// 覆盖层快照(读两次门:读之前与之后覆盖层都得答得像内存)与要核对的 id(路上改过的、改名前的旧 id、当作已删的)。
+    func pendingOverlayIDs(
+        treatingAsRemoved removedIDs: Set<String>
+    ) throws -> (pending: [String: LibrarySongOverlay.Lookup], ids: Set<String>) {
         guard pendingWrites.answersLikeMemory else { throw LibraryCatalogReaderError.unavailable }
         let pending = pendingWrites.pendingLookups()
         guard pendingWrites.answersLikeMemory else { throw LibraryCatalogReaderError.unavailable }
         var ids = Set(pending.keys).union(removedIDs)
         for case .renamed(let oldID) in pending.values { ids.insert(oldID) }
-        guard !ids.isEmpty else { return try catalog.songCountsBySource(.everything) }
-        let (rawCounts, catalogSource) = try catalog.readingOneVersion { version in
-            try version.songCountsAndSources(.everything, forIDs: ids)
-        }.value
+        return (pending, ids)
+    }
+
+    /// 把路上的改动按「改前在哪个源、改后在哪个源」摊到目录里读出的计数上。
+    static func counts(
+        _ rawCounts: [String: Int], applying pending: [String: LibrarySongOverlay.Lookup],
+        treatingAsRemoved removedIDs: Set<String>, ids: Set<String>, catalogSource: [String: String]
+    ) -> [String: Int] {
         var counts = rawCounts
         for id in ids {
             let before = catalogSource[id]

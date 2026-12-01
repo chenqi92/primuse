@@ -929,11 +929,8 @@ extension MusicLibrary {
             }
         }
 
-        if let lookup = authoritativeCatalogLookup ?? lookupOutsideTheModel,
-           let counts = try? lookup.songCountsBySource() {
-            songCountBySourceID = counts
-        }
-        refreshSourceIDsWithPlayableSongs()
+        // 入库批次在主线程上跑:总数与可播放数一次聚合读出(以前是两三次整表扫描)。
+        refreshSourceCounts(publishing: .lookup)
         if delta.structuralMembership || classificationSetsChanged {
             PlayHistoryStore.shared.refreshClassification(library: self)
         }

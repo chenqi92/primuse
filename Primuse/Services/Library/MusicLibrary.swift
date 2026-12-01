@@ -6486,39 +6486,6 @@ extension MusicLibrary {
         }
     }
 
-    func refreshSourceIDsWithPlayableSongs() {
-        guard let catalog = catalogHost?.mirror.readableCatalog,
-              var counts = try? catalog.songCountsBySource(
-                  LibrarySongScope(includesDisabledSources: false, playableOnly: true)
-              ) else {
-            if !sourceIDsWithPlayableSongs.isEmpty { sourceIDsWithPlayableSongs = [] }
-            return
-        }
-        if let lookup = authoritativeCatalogLookup ?? lookupOutsideTheModel {
-            let pending = lookup.pendingWrites.pendingLookups()
-            if !pending.isEmpty {
-                let disabled = disabledSourceIDs
-                for state in pending.values {
-                    if case .present(let song) = state,
-                       song.isPlayable,
-                       !disabled.contains(song.sourceID),
-                       admittedOutsideTheModel(song) != nil {
-                        counts[song.sourceID, default: 0] = max(1, counts[song.sourceID, default: 0])
-                    }
-                }
-                if let totalBySource = try? lookup.songCountsBySource() {
-                    for (sourceID, total) in totalBySource where total <= 0 {
-                        counts.removeValue(forKey: sourceID)
-                    }
-                }
-            }
-        }
-        let next = Set(counts.compactMap { $0.value > 0 ? $0.key : nil })
-        if next != sourceIDsWithPlayableSongs {
-            sourceIDsWithPlayableSongs = next
-        }
-    }
-
     func sourceSongListState(for sourceID: String) -> LibrarySourceSongListState {
         if let existing = sourceSongListStates[sourceID] { return existing }
         let state = LibrarySourceSongListState { [weak self] in
