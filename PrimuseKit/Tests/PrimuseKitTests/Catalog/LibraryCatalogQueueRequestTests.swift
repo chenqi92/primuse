@@ -173,15 +173,22 @@ struct LibraryCatalogQueueRequestTests {
             ],
             referenceTimestamp: now
         )
+        let likedSet: Set<String> = ["small-1-0", "ost-2"]
         let smartSignals = SmartShuffleSignals(
             recency: recency,
-            likedSongIDs: ["small-1-0", "ost-2"],
+            isLiked: { likedSet.contains($0) },
             oversizedAlbumTrackCounts: oversized
         )
         let counted = try catalog.readingOneVersion { try $0.serverCountedShuffleCandidates() }.value
         let counts = ShufflePlayCounts(localCounts: ["small-0-0": 6], countedSongs: counted)
         let asked = songs.map(\.id)
         let visible = try Self.visibleSongs(asked, in: catalog)
+
+        // Batch artist metadata lookup resolves artistName + artistID without materializing full Songs.
+        let artistMeta = try catalog.readingOneVersion { try $0.shuffleArtistMetadata(forIDs: ["ost-0", "small-0-1", "missing"]) }.value
+        #expect(artistMeta.count == 2)
+        #expect(artistMeta["ost-0"]?.artistID == ostArtistID)
+        #expect(artistMeta["small-0-1"]?.artistID == small0ArtistID)
 
         for preference in ShufflePreference.allCases {
             let weighting = LibraryQueueRequestWeighting(
@@ -210,7 +217,11 @@ struct LibraryCatalogQueueRequestTests {
                 #expect(abs(actual - expected) < 1e-12, "preference \(preference) song \(id)")
             }
             #expect(answers.weights.values.allSatisfy { $0 != weighting.defaultWeight })
-            #expect(!answers.weights.isEmpty, "smart signals must adjust weights even under \(preference)")
+            if preference == .uniform {
+                #expect(answers.weights.isEmpty, "uniform shuffle must stay unweighted")
+            } else {
+                #expect(!answers.weights.isEmpty, "smart signals must adjust weights under \(preference)")
+            }
         }
     }
 }

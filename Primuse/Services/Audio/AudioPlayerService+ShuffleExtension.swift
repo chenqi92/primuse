@@ -73,17 +73,16 @@ extension AudioPlayerService {
     ) -> [Song] {
         guard songs.count - max(0, preservingLeadingCount) > 1 else { return songs }
         var resolver = ShuffleArtistKeyResolver()
-        let descriptors = songs.map { SmartShuffleTrackDescriptor.make(from: $0, resolver: &resolver) }
         let context = previousContext.map { SmartShuffleTrackDescriptor.make(from: $0, resolver: &resolver) }
-        let order = SmartShufflePolicy.arrange(
-            Array(songs.indices),
+        return SmartShufflePolicy.arrange(
+            songs,
             preservingLeadingCount: preservingLeadingCount,
             linkGraph: linkGraph,
             previousContext: context,
             feedback: feedback,
-            descriptor: { descriptors[$0] }
+            maxArrangedCount: SmartShufflePolicy.defaultMaxArrangedCount,
+            descriptor: { SmartShuffleTrackDescriptor.make(from: $0, resolver: &resolver) }
         )
-        return order.map { songs[$0] }
     }
 
     func smartShuffleArrangeIndices(
@@ -96,30 +95,30 @@ extension AudioPlayerService {
         guard indices.count - max(0, preservingLeadingCount) > 1 else { return indices }
         let entries = queueEntries
         var resolver = ShuffleArtistKeyResolver()
-        let descriptors: [SmartShuffleTrackDescriptor?] = indices.map { idx in
-            guard entries.indices.contains(idx) else { return nil }
-            return SmartShuffleTrackDescriptor.make(from: entries[idx].song, resolver: &resolver)
-        }
         let context = previousContext.map { SmartShuffleTrackDescriptor.make(from: $0, resolver: &resolver) }
-        let arranged = SmartShufflePolicy.arrange(
-            Array(indices.indices),
+        return SmartShufflePolicy.arrange(
+            indices,
             preservingLeadingCount: preservingLeadingCount,
             linkGraph: linkGraph,
             previousContext: context,
             feedback: feedback,
-            descriptor: { descriptors[$0] }
+            maxArrangedCount: SmartShufflePolicy.defaultMaxArrangedCount,
+            descriptor: { idx in
+                guard entries.indices.contains(idx) else { return nil }
+                return SmartShuffleTrackDescriptor.make(from: entries[idx].song, resolver: &resolver)
+            }
         )
-        return arranged.map { indices[$0] }
     }
 
-    /// 随机播放期间用户手动早跳(实听 < 20s 且 < 35%): 记录会话内跳过反馈并即时重排
-    /// 当前曲目之后的剩余队列, 让下一首及后续曲目顺滑避开刚跳过的歌手/专辑/连续流派。
+    /// 随机播放期间(非「完全随机」档位)用户手动早跳(实听 < 20s 且 < 35%): 记录会话内跳过反馈并即时重排
+    /// 当前曲目之后的后续窗口, 让下一首及后续曲目顺滑避开刚跳过的歌手/专辑/连续流派。
     func noteManualShuffleSkipIfNeeded(
         of song: Song?,
         listenedSeconds: Double,
         duration: Double
     ) {
         guard shuffleEnabled,
+              playbackSettings.shufflePreference != .uniform,
               let song,
               SmartShuffleSessionFeedback.isEarlySkip(listenedSeconds: listenedSeconds, duration: duration),
               let descriptor = smartShuffleDescriptor(for: song) else { return }
@@ -140,12 +139,13 @@ extension AudioPlayerService {
     }
 
     /// 各入口「随机播放」先自己排好整张列表再交给 `play(queue:)`, 第一首就是排在最前的那首;
-    /// 经这里排, 综合抽歌偏好、隐式质量信号与防扎堆/顺滑过渡重排, 连着放的歌(#335)保持整块。
+    /// 完全随机(`.uniform`)保持纯均匀 `shuffled()`, 加权偏好档位叠加防扎堆与顺滑过渡重排(仅重排有界窗口), 连着放的歌(#335)保持整块。
     func shufflePlayOrder(_ songs: [Song]) -> [Song] {
         let graph = shuffleLinkGraph()
+        let weighting = shuffleWeighting()
         let ordered: [Song]
         if graph.isEmpty || library == nil || songs.isEmpty {
-            if songs.count > 1, let weighting = shuffleWeighting() {
+            if songs.count > 1, let weighting {
                 ordered = weighting.shuffled(songs, song: { $0 })
             } else {
                 ordered = songs.shuffled()
@@ -166,7 +166,6 @@ extension AudioPlayerService {
                     list.append(song)
                 }
             }
-            let weighting = shuffleWeighting()
             let order = ShuffleLinkPolicy.shuffled(Array(list.indices), graph: graph, id: { list[$0].id }) { heads in
                 guard heads.count > 1, let weighting else { return heads.shuffled() }
                 return weighting.shuffled(heads, song: { list[$0] })
@@ -175,11 +174,12 @@ extension AudioPlayerService {
         } else {
             ordered = songs
         }
+        guard playbackSettings.shufflePreference != .uniform else { return ordered }
         return smartShuffleArrange(ordered, linkGraph: graph)
     }
 
-    /// 队列里这一段位置按抽歌偏好与隐式信号排成的随机顺序, 再做防扎堆与过渡重排。
-    /// 连着放的歌排在一起(#335); 给了 `lead` 时它打头(不在这一段里也一样), 跟它连着的紧跟在后面。
+    /// 队列里这一段位置按抽歌偏好排成的随机顺序; 完全随机(`.uniform`)保持纯均匀 `shuffled()`,
+    /// 加权档位再做有界窗口的防扎堆与过渡重排。连着放的歌排在一起(#335); 给了 `lead` 时它打头。
     func shuffledQueueIndices(
         _ range: Range<Int>,
         leading lead: Int? = nil,
@@ -214,6 +214,7 @@ extension AudioPlayerService {
                 return weighting.shuffled(heads, song: { entries.indices.contains($0) ? entries[$0].song : nil })
             }
         }
+        guard playbackSettings.shufflePreference != .uniform else { return rawOrder }
         return smartShuffleArrangeIndices(
             rawOrder,
             linkGraph: graph,
@@ -327,17 +328,15 @@ enum ShuffleExtensionCatalogPicker {
             let chosen = Array(ShuffleLinkPolicy.prefix(orderedIDs, maxCount: QueueWindowPolicy.windowLimit, graph: graph, id: { $0 }))
             let songs = try read.queueWindowSongs(ids: Array(Set(chosen)))
             let resolved = chosen.compactMap { songs[$0] }
-            guard resolved.count > 1 else { return resolved }
+            guard request.weighting != nil, resolved.count > 1 else { return resolved }
             var resolver = ShuffleArtistKeyResolver()
-            let descriptors = resolved.map { SmartShuffleTrackDescriptor.make(from: $0, resolver: &resolver) }
-            let arranged = SmartShufflePolicy.arrange(
-                Array(resolved.indices),
+            return SmartShufflePolicy.arrange(
+                resolved,
                 linkGraph: graph,
                 previousContext: request.previousContext,
                 feedback: request.feedback,
-                descriptor: { descriptors[$0] }
+                descriptor: { SmartShuffleTrackDescriptor.make(from: $0, resolver: &resolver) }
             )
-            return arranged.map { resolved[$0] }
         }.value
     }
 }

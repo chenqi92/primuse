@@ -551,7 +551,29 @@ final class SmartShufflePlayerTests: XCTestCase {
         let indexed = fixture.compactMap { library.unobservedVisibleSong(id: $0.id) }
         XCTAssertEqual(indexed.count, fixture.count)
 
-        // 1. shufflePlayOrder spreads Faye's 12 songs instead of clumping them back-to-back.
+        // 0. Uniform preference stays strictly unweighted even when smart signals are warmed.
+        library.setLiked(songID: "faye-0", isLiked: true, propagatesServerMutation: false)
+        let history = PlayHistoryStore(storeURL: directory.appendingPathComponent("history.json"))
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        history.record(song: indexed[0], startedAt: t0, listenedSec: 120)
+        history.record(song: indexed[1], startedAt: t0.addingTimeInterval(300), listenedSec: 120)
+        history.record(song: indexed[2], startedAt: t0.addingTimeInterval(600), listenedSec: 120)
+        // Pin PlayHistoryStore newest-first ordering relied on by recency early-exit.
+        XCTAssertEqual(history.entries.map(\.songID), [indexed[2].id, indexed[1].id, indexed[0].id])
+        for i in 0..<(history.entries.count - 1) {
+            XCTAssertGreaterThanOrEqual(history.entries[i].playedAt, history.entries[i + 1].playedAt)
+        }
+        let signals = await ShufflePlayCountStore.shared.prepareSmartSignals(
+            for: library, history: history, now: t0.addingTimeInterval(900)
+        )
+        XCTAssertTrue(signals.isLiked("faye-0"))
+        XCTAssertLessThan(signals.recency.songMultiplier(songID: indexed[2].id), 0.1)
+        settings.shufflePreference = .uniform
+        XCTAssertNil(ShufflePlayCountStore.shared.weighting(for: .uniform, library: library))
+        XCTAssertNotNil(ShufflePlayCountStore.shared.weighting(for: .frequentSongs, library: library))
+
+        // 1. Weighted shufflePlayOrder spreads Faye's 12 songs instead of clumping them back-to-back.
+        settings.shufflePreference = .frequentSongs
         var maxStreak = 0
         for _ in 0..<5 {
             let ordered = player.shufflePlayOrder(indexed)
@@ -569,7 +591,7 @@ final class SmartShufflePlayerTests: XCTestCase {
         XCTAssertLessThanOrEqual(maxStreak, 2)
 
         // 2. Manual early skip steers upcoming shuffle order away from the skipped artist/album,
-        //    preserving 0...shufflePosition, while a late skip does nothing.
+        //    preserving 0...shufflePosition, while a late skip (or .uniform) does nothing.
         let faye0 = try XCTUnwrap(library.unobservedVisibleSong(id: "faye-0"))
         let faye1 = try XCTUnwrap(library.unobservedVisibleSong(id: "faye-1"))
         let faye2 = try XCTUnwrap(library.unobservedVisibleSong(id: "faye-2"))
@@ -582,6 +604,11 @@ final class SmartShufflePlayerTests: XCTestCase {
         player.shuffledIndices = [0, 1, 2, 3, 4]
         player.shufflePosition = 0
 
+        settings.shufflePreference = .uniform
+        player.noteManualShuffleSkipIfNeeded(of: faye0, listenedSeconds: 5, duration: 200)
+        XCTAssertEqual(player.shuffledIndices, [0, 1, 2, 3, 4])
+
+        settings.shufflePreference = .frequentSongs
         player.noteManualShuffleSkipIfNeeded(of: faye0, listenedSeconds: 45, duration: 200)
         XCTAssertEqual(player.shuffledIndices, [0, 1, 2, 3, 4])
 

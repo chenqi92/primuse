@@ -840,7 +840,7 @@ extension AudioPlayerService {
         pendingNextShuffleIndices = nil
     }
 
-    /// 随机播放的抽歌偏好(#332)与隐式质量信号换成的加权快照。
+    /// 随机播放的抽歌偏好(#332)换成的加权快照; 完全随机时为 nil, 各处照原来的 `shuffled()` 走。
     func shuffleWeighting() -> ShuffleWeighting? {
         ShufflePlayCountStore.shared.weighting(for: playbackSettings.shufflePreference, library: library)
     }

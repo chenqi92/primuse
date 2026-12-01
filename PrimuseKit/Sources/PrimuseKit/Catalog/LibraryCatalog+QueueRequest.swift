@@ -144,6 +144,44 @@ extension LibraryCatalogVersionRead {
         return answers
     }
 
+    /// 按 id 批量读取歌手标识字段, 供后台计算近 12 小时艺人冷却(不物化整首 `Song`)。
+    public func shuffleArtistMetadata(
+        forIDs ids: [String]
+    ) throws -> [String: (artistName: String?, artistID: String?)] {
+        guard !ids.isEmpty else { return [:] }
+        typealias Column = LibraryCatalogSongCodec.Column
+        let (scopeSQL, scopeArguments) = try LibrarySongScope.visible.whereClause(in: db)
+        let admitted = Array(Set(ids).prefix(LibraryScale.maxMaterializedRows))
+        var result: [String: (artistName: String?, artistID: String?)] = [:]
+        result.reserveCapacity(admitted.count)
+        var strings: [Int: String] = [:]
+        var doubles: [Int: UInt64] = [:]
+        for chunk in LibraryCatalog.chunks(of: admitted, size: Self.queueRequestChunk) {
+            let sql = """
+                SELECT s.id, s.artistName, s.artistID,
+                    CASE WHEN s.extra IS NOT NULL AND (instr(s.artistName, char(65533)) > 0
+                             OR instr(s.artistID, char(65533)) > 0) THEN s.extra END
+                FROM song s JOIN source ON source.key = s.sourceKey
+                WHERE s.id IN (\(LibraryCatalog.placeholders(chunk.count))) AND \(scopeSQL)
+                """
+            var arguments = StatementArguments(Array(chunk))
+            arguments += scopeArguments
+            let rows = try Row.fetchCursor(db, sql: sql, arguments: arguments)
+            while let row = try rows.next() {
+                let id: String = row[0]
+                strings.removeAll(keepingCapacity: true)
+                if let blob = row.dataNoCopy(atIndex: 3) {
+                    var reader = ExtraReader(blob)
+                    try LibraryCatalogSongCodec.decodeOverrides(&reader, strings: &strings, doubles: &doubles)
+                }
+                let artistName = strings[Column.artistName] ?? (row[1] as String?)
+                let artistID = strings[Column.artistID] ?? (row[2] as String?)
+                result[id] = (artistName, artistID)
+            }
+        }
+        return result
+    }
+
     /// 曲目数超过阈值的专辑(大型 OST、精选集、套装), 给随机抽歌做专辑规模衰减。
     public func oversizedAlbumTrackCounts(
         threshold: Int = SmartShuffleSignals.oversizedAlbumThreshold

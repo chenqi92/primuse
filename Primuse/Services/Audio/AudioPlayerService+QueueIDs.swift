@@ -373,17 +373,15 @@ enum QueueIDsCatalogPlanner {
             }
             guard !songs.isEmpty else { return nil }
             let finalSelected = selected ?? songs.count - 1
-            if (request.order == .shuffled || request.order == .shuffledAfterStart), songs.count > 1 {
+            if request.weighting != nil, (request.order == .shuffled || request.order == .shuffledAfterStart), songs.count > 1 {
                 let frozen = (request.order == .shuffledAfterStart && finalSelected == 0) ? 1 : 0
                 var resolver = ShuffleArtistKeyResolver()
-                let descriptors = songs.map { SmartShuffleTrackDescriptor.make(from: $0, resolver: &resolver) }
-                let arranged = SmartShufflePolicy.arrange(
-                    Array(songs.indices),
+                songs = SmartShufflePolicy.arrange(
+                    songs,
                     preservingLeadingCount: frozen,
                     linkGraph: request.linkGraph,
-                    descriptor: { descriptors[$0] }
+                    descriptor: { SmartShuffleTrackDescriptor.make(from: $0, resolver: &resolver) }
                 )
-                songs = arranged.map { songs[$0] }
             }
             return PreparedQueueRequest(
                 items: songs, selectedIndex: finalSelected, continuation: planned.continuation

@@ -141,14 +141,20 @@ final class ShufflePlayCountStore {
             oversizedAlbums: [String: Int]
         )
     ] = [:]
-    private var recencyCache: (
-        historyVersion: UInt64,
-        bucket: Int64,
-        library: ObjectIdentifier?,
-        libraryRevision: UInt64?,
-        recency: SmartShuffleRecency
-    )?
-    private var likedCache: (library: ObjectIdentifier, membershipRevision: UInt64, ids: Set<String>)?
+    private struct SmartSignalsKey: Equatable {
+        let historyVersion: UInt64
+        let bucket: Int64
+        let libraryRevision: UInt64?
+        let membershipRevision: UInt64?
+        let catalogRevision: Int64?
+    }
+
+    private var smartSignalsCache: [
+        ObjectIdentifier: (library: WeakLibrary, key: SmartSignalsKey, signals: SmartShuffleSignals)
+    ] = [:]
+    private var smartSignalsRefresh: [
+        ObjectIdentifier: (library: WeakLibrary, key: SmartSignalsKey, task: Task<Void, Never>)
+    ] = [:]
     /// 各曲库在途的那次从目录读服务器播放次数(`refreshCatalogServerCountsIfNeeded`)。
     private var catalogServerCountsRefresh: [ObjectIdentifier: (library: WeakLibrary, task: Task<Void, Never>)] = [:]
     #if !os(tvOS)
@@ -169,58 +175,169 @@ final class ShufflePlayCountStore {
 
     private init() {}
 
-    /// 结合用户的抽歌偏好与隐式信号(近期冷却、大专辑衰减、喜欢的歌柔和加权)。
-    /// 完全随机且曲库没有任何隐式信号时为 nil, 退回普通 `shuffled()`。
+    /// 用户的抽歌偏好(#332)换成的加权快照。
+    /// 完全随机(`.uniform`)始终为 nil, 保持纯均匀 `shuffled()`; 加权档位叠加后台预热好的隐式质量信号。
     func weighting(for preference: ShufflePreference, library: MusicLibrary?) -> ShuffleWeighting? {
-        let signals = smartSignals(for: library)
-        if preference == .uniform {
-            guard signals.hasAnySignals else { return nil }
-            return ShuffleWeighting(preference: .uniform, counts: .empty, smartSignals: signals)
-        }
+        guard preference != .uniform else { return nil }
+        let signals = cachedSmartSignals(for: library)
         return ShuffleWeighting(preference: preference, counts: playCounts(library: library), smartSignals: signals)
     }
 
-    func smartSignals(
+    /// 同步读取已缓存的隐式信号(主线程 O(1), 不做历史遍历、不按 id 查库、不建大集合);
+    /// 缓存未命中或过期时在后台异步计算并写回缓存。
+    func cachedSmartSignals(
         for library: MusicLibrary?,
         history: PlayHistoryStore = .shared,
         now: Date = Date()
     ) -> SmartShuffleSignals {
-        let recency = recentPlayRecency(library: library, history: history, now: now)
-        let liked = likedSongIDs(for: library)
-        let oversized = library.map { oversizedAlbumCounts(in: $0) } ?? [:]
-        return SmartShuffleSignals(
-            recency: recency,
-            likedSongIDs: liked,
-            oversizedAlbumTrackCounts: oversized
+        guard let library else { return .empty }
+        let identity = ObjectIdentifier(library)
+        let key = smartSignalsKey(for: library, history: history, now: now)
+        if let entry = smartSignalsCache[identity], entry.library.value === library {
+            if entry.key == key { return entry.signals }
+            refreshSmartSignalsIfNeeded(for: library, history: history, now: now)
+            return entry.signals
+        }
+        refreshSmartSignalsIfNeeded(for: library, history: history, now: now)
+        if let oversized = catalogServerCounts(for: library)?.oversizedAlbums, !oversized.isEmpty {
+            return SmartShuffleSignals(oversizedAlbumTrackCounts: oversized)
+        }
+        return .empty
+    }
+
+    /// 在主线程外计算并缓存隐式信号(近期播放冷却、大专辑曲目衰减、喜欢查询闭包)。
+    @discardableResult
+    func prepareSmartSignals(
+        for library: MusicLibrary,
+        catalog: LibraryCatalog? = nil,
+        history: PlayHistoryStore = .shared,
+        now: Date = Date()
+    ) async -> SmartShuffleSignals {
+        let identity = ObjectIdentifier(library)
+        let key = smartSignalsKey(for: library, history: history, now: now)
+        if let entry = smartSignalsCache[identity], entry.library.value === library, entry.key == key {
+            return entry.signals
+        }
+        let bucketSeconds: TimeInterval = 600
+        let referenceTimestamp = Double(key.bucket) * bucketSeconds
+        let entriesSnapshot = history.entries
+        let likedIDsSnapshot = library.playlistSongIDs[MusicLibrary.likedSongsPlaylistID] ?? []
+        let resolvedCatalog = catalog ?? library.authoritativeCatalogLookup?.catalog ?? library.lookupOutsideTheModel?.catalog
+        let cachedOversized = catalogServerCounts(for: library)?.oversizedAlbums
+        let weakLibrary = WeakLibrary(value: library)
+
+        let built = await Task.detached(priority: .userInitiated) {
+            Self.computeSmartSignalsOffMain(
+                entries: entriesSnapshot,
+                likedIDs: likedIDsSnapshot,
+                referenceTimestamp: referenceTimestamp,
+                catalog: resolvedCatalog,
+                cachedOversizedAlbums: cachedOversized
+            )
+        }.value
+
+        var finalSignals = built.signals
+        if resolvedCatalog == nil, !built.unresolvedArtistSongIDs.isEmpty, let liveLibrary = weakLibrary.value {
+            var resolver = ShuffleArtistKeyResolver()
+            var artistTimes = finalSignals.recency.artistLastPlayedAt
+            for (songID, ts) in built.unresolvedArtistSongIDs {
+                guard let song = liveLibrary.unobservedVisibleSong(id: songID),
+                      let artistKey = resolver.artistKey(artistName: song.artistName, artistID: song.artistID) else {
+                    continue
+                }
+                if let existing = artistTimes[artistKey] {
+                    if ts > existing { artistTimes[artistKey] = ts }
+                } else {
+                    artistTimes[artistKey] = ts
+                }
+            }
+            finalSignals.recency = SmartShuffleRecency(
+                songLastPlayedAt: finalSignals.recency.songLastPlayedAt,
+                artistLastPlayedAt: artistTimes,
+                referenceTimestamp: referenceTimestamp
+            )
+        }
+
+        if let liveLibrary = weakLibrary.value {
+            storeSmartSignals(library: liveLibrary, key: key, signals: finalSignals)
+        }
+        return finalSignals
+    }
+
+    private func refreshSmartSignalsIfNeeded(
+        for library: MusicLibrary,
+        history: PlayHistoryStore = .shared,
+        now: Date = Date()
+    ) {
+        let identity = ObjectIdentifier(library)
+        let key = smartSignalsKey(for: library, history: history, now: now)
+        if let entry = smartSignalsCache[identity], entry.library.value === library, entry.key == key {
+            return
+        }
+        if let inflight = smartSignalsRefresh[identity],
+           inflight.library.value === library,
+           inflight.key == key {
+            return
+        }
+        smartSignalsRefresh[identity]?.task.cancel()
+        let weakRef = WeakLibrary(value: library)
+        let task = Task { @MainActor [weak self] in
+            defer {
+                if let self, let current = self.smartSignalsRefresh[identity],
+                   current.library.value == nil || (current.library.value === weakRef.value && current.key == key) {
+                    self.smartSignalsRefresh.removeValue(forKey: identity)
+                }
+            }
+            guard let self, let liveLibrary = weakRef.value else { return }
+            _ = await self.prepareSmartSignals(for: liveLibrary, history: history, now: now)
+        }
+        smartSignalsRefresh[identity] = (weakRef, key, task)
+    }
+
+    private func smartSignalsKey(
+        for library: MusicLibrary,
+        history: PlayHistoryStore,
+        now: Date
+    ) -> SmartSignalsKey {
+        let bucket = Int64(floor(now.timeIntervalSince1970 / 600))
+        return SmartSignalsKey(
+            historyVersion: history.playCountsVersion,
+            bucket: bucket,
+            libraryRevision: library.musicSongsRevision,
+            membershipRevision: library.playlistMembershipRevision,
+            catalogRevision: catalogServerCounts(for: library)?.revision
         )
     }
 
-    private func recentPlayRecency(
-        library: MusicLibrary?,
-        history: PlayHistoryStore,
-        now: Date
-    ) -> SmartShuffleRecency {
-        let version = history.playCountsVersion
-        let bucketSeconds: TimeInterval = 600
-        let bucket = Int64(floor(now.timeIntervalSince1970 / bucketSeconds))
-        let libraryID = library.map(ObjectIdentifier.init)
-        let libraryRevision = library?.musicSongsRevision
-        if let cache = recencyCache,
-           cache.historyVersion == version,
-           cache.bucket == bucket,
-           cache.library == libraryID,
-           cache.libraryRevision == libraryRevision {
-            return cache.recency
+    private func storeSmartSignals(
+        library: MusicLibrary,
+        key: SmartSignalsKey,
+        signals: SmartShuffleSignals
+    ) {
+        let identity = ObjectIdentifier(library)
+        smartSignalsCache = smartSignalsCache.filter { $0.value.library.value != nil }
+        if smartSignalsCache[identity]?.library.value !== library,
+           smartSignalsCache.count >= 8,
+           let evicted = smartSignalsCache.keys.first {
+            smartSignalsCache.removeValue(forKey: evicted)
         }
-        let referenceTimestamp = Double(bucket) * bucketSeconds
+        smartSignalsCache[identity] = (WeakLibrary(value: library), key, signals)
+    }
+
+    private nonisolated static func computeSmartSignalsOffMain(
+        entries: [PlayHistoryStore.Entry],
+        likedIDs: [String],
+        referenceTimestamp: TimeInterval,
+        catalog: LibraryCatalog?,
+        cachedOversizedAlbums: [String: Int]?
+    ) -> (signals: SmartShuffleSignals, unresolvedArtistSongIDs: [String: TimeInterval]) {
         let songCutoff = referenceTimestamp - SmartShuffleRecency.songHorizonSeconds
         let artistCutoff = referenceTimestamp - SmartShuffleRecency.artistHorizonSeconds
         let futureSlack = referenceTimestamp + 300
+
         var songTimes: [String: TimeInterval] = [:]
-        var artistTimes: [String: TimeInterval] = [:]
-        var resolver = ShuffleArtistKeyResolver()
-        var artistKeyMemo: [String: String?] = [:]
-        for entry in history.entries {
+        var recentArtistSongTimes: [String: TimeInterval] = [:]
+        for entry in entries {
             let ts = entry.playedAt.timeIntervalSince1970
             if ts < songCutoff { break }
             guard ts.isFinite, ts <= futureSlack else { continue }
@@ -230,17 +347,34 @@ final class ShufflePlayCountStore {
                 songTimes[entry.songID] = ts
             }
             if ts > artistCutoff {
-                let artistKey: String?
-                if let known = artistKeyMemo[entry.songID] {
-                    artistKey = known
+                if let existing = recentArtistSongTimes[entry.songID] {
+                    if ts > existing { recentArtistSongTimes[entry.songID] = ts }
                 } else {
-                    let resolved = library?.unobservedVisibleSong(id: entry.songID).flatMap {
-                        resolver.artistKey(artistName: $0.artistName, artistID: $0.artistID)
-                    }
-                    artistKeyMemo[entry.songID] = resolved
-                    artistKey = resolved
+                    recentArtistSongTimes[entry.songID] = ts
                 }
-                if let artistKey {
+            }
+        }
+
+        var artistTimes: [String: TimeInterval] = [:]
+        var oversizedAlbums = cachedOversizedAlbums ?? [:]
+        var unresolvedArtistSongIDs: [String: TimeInterval] = [:]
+
+        if let catalog {
+            let artistIDsToQuery = Array(recentArtistSongTimes.keys)
+            let needsOversized = cachedOversizedAlbums == nil
+            if !artistIDsToQuery.isEmpty || needsOversized,
+               let batch = try? catalog.readingOneVersion({ read in
+                   let meta = artistIDsToQuery.isEmpty ? [:] : try read.shuffleArtistMetadata(forIDs: artistIDsToQuery)
+                   let albums = needsOversized ? try read.oversizedAlbumTrackCounts() : oversizedAlbums
+                   return (meta, albums)
+               }) {
+                oversizedAlbums = batch.value.1
+                var resolver = ShuffleArtistKeyResolver()
+                for (songID, ts) in recentArtistSongTimes {
+                    guard let meta = batch.value.0[songID],
+                          let artistKey = resolver.artistKey(artistName: meta.artistName, artistID: meta.artistID) else {
+                        continue
+                    }
                     if let existing = artistTimes[artistKey] {
                         if ts > existing { artistTimes[artistKey] = ts }
                     } else {
@@ -248,44 +382,28 @@ final class ShufflePlayCountStore {
                     }
                 }
             }
+        } else {
+            unresolvedArtistSongIDs = recentArtistSongTimes
         }
+
         let recency = SmartShuffleRecency(
             songLastPlayedAt: songTimes,
             artistLastPlayedAt: artistTimes,
             referenceTimestamp: referenceTimestamp
         )
-        recencyCache = (version, bucket, libraryID, libraryRevision, recency)
-        return recency
-    }
-
-    private func likedSongIDs(for library: MusicLibrary?) -> Set<String> {
-        guard let library else { return [] }
-        let identity = ObjectIdentifier(library)
-        let revision = library.playlistMembershipRevision
-        if let cache = likedCache, cache.library == identity, cache.membershipRevision == revision {
-            return cache.ids
+        let isLikedLookup: (@Sendable (String) -> Bool)?
+        if likedIDs.isEmpty {
+            isLikedLookup = nil
+        } else {
+            let lookupSet = Set(likedIDs)
+            isLikedLookup = { lookupSet.contains($0) }
         }
-        let ids = library.likedSongIDSnapshot()
-        likedCache = (identity, revision, ids)
-        return ids
-    }
-
-    private func oversizedAlbumCounts(in library: MusicLibrary) -> [String: Int] {
-        refreshCatalogServerCountsIfNeeded(library)
-        if let fromCatalog = catalogServerCounts(for: library) { return fromCatalog.oversizedAlbums }
-        if let catalog = library.authoritativeCatalogLookup?.catalog ?? library.lookupOutsideTheModel?.catalog,
-           let fresh = try? catalog.readingOneVersion({ read in
-               (try read.serverCountedShuffleCandidates(), try read.oversizedAlbumTrackCounts())
-           }) {
-            storeCatalogServerCounts(
-                library: library,
-                revision: fresh.revision,
-                songs: fresh.value.0,
-                oversizedAlbums: fresh.value.1
-            )
-            return fresh.value.1
-        }
-        return [:]
+        let signals = SmartShuffleSignals(
+            recency: recency,
+            isLiked: isLikedLookup,
+            oversizedAlbumTrackCounts: oversizedAlbums
+        )
+        return (signals, unresolvedArtistSongIDs)
     }
 
     func playCounts(library: MusicLibrary?, history: PlayHistoryStore = .shared) -> ShufflePlayCounts {
@@ -397,12 +515,14 @@ final class ShufflePlayCountStore {
 }
 
 extension ShufflePlayCountStore {
-    /// 同 `weighting(for:library:)`, 给歌曲模型不在内存里的整库请求(P1): 服务器上有播放次数的歌和大专辑规模
-    /// 先在主线程外从曲库目录读出来(目录没变就用上次读的); 本机次数与隐式信号照旧。
+    /// 同 `weighting(for:library:)`, 给歌曲模型不在内存里的整库请求(P1): 服务器上有播放次数的歌、大专辑规模
+    /// 与隐式信号先在主线程外从曲库目录读出来(目录没变就用上次读的); 完全随机(`.uniform`)始终返回 nil。
     func weightingOutsideTheModel(
         for preference: ShufflePreference, library: MusicLibrary, catalog: LibraryCatalog
     ) async -> ShuffleWeighting? {
+        guard preference != .uniform else { return nil }
         await readCatalogServerCounts(weakLibrary: WeakLibrary(value: library), catalog: catalog)
+        _ = await prepareSmartSignals(for: library, catalog: catalog)
         return weighting(for: preference, library: library)
     }
 
@@ -427,6 +547,7 @@ extension ShufflePlayCountStore {
                 songs: read.songs,
                 oversizedAlbums: read.oversizedAlbums
             )
+            _ = await prepareSmartSignals(for: library, catalog: catalog)
         }
     }
 
@@ -557,11 +678,12 @@ extension ShufflePlayCountStore {
     func resetForTesting() {
         for inflight in catalogServerCountsRefresh.values { inflight.task.cancel() }
         catalogServerCountsRefresh.removeAll()
+        for inflight in smartSignalsRefresh.values { inflight.task.cancel() }
+        smartSignalsRefresh.removeAll()
         cached = nil
         serverCounted = nil
         serverCountedFromTheCatalog.removeAll()
-        recencyCache = nil
-        likedCache = nil
+        smartSignalsCache.removeAll()
         localCandidatesWithoutTheModel = nil
     }
 

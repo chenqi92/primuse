@@ -236,11 +236,14 @@ struct SmartShufflePolicyTests {
         #expect(SmartShuffleSignals.albumSizeMultiplier(trackCount: 60) < 0.6)
         #expect(SmartShuffleSignals.albumSizeMultiplier(trackCount: 100) < 0.5)
 
+        let liked: Set<String> = ["liked1"]
         let signals = SmartShuffleSignals(
-            likedSongIDs: ["liked1"],
+            isLiked: { liked.contains($0) },
             oversizedAlbumTrackCounts: ["ost": 80]
         )
-        #expect(signals.multiplier(songID: "liked1", artistKey: nil, albumID: nil, preference: .uniform) == 1.35)
+        // Completely random (.uniform) must stay strictly unweighted (multiplier == 1.0).
+        #expect(signals.multiplier(songID: "liked1", artistKey: nil, albumID: nil, preference: .uniform) == 1.0)
+        #expect(signals.multiplier(songID: "liked1", artistKey: nil, albumID: "ost", preference: .uniform) == 1.0)
         #expect(signals.multiplier(songID: "liked1", artistKey: nil, albumID: nil, preference: .frequentSongs) == 1.35)
         #expect(signals.multiplier(songID: "liked1", artistKey: nil, albumID: nil, preference: .rareSongs) == 1.0)
         #expect(signals.multiplier(songID: "liked1", artistKey: nil, albumID: nil, preference: .rareArtists) == 1.0)
@@ -263,7 +266,7 @@ struct SmartShufflePolicyTests {
                         songID: id,
                         artistKey: nil,
                         albumID: ostSet.contains(id) ? "ost" : "small",
-                        preference: .uniform
+                        preference: .frequentSongs
                     )
                 },
                 using: &g2
@@ -272,6 +275,36 @@ struct SmartShufflePolicyTests {
             dampenedOSTInTop30 += dampened.prefix(30).filter { ostSet.contains($0) }.count
         }
         #expect(dampenedOSTInTop30 < rawOSTInTop30 - 60)
+    }
+
+    @Test("Bounded arrangement window skips tail descriptors and keeps boundary link chains intact")
+    func boundedArrangementWindowRespectsLimitAndLinks() {
+        let total = 2_400
+        let elements = (0..<total).map { i in
+            Self.descriptor("t\(i)", artist: "a\(i % 4)", album: "al\(i % 6)")
+        }
+        let links = ShuffleLinkGraph(nextLinks: ["t999": "t1000"], previousLinks: [:])
+        var evaluatedIndices: Set<String> = []
+        let arranged = SmartShufflePolicy.arrange(
+            elements,
+            preservingLeadingCount: 0,
+            linkGraph: links,
+            maxArrangedCount: 1_000,
+            descriptor: { item in
+                evaluatedIndices.insert(item.songID)
+                return item
+            }
+        )
+        #expect(arranged.count == total)
+        #expect(Set(arranged.map(\.songID)) == Set(elements.map(\.songID)))
+        // Only the 1,000-track window (plus the 1 linked chain partner t1000 and lookahead probe t1001) is inspected.
+        #expect(evaluatedIndices.count <= 1_002)
+        // Linked boundary pair stays adjacent in exact order.
+        let pos999 = arranged.firstIndex { $0.songID == "t999" }
+        let pos1000 = arranged.firstIndex { $0.songID == "t1000" }
+        #expect(pos999 != nil && pos1000 == pos999! + 1)
+        // Tail beyond the arranged window stays verbatim.
+        #expect(arranged[1_001...].map(\.songID) == elements[1_001...].map(\.songID))
     }
 
     @Test("Metadata smooth flow chains compatible tracks and breaks genre lock-in after 4 tracks")

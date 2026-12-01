@@ -283,31 +283,34 @@ public struct SmartShuffleRecency: Sendable, Equatable {
     }
 }
 
-/// Implicit metadata and listening signals applied transparently on top of the
-/// user's chosen `ShufflePreference` without requiring extra settings or I/O.
-public struct SmartShuffleSignals: Sendable, Equatable {
+/// Implicit metadata and listening signals applied on top of weighted
+/// `ShufflePreference` modes without requiring extra settings or I/O.
+public struct SmartShuffleSignals: Sendable {
     public static let oversizedAlbumThreshold = 12
     public static let albumDampeningExponent = 0.35
     public static let likedBoostMultiplier = 1.35
     public static let empty = SmartShuffleSignals()
 
     public var recency: SmartShuffleRecency
-    // crash-pattern: allow song-id-collection-property bounded user liked-song set used for gentle shuffle boost
-    public var likedSongIDs: Set<String>
     public var oversizedAlbumTrackCounts: [String: Int]
+    private let isLikedLookup: (@Sendable (String) -> Bool)?
 
     public init(
         recency: SmartShuffleRecency = .empty,
-        likedSongIDs: Set<String> = [],
+        isLiked: (@Sendable (String) -> Bool)? = nil,
         oversizedAlbumTrackCounts: [String: Int] = [:]
     ) {
         self.recency = recency
-        self.likedSongIDs = likedSongIDs
+        self.isLikedLookup = isLiked
         self.oversizedAlbumTrackCounts = oversizedAlbumTrackCounts
     }
 
     public var hasAnySignals: Bool {
-        !recency.isEmpty || !likedSongIDs.isEmpty || !oversizedAlbumTrackCounts.isEmpty
+        !recency.isEmpty || isLikedLookup != nil || !oversizedAlbumTrackCounts.isEmpty
+    }
+
+    public func isLiked(_ songID: String) -> Bool {
+        isLikedLookup?(songID) ?? false
     }
 
     /// Sub-linear dampening for large compilations, box sets, and OSTs so a
@@ -323,11 +326,12 @@ public struct SmartShuffleSignals: Sendable, Equatable {
         albumID: String?,
         preference: ShufflePreference
     ) -> Double {
+        guard preference != .uniform else { return 1.0 }
         var factor = recency.multiplier(songID: songID, artistKey: artistKey)
         if let albumID, !albumID.isEmpty, let trackCount = oversizedAlbumTrackCounts[albumID] {
             factor *= Self.albumSizeMultiplier(trackCount: trackCount)
         }
-        if preference != .rareSongs && preference != .rareArtists && likedSongIDs.contains(songID) {
+        if preference != .rareSongs && preference != .rareArtists && isLiked(songID) {
             factor *= Self.likedBoostMultiplier
         }
         return factor.isFinite && factor > 0 ? factor : 1.0
@@ -495,8 +499,12 @@ public struct SmartShuffleSessionFeedback: Sendable, Equatable {
 /// continuity while keeping `ShuffleLinkGraph` chains intact.
 public enum SmartShufflePolicy {
     public static let defaultLookahead = 24
+    /// Maximum upcoming window arranged in one pass, matching `QueueWindowPolicy.windowLimit`
+    /// and staying well below `LibraryScale.maxMaterializedRows` (5,000).
+    public static let defaultMaxArrangedCount = 1_000
+    public static let historySeedWindow = 8
     private static let artistHistoryWindow = 6
-    private static let albumHistoryWindow = 8
+    private static let albumHistoryWindow = historySeedWindow
 
     public static func arrange<Element>(
         _ elements: [Element],
@@ -505,28 +513,56 @@ public enum SmartShufflePolicy {
         previousContext: SmartShuffleTrackDescriptor? = nil,
         feedback: SmartShuffleSessionFeedback = .empty,
         lookahead: Int = defaultLookahead,
+        maxArrangedCount: Int = defaultMaxArrangedCount,
         descriptor: (Element) -> SmartShuffleTrackDescriptor?
     ) -> [Element] {
         let clampedFrozen = max(0, min(preservingLeadingCount, elements.count))
-        guard elements.count - clampedFrozen > 1 else { return elements }
+        guard maxArrangedCount > 1, elements.count - clampedFrozen > 1 else { return elements }
 
-        let descriptors = elements.map(descriptor)
+        var cachedDescriptors: [Int: SmartShuffleTrackDescriptor?] = [:]
+        func descriptorAt(_ index: Int) -> SmartShuffleTrackDescriptor? {
+            if let hit = cachedDescriptors[index] { return hit }
+            let computed = descriptor(elements[index])
+            cachedDescriptors[index] = computed
+            return computed
+        }
+
         var effectiveFrozen = clampedFrozen
         if !linkGraph.isEmpty, effectiveFrozen > 0 {
             while effectiveFrozen < elements.count,
-                  let prevID = descriptors[effectiveFrozen - 1]?.songID,
-                  let nextID = descriptors[effectiveFrozen]?.songID,
+                  let prevID = descriptorAt(effectiveFrozen - 1)?.songID,
+                  let nextID = descriptorAt(effectiveFrozen)?.songID,
                   linkGraph.isLinked(prevID, to: nextID) {
                 effectiveFrozen += 1
             }
         }
         guard elements.count - effectiveFrozen > 1 else { return elements }
 
+        var arrangeEnd = min(elements.count, effectiveFrozen + maxArrangedCount)
+        if !linkGraph.isEmpty, arrangeEnd < elements.count, arrangeEnd > effectiveFrozen {
+            while arrangeEnd < elements.count,
+                  let prevID = descriptorAt(arrangeEnd - 1)?.songID,
+                  let nextID = descriptorAt(arrangeEnd)?.songID,
+                  linkGraph.isLinked(prevID, to: nextID) {
+                arrangeEnd += 1
+            }
+        }
+        guard arrangeEnd - effectiveFrozen > 1 else { return elements }
+
+        let windowBase = max(0, effectiveFrozen - albumHistoryWindow)
+        let windowCount = arrangeEnd - windowBase
+        var descriptors: [SmartShuffleTrackDescriptor?] = []
+        descriptors.reserveCapacity(windowCount)
+        for idx in windowBase..<arrangeEnd {
+            descriptors.append(descriptorAt(idx))
+        }
+
         var interner = KeyInterner()
         let interned = descriptors.map { $0.map { interner.intern($0) } }
+        let localFrozen = effectiveFrozen - windowBase
         let blocks = buildBlocks(
-            from: effectiveFrozen,
-            count: elements.count,
+            from: localFrozen,
+            count: windowCount,
             descriptors: descriptors,
             interned: interned,
             linkGraph: linkGraph
@@ -540,14 +576,11 @@ public enum SmartShufflePolicy {
         if let previousContext {
             state.record(interner.intern(previousContext))
         }
-        if effectiveFrozen > 0 {
-            let seedStart = max(0, effectiveFrozen - albumHistoryWindow)
-            for idx in seedStart..<effectiveFrozen {
-                state.record(interned[idx])
-            }
+        for localIdx in 0..<localFrozen {
+            state.record(interned[localIdx])
         }
-        for idx in effectiveFrozen..<elements.count {
-            state.addRemaining(interned[idx])
+        for localIdx in localFrozen..<windowCount {
+            state.addRemaining(interned[localIdx])
         }
 
         let feedbackPenalties: [Double]
@@ -611,11 +644,15 @@ public enum SmartShufflePolicy {
 
             let chosen = blocks[bestNode]
             let end = chosen.start + chosen.count
-            for idx in chosen.start..<end {
-                result.append(elements[idx])
-                state.consumeRemaining(interned[idx])
-                state.record(interned[idx])
+            for localIdx in chosen.start..<end {
+                result.append(elements[windowBase + localIdx])
+                state.consumeRemaining(interned[localIdx])
+                state.record(interned[localIdx])
             }
+        }
+
+        if arrangeEnd < elements.count {
+            result.append(contentsOf: elements[arrangeEnd...])
         }
 
         return result

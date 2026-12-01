@@ -215,7 +215,27 @@ final class AutoContinuationPlayerTests: XCTestCase {
         let allSongs = self.library.compactMap { library.unobservedVisibleSong(id: $0.id) }
         XCTAssertEqual(allSongs.count, self.library.count)
 
-        // Smart shuffle spreads artists so Faye's 14 tracks do not clump back-to-back.
+        // Uniform preference must remain strictly unweighted and never steer upcoming order.
+        player.playbackSettings.shufflePreference = .uniform
+        XCTAssertNil(ShufflePlayCountStore.shared.weighting(for: .uniform, library: library))
+
+        let faye0 = try XCTUnwrap(library.unobservedVisibleSong(id: "faye0"))
+        let faye1 = try XCTUnwrap(library.unobservedVisibleSong(id: "faye1"))
+        let faye2 = try XCTUnwrap(library.unobservedVisibleSong(id: "faye2"))
+        let rock0 = try XCTUnwrap(library.unobservedVisibleSong(id: "rock0"))
+        let rock1 = try XCTUnwrap(library.unobservedVisibleSong(id: "rock1"))
+        let queue = [faye0, faye1, faye2, rock0, rock1]
+        player.shuffleEnabled = false
+        player.setQueue(queue, startAt: 0)
+        player.currentSong = faye0
+        player.shuffleEnabled = true
+        player.shuffledIndices = [0, 1, 2, 3, 4]
+        player.shufflePosition = 0
+        player.noteManualShuffleSkipIfNeeded(of: faye0, listenedSeconds: 5, duration: 200)
+        XCTAssertEqual(player.shuffledIndices, [0, 1, 2, 3, 4], "Uniform shuffle must not rearrange on skip")
+
+        // Weighted preference applies artist anti-clumping and early-skip steering.
+        player.playbackSettings.shufflePreference = .frequentSongs
         var maxConsecutiveFaye = 0
         for _ in 0..<5 {
             let ordered = player.shufflePlayOrder(allSongs)
@@ -232,13 +252,6 @@ final class AutoContinuationPlayerTests: XCTestCase {
         }
         XCTAssertLessThanOrEqual(maxConsecutiveFaye, 2)
 
-        // Build a deterministic shuffle order where the immediate next slots share the current artist.
-        let faye0 = try XCTUnwrap(library.unobservedVisibleSong(id: "faye0"))
-        let faye1 = try XCTUnwrap(library.unobservedVisibleSong(id: "faye1"))
-        let faye2 = try XCTUnwrap(library.unobservedVisibleSong(id: "faye2"))
-        let rock0 = try XCTUnwrap(library.unobservedVisibleSong(id: "rock0"))
-        let rock1 = try XCTUnwrap(library.unobservedVisibleSong(id: "rock1"))
-        let queue = [faye0, faye1, faye2, rock0, rock1]
         player.shuffleEnabled = false
         player.setQueue(queue, startAt: 0)
         player.currentSong = faye0
