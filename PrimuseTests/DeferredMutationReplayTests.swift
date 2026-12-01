@@ -98,6 +98,41 @@ final class DeferredMutationReplayTests: XCTestCase {
         XCTAssertEqual(try catalog.readingOneVersion { try $0.songIDSet(.everything) }.value, ["one", "two"])
     }
 
+    /// 写的一侧:目录暂时答不了时写出去的快照没有歌、也没有记号,正是上面那种会把曲库删空的文件。这时不写。
+    func testNoSnapshotIsWrittenWithoutTheCatalogMarkerWhileTheCatalogCannotAnswer() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PrimuseMarkerlessWrite-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let library = MusicLibrary(storageDirectory: directory)
+        library.addSongs([song("one"), song("two")], affectedSourceIDs: ["source-1"])
+        guard case .success = await library.persistNowAndWait() else {
+            return XCTFail("The seed library did not finish persistence")
+        }
+        await library.stopCatalogMirror()
+        XCTAssertFalse(library.hasAuthoritativeCatalog, "A stopped mirror is the state under test")
+
+        // 小状态变了,照常请求落盘;目录答不了,这次不能写出没有记号的快照。
+        _ = library.createPlaylist(name: "Later")
+        let finished = expectation(description: "persist returned")
+        Task { @MainActor in
+            _ = await library.persistNowAndWait()
+            finished.fulfill()
+        }
+        await fulfillment(of: [finished], timeout: 20)
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let onDisk = try decoder.decode(
+            MusicLibrary.Snapshot.self, from: Data(contentsOf: directory.appendingPathComponent("library-cache.json"))
+        )
+        XCTAssertTrue(
+            !onDisk.songs.isEmpty || onDisk.separateSongStore == true,
+            "A snapshot on disk without songs must say that the songs live in the catalog"
+        )
+    }
+
     private func song(_ id: String) -> Song {
         Song(id: id, title: id, fileFormat: .mp3, filePath: "/music/\(id).mp3", sourceID: "source-1")
     }

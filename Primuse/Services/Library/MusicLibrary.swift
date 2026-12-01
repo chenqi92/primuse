@@ -12744,6 +12744,12 @@ extension MusicLibrary {
             }
             return nil
         }
+        // 目录在、却暂时不是权威可读(出了错、停了、还在升级)时不写:这时写出去的快照没有歌、也没有「歌另存在
+        // 目录里」的记号,下次启动会照着它把曲库删空(真机上的坏快照就是这样来的)。等目录能答了再写。
+        if catalogHost != nil, !hasAuthoritativeCatalog {
+            deferredPortableSnapshotPersistRequested = true
+            return nil
+        }
         let generation = portableSnapshotMutationGeneration
         let needsWrite = portableSnapshotNeedsInitialWrite
             || generation != portableSnapshotPersistedGeneration
