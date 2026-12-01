@@ -7685,12 +7685,14 @@ extension TVStore {
             let order = smartShuffledPositions([current] + tail, songIDs: canonicalQueue, leading: current)
             queueCanonicalIndices.replaceSubrange(tailStart..., with: order.dropFirst())
         }
-        scheduleTVSmartShuffleArrangement(preservingLeadingCount: tailStart)
+        clearTVShownUpNextPositions()
+        scheduleTVSmartShuffleArrangement(preservingLeadingCount: tailStart, applyWeighting: true)
     }
 
-    /// 整张列表每个位置的抽歌权重;完全随机时为 nil,队列照原来的办法打乱。
+    /// 主线程建队列时不阻塞读库; 非完全随机档位的加权与防扎堆由 `scheduleTVSmartShuffleArrangement` 在后台完成。
     private func shuffleWeights(for songIDs: [String]) -> [Double]? {
-        batchedTVShuffleWeights(for: songIDs)
+        _ = songIDs
+        return nil
     }
 
     func cycleRepeatMode() {

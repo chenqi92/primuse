@@ -838,6 +838,7 @@ extension AudioPlayerService {
         shuffledIndices = shuffledQueueIndices(0..<queueEntries.count, leading: currentIndex)
         shufflePosition = 0
         pendingNextShuffleIndices = nil
+        clearShownUpNextEntries()
     }
 
     /// 随机播放的抽歌偏好(#332)换成的加权快照; 完全随机时为 nil, 各处照原来的 `shuffled()` 走。

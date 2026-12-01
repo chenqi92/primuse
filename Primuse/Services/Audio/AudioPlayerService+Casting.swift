@@ -2420,6 +2420,7 @@ extension AudioPlayerService {
            autoContinuationEntryIDs.isDisjoint(with: movedEntryIDs),
            continuation == queueContinuation,
            !isAppleMusicMode || isPrimuseManagingAppleMusicQueue {
+            noteHandQueuedEntries(inserted.map(\.id))
             return insertionIndex
         }
 
@@ -2440,6 +2441,7 @@ extension AudioPlayerService {
             shuffledIndices = traversal
             shufflePosition = anchor
         }
+        noteHandQueuedEntries(inserted.map(\.id))
         persistPlaybackSession()
         if isPlaybackActuallyActive { prefetchNextSong() }
         else { synchronizeAppleMusicQueue() }
@@ -2775,6 +2777,9 @@ extension AudioPlayerService {
                 guard actualCurrentRoundIDs == currentRoundIDs,
                       currentRawIndices.count == reorderedRawIndices.count else { return false }
                 shuffledIndices.replaceSubrange(start..<shuffledIndices.count, with: reorderedRawIndices)
+                if let draggedPosition = reorderedRoundIDs.firstIndex(of: dragged.queueEntryID) {
+                    noteHandQueuedEntries(Array(reorderedRoundIDs.prefix(through: draggedPosition)))
+                }
             case 1:
                 guard repeatMode == .all else { return false }
                 let pending = preparedNextShuffleRound()

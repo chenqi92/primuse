@@ -153,8 +153,9 @@ final class ShufflePlayCountStore {
         ObjectIdentifier: (library: WeakLibrary, key: SmartSignalsKey, signals: SmartShuffleSignals)
     ] = [:]
     private var smartSignalsRefresh: [
-        ObjectIdentifier: (library: WeakLibrary, key: SmartSignalsKey, task: Task<Void, Never>)
+        ObjectIdentifier: (library: WeakLibrary, key: SmartSignalsKey, generation: UInt64, task: Task<Void, Never>)
     ] = [:]
+    private var smartSignalsGeneration: [ObjectIdentifier: UInt64] = [:]
     /// 各曲库在途的那次从目录读服务器播放次数(`refreshCatalogServerCountsIfNeeded`)。
     private var catalogServerCountsRefresh: [ObjectIdentifier: (library: WeakLibrary, task: Task<Void, Never>)] = [:]
     #if !os(tvOS)
@@ -218,8 +219,9 @@ final class ShufflePlayCountStore {
         if let entry = smartSignalsCache[identity], entry.library.value === library, entry.key == key {
             return entry.signals
         }
-        let bucketSeconds: TimeInterval = 600
-        let referenceTimestamp = Double(key.bucket) * bucketSeconds
+        let runGeneration = (smartSignalsGeneration[identity] ?? 0) &+ 1
+        smartSignalsGeneration[identity] = runGeneration
+        let referenceTimestamp = now.timeIntervalSince1970
         let entriesSnapshot = history.entries
         let likedIDsSnapshot = library.playlistSongIDs[MusicLibrary.likedSongsPlaylistID] ?? []
         let resolvedCatalog = catalog ?? library.authoritativeCatalogLookup?.catalog ?? library.lookupOutsideTheModel?.catalog
@@ -236,32 +238,12 @@ final class ShufflePlayCountStore {
             )
         }.value
 
-        var finalSignals = built.signals
-        if resolvedCatalog == nil, !built.unresolvedArtistSongIDs.isEmpty, let liveLibrary = weakLibrary.value {
-            var resolver = ShuffleArtistKeyResolver()
-            var artistTimes = finalSignals.recency.artistLastPlayedAt
-            for (songID, ts) in built.unresolvedArtistSongIDs {
-                guard let song = liveLibrary.unobservedVisibleSong(id: songID),
-                      let artistKey = resolver.artistKey(artistName: song.artistName, artistID: song.artistID) else {
-                    continue
-                }
-                if let existing = artistTimes[artistKey] {
-                    if ts > existing { artistTimes[artistKey] = ts }
-                } else {
-                    artistTimes[artistKey] = ts
-                }
-            }
-            finalSignals.recency = SmartShuffleRecency(
-                songLastPlayedAt: finalSignals.recency.songLastPlayedAt,
-                artistLastPlayedAt: artistTimes,
-                referenceTimestamp: referenceTimestamp
-            )
+        if !Task.isCancelled,
+           smartSignalsGeneration[identity] == runGeneration,
+           let liveLibrary = weakLibrary.value {
+            storeSmartSignals(library: liveLibrary, key: key, signals: built)
         }
-
-        if let liveLibrary = weakLibrary.value {
-            storeSmartSignals(library: liveLibrary, key: key, signals: finalSignals)
-        }
-        return finalSignals
+        return built
     }
 
     private func refreshSmartSignalsIfNeeded(
@@ -280,18 +262,21 @@ final class ShufflePlayCountStore {
             return
         }
         smartSignalsRefresh[identity]?.task.cancel()
+        let refreshGeneration = (smartSignalsGeneration[identity] ?? 0) &+ 1
+        smartSignalsGeneration[identity] = refreshGeneration
         let weakRef = WeakLibrary(value: library)
         let task = Task { @MainActor [weak self] in
             defer {
                 if let self, let current = self.smartSignalsRefresh[identity],
-                   current.library.value == nil || (current.library.value === weakRef.value && current.key == key) {
+                   current.library.value == nil
+                    || (current.library.value === weakRef.value && current.generation == refreshGeneration) {
                     self.smartSignalsRefresh.removeValue(forKey: identity)
                 }
             }
-            guard let self, let liveLibrary = weakRef.value else { return }
+            guard !Task.isCancelled, let self, let liveLibrary = weakRef.value else { return }
             _ = await self.prepareSmartSignals(for: liveLibrary, history: history, now: now)
         }
-        smartSignalsRefresh[identity] = (weakRef, key, task)
+        smartSignalsRefresh[identity] = (weakRef, key, refreshGeneration, task)
     }
 
     private func smartSignalsKey(
@@ -330,7 +315,7 @@ final class ShufflePlayCountStore {
         referenceTimestamp: TimeInterval,
         catalog: LibraryCatalog?,
         cachedOversizedAlbums: [String: Int]?
-    ) -> (signals: SmartShuffleSignals, unresolvedArtistSongIDs: [String: TimeInterval]) {
+    ) -> SmartShuffleSignals {
         let songCutoff = referenceTimestamp - SmartShuffleRecency.songHorizonSeconds
         let artistCutoff = referenceTimestamp - SmartShuffleRecency.artistHorizonSeconds
         let futureSlack = referenceTimestamp + 300
@@ -357,7 +342,6 @@ final class ShufflePlayCountStore {
 
         var artistTimes: [String: TimeInterval] = [:]
         var oversizedAlbums = cachedOversizedAlbums ?? [:]
-        var unresolvedArtistSongIDs: [String: TimeInterval] = [:]
 
         if let catalog {
             let artistIDsToQuery = Array(recentArtistSongTimes.keys)
@@ -382,8 +366,6 @@ final class ShufflePlayCountStore {
                     }
                 }
             }
-        } else {
-            unresolvedArtistSongIDs = recentArtistSongTimes
         }
 
         let recency = SmartShuffleRecency(
@@ -398,12 +380,11 @@ final class ShufflePlayCountStore {
             let lookupSet = Set(likedIDs)
             isLikedLookup = { lookupSet.contains($0) }
         }
-        let signals = SmartShuffleSignals(
+        return SmartShuffleSignals(
             recency: recency,
             isLiked: isLikedLookup,
             oversizedAlbumTrackCounts: oversizedAlbums
         )
-        return (signals, unresolvedArtistSongIDs)
     }
 
     func playCounts(library: MusicLibrary?, history: PlayHistoryStore = .shared) -> ShufflePlayCounts {

@@ -214,6 +214,11 @@ struct MacQueuePanel: View {
             unreachable: isUnreachable(entry.entry.song),
             restriction: player.appleMusicPlaybackRestriction(for: entry.entry.song)
         )
+        .onAppear {
+            if entry.id.roundOffset == 0 {
+                player.noteUpNextEntryShown(entry.entry.id)
+            }
+        }
     }
 
     private func header(isEmpty: Bool) -> some View {

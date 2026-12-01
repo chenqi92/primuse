@@ -1,9 +1,12 @@
 import Foundation
 import PrimuseKit
 
-/// 按播放器实例与队列标识保存会话内的「早跳」反馈, 换队列自动清空, 不持久化。
+/// 按播放器实例与队列标识保存会话内的「早跳」反馈、手动插队(「下一首播放」/手动拖拽)与已展示过的「接下来」行,
+/// 换队列自动清空, 不持久化, 且所有集合均按有界窗口限制规模。
 @MainActor
 private enum ShuffleSessionFeedbackRegistry {
+    private static let maxTrackedEntryIDs = SmartShufflePolicy.defaultMaxArrangedCount
+
     private struct WeakPlayer {
         weak var value: AudioPlayerService?
     }
@@ -12,33 +15,115 @@ private enum ShuffleSessionFeedbackRegistry {
         let player: WeakPlayer
         let queueIdentity: UUID
         var feedback: SmartShuffleSessionFeedback
+        var handQueuedEntryIDs: Set<UUID>
+        var shownUpNextEntryIDs: Set<UUID>
     }
 
     private static var entries: [ObjectIdentifier: Entry] = [:]
 
-    static func feedback(for player: AudioPlayerService) -> SmartShuffleSessionFeedback {
+    private static func currentEntry(for player: AudioPlayerService) -> Entry? {
         pruneReleased()
         guard let entry = entries[ObjectIdentifier(player)],
               entry.player.value === player,
-              entry.queueIdentity == player.queueIdentity else { return .empty }
-        return entry.feedback
+              entry.queueIdentity == player.queueIdentity else { return nil }
+        return entry
+    }
+
+    private static func store(_ entry: Entry, for player: AudioPlayerService) {
+        let id = ObjectIdentifier(player)
+        if entries[id] == nil, entries.count >= 4, let evicted = entries.keys.first {
+            entries.removeValue(forKey: evicted)
+        }
+        entries[id] = entry
+    }
+
+    static func feedback(for player: AudioPlayerService) -> SmartShuffleSessionFeedback {
+        currentEntry(for: player)?.feedback ?? .empty
     }
 
     static func recordEarlySkip(
         _ descriptor: SmartShuffleTrackDescriptor,
         for player: AudioPlayerService
     ) -> SmartShuffleSessionFeedback {
-        pruneReleased()
-        let id = ObjectIdentifier(player)
-        var current = (entries[id]?.player.value === player && entries[id]?.queueIdentity == player.queueIdentity)
-            ? (entries[id]?.feedback ?? .empty)
-            : .empty
-        current.recordEarlySkip(descriptor)
-        if entries[id] == nil, entries.count >= 4, let evicted = entries.keys.first {
-            entries.removeValue(forKey: evicted)
+        var entry = currentEntry(for: player) ?? Entry(
+            player: WeakPlayer(value: player),
+            queueIdentity: player.queueIdentity,
+            feedback: .empty,
+            handQueuedEntryIDs: [],
+            shownUpNextEntryIDs: []
+        )
+        entry.feedback.recordEarlySkip(descriptor)
+        store(entry, for: player)
+        return entry.feedback
+    }
+
+    static func noteHandQueuedEntries(_ ids: [UUID], for player: AudioPlayerService) {
+        guard !ids.isEmpty else { return }
+        var entry = currentEntry(for: player) ?? Entry(
+            player: WeakPlayer(value: player),
+            queueIdentity: player.queueIdentity,
+            feedback: .empty,
+            handQueuedEntryIDs: [],
+            shownUpNextEntryIDs: []
+        )
+        for id in ids {
+            if entry.handQueuedEntryIDs.count >= maxTrackedEntryIDs { break }
+            entry.handQueuedEntryIDs.insert(id)
         }
-        entries[id] = Entry(player: WeakPlayer(value: player), queueIdentity: player.queueIdentity, feedback: current)
-        return current
+        store(entry, for: player)
+    }
+
+    static func noteUpNextEntryShown(_ id: UUID, for player: AudioPlayerService) {
+        var entry = currentEntry(for: player) ?? Entry(
+            player: WeakPlayer(value: player),
+            queueIdentity: player.queueIdentity,
+            feedback: .empty,
+            handQueuedEntryIDs: [],
+            shownUpNextEntryIDs: []
+        )
+        if entry.shownUpNextEntryIDs.count < maxTrackedEntryIDs {
+            entry.shownUpNextEntryIDs.insert(id)
+            store(entry, for: player)
+        }
+    }
+
+    static func clearShownUpNextEntries(for player: AudioPlayerService) {
+        guard var entry = currentEntry(for: player) else { return }
+        entry.shownUpNextEntryIDs.removeAll()
+        store(entry, for: player)
+    }
+
+    /// 返回 `anchor` 之后必须保持不动的上界索引(包含所有已手动插队或已在「接下来」展示给用户的行)。
+    /// 同时顺手清理已播过或不再属于当前队列的条目 id, 保持集合有界。
+    static func protectedUpcomingPrefixEnd(after anchor: Int, for player: AudioPlayerService) -> Int {
+        let base = anchor + 1
+        guard var entry = currentEntry(for: player),
+              !entry.handQueuedEntryIDs.isEmpty || !entry.shownUpNextEntryIDs.isEmpty else {
+            return base
+        }
+        let shuffled = player.shuffledIndices
+        let queueEntries = player.queueEntries
+        guard base < shuffled.count else { return base }
+
+        let scanEnd = min(shuffled.count, base + SmartShufflePolicy.defaultMaxArrangedCount)
+        var lastProtectedPos: Int?
+        var activeUpcomingIDs: Set<UUID> = []
+        activeUpcomingIDs.reserveCapacity(scanEnd - base)
+        for pos in base..<scanEnd {
+            let rawIdx = shuffled[pos]
+            guard queueEntries.indices.contains(rawIdx) else { continue }
+            let entryID = queueEntries[rawIdx].id
+            activeUpcomingIDs.insert(entryID)
+            if entry.handQueuedEntryIDs.contains(entryID) || entry.shownUpNextEntryIDs.contains(entryID) {
+                lastProtectedPos = pos
+            }
+        }
+        if scanEnd == shuffled.count {
+            entry.handQueuedEntryIDs.formIntersection(activeUpcomingIDs)
+            entry.shownUpNextEntryIDs.formIntersection(activeUpcomingIDs)
+            store(entry, for: player)
+        }
+        return (lastProtectedPos ?? anchor) + 1
     }
 
     private static func pruneReleased() {
@@ -47,6 +132,18 @@ private enum ShuffleSessionFeedbackRegistry {
 }
 
 extension AudioPlayerService {
+    func noteHandQueuedEntries(_ entryIDs: [UUID]) {
+        ShuffleSessionFeedbackRegistry.noteHandQueuedEntries(entryIDs, for: self)
+    }
+
+    func noteUpNextEntryShown(_ entryID: UUID) {
+        ShuffleSessionFeedbackRegistry.noteUpNextEntryShown(entryID, for: self)
+    }
+
+    func clearShownUpNextEntries() {
+        ShuffleSessionFeedbackRegistry.clearShownUpNextEntries(for: self)
+    }
+
     func smartShuffleDescriptor(for song: Song?) -> SmartShuffleTrackDescriptor? {
         guard let song else { return nil }
         var resolver = ShuffleArtistKeyResolver()
@@ -125,16 +222,21 @@ extension AudioPlayerService {
         let feedback = ShuffleSessionFeedbackRegistry.recordEarlySkip(descriptor, for: self)
         let anchor = shuffleAnchorPosition ?? shufflePosition
         guard shuffledIndices.indices.contains(anchor), anchor + 1 < shuffledIndices.count else { return }
+        let protectedEnd = ShuffleSessionFeedbackRegistry.protectedUpcomingPrefixEnd(after: anchor, for: self)
+        guard protectedEnd + 1 < shuffledIndices.count else { return }
         let updated = smartShuffleArrangeIndices(
             shuffledIndices,
             linkGraph: shuffleLinkGraph(),
-            preservingLeadingCount: anchor + 1,
+            preservingLeadingCount: protectedEnd,
             feedback: feedback
         )
         if updated != shuffledIndices {
+            let immediateNextChanged = updated[anchor + 1] != shuffledIndices[anchor + 1]
             shuffledIndices = updated
             pendingNextShuffleIndices = nil
-            invalidatePreparedQueueSuccessor()
+            if immediateNextChanged {
+                invalidatePreparedQueueSuccessor()
+            }
         }
     }
 

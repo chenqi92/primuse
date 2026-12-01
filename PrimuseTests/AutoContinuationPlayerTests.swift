@@ -202,7 +202,15 @@ final class AutoContinuationPlayerTests: XCTestCase {
         preparingPlayer.setQueue([first], startAt: 0)
         preparingPlayer.currentSong = first
         preparingPlayer.scheduleAutoContinuationIfNeeded()
-        try await Task.sleep(for: .milliseconds(100))
+        if let pendingTask = preparingPlayer.autoContinuationTask {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+            while preparingPlayer.autoContinuationTask != nil, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            if preparingPlayer.autoContinuationTask == nil {
+                _ = await pendingTask.value
+            }
+        }
         XCTAssertEqual(preparingPlayer.queueCount, 1)
         XCTAssertNil(preparingPlayer.autoContinuationDeadEndEntryID, "a preparing library is not a dead end")
         preparingPlayer.resetAutoContinuation()
