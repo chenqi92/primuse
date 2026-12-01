@@ -223,7 +223,10 @@ struct MacContentView: View {
     }
 
     private var windowLayout: some View {
-        VStack(spacing: 0) {
+        let barMode = MacPlaybackBarPlacement.shared.mode
+        let showsBottomBar = !isFullScreenNowPlaying && barMode.isInWindow
+        let bottomBarOverlayClearance = 12 + (showsBottomBar ? PMSize.bottomBar + barMode.windowInset : 0)
+        return VStack(spacing: 0) {
             if !isFullScreenNowPlaying {
                 MacStateSlot(value: $showsRecommendationsPanel) { isRecommendationsShown in
                     PMTitleBar(
@@ -412,7 +415,7 @@ struct MacContentView: View {
             // ignoresSafeArea 背景会一直延伸到窗口底部、铺到卡片背后, 圆角处透出的就是
             // 各自那一列的背景色, 卡片真正"浮"在内容上。
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !isFullScreenNowPlaying {
+                if showsBottomBar {
                     MacBottomBarSlot(
                         nowPlayingPresented: $nowPlayingPresented,
                         queuePresented: $queuePresented,
@@ -431,10 +434,9 @@ struct MacContentView: View {
         .songBatchRemovalFeedback()
         // 整库、专辑、多选的批量刮削做完时按部分说结果（歌单发起的由歌单页自己说）。
         .batchScrapeCompletionFeedback()
-        // 跟页面无关的提示条(批量删除、菜单里设为下一首):浮在底部播放栏上面。
-        .pmToastHost(.shared, placement: .appRoot(fallbackClearance: PMSize.bottomBar + 12))
+        .pmToastHost(.shared, placement: .appRoot(fallbackClearance: bottomBarOverlayClearance))
         // 刮削窗口保存后的写入进度：卡片在主窗口中间，收起后胶囊浮在底部播放栏上面。
-        .scrapeWritebackProgressHost(placement: .bottom(clearance: PMSize.bottomBar + 12))
+        .scrapeWritebackProgressHost(placement: .bottom(clearance: bottomBarOverlayClearance))
         .serverCatalogRefreshFeedback()
         .smartNudges()
         .macPlaybackErrorFeedback()
@@ -1384,41 +1386,6 @@ private struct MacTrailingPanelsHost: View {
                     .transition(.move(edge: .trailing))
             }
         }
-    }
-}
-
-private struct MacBottomBarSlot: View {
-    @Binding var nowPlayingPresented: Bool
-    @Binding var queuePresented: Bool
-    @Binding var showsRecommendationsPanel: Bool
-    @Binding var showsFullscreenEffectPicker: Bool
-    let onMiniPlayer: () -> Void
-    let onFullScreen: () -> Void
-
-    var body: some View {
-        MacBottomBar(
-            isExpanded: nowPlayingPresented,
-            isQueueShown: queuePresented,
-            onToggleNowPlaying: {
-                pmWithAnimation(.panel) {
-                    nowPlayingPresented.toggle()
-                }
-            },
-            onToggleQueue: {
-                pmWithAnimation(.panel) {
-                    queuePresented.toggle()
-                    if queuePresented { showsRecommendationsPanel = false }
-                }
-            },
-            onMiniPlayer: onMiniPlayer,
-            onFullScreen: onFullScreen,
-            onPickFullscreenEffect: {
-                pmWithAnimation(.panel) {
-                    showsFullscreenEffectPicker.toggle()
-                }
-            },
-            isFullscreenEffectPickerShown: showsFullscreenEffectPicker
-        )
     }
 }
 

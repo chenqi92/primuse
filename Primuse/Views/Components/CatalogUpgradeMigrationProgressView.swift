@@ -9,33 +9,68 @@ struct CatalogUpgradeMigrationProgressView: View {
         if case .migrating(let imported, let total, _) = state, state.showsProgressUI {
             let safeTotal = max(1, total)
             let clampedImported = min(max(0, imported), safeTotal)
-            let card = VStack(spacing: 10) {
-                Text(String(localized: "library_preparing"))
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.primary)
-                ProgressView(value: Double(clampedImported), total: Double(safeTotal))
-                    .progressViewStyle(.linear)
-                    .frame(maxWidth: 260)
-                Text("(\(clampedImported.formatted()) / \(total.formatted()))")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 16)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .accessibilityIdentifier("library.upgradeMigrationProgress")
-
-            if inlineCard {
-                card
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 16)
-            } else {
-                ZStack {
-                    Self.background.ignoresSafeArea()
-                    card
+            placed(
+                VStack(spacing: 10) {
+                    Text(String(localized: "library_preparing"))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                    ProgressView(value: Double(clampedImported), total: Double(safeTotal))
+                        .progressViewStyle(.linear)
+                        .frame(maxWidth: 260)
+                    Text("(\(clampedImported.formatted()) / \(total.formatted()))")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .accessibilityIdentifier("library.upgradeMigrationProgress")
+            )
+        } else if case .failed(let detail) = state {
+            // 升级没做成:曲库读不了。说明歌和歌单都还在,不留一页空白让人以为东西丢了。
+            placed(
+                VStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.title2)
+                        .foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                    Text(String(localized: "library_upgrade_failed_title"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(String(localized: "library_upgrade_failed_message"))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    if !detail.isEmpty {
+                        Text(detail)
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(3)
+                    }
+                }
+                .frame(maxWidth: 320)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("library.upgradeMigrationFailed")
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func placed(_ card: some View) -> some View {
+        if inlineCard {
+            card
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 16)
+        } else {
+            ZStack {
+                Self.background.ignoresSafeArea()
+                card
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 

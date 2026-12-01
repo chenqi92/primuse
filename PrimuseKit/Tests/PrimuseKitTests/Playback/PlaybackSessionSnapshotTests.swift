@@ -171,6 +171,80 @@ struct PlaybackSessionSnapshotTests {
         #expect(lifecycle.permitsEmptySessionClear)
     }
 
+    @Test("A restore that could not be attempted keeps the stored session out of the empty-player clear")
+    func unattemptedRestoreDoesNotPermitClearing() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("primuse-playback-unattempted-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = PlaybackSessionStore(url: directory.appendingPathComponent("session.json"))
+        let snapshot = makeSnapshot()
+        try store.save(snapshot)
+        var lifecycle = PlaybackSessionRestoreLifecycle()
+        let began = lifecycle.begin()
+        let token = try #require(began)
+
+        lifecycle.completeWithoutAttempt(token: token)
+        #expect(lifecycle.phase == .completed)
+        #expect(lifecycle.restoreCouldNotBeAttempted)
+        #expect(!lifecycle.permitsEmptySessionClear)
+        if lifecycle.permitsEmptySessionClear { try store.clear() }
+        #expect(try store.load() == snapshot)
+    }
+
+    @Test("An unattempted restore can be started again, and once it has looked the clear is permitted")
+    func unattemptedRestoreIsRetriedAndThenSettles() throws {
+        var lifecycle = PlaybackSessionRestoreLifecycle()
+        let firstBegan = lifecycle.begin()
+        let first = try #require(firstBegan)
+        lifecycle.completeWithoutAttempt(token: first)
+        #expect(lifecycle.unattemptedRetries == 0)
+
+        let secondBegan = lifecycle.begin()
+        let second = try #require(secondBegan)
+        #expect(second != first)
+        #expect(lifecycle.unattemptedRetries == 1)
+        #expect(lifecycle.phase == .restoring)
+        #expect(!lifecycle.permitsEmptySessionClear)
+        lifecycle.completeWithoutAttempt(token: second)
+        #expect(!lifecycle.permitsEmptySessionClear)
+
+        let thirdBegan = lifecycle.begin()
+        let third = try #require(thirdBegan)
+        lifecycle.complete(token: third)
+        #expect(!lifecycle.restoreCouldNotBeAttempted)
+        #expect(lifecycle.permitsEmptySessionClear)
+        #expect(lifecycle.begin() == nil, "a restore that looked is final")
+    }
+
+    @Test("An attempted restore that found nothing playable keeps clearing permitted")
+    func attemptedRestoreWithNothingPlayableStillPermitsClearing() throws {
+        var lifecycle = PlaybackSessionRestoreLifecycle()
+        let began = lifecycle.begin()
+        let token = try #require(began)
+        lifecycle.complete(token: token)
+        #expect(lifecycle.permitsEmptySessionClear)
+        #expect(lifecycle.begin() == nil)
+    }
+
+    @Test("Starting something else or an explicit stop ends the protection of an unattempted restore")
+    func userIntentEndsUnattemptedProtection() throws {
+        var played = PlaybackSessionRestoreLifecycle()
+        let playedBegan = played.begin()
+        let playedToken = try #require(playedBegan)
+        played.completeWithoutAttempt(token: playedToken)
+        played.supersedeForPlaybackIntent()
+        #expect(played.begin() == nil, "a retry never replaces what the user started")
+        played.didPersistCurrentSession()
+        #expect(played.permitsEmptySessionClear)
+
+        var stopped = PlaybackSessionRestoreLifecycle()
+        let stoppedBegan = stopped.begin()
+        let stoppedToken = try #require(stoppedBegan)
+        stopped.completeWithoutAttempt(token: stoppedToken)
+        stopped.completeForPauseOrStopIntent()
+        #expect(stopped.permitsEmptySessionClear)
+    }
+
     @Test("An explicit stop cancels restoration and permits clearing")
     func explicitStopCancelsRestore() throws {
         var lifecycle = PlaybackSessionRestoreLifecycle()
@@ -236,6 +310,51 @@ struct PlaybackSessionSnapshotTests {
         #expect(plan.shuffledIndices == [1, 0, 2])
         #expect(plan.shufflePosition == 0)
         #expect(plan.pendingNextShuffleIndices == [2, 0, 1])
+    }
+
+    @Test("Music launch position preference defaults to true and resets only music progress when disabled")
+    func musicPositionPreferenceControlsLaunchProgressByListeningSpace() throws {
+        let suiteName = "primuse.test.launchPosition.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        #expect(PlaybackSessionRestorationPolicy.remembersMusicPositionOnLaunch(in: defaults))
+        defaults.set(false, forKey: PlaybackSessionRestorationPolicy.remembersMusicPositionOnLaunchKey)
+        #expect(!PlaybackSessionRestorationPolicy.remembersMusicPositionOnLaunch(in: defaults))
+
+        let snapshot = makeSnapshot()
+        let available = Set(snapshot.queueSongIDs)
+
+        let musicReset = try #require(PlaybackSessionRestorationPolicy.plan(
+            snapshot: snapshot,
+            availableSongIDs: available,
+            listeningSpace: .music,
+            remembersMusicPositionOnLaunch: false
+        ))
+        #expect(musicReset.queueSongIDs == snapshot.queueSongIDs)
+        #expect(musicReset.currentIndex == snapshot.currentIndex)
+        #expect(musicReset.shuffledIndices == snapshot.shuffledIndices)
+        #expect(musicReset.shufflePosition == snapshot.shufflePosition)
+        #expect(musicReset.currentTime == 0)
+
+        let musicRemembered = try #require(PlaybackSessionRestorationPolicy.plan(
+            snapshot: snapshot,
+            availableSongIDs: available,
+            listeningSpace: .music,
+            remembersMusicPositionOnLaunch: true
+        ))
+        #expect(musicRemembered.currentTime == 75)
+
+        for spokenSpace in [ListeningSpace.spokenWord, ListeningSpace.podcast] {
+            let spokenPlan = try #require(PlaybackSessionRestorationPolicy.plan(
+                snapshot: snapshot,
+                availableSongIDs: available,
+                listeningSpace: spokenSpace,
+                remembersMusicPositionOnLaunch: false
+            ))
+            #expect(spokenPlan.currentIndex == snapshot.currentIndex)
+            #expect(spokenPlan.currentTime == 75)
+        }
     }
 
     private func makeSnapshot() -> PlaybackSessionSnapshot {

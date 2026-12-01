@@ -421,7 +421,26 @@ static BOOL FFmpegWAVEContainsDTSSync(const uint8_t *bytes, NSUInteger length) {
     return NO;
 }
 
+static BOOL FFmpegFormatRequiresPacketScanSeek(const AVInputFormat *iformat,
+                                               AVStream *stream,
+                                               NSInteger bitRateKbps,
+                                               BOOL containsDTSSync) {
+    if (containsDTSSync) return YES;
+    if (!iformat) return YES;
+    if (iformat->name && av_match_name(iformat->name, "dts,dtshd,mlp,truehd,aac,ac3,eac3,shn,qoa")) {
+        return YES;
+    }
+    if ((iformat->flags & AVFMT_GENERIC_INDEX) && bitRateKbps <= 0 &&
+        (!stream || avformat_index_get_entries_count(stream) <= 1)) {
+        return YES;
+    }
+    return NO;
+}
+
 @implementation FFmpegDecoderBridge {
+    NSURL *_url;
+    const AVInputFormat *_forcedInputFormat;
+    BOOL _containsDTSSync;
     AVFormatContext *_formatContext;
     AVCodecContext *_codecContext;
     AVPacket *_packet;
@@ -435,6 +454,9 @@ static BOOL FFmpegWAVEContainsDTSSync(const uint8_t *bytes, NSUInteger length) {
     BOOL _flushSent;
     BOOL _decoderEnded;
     BOOL _packetPending;
+    BOOL _usesSyntheticTimestamps;
+    NSTimeInterval _syntheticTimeSeconds;
+    FFmpegAudioReadResult *_pendingSeekResult;
     FFmpegAudioFileInfo *_fileInfo;
     FFmpegInterruptState _interruptState;
     uint64_t _ioTimeoutNanos;
@@ -655,6 +677,7 @@ static BOOL FFmpegWAVEContainsDTSSync(const uint8_t *bytes, NSUInteger length) {
     atomic_init(&_interruptState.cancelled, false);
     atomic_init(&_interruptState.timedOut, false);
     atomic_init(&_interruptState.deadlineNanos, 0);
+    _url = [url copy];
     _audioStreamIndex = -1;
     _resamplerInputFormat = AV_SAMPLE_FMT_NONE;
     av_channel_layout_uninit(&_resamplerInputLayout);
@@ -706,6 +729,8 @@ static BOOL FFmpegWAVEContainsDTSSync(const uint8_t *bytes, NSUInteger length) {
         [self closeDecoder];
         return nil;
     }
+    _forcedInputFormat = forcedInputFormat;
+    _containsDTSSync = containsDTSSync;
     _audioStreamIndex = result;
     AVStream *stream = _formatContext->streams[_audioStreamIndex];
     _codecContext = avcodec_alloc_context3(codec);
@@ -805,6 +830,11 @@ static BOOL FFmpegWAVEContainsDTSSync(const uint8_t *bytes, NSUInteger length) {
 - (FFmpegAudioFileInfo *)fileInfo { return _fileInfo; }
 
 - (FFmpegAudioReadResult *)readNextBufferWithError:(NSError **)error {
+    if (_pendingSeekResult) {
+        FFmpegAudioReadResult *ready = _pendingSeekResult;
+        _pendingSeekResult = nil;
+        return ready;
+    }
     if (_decoderEnded) {
         FFmpegAudioReadResult *ended = [[FFmpegAudioReadResult alloc] init];
         return ended;
@@ -1000,39 +1030,208 @@ static BOOL FFmpegWAVEContainsDTSSync(const uint8_t *bytes, NSUInteger length) {
 
     FFmpegAudioReadResult *result = [[FFmpegAudioReadResult alloc] init];
     result.buffer = buffer;
+    const NSTimeInterval frameDuration = sampleRate > 0
+        ? ((NSTimeInterval)converted / (NSTimeInterval)sampleRate)
+        : 0.0;
     int64_t timestamp = frame->best_effort_timestamp;
-    if (timestamp != AV_NOPTS_VALUE) {
+    if (!_usesSyntheticTimestamps && timestamp != AV_NOPTS_VALUE) {
         result.presentationTime = timestamp *
             av_q2d(_formatContext->streams[_audioStreamIndex]->time_base);
         result.hasPresentationTime = YES;
+        _syntheticTimeSeconds = result.presentationTime + frameDuration;
+    } else {
+        result.presentationTime = _syntheticTimeSeconds;
+        result.hasPresentationTime = YES;
+        _syntheticTimeSeconds += frameDuration;
     }
     return result;
+}
+
+- (BOOL)reopenAtBeginningWithError:(NSError **)error {
+    if (!_url) {
+        if (error) *error = FFmpegError(AVERROR(EINVAL), @"Missing audio URL for seek");
+        return NO;
+    }
+    FFmpegAudioFileInfo *savedInfo = _fileInfo;
+    [self closeDecoder];
+    _fileInfo = savedInfo;
+    _audioStreamIndex = -1;
+    _resamplerInputFormat = AV_SAMPLE_FMT_NONE;
+    _resamplerInputRate = 0;
+    _inputEnded = NO;
+    _flushSent = NO;
+    _decoderEnded = NO;
+    _packetPending = NO;
+    _pendingSeekResult = nil;
+    _usesSyntheticTimestamps = YES;
+    _syntheticTimeSeconds = 0.0;
+
+    const AVCodec *codec = NULL;
+    NSError *openError = nil;
+    int result = [self openAudioStreamForURL:_url inputFormat:_forcedInputFormat codec:&codec error:&openError];
+    if (result < 0) {
+        if (error) *error = openError;
+        [self closeDecoder];
+        return NO;
+    }
+    _audioStreamIndex = result;
+    AVStream *stream = _formatContext->streams[_audioStreamIndex];
+    _codecContext = avcodec_alloc_context3(codec);
+    if (!_codecContext) {
+        if (error) *error = FFmpegError(AVERROR(ENOMEM), @"Unable to allocate decoder");
+        [self closeDecoder];
+        return NO;
+    }
+    result = avcodec_parameters_to_context(_codecContext, stream->codecpar);
+    if (result < 0) {
+        if (error) *error = FFmpegError(result, @"Unable to configure decoder");
+        [self closeDecoder];
+        return NO;
+    }
+    _codecContext->request_sample_fmt = AV_SAMPLE_FMT_FLTP;
+    result = avcodec_open2(_codecContext, codec, NULL);
+    if (result < 0) {
+        if (error) *error = FFmpegError(result, @"Unable to start decoder");
+        [self closeDecoder];
+        return NO;
+    }
+    _packet = av_packet_alloc();
+    _frame = av_frame_alloc();
+    if (!_packet || !_frame) {
+        if (error) *error = FFmpegError(AVERROR(ENOMEM), @"Unable to allocate decode buffers");
+        [self closeDecoder];
+        return NO;
+    }
+    return YES;
+}
+
+- (BOOL)seekByScanningPacketsToTime:(NSTimeInterval)time error:(NSError **)error {
+    if (![self reopenAtBeginningWithError:error]) return NO;
+    const NSTimeInterval targetSeconds = MAX(0.0, time);
+    if (targetSeconds <= 0.0) return YES;
+
+    AVStream *stream = _formatContext->streams[_audioStreamIndex];
+    AVRational timeBase = stream->time_base;
+    AVPacket *preroll = av_packet_alloc();
+    if (!preroll) {
+        if (error) *error = FFmpegError(AVERROR(ENOMEM), @"Unable to allocate preroll packet");
+        return NO;
+    }
+
+    BOOL hasPreroll = NO;
+    NSTimeInterval prerollStartSeconds = 0.0;
+    NSTimeInterval accumulatedSeconds = 0.0;
+    int result = 0;
+
+    FFmpegBeginInterruptibleOperation(&_interruptState, _ioTimeoutNanos);
+    while ((result = av_read_frame(_formatContext, _packet)) >= 0) {
+        FFmpegBeginInterruptibleOperation(&_interruptState, _ioTimeoutNanos);
+        if (_packet->stream_index != _audioStreamIndex) {
+            av_packet_unref(_packet);
+            continue;
+        }
+        if (_packet->duration > 0 && timeBase.den > 0) {
+            const NSTimeInterval packetSeconds = (NSTimeInterval)_packet->duration * av_q2d(timeBase);
+            if (accumulatedSeconds + packetSeconds <= targetSeconds) {
+                av_packet_unref(preroll);
+                av_packet_move_ref(preroll, _packet);
+                hasPreroll = YES;
+                prerollStartSeconds = accumulatedSeconds;
+                accumulatedSeconds += packetSeconds;
+                continue;
+            }
+            _packetPending = YES;
+            break;
+        }
+
+        hasPreroll = NO;
+        av_packet_unref(preroll);
+        int sendResult = avcodec_send_packet(_codecContext, _packet);
+        av_packet_unref(_packet);
+        if (sendResult == AVERROR(ENOMEM) || sendResult == AVERROR(EINVAL)) {
+            av_packet_free(&preroll);
+            if (error) *error = FFmpegError(sendResult, @"Unable to submit audio packet during seek");
+            return NO;
+        }
+        while (avcodec_receive_frame(_codecContext, _frame) == 0) {
+            int frameRate = _frame->sample_rate > 0 ? _frame->sample_rate
+                : (_codecContext->sample_rate > 0 ? _codecContext->sample_rate : stream->codecpar->sample_rate);
+            const NSTimeInterval frameSeconds = frameRate > 0
+                ? ((NSTimeInterval)_frame->nb_samples / (NSTimeInterval)frameRate)
+                : 0.0;
+            if (accumulatedSeconds + frameSeconds <= targetSeconds) {
+                accumulatedSeconds += frameSeconds;
+                av_frame_unref(_frame);
+                continue;
+            }
+            _syntheticTimeSeconds = accumulatedSeconds;
+            FFmpegAudioReadResult *ready = [self PCMBufferForFrame:_frame error:error];
+            av_frame_unref(_frame);
+            av_packet_free(&preroll);
+            if (!ready) return NO;
+            _pendingSeekResult = ready;
+            return YES;
+        }
+    }
+
+    if (result == AVERROR_EOF) {
+        _inputEnded = YES;
+        hasPreroll = NO;
+    } else if (result < 0 && !_packetPending) {
+        av_packet_free(&preroll);
+        if (error) *error = FFmpegOperationError(result, @"Seeking audio packets", &_interruptState);
+        return NO;
+    }
+
+    if (hasPreroll) {
+        NSTimeInterval cursor = prerollStartSeconds;
+        if (avcodec_send_packet(_codecContext, preroll) == 0) {
+            while (avcodec_receive_frame(_codecContext, _frame) == 0) {
+                int frameRate = _frame->sample_rate > 0 ? _frame->sample_rate
+                    : (_codecContext->sample_rate > 0 ? _codecContext->sample_rate : stream->codecpar->sample_rate);
+                if (frameRate > 0) {
+                    cursor += (NSTimeInterval)_frame->nb_samples / (NSTimeInterval)frameRate;
+                }
+                av_frame_unref(_frame);
+            }
+        }
+        _syntheticTimeSeconds = MIN(accumulatedSeconds, MAX(prerollStartSeconds, cursor));
+    } else {
+        _syntheticTimeSeconds = accumulatedSeconds;
+    }
+    av_packet_free(&preroll);
+    return YES;
 }
 
 - (BOOL)seekToTime:(NSTimeInterval)time error:(NSError **)error {
     if (!_formatContext || _audioStreamIndex < 0 || !isfinite(time)) return NO;
     AVStream *stream = _formatContext->streams[_audioStreamIndex];
-    int64_t timestamp = av_rescale_q((int64_t)llround(MAX(0, time) * AV_TIME_BASE),
-                                    AV_TIME_BASE_Q, stream->time_base);
-    FFmpegBeginInterruptibleOperation(&_interruptState, _ioTimeoutNanos);
-    int result = avformat_seek_file(_formatContext, (int)_audioStreamIndex,
-                                    INT64_MIN, timestamp, timestamp,
-                                    AVSEEK_FLAG_BACKWARD);
-    if (result < 0) {
-        if (error) *error = FFmpegOperationError(
-            result, @"Seeking audio stream", &_interruptState
-        );
-        return NO;
+    if (!FFmpegFormatRequiresPacketScanSeek(_formatContext->iformat,
+                                            stream,
+                                            _fileInfo.bitRateKbps,
+                                            _containsDTSSync)) {
+        int64_t timestamp = av_rescale_q((int64_t)llround(MAX(0, time) * AV_TIME_BASE),
+                                        AV_TIME_BASE_Q, stream->time_base);
+        FFmpegBeginInterruptibleOperation(&_interruptState, _ioTimeoutNanos);
+        int result = avformat_seek_file(_formatContext, (int)_audioStreamIndex,
+                                        INT64_MIN, timestamp, timestamp,
+                                        AVSEEK_FLAG_BACKWARD);
+        if (result >= 0) {
+            avcodec_flush_buffers(_codecContext);
+            if (_resampler) swr_close(_resampler);
+            if (_resampler) swr_init(_resampler);
+            _inputEnded = NO;
+            _flushSent = NO;
+            _decoderEnded = NO;
+            _pendingSeekResult = nil;
+            if (_packetPending) av_packet_unref(_packet);
+            _packetPending = NO;
+            _usesSyntheticTimestamps = NO;
+            _syntheticTimeSeconds = MAX(0.0, time);
+            return YES;
+        }
     }
-    avcodec_flush_buffers(_codecContext);
-    if (_resampler) swr_close(_resampler);
-    if (_resampler) swr_init(_resampler);
-    _inputEnded = NO;
-    _flushSent = NO;
-    _decoderEnded = NO;
-    if (_packetPending) av_packet_unref(_packet);
-    _packetPending = NO;
-    return YES;
+    return [self seekByScanningPacketsToTime:time error:error];
 }
 
 - (void)cancel {
@@ -1040,6 +1239,7 @@ static BOOL FFmpegWAVEContainsDTSSync(const uint8_t *bytes, NSUInteger length) {
 }
 
 - (void)closeDecoder {
+    _pendingSeekResult = nil;
     swr_free(&_resampler);
     av_channel_layout_uninit(&_resamplerInputLayout);
     av_frame_free(&_frame);

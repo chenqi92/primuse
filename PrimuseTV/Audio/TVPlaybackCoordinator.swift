@@ -207,6 +207,23 @@ private final class TVDecodedDownloadObserver: NSObject, URLSessionDownloadDeleg
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didFinishDownloadingTo location: URL) {}
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        let redirectCount = Int(task.taskDescription ?? "0") ?? 0
+        guard redirectCount < BaiduPanStreamResolver.maximumRedirects,
+              let current = task.currentRequest ?? task.originalRequest else {
+            completionHandler(nil); return
+        }
+        let next = current.value(forHTTPHeaderField: "User-Agent") == BaiduPanStreamResolver.userAgent
+            ? BaiduPanStreamResolver.redirectedRequest(from: current, response: response, newRequest: request)
+            : HTTPMediaRedirectRequestPolicy.redirectedRequest(from: current, response: response)
+        guard let next else { completionHandler(nil); return }
+        task.taskDescription = String(redirectCount + 1)
+        completionHandler(next)
+    }
 }
 
 private enum TVDecodedDownloadError: Error, LocalizedError, Sendable {
@@ -665,24 +682,12 @@ final class TVPlaybackCoordinator {
         }
         if let directStream = asset.directStream {
             guard isCurrent(requestID, store: store) else { return }
-            engine.load(url: directStream.url,
-                        headers: directStream.headers,
-                        fileExtension: playbackExtension,
-                        title: song.title,
-                        artist: displayArtistName,
-                        album: song.albumTitle ?? "",
-                        duration: song.duration,
-                        isVideo: asset.isVideo,
-                        cueStartTime: song.cueStartTime,
-                        cueEndTime: song.cueEndTime)
-            await finishLoadedPlayback(
-                song: song,
-                source: source,
-                credential: credential,
-                requestID: requestID,
-                startAt: startAt,
-                autoPlay: autoPlay
-            )
+            engine.load(url: directStream.url, headers: directStream.headers, fileExtension: playbackExtension,
+                        title: song.title, artist: displayArtistName, album: song.albumTitle ?? "",
+                        duration: song.duration, isVideo: asset.isVideo,
+                        cueStartTime: song.cueStartTime, cueEndTime: song.cueEndTime)
+            await finishLoadedPlayback(song: song, source: source, credential: credential,
+                                       requestID: requestID, startAt: startAt, autoPlay: autoPlay)
             return
         }
         // 协议直连(SMB/NFS/FTP/SFTP):用原生协议库按 range 读字节直接喂 AVPlayer,不经 iPhone
@@ -692,20 +697,11 @@ final class TVPlaybackCoordinator {
             guard isCurrent(requestID, store: store) else { return }
             let seed = asset.isVideo ? nil : Self.playbackSeed(for: playbackSong)
             engine.load(reader: seed.map { TVSeededByteRangeReader(inner: reader, seed: $0) } ?? reader,
-                        fileExtension: playbackExtension,
-                        title: song.title, artist: displayArtistName,
-                        album: song.albumTitle ?? "", duration: song.duration,
-                        isVideo: asset.isVideo,
-                        cueStartTime: song.cueStartTime,
-                        cueEndTime: song.cueEndTime)
-            await finishLoadedPlayback(
-                song: song,
-                source: source,
-                credential: credential,
-                requestID: requestID,
-                startAt: startAt,
-                autoPlay: autoPlay
-            )
+                        fileExtension: playbackExtension, title: song.title, artist: displayArtistName,
+                        album: song.albumTitle ?? "", duration: song.duration, isVideo: asset.isVideo,
+                        cueStartTime: song.cueStartTime, cueEndTime: song.cueEndTime)
+            await finishLoadedPlayback(song: song, source: source, credential: credential,
+                                       requestID: requestID, startAt: startAt, autoPlay: autoPlay)
             return
         }
         do {
@@ -713,44 +709,23 @@ final class TVPlaybackCoordinator {
             // 下一首在上一首播放时已经解析好(见 `PreparedStream`):直接用,切歌时不再等连接检查、
             // 网盘换下载链接。CUE、播放时间段、从中间续播照常解析。
             if !asset.isVideo, startAt <= 0, playbackSongOverride == nil,
-               let prepared = await takePreparedStream(
-                   for: playbackSong,
-                   source: source,
-                   credential: credential
-               ) {
+               let prepared = await takePreparedStream(for: playbackSong, source: source, credential: credential) {
                 resolved = prepared
             } else {
                 resolved = try await resolveStream(
-                    song: playbackSong,
-                    source: source,
-                    credential: credential,
-                    requestID: requestID,
-                    retried: false
+                    song: playbackSong, source: source, credential: credential, requestID: requestID, retried: false
                 )
             }
             try ensureCurrent(requestID, store: store)
             plog("🎬 TV play: resolved → host=\(resolved.url.host ?? "?") headers=\(resolved.headers.count)")
             guard isCurrent(requestID, store: store) else { return }
-            engine.load(url: resolved.url,
-                        headers: resolved.headers,
-                        fileExtension: playbackExtension,
-                        title: song.title,
-                        artist: displayArtistName,
-                        album: song.albumTitle ?? "",
-                        duration: song.duration,
-                        isVideo: asset.isVideo,
-                        cueStartTime: song.cueStartTime,
-                        cueEndTime: song.cueEndTime,
-                        seed: asset.isVideo ? nil : Self.playbackSeed(for: playbackSong),
-                        transferSourceID: source.id)
-            await finishLoadedPlayback(
-                song: song,
-                source: source,
-                credential: credential,
-                requestID: requestID,
-                startAt: startAt,
-                autoPlay: autoPlay
-            )
+            engine.load(url: resolved.url, headers: resolved.headers, fileExtension: playbackExtension,
+                        title: song.title, artist: displayArtistName, album: song.albumTitle ?? "",
+                        duration: song.duration, isVideo: asset.isVideo,
+                        cueStartTime: song.cueStartTime, cueEndTime: song.cueEndTime,
+                        seed: asset.isVideo ? nil : Self.playbackSeed(for: playbackSong), transferSourceID: source.id)
+            await finishLoadedPlayback(song: song, source: source, credential: credential,
+                                       requestID: requestID, startAt: startAt, autoPlay: autoPlay)
         } catch is CancellationError {
             return
         } catch let failure as HTTPResponseFailure {
@@ -2034,7 +2009,16 @@ final class TVPlaybackCoordinator {
             }
         }
         // HTTP 源:解析成 URL + 头,整文件下载。
-        let resolved = try await registry.resolve(for: song, source: source, credential: credential)
+        let resolved: ResolvedStream
+        if let requestID {
+            resolved = try await resolveStream(
+                song: song, source: source, credential: credential, requestID: requestID, retried: false
+            )
+        } else {
+            resolved = try await BaiduPanStreamResolver.$diagnosticLogger.withValue({ plog($0) }) {
+                try await registry.resolve(for: song, source: source, credential: credential)
+            }
+        }
         try ensureWanted()
         var req = URLRequest(url: resolved.url)
         for (k, v) in resolved.headers { req.setValue(v, forHTTPHeaderField: k) }
@@ -2046,11 +2030,7 @@ final class TVPlaybackCoordinator {
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw StreamResolveError.badServerResponse(http.statusCode)
         }
-        try await Self.validateDownloadedFile(
-            downloadedURL,
-            response: response,
-            initialBudget: initialBudget
-        )
+        try await Self.validateDownloadedFile(downloadedURL, response: response, initialBudget: initialBudget)
         try FileManager.default.moveItem(at: downloadedURL, to: tmp)
         shouldKeepFile = true
         return tmp
@@ -2669,86 +2649,80 @@ final class TVPlaybackCoordinator {
     }
 
     nonisolated static func makeDirectReader(
-        source: MusicSource,
-        filePath: String,
-        credential: SourceCredential?,
-        knownLength: Int64? = nil
+        source: MusicSource, filePath: String, credential: SourceCredential?, knownLength: Int64? = nil
     ) -> ByteRangeReader? {
         if source.connectionConfiguration != nil {
             let candidates = source.connectionCandidates.compactMap { candidate -> TVRoutedByteRangeReaderCandidate? in
                 let routedSource = source.applyingConnectionCandidate(candidate)
                 guard let reader = makeSingleDirectReader(
-                    source: routedSource,
-                    filePath: filePath,
-                    credential: credential,
-                    knownLength: knownLength
-                ) else {
-                    return nil
-                }
+                    source: routedSource, filePath: filePath, credential: credential, knownLength: knownLength
+                ) else { return nil }
                 return TVRoutedByteRangeReaderCandidate(kind: candidate.kind, endpoint: candidate.endpoint, reader: reader)
             }
-            guard candidates.isEmpty == false else { return nil }
+            guard !candidates.isEmpty else { return nil }
             return TVRoutedByteRangeReader(sourceID: source.id, candidates: candidates)
         }
-        return makeSingleDirectReader(
-            source: source,
-            filePath: filePath,
-            credential: credential,
-            knownLength: knownLength
-        )
+        return makeSingleDirectReader(source: source, filePath: filePath, credential: credential, knownLength: knownLength)
     }
 
     private nonisolated static func makeSingleDirectReader(
-        source: MusicSource,
-        filePath: String,
-        credential: SourceCredential?,
-        knownLength: Int64? = nil
+        source: MusicSource, filePath: String, credential: SourceCredential?, knownLength: Int64? = nil
     ) -> ByteRangeReader? {
         switch source.type {
-        case .local where TVLocalTransferSource.isOwned(source):
-            return TVLocalByteRangeReader(filePath: filePath)
-        case .smb:
-            return SMBByteReader(source: source, filePath: filePath, credential: credential)
-        case .nfs:
-            return NFSByteReader(source: source, filePath: filePath)
-        case .ftp:
-            return FTPByteReader(source: source, filePath: filePath, credential: credential)
+        case .local where TVLocalTransferSource.isOwned(source): return TVLocalByteRangeReader(filePath: filePath)
+        case .smb: return SMBByteReader(source: source, filePath: filePath, credential: credential)
+        case .nfs: return NFSByteReader(source: source, filePath: filePath)
+        case .ftp: return FTPByteReader(source: source, filePath: filePath, credential: credential)
         case .sftp:
-            // 与 iOS / macOS 同一份 SFTPSource:电视端直接按段读,不再经 iPhone 中继。
-            guard let connector = TVSFTPConnectorFactory.make(
-                source: source, credential: credential
-            ) else { return nil }
-            return TVConnectorByteReader(
-                connector: connector, filePath: filePath, knownLength: knownLength
-            )
-        default:
-            return nil
+            guard let connector = TVSFTPConnectorFactory.make(source: source, credential: credential) else { return nil }
+            return TVConnectorByteReader(connector: connector, filePath: filePath, knownLength: knownLength)
+        default: return nil
         }
     }
 
-    /// 会话过期(.authFailed)时清掉会话并重试一次(Synology/cloud 用;Subsonic 无状态不会触发)。
+    /// 会话过期(.authFailed)时清掉会话并重试一次;百度网盘缺凭据(刚局域网导入尚未拉完钥匙串/云端凭据包)时拉取一次后重试。
     private func resolveStream(song: Song, source: MusicSource,
                               credential: SourceCredential?, requestID: UUID,
                               retried: Bool) async throws -> ResolvedStream {
         guard let store else { throw CancellationError() }
         do {
-            let resolved = try await registry.resolve(for: song, source: source, credential: credential)
+            let resolved = try await BaiduPanStreamResolver.$diagnosticLogger.withValue({ plog($0) }) {
+                try await registry.resolve(for: song, source: source, credential: credential)
+            }
+            try ensureCurrent(requestID, store: store)
+            return resolved
+        } catch StreamResolveError.missingCredential where !retried && source.type == .baiduPan {
+            try ensureCurrent(requestID, store: store)
+            plog("🔄 TV play: Baidu Pan missing credential for source=\(source.id.prefix(8)), pulling synced credentials and retrying once")
+            let refreshed = await pullSyncedCredentialForRetry(source: source, store: store)
+            try ensureCurrent(requestID, store: store)
+            await registry.invalidateSession(for: source)
+            try ensureCurrent(requestID, store: store)
+            let resolved = try await resolveStream(song: song, source: source, credential: refreshed, requestID: requestID, retried: true)
             try ensureCurrent(requestID, store: store)
             return resolved
         } catch StreamResolveError.authFailed where !retried {
             try ensureCurrent(requestID, store: store)
             await registry.invalidateSession(for: source)
             try ensureCurrent(requestID, store: store)
-            let resolved = try await resolveStream(
-                song: song,
-                source: source,
-                credential: credential,
-                requestID: requestID,
-                retried: true
-            )
+            let resolved = try await resolveStream(song: song, source: source, credential: credential, requestID: requestID, retried: true)
             try ensureCurrent(requestID, store: store)
             return resolved
         }
+    }
+
+    private func pullSyncedCredentialForRetry(source: MusicSource, store: TVStore) async -> SourceCredential {
+        if CloudSyncChannel.isMasterEnabled(), let incoming = await LibrarySnapshotSync.shared.downloadCredentials() {
+            let activeIDs = Set(store.sourcesStore.sources.filter { !$0.isDeleted }.map(\.id))
+            let baseline = store.credentialBundle ?? TVCredentialStore.loadPairedBundle() ?? CredentialBundle()
+            store.credentialBundle = CredentialBundlePolicy.merging(current: baseline, incoming: incoming, activeSourceIDs: activeIDs)
+        } else if store.credentialBundle == nil {
+            store.credentialBundle = TVCredentialStore.loadPairedBundle()
+        }
+        let refreshed = TVCredentialStore.credential(for: source, bundle: store.credentialBundle)
+        let hasToken = refreshed.token?.isEmpty == false || (refreshed.refreshToken?.isEmpty == false && refreshed.clientID?.isEmpty == false)
+        plog("🔄 TV play: Baidu Pan credential sync pull finished source=\(source.id.prefix(8)) recovered=\(hasToken)")
+        return refreshed
     }
 
     // MARK: 歌词
@@ -3610,18 +3584,10 @@ final class TVPlaybackCoordinator {
         let validatedTranslationSyllables = companionItems
             .first { $0.kind == .translation && $0.text == trimmedTranslation }?
             .syllables ?? []
-        return TVLyricLine(id: line.id,
-                        time: line.timestamp,
-                        text: line.text,
-                        isSynchronized: line.isSynchronized,
+        return TVLyricLine(id: line.id, time: line.timestamp, text: line.text, isSynchronized: line.isSynchronized,
                         // start/end 是相对歌曲起点的绝对时间戳；保留间隔才能避免静音期继续扫光。
                         syllables: (line.syllables ?? []).map {
-                            TVSyllable(
-                                w: $0.text,
-                                start: $0.start,
-                                end: $0.end,
-                                endTiming: $0.endTiming
-                            )
+                            TVSyllable(w: $0.text, start: $0.start, end: $0.end, endTiming: $0.endTiming)
                         },
                         translation: translationText,
                         translationSyllables: validatedTranslationSyllables.map {
@@ -3632,25 +3598,21 @@ final class TVPlaybackCoordinator {
                             TVSyllable(w: $0.text, start: $0.start, end: $0.end, endTiming: $0.endTiming)
                         },
                         writingDirection: LyricWritingDirectionPolicy.resolvePresentationDirection(
-                            for: line,
-                            documentFallback: documentWritingDirection
+                            for: line, documentFallback: documentWritingDirection
                         ),
                         voice: line.voice,
-                        // Backing groups keep their own timeline; nesting them
-                        // stops them from competing for the current row.
                         background: (line.background ?? []).map {
                             toTVLyricLine($0, documentWritingDirection: documentWritingDirection)
                         },
-                        // 行末(字幕、TTML 行级、合并进来的和声行)让间奏判定和 iPhone 一样知道人声几时停。
                         endTimestamp: line.endTimestamp)
     }
 
-    /// 取 .lrc 用的 session:接受自签证书(个人 NAS),与播放用的 resource loader 同策略。
+    /// 取 .lrc / WAV 探测 / 整文件下载共用的 session:接受私网自签证书,且在百度网盘跨域 302 重定向时保留 UA/Referer。
     private static let lyricsSession: URLSession = {
         let cfg = URLSessionConfiguration.default
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         cfg.urlCache = nil
-        return URLSession(configuration: cfg, delegate: TVInsecureTLSDelegate(), delegateQueue: nil)
+        return URLSession(configuration: cfg, delegate: TVPlaybackMediaSessionDelegate(), delegateQueue: nil)
     }()
 
     private func isCurrent(_ requestID: UUID, store: TVStore) -> Bool {
@@ -3741,6 +3703,30 @@ final class TVPlaybackCoordinator {
         }
     }
 }
+private final class TVPlaybackMediaSessionDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        await TVServerTrust.disposition(for: challenge)
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        await TVServerTrust.disposition(for: challenge)
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        if let current = task.currentRequest ?? task.originalRequest,
+           current.value(forHTTPHeaderField: "User-Agent") == BaiduPanStreamResolver.userAgent {
+            let redirectCount = Int(task.taskDescription ?? "0") ?? 0
+            guard redirectCount < BaiduPanStreamResolver.maximumRedirects,
+                  let redirected = BaiduPanStreamResolver.redirectedRequest(from: current, response: response, newRequest: request) else {
+                completionHandler(nil); return
+            }
+            task.taskDescription = String(redirectCount + 1)
+            completionHandler(redirected)
+            return
+        }
+        completionHandler(request)
+    }
+}
+
 private struct TVDecodedDownloadResult: @unchecked Sendable {
     let url: URL
     let response: URLResponse

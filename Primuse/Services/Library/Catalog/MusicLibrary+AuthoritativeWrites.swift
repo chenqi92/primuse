@@ -515,7 +515,27 @@ extension MusicLibrary {
         carryPlaylistCleanupVerification(playlistCleanupWasVerified)
     }
 
+    /// 退出前把已入队、还没落进目录文件的写同步交给磁盘。写入本来排在后台队列里马上就做, 但进程在队列做完之前
+    /// 退出(macOS ⌘Q)时没做完的会丢, 而快照已经写着「存好了」。只在退出路径用: 会等队列里这一批做完。
+    func commitQueuedCatalogWritesBeforeExit() {
+        catalogHost?.flushAuthoritativeWritesSync()
+    }
+
+    /// 退后台时异步等已入队的写落盘(不占主线程); 调用方要先向系统要后台时间, 到期就放弃等。
+    /// 目录没起来(没有可写的)时没有要等的, 返回 true。
+    func commitQueuedCatalogWrites() async -> Bool {
+        guard let host = catalogHost else { return true }
+        return await host.waitUntilAuthoritativeWritesCommitted()
+    }
+
     // MARK: - Family 8: Source removal via catalog
+
+    /// 与 `removeSongsForSources` 相同, 但「没能删」(目录不可用或写失败, 歌还在目录里)返回 nil 而不是空集:
+    /// 空集会被当成「这个源本来就没有歌」, 调用方随后清缓存、删导入文件, 歌却还在库里。
+    func removeSongsForSourcesReportingFailure(_ sourceIDs: Set<String>) async -> Set<String>? {
+        guard !sourceIDs.isEmpty else { return [] }
+        return await removeSongsForSourcesWithoutTheModel(sourceIDs)
+    }
 
     func removeSongsForSourcesWithoutTheModel(_ sourceIDs: Set<String>) async -> Set<String>? {
         await whenUsable()

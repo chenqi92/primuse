@@ -37,85 +37,6 @@ public struct FnMusicCatalogPage: Sendable {
     }
 }
 
-/// The list can omit CUE indexes while giving each GUID its own duration and the same
-/// physical file path. Only reconstruct a timeline when the complete image is accounted for.
-public struct FnMusicCueTrackGroups: Sendable {
-    private var images: [String: [FnMusicCatalogTrack]] = [:]
-    private var imageOrder: [String] = []
-
-    public init() {}
-
-    public mutating func buffer(_ track: FnMusicCatalogTrack) -> Bool {
-        guard track.isCue, let path = track.imagePath, !path.isEmpty else { return false }
-        if images[path] == nil { imageOrder.append(path) }
-        images[path, default: []].append(track)
-        return true
-    }
-
-    /// Some catalogue listings expose only part of an image. The album page can supply the
-    /// missing GUIDs. Match the actual file as albums may contain unrelated discs or editions.
-    public func resolvedCatalog(using library: FnMusicLibraryClient) async throws
-        -> (tracks: [FnMusicCatalogTrack], complete: Bool) {
-        let initial = resolvedTracks()
-        var albums = Set(initial.lazy.filter { $0.cueStartTime == nil }.compactMap(\.albumGUID))
-        for group in images.values {
-            guard let image = group.first?.imageDurationMilliseconds,
-                  group.allSatisfy({ $0.imageDurationMilliseconds == image && $0.durationMilliseconds != nil }) else { continue }
-            let listedDuration = group.reduce(0.0) { $0 + Double($1.durationMilliseconds ?? 0) }
-            if Double(image) - listedDuration > 1_000.0 / 75 {
-                albums.formUnion(group.compactMap(\.albumGUID))
-            }
-        }
-        guard !albums.isEmpty else { return (initial, true) }
-        var groups = self
-        var knownIDs = Set(initial.map(\.guid))
-        var complete = true
-        for album in albums.sorted() {
-            try Task.checkCancellation()
-            do {
-                for track in try await library.albumTracks(id: album) {
-                    guard track.isCue, let path = track.imagePath,
-                          let group = images[path], group.contains(where: { $0.albumGUID == album }) else { continue }
-                    if knownIDs.insert(track.guid).inserted {
-                        groups.images[path, default: []].append(track)
-                    } else if track.cueStartTime != nil,
-                              let i = group.firstIndex(where: { $0.guid == track.guid && $0.cueStartTime == nil }) {
-                        groups.images[path]?[i] = track
-                    }
-                }
-            } catch {
-                if OperationCancellationPolicy.isCancellation(error) { throw CancellationError() }
-                complete = false
-            }
-        }
-        return (groups.resolvedTracks(), complete)
-    }
-
-    public func resolvedTracks() -> [FnMusicCatalogTrack] {
-        imageOrder.flatMap { path -> [FnMusicCatalogTrack] in
-            let tracks = images[path] ?? []
-            guard tracks.contains(where: { $0.cueStartTime == nil }),
-                  let imageDuration = tracks.first?.imageDurationMilliseconds,
-                  tracks.allSatisfy({ $0.imageDurationMilliseconds == imageDuration }) else { return tracks }
-            let ordered = tracks.sorted { ($0.cueTrackIndex ?? $0.trackNumber ?? 0) < ($1.cueTrackIndex ?? $1.trackNumber ?? 0) }
-            var resolved: [FnMusicCatalogTrack] = []
-            var elapsed = 0.0
-            for (index, var track) in ordered.enumerated() {
-                guard (track.cueTrackIndex ?? track.trackNumber) == index + 1,
-                      let milliseconds = track.durationMilliseconds, milliseconds > 0 else { return tracks }
-                let start = track.cueStartTime ?? elapsed
-                guard abs(start - elapsed) <= 1.0 / 75 else { return tracks }
-                track.cueStartTime = start
-                elapsed = track.cueEndTime ?? (start + Double(milliseconds) / 1_000)
-                track.cueEndTime = elapsed
-                resolved.append(track)
-            }
-            guard abs(elapsed - Double(imageDuration) / 1_000) <= 1.0 / 75 else { return tracks }
-            return resolved
-        }
-    }
-}
-
 /// A track returned by `/music/api/v1/track/list`.
 public struct FnMusicCatalogTrack: Sendable {
     public let guid: String
@@ -129,8 +50,8 @@ public struct FnMusicCatalogTrack: Sendable {
     public let discNumber: Int?
     public let trackNumber: Int?
     public let durationMilliseconds: Int?
-    fileprivate let imageDurationMilliseconds: Int?
-    fileprivate let imagePath: String?
+    let imageDurationMilliseconds: Int?
+    let imagePath: String?
     public let sourceFileName: String?
     private let serverFilePath: String?
     public let isCue: Bool
@@ -149,8 +70,8 @@ public struct FnMusicCatalogTrack: Sendable {
     public let bitDepth: Int?
     /// 服务端报的音轨编码(`aac`、`alac`…),M4A 靠它分无损与有损。
     public let codecName: String?
-    public fileprivate(set) var cueStartTime: TimeInterval?
-    public fileprivate(set) var cueEndTime: TimeInterval?
+    public internal(set) var cueStartTime: TimeInterval?
+    public internal(set) var cueEndTime: TimeInterval?
     public let cueTrackIndex: Int?
 
     public init?(json: [String: Any]) {
@@ -165,15 +86,16 @@ public struct FnMusicCatalogTrack: Sendable {
             ?? fnMusicFirstNonemptyString(json, keys: ["albumGUID", "albumGuid", "albumId"])
         self.albumGUID = albumID
         let path = fnMusicNonemptyString(audio?["path"]) ?? fnMusicNonemptyString(json["path"])
+        let rawFileName = fnMusicNonemptyString(json["filename"])
         let isOnline = fnMusicBool(json["is_online"]) == true
-        self.serverFilePath = isOnline ? nil : (SongPathPresentationPolicy.providerPath(path) ?? fnMusicNonemptyString(json["filename"]))
-        self.isCue = fnMusicBool(json["isCue"]) == true || fnMusicNonemptyString(json["cueSheet"]) != nil
-        self.imagePath = isCue ? path.flatMap { path in
-            // A bare filename can repeat in unrelated folders. Scope it to the album when possible.
-            if path.contains("/") || path.contains("\\") { return path }
-            return albumID.map { $0 + "\u{1F}" + path }
+        self.serverFilePath = isOnline ? nil : (SongPathPresentationPolicy.providerPath(path) ?? rawFileName)
+        let cueSheetText = fnMusicNonemptyString(json["cueSheet"])
+        self.isCue = fnMusicBool(json["isCue"]) == true || cueSheetText != nil
+        self.imagePath = isCue ? (path ?? rawFileName).flatMap { candidate in
+            if candidate.contains("/") || candidate.contains("\\") { return candidate }
+            return albumID.map { $0 + "\u{1F}" + candidate }
         } : nil
-        self.sourceFileName = Self.fileName(from: path) ?? Self.fileName(from: fnMusicNonemptyString(json["filename"]))
+        self.sourceFileName = Self.fileName(from: path) ?? Self.fileName(from: rawFileName)
         let catalogTitle = fnMusicFirstNonemptyString(
             json,
             keys: ["title", "trackTitle", "name"]
@@ -186,19 +108,32 @@ public struct FnMusicCatalogTrack: Sendable {
         self.trackNumber = fnMusicInt(json["trackNo"]) ?? cueTrackIndex
         self.createdAt = fnMusicInt(json["createdAt"])
         self.updatedAt = fnMusicInt(json["updatedAt"])
-        let start = fnMusicDouble(json["startTime"]) ?? fnMusicDouble(json["cueStartTime"])
-        let end = fnMusicDouble(json["endTime"]) ?? fnMusicDouble(json["cueEndTime"])
         let segmentMilliseconds = fnMusicInt(json["duration"]).flatMap { $0 > 0 ? $0 : nil }
         let segmentSeconds = segmentMilliseconds.map { Double($0) / 1_000 }
         let imageMilliseconds = fnMusicInt(audio?["duration"]).flatMap { $0 > 0 ? $0 : nil }
         self.imageDurationMilliseconds = imageMilliseconds
-        self.cueStartTime = start.flatMap { $0 >= 0 ? $0 : nil }
+        let imageSeconds = imageMilliseconds.map { Double($0) / 1_000 }
+        let rawStart = fnMusicDouble(json["startTime"]) ?? fnMusicDouble(json["cueStartTime"])
+        let rawEnd = fnMusicDouble(json["endTime"]) ?? fnMusicDouble(json["cueEndTime"])
+        let parsedCueTrack = isCue && rawStart == nil
+            ? cueSheetText.flatMap(CueSheetParser.parse(text:))?.track(
+                audioFileName: sourceFileName ?? "",
+                startTime: nil,
+                number: cueTrackIndex ?? trackNumber
+            )
+            : nil
+        let usesMillisecondOffsets = imageSeconds.map { total in
+            guard let rawStart, rawStart > total + 1.0 else { return false }
+            return rawStart / 1_000 <= total + 1.5
+        } ?? false
+        let normalizedStart = rawStart.map { usesMillisecondOffsets ? $0 / 1_000 : $0 } ?? parsedCueTrack?.startTime
+        let normalizedEnd = rawEnd.map { usesMillisecondOffsets ? $0 / 1_000 : $0 } ?? parsedCueTrack?.endTime
+        self.cueStartTime = normalizedStart.flatMap { $0 >= 0 ? $0 : nil }
         if isCue, let start = cueStartTime {
             let inferredEnd = segmentSeconds.map { start + $0 }
-            self.cueEndTime = end.flatMap { $0 > start ? $0 : nil } ?? inferredEnd.flatMap { candidate in
-                guard let imageMilliseconds else { return candidate }
-                let imageEnd = Double(imageMilliseconds) / 1_000
-                return candidate <= imageEnd + 1.0 / 75 ? min(candidate, imageEnd) : nil
+            self.cueEndTime = normalizedEnd.flatMap { $0 > start ? $0 : nil } ?? inferredEnd.flatMap { candidate in
+                guard let imageSeconds else { return candidate }
+                return candidate <= imageSeconds + 1.5 ? min(candidate, imageSeconds) : nil
             }
         } else {
             self.cueEndTime = nil
@@ -229,15 +164,9 @@ public struct FnMusicCatalogTrack: Sendable {
             ?? (!albumArtistStrings.isEmpty ? albumArtistStrings.joined(separator: ", ") : nil)
 
         let artists = json["artists"] as? [[String: Any]] ?? []
-        self.artistGUID = artists.compactMap {
-            fnMusicFirstNonemptyString($0, keys: ["guid", "id"])
-        }.first ?? fnMusicFirstNonemptyString(
-            json,
-            keys: ["artistGUID", "artistGuid", "artistId"]
-        )
-        let objectArtistNames = artists.compactMap {
-            fnMusicFirstNonemptyString($0, keys: ["name", "title"])
-        }
+        self.artistGUID = artists.compactMap { fnMusicFirstNonemptyString($0, keys: ["guid", "id"]) }.first
+            ?? fnMusicFirstNonemptyString(json, keys: ["artistGUID", "artistGuid", "artistId"])
+        let objectArtistNames = artists.compactMap { fnMusicFirstNonemptyString($0, keys: ["name", "title"]) }
         let stringArtistNames = (json["artists"] as? [String])?
             .compactMap(fnMusicNonemptyString) ?? []
         let directArtistName = fnMusicNonemptyString(json["artist"])
@@ -303,9 +232,8 @@ public struct FnMusicCatalogTrack: Sendable {
         let genreName = GenreTagValues.joined(genreNames)
         let revisionTimestamp = updatedAt ?? createdAt
         let addedDate = Self.date(fromUnixTimestamp: createdAt).map(ServerSongCatalogMergePolicy.normalizedAddedDate)
-        let coverReference = coverID.map {
-            FnMusicAPIProtocol.coverReference(coverID: $0, revision: revisionTimestamp)
-        }
+        let coverReference = coverID.map { FnMusicAPIProtocol.coverReference(coverID: $0, revision: revisionTimestamp) }
+        let explicitAlbumArtist = albumArtistOverride ?? albumArtistName
         return Song(
             id: Self.hash("\(sourceID):fnmusic:\(guid)"),
             title: title,
@@ -314,8 +242,7 @@ public struct FnMusicCatalogTrack: Sendable {
             albumTitle: albumName,
             artistName: artistName,
             albumArtistName: AlbumGroupingPolicy.resolvedAlbumArtistName(
-                albumArtistName: albumArtistOverride ?? albumArtistName,
-                trackArtistName: artistName
+                albumArtistName: explicitAlbumArtist, trackArtistName: artistName
             ),
             trackNumber: trackNumber,
             discNumber: discNumber,
@@ -340,6 +267,9 @@ public struct FnMusicCatalogTrack: Sendable {
                 ContainerAudioCodecPolicy.codec(named: codecName), container: format
             ),
             serverDateAdded: addedDate,
+            serverCatalogAlbum: (albumName == nil ? nil : albumGUID).map {
+                ServerCatalogAlbumReference(id: $0, taggedArtist: explicitAlbumArtist)
+            },
             serverFilePath: serverFilePath
         )
     }

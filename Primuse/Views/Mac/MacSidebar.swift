@@ -568,21 +568,21 @@ struct MacSidebar: View {
         .disabled(isEmpty)
 
         Button {
-            player.appendToQueue(library.playlistSongs(playlist.id).filteredPlayable())
+            player.appendPlaylistMembers(playlist.id, in: library)
         } label: {
             Label("add_to_queue", systemImage: "text.line.last.and.arrowtriangle.forward")
         }
         .disabled(isEmpty)
 
         Button {
-            player.insertNextInQueue(library.playlistSongs(playlist.id).filteredPlayable())
+            player.insertNextPlaylistMembers(playlist.id, in: library)
         } label: {
             Label("up_next", systemImage: "text.line.first.and.arrowtriangle.forward")
         }
         .disabled(isEmpty)
 
         Button {
-            scraperService.scrapeMissingMetadata(songs: library.playlistSongs(playlist.id), in: library)
+            scraperService.scrapeMissingMetadata(playlistID: playlist.id, in: library)
         } label: {
             Label("scrape_missing_metadata", systemImage: "wand.and.stars")
         }
@@ -637,21 +637,30 @@ struct MacSidebar: View {
         .disabled(!hasPlayable)
 
         Button {
-            Task { player.appendToQueue(await smartSongs(smart).filteredPlayable()) }
+            Task {
+                guard let songs = await smartSongs(smart) else { return LibraryReadFailureNotice.show() }
+                player.appendToQueue(songs.filteredPlayable())
+            }
         } label: {
             Label("add_to_queue", systemImage: "text.line.last.and.arrowtriangle.forward")
         }
         .disabled(!hasPlayable)
 
         Button {
-            Task { player.insertNextInQueue(await smartSongs(smart).filteredPlayable()) }
+            Task {
+                guard let songs = await smartSongs(smart) else { return LibraryReadFailureNotice.show() }
+                player.insertNextInQueue(songs.filteredPlayable())
+            }
         } label: {
             Label("up_next", systemImage: "text.line.first.and.arrowtriangle.forward")
         }
         .disabled(!hasPlayable)
 
         Button {
-            Task { scraperService.scrapeMissingMetadata(songs: await smartSongs(smart), in: library) }
+            Task {
+                guard let songs = await smartSongs(smart) else { return LibraryReadFailureNotice.show() }
+                scraperService.scrapeMissingMetadata(songs: songs, in: library)
+            }
         } label: {
             Label("scrape_missing_metadata", systemImage: "wand.and.stars")
         }
@@ -672,11 +681,7 @@ struct MacSidebar: View {
     }
 
     private func playPlaylist(_ playlist: Playlist, shuffled: Bool = false) {
-        let playable = library.playlistSongs(playlist.id).filteredPlayable()
-        let queue = shuffled ? player.shufflePlayOrder(playable) : playable
-        guard !queue.isEmpty else { return }
-        if shuffled { player.shuffleEnabled = true }
-        Task { await player.play(queue: queue, startingAt: 0, recentItem: .init(kind: .playlist, entityID: playlist.id)) }
+        player.playPlaylistMembers(playlist.id, in: library, shuffled: shuffled)
     }
 
     /// 「歌单」分区展示的歌单 —— 过滤掉 liked 系统歌单, 因为它已经作为
@@ -713,15 +718,16 @@ struct MacSidebar: View {
     }
 
     /// 智能歌单命中的歌:在曲库目录上匹配出 id,再按 id 取(同内存匹配给的那些歌)。
-    private func smartSongs(_ smart: SmartPlaylist) async -> [Song] {
-        await SmartPlaylistEngine.matchedSongIDs(smart, in: library, history: PlayHistoryStore.shared)
-            .compactMap { library.visibleSong(id: $0) }
+    /// nil = 算不出来(曲库读不了):动作给提示,不当成空歌单。
+    private func smartSongs(_ smart: SmartPlaylist) async -> [Song]? {
+        await SmartPlaylistEngine.matchedSongsReportingFailure(smart, in: library, history: PlayHistoryStore.shared)
     }
 
     private func playSmart(_ smart: SmartPlaylist, shuffled: Bool = false) {
         Task {
             // 在曲库目录上匹配(主线程外),按 id 排队:筛能放的、打乱、只物化第一窗都在后台。
-            let ids = await SmartPlaylistEngine.matchedSongIDs(smart, in: library, history: PlayHistoryStore.shared)
+            let ids = await SmartPlaylistEngine.matchedSongIDsReportingFailure(smart, in: library, history: PlayHistoryStore.shared)
+            guard let ids else { return LibraryReadFailureNotice.show() }
             guard !ids.isEmpty else { return }
             if shuffled { player.shuffleEnabled = true }
             await player.play(

@@ -875,6 +875,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
             playbackRateRow
             if MacPlaybackPitchPanel.availability(player) != .notOffered {
                 pitchRow
+                varispeedRow
             }
         }
         menuRow(title: player.isSleepTimerActive ? "sleep_timer_active" : "sleep_timer",
@@ -981,17 +982,22 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
            player.equalizerService.menuSelectionID != EqualizerService.menuOffID {
             parts.append(player.equalizerService.menuSelectionTitle)
         }
-        if !player.isAppleMusicMode, !player.isLiveRadio, player.currentSong != nil,
-           MacPlaybackRatePanel.canChangeRate(player) {
-            let rate = MacPlaybackRatePanel.currentRate(player)
-            if abs(rate - 1) >= 0.001 {
-                parts.append(MacPlaybackRatePanel.valueLabel(rate))
+        if !player.isAppleMusicMode, !player.isLiveRadio, player.currentSong != nil {
+            if MacPlaybackPitchPanel.isVarispeed(player), MacPlaybackPitchPanel.availability(player) == .available {
+                let rate = player.playbackSettings.varispeedRate
+                if VarispeedPolicy.isActiveRate(rate) {
+                    parts.append(VarispeedText.menuTitle(mode: .varispeed, rate: rate))
+                }
+            } else {
+                if MacPlaybackRatePanel.canChangeRate(player) {
+                    let rate = MacPlaybackRatePanel.currentRate(player)
+                    if abs(rate - 1) >= 0.001 { parts.append(MacPlaybackRatePanel.valueLabel(rate)) }
+                }
+                if MacPlaybackPitchPanel.availability(player) == .available,
+                   player.playbackSettings.pitchSemitones != 0 {
+                    parts.append(PlaybackPitchText.valueLabel(player.playbackSettings.pitchSemitones))
+                }
             }
-        }
-        if !player.isAppleMusicMode, !player.isLiveRadio, player.currentSong != nil,
-           MacPlaybackPitchPanel.availability(player) == .available,
-           player.playbackSettings.pitchSemitones != 0 {
-            parts.append(PlaybackPitchText.valueLabel(player.playbackSettings.pitchSemitones))
         }
         if player.isSleepTimerActive {
             parts.append(String(localized: "sleep_timer_active"))
@@ -1270,19 +1276,14 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     private var equalizerRow: some View {
         let isBypassed = player.outputMode(for: player.currentSong) == .highFidelity
         return submenuRow(
-            id: "equalizer",
-            symbol: "slider.vertical.3",
-            title: "equalizer",
+            id: "equalizer", symbol: "slider.vertical.3", title: "equalizer",
             value: player.equalizerService.menuSelectionTitle,
             unavailableReason: isBypassed ? String(localized: "eq_menu_high_fidelity_unavailable") : nil
         ) {
             MacEqualizerMenuPanel(
                 player: player,
                 onPicked: { submenuCoordinator.closeSubmenus(from: 1) },
-                onAdjust: {
-                    dismissEntireMenu()
-                    SettingsWindowController.shared.show(tab: .equalizer)
-                }
+                onAdjust: { dismissEntireMenu(); SettingsWindowController.shared.show(tab: .equalizer) }
             )
         }
     }
@@ -1291,44 +1292,42 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     private var playbackRateRow: some View {
         let isUnavailable = !MacPlaybackRatePanel.canChangeRate(player)
         return submenuRow(
-            id: "playbackRate",
-            symbol: "speedometer",
-            title: "playback_rate",
+            id: "playbackRate", symbol: "speedometer", title: "playback_rate",
             value: MacPlaybackRatePanel.valueLabel(MacPlaybackRatePanel.currentRate(player)),
             unavailableReason: isUnavailable ? String(localized: "eq_menu_high_fidelity_unavailable") : nil
-        ) {
-            MacPlaybackRatePanel(player: player) {
-                submenuCoordinator.closeSubmenus(from: 1)
-            }
-        }
+        ) { MacPlaybackRatePanel(player: player) { submenuCoordinator.closeSubmenus(from: 1) } }
     }
 
     /// 伴唱:行尾是原唱留多少或在准备什么;放不了时画灰、第二行写原因,悬停仍可查看说明。
     private var singAlongRow: some View {
         let singAlong = KaraokeSingAlong.shared
         return submenuRow(
-            id: "singAlong",
-            symbol: KaraokeSingAlongText.symbol,
-            title: "sing_along_title",
+            id: "singAlong", symbol: KaraokeSingAlongText.symbol, title: "sing_along_title",
             value: KaraokeSingAlongText.summary(singAlong.phase, level: singAlong.level, showsProgress: true),
             unavailableReason: KaraokeSingAlongText.unavailableReason(singAlong.phase)
-        ) {
-            MacSingAlongPanel(player: player)
-        }
+        ) { MacSingAlongPanel(player: player) }
     }
 
     /// 升降调:下一级是 降调 / 当前调 / 升调 三个键,点了不收起,能连着调。
     private var pitchRow: some View {
         let availability = MacPlaybackPitchPanel.availability(player)
         return submenuRow(
-            id: "pitch",
-            symbol: PlaybackPitchText.symbol,
-            title: "karaoke_key",
-            value: PlaybackPitchText.valueLabel(player.playbackSettings.pitchSemitones),
+            id: "pitch", symbol: PlaybackPitchText.symbol, title: "karaoke_key",
+            value: MacPlaybackPitchPanel.displayedValue(player),
             unavailableReason: PlaybackPitchText.shortReason(availability)
-        ) {
-            MacPlaybackPitchPanel(player: player)
-        }
+        ) { MacPlaybackPitchPanel(player: player) }
+    }
+
+    private var varispeedRow: some View {
+        let availability = player.varispeedAvailability
+        let settings = player.playbackSettings
+        let value = settings.speedPitchMode == .varispeed
+            ? VarispeedPolicy.signedPercentLabel(forRate: settings.varispeedRate)
+            : VarispeedText.modeTitle(.independent)
+        return submenuRow(
+            id: "varispeed", symbol: VarispeedText.symbol, title: "varispeed_title",
+            value: value, unavailableReason: PlaybackPitchText.shortReason(availability)
+        ) { MacVarispeedPanel(player: player) }
     }
 
     private var offersSmartLyricsTranslation: Bool {

@@ -78,6 +78,8 @@ public enum AlbumArtistInferencePolicy {
             let albumArtist = AlbumArtistInferencePolicy.trimmed(albumArtistName)
             let trackArtist = AlbumArtistInferencePolicy.trimmed(trackArtistName)
             trimmedAlbumTitle = AlbumArtistInferencePolicy.trimmed(albumTitle)
+            scopeDirectory = directory.map(DiscFolderPolicy.albumScopeDirectory(ofFolder:))
+            inferredDiscNumber = discNumber ?? directory.flatMap(DiscFolderPolicy.inferredDiscNumber(ofFolder:))
             effectiveArtist = albumArtist ?? trackArtist
             hasExplicitAlbumArtist = AlbumArtistInferencePolicy.isExplicit(albumArtist, beside: trackArtist)
             let tag = serverAlbumID == nil ? nil : AlbumArtistInferencePolicy.trimmed(taggedAlbumArtistName)
@@ -109,6 +111,8 @@ public enum AlbumArtistInferencePolicy {
         // Worked out once per track: a library-wide pass reads each of these
         // several times, and trimming allocates.
         let trimmedAlbumTitle: String?
+        let scopeDirectory: String?
+        let inferredDiscNumber: Int?
         let effectiveArtist: String?
         let hasExplicitAlbumArtist: Bool
         /// The tagged album artist of a track in a server album, when it names
@@ -209,12 +213,14 @@ public enum AlbumArtistInferencePolicy {
         var keys = GroupingKeys()
         // A track in a server album is only regrouped inside that album, so no
         // folder vote reaches it either.
+        var unresolvedFolderScopes: [[Track]] = []
         for scope in scopes(
             for: tracks.lazy.filter { $0.serverAlbumID == nil },
             restrictedTo: directoryAuthoritativeSourceIDs
         ) where scope.count >= 2 {
             guard let target = target(for: scope, keys: &keys) else {
                 result.merge(creditContainmentTargets(for: scope, keys: &keys)) { _, new in new }
+                unresolvedFolderScopes.append(scope)
                 continue
             }
             for track in scope where track.effectiveArtist != target {
@@ -237,12 +243,14 @@ public enum AlbumArtistInferencePolicy {
         // Folding a duet into the solo credit beside it needs no majority, so
         // it is open to these scopes too: it only ever joins credits that
         // already share an artist, never an album by somebody else.
+        var unresolvedServerGroups: [[Track]] = []
         for scope in scopes(for: unfoldered, restrictedTo: nil, byDirectory: false)
         where scope.count >= 2 {
             // Tracks the server placed in an album stay out of the title-wide
             // verdict: a same-titled album the server keeps apart is another
             // release, not a track that is missing its tag (#462).
-            let placed = serverAlbumTargets(for: scope, keys: &keys)
+            let (placed, unresolvedPlaced) = serverAlbumTargets(for: scope, keys: &keys)
+            unresolvedServerGroups.append(contentsOf: unresolvedPlaced)
             let loose = scope.contains(where: { $0.serverAlbumID != nil })
                 ? scope.filter { $0.serverAlbumID == nil } : scope
             if loose.count >= 2, let target = target(for: loose, explicitTagsOnly: true, keys: &keys) {
@@ -253,7 +261,13 @@ public enum AlbumArtistInferencePolicy {
             result.merge(placed) { _, new in new }
         }
         if configuration.mergesCollaborativeAlbums {
-            result.merge(sharedArtistTargets(for: tracks, configuration: configuration)) { _, shared in shared }
+            result.merge(sharedArtistTargets(for: tracks, current: result, configuration: configuration)) { _, shared in shared }
+        }
+        for scope in unresolvedFolderScopes {
+            applyCompilationTargets(for: scope, isFolderScope: true, into: &result, keys: &keys)
+        }
+        for group in unresolvedServerGroups {
+            applyCompilationTargets(for: group, isFolderScope: false, into: &result, keys: &keys)
         }
         if configuration.mergesSameNamedAlbums {
             for scope in Dictionary(grouping: tracks.filter { $0.trimmedAlbumTitle != nil }, by: { $0.trimmedAlbumTitle! }).values
@@ -281,11 +295,12 @@ public enum AlbumArtistInferencePolicy {
         )
     }
 
-    /// The opt-in rule uses the title and shared artist across folders and sources.
+    /// Uses the title and shared artist across folders and sources.
     /// Competing shared artists are left unresolved, so A & B cannot bridge an
     /// A collaboration album into a separate B collaboration album.
     private static func sharedArtistTargets(
         for tracks: [Track],
+        current: [String: String],
         configuration: ArtistNameConfiguration
     ) -> [String: String] {
         let parsing = configuration.normalized()
@@ -293,11 +308,16 @@ public enum AlbumArtistInferencePolicy {
         var namesByCredit: [String: [String: String]] = [:]
         var result: [String: String] = [:]
         for scope in Dictionary(grouping: tracks.filter { $0.trimmedAlbumTitle != nil }, by: { $0.trimmedAlbumTitle! }).values {
+            var explicitKeys = Set<String>()
+            for track in scope where track.hasExplicitAlbumArtist {
+                if let artist = track.effectiveArtist { explicitKeys.insert(keys.key(artist)) }
+            }
+            guard explicitKeys.count <= 1 else { continue }
             var tracksByCredit: [String: [Track]] = [:]
             var creditsByArtist: [String: Set<String>] = [:]
             var spellingByArtist: [String: String] = [:]
             for track in scope {
-                guard let credit = track.effectiveArtist else { continue }
+                guard let credit = current[track.id] ?? track.effectiveArtist else { continue }
                 let creditKey = keys.key(credit)
                 let names: [String: String]
                 if let cached = namesByCredit[credit] {
@@ -337,7 +357,7 @@ public enum AlbumArtistInferencePolicy {
                     }
                 }
                 guard !conflicts else { continue }
-                for track in members { result[track.id] = spelling }
+                for track in members where track.effectiveArtist != spelling { result[track.id] = spelling }
             }
         }
         return result
@@ -416,7 +436,7 @@ public enum AlbumArtistInferencePolicy {
             guard let albumTitle = track.trimmedAlbumTitle else { continue }
             let directory: String
             if byDirectory {
-                guard let known = track.directory else { continue }
+                guard let known = track.scopeDirectory else { continue }
                 directory = known
             } else {
                 directory = ""
@@ -468,7 +488,10 @@ public enum AlbumArtistInferencePolicy {
         if explicitKeys.count > 1 {
             return nil
         }
-        guard !explicitTagsOnly else { return nil }
+        if explicitTagsOnly {
+            guard tally.keyOrder.count == 1, missingCount == 0 else { return nil }
+            return tally.spelling(forKeyAt: 0)
+        }
 
         guard let top = tally.dominantKeyIndex() else { return nil }
         guard tally.count(forKeyAt: top) * 2 > scope.count else { return nil }
@@ -547,8 +570,8 @@ public enum AlbumArtistInferencePolicy {
     private static func serverAlbumTargets(
         for scope: [Track],
         keys: inout GroupingKeys
-    ) -> [String: String] {
-        guard scope.contains(where: { $0.explicitTaggedAlbumArtist != nil }) else { return [:] }
+    ) -> (targets: [String: String], unresolvedGroups: [[Track]]) {
+        guard scope.contains(where: { $0.serverAlbumID != nil }) else { return ([:], []) }
         var albumOrder: [String] = []
         var tracksByAlbum: [String: [Track]] = [:]
         for track in scope {
@@ -557,20 +580,116 @@ public enum AlbumArtistInferencePolicy {
             tracksByAlbum[album, default: []].append(track)
         }
         var result: [String: String] = [:]
+        var unresolved: [[Track]] = []
         for album in albumOrder {
             guard let tracks = tracksByAlbum[album], tracks.count >= 2 else { continue }
-            var tally = Tally()
+            var explicitTally = Tally()
             for track in tracks {
                 guard let tag = track.explicitTaggedAlbumArtist else { continue }
-                tally.add(tag, key: keys.key(tag))
+                explicitTally.add(tag, key: keys.key(tag))
             }
-            guard tally.keyOrder.count == 1,
-                  let target = tally.spelling(forKey: tally.keyOrder[0]) else { continue }
-            for track in tracks where track.effectiveArtist != target {
+            if explicitTally.keyOrder.count == 1,
+               let target = explicitTally.spelling(forKey: explicitTally.keyOrder[0]) {
+                for track in tracks where track.effectiveArtist != target {
+                    result[track.id] = target
+                }
+                continue
+            }
+            guard explicitTally.keyOrder.isEmpty else { continue }
+            var tally = Tally()
+            var missingCount = 0
+            for track in tracks {
+                if let value = track.effectiveArtist {
+                    tally.add(value, key: keys.key(value))
+                } else {
+                    missingCount += 1
+                }
+            }
+            if let top = tally.dominantKeyIndex(),
+               tally.count(forKeyAt: top) * 2 > tracks.count,
+               let target = tally.spelling(forKeyAt: top) {
+                for track in tracks where track.effectiveArtist != target {
+                    result[track.id] = target
+                }
+                continue
+            }
+            result.merge(creditContainmentTargets(for: tracks, keys: &keys)) { _, new in new }
+            unresolved.append(tracks)
+        }
+        return (result, unresolved)
+    }
+
+    /// Unifies an album folder (including `CD1`/`CD2` disc subfolders) or one
+    /// server-grouped album (`serverAlbumID`) whose tracks have disagreeing
+    /// fallback artists (OSTs, compilations, 50/50 split EPs) when there are no
+    /// conflicting explicit album-artist tags and no colliding `(disc, track)`
+    /// numbers across credits.
+    private static func applyCompilationTargets(
+        for scope: [Track],
+        isFolderScope: Bool,
+        into result: inout [String: String],
+        keys: inout GroupingKeys
+    ) {
+        guard let title = scope.first?.trimmedAlbumTitle,
+              !isPlaceholderAlbumTitle(title) else { return }
+        if isFolderScope {
+            guard !scope.contains(where: \.hasExplicitAlbumArtist) else { return }
+            if let dir = scope.first?.scopeDirectory, dir.isEmpty || dir == "/" {
+                guard scope.allSatisfy({ DiscTrack($0) != nil }) else { return }
+            }
+        }
+        var tally = Tally()
+        var missingCount = 0
+        for track in scope {
+            if let artist = result[track.id] ?? track.effectiveArtist {
+                tally.add(artist, key: keys.key(artist))
+            } else {
+                missingCount += 1
+            }
+        }
+        guard !tally.keyOrder.isEmpty else { return }
+        if tally.keyOrder.count == 1 {
+            guard missingCount > 0, let single = tally.spelling(forKeyAt: 0) else { return }
+            for track in scope where (result[track.id] ?? track.effectiveArtist) != single {
+                if track.effectiveArtist == single {
+                    result.removeValue(forKey: track.id)
+                } else {
+                    result[track.id] = single
+                }
+            }
+            return
+        }
+        var numberOwner: [DiscTrack: String] = [:]
+        for track in scope {
+            guard let number = DiscTrack(track) else { continue }
+            let creditKey = (result[track.id] ?? track.effectiveArtist).map { keys.key($0) } ?? ""
+            if let owner = numberOwner[number], owner != creditKey {
+                return
+            }
+            numberOwner[number] = creditKey
+        }
+        let target: String
+        if let top = tally.dominantKeyIndex(),
+           tally.count(forKeyAt: top) * 2 > scope.count,
+           let dominant = tally.spelling(forKeyAt: top) {
+            target = dominant
+        } else {
+            target = "Various Artists"
+        }
+        for track in scope {
+            if track.effectiveArtist == target {
+                result.removeValue(forKey: track.id)
+            } else {
                 result[track.id] = target
             }
         }
-        return result
+    }
+
+    private static func isPlaceholderAlbumTitle(_ title: String) -> Bool {
+        if TagCleanupPolicy.isPlaceholder(title) { return true }
+        let brackets = CharacterSet(charactersIn: "[]<>()\u{3010}\u{3011}\u{FF08}\u{FF09}")
+        let stripped = title.trimmingCharacters(in: brackets.union(.whitespacesAndNewlines))
+        return stripped.isEmpty || TagCleanupPolicy.isPlaceholder(stripped)
     }
 
     /// Track ID → the credit a co-credited track folds into, for a scope the
@@ -663,7 +782,7 @@ public enum AlbumArtistInferencePolicy {
 
         init?(_ track: Track) {
             guard let number = track.trackNumber, number > 0 else { return nil }
-            self.disc = track.discNumber ?? 1
+            self.disc = track.inferredDiscNumber ?? 1
             self.track = number
         }
     }

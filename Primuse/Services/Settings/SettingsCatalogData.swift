@@ -4,6 +4,7 @@ import PrimuseKit
 enum SettingsCatalogData {
     static let items: [SettingDefinition] = [
         SettingDefinition(id: "playback.autoplayOnLaunch", titleKey: "playback_autoplay_on_launch", iosPage: .playback, macPage: .playback, keywords: ["autoplay", "launch", "启动", "打开", "自动播放"]),
+        SettingDefinition(id: "playback.rememberPositionOnLaunch", titleKey: "playback_remember_position_on_launch", iosPage: .playback, macPage: .playback, keywords: ["position", "resume", "launch", "restart", "启动", "打开", "记住位置", "播放位置", "上次播放", "从头"]),
         SettingDefinition(id: "playback.opensNowPlayingOnPlay", titleKey: "playback_open_now_playing_on_play", iosPage: nil, macPage: .playback, keywords: ["now playing", "player", "播放页", "点歌", "打开"]),
         SettingDefinition(id: "playback.musicVideoStartsFullScreen", titleKey: "music_video_starts_full_screen", iosPage: nil, macPage: .playback, keywords: ["MV", "music video", "full screen", "全屏", "视频"]),
         SettingDefinition(id: "playback.outputMode", titleKey: "audio_output_mode", iosPage: .playback, macPage: .playback, keywords: ["bit perfect", "DAC", "高保真", "直通", "音质", "无损", "DSP", "Output Mode"]),
@@ -15,7 +16,7 @@ enum SettingsCatalogData {
         SettingDefinition(id: "playback.streamTranscodeFormat", titleKey: "stream_transcode_format", iosPage: .playback, macPage: .playback, keywords: ["Navidrome", "Subsonic", "Airsonic", "gonic", "Emby", "Jellyfin", "Plex", "MP3", "AAC", "Opus", "codec", "transcode", "转码", "格式", "编码", "省流量"]),
         SettingDefinition(id: "playback.speed", titleKey: "playback_rate", iosPage: .playback, macPage: .playback, keywords: ["speed", "倍速", "速度", "语速", "播放太快", "Playback Rate"]),
         SettingDefinition(id: "playback.pitch", titleKey: "karaoke_key", iosPage: .playback, macPage: .playback, keywords: ["pitch", "key", "transpose", "semitone", "升降调", "变调", "移调", "升调", "降调", "调高", "调低", "半音", "原调", "Key Shift"]),
-        SettingDefinition(id: "playback.varispeedMode", titleKey: "varispeed_title", iosPage: .playback, macPage: nil, keywords: ["varispeed", "变速变调", "夜核", "nightcore", "slowed", "减速", "半音", "百分比", "speed", "pitch"]),
+        SettingDefinition(id: "playback.varispeedMode", titleKey: "varispeed_title", iosPage: .playback, macPage: .playback, keywords: ["varispeed", "变速变调", "夜核", "nightcore", "slowed", "减速", "半音", "百分比", "speed", "pitch"]),
         SettingDefinition(id: "playback.musicHaptics", titleKey: "music_haptics_title", iosPage: .playback, macPage: nil, keywords: ["haptics", "music haptics", "taptic", "vibration", "音乐触感", "触感", "震动", "振动", "节奏", "低音"]),
         SettingDefinition(id: "playback.spokenWordRate", titleKey: "spoken_word_playback_rate", iosPage: .playback, macPage: .playback, keywords: ["有声书", "听书", "倍速", "audiobook", "podcast", "speed"]),
         SettingDefinition(id: "playback.smartNudges", titleKey: "smart_nudge_enabled", iosPage: .playback, macPage: .playback, keywords: ["智能推荐", "提示", "弹窗", "建议", "我喜欢", "suggestion", "nudge", "recommendation"]),

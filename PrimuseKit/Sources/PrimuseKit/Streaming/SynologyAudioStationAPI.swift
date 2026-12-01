@@ -462,13 +462,13 @@ public enum SynologyAudioStationAPI {
         return id
     }
 
-    /// 目录里的曲目 id 形如 `music_6906`,整轨虚拟音轨形如 `music_v_1111`。歌单里还可能
-    /// 出现尚未入库的条目,id 是 `music_/volume1/…` 这样的 NAS 路径 —— 它们不在曲库里,
-    /// 不能拼进播放路径。
+    /// 目录曲目 id 如 `music_6906`、虚拟音轨 `music_v_1111` / `music_p_v_42`；未入库路径如
+    /// `music_/volume1/…` 不能拼进播放路径。
     public static func isCatalogSongID(_ id: String) -> Bool {
         guard id.hasPrefix("music_") else { return false }
         var rest = Substring(id.dropFirst("music_".count))
-        if let underscore = rest.firstIndex(of: "_") {
+        for _ in 0..<2 {
+            guard let underscore = rest.firstIndex(of: "_") else { break }
             let tag = rest[..<underscore]
             guard !tag.isEmpty, tag.unicodeScalars.allSatisfy({ ("a"..."z").contains($0) }) else { return false }
             rest = rest[rest.index(after: underscore)...]
@@ -477,7 +477,7 @@ public enum SynologyAudioStationAPI {
     }
 
     public static func isVirtualTrackID(_ id: String) -> Bool {
-        id.hasPrefix("music_v_") && isCatalogSongID(id)
+        (id.hasPrefix("music_v_") || id.hasPrefix("music_p_v_") || id.hasPrefix("music_pv_")) && isCatalogSongID(id)
     }
 
     /// 歌单 id 形如 `playlist_personal_normal/开车`、`playlist_shared_normal/1`、

@@ -20,9 +20,18 @@ enum CatalogUpgradeMigrationState: Equatable, Sendable {
         return false
     }
 
-    var showsProgressUI: Bool {
-        if case .migrating(_, let total, _) = self { return total >= 20_000 }
+    var isFailed: Bool {
+        if case .failed = self { return true }
         return false
+    }
+
+    /// 曲库页面让位给升级卡片:大曲库正在导入时显示进度,升级没做成时显示说明(曲库这时读不了,不能留一页空白)。
+    var showsProgressUI: Bool {
+        switch self {
+        case .migrating(_, let total, _): return total >= 20_000
+        case .failed: return true
+        case .idle, .ready: return false
+        }
     }
 }
 
@@ -115,6 +124,10 @@ struct LibraryCatalogMirrorEnvironment: Sendable {
     var synchronousGroupingRebuildMaximumSongs = LibraryScale.maxMaterializedRows
     var log: @Sendable (String) -> Void = { _ in }
     var importBatchHook: (@Sendable (LibraryCatalogImportProgress) -> Bool)?
+    /// 一时的写入错误重试前的等待,每个元素一次重试;用完还失败才停下。
+    var writeRetryBackoff: [Duration] = [.milliseconds(200), .seconds(1), .seconds(5)]
+    /// 测试用:在把排队的直接写入落进目录之前调用,抛错就当这一批写入失败。
+    var authoritativeWriteHook: (@Sendable () throws -> Void)?
 }
 
 /// 线程安全的布尔开关。
@@ -126,216 +139,6 @@ final class InteractionFlag: @unchecked Sendable {
 
     func set(_ newValue: Bool = true) {
         lock.withLock { value = newValue }
-    }
-}
-
-// MARK: - Legacy source detection & startup classification
-
-enum CatalogUpgradeLegacySource: Sendable {
-    case none
-    case incrementalStore(url: URL, songCount: Int, contentRevision: Int64, completedMigrationVersion: Int)
-    case inlineJSONSnapshot(url: URL, totalSongs: Int, isFallbackFile: Bool)
-
-    var isInlineSnapshot: Bool {
-        if case .inlineJSONSnapshot(_, _, let isFallback) = self { return !isFallback }
-        return false
-    }
-
-    static func hasAnyRecoveryFile(in directory: URL) -> Bool {
-        let fm = FileManager.default
-        for name in ["library-songs.sqlite", "library-cache.json", "library-cache.backup.json", "library-songs-fallback.json"] {
-            var isDir: ObjCBool = false
-            if fm.fileExists(atPath: directory.appendingPathComponent(name).path, isDirectory: &isDir), !isDir.boolValue {
-                return true
-            }
-        }
-        return false
-    }
-
-    static func detect(in directory: URL) -> CatalogUpgradeLegacySource {
-        let fm = FileManager.default
-        let storeURL = directory.appendingPathComponent("library-songs.sqlite")
-        var isDir: ObjCBool = false
-        if fm.fileExists(atPath: storeURL.path, isDirectory: &isDir), !isDir.boolValue,
-           let scanner = try? IncrementalSongStoreScanner(path: storeURL.path),
-           let count = try? scanner.songCount(), count > 0 {
-            let startup = try? IncrementalSongPageReader.startupState(at: storeURL.path)
-            let revision = startup?.contentRevision ?? (try? scanner.contentRevision()) ?? 0
-            let migration = startup?.completedMigrationVersion ?? 0
-            return .incrementalStore(
-                url: storeURL, songCount: count, contentRevision: revision, completedMigrationVersion: migration
-            )
-        }
-
-        let snapshotURL = directory.appendingPathComponent("library-cache.json")
-        let backupURL = directory.appendingPathComponent("library-cache.backup.json")
-        let fallbackURL = directory.appendingPathComponent("library-songs-fallback.json")
-
-        for candidate in [snapshotURL, backupURL] {
-            guard fm.fileExists(atPath: candidate.path, isDirectory: &isDir), !isDir.boolValue,
-                  let data = try? Data(contentsOf: candidate, options: .mappedIfSafe) else { continue }
-            if !MusicLibrary.snapshotKeepsSongsSeparately(data),
-               let count = inlineSongCount(in: data), count > 2_000 {
-                return .inlineJSONSnapshot(url: candidate, totalSongs: count, isFallbackFile: false)
-            }
-            break
-        }
-
-        if fm.fileExists(atPath: fallbackURL.path, isDirectory: &isDir), !isDir.boolValue,
-           let data = try? Data(contentsOf: fallbackURL, options: .mappedIfSafe),
-           let count = inlineSongCount(in: data), count > 0 {
-            return .inlineJSONSnapshot(url: fallbackURL, totalSongs: count, isFallbackFile: true)
-        }
-        return .none
-    }
-
-    private static func inlineSongCount(in data: Data) -> Int? {
-        guard let reader = try? TopLevelJSONArrayReader(data: data, key: "songs") else { return nil }
-        var pages = reader.pages(maximumCount: 4_096)
-        while (try? pages.next()) != nil {}
-        return pages.elementCount
-    }
-}
-
-enum CatalogAuthoritativeBootstrapPlan {
-    case authoritativeReady(catalog: LibraryCatalog, checkRetiredCleanup: Bool)
-    case needsCatchUpAndPromote(catalog: LibraryCatalog, legacy: CatalogUpgradeLegacySource, imported: Int, total: Int)
-    case needsFullImport(catalog: LibraryCatalog, legacy: CatalogUpgradeLegacySource, imported: Int, total: Int)
-    case failed(String)
-
-    static func openAndClassify(directory: URL, log: @Sendable (String) -> Void) -> CatalogAuthoritativeBootstrapPlan {
-        let fm = FileManager.default
-        try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
-        let catalogURL = directory.appendingPathComponent("library-catalog.sqlite")
-        let sessionID = CatalogUpgradeLaunchSession.currentID
-
-        let catalog: LibraryCatalog
-        do {
-            catalog = try LibraryCatalog(path: catalogURL.path)
-        } catch {
-            guard isSQLiteCorruptionError(error), CatalogUpgradeLegacySource.hasAnyRecoveryFile(in: directory) else {
-                log("⛔ catalog open failed: \(error.localizedDescription)")
-                return .failed(error.localizedDescription)
-            }
-            log("⚠️ catalog corrupt on open (\(error.localizedDescription)); removing and rebuilding from legacy store")
-            removeCatalogFiles(at: catalogURL)
-            do {
-                catalog = try LibraryCatalog(path: catalogURL.path)
-            } catch {
-                log("⛔ catalog recovery open failed: \(error.localizedDescription)")
-                return .failed(error.localizedDescription)
-            }
-        }
-
-        do {
-            // Case A: 目录已经是经过校验的唯一歌曲真相。
-            if try catalog.isAuthoritative() {
-                return .authoritativeReady(catalog: catalog, checkRetiredCleanup: true)
-            }
-
-            let legacy = CatalogUpgradeLegacySource.detect(in: directory)
-            let completedImport = try catalog.hasCompletedImport
-            let existingCatalogSongs = try catalog.songCount(.everything)
-
-            // Case B: 全新空库(无旧库歌曲、无内嵌快照歌曲、目录也是空的)。
-            if case .none = legacy, !completedImport, existingCatalogSongs == 0 {
-                try catalog.markAuthoritative(migratedInSession: nil, minimumSongsContentRevision: 0)
-                return .authoritativeReady(catalog: catalog, checkRetiredCleanup: false)
-            }
-
-            // Case C: Phase A 设备升级(已完成过导入,核对是否追平旧库)。
-            if completedImport {
-                switch legacy {
-                case .incrementalStore(_, let storeCount, let storeRevision, _):
-                    let mirrored = try catalog.mirrorMetadata(LibraryCatalogMirror.MetaKey.storeRevision).flatMap(Int64.init)
-                    let needsRebuild = try catalog.groupingNeedsRebuild
-                    if mirrored == storeRevision, existingCatalogSongs == storeCount, !needsRebuild {
-                        try catalog.markAuthoritative(
-                            migratedInSession: sessionID,
-                            minimumSongsContentRevision: max(storeRevision, storeCount > 0 ? 1 : 0)
-                        )
-                        return .authoritativeReady(catalog: catalog, checkRetiredCleanup: false)
-                    }
-                    return .needsCatchUpAndPromote(
-                        catalog: catalog, legacy: legacy, imported: existingCatalogSongs,
-                        total: max(storeCount, existingCatalogSongs)
-                    )
-                case .none:
-                    if !(try catalog.groupingNeedsRebuild) {
-                        let mirrored = try catalog.mirrorMetadata(LibraryCatalogMirror.MetaKey.storeRevision)
-                            .flatMap(Int64.init) ?? 0
-                        try catalog.markAuthoritative(
-                            migratedInSession: sessionID,
-                            minimumSongsContentRevision: max(mirrored, existingCatalogSongs > 0 ? 1 : 0)
-                        )
-                        return .authoritativeReady(catalog: catalog, checkRetiredCleanup: false)
-                    }
-                    return .needsCatchUpAndPromote(
-                        catalog: catalog, legacy: .none, imported: existingCatalogSongs, total: existingCatalogSongs
-                    )
-                case .inlineJSONSnapshot(_, let totalSongs, _):
-                    return .needsFullImport(catalog: catalog, legacy: legacy, imported: 0, total: totalSongs)
-                }
-            }
-
-            // Case D: 首次升级导入(或上次中断后续导)。
-            switch legacy {
-            case .incrementalStore(_, let storeCount, _, _):
-                return .needsFullImport(
-                    catalog: catalog, legacy: legacy, imported: min(existingCatalogSongs, storeCount), total: storeCount
-                )
-            case .inlineJSONSnapshot(_, let totalSongs, _):
-                return .needsFullImport(catalog: catalog, legacy: legacy, imported: 0, total: totalSongs)
-            case .none:
-                try catalog.markAuthoritative(
-                    migratedInSession: existingCatalogSongs > 0 ? sessionID : nil,
-                    minimumSongsContentRevision: existingCatalogSongs > 0 ? 1 : 0
-                )
-                return .authoritativeReady(catalog: catalog, checkRetiredCleanup: false)
-            }
-        } catch {
-            log("⛔ catalog bootstrap classification failed: \(error.localizedDescription)")
-            return .failed(error.localizedDescription)
-        }
-    }
-
-    static func cleanupRetiredLegacyFilesIfNeeded(
-        directory: URL,
-        catalog: LibraryCatalog,
-        sessionID: String,
-        log: @Sendable (String) -> Void
-    ) {
-        guard (try? catalog.shouldCleanRetiredLegacyFiles(currentSessionID: sessionID)) == true else { return }
-        let fm = FileManager.default
-        let retiredNames = [
-            "library-songs.sqlite", "library-songs.sqlite-wal", "library-songs.sqlite-shm",
-            "library-startup-cache.plist", "library-derived-index.plist", "library-songs-fallback.json",
-        ]
-        var removedCount = 0
-        for name in retiredNames {
-            let fileURL = directory.appendingPathComponent(name)
-            if fm.fileExists(atPath: fileURL.path), (try? fm.removeItem(at: fileURL)) != nil { removedCount += 1 }
-        }
-        do {
-            try catalog.markRetiredLegacyFilesCleaned()
-            log("🧹 retired legacy song files cleaned count=\(removedCount) session=\(sessionID)")
-        } catch {
-            log("⚠️ failed to mark retired legacy files cleaned: \(error.localizedDescription)")
-        }
-    }
-
-    private static func isSQLiteCorruptionError(_ error: Error) -> Bool {
-        let nsError = error as NSError
-        if nsError.domain == "GRDB.DatabaseError", nsError.code == 11 || nsError.code == 26 { return true }
-        let msg = error.localizedDescription.lowercased()
-        return msg.contains("malformed") || msg.contains("not a database") || msg.contains("corrupt")
-    }
-
-    private static func removeCatalogFiles(at catalogURL: URL) {
-        let fm = FileManager.default
-        for suffix in ["", "-wal", "-shm"] {
-            try? fm.removeItem(atPath: catalogURL.path + suffix)
-        }
     }
 }
 
@@ -380,6 +183,26 @@ extension LibraryCatalogMirror {
         pendingWrites.resumeFollowing()
         announceReadability()
         scheduleAuthoritativeDrain(pendingWrites: pendingWrites)
+    }
+
+    /// 把「从空重建」的记号从目录里去掉(歌已经重新扫描补齐)。
+    func clearRebuiltAfterCorruptionMarker() {
+        workQueue.async { [self] in
+            guard let catalog = lock.withLock({ state.catalog }) else { return }
+            try? catalog.clearRebuiltAfterCorruption()
+        }
+    }
+
+    /// 记下一个源完整扫描并提交过了;要求的源都补齐时去掉记号,回主线程告诉调用方。
+    func noteSourceRefilled(
+        _ sourceID: String, required: Set<String>, onCleared: @escaping @MainActor @Sendable () -> Void
+    ) {
+        workQueue.async { [self] in
+            guard let catalog = lock.withLock({ state.catalog }),
+                  (try? catalog.noteSourceRefilled(sourceID, required: required)) == true else { return }
+            environment.log("📚 every scanned source was rescanned after the catalog started empty; the mark is cleared")
+            Task { @MainActor in onCleared() }
+        }
     }
 
     func prepareForUpgradeMigration(catalog: LibraryCatalog, ownerReady: Bool, pendingWrites: LibraryPendingSongWrites) {
@@ -571,16 +394,25 @@ extension LibraryCatalogMirror {
             lock.withLock { state.songCount = songCount }
             let allowHeavyRebuild = !syncFlushInvocation || songCount <= environment.synchronousGroupingRebuildMaximumSongs
 
+            // 取出来的直接写入:一时的写入错误要原样放回队首重试,不能随这一圈丢掉。
+            var takenOperations: [DirectOperation] = []
             do {
                 if let configStep = nextAuthoritativeConfigurationStep(allowHeavyRebuild: allowHeavyRebuild) {
-                    try applyConfiguration(
-                        configStep.inputs,
-                        folderParents: configStep.parents,
-                        fileNameIndexes: configStep.fileNames,
-                        allowHeavyRebuild: allowHeavyRebuild,
-                        startedDuringSyncFlush: syncFlushInvocation,
-                        catalog: catalog
-                    )
+                    do {
+                        try applyConfiguration(
+                            configStep.inputs,
+                            folderParents: configStep.parents,
+                            fileNameIndexes: configStep.fileNames,
+                            allowHeavyRebuild: allowHeavyRebuild,
+                            startedDuringSyncFlush: syncFlushInvocation,
+                            catalog: catalog
+                        )
+                    } catch LibraryCatalogError.cancelled {
+                        // 整库重建让给了排着队的写入(`shouldCancelGroupingRebuild`)。这一圈接着往下把写入落进目录,
+                        // 下一圈再重建。直接跳到下一圈的话写入一直排着、重建一直让路:同步冲洗在调用方(主线程)上
+                        // 原地打转,后台这条路则占着工作队列空转,目录再也写不进去。
+                        guard lock.withLock({ !state.directOperations.isEmpty }) else { throw LibraryCatalogError.cancelled }
+                    }
                 }
 
                 let ops = lock.withLock { () -> [DirectOperation] in
@@ -589,12 +421,16 @@ extension LibraryCatalogMirror {
                     if !taken.isEmpty { state.applyingDirectOperations = true }
                     return taken
                 }
+                takenOperations = ops
                 if !ops.isEmpty {
                     defer { lock.withLock { state.applyingDirectOperations = false } }
+                    try environment.authoritativeWriteHook?()
                     try applyDirectOperations(ops, catalog: catalog, pendingWrites: pendingWrites)
+                    takenOperations = []
                     let updatedCount = (try? catalog.songCount(.everything)) ?? songCount
                     lock.withLock { state.songCount = updatedCount }
                 }
+                lock.withLock { state.transientWriteFailures = 0 }
 
                 var needsDeferredMaintenanceRetry = false
                 if !skipIdleMaintenance, !isFlushingSync.isSet,
@@ -625,6 +461,12 @@ extension LibraryCatalogMirror {
             } catch LibraryCatalogError.cancelled {
                 // 让路、被新配置取代或同步冲洗让出队列时留在下次循环。
             } catch {
+                // 一时的错误(忙等超时、磁盘一时写满、读写一时出错):目录文件没坏,排队的写入放回队首,退避后重试;
+                // 同步冲洗(调用方可能是主线程)不在这里睡,留着队列直接返回。试到次数用完才和持久的错误一样停下。
+                if LibraryCatalogWriteFailure.isTransient(error),
+                   deferTransientWriteFailure(error, restoring: takenOperations, pendingWrites: pendingWrites) {
+                    return
+                }
                 environment.log("⛔ catalog authoritative write failed: \(error.localizedDescription)")
                 lock.withLock { state.statistics.failures += 1 }
                 poison()
@@ -686,6 +528,50 @@ extension LibraryCatalogMirror {
         }
     }
 
+    /// 一时的写入错误:把取出的写入按原顺序放回队首并安排一次退避后的重试。返回 false 表示试到次数用完,调用方照持久错误处理。
+    /// 重试期间 `directDrainScheduled` 一直占着,别的路不会再起一圈空转;读继续可用,覆盖层也继续回答排队中的行。
+    func deferTransientWriteFailure(
+        _ error: Error, restoring taken: [DirectOperation], pendingWrites: LibraryPendingSongWrites?
+    ) -> Bool {
+        let backoff = environment.writeRetryBackoff
+        enum Outcome { case exhausted(Int), retry(Duration?), stopped }
+        let outcome = lock.withLock { () -> Outcome in
+            guard !state.stopped, !state.poisoned else { return .stopped }
+            // 已有一次重试在等的时候,同步冲洗又失败一次不另算:它只是提前试了一回,等着的那次还会再试。
+            if state.writeRetryPending {
+                state.directOperations = taken + state.directOperations
+                state.idle = false
+                return .retry(nil)
+            }
+            state.transientWriteFailures += 1
+            let attempt = state.transientWriteFailures
+            guard attempt <= backoff.count else { return .exhausted(attempt) }
+            state.directOperations = taken + state.directOperations
+            state.idle = false
+            state.writeRetryPending = true
+            state.directDrainScheduled = true
+            return .retry(backoff[attempt - 1])
+        }
+        switch outcome {
+        case .stopped:
+            return false
+        case .exhausted(let attempts):
+            environment.log("⛔ catalog write still failing after \(attempts - 1) retries: \(error.localizedDescription)")
+            return false
+        case .retry(let delay):
+            environment.log("📚 catalog write failed transiently, will retry: \(error.localizedDescription)")
+            guard let delay else { return true }
+            let seconds = Double(delay.components.seconds) + Double(delay.components.attoseconds) / 1e18
+            workQueue.asyncAfter(deadline: .now() + seconds) { [self] in
+                lock.withLock { state.writeRetryPending = false }
+                drainAuthoritativeWorkOnWorkQueue(
+                    pendingWrites: pendingWrites, skipIdleMaintenance: false, fromScheduledAsyncDrain: true
+                )
+            }
+            return true
+        }
+    }
+
     // MARK: - Upgrade migration worker (Case C2 & Case D)
 
     func startUpgradeMigration(
@@ -722,6 +608,8 @@ extension LibraryCatalogMirror {
 
                 var minimumContentRevision: Int64 = 0
                 var finalTotal = (try? catalog.songCount(.everything)) ?? 0
+                // 导完与旧库对不上的地方:照样把目录标成真相(App 要能用),但记下来,旧文件不再自动清。
+                var discrepancy: String?
 
                 if isCatchUpOnly {
                     if case .incrementalStore(let storeURL, let storeCount, let storeRev, _) = legacy {
@@ -755,6 +643,7 @@ extension LibraryCatalogMirror {
                             }
                         }
                         finalTotal = (try? catalog.songCount(.everything)) ?? storeCount
+                        discrepancy = Self.storeImportDiscrepancy(storeURL: storeURL, catalog: catalog)
                     }
                 } else {
                     switch legacy {
@@ -763,6 +652,7 @@ extension LibraryCatalogMirror {
                             storeURL: storeURL, completedMigration: completedMigration, artistNames: artistNames,
                             catalog: catalog, tracker: tracker
                         )
+                        discrepancy = Self.storeImportDiscrepancy(storeURL: storeURL, catalog: catalog)
                         if let excludingSong {
                             try self.deleteExcludedAfterStoreImport(catalog: catalog, excludingSong: excludingSong)
                             finalTotal = (try? catalog.songCount(.everything)) ?? finalTotal
@@ -774,7 +664,7 @@ extension LibraryCatalogMirror {
                             catalog: catalog, tracker: tracker
                         )
                         minimumContentRevision = finalTotal > 0 ? 1 : 0
-                    case .none:
+                    case .none, .unreadable:
                         minimumContentRevision = finalTotal > 0 ? 1 : 0
                     }
                 }
@@ -791,9 +681,13 @@ extension LibraryCatalogMirror {
 
                 guard !self.isStopped else { return }
                 self.noteReleaseCategoryState(catalog)
+                if let discrepancy {
+                    self.environment.log("⚠️ catalog upgrade does not match the legacy store (\(discrepancy)); legacy files are kept")
+                }
                 try catalog.markAuthoritative(
                     migratedInSession: sessionID,
-                    minimumSongsContentRevision: minimumContentRevision
+                    minimumSongsContentRevision: minimumContentRevision,
+                    upgradeDiscrepancy: discrepancy
                 )
                 let rev = (try? catalog.songsContentRevision()) ?? minimumContentRevision
                 try? catalog.setMirrorMetadata([MetaKey.storeRevision: String(rev)])
@@ -828,6 +722,19 @@ extension LibraryCatalogMirror {
                 Task { @MainActor in tracker.update(.failed(message)) }
             }
         }
+    }
+
+    /// 从旧库导完(或追平)之后,拿目录里的行数与旧库此刻的行数对一遍。nil:对得上;对不上或者数不出来时给出说明。
+    /// 在按本机排除规则删行之前调。
+    static func storeImportDiscrepancy(storeURL: URL, catalog: LibraryCatalog) -> String? {
+        guard let scanner = try? IncrementalSongStoreScanner(path: storeURL.path),
+              let storeCount = try? scanner.songCount() else {
+            return "legacy store could not be counted after the import"
+        }
+        guard let catalogCount = try? catalog.songCount(.everything) else {
+            return "catalog could not be counted after the import"
+        }
+        return catalogCount >= storeCount ? nil : "store=\(storeCount) catalog=\(catalogCount)"
     }
 
     private func runUpgradeFullStoreImport(

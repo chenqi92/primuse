@@ -86,8 +86,8 @@ private final class ArtistAlbumShelvesCache {
 struct ArtistDetailView: View {
     @AppStorage(LibraryRowNumberPreferences.storageKey)
     private var showsRowNumbers = LibraryRowNumberPreferences.defaultValue
-    @Environment(AudioPlayerService.self) private var player
-    @Environment(MusicLibrary.self) private var library
+    @Environment(AudioPlayerService.self) var player
+    @Environment(MusicLibrary.self) var library
     @Environment(SourceManager.self) private var sourceManager
     @Environment(SourcesStore.self) private var sourcesStore
     @Environment(MetadataBackfillService.self) private var backfill
@@ -158,10 +158,10 @@ struct ArtistDetailView: View {
         ArtistSongsCache.key(artistID: artist.id, library: library)
     }
 
-    private var songs: [Song] {
+    var songs: [Song] {
         songsCache.songs(for: songsKey) { library.artistSongs(artist.id) }
     }
-    private var playableSongs: [Song] { songs.filteredPlayable() }
+    var playableSongs: [Song] { songs.filteredPlayable() }
 
     #if os(iOS)
     private var tint: LibraryDetailTintStyle {
@@ -427,7 +427,7 @@ struct ArtistDetailView: View {
                 fullKey: "insert_next",
                 systemImage: "text.line.first.and.arrowtriangle.forward"
             ) {
-                _ = player.insertNextInQueue(songs.filteredPlayable())
+                insertSongsNext()
             }
             .disabled(!hasSongs)
 
@@ -436,7 +436,7 @@ struct ArtistDetailView: View {
                 fullKey: "add_to_queue",
                 systemImage: "text.line.last.and.arrowtriangle.forward"
             ) {
-                player.appendToQueue(songs.filteredPlayable())
+                appendSongsToQueue()
             }
             .disabled(!hasSongs)
         }
@@ -1247,21 +1247,7 @@ struct ArtistDetailView: View {
 
     private func playAll() { playAll(shuffled: false) }
 
-    private func playAll(shuffled: Bool) {
-        let queue = shuffled ? player.shufflePlayOrder(playableSongs) : playableSongs
-        guard !queue.isEmpty else { return }
-        if shuffled { player.shuffleEnabled = true }
-        Task { await player.play(queue: queue, startingAt: 0, recentItem: .init(kind: .artist, entityID: artist.id)) }
-    }
-
     private func shuffleAll() { playAll(shuffled: true) }
-
-    private func playSong(_ song: Song) {
-        let queue = playableSongs
-        guard let index = queue.firstIndex(where: { $0.id == song.id }) else { return }
-        SiriMediaInteractionDonor.donate(song: song)
-        Task { await player.play(queue: queue, startingAt: index, recentItem: .init(kind: .artist, entityID: artist.id)) }
-    }
 }
 
 #if os(iOS)

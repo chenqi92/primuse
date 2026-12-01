@@ -749,15 +749,27 @@ final class MacPlayerFeedbackLayoutTests: XCTestCase {
         let batchRemoval = SongBatchRemovalService(
             library: library, sourceManager: manager, sourcesStore: sources, player: player
         )
+        let barPlacement = MacPlaybackBarPlacement.shared
+        defer { barPlacement.set(.docked) }
         for (name, height, scheme, appearance) in [("regular-dark", 720.0, ColorScheme.dark, PMAppearanceMode.classic),
             ("short-dark", 480.0, .dark, .classic), ("regular-light", 720.0, .light, .classic),
-            ("glass-dark", 720.0, .dark, .glass)] {
+            ("glass-docked", 720.0, .dark, .glass), ("glass-floating", 720.0, .dark, .glass)] {
+            barPlacement.set(name == "glass-floating" ? .floating : .docked)
             let content = HStack(spacing: 0) {
                 MacSidebarBackdrop().frame(width: 220)
                 MacNowPlayingView(showsSidebar: true, onClose: {}, isScrapingCurrentSong: false,
                                   canTranscribeAudio: false, onScrapeCurrentSong: {}, onTranscribeAudio: {}, onToggleQueue: {})
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                MacBottomBarSlot(
+                    nowPlayingPresented: .constant(true), queuePresented: .constant(false),
+                    showsRecommendationsPanel: .constant(false), showsFullscreenEffectPicker: .constant(false),
+                    onMiniPlayer: {}, onFullScreen: {}
+                )
+            }
+            .background(PMColor.bg.ignoresSafeArea())
             .environment(player).environment(library).environment(manager).environment(sources)
+            .environment(player.audioEngine)
             .environment(scraper).environment(scraperSettings)
             .environment(intelligence).environment(batchRemoval)
             .environment(ThemeService()).environment(\.colorScheme, scheme).environment(\.pmAppearance, appearance)

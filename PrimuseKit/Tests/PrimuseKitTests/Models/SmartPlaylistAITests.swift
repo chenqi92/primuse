@@ -110,3 +110,80 @@ struct SmartPlaylistAITests {
         )
     }
 }
+
+@Suite("Smart playlist rule compatibility")
+struct SmartPlaylistRuleCompatibilityTests {
+    private func song(_ id: String, genre: String?, comment: String?) -> Song {
+        var song = Song(id: id, title: id, fileFormat: .flac, filePath: "/\(id).flac", sourceID: "s", genre: genre)
+        song.comment = comment
+        return song
+    }
+
+    private func matchedIDs(_ rules: [SmartPlaylistRule], in songs: [Song]) -> [String] {
+        let smart = SmartPlaylist(name: "T", ruleGroups: [SmartPlaylistRuleGroup(rules: rules)])
+        let filter = SmartPlaylistCompiledFilter.compile(smart)
+        return songs.filter { filter.matches(song: $0) }.map(\.id)
+    }
+
+    @Test("An equals rule with an empty value matches the songs that have no such value")
+    func emptyValueEqualsMatchesSongsWithoutValue() {
+        let songs = [song("tagged", genre: "Jazz", comment: "live"), song("bare", genre: nil, comment: nil)]
+        #expect(matchedIDs([.init(field: .genre, op: .equals, value: "")], in: songs) == ["bare"])
+        #expect(matchedIDs([.init(field: .genre, op: .notEquals, value: "")], in: songs) == ["tagged"])
+        #expect(matchedIDs([.init(field: .comment, op: .equals, value: "")], in: songs) == ["bare"])
+        // As it was before the rule language grew: an empty value is a value, not a blank row.
+        #expect(matchedIDs([.init(field: .year, op: .equals, value: "")], in: songs).isEmpty)
+    }
+
+    @Test("A playlist made only of blank rules is evaluated as before, not turned into all songs; blank rows next to real rules are ignored")
+    func blankRulesNeverWidenAPlaylist() {
+        let songs = [song("tagged", genre: "Jazz", comment: nil), song("bare", genre: nil, comment: nil)]
+        // Before: `contains ""` was evaluated literally (it matched nothing), never dropped to "everything".
+        #expect(matchedIDs([.init(field: .title, op: .contains, value: "")], in: songs).isEmpty)
+        // A half-filled draft row beside a real rule is still ignored.
+        #expect(matchedIDs([.init(field: .title, op: .contains, value: ""), .init(field: .genre, op: .equals, value: "")], in: songs) == ["bare"])
+    }
+
+    @Test("Blank editor rows are still cleaned before saving, unrecognized rules are not")
+    func sanitizingKeepsUnrecognizedRules() throws {
+        let json = #"{"id":"r1","field":"futureField","op":"equals","value":""}"#
+        let unknown = try JSONDecoder().decode(SmartPlaylistRule.self, from: Data(json.utf8))
+        let blank = SmartPlaylistRule(field: .title, op: .contains, value: "")
+        let group = SmartPlaylistRuleGroup(rules: [blank, unknown])
+        #expect(group.sanitizedForSave()?.rules.map(\.id) == ["r1"])
+
+        // 编辑器里没填值的行照旧清掉,不看运算符:「流派 是 (空)」的草稿行不会被存成「没有流派的歌」。
+        let blankEquals = SmartPlaylistRule(field: .genre, op: .equals, value: "  ")
+        #expect(blankEquals.isEffectivelyEmpty)
+        #expect(!blankEquals.isIgnorableBlank)
+        #expect(SmartPlaylistRuleGroup(rules: [blankEquals]).sanitizedForSave() == nil)
+    }
+
+    @Test("A playlist with unknown fields and operators decodes, is not evaluated for them, and re-encodes unchanged")
+    func unknownFieldAndOperatorRoundTrip() throws {
+        let json = """
+        {"id":"p","name":"N","rules":[{"id":"a","field":"futureField","op":"equals","value":"x"},\
+        {"id":"b","field":"genre","op":"futureOp","value":"y"},{"id":"c","field":"title","op":"contains","value":"t"}],\
+        "combinator":"and","sortField":"dateAdded","sortDirection":"descending",\
+        "createdAt":0,"updatedAt":0,"isDeleted":false}
+        """
+        let smart = try JSONDecoder().decode(SmartPlaylist.self, from: Data(json.utf8))
+        #expect(smart.rules.map(\.isUnrecognized) == [true, true, false])
+
+        let encoded = try JSONEncoder().encode(smart)
+        let object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        let rules = try #require(object["rules"] as? [[String: Any]])
+        #expect(rules.map { $0["field"] as? String } == ["futureField", "genre", "title"])
+        #expect(rules.map { $0["op"] as? String } == ["equals", "futureOp", "contains"])
+        #expect(try JSONDecoder().decode(SmartPlaylist.self, from: encoded) == smart)
+
+        // Not evaluated: only the recognized rule filters.
+        let songs = [song("t1", genre: nil, comment: nil), song("x", genre: nil, comment: nil)]
+        #expect(matchedIDs(smart.rules, in: songs) == ["t1"])
+
+        // Editing the rule makes it a normal rule again.
+        var edited = smart.rules[0]
+        edited.field = .genre
+        #expect(!edited.isUnrecognized)
+    }
+}

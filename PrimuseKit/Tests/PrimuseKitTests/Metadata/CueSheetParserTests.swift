@@ -461,3 +461,92 @@ import Testing
         ) == nil
     )
 }
+
+@Test func multiFileEACNoncompliantUnquotedAndMalformedFilesNeverCollapseOntoFirstTrack() throws {
+    // 1. EAC 默认导出的 Noncompliant 多文件分轨 CUE：TRACK 02..03 与 TITLE/PERFORMER/INDEX 00
+    // 写在前一个 FILE 末尾，真正的 INDEX 01 00:00:00 写在下一个 FILE 之后。
+    let eacNoncompliant = try #require(CueSheetParser.parse(text: #"""
+    PERFORMER "Concert Ensemble"
+    TITLE "Three Movements"
+    REM REPLAYGAIN_ALBUM_GAIN -6.50 dB
+    FILE "01 - Opening.flac" WAVE
+      TRACK 01 AUDIO
+        TITLE "Opening"
+        PERFORMER "Soloist A"
+        REM REPLAYGAIN_TRACK_GAIN -5.10 dB
+        INDEX 01 00:00:00
+      TRACK 02 AUDIO
+        TITLE "Intermezzo"
+        PERFORMER "Soloist B"
+        REM REPLAYGAIN_TRACK_GAIN -7.20 dB
+        INDEX 00 03:40:00
+    FILE "02 - Intermezzo.flac" WAVE
+        INDEX 01 00:00:00
+      TRACK 03 AUDIO
+        TITLE "Finale"
+        PERFORMER "Soloist C"
+        INDEX 00 04:15:10
+    FILE "03 - Finale.flac" WAVE
+        INDEX 01 00:00:00
+    """#))
+    #expect(eacNoncompliant.files.map(\.name) == [
+        "01 - Opening.flac",
+        "02 - Intermezzo.flac",
+        "03 - Finale.flac",
+    ])
+    #expect(eacNoncompliant.files[0].tracks.map(\.title) == ["Opening"])
+    #expect(eacNoncompliant.files[1].tracks.map(\.title) == ["Intermezzo"])
+    #expect(eacNoncompliant.files[2].tracks.map(\.title) == ["Finale"])
+    #expect(eacNoncompliant.files[1].tracks[0].number == 2)
+    #expect(eacNoncompliant.files[1].tracks[0].performer == "Soloist B")
+    #expect(eacNoncompliant.files[1].tracks[0].replayGainTrackGain == -7.2)
+    #expect(eacNoncompliant.files[1].tracks[0].startTime == 0)
+    #expect(eacNoncompliant.files[2].tracks[0].number == 3)
+    #expect(eacNoncompliant.files[2].tracks[0].startTime == 0)
+
+    // 2. 未加引号且省略末尾类型词的多文件分轨 CUE，各自绑定对应音频而非落回首个文件。
+    let bareUnquoted = try #require(CueSheetParser.parse(text: #"""
+    FILE 01.flac
+      TRACK 01 AUDIO
+        TITLE "First"
+        INDEX 01 00:00:00
+    FILE 02.flac
+      TRACK 02 AUDIO
+        TITLE "Second"
+        INDEX 01 00:00:00
+    """#))
+    #expect(bareUnquoted.files.map(\.name) == ["01.flac", "02.flac"])
+    #expect(bareUnquoted.files[0].tracks.map(\.title) == ["First"])
+    #expect(bareUnquoted.files[1].tracks.map(\.title) == ["Second"])
+
+    // 3. 损坏的后续 FILE 行必须隔离上下文，绝不把后面的 TRACK 串挂到 files[0] 导致全部播第 1 首。
+    let brokenSecondFile = try #require(CueSheetParser.parse(text: #"""
+    FILE "01.flac" WAVE
+      TRACK 01 AUDIO
+        TITLE "First"
+        INDEX 01 00:00:00
+    FILE "" WAVE
+      TRACK 02 AUDIO
+        TITLE "Orphaned Second"
+        INDEX 01 00:00:00
+    """#))
+    #expect(brokenSecondFile.files.count == 1)
+    #expect(brokenSecondFile.files[0].tracks.map(\.title) == ["First"])
+
+    // 4. 同目录存在同名 MV 视频容器（mp4/mkv/mov/webm）时，绝不阻塞或抢占 CUE 音频整轨匹配。
+    let singleImageCue = try #require(CueSheetParser.parse(text: #"""
+    FILE "Disc.wav" WAVE
+      TRACK 01 AUDIO
+        TITLE "One"
+        INDEX 01 00:00:00
+      TRACK 02 AUDIO
+        TITLE "Two"
+        INDEX 01 00:02:00
+    """#))
+    let resolvedWithVideoSidecars = singleImageCue.resolveAudioFileName(
+        for: singleImageCue.files[0],
+        sheetFileName: "Disc.cue",
+        siblingFileNames: ["Disc.flac", "Disc.mp4", "Disc.mkv", "Disc.mov", "Disc.webm", "Disc.cue"]
+    )
+    #expect(resolvedWithVideoSidecars == CueAudioFileMatch(fileName: "Disc.flac", usedFallback: true))
+}

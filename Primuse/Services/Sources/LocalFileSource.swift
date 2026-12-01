@@ -476,6 +476,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     /// What a writeback state check needs from the actor; the sibling listing
     /// itself then runs without it.
     private struct WritebackProbe: Sendable {
+        let sourceID: String
         let path: String
         let fileURL: URL
         let isIndividuallyReferenced: Bool
@@ -485,64 +486,38 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     private func writebackProbe(for path: String) throws -> WritebackProbe {
         let fileURL = try resolvedURL(for: path, allowRoot: false, checkReachability: true, forceRetryUnavailable: true)
         return WritebackProbe(
-            path: path,
-            fileURL: fileURL,
-            isIndividuallyReferenced: isIndividuallyReferencedFile(fileURL),
-            paths: pathResolver()
+            sourceID: sourceID, path: path, fileURL: fileURL,
+            isIndividuallyReferenced: isIndividuallyReferencedFile(fileURL), paths: pathResolver()
         )
     }
 
     @concurrent
-    private nonisolated static func detachedWritebackState(
-        _ probe: WritebackProbe
-    ) async throws -> EmbeddedMetadataRemoteFileState {
+    private nonisolated static func detachedWritebackState(_ probe: WritebackProbe) async throws -> EmbeddedMetadataRemoteFileState {
         try writebackState(probe)
     }
 
-    private nonisolated static func writebackState(
-        _ probe: WritebackProbe
-    ) throws -> EmbeddedMetadataRemoteFileState {
+    private nonisolated static func writebackState(_ probe: WritebackProbe) throws -> EmbeddedMetadataRemoteFileState {
         let values = try probe.fileURL.resourceValues(forKeys: [
-            .isRegularFileKey,
-            .fileSizeKey,
-            .contentModificationDateKey,
-            .attributeModificationDateKey,
+            .isRegularFileKey, .fileSizeKey, .contentModificationDateKey, .attributeModificationDateKey,
         ])
         guard values.isRegularFile == true else { throw SourceError.fileNotFound(probe.path) }
         let size = Int64(values.fileSize ?? 0)
         let revision = try localCompositeRevision(
-            for: probe.fileURL,
-            size: size,
-            modifiedDate: values.contentModificationDate,
-            isIndividuallyReferenced: probe.isIndividuallyReferenced,
-            paths: probe.paths
+            sourceID: probe.sourceID, for: probe.fileURL, size: size, modifiedDate: values.contentModificationDate,
+            isIndividuallyReferenced: probe.isIndividuallyReferenced, paths: probe.paths
         )
         return EmbeddedMetadataRemoteFileState(
-            fileSize: size,
-            modifiedDate: values.contentModificationDate,
+            fileSize: size, modifiedDate: values.contentModificationDate,
             revision: revision.map { stampedRevision($0, changed: values.attributeModificationDate) },
             isLocalFileRevision: true
         )
     }
 
-    /// Local scans intentionally fold same-name cover/lyrics/MV revisions into
-    /// Song.revision. Reproduce that exact fingerprint for writeback conflict
-    /// checks so an unchanged audio file with sidecars is not reported as a
-    /// false conflict, while a concurrently changed sidecar still blocks the
-    /// transaction.
     private nonisolated static func localCompositeRevision(
-        for fileURL: URL,
-        size: Int64,
-        modifiedDate: Date?,
-        isIndividuallyReferenced: Bool,
-        paths: PathResolver
+        sourceID: String, for fileURL: URL, size: Int64, modifiedDate: Date?,
+        isIndividuallyReferenced: Bool, paths: PathResolver
     ) throws -> String? {
-        let keys: Set<URLResourceKey> = [
-            .isRegularFileKey,
-            .fileSizeKey,
-            .contentModificationDateKey,
-            .isSymbolicLinkKey,
-        ]
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey, .isSymbolicLinkKey]
         let siblingURLs: [URL]
         let parentIsCanonical: Bool
         if isIndividuallyReferenced {
@@ -551,30 +526,18 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         } else {
             let directoryURL = fileURL.deletingLastPathComponent()
             siblingURLs = try FileManager.default.contentsOfDirectory(
-                at: directoryURL,
-                includingPropertiesForKeys: Array(keys),
-                options: [.skipsHiddenFiles]
+                at: directoryURL, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles]
             )
             parentIsCanonical = isCanonical(directoryURL)
         }
         let siblings: [RemoteFileItem] = siblingURLs.compactMap { url in
-            guard let values = try? url.resourceValues(forKeys: keys),
-                  values.isRegularFile == true else { return nil }
+            guard let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true else { return nil }
             let siblingSize = Int64(values.fileSize ?? 0)
             return RemoteFileItem(
                 name: url.lastPathComponent,
-                path: paths.relativePath(
-                    forListedEntry: url,
-                    parentIsCanonical: parentIsCanonical,
-                    isSymbolicLink: values.isSymbolicLink
-                ),
-                isDirectory: false,
-                size: siblingSize,
-                modifiedDate: values.contentModificationDate,
-                revision: Self.localRevision(
-                    size: siblingSize,
-                    modifiedDate: values.contentModificationDate
-                )
+                path: paths.relativePath(forListedEntry: url, parentIsCanonical: parentIsCanonical, isSymbolicLink: values.isSymbolicLink),
+                isDirectory: false, size: siblingSize, modifiedDate: values.contentModificationDate,
+                revision: Self.localRevision(size: siblingSize, modifiedDate: values.contentModificationDate)
             )
         }
         let targetPath = paths.relativePath(for: fileURL)
@@ -582,17 +545,16 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
             throw SourceError.fileNotFound(targetPath)
         }
         let index = SidecarHintResolver.DirectoryIndex(siblings)
-        guard let decorated = SidecarHintResolver.scannableItem(item, index: index) else {
+        guard var decorated = SidecarHintResolver.scannableItem(item, index: index) else {
             throw SourceError.fileNotFound(targetPath)
         }
-        let revisionsByPath = Dictionary(
-            siblings.map { ($0.path, $0.revision) },
-            uniquingKeysWith: { first, _ in first }
+        let spokenLyrics = spokenWordLyricsMatches(
+            sourceID: sourceID, siblings: siblings, classification: SpokenWordStore.currentClassificationSnapshot
         )
+        decorated = attachingSpokenWordLyrics(to: decorated, matched: spokenLyrics[item.name])
+        let revisionsByPath = Dictionary(siblings.map { ($0.path, $0.revision) }, uniquingKeysWith: { first, _ in first })
         let sidecarRevisions = [
-            decorated.sidecarHints?.coverPath,
-            decorated.sidecarHints?.lyricsPath,
-            decorated.sidecarHints?.mvPath,
+            decorated.sidecarHints?.coverPath, decorated.sidecarHints?.lyricsPath, decorated.sidecarHints?.mvPath,
         ].compactMap { $0 }.compactMap { revisionsByPath[$0] ?? nil }
         let audioRevision = Self.localRevision(size: size, modifiedDate: modifiedDate)
         return Self.compositeRevision([audioRevision].compactMap { $0 } + sidecarRevisions)
@@ -776,8 +738,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
 
     func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> {
         let inventory = try await Self.buildScanInventory(
-            startURLs: scanStartURLs(for: path),
-            paths: pathResolver()
+            sourceID: sourceID, startURLs: scanStartURLs(for: path), paths: pathResolver()
         )
         return AsyncThrowingStream { continuation in
             Task {
@@ -831,7 +792,9 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         hasExisting: @escaping @Sendable (String) -> Bool, existingSong: @escaping @Sendable (String) -> Song?,
         cueTracksAtPath: @escaping @Sendable (String) -> [Song]
     ) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
-        let inventory = try await Self.buildScanInventory(startURLs: scanStartURLs(for: path), paths: pathResolver())
+        let inventory = try await Self.buildScanInventory(
+            sourceID: sourceID, startURLs: scanStartURLs(for: path), paths: pathResolver()
+        )
         let cueTracksByAudioPath = try await loadCueTracks(from: inventory.cueURLs)
         var cueImageCountByDirectory: [String: Int] = [:]
         for audioPath in cueTracksByAudioPath.keys {
@@ -981,6 +944,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     /// changing tracks, and playback resolves each one through this actor.
     @concurrent
     private nonisolated static func buildScanInventory(
+        sourceID: String,
         startURLs: [URL],
         paths: PathResolver
     ) async throws -> LocalScanInventory {
@@ -1062,37 +1026,30 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
             if let enumerationError { throw enumerationError }
         }
 
+        let classification = SpokenWordStore.currentClassificationSnapshot
         var scannable: [RemoteFileItem] = []
         var cueDirectoryIndexes: [String: SidecarHintResolver.DirectoryIndex] = [:]
         for (parentPath, siblings) in filesByParent {
             let byPath = Dictionary(siblings.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
             let sidecarIndex = SidecarHintResolver.DirectoryIndex(siblings)
                 .inheriting(folderCover: Self.albumFolderCover(aboveDiscFolder: parentPath, in: filesByParent))
+            let spokenLyrics = spokenWordLyricsMatches(sourceID: sourceID, siblings: siblings, classification: classification)
             if let first = siblings.first,
                siblings.contains(where: {
-                   PrimuseConstants.supportedVirtualTrackExtensions.contains(
-                       ($0.name as NSString).pathExtension.lowercased()
-                   )
+                   PrimuseConstants.supportedVirtualTrackExtensions.contains(($0.name as NSString).pathExtension.lowercased())
                }) {
                 cueDirectoryIndexes[(first.path as NSString).deletingLastPathComponent] = sidecarIndex
             }
             for item in siblings {
-                guard let decorated = SidecarHintResolver.scannableItem(
-                    item,
-                    index: sidecarIndex
-                ) else { continue }
+                guard var decorated = SidecarHintResolver.scannableItem(item, index: sidecarIndex) else { continue }
+                decorated = attachingSpokenWordLyrics(to: decorated, matched: spokenLyrics[item.name])
                 let sidecarRevisions = [
-                    decorated.sidecarHints?.coverPath,
-                    decorated.sidecarHints?.lyricsPath,
-                    decorated.sidecarHints?.mvPath,
+                    decorated.sidecarHints?.coverPath, decorated.sidecarHints?.lyricsPath, decorated.sidecarHints?.mvPath,
                 ].compactMap { $0 }.compactMap { (byPath[$0] ?? sidecarIndex.item(atPath: $0))?.revision }
                 let revision = Self.compositeRevision([decorated.revision].compactMap { $0 } + sidecarRevisions)
                 scannable.append(RemoteFileItem(
-                    name: decorated.name,
-                    path: decorated.path,
-                    isDirectory: false,
-                    size: decorated.size,
-                    modifiedDate: decorated.modifiedDate,
+                    name: decorated.name, path: decorated.path, isDirectory: false,
+                    size: decorated.size, modifiedDate: decorated.modifiedDate,
                     sidecarHints: decorated.sidecarHints,
                     revision: Self.stampedRevision(revision, changed: attributeDates[item.path])
                 ))
@@ -1126,59 +1083,33 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         let isStandaloneVideo = PrimuseConstants.supportedMusicVideoExtensions.contains(ext)
             && !EmbeddedMediaTrackInventory.isStemFileName(item.name)
         let song = Song(
-            id: songID,
-            title: title,
-            duration: 0,
-            fileFormat: format,
-            filePath: item.path,
-            sourceID: sourceID,
-            fileSize: item.size,
-            lastModified: item.modifiedDate,
-            coverArtFileName: item.sidecarHints?.coverPath,
+            id: songID, title: title, duration: 0, fileFormat: format,
+            filePath: item.path, sourceID: sourceID, fileSize: item.size,
+            lastModified: item.modifiedDate, coverArtFileName: item.sidecarHints?.coverPath,
             lyricsFileName: item.sidecarHints?.lyricsPath,
-            mvPath: isStandaloneVideo
-                ? item.path
-                : item.sidecarHints?.mvPath,
+            mvPath: isStandaloneVideo ? item.path : item.sidecarHints?.mvPath,
             revision: item.revision
         )
-        return ConnectorScannedSong(
-            song: song,
-            displayName: item.name,
-            titleMetadataInspected: false
-        )
+        return ConnectorScannedSong(song: song, displayName: item.name, titleMetadataInspected: false)
     }
 
-    private func buildTitleRefreshedSong(
-        from item: RemoteFileItem,
-        existing: Song
-    ) async throws -> ConnectorScannedSong {
+    private func buildTitleRefreshedSong(from item: RemoteFileItem, existing: Song) async throws -> ConnectorScannedSong {
         let fileURL = try await localURL(for: item.path)
-        let originalBaseName = ((item.name as NSString).lastPathComponent as NSString)
-            .deletingPathExtension
+        let originalBaseName = ((item.name as NSString).lastPathComponent as NSString).deletingPathExtension
         let metadata = await metadataService.loadMetadata(
-            for: fileURL,
-            cacheKey: existing.id,
-            allowOnlineFetch: false,
-            fallbackTitle: originalBaseName,
-            discoverSidecars: false
+            for: fileURL, cacheKey: existing.id, allowOnlineFetch: false,
+            fallbackTitle: originalBaseName, discoverSidecars: false
         )
         var refreshed = existing
         refreshed.contentMetadata = SongContentMetadata.merging(previous: existing.contentMetadata, incoming: metadata.contentMetadata)
         if refreshed.revision == nil { refreshed.revision = item.revision }
         if refreshed.lastModified == nil { refreshed.lastModified = item.modifiedDate }
         if let embeddedTitle = metadata.embeddedTitle,
-           embeddedTitle.compare(
-            existing.title,
-            options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
-           ) != .orderedSame {
+           embeddedTitle.compare(existing.title, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]) != .orderedSame {
             refreshed.title = embeddedTitle
             refreshed.titlePinyin = nil
         }
-        return ConnectorScannedSong(
-            song: refreshed,
-            displayName: item.name,
-            titleMetadataInspected: true
-        )
+        return ConnectorScannedSong(song: refreshed, displayName: item.name, titleMetadataInspected: true)
     }
 
     private func buildSTRMSong(from item: RemoteFileItem) async throws -> ConnectorScannedSong? {
@@ -1201,27 +1132,16 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
             id: songID,
             title: descriptor.title ?? MediaMetadataTextRepair.fileNameTitle(from: baseName) ?? baseName,
             artistName: descriptor.artist ?? MediaMetadataTextRepair.fileNameArtist(from: baseName),
-            duration: descriptor.duration ?? 0,
-            fileFormat: descriptor.format,
-            filePath: item.path,
-            sourceID: sourceID,
-            fileSize: 0,
-            lastModified: item.modifiedDate,
-            coverArtFileName: item.sidecarHints?.coverPath,
-            lyricsFileName: item.sidecarHints?.lyricsPath,
-            mvPath: item.sidecarHints?.mvPath,
+            duration: descriptor.duration ?? 0, fileFormat: descriptor.format,
+            filePath: item.path, sourceID: sourceID, fileSize: 0,
+            lastModified: item.modifiedDate, coverArtFileName: item.sidecarHints?.coverPath,
+            lyricsFileName: item.sidecarHints?.lyricsPath, mvPath: item.sidecarHints?.mvPath,
             revision: STRMRevision.songRevision(
-                wrapperRevision: item.revision,
-                wrapperSize: item.size,
-                wrapperModifiedDate: item.modifiedDate,
-                contentRevision: descriptor.contentRevision
+                wrapperRevision: item.revision, wrapperSize: item.size,
+                wrapperModifiedDate: item.modifiedDate, contentRevision: descriptor.contentRevision
             )
         )
-        return ConnectorScannedSong(
-            song: song,
-            displayName: item.name,
-            titleMetadataInspected: false
-        )
+        return ConnectorScannedSong(song: song, displayName: item.name, titleMetadataInspected: false)
     }
 
     private struct CueTrackDescriptor: Sendable {
@@ -1970,9 +1890,71 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         }.joined()
         return "primuse.localMetadataTitleRepair.\(metadataTitleRepairVersion).\(sourceID).\(digest)"
     }
+    private nonisolated static func spokenWordLyricsMatches(
+        sourceID: String, siblings: [RemoteFileItem], classification: SpokenWordClassificationInputs
+    ) -> [String: RemoteFileItem] {
+        guard let first = siblings.first else { return [:] }
+        let names = siblings.map(\.name)
+        let isSpoken = classification.inferredKind(sourceID: sourceID, filePath: first.path, genre: nil).isSpokenWordListening
+            || SpokenTranscriptImportMatcher.directoryNamesSpokenWord(path: first.path, fileNames: names)
+        guard isSpoken else { return [:] }
+        let byName = Dictionary(siblings.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        return SpokenTranscriptImportMatcher.directorySidecarMatches(fileNames: names).compactMapValues { byName[$0] }
+    }
+
+    private nonisolated static func attachingSpokenWordLyrics(
+        to item: RemoteFileItem, matched: RemoteFileItem?
+    ) -> RemoteFileItem {
+        guard let matched, item.sidecarHints?.lyricsPath == nil,
+              !PrimuseConstants.supportedMusicVideoExtensions.contains((item.name as NSString).pathExtension.lowercased())
+        else { return item }
+        let hints = item.sidecarHints
+        return RemoteFileItem(
+            name: item.name, path: item.path, isDirectory: item.isDirectory,
+            size: item.size, modifiedDate: item.modifiedDate,
+            sidecarHints: SidecarHints(
+                coverPath: hints?.coverPath, lyricsPath: matched.path, mvPath: hints?.mvPath,
+                snapshotFingerprint: hints?.snapshotFingerprint, isAuthoritative: hints?.isAuthoritative ?? true,
+                coverSignature: hints?.coverSignature, coverModifiedDate: hints?.coverModifiedDate,
+                isResolvedPerOriginalFolder: hints?.isResolvedPerOriginalFolder ?? false
+            ),
+            revision: item.revision, providerID: item.providerID, parentPath: item.parentPath
+        )
+    }
 }
 
 extension LocalFileSource: SaveLocationProbing {}
+
+extension LocalFileSource: LyricsSidecarTargetResolving {
+    func lyricsSidecarTarget(for song: Song, request: LyricsDocumentRequest) async throws -> LyricsSidecarTarget {
+        let base = try await LyricsSidecarTargetPolicy.resolve(for: song, using: self, request: request)
+        guard !base.exists, !song.isCueTrack else { return base }
+        let snapshot = SpokenWordStore.currentClassificationSnapshot
+        let isSpoken = snapshot.kind(
+            songID: song.id, sourceID: sourceID, filePath: song.filePath,
+            genre: song.genre, serverLibraryID: song.serverLibraryID
+        ).isSpokenWordListening
+            || SpokenTranscriptImportMatcher.directoryNamesSpokenWord(path: song.filePath, fileNames: [])
+        guard isSpoken else { return base }
+        let items = try await listFiles(at: base.containerPath)
+        let audioName = (song.filePath as NSString).lastPathComponent
+        let matches = SpokenTranscriptImportMatcher.directorySidecarMatches(
+            fileNames: items.filter { !$0.isDirectory }.map(\.name)
+        )
+        guard let matchedName = matches[audioName],
+              let item = items.first(where: { !$0.isDirectory && $0.name == matchedName }) else { return base }
+        if case .named(let requested) = request, requested.caseInsensitiveCompare(item.name) != .orderedSame {
+            return base
+        }
+        let songBase = (audioName as NSString).deletingPathExtension
+        let doc = LyricsSidecarDocument(name: item.name, path: item.path, size: item.size, modifiedDate: item.modifiedDate)
+        return LyricsSidecarTarget(
+            targetPath: item.path, fileName: item.name, containerPath: base.containerPath,
+            exists: true, existingPath: item.path, existingSize: item.size, songBaseName: songBase,
+            separateWritePath: base.targetPath, separateWriteFileName: "\(songBase).lrc", documents: [doc]
+        )
+    }
+}
 
 /// 只拿到文件本身的权限(单独添加的文件),或者文件夹里不让新建文件时,改写音频文件的做法:
 /// 协调写入,从头覆盖,最后截断到新长度并落盘,不先把文件截成 0。

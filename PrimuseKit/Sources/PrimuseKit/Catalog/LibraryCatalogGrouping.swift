@@ -41,7 +41,7 @@ public struct LibraryGroupingConfiguration: Sendable, Equatable {
             .joined(separator: ",")
         text += "\u{1}\(classification.itemFoldersFingerprint)\u{1}\(classification.separatesAmbient)"
         text += "\u{1}\(classification.folderRules.fingerprint)"
-        text += "\u{1}\(genreSeparators.rawValue)"
+        text += "\u{1}\(genreSeparators.rawValue)\u{1}albumGrouping:v2"
         return SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -154,6 +154,7 @@ final class CatalogRefCache {
     private var artistRefs: [String: Int64] = [:]
     private var genreRefs: [GenreName: Int64] = [:]
     private var folders: [FolderPath: Int64] = [:]
+    private var folderPaths: [Int64: String] = [:]
     /// 上一次解析的目录(导入时同一目录的歌挨着)。与 `folders` 一起清。
     private var lastFolder: (sourceKey: Int64, path: String, key: Int64)?
     private var albums: [String: (albumKey: Int64, artistRef: Int64)] = [:]
@@ -241,8 +242,33 @@ final class CatalogRefCache {
         return parent
     }
 
+    func folderPath(key: Int64, in db: Database) throws -> String? {
+        if let cached = folderPaths[key] { return cached }
+        guard let row = try Row.fetchOne(
+            db.cachedStatement(sql: "SELECT parentKey, name, oddPath FROM folder WHERE key = ?"),
+            arguments: [key]
+        ) else { return nil }
+        let parentKey: Int64 = row[0]
+        let name: String = row[1]
+        let oddPath: String = row[2]
+        let resolved: String
+        if !oddPath.isEmpty {
+            resolved = oddPath
+        } else if parentKey == 0 {
+            resolved = name
+        } else if let parent = try folderPath(key: parentKey, in: db) {
+            resolved = GroupingMaintenance.joinFolder(parent, name)
+        } else {
+            resolved = name
+        }
+        if folderPaths.count >= Self.limit { folderPaths.removeAll(keepingCapacity: true) }
+        folderPaths[key] = resolved
+        return resolved
+    }
+
     func forgetFolders() {
         folders.removeAll(keepingCapacity: true)
+        folderPaths.removeAll(keepingCapacity: true)
         lastFolder = nil
     }
 

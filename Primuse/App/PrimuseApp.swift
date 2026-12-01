@@ -615,7 +615,7 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
     /// 用一个 weak shared 引用绕开这个坑,SwiftUI 视图直接拿。
     @MainActor static weak var shared: PrimuseAppDelegate?
     @MainActor private var menuBar: MacMenuBarController?
-    @MainActor private var desktopLyrics: DesktopLyricsWindowController?
+    @MainActor private(set) var desktopLyrics: DesktopLyricsWindowController?
     @MainActor private var miniPlayer: MiniPlayerWindowController?
     @MainActor private var keyboardShortcutMonitor: Any?
 
@@ -642,6 +642,8 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
             AppServices.shared.playerService.flushSpokenWordPosition()
+            // 排在后台队列里还没落盘的目录写入, 退出前同步做完。
+            AppServices.shared.musicLibrary.commitQueuedCatalogWritesBeforeExit()
             // 独占的设备和改过的位深在退出时还回去。
             AppServices.shared.playerService.audioEngine.releaseExclusiveOutput(restoringFormats: true)
         }
@@ -771,6 +773,9 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
             let output: MacKeyboardEventBox? = MainActor.assumeIsolated {
                 let event = input.event
                 let window = event.window ?? NSApp.keyWindow
+                if window?.firstResponder is MacPlaybackBarDragHandleView,
+                   event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+                   [36, 49, 53].contains(event.keyCode) { return input }
                 let shortcutStore = MacKeyboardShortcutStore.shared
                 guard MacKeyboardShortcutPolicy.shouldHandleEvent(
                     isEditingText: Self.isEditingText(in: window),
@@ -2343,6 +2348,7 @@ struct PrimuseApp: App {
                         radioStationsStore.flushPendingPersist()
                         RadioTitleHistoryStore.shared.flush()
                         #if os(iOS)
+                        AppServices.shared.holdBackgroundTimeUntilCatalogWritesCommit()
                         // 主屏幕快捷菜单按现在的状态重新登记(「继续播放」写着这首歌)。
                         HomeScreenQuickActionCenter.shared.publishShortcutItems()
                         // Only iOS suspends the process, and it can do so while
@@ -2808,58 +2814,6 @@ struct PrimuseApp: App {
 
     }
 }
-
-#if os(macOS)
-private struct MacDesktopLyricsCommands: Commands {
-    @AppStorage(MacLyricsVisibilityPreferences.desktopKey)
-    private var desktopLyricsVisible = false
-    @AppStorage("desktopLyricsLocked")
-    private var desktopLyricsLocked = false
-    @AppStorage(MacLyricsVisibilityPreferences.islandKey)
-    private var desktopLyricsIslandVisible = false
-
-    var body: some Commands {
-        CommandGroup(after: .toolbar) {
-            Button(desktopLyricsVisible ? "hide_desktop_lyrics" : "show_desktop_lyrics") {
-                PrimuseAppDelegate.shared?.toggleDesktopLyrics()
-            }
-
-            Toggle("lock_desktop_lyrics", isOn: $desktopLyricsLocked)
-
-            Toggle(
-                "desktop_lyrics_island",
-                isOn: Binding(
-                    get: { desktopLyricsIslandVisible },
-                    set: { visible in
-                        if visible != desktopLyricsIslandVisible {
-                            PrimuseAppDelegate.shared?.toggleDesktopLyricsIsland()
-                        }
-                    }
-                )
-            )
-
-            Divider()
-
-            Button("server_refresh_menu_item") {
-                Task {
-                    await AppServices.shared.serverCatalogAutoRefresh
-                        .refreshNow(reportsNothingToCheck: true)
-                }
-            }
-            .keyboardShortcut("r", modifiers: .command)
-
-            Divider()
-
-            Button("library_recommendations_title") {
-                NotificationCenter.default.post(name: .primuseToggleRecommendationsPanel, object: nil)
-            }
-            Button("stats_title") {
-                NotificationCenter.default.post(name: .primuseOpenListeningStats, object: nil)
-            }
-        }
-    }
-}
-#endif
 
 #if os(iOS)
 /// Keep scene-side service and preference updates from recreating the navigation root.

@@ -702,11 +702,9 @@ extension TVAudioEngine {
         npArtist = artist
         npAlbum = album
         if duration.isFinite, duration > 0 {
-            configurePlaybackSegment(
-                cueStartTime: nil,
-                cueEndTime: nil,
-                storedDuration: duration
-            )
+            let hasSegment = playbackSegment.requiresInitialSeek || playbackSegment.physicalEnd != nil
+            configurePlaybackSegment(cueStartTime: hasSegment ? playbackSegment.physicalStart : nil,
+                                     cueEndTime: playbackSegment.physicalEnd, storedDuration: duration)
         }
         updateNowPlayingInfo()
     }

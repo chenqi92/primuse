@@ -12,10 +12,10 @@ struct PlaylistDetailView: View {
     @AppStorage(PlaylistDetailDisplayPreferences.showsAlbumKey) private var showsRowAlbum = true
     @AppStorage(PlaylistDetailDisplayPreferences.showsDurationKey) private var showsRowDuration = true
     @Environment(\.dismiss) private var dismiss
-    @Environment(AudioPlayerService.self) private var player
-    @Environment(MusicLibrary.self) private var library
+    @Environment(AudioPlayerService.self) var player
+    @Environment(MusicLibrary.self) var library
     @Environment(SourceManager.self) private var sourceManager
-    @Environment(SourcesStore.self) private var sourcesStore
+    @Environment(SourcesStore.self) var sourcesStore
     @Environment(MetadataBackfillService.self) private var backfill
     @Environment(MusicScraperService.self) private var scraperService
     #if os(iOS)
@@ -204,9 +204,9 @@ struct PlaylistDetailView: View {
         if sourceManager.activeOfflineBatchOwnerIDs.contains(offlineBatchOwnerID) {
             sourceManager.cancelOfflineBatch(ownerID: offlineBatchOwnerID)
         } else {
-            sourceManager.downloadForOffline(
-                songs: sourcesStore.downloadableSongs(in: songs),
-                ownerID: offlineBatchOwnerID
+            sourceManager.downloadPlaylistForOffline(
+                playlistID: playlist.id, displayedSongs: songs, library: library,
+                sourcesStore: sourcesStore, ownerID: offlineBatchOwnerID
             )
         }
     }
@@ -214,7 +214,7 @@ struct PlaylistDetailView: View {
     /// 界面上看到的顺序。「我喜欢」默认按添加日期倒序，其他歌单默认保持歌单顺序；
     /// 播放全部 / 加入队列 / 离线下载 / 导出也一并按看到的顺序走 —— 用户按的是
     /// 眼前这一列,不是歌单里存的那一列。
-    private var songs: [Song] {
+    var songs: [Song] {
         guard let order = displaySortOrder else { return storedSongs }
         let usesPlayCounts = order.criterion == .playCount
         let key = PlaylistSortedSongsCache.Key(
@@ -929,7 +929,7 @@ struct PlaylistDetailView: View {
                 fullKey: "insert_next",
                 systemImage: "text.line.first.and.arrowtriangle.forward"
             ) {
-                player.insertNextInQueue(songs.filteredPlayable())
+                insertPlaylistNext()
             }
             .disabled(songs.filteredPlayable().isEmpty)
 
@@ -938,7 +938,7 @@ struct PlaylistDetailView: View {
                 fullKey: "add_to_queue",
                 systemImage: "text.line.last.and.arrowtriangle.forward"
             ) {
-                player.appendToQueue(songs.filteredPlayable())
+                appendPlaylistToQueue()
             }
             .disabled(songs.filteredPlayable().isEmpty)
 
@@ -1937,9 +1937,9 @@ struct PlaylistDetailView: View {
                     playAll(shuffled: true)
                 },
                 .init(icon: "text.line.last.and.arrowtriangle.forward", title: String(localized: "add_to_queue"),
-                      enabled: hasPlayable) { player.appendToQueue(songs.filteredPlayable()) },
+                      enabled: hasPlayable) { appendPlaylistToQueue() },
                 .init(icon: "text.line.first.and.arrowtriangle.forward", title: String(localized: "up_next"),
-                      enabled: hasPlayable) { player.insertNextInQueue(songs.filteredPlayable()) },
+                      enabled: hasPlayable) { insertPlaylistNext() },
             ],
             middle,
             [
@@ -2385,9 +2385,9 @@ struct PlaylistDetailView: View {
 
     private func startPlaylistScrape() {
         switch scraperService.scrapeMissingMetadata(
-            songs: songs,
+            playlistID: playlist.id,
             in: library,
-            originPlaylistID: playlist.id
+            originPlaylistID: playlist.id, displayedSongs: songs
         ) {
         case let .started(runID, songCount):
             trackedScrapeRunID = runID
@@ -2399,7 +2399,7 @@ struct PlaylistDetailView: View {
                 systemImage: "checkmark.circle.fill",
                 color: .green
             )
-        case .busy, .deferred, .empty:
+        case .busy, .deferred, .empty, .readFailed:
             showScrapeFeedback(
                 String(localized: "batch_scrape_start_failed"),
                 systemImage: "exclamationmark.circle.fill",
@@ -2488,12 +2488,7 @@ struct PlaylistDetailView: View {
      private func export(format: PlaylistExporter.Format) {
         do {
             let target = currentPlaylist ?? playlist
-            let url = try PlaylistExporter.export(
-                playlist: target,
-                songs: songs,
-                format: format,
-                sourcesStore: sourcesStore
-            )
+            let url = try exportedFile(of: target, format: format)
             #if os(macOS)
             try PlaylistExporter.presentSavePanel(for: url)
             #else
@@ -2524,23 +2519,6 @@ struct PlaylistDetailView: View {
             }
             songLocation.locate(songID)
         }
-    }
-
-    private func playAll(shuffled: Bool = false) {
-        let playable = songs.filteredPlayable()
-        let queue = shuffled ? player.shufflePlayOrder(playable) : playable
-        guard !queue.isEmpty else { return }
-        if shuffled { player.shuffleEnabled = true }
-        SiriMediaInteractionDonor.donate(.playlist(id: playlist.id), shuffled: shuffled)
-        Task { await player.play(queue: queue, startingAt: 0, recentItem: .init(kind: .playlist, entityID: playlist.id)) }
-    }
-
-    private func playSong(_ song: Song) {
-        let queue = songs.filteredPlayable()
-        guard let index = queue.firstIndex(where: { $0.id == song.id }) else { return }
-        // 从歌单里点一首也是在放这个歌单, 捐歌单而不是这一首。
-        SiriMediaInteractionDonor.donate(.playlist(id: playlist.id), shuffled: false)
-        Task { await player.play(queue: queue, startingAt: index, recentItem: .init(kind: .playlist, entityID: playlist.id)) }
     }
 }
 

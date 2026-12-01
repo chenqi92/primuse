@@ -116,11 +116,17 @@ extension LibraryCatalog {
         }
     }
 
-    /// 将目录标为歌曲真相来源(`catalog.authoritative = "1"`),可选记录完成升级迁移的会话 ID,
+    /// 升级迁移完成之后旧歌曲文件再留多久才清:这段时间里目录出了问题还能从旧库重来,装回旧版本也还读得到歌。
+    public static let retiredLegacyFilesRetention: TimeInterval = 7 * 24 * 60 * 60
+
+    /// 将目录标为歌曲真相来源(`catalog.authoritative = "1"`),可选记录完成升级迁移的会话 ID 与时刻,
     /// 并将 `songs.contentRevision` 保底推进到 `minimumSongsContentRevision`。
+    /// `upgradeDiscrepancy`:迁移完与旧库对不上的地方(行数不等、有读不出来的行);记下之后旧文件不再自动清。
     public func markAuthoritative(
         migratedInSession sessionID: String? = nil,
-        minimumSongsContentRevision: Int64 = 0
+        minimumSongsContentRevision: Int64 = 0,
+        migratedAt: Date = Date(),
+        upgradeDiscrepancy: String? = nil
     ) throws {
         try pool.write { db in
             try Self.setMeta(MetaKey.authoritative, "1", in: db)
@@ -129,19 +135,55 @@ extension LibraryCatalog {
             }
             if let sessionID {
                 try Self.setMeta(MetaKey.migratedInSession, sessionID, in: db)
+                try Self.setMeta(MetaKey.migratedAt, String(Int64(migratedAt.timeIntervalSince1970)), in: db)
+            }
+            if let upgradeDiscrepancy, !upgradeDiscrepancy.isEmpty {
+                try Self.setMeta(MetaKey.upgradeDiscrepancy, upgradeDiscrepancy, in: db)
             }
             _ = try Self.seedSongsContentRevision(minimumSongsContentRevision, in: db)
         }
     }
 
-    /// 仅当目录已权威、旧文件尚未清理,且升级迁移发生在先前会话(`migratedInSession != currentSessionID`)时返回 true。
-    public func shouldCleanRetiredLegacyFiles(currentSessionID: String) throws -> Bool {
+    /// 升级迁移完成时记下的与旧库对不上的地方;nil:没有。
+    public func upgradeDiscrepancy() throws -> String? {
+        try pool.read { db in
+            try Self.metaValue(MetaKey.upgradeDiscrepancy, in: db).flatMap { $0.isEmpty ? nil : $0 }
+        }
+    }
+
+    /// 上一个版本迁移完的设备没有记迁移时刻:第一次问到时从这一刻起算保留期。返回这次是否补记了。
+    @discardableResult
+    public func stampMigrationTimeIfMissing(_ now: Date = Date()) throws -> Bool {
+        try pool.write { db in
+            guard try Self.metaValue(MetaKey.authoritative, in: db) == "1",
+                  let session = try Self.metaValue(MetaKey.migratedInSession, in: db), !session.isEmpty,
+                  try Self.metaValue(MetaKey.migratedAt, in: db) == nil else { return false }
+            try Self.setMeta(MetaKey.migratedAt, String(Int64(now.timeIntervalSince1970)), in: db)
+            return true
+        }
+    }
+
+    /// 退休的旧歌曲文件现在能不能清。全部满足才为 true:目录已权威、旧文件尚未清理、升级迁移发生在先前会话
+    /// (`migratedInSession != currentSessionID`)、迁移时没有记下与旧库对不上的地方、目录不是损坏后从空重建的、
+    /// 迁移完成已满 `retention`(没有记迁移时刻的一律不清,先用 `stampMigrationTimeIfMissing` 补记)。
+    public func shouldCleanRetiredLegacyFiles(
+        currentSessionID: String,
+        now: Date = Date(),
+        retention: TimeInterval = LibraryCatalog.retiredLegacyFilesRetention
+    ) throws -> Bool {
         try pool.read { db in
             guard try Self.metaValue(MetaKey.authoritative, in: db) == "1" else { return false }
             guard try Self.metaValue(MetaKey.legacyFilesCleaned, in: db) != "1" else { return false }
             guard let migratedSession = try Self.metaValue(MetaKey.migratedInSession, in: db),
-                  !migratedSession.isEmpty else { return false }
-            return migratedSession != currentSessionID
+                  !migratedSession.isEmpty, migratedSession != currentSessionID else { return false }
+            if let discrepancy = try Self.metaValue(MetaKey.upgradeDiscrepancy, in: db), !discrepancy.isEmpty {
+                return false
+            }
+            guard try Self.metaValue(MetaKey.rebuiltAfterCorruptionAt, in: db) == nil else { return false }
+            guard let migratedAt = try Self.metaValue(MetaKey.migratedAt, in: db).flatMap(Int64.init) else {
+                return false
+            }
+            return now.timeIntervalSince1970 - TimeInterval(migratedAt) >= retention
         }
     }
 
@@ -149,6 +191,65 @@ extension LibraryCatalog {
     public func markRetiredLegacyFilesCleaned() throws {
         try pool.write { db in
             try Self.setMeta(MetaKey.legacyFilesCleaned, "1", in: db)
+        }
+    }
+
+    /// 目录是损坏后从空重新开始的(当时没有旧库可导)时给出那一刻;nil:不是,或者已经确认补齐。
+    public func rebuiltAfterCorruptionAt() throws -> Date? {
+        try pool.read { db in
+            try Self.metaValue(MetaKey.rebuiltAfterCorruptionAt, in: db)
+                .flatMap(Int64.init)
+                .map { Date(timeIntervalSince1970: TimeInterval($0)) }
+        }
+    }
+
+    /// 记下目录是损坏后从空重新开始的。已经记过的不改(留最早那一刻)。
+    public func markRebuiltAfterCorruption(at date: Date = Date()) throws {
+        try pool.write { db in
+            guard try Self.metaValue(MetaKey.rebuiltAfterCorruptionAt, in: db) == nil else { return }
+            try Self.setMeta(MetaKey.rebuiltAfterCorruptionAt, String(Int64(date.timeIntervalSince1970)), in: db)
+        }
+    }
+
+    /// 快照同步的轻量只读读取:目录是从空重新开始、歌还没重新扫描补齐(`catalog.rebuiltAfterCorruptionAt` 有值)时为 true。
+    /// 这时的曲库不完整,不能自动当成整份曲库上传去替换云端那一份。文件不在、读不了时为 false。
+    public static func startedEmptyAndNotYetRefilled(atCatalogPath path: String) -> Bool {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), !isDirectory.boolValue else {
+            return false
+        }
+        var configuration = Configuration()
+        configuration.label = "Primuse catalog rebuilt-mark read"
+        configuration.busyMode = .timeout(5)
+        guard let queue = try? DatabaseQueue(path: path, configuration: configuration) else { return false }
+        return (try? queue.read { db in try Self.metaValue(MetaKey.rebuiltAfterCorruptionAt, in: db) != nil }) ?? false
+    }
+
+    /// 歌已经重新扫描补齐:此后「目录里没有」重新算数。
+    public func clearRebuiltAfterCorruption() throws {
+        try pool.write { db in
+            try Self.removeMeta(MetaKey.rebuiltAfterCorruptionAt, in: db)
+            try Self.removeMeta(MetaKey.refilledSourceIDs, in: db)
+        }
+    }
+
+    /// 目录从空重新开始之后,`sourceID` 这个源完整扫描并提交了一遍(含剪枝,源里现有的歌都回到目录了)。
+    /// `required`(此刻要求补齐的源)都这样提交过之后去掉记号并返回 true;没有记号、或者还有源没补齐时返回 false。
+    public func noteSourceRefilled(_ sourceID: String, required: Set<String>) throws -> Bool {
+        try pool.write { db in
+            guard try Self.metaValue(MetaKey.rebuiltAfterCorruptionAt, in: db) != nil else { return false }
+            let stored = try Self.metaValue(MetaKey.refilledSourceIDs, in: db)
+                .flatMap { try? JSONDecoder().decode([String].self, from: Data($0.utf8)) } ?? []
+            var refilled = Set(stored)
+            refilled.insert(sourceID)
+            if required.isSubset(of: refilled) {
+                try Self.removeMeta(MetaKey.rebuiltAfterCorruptionAt, in: db)
+                try Self.removeMeta(MetaKey.refilledSourceIDs, in: db)
+                return true
+            }
+            let encoded = String(decoding: try JSONEncoder().encode(refilled.sorted()), as: UTF8.self)
+            try Self.setMeta(MetaKey.refilledSourceIDs, encoded, in: db)
+            return false
         }
     }
 

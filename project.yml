@@ -950,6 +950,8 @@ targets:
       - path: Primuse/Services/Audio/ReplayGainAnalysisService.swift
       - path: Primuse/Views/Components/ReplayGainInfoView.swift
       - path: Primuse/Services/Metadata/EmbeddedMetadataWriter.swift
+      - path: Primuse/Services/Metadata/EmbeddedLyricsFieldWriter.swift
+      - path: Primuse/Services/Metadata/EmbeddedWriteBackup.swift
       - path: Primuse/Services/Metadata/LyricsParser.swift
       - path: Primuse/Services/Cloud/CloudKitRuntime.swift
       - path: Primuse/Services/Cloud/LibrarySnapshotSync.swift

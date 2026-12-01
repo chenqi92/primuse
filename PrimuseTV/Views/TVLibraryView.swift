@@ -179,6 +179,7 @@ struct TVLibraryView: View {
     @FocusState private var focusedGridItem: String?
     @AppStorage(LibraryAlbumBrowseOrder.tvStorageKey)
     private var albumOrderRawValue = LibraryAlbumBrowseOrder.tvDefault.rawValue
+    @State private var artistNameSettings = ArtistNameSettingsStore.shared
     @AppStorage(TVLibraryFilterConfiguration.storageKey)
     private var filterConfigurationRawValue = ""
     @AppStorage(ArtistBrowseMode.storageKey)
@@ -697,20 +698,11 @@ struct TVLibraryView: View {
     /// 菜单里的选项用 `Toggle`,当前那一项带勾(同播放页长按菜单里的睡眠定时)。
     /// 选完菜单收起,焦点回到这颗按钮上。
     private func stripMenu<Content: View>(
-        _ menu: StripMenu,
-        title: String,
-        systemImage: String,
-        @ViewBuilder content: () -> Content
+        _ menu: StripMenu, title: String, systemImage: String, @ViewBuilder content: () -> Content
     ) -> some View {
         let items = content()
-        return Menu {
-            items
-        } label: {
-            TVFilterChipLabel(
-                title: title,
-                systemImage: systemImage,
-                isFocused: focusedStripMenu == menu
-            )
+        return Menu { items } label: {
+            TVFilterChipLabel(title: title, systemImage: systemImage, isFocused: focusedStripMenu == menu)
         }
         .menuStyle(.button)
         .buttonStyle(TVBareButtonStyle())
@@ -718,7 +710,7 @@ struct TVLibraryView: View {
         .focusEffectDisabled()
     }
 
-    /// 专辑墙的排序方式。选了别的排序,网格从头排(见 `onChange(of: albumOrderRawValue)`)。
+    /// 专辑墙的排序方式与合并选项。选了别的排序,网格从头排(见 `onChange(of: albumOrderRawValue)`)。
     private var albumOrderMenu: some View {
         stripMenu(.albumOrder, title: Self.sortChipTitle(albumOrder), systemImage: "arrow.up.arrow.down") {
             Section(String(localized: "sort_by")) {
@@ -726,12 +718,23 @@ struct TVLibraryView: View {
                 ForEach(LibraryAlbumBrowseOrder.allCases.filter {
                     $0 != .liked || albumOrder == .liked || LibraryFavoritesStore.shared.hasLikedAlbums
                 }, id: \.self) { order in
-                    Toggle(isOn: Binding(
-                        get: { order == albumOrder },
-                        set: { _ in albumOrderRawValue = order.rawValue }
-                    )) {
+                    Toggle(isOn: Binding(get: { order == albumOrder }, set: { _ in albumOrderRawValue = order.rawValue })) {
                         Label(order.title, systemImage: order.systemImage)
                     }
+                }
+            }
+            Section {
+                Toggle(isOn: Binding(
+                    get: { artistNameSettings.configuration.mergesCollaborativeAlbums },
+                    set: { artistNameSettings.setMergesCollaborativeAlbums($0) }
+                )) {
+                    Label("artist_name_settings_merge_collaborative_albums", systemImage: "square.stack")
+                }
+                Toggle(isOn: Binding(
+                    get: { artistNameSettings.configuration.mergesSameNamedAlbums },
+                    set: { artistNameSettings.setMergesSameNamedAlbums($0) }
+                )) {
+                    Label("artist_name_settings_merge_same_named_albums", systemImage: "rectangle.stack")
                 }
             }
         }
@@ -862,10 +865,8 @@ struct TVLibraryView: View {
                         ForEach(stripFilters) { item in
                             Button { filter = item } label: {
                                 TVFilterChipLabel(
-                                    title: item.display,
-                                    systemImage: item.icon,
-                                    isSelected: item == filter,
-                                    isFocused: focusedFilter == item
+                                    title: item.display, systemImage: item.icon,
+                                    isSelected: item == filter, isFocused: focusedFilter == item
                                 )
                             }
                             .buttonStyle(TVBareButtonStyle())
@@ -880,8 +881,7 @@ struct TVLibraryView: View {
                             Button { openAmbientSounds() } label: {
                                 TVFilterChipLabel(
                                     title: String(localized: "listening_space_ambient"),
-                                    systemImage: ListeningSpace.ambient.systemImage,
-                                    isFocused: focusesAmbientChip
+                                    systemImage: ListeningSpace.ambient.systemImage, isFocused: focusesAmbientChip
                                 )
                             }
                             .buttonStyle(TVBareButtonStyle())

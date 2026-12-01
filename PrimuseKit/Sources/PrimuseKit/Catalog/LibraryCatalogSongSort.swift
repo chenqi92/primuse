@@ -71,6 +71,13 @@ enum LibraryCatalogSongSort {
                     .init(sql: "\(LibraryCatalogSchema.albumSortExpression) COLLATE \(localized)", comparison: .localized),
                 ]
             )
+        case .genre:
+            let expr = LibraryCatalogSchema.genreSortExpression
+            return Plan(
+                orderBy: "(\(expr) IS NULL), \(expr) COLLATE \(localized) \(direction), \(rowid)",
+                section: .none,
+                ties: [.init(sql: "\(expr) COLLATE \(localized)", comparison: .localized)]
+            )
         case .dateAdded:
             return Plan(orderBy: "s.dateAdded \(direction), \(rowid)", section: .none, ties: [value("s.dateAdded")])
         case .sourceDate:
@@ -388,5 +395,492 @@ extension LibraryCatalog {
             previous = source.label
         }
         return "(CASE s.sourceKey \(cases.joined(separator: " ")) ELSE \(rank + 1) END)"
+    }
+
+    /// 超过整首物化上限的大文件夹按流派排序：仅分段读取 `(rowid, id, genre)`，空流派排后、同流派按 `id` 升序。
+    public func folderGenreOrdered(
+        in nodeID: LibraryFolderNodeID,
+        scope: LibraryFolderCatalogSongOrder.Scope,
+        index: LibraryFolderIndex,
+        ascending: Bool,
+        isCancelled: () -> Bool = { false }
+    ) throws -> LibraryFolderCatalogSongOrder.Ordered {
+        let rowids = try LibraryFolderCatalogSongOrder.rowids(
+            in: nodeID, scope: scope, index: index, catalog: self, isCancelled: isCancelled
+        )
+        struct GenreEntry {
+            let rowid: Int32
+            let id: String
+            let genre: String?
+        }
+        var entries: [GenreEntry] = []
+        entries.reserveCapacity(rowids.count)
+        var start = 0
+        let chunkSize = LibraryFolderCatalogSongOrder.chunkSize
+        while start < rowids.count {
+            if isCancelled() { throw CancellationError() }
+            let end = min(rowids.count, start + chunkSize)
+            let chunk = Array(rowids[start..<end])
+            var byRowid: [Int32: (id: String, genre: String?)] = [:]
+            byRowid.reserveCapacity(chunk.count)
+            try reader.read { db in
+                let rows = try Row.fetchCursor(
+                    db,
+                    sql: "SELECT rowid, id, genre FROM song WHERE rowid IN (\(Self.placeholders(chunk.count)))",
+                    arguments: StatementArguments(chunk.map(Int64.init))
+                )
+                while let row = try rows.next() {
+                    let rowid = try Self.rowid32(row[0])
+                    byRowid[rowid] = (row[1] as String, LibraryCatalogSchema.sortGenre(row[2] as String?))
+                }
+            }
+            for rowid in chunk {
+                if let record = byRowid[rowid] {
+                    entries.append(GenreEntry(rowid: rowid, id: record.id, genre: record.genre))
+                }
+            }
+            start = end
+        }
+        if isCancelled() { throw CancellationError() }
+        entries.sort { lhs, rhs in
+            switch (lhs.genre, rhs.genre) {
+            case let (left?, right?):
+                let cmp = left.localizedCompare(right)
+                if cmp == .orderedSame { return lhs.id < rhs.id }
+                return ascending ? cmp == .orderedAscending : cmp == .orderedDescending
+            case (_?, nil):
+                return true
+            case (nil, _?):
+                return false
+            case (nil, nil):
+                return lhs.id < rhs.id
+            }
+        }
+        return LibraryFolderCatalogSongOrder.Ordered(
+            ids: entries.map(\.id),
+            rowids: ContiguousArray(entries.map(\.rowid))
+        )
+    }
+}
+
+/// 智能歌单「文件目录 (`directory`)」过滤规则的路径提取、规范化与目录游标查询。
+public enum SmartPlaylistIntegerSQLColumn: String, Sendable {
+    case year, discNumber, fileSize, bitRate, sampleRate
+}
+
+public enum SmartPlaylistNonEmptySQLColumn: String, Sendable {
+    case albumTitle, albumArtistName, genre
+}
+
+/// 顶层确定性正交 `AND` 规则可下推到 `song` 表 SQL 预筛的条件（`OR` 分支与否定组绝不下推）。
+public enum SmartPlaylistSQLPrefilter: Sendable, Equatable {
+    case contradiction
+    case integerColumn(SmartPlaylistIntegerSQLColumn, SmartPlaylistOperator, Int, Int)
+    case nonEmptyTextColumn(SmartPlaylistNonEmptySQLColumn)
+    case idSubset([String])
+}
+
+extension SmartPlaylistCompiledFilter {
+    /// 仅提取顶层确定性正交 `AND` 链上的 `directory` 规则，绝不从 `OR` 分支或排除组提取。
+    public var requiredDirectoryRules: [(op: SmartPlaylistOperator, normalizedTarget: String)] {
+        guard groupCombinator == .and else { return [] }
+        var required: [(op: SmartPlaylistOperator, normalizedTarget: String)] = []
+        for group in activeGroups {
+            collectDeterministicRules(in: group) { rule in
+                if rule.field == .directory, case .string(let target) = rule.matcher {
+                    required.append((rule.op, target))
+                }
+            }
+        }
+        return required
+    }
+
+    /// 仅提取顶层确定性正交 `AND` 链上可安全下推至 SQLite `song` 表的预筛条件。
+    public var sqlPrefilters: [SmartPlaylistSQLPrefilter] {
+        guard groupCombinator == .and else { return [] }
+        var filters: [SmartPlaylistSQLPrefilter] = []
+        for group in activeGroups {
+            collectDeterministicRules(in: group) { rule in
+                if let prefilter = Self.sqlPrefilter(for: rule) { filters.append(prefilter) }
+            }
+        }
+        return filters
+    }
+
+    private func collectDeterministicRules(in group: CompiledGroup, visit: (CompiledRule) -> Void) {
+        guard !group.isExcluded, group.combinator == .and else { return }
+        for rule in group.rules { visit(rule) }
+        for subgroup in group.subgroups { collectDeterministicRules(in: subgroup, visit: visit) }
+    }
+
+    private static func sqlPrefilter(for rule: CompiledRule) -> SmartPlaylistSQLPrefilter? {
+        if case .never = rule.matcher { return .contradiction }
+        let intColumn: SmartPlaylistIntegerSQLColumn? = switch rule.field {
+        case .year: .year
+        case .discNumber: .discNumber
+        case .fileSize: .fileSize
+        case .bitRate: .bitRate
+        case .sampleRate: .sampleRate
+        default: nil
+        }
+        if let intColumn {
+            switch rule.matcher {
+            case .intValue(let v): return .integerColumn(intColumn, rule.op, v, v)
+            case .intRange(let lo, let hi): return .integerColumn(intColumn, .between, lo, hi)
+            default: return nil
+            }
+        }
+        if (rule.op == .equals || rule.op == .contains),
+           case .string(let target) = rule.matcher, !target.isEmpty {
+            switch rule.field {
+            case .albumTitle: return .nonEmptyTextColumn(.albumTitle)
+            case .albumArtist: return .nonEmptyTextColumn(.albumArtistName)
+            case .genre: return .nonEmptyTextColumn(.genre)
+            default: break
+            }
+        }
+        switch rule.matcher {
+        case .favoriteMembers(let expected, let members) where expected:
+            if members.isEmpty { return .contradiction }
+            if members.count <= 500, !members.contains(where: { $0.utf8.contains(0) }) {
+                return .idSubset(members.sorted())
+            }
+        case .playlistMembers(let members) where rule.op == .equals:
+            if members.isEmpty { return .contradiction }
+            if members.count <= 500, !members.contains(where: { $0.utf8.contains(0) }) {
+                return .idSubset(members.sorted())
+            }
+        default: break
+        }
+        return nil
+    }
+}
+
+public enum SmartPlaylistDirectoryPolicy {
+    /// 将规则值或提取出的目录路径统一规范化：
+    /// - 反斜杠转 `/`、折叠连续 `/`、去首尾空白；
+    /// - 根目录保留 `"/"`，其余目录去掉首尾 `/`，并转为小写做大小写不敏感比较。
+    public static func normalizedTarget(_ rawValue: String) -> String {
+        var value = rawValue
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\\", with: "/")
+        while value.contains("//") {
+            value = value.replacingOccurrences(of: "//", with: "/")
+        }
+        guard !value.isEmpty else { return "" }
+        if value == "/" { return "/" }
+        while value.hasPrefix("/") { value.removeFirst() }
+        while value.hasSuffix("/") { value.removeLast() }
+        return value.isEmpty ? "/" : value.lowercased()
+    }
+
+    public static func candidateDirectories(
+        for song: Song,
+        inferenceDirectory: String? = nil
+    ) -> [String] {
+        candidateDirectories(
+            filePath: song.filePath,
+            serverFilePath: song.serverFilePath,
+            inferenceDirectory: inferenceDirectory,
+            sourceID: song.sourceID
+        )
+    }
+
+    public static func candidateDirectories(
+        filePath: String,
+        serverFilePath: String? = nil,
+        inferenceDirectory: String? = nil,
+        sourceID: String
+    ) -> [String] {
+        guard sourceID != AppleMusicLibraryIdentity.sourceID else { return [] }
+        var candidates: [String] = []
+        func appendNormalized(_ directory: String) {
+            let normalized = normalizedTarget(directory)
+            guard !normalized.isEmpty, !candidates.contains(normalized) else { return }
+            candidates.append(normalized)
+        }
+        func appendParentDirectories(ofFilePath rawPath: String) {
+            let cleaned = cleanedFilePath(rawPath, sourceID: sourceID)
+            guard let cleaned, cleaned.contains("/") else { return }
+            let parent = AlbumArtistInferencePolicy.directory(ofPath: cleaned)
+            guard !parent.isEmpty else { return }
+            appendNormalized(parent)
+            if let homeRelative = homeRelativeDirectory(parent) {
+                appendNormalized(homeRelative)
+            }
+        }
+
+        if let providerPath = SongPathPresentationPolicy.providerPath(serverFilePath) {
+            appendParentDirectories(ofFilePath: providerPath)
+        }
+        appendParentDirectories(ofFilePath: filePath)
+        if let inferenceDirectory, !inferenceDirectory.isEmpty,
+           inferenceDirectory.contains("/") || !candidates.isEmpty || looksLikeReadableFolderName(inferenceDirectory) {
+            appendNormalized(inferenceDirectory)
+        }
+        return candidates
+    }
+
+    public static func matches(
+        song: Song,
+        inferenceDirectory: String? = nil,
+        op: SmartPlaylistOperator,
+        normalizedTarget target: String
+    ) -> Bool {
+        matches(
+            candidates: candidateDirectories(for: song, inferenceDirectory: inferenceDirectory),
+            op: op,
+            normalizedTarget: target
+        )
+    }
+
+    public static func matches(
+        candidates: [String],
+        op: SmartPlaylistOperator,
+        normalizedTarget target: String
+    ) -> Bool {
+        let values = candidates.isEmpty ? [""] : candidates
+        switch op {
+        case .equals:
+            return values.contains { $0 == target }
+        case .notEquals:
+            return values.allSatisfy { $0 != target }
+        case .contains:
+            guard !target.isEmpty else { return false }
+            return values.contains { $0.contains(target) }
+        case .notContains:
+            guard !target.isEmpty else { return true }
+            return values.allSatisfy { !$0.contains(target) }
+        default:
+            return false
+        }
+    }
+
+    private static func cleanedFilePath(_ rawPath: String, sourceID: String) -> String? {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let lowered = trimmed.lowercased()
+        guard !lowered.hasPrefix("apple-music:"), !lowered.hasPrefix("data:") else { return nil }
+
+        if trimmed.hasPrefix("nfs::") {
+            return SongPathPresentationPolicy.displayPath(filePath: trimmed, sourceID: sourceID)
+        }
+
+        let withoutQuery = stripQueryAndFragment(trimmed)
+        var path: String
+        if looksLikeWindowsDrivePath(withoutQuery) {
+            path = withoutQuery.replacingOccurrences(of: "\\", with: "/")
+        } else if (trimmed.contains("://") || lowered.hasPrefix("file:")),
+                  let components = URLComponents(string: trimmed),
+                  components.scheme != nil {
+            path = components.percentEncodedPath.removingPercentEncoding ?? components.percentEncodedPath
+        } else {
+            path = (withoutQuery.removingPercentEncoding ?? withoutQuery)
+                .replacingOccurrences(of: "\\", with: "/")
+        }
+
+        while path.contains("//") {
+            path = path.replacingOccurrences(of: "//", with: "/")
+        }
+        if (path.contains("/Containers/") || path.hasPrefix("/private/var/mobile/")),
+           let range = path.range(of: "/Documents/") {
+            path = "Documents/" + path[range.upperBound...]
+        }
+        return path.isEmpty ? nil : path
+    }
+
+    private static func stripQueryAndFragment(_ value: String) -> String {
+        let cut = [value.firstIndex(of: "?"), value.firstIndex(of: "#")].compactMap { $0 }.min()
+        return cut.map { String(value[..<$0]) } ?? value
+    }
+
+    private static func looksLikeWindowsDrivePath(_ value: String) -> Bool {
+        guard value.count >= 3 else { return false }
+        let prefix = Array(value.prefix(3))
+        return prefix[0].isLetter && prefix[1] == ":" && (prefix[2] == "/" || prefix[2] == "\\")
+    }
+
+    private static func homeRelativeDirectory(_ directory: String) -> String? {
+        let parts = directory.split(separator: "/", omittingEmptySubsequences: true)
+        guard parts.count >= 2, parts[0] == "Users" || parts[0] == "home" else { return nil }
+        if parts.count == 2 { return "~" }
+        return "~/" + parts.dropFirst(2).joined(separator: "/")
+    }
+
+    /// 排除云盘纯随机长哈希 ID（无 `/` 且长度 >= 20 的纯十六进制/Base64 串），保留真实文件夹名或相对目录。
+    private static func looksLikeReadableFolderName(_ value: String) -> Bool {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        if trimmed.count >= 20,
+           trimmed.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_" }) {
+            return false
+        }
+        return true
+    }
+}
+
+extension LibraryCatalog {
+    /// 按智能歌单 `directory` 规则直接扫描目录表的轻量路径列并返回匹配行号，不物化 `[Song]`。
+    public func matchingDirectorySongRowids(
+        op: SmartPlaylistOperator,
+        value: String,
+        scope: LibrarySongScope = .visible,
+        excludedSourceID: String? = nil
+    ) throws -> ContiguousArray<Int32> {
+        let target = SmartPlaylistDirectoryPolicy.normalizedTarget(value)
+        return try reader.read { db in
+            let (whereSQL, arguments) = try smartPlaylistWhereClause(
+                scope: scope,
+                excludedSourceID: excludedSourceID,
+                in: db
+            )
+            var matched = ContiguousArray<Int32>()
+            let cursor = try Row.fetchCursor(
+                db,
+                sql: """
+                    SELECT s.rowid, source.id, s.filePath, s.serverFilePath, s.inferenceDirectory
+                    FROM song s JOIN source ON source.key = s.sourceKey
+                    WHERE \(whereSQL) ORDER BY s.rowid
+                    """,
+                arguments: arguments
+            )
+            while let row = try cursor.next() {
+                let candidates = SmartPlaylistDirectoryPolicy.candidateDirectories(
+                    filePath: row[2] as String,
+                    serverFilePath: row[3] as String?,
+                    inferenceDirectory: row[4] as String?,
+                    sourceID: row[1] as String
+                )
+                if SmartPlaylistDirectoryPolicy.matches(candidates: candidates, op: op, normalizedTarget: target) {
+                    matched.append(try Self.rowid32(row[0]))
+                }
+            }
+            return matched
+        }
+    }
+
+    /// 流式遍历智能歌单候选歌曲：
+    /// - `excludedSourceID` 与顶层确定性 `AND` 列条件在 SQL 层直接预筛（`OR` 分支与排除子组不参与预筛）；
+    /// - 顶层确定性 `directory` 规则在解码整行 `Song` 前先用轻量路径列过滤，不物化全库 `[Song]`。
+    public func forEachSmartPlaylistCandidate(
+        _ scope: LibrarySongScope = .visible,
+        excludedSourceID: String? = nil,
+        requiredDirectoryRules: [(op: SmartPlaylistOperator, normalizedTarget: String)] = [],
+        sqlPrefilters: [SmartPlaylistSQLPrefilter] = [],
+        _ body: (_ song: Song, _ inferenceDirectory: String?) throws -> Bool
+    ) throws {
+        if sqlPrefilters.contains(.contradiction) { return }
+        try reader.read { db in
+            let (whereSQL, arguments) = try smartPlaylistWhereClause(
+                scope: scope,
+                excludedSourceID: excludedSourceID,
+                sqlPrefilters: sqlPrefilters,
+                in: db
+            )
+            let inferenceColumnIndex = LibraryCatalogSongCodec.Column.extra + 1
+            let cursor = try Row.fetchCursor(
+                db,
+                sql: """
+                    SELECT \(LibraryCatalogSongCodec.selectColumns.replacingOccurrences(of: "song.", with: "s.")), s.inferenceDirectory
+                    FROM song s JOIN source ON source.key = s.sourceKey
+                    WHERE \(whereSQL) ORDER BY s.rowid
+                    """,
+                arguments: arguments
+            )
+            while let row = try cursor.next() {
+                let inferenceDirectory = row[inferenceColumnIndex] as String?
+                if !requiredDirectoryRules.isEmpty {
+                    let candidates = SmartPlaylistDirectoryPolicy.candidateDirectories(
+                        filePath: row[LibraryCatalogSongCodec.Column.filePath] as String,
+                        serverFilePath: row[LibraryCatalogSongCodec.Column.serverFilePath] as String?,
+                        inferenceDirectory: inferenceDirectory,
+                        sourceID: row[LibraryCatalogSongCodec.Column.sourceID] as String
+                    )
+                    let passesDirectory = requiredDirectoryRules.allSatisfy {
+                        SmartPlaylistDirectoryPolicy.matches(
+                            candidates: candidates,
+                            op: $0.op,
+                            normalizedTarget: $0.normalizedTarget
+                        )
+                    }
+                    guard passesDirectory else { continue }
+                }
+                guard try body(try LibraryCatalogSongCodec.decode(row), inferenceDirectory) else { return }
+            }
+        }
+    }
+
+    /// 按智能歌单递归规则树在目录游标上流式匹配并返回命中的歌曲 ID（按目录行号顺序，不物化全库 `[Song]`）。
+    public func matchingSmartPlaylistSongIDs(
+        _ smart: SmartPlaylist,
+        context: SmartPlaylistEvaluationContext = .init(),
+        scope: LibrarySongScope = .visible,
+        excludedSourceID: String? = nil
+    ) throws -> [String] {
+        let filter = SmartPlaylistCompiledFilter.compile(smart, context: context)
+        var matched: [String] = []
+        try forEachSmartPlaylistCandidate(
+            scope,
+            excludedSourceID: excludedSourceID,
+            requiredDirectoryRules: filter.requiredDirectoryRules,
+            sqlPrefilters: filter.sqlPrefilters
+        ) { song, inferenceDirectory in
+            if filter.matches(song: song, inferenceDirectory: inferenceDirectory) {
+                matched.append(song.id)
+            }
+            return true
+        }
+        return matched
+    }
+
+    private func smartPlaylistWhereClause(
+        scope: LibrarySongScope,
+        excludedSourceID: String?,
+        sqlPrefilters: [SmartPlaylistSQLPrefilter] = [],
+        in db: Database
+    ) throws -> (String, StatementArguments) {
+        var (whereSQL, arguments) = try scope.whereClause(in: db)
+        if let excludedSourceID,
+           let excludedKey = try Int64.fetchOne(db, sql: "SELECT key FROM source WHERE id = ?", arguments: [excludedSourceID]) {
+            whereSQL += " AND s.sourceKey != ?"
+            arguments += [excludedKey]
+        }
+        for prefilter in sqlPrefilters {
+            switch prefilter {
+            case .contradiction:
+                whereSQL += " AND 1 = 0"
+            case .integerColumn(let column, let op, let lo, let hi):
+                let expr = "COALESCE(s.\(column.rawValue), 0)"
+                switch op {
+                case .equals:
+                    whereSQL += " AND \(expr) = ?"
+                    arguments += [lo]
+                case .notEquals:
+                    whereSQL += " AND \(expr) != ?"
+                    arguments += [lo]
+                case .greaterThan:
+                    whereSQL += " AND \(expr) > ?"
+                    arguments += [lo]
+                case .lessThan:
+                    whereSQL += " AND \(expr) < ?"
+                    arguments += [lo]
+                case .between:
+                    whereSQL += " AND \(expr) >= ? AND \(expr) <= ?"
+                    arguments += [lo, hi]
+                default:
+                    break
+                }
+            case .nonEmptyTextColumn(let column):
+                whereSQL += " AND s.\(column.rawValue) IS NOT NULL AND s.\(column.rawValue) != ''"
+            case .idSubset(let ids):
+                guard !ids.isEmpty else {
+                    whereSQL += " AND 1 = 0"
+                    continue
+                }
+                whereSQL += " AND s.id IN (\(Self.placeholders(ids.count)))"
+                arguments += StatementArguments(ids)
+            }
+        }
+        return (whereSQL, arguments)
     }
 }

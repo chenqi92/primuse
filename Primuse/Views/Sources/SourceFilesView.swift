@@ -387,49 +387,47 @@ struct SourceFolderPage: View {
         }
     }
 
+    private func localFolderTag(path: String, ancestors: [String]) -> DirectoryFolderTag? {
+        guard current.type == .local else { return nil }
+        return DirectoryFolderTag.forFolder(path: path, of: current, ancestors: ancestors, parentTitle: scopeTitle(for:))
+    }
+
     private func folderRow(_ folder: SourceFileBrowserPolicy.Entry) -> some View {
         let child = location.child(path: folder.path, title: folder.name)
         let childScope = SourceFolderScope.resolve(path: child.path, ancestors: child.ancestors, source: current)
         let count = countsFolders ? model.folderCount(folder.path) : nil
-        return Button {
-            openedFolder = child
-        } label: {
-            SourceFolderRow(
-                name: folder.name,
-                songCount: count,
-                scope: childScope,
-                showsOutside: countsFolders
-            )
+        let folderTag = localFolderTag(path: child.path, ancestors: child.ancestors)
+        return HStack(spacing: 8) {
+            Button { openedFolder = child } label: {
+                SourceFolderRow(name: folder.name, songCount: count, scope: childScope,
+                                showsOutside: countsFolders, showsChevron: folderTag == nil)
+            }
+            .buttonStyle(.plain)
+            if let folderTag {
+                DirectoryFolderTagMenu(tag: folderTag)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary).accessibilityHidden(true)
+            }
         }
-        .buttonStyle(.plain)
         .contextMenu {
+            if let folderTag { DirectoryFolderTagMenu(tag: folderTag) }
             if childScope.isScanned, ScanService.supportsFolderRescan(current) {
                 FolderScanMenuItems { scanHere(child, mode: $0) }
                     .disabled(!current.isEnabled || scanService.scanningSourceIDs.contains(current.id))
             }
             if let count, count > 0 {
-                Button { playFolder(child.path) } label: {
-                    Label("source_files_play_folder", systemImage: "play")
-                }
+                Button { playFolder(child.path) } label: { Label("source_files_play_folder", systemImage: "play") }
             }
             if current.type.itemPathsCarryFileNames {
-                Button { copyPath(folder.path) } label: {
-                    Label("source_files_copy_path", systemImage: "doc.on.doc")
-                }
+                Button { copyPath(folder.path) } label: { Label("source_files_copy_path", systemImage: "doc.on.doc") }
             }
             if canMutateFolders {
                 Section {
-                    Button { folderAction = .rename(child) } label: {
-                        Label("playlist_rename", systemImage: "character.cursor.ibeam")
-                    }
-                    Button { folderAction = .move(child) } label: {
-                        Label("source_move_action", systemImage: "folder")
-                    }
+                    Button { folderAction = .rename(child) } label: { Label("playlist_rename", systemImage: "character.cursor.ibeam") }
+                    Button { folderAction = .move(child) } label: { Label("source_move_action", systemImage: "folder") }
                 }
                 Section {
-                    Button(role: .destructive) { folderAction = .delete(child) } label: {
-                        Label("source_folder_delete", systemImage: "trash")
-                    }
+                    Button(role: .destructive) { folderAction = .delete(child) } label: { Label("source_folder_delete", systemImage: "trash") }
                 }
             }
         }
@@ -468,6 +466,9 @@ struct SourceFolderPage: View {
             }
         } else {
             ToolbarItemGroup(placement: .primaryAction) {
+                if let tag = localFolderTag(path: location.path, ancestors: location.ancestors) {
+                    DirectoryFolderTagMenu(tag: tag)
+                }
                 Menu {
                     Section {
                         if location.isRoot {
@@ -638,28 +639,14 @@ struct SourceFolderPage: View {
         Section {
             if let path = currentSelectablePath {
                 DirectoryCheckRow(
-                    name: String(localized: "current_directory"),
-                    subtitle: currentDirectorySubtitle,
-                    path: path,
-                    icon: location.isRoot ? "shippingbox.fill" : "folder.fill",
-                    iconColor: .orange,
-                    isNavigable: false,
-                    selectedDirectories: scopeSelection,
-                    folderTag: DirectoryFolderTag.forFolder(
-                        path: path,
-                        of: current,
-                        ancestors: location.ancestors,
-                        parentTitle: scopeTitle(for:)
-                    ),
-                    ancestorPaths: location.ancestors,
-                    sourceType: current.type,
-                    ancestorTitle: scopeTitle(for:),
-                    inGroupedList: true
+                    name: String(localized: "current_directory"), subtitle: currentDirectorySubtitle, path: path,
+                    icon: location.isRoot ? "shippingbox.fill" : "folder.fill", iconColor: .orange,
+                    isNavigable: false, selectedDirectories: scopeSelection,
+                    folderTag: DirectoryFolderTag.forFolder(path: path, of: current, ancestors: location.ancestors, parentTitle: scopeTitle(for:)),
+                    ancestorPaths: location.ancestors, sourceType: current.type, ancestorTitle: scopeTitle(for:), inGroupedList: true
                 )
             }
-        } footer: {
-            Text("source_files_scope_editing_hint")
-        }
+        } footer: { Text("source_files_scope_editing_hint") }
         .environment(\.directoryRescanAction, scopeRescanAction)
     }
 
@@ -668,25 +655,11 @@ struct SourceFolderPage: View {
         let count = countsFolders ? model.folderCount(folder.path) ?? 0 : 0
         return DirectoryCheckRow(
             name: folder.name,
-            subtitle: count > 0
-                ? String(format: String(localized: "source_files_folder_count_format"), count)
-                : nil,
-            path: folder.path,
-            icon: "folder.fill",
-            iconColor: .blue,
-            isNavigable: true,
-            selectedDirectories: scopeSelection,
-            onNavigate: { openedFolder = child },
-            folderTag: DirectoryFolderTag.forFolder(
-                path: folder.path,
-                of: current,
-                ancestors: child.ancestors,
-                parentTitle: scopeTitle(for:)
-            ),
-            ancestorPaths: child.ancestors,
-            sourceType: current.type,
-            ancestorTitle: scopeTitle(for:),
-            inGroupedList: true
+            subtitle: count > 0 ? String(format: String(localized: "source_files_folder_count_format"), count) : nil,
+            path: folder.path, icon: "folder.fill", iconColor: .blue,
+            isNavigable: true, selectedDirectories: scopeSelection, onNavigate: { openedFolder = child },
+            folderTag: DirectoryFolderTag.forFolder(path: folder.path, of: current, ancestors: child.ancestors, parentTitle: scopeTitle(for:)),
+            ancestorPaths: child.ancestors, sourceType: current.type, ancestorTitle: scopeTitle(for:), inGroupedList: true
         )
         .environment(\.directoryRescanAction, scopeRescanAction)
     }
@@ -1174,6 +1147,7 @@ private struct SourceFolderRow: View {
     let showsOutside: Bool
     /// 根页「音乐目录」里写上完整路径,同名的目录分得开。
     var detail: String?
+    var showsChevron = true
 
     var body: some View {
         HStack(spacing: 12) {
@@ -1199,10 +1173,12 @@ private struct SourceFolderRow: View {
                 }
             }
             Spacer(minLength: 8)
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
         }
         .contentShape(Rectangle())
     }

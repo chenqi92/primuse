@@ -2567,7 +2567,7 @@ public enum HomeFolderSongOrder: Hashable, Sendable {
     /// download state and source names are not at hand where folders are
     /// listed, and a sort by them would quietly come out as title order.
     public static let criteria: [LibrarySongSortCriterion] = [
-        .title, .artist, .album, .dateAdded, .sourceDate, .format,
+        .title, .artist, .album, .genre, .dateAdded, .sourceDate, .format,
     ]
 
     /// Stored form: empty for track order, otherwise a stable sort identifier.

@@ -1,0 +1,56 @@
+#if os(iOS)
+import Foundation
+import PrimuseKit
+
+extension CarPlaySceneDelegate {
+    /// 车机歌单页的列表只读前 `LibraryScale.maxMaterializedRows` 首;「播放全部」读满一批时说明歌单可能更大,
+    /// 改按歌单的成员 id 播放(不把整张歌单取成歌曲数组)。不是歌单、或没读满时返回 `false`,走原来的路。
+    func playsLargePlaylistByIDs(
+        _ songs: [Song], title: String, shuffled: Bool, donation: SiriMediaDonationContainer?
+    ) -> Bool {
+        guard songs.count >= LibraryScale.maxMaterializedRows, case .playlist(let id)? = donation else { return false }
+        let ids = AppServices.shared.musicLibrary.playlistMemberIDs(id)
+        guard !ids.isEmpty else { return false }
+        SiriMediaInteractionDonor.donate(.playlist(id: id), shuffled: shuffled)
+        AppServices.shared.playerService.shuffleEnabled = shuffled
+        presentPlayback(failureTitle: title) { player in
+            await player.play(queueIDs: ids, order: shuffled ? .shuffled : .asGiven, caller: "CarPlay")
+        }
+        return true
+    }
+
+    /// 开始播放,再等一小会儿看有没有真的放起来:放起来了按设置推「正在播放」,没放起来(远端 401、断网)弹提示。
+    func presentPlayback(failureTitle: String, start: @escaping @MainActor (AudioPlayerService) async -> Void) {
+        let player = AppServices.shared.playerService
+        let requestID = UUID()
+        nowPlayingPresentationTask?.cancel()
+        nowPlayingPresentationRequestID = requestID
+        nowPlayingPresentationTask = Task { @MainActor [weak self] in
+            await start(player)
+            // play() returns once setup is kicked off, but actual playback
+            // (esp. for cloud sources) may take a few seconds. Poll briefly
+            // for the loading-or-playing state, then either push Now Playing
+            // or surface an alert. Without this, a 401 / network failure
+            // leaves the user staring at a blank Now Playing screen.
+            let deadline = Date().addingTimeInterval(5)
+            while Date() < deadline {
+                guard !Task.isCancelled else { return }
+                if player.isPlaying || player.isLoading { break }
+                try? await Task.sleep(for: .milliseconds(150))
+            }
+            guard let self,
+                  !Task.isCancelled,
+                  self.nowPlayingPresentationRequestID == requestID else { return }
+            if player.isPlaying || player.isLoading {
+                if self.layout.opensNowPlayingAfterSelection { self.pushNowPlayingIfNeeded() }
+            } else {
+                self.presentPlayFailureAlert(songTitle: failureTitle)
+            }
+            if self.nowPlayingPresentationRequestID == requestID {
+                self.nowPlayingPresentationTask = nil
+                self.nowPlayingPresentationRequestID = nil
+            }
+        }
+    }
+}
+#endif

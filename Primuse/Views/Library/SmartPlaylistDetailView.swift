@@ -39,6 +39,8 @@ struct SmartPlaylistDetailView: View {
     @State private var pendingRemoval: PlaylistRemovalRequest?
     @State private var songLocation = SongListLocation()
     @State private var matchedCache = SmartPlaylistMatchedCache()
+    /// 点「重试」加一,让 `.task` 按同一组输入重新取。
+    @State private var matchAttempt = 0
     /// 目录上的匹配结果填进 `matchedCache` 之后加一,让页面重画。
     @State private var catalogMatchRevision: UInt64 = 0
     @State private var showNoScraperSourceAlert = false
@@ -104,14 +106,23 @@ struct SmartPlaylistDetailView: View {
     private var isLoadingCatalogMatch: Bool {
         _ = catalogMatchRevision
         guard case .catalog? = matchToken else { return false }
-        return !matchedCache.hasLoaded
+        return !matchedCache.hasLoaded && !matchedCache.showsFailure
+    }
+
+    /// 取任务的身份:输入变了或点了重试都重取。
+    private var matchTaskID: SmartPlaylistMatchTaskID { SmartPlaylistMatchTaskID(token: matchToken, attempt: matchAttempt) }
+
+    /// 读失败而且还没有任何一份好结果时,页面给重试,不说「没有匹配的歌」。有上一份好结果时继续显示它。
+    private func retryMatch() {
+        matchedCache.clearFailure()
+        matchAttempt += 1
     }
 
     private func loadCatalogMatch() async {
         guard let smart, let token = matchToken, case .catalog = token, !matchedCache.holds(token) else { return }
-        let songs = await SmartPlaylistEngine.matchedSongs(smart, in: library, history: PlayHistoryStore.shared)
+        let songs = await SmartPlaylistEngine.matchedSongsRetrying(smart, in: library, history: PlayHistoryStore.shared)
         guard !Task.isCancelled else { return }
-        matchedCache.store(songs, for: token)
+        if let songs { matchedCache.store(songs, for: token) } else { matchedCache.storeFailure() }
         catalogMatchRevision &+= 1
     }
 
@@ -165,7 +176,7 @@ struct SmartPlaylistDetailView: View {
         #if os(macOS)
         let rows = shownRows(matched)
         return AnyView(macBody(matched, rows: rows)
-            .task(id: matchToken) { await loadCatalogMatch() }
+            .task(id: matchTaskID) { await loadCatalogMatch() }
             .onDisappear { songLocation.cancel() }
             .playlistRemovalAlert($pendingRemoval) { _ in
                 NotificationCenter.default.post(name: .primuseSelectPlaylists, object: nil)
@@ -175,7 +186,7 @@ struct SmartPlaylistDetailView: View {
         #else
         return AnyView(
             legacyBody(matched)
-                .task(id: matchToken) { await loadCatalogMatch() }
+                .task(id: matchTaskID) { await loadCatalogMatch() }
                 .songLocationReader(songLocation, revision: shownRows(matched).map(\.id))
                 .onDisappear { songLocation.cancel() }
                 // 平时不占地方, 点右上角的放大镜才在导航栏下面钉出输入框。
@@ -363,6 +374,8 @@ struct SmartPlaylistDetailView: View {
             ProgressView()
                 .frame(maxWidth: .infinity)
                 .padding(.top, 40)
+        } else if matchedCache.showsFailure {
+            LibraryReadFailedView { retryMatch() }.padding(.top, 24)
         } else if matched.isEmpty {
             EmptyStateView(
                 titleKey: "smart_playlist_no_matches",
@@ -544,7 +557,7 @@ struct SmartPlaylistDetailView: View {
             }
             .buttonStyle(.borderedProminent)
             .prominentLabelOnAccent()
-            .disabled(matched.isEmpty)
+            .disabled(matched.isEmpty && !matchedCache.showsFailure)
 
             Button {
                 playAll(shuffled: true)
@@ -553,7 +566,7 @@ struct SmartPlaylistDetailView: View {
                     .labelStyle(.iconOnly)
             }
             .buttonStyle(.bordered)
-            .disabled(matched.isEmpty)
+            .disabled(matched.isEmpty && !matchedCache.showsFailure)
 
             if sourcesStore.containsDownloadableSong(in: matched) {
                 let isDownloading = isOfflineBatchRunning
@@ -582,7 +595,7 @@ struct SmartPlaylistDetailView: View {
             }
             .buttonStyle(.borderedProminent)
             .prominentLabelOnAccent()
-            .disabled(matched.isEmpty)
+            .disabled(matched.isEmpty && !matchedCache.showsFailure)
 
             Button {
                 playAll(shuffled: true)
@@ -591,7 +604,7 @@ struct SmartPlaylistDetailView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
-            .disabled(matched.isEmpty)
+            .disabled(matched.isEmpty && !matchedCache.showsFailure)
 
             if sourcesStore.containsDownloadableSong(in: matched) {
                 let isDownloading = isOfflineBatchRunning
@@ -627,6 +640,8 @@ struct SmartPlaylistDetailView: View {
                                     ProgressView()
                                         .frame(maxWidth: .infinity)
                                         .padding(.top, 48)
+                                } else if matchedCache.showsFailure {
+                                    LibraryReadFailedView { retryMatch() }.frame(maxWidth: .infinity).padding(.top, 48)
                                 } else if matched.isEmpty {
                                     EmptyStateView(
                                         titleKey: "smart_playlist_no_matches",
@@ -701,7 +716,7 @@ struct SmartPlaylistDetailView: View {
             darkAccent: Color(red: 0.22, green: 0.24, blue: 0.42),
             onBack: onMacInlineBack,
             backAccessibilityIdentifier: "smartPlaylistInlineBack",
-            canPlay: matched.contains(where: \.isPlayable),
+            canPlay: matched.contains(where: \.isPlayable) || matchedCache.showsFailure,
             onPlay: { playAll() },
             onShuffle: {
                 playAll(shuffled: true)
@@ -746,9 +761,9 @@ struct SmartPlaylistDetailView: View {
         return AnyView(MacHeaderMoreMenu(sections: [
             [
                 .init(icon: "play.fill", title: String(localized: "play_all"),
-                      enabled: !playable.isEmpty) { playAll() },
+                      enabled: !playable.isEmpty || matchedCache.showsFailure) { playAll() },
                 .init(icon: "shuffle", title: String(localized: "shuffle"),
-                      enabled: !playable.isEmpty) {
+                      enabled: !playable.isEmpty || matchedCache.showsFailure) {
                     playAll(shuffled: true)
                 },
                 .init(icon: "text.line.last.and.arrowtriangle.forward", title: String(localized: "add_to_queue"),
@@ -1043,7 +1058,10 @@ struct SmartPlaylistDetailView: View {
     private func playAll(shuffled: Bool = false) {
         let playable = matched.filteredPlayable()
         let queue = shuffled ? player.shufflePlayOrder(playable) : playable
-        guard !queue.isEmpty else { return }
+        guard !queue.isEmpty else {
+            if matchedCache.showsFailure { LibraryReadFailureNotice.show() }
+            return
+        }
         if shuffled { player.shuffleEnabled = true }
         SiriMediaInteractionDonor.donate(.playlist(id: smartPlaylistID), shuffled: shuffled)
         Task { await player.play(queue: queue, startingAt: 0, recentItem: .init(kind: .playlist, entityID: smartPlaylistID)) }
@@ -1126,37 +1144,5 @@ struct SmartPlaylistDetailView: View {
         case .lessThan: return "<"
         case .between: return "∈"
         }
-    }
-}
-
-/// 详情页的匹配结果与随它而定的封面墙判断, 按引擎的输入版本记一份。
-private final class SmartPlaylistMatchedCache {
-    private var token: SmartPlaylistEngine.MatchToken?
-    // crash-pattern: allow library-array-property 这一张智能歌单命中的歌(详情页正显示的那一列)
-    private(set) var songs: [Song] = []
-    /// 存过一份(目录上的结果到了)。
-    private(set) var hasLoaded = false
-    private var coverWall: Bool?
-
-    func songs(for token: SmartPlaylistEngine.MatchToken, make: () -> [Song]) -> [Song] {
-        if token != self.token { store(make(), for: token) }
-        return songs
-    }
-
-    func holds(_ token: SmartPlaylistEngine.MatchToken) -> Bool { token == self.token }
-
-    func store(_ songs: [Song], for token: SmartPlaylistEngine.MatchToken) {
-        self.songs = songs
-        self.token = token
-        hasLoaded = true
-        coverWall = nil
-    }
-
-    /// 判断的是上面记着的这份结果, 随它一起失效。
-    func coverWallAvailable(_ check: () -> Bool) -> Bool {
-        if let coverWall { return coverWall }
-        let available = check()
-        coverWall = available
-        return available
     }
 }

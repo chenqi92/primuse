@@ -537,6 +537,8 @@ struct PodcastShowSettingsView: View {
     let showID: String
 
     @Environment(\.dismiss) private var dismiss
+    /// 刚打开「仅保留最新一集」、这档节目又有较早单集的下载:问一次要不要现在删掉。
+    @State private var asksToRemoveOlderDownloads = false
     private var store: PodcastStore { PodcastStore.shared }
 
     var body: some View {
@@ -549,8 +551,13 @@ struct PodcastShowSettingsView: View {
                         Text("podcast_order_oldest").tag(PodcastEpisodeOrder?.some(.oldestFirst))
                     }
                     Toggle("podcast_auto_download", isOn: binding(\.autoDownloadsNewEpisodes, show: show))
+                    Toggle("podcast_keep_only_latest_episode", isOn: keepOnlyLatestBinding(show: show))
+                        .accessibilityIdentifier("podcast.show.keepOnlyLatest")
                 } footer: {
-                    Text("podcast_auto_download_footer")
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("podcast_auto_download_footer")
+                        Text("podcast_keep_latest_footer")
+                    }
                 }
                 Section {
                     Picker("podcast_skip_intro", selection: binding(\.skipIntroSeconds, show: show)) {
@@ -578,6 +585,14 @@ struct PodcastShowSettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .alert("podcast_keep_latest_confirm_title", isPresented: $asksToRemoveOlderDownloads) {
+            Button("podcast_keep_latest_confirm_remove", role: .destructive) {
+                store.removeOlderDownloadsForKeepLatest(showID: showID)
+            }
+            Button("podcast_keep_latest_confirm_keep", role: .cancel) {}
+        } message: {
+            Text("podcast_keep_latest_confirm_message")
+        }
         #if os(macOS)
         // Mac 弹框: 标题行 + 底栏「完成」; 弹框里导航标题不显示, 工具栏的「完成」是系统蓝。
         .macFormSheet(title: Text("podcast_show_settings"), systemImage: "slider.horizontal.3") {
@@ -602,6 +617,21 @@ struct PodcastShowSettingsView: View {
         seconds == 0
             ? String(localized: "podcast_skip_off")
             : String(format: String(localized: "podcast_seconds_format %lld"), seconds)
+    }
+
+    /// 打开开关本身只清自动下载的旧集。这档节目若还有别的较早下载(手动下的、升级前下的),问一次要不要一起删;
+    /// 不问就删会删掉用户特意留的,不问也不删则开关看起来没起作用。
+    private func keepOnlyLatestBinding(show: PodcastShow) -> Binding<Bool> {
+        let base = binding(\.keepOnlyLatestEpisode, show: show)
+        return Binding(
+            get: { base.wrappedValue },
+            set: { isOn in
+                base.wrappedValue = isOn
+                if isOn, store.olderDownloadCountForKeepLatest(showID: showID) > 0 {
+                    asksToRemoveOlderDownloads = true
+                }
+            }
+        )
     }
 
     private func binding<Value>(_ keyPath: WritableKeyPath<PodcastShowSettings, Value>, show: PodcastShow) -> Binding<Value> {

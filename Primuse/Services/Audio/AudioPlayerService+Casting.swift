@@ -909,7 +909,7 @@ extension AudioPlayerService {
         }
         guard !queueEntries.isEmpty else { return false }
         // A song playing its range restarts at the range start.
-        if restartsCurrentFirst, currentTime - currentPlaybackRangeStart > 3 {
+        if restartsCurrentFirst, currentTime - currentPlaybackRangeStart - currentTransitionOpeningSkip > 3 {
             plog("previous: restarting current song at time=\(currentTime)")
             seek(to: 0)
             return true

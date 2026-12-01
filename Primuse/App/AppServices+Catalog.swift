@@ -1,9 +1,51 @@
 import Foundation
 import PrimuseKit
+#if os(iOS)
+import UIKit
+#endif
 
 // MARK: - App Intents Bridge, Siri Catalog Podcasts & Startup Source Reconciliation
 
 extension AppServices {
+    /// 源清理失败后的重试间隔: 30 秒起, 每失败一次翻倍, 封顶 10 分钟。
+    nonisolated static func sourceCleanupRetryDelay(failedAttempts: Int) -> Duration {
+        .seconds(min(600, 30 * (1 << min(max(failedAttempts - 1, 0), 5))))
+    }
+
+    /// 把这一批没能清理的请求并回待办(与期间新来的同源请求合并, 标志取并集), 并记一次失败。
+    nonisolated static func mergingFailedSourceCleanups(
+        _ failed: [String: SourceCleanupRequest], into pending: [String: SourceCleanupRequest]
+    ) -> [String: SourceCleanupRequest] {
+        var merged = pending
+        for (id, request) in failed {
+            var next = merged[id] ?? SourceCleanupRequest()
+            next.purgePersistentCaches = next.purgePersistentCaches || request.purgePersistentCaches
+            next.removeImportedFiles = next.removeImportedFiles || request.removeImportedFiles
+            next.uploadSourcesSnapshot = next.uploadSourcesSnapshot || request.uploadSourcesSnapshot
+            next.failedAttempts = max(next.failedAttempts, request.failedAttempts + 1)
+            merged[id] = next
+        }
+        return merged
+    }
+
+    /// 歌没能从目录里删掉(目录暂时不可用)时调用: 清缓存、删导入文件这类不可逆的收尾一概不做,
+    /// 请求留在待办里, 退避之后再来一遍。
+    func retrySourceCleanupLater(_ failed: [String: SourceCleanupRequest]) {
+        pendingSourceCleanup = Self.mergingFailedSourceCleanups(failed, into: pendingSourceCleanup)
+        let attempts = pendingSourceCleanup.values.map(\.failedAttempts).max() ?? 1
+        plog("source cleanup deferred: catalog could not remove songs for \(failed.count) source(s), attempt \(attempts)")
+        sourceCleanupTask?.cancel()
+        sourceCleanupTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: Self.sourceCleanupRetryDelay(failedAttempts: attempts))
+            } catch {
+                return
+            }
+            guard let self, !Task.isCancelled else { return }
+            await self.flushPendingSourceCleanup()
+        }
+    }
+
     func wireIntentBridge() {
         let bridge = PrimuseIntentBridge.shared
         let player = self.playerService
@@ -207,16 +249,12 @@ extension AppServices {
                 return nil
             }
 
-            let songs: [Song]
-            if let playlist = library.playlists.first(where: { $0.id == resolved.selected.id }) {
-                songs = library.playlistSongs(playlist.id)
-            } else if let smart = library.smartPlaylists.first(where: { $0.id == resolved.selected.id }) {
-                songs = await SmartPlaylistEngine.matchedSongIDs(smart, in: library, history: .shared)
-                    .compactMap { library.visibleSong(id: $0) }
-            } else {
-                return nil
+            // 按成员 id 排队,不取整张歌单的歌曲行。
+            guard let ids = await library.playbackMemberIDs(ofPlaylistOrSmart: resolved.selected.id) else { return nil }
+            playerService.shuffleEnabled = false
+            Task { @MainActor [playerService] in
+                await playerService.play(queueIDs: ids, caller: "AppIntent")
             }
-            guard startIntentQueue(songs) != nil else { return nil }
             return String(
                 format: String(localized: "intent_playing_playlist_format"),
                 resolved.selected.name
@@ -494,7 +532,7 @@ extension AppServices {
             )
         case .noScraperSource:
             return String(localized: "intent_scrape_no_source")
-        case .awaitingConfirmation:
+        case .awaitingConfirmation, .readFailed:
             return String(localized: "intent_scrape_deferred")
         }
     }
@@ -558,3 +596,50 @@ extension AppServices {
         )
     }
 }
+
+#if os(iOS)
+/// 退后台时向系统要的一小段后台时间, 撑到已入队的目录写入落盘(`holdBackgroundTimeUntilCatalogWritesCommit`)。
+@MainActor
+private final class CatalogWriteBackgroundAssertion {
+    private var identifier = UIBackgroundTaskIdentifier.invalid
+    private var expired = false
+
+    func begin() {
+        let started = UIApplication.shared.beginBackgroundTask(withName: "primuse.catalog-writes") { [self] in
+            MainActor.assumeIsolated { self.expire() }
+        }
+        // 到期回调在 begin 返回之前就来过: 这条断言当场放掉。
+        if expired {
+            if started != .invalid { UIApplication.shared.endBackgroundTask(started) }
+            return
+        }
+        identifier = started
+    }
+
+    func expire() {
+        expired = true
+        end()
+    }
+
+    func end() {
+        guard identifier != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(identifier)
+        identifier = .invalid
+    }
+}
+
+extension AppServices {
+    /// 场景进入后台时调用: 目录写入排在后台队列里, 进程挂起后又被系统直接结束的话, 没做完的一批就丢了。
+    /// 先要一段后台时间, 等队列做完(或系统收回时间)再放掉; 不阻塞主线程。
+    func holdBackgroundTimeUntilCatalogWritesCommit() {
+        let assertion = CatalogWriteBackgroundAssertion()
+        assertion.begin()
+        let library = musicLibrary
+        Task { @MainActor in
+            let committed = await library.commitQueuedCatalogWrites()
+            if !committed { plog("catalog writes not fully committed before leaving the foreground") }
+            assertion.end()
+        }
+    }
+}
+#endif

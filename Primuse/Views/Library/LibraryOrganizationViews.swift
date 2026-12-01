@@ -91,17 +91,14 @@ struct AlbumReleaseCategoryMenu: View {
                 Toggle(LocalizedStringKey(category.titleKey), isOn: Binding(
                     get: { categories.contains(category) },
                     set: { selected in
-                        let songs = library.albumSongs(album.id)
-                        var updated = store.categories(album: album, songs: songs)
-                        if selected { updated.insert(category) } else { updated.remove(category) }
-                        if updated.isEmpty { updated = [category] }
-                        store.set(updated, albumID: album.id, songIDs: songs.map(\.id))
+                        AlbumReleaseCategoryWriter.set(category, selected: selected, album: album,
+                                                       songs: library.albumSongsIfReadable(album.id), store: store)
                     }
                 ))
             }
             Divider()
             Button("release_category_automatic") {
-                store.set(nil, albumID: album.id, songIDs: library.albumSongs(album.id).map(\.id))
+                AlbumReleaseCategoryWriter.setAutomatic(album: album, songs: library.albumSongsIfReadable(album.id), store: store)
             }
         } label: {
             Label("release_category", systemImage: "square.grid.2x2")

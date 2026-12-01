@@ -128,4 +128,143 @@ final class MissingArtworkRenderingTests: XCTestCase {
                 && Int(pixels[offset + 2]) > Int(pixels[offset + 1]) + 20
         }.count
     }
+
+    #if os(iOS)
+    func testPlaceholderAndResolvedCoverRemainStableAcrossNetworkAndCacheSignals() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive && $0.session.role == .windowApplication })
+        let previousWindow = scene.keyWindow
+        let side: CGFloat = 120
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: side, height: side)
+        let root = UIViewController()
+        root.view.backgroundColor = .magenta
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+
+        let songID = "flicker-regression-\(UUID().uuidString)"
+        let artworkView = CachedArtworkView(
+            coverRef: nil,
+            songID: songID,
+            size: side,
+            cornerRadius: 0,
+            sourceID: "missing-source",
+            filePath: "/missing/\(songID).mp3",
+            fileFormat: .mp3
+        )
+        .environment(AppServices.shared.sourceManager)
+        .environment(AppServices.shared.musicLibrary)
+        .frame(width: side, height: side)
+
+        let host = UIHostingController(rootView: artworkView)
+        host.view.backgroundColor = .clear
+        host.safeAreaRegions = []
+        root.addChild(host)
+        root.view.addSubview(host.view)
+        host.view.frame = CGRect(x: 0, y: 0, width: side, height: side)
+        host.didMove(toParent: root)
+
+        defer {
+            MetadataAssetStore.shared.invalidateCoverCacheSync(forSongID: songID)
+            host.willMove(toParent: nil)
+            host.view.removeFromSuperview()
+            host.removeFromParent()
+            window.isHidden = true
+            window.rootViewController = nil
+            previousWindow?.makeKeyAndVisible()
+        }
+
+        func centerRGB() throws -> (Int, Int, Int) {
+            root.view.layoutIfNeeded()
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let snapshot = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+                root.view.drawHierarchy(in: CGRect(x: 0, y: 0, width: side, height: side), afterScreenUpdates: true)
+            }
+            let cg = try XCTUnwrap(snapshot.cgImage)
+            var bytes = [UInt8](repeating: 0, count: cg.width * cg.height * 4)
+            let ctx = try XCTUnwrap(CGContext(
+                data: &bytes, width: cg.width, height: cg.height,
+                bitsPerComponent: 8, bytesPerRow: cg.width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+            let mid = ((cg.height / 2) * cg.width + (cg.width / 2)) * 4
+            return (Int(bytes[mid]), Int(bytes[mid + 1]), Int(bytes[mid + 2]))
+        }
+
+        func isPureMagenta(_ rgb: (Int, Int, Int)) -> Bool {
+            rgb.0 > 235 && rgb.1 < 20 && rgb.2 > 235
+        }
+
+        func solidPNG(_ color: UIColor) throws -> Data {
+            let img = UIGraphicsImageRenderer(size: CGSize(width: 96, height: 96)).image { ctx in
+                color.setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: 96, height: 96))
+            }
+            return try XCTUnwrap(img.pngData())
+        }
+
+        // 1. Wait for missing cover attempt to finish and reveal placeholder.
+        var settledPlaceholder = false
+        for _ in 0..<20 {
+            try await Task.sleep(for: .milliseconds(50))
+            if !isPureMagenta(try centerRGB()) {
+                settledPlaceholder = true
+                break
+            }
+        }
+        XCTAssertTrue(settledPlaceholder, "Placeholder did not appear after missing cover load")
+
+        // 2. Network path changes and retry signals must NOT drop placeholder to Color.clear (.magenta).
+        NetworkMonitor.shared.simulatePathGenerationBumpForTesting()
+        NotificationCenter.default.post(name: .primuseArtworkDidCache, object: songID)
+        for delayMs in [0, 20, 60, 140] {
+            if delayMs > 0 { try await Task.sleep(for: .milliseconds(delayMs)) }
+            let rgb = try centerRGB()
+            XCTAssertFalse(isPureMagenta(rgb), "Placeholder blinked to blank at +\(delayMs)ms: \(rgb)")
+        }
+
+        // 3. Caching real artwork promotes placeholder to the green cover.
+        let greenData = try solidPNG(UIColor(red: 0, green: 0.85, blue: 0, alpha: 1))
+        let cachedGreen = await MetadataAssetStore.shared.cacheCover(greenData, forSongID: songID)
+        XCTAssertTrue(cachedGreen)
+        var resolvedGreen = false
+        for _ in 0..<25 {
+            try await Task.sleep(for: .milliseconds(50))
+            let rgb = try centerRGB()
+            if rgb.1 > 160 && rgb.0 < 80 && rgb.2 < 80 {
+                resolvedGreen = true
+                break
+            }
+        }
+        XCTAssertTrue(resolvedGreen, "Placeholder did not upgrade to newly cached green cover")
+
+        // 4. Resolved cover must stay rock-solid across repeated pathGeneration and DidCache bursts.
+        for _ in 0..<5 {
+            NetworkMonitor.shared.simulatePathGenerationBumpForTesting()
+            NotificationCenter.default.post(name: .primuseArtworkDidCache, object: songID)
+            let rgb = try centerRGB()
+            XCTAssertTrue(rgb.1 > 160 && rgb.0 < 80 && rgb.2 < 80, "Resolved cover flickered: \(rgb)")
+            try await Task.sleep(for: .milliseconds(25))
+        }
+
+        // 5. Explicit invalidation still replaces the cover immediately.
+        let blueData = try solidPNG(UIColor(red: 0, green: 0, blue: 0.9, alpha: 1))
+        _ = await MetadataAssetStore.shared.storeCover(blueData, for: songID)
+        NotificationCenter.default.post(name: .primuseArtworkDidInvalidate, object: songID)
+        var replacedWithBlue = false
+        for _ in 0..<25 {
+            try await Task.sleep(for: .milliseconds(50))
+            let rgb = try centerRGB()
+            if rgb.2 > 160 && rgb.0 < 80 && rgb.1 < 80 {
+                replacedWithBlue = true
+                break
+            }
+        }
+        XCTAssertTrue(replacedWithBlue, "Explicit invalidation did not replace cover with blue image")
+    }
+    #endif
 }

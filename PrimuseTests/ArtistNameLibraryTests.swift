@@ -688,7 +688,9 @@ final class FileAlbumArtistLibraryTests: XCTestCase {
     func testCollaborationAlbumToggleRegroupsExistingSongsAndSurvivesReload() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let library = MusicLibrary(storageDirectory: directory, artistNameConfiguration: .defaultValue)
+        var splitConfiguration = ArtistNameConfiguration.defaultValue
+        splitConfiguration.mergesCollaborativeAlbums = false
+        let library = MusicLibrary(storageDirectory: directory, artistNameConfiguration: splitConfiguration)
         let originals = ["A-Lin", "陈立农", "黄子弘凡"].enumerated().map { index, guest in
             var row = song(id: "\(index)", metadata: .init(artist: "吉克隽逸 & \(guest)", albumTitle: "归程"))
             row.sourceID = index == 0 ? "baidu" : "smb"
@@ -699,8 +701,7 @@ final class FileAlbumArtistLibraryTests: XCTestCase {
         library.addSongs(originals, affectedSourceIDs: ["baidu", "smb"])
         for _ in 0..<200 where library.albums.count != 3 { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(library.albums.count, 3)
-        var configuration = ArtistNameConfiguration.defaultValue
-        configuration.mergesCollaborativeAlbums = true
+        let configuration = ArtistNameConfiguration.defaultValue
         library.updateArtistNameConfiguration(configuration)
         for _ in 0..<200 where library.albums.count != 1 { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(library.albums.count, 1)
@@ -710,10 +711,9 @@ final class FileAlbumArtistLibraryTests: XCTestCase {
         XCTAssertEqual(Set(library.songs.compactMap(\.artistName)), Set(originals.compactMap(\.artistName)))
         XCTAssertEqual(Set(library.songs.compactMap(\.albumArtistName)), Set(originals.compactMap(\.albumArtistName)))
         _ = await library.persistNowAndWait()
-
         let restored = MusicLibrary(storageDirectory: directory, artistNameConfiguration: configuration)
         XCTAssertEqual(restored.albums.count, 1)
-        restored.updateArtistNameConfiguration(.defaultValue)
+        restored.updateArtistNameConfiguration(splitConfiguration)
         for _ in 0..<200 where restored.albums.count != 3 { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(restored.albums.count, 3)
         XCTAssertEqual(Set(restored.songs.compactMap(\.albumID)).count, 3)
@@ -1758,12 +1758,12 @@ final class ArtistNameSettingsStoreTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = ArtistNameSettingsStore(defaults: defaults, syncsThroughICloud: false)
-        XCTAssertFalse(store.configuration.mergesCollaborativeAlbums)
-        store.setMergesCollaborativeAlbums(true)
+        XCTAssertTrue(store.configuration.mergesCollaborativeAlbums)
+        store.setMergesCollaborativeAlbums(false)
         let restored = ArtistNameSettingsStore(defaults: defaults, syncsThroughICloud: false)
-        XCTAssertTrue(restored.configuration.mergesCollaborativeAlbums)
-        restored.setMergesCollaborativeAlbums(false)
-        XCTAssertFalse(ArtistNameConfiguration.load(from: defaults).mergesCollaborativeAlbums)
+        XCTAssertFalse(restored.configuration.mergesCollaborativeAlbums)
+        restored.setMergesCollaborativeAlbums(true)
+        XCTAssertTrue(ArtistNameConfiguration.load(from: defaults).mergesCollaborativeAlbums)
     }
 
     func testUnsupportedFutureConfigurationIsPreservedUntilUserEdits() throws {

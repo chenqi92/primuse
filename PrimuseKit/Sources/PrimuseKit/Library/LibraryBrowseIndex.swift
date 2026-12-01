@@ -317,7 +317,7 @@ public enum LibraryAlbumBrowseOrder: String, CaseIterable, Sendable {
 
     /// 电视资料库专辑墙记住的排序方式。
     public static let tvStorageKey = "primuse.tv.albumSort.v1"
-    public static let tvDefault: LibraryAlbumBrowseOrder = .artist
+    public static let tvDefault: LibraryAlbumBrowseOrder = .title
 
     /// 有首字母索引栏的排序。
     public var hasLetterIndex: Bool { self == .artist || self == .title }

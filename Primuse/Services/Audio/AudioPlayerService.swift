@@ -1326,6 +1326,7 @@ final class AudioPlayerService {
     var crossfadeTimerAttemptID: UUID?
     var crossfadeTriggered = false
     @ObservationIgnored var silenceProfiles: [String: AudioSilenceProfile] = [:]
+    @ObservationIgnored let transitionLeadingTrims = TransitionLeadingTrimLedger()
     @ObservationIgnored var smartMixAnalyses: [String: SmartMixTrackAnalysis] = [:]
     @ObservationIgnored private var smartMixPlatformAnalysisTasks: [
         String: SmartMixPlatformAnalysisTask
@@ -2576,7 +2577,7 @@ extension AudioPlayerService {
 
     /// 这一条开播时走视频管线(AVPlayer 放画面)还是音频管线。音乐 MV 照旧,有声内容的视频听播放页上的选择。
     func usesVideoPipeline(for song: Song) -> Bool {
-        if embeddedKaraokeFile?.songID == song.id { return false }
+        if song.cueStartTime != nil || song.cueEndTime != nil || song.appliedPlaybackRange != nil || embeddedKaraokeFile?.songID == song.id { return false }
         guard let mvPath = song.mvPath?.trimmingCharacters(in: .whitespacesAndNewlines),
               !mvPath.isEmpty else { return false }
         return SpokenWordVideoPolicy.usesVideoPipeline(
@@ -8419,90 +8420,13 @@ extension AudioPlayerService {
         }
     }
 
-    private func transitionPreparedStream(
-        _ stream: AudioBufferStream,
-        for song: Song,
-        sourceStartTime: TimeInterval = 0,
-        completeFileURL: URL? = nil
-    ) -> AudioBufferStream {
-        let segmentedStream = segmented(stream, for: song, sourceStartTime: sourceStartTime)
-        let settings = playbackSettings.snapshot()
-        let effectsEnabled = settings.outputMode == .effects
-        let smartCrossfade = effectsEnabled
-            && settings.crossfadeEnabled
-            && settings.crossfadeMode == .smart
-        let trimLeading = effectsEnabled
-            && (settings.skipLeadingSilenceEnabled || smartCrossfade)
-        let trimTrailing = effectsEnabled
-            && (settings.skipTrailingSilenceEnabled || smartCrossfade)
-
-        silenceProfiles[song.id] = nil
-        resetSmartMixAnalysis(for: song.id)
-        if smartCrossfade, let completeFileURL {
-            scheduleMusicUnderstandingAnalysis(
-                for: song.id,
-                completeFileURL: completeFileURL
-            )
-        }
-        guard trimLeading || trimTrailing else { return smartSpeedProcessed(segmentedStream, for: song) }
-
-        let songID = song.id
-        let maximumTrimDuration = max(12, settings.crossfadeDuration)
-        let profileHandler: @Sendable (AudioSilenceProfile) -> Void = { [weak self] profile in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                if self.silenceProfiles.count >= 64,
-                   self.silenceProfiles[songID] == nil,
-                   let oldestKey = self.silenceProfiles.keys.first {
-                    self.silenceProfiles[oldestKey] = nil
-                }
-                self.silenceProfiles[songID] = profile
-                if profile.leadingTrimmedDuration > 0.01
-                    || profile.trailingTrimmedDuration > 0.01 {
-                    plog(String(
-                        format: "Smart transition profile %@: head %.2fs, tail %.2fs, playable %.2fs",
-                        String(songID.prefix(8)),
-                        profile.leadingTrimmedDuration,
-                        profile.trailingTrimmedDuration,
-                        profile.playableDuration
-                    ))
-                }
-            }
-        }
-
-        guard smartCrossfade else {
-            return smartSpeedProcessed(AudioSilenceStream.trim(
-                segmentedStream,
-                leading: trimLeading,
-                trailing: trimTrailing,
-                maximumLeadingDuration: maximumTrimDuration,
-                maximumTrailingDuration: maximumTrimDuration,
-                onProfile: profileHandler
-            ), for: song)
-        }
-
-        return smartSpeedProcessed(AudioSilenceStream.trimAnalyzingSmartMix(
-            segmentedStream,
-            leading: trimLeading,
-            trailing: trimTrailing,
-            maximumLeadingDuration: maximumTrimDuration,
-            maximumTrailingDuration: maximumTrimDuration,
-            onSmartMixAnalysis: { [weak self] analysis in
-                Task { @MainActor [weak self] in
-                    self?.storeSmartMixAnalysis(analysis, for: songID)
-                }
-            },
-            onProfile: profileHandler
-        ), for: song)
-    }
-
-    private func resetSmartMixAnalysis(for songID: String) {
+    func resetSmartMixAnalysis(for songID: String) {
         smartMixPlatformAnalysisTasks[songID]?.task.cancel()
         smartMixPlatformAnalysisTasks[songID] = nil
         smartMixAnalyses[songID] = nil
     }
 
-    private func storeSmartMixAnalysis(
+    func storeSmartMixAnalysis(
         _ analysis: SmartMixTrackAnalysis,
         for songID: String
     ) {
@@ -8528,7 +8452,7 @@ extension AudioPlayerService {
         smartMixAnalyses[songID] = analysis
     }
 
-    private func scheduleMusicUnderstandingAnalysis(
+    func scheduleMusicUnderstandingAnalysis(
         for songID: String,
         completeFileURL: URL
     ) {
@@ -9965,24 +9889,5 @@ extension AudioPlayerService {
         let pausedAt: TimeInterval
         let recoveryWasArmed: Bool
         let disturbanceGeneration: UInt64
-    }
-}
-
-/// 跳过整个来源之前的倒计时(见 `AudioPlayerService.handleUnavailableSourceFailure`)。
-struct PendingSourceSkip: Equatable {
-    static let countdownSeconds = 5
-
-    let sourceID: String
-    let songID: String
-    /// 来源为什么放不了,倒计时作废后留在提示上。
-    let reason: String
-    var secondsRemaining: Int
-
-    var message: String {
-        String(
-            format: String(localized: "source_skip_countdown %@ %lld"),
-            reason,
-            Int64(secondsRemaining)
-        )
     }
 }

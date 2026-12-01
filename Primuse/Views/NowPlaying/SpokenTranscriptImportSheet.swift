@@ -15,13 +15,15 @@ struct SpokenTranscriptImportRequest: Identifiable {
         return ordered.count == songs.count ? ordered : songs
     }
 
-    /// 正在听的这本书(本机下载的播客节目也算一本)。
+    /// 正在听的这本书(本机下载或 RSS 订阅的播客单集也算一本)。
     @MainActor
     static func currentBook(player: AudioPlayerService, library: MusicLibrary) -> SpokenTranscriptImportRequest? {
         guard let song = player.currentSong else { return nil }
         let book = player.currentSpokenWordBook
-        let songs = (book?.items.map(\.id) ?? [song.id]).compactMap { library.song(id: $0) }
-        guard !songs.isEmpty else { return nil }
+        let resolved = (book?.items.map(\.id) ?? [song.id]).compactMap { id in
+            library.song(id: id) ?? (id == song.id ? song : nil)
+        }
+        let songs = resolved.isEmpty ? [song] : resolved
         return SpokenTranscriptImportRequest(title: book?.title ?? song.albumTitle ?? song.title, songs: songs)
     }
 }
@@ -97,10 +99,10 @@ struct SpokenTranscriptImportSheet: View {
         }
     }
 
-    /// 能选的文件:各种能读的歌词 / 字幕格式和纯文本。
+    /// 能选的文件:各种能读的歌词 / 字幕格式、纯文本与二进制兜底(兼容被第三方应用关联的字幕扩展名)。
     static let contentTypes: [UTType] = {
-        var types: [UTType] = [.plainText]
-        for fileExtension in PrimuseConstants.readableLyricsExtensions {
+        var types: [UTType] = [.plainText, .text, .data]
+        for fileExtension in PrimuseConstants.readableLyricsExtensions + ["txt"] {
             if let type = UTType(filenameExtension: fileExtension), !types.contains(type) {
                 types.append(type)
             }
@@ -336,14 +338,28 @@ enum SpokenTranscriptImportReader {
                 let name = url.lastPathComponent
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                guard let data = try? Data(contentsOf: url), data.count <= limit,
-                      let text = TextEncodingRepair.decodeTextFile(data)?.text else {
+                guard let data = readBytes(from: url, limit: limit),
+                      let text = SpokenTranscriptImportPolicy.decodeTranscriptText(data) else {
                     return LoadedFile(name: name, lines: nil)
                 }
-                let lines = LyricsContentParser.parseText(TextEncodingRepair.repairedLyricsDocument(text) ?? text)
+                let lines = LyricsContentParser.parseText(text)
                 return LoadedFile(name: name, lines: lines.isEmpty ? nil : lines)
             }
         }.value
+    }
+
+    private nonisolated static func readBytes(from url: URL, limit: Int) -> Data? {
+        if let data = try? Data(contentsOf: url) {
+            return data.count <= limit ? data : nil
+        }
+        var coordinated: Data?
+        var error: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &error) { resolved in
+            if let data = try? Data(contentsOf: resolved), data.count <= limit {
+                coordinated = data
+            }
+        }
+        return error == nil ? coordinated : nil
     }
 
     /// 各章按什么名字对:音频文件名(服务端的歌曲路径是合成的,问音乐源要真名)和标题。
@@ -361,7 +377,9 @@ enum SpokenTranscriptImportReader {
             if let files = connectors[song.sourceID] ?? nil {
                 fileName = await files.serverAudioFileName(for: song.filePath)
             } else if !song.isCueTrack, !song.isStreamDescriptor {
-                fileName = (song.filePath as NSString).lastPathComponent
+                fileName = song.filePath.contains("://")
+                    ? (URL(string: song.filePath)?.lastPathComponent ?? (song.filePath as NSString).lastPathComponent)
+                    : (song.filePath as NSString).lastPathComponent
             }
             tracks.append(SpokenTranscriptImportMatcher.Track(
                 id: song.id,

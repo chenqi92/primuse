@@ -85,10 +85,9 @@ actor MotionArtworkEndpointClient {
 
     private struct InFlightResolve {
         let id: UUID
+        let usesScraper: Bool
         var producer: Task<Void, Never>?
-        var waiters: [
-            UUID: CheckedContinuation<MotionArtworkEndpointResolveResult, any Error>
-        ]
+        var waiters: [UUID: CheckedContinuation<MotionArtworkEndpointResolveResult, any Error>]
     }
 
     private enum RequestPurpose: Sendable {
@@ -157,6 +156,7 @@ actor MotionArtworkEndpointClient {
         durationMs: Int? = nil
     ) async throws -> MotionArtworkEndpointResolveResult {
         guard Self.isValidEndpoint(endpoint) else {
+            plog("⚠️ MotionArtwork rejected invalid endpoint host=\(Self.endpointLabel(endpoint))")
             throw MotionArtworkEndpointClientError.invalidEndpoint
         }
         try Task.checkCancellation()
@@ -205,6 +205,7 @@ actor MotionArtworkEndpointClient {
         allowExpensiveNetwork: Bool
     ) async throws -> MotionArtworkLookupResult {
         guard Self.isValidEndpoint(endpoint) else {
+            plog("⚠️ MotionArtwork rejected invalid endpoint host=\(Self.endpointLabel(endpoint))")
             throw MotionArtworkEndpointClientError.invalidEndpoint
         }
         return try await lookupUncoalesced(
@@ -220,6 +221,7 @@ actor MotionArtworkEndpointClient {
         allowExpensiveNetwork: Bool
     ) async throws -> MotionArtworkEndpointDownloadResult {
         guard Self.isValidEndpoint(endpoint) else {
+            plog("⚠️ MotionArtwork rejected invalid endpoint host=\(Self.endpointLabel(endpoint))")
             throw MotionArtworkEndpointClientError.invalidEndpoint
         }
         return try await downloadUncoalesced(
@@ -254,6 +256,7 @@ actor MotionArtworkEndpointClient {
         let inFlightID = UUID()
         inFlightResolutions[identity] = InFlightResolve(
             id: inFlightID,
+            usesScraper: scraper != nil,
             producer: nil,
             waiters: [waiterID: continuation]
         )
@@ -310,6 +313,7 @@ actor MotionArtworkEndpointClient {
             return
         }
         inFlightResolutions.removeValue(forKey: identity)
+        Self.logResolutionOutcome(result, identity: identity, usesScraper: inFlight.usesScraper)
         for continuation in inFlight.waiters.values {
             continuation.resume(with: result)
         }
@@ -381,28 +385,37 @@ actor MotionArtworkEndpointClient {
             purpose: .lookup(configuredEndpoint: endpoint)
         )
 
+        let host = Self.endpointLabel(endpoint)
         switch http.statusCode {
         case 200...299:
-            let serviceResponse = try decodeServiceResponse(data)
-            return MotionArtworkServiceResolver.resolve(
+            let serviceResponse = try decodeServiceResponse(data, host: host)
+            let resolved = MotionArtworkServiceResolver.resolve(
                 input: input,
                 response: serviceResponse,
                 now: now()
             )
+            if case .asset = resolved {} else {
+                plog("ℹ️ MotionArtwork lookup unmatched outcome=\(Self.lookupOutcomeTag(resolved)) host=\(host)")
+            }
+            return resolved
         case 404:
+            plog("ℹ️ MotionArtwork lookup HTTP 404 host=\(host)")
             return .notFound
         case 409:
-            let serviceResponse = try decodeServiceResponse(data)
+            let serviceResponse = try decodeServiceResponse(data, host: host)
             guard serviceResponse.schemaVersion
                     == MotionArtworkServiceRequest.currentSchemaVersion else {
+                plog("⚠️ MotionArtwork lookup HTTP 409 unsupported schema=\(serviceResponse.schemaVersion) host=\(host)")
                 return .unsupported
             }
+            plog("ℹ️ MotionArtwork lookup HTTP 409 ambiguous candidates=\(serviceResponse.candidates.count) host=\(host)")
             return .ambiguous(serviceResponse.candidates.map(\.album))
         case 429, 500...599:
-            return .temporarilyUnavailable(
-                retryAfter: Self.retryAfterDate(from: http, now: now())
-            )
+            let retryAfter = Self.retryAfterDate(from: http, now: now())
+            plog("⚠️ MotionArtwork lookup HTTP \(http.statusCode) host=\(host) hasRetryAfter=\(retryAfter != nil)")
+            return .temporarilyUnavailable(retryAfter: retryAfter)
         default:
+            plog("⚠️ MotionArtwork lookup unexpected HTTP \(http.statusCode) host=\(host)")
             throw MotionArtworkEndpointClientError.unexpectedHTTPStatus(http.statusCode)
         }
     }
@@ -413,12 +426,14 @@ actor MotionArtworkEndpointClient {
         allowExpensiveNetwork: Bool
     ) async throws -> MotionArtworkEndpointDownloadResult {
         guard asset.kind == .animatedImage else {
+            plog("⚠️ MotionArtwork rejected unsupported asset kind=\(asset.kind.rawValue) host=\(Self.endpointLabel(endpoint))")
             throw MotionArtworkEndpointClientError.unsupportedAssetKind(asset.kind)
         }
         guard Self.isAuthorizedAssetURL(
             asset.assetURL,
             configuredEndpoint: endpoint
         ) else {
+            plog("⚠️ MotionArtwork rejected unauthorized asset host=\(Self.endpointLabel(asset.assetURL)) configured=\(Self.endpointLabel(endpoint))")
             throw MotionArtworkEndpointClientError.invalidAssetURL
         }
         try Task.checkCancellation()
@@ -448,11 +463,13 @@ actor MotionArtworkEndpointClient {
             purpose: .asset(configuredEndpoint: endpoint)
         )
 
+        let assetHost = Self.endpointLabel(asset.assetURL)
         switch http.statusCode {
         case 200...299:
             try Task.checkCancellation()
             guard let descriptor = try await Self.inspectAnimatedImage(data),
                   descriptor.isAnimated else {
+                plog("⚠️ MotionArtwork asset rejected (notAnimatedImage) bytes=\(data.count) host=\(assetHost)")
                 throw MotionArtworkEndpointClientError.notAnimatedImage
             }
             try Task.checkCancellation()
@@ -464,12 +481,14 @@ actor MotionArtworkEndpointClient {
                 )
             )
         case 404:
+            plog("ℹ️ MotionArtwork asset HTTP 404 host=\(assetHost)")
             return .notFound
         case 429, 500...599:
-            return .temporarilyUnavailable(
-                retryAfter: Self.retryAfterDate(from: http, now: now())
-            )
+            let retryAfter = Self.retryAfterDate(from: http, now: now())
+            plog("⚠️ MotionArtwork asset HTTP \(http.statusCode) host=\(assetHost) hasRetryAfter=\(retryAfter != nil)")
+            return .temporarilyUnavailable(retryAfter: retryAfter)
         default:
+            plog("⚠️ MotionArtwork asset unexpected HTTP \(http.statusCode) host=\(assetHost)")
             throw MotionArtworkEndpointClientError.unexpectedHTTPStatus(http.statusCode)
         }
     }
@@ -499,6 +518,7 @@ actor MotionArtworkEndpointClient {
             limit: serviceResponseLimit, allowExpensiveNetwork: allowExpensiveNetwork
         )
         guard (200...299).contains(response.statusCode) else {
+            plog("⚠️ MotionArtwork script playlist HTTP \(response.statusCode) host=\(Self.endpointLabel(url))")
             throw MotionArtworkEndpointClientError.unexpectedHTTPStatus(response.statusCode)
         }
         return bytes
@@ -511,21 +531,27 @@ actor MotionArtworkEndpointClient {
             asset.assetURL, endpoint: endpoint, allowedHosts: allowedHosts,
             limit: animatedImageLimit, allowExpensiveNetwork: allowExpensiveNetwork
         )
+        let assetHost = Self.endpointLabel(asset.assetURL)
         switch response.statusCode {
         case 200...299:
             if asset.kind == .video {
-                try await Self.validateVideo(data)
+                try await Self.validateVideo(data, host: assetHost)
                 return .video(data)
             }
             guard let descriptor = try await Self.inspectAnimatedImage(data), descriptor.isAnimated else {
+                plog("⚠️ MotionArtwork script asset rejected (notAnimatedImage) bytes=\(data.count) host=\(assetHost)")
                 throw MotionArtworkEndpointClientError.notAnimatedImage
             }
             return .downloaded(MotionArtworkEndpointDownload(asset: asset, data: data, descriptor: descriptor))
         case 404:
+            plog("ℹ️ MotionArtwork script asset HTTP 404 host=\(assetHost)")
             return .notFound
         case 429, 500...599:
-            return .temporarilyUnavailable(retryAfter: Self.retryAfterDate(from: response, now: now()))
+            let retryAfter = Self.retryAfterDate(from: response, now: now())
+            plog("⚠️ MotionArtwork script asset HTTP \(response.statusCode) host=\(assetHost) hasRetryAfter=\(retryAfter != nil)")
+            return .temporarilyUnavailable(retryAfter: retryAfter)
         default:
+            plog("⚠️ MotionArtwork script asset unexpected HTTP \(response.statusCode) host=\(assetHost)")
             throw MotionArtworkEndpointClientError.unexpectedHTTPStatus(response.statusCode)
         }
     }
@@ -534,6 +560,7 @@ actor MotionArtworkEndpointClient {
         _ url: URL, endpoint: URL, allowedHosts: [String], limit: Int, allowExpensiveNetwork: Bool
     ) async throws -> (Data, HTTPURLResponse) {
         guard Self.isAuthorizedScriptAssetURL(url, configuredEndpoint: endpoint, allowedHosts: allowedHosts) else {
+            plog("⚠️ MotionArtwork rejected unauthorized script asset host=\(Self.endpointLabel(url)) configured=\(Self.endpointLabel(endpoint))")
             throw MotionArtworkEndpointClientError.invalidAssetURL
         }
         var request = URLRequest(url: url)
@@ -549,21 +576,43 @@ actor MotionArtworkEndpointClient {
         data.count >= 12 && data.dropFirst(4).prefix(4).elementsEqual("ftyp".utf8)
     }
 
-    private nonisolated static func validateVideo(_ data: Data) async throws {
-        guard isVideoData(data) else { throw MotionArtworkEndpointClientError.notAnimatedImage }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("mp4")
-        try data.write(to: file, options: .atomic)
+    private nonisolated static func validateVideo(_ data: Data, host: String) async throws {
+        guard isVideoData(data) else {
+            plog("⚠️ MotionArtwork video rejected (missing ftyp header) bytes=\(data.count) host=\(host)")
+            throw MotionArtworkEndpointClientError.notAnimatedImage
+        }
+        let tempDir = FileManager.default.temporaryDirectory
+        let file = tempDir.appendingPathComponent(UUID().uuidString).appendingPathExtension("mp4")
+        do {
+            try data.write(to: file, options: .atomic)
+        } catch {
+            let freeMB = availableDiskMB(at: tempDir)
+            let lowDisk = isOutOfDiskSpaceError(error) || freeMB < lowDiskWarningThresholdMB
+            plog("⚠️ MotionArtwork video stage write failed bytes=\(data.count) host=\(host) lowDiskSpace=\(lowDisk) freeMB=\(freeMB) error=\(errorSummary(error))")
+            throw error
+        }
         defer { try? FileManager.default.removeItem(at: file) }
         let asset = AVURLAsset(url: file, options: [
             AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue,
             AVURLAssetAllowsCellularAccessKey: false,
         ])
-        guard let track = try await asset.loadTracks(withMediaType: .video).first else {
+        let track: AVAssetTrack?
+        do {
+            track = try await asset.loadTracks(withMediaType: .video).first
+        } catch {
+            let freeMB = availableDiskMB(at: tempDir)
+            plog("⚠️ MotionArtwork staged video read failed host=\(host) freeMB=\(freeMB) error=\(errorSummary(error))")
+            throw error
+        }
+        guard let track else {
+            plog("⚠️ MotionArtwork video rejected (no video track) bytes=\(data.count) host=\(host)")
             throw MotionArtworkEndpointClientError.notAnimatedImage
         }
         let (range, size) = try await track.load(.timeRange, .naturalSize)
         guard range.duration.seconds.isFinite, range.duration.seconds > 0, range.duration.seconds <= 60,
               size.width > 0, size.height > 0, max(size.width, size.height) <= 1080 else {
+            let durationText = String(format: "%.1fs", range.duration.seconds)
+            plog("⚠️ MotionArtwork video rejected (out of bounds duration=\(durationText) size=\(Int(size.width))x\(Int(size.height))) host=\(host)")
             throw MotionArtworkEndpointClientError.notAnimatedImage
         }
         try Task.checkCancellation()
@@ -657,10 +706,11 @@ actor MotionArtworkEndpointClient {
         return removingSensitiveHeaders(from: redirected)
     }
 
-    private func decodeServiceResponse(_ data: Data) throws -> MotionArtworkServiceResponse {
+    private func decodeServiceResponse(_ data: Data, host: String) throws -> MotionArtworkServiceResponse {
         do {
             return try decoder.decode(MotionArtworkServiceResponse.self, from: data)
         } catch {
+            plog("⚠️ MotionArtwork malformed service response bytes=\(data.count) host=\(host)")
             throw MotionArtworkEndpointClientError.malformedServiceResponse
         }
     }
@@ -671,6 +721,7 @@ actor MotionArtworkEndpointClient {
         purpose: RequestPurpose,
         redirectCount: Int = 0
     ) async throws -> (Data, URLResponse) {
+        let requestHost = request.url.map(Self.endpointLabel) ?? "?"
         do {
             let result = try await TrustedHTTPTransport.data(
                 for: request,
@@ -679,12 +730,14 @@ actor MotionArtworkEndpointClient {
             )
             try Task.checkCancellation()
             guard let http = result.1 as? HTTPURLResponse else {
+                plog("⚠️ MotionArtwork non-HTTP response host=\(requestHost)")
                 throw MotionArtworkEndpointClientError.invalidHTTPResponse
             }
             guard Self.isRedirectStatus(http.statusCode) else {
                 return result
             }
             guard redirectCount < HTTPRedirectRequestPolicy.maximumRedirects else {
+                plog("⚠️ MotionArtwork too many redirects (\(redirectCount)) host=\(requestHost)")
                 throw URLError(.httpTooManyRedirects)
             }
             guard let redirected = Self.redirectedRequest(
@@ -692,6 +745,7 @@ actor MotionArtworkEndpointClient {
                 response: http,
                 purpose: purpose
             ) else {
+                plog("⚠️ MotionArtwork rejected redirect HTTP \(http.statusCode) from=\(requestHost)")
                 throw MotionArtworkEndpointClientError.rejectedRedirect
             }
             return try await perform(
@@ -705,6 +759,7 @@ actor MotionArtworkEndpointClient {
                 throw CancellationError()
             }
             if (error as? URLError)?.code == .dataLengthExceedsMaximum {
+                plog("⚠️ MotionArtwork response exceeded limit maxBytes=\(maximumBytes) host=\(requestHost)")
                 throw MotionArtworkEndpointClientError.responseTooLarge(
                     maximumBytes: maximumBytes
                 )
@@ -784,52 +839,32 @@ actor MotionArtworkEndpointClient {
         [301, 302, 303, 307, 308].contains(statusCode)
     }
 
-    private nonisolated static func applyNetworkPolicy(
-        allowExpensiveNetwork: Bool,
-        to request: inout URLRequest
-    ) {
+    private nonisolated static func applyNetworkPolicy(allowExpensiveNetwork: Bool, to request: inout URLRequest) {
         request.allowsExpensiveNetworkAccess = allowExpensiveNetwork
         request.allowsConstrainedNetworkAccess = allowExpensiveNetwork
     }
 
-    private nonisolated static func inspectAnimatedImage(
-        _ data: Data
-    ) async throws -> ArtworkDescriptor? {
+    private nonisolated static func inspectAnimatedImage(_ data: Data) async throws -> ArtworkDescriptor? {
         let task = Task.detached(priority: .utility) {
             try Task.checkCancellation()
-            let descriptor = ArtworkImageCompatibility.inspect(
-                data,
-                limits: .default
-            )
+            let descriptor = ArtworkImageCompatibility.inspect(data, limits: .default)
             try Task.checkCancellation()
             return descriptor
         }
-        return try await withTaskCancellationHandler {
-            try await task.value
-        } onCancel: {
-            task.cancel()
-        }
+        return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 
     private nonisolated static func iso8601String(from date: Date) -> String {
         let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [
-            .withInternetDateTime,
-            .withFractionalSeconds,
-        ]
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         return formatter.string(from: date)
     }
 
     private nonisolated static func iso8601Date(from value: String) -> Date? {
         let fractionalFormatter = ISO8601DateFormatter()
-        fractionalFormatter.formatOptions = [
-            .withInternetDateTime,
-            .withFractionalSeconds,
-        ]
-        if let date = fractionalFormatter.date(from: value) {
-            return date
-        }
+        fractionalFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractionalFormatter.date(from: value) { return date }
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
         return formatter.date(from: value)
@@ -865,5 +900,88 @@ actor MotionArtworkEndpointClient {
             }
         }
         return nil
+    }
+
+    private static let lowDiskWarningThresholdMB: Int64 = 64
+
+    private nonisolated static func endpointLabel(_ url: URL) -> String {
+        let scheme = url.scheme?.lowercased() ?? "?"
+        let host = url.host?.lowercased() ?? "?"
+        if let port = url.port { return "\(scheme)://\(host):\(port)" }
+        return "\(scheme)://\(host)"
+    }
+
+    private nonisolated static func lookupOutcomeTag(_ result: MotionArtworkLookupResult) -> String {
+        switch result {
+        case .asset: return "asset"
+        case .notFound: return "notFound"
+        case .ambiguous(let candidates): return "ambiguous(\(candidates.count))"
+        case .unsupported: return "unsupported"
+        case .temporarilyUnavailable: return "temporarilyUnavailable"
+        }
+    }
+
+    private nonisolated static func logResolutionOutcome(
+        _ result: Result<MotionArtworkEndpointResolveResult, any Error>,
+        identity: ResolveRequestIdentity,
+        usesScraper: Bool
+    ) {
+        let host = endpointLabel(identity.endpoint)
+        let mode = usesScraper ? "scraper" : "service"
+        let keyTag = String(PodcastIdentity.digest(identity.requestKey).prefix(8))
+        switch result {
+        case .success(.downloaded(let payload)):
+            warnIfLowCacheDiskSpace(assetBytes: payload.data.count, kind: "image", host: host, keyTag: keyTag)
+        case .success(.video(let data)):
+            warnIfLowCacheDiskSpace(assetBytes: data.count, kind: "video", host: host, keyTag: keyTag)
+        case .success(.notFound):
+            plog("ℹ️ MotionArtwork miss (notFound) mode=\(mode) host=\(host) key=\(keyTag)")
+        case .success(.ambiguous(let candidates)):
+            plog("ℹ️ MotionArtwork miss (ambiguous candidates=\(candidates.count)) mode=\(mode) host=\(host) key=\(keyTag)")
+        case .success(.unsupported):
+            plog("⚠️ MotionArtwork unsupported mode=\(mode) host=\(host) key=\(keyTag)")
+        case .success(.temporarilyUnavailable(let retryAfter)):
+            plog("⚠️ MotionArtwork temporarily unavailable mode=\(mode) host=\(host) key=\(keyTag) hasRetryAfter=\(retryAfter != nil)")
+        case .failure(let error) where error is CancellationError:
+            break
+        case .failure(let error):
+            let freeMB = availableDiskMB(at: FileManager.default.primuseDirectoryURL(for: .cachesDirectory))
+            let lowDisk = isOutOfDiskSpaceError(error) || freeMB < lowDiskWarningThresholdMB
+            plog("⚠️ MotionArtwork resolve failed mode=\(mode) host=\(host) key=\(keyTag) lowDiskSpace=\(lowDisk) freeMB=\(freeMB) error=\(errorSummary(error))")
+        }
+    }
+
+    private nonisolated static func warnIfLowCacheDiskSpace(
+        assetBytes: Int,
+        kind: String,
+        host: String,
+        keyTag: String
+    ) {
+        let cacheDir = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
+        let freeMB = availableDiskMB(at: cacheDir)
+        let neededMB = max(lowDiskWarningThresholdMB, Int64(assetBytes / 1_048_576) * 2 + 8)
+        guard freeMB < neededMB else { return }
+        plog("⚠️ MotionArtwork resolved \(kind) (\(assetBytes / 1_024)KB) host=\(host) key=\(keyTag) under low cache disk space freeMB=\(freeMB); cache write may fail")
+    }
+
+    private nonisolated static func availableDiskMB(at directory: URL) -> Int64 {
+        guard let attrs = try? FileManager.default.attributesOfFileSystem(forPath: directory.path),
+              let free = attrs[.systemFreeSize] as? NSNumber else { return 0 }
+        return max(0, free.int64Value) / 1_048_576
+    }
+
+    private nonisolated static func isOutOfDiskSpaceError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileWriteOutOfSpaceError { return true }
+        if nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(ENOSPC) { return true }
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error {
+            return isOutOfDiskSpaceError(underlying)
+        }
+        return false
+    }
+
+    private nonisolated static func errorSummary(_ error: Error) -> String {
+        let nsError = error as NSError
+        return "\(nsError.domain)(\(nsError.code))"
     }
 }

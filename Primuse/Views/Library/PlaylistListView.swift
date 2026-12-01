@@ -499,7 +499,10 @@ struct PlaylistListView: View {
             for smart in smarts
             where groups.groupID(for: PlaylistGrouping.reference(id: smart.id, smart: true)) == id {
                 // AI 歌单在模型不在内存里时先装回来再对;答不了就不播,不当成空歌单(U9b)。
-                guard let ids = await PlaylistListCatalog.matchedSongIDs(smart, library: library) else { return }
+                guard let ids = await PlaylistListCatalog.matchedSongIDs(smart, library: library) else {
+                    LibraryReadFailureNotice.show()
+                    return
+                }
                 smartSongIDs[smart.id] = ids
             }
             let songIDs = groups.playbackSongIDs(
@@ -572,13 +575,12 @@ struct PlaylistListView: View {
             } else {
                 let sections = pageSections
                 List { playlistSections(sections) }
+                .serverCatalogPullToRefresh(isEnabled: !isOrderingPlaylists && !isManagingPlaylists)
                 #if os(iOS)
                 .environment(\.editMode, .constant(isOrderingPlaylists ? .active : .inactive))
                 #endif
                 .overlay {
-                    if findQuery != nil && sections.isEmpty {
-                        ContentUnavailableView.search(text: findText)
-                    }
+                    if findQuery != nil && sections.isEmpty { ContentUnavailableView.search(text: findText) }
                 }
                 #if os(iOS)
                 .libraryPageFind(text: $findText, prompt: "filter_playlists_placeholder")
@@ -1408,14 +1410,14 @@ struct PlaylistListView: View {
         .disabled(isEmpty)
 
         Button {
-            player.appendToQueue(library.playlistSongs(playlist.id).filteredPlayable())
+            player.appendPlaylistMembers(playlist.id, in: library)
         } label: {
             Label("add_to_queue", systemImage: "text.line.last.and.arrowtriangle.forward")
         }
         .disabled(isEmpty)
 
         Button {
-            player.insertNextInQueue(library.playlistSongs(playlist.id).filteredPlayable())
+            player.insertNextPlaylistMembers(playlist.id, in: library)
         } label: {
             Label("up_next", systemImage: "text.line.first.and.arrowtriangle.forward")
         }
@@ -1426,7 +1428,7 @@ struct PlaylistListView: View {
                 showNoScraperSourceAlert = true
                 return
             }
-            scraperService.scrapeMissingMetadata(songs: library.playlistSongs(playlist.id), in: library)
+            scraperService.scrapeMissingMetadata(playlistID: playlist.id, in: library)
         } label: {
             Label("scrape_missing_metadata", systemImage: "wand.and.stars")
         }
@@ -1501,12 +1503,8 @@ struct PlaylistListView: View {
     }
 
     private func playPlaylist(_ playlist: Playlist, shuffled: Bool = false) {
-        let playable = library.playlistSongs(playlist.id).filteredPlayable()
-        let queue = shuffled ? player.shufflePlayOrder(playable) : playable
-        guard !queue.isEmpty else { return }
-        if shuffled { player.shuffleEnabled = true }
+        guard player.playPlaylistMembers(playlist.id, in: library, shuffled: shuffled) else { return }
         SiriMediaInteractionDonor.donate(.playlist(id: playlist.id), shuffled: shuffled)
-        Task { await player.play(queue: queue, startingAt: 0, recentItem: .init(kind: .playlist, entityID: playlist.id)) }
     }
 }
 

@@ -212,10 +212,8 @@ final class SourceAddressProbeController {
             }
             outcome.selected[plan.id] = candidate
             collectedVerdicts[plan.id] = resolution.verdict
-            plog(
-                "🔎 Address probe row=\(index + 1) selected=\(candidate.httpScheme):\(candidate.port) "
-                    + "verdict=\(resolution.verdict?.logTag ?? "-") tried=[\(tried)]"
-            )
+            let selectionLabel = SMBURLPolicy.probeSelectionLabel(sourceType: sourceType, candidate: candidate)
+            plog("🔎 Address probe row=\(index + 1) selected=\(selectionLabel) verdict=\(resolution.verdict?.logTag ?? "-") tried=[\(tried)]")
         }
 
         attempts = collectedAttempts

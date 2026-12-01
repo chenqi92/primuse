@@ -49,6 +49,8 @@ struct LyricsEditorSheet: View {
     /// 写回目标的探测。它跟读歌词是两件独立的网络活，一起发出去，
     /// 只有保存时才需要它的结果。
     @State private var writebackProbe: Task<LyricsWriteback.Target, Never>?
+    @State private var saveTask: Task<Void, Never>?
+    @State private var activeSaveID: UUID?
     @State private var isLoading = true
     @State private var isSaving = false
     @State private var errorMessage: String?
@@ -89,7 +91,10 @@ struct LyricsEditorSheet: View {
             }
         }
         .task(id: song.id) { await load() }
-        .onDisappear { cancelWritebackProbe() }
+        .onDisappear {
+            cancelSave()
+            cancelWritebackProbe()
+        }
         .alert(
             String(localized: "tag_editor_lyrics_error_title"),
             isPresented: Binding(
@@ -126,7 +131,7 @@ struct LyricsEditorSheet: View {
             onFolderPicked: { result in handleFolderAccessPick(result) },
             onEmbedConfirmed: { remedy in
                 remedy.applyEmbedding(for: song.id)
-                Task { await saveAgainAfterRemedy(grantedFolder: false) }
+                startSaveAfterRemedy(grantedFolder: false)
             },
             onCancelled: { dismiss() }
         ))
@@ -136,7 +141,7 @@ struct LyricsEditorSheet: View {
             isPresented: $pendingRemoval
         ) {
             Button(String(localized: "tag_editor_lyrics_delete"), role: .destructive) {
-                Task { await save(allowRemoval: true) }
+                startSave(allowRemoval: true)
             }
             Button(String(localized: "cancel"), role: .cancel) {}
         } message: {
@@ -190,13 +195,20 @@ struct LyricsEditorSheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// 写回可能要走网盘/NAS，慢的时候盖一层，避免用户以为卡住又点一次。
+    /// 写回可能要走网盘/NAS，慢的时候盖一层，并提供「取消」随时中断上传。
     private var savingOverlay: some View {
         ZStack {
             Color.black.opacity(0.18)
-            ProgressView()
-                .padding(18)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            VStack(spacing: 12) {
+                ProgressView()
+                Button(String(localized: "cancel")) { cancelSave() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 16)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .ignoresSafeArea()
     }
@@ -308,13 +320,30 @@ struct LyricsEditorSheet: View {
             return
         }
 
-        Task { await save(allowRemoval: false) }
+        startSave(allowRemoval: false)
     }
 
-    private func save(allowRemoval: Bool) async {
+    private func startSave(allowRemoval: Bool) {
         guard !isSaving else { return }
+        let saveID = UUID()
+        activeSaveID = saveID
         isSaving = true
+        saveTask = Task { @MainActor in
+            await performSave(allowRemoval: allowRemoval, saveID: saveID)
+        }
+    }
+
+    private func cancelSave() {
+        activeSaveID = nil
+        saveTask?.cancel()
+        saveTask = nil
+        if case .checking = target.mode { cancelWritebackProbe() }
+        isSaving = false
+    }
+
+    private func performSave(allowRemoval: Bool, saveID: UUID) async {
         let writebackTarget = await resolvedWritebackTarget()
+        guard activeSaveID == saveID, !Task.isCancelled else { return }
         let outcome = await LyricsWriteback.save(
             text: text,
             for: song,
@@ -326,6 +355,9 @@ struct LyricsEditorSheet: View {
             sourceManager: sourceManager,
             library: library
         )
+        guard activeSaveID == saveID, !Task.isCancelled else { return }
+        activeSaveID = nil
+        saveTask = nil
         isSaving = false
 
         guard outcome.succeeded else {
@@ -393,7 +425,7 @@ struct LyricsEditorSheet: View {
                     errorMessage = error.localizedDescription
                     return
                 }
-                await saveAgainAfterRemedy(grantedFolder: true)
+                startSaveAfterRemedy(grantedFolder: true)
             }
         case .failure(let error):
             guard !OperationCancellationPolicy.isCancellation(error) else {
@@ -407,15 +439,21 @@ struct LyricsEditorSheet: View {
 
     /// 授权或改了保存方式之后重新探测,把刚才只存在 Primuse 的歌词再写一次。歌词已经存进
     /// Primuse 了,这次再出错就在报错之后关掉编辑器。
-    private func saveAgainAfterRemedy(grantedFolder: Bool) async {
+    private func startSaveAfterRemedy(grantedFolder: Bool) {
+        guard !isSaving else { return }
         completionRemedies = []
         cancelWritebackProbe()
         target = .checking
-        if grantedFolder {
-            // 授权之后旁边原有的歌词文件也看得见了:重拍来源快照,不然会被当成来源被别处改过。
-            sourceSnapshot = await LyricsWriteback.currentSourceSnapshot(for: song, sourceManager: sourceManager)
-        }
         dismissesAfterError = true
-        await save(allowRemoval: false)
+        let saveID = UUID()
+        activeSaveID = saveID
+        isSaving = true
+        saveTask = Task { @MainActor in
+            if grantedFolder {
+                sourceSnapshot = await LyricsWriteback.currentSourceSnapshot(for: song, sourceManager: sourceManager)
+                guard activeSaveID == saveID, !Task.isCancelled else { return }
+            }
+            await performSave(allowRemoval: false, saveID: saveID)
+        }
     }
 }
