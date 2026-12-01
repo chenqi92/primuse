@@ -159,64 +159,15 @@ struct MergedListeningHistoryTests {
     }
 }
 
-struct ListeningStatsSourceChoiceTests {
-    private let servers = ["nd-1", "jf-2"]
-
-    @Test func emptyOrMissingStoredValueIsAll() {
-        #expect(ListeningStatsSourceChoice.resolve(storedValue: "", serverSourceIDs: servers) == .all)
-        #expect(ListeningStatsSourceChoice.resolve(storedValue: "", serverSourceIDs: servers).isMerged)
+struct ListeningStatsScopeTests {
+    @Test func withAStatisticsServerTheViewIsAlwaysMerged() {
+        // 没有可选的来源了：范围只看有没有启用的统计服务端，旧版本存下的选择不参与。
+        #expect(ListeningStatsScope.isMerged(serverSourceIDs: ["nd-1"]))
+        #expect(ListeningStatsScope.isMerged(serverSourceIDs: ["nd-1", "jf-2"]))
     }
 
-    @Test func thisDeviceHasItsOwnStoredValue() {
-        #expect(ListeningStatsSourceChoice.resolve(storedValue: "device", serverSourceIDs: servers) == .device)
-        #expect(ListeningStatsSourceChoice.device.storageValue == "device")
-        #expect(ListeningStatsSourceChoice.all.storageValue == "")
-        #expect(!ListeningStatsSourceChoice.device.isMerged)
-    }
-
-    @Test func anExplicitServerChoiceIsPreserved() {
-        #expect(ListeningStatsSourceChoice.resolve(storedValue: "jf-2", serverSourceIDs: servers) == .server("jf-2"))
-        #expect(ListeningStatsSourceChoice.server("jf-2").storageValue == "jf-2")
-    }
-
-    @Test func aVanishedServerFallsBackToAll() {
-        #expect(ListeningStatsSourceChoice.resolve(storedValue: "gone", serverSourceIDs: servers) == .all)
-    }
-
-    @Test func withoutAnyStatisticsServerEverythingIsThisDevice() {
-        #expect(ListeningStatsSourceChoice.resolve(storedValue: "", serverSourceIDs: []) == .device)
-        #expect(ListeningStatsSourceChoice.resolve(storedValue: "nd-1", serverSourceIDs: []) == .device)
-        #expect(ListeningStatsSourceChoice.resolve(storedValue: "device", serverSourceIDs: []) == .device)
-    }
-}
-
-struct ServerListeningSongResolverTests {
-    private func song(_ id: String, path: String, source: String) -> Song {
-        Song(id: id, title: id, fileFormat: .flac, filePath: path, sourceID: source)
-    }
-
-    @Test func resolutionOrderIsContentSongIDThenRemoteIDThenContentIDThenSyntheticID() throws {
-        let byContent = song("lib-content", path: "/a/other.flac", source: "nd")
-        let byRemote = song("lib-remote", path: "/b/remote-1.flac", source: "nd")
-        let otherSource = song("lib-foreign", path: "/c/remote-2.flac", source: "elsewhere")
-        let resolver = try #require(ServerListeningSongResolver(
-            sourceID: "nd", librarySongs: [byContent, byRemote, otherSource]
-        ))
-
-        // 服务端给的歌曲 ID 在曲库里：它优先于文件名认出来的那首。
-        let first = resolver.resolve("remote-1", ServerListeningContent(songID: "lib-content", filePath: "/a/other.flac"))
-        #expect(first.id == "lib-content")
-        #expect(first.song?.id == "lib-content")
-        // 没有内容信息：按「文件名去扩展名 = 远端 ID」认本来源的歌。
-        #expect(resolver.resolve("remote-1", nil).id == "lib-remote")
-        // 别的来源的歌不按文件名认。
-        #expect(resolver.resolve("remote-2", nil).id == "nd:remote-2")
-        // 曲库里没有，但服务端给了歌曲 ID：用它，没有歌曲对象。
-        let unknown = resolver.resolve("remote-3", ServerListeningContent(songID: "ghost", filePath: "/g.flac"))
-        #expect(unknown.id == "ghost")
-        #expect(unknown.song == nil)
-        // 什么都没有：来源 ID 加远端 ID。
-        #expect(resolver.resolve("remote-3", nil).id == "nd:remote-3")
+    @Test func withoutAStatisticsServerTheViewIsThisDevicesHistory() {
+        #expect(!ListeningStatsScope.isMerged(serverSourceIDs: []))
     }
 }
 
@@ -264,15 +215,13 @@ struct ServerListeningPlayIndexTests {
 struct MergedListeningRefreshPolicyTests {
     typealias Policy = MergedListeningRefreshPolicy
 
-    @Test func allOnTheHomeCardRefreshesOnlyOnAnUnmeteredNetwork() {
-        #expect(Policy.allowsBackgroundRefresh(choice: .all, surface: .homeCard, isOnUnmeteredNetwork: true))
-        #expect(!Policy.allowsBackgroundRefresh(choice: .all, surface: .homeCard, isOnUnmeteredNetwork: false))
+    @Test func theHomeCardRefreshesOnlyOnAnUnmeteredNetwork() {
+        #expect(Policy.allowsBackgroundRefresh(surface: .homeCard, isOnUnmeteredNetwork: true))
+        #expect(!Policy.allowsBackgroundRefresh(surface: .homeCard, isOnUnmeteredNetwork: false))
     }
 
-    @Test func anExplicitChoiceAndTheStatisticsPageAreNotLimitedByTheNetwork() {
-        #expect(Policy.allowsBackgroundRefresh(choice: .server("nd"), surface: .homeCard, isOnUnmeteredNetwork: false))
-        #expect(Policy.allowsBackgroundRefresh(choice: .device, surface: .homeCard, isOnUnmeteredNetwork: false))
-        #expect(Policy.allowsBackgroundRefresh(choice: .all, surface: .statisticsPage, isOnUnmeteredNetwork: false))
+    @Test func theStatisticsPageIsNotLimitedByTheNetwork() {
+        #expect(Policy.allowsBackgroundRefresh(surface: .statisticsPage, isOnUnmeteredNetwork: false))
     }
 
     @Test func aServerThatKeepsFailingIsRetriedLessAndLessOften() {
@@ -280,31 +229,10 @@ struct MergedListeningRefreshPolicyTests {
         #expect(Policy.backoff(afterFailures: 1) == 1_800)
         #expect(Policy.backoff(afterFailures: 3) == 7_200)
         #expect(Policy.backoff(afterFailures: 50) == 86_400)
-        #expect(!Policy.allowsBackgroundRefresh(choice: .all, surface: .homeCard, isOnUnmeteredNetwork: true,
+        #expect(!Policy.allowsBackgroundRefresh(surface: .homeCard, isOnUnmeteredNetwork: true,
                                                 consecutiveFailures: 3, sinceLastAttempt: 3_600))
-        #expect(Policy.allowsBackgroundRefresh(choice: .all, surface: .homeCard, isOnUnmeteredNetwork: true,
+        #expect(Policy.allowsBackgroundRefresh(surface: .homeCard, isOnUnmeteredNetwork: true,
                                                consecutiveFailures: 3, sinceLastAttempt: 7_201))
-        #expect(Policy.allowsBackgroundRefresh(choice: .server("nd"), surface: .homeCard, isOnUnmeteredNetwork: true,
-                                               consecutiveFailures: 9, sinceLastAttempt: 1))
     }
 }
 
-struct StatisticsPageBranchSelectionTests {
-    private let servers = ["nd-1", "jf-2"]
-
-    @Test func storedValuesAndTheLocalHistoryShortcutPickTheRightBranch() {
-        func choice(_ stored: String, forcesDevice: Bool = false, servers ids: [String]? = nil) -> ListeningStatsSourceChoice {
-            .resolve(storedValue: stored, serverSourceIDs: ids ?? servers, forcesDevice: forcesDevice)
-        }
-        #expect(choice("") == .all)
-        #expect(choice("device") == .device)
-        #expect(choice("nd-1") == .server("nd-1"))
-        #expect(choice("gone") == .all)
-        #expect(choice("", forcesDevice: true) == .device)
-        #expect(choice("nd-1", forcesDevice: true) == .device)
-        #expect(choice("", servers: []) == .device)
-        // 只有「全部」走合并页面，其余沿用原来的本机页面和服务端页面。
-        #expect([choice(""), choice("gone")].allSatisfy { $0.isMerged })
-        #expect(![choice("device"), choice("nd-1"), choice("", forcesDevice: true)].contains { $0.isMerged })
-    }
-}

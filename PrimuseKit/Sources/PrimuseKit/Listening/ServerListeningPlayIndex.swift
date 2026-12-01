@@ -23,7 +23,7 @@ public struct ServerListeningPlayIndex: Sendable, Equatable {
         let event: Int32
     }
 
-    /// - Parameter songKey: 一次播放属于哪首歌（见 `ServerListeningSongResolver`）。
+    /// - Parameter songKey: 一次播放属于哪首歌（由调用方按曲库认出，认不出时用远端曲目 ID）。
     /// 可被取消；取消时抛 `CancellationError`。
     public init(events: [ServerListeningEvent], songKey: (ServerListeningEvent) -> String) throws {
         precondition(events.count <= Int(Int32.max), "ServerListeningPlayIndex: event count exceeds Int32 positions")
@@ -84,8 +84,8 @@ public struct ServerListeningPlayIndex: Sendable, Equatable {
     }
 }
 
-/// 合并统计「全部」什么时候可以在后台刷新服务端快照。一次刷新要把整份历史重新下载一遍
-///（十万次播放约两百个请求），首页卡片的「全部」是用户没有主动选的默认，所以只在不计流量的网络上刷，
+/// 合并统计什么时候可以在后台刷新服务端快照。一次刷新要把整份历史重新下载一遍
+///（十万次播放约两百个请求），首页卡片不是用户主动打开的，所以只在不计流量的网络上刷，
 /// 一直失败的服务端按次数拉长间隔，不再每五分钟重试一回。
 public enum MergedListeningRefreshPolicy {
     public enum Surface: Sendable { case homeCard, statisticsPage }
@@ -97,16 +97,22 @@ public enum MergedListeningRefreshPolicy {
     }
 
     /// - Parameters:
-    ///   - choice: 现在选的数据来源。只有「全部」归这里管，明确选了某个服务端或本机时返回 true（行为不变，不由这里限制）。
     ///   - surface: 首页卡片还是统计页。统计页是用户主动打开的，不要求不计流量的网络。
-    ///   - consecutiveFailures: 这个来源从首页「全部」或统计页「全部」起的刷新已经连续失败几次。
+    ///   - consecutiveFailures: 这个来源从首页或统计页发起的刷新已经连续失败几次。
     ///   - sinceLastAttempt: 距上次尝试多久。
     public static func allowsBackgroundRefresh(
-        choice: ListeningStatsSourceChoice, surface: Surface, isOnUnmeteredNetwork: Bool,
+        surface: Surface, isOnUnmeteredNetwork: Bool,
         consecutiveFailures: Int = 0, sinceLastAttempt: TimeInterval = .infinity
     ) -> Bool {
-        guard choice == .all else { return true }
         if surface == .homeCard, !isOnUnmeteredNetwork { return false }
         return sinceLastAttempt >= backoff(afterFailures: consecutiveFailures)
     }
+}
+
+/// 听歌统计页和首页排行卡不再提供「数据来源」选择：有启用的、支持统计的服务端时永远看合并结果
+///（本机加每个服务端，同一次收听只算一次），没有时就是本机的历史。
+/// 早先版本存下的选择（`stats.selectedServerSourceID`、`primuse.home.rankingSourceID`）不读也不删，
+/// 退回旧版本的用户在旧版本里保留自己的选择。
+public enum ListeningStatsScope {
+    public static func isMerged(serverSourceIDs: [String]) -> Bool { !serverSourceIDs.isEmpty }
 }

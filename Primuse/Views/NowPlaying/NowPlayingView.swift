@@ -5402,7 +5402,7 @@ struct NowPlayingView: View {
                 // 「歌词时间」刻度尺、有声内容的「文字稿时间」:浮在底部,歌词、文字稿留在上面看得见,
                 // 挪的时候能对着声音看。
                 if showsLyricsTimingRuler, let song = player.currentSong {
-                    NowPlayingTimingPanel(song: song, appearance: appearance, rawLines: lyrics, rawLinesSongID: lyricsSongID) {
+                    NowPlayingTimingPanel(song: song, appearance: appearance) {
                         showsLyricsTimingRuler = false
                     }
                     .id(song.id)

@@ -151,14 +151,6 @@ final class SpokenWordTranscriptOffsetStore {
     }
 }
 
-extension SpokenWordTranscriptOffsetStore {
-    /// 没按偏移挪过、但已换到这一段自己时间轴上的歌词(CUE 分轨、串烧里的一段):播放页「歌词时间」
-    /// 面板的跟拍校准、自动对齐拿它和播放时间、这一段的声音比。
-    func unshiftedTimeline(_ lines: [LyricLine], for song: Song) -> [LyricLine] {
-        Self.segmentTimeline(lines, for: song)
-    }
-}
-
 extension Notification.Name {
     static let primuseTranscriptOffsetDidChange = Notification.Name("primuse.transcriptOffsetDidChange")
 }

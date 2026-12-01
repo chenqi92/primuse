@@ -3867,9 +3867,6 @@
 "lyrics_translation_ai_cached" = "캐시에서 지능형 번역을 복원함";
 "lyrics_translation_ai_success_format" = "%@ 번역 활성화됨";
 "lyrics_translation_unavailable" = "가사 번역을 사용할 수 없음";
-"stats_data_source" = "데이터 소스";
-"stats_source_local" = "이 기기";
-"stats_source_all" = "전체";
 "stats_merged_note_counts_only" = "일부 서버는 누적 횟수만 제공합니다. 전체 기간 순위에는 포함되지만 일별·시간대별 차트와 주·월·연 범위에는 포함되지 않습니다.";
 "stats_merged_note_duration" = "서버의 재생 기록에는 청취 시간이 없어 총 시간은 시간을 아는 재생만 집계합니다.";
 "stats_server_error_invalid_snapshot" = "서버가 불완전한 감상 통계 스냅샷을 반환했습니다.";
@@ -3878,23 +3875,12 @@
 "stats_server_error_unsupported" = "이 소스는 읽을 수 있는 서버 감상 통계를 제공하지 않습니다.";
 "stats_server_error_connector_unavailable" = "이 소스 구성에서는 서버 통계 커넥터를 사용할 수 없습니다.";
 "stats_server_error_invalid_payload" = "서버가 지원되지 않는 통계 형식을 반환했습니다.";
-"stats_server_source" = "서버 소스";
-"stats_server_last_updated" = "마지막 업데이트";
-"stats_server_authoritative" = "서버 기준";
-"stats_server_summary" = "요약";
 "stats_server_loading" = "서버 통계 불러오는 중…";
 "stats_server_unavailable_title" = "서버 통계를 사용할 수 없음";
-"stats_server_unavailable_desc" = "완전한 서버 스냅샷이 없습니다. 연결을 확인하고 새로고침하십시오.";
-"stats_server_last_played" = "마지막 재생";
-"stats_server_aggregate_boundary" = "이 서버는 누적 재생 횟수와 마지막 재생 시각만 제공합니다. 주간·월간·연간 합계, 히트맵 및 감상 시간은 표시하지 않습니다.";
-"stats_server_event_boundary" = "이 서버는 개별 재생 시각을 제공하므로 기간과 일별 활동은 서버 기록을 기준으로 합니다. 실제 감상 시간은 제공되지 않아 표시하지 않습니다.";
-"stats_server_heatmap_footer" = "각 셀은 서버 기록의 개별 이벤트에서 생성되며 로컬 기록은 더하지 않습니다.";
-"stats_server_refresh" = "서버에서 새로고침";
 "stats_server_stale_expired" = "캐시된 스냅샷이 24시간보다 오래되었습니다";
 "stats_server_stale_clock" = "기기 시각과 스냅샷 시각이 다릅니다";
 "stats_server_stale_backup" = "마지막으로 유효한 백업에서 복원했습니다";
 "stats_server_stale_refresh" = "서버 새로고침에 실패하여 캐시 데이터를 표시합니다";
-"stats_server_never_played" = "없음";
 "library_recommendations_title" = "맞춤 추천";
 "library_recommendations_subtitle" = "기분과 상황으로 보관함 탐색";
 "library_release_date_title" = "발매일";
@@ -5861,11 +5847,6 @@
 "menu_bar_icon_only_with_lyrics_island" = "가사 아일랜드가 표시될 때 메뉴 막대에 아이콘만 표시";
 
 // Native server listening history
-"stats_server_recorded_plays" = "기록된 재생";
-"stats_server_all_time_plays" = "누적 재생 횟수";
-"stats_server_hourly_title" = "시간대별 재생 횟수";
-"stats_server_hourly_footer" = "서버에 기록된 시간을 기준으로 집계합니다. 기록 시간은 재생 클라이언트에 따라 다릅니다.";
-"stats_server_navidrome_history_boundary" = "‘전체’에서는 서버의 곡별 누적 재생 횟수(날짜 없는 이전 기록 포함)로 종합 순위를 표시합니다. 차트와 주·월·년 통계는 Navidrome에 보관된 시간별 재생 이력만 사용하며 임의 날짜를 생성하지 않습니다. 실제 청취 시간은 제공되지 않습니다.";
 "scrape_parts_all" = "태그, 아트워크, 가사";
 "scrape_parts_lyrics_only" = "가사만";
 "scrape_parts_cover_only" = "아트워크만";
@@ -7738,19 +7719,6 @@
 "lyrics_timing_earlier_step" = "0.1초 앞당기기";
 "lyrics_timing_later_step" = "0.1초 늦추기";
 "lyrics_timing_reset" = "재설정";
-"lyrics_timing_tap_sync" = "탭하여 맞추기";
-"lyrics_timing_tap_sync_hint" = "탭하여 맞추기: 이 줄이 불리는 순간 오른쪽 버튼을 누르세요";
-"lyrics_timing_tap_sync_action" = "지금";
-"lyrics_timing_tap_sync_paused" = "탭하여 맞추기: 재생 중에 사용할 수 있습니다";
-"lyrics_timing_tap_sync_no_line" = "탭하여 맞추기: 뒤에 시간이 있는 가사가 없습니다";
-"lyrics_timing_tap_sync_skip" = "다음 줄";
-"lyrics_timing_auto_align" = "자동 맞춤";
-"lyrics_timing_auto_align_hint" = "이 곡의 보컬을 듣고 가사를 얼마나 옮길지 계산합니다";
-"lyrics_timing_auto_align_running" = "보컬 분석 중…";
-"lyrics_timing_auto_align_done_format" = "%@(으)로 맞췄습니다";
-"lyrics_timing_auto_align_unchanged" = "가사가 이미 노래와 맞습니다";
-"lyrics_timing_auto_align_not_cached" = "이 곡은 아직 이 기기에 저장되지 않았습니다. 끝까지 한 번 재생한 뒤 다시 시도하거나 탭하여 맞추기를 사용하세요.";
-"lyrics_timing_auto_align_inconclusive" = "보컬로는 판단할 수 없습니다. 탭하여 맞추기를 사용해 보세요.";
 "batch_writeback_local_only_header_format" = "Primuse에만 저장되고 파일에는 반영되지 않음 (%lld)";
 "batch_writeback_local_only_footer" = "이 변경 사항은 Primuse에 저장되어 있어 다시 스캔해도 되돌아가지 않지만, 소스의 파일에는 여전히 이전 태그가 남아 있습니다. 흔한 원인은 소스가 읽기 전용이거나, 연결이 끊겼거나, 파일 쓰기 권한이 없는 경우입니다. 다시 시도할 수 있는 곡은 소스 연결이 복구되면 자동으로 한 번 더 기록됩니다.";
 "batch_writeback_retry" = "파일에 다시 쓰기";
@@ -8352,11 +8320,6 @@
 "song_radio_building" = "곡 라디오 생성 중…";
 "song_radio_started_format" = "곡 라디오 시작됨 · 다음 %d곡";
 "song_radio_no_matches" = "비슷한 곡을 더 찾을 수 없습니다";
-"stats_server_rank_basis" = "순위 기준";
-"stats_server_rank_cumulative" = "누적 종합 순위";
-"stats_server_rank_events" = "개별 기록 순위";
-"stats_server_rank_cumulative_footer" = "서버의 곡별 누적 playCount(날짜 없는 기록 포함)로 집계하며 ‘전체 기간 재생’과 일치합니다.";
-"stats_server_rank_events_footer" = "타임스탬프가 기록된 서버 재생 이벤트로 집계하며 현재 범위의 ‘기록된 재생’과 일치합니다.";
 "source_disabled_empty_desc" = "이 음악 소스는 이 기기에서 꺼져 있습니다. 곡을 탐색하고 재생하려면 활성화하세요.";
 "source_state_unauthorized" = "권한 필요";
 "sources_manage_action" = "소스 관리";

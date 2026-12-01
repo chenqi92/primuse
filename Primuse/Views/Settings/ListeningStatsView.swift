@@ -51,18 +51,15 @@ struct ListeningStatsScreen: View {
     @AppStorage(ListeningStatsStyle.storageKey) private var style = ListeningStatsStyle.report
     @State private var model: Model
     private let initialRange: PlayHistoryStore.Range?
-    private let initiallyShowsLocalHistory: Bool
     private let showsStylePicker: Bool
 
     init(
         model: Model = Model(),
         initialRange: PlayHistoryStore.Range? = nil,
-        initiallyShowsLocalHistory: Bool = false,
         showsStylePicker: Bool = true
     ) {
         _model = State(initialValue: model)
         self.initialRange = initialRange
-        self.initiallyShowsLocalHistory = initiallyShowsLocalHistory
         self.showsStylePicker = showsStylePicker
     }
 
@@ -102,18 +99,9 @@ struct ListeningStatsScreen: View {
             ListeningStatsView(model: model.report)
         case .charts:
             #if os(macOS)
-            ListeningStatsChartsView(
-                initialRange: initialRange,
-                initiallyShowsLocalHistory: initiallyShowsLocalHistory,
-                usesInlineSourcePicker: false,
-                model: model.charts
-            )
+            ListeningStatsChartsView(initialRange: initialRange, model: model.charts)
             #else
-            ListeningStatsChartsView(
-                initialRange: initialRange,
-                initiallyShowsLocalHistory: initiallyShowsLocalHistory,
-                usesInlineSourcePicker: true
-            )
+            ListeningStatsChartsView(initialRange: initialRange)
             #endif
         case .history:
             ListeningHistoryView(model: model.history)

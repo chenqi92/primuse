@@ -3973,9 +3973,6 @@
 "lyrics_translation_ai_cached" = "已恢复缓存的智能翻译";
 "lyrics_translation_ai_success_format" = "%@ 翻译已生效";
 "lyrics_translation_unavailable" = "歌词翻译不可用";
-"stats_data_source" = "数据来源";
-"stats_source_local" = "本机";
-"stats_source_all" = "全部";
 "stats_merged_note_counts_only" = "部分服务端只提供累计次数：它们会计入「全部」时间的排行，但不出现在按日、按小时的图表以及周、月、年范围里。";
 "stats_merged_note_duration" = "服务端的播放没有听歌时长，总时长只统计有时长的播放。";
 "stats_server_error_invalid_snapshot" = "服务端返回了不完整的听歌统计快照。";
@@ -3984,23 +3981,12 @@
 "stats_server_error_unsupported" = "此来源没有可读取的服务端听歌统计。";
 "stats_server_error_connector_unavailable" = "当前来源配置无法使用服务端统计连接器。";
 "stats_server_error_invalid_payload" = "服务端返回了不受支持的统计数据。";
-"stats_server_source" = "服务端来源";
-"stats_server_last_updated" = "最近更新";
-"stats_server_authoritative" = "以服务端为准";
-"stats_server_summary" = "概览";
 "stats_server_loading" = "正在读取服务端统计…";
 "stats_server_unavailable_title" = "服务端统计不可用";
-"stats_server_unavailable_desc" = "暂无完整的服务端快照，请检查连接后刷新。";
-"stats_server_last_played" = "最近播放";
-"stats_server_aggregate_boundary" = "此服务端只提供累计播放次数和最近播放时间，因此不会显示周、月、年统计、热力图或听歌时长。";
-"stats_server_event_boundary" = "此服务端提供逐次播放时间，时间范围和每日活动均来自服务端历史；因没有实际听歌时长，故不显示总时长。";
-"stats_server_heatmap_footer" = "每个格子均来自一条服务端播放历史，不会叠加本机记录。";
-"stats_server_refresh" = "从服务端刷新";
 "stats_server_stale_expired" = "缓存快照已超过 24 小时";
 "stats_server_stale_clock" = "设备时间与快照时间不一致";
 "stats_server_stale_backup" = "已从最近有效备份恢复";
 "stats_server_stale_refresh" = "服务端刷新失败，当前显示缓存数据";
-"stats_server_never_played" = "从未播放";
 "library_recommendations_title" = "智能推荐";
 "library_recommendations_subtitle" = "按场景与感受探索资料库";
 "library_release_date_title" = "发行日期";
@@ -5954,11 +5940,6 @@
 "menu_bar_icon_only_with_lyrics_island" = "歌词岛显示时仅保留菜单栏图标";
 
 // Native server listening history
-"stats_server_recorded_plays" = "已记录播放";
-"stats_server_all_time_plays" = "累计播放次数";
-"stats_server_hourly_title" = "各时段播放次数";
-"stats_server_hourly_footer" = "按服务端记录时间的小时分组；记录时间取决于播放客户端。";
-"stats_server_navidrome_history_boundary" = "「全部」默认按服务端累计播放次数生成总榜（含无具体日期的迁入记录）；热力图、时段分布及周/月/年排行来自 Navidrome 保留的逐次播放历史，不虚构旧记录日期。服务端未提供实际听歌时长。";
 "scrape_parts_all" = "标签、封面和歌词";
 "scrape_parts_lyrics_only" = "只补歌词";
 "scrape_parts_cover_only" = "只补封面";
@@ -7831,19 +7812,6 @@
 "lyrics_timing_earlier_step" = "提前 0.1 秒";
 "lyrics_timing_later_step" = "推后 0.1 秒";
 "lyrics_timing_reset" = "复位";
-"lyrics_timing_tap_sync" = "跟拍校准";
-"lyrics_timing_tap_sync_hint" = "跟拍校准：唱到下面这一句的那一下，按右边的键";
-"lyrics_timing_tap_sync_action" = "唱到了";
-"lyrics_timing_tap_sync_paused" = "跟拍校准：播放起来才能用";
-"lyrics_timing_tap_sync_no_line" = "跟拍校准：后面没有带时间的歌词了";
-"lyrics_timing_tap_sync_skip" = "换一句";
-"lyrics_timing_auto_align" = "自动对齐";
-"lyrics_timing_auto_align_hint" = "听这首歌的人声，算出歌词该挪多少";
-"lyrics_timing_auto_align_running" = "正在听人声…";
-"lyrics_timing_auto_align_done_format" = "已对齐到 %@";
-"lyrics_timing_auto_align_unchanged" = "歌词已经和歌声对上了";
-"lyrics_timing_auto_align_not_cached" = "这首歌还没缓存到本机，完整播放一遍后再试，或者用跟拍校准";
-"lyrics_timing_auto_align_inconclusive" = "没能从歌声里听出来，试试跟拍校准";
 "batch_writeback_local_only_header_format" = "只保存在 Primuse、没写进文件的歌曲（%lld）";
 "batch_writeback_local_only_footer" = "这些修改已保存在 Primuse 里，重新扫描也不会被还原，但音乐源上的文件仍是原来的标签。常见原因是音乐源只读、连接中断或没有写入文件的权限。能重试的歌会在音乐源恢复连接后自动再写一次。";
 "batch_writeback_retry" = "重试写回";
@@ -8445,11 +8413,6 @@
 "song_radio_building" = "正在生成歌曲电台…";
 "song_radio_started_format" = "已启动歌曲电台 · 接下来 %d 首";
 "song_radio_no_matches" = "暂时没有找到更多相似歌曲";
-"stats_server_rank_basis" = "排行口径";
-"stats_server_rank_cumulative" = "累计总榜";
-"stats_server_rank_events" = "逐次历史排行";
-"stats_server_rank_cumulative_footer" = "按服务端单曲累计播放次数汇总（包含无具体日期的历史记录），与「累计播放次数」一致。";
-"stats_server_rank_events_footer" = "按服务端保留时间戳的逐次播放记录汇总，与当前范围的「已记录播放」一致。";
 "source_disabled_empty_desc" = "此音乐源已在本设备关闭。启用后即可浏览和播放其中的歌曲。";
 "source_state_unauthorized" = "需要授权";
 "sources_manage_action" = "管理音乐源";

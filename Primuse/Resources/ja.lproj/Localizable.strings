@@ -3868,9 +3868,6 @@
 "lyrics_translation_ai_cached" = "キャッシュからインテリジェント翻訳を復元しました";
 "lyrics_translation_ai_success_format" = "%@ の翻訳が有効です";
 "lyrics_translation_unavailable" = "歌詞翻訳を利用できません";
-"stats_data_source" = "データソース";
-"stats_source_local" = "このデバイス";
-"stats_source_all" = "すべて";
 "stats_merged_note_counts_only" = "合計回数だけを返すサーバーがあります。それらは全期間のランキングには含まれますが、日別・時間帯別のグラフや、週・月・年の範囲には含まれません。";
 "stats_merged_note_duration" = "サーバーの再生には再生時間がないため、合計時間は再生時間が分かる再生だけが対象です。";
 "stats_server_error_invalid_snapshot" = "サーバーから不完全な再生統計が返されました。";
@@ -3879,23 +3876,12 @@
 "stats_server_error_unsupported" = "このソースには読み取り可能なサーバー再生統計がありません。";
 "stats_server_error_connector_unavailable" = "このソース設定ではサーバー統計コネクタを利用できません。";
 "stats_server_error_invalid_payload" = "サーバーから未対応の統計形式が返されました。";
-"stats_server_source" = "サーバーソース";
-"stats_server_last_updated" = "最終更新";
-"stats_server_authoritative" = "サーバーを基準に表示";
-"stats_server_summary" = "概要";
 "stats_server_loading" = "サーバー統計を読み込み中…";
 "stats_server_unavailable_title" = "サーバー統計を利用できません";
-"stats_server_unavailable_desc" = "完全なサーバースナップショットがありません。接続を確認して更新してください。";
-"stats_server_last_played" = "最終再生";
-"stats_server_aggregate_boundary" = "このサーバーで取得できるのは累計再生回数と最終再生日時のみです。週・月・年別の集計、ヒートマップ、再生時間は表示しません。";
-"stats_server_event_boundary" = "このサーバーには個別の再生日時があるため、期間と日別アクティビティはサーバー履歴に基づきます。実際の再生時間は取得できないため表示しません。";
-"stats_server_heatmap_footer" = "各セルはサーバー履歴の個別イベントから生成され、ローカル履歴は加算されません。";
-"stats_server_refresh" = "サーバーから更新";
 "stats_server_stale_expired" = "キャッシュされたスナップショットは24時間以上前のものです";
 "stats_server_stale_clock" = "デバイス時刻とスナップショット時刻が一致しません";
 "stats_server_stale_backup" = "最後の有効なバックアップから復元しました";
 "stats_server_stale_refresh" = "サーバー更新に失敗したため、キャッシュデータを表示しています";
-"stats_server_never_played" = "なし";
 "library_recommendations_title" = "スマートおすすめ";
 "library_recommendations_subtitle" = "気分や場面からライブラリを探す";
 "library_release_date_title" = "リリース日";
@@ -5862,11 +5848,6 @@
 "menu_bar_icon_only_with_lyrics_island" = "歌詞アイランドの表示中はメニューバーにアイコンのみ表示";
 
 // Native server listening history
-"stats_server_recorded_plays" = "記録された再生";
-"stats_server_all_time_plays" = "累計再生回数";
-"stats_server_hourly_title" = "時間帯別の再生回数";
-"stats_server_hourly_footer" = "サーバーに記録された時刻で集計。記録時刻は再生クライアントによって異なります。";
-"stats_server_navidrome_history_boundary" = "「すべて」ではサーバーの累計再生回数（日付なしの移行データを含む）で総合ランキングを作成します。グラフや週・月・年の集計は Navidrome が保持する日時付き履歴のみを使用し、日付を補完しません。実際の再生時間は取得できません。";
 "scrape_parts_all" = "タグ・アートワーク・歌詞";
 "scrape_parts_lyrics_only" = "歌詞のみ";
 "scrape_parts_cover_only" = "アートワークのみ";
@@ -7739,19 +7720,6 @@
 "lyrics_timing_earlier_step" = "0.1秒早める";
 "lyrics_timing_later_step" = "0.1秒遅らせる";
 "lyrics_timing_reset" = "リセット";
-"lyrics_timing_tap_sync" = "タップで同期";
-"lyrics_timing_tap_sync_hint" = "タップで同期：この行が歌われた瞬間に右のボタンを押します";
-"lyrics_timing_tap_sync_action" = "今！";
-"lyrics_timing_tap_sync_paused" = "タップで同期：再生中に使えます";
-"lyrics_timing_tap_sync_no_line" = "タップで同期：この先に時間付きの歌詞がありません";
-"lyrics_timing_tap_sync_skip" = "次の行";
-"lyrics_timing_auto_align" = "自動で合わせる";
-"lyrics_timing_auto_align_hint" = "この曲のボーカルを聴いて、歌詞をどれだけずらすか計算します";
-"lyrics_timing_auto_align_running" = "ボーカルを解析中…";
-"lyrics_timing_auto_align_done_format" = "%@ に合わせました";
-"lyrics_timing_auto_align_unchanged" = "歌詞はすでに歌と合っています";
-"lyrics_timing_auto_align_not_cached" = "この曲はまだこのデバイスに保存されていません。一度最後まで再生してからもう一度試すか、「タップで同期」を使ってください。";
-"lyrics_timing_auto_align_inconclusive" = "ボーカルから判定できませんでした。「タップで同期」を試してください。";
 "batch_writeback_local_only_header_format" = "Primuse にのみ保存、ファイルには未反映（%lld）";
 "batch_writeback_local_only_footer" = "これらの変更は Primuse に保存されており、再スキャンしても元に戻りませんが、ソース上のファイルには古いタグが残っています。主な原因は、ソースが読み取り専用、接続の切断、ファイルへの書き込み権限がないことです。再試行できる曲は、ソースに再び接続できると自動でもう一度書き込まれます。";
 "batch_writeback_retry" = "ファイルへの書き込みを再試行";
@@ -8353,11 +8321,6 @@
 "song_radio_building" = "ソングラジオを作成中…";
 "song_radio_started_format" = "ソングラジオを開始 · 次は %d 曲";
 "song_radio_no_matches" = "類似する曲がこれ以上見つかりませんでした";
-"stats_server_rank_basis" = "集計基準";
-"stats_server_rank_cumulative" = "累計総合ランキング";
-"stats_server_rank_events" = "再生履歴ランキング";
-"stats_server_rank_cumulative_footer" = "サーバーの曲別 playCount（日付なしの履歴を含む）で集計し、「累計再生回数」と一致します。";
-"stats_server_rank_events_footer" = "サーバーに記録された日時付きの再生イベントで集計し、選択期間の「記録済み再生」と一致します。";
 "source_disabled_empty_desc" = "この音楽ソースはこのデバイスでオフになっています。有効にすると曲を閲覧・再生できます。";
 "source_state_unauthorized" = "認証が必要";
 "sources_manage_action" = "ソースを管理";

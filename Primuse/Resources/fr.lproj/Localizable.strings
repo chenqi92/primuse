@@ -3867,9 +3867,6 @@
 "lyrics_translation_ai_cached" = "Traduction intelligente restaurée depuis le cache";
 "lyrics_translation_ai_success_format" = "La traduction %@ est active";
 "lyrics_translation_unavailable" = "La traduction des paroles est indisponible";
-"stats_data_source" = "Source des données";
-"stats_source_local" = "Cet appareil";
-"stats_source_all" = "Tout";
 "stats_merged_note_counts_only" = "Certains serveurs ne fournissent que des totaux : ils comptent dans les classements sur toute la période, mais pas dans les graphiques par jour ou par heure ni dans les plages semaine, mois et année.";
 "stats_merged_note_duration" = "Les lectures des serveurs n’ont pas de durée d’écoute : le temps total ne couvre que les lectures dont la durée est connue.";
 "stats_server_error_invalid_snapshot" = "Le serveur a renvoyé un instantané de statistiques d’écoute incomplet.";
@@ -3878,23 +3875,12 @@
 "stats_server_error_unsupported" = "Cette source ne fournit pas de statistiques d’écoute serveur lisibles.";
 "stats_server_error_connector_unavailable" = "Le connecteur de statistiques serveur n’est pas disponible pour cette configuration de source.";
 "stats_server_error_invalid_payload" = "Le serveur a renvoyé un format de statistiques non pris en charge.";
-"stats_server_source" = "Source serveur";
-"stats_server_last_updated" = "Dernière mise à jour";
-"stats_server_authoritative" = "Serveur faisant autorité";
-"stats_server_summary" = "Résumé";
 "stats_server_loading" = "Chargement des statistiques du serveur…";
 "stats_server_unavailable_title" = "Statistiques serveur indisponibles";
-"stats_server_unavailable_desc" = "Aucun instantané serveur complet n’est disponible. Vérifiez la connexion et actualisez.";
-"stats_server_last_played" = "Dernière écoute";
-"stats_server_aggregate_boundary" = "Ce serveur fournit uniquement le nombre total d’écoutes et la date de dernière écoute. Les totaux hebdomadaires, mensuels et annuels, la carte d’activité et la durée d’écoute ne sont volontairement pas affichés.";
-"stats_server_event_boundary" = "Ce serveur fournit chaque date d’écoute : les périodes et l’activité quotidienne reposent donc sur son historique. La durée réellement écoutée n’est pas fournie et n’est pas affichée.";
-"stats_server_heatmap_footer" = "Chaque cellule provient d’un événement individuel de l’historique serveur ; l’historique local n’est pas ajouté.";
-"stats_server_refresh" = "Actualiser depuis le serveur";
 "stats_server_stale_expired" = "L’instantané en cache date de plus de 24 heures";
 "stats_server_stale_clock" = "L’horloge de l’appareil diffère de l’heure de l’instantané";
 "stats_server_stale_backup" = "Restauration depuis la dernière sauvegarde valide";
 "stats_server_stale_refresh" = "Échec de l’actualisation serveur ; les données en cache sont affichées";
-"stats_server_never_played" = "Jamais";
 "library_recommendations_title" = "Recommandations";
 "library_recommendations_subtitle" = "Explorer la bibliothèque par ambiance et contexte";
 "library_release_date_title" = "Date de sortie";
@@ -5861,11 +5847,6 @@
 "menu_bar_icon_only_with_lyrics_island" = "Afficher uniquement l’icône dans la barre des menus lorsque l’îlot des paroles est visible";
 
 // Native server listening history
-"stats_server_recorded_plays" = "Écoutes enregistrées";
-"stats_server_all_time_plays" = "Écoutes cumulées";
-"stats_server_hourly_title" = "Écoutes par heure";
-"stats_server_hourly_footer" = "Regroupées selon l’heure enregistrée par le serveur. L’horodatage dépend du lecteur utilisé.";
-"stats_server_navidrome_history_boundary" = "Sur « Tout », le classement utilise par défaut les compteurs cumulés playCount du serveur (historique non daté inclus). Les graphiques et vues par période utilisent uniquement l’historique horodaté de Navidrome sans inventer de dates. La durée réelle d’écoute n’est pas disponible.";
 "scrape_parts_all" = "Tags, pochette et paroles";
 "scrape_parts_lyrics_only" = "Paroles uniquement";
 "scrape_parts_cover_only" = "Pochette uniquement";
@@ -7738,19 +7719,6 @@
 "lyrics_timing_earlier_step" = "0,1 s plus tôt";
 "lyrics_timing_later_step" = "0,1 s plus tard";
 "lyrics_timing_reset" = "Réinitialiser";
-"lyrics_timing_tap_sync" = "Synchro au toucher";
-"lyrics_timing_tap_sync_hint" = "Synchro au toucher : appuyez sur le bouton au moment où cette ligne est chantée";
-"lyrics_timing_tap_sync_action" = "Maintenant";
-"lyrics_timing_tap_sync_paused" = "Synchro au toucher : lancez d’abord la lecture";
-"lyrics_timing_tap_sync_no_line" = "Synchro au toucher : plus aucune ligne minutée dans ce morceau";
-"lyrics_timing_tap_sync_skip" = "Ligne suivante";
-"lyrics_timing_auto_align" = "Alignement auto";
-"lyrics_timing_auto_align_hint" = "Écoute la voix et calcule de combien décaler les paroles";
-"lyrics_timing_auto_align_running" = "Analyse de la voix…";
-"lyrics_timing_auto_align_done_format" = "Aligné sur %@";
-"lyrics_timing_auto_align_unchanged" = "Les paroles correspondent déjà à la voix";
-"lyrics_timing_auto_align_not_cached" = "Ce morceau n’est pas encore stocké sur cet appareil. Écoutez-le une fois en entier puis réessayez, ou utilisez la synchro au toucher.";
-"lyrics_timing_auto_align_inconclusive" = "Impossible de le déterminer à partir de la voix. Essayez la synchro au toucher.";
 "batch_writeback_local_only_header_format" = "Enregistrés uniquement dans Primuse, pas dans le fichier (%lld)";
 "batch_writeback_local_only_footer" = "Ces modifications sont enregistrées dans Primuse et une nouvelle analyse ne les annulera pas, mais les fichiers de la source contiennent toujours les anciens tags. Causes fréquentes : la source est en lecture seule, la connexion a été interrompue ou l’écriture du fichier n’est pas autorisée. Pour les morceaux qui peuvent être réessayés, l’écriture est relancée automatiquement dès que la source est de nouveau accessible.";
 "batch_writeback_retry" = "Réessayer l’écriture dans les fichiers";
@@ -8352,11 +8320,6 @@
 "song_radio_building" = "Création de la radio du titre…";
 "song_radio_started_format" = "Radio lancée · %d titres à suivre";
 "song_radio_no_matches" = "Aucun autre titre similaire trouvé";
-"stats_server_rank_basis" = "Base du classement";
-"stats_server_rank_cumulative" = "Total cumulé";
-"stats_server_rank_events" = "Historique horodaté";
-"stats_server_rank_cumulative_footer" = "Agrégé à partir du playCount cumulé par titre (historique non daté inclus), aligné sur « Écoutes cumulées ».";
-"stats_server_rank_events_footer" = "Agrégé à partir des écoutes horodatées du serveur, aligné sur « Écoutes enregistrées » pour cette période.";
 "source_disabled_empty_desc" = "Cette source musicale est désactivée sur cet appareil. Activez-la pour parcourir et lire ses morceaux.";
 "source_state_unauthorized" = "Autorisation requise";
 "sources_manage_action" = "Gérer les sources";

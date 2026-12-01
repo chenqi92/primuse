@@ -141,13 +141,7 @@ enum ServerListeningStatsServiceError: LocalizedError, Equatable {
 final class ServerListeningStatsService {
 
     private(set) var sourceID: String?
-    private(set) var snapshot: ServerListeningStatsSnapshot? {
-        didSet { musicPayloadCache = nil }
-    }
-    @ObservationIgnored private var musicPayloadCache: (
-        revision: PlayHistoryStore.SnapshotRevision,
-        payload: ServerListeningStatsPayload
-    )?
+    private(set) var snapshot: ServerListeningStatsSnapshot?
     @ObservationIgnored private var perSourceMusicPayloadCache: [
         String: (
             snapshotID: String,
@@ -208,25 +202,6 @@ extension ServerListeningStatsService {
     }
 
     var isStale: Bool { !staleReasons.isEmpty }
-
-    func presentation(
-        range: ServerListeningStatsRange,
-        preferredRankingBasis: ServerListeningStatsRankingBasis = .cumulative
-    ) -> ServerListeningStatsPresentation? {
-        guard let snapshot else { return nil }
-        let history = PlayHistoryStore.shared
-        let revision = history.snapshotRevision
-        if musicPayloadCache?.revision != revision {
-            musicPayloadCache = (revision, Self.musicPayload(snapshot.payload, sourceID: snapshot.sourceID,
-                                                            classification: history.classification))
-        }
-        return ServerListeningStatsPresentationBuilder.build(
-            payload: musicPayloadCache!.payload,
-            range: range,
-            preferredRankingBasis: preferredRankingBasis,
-            now: now()
-        )
-    }
 
     func state(for source: MusicSource) -> SourceSnapshotState {
         _ = snapshotsRevision

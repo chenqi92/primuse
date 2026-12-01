@@ -3643,9 +3643,6 @@
 "lyrics_translation_ai_cached" = "Intelligent translation restored from cache";
 "lyrics_translation_ai_success_format" = "%@ translation is active";
 "lyrics_translation_unavailable" = "Lyrics translation is unavailable";
-"stats_data_source" = "Data Source";
-"stats_source_local" = "This Device";
-"stats_source_all" = "All";
 "stats_merged_note_counts_only" = "Some servers only report totals: they count in all-time rankings, but not in the charts by day or hour or in week, month and year ranges.";
 "stats_merged_note_duration" = "Plays from servers have no listening time, so total time covers only plays with a known duration.";
 "stats_server_error_invalid_snapshot" = "The server returned an incomplete listening-statistics snapshot.";
@@ -3654,23 +3651,12 @@
 "stats_server_error_unsupported" = "This source does not expose readable server listening statistics.";
 "stats_server_error_connector_unavailable" = "The server statistics connector is unavailable for this source configuration.";
 "stats_server_error_invalid_payload" = "The server returned an unsupported statistics payload.";
-"stats_server_source" = "Server Source";
-"stats_server_last_updated" = "Last Updated";
-"stats_server_authoritative" = "Server Authoritative";
-"stats_server_summary" = "Summary";
 "stats_server_loading" = "Loading server statistics…";
 "stats_server_unavailable_title" = "Server Statistics Unavailable";
-"stats_server_unavailable_desc" = "No complete server snapshot is available. Check the connection and refresh.";
-"stats_server_last_played" = "Last Played";
-"stats_server_aggregate_boundary" = "This server exposes only all-time playCount and the most recent played time. Weekly, monthly, and yearly totals, heatmaps, and listening duration are intentionally not shown.";
-"stats_server_event_boundary" = "This server exposes individual play timestamps, so ranges and daily activity use server history. It does not expose actual listened duration, so total duration is not shown.";
-"stats_server_heatmap_footer" = "Each cell is derived from an individual server history event; local history is not added.";
-"stats_server_refresh" = "Refresh from Server";
 "stats_server_stale_expired" = "Cached snapshot is more than 24 hours old";
 "stats_server_stale_clock" = "Device clock differs from the snapshot time";
 "stats_server_stale_backup" = "Recovered from the last valid backup";
 "stats_server_stale_refresh" = "Server refresh failed; cached data is shown";
-"stats_server_never_played" = "Never";
 "library_recommendations_title" = "Recommendations";
 "library_recommendations_subtitle" = "Explore your library by mood and setting";
 "library_release_date_title" = "Release Date";
@@ -5626,11 +5612,6 @@
 "menu_bar_icon_only_with_lyrics_island" = "Show only the menu bar icon when the lyrics island is visible";
 
 // Native server listening history
-"stats_server_recorded_plays" = "Recorded Plays";
-"stats_server_all_time_plays" = "All-time Plays";
-"stats_server_hourly_title" = "Plays by Time of Day";
-"stats_server_hourly_footer" = "Grouped by the hour recorded by the server · plays. Scrobble times depend on the playback client.";
-"stats_server_navidrome_history_boundary" = "In All, rankings default to server all-time playCount totals (including undated imported history). Charts and weekly/monthly/yearly views use Navidrome’s timestamped history without inventing dates. Actual listened duration is unavailable.";
 "scrape_parts_all" = "Tags, Artwork & Lyrics";
 "scrape_parts_lyrics_only" = "Lyrics Only";
 "scrape_parts_cover_only" = "Artwork Only";
@@ -7500,19 +7481,6 @@
 "lyrics_timing_earlier_step" = "0.1 s Earlier";
 "lyrics_timing_later_step" = "0.1 s Later";
 "lyrics_timing_reset" = "Reset";
-"lyrics_timing_tap_sync" = "Tap to Sync";
-"lyrics_timing_tap_sync_hint" = "Tap to Sync: press the button the moment this line is sung";
-"lyrics_timing_tap_sync_action" = "Now";
-"lyrics_timing_tap_sync_paused" = "Tap to Sync: start playback first";
-"lyrics_timing_tap_sync_no_line" = "Tap to Sync: no timed lines left in this song";
-"lyrics_timing_tap_sync_skip" = "Next Line";
-"lyrics_timing_auto_align" = "Auto Align";
-"lyrics_timing_auto_align_hint" = "Listens to the vocals and works out how far to move the lyrics";
-"lyrics_timing_auto_align_running" = "Listening to the vocals…";
-"lyrics_timing_auto_align_done_format" = "Aligned to %@";
-"lyrics_timing_auto_align_unchanged" = "The lyrics already match the vocals";
-"lyrics_timing_auto_align_not_cached" = "This song isn’t stored on this device yet. Play it through once and try again, or use Tap to Sync.";
-"lyrics_timing_auto_align_inconclusive" = "Couldn’t tell from the vocals. Try Tap to Sync.";
 "batch_writeback_local_only_header_format" = "Saved Only in Primuse, Not in Files (%lld)";
 "batch_writeback_local_only_footer" = "These changes are saved in Primuse and a rescan won’t undo them, but the files on the source still have the old tags. Common causes: the source is read-only, the connection dropped, or there is no permission to write the file. Songs that can be retried are written again automatically once the source is reachable.";
 "batch_writeback_retry" = "Retry Writing to Files";
@@ -8114,11 +8082,6 @@
 "song_radio_building" = "Building Song Radio…";
 "song_radio_started_format" = "Song Radio started · %d up next";
 "song_radio_no_matches" = "No more similar songs found";
-"stats_server_rank_basis" = "Ranking Basis";
-"stats_server_rank_cumulative" = "All-Time Cumulative";
-"stats_server_rank_events" = "Recorded History";
-"stats_server_rank_cumulative_footer" = "Aggregated from server per-track playCount (including undated history), matching All-time Plays.";
-"stats_server_rank_events_footer" = "Aggregated from timestamped server play events, matching Recorded Plays for this range.";
 "source_disabled_empty_desc" = "This music source is turned off on this device. Enable it to browse and play its songs.";
 "source_state_unauthorized" = "Authorization Required";
 "sources_manage_action" = "Manage Sources";
