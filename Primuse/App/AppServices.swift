@@ -1520,18 +1520,16 @@ final class AppServices {
         )
         self.tingReaderProgressSync = TingReaderProgressSyncCoordinator(
             sources: { [weak store] in store?.sources ?? [] },
-            songs: { [weak library] in
-                guard let library, library.isUsable else { return nil }
-                return library.sourceVisibleSongs($0)
-            },
+            songs: { [weak library] in library?.isUsable == true ? library?.sourceVisibleSongs($0) : nil },
             fetch: { [weak manager] source in
                 guard let manager else { throw CancellationError() }
                 return try await manager.fetchRecentTingReaderProgress(for: source)
             },
-            protectedSongID: { [weak player] in
-                guard let player, player.isPlaying || player.isLoading else { return nil }
-                return player.currentSong?.id
+            fetchAudiobookshelf: { [weak manager] source, paths in
+                guard let manager else { throw CancellationError() }
+                return await manager.fetchServerListeningProgress(for: source, songPaths: paths)
             },
+            protectedSongID: { [weak player] in (player?.isPlaying == true || player?.isLoading == true) ? player?.currentSong?.id : nil },
             didAdopt: { [weak player] song in player?.applySyncedSpokenWordPosition(for: song) },
             didFinishAdopting: { [weak player] in player?.followSpokenWordBookIfPaused() }
         )

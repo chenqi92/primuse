@@ -171,10 +171,19 @@ struct TVSpokenWordContentsColumn: View {
     @Environment(TVStore.self) private var store
     var onInteraction: () -> Void = {}
 
-    private enum Tab: Hashable { case contents, bookmarks }
+    private enum Tab: Hashable { case contents, notes, bookmarks }
     @State private var tab: Tab = .contents
     @State private var bookmarkFeedback = 0
     @State private var chapterSong: Song?
+
+    private var showsPodcastNotesTab: Bool {
+        store.currentItemIsPodcast && (
+            store.currentPodcastEpisodeID != nil
+                || store.libraryPodcastShowNotes != nil
+                || !store.podcastUpNext.isEmpty
+                || !store.queueUpNextIDs.isEmpty
+        )
+    }
 
     var body: some View {
         let spokenStore = SpokenWordStore.shared
@@ -183,24 +192,37 @@ struct TVSpokenWordContentsColumn: View {
         _ = spokenStore.finishedAt.count
         _ = spokenStore.bookmarks.count
         let entries = store.currentBookBookmarkEntries
+        let showsNotes = showsPodcastNotesTab
+        let activeTab: Tab = (tab == .notes && !showsNotes) ? .contents : tab
         return VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 16) {
                 TVPillButton(
                     title: String(localized: "spoken_word_contents_title"),
                     systemImage: "list.bullet",
-                    style: tab == .contents ? .solid : .glass,
-                    isSelected: tab == .contents
+                    style: activeTab == .contents ? .solid : .glass,
+                    isSelected: activeTab == .contents
                 ) {
                     onInteraction()
                     tab = .contents
+                }
+                if showsNotes {
+                    TVPillButton(
+                        title: String(localized: "podcast_show_notes"),
+                        systemImage: "doc.text",
+                        style: activeTab == .notes ? .solid : .glass,
+                        isSelected: activeTab == .notes
+                    ) {
+                        onInteraction()
+                        tab = .notes
+                    }
                 }
                 TVPillButton(
                     title: entries.isEmpty
                         ? String(localized: "spoken_word_bookmarks_title")
                         : String(format: String(localized: "spoken_word_bookmarks_count_format"), entries.count),
                     systemImage: "bookmark",
-                    style: tab == .bookmarks ? .solid : .glass,
-                    isSelected: tab == .bookmarks
+                    style: activeTab == .bookmarks ? .solid : .glass,
+                    isSelected: activeTab == .bookmarks
                 ) {
                     onInteraction()
                     tab = .bookmarks
@@ -209,10 +231,10 @@ struct TVSpokenWordContentsColumn: View {
             }
             .focusSection()
 
-            if let song = store.chapterGenerationSong {
+            if activeTab == .contents, let song = store.chapterGenerationSong {
                 Button { chapterSong = song } label: { Label("spoken_chapters_manage", systemImage: "list.bullet.rectangle") }
             }
-            switch tab {
+            switch activeTab {
             case .contents:
                 if let summary = TVSpokenWordText.bookSummary(store) {
                     Text(summary)
@@ -223,6 +245,8 @@ struct TVSpokenWordContentsColumn: View {
                         .padding(.horizontal, 16)
                 }
                 contentsList
+            case .notes:
+                TVPodcastNowPlayingColumn(onInteraction: onInteraction)
             case .bookmarks:
                 bookmarksList(entries)
             }

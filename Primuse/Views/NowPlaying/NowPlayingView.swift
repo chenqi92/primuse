@@ -6056,7 +6056,7 @@ struct NowPlayingView: View {
                 // 内屏分屏半幅这类宽而矮的窗口会把底部控件顶出屏幕。
                 NowPlayingRadioArtworkCard(maximumSide: artworkSize, scale: scale) { side in
                     if let station = player.currentRadioStation {
-                        RadioStationArtworkView(station: station, size: side, cornerRadius: max(18, side * 0.06))
+                        RadioStationArtworkView(station: station, size: side, cornerRadius: max(18, side * 0.06), liveArtworkURLString: player.radioNowPlayingArtworkURL)
                     }
                 }
                 .layoutPriority(1)
@@ -6292,7 +6292,7 @@ struct NowPlayingView: View {
     private func liveRadioLandscapeLogoCard(size: CGFloat) -> some View {
         ZStack {
             if let station = player.currentRadioStation, size >= 48 {
-                RadioStationArtworkView(station: station, size: size, cornerRadius: 18)
+                RadioStationArtworkView(station: station, size: size, cornerRadius: 18, liveArtworkURLString: player.radioNowPlayingArtworkURL)
                     .shadow(color: .black.opacity(0.28), radius: 20, y: 10)
             }
         }

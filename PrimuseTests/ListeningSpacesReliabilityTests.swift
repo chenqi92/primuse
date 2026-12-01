@@ -432,4 +432,72 @@ final class ListeningSpacesReliabilityTests: XCTestCase {
         XCTAssertEqual(chapters.map(\.title), ["Intro", "Main Discussion", "Wrap Up"])
         XCTAssertEqual(chapters.map(\.startTime), [0, 600, 1500])
     }
+
+    func testServerProgressSyncCoordinatorAdoptsAudiobookshelfProgressAndProtectsPlayingItem() async throws {
+        let suiteName = "primuse.abs-sync-test.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let storeDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("abs-sync-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: storeDir, withIntermediateDirectories: true)
+        cleanups.append {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: storeDir)
+        }
+        let store = SpokenWordStore(storeURL: storeDir.appendingPathComponent("spoken.json"))
+        let absSource = MusicSource(
+            id: "abs-src-\(UUID().uuidString)",
+            name: "My ABS",
+            type: .audiobookshelf,
+            host: "abs.example.com"
+        )
+        let path1 = AudiobookshelfAPIProtocol.trackPath(itemID: "li_1", kind: .file(ino: "1"), fileExtension: "m4b")
+        let path2 = AudiobookshelfAPIProtocol.trackPath(itemID: "li_2", kind: .file(ino: "2"), fileExtension: "m4b")
+        let song1 = Song(
+            id: "abs-song-1-\(UUID().uuidString)",
+            title: "Book 1",
+            duration: 3600,
+            fileFormat: .m4a,
+            filePath: path1,
+            sourceID: absSource.id,
+            genre: "Audiobook"
+        )
+        let song2 = Song(
+            id: "abs-song-2-\(UUID().uuidString)",
+            title: "Book 2",
+            duration: 3600,
+            fileFormat: .m4a,
+            filePath: path2,
+            sourceID: absSource.id,
+            genre: "Audiobook"
+        )
+
+        var adoptedIDs: [String] = []
+        var finishCount = 0
+        let stamp = Date(timeIntervalSince1970: 1_730_000_000)
+        let coordinator = TingReaderProgressSyncCoordinator(
+            defaults: defaults,
+            store: store,
+            sources: { [absSource] },
+            songs: { $0 == absSource.id ? [song1, song2] : [] },
+            fetch: { _ in [] },
+            fetchAudiobookshelf: { _, paths in
+                XCTAssertEqual(Set(paths), Set([path1, path2]))
+                return [
+                    ServerListeningProgress(songPath: path1, position: 420, duration: 3600, isFinished: false, updatedAt: stamp),
+                    ServerListeningProgress(songPath: path2, position: 900, duration: 3600, isFinished: false, updatedAt: stamp)
+                ]
+            },
+            protectedSongID: { song2.id },
+            didAdopt: { adoptedIDs.append($0.id) },
+            didFinishAdopting: { finishCount += 1 }
+        )
+
+        XCTAssertTrue(coordinator.hasSources)
+        await coordinator.refresh(manual: true)
+
+        XCTAssertEqual(adoptedIDs, [song1.id])
+        XCTAssertEqual(finishCount, 1)
+        XCTAssertEqual(store.position(forSongID: song1.id)?.position ?? -1, 420, accuracy: 0.5)
+        XCTAssertNil(store.position(forSongID: song2.id))
+    }
 }

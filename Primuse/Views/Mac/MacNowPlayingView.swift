@@ -670,7 +670,8 @@ struct MacNowPlayingView: View {
                 RadioStationArtworkView(
                     station: station,
                     size: size,
-                    cornerRadius: isWindowFullScreen ? 24 : 18
+                    cornerRadius: isWindowFullScreen ? 24 : 18,
+                    liveArtworkURLString: player.radioNowPlayingArtworkURL
                 )
                 .shadow(color: .black.opacity(0.30), radius: 28, y: 14)
             }

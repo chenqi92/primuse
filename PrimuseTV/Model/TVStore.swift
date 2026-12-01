@@ -1332,7 +1332,7 @@ final class TVStore {
     @ObservationIgnored private var currentSpokenWordIntroOutro: SpokenWordIntroOutro?
     /// 片尾已经跳过的那一条:每条只跳一次。
     @ObservationIgnored private var serverOutroHandledSongID: String?
-    @ObservationIgnored private var sleepWorkItem: DispatchWorkItem?
+    @ObservationIgnored var sleepTimerTask: Task<Void, Never>?
     /// 正在播的这一条所在的书:播放页每拍都要问。分书按(书、分类修订、曲库修订)缓存,
     /// 只是存了进度就只重读进度,不重新分书(见 `SpokenWordCurrentBookCache`)。
     @ObservationIgnored private var spokenWordBookCache = SpokenWordCurrentBookCache()
@@ -6158,7 +6158,7 @@ extension TVStore {
         }
     }
 
-    private func pausePlayback() {
+    func pausePlayback() {
         endSourceQuotaSkip(showingReason: true)
         if isMedleyActive { engine.pause(); return }
         radioReconnectTask?.cancel()
@@ -6943,10 +6943,9 @@ extension TVStore {
 
     func setSpokenWordRateForCurrentBook(_ rate: Float) {
         guard let bookID = currentSpokenWordBookID else { return }
-        SpokenWordStore.shared.setPlaybackRate(
-            SpokenWordPlaybackRatePolicy.storedBookRate(for: rate, globalSpokenWordRate: 1),
-            forBookID: bookID
-        )
+        // 电视没有全局听书倍速设置，显式保存本条目倍速，避免把手机同步过来的 1.0× 覆盖清成 nil。
+        let clamped = SpokenWordPlaybackRatePolicy.clamped(rate)
+        SpokenWordStore.shared.setPlaybackRate(clamped, forBookID: bookID)
         engine.setSpokenWordRate(Double(spokenWordRate(forBookID: bookID)))
     }
 
@@ -7747,54 +7746,13 @@ extension TVStore {
         }
     }
 
-    /// 睡眠定时:关→15→30→60→关 分钟。到点停止播放。
-    func cycleSleepTimer() {
-        let presets = [0, 15, 30, 60]
-        let cur = presets.firstIndex(of: sleepTimerMinutes) ?? 0
-        setSleepTimer(minutes: presets[(cur + 1) % presets.count])
-    }
-
-    /// 按分钟定时;0 关闭。与「本集结束 / 整本听完」互斥。
-    func setSleepTimer(minutes: Int) {
+    func applySleepTimerState(minutes: Int, endDate: Date?, stopAfterItemID: String?) {
         selectedChapterSleep = nil
-        sleepWorkItem?.cancel()
-        sleepWorkItem = nil
-        sleepStopAfterItemID = nil
+        sleepStopAfterItemID = stopAfterItemID
         sleepStopAfterBookID = nil
         sleepStopAfterChapter = nil
-        sleepTimerMinutes = max(0, minutes)
-        guard sleepTimerMinutes > 0 else {
-            sleepTimerEndDate = nil
-            return
-        }
-        sleepTimerEndDate = Date().addingTimeInterval(Double(sleepTimerMinutes) * 60)
-        // 走 pausePlayback 而不是 engine.pause():电台要先断掉重连任务和
-        // 解析任务,并在 .loading 阶段用 stop(),否则到点后又被拉起来接着播。
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.sleepTimerMinutes = 0
-            self.sleepTimerEndDate = nil
-            // 开了「计时结束时播完当前这首」:这首还剩不多就改成曲终停止。
-            if self.hasNowPlaying, self.isPlaying,
-               SleepTimerSchedulePolicy.shouldFinishTrack(
-                   isEnabled: UserDefaults.standard.bool(forKey: SleepTimerSchedulePolicy.finishesTrackPreferenceKey),
-                   isMusic: !self.currentItemIsSpokenWord,
-                   isLiveRadio: self.isLiveRadio,
-                   trackDuration: self.duration,
-                   position: self.engine.currentTime
-               ) {
-                plog("🎧 TV sleep: timer ran out, letting '\(self.nowPlaying.title)' finish")
-                self.sleepStopAfterItemID = self.nowPlaying.songID
-                return
-            }
-            self.pausePlayback()
-        }
-        sleepWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Double(sleepTimerMinutes) * 60, execute: work)
-    }
-
-    func cancelSleepTimer() {
-        setSleepTimer(minutes: 0)
+        sleepTimerMinutes = minutes
+        sleepTimerEndDate = endDate
     }
 
     /// 音乐:当前这首播完就停(和有声内容的「本集结束」用同一把锁)。
