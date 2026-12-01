@@ -15747,9 +15747,7 @@ extension MusicLibrary {
             while result.count < limit, start < ids.count {
                 let chunk = Array(ids[start..<min(ids.count, start + chunkSize)])
                 start += chunk.count
-                let music = Set(try lookup.catalog.songs(
-                    ids: chunk, scope: LibrarySongScope(kinds: Self.recentlyPlayedKinds)
-                ).map(\.id))
+                let music = try lookup.catalog.songIDsAtPoint(chunk, kinds: Self.recentlyPlayedKinds)
                 let candidates = chunk.filter { music.contains($0) }
                 guard !candidates.isEmpty else { continue }
                 guard let songs = visibleSongsOutsideTheModel(ids: candidates, lookup: lookup) else { return nil }

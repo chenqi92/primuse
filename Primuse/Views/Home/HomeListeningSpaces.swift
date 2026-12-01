@@ -32,52 +32,6 @@ struct PodcastResumeItem {
         }
     }
 
-    static func recent(
-        in library: MusicLibrary, limit: Int,
-        progress: SpokenWordStore = .shared,
-        subscription: @MainActor (String) -> (episode: PodcastEpisode, show: PodcastShow)? = { id in
-            let store = PodcastStore.shared
-            guard let found = store.episode(id: id), !store.state(for: found.episode).isFinished else { return nil }
-            return found
-        }
-    ) -> [Self] {
-        guard limit > 0 else { return [] }
-        _ = library.localPodcastContentRevision
-        var showIDs: [String: String] = [:]
-        var showTitles: [String: String] = [:]
-        if let catalog = library.catalogHost?.mirror.readableCatalog,
-           let placements = try? catalog.podcastShowPlacements(songIDs: progress.positions.keys) {
-            for (songID, placement) in placements {
-                showIDs[songID] = placement.showID
-                if let title = placement.title { showTitles[songID] = title }
-            }
-        }
-        // 只按听过的播客排序，资料库里的所有单集无需重新分组。
-        let positions = progress.positions.filter { showIDs[$0.key] != nil || PodcastIdentity.isEpisodeID($0.key) }
-            .sorted {
-                if $0.value.updatedAt != $1.value.updatedAt { return $0.value.updatedAt > $1.value.updatedAt }
-                let lhsIsFeed = PodcastIdentity.isEpisodeID($0.key)
-                if lhsIsFeed != PodcastIdentity.isEpisodeID($1.key) { return lhsIsFeed }
-                return $0.key < $1.key
-            }
-        var items: [Self] = []
-        for (id, stored) in positions {
-            guard !progress.isFinished(songID: id) else { continue }
-            if let showID = showIDs[id] {
-                guard !progress.isArchived(bookID: showID),
-                      let song = library.unobservedVisibleSong(id: id), song.isPlayable else { continue }
-                let title = showTitles[id] ?? library.localPodcastShowTitle(forSongID: id) ?? song.albumTitle ?? song.title
-                items.append(Self(source: .library(song, showID: showID, showTitle: title), position: stored))
-            } else if let (episode, show) = subscription(id) {
-                var position = stored
-                position.duration = episode.duration ?? stored.duration
-                items.append(Self(source: .subscription(episode, show), position: position))
-            }
-            if items.count == limit { break }
-        }
-        return items
-    }
-
     @ViewBuilder
     func artwork(size: CGFloat, cornerRadius: CGFloat) -> some View {
         switch source {
@@ -117,6 +71,8 @@ struct HomeContinueSpacesRow: View {
     @Environment(MusicLibrary.self) private var library
     @Environment(RadioStationsStore.self) private var radioStore
     @Environment(\.homeCoverCardWidth) private var cardWidth
+    /// 最近一次听的播客,在后台算好放这里(`podcastResumeRefresh`);第一个答案回来之前没有播客卡。
+    @State private var podcastResume: [PodcastResumeItem] = []
 
     private struct Card: Identifiable {
         enum Content {
@@ -132,22 +88,25 @@ struct HomeContinueSpacesRow: View {
 
     var body: some View {
         let cards = makeCards()
-        if !cards.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("home_continue_spaces_title")
-                    .font(.title3.weight(.bold))
-                    .padding(.horizontal, 20)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 12) {
-                        ForEach(cards) { card in
-                            cardButton(card)
+        Group {
+            if !cards.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("home_continue_spaces_title")
+                        .font(.title3.weight(.bold))
+                        .padding(.horizontal, 20)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: 12) {
+                            ForEach(cards) { card in
+                                cardButton(card)
+                            }
                         }
+                        .padding(.horizontal, 20)
                     }
-                    .padding(.horizontal, 20)
+                    .pmStopsAtVerticalBar()
                 }
-                .pmStopsAtVerticalBar()
             }
         }
+        .podcastResumeRefresh($podcastResume, limit: 1, library: library)
     }
 
     private func makeCards() -> [Card] {
@@ -171,7 +130,7 @@ struct HomeContinueSpacesRow: View {
             candidates.append(.init(space: .spokenWord, lastListenedAt: listenedAt))
             contents[.spokenWord] = .book(book, songs)
         }
-        if let recent = PodcastResumeItem.recent(in: library, limit: 1).first {
+        if let recent = podcastResume.first {
             candidates.append(.init(space: .podcast, lastListenedAt: recent.position.updatedAt))
             contents[.podcast] = .podcast(recent)
         }
