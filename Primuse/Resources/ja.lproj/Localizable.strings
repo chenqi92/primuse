@@ -8465,3 +8465,6 @@
 "audio_effects_effective_rate_format" = "実効 約%@";
 "radio_voice_boost" = "ラジオ音声強調";
 "radio_voice_boost_desc" = "ローカルデコードされるラジオ放送で音声強調を再利用します。ニュースやトーク番組に最適です。";
+"sleep_timer_shake_to_extend" = "シェイクで延長";
+"sleep_timer_shake_to_extend_desc" = "残り5分以内またはフェードアウト中にiPhoneを軽く振ると15分延長されます。";
+"chapter_open_link" = "チャプターリンクを開く";

@@ -379,6 +379,10 @@ public struct PodcastChapter: Codable, Hashable, Sendable {
         self.url = url
         self.imageURL = imageURL
     }
+
+    public var mediaChapter: MediaChapter {
+        MediaChapter(startTime: start, title: title, url: url, imageURL: imageURL)
+    }
 }
 
 /// 一集。`id` 同时也是播放时那首 `Song` 的 id(带 `podcast:` 前缀),进度、听完、下载都按它记。

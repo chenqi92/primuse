@@ -8370,3 +8370,6 @@
 "audio_effects_effective_rate_format" = "≈ %@ efectivo";
 "radio_voice_boost" = "Realce de voz en radio";
 "radio_voice_boost_desc" = "Reutiliza el realce de voz en estaciones decodificadas localmente, ideal para noticias y programas hablados.";
+"sleep_timer_shake_to_extend" = "Agitar para extender";
+"sleep_timer_shake_to_extend_desc" = "Durante los últimos 5 minutos o el desvanecimiento, agita suavemente el iPhone para sumar 15 minutos.";
+"chapter_open_link" = "Abrir enlace del capítulo";

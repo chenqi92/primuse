@@ -241,4 +241,28 @@ final class ListeningSpacesReliabilityTests: XCTestCase {
         player.audioEngine.applyPlaybackRate(2.75, isSpokenWord: false)
         XCTAssertEqual(player.audioEngine.playbackRate, 2.0, accuracy: 0.001)
     }
+
+    func testSleepTimerShakeExtensionExtendsActiveTimerInClosingWindowAndRespectsCooldown() throws {
+        let player = AudioPlayerService()
+        let prevPref = player.sleepTimerShakeToExtend
+        cleanups.append {
+            player.cancelSleep()
+            player.sleepTimerShakeToExtend = prevPref
+            SleepTimerShakeExtender.shared.resetCooldownForTesting()
+        }
+        SleepTimerShakeExtender.shared.resetCooldownForTesting()
+
+        let now = Date()
+        player.sleepTimerShakeToExtend = true
+        player.scheduleSleep(until: now.addingTimeInterval(20 * 60))
+        XCTAssertFalse(player.handleSleepTimerShakeExtension(now: now))
+
+        player.scheduleSleep(until: now.addingTimeInterval(45))
+        XCTAssertTrue(player.handleSleepTimerShakeExtension(now: now))
+        let extendedEnd = try XCTUnwrap(player.sleepTimerEndDate)
+        XCTAssertGreaterThan(extendedEnd.timeIntervalSince(now), 14 * 60)
+
+        player.scheduleSleep(until: now.addingTimeInterval(45))
+        XCTAssertFalse(player.handleSleepTimerShakeExtension(now: now.addingTimeInterval(1)))
+    }
 }

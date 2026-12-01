@@ -8370,3 +8370,6 @@
 "audio_effects_effective_rate_format" = "≈ %@ факт.";
 "radio_voice_boost" = "Усиление голоса для радио";
 "radio_voice_boost_desc" = "Применяет усиление голоса к локально декодируемым радиопотокам — удобно для новостей и разговорных станций.";
+"sleep_timer_shake_to_extend" = "Встряхнуть для продления";
+"sleep_timer_shake_to_extend_desc" = "В последние 5 минут или при затухании слегка встряхните iPhone, чтобы добавить 15 минут.";
+"chapter_open_link" = "Открыть ссылку главы";

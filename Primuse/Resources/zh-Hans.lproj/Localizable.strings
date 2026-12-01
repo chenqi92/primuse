@@ -8557,3 +8557,6 @@
 "audio_effects_effective_rate_format" = "等效约 %@";
 "radio_voice_boost" = "电台人声增强";
 "radio_voice_boost_desc" = "收听走本地解码的广播电台时复用语音增强，适合新闻与谈话台。";
+"sleep_timer_shake_to_extend" = "摇一摇延长定时";
+"sleep_timer_shake_to_extend_desc" = "在倒计时最后 5 分钟或渐弱期间轻摇手机，自动延长 15 分钟。";
+"chapter_open_link" = "打开章节链接";

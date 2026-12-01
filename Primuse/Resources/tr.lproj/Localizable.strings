@@ -8370,3 +8370,6 @@
 "audio_effects_effective_rate_format" = "≈ %@ etkin";
 "radio_voice_boost" = "Radyo Ses Güçlendirme";
 "radio_voice_boost_desc" = "Yerel olarak çözülen radyo yayınlarında ses güçlendirmeyi kullanır; haber ve sohbet istasyonları için idealdir.";
+"sleep_timer_shake_to_extend" = "Uzatmak İçin Salla";
+"sleep_timer_shake_to_extend_desc" = "Son 5 dakikada veya ses kısılırken 15 dakika eklemek için iPhone'u hafifçe sallayın.";
+"chapter_open_link" = "Bölüm Bağlantısını Aç";

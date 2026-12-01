@@ -8370,3 +8370,6 @@
 "audio_effects_effective_rate_format" = "≈ %@ efektywnie";
 "radio_voice_boost" = "Wzmocnienie głosu w radiu";
 "radio_voice_boost_desc" = "Wykorzystuje wzmocnienie głosu dla lokalnie dekodowanych stacji radiowych, idealne do wiadomości i audycji mówionych.";
+"sleep_timer_shake_to_extend" = "Potrząśnij, aby przedłużyć";
+"sleep_timer_shake_to_extend_desc" = "W ciągu ostatnich 5 minut lub wyciszania lekko potrząśnij iPhonem, aby dodać 15 minut.";
+"chapter_open_link" = "Otwórz link rozdziału";

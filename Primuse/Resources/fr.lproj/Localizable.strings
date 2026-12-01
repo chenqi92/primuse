@@ -8464,3 +8464,6 @@
 "audio_effects_effective_rate_format" = "≈ %@ effectif";
 "radio_voice_boost" = "Amplification vocale radio";
 "radio_voice_boost_desc" = "Réutilise l’amplification vocale sur les flux radio décodés localement, idéal pour l’info et les débats.";
+"sleep_timer_shake_to_extend" = "Secouer pour prolonger";
+"sleep_timer_shake_to_extend_desc" = "Durant les 5 dernières minutes ou le fondu, secouez doucement l’iPhone pour ajouter 15 minutes.";
+"chapter_open_link" = "Ouvrir le lien du chapitre";

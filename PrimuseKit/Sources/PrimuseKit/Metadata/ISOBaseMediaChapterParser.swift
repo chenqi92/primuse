@@ -1,18 +1,38 @@
 import Foundation
 
-/// One chapter mark recovered from a media file.
+/// One chapter mark recovered from a media file or podcast feed.
 public struct MediaChapter: Equatable, Sendable, Codable, Identifiable {
     /// Start of the chapter on the decoded timeline, in seconds.
     public var startTime: TimeInterval
     public var endTime: TimeInterval?
     public var title: String
+    /// Optional external reference link (e.g. Podlove / Podcasting 2.0 chapter URL).
+    public var url: URL?
+    /// Optional per-chapter artwork URL (e.g. Podlove / Podcasting 2.0 chapter img).
+    public var imageURL: URL?
 
     public var id: String { "\(startTime)-\(title)" }
 
-    public init(startTime: TimeInterval, title: String, endTime: TimeInterval? = nil) {
+    /// Only http/https URLs with a host are safe to open externally.
+    public var webURL: URL? {
+        guard let url, let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              url.host?.isEmpty == false else { return nil }
+        return url
+    }
+
+    public init(
+        startTime: TimeInterval,
+        title: String,
+        endTime: TimeInterval? = nil,
+        url: URL? = nil,
+        imageURL: URL? = nil
+    ) {
         self.startTime = startTime
         self.title = title
         self.endTime = endTime
+        self.url = url
+        self.imageURL = imageURL
     }
 }
 

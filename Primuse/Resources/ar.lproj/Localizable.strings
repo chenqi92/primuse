@@ -8370,3 +8370,6 @@
 "audio_effects_effective_rate_format" = "≈ %@ فعليًا";
 "radio_voice_boost" = "تعزيز الصوت للراديو";
 "radio_voice_boost_desc" = "يعيد استخدام تعزيز الصوت لبث الراديو المفكك محليًا، مثالي لمحطات الأخبار والحوار.";
+"sleep_timer_shake_to_extend" = "الهز للتمديد";
+"sleep_timer_shake_to_extend_desc" = "خلال آخر 5 دقائق أو أثناء خفت الصوت، هزّ iPhone برفق لإضافة 15 دقيقة.";
+"chapter_open_link" = "فتح رابط الفصل";

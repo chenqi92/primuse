@@ -110,3 +110,32 @@ public enum SleepTimerSchedulePolicy {
         return remaining > 0 && remaining <= maximumTrackFinishWait
     }
 }
+
+/// 摇一摇延长睡眠定时策略（播客、有声书、电台、音乐共用）：
+/// 仅在倒计时最后窗口内（含 30 秒渐弱）接受有效晃动，避免白天放口袋误触，并防抖限频。
+public enum SleepTimerShakeExtendPolicy {
+    public static let preferenceKey = "primuse.sleepTimer.shakeToExtend"
+    public static let defaultExtensionMinutes = 15
+    public static let activeWindowBeforeEnd: TimeInterval = 5 * 60
+    public static let cooldownSeconds: TimeInterval = 5
+    /// 线性加速度矢量模长阈值（单位 g，去除了重力分量）。
+    public static let accelerationThresholdG: Double = 1.65
+
+    public static func exceedsThreshold(userAccelerationX x: Double, y: Double, z: Double) -> Bool {
+        guard x.isFinite, y.isFinite, z.isFinite else { return false }
+        let magnitude = (x * x + y * y + z * z).squareRoot()
+        return magnitude >= accelerationThresholdG
+    }
+
+    public static func shouldExtend(
+        remaining: TimeInterval,
+        lastExtendedAt: Date?,
+        now: Date
+    ) -> Bool {
+        guard remaining.isFinite, remaining > 0, remaining <= activeWindowBeforeEnd else { return false }
+        if let lastExtendedAt, now.timeIntervalSince(lastExtendedAt) < cooldownSeconds {
+            return false
+        }
+        return true
+    }
+}

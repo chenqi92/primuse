@@ -227,7 +227,7 @@ extension AudioPlayerService {
             }
         }
         if !found.episode.chapters.isEmpty {
-            spokenWordChapters = found.episode.chapters.map { MediaChapter(startTime: $0.start, title: $0.title) }
+            spokenWordChapters = found.episode.chapters.map(\.mediaChapter)
             refreshCurrentChapter()
         } else {
             // feed 指的 JSON,没有就读音频文件里的 ID3 章节(MP3 单集多半只写在那里)。

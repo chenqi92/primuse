@@ -8441,3 +8441,6 @@
 "audio_effects_effective_rate_format" = "等效約 %@";
 "radio_voice_boost" = "電台人聲增強";
 "radio_voice_boost_desc" = "收聽本機解碼的廣播電台時共用語音增強，適合新聞與談話台。";
+"sleep_timer_shake_to_extend" = "搖一搖延長定時";
+"sleep_timer_shake_to_extend_desc" = "在倒數最後 5 分鐘或淡出期間輕搖手機，自動延長 15 分鐘。";
+"chapter_open_link" = "開啟章節連結";

@@ -137,4 +137,32 @@ struct PodcastReliabilityTests {
         )
         #expect(inProgress.map(\.id) == [olderInProgress.id])
     }
+
+    @Test func richChaptersPreserveArtworkAndSafeWebLinksThroughContentsPolicy() throws {
+        let artURL = try #require(URL(string: "https://cdn.example.com/ch1.jpg"))
+        let webURL = try #require(URL(string: "https://example.com/topic"))
+        let unsafeURL = try #require(URL(string: "javascript:alert(1)"))
+
+        let ch1 = PodcastChapter(start: 0, title: "Intro", url: webURL, imageURL: artURL).mediaChapter
+        let ch2 = PodcastChapter(start: 120, title: "Unsafe Link", url: unsafeURL, imageURL: nil).mediaChapter
+
+        #expect(ch1.webURL == webURL)
+        #expect(ch1.imageURL == artURL)
+        #expect(ch2.webURL == nil)
+
+        let rows = SpokenWordContentsPolicy.rows(
+            book: nil,
+            currentItemID: "ep-1",
+            currentItemTitle: "Episode 1",
+            position: 10,
+            duration: 600,
+            chapters: [ch1, ch2],
+            currentChapterIndex: 0
+        )
+        #expect(rows.count == 2)
+        #expect(rows[0].url == webURL)
+        #expect(rows[0].imageURL == artURL)
+        #expect(rows[1].url == nil)
+        #expect(rows[1].imageURL == nil)
+    }
 }

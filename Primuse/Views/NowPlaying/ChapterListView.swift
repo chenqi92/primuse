@@ -496,6 +496,11 @@ private struct SpokenWordContentsList: View, Equatable {
 
     @ViewBuilder
     private func rowMenu(_ row: SpokenWordContentsRow) -> some View {
+        if let url = row.url {
+            Link(destination: url) {
+                Label("chapter_open_link", systemImage: "safari")
+            }
+        }
         if player.currentItemIsAudiobook {
             let repeating = player.isRepeatingSpokenWordRow(row)
             Button {
@@ -538,6 +543,8 @@ struct SpokenWordContentsRowView: View {
     var palette: SpokenWordPlayerPalette?
     var isRepeating = false
 
+    @Environment(\.openURL) private var openURL
+
     private var primary: Color { palette?.primary ?? .primary }
     private var secondary: Color { palette?.secondary ?? .secondary }
     private var tertiary: Color { palette?.tertiary ?? Color.secondary.opacity(0.75) }
@@ -547,10 +554,31 @@ struct SpokenWordContentsRowView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Text(verbatim: "\(row.number)")
-                .font(.footnote.monospacedDigit().weight(.semibold))
-                .foregroundStyle(row.isCurrent ? accent : (isFinished ? tertiary : secondary))
-                .frame(minWidth: 28, alignment: .leading)
+            if let imageURL = row.imageURL {
+                AsyncImage(url: imageURL) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image
+                            .resizable()
+                            .scaledToFill()
+                    default:
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(tertiary.opacity(0.16))
+                            Text(verbatim: "\(row.number)")
+                                .font(.caption.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(row.isCurrent ? accent : secondary)
+                        }
+                    }
+                }
+                .frame(width: 36, height: 36)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            } else {
+                Text(verbatim: "\(row.number)")
+                    .font(.footnote.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(row.isCurrent ? accent : (isFinished ? tertiary : secondary))
+                    .frame(minWidth: 28, alignment: .leading)
+            }
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: row.title.isEmpty ? " " : row.title)
@@ -566,6 +594,20 @@ struct SpokenWordContentsRowView: View {
             }
 
             Spacer(minLength: 0)
+
+            if let linkURL = row.url {
+                Button {
+                    openURL(linkURL)
+                } label: {
+                    Image(systemName: "safari")
+                        .font(.subheadline)
+                        .foregroundStyle(secondary)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("chapter_open_link"))
+            }
 
             if isRepeating {
                 Image(systemName: "repeat.1")

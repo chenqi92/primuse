@@ -8464,3 +8464,6 @@
 "audio_effects_effective_rate_format" = "≈ %@ effektiv";
 "radio_voice_boost" = "Radio-Stimmverstärkung";
 "radio_voice_boost_desc" = "Nutzt die Stimmverstärkung auch für lokal dekodierte Radiosender, ideal für Nachrichten und Talk-Radio.";
+"sleep_timer_shake_to_extend" = "Schütteln zum Verlängern";
+"sleep_timer_shake_to_extend_desc" = "In den letzten 5 Minuten oder beim Ausblenden kurz schütteln, um um 15 Minuten zu verlängern.";
+"chapter_open_link" = "Kapitellink öffnen";

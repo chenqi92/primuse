@@ -362,12 +362,12 @@ enum PodcastChapterLoader {
     /// 下载过的单集照样读本机文件。
     static func chapters(for episode: PodcastEpisode, readsRemoteFile: Bool = true) async -> [MediaChapter] {
         if !episode.chapters.isEmpty {
-            return episode.chapters.map { MediaChapter(startTime: $0.start, title: $0.title) }
+            return episode.chapters.map(\.mediaChapter)
         }
         if let found = known[episode.id] { return found }
         if let chaptersURL = episode.chaptersURL {
             let listed = await PodcastNetwork.chapters(from: chaptersURL)
-                .map { MediaChapter(startTime: $0.start, title: $0.title) }
+                .map(\.mediaChapter)
             if !listed.isEmpty {
                 remember(listed, for: episode.id)
                 return listed
