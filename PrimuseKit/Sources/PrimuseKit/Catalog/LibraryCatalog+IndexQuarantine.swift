@@ -284,7 +284,10 @@ extension LibraryCatalog {
             }
             let added = try Self.quarantineIndexes(LibraryCatalogSchema.localizedIndexes.map(\.name), in: db)
             // 旧版的标题索引不在登记表里,但失败的写入可能就是它造成的(它还没被二进制键索引换掉):也拆,不进隔离名单。
-            let droppedLegacyTitle = try Self.dropLegacyTitleIndex(in: db)
+            // 专辑墙、艺人列表的旧索引(切换之前还在的 `album_title`、`artist_name`)也一样。
+            let droppedTitle = try Self.dropLegacyTitleIndex(in: db)
+            let droppedNames = try Self.dropLegacyNameIndexes(in: db)
+            let droppedLegacyTitle = droppedTitle || droppedNames > 0
             // 没有剩下的本地化索引可验证了。
             try Self.setMeta(MetaKey.indexVerifiedIdentity, try Self.collationIdentity(in: db), in: db)
             // 这次新隔离的(不含早就隔离的,尤其不含验证隔离的)再得一次机会,在后台一条一条验证。

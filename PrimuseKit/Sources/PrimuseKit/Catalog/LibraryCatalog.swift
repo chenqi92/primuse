@@ -203,6 +203,8 @@ public final class LibraryCatalog: @unchecked Sendable {
             // 标题排序的二进制键索引:缺的记成待建(后台补建),旧的 `song_sort_title` 在新的已经在时拆掉。
             try Self.dropLegacyTitleIndexIfSuperseded(in: db)
             try Self.noteKeyedTitleIndexPendingIfMissing(in: db)
+            // 专辑墙、艺人列表的键列:缺的补上(几乎不花时间),空表当场切换,有数据的留给后台补键。
+            try Self.ensureNameSortKeys(in: db)
             return dropped
         }
     }
@@ -324,6 +326,8 @@ public final class LibraryCatalog: @unchecked Sendable {
         }
         // 旧版的标题索引已不在登记表里,但旧版建的目录里还有它:同样按旧排序建的,一并拆。
         if try dropLegacyTitleIndex(in: db) { dropped += 1 }
+        // 专辑墙、艺人列表的旧索引(`album_title`、`artist_name`)同理:不再补建,切换之后墙走键的索引。
+        dropped += try dropLegacyNameIndexes(in: db)
         let definitions = try String.fetchAll(
             db, sql: "SELECT sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL"
         )

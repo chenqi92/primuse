@@ -34,14 +34,14 @@ extension LibraryCatalog {
             let splitsLibrary = try Self.visibleSplitsLibrary(in: db)
             let filter = visibleOnly && splitsLibrary
                 ? """
-                  WHERE album.key IN (SELECT albumKey FROM albumSourceStat
+                  WHERE +album.key IN (SELECT albumKey FROM albumSourceStat
                       WHERE kind = 0 AND sourceKey IN (\(Self.enabledSourcesSQL)))
                   """
                 : ""
             var keys = ContiguousArray<Int32>()
             let cursor = try Int64.fetchCursor(db, sql: """
                 SELECT key FROM album \(filter)
-                ORDER BY title COLLATE \(LibraryCatalogSchema.localizedCollation), firstRowid
+                ORDER BY \(Self.albumWallOrder(db))
                 """)
             while let key = try cursor.next() { keys.append(try Self.rowid32(key)) }
             return LibraryCatalogKeyList(keys: keys, revision: revision)
@@ -109,7 +109,7 @@ extension LibraryCatalog {
                 : ""
             let keys = try Int64.fetchAll(db, sql: """
                 SELECT key FROM album WHERE titleKey = ?\(filter)
-                ORDER BY title COLLATE \(LibraryCatalogSchema.localizedCollation), firstRowid
+                ORDER BY \(Self.albumWallOrder(db))
                 """, arguments: [key])
             let admitted = keys.prefix(LibraryScaleGuard.admitMaterialization(count: keys.count))
             return try Self.fetchAlbums(keys: try admitted.map(Self.rowid32), splits: splits, in: db)
@@ -178,14 +178,14 @@ extension LibraryCatalog {
             let splitsLibrary = try Self.visibleSplitsLibrary(in: db)
             let filter = visibleOnly && splitsLibrary
                 ? """
-                  WHERE artist.key IN (SELECT artistRef FROM artistSourceStat
+                  WHERE +artist.key IN (SELECT artistRef FROM artistSourceStat
                       WHERE kind = 0 AND sourceKey IN (\(Self.enabledSourcesSQL)))
                   """
                 : ""
             var keys = ContiguousArray<Int32>()
             let cursor = try Int64.fetchCursor(db, sql: """
                 SELECT key FROM artist \(filter)
-                ORDER BY name COLLATE \(LibraryCatalogSchema.localizedCollation), firstRowid, firstOrdinal
+                ORDER BY \(Self.artistWallOrder(db))
                 """)
             while let key = try cursor.next() { keys.append(try Self.rowid32(key)) }
             return LibraryCatalogKeyList(keys: keys, revision: revision)
@@ -268,7 +268,7 @@ extension LibraryCatalog {
             SELECT key FROM album
             WHERE (artistRef = ?1 OR key IN (SELECT albumKey FROM albumArtistCredit WHERE artistRef = ?1)
                    OR artistName LIKE '% • %')\(albumFilter)
-            ORDER BY title COLLATE \(LibraryCatalogSchema.localizedCollation), firstRowid
+            ORDER BY \(Self.albumWallOrder(db))
             """, arguments: [ref])
         let albums = try Self.fetchAlbums(keys: try keys.map(Self.rowid32), splits: splits, in: db)
         var trackArtists: [String: Artist?] = [:]
@@ -473,7 +473,7 @@ extension LibraryCatalog {
                 : ""
             let keys = try Int64.fetchAll(db, sql: """
                 SELECT key FROM artist WHERE nameKey = ?\(filter)
-                ORDER BY name COLLATE \(LibraryCatalogSchema.localizedCollation), firstRowid, firstOrdinal
+                ORDER BY \(Self.artistWallOrder(db))
                 """, arguments: [key])
             let admitted = keys.prefix(LibraryScaleGuard.admitMaterialization(count: keys.count))
             return try Self.fetchArtists(keys: try admitted.map(Self.rowid32), splits: splits, in: db)

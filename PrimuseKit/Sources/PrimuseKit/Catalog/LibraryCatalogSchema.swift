@@ -429,19 +429,11 @@ enum LibraryCatalogSchema {
         deferredIndexes.filter { !backgroundSortIndexNames.contains($0.name) }
     }
 
-    /// 专辑、艺人两条本地化排序索引:v1 迁移里用普通 `CREATE INDEX` 建的(那段历史不改),这里是同一个定义的
-    /// `IF NOT EXISTS` 写法,打开时拆掉之后由后台补建。两边的列必须一字不差(有测试对比)。
-    static let albumArtistSortIndexes: [(name: String, sql: String)] = [
-        ("album_title", "CREATE INDEX IF NOT EXISTS album_title ON album(title COLLATE \(localizedCollation), firstRowid)"),
-        ("artist_name", """
-            CREATE INDEX IF NOT EXISTS artist_name ON artist(name COLLATE \(localizedCollation), firstRowid, firstOrdinal)
-            """),
-    ]
-
-    /// 补建本地化索引的先后:专辑与艺人表比歌曲表小,先建,排序界面最先恢复;
-    /// 头一列就是本地化文本的三条(艺人、专辑、文件名)最慢,放在最后。标题那条已改成二进制键索引,不在这里。
+    /// 补建本地化索引的先后。头一列就是本地化文本的三条(艺人、专辑、文件名)。标题那条已改成二进制键索引,专辑墙与艺人列表
+    /// 的 `album_title`、`artist_name` 也已换成键的索引(`LibraryCatalog+NameSortKeys.swift`),都不在这里:
+    /// 旧的那两条只在没切换之前还在,换系统、换语言时拆掉、不再补建(补键切换之后墙走键的索引)。
     static let localizedIndexBuildOrder = [
-        "album_title", "artist_name", "song_sort_artist", "song_sort_album", "song_sort_fileName",
+        "song_sort_artist", "song_sort_album", "song_sort_fileName",
     ]
 
     /// 标题排序的二进制键索引(`sortIndexes` 的第一条)。没有本地化排序规则;缺的由后台补建(见 `buildPendingSortIndexes`)。
@@ -456,8 +448,7 @@ enum LibraryCatalogSchema {
     /// 系统或语言变了,它们里面的先后就是旧的:打开时统统拆掉(`LibraryCatalog.dropLocalizedIndexes`),后台按
     /// `localizedIndexes` 的顺序补建。新加这类索引必须登记在这里(有测试检查目录里没有登记之外的)。
     static var localizedIndexes: [(name: String, sql: String)] {
-        let all = albumArtistSortIndexes + sortIndexes
-        return localizedIndexBuildOrder.compactMap { name in all.first { $0.name == name } }
+        localizedIndexBuildOrder.compactMap { name in sortIndexes.first { $0.name == name } }
     }
 
     static var localizedIndexNames: Set<String> { Set(localizedIndexBuildOrder) }

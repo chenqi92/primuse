@@ -349,7 +349,9 @@ extension LibraryCatalog {
 
     /// 还有没建的本地化排序索引(迁移后的艺人、专辑、文件名;系统或语言变了之后拆掉的全部)。
     public func hasPendingSortIndexes() throws -> Bool {
-        try pool.read { db in try Self.metaValue(MetaKey.sortIndexesPending, in: db) == "1" }
+        if try pool.read({ db in try Self.metaValue(MetaKey.sortIndexesPending, in: db) == "1" }) { return true }
+        // 专辑墙、艺人列表的键还没补齐(或旧版写进来的行没补、系统升级后要重算)也算:同一条空闲维护去做。
+        return try hasPendingNameSortKeyWork()
     }
 
     /// 这一条排序的覆盖索引此刻能不能用。待建记号没立,都在;立着,看那一条本身在不在:缺的那几种排序
@@ -386,8 +388,11 @@ extension LibraryCatalog {
     @discardableResult
     public func buildPendingSortIndexes(
         isCancelled: () -> Bool = { false },
-        onIndexBuilt: (LocalizedIndexBuild) throws -> Void = { _ in }
+        onIndexBuilt: (LocalizedIndexBuild) throws -> Void = { _ in },
+        onNameKeysSwitched: (NameSortKeySwitch) throws -> Void = { _ in }
     ) throws -> Bool {
+        // 专辑墙、艺人列表的键先补(行数比歌曲表少一个量级,墙的整表排序最先恢复),让路了就下一轮接着做。
+        guard try runNameSortKeyWork(isCancelled: isCancelled, onSwitched: onNameKeysSwitched) else { return false }
         let missing = try pool.read { db -> [(name: String, sql: String)] in
             let existing = try Set(String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'index'"))
             let quarantined = try Self.quarantinedIndexNames(in: db)

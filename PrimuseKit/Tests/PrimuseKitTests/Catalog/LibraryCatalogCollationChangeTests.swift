@@ -61,15 +61,15 @@ struct LibraryCatalogCollationChangeTests {
         )
     }
 
-    /// 墙上的先后与 Swift 的 `localizedCompare` 一致(同名保持墙的先后,不在这里比)。
+    /// 墙上的先后与 Swift 的名字排序键(`LibrarySortKey`)一致(同名保持墙的先后,不在这里比)。
     static func expectWallsFollowSwiftOrder(_ catalog: LibraryCatalog, _ label: String) throws {
         let albums = try catalog.albums(keys: catalog.albumKeys().keys)
         for (left, right) in zip(albums, albums.dropFirst()) {
-            #expect(left.title.localizedCompare(right.title) != .orderedDescending, "\(label): album \(left.title) / \(right.title)")
+            #expect(LibrarySortKey.compare(left.title, right.title) != .orderedDescending, "\(label): album \(left.title) / \(right.title)")
         }
         let artists = try catalog.artists(keys: catalog.artistKeys().keys)
         for (left, right) in zip(artists, artists.dropFirst()) {
-            #expect(left.name.localizedCompare(right.name) != .orderedDescending, "\(label): artist \(left.name) / \(right.name)")
+            #expect(LibrarySortKey.compare(left.name, right.name) != .orderedDescending, "\(label): artist \(left.name) / \(right.name)")
         }
     }
 
@@ -163,18 +163,15 @@ struct LibraryCatalogCollationChangeTests {
             #expect(detail.contains("COVERING INDEX \(index)"), "\(order.rawValue): \(detail)")
             #expect(!detail.contains("TEMP B-TREE"), "\(order.rawValue): \(detail)")
         }
-        let albumWall = try Self.plan(catalog, """
-            SELECT key FROM album ORDER BY title COLLATE \(LibraryCatalogSchema.localizedCollation), firstRowid
-            """)
-        #expect(albumWall.contains("album_title") && !albumWall.contains("TEMP B-TREE"), "\(albumWall)")
-        let artistWall = try Self.plan(catalog, """
-            SELECT key FROM artist ORDER BY name COLLATE \(LibraryCatalogSchema.localizedCollation), firstRowid, firstOrdinal
-            """)
-        #expect(artistWall.contains("artist_name") && !artistWall.contains("TEMP B-TREE"), "\(artistWall)")
+        // 专辑墙与艺人列表走键的索引(不是本地化索引,换系统、换语言时不拆),没有临时排序。
+        let albumWall = try Self.plan(catalog, "SELECT key FROM album ORDER BY \(LibraryCatalog.NameKeyTable.album.keyedOrder)")
+        #expect(albumWall.contains("album_k_title") && !albumWall.contains("TEMP B-TREE"), "\(albumWall)")
+        let artistWall = try Self.plan(catalog, "SELECT key FROM artist ORDER BY \(LibraryCatalog.NameKeyTable.artist.keyedOrder)")
+        #expect(artistWall.contains("artist_k_name") && !artistWall.contains("TEMP B-TREE"), "\(artistWall)")
     }
 
     @Test("A kill after the drop or after k of n index builds is completed by the next open without redoing anything",
-          arguments: [0, 1, 2, 3, 4, 5])
+          arguments: [0, 1, 2, 3])
     func killBetweenBuilds(builtBeforeKill k: Int) throws {
         let fixture = try LibraryCatalogSortParityTests.makeFixture(seed: UInt64(62 + k), count: 150)
         fixture.temporary.catalog.close()

@@ -387,6 +387,12 @@ final class LibraryCatalogMirror: @unchecked Sendable {
                 format: "📚 catalog localized index back name=%@ ms=%.0f remaining=%d",
                 built.name, built.milliseconds, built.remaining
             ))
+        }, onNameKeysSwitched: { [self] switched in
+            // 专辑墙或艺人列表的排序键补齐、索引换成了键的索引(旧的本地化索引已拆)。墙的先后变了:读者重读。
+            environment.log(String(
+                format: "📚 catalog name sort keys switched table=%@ ms=%.0f", switched.table, switched.milliseconds
+            ))
+            events(.invalidatedAll(reason: "name sort keys"))
         })
         if done, let lastBuilt {
             environment.log(String(

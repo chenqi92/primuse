@@ -13940,7 +13940,7 @@ extension MusicLibrary {
                 sourceID: groupedSongs.first?.sourceID
             ))
         }
-        albums.sort { $0.title.localizedCompare($1.title) == .orderedAscending }
+        albums = LibrarySortKey.ordered(albums) { $0.title }
         guard !cancellationCheck() else { return nil }
 
         // Artists ── every contributor participates while album grouping stays
@@ -14000,7 +14000,7 @@ extension MusicLibrary {
                 thumbnailPath: thumbnailPath
             ))
         }
-        artists.sort { $0.name.localizedCompare($1.name) == .orderedAscending }
+        artists = LibrarySortKey.ordered(artists) { $0.name }
         guard !cancellationCheck() else { return nil }
 
         // 逐首入库时只看得见自己那一行, albumID 可能停在未合并的旧值。整库
