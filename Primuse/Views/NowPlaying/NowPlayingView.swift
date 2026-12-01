@@ -13028,7 +13028,7 @@ struct NowPlayingView: View {
             guard player.isEqualizerBypassedByOutput else { return nil }
             return NowPlayingControlNotice(
                 title: String(localized: "eq_high_fidelity_alert_title"),
-                message: String(localized: "eq_high_fidelity_alert_message"),
+                message: player.directProcessingBypassNotice ?? String(localized: "eq_high_fidelity_alert_message"),
                 offersEffectsOutput: true
             )
         case .playbackSpeed:

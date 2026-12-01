@@ -1443,6 +1443,7 @@ final class AudioPlayerService {
         playbackSessionStore: PlaybackSessionStore = PlaybackSessionStore(),
         musicSessionMemoryStore: MusicSessionMemoryStore = .shared,
         queueBookmarkStore: QueueBookmarkStore = .shared,
+        audioEngine: AudioEngine = AudioEngine(),
         activateAudioSession: @escaping @MainActor (Bool) throws -> Void = {
             try AudioSessionManager.shared.requirePlaybackSession(reacquiringLocalRouteFocus: $0)
         }
@@ -1460,7 +1461,7 @@ final class AudioPlayerService {
             store: playbackSessionStore
         )
         self.activateAudioSession = activateAudioSession
-        audioEngine = AudioEngine()
+        self.audioEngine = audioEngine
         equalizerService = EqualizerService(audioEngine: audioEngine, outputMode: playbackSettings.outputMode)
         audioEffectsService = AudioEffectsService(audioEngine: audioEngine, settingsStore: playbackSettings)
         musicHapticsEngine = MusicHapticsEngine()
@@ -3181,10 +3182,6 @@ extension AudioPlayerService {
         if outputPipelineConfiguration?.token == token {
             outputPipelineConfiguration = nil
         }
-    }
-
-    func shouldApplyReplayGain(_ settings: PlaybackSettings) -> Bool {
-        HighFidelityOutputPolicy.allowsReplayGain(replayGainEnabled: settings.replayGainEnabled, isDSDCarrier: audioEngine.usesDSDCarrier)
     }
 
     func shouldUseCrossfade(_ settings: PlaybackSettings) -> Bool {
@@ -7330,7 +7327,7 @@ extension AudioPlayerService {
             }
             // 有声内容从记忆位置直接起播时,时钟也从那里读。
             audioEngine.timelineOrigin = song.appliedPlaybackRange?.start ?? spokenWordOpening ?? 0
-            let initialProgramVolume = await targetProgramVolume(for: song, url: url, allowFileRead: url.isFileURL)
+            let initialProgramVolume = await targetProgramVolume(for: song, url: url, allowFileRead: url.isFileURL, isDSDCarrier: activeDSDMode == .dop)
             guard !Task.isCancelled, playID == id else { await gate.drain(); return }
             audioEngine.applyProgramVolume(initialProgramVolume)
             let didStartPlayback = audioEngine.play()
@@ -7949,7 +7946,7 @@ extension AudioPlayerService {
                 return
             }
             audioEngine.timelineOrigin = song.appliedPlaybackRange?.start ?? 0
-            let initialProgramVolume = await targetProgramVolume(for: song, url: url, allowFileRead: url.isFileURL)
+            let initialProgramVolume = await targetProgramVolume(for: song, url: url, allowFileRead: url.isFileURL, isDSDCarrier: false)
             guard !Task.isCancelled, playID == id else { await gate.drain(); return }
             audioEngine.applyProgramVolume(initialProgramVolume)
             let didStartPlayback = audioEngine.play()
@@ -8961,7 +8958,7 @@ extension AudioPlayerService {
                 return
             }
             audioEngine.timelineOrigin = song.appliedPlaybackRange?.start ?? 0
-            let initialProgramVolume = await targetProgramVolume(for: song, url: url, allowFileRead: url.isFileURL)
+            let initialProgramVolume = await targetProgramVolume(for: song, url: url, allowFileRead: url.isFileURL, isDSDCarrier: false)
             guard !Task.isCancelled, playID == id else { await gate.drain(); return }
             audioEngine.applyProgramVolume(initialProgramVolume)
             let didStartPlayback = audioEngine.play()

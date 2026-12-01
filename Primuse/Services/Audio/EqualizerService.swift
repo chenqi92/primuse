@@ -74,7 +74,7 @@ final class EqualizerService {
 }
 
 extension EqualizerService {
-    var calibrationAvailable: Bool { isEnabled && !audioEngine.usesDSDCarrier }
+    var calibrationAvailable: Bool { isEnabled && !audioEngine.isDirectProcessingBypassed }
 
     /// 均衡器页要说明「整体调低了多少 dB」时的正数;压得太少不值一提时为 nil。
     var headroomLoweredDB: Float? {

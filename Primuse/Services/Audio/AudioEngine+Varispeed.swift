@@ -230,7 +230,11 @@ extension AudioEngine {
         backend.setVolume(rendererVolume: split.rendererVolume, sampleScale: split.sampleScale)
     }
 
-    // MARK: - High-Fidelity Direct Processor Helpers
+    // MARK: - High-Fidelity Direct Processor & Program Gain Helpers
+
+    var isDirectProcessingBypassed: Bool {
+        usesDSDCarrier || directProcessorFormatUnsupported
+    }
 
     static func canAttachDirectProcessor(for format: AVAudioFormat) -> Bool {
         format.commonFormat == .pcmFormatFloat32
@@ -240,19 +244,54 @@ extension AudioEngine {
     }
 
     var primaryNodeGain: Float {
-        if outputMode == .highFidelity, !usesDSDCarrier,
-           let unit = eqNode?.auAudioUnit as? ParametricEqualizerUnit {
-            return Float(unit.mailbox.programGain)
+        if outputMode == .highFidelity {
+            if !usesDSDCarrier, let unit = eqNode?.auAudioUnit as? ParametricEqualizerUnit {
+                return Float(unit.mailbox.programGain)
+            }
+            return 1
         }
         return playerNode?.volume ?? 1
     }
 
     func applyPrimaryNodeGain(_ linear: Float) {
-        playerNode?.volume = linear
-        if outputMode == .highFidelity, !usesDSDCarrier,
-           let unit = eqNode?.auAudioUnit as? ParametricEqualizerUnit {
-            unit.mailbox.setProgramGain(Double(linear))
+        if outputMode == .highFidelity {
+            if !usesDSDCarrier, let unit = eqNode?.auAudioUnit as? ParametricEqualizerUnit {
+                unit.mailbox.setProgramGain(Double(linear))
+            } else {
+                playerNode?.volume = 1
+            }
+            return
         }
+        playerNode?.volume = linear
+    }
+
+    func applyProgramVolume(_ volume: Float) {
+        let canApplyProgramGain = !isDirectProcessingBypassed
+            && (outputMode == .effects || usesAirPlaySampleBufferBackend || eqNode != nil)
+        let linear = canApplyProgramGain && volume.isFinite ? max(0, volume) : 1
+        primaryProgramVolume = linear
+        if usesAirPlaySampleBufferBackend {
+            applyVolumeToAirPlaySampleBufferBackend()
+            return
+        }
+        if transportFadeTask != nil {
+            transportFadeRestoreVolume = linear
+        } else {
+            applyPrimaryNodeGain(linear)
+        }
+    }
+
+    func resetPlayerVolume() {
+        cancelTransportFade(restoreVolume: false)
+        primaryProgramVolume = 1
+        if usesAirPlaySampleBufferBackend { applyVolumeToAirPlaySampleBufferBackend() }
+        applyPrimaryNodeGain(1.0)
+    }
+
+    func restorePrimaryProgramVolume() {
+        cancelTransportFade(restoreVolume: false)
+        if usesAirPlaySampleBufferBackend { applyVolumeToAirPlaySampleBufferBackend() }
+        applyPrimaryNodeGain(primaryProgramVolume)
     }
 
     func applyRateToAirPlaySampleBufferBackend() {

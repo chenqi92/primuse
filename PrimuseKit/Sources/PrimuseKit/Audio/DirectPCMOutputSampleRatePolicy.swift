@@ -236,17 +236,23 @@ public enum HighFidelityOutputPolicy {
     }
 
     /// Whether ReplayGain may scale the audio stream.
-    /// Active in both Effects and High-Fidelity PCM; bypassed only for DoP DSD carriers.
+    /// Active in both Effects and High-Fidelity PCM; bypassed for DoP DSD carriers
+    /// or when the active High-Fidelity Direct format cannot attach the 64-bit processor.
     public static func allowsReplayGain(
         replayGainEnabled: Bool,
-        isDSDCarrier: Bool
+        isDSDCarrier: Bool,
+        directProcessorFormatUnsupported: Bool = false
     ) -> Bool {
-        replayGainEnabled && !isDSDCarrier
+        replayGainEnabled && !isDSDCarrier && !directProcessorFormatUnsupported
     }
 
     /// Whether 64-bit Parametric EQ is bypassed by the active output path.
-    /// Active in both Effects and High-Fidelity PCM; bypassed only for DoP DSD carriers.
-    public static func isEqualizerBypassed(isDSDCarrier: Bool) -> Bool {
-        isDSDCarrier
+    /// Active in both Effects and High-Fidelity PCM; bypassed for DoP DSD carriers
+    /// or when the active High-Fidelity Direct format cannot attach the 64-bit processor.
+    public static func isEqualizerBypassed(
+        isDSDCarrier: Bool,
+        directProcessorFormatUnsupported: Bool = false
+    ) -> Bool {
+        isDSDCarrier || directProcessorFormatUnsupported
     }
 }

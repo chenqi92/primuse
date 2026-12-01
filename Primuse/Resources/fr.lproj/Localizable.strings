@@ -2714,6 +2714,11 @@
 "output_mode_high_fidelity_desc" = "Chemin de signal le plus court : contourne la dynamique, la réverbération, l’audio spatial, les changements de vitesse et le fondu enchaîné, et adapte automatiquement la fréquence d’échantillonnage. L’égaliseur 64 bits, ReplayGain et le volume restent actifs, sauf en sortie directe DSD (DoP).";
 "output_mode_high_fidelity_confirm_title" = "Activer la haute fidélité directe ?";
 "output_mode_high_fidelity_hardware_note" = "Ce mode est surtout utile avec un DAC externe ou un ampli casque. En Bluetooth ou avec les haut-parleurs intégrés, l'audio est de toute façon retraité et la différence est rarement audible.";
+"output_mode_high_fidelity_eq_rg_active_notice" = "L’égaliseur 64 bits et ReplayGain sont actifs ; la sortie n’est plus bit-perfect.";
+"output_mode_high_fidelity_eq_active_notice" = "L’égaliseur 64 bits est actif ; la sortie n’est plus bit-perfect.";
+"output_mode_high_fidelity_rg_active_notice" = "ReplayGain est actif ; la sortie n’est plus bit-perfect.";
+"output_mode_high_fidelity_dsp_unsupported_format" = "Le format de sortie actuel ne prend pas en charge l’égaliseur 64 bits ni ReplayGain ; lecture directe bit-perfect active.";
+"output_mode_dop_dsp_bypass_notice" = "Contourné pendant la lecture DSD directe (DoP) afin de préserver un flux bit-perfect.";
 "output_mode_effects_desc" = "Utilise toute la chaîne de traitement : égaliseur, dynamique, réverbération, audio spatial, ReplayGain, vitesse, fondu et visualisation.";
 "volume_high_fidelity_system_hint" = "Le mode Haute fidélité directe utilise un gain unitaire. Réglez le volume avec les commandes système.";
 "volume_output_device_hint" = "Règle le volume du périphérique de sortie ; le trajet direct reste bit-perfect.";

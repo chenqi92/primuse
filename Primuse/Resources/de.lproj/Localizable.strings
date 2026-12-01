@@ -2714,6 +2714,11 @@
 "output_mode_high_fidelity_desc" = "Kürzester Signalweg: umgeht Dynamik, Hall, 3D-Audio, Tempowechsel und Überblendung und passt die Abtastrate automatisch an. 64-Bit-EQ, ReplayGain und Lautstärke bleiben außer bei direkter DSD-Ausgabe (DoP) aktiv.";
 "output_mode_high_fidelity_confirm_title" = "Hi-Fi-Direktausgabe aktivieren?";
 "output_mode_high_fidelity_hardware_note" = "Dieser Modus lohnt sich vor allem mit einem externen DAC oder Kopfhörerverstärker. Über Bluetooth oder die eingebauten Lautsprecher wird der Ton ohnehin erneut verarbeitet, sodass der Unterschied kaum hörbar ist.";
+"output_mode_high_fidelity_eq_rg_active_notice" = "64-Bit-EQ und ReplayGain sind aktiv; die Ausgabe ist nicht mehr bitgenau.";
+"output_mode_high_fidelity_eq_active_notice" = "64-Bit-EQ ist aktiv; die Ausgabe ist nicht mehr bitgenau.";
+"output_mode_high_fidelity_rg_active_notice" = "ReplayGain ist aktiv; die Ausgabe ist nicht mehr bitgenau.";
+"output_mode_high_fidelity_dsp_unsupported_format" = "Das aktuelle Ausgabeformat unterstützt 64-Bit-EQ und ReplayGain nicht; es wird bitgenau direkt wiedergegeben.";
+"output_mode_dop_dsp_bypass_notice" = "Während der DSD-Direktwiedergabe (DoP) umgangen, um den Datenstrom bitgenau zu halten.";
 "output_mode_effects_desc" = "Verwendet die vollständige Verarbeitungskette für EQ, Dynamik, Hall, Spatial Audio, ReplayGain, Tempo, Crossfade und Visualisierung.";
 "volume_high_fidelity_system_hint" = "Die Hi-Fi-Direktausgabe verwendet unveränderte Verstärkung. Regeln Sie die Lautstärke über das System.";
 "volume_output_device_hint" = "Regelt die Lautstärke des Ausgabegeräts; der Direktpfad bleibt bit-perfekt.";

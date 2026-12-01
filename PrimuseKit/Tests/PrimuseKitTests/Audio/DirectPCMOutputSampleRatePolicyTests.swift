@@ -443,12 +443,18 @@ struct HighFidelityOutputPolicyTests {
         ))
     }
 
-    @Test("ReplayGain and 64-bit EQ run on PCM and bypass only for DoP DSD carriers")
+    @Test("ReplayGain and 64-bit EQ run on PCM and bypass for DoP DSD or unsupported direct formats")
     func replayGainAndEqualizerBypass() {
         #expect(HighFidelityOutputPolicy.allowsReplayGain(replayGainEnabled: true, isDSDCarrier: false))
         #expect(!HighFidelityOutputPolicy.allowsReplayGain(replayGainEnabled: true, isDSDCarrier: true))
+        #expect(!HighFidelityOutputPolicy.allowsReplayGain(
+            replayGainEnabled: true, isDSDCarrier: false, directProcessorFormatUnsupported: true
+        ))
         #expect(!HighFidelityOutputPolicy.allowsReplayGain(replayGainEnabled: false, isDSDCarrier: false))
         #expect(!HighFidelityOutputPolicy.isEqualizerBypassed(isDSDCarrier: false))
         #expect(HighFidelityOutputPolicy.isEqualizerBypassed(isDSDCarrier: true))
+        #expect(HighFidelityOutputPolicy.isEqualizerBypassed(
+            isDSDCarrier: false, directProcessorFormatUnsupported: true
+        ))
     }
 }

@@ -3,6 +3,7 @@ import PrimuseKit
 
 struct EqualizerView: View {
     @Environment(EqualizerService.self) private var eq
+    @Environment(AudioPlayerService.self) private var player: AudioPlayerService?
     @State private var presetNameDraft = ""
     @State private var isNamingNewPreset = false
     @State private var renamingPreset: EQPreset?
@@ -110,6 +111,10 @@ struct EqualizerView: View {
                     get: { eq.isEnabled },
                     set: { eq.setEnabled($0) }
                 ))
+            } footer: {
+                if eq.isEnabled, let notice = player?.directProcessingBypassNotice {
+                    Text(verbatim: notice)
+                }
             }
 
             Section {
@@ -174,6 +179,14 @@ struct EqualizerView: View {
                 ))
                 .settingsAnchor("equalizer.enabled")
                 .padding(.horizontal)
+
+                if eq.isEnabled, let notice = player?.directProcessingBypassNotice {
+                    Text(verbatim: notice)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal)
+                }
 
                 AudioCalibrationControls().padding(.horizontal)
 

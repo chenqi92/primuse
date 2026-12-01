@@ -25,7 +25,43 @@ extension AudioPlayerService {
     }
 
     var isEqualizerBypassedByOutput: Bool {
-        HighFidelityOutputPolicy.isEqualizerBypassed(isDSDCarrier: audioEngine.usesDSDCarrier)
+        HighFidelityOutputPolicy.isEqualizerBypassed(
+            isDSDCarrier: audioEngine.usesDSDCarrier,
+            directProcessorFormatUnsupported: audioEngine.directProcessorFormatUnsupported
+        )
+    }
+
+    /// Surfaces on the Output Settings page whenever High-Fidelity Direct is
+    /// either running the 64-bit direct processor (no longer bit-perfect) or
+    /// fell back to bit-perfect direct because the active format is unsupported.
+    var highFidelityDirectStatusNotice: String? {
+        guard playbackSettings.outputMode == .highFidelity else { return nil }
+        if audioEngine.directProcessorFormatUnsupported {
+            return String(localized: "output_mode_high_fidelity_dsp_unsupported_format")
+        }
+        guard !audioEngine.usesDSDCarrier else { return nil }
+        switch (equalizerService.isEnabled, playbackSettings.replayGainEnabled) {
+        case (true, true):
+            return String(localized: "output_mode_high_fidelity_eq_rg_active_notice")
+        case (true, false):
+            return String(localized: "output_mode_high_fidelity_eq_active_notice")
+        case (false, true):
+            return String(localized: "output_mode_high_fidelity_rg_active_notice")
+        case (false, false):
+            return nil
+        }
+    }
+
+    /// Surfaces on Equalizer and ReplayGain settings whenever the active
+    /// output path bypasses 64-bit direct processing.
+    var directProcessingBypassNotice: String? {
+        if audioEngine.directProcessorFormatUnsupported {
+            return String(localized: "output_mode_high_fidelity_dsp_unsupported_format")
+        }
+        if audioEngine.usesDSDCarrier {
+            return String(localized: "output_mode_dop_dsp_bypass_notice")
+        }
+        return nil
     }
 
     func shouldIncludeDirectProcessor(graphMode: AudioOutputMode, settings: PlaybackSettings) -> Bool {
@@ -56,10 +92,22 @@ extension AudioPlayerService {
         #endif
     }
 
+    func shouldApplyReplayGain(_ settings: PlaybackSettings, isDSDCarrier: Bool) -> Bool {
+        HighFidelityOutputPolicy.allowsReplayGain(
+            replayGainEnabled: settings.replayGainEnabled,
+            isDSDCarrier: isDSDCarrier
+        )
+    }
+
     var replayGainPlaybackInfo: ReplayGainPlaybackInfo {
         ReplayGainPlaybackInfo(
             enabled: playbackSettings.replayGainEnabled,
-            supported: !audioEngine.usesDSDCarrier && !isSystemMediaPlaybackActive
+            supported: HighFidelityOutputPolicy.allowsReplayGain(
+                replayGainEnabled: true,
+                isDSDCarrier: audioEngine.usesDSDCarrier,
+                directProcessorFormatUnsupported: audioEngine.directProcessorFormatUnsupported
+            )
+                && !isSystemMediaPlaybackActive
                 && !isAppleMusicMode && !isLiveRadio && !isCastingMode
                 && currentSong.map(ReplayGainAnalysisService.supports) == true,
             snapshot: currentSong.flatMap { replayGainSnapshots[replayGainSnapshotKey($0)] },
@@ -87,9 +135,14 @@ extension AudioPlayerService {
 
     /// Steady-state volume for a song under the current settings: unity when
     /// ReplayGain is off or the output mode bypasses it.
-    func targetProgramVolume(for song: Song, url: URL, allowFileRead: Bool) async -> Float {
+    func targetProgramVolume(
+        for song: Song,
+        url: URL,
+        allowFileRead: Bool,
+        isDSDCarrier: Bool = false
+    ) async -> Float {
         let settings = playbackSettings.snapshot()
-        guard shouldApplyReplayGain(settings) else { return 1 }
+        guard shouldApplyReplayGain(settings, isDSDCarrier: isDSDCarrier) else { return 1 }
         let values = await resolveReplayGainValues(
             for: song,
             url: url,
@@ -176,7 +229,8 @@ extension AudioPlayerService {
                 valueMode = cached.mode
                 origin = "analysis"
             }
-            if currentSong?.id == song.id, shouldApplyReplayGain(playbackSettings.snapshot()) {
+            if currentSong?.id == song.id,
+               shouldApplyReplayGain(playbackSettings.snapshot(), isDSDCarrier: activeDSDPlaybackMode == .dop) {
                 scheduleReplayGainAnalysis(for: song, mode: mode, album: album, url: allowFileRead ? url : nil)
             }
         }
@@ -349,7 +403,7 @@ extension AudioPlayerService {
     }
 
     func analyzeReplayGainAfterTransition(song: Song, url: URL) {
-        guard shouldApplyReplayGain(playbackSettings.snapshot()) else { return }
+        guard shouldApplyReplayGain(playbackSettings.snapshot(), isDSDCarrier: activeDSDPlaybackMode == .dop) else { return }
         let id = playID
         Task { [weak self] in
             guard let self, self.playID == id, self.currentSong?.id == song.id else { return }
@@ -359,7 +413,7 @@ extension AudioPlayerService {
 
     func prefetchReplayGain(upcoming: [Song]? = nil) {
         guard let song = currentSong, ReplayGainAnalysisService.supports(song),
-              shouldApplyReplayGain(playbackSettings.snapshot()) else {
+              shouldApplyReplayGain(playbackSettings.snapshot(), isDSDCarrier: activeDSDPlaybackMode == .dop) else {
             cancelReplayGainAnalysis()
             return
         }

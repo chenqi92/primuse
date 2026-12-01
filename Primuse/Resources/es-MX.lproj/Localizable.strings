@@ -2632,6 +2632,11 @@
 "output_mode_high_fidelity_desc" = "Ruta de señal más corta: omite dinámica, reverberación, audio espacial, cambios de velocidad y fundido cruzado, y ajusta automáticamente la frecuencia de muestreo. El ecualizador de 64 bits, ReplayGain y el volumen siguen disponibles, excepto en salida directa DSD (DoP).";
 "output_mode_high_fidelity_confirm_title" = "¿Activar Alta fidelidad directa?";
 "output_mode_high_fidelity_hardware_note" = "Este modo tiene sentido sobre todo con un DAC externo o un amplificador de audífonos. Por Bluetooth o con las bocinas integradas el audio se vuelve a procesar de todos modos, así que la diferencia casi no se percibe.";
+"output_mode_high_fidelity_eq_rg_active_notice" = "El ecualizador de 64 bits y ReplayGain están activos; la salida ya no es bit-perfect.";
+"output_mode_high_fidelity_eq_active_notice" = "El ecualizador de 64 bits está activo; la salida ya no es bit-perfect.";
+"output_mode_high_fidelity_rg_active_notice" = "ReplayGain está activo; la salida ya no es bit-perfect.";
+"output_mode_high_fidelity_dsp_unsupported_format" = "El formato de salida actual no admite ecualizador de 64 bits ni ReplayGain; se reproduce en salida directa bit-perfect.";
+"output_mode_dop_dsp_bypass_notice" = "Se omite durante la reproducción DSD directa (DoP) para mantener la señal bit-perfect.";
 "output_sr_matching" = "Ajustar la frecuencia de muestreo de salida";
 "output_sr_matching_desc" = "Cambia la salida a la frecuencia de muestreo de cada canción para evitar el remuestreo. Bluetooth, AirPlay y otras salidas lo ignoran; el reproductor muestra la frecuencia que se usa realmente.";
 "output_sr_matching_within_album" = "Cambiar la frecuencia también dentro de un álbum";

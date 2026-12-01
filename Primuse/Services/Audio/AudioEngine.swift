@@ -327,6 +327,8 @@ final class AudioEngine {
     private(set) var usesDSDCarrier = false
     /// 高保真直通 PCM 图是否接入 64-bit EQ / ReplayGain 处理器。
     private(set) var directProcessorRequested = false
+    /// 高保真直通 PCM 请求了 64-bit 处理器，但输出格式不受支持（如超过 8 声道或非交错 Float32 以外的格式）而退回纯直通。
+    private(set) var directProcessorFormatUnsupported = false
     #if os(iOS)
     /// Rates the current route has refused. iOS treats a preferred rate as a
     /// wish, so the plan for a gapless boundary asks the route's history
@@ -441,13 +443,13 @@ final class AudioEngine {
     #endif
     // A retained manager owns a request, including the interval before Core Motion reports it active.
     @ObservationIgnored private var headphoneMotionManager: CMHeadphoneMotionManager?
-    private var transportFadeTask: Task<Void, Never>?
-    private var transportFadeRestoreVolume: Float?
+    var transportFadeTask: Task<Void, Never>?
+    var transportFadeRestoreVolume: Float?
     /// The primary node's steady-state volume: unity, or the ReplayGain volume
     /// of the song it started playing. Transport fades and crossfade ramps move
     /// the node away from it and come back to it. Gapless successors keep it
     /// and carry their own gain in their samples instead.
-    private(set) var primaryProgramVolume: Float = 1
+    var primaryProgramVolume: Float = 1
 
     private var engineIdleShutdownTask: Task<Void, Never>?
 
@@ -1204,6 +1206,7 @@ extension AudioEngine {
         configuredHardwareOutput = nil
         scheduleExclusiveOutputIdleRelease()
         #endif
+        directProcessorFormatUnsupported = false
         isSetUp = false
         isPlaying = false
         playbackClockReadsSuspended = true
@@ -1266,8 +1269,10 @@ extension AudioEngine {
                 try Self.connect(playerA, to: eq, format: format, in: eng)
                 try connectDirectOutput(eng, eq, format)
                 self.eqNode = eq
+                self.directProcessorFormatUnsupported = false
             } else {
-                // DoP and DSP-free direct output stay playerA → outputNode at unity gain.
+                // DoP must reach the output at unity gain without a mixer or effects.
+                self.directProcessorFormatUnsupported = directProcessorRequested && !usesDSDCarrier
                 try connectDirectOutput(eng, playerA, format)
             }
             playerA.volume = 1
@@ -2390,36 +2395,17 @@ extension AudioEngine {
         playerNode?.volume = programVolume
     }
 
-    // MARK: - ReplayGain
-
-    func applyProgramVolume(_ volume: Float) {
-        let linear = !usesDSDCarrier && volume.isFinite ? max(0, volume) : 1
-        primaryProgramVolume = linear
-        if usesAirPlaySampleBufferBackend {
-            applyVolumeToAirPlaySampleBufferBackend()
-            return
-        }
-        if transportFadeTask != nil {
-            transportFadeRestoreVolume = linear
-        } else {
-            applyPrimaryNodeGain(linear)
-        }
-    }
-
-    func resetPlayerVolume() {
-        cancelTransportFade(restoreVolume: false)
-        primaryProgramVolume = 1
-        if usesAirPlaySampleBufferBackend { applyVolumeToAirPlaySampleBufferBackend() }
-        applyPrimaryNodeGain(1.0)
-    }
-
-    func restorePrimaryProgramVolume() {
-        cancelTransportFade(restoreVolume: false)
-        if usesAirPlaySampleBufferBackend { applyVolumeToAirPlaySampleBufferBackend() }
-        applyPrimaryNodeGain(primaryProgramVolume)
-    }
-
-    /// Clears stale render tails across pauses without ever materializing `mainMixerNode` in direct mode.
+    /// A paused AVAudioEngine freezes its whole render graph. The spatial
+    /// environment, the EQ / compressor / reverb chain and the time-pitch node
+    /// each hold the tail of whatever was playing, and restarting the engine
+    /// pushes that stale tail to the output before any new audio — heard as a
+    /// glitch when Play resumes, and as a fragment of the previous song when a
+    /// new one starts from a paused transport. Clearing those buffers while the
+    /// graph is silent is what keeps the next start clean.
+    ///
+    /// In high-fidelity direct mode, flush `eqNode` when the 64-bit processor
+    /// is attached, and return before touching `mainMixerNode` so a mixer is
+    /// never spliced into the direct path.
     private func flushEffectChain() {
         guard let engine else { return }
         eqNode?.reset()
@@ -2474,7 +2460,7 @@ extension AudioEngine {
         engineIdleShutdownTask = nil
     }
 
-    private func cancelTransportFade(restoreVolume: Bool) {
+    func cancelTransportFade(restoreVolume: Bool) {
         transportFadeTask?.cancel()
         transportFadeTask = nil
         if restoreVolume, let targetVolume = transportFadeRestoreVolume {

@@ -217,7 +217,7 @@ struct MacEqualizerMenuPanel: View {
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(PMColor.text)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("eq_high_fidelity_alert_message")
+            Text(verbatim: player.directProcessingBypassNotice ?? String(localized: "eq_high_fidelity_alert_message"))
                 .font(.caption)
                 .foregroundStyle(PMColor.textMuted)
                 .fixedSize(horizontal: false, vertical: true)

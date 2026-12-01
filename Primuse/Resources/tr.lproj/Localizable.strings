@@ -1084,6 +1084,11 @@
 "output_mode_high_fidelity_desc" = "En kısa sinyal yolu: dinamik işlem, yankı, uzamsal ses, hız değişikliği ve çapraz geçişi atlar, örnekleme hızını otomatik eşleştirir. DSD doğrudan (DoP) çıkışı dışında 64 bit EQ, ReplayGain ve ses düzeyi kullanılabilir kalır.";
 "output_mode_high_fidelity_confirm_title" = "Yüksek doğruluklu doğrudan oynatma açılsın mı?";
 "output_mode_high_fidelity_hardware_note" = "Bu mod esas olarak harici bir DAC veya kulaklık amplifikatörüyle anlam kazanır. Bluetooth'ta veya dahili hoparlörlerde ses zaten yeniden işlendiği için fark neredeyse duyulmaz.";
+"output_mode_high_fidelity_eq_rg_active_notice" = "64 bit EQ ve ReplayGain etkin; çıkış artık bit-perfect değil.";
+"output_mode_high_fidelity_eq_active_notice" = "64 bit EQ etkin; çıkış artık bit-perfect değil.";
+"output_mode_high_fidelity_rg_active_notice" = "ReplayGain etkin; çıkış artık bit-perfect değil.";
+"output_mode_high_fidelity_dsp_unsupported_format" = "Geçerli çıkış biçimi 64 bit EQ veya ReplayGain desteklemiyor; bit-perfect doğrudan çalma kullanılıyor.";
+"output_mode_dop_dsp_bypass_notice" = "Akışı bit-perfect tutmak için DSD doğrudan (DoP) çalma sırasında atlanır.";
 "metadata_status_state_source_unavailable" = "Kaynak Mevcut Değil";
 "ai_primuse_relay_diagnostic_credential_detail" = "Yerel cihaz kimlik bilgisi okunamadı veya kaydedilemedi. Primuse bir sonraki testte onu yeniden oluşturacak; Bu devam ederse Anahtarlık erişiminin mevcut olduğunu onaylayın.";
 "lyrics_editor_empty_live" = "Dinlerken yaz";

@@ -2632,6 +2632,11 @@
 "output_mode_high_fidelity_desc" = "Caminho de sinal mais curto: ignora dinâmica, reverberação, áudio espacial, alterações de velocidade e crossfade, ajustando automaticamente a taxa de amostragem. O equalizador de 64 bits, o ReplayGain e o volume continuam disponíveis, exceto na saída direta DSD (DoP).";
 "output_mode_high_fidelity_confirm_title" = "Ativar Alta fidelidade direta?";
 "output_mode_high_fidelity_hardware_note" = "Este modo faz diferença principalmente com um DAC externo ou amplificador de fones. Por Bluetooth ou nos alto-falantes integrados o áudio é processado de novo de qualquer forma, então a diferença quase não é percebida.";
+"output_mode_high_fidelity_eq_rg_active_notice" = "O equalizador de 64 bits e o ReplayGain estão ativos; a saída não é mais bit-perfect.";
+"output_mode_high_fidelity_eq_active_notice" = "O equalizador de 64 bits está ativo; a saída não é mais bit-perfect.";
+"output_mode_high_fidelity_rg_active_notice" = "O ReplayGain está ativo; a saída não é mais bit-perfect.";
+"output_mode_high_fidelity_dsp_unsupported_format" = "O formato de saída atual não suporta equalizador de 64 bits ou ReplayGain; reproduzindo em modo direto bit-perfect.";
+"output_mode_dop_dsp_bypass_notice" = "Ignorado durante a reprodução DSD direta (DoP) para manter o fluxo bit-perfect.";
 "output_sr_matching" = "Ajustar a taxa de amostragem de saída";
 "output_sr_matching_desc" = "Muda a saída para a taxa de amostragem de cada música para evitar reamostragem. Bluetooth, AirPlay e outras saídas ignoram; o player mostra a taxa realmente usada.";
 "output_sr_matching_within_album" = "Trocar a taxa também dentro de um álbum";

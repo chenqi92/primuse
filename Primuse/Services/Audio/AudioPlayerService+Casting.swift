@@ -1306,12 +1306,13 @@ extension AudioPlayerService {
                 } else {
                     activeDecoderKind = resolvedDecoderKind
                 }
-                activeDSDPlaybackMode = try await configureOutputPipeline(
+                let dsdMode = try await configureOutputPipeline(
                     for: song,
                     url: url,
                     expectedPlayID: id,
                     reacquiringLocalRouteFocus: reacquiringLocalRouteFocus
                 )
+                activeDSDPlaybackMode = dsdMode
                 guard !Task.isCancelled, playID == id else { return }
                 applySpatialAudioSettings()
                 applyPlaybackRate()
@@ -1329,7 +1330,7 @@ extension AudioPlayerService {
                 try audioEngine.start()
 
                 let settings = playbackSettings.snapshot()
-                if shouldApplyReplayGain(settings) {
+                if shouldApplyReplayGain(settings, isDSDCarrier: dsdMode == .dop) {
                     await applyReplayGain(
                         for: song,
                         url: url,

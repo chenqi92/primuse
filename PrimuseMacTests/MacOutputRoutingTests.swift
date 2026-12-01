@@ -179,7 +179,11 @@ final class MacOutputRoutingTests: XCTestCase {
         XCTAssertEqual(engine.primaryProgramVolume, 1, accuracy: 0.0001)
     }
 
-    func testEffectsModeAcceptsExclusiveOutputRequest() {
+    func testEffectsModeAcceptsExclusiveOutputRequest() throws {
+        try XCTSkipUnless(
+            ProcessInfo.processInfo.environment["PRIMUSE_TEST_EXCLUSIVE_OUTPUT"] == "1",
+            "Set PRIMUSE_TEST_EXCLUSIVE_OUTPUT=1 to claim live Core Audio Hog Mode"
+        )
         let engine = makeEngine()
         defer {
             engine.stop()
@@ -187,6 +191,84 @@ final class MacOutputRoutingTests: XCTestCase {
         }
         engine.prepareExclusiveOutput(requested: true, graphMode: .effects)
         XCTAssertTrue(engine.exclusiveOutputRequested)
+    }
+
+    func testUnsupportedDirectProcessorFormatReportsBypassAndKeepsUnityGain() throws {
+        let interleaved = try XCTUnwrap(
+            AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: true)
+        )
+        XCTAssertFalse(AudioEngine.canAttachDirectProcessor(for: interleaved))
+
+        let tenChannelLayout = try XCTUnwrap(
+            AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 10)
+        )
+        let tenChannelFormat = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: 48_000,
+            interleaved: false,
+            channelLayout: tenChannelLayout
+        )
+        XCTAssertFalse(AudioEngine.canAttachDirectProcessor(for: tenChannelFormat))
+
+        let engine = AudioEngine(volumeDefaults: defaults, outputDefaults: defaults, connectDirectOutput: {
+            graph, source, format in
+            try graph.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 256)
+            try AudioEngine.connect(source, to: graph.outputNode, format: format, in: graph)
+        })
+        defer { engine.stop() }
+
+        let settings = PlaybackSettingsStore(
+            defaults: defaults,
+            cloudSync: CloudKVSSync(store: nil, defaults: defaults, observing: nil)
+        )
+        settings.outputMode = .highFidelity
+        settings.replayGainEnabled = true
+        let sessionURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("unsupported-direct-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: sessionURL) }
+        let player = AudioPlayerService(
+            playbackSettings: settings,
+            playbackSessionStore: PlaybackSessionStore(url: sessionURL),
+            audioEngine: engine
+        )
+        let eqService = player.equalizerService
+        let previousEQEnabled = eqService.isEnabled
+        defer { eqService.setEnabled(previousEQEnabled) }
+        eqService.setEnabled(true)
+        var song = Song(
+            id: UUID().uuidString,
+            title: "Multichannel",
+            duration: 10,
+            fileFormat: .flac,
+            filePath: "multi.flac",
+            sourceID: "test"
+        )
+        song.replayGainTrackGain = -6
+        player.currentSong = song
+
+        try engine.configure(
+            outputMode: .highFidelity,
+            directSourceFormat: tenChannelFormat,
+            includeDirectProcessor: true
+        )
+        XCTAssertNil(engine.eqNode)
+        XCTAssertTrue(engine.directProcessorRequested)
+        XCTAssertTrue(engine.directProcessorFormatUnsupported)
+        XCTAssertTrue(engine.isDirectProcessingBypassed)
+        engine.applyProgramVolume(0.25)
+        XCTAssertEqual(engine.primaryProgramVolume, 1, accuracy: 0.0001)
+        XCTAssertTrue(player.isEqualizerBypassedByOutput)
+        XCTAssertFalse(player.replayGainPlaybackInfo.supported)
+        XCTAssertFalse(player.replayGainPlaybackInfo.isActive)
+        XCTAssertFalse(eqService.calibrationAvailable)
+        XCTAssertEqual(
+            player.highFidelityDirectStatusNotice,
+            String(localized: "output_mode_high_fidelity_dsp_unsupported_format")
+        )
+        XCTAssertEqual(
+            player.directProcessingBypassNotice,
+            String(localized: "output_mode_high_fidelity_dsp_unsupported_format")
+        )
     }
 
     func testDisconnectedDoPPlayerRejectsCarrierAndAllowsPCMPlayback() throws {

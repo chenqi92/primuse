@@ -2632,6 +2632,11 @@
 "output_mode_high_fidelity_desc" = "Najkrótsza ścieżka sygnału: omija dynamikę, pogłos, dźwięk przestrzenny, zmianę tempa i płynne przejścia oraz automatycznie dopasowuje częstotliwość próbkowania. 64-bitowy korektor, ReplayGain i głośność pozostają dostępne z wyjątkiem bezpośredniego wyjścia DSD (DoP).";
 "output_mode_high_fidelity_confirm_title" = "Włączyć bezpośrednie odtwarzanie Hi-Fi?";
 "output_mode_high_fidelity_hardware_note" = "Ten tryb ma sens głównie z zewnętrznym przetwornikiem DAC lub wzmacniaczem słuchawkowym. Przez Bluetooth lub wbudowane głośniki dźwięk i tak jest ponownie przetwarzany, więc różnica jest prawie niesłyszalna.";
+"output_mode_high_fidelity_eq_rg_active_notice" = "64-bitowy korektor i ReplayGain są aktywne; wyjście nie jest już bit-perfect.";
+"output_mode_high_fidelity_eq_active_notice" = "64-bitowy korektor jest aktywny; wyjście nie jest już bit-perfect.";
+"output_mode_high_fidelity_rg_active_notice" = "ReplayGain jest aktywny; wyjście nie jest już bit-perfect.";
+"output_mode_high_fidelity_dsp_unsupported_format" = "Bieżący format wyjściowy nie obsługuje 64-bitowego korektora ani ReplayGain; trwa bezpośrednie odtwarzanie bit-perfect.";
+"output_mode_dop_dsp_bypass_notice" = "Pomijane podczas bezpośredniego odtwarzania DSD (DoP), aby zachować sygnał bit-perfect.";
 "output_sr_matching" = "Dopasuj częstotliwość próbkowania wyjścia";
 "output_sr_matching_desc" = "Przełącza wyjście na częstotliwość próbkowania każdego utworu, aby uniknąć przepróbkowania. Bluetooth, AirPlay i niektóre inne wyjścia to ignorują; faktyczna częstotliwość jest widoczna w odtwarzaczu.";
 "output_sr_matching_within_album" = "Przełączaj częstotliwość także w obrębie albumu";

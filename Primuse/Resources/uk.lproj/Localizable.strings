@@ -1084,6 +1084,11 @@
 "output_mode_high_fidelity_desc" = "Найкоротший шлях сигналу: оминає динаміку, реверберацію, просторове аудіо, зміну швидкості й кросфейд та автоматично узгоджує частоту дискретизації. 64-бітний еквалайзер, ReplayGain і гучність залишаються доступними, крім прямого виводу DSD (DoP).";
 "output_mode_high_fidelity_confirm_title" = "Увімкнути пряме відтворення високої точності?";
 "output_mode_high_fidelity_hardware_note" = "Цей режим має сенс переважно із зовнішнім ЦАП або підсилювачем для навушників. Через Bluetooth і вбудовані динаміки звук однаково обробляється повторно, тож різницю майже не чути.";
+"output_mode_high_fidelity_eq_rg_active_notice" = "Увімкнено 64-бітний еквалайзер і ReplayGain; вивід більше не є побітовим (bit-perfect).";
+"output_mode_high_fidelity_eq_active_notice" = "Увімкнено 64-бітний еквалайзер; вивід більше не є побітовим (bit-perfect).";
+"output_mode_high_fidelity_rg_active_notice" = "Увімкнено ReplayGain; вивід більше не є побітовим (bit-perfect).";
+"output_mode_high_fidelity_dsp_unsupported_format" = "Поточний формат виводу не підтримує 64-бітний еквалайзер і ReplayGain; відтворення йде напряму без змін.";
+"output_mode_dop_dsp_bypass_notice" = "Обходиться під час прямого відтворення DSD (DoP), щоб зберегти потік побітовим.";
 "metadata_status_state_source_unavailable" = "Джерело недоступне";
 "ai_primuse_relay_diagnostic_credential_detail" = "Не вдалося прочитати або зберегти облікові дані локального пристрою. Primuse відтворить його під час наступного тесту; підтвердьте, що доступ до Keychain доступний, якщо це продовжується.";
 "lyrics_editor_empty_live" = "Вводити під час прослуховування";

@@ -409,7 +409,7 @@ extension AudioPlayerService {
         // lands a moment after the boundary.
         if !prepared.carriesProgramGain {
             let settings = playbackSettings.snapshot()
-            if shouldApplyReplayGain(settings) {
+            if shouldApplyReplayGain(settings, isDSDCarrier: false) {
                 Task { [id] in
                     await self.applyReplayGain(
                         for: activatedSong,
@@ -643,7 +643,8 @@ extension AudioPlayerService {
             let targetVolume = await targetProgramVolume(
                 for: nextSong,
                 url: nextURL,
-                allowFileRead: true
+                allowFileRead: true,
+                isDSDCarrier: false
             )
             guard playID == id,
                   queueGeneration == transition.queueGeneration,

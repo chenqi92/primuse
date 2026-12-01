@@ -2489,6 +2489,7 @@ private struct SpokenWordSmartSpeedSavedRow: View {
 struct PlaybackSettingsView: View {
     @AppStorage(PlaybackSessionRestoreLifecycle.launchAutoplayKey) private var autoplayOnLaunch = false
     @Environment(PlaybackSettingsStore.self) private var playbackSettings
+    @Environment(AudioPlayerService.self) private var player: AudioPlayerService?
     @State private var highFidelityConfirmShown = false
     /// 串烧开始前的流量提醒里选「不再提醒」写的就是这个键。
     @AppStorage(MedleyDataUsagePolicy.promptDisabledKey) private var medleyDataPromptDisabled = false
@@ -2528,26 +2529,16 @@ struct PlaybackSettingsView: View {
             }
             Section {
                 Picker("audio_output_mode", selection: outputModeSelection) {
-                    ForEach(AudioOutputMode.allCases, id: \.self) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
-                }
-                .settingsAnchor("playback.outputMode")
-
+                    ForEach(AudioOutputMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }.settingsAnchor("playback.outputMode")
                 // 高保真直通本来就按歌曲切采样率，这时开关只显示为开着。
                 Toggle("output_sr_matching", isOn: Binding(
                     get: { settings.outputMode == .highFidelity || settings.matchOutputSampleRate },
                     set: { settings.matchOutputSampleRate = $0 }
-                ))
-                .settingsAnchor("playback.matchSampleRate")
-                .disabled(settings.outputMode == .highFidelity)
-
+                )).settingsAnchor("playback.matchSampleRate").disabled(settings.outputMode == .highFidelity)
                 Picker("dsd_playback_mode", selection: $settings.dsdPlaybackMode) {
-                    ForEach(DSDPlaybackMode.allCases, id: \.self) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
-                }
-                .settingsAnchor("playback.dsdMode")
+                    ForEach(DSDPlaybackMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }.settingsAnchor("playback.dsdMode")
             } header: {
                 SettingsInfoHeader("audio_output_section") {
                     if settings.outputMode == .highFidelity {
@@ -2557,6 +2548,8 @@ struct PlaybackSettingsView: View {
                         Text("output_sr_matching_desc")
                     }
                 }
+            } footer: {
+                if let notice = player?.highFidelityDirectStatusNotice { Text(verbatim: notice) }
             }
 
             Section {
@@ -2710,6 +2703,8 @@ struct PlaybackSettingsView: View {
                             .accessibilityLabel(Text("rg_preamp"))
                     }
                 }
+            } footer: {
+                if settings.replayGainEnabled, let notice = player?.directProcessingBypassNotice { Text(verbatim: notice) }
             }
 
             Section {

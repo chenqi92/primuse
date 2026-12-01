@@ -2632,6 +2632,11 @@
 "output_mode_high_fidelity_desc" = "सबसे छोटा सिग्नल पथ: डायनामिक्स, रीवर्ब, स्पैशियल ऑडियो, गति परिवर्तन और क्रॉसफ़ेड को बायपास करता है और सैंपल रेट स्वतः मिलाता है। DSD डायरेक्ट (DoP) आउटपुट को छोड़कर 64-बिट EQ, ReplayGain और वॉल्यूम उपलब्ध रहते हैं।";
 "output_mode_high_fidelity_confirm_title" = "हाई फिडेलिटी डायरेक्ट चालू करें?";
 "output_mode_high_fidelity_hardware_note" = "यह मोड मुख्य रूप से बाहरी DAC या हेडफ़ोन एम्प्लिफ़ायर के साथ काम का है। Bluetooth या बिल्ट-इन स्पीकर पर ऑडियो वैसे भी दोबारा प्रोसेस होता है, इसलिए फ़र्क़ शायद ही सुनाई देता है।";
+"output_mode_high_fidelity_eq_rg_active_notice" = "64-बिट EQ और ReplayGain सक्रिय हैं; आउटपुट अब बिट-परफ़ेक्ट नहीं है।";
+"output_mode_high_fidelity_eq_active_notice" = "64-बिट EQ सक्रिय है; आउटपुट अब बिट-परफ़ेक्ट नहीं है।";
+"output_mode_high_fidelity_rg_active_notice" = "ReplayGain सक्रिय है; आउटपुट अब बिट-परफ़ेक्ट नहीं है।";
+"output_mode_high_fidelity_dsp_unsupported_format" = "वर्तमान आउटपुट फ़ॉर्मैट 64-बिट EQ या ReplayGain का समर्थन नहीं करता; बिट-परफ़ेक्ट डायरेक्ट प्लेबैक जारी है।";
+"output_mode_dop_dsp_bypass_notice" = "बिट-परफ़ेक्ट स्ट्रीम बनाए रखने के लिए DSD डायरेक्ट (DoP) प्लेबैक के दौरान बाइपास किया गया।";
 "output_sr_matching" = "मैच आउटपुट नमूना दर";
 "output_sr_matching_desc" = "हर गाने के सैंपल रेट पर आउटपुट बदलता है ताकि री-सैंपलिंग न हो। ब्लूटूथ, AirPlay और कुछ अन्य आउटपुट इसे अनदेखा करते हैं; असल में इस्तेमाल हो रहा रेट प्लेयर में दिखता है।";
 "output_sr_matching_within_album" = "एक ही एल्बम के भीतर भी सैंपल रेट बदलें";

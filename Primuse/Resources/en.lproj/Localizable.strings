@@ -2532,6 +2532,11 @@
 "output_mode_high_fidelity_desc" = "Shortest signal path: bypasses dynamics, reverb, spatial audio, speed changes and crossfade, and matches the sample rate automatically. 64-bit EQ, ReplayGain and volume remain available, except during DSD direct (DoP) output.";
 "output_mode_high_fidelity_confirm_title" = "Turn on High Fidelity Direct?";
 "output_mode_high_fidelity_hardware_note" = "This mode mainly matters with an external DAC or headphone amplifier. Over Bluetooth or the built-in speakers the audio is processed again anyway, so the difference is rarely audible.";
+"output_mode_high_fidelity_eq_rg_active_notice" = "64-bit EQ and ReplayGain are active; output is no longer bit-perfect.";
+"output_mode_high_fidelity_eq_active_notice" = "64-bit EQ is active; output is no longer bit-perfect.";
+"output_mode_high_fidelity_rg_active_notice" = "ReplayGain is active; output is no longer bit-perfect.";
+"output_mode_high_fidelity_dsp_unsupported_format" = "Current output format cannot run 64-bit EQ or ReplayGain; playing bit-perfect direct.";
+"output_mode_dop_dsp_bypass_notice" = "Bypassed during DSD direct (DoP) playback to keep the carrier bit-perfect.";
 "output_mode_effects_desc" = "Uses the full processing graph for EQ, dynamics, reverb, spatial audio, ReplayGain, playback speed, crossfade, app volume, and visualization.";
 "volume_high_fidelity_system_hint" = "High Fidelity Direct uses unity gain. Adjust volume with the system controls.";
 "volume_output_device_hint" = "Adjusts the output device volume, keeping the direct signal path bit-perfect.";

@@ -3017,6 +3017,7 @@ private struct MacSTPlaybackView: View {
     // 接真 Store, 拖滑块/切 toggle 会立即写回 PlaybackSettingsStore 并 persist。
     @Environment(PlaybackSettingsStore.self) private var store
     @Environment(SourceManager.self) private var sourceManager
+    @Environment(AudioPlayerService.self) private var player: AudioPlayerService?
     @State private var highFidelityConfirmShown = false
     /// 串烧开始前的流量提醒里选「不再提醒」写的就是这个键。
     @AppStorage(MedleyDataUsagePolicy.promptDisabledKey) private var medleyDataPromptDisabled = false
@@ -3077,8 +3078,8 @@ private struct MacSTPlaybackView: View {
         MacSTSection(Lz("Audio Output")) {
             MacSTGroup {
                 MacSTRow(Lz("Output Mode"), hint: s.outputMode == .highFidelity
-                    ? Lz("Direct output · Unity gain · DSP bypass")
-                    : Lz("EQ · Spatial · ReplayGain · Crossfade"), divider: false) {
+                    ? (player?.highFidelityDirectStatusNotice ?? Lz("Direct output · Unity gain · DSP bypass"))
+                    : Lz("EQ · Spatial · ReplayGain · Crossfade"), hintLineLimit: 3, divider: false) {
                     MacSTPicker(
                         selection: outputModeSelection,
                         options: AudioOutputMode.allCases.map { ($0, $0.displayName) },
@@ -3148,7 +3149,7 @@ private struct MacSTPlaybackView: View {
                 }
                 .settingsAnchor("playback.spatialAudio")
                 .disabled(s.outputMode == .highFidelity)
-                MacSTRow(String(localized: "replay_gain")) {
+                MacSTRow(String(localized: "replay_gain"), hint: s.replayGainEnabled ? player?.directProcessingBypassNotice : nil, hintLineLimit: 3) {
                     MacSTToggle(isOn: $s.replayGainEnabled.pmAnimated())
                         .accessibilityHint(Text(verbatim: Lz("Automatic Volume Balancing")))
                 }
@@ -3777,6 +3778,7 @@ private final class MacShortcutRecorderNSView: NSView {
 
 private struct MacSTEqualizerView: View {
     @Environment(EqualizerService.self) private var eq
+    @Environment(AudioPlayerService.self) private var player: AudioPlayerService?
     @State private var presetNameDraft = ""
     @State private var isNamingNewPreset = false
     @State private var renamingPreset: EQPreset?
@@ -3805,7 +3807,7 @@ private struct MacSTEqualizerView: View {
 
         MacSTSection(String(localized: "equalizer")) {
             MacSTGroup {
-                MacSTRow(Lz("Enable EQ"), divider: false) {
+                MacSTRow(Lz("Enable EQ"), hint: eq.isEnabled ? player?.directProcessingBypassNotice : nil, hintLineLimit: 3, divider: false) {
                     MacSTToggle(isOn: $eq.isEnabled)
                 }
                 .settingsAnchor("equalizer.enabled")

@@ -2632,6 +2632,11 @@
 "output_mode_high_fidelity_desc" = "أقصر مسار للإشارة: يتجاوز الديناميكيات والصدى والصوت المكاني وتغيير السرعة والتداخل، ويطابق معدل العينة تلقائيًا. يظل المعادل 64-بت وReplayGain ومستوى الصوت متاحين، باستثناء إخراج DSD المباشر (DoP).";
 "output_mode_high_fidelity_confirm_title" = "تشغيل الدقة العالية المباشرة؟";
 "output_mode_high_fidelity_hardware_note" = "هذا الوضع مفيد بالدرجة الأولى مع محوّل DAC خارجي أو مضخّم سماعات. أما عبر Bluetooth أو السماعات المدمجة فتُعالَج الصوتيات مرة أخرى على أي حال، لذا نادرًا ما يكون الفرق مسموعًا.";
+"output_mode_high_fidelity_eq_rg_active_notice" = "موازن الصوت 64-بت وReplayGain مفعّلان؛ لم يعد الإخراج مطابقاً للبتات (bit-perfect).";
+"output_mode_high_fidelity_eq_active_notice" = "موازن الصوت 64-بت مفعّل؛ لم يعد الإخراج مطابقاً للبتات (bit-perfect).";
+"output_mode_high_fidelity_rg_active_notice" = "ميزة ReplayGain مفعّلة؛ لم يعد الإخراج مطابقاً للبتات (bit-perfect).";
+"output_mode_high_fidelity_dsp_unsupported_format" = "لا يدعم تنسيق الإخراج الحالي موازن الصوت 64-بت أو ReplayGain؛ يتم التشغيل المباشر المطابق للبتات.";
+"output_mode_dop_dsp_bypass_notice" = "يتم تجاوزه أثناء تشغيل DSD المباشر (DoP) للحفاظ على تطابق البتات.";
 "output_sr_matching" = "مطابقة معدل عينة الإخراج";
 "output_sr_matching_desc" = "يبدّل الإخراج إلى معدل عيّنات كل أغنية لتجنّب إعادة التشكيل. تتجاهل ذلك بعض المخارج مثل البلوتوث وAirPlay، ويعرض المشغّل المعدل المستخدم فعليًا.";
 "output_sr_matching_within_album" = "تبديل معدل العيّنات داخل الألبوم نفسه أيضًا";

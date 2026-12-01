@@ -2715,6 +2715,11 @@
 "output_mode_high_fidelity_desc" = "最短の信号経路でダイナミクス、リバーブ、空間オーディオ、速度変更、クロスフェードをバイパスし、サンプルレートを自動一致させます。64ビットEQ、リプレイゲイン、音量はDSDダイレクト（DoP）出力時を除き利用できます。";
 "output_mode_high_fidelity_confirm_title" = "高音質ダイレクトをオンにしますか？";
 "output_mode_high_fidelity_hardware_note" = "このモードは主に外付け DAC やヘッドフォンアンプで効果があります。Bluetooth や内蔵スピーカーでは音声が再度処理されるため、違いはほとんど聞き取れません。";
+"output_mode_high_fidelity_eq_rg_active_notice" = "64ビットEQとReplayGainが有効なため、出力はビットパーフェクトではなくなります。";
+"output_mode_high_fidelity_eq_active_notice" = "64ビットEQが有効なため、出力はビットパーフェクトではなくなります。";
+"output_mode_high_fidelity_rg_active_notice" = "ReplayGainが有効なため、出力はビットパーフェクトではなくなります。";
+"output_mode_high_fidelity_dsp_unsupported_format" = "現在の出力フォーマットは64ビットEQとReplayGainに対応していないため、ビットパーフェクト直接出力で再生しています。";
+"output_mode_dop_dsp_bypass_notice" = "DSDダイレクト（DoP）再生中はビットパーフェクト維持のためバイパスされます。";
 "output_mode_effects_desc" = "EQ、ダイナミクス、リバーブ、空間オーディオ、ReplayGain、速度、クロスフェード、ビジュアライザーを使用します。";
 "volume_high_fidelity_system_hint" = "高音質ダイレクトではユニティゲインを使用します。音量はシステム側で調整してください。";
 "volume_output_device_hint" = "出力デバイスの音量を調整します。ダイレクト信号はビットパーフェクトのままです。";
