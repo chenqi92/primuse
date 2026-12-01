@@ -165,12 +165,16 @@ enum AudioSilenceStream {
     private static let silenceThresholdDB = -50.0
     private static let analysisWindowDuration: TimeInterval = 0.01
 
+    /// - Parameter onLeadingTrim: how much opening silence was cut, reported
+    ///   once, before the first buffer is delivered. Whoever plays the stream
+    ///   starts the song's clock there instead of at the top of the file.
     static func trim(
         _ source: AudioBufferStream,
         leading: Bool,
         trailing: Bool,
         maximumLeadingDuration: TimeInterval = 12,
         maximumTrailingDuration: TimeInterval = 12,
+        onLeadingTrim: (@Sendable (TimeInterval) -> Void)? = nil,
         onProfile: (@Sendable (AudioSilenceProfile) -> Void)? = nil
     ) -> AudioBufferStream {
         trimAnalyzingSmartMix(
@@ -180,6 +184,7 @@ enum AudioSilenceStream {
             maximumLeadingDuration: maximumLeadingDuration,
             maximumTrailingDuration: maximumTrailingDuration,
             onSmartMixAnalysis: nil,
+            onLeadingTrim: onLeadingTrim,
             onProfile: onProfile
         )
     }
@@ -191,6 +196,7 @@ enum AudioSilenceStream {
         maximumLeadingDuration: TimeInterval = 12,
         maximumTrailingDuration: TimeInterval = 12,
         onSmartMixAnalysis: (@Sendable (SmartMixTrackAnalysis) -> Void)? = nil,
+        onLeadingTrim: (@Sendable (TimeInterval) -> Void)? = nil,
         onProfile: (@Sendable (AudioSilenceProfile) -> Void)? = nil
     ) -> AudioBufferStream {
         guard leading || trailing || onSmartMixAnalysis != nil else { return source }
@@ -199,6 +205,7 @@ enum AudioSilenceStream {
         return AudioBufferStreamFactory.make { continuation in
             let task = Task {
                 var isFindingLeadingBoundary = leading
+                var hasReportedLeadingTrim = !leading
                 var leadingTrimmedDuration: TimeInterval = 0
                 var trailingTrimmedDuration: TimeInterval = 0
                 var playableDuration: TimeInterval = 0
@@ -311,6 +318,12 @@ enum AudioSilenceStream {
                                     )
                                 }
                             }
+                        }
+                        // Past the block above the opening boundary is settled,
+                        // and nothing has been delivered yet.
+                        if !hasReportedLeadingTrim {
+                            hasReportedLeadingTrim = true
+                            onLeadingTrim?(leadingTrimmedDuration)
                         }
 
                         smartMixAnalyzer?.append(buffer)
