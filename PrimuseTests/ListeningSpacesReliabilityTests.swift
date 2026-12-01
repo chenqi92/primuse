@@ -158,4 +158,87 @@ final class ListeningSpacesReliabilityTests: XCTestCase {
         let label = SpokenWordPlayerText.sleepTileLabel(player)
         XCTAssertTrue(label.contains("Chapter 7"), "Expected selected chapter title in '\(label)'")
     }
+
+    func testPerShowSmartSpeedAndVoiceBoostOverridesAndRadioVoiceBoostReuse() {
+        let player = AudioPlayerService()
+        let prevSmart = player.playbackSettings.spokenWordSmartSpeedEnabled
+        let prevLevel = player.playbackSettings.spokenWordSmartSpeedLevel
+        let prevVoice = player.playbackSettings.spokenWordVoiceBoostEnabled
+        let prevRadioVoice = player.playbackSettings.radioVoiceBoostEnabled
+        cleanups.append {
+            player.playbackSettings.spokenWordSmartSpeedEnabled = prevSmart
+            player.playbackSettings.spokenWordSmartSpeedLevel = prevLevel
+            player.playbackSettings.spokenWordVoiceBoostEnabled = prevVoice
+            player.playbackSettings.radioVoiceBoostEnabled = prevRadioVoice
+        }
+
+        player.playbackSettings.spokenWordSmartSpeedEnabled = true
+        player.playbackSettings.spokenWordSmartSpeedLevel = .standard
+        player.playbackSettings.spokenWordVoiceBoostEnabled = false
+        player.playbackSettings.radioVoiceBoostEnabled = false
+
+        let bookSong = Song(
+            id: "override-book-\(UUID().uuidString)",
+            title: "Chapter 1",
+            artistName: "Author",
+            duration: 1_800,
+            fileFormat: .m4a,
+            filePath: "/books/override-ch1.m4b",
+            sourceID: "local-books",
+            genre: "Audiobook"
+        )
+        let bookScope = player.spokenWordBookID(for: bookSong)
+        cleanups.append { SpokenWordAudioEffectsPreferences.shared.clear(forScopeID: bookScope) }
+
+        XCTAssertEqual(player.effectiveSmartSpeedLevel(for: bookSong), .standard)
+        XCTAssertFalse(player.effectiveVoiceBoostActive(for: bookSong))
+
+        SpokenWordAudioEffectsPreferences.shared.setSmartSpeedLevel(.strong, forScopeID: bookScope)
+        SpokenWordAudioEffectsPreferences.shared.setVoiceBoostEnabled(true, forScopeID: bookScope)
+        XCTAssertEqual(player.effectiveSmartSpeedLevel(for: bookSong), .strong)
+        XCTAssertTrue(player.effectiveVoiceBoostActive(for: bookSong))
+
+        let station = RadioStation(
+            id: "talk-radio-\(UUID().uuidString)",
+            name: "NPR",
+            streamURL: "https://radio.example.com/talk.flac"
+        )
+        let radioSong = station.playbackSong
+        let radioScope = SpokenWordAudioEffectsPolicy.radioScopeID(forStationID: station.id)
+        cleanups.append { SpokenWordAudioEffectsPreferences.shared.clear(forScopeID: radioScope) }
+
+        XCTAssertFalse(player.effectiveVoiceBoostActive(for: radioSong))
+        SpokenWordAudioEffectsPreferences.shared.setVoiceBoostEnabled(true, forScopeID: radioScope)
+        XCTAssertTrue(player.effectiveVoiceBoostActive(for: radioSong))
+        XCTAssertEqual(player.effectiveSmartSpeedLevel(for: radioSong), .off)
+
+        SpokenWordAudioEffectsPreferences.shared.clear(forScopeID: radioScope)
+        player.playbackSettings.radioVoiceBoostEnabled = true
+        XCTAssertTrue(player.effectiveVoiceBoostActive(for: radioSong))
+    }
+
+    func testSpokenWordRateUpToThreeXPropagatesToAudioEngineWhileMusicCapsAtTwoX() {
+        let player = AudioPlayerService()
+        let bookSong = Song(
+            id: "fast-book-\(UUID().uuidString)",
+            title: "Fast Chapter",
+            artistName: "Author",
+            duration: 1_200,
+            fileFormat: .m4a,
+            filePath: "/books/fast.m4b",
+            sourceID: "local-books",
+            genre: "Audiobook"
+        )
+        let bookID = player.spokenWordBookID(for: bookSong)
+        cleanups.append { SpokenWordStore.shared.setPlaybackRate(nil, forBookID: bookID) }
+
+        player.currentSong = bookSong
+        player.handleSpokenWordItemChange(to: bookSong)
+        player.setSpokenWordRate(2.75, forBookID: bookID)
+        XCTAssertEqual(player.currentSpokenWordRate, 2.75, accuracy: 0.001)
+        XCTAssertEqual(player.audioEngine.playbackRate, 2.75, accuracy: 0.001)
+
+        player.audioEngine.applyPlaybackRate(2.75, isSpokenWord: false)
+        XCTAssertEqual(player.audioEngine.playbackRate, 2.0, accuracy: 0.001)
+    }
 }

@@ -2465,6 +2465,11 @@ private struct SpokenWordListeningAidSettingsRows: View {
         }
         .settingsAnchor("playback.spokenWordSmartSpeed")
         if settings.spokenWordSmartSpeedEnabled {
+            Picker("smart_speed_level_title", selection: $settings.spokenWordSmartSpeedLevel) {
+                ForEach(SmartSpeedLevel.enabledLevels) { level in
+                    Text(level.localizedTitle).tag(level)
+                }
+            }
             SpokenWordSmartSpeedSavedRow()
         }
         Toggle(isOn: $settings.spokenWordVoiceBoostEnabled) {
@@ -2473,6 +2478,11 @@ private struct SpokenWordListeningAidSettingsRows: View {
             }
         }
         .settingsAnchor("playback.spokenWordVoiceBoost")
+        Toggle(isOn: $settings.radioVoiceBoostEnabled) {
+            SettingsInfoLabel("radio_voice_boost") {
+                Text("radio_voice_boost_desc")
+            }
+        }
     }
 }
 

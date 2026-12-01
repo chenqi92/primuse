@@ -960,6 +960,7 @@
 		47288F24B75CA733589D5E01 /* ListeningSpacePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 941D54E9A1C2C7137C9BE775 /* ListeningSpacePolicy.swift */; };
 		475191F1ADA076E5E7443574 /* LibrarySnapshotSync+KeptStages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89FF14DBB3310207F68760C3 /* LibrarySnapshotSync+KeptStages.swift */; };
 		4760452E65ABD40929A63842 /* CarPlaySceneDelegate+AudioQualityPopup.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAA9F51698118F20BD37ABB5 /* CarPlaySceneDelegate+AudioQualityPopup.swift */; };
+		4762E3A1D33DF00109E3D3ED /* SpokenWordAudioEffectsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15A3E3A8C5CAAC5102749BCE /* SpokenWordAudioEffectsSheet.swift */; };
 		476ABB1A64AC9D81950EA6CD /* OpenAICompatibleProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 182840B263E637C233CBB7DE /* OpenAICompatibleProvider.swift */; };
 		476EC9D09A58CC86AE48AD86 /* DislikedSongsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 017BCFAEA8531A27C8DED490 /* DislikedSongsView.swift */; };
 		47739E0B4A1BF80DBFEAEACB /* HomeSectionsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F9BAE1D915901E05BF85719 /* HomeSectionsSettingsView.swift */; };
@@ -1280,6 +1281,7 @@
 		5EDA9AE3EF12EAEA6FA3F7C5 /* SongPathPresentationPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CA0107D4DD6B04392DE7723 /* SongPathPresentationPolicy.swift */; };
 		5EE3D0480E41B3A6A36227B2 /* LibraryInsight.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA3D8782700F6AEAAFDD3AD4 /* LibraryInsight.swift */; };
 		5EFBE59C148CC748DAF8D577 /* LibraryCatalogSchema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16B6915A4612311D7BE159BC /* LibraryCatalogSchema.swift */; };
+		5F133463C5181309B2302647 /* SpokenWordAudioEffectsPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEE7E68003963C8CE6C0FC75 /* SpokenWordAudioEffectsPolicy.swift */; };
 		5F193CB416043B051E3D3B6C /* AlbumMetadataTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41755983E9DC7312DACA2DDA /* AlbumMetadataTests.swift */; };
 		5F41A5A6CB3BF0FA9AF20ADE /* WordLyricsAlignmentService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01B1A9B933225AD47640E876 /* WordLyricsAlignmentService.swift */; };
 		5F4635DA93BF420FA5F4A70A /* MacCredentialKeychainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 509C6BA1A4E5385E8395839E /* MacCredentialKeychainTests.swift */; };
@@ -2775,6 +2777,7 @@
 		CD9A71AAAF2507192D415B71 /* AppleMusicLibrarySource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BE82C5DF65A566D6D3CDE4E /* AppleMusicLibrarySource.swift */; };
 		CDBD0B8CE2640CC6AE815FAD /* PlayerTextFont.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFB1A119B3344B83A31B67D5 /* PlayerTextFont.swift */; };
 		CDCB2B131606F12140CD5AF1 /* LibrarySearchIndex+CatalogPreparation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70995769C2339FBC71FD4F36 /* LibrarySearchIndex+CatalogPreparation.swift */; };
+		CE032D95D148739697F195D6 /* SpokenWordAudioEffectsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15A3E3A8C5CAAC5102749BCE /* SpokenWordAudioEffectsSheet.swift */; };
 		CE14FE12FB1FF6D66625D2FD /* ListeningShareDownload.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EF0BEBF95B0084EC26BCBC0 /* ListeningShareDownload.swift */; };
 		CE40D8BDEF11398B40964F4A /* ParametricEqualizerUnit.swift in Sources */ = {isa = PBXBuildFile; fileRef = E29AA1A6283A60FD0B2BA640 /* ParametricEqualizerUnit.swift */; };
 		CE52AE04E3ADA2E8AD2BE6A3 /* AudioStreamHeaderParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = B89BB98A6C3A6867E408C907 /* AudioStreamHeaderParser.swift */; };
@@ -3911,6 +3914,7 @@
 		1576FEA02472EAE01D3B8952 /* de */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		158F8D4350FF71B06C4DD26F /* AIRecommendationLibraryView+Catalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AIRecommendationLibraryView+Catalog.swift"; sourceTree = "<group>"; };
 		1596A6C3EAF6B4960406BBCC /* PortableSnapshotPreparationStreamingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortableSnapshotPreparationStreamingTests.swift; sourceTree = "<group>"; };
+		15A3E3A8C5CAAC5102749BCE /* SpokenWordAudioEffectsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpokenWordAudioEffectsSheet.swift; sourceTree = "<group>"; };
 		15DE24BBD4912430AE9639AB /* ListeningIntentAI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningIntentAI.swift; sourceTree = "<group>"; };
 		15E3F86552566DF46DEEF008 /* OfflineBatchRetryPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineBatchRetryPolicy.swift; sourceTree = "<group>"; };
 		1603266ACAF7DE873AAA857A /* EmbeddedKaraokeAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedKaraokeAudio.swift; sourceTree = "<group>"; };
@@ -5388,6 +5392,7 @@
 		AEC319E38B82FE71D5DCEA09 /* MacHomeRecentlyAddedPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacHomeRecentlyAddedPage.swift; sourceTree = "<group>"; };
 		AEC39297EEA0DE678B391304 /* es-MX */ = {isa = PBXFileReference; lastKnownFileType = text.plist; name = "es-MX"; path = "es-MX.lproj/AppIntentVocabulary.plist"; sourceTree = "<group>"; };
 		AECF36E20CC45C0A79E011AC /* LibraryCatalog+ReleaseCategoryHealth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LibraryCatalog+ReleaseCategoryHealth.swift"; sourceTree = "<group>"; };
+		AEE7E68003963C8CE6C0FC75 /* SpokenWordAudioEffectsPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpokenWordAudioEffectsPolicy.swift; sourceTree = "<group>"; };
 		AF1D8CFBCDA161E39FD948E2 /* TVSpokenWordNowPlaying.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVSpokenWordNowPlaying.swift; sourceTree = "<group>"; };
 		AF1E7A40D2D8B42A419AFA43 /* pt-BR */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "pt-BR"; path = "pt-BR.lproj/CacheSync.strings"; sourceTree = "<group>"; };
 		AF23E2C32C29F875836D06BE /* FFmpegDecoderBridge.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = FFmpegDecoderBridge.m; sourceTree = "<group>"; };
@@ -7256,6 +7261,7 @@
 				1E4C3266509DEBD737D2392F /* SpokenTranscriptGenerationSheet.swift */,
 				DC8CBD3E3429A33B962A9388 /* SpokenTranscriptImportSheet.swift */,
 				B54E4A33620B159934373C2C /* SpokenTranscriptSourcePresentations.swift */,
+				15A3E3A8C5CAAC5102749BCE /* SpokenWordAudioEffectsSheet.swift */,
 				28A13C5C56C77AC4A1F8232C /* SpokenWordPlayerComponents.swift */,
 				73022D35CBBFA6DC0236DE62 /* SpokenWordTranscriptSelection.swift */,
 				FDD0AECB6D461DFB993C8CD2 /* TabletopQueueStrip.swift */,
@@ -7575,6 +7581,7 @@
 				A030D8AD71D4A5246B0645C8 /* SpokenChapterImport.swift */,
 				2CC0AAFC72677216495BC44E /* SpokenTranscriptImport.swift */,
 				F23E2B9031979010BC0EE0DF /* SpokenTranscriptSources.swift */,
+				AEE7E68003963C8CE6C0FC75 /* SpokenWordAudioEffectsPolicy.swift */,
 				F67D0DFD2D268A69E3E3568D /* SpokenWordBookFollowPolicy.swift */,
 				B3A79EB60A0F510ECD29B6FC /* SpokenWordBookGroupingRules.swift */,
 				A5C9BAC7DCEC31B638DBB2B3 /* SpokenWordBookItem+Song.swift */,
@@ -11067,6 +11074,7 @@
 				2C720880F1B5659342E41792 /* SpokenTranscriptGeneration.swift in Sources */,
 				DF4E4F5457AC0D4D22675EBD /* SpokenTranscriptImport.swift in Sources */,
 				9E07EEDDB79A29D275DD6B52 /* SpokenTranscriptSources.swift in Sources */,
+				5F133463C5181309B2302647 /* SpokenWordAudioEffectsPolicy.swift in Sources */,
 				AB5E7703566D4F60C875F838 /* SpokenWordBookFollowPolicy.swift in Sources */,
 				818C876AA92CF08C1851849C /* SpokenWordBookGroupingRules.swift in Sources */,
 				1BEF8A9377F00D14A5DA5A37 /* SpokenWordBookItem+Song.swift in Sources */,
@@ -12054,6 +12062,7 @@
 				85960C7E87FC73B994919019 /* SpokenTranscriptGenerator.swift in Sources */,
 				22D2BC69F14896363AA2F92C /* SpokenTranscriptImportSheet.swift in Sources */,
 				750E9F37E5140B1D43987936 /* SpokenTranscriptSourcePresentations.swift in Sources */,
+				CE032D95D148739697F195D6 /* SpokenWordAudioEffectsSheet.swift in Sources */,
 				E832C29C4C386EE38301229F /* SpokenWordCatalogShelf.swift in Sources */,
 				620C22596174B16A2958B096 /* SpokenWordLibraryView.swift in Sources */,
 				7814030E97D0D88E7252DC4D /* SpokenWordPlayerComponents.swift in Sources */,
@@ -13271,6 +13280,7 @@
 				484C0D5CA776650444786167 /* SpokenTranscriptGenerator.swift in Sources */,
 				65213C75F6A370A4B6DA929E /* SpokenTranscriptImportSheet.swift in Sources */,
 				4198A9CC7086C3250F527F22 /* SpokenTranscriptSourcePresentations.swift in Sources */,
+				4762E3A1D33DF00109E3D3ED /* SpokenWordAudioEffectsSheet.swift in Sources */,
 				F78F387A926C7B0F45F8B8E6 /* SpokenWordCatalogShelf.swift in Sources */,
 				278054AFB875BFD0D4548D29 /* SpokenWordLibraryView.swift in Sources */,
 				77D0B826FFF2C7ECF3507191 /* SpokenWordPlayerComponents.swift in Sources */,

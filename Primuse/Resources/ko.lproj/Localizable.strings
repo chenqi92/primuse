@@ -8452,3 +8452,15 @@
 "custom_header_error_invalid_value" = "값에는 줄바꿈이나 널 문자를 넣을 수 없습니다.";
 "custom_header_error_value_too_long" = "값이 너무 깁니다(최대 4,096바이트).";
 "custom_header_error_too_many" = "헤더는 최대 16개까지 추가할 수 있습니다.";
+"smart_speed_level_title" = "스마트 속도 강도";
+"smart_speed_level_off" = "끔";
+"smart_speed_level_mild" = "약하게";
+"smart_speed_level_standard" = "표준";
+"smart_speed_level_strong" = "강하게";
+"audio_effects_scope_all" = "전체";
+"audio_effects_scope_this_show" = "이 프로그램";
+"audio_effects_scope_this_book" = "이 책";
+"audio_effects_reset_custom" = "기본값 복원";
+"audio_effects_effective_rate_format" = "체감 약 %@";
+"radio_voice_boost" = "라디오 음성 강조";
+"radio_voice_boost_desc" = "로컬 디코딩 라디오 스트림에서 음성 강조를 함께 사용합니다. 뉴스와 토크 방송에 적합합니다.";

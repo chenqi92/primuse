@@ -48,6 +48,18 @@ public struct SmartSpeedPolicy: Sendable, Equatable {
         self.fadeDuration = fadeDuration
     }
 
+    /// 轻柔：保留更自然的语调停顿，适合演播节奏强、低语较多的有声书。
+    public static let mild = SmartSpeedPolicy(
+        silenceThresholdDB: -45,
+        windowDuration: 0.01,
+        keptLeadingSilence: 0.30,
+        keptTrailingSilence: 0.14,
+        minimumCut: 0.15,
+        retainedRatio: 0.20,
+        maximumRetainedExtra: 0.50,
+        fadeDuration: 0.006
+    )
+
     /// 默认:-42 dBFS 以下算静音,一段停顿最短剩约 0.35 秒,长停顿再按一成多留、最多多留 0.4 秒。
     public static let standard = SmartSpeedPolicy(
         silenceThresholdDB: -42,
@@ -58,6 +70,18 @@ public struct SmartSpeedPolicy: Sendable, Equatable {
         retainedRatio: 0.1,
         maximumRetainedExtra: 0.4,
         fadeDuration: 0.005
+    )
+
+    /// 强力：更紧凑地压缩停顿，适合访谈播客、讲座与带轻微环境底噪的录音。
+    public static let strong = SmartSpeedPolicy(
+        silenceThresholdDB: -38,
+        windowDuration: 0.01,
+        keptLeadingSilence: 0.15,
+        keptTrailingSilence: 0.07,
+        minimumCut: 0.06,
+        retainedRatio: 0.05,
+        maximumRetainedExtra: 0.20,
+        fadeDuration: 0.004
     )
 
     /// 换算到某个采样率下的帧数。
@@ -490,5 +514,50 @@ public struct SmartSpeedSavingsMeter: Sendable, Equatable {
 
     public mutating func reset() {
         lastSkipped = 0
+    }
+}
+
+/// 智能速度强度档位（参考 Overcast / Pocket Casts 分级缩短停顿体验）。
+public enum SmartSpeedLevel: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
+    case off
+    case mild
+    case standard
+    case strong
+
+    public var id: String { rawValue }
+    public var isEnabled: Bool { self != .off }
+    public static let enabledLevels: [SmartSpeedLevel] = [.mild, .standard, .strong]
+
+    public var policy: SmartSpeedPolicy? {
+        switch self {
+        case .off: return nil
+        case .mild: return .mild
+        case .standard: return .standard
+        case .strong: return .strong
+        }
+    }
+}
+
+/// 实时估算开启智能速度后的等效倍速（例如基准 1.5× 且已跳过 12% 停顿 → 等效约 1.7×）。
+public enum SmartSpeedEffectiveRateEstimator {
+    public static let minimumObservedSourceSeconds: TimeInterval = 8
+    public static let minimumSkippedSourceSeconds: TimeInterval = 0.25
+    public static let maximumBoostFactor: Double = 1.6
+
+    public static func effectiveRate(
+        baseRate: Float,
+        elapsedSourceSeconds: TimeInterval,
+        skippedSourceSeconds: TimeInterval
+    ) -> Float? {
+        guard elapsedSourceSeconds.isFinite, skippedSourceSeconds.isFinite,
+              elapsedSourceSeconds >= minimumObservedSourceSeconds,
+              skippedSourceSeconds >= minimumSkippedSourceSeconds else { return nil }
+        let heard = elapsedSourceSeconds - skippedSourceSeconds
+        guard heard > 1 else { return nil }
+        let safeBase = Double(SpokenWordPlaybackRatePolicy.clamped(baseRate))
+        let factor = min(maximumBoostFactor, elapsedSourceSeconds / heard)
+        let effective = safeBase * factor
+        guard effective - safeBase >= 0.03 else { return nil }
+        return Float((effective * 100).rounded() / 100)
     }
 }

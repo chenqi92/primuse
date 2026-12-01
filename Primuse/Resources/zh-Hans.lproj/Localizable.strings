@@ -8545,3 +8545,15 @@
 "custom_header_error_invalid_value" = "值里不能包含换行或空字符。";
 "custom_header_error_value_too_long" = "值太长(最多 4,096 字节)。";
 "custom_header_error_too_many" = "最多只能添加 16 个请求头。";
+"smart_speed_level_title" = "智能速度强度";
+"smart_speed_level_off" = "关闭";
+"smart_speed_level_mild" = "轻柔";
+"smart_speed_level_standard" = "标准";
+"smart_speed_level_strong" = "强力";
+"audio_effects_scope_all" = "全部";
+"audio_effects_scope_this_show" = "当前节目";
+"audio_effects_scope_this_book" = "当前书籍";
+"audio_effects_reset_custom" = "恢复默认";
+"audio_effects_effective_rate_format" = "等效约 %@";
+"radio_voice_boost" = "电台人声增强";
+"radio_voice_boost_desc" = "收听走本地解码的广播电台时复用语音增强，适合新闻与谈话台。";

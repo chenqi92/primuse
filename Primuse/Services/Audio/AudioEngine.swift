@@ -2010,7 +2010,7 @@ extension AudioEngine {
             syncAirPlaySampleBufferOutputDevice()
             #endif
             applyVolumeToAirPlaySampleBufferBackend()
-            let rate: Float = outputMode == .effects ? VarispeedPolicy.clampedRate(playbackRate) : 1
+            let rate: Float = outputMode == .effects ? SpokenWordPlaybackRatePolicy.clampedEngineRate(playbackRate, isSpokenWord: playbackIsSpokenWord) : 1
             isPlaying = sampleBufferBackend?.play(rate: rate, isSpokenWord: playbackIsSpokenWord) ?? false
             playbackClockReadsSuspended = !isPlaying
             return isPlaying
@@ -2175,8 +2175,8 @@ extension AudioEngine {
     private func resumeImmediately() -> Bool {
         cancelEngineIdleShutdown()
         if usesAirPlaySampleBufferBackend {
-            let rate: Float = outputMode == .effects ? VarispeedPolicy.clampedRate(playbackRate) : 1
-            isPlaying = sampleBufferBackend?.resume(rate: rate) ?? false
+            let rate: Float = outputMode == .effects ? SpokenWordPlaybackRatePolicy.clampedEngineRate(playbackRate, isSpokenWord: playbackIsSpokenWord) : 1
+            isPlaying = sampleBufferBackend?.resume(rate: rate, isSpokenWord: playbackIsSpokenWord) ?? false
             playbackClockReadsSuspended = !isPlaying
             return isPlaying
         }

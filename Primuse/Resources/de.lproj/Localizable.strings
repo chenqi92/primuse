@@ -8452,3 +8452,15 @@
 "custom_header_error_invalid_value" = "Der Wert darf keine Zeilenumbrüche oder Nullzeichen enthalten.";
 "custom_header_error_value_too_long" = "Der Wert ist zu lang (höchstens 4.096 Byte).";
 "custom_header_error_too_many" = "Es können höchstens 16 Header hinzugefügt werden.";
+"smart_speed_level_title" = "Smart-Speed-Stärke";
+"smart_speed_level_off" = "Aus";
+"smart_speed_level_mild" = "Sanft";
+"smart_speed_level_standard" = "Standard";
+"smart_speed_level_strong" = "Stark";
+"audio_effects_scope_all" = "Alle";
+"audio_effects_scope_this_show" = "Diese Sendung";
+"audio_effects_scope_this_book" = "Dieses Buch";
+"audio_effects_reset_custom" = "Zurücksetzen";
+"audio_effects_effective_rate_format" = "≈ %@ effektiv";
+"radio_voice_boost" = "Radio-Stimmverstärkung";
+"radio_voice_boost_desc" = "Nutzt die Stimmverstärkung auch für lokal dekodierte Radiosender, ideal für Nachrichten und Talk-Radio.";

@@ -8358,3 +8358,15 @@
 "custom_header_error_invalid_value" = "Değer satır sonu veya boş karakter içeremez.";
 "custom_header_error_value_too_long" = "Değer çok uzun (en fazla 4.096 bayt).";
 "custom_header_error_too_many" = "En fazla 16 üstbilgi eklenebilir.";
+"smart_speed_level_title" = "Akıllı Hız Düzeyi";
+"smart_speed_level_off" = "Kapalı";
+"smart_speed_level_mild" = "Hafif";
+"smart_speed_level_standard" = "Standart";
+"smart_speed_level_strong" = "Güçlü";
+"audio_effects_scope_all" = "Tümü";
+"audio_effects_scope_this_show" = "Bu Program";
+"audio_effects_scope_this_book" = "Bu Kitap";
+"audio_effects_reset_custom" = "Sıfırla";
+"audio_effects_effective_rate_format" = "≈ %@ etkin";
+"radio_voice_boost" = "Radyo Ses Güçlendirme";
+"radio_voice_boost_desc" = "Yerel olarak çözülen radyo yayınlarında ses güçlendirmeyi kullanır; haber ve sohbet istasyonları için idealdir.";

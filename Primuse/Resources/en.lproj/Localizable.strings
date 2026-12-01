@@ -8214,3 +8214,15 @@
 "custom_header_error_invalid_value" = "The value cannot contain line breaks or null characters.";
 "custom_header_error_value_too_long" = "The value is too long (4,096 bytes at most).";
 "custom_header_error_too_many" = "At most 16 headers can be added.";
+"smart_speed_level_title" = "Smart Speed Level";
+"smart_speed_level_off" = "Off";
+"smart_speed_level_mild" = "Mild";
+"smart_speed_level_standard" = "Standard";
+"smart_speed_level_strong" = "Strong";
+"audio_effects_scope_all" = "All";
+"audio_effects_scope_this_show" = "This Show";
+"audio_effects_scope_this_book" = "This Book";
+"audio_effects_reset_custom" = "Reset";
+"audio_effects_effective_rate_format" = "≈ %@ effective";
+"radio_voice_boost" = "Radio Voice Boost";
+"radio_voice_boost_desc" = "Reuses Voice Boost for locally decoded radio streams, ideal for news and talk stations.";

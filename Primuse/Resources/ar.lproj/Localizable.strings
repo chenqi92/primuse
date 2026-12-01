@@ -8358,3 +8358,15 @@
 "custom_header_error_invalid_value" = "لا يمكن أن تحتوي القيمة على فواصل أسطر أو أحرف فارغة.";
 "custom_header_error_value_too_long" = "القيمة طويلة جدًا (4096 بايت كحد أقصى).";
 "custom_header_error_too_many" = "يمكن إضافة 16 رأسًا كحد أقصى.";
+"smart_speed_level_title" = "مستوى السرعة الذكية";
+"smart_speed_level_off" = "إيقاف";
+"smart_speed_level_mild" = "خفيف";
+"smart_speed_level_standard" = "قياسي";
+"smart_speed_level_strong" = "قوي";
+"audio_effects_scope_all" = "الكل";
+"audio_effects_scope_this_show" = "هذا البرنامج";
+"audio_effects_scope_this_book" = "هذا الكتاب";
+"audio_effects_reset_custom" = "إعادة تعيين";
+"audio_effects_effective_rate_format" = "≈ %@ فعليًا";
+"radio_voice_boost" = "تعزيز الصوت للراديو";
+"radio_voice_boost_desc" = "يعيد استخدام تعزيز الصوت لبث الراديو المفكك محليًا، مثالي لمحطات الأخبار والحوار.";

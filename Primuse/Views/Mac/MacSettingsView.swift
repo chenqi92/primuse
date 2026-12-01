@@ -2982,29 +2982,25 @@ private struct MacSpokenWordListeningAidRows: View {
 
     var body: some View {
         @Bindable var s = store
-        MacSTRow(
-            String(localized: "spoken_word_smart_speed"),
-            hint: String(localized: "spoken_word_smart_speed_desc"),
-            hintLineLimit: 3
-        ) {
+        MacSTRow(String(localized: "spoken_word_smart_speed"), hint: String(localized: "spoken_word_smart_speed_desc"), hintLineLimit: 3) {
             MacSTToggle(isOn: $s.spokenWordSmartSpeedEnabled)
         }
         .settingsAnchor("playback.spokenWordSmartSpeed")
         if s.spokenWordSmartSpeedEnabled {
+            MacSTRow(String(localized: "smart_speed_level_title")) {
+                MacSTPicker(selection: $s.spokenWordSmartSpeedLevel, options: SmartSpeedLevel.enabledLevels.map { ($0, $0.localizedTitle) }, width: 140)
+            }
             MacSTRow(String(localized: "spoken_word_smart_speed_saved")) {
-                Text(verbatim: SpokenWordSmartSpeedSavings.shared.formattedTotal)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+                Text(verbatim: SpokenWordSmartSpeedSavings.shared.formattedTotal).foregroundStyle(.secondary).monospacedDigit()
             }
         }
-        MacSTRow(
-            String(localized: "spoken_word_voice_boost"),
-            hint: String(localized: "spoken_word_voice_boost_desc"),
-            hintLineLimit: 3
-        ) {
+        MacSTRow(String(localized: "spoken_word_voice_boost"), hint: String(localized: "spoken_word_voice_boost_desc"), hintLineLimit: 3) {
             MacSTToggle(isOn: $s.spokenWordVoiceBoostEnabled)
         }
         .settingsAnchor("playback.spokenWordVoiceBoost")
+        MacSTRow(String(localized: "radio_voice_boost"), hint: String(localized: "radio_voice_boost_desc"), hintLineLimit: 2) {
+            MacSTToggle(isOn: $s.radioVoiceBoostEnabled)
+        }
     }
 }
 

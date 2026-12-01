@@ -8358,3 +8358,15 @@
 "custom_header_error_invalid_value" = "O valor não pode conter quebras de linha nem caracteres nulos.";
 "custom_header_error_value_too_long" = "O valor é longo demais (máximo de 4.096 bytes).";
 "custom_header_error_too_many" = "É possível adicionar no máximo 16 cabeçalhos.";
+"smart_speed_level_title" = "Nível da velocidade inteligente";
+"smart_speed_level_off" = "Desativado";
+"smart_speed_level_mild" = "Suave";
+"smart_speed_level_standard" = "Padrão";
+"smart_speed_level_strong" = "Forte";
+"audio_effects_scope_all" = "Todos";
+"audio_effects_scope_this_show" = "Este programa";
+"audio_effects_scope_this_book" = "Este livro";
+"audio_effects_reset_custom" = "Redefinir";
+"audio_effects_effective_rate_format" = "≈ %@ efetivo";
+"radio_voice_boost" = "Realce de voz no rádio";
+"radio_voice_boost_desc" = "Reaproveita o realce de voz em transmissões de rádio decodificadas localmente, ideal para notícias e entrevistas.";

@@ -121,10 +121,7 @@ extension AudioPlayerService {
         if airPlaySampleBufferFallbackSongID == song.id {
             return false
         }
-        let voiceBoostActive = VoiceBoostActivationPolicy.isActive(
-            space: listeningSpace(of: song),
-            spokenWordEnabled: playbackSettings.spokenWordVoiceBoostEnabled
-        )
+        let voiceBoostActive = effectiveVoiceBoostActive(for: song)
         let effectsEnabled = (audioEffectsService.effectChainEnabled
             && (audioEffectsService.compressorEnabled || audioEffectsService.reverbEnabled))
             || voiceBoostActive
@@ -181,6 +178,8 @@ extension AudioPlayerService {
             _ = audioEffectsService.compressorEnabled
             _ = audioEffectsService.reverbEnabled
             _ = playbackSettings.spokenWordVoiceBoostEnabled
+            _ = playbackSettings.radioVoiceBoostEnabled
+            _ = SpokenWordAudioEffectsPreferences.shared.revision
             _ = playbackSettings.spatialAudioEnabled
             _ = playbackSettings.crossfadeEnabled
         } onChange: { [weak self] in

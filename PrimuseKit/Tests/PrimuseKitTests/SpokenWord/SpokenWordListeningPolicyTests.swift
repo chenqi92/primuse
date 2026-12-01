@@ -129,10 +129,13 @@ struct SpokenWordPlaybackRatePolicyTests {
 
     @Test("Rates are clamped to what the time-pitch unit handles well")
     func clamped() {
-        #expect(SpokenWordPlaybackRatePolicy.clamped(3) == 2)
+        #expect(SpokenWordPlaybackRatePolicy.clamped(4) == 3)
+        #expect(SpokenWordPlaybackRatePolicy.clamped(3) == 3)
         #expect(SpokenWordPlaybackRatePolicy.clamped(0.1) == 0.5)
         #expect(SpokenWordPlaybackRatePolicy.clamped(.nan) == 1)
         #expect(SpokenWordPlaybackRatePolicy.clamped(1.25) == 1.25)
+        #expect(SpokenWordPlaybackRatePolicy.clampedEngineRate(2.75, isSpokenWord: true) == 2.75)
+        #expect(SpokenWordPlaybackRatePolicy.clampedEngineRate(2.75, isSpokenWord: false) == 2.0)
     }
 
     @Test("Labels drop trailing zeros")
@@ -141,13 +144,15 @@ struct SpokenWordPlaybackRatePolicyTests {
         #expect(SpokenWordPlaybackRatePolicy.label(for: 1.5) == "1.5×")
         #expect(SpokenWordPlaybackRatePolicy.label(for: 1.25) == "1.25×")
         #expect(SpokenWordPlaybackRatePolicy.label(for: 2) == "2×")
+        #expect(SpokenWordPlaybackRatePolicy.label(for: 3) == "3×")
     }
 
     @Test("Stepping moves one preset at a time and stops at the ends")
     func adjacentPresets() {
         #expect(SpokenWordPlaybackRatePolicy.adjacentPreset(to: 1, faster: true) == 1.25)
         #expect(SpokenWordPlaybackRatePolicy.adjacentPreset(to: 1, faster: false) == 0.75)
-        #expect(SpokenWordPlaybackRatePolicy.adjacentPreset(to: 2, faster: true) == nil)
+        #expect(SpokenWordPlaybackRatePolicy.adjacentPreset(to: 2, faster: true) == 2.5)
+        #expect(SpokenWordPlaybackRatePolicy.adjacentPreset(to: 3, faster: true) == nil)
         #expect(SpokenWordPlaybackRatePolicy.adjacentPreset(to: 0.75, faster: false) == nil)
         // 不在档位上的值落到相邻档。
         #expect(SpokenWordPlaybackRatePolicy.adjacentPreset(to: 1.1, faster: true) == 1.25)
@@ -158,10 +163,31 @@ struct SpokenWordPlaybackRatePolicyTests {
         #expect(SpokenWordPlaybackRatePolicy.adjacentPreset(to: 1.2500001, faster: true) == 1.5)
     }
 
+    @Test("Overcast-style slider stops provide fine 0.05x precision in the speech sweet spot up to 3x")
+    func sliderStopsAndFineStepping() {
+        let stops = SpokenWordPlaybackRatePolicy.sliderStops
+        #expect(stops.first == 0.5)
+        #expect(stops.last == 3.0)
+        for pair in zip(stops, stops.dropFirst()) {
+            #expect(pair.0 < pair.1)
+        }
+        #expect(SpokenWordPlaybackRatePolicy.adjacentSliderStop(to: 1.0, faster: true) == 1.05)
+        #expect(SpokenWordPlaybackRatePolicy.adjacentSliderStop(to: 1.0, faster: false) == 0.95)
+        #expect(SpokenWordPlaybackRatePolicy.adjacentSliderStop(to: 1.5, faster: true) == 1.6)
+        #expect(SpokenWordPlaybackRatePolicy.adjacentSliderStop(to: 2.0, faster: true) == 2.25)
+        #expect(SpokenWordPlaybackRatePolicy.adjacentSliderStop(to: 3.0, faster: true) == nil)
+        #expect(SpokenWordPlaybackRatePolicy.adjacentSliderStop(to: 0.5, faster: false) == nil)
+
+        let idx = SpokenWordPlaybackRatePolicy.nearestSliderIndex(for: 1.16)
+        #expect(SpokenWordPlaybackRatePolicy.rate(forSliderIndex: idx) == 1.15)
+        #expect(SpokenWordPlaybackRatePolicy.rate(forSliderIndex: -5) == 0.5)
+        #expect(SpokenWordPlaybackRatePolicy.rate(forSliderIndex: 999) == 3.0)
+    }
+
     @Test("The car's rate button walks every preset and wraps from the fastest to the slowest")
     func cycledPresets() {
         #expect(SpokenWordPlaybackRatePolicy.cycledPreset(after: 1) == 1.25)
-        #expect(SpokenWordPlaybackRatePolicy.cycledPreset(after: 2) == 0.75)
+        #expect(SpokenWordPlaybackRatePolicy.cycledPreset(after: 3) == 0.75)
         #expect(SpokenWordPlaybackRatePolicy.cycledPreset(after: 1.1) == 1.25)
         #expect(SpokenWordPlaybackRatePolicy.cycledPreset(after: 0.5) == 0.75)
         #expect(SpokenWordPlaybackRatePolicy.cycledPreset(after: .nan) == 1.25)

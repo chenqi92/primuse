@@ -68,12 +68,54 @@ public enum SpokenWordBookmarkPolicy {
 /// runs at follows the item that is playing.
 public enum SpokenWordPlaybackRatePolicy {
     public static let minimumRate: Float = 0.5
-    public static let maximumRate: Float = 2.0
-    public static let presets: [Float] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+    public static let maximumRate: Float = 3.0
+    public static let presets: [Float] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
+
+    /// Overcast 风格非线性滑块刻度：在人耳最敏感的 0.8×–1.5× 区间提供 0.05× 精细步进，
+    /// 1.5×–2.0× 提供 0.1× 步进，2.0×–3.0× 提供 0.25× 步进。
+    public static let sliderStops: [Float] = [
+        0.5, 0.6, 0.7, 0.75,
+        0.8, 0.85, 0.9, 0.95, 1.0,
+        1.05, 1.1, 1.15, 1.2, 1.25, 1.3, 1.35, 1.4, 1.45, 1.5,
+        1.6, 1.7, 1.8, 1.9, 2.0,
+        2.25, 2.5, 2.75, 3.0,
+    ]
 
     public static func clamped(_ rate: Float) -> Float {
         guard rate.isFinite else { return 1 }
         return min(maximumRate, max(minimumRate, rate))
+    }
+
+    /// 音频引擎通用的倍速限幅：有声内容支持 0.5×–3.0×，音乐保持 0.5×–2.0×。
+    public static func clampedEngineRate(_ rate: Float, isSpokenWord: Bool) -> Float {
+        isSpokenWord ? clamped(rate) : VarispeedPolicy.clampedRate(rate)
+    }
+
+    public static func nearestSliderIndex(for rate: Float) -> Int {
+        let clampedRate = clamped(rate)
+        var bestIndex = 0
+        var bestDistance = Float.greatestFiniteMagnitude
+        for (index, stop) in sliderStops.enumerated() {
+            let distance = abs(stop - clampedRate)
+            if distance < bestDistance {
+                bestDistance = distance
+                bestIndex = index
+            }
+        }
+        return bestIndex
+    }
+
+    public static func rate(forSliderIndex index: Int) -> Float {
+        guard !sliderStops.isEmpty else { return 1 }
+        return sliderStops[min(max(index, 0), sliderStops.count - 1)]
+    }
+
+    public static func adjacentSliderStop(to rate: Float, faster: Bool) -> Float? {
+        let current = clamped(rate)
+        let tolerance: Float = 0.001
+        return faster
+            ? sliderStops.first { $0 > current + tolerance }
+            : sliderStops.last { $0 < current - tolerance }
     }
 
     /// The rate the engine should run at right now.
@@ -86,7 +128,7 @@ public enum SpokenWordPlaybackRatePolicy {
         rateAllowed: Bool
     ) -> Float {
         guard rateAllowed else { return 1 }
-        return clamped(isSpokenWord ? spokenWordRate : musicRate)
+        return isSpokenWord ? clamped(spokenWordRate) : VarispeedPolicy.clampedRate(musicRate)
     }
 
     /// 一档一档地调(全屏文稿菜单里的减、加):往快取比当前快的第一档,往慢取比当前慢的最后一档。

@@ -183,18 +183,86 @@ final class SpokenWordSmartSpeedSavings {
 }
 
 extension AudioPlayerService {
-    // MARK: - Smart speed
+    // MARK: - Smart speed & per-item audio effects
 
-    /// 本机解码流排进节点前的最后一站:有声内容、开关打开时缩短长停顿,否则原样返回。
+    func audioEffectsScopeID(for song: Song?) -> String? {
+        guard let song else { return nil }
+        if isRadioPlaybackSong(song) { return song.id }
+        guard listeningSpace(of: song).playbackFamily == .spokenWord else { return nil }
+        return spokenWordBookID(for: song)
+    }
+
+    var globalSmartSpeedLevel: SmartSpeedLevel {
+        SpokenWordAudioEffectsPolicy.globalSmartSpeedLevel(
+            enabled: playbackSettings.spokenWordSmartSpeedEnabled,
+            preferredLevel: playbackSettings.spokenWordSmartSpeedLevel
+        )
+    }
+
+    func setGlobalSmartSpeedLevel(_ level: SmartSpeedLevel) {
+        if level == .off {
+            playbackSettings.spokenWordSmartSpeedEnabled = false
+        } else {
+            playbackSettings.spokenWordSmartSpeedLevel = level
+            playbackSettings.spokenWordSmartSpeedEnabled = true
+        }
+    }
+
+    func effectiveSmartSpeedLevel(for song: Song?) -> SmartSpeedLevel {
+        guard let song else { return .off }
+        let scopeID = audioEffectsScopeID(for: song)
+        let override = scopeID.flatMap { SpokenWordAudioEffectsPreferences.shared.override(forScopeID: $0) }
+        return SpokenWordAudioEffectsPolicy.effectiveSmartSpeedLevel(
+            space: listeningSpace(of: song),
+            override: override,
+            globalLevel: globalSmartSpeedLevel
+        )
+    }
+
+    var currentEffectiveSmartSpeedLevel: SmartSpeedLevel {
+        _ = SpokenWordAudioEffectsPreferences.shared.revision
+        return effectiveSmartSpeedLevel(for: currentSong)
+    }
+
+    func effectiveVoiceBoostActive(for song: Song?) -> Bool {
+        guard let song else { return false }
+        let scopeID = audioEffectsScopeID(for: song)
+        let override = scopeID.flatMap { SpokenWordAudioEffectsPreferences.shared.override(forScopeID: $0) }
+        return SpokenWordAudioEffectsPolicy.effectiveVoiceBoost(
+            space: listeningSpace(of: song),
+            override: override,
+            globalSpokenWordEnabled: playbackSettings.spokenWordVoiceBoostEnabled,
+            globalRadioEnabled: playbackSettings.radioVoiceBoostEnabled
+        )
+    }
+
+    var currentEffectiveVoiceBoostEnabled: Bool {
+        _ = SpokenWordAudioEffectsPreferences.shared.revision
+        return effectiveVoiceBoostActive(for: currentSong)
+    }
+
+    /// 开启智能速度且当前条目已实际缩短停顿时，估算当前等效倍速（例如 1.5× → 1.72×）。
+    var currentSmartSpeedEffectiveRate: Float? {
+        guard currentItemIsSpokenWord,
+              !isSystemMediaPlaybackActive,
+              currentEffectiveSmartSpeedLevel.isEnabled else { return nil }
+        return SmartSpeedEffectiveRateEstimator.effectiveRate(
+            baseRate: currentSpokenWordRate,
+            elapsedSourceSeconds: currentTime,
+            skippedSourceSeconds: audioEngine.primarySmartSpeedSkippedDuration
+        )
+    }
+
+    /// 本机解码流排进节点前的最后一站:有声内容、智能速度打开时按对应强度缩短长停顿,否则原样返回。
     func smartSpeedProcessed(
         _ stream: AudioBufferStream,
         for song: Song,
         passthroughFrames: Int64 = 0
     ) -> AudioBufferStream {
-        guard playbackSettings.spokenWordSmartSpeedEnabled,
-              SpokenWordStore.shared.isSpokenWord(song) else { return stream }
+        guard let policy = effectiveSmartSpeedLevel(for: song).policy else { return stream }
         return SmartSpeedStream.shorteningPauses(
             stream,
+            policy: policy,
             passthroughFrames: max(0, passthroughFrames),
             registry: audioEngine.nodeRegistry
         )
@@ -228,30 +296,30 @@ extension AudioPlayerService {
 
     // MARK: - Voice boost
 
-    /// 有声内容在放、语音增强打开时,均衡和压缩器换成说话用的设定;其余时候照用户自己的设置。
+    /// 有声内容或支持人声增强的电台在放且语音增强启用时,均衡和压缩器换成说话用的设定;其余时候照用户自己的设置。
     func applySpokenWordVoiceBoost() {
-        let active = VoiceBoostActivationPolicy.isActive(
-            space: currentListeningSpace,
-            spokenWordEnabled: playbackSettings.spokenWordVoiceBoostEnabled
-        )
+        let active = effectiveVoiceBoostActive(for: currentSong)
         audioEffectsService.voiceBoostActive = active
         equalizerService.voiceBoostActive = active
     }
 
     // MARK: - Settings
 
-    /// 两个开关改了马上生效:语音增强直接切;智能速度要换一条解码流,有声内容正在本机放时
-    /// 在原位重建一次(和换输出模式一样)。
+    /// 两个开关及按节目/按书覆盖改了马上生效:语音增强直接切;智能速度强度变化时,有声内容正在本机放
+    /// 就在原位重建一次(和换输出模式一样)。
     func observeSpokenWordListeningAids() {
-        let smartSpeedEnabled = playbackSettings.spokenWordSmartSpeedEnabled
+        let activeSmartSpeedLevel = currentEffectiveSmartSpeedLevel
         withObservationTracking {
             _ = playbackSettings.spokenWordSmartSpeedEnabled
+            _ = playbackSettings.spokenWordSmartSpeedLevel
             _ = playbackSettings.spokenWordVoiceBoostEnabled
+            _ = playbackSettings.radioVoiceBoostEnabled
+            _ = SpokenWordAudioEffectsPreferences.shared.revision
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.applySpokenWordVoiceBoost()
-                if self.playbackSettings.spokenWordSmartSpeedEnabled != smartSpeedEnabled,
+                if self.currentEffectiveSmartSpeedLevel != activeSmartSpeedLevel,
                    self.currentItemIsSpokenWord,
                    !self.isCastingMode,
                    self.canRebuildOutputPipelineForSettingsChange {

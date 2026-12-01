@@ -8452,3 +8452,15 @@
 "custom_header_error_invalid_value" = "La valeur ne peut pas contenir de saut de ligne ni de caractère nul.";
 "custom_header_error_value_too_long" = "La valeur est trop longue (4 096 octets maximum).";
 "custom_header_error_too_many" = "16 en-têtes au maximum.";
+"smart_speed_level_title" = "Niveau de vitesse intelligente";
+"smart_speed_level_off" = "Désactivé";
+"smart_speed_level_mild" = "Doux";
+"smart_speed_level_standard" = "Standard";
+"smart_speed_level_strong" = "Fort";
+"audio_effects_scope_all" = "Tout";
+"audio_effects_scope_this_show" = "Cette émission";
+"audio_effects_scope_this_book" = "Ce livre";
+"audio_effects_reset_custom" = "Réinitialiser";
+"audio_effects_effective_rate_format" = "≈ %@ effectif";
+"radio_voice_boost" = "Amplification vocale radio";
+"radio_voice_boost_desc" = "Réutilise l’amplification vocale sur les flux radio décodés localement, idéal pour l’info et les débats.";

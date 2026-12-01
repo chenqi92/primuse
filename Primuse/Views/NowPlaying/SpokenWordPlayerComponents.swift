@@ -464,6 +464,7 @@ struct SpokenWordActionTiles: View {
 
     @Environment(AudioPlayerService.self) private var player
     @State private var bookmarkFeedbackToken = 0
+    @State private var showsAudioEffects = false
 
     private var isPodcast: Bool { player.currentListeningSpace == .podcast }
 
@@ -574,35 +575,37 @@ struct SpokenWordActionTiles: View {
     }
 
     private var rateTile: some View {
-        Menu {
-            Picker(selection: Binding(
-                get: { player.currentSpokenWordRate },
-                set: { player.setSpokenWordRateForCurrentBook($0) }
-            )) {
-                ForEach(SpokenWordPlaybackRatePolicy.presets, id: \.self) { rate in
-                    Text(verbatim: SpokenWordPlaybackRatePolicy.label(for: rate)).tag(rate)
-                }
-            } label: {
-                Text(SpokenWordPlayerText.rateTitleKey(player))
-            }
-            SpokenWordListeningAidMenuToggles()
-            if player.currentItemIsAudiobook,
-               let bookID = player.currentBookID, let song = player.currentSong {
-                Divider()
-                SpokenWordIntroOutroMenu(bookID: bookID, song: song)
-            }
+        let smartSpeedActive = !player.isSystemMediaPlaybackActive && player.currentEffectiveSmartSpeedLevel.isEnabled
+        return Button {
+            showsAudioEffects = true
         } label: {
             tile {
-                Text(verbatim: SpokenWordPlaybackRatePolicy.label(for: player.currentSpokenWordRate))
-                    .font(rateFont)
-                    // 方块里语速用强调色;不垫底的两套设计里它和旁边的图标同色。
-                    .foregroundStyle(layout == .tiles ? palette.accent : palette.primary)
+                HStack(spacing: 3) {
+                    Text(verbatim: SpokenWordPlaybackRatePolicy.label(for: player.currentSpokenWordRate))
+                        .font(rateFont)
+                    if smartSpeedActive {
+                        Image(systemName: "hare.fill")
+                            .font(.caption2)
+                    }
+                }
+                .foregroundStyle((layout == .tiles || smartSpeedActive) ? palette.accent : palette.primary)
             } caption: {
                 Text("spoken_word_speed_short")
             }
         }
-        .menuStyle(.button)
         .buttonStyle(.plain)
+        #if os(iOS)
+        .sheet(isPresented: $showsAudioEffects) {
+            SpokenWordAudioEffectsSheet()
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        #else
+        .popover(isPresented: $showsAudioEffects, arrowEdge: .top) {
+            SpokenWordAudioEffectsSheet()
+                .frame(width: 340)
+        }
+        #endif
         .accessibilityLabel(Text(SpokenWordPlayerText.rateTitleKey(player)))
         .accessibilityValue(Text(verbatim: SpokenWordPlaybackRatePolicy.label(for: player.currentSpokenWordRate)))
     }
@@ -676,25 +679,6 @@ struct SpokenWordActionTiles: View {
             icon: icon,
             caption: caption
         )
-    }
-}
-
-/// 速度菜单里的智能速度、语音增强(REQ-174),和设置里是同一对开关。视频播客、走系统播放器的条目
-/// 用不上这两项,那时不列。
-struct SpokenWordListeningAidMenuToggles: View {
-    @Environment(AudioPlayerService.self) private var player
-
-    var body: some View {
-        @Bindable var settings = player.playbackSettings
-        if !player.isSystemMediaPlaybackActive {
-            Divider()
-            Toggle(isOn: $settings.spokenWordSmartSpeedEnabled) {
-                Label("spoken_word_smart_speed", systemImage: "hare")
-            }
-            Toggle(isOn: $settings.spokenWordVoiceBoostEnabled) {
-                Label("spoken_word_voice_boost", systemImage: "waveform")
-            }
-        }
     }
 }
 
@@ -2219,8 +2203,8 @@ struct SpokenWordTranscriptReader: View {
     /// 不再从菜单卡上再弹一层下拉菜单(弹出、收回时这一行整个放大缩回,卡片跟着闪)。
     private var playbackRateRow: some View {
         let rate = player.currentSpokenWordRate
-        let slower = SpokenWordPlaybackRatePolicy.adjacentPreset(to: rate, faster: false)
-        let faster = SpokenWordPlaybackRatePolicy.adjacentPreset(to: rate, faster: true)
+        let slower = SpokenWordPlaybackRatePolicy.adjacentSliderStop(to: rate, faster: false)
+        let faster = SpokenWordPlaybackRatePolicy.adjacentSliderStop(to: rate, faster: true)
         return HStack(spacing: 2) {
             Text("spoken_word_speed_short")
             Spacer(minLength: 8)

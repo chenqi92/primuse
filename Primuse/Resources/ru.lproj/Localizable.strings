@@ -8358,3 +8358,15 @@
 "custom_header_error_invalid_value" = "Значение не может содержать переводы строки и нулевые символы.";
 "custom_header_error_value_too_long" = "Значение слишком длинное (не более 4096 байт).";
 "custom_header_error_too_many" = "Можно добавить не более 16 заголовков.";
+"smart_speed_level_title" = "Уровень умной скорости";
+"smart_speed_level_off" = "Выкл.";
+"smart_speed_level_mild" = "Мягко";
+"smart_speed_level_standard" = "Стандарт";
+"smart_speed_level_strong" = "Сильно";
+"audio_effects_scope_all" = "Все";
+"audio_effects_scope_this_show" = "Этот подкаст";
+"audio_effects_scope_this_book" = "Эта книга";
+"audio_effects_reset_custom" = "Сбросить";
+"audio_effects_effective_rate_format" = "≈ %@ факт.";
+"radio_voice_boost" = "Усиление голоса для радио";
+"radio_voice_boost_desc" = "Применяет усиление голоса к локально декодируемым радиопотокам — удобно для новостей и разговорных станций.";
