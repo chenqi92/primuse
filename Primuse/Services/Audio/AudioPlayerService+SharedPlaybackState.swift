@@ -186,6 +186,7 @@ extension AudioPlayerService {
         let appleMusicCatalogSongs = AppleMusicCatalogPlaybackMemory.shared.songs()
         let store = playbackSessionStore
         let continuationStore = QueueContinuationStore(sessionStore: store)
+        let unattempted = InteractionFlag()
         let preparationTask = Task<PreparedPlaybackSessionRestore?, Never>.detached(priority: .userInitiated) {
             var snapshot: PlaybackSessionSnapshot
             do {
@@ -238,24 +239,9 @@ extension AudioPlayerService {
             }
             let missingIDs = queuedIDs.subtracting(playableSongsByID.keys)
             if let library, !missingIDs.isEmpty {
-                let matches: [Song]
-                if let startupSourceIDs, let savedSongs = await library.prepareStartupSongs(
-                    ids: Array(missingIDs), sourceIDs: startupSourceIDs
-                ) {
-                    matches = savedSongs.filter(\.isPlayable)
-                } else {
-                    await library.whenUsable()
-                    if let catalogRows = await Self.catalogPlayableSongs(
-                        ids: missingIDs, library: library, visibility: .visible
-                    ) {
-                        matches = Array(catalogRows.values)
-                    } else {
-                        matches = await MainActor.run {
-                            missingIDs.compactMap { library.unobservedVisibleSong(id: $0) }.filter(\.isPlayable)
-                        }
-                    }
-                }
-                for song in matches { playableSongsByID[song.id] = song }
+                let lookup = await Self.restoreLookupSongs(ids: missingIDs, library: library, startupSourceIDs: startupSourceIDs)
+                if lookup.catalogCouldNotAnswer { unattempted.set() }
+                for song in lookup.songs { playableSongsByID[song.id] = song }
             }
             // 后来收进了曲库的,上面已经用曲库那一行。
             for song in appleMusicCatalogSongs
@@ -292,7 +278,14 @@ extension AudioPlayerService {
             )
         }
         let prepared = await preparationTask.value
-        guard let prepared else { return }
+        guard let prepared else {
+            // 曲库答不上来(目录读不了)而没能试:库里的会话原样留着,稍后再试;不是「歌都没了」。
+            if unattempted.isSet {
+                playbackSessionRestoreLifecycle.completeWithoutAttempt(token: restoreToken)
+                scheduleUnattemptedSessionRestoreRetry(startupSourceIDs: startupSourceIDs, radioStations: radioStations)
+            }
+            return
+        }
 
         // The user may have started a new queue while the old session was being
         // decoded off-main. Never let delayed restoration replace live intent.

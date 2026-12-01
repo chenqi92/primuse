@@ -2,6 +2,25 @@ import Foundation
 import PrimuseKit
 
 extension SmartPlaylistEngine {
+    /// 详情页读失败后自动重读的间隔,用完了才给「重试」。
+    static let retryDelays: [Duration] = [.seconds(2), .seconds(5), .seconds(10)]
+
+    /// `matchedSongsReportingFailure`,失败后按 `delays` 再读几次;全失败(或被取消)时给 nil。
+    static func matchedSongsRetrying(
+        _ smart: SmartPlaylist,
+        in library: MusicLibrary,
+        history: PlayHistoryStore,
+        delays: [Duration] = retryDelays
+    ) async -> [Song]? {
+        var remaining = delays[...]
+        while true {
+            if let songs = await matchedSongsReportingFailure(smart, in: library, history: history) { return songs }
+            guard let delay = remaining.popFirst() else { return nil }
+            try? await Task.sleep(for: delay)
+            if Task.isCancelled { return nil }
+        }
+    }
+
     nonisolated static func catalogMatch(
         plan: EvaluationPlan,
         excludedSourceID: String?,

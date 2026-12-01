@@ -245,4 +245,116 @@ final class FailedReadsAreNotEmptyTests: XCTestCase {
         XCTAssertEqual(store.override(albumID: album.id, songIDs: songs.map(\.id)), [.album, .live], "the automatic category plus the added one")
         XCTAssertNotNil(store.override(albumID: "x", songIDs: [songs[0].id]), "the choice is also kept per song")
     }
+
+    // MARK: F2-1: artist list
+
+    func testArtistListRetriesAfterAFailedReadAndRecovers() async throws {
+        let box = CatalogBox()
+        let reader = LibraryCatalogReader(catalog: { box.get() })
+        let list = ArtistCatalogList(retryDelays: [.milliseconds(100), .milliseconds(100)])
+        let key = ArtistCatalogKey(search: "")
+        list.update(key, reader: reader, revisions: nil, query: key.query(readingOrder: true))
+        await waitUntil { list.failedKey == key }
+        XCTAssertEqual(list.failedKey, key)
+        XCTAssertNil(list.model, "a failed read has no artists to show")
+        XCTAssertFalse(list.hasGivenUp)
+
+        box.set(try makeCatalog())
+        await waitUntil { list.model != nil }
+        XCTAssertNotNil(list.model, "the automatic retry reads the catalog once it can answer")
+        XCTAssertNil(list.failedKey)
+    }
+
+    func testArtistListGivesUpOnlyAfterTheRetriesAndTheTaskKeyIsNotFilteredByTheFailure() async throws {
+        let reader = LibraryCatalogReader(catalog: { nil })
+        let list = ArtistCatalogList(retryDelays: [.milliseconds(50)])
+        let key = ArtistCatalogKey(search: "")
+        list.update(key, reader: reader, revisions: nil, query: key.query(readingOrder: true))
+        await waitUntil { list.hasGivenUp }
+        XCTAssertTrue(list.hasGivenUp, "after the automatic retries the page shows the retry view")
+        XCTAssertNil(ArtistCatalogKey.unfailed(key, failed: list.failedKey), "the failed key is not used as the page key")
+        XCTAssertEqual(ArtistCatalogKey.unfailed(key, failed: nil), key)
+        XCTAssertNil(ArtistCatalogKey.unfailed(nil, failed: key))
+        XCTAssertEqual(ArtistCatalogKey.unfailed(ArtistCatalogKey(search: "a"), failed: key), ArtistCatalogKey(search: "a"))
+    }
+
+    // MARK: F2-2: smart playlist "could not evaluate"
+
+    private func makeSmartLibrary() async throws -> (MusicLibrary, SmartPlaylist) {
+        let library = MusicLibrary(storageDirectory: directory)
+        await library.whenReady()
+        library.addSongs(LibraryCatalogMirrorTests.makeSongs(3, prefix: "sp"))
+        let smart = SmartPlaylist(name: "All", sortField: .title, sortDirection: .ascending)
+        for _ in 0..<200 where SmartPlaylistEngine.match(smart, in: library, history: .shared).count != 3 {
+            library.smartPlaylistMatchCache.removeAll()
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        library.smartPlaylistMatchCache.removeAll()
+        library.smartPlaylistCatalogMatchCache.removeAll()
+        return (library, smart)
+    }
+
+    func testSmartPlaylistReportsAnEvaluationFailureInsteadOfAnEmptyList() async throws {
+        let (library, smart) = try await makeSmartLibrary()
+        let history = PlayHistoryStore.shared
+        SmartPlaylistEngine.catalogEvaluationFailsForTesting = true
+        defer { SmartPlaylistEngine.catalogEvaluationFailsForTesting = false }
+
+        XCTAssertNil(SmartPlaylistEngine.matchReportingFailure(smart, in: library, history: history))
+        let ids = await SmartPlaylistEngine.matchedSongIDsReportingFailure(smart, in: library, history: history)
+        XCTAssertNil(ids, "could not evaluate is nil, not an empty list")
+        let songs = await SmartPlaylistEngine.matchedSongsReportingFailure(smart, in: library, history: history)
+        XCTAssertNil(songs)
+        let pageIDs = await PlaylistListCatalog.matchedSongIDs(smart, library: library)
+        XCTAssertNil(pageIDs, "the playlists page gets nil and tells the user, it does not play nothing")
+        let besteffort = await SmartPlaylistEngine.matchedSongIDs(smart, in: library, history: history)
+        XCTAssertTrue(besteffort.isEmpty, "the best-effort entry keeps answering with a list")
+
+        SmartPlaylistEngine.catalogEvaluationFailsForTesting = false
+        let recovered = await SmartPlaylistEngine.matchedSongIDsReportingFailure(smart, in: library, history: history)
+        XCTAssertEqual(recovered?.count, 3, "the next read evaluates again")
+    }
+
+    func testSmartPlaylistRetryingReadsAgainAndGivesNilOnlyWhenEveryTryFailed() async throws {
+        let (library, smart) = try await makeSmartLibrary()
+        let history = PlayHistoryStore.shared
+        SmartPlaylistEngine.catalogEvaluationFailsForTesting = true
+        defer { SmartPlaylistEngine.catalogEvaluationFailsForTesting = false }
+
+        let none = await SmartPlaylistEngine.matchedSongsRetrying(smart, in: library, history: history, delays: [.milliseconds(10)])
+        XCTAssertNil(none)
+
+        let recovery = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(150))
+            SmartPlaylistEngine.catalogEvaluationFailsForTesting = false
+        }
+        let songs = await SmartPlaylistEngine.matchedSongsRetrying(
+            smart, in: library, history: history, delays: Array(repeating: .milliseconds(100), count: 20)
+        )
+        await recovery.value
+        XCTAssertEqual(songs?.count, 3, "a retry that can answer replaces the failure")
+    }
+
+    func testSmartPlaylistDetailKeepsTheLastGoodResultAndExposesTheFailure() async throws {
+        let (library, smart) = try await makeSmartLibrary()
+        let token = try XCTUnwrap(SmartPlaylistEngine.matchToken(for: smart, in: library, history: .shared))
+        let cache = SmartPlaylistMatchedCache()
+
+        cache.storeFailure()
+        XCTAssertTrue(cache.showsFailure, "no good result yet: the page shows the retry view, not 'no songs'")
+        XCTAssertFalse(cache.hasLoaded)
+        cache.clearFailure()
+        XCTAssertFalse(cache.showsFailure)
+
+        let good = LibraryCatalogMirrorTests.makeSongs(3, prefix: "keep")
+        cache.store(good, for: token)
+        cache.storeFailure()
+        XCTAssertEqual(cache.songs.map(\.id), good.map(\.id), "the last good result stays")
+        XCTAssertTrue(cache.failed)
+        XCTAssertFalse(cache.showsFailure, "with a good result the page keeps showing it")
+        XCTAssertTrue(cache.holds(token))
+
+        cache.store(good, for: token)
+        XCTAssertFalse(cache.failed, "a later success clears the failure")
+    }
 }

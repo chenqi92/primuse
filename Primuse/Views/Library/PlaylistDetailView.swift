@@ -204,9 +204,9 @@ struct PlaylistDetailView: View {
         if sourceManager.activeOfflineBatchOwnerIDs.contains(offlineBatchOwnerID) {
             sourceManager.cancelOfflineBatch(ownerID: offlineBatchOwnerID)
         } else {
-            sourceManager.downloadForOffline(
-                songs: sourcesStore.downloadableSongs(in: songs),
-                ownerID: offlineBatchOwnerID
+            sourceManager.downloadPlaylistForOffline(
+                playlistID: playlist.id, displayedSongs: songs, library: library,
+                sourcesStore: sourcesStore, ownerID: offlineBatchOwnerID
             )
         }
     }
@@ -2385,9 +2385,9 @@ struct PlaylistDetailView: View {
 
     private func startPlaylistScrape() {
         switch scraperService.scrapeMissingMetadata(
-            songs: songs,
+            playlistID: playlist.id,
             in: library,
-            originPlaylistID: playlist.id
+            originPlaylistID: playlist.id, displayedSongs: songs
         ) {
         case let .started(runID, songCount):
             trackedScrapeRunID = runID
@@ -2399,7 +2399,7 @@ struct PlaylistDetailView: View {
                 systemImage: "checkmark.circle.fill",
                 color: .green
             )
-        case .busy, .deferred, .empty:
+        case .busy, .deferred, .empty, .readFailed:
             showScrapeFeedback(
                 String(localized: "batch_scrape_start_failed"),
                 systemImage: "exclamationmark.circle.fill",

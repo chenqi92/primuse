@@ -161,7 +161,22 @@ extension SourceManager {
         onPage: (@MainActor ([Song]) -> Void)? = nil,
         onSongFinished: (@MainActor (Song, Bool) -> Void)? = nil
     ) async -> OfflineDownloadBatchResult {
-        let plannedCount = pages.rowids.count
+        await downloadForOfflineBatch(
+            feed: OfflineSourceCachePageFeed(pages: pages), plannedCount: pages.rowids.count, pageCount: pages.pageCount,
+            compactsAfterPin: compactsAfterPin, onPage: onPage, onSongFinished: onSongFinished
+        )
+    }
+
+    /// `downloadForOfflineBatch(pages:)` 的本体,按页给歌的那一边(整源的行号页、歌单的 id 页)由 `feed` 决定:
+    /// 并发、熔断、断网等网、计数都在这里,两种页面走同一份。
+    func downloadForOfflineBatch(
+        feed: some OfflineBatchPageFeed,
+        plannedCount: Int,
+        pageCount: Int,
+        compactsAfterPin: Bool = true,
+        onPage: (@MainActor ([Song]) -> Void)? = nil,
+        onSongFinished: (@MainActor (Song, Bool) -> Void)? = nil
+    ) async -> OfflineDownloadBatchResult {
         var completedCount = 0
         var failedCount = 0
         var inProgressCount = 0
@@ -170,9 +185,8 @@ extension SourceManager {
         var failureCounts: [OfflineBatchFailureCategory: Int] = [:]
         var breaker = OfflineBatchFailureBreaker()
         let maxConcurrent = min(Self.offlineBatchConcurrency, max(plannedCount, 1))
-        let feed = OfflineSourceCachePageFeed(pages: pages)
 
-        plog("⬇️ Offline batch start songs=\(plannedCount) concurrency=\(maxConcurrent) pages=\(pages.pageCount)")
+        plog("⬇️ Offline batch start songs=\(plannedCount) concurrency=\(maxConcurrent) pages=\(pageCount)")
 
         await withTaskGroup(of: OfflineDownloadSongResult.self) { group in
             // 同原来的 `nextAdmittedSong` / `enqueueNext`,写在这里而不是局部函数里:局部函数不跟着主线程,
@@ -235,7 +249,7 @@ extension SourceManager {
         }
         let requestedCount = plannedCount - feed.vanished
         let stopReason = Task.isCancelled ? nil : breaker.primaryStopReason
-        plog("⬇️ Offline batch done requested=\(requestedCount) completed=\(completedCount) failed=\(failedCount) inProgress=\(inProgressCount) skipped=\(skippedCount) stop=\(stopReason?.rawValue ?? "none") bytes=\(byteCount / 1024 / 1024)MB pages=\(pages.pageCount)")
+        plog("⬇️ Offline batch done requested=\(requestedCount) completed=\(completedCount) failed=\(failedCount) inProgress=\(inProgressCount) skipped=\(skippedCount) stop=\(stopReason?.rawValue ?? "none") bytes=\(byteCount / 1024 / 1024)MB pages=\(pageCount)")
 
         var result = OfflineDownloadBatchResult(
             requestedCount: requestedCount,
@@ -251,9 +265,21 @@ extension SourceManager {
     }
 }
 
+/// 按页给歌的那一边:`downloadForOfflineBatch(feed:)` 只通过它取歌(手里至多一页),不关心页是行号页还是 id 页。
+@MainActor
+protocol OfflineBatchPageFeed: AnyObject {
+    /// 读过的页里计划了、却没取到的行。
+    var vanished: Int { get }
+    /// 手里这一页给完了就读下一页(读到有歌的一页为止);没有了、读不了、取消了就不读。
+    func fill(onPage: (@MainActor ([Song]) -> Void)?) async
+    /// 停在下一首能开始的歌上(不越过它);没有了或这一轮停了返回 nil。
+    func nextAdmitted(_ breaker: OfflineBatchFailureBreaker, skipped: inout Int) -> Song?
+    func advance()
+}
+
 /// `downloadForOfflineBatch(pages:)` 一首一首往外给歌:手里至多一页;这一页给完了才读下一页(`fill`)。
 @MainActor
-final class OfflineSourceCachePageFeed {
+final class OfflineSourceCachePageFeed: OfflineBatchPageFeed {
     let pages: OfflineSourceCachePages
     // crash-pattern: allow library-array-property 至多一页(`OfflineSourceCachePages.pageSize`,物化上限 5,000 首)
     private var buffer: [Song] = []
