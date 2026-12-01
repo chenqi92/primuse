@@ -11,10 +11,11 @@ struct HomeListeningRankingSection: View {
     @Environment(\.playerCoversContent) private var playerCoversContent
     @Environment(\.pmHeightClass) private var heightClass
     @AppStorage(LibraryReviewPreferences.enabledKey) private var reviewsEnabled = false
-    @AppStorage(HomeListeningRankingSourceStorage.sourceIDKey) private var selectedSourceID = ""
+    @AppStorage(HomeListeningRankingSourceStorage.sourceIDKey) var selectedSourceID = ""
     @State private var period: HomeListeningPeriod = .week
     @State private var category: HomeListeningCategory = .songs
     @State private var ranks: [HomeListeningRank] = []
+    @State private var mergedNotes = MergedListeningNotes()
     /// `ranks` 算的是哪一张榜。切换分类后新榜要等后台算完才到，这段时间屏幕上
     /// 还是旧榜 —— 封面形状、点了播什么都得跟着旧榜走，不能跟着刚选中的分类走。
     @State private var rankedCategory: HomeListeningCategory = .songs
@@ -89,6 +90,7 @@ struct HomeListeningRankingSection: View {
             category: HomeListeningCategory,
             calendar: Calendar = ListeningCalendar.current,
             serverSource: MusicSource? = nil,
+            mergedSources: [MusicSource] = [],
             serverSnapshotRevision: Int = 0
         ) {
             history = serverSource == nil ? model.historyRevision : 0
@@ -102,15 +104,16 @@ struct HomeListeningRankingSection: View {
             artistNameConfiguration = library.artistNameConfiguration
             serverSourceID = serverSource?.id
             serverConfigurationFingerprint = serverSource.map(ServerListeningStatsFingerprint.configuration(for:))
-            self.serverSnapshotRevision = serverSource == nil ? 0 : serverSnapshotRevision
+                ?? (mergedSources.isEmpty ? nil : mergedSources.map { $0.id + ":" + ServerListeningStatsFingerprint.configuration(for: $0) }.joined(separator: ","))
+            self.serverSnapshotRevision = serverSource == nil && mergedSources.isEmpty ? 0 : serverSnapshotRevision
         }
     }
 
-    private var eligibleServerSources: [MusicSource] {
+    var eligibleServerSources: [MusicSource] {
         HomeListeningRankingSourceStorage.eligibleServerSources(in: sourcesStore?.sources ?? [])
     }
 
-    private var selectedServerSource: MusicSource? {
+    var selectedServerSource: MusicSource? {
         HomeListeningRankingSourceStorage.resolvedSource(
             storedID: selectedSourceID,
             sources: sourcesStore?.sources ?? []
@@ -275,7 +278,9 @@ struct HomeListeningRankingSection: View {
 
     private var scopeDescription: String {
         guard let source = selectedServerSource else {
-            return HomeDiscoveryText.string(category == .folders ? "folder_ranking_scope" : "ranking_scope")
+            let base = HomeDiscoveryText.string(category == .folders ? "folder_ranking_scope" : "ranking_scope")
+            let suffix = sourceChoice.isMerged ? mergedNotes.scopeSuffix() : ""
+            return suffix.isEmpty ? base : base + " · " + suffix
         }
         let isFolder = category == .folders
         let usesCumulative = !supportsTimeRanges || effectivePeriod == .all && (
@@ -323,20 +328,19 @@ struct HomeListeningRankingSection: View {
             .accessibilityIdentifier("home.listeningRanking")
     }
 
-    private var currentSourceLabel: String {
-        selectedServerSource?.name ?? HomeDiscoveryText.string("ranking_source_primuse")
-    }
+    private var currentSourceLabel: String { sourceLabel }
 
     private var sourceMenu: some View {
         Menu {
             Picker(
                 String(localized: "stats_data_source"),
                 selection: Binding(
-                    get: { selectedServerSource?.id ?? "" },
+                    get: { sourceChoice.storageValue },
                     set: { selectedSourceID = $0 }
                 )
             ) {
-                Text(HomeDiscoveryText.string("ranking_source_primuse")).tag("")
+                Text("stats_source_all").tag("")
+                Text(HomeDiscoveryText.string("ranking_source_primuse")).tag(ListeningStatsSourceChoice.deviceStorageValue)
                 ForEach(eligibleServerSources) { source in
                     Text(source.name).tag(source.id)
                 }
@@ -356,7 +360,7 @@ struct HomeListeningRankingSection: View {
                 if activeServerState?.isRefreshing == true, activeServerState?.snapshot != nil {
                     ProgressView().controlSize(.mini)
                 } else {
-                    Image(systemName: selectedServerSource == nil ? "iphone" : "server.rack")
+                    Image(systemName: sourceIcon)
                         .font(.caption2.weight(.semibold))
                 }
                 Text(currentSourceLabel)
@@ -727,6 +731,7 @@ struct HomeListeningRankingSection: View {
             period: effectivePeriod,
             category: category,
             serverSource: selectedServerSource,
+            mergedSources: sourceChoice.isMerged ? eligibleServerSources : [],
             serverSnapshotRevision: serverStats?.snapshotsRevision ?? 0
         )
     }
@@ -741,6 +746,20 @@ struct HomeListeningRankingSection: View {
         let folders = category == .folders ? model.index : nil
         let period = effectivePeriod
         let category = category
+
+        if sourceChoice.isMerged {
+            isLoading = ranks.isEmpty || rankedSourceID != selectedSourceID
+            guard let merged = await HomeListeningMergedRanking.compute(
+                sources: eligibleServerSources, stats: serverStats, reader: reader,
+                membership: MergedListeningServers.membershipRevision(of: library), folders: folders,
+                period: period, category: category, calendar: request.calendar,
+                artistNameConfiguration: request.artistNameConfiguration
+            ), currentRequest == request else { return }
+            if merged.ranks != ranks { ranks = merged.ranks }
+            if merged.notes != mergedNotes { mergedNotes = merged.notes }
+            finishLocalLikeBoard(merged.ranks, request: request)
+            return
+        }
 
         if let source = selectedServerSource {
             if let serverStats, serverStats.musicPayload(for: source) == nil {
@@ -773,29 +792,9 @@ struct HomeListeningRankingSection: View {
             isLoading = ranks.isEmpty || rankedSourceID != source.id
             let sourceID = source.id
             let settledRequest = currentRequest
-            var wantedIDs = Set<String>()
-            var wantedRemoteIDs = Set<String>()
-            for item in payload.tracks + (payload.cumulativeTracks ?? []) {
-                if let id = item.content?.songID, !id.isEmpty { wantedIDs.insert(id) }
-                if !item.remoteTrackID.isEmpty { wantedRemoteIDs.insert(item.remoteTrackID) }
-            }
-            for event in payload.events {
-                if let id = event.content?.songID, !id.isEmpty { wantedIDs.insert(id) }
-                if !event.remoteTrackID.isEmpty { wantedRemoteIDs.insert(event.remoteTrackID) }
-            }
-            guard let matchedSongs = try? await reader.read({ [wantedIDs, wantedRemoteIDs] catalog -> [Song] in
-                var found: [Song] = []
-                try catalog.forEachSong(.visible) { _, song in
-                    if wantedIDs.contains(song.id) {
-                        found.append(song)
-                    } else if song.sourceID == sourceID {
-                        let remoteID = ((song.filePath as NSString).lastPathComponent as NSString).deletingPathExtension
-                        if wantedRemoteIDs.contains(remoteID) { found.append(song) }
-                    }
-                    return true
-                }
-                return found
-            }) else { return }
+            guard let matchedSongs = await ServerListeningSongLookup.matchedSongs(
+                reader: reader, payload: payload, sourceID: sourceID
+            ) else { return }
             let task = Task.detached(priority: .utility) {
                 HomeListeningRanking.serverRanks(
                     payload: payload,
@@ -831,7 +830,7 @@ struct HomeListeningRankingSection: View {
             return
         }
 
-        isLoading = ranks.isEmpty || !rankedSourceID.isEmpty
+        isLoading = ranks.isEmpty || rankedSourceID != selectedSourceID
         // Music only: audiobook chapters are not songs to rank.
         let events = PlayHistoryStore.shared.musicEntries.map(\.listeningEvent)
         let referencedIDs = Array(Set(events.map(\.songID)))
@@ -846,11 +845,16 @@ struct HomeListeningRankingSection: View {
         guard !Task.isCancelled, currentRequest == request else { return }
         // 结果没变就不写：写一次整张榜连同领奖台都要重新描述。
         if result != ranks { ranks = result }
+        finishLocalLikeBoard(result, request: request)
+    }
+
+    /// 本机和「全部」的榜：都按播放记录的时间算，时长可以显示。
+    private func finishLocalLikeBoard(_ result: [HomeListeningRank], request: Request) {
         rankedCategory = category
-        rankedPeriod = period
+        rankedPeriod = effectivePeriod
         rankedShowsDuration = true
         rankedBasis = .events
-        rankedSourceID = ""
+        rankedSourceID = selectedSourceID
         isLoading = false
         preparedRequest = request
         Self.lastBoard = Board(
@@ -858,7 +862,7 @@ struct HomeListeningRankingSection: View {
             ranks: result,
             showsDuration: true,
             basis: .events,
-            sourceID: ""
+            sourceID: selectedSourceID
         )
     }
 }

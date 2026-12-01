@@ -1076,3 +1076,4 @@
 "listeningShare.error.invalidSettings" = "शामिल सेटिंग्स अमान्य हैं या उन्हें साझा नहीं किया जा सकता।";
 "listeningShare.error.tooLarge" = "साझा सामग्री का आकार सीमा से अधिक है या उसमें ऐसा ऑडियो है जिसे निर्यात नहीं किया जा सकता।";
 "listeningShare.error.incompleteFile" = "फ़ाइल अधूरी है। कृपया इसे फिर से साझा करें।";
+"send_to_tv_credential_custom_headers" = "कस्टम HTTP हेडर";

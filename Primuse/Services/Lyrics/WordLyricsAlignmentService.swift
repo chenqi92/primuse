@@ -350,7 +350,7 @@ private actor WordLyricsAlignmentPredictor {
 
 // MARK: - 16 kHz Vocal Audio Loader
 
-private enum WordLyricsAudioLoader {
+enum WordLyricsAudioLoader {
     static let targetSampleRate: Double = 16_000
     static let maximumDuration: TimeInterval = 15 * 60 // 15 min safety cap
 

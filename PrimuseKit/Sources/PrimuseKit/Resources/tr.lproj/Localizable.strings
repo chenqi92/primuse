@@ -1076,3 +1076,4 @@
 "listeningShare.error.invalidSettings" = "Eklenen ayarlar geçersiz veya paylaşılamıyor.";
 "listeningShare.error.tooLarge" = "Paylaşılan içerik boyut sınırını aşıyor veya dışa aktarılamayan ses içeriyor.";
 "listeningShare.error.incompleteFile" = "Dosya eksik. Lütfen yeniden paylaşın.";
+"send_to_tv_credential_custom_headers" = "özel HTTP üstbilgileri";

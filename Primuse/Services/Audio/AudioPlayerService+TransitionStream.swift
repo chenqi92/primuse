@@ -74,10 +74,19 @@ extension AudioPlayerService {
         let smartCrossfade = effectsEnabled
             && settings.crossfadeEnabled
             && settings.crossfadeMode == .smart
+        // A boundary that plays as mastered keeps the silence an album left
+        // there: Smart mode's own trimming is off for it on both sides, while
+        // what the user switched on explicitly stays. The successor of this
+        // song may not be known yet; then its ending is trimmed as before.
+        let opensAsMastered = smartCrossfade
+            && pendingManualSkipCrossfade == nil
+            && nextPlaysAsMastered(song, settings: settings)
+        let closesAsMastered = smartCrossfade && songPlaysIntoMasteredSuccessor(song, settings: settings)
         let trimLeading = effectsEnabled
-            && (settings.skipLeadingSilenceEnabled || smartCrossfade)
+            && (settings.skipLeadingSilenceEnabled || (smartCrossfade && !opensAsMastered))
         let trimTrailing = effectsEnabled
-            && (settings.skipTrailingSilenceEnabled || smartCrossfade)
+            && (settings.skipTrailingSilenceEnabled || (smartCrossfade && !closesAsMastered))
+        if trimTrailing { transitionBoundary.noteClosingSilenceTrimmed(song.id) }
 
         silenceProfiles[song.id] = nil
         let leadingTrimToken = transitionLeadingTrims.begin(songID: song.id)

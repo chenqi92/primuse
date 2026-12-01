@@ -104,7 +104,8 @@ public enum HTTPRedirectRequestPolicy {
             redirected.setValue(nil, forHTTPHeaderField: "Content-Type")
             redirected.setValue(nil, forHTTPHeaderField: "Transfer-Encoding")
         }
-        return redirected
+        // 自定义请求头跟着源站走:同源跳转保留,换了源站的这一跳摘掉。
+        return SourceCustomHeaderStore.shared.normalizing(redirected, redirectedFrom: sourceURL)
     }
 }
 
@@ -153,7 +154,8 @@ public enum HTTPMediaRedirectRequestPolicy {
             original.timeoutInterval,
             HTTPMediaRedirectRetryPolicy.requestTimeout
         )
-        return redirected
+        // 跨主机的这一跳只摘掉上面那几个凭据头,用户自定义的头要另外按源站摘。
+        return SourceCustomHeaderStore.shared.normalizing(redirected, redirectedFrom: sourceURL)
     }
 
     private static func upgradedPublicMediaURL(_ url: URL) -> URL {

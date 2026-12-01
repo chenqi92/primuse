@@ -1090,7 +1090,7 @@ final class SmartSSLDelegate: NSObject, URLSessionTaskDelegate, Sendable {
     ) {
         guard fnMusicRedirects else {
             guard redirectPolicy != .system else {
-                completionHandler(request)
+                completionHandler(SourceCustomHeaderStore.shared.normalizing(request, redirectedFrom: response.url))
                 return
             }
             if redirectPolicy == .media {
@@ -1113,7 +1113,7 @@ final class SmartSSLDelegate: NSObject, URLSessionTaskDelegate, Sendable {
                 completionHandler(nil)
                 return
             }
-            completionHandler(request)
+            completionHandler(SourceCustomHeaderStore.shared.normalizing(request, redirectedFrom: response.url))
             return
         }
         let redirectCount = Int(task.taskDescription ?? "0") ?? 0

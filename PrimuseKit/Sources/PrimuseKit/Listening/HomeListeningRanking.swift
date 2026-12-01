@@ -139,13 +139,16 @@ public struct HomeListeningEvent: Sendable {
     public let sourceID: String?
     /// 播放时记录的源内文件路径，用于同源不同歌曲 ID 的精确回查。
     public let filePath: String?
+    /// 这一条代表几次播放。只有累计次数的服务端来源把一首歌的几十次合成一条，不必逐次展开成几十条记录。
+    public let weight: Int
 
     public init(
         songID: String, playedAt: Date, listenedSeconds: TimeInterval,
         songTitle: String? = nil, artistName: String? = nil, albumTitle: String? = nil,
         songDuration: TimeInterval? = nil,
-        sourceID: String? = nil, filePath: String? = nil
+        sourceID: String? = nil, filePath: String? = nil, weight: Int = 1
     ) {
+        self.weight = max(1, weight)
         self.songID = songID
         self.playedAt = playedAt
         self.listenedSeconds = listenedSeconds
@@ -155,6 +158,15 @@ public struct HomeListeningEvent: Sendable {
         self.songDuration = songDuration
         self.sourceID = sourceID
         self.filePath = filePath
+    }
+
+    /// 同一条记录，代表 `count` 次播放。
+    public func weighted(_ count: Int) -> HomeListeningEvent {
+        HomeListeningEvent(
+            songID: songID, playedAt: playedAt, listenedSeconds: listenedSeconds, songTitle: songTitle,
+            artistName: artistName, albumTitle: albumTitle, songDuration: songDuration,
+            sourceID: sourceID, filePath: filePath, weight: count
+        )
     }
 }
 
@@ -292,8 +304,8 @@ public enum HomeListeningRanking {
                 self.subtitle = subtitle
                 latestDate = event.playedAt
             }
-            songPlays[event.songID, default: SongPlays()].include(event.playedAt)
-            count += 1
+            songPlays[event.songID, default: SongPlays()].include(count: event.weight, date: event.playedAt)
+            count += event.weight
             if event.listenedSeconds.isFinite { seconds += max(0, event.listenedSeconds) }
         }
 
@@ -637,39 +649,17 @@ public enum HomeListeningRanking {
         calendar: Calendar = ListeningCalendar.current,
         artistNameConfiguration: ArtistNameConfiguration = .defaultValue
     ) -> HomeServerRankingResult {
-        var songsByID: [String: Song] = [:]
-        var songsByRemoteID: [String: Song] = [:]
-        for (position, song) in librarySongs.enumerated() {
-            if position.isMultiple(of: 256), withUnsafeCurrentTask(body: { $0?.isCancelled == true }) {
-                return HomeServerRankingResult(
-                    appliedPeriod: period,
-                    basis: .cumulative,
-                    supportsTimeRanges: payload.temporalDetail == .events,
-                    showsDuration: false,
-                    ranks: []
-                )
-            }
-            songsByID[song.id] = song
-            if song.sourceID == sourceID {
-                let remoteID = ((song.filePath as NSString).lastPathComponent as NSString).deletingPathExtension
-                if !remoteID.isEmpty, songsByRemoteID[remoteID] == nil {
-                    songsByRemoteID[remoteID] = song
-                }
-            }
+        guard let resolver = ServerListeningSongResolver(sourceID: sourceID, librarySongs: librarySongs) else {
+            return HomeServerRankingResult(
+                appliedPeriod: period,
+                basis: .cumulative,
+                supportsTimeRanges: payload.temporalDetail == .events,
+                showsDuration: false,
+                ranks: []
+            )
         }
-
-        func resolveSong(_ remoteTrackID: String, _ content: ServerListeningContent?) -> (id: String, song: Song?) {
-            if let contentID = content?.songID, let matched = songsByID[contentID] {
-                return (matched.id, matched)
-            }
-            if let matched = songsByRemoteID[remoteTrackID] {
-                return (matched.id, matched)
-            }
-            if let contentID = content?.songID, !contentID.isEmpty {
-                return (contentID, nil)
-            }
-            return ("\(sourceID):\(remoteTrackID)", nil)
-        }
+        let songsByID = resolver.songsByID
+        let resolveSong = resolver.resolve
 
         func mapTrackCounts(_ items: [ServerListeningTrackAggregate]) -> [HomeListeningTrackCount] {
             items.compactMap { item in

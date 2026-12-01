@@ -182,7 +182,7 @@ public actor StreamResolverRegistry {
                     credential: credential
                 )
             }
-            return try await Self.attachingFnConnectGatewayHeaders(to: stream, source: source)
+            return Self.attachingCustomHeaders(to: try await Self.attachingFnConnectGatewayHeaders(to: stream, source: source))
         }
     }
 
@@ -201,7 +201,7 @@ public actor StreamResolverRegistry {
                     credential: credential
                 )
             }
-            let stream = try await Self.attachingFnConnectGatewayHeaders(to: result.value, source: source)
+            let stream = Self.attachingCustomHeaders(to: try await Self.attachingFnConnectGatewayHeaders(to: result.value, source: source))
             return PreparedResolution(
                 stream: stream,
                 routeGeneration: result.routeGeneration,
@@ -271,6 +271,7 @@ public actor StreamResolverRegistry {
         credential: SourceCredential?,
         operation: () async throws -> T
     ) async throws -> T {
+        Self.registerCustomHeaders(source: source, credential: credential)
         let gatewayCredential: FnConnectGatewayCredential? = {
             guard source.type != .fnMusic,
                   let encoded = credential?.extra[FnConnectGatewayProtocol.credentialExtraKey] else {

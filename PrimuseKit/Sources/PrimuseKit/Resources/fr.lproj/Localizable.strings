@@ -1129,3 +1129,4 @@
 "listeningShare.error.invalidSettings" = "Les réglages inclus sont invalides ou ne peuvent pas être partagés.";
 "listeningShare.error.tooLarge" = "Le contenu partagé dépasse la taille autorisée ou contient de l’audio qui ne peut pas être exporté.";
 "listeningShare.error.incompleteFile" = "Le fichier est incomplet. Partagez-le à nouveau.";
+"send_to_tv_credential_custom_headers" = "en-têtes HTTP personnalisés";

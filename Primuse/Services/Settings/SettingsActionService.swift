@@ -24,7 +24,7 @@ struct SettingsActionService {
     nonisolated static let toggleIDs: Set<String> = [
         "playback.matchSampleRate", "playback.matchSampleRateWithinAlbum", "playback.exclusiveOutput",
         "playback.autoContinueSimilar", "playback.previousRestarts", "playback.gapless", "playback.crossfade",
-        "playback.skipLeadingSilence", "playback.skipTrailingSilence", "playback.replayGain",
+        "playback.skipLeadingSilence", "playback.skipTrailingSilence", "playback.keepAlbums", "playback.replayGain",
         "playback.spatialAudio", "playback.headTracking", "lyrics.lockScreen", "playback.lockScreenLike",
         "playback.mixWithOthers", "playback.appVolume", "playback.autoplayOnLaunch", "playback.rememberPositionOnLaunch",
         "playback.opensNowPlayingOnPlay", "playback.musicVideoStartsFullScreen", "playback.smartNudges",
@@ -49,7 +49,7 @@ struct SettingsActionService {
     private static let effectsOnly: Set<String> = [
         "playback.matchSampleRate", "playback.matchSampleRateWithinAlbum", "playback.crossfade",
         "playback.crossfadeMode", "playback.crossfadeDuration", "playback.skipLeadingSilence",
-        "playback.skipTrailingSilence",
+        "playback.skipTrailingSilence", "playback.keepAlbums",
         "playback.spatialAudio", "playback.headTracking", "playback.speed", "playback.resetSpeed",
         "playback.pitch", "playback.varispeedMode", "playback.musicHaptics"
     ]
@@ -114,7 +114,7 @@ struct SettingsActionService {
             return SettingsStrings.text("Enable the effects chain to adjust this setting.")
         }
         #endif
-        if ["playback.crossfadeMode", "playback.crossfadeDuration"].contains(id), !playback.crossfadeEnabled {
+        if ["playback.crossfadeMode", "playback.crossfadeDuration", "playback.keepAlbums"].contains(id), !playback.crossfadeEnabled {
             return SettingsStrings.text("Enable crossfade to adjust this setting.")
         }
         if id == "playback.replayGainMode", !playback.replayGainEnabled {
@@ -162,6 +162,7 @@ struct SettingsActionService {
         case "playback.crossfade": playback.crossfadeEnabled
         case "playback.skipLeadingSilence": playback.skipLeadingSilenceEnabled
         case "playback.skipTrailingSilence": playback.skipTrailingSilenceEnabled
+        case "playback.keepAlbums": playback.keepAlbumsAsMastered
         case "playback.replayGain": playback.replayGainEnabled
         case "playback.spatialAudio": playback.spatialAudioEnabled
         case "playback.headTracking": playback.spatialHeadTrackingEnabled
@@ -233,6 +234,7 @@ struct SettingsActionService {
         case "playback.crossfade": playback.crossfadeEnabled = enabled
         case "playback.skipLeadingSilence": playback.skipLeadingSilenceEnabled = enabled
         case "playback.skipTrailingSilence": playback.skipTrailingSilenceEnabled = enabled
+        case "playback.keepAlbums": playback.keepAlbumsAsMastered = enabled
         case "playback.replayGain": playback.replayGainEnabled = enabled
         case "playback.spatialAudio": playback.spatialAudioEnabled = enabled
         case "playback.headTracking": playback.spatialHeadTrackingEnabled = enabled

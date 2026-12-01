@@ -401,13 +401,20 @@ extension AudioPlayerService {
         let sourceTimelineOffset = smartMixAnalysis?.backend == .musicUnderstanding
             ? (currentSong?.cueStartTime ?? 0)
             : 0
+        // An adaptive plan (read from the cached decision, never measured here)
+        // counts in song time already: its trigger and endpoint are not shifted
+        // by `planOrigin`, which only converts the smart and fixed plans.
+        let adaptiveChoice = adaptiveTransitionChoice(settings: settings, isWindowed: isWindowed)
         guard let transitionPlan = SmartMixTransitionPlanner.plan(
             nominalDuration: nominalDuration,
             analyzedPlayableDuration: analyzedDuration,
             requestedOverlap: requestedOverlap,
             analysis: smartMixAnalysis,
             analysisTimelineOffset: sourceTimelineOffset + planOrigin
-        ), currentTime >= transitionPlan.triggerTime + planOrigin - preparationLead else { return }
+        ) else { return }
+        let blendStartTime: TimeInterval = adaptiveChoice?.plan.triggerTime ?? (transitionPlan.triggerTime + planOrigin)
+        let blendLead: TimeInterval = adaptiveChoice == nil ? preparationLead : TransitionBoundaryPolicy.preparationLead
+        guard currentTime >= blendStartTime - blendLead else { return }
         // "Stop after this song" owns the upcoming boundary. Let the normal
         // end callback stop playback instead of committing the next queue item.
         if let lockedID = sleepStopAfterSongID, currentSong?.id == lockedID {
@@ -425,7 +432,8 @@ extension AudioPlayerService {
               let nextEntry = nextQueueEntryInQueue() else { return }
         let nextSong = nextEntry.song
         guard nextSong.id != currentSong?.id else { return }
-        guard !nextJoinsCurrentAsShuffleLink(nextSong) else { return }
+        guard !nextJoinsCurrentAsShuffleLink(nextSong),
+              !nextPlaysAsMastered(nextSong, settings: settings) else { return }
         guard shouldBypassContinuousAudioTransition(for: nextSong) == false else { return }
         guard crossfadeSuitsSpaces(into: nextSong) else { return }
         if let failed = lastFailedAutomaticCrossfade,
@@ -436,14 +444,27 @@ extension AudioPlayerService {
 
         let attemptID = UUID()
         let sourceQueueGeneration = queueGeneration
-        let fadeStartTime = max(currentTime, transitionPlan.triggerTime + planOrigin)
-        let effectiveDuration = SmartTransitionPolicy.effectiveOverlap(
-            requestedOverlap: transitionPlan.overlapDuration,
-            currentTime: fadeStartTime - planOrigin,
-            playableEndpoint: transitionPlan.playableEndpoint
-        )
+        // A decision made for another successor than the one now next is void.
+        let adaptive = adaptiveChoice?.nextEntryID == nextEntry.id ? adaptiveChoice : nil
+        let fadeStartTime = max(currentTime, adaptive?.plan.triggerTime ?? (transitionPlan.triggerTime + planOrigin))
+        let effectiveDuration: TimeInterval
+        if let adaptive {
+            effectiveDuration = SmartTransitionPolicy.effectiveOverlap(
+                requestedOverlap: adaptive.plan.overlap,
+                currentTime: fadeStartTime,
+                playableEndpoint: adaptive.plan.playableEndpoint,
+                minimumRamp: adaptive.plan.minimumRamp
+            )
+        } else {
+            effectiveDuration = SmartTransitionPolicy.effectiveOverlap(
+                requestedOverlap: transitionPlan.overlapDuration,
+                currentTime: fadeStartTime - planOrigin,
+                playableEndpoint: transitionPlan.playableEndpoint
+            )
+        }
         guard effectiveDuration > 0 else { return }
-        if settings.crossfadeMode == .smart {
+        if !isMedleyActive { logBlendRule(adaptive: adaptive, settings: settings) }
+        if settings.crossfadeMode == .smart, adaptive == nil {
             plog(
                 String(
                     format: "Smart mix %@ via %@: %.2fs overlap",
@@ -469,7 +490,8 @@ extension AudioPlayerService {
                 preparationTimeout: isMedleySlice
                     ? max(3, fadeStartTime - currentTime + effectiveDuration / 2)
                     : TimeInterval(AudioPlayerService.firstBufferTimeoutSeconds),
-                notBefore: fadeStartTime > currentTime ? fadeStartTime : nil
+                notBefore: fadeStartTime > currentTime ? fadeStartTime : nil,
+                adaptiveCurves: adaptive?.plan.curves
             )
             if lastFailedCrossfadeAttemptID == attemptID {
                 lastFailedAutomaticCrossfade = (
@@ -496,7 +518,8 @@ extension AudioPlayerService {
         nextEntryID: UUID,
         successorRule: CrossfadeSuccessorRule = .automatic,
         preparationTimeout: TimeInterval = TimeInterval(AudioPlayerService.firstBufferTimeoutSeconds),
-        notBefore fadeStartTime: TimeInterval? = nil
+        notBefore fadeStartTime: TimeInterval? = nil,
+        adaptiveCurves: TransitionCurvePair? = nil
     ) async {
         // In a medley a next slice that fails to open (an error, not merely a
         // slow start) is dropped here while the current slice still plays, and
@@ -683,7 +706,8 @@ extension AudioPlayerService {
             // A medley slice prepared ahead waits here, decoded, for its blend.
             if let fadeStartTime {
                 while interpolatedTime() < fadeStartTime {
-                    try await Task.sleep(for: .milliseconds(50))
+                    // A short adaptive blend is placed to the tick, not to 50 ms.
+                    try await Task.sleep(for: .milliseconds(adaptiveCurves == nil ? 50 : 10))
                     guard isCurrentCrossfadeAttempt(
                         attemptID,
                         sourcePlayID: sourcePlayID,
@@ -830,7 +854,8 @@ extension AudioPlayerService {
                 nextSong: nextSong,
                 nextURL: nextURL,
                 nextDecoderKind: nextDecoderKind,
-                programVolume: incomingProgramVolume
+                programVolume: incomingProgramVolume,
+                adaptiveCurves: adaptiveCurves
             )
         } catch {
             guard crossfadeAttemptID == attemptID else { return }
@@ -844,77 +869,7 @@ extension AudioPlayerService {
         }
     }
 
-    private func startCrossfadeRamp(
-        duration: Double,
-        attemptID: UUID,
-        playID rampPlayID: UUID,
-        nextSong: Song,
-        nextURL: URL,
-        nextDecoderKind: DecoderKind,
-        programVolume incomingProgramVolume: Float
-    ) {
-        guard crossfadeAttemptID == attemptID,
-              playID == rampPlayID,
-              committedCrossfade?.attemptID == attemptID else { return }
-        // primary 此刻还是出去的那首, 它的稳态音量就是淡出的起点。
-        let outgoingProgramVolume = audioEngine.primaryProgramVolume
-        let totalSteps = max(1, (duration / 0.05).finiteInt(or: 1))
-        let stepCounter = StepCounter()
-        crossfadeTimerAttemptID = attemptID
-        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self,
-                      self.crossfadeAttemptID == attemptID,
-                      self.playID == rampPlayID else {
-                    if self?.crossfadeTimerAttemptID == attemptID {
-                        self?.crossfadeTimer?.invalidate()
-                        self?.crossfadeTimer = nil
-                        self?.crossfadeTimerAttemptID = nil
-                    }
-                    return
-                }
-                // AudioEngine pauses both physical nodes. Freeze the ramp too;
-                // otherwise a user pause completes the swap in silence.
-                guard self.isPlaying else { return }
-                stepCounter.value += 1
-                let progress = Float(stepCounter.value) / Float(totalSteps)
-
-                if progress >= 1.0 {
-                    if self.crossfadeTimerAttemptID == attemptID {
-                        self.crossfadeTimer?.invalidate()
-                        self.crossfadeTimer = nil
-                        self.crossfadeTimerAttemptID = nil
-                    }
-                    self.completeCrossfade(
-                        attemptID: attemptID,
-                        playID: rampPlayID,
-                        nextSong: nextSong,
-                        nextURL: nextURL,
-                        nextDecoderKind: nextDecoderKind,
-                        programVolume: incomingProgramVolume
-                    )
-                } else {
-                    // Equal-power curve between the two songs' own program
-                    // volumes: the outgoing song fades out from its ReplayGain
-                    // level and the incoming one fades in to its own, so the
-                    // transition never steps through unity gain.
-                    let volumes = ReplayGainPolicy.crossfadeVolumes(
-                        progress: Double(progress),
-                        outgoingGain: outgoingProgramVolume,
-                        incomingGain: incomingProgramVolume
-                    )
-                    self.audioEngine.setCrossfadeVolumes(
-                        primary: volumes.outgoing,
-                        crossfade: volumes.incoming
-                    )
-                }
-            }
-        }
-        crossfadeTimer = timer
-        RunLoop.main.add(timer, forMode: .common)
-    }
-
-    private func completeCrossfade(
+    func completeCrossfade(
         attemptID: UUID,
         playID completedPlayID: UUID,
         nextSong: Song,

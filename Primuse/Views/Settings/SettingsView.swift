@@ -2674,6 +2674,7 @@ struct PlaybackSettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                     .pmFadeTransition()
+                    KeepAlbumsAsMasteredRow(settings: settings)
                 }
             }
             .disabled(settings.outputMode == .highFidelity)

@@ -1136,8 +1136,8 @@ final class AudioPlayerService {
     @ObservationIgnored var queueRequestToken: UInt64 = 0
     /// The successor the last prefetch planned for. A reachability verdict
     /// only matters to the transport when it changes this slot.
-    @ObservationIgnored var plannedSuccessorEntryID: UUID?
-    @ObservationIgnored private var isSuccessorReplanScheduled = false
+    @ObservationIgnored var plannedSuccessorEntryID: UUID? { didSet { transitionSuccessorMayHaveChanged() } }
+    @ObservationIgnored let transitionBoundary = TransitionBoundaryState()
     var activeDecoderKind: DecoderKind = .native
     var activeDSDPlaybackMode: DSDPlaybackMode = .pcm
     /// 当前这首歌的取流计划。一次播放内固定不变, 换歌时由 `playFromURL`
@@ -9190,7 +9190,7 @@ extension AudioPlayerService {
         let next = nextSongInQueue()
         // 随机时连着放的两首(#335)照无缝接上: 没开无缝、开着淡入淡出时也一样,
         // 淡入淡出到这一首让开(见 `checkCrossfade`)。
-        let joinsShuffleLink = nextJoinsCurrentAsShuffleLink(next)
+        let joinsShuffleLink = nextJoinsCurrentAsShuffleLink(next) || nextPlaysAsMastered(next, settings: settings)
         let repeatsCurrentSong = repeatMode == .one
         let usesCrossfade = shouldUseCrossfade(settings)
         // 环境音单曲循环一律首尾直接接上,不看「无缝播放」「淡入淡出」开没开:雨声中间断一下就醒了。

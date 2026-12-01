@@ -1892,7 +1892,7 @@ enum LyricsWriteback {
         } catch {
             return DocumentSaveOutcome(errorMessage: String(
                 format: String(localized: "tag_editor_lyrics_write_failed"),
-                SourceErrorPresentation.userFacingDescription(error)
+                failureDescription(error)
             ))
         }
 
@@ -2372,7 +2372,7 @@ enum LyricsWriteback {
         } catch {
             failure.errorMessage = String(
                 format: String(localized: "tag_editor_lyrics_write_failed"),
-                SourceErrorPresentation.userFacingDescription(error)
+                failureDescription(error)
             )
             return failure
         }
@@ -2522,7 +2522,7 @@ enum LyricsWriteback {
                 }
                 return nil
             } catch {
-                return WriteFailure(SourceErrorPresentation.userFacingDescription(error),
+                return WriteFailure(failureDescription(error),
                                     allowsLocalSave: MetadataWriteFailurePolicy.allowsLocalSave(error))
             }
         case .mediaServer:
@@ -2606,7 +2606,7 @@ enum LyricsWriteback {
                 }
                 return nil
             } catch {
-                return SourceErrorPresentation.userFacingDescription(error)
+                return failureDescription(error)
             }
         case .mediaServer:
             let result = await sourceManager.removeLyricsFromMediaServer(for: song)
