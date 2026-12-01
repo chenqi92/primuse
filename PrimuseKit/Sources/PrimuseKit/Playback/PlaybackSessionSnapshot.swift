@@ -85,22 +85,43 @@ public struct PlaybackSessionRestoreLifecycle: Equatable, Sendable {
     private var generation: UInt64 = 0
     private var receivedTransportIntent = false
     private var decidedLaunchAutoplay = false
+    /// The restore could not be attempted because the library could not answer (unreadable
+    /// catalog), as opposed to having looked and found nothing playable. The stored session is
+    /// then still the user's, so an empty player must not clear it.
+    public private(set) var restoreCouldNotBeAttempted = false
+    /// How many times a restore that could not be attempted was started again.
+    public private(set) var unattemptedRetries = 0
 
     public init() {}
 
     /// Empty-state publications (for example the first scene-active callback)
-    /// may clear durable state only after launch restoration has settled.
+    /// may clear durable state only after launch restoration has settled, and
+    /// only if the restore actually looked at the stored session.
     public var permitsEmptySessionClear: Bool {
-        phase == .completed
+        phase == .completed && !restoreCouldNotBeAttempted
     }
 
     /// Starts the single launch restore and returns a token that must still be
-    /// current before applying its asynchronously prepared queue.
+    /// current before applying its asynchronously prepared queue. A restore that
+    /// could not be attempted may be started again while the player is untouched.
     public mutating func begin() -> UInt64? {
-        guard phase == .pending else { return nil }
+        if phase == .completed, restoreCouldNotBeAttempted, !receivedTransportIntent {
+            unattemptedRetries += 1
+        } else {
+            guard phase == .pending else { return nil }
+        }
         generation &+= 1
         phase = .restoring
         return generation
+    }
+
+    /// Ends a restore that could not look at the stored session (the library could not answer).
+    /// The stored session stays protected from the empty-player clear until a restore has looked
+    /// at it or the user has started something else.
+    public mutating func completeWithoutAttempt(token: UInt64) {
+        guard permitsApply(token: token) else { return }
+        phase = .completed
+        restoreCouldNotBeAttempted = true
     }
 
     public func permitsApply(token: UInt64) -> Bool {
@@ -112,6 +133,7 @@ public struct PlaybackSessionRestoreLifecycle: Equatable, Sendable {
     public mutating func complete(token: UInt64) {
         guard permitsApply(token: token) else { return }
         phase = .completed
+        restoreCouldNotBeAttempted = false
     }
 
     /// A new Play request owns the live session, but the previous snapshot is
@@ -128,6 +150,7 @@ public struct PlaybackSessionRestoreLifecycle: Equatable, Sendable {
     /// meaningful stop rather than a transient launch condition.
     public mutating func didPersistCurrentSession() {
         phase = .completed
+        restoreCouldNotBeAttempted = false
     }
 
     /// Pause/stop is explicit user intent. It invalidates an in-flight restore
@@ -136,6 +159,7 @@ public struct PlaybackSessionRestoreLifecycle: Equatable, Sendable {
         receivedTransportIntent = true
         generation &+= 1
         phase = .completed
+        restoreCouldNotBeAttempted = false
     }
 
     /// Wait for the first foreground restore, then decide exactly once. A
@@ -1035,31 +1059,5 @@ public struct QueueContinuationStore: Sendable {
                 return String(decoding: data[position..<newline], as: UTF8.self)
             }
         }
-    }
-}
-
-
-public struct RecentPlaybackItem: Codable, Equatable, Identifiable, Sendable {
-    public enum Kind: String, Codable, Sendable { case song, album, playlist, artist }
-    public let kind: Kind
-    public let entityID: String
-    public var playedAt: Date
-    public var id: String { "\(kind.rawValue):\(entityID)" }
-
-    public init(kind: Kind, entityID: String, playedAt: Date = Date()) {
-        self.kind = kind
-        self.entityID = entityID
-        self.playedAt = playedAt
-    }
-}
-
-public enum RecentPlaybackHistory {
-    public static let limit = 40
-
-    public static func merging(_ items: [RecentPlaybackItem], limit: Int = limit) -> [RecentPlaybackItem] {
-        var seen = Set<String>()
-        return Array(items.sorted {
-            $0.playedAt == $1.playedAt ? $0.id < $1.id : $0.playedAt > $1.playedAt
-        }.filter { !$0.entityID.isEmpty && seen.insert($0.id).inserted }.prefix(max(0, limit)))
     }
 }

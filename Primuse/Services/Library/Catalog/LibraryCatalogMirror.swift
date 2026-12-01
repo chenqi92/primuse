@@ -30,6 +30,9 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         var directOperations: [DirectOperation] = []
         var applyingDirectOperations = false
         var directDrainScheduled = false
+        /// 同一批写入连续遇到一时的错误的次数;一圈写成功就清零。
+        var transientWriteFailures = 0
+        var writeRetryPending = false
         var inputs: LibraryCatalogMirrorInputs?
         var appliedInputs: LibraryCatalogMirrorInputs?
         var appliedFastInputs: FastInputs?

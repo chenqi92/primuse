@@ -282,6 +282,105 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         await mirror.stop()
     }
 
+    // MARK: - Transient write errors are retried before the mirror gives up
+
+    private func makeWriteRetryMirror(
+        backoff: [Duration],
+        hook: @escaping @Sendable () throws -> Void
+    ) throws -> (mirror: LibraryCatalogMirror, pending: LibraryPendingSongWrites, catalog: LibraryCatalog) {
+        let pending = LibraryPendingSongWrites()
+        var environment = LibraryCatalogMirrorEnvironment(catalogURL: catalogURL, storeURL: storeURL)
+        environment.writeRetryBackoff = backoff
+        environment.authoritativeWriteHook = hook
+        let mirror = LibraryCatalogMirror(environment: environment, pendingWrites: pending)
+        let catalog = try LibraryCatalog(path: catalogURL.path)
+        try catalog.markAuthoritative(minimumSongsContentRevision: 0)
+        mirror.configureAuthoritativeReady(catalog: catalog, ownerReady: true, pendingWrites: pending)
+        return (mirror, pending, catalog)
+    }
+
+    func testTransientWriteErrorIsRetriedInOrderAndAcknowledgesTheOverlay() async throws {
+        let calls = OSAllocatedCounter()
+        let (mirror, pending, catalog) = try makeWriteRetryMirror(backoff: [.seconds(3), .seconds(1)]) {
+            if calls.increment() == 0 { throw LibraryCatalogWriteFailure.makeTransientErrorForTesting() }
+        }
+        let first = Self.makeSongs(2, prefix: "first")
+        let second = Self.makeSongs(1, prefix: "second")
+        let seq1 = pending.record(upserts: first)
+        mirror.enqueueAuthoritativeApply(upserts: first, deletingIDs: [], renaming: [:], throughSequence: seq1, pendingWrites: pending)
+        try await Task.sleep(for: .milliseconds(100))
+        // 重试等待期间:目录还没写,覆盖层照常回答排队的行,目录读者没有被停掉。
+        XCTAssertEqual(pending.pendingCount, 2, "both rows are still answered from the overlay")
+        XCTAssertNil(try catalog.song(id: first[0].id))
+        XCTAssertNotNil(mirror.readableCatalog)
+        let seq2 = pending.record(upserts: second, deletingIDs: [first[1].id])
+        mirror.enqueueAuthoritativeApply(
+            upserts: second, deletingIDs: [first[1].id], renaming: [:], throughSequence: seq2, pendingWrites: pending
+        )
+        await mirror.waitUntilIdle()
+
+        XCTAssertNotNil(mirror.readableCatalog)
+        XCTAssertEqual(mirror.statistics.failures, 0)
+        XCTAssertEqual(pending.pendingCount, 0)
+        XCTAssertNotNil(try catalog.song(id: first[0].id))
+        XCTAssertNil(try catalog.song(id: first[1].id), "the later delete still runs after the earlier upsert")
+        XCTAssertNotNil(try catalog.song(id: second[0].id))
+        await mirror.stop()
+    }
+
+    func testTransientWriteErrorThatKeepsFailingPoisonsAfterTheLastAttempt() async throws {
+        let calls = OSAllocatedCounter()
+        let (mirror, pending, _) = try makeWriteRetryMirror(backoff: [.milliseconds(10), .milliseconds(10), .milliseconds(10)]) {
+            _ = calls.increment()
+            throw LibraryCatalogWriteFailure.makeTransientErrorForTesting()
+        }
+        let songs = Self.makeSongs(2)
+        let seq = pending.record(upserts: songs)
+        mirror.enqueueAuthoritativeApply(upserts: songs, deletingIDs: [], renaming: [:], throughSequence: seq, pendingWrites: pending)
+        await mirror.waitUntilIdle()
+
+        XCTAssertEqual(calls.increment(), 4, "one attempt plus three retries")
+        XCTAssertEqual(mirror.statistics.failures, 1)
+        XCTAssertNil(mirror.readableCatalog)
+        await mirror.stop()
+    }
+
+    func testNonTransientWriteErrorPoisonsAtOnce() async throws {
+        let calls = OSAllocatedCounter()
+        let (mirror, pending, _) = try makeWriteRetryMirror(backoff: [.milliseconds(10), .milliseconds(10)]) {
+            _ = calls.increment()
+            throw LibraryCatalogWriteFailure.makePermanentErrorForTesting()
+        }
+        let songs = Self.makeSongs(2)
+        let seq = pending.record(upserts: songs)
+        mirror.enqueueAuthoritativeApply(upserts: songs, deletingIDs: [], renaming: [:], throughSequence: seq, pendingWrites: pending)
+        await mirror.waitUntilIdle()
+
+        XCTAssertEqual(calls.increment(), 1)
+        XCTAssertEqual(mirror.statistics.failures, 1)
+        XCTAssertNil(mirror.readableCatalog)
+        await mirror.stop()
+    }
+
+    func testSynchronousFlushDoesNotSleepOnATransientErrorAndTheRetryLandsTheWrite() async throws {
+        let calls = OSAllocatedCounter()
+        let (mirror, pending, catalog) = try makeWriteRetryMirror(backoff: [.seconds(2), .seconds(2), .seconds(2)]) {
+            if calls.increment() < 2 { throw LibraryCatalogWriteFailure.makeTransientErrorForTesting() }
+        }
+        let songs = Self.makeSongs(2)
+        let seq = pending.record(upserts: songs)
+        mirror.enqueueAuthoritativeApply(upserts: songs, deletingIDs: [], renaming: [:], throughSequence: seq, pendingWrites: pending)
+        let started = ContinuousClock.now
+        mirror.flushAuthoritativeWritesSync(pendingWrites: pending)
+        XCTAssertLessThan(ContinuousClock.now - started, .seconds(1), "the flush returns instead of sleeping")
+        await mirror.waitUntilIdle()
+
+        XCTAssertNotNil(mirror.readableCatalog)
+        XCTAssertEqual(pending.pendingCount, 0)
+        XCTAssertNotNil(try catalog.song(id: songs[0].id))
+        await mirror.stop()
+    }
+
     // MARK: - Cold reopen stability & watchdog protection regressions
 
     func testColdReopenWithSourcesAndFoldersDoesNotIncrementGroupingGenerationOrFreezeReads() async throws {
