@@ -627,10 +627,8 @@ extension RadioStationsStore {
         persist()
         notifyChanged(ids: changedIDs)
         #if !os(tvOS)
-        // 台标发现的退避记录照样清掉，免得状态文件随「加了又删」无限长大。
-        if !excludedIDs.isEmpty {
-            RadioLogoDiscoveryService.shared.forget(stationIDs: excludedIDs)
-        }
+        if !excludedIDs.isEmpty { RadioLogoDiscoveryService.shared.forget(stationIDs: excludedIDs) }
+        RadioTitleHistoryStore.shared.clear(stationIDs: changedIDs)
         #endif
         for id in deletedIDs {
             NotificationCenter.default.post(

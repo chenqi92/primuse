@@ -73,7 +73,10 @@ final class RadioPlaybackController: NSObject {
                     self.publishReadyState()
                     self.inspectSubtitleTracksIfNeeded(generation: generation)
                 case .failed:
-                    self.publishFailure(item.error, shouldReconnect: false)
+                    self.publishFailure(
+                        item.error,
+                        shouldReconnect: RadioReconnectPolicy.shouldReconnect(error: item.error)
+                    )
                 case .unknown:
                     break
                 @unknown default:

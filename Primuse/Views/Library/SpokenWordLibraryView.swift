@@ -1180,7 +1180,7 @@ struct SpokenWordShelfContent: View {
         .accessibilityIdentifier("spokenWord.book.removeAllCaches")
         if book.lastListenedAt != nil {
             Button(role: .destructive) {
-                for item in book.items { store.clearPosition(forSongID: item.id) }
+                store.clearPositions(forSongIDs: book.items.map(\.id))
                 store.markFinished(false, songIDs: book.items.map(\.id))
             } label: {
                 Label(

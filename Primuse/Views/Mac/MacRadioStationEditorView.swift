@@ -478,14 +478,15 @@ struct MacRadioStationEditorView: View {
                     forSongID: RadioStationArtworkResolutionPolicy.remoteLogoCacheSongID(for: id)
                 )
             }
+            let stream = RadioStationStreamCharacteristicsPolicy.resolve(streamURL: url, previousStation: station)
             let value = RadioStation(
                 id: id,
                 name: RadioStationValidation.normalizedName(name),
                 streamURL: normalizedURL,
                 logoData: logoData,
                 logoFileName: logoFileName,
-                streamFormat: station?.streamFormat ?? RadioStreamFormat.inferred(from: url),
-                bitRate: station?.bitRate,
+                streamFormat: stream.streamFormat,
+                bitRate: stream.bitRate,
                 createdAt: station?.createdAt ?? Date(),
                 modifiedAt: Date(),
                 lastPlayedAt: station?.lastPlayedAt,

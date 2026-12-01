@@ -160,21 +160,17 @@ enum SpokenWordPlayerText {
     /// "本章还剩约 18 分钟", in listening time at the book's speed.
     static func partRemaining(_ player: AudioPlayerService) -> String? {
         guard let remaining = player.spokenWordPartRemaining else { return nil }
-        let listening = SpokenWordNowPlayingPolicy.listeningTime(
-            forContent: remaining,
-            rate: player.currentSpokenWordRate
-        )
-        // 没有章节的播客单集只有它自己,说「剩余」,不说「本章」。
         let isWholeEpisode = player.currentListeningSpace == .podcast && player.spokenWordChapters.isEmpty
-        // 不到一分钟单独一句,免得拼成「本章还剩约 不到 1 分钟」。
-        guard listening.isFinite, listening >= 60 else {
+        switch SpokenWordNowPlayingPolicy.remainingTimeDisplay(forContent: remaining, rate: player.currentSpokenWordRate) {
+        case .underAMinute:
             let key: String.LocalizationValue = isWholeEpisode
                 ? "podcast_remaining_under_minute" : "spoken_word_part_remaining_under_minute"
             return String(localized: key)
+        case .roundedMinutes(let rounded):
+            let key: String.LocalizationValue = isWholeEpisode
+                ? "podcast_remaining_format" : "spoken_word_part_remaining_format"
+            return String(format: String(localized: key), approximateDuration(rounded))
         }
-        let key: String.LocalizationValue = isWholeEpisode
-            ? "podcast_remaining_format" : "spoken_word_part_remaining_format"
-        return String(format: String(localized: key), approximateDuration(listening))
     }
 
     static func bookFraction(_ fraction: Double) -> String {
@@ -238,6 +234,9 @@ enum SpokenWordPlayerText {
     /// What the sleep tile says while a timer is armed. Nil for a timed
     /// sleep, which draws its own countdown.
     static func sleepTileLabel(_ player: AudioPlayerService) -> String {
+        if let selection = player.selectedChapterSleep {
+            return String(format: String(localized: "sleep_after_selected_chapter_format"), selection.chapter.title)
+        }
         if player.sleepStopAfterChapter != nil {
             return String(localized: "spoken_word_sleep_chapter_short")
         }

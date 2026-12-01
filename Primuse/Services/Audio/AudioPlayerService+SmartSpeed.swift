@@ -230,7 +230,10 @@ extension AudioPlayerService {
 
     /// 有声内容在放、语音增强打开时,均衡和压缩器换成说话用的设定;其余时候照用户自己的设置。
     func applySpokenWordVoiceBoost() {
-        let active = currentItemIsSpokenWord && playbackSettings.spokenWordVoiceBoostEnabled
+        let active = VoiceBoostActivationPolicy.isActive(
+            space: currentListeningSpace,
+            spokenWordEnabled: playbackSettings.spokenWordVoiceBoostEnabled
+        )
         audioEffectsService.voiceBoostActive = active
         equalizerService.voiceBoostActive = active
     }

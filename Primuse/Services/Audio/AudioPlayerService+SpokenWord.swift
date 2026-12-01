@@ -62,7 +62,7 @@ extension AudioPlayerService {
             return
         }
         let kind = SpokenWordStore.shared.kind(for: song)
-        currentItemIsSpokenWord = kind.isSpokenWordListening
+        currentItemIsSpokenWord = !isRadioPlaybackSong(song) && kind.isSpokenWordListening
         let isAmbient = kind == .ambient && !isRadioPlaybackSong(song) && !PodcastPlaybackSong.isEpisode(song)
         if currentItemIsAmbient != isAmbient { currentItemIsAmbient = isAmbient }
         if let override = pendingSpokenWordSeekOverride, override.songID != song.id {
@@ -144,7 +144,7 @@ extension AudioPlayerService {
         let kind = SpokenWordStore.shared.kind(for: song)
         let isAmbient = kind == .ambient && !isRadioPlaybackSong(song) && !PodcastPlaybackSong.isEpisode(song)
         if currentItemIsAmbient != isAmbient { currentItemIsAmbient = isAmbient }
-        let isSpokenWord = kind.isSpokenWordListening
+        let isSpokenWord = !isRadioPlaybackSong(song) && kind.isSpokenWordListening
         currentSpokenWordIntroOutro = isSpokenWord ? spokenWordIntroOutro(for: song) : nil
         reconcileSpokenWordChapterRepeat()
         guard isSpokenWord != currentItemIsSpokenWord else { return }
@@ -457,34 +457,16 @@ extension AudioPlayerService {
         }
     }
 
-    /// 片尾通过同一张曲终票据推进，避免解码结束回调再次切章。
+    /// 片尾通过同一张曲终票据推进，避免解码结束回调再次切章（有声书与播客共用）。
     func applySpokenWordOutroSkipIfNeeded() {
-        guard currentItemIsSpokenWord, isPlaying, let skip = currentSpokenWordIntroOutro,
-              let song = currentSong, let ticket = localPipelineAdvanceTicket else { return }
+        guard currentItemIsSpokenWord, let skip = currentSpokenWordIntroOutro, let song = currentSong else { return }
         let total = duration > 0 ? duration : song.duration
-        if !SpokenWordIntroOutroPolicy.shouldSkipOutro(position: currentTime, duration: total, skip: skip) {
-            if PodcastPlaybackState.shared.outroHandledEpisodeID == song.id {
-                PodcastPlaybackState.shared.outroHandledEpisodeID = nil
-                PodcastPlaybackState.shared.positionSaveSuppressedEpisodeID = nil
-            }
-            return
-        }
-        guard PodcastPlaybackState.shared.outroHandledEpisodeID != song.id,
-              automaticAdvanceDecision(for: ticket, trigger: "spoken-word-outro", consume: false,
-                                       transportIsActive: isPlaying) == .accepted else { return }
-        PodcastPlaybackState.shared.outroHandledEpisodeID = song.id
-        PodcastPlaybackState.shared.positionSaveSuppressedEpisodeID = song.id
-        plog("🎧 Spoken word: skipping the last \(skip.outroSeconds)s of '\(song.title)'")
-        let wasFinished = SpokenWordStore.shared.isFinished(songID: song.id)
-        SpokenWordStore.shared.markFinished(true, songIDs: [song.id])
-        if !wasFinished { reportSpokenWordFinishedToServer(song) }
-        SpokenWordStore.shared.persistLocally()
-        pushServerSpokenWordPosition(song: song, position: total, duration: total, force: true)
-        let endedPlayID = playID
-        Task { @MainActor [weak self] in
-            guard let self, self.currentSong?.id == song.id, self.playID == endedPlayID else { return }
-            await self.handleTrackEnd(advanceTicket: ticket, trigger: "spoken-word-outro",
-                                      transportIsActive: self.isPlaying)
+        applyOutroSkipIfNeeded(for: song, skip: skip, totalDuration: total, trigger: "spoken-word-outro") {
+            plog("🎧 Spoken word: skipping the last \(skip.outroSeconds)s of '\(song.title)'")
+            let wasFinished = SpokenWordStore.shared.isFinished(songID: song.id)
+            SpokenWordStore.shared.markFinished(true, songIDs: [song.id])
+            if !wasFinished { reportSpokenWordFinishedToServer(song) }
+            pushServerSpokenWordPosition(song: song, position: total, duration: total, force: true)
         }
     }
 

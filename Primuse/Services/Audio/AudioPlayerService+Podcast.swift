@@ -245,14 +245,28 @@ extension AudioPlayerService {
 
     /// 播放时钟每拍调:离结尾不到节目设的片尾秒数,就当这集听完,经曲终流程决定停下还是放下一集。
     func applyPodcastOutroSkipIfNeeded() {
-        guard isPlaying, let song = currentSong, PodcastPlaybackSong.isEpisode(song),
+        guard let song = currentSong, PodcastPlaybackSong.isEpisode(song),
               let found = PodcastStore.shared.episode(id: song.id) else { return }
         let skip = SpokenWordIntroOutro(
             introSeconds: found.show.settings.skipIntroSeconds,
             outroSeconds: found.show.settings.skipOutroSeconds
         )
         let total = duration > 0 ? duration : (found.episode.duration ?? song.duration)
-        if !SpokenWordIntroOutroPolicy.shouldSkipOutro(position: currentTime, duration: total, skip: skip) {
+        applyOutroSkipIfNeeded(for: song, skip: skip, totalDuration: total, trigger: "podcast-outro") {
+            plog("🎙️ Skipping the last \(skip.outroSeconds)s of '\(song.title)'")
+            PodcastStore.shared.setPlayed(true, episode: found.episode)
+        }
+    }
+
+    func applyOutroSkipIfNeeded(
+        for song: Song,
+        skip: SpokenWordIntroOutro,
+        totalDuration: TimeInterval,
+        trigger: String,
+        markFinished: () -> Void
+    ) {
+        guard isPlaying else { return }
+        if !SpokenWordIntroOutroPolicy.shouldSkipOutro(position: currentTime, duration: totalDuration, skip: skip) {
             if PodcastPlaybackState.shared.outroHandledEpisodeID == song.id {
                 PodcastPlaybackState.shared.outroHandledEpisodeID = nil
                 PodcastPlaybackState.shared.positionSaveSuppressedEpisodeID = nil
@@ -261,25 +275,16 @@ extension AudioPlayerService {
         }
         guard PodcastPlaybackState.shared.outroHandledEpisodeID != song.id,
               let ticket = localPipelineAdvanceTicket ?? playbackAdvancePolicy.activeTicket,
-              automaticAdvanceDecision(
-                  for: ticket,
-                  trigger: "podcast-outro",
-                  consume: false,
-                  transportIsActive: isPlaying
-              ) == .accepted else { return }
+              automaticAdvanceDecision(for: ticket, trigger: trigger, consume: false,
+                                       transportIsActive: isPlaying) == .accepted else { return }
         PodcastPlaybackState.shared.outroHandledEpisodeID = song.id
         PodcastPlaybackState.shared.positionSaveSuppressedEpisodeID = song.id
-        plog("🎙️ Skipping the last \(skip.outroSeconds)s of '\(song.title)'")
-        PodcastStore.shared.setPlayed(true, episode: found.episode)
+        markFinished()
         SpokenWordStore.shared.persistLocally()
         let endedPlayID = playID
         Task { @MainActor [weak self] in
             guard let self, self.currentSong?.id == song.id, self.playID == endedPlayID else { return }
-            await self.handleTrackEnd(
-                advanceTicket: ticket,
-                trigger: "podcast-outro",
-                transportIsActive: self.isPlaying
-            )
+            await self.handleTrackEnd(advanceTicket: ticket, trigger: trigger, transportIsActive: self.isPlaying)
         }
     }
 }

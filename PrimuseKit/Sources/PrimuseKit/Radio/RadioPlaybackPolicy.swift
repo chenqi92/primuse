@@ -1,0 +1,84 @@
+import Foundation
+
+/// 直播电台连接失败时是否值得自动重连的分类策略。
+/// 瞬时网络错误（超时、断网、DNS/主机暂时不可达等）应触发指数退避重连；
+/// 永久性配置错误（无效地址、TLS 拒绝、媒体格式不受支持等）不应死循环重连。
+public enum RadioReconnectPolicy {
+    private static let transientURLErrorCodes: Set<Int> = [
+        NSURLErrorTimedOut,
+        NSURLErrorCannotFindHost,
+        NSURLErrorCannotConnectToHost,
+        NSURLErrorNetworkConnectionLost,
+        NSURLErrorDNSLookupFailed,
+        NSURLErrorResourceUnavailable,
+        NSURLErrorNotConnectedToInternet,
+        NSURLErrorCallIsActive,
+        NSURLErrorDataNotAllowed,
+        NSURLErrorInternationalRoamingOff,
+    ]
+
+    public static func shouldReconnect(errorDomain: String, errorCode: Int) -> Bool {
+        errorDomain == NSURLErrorDomain && transientURLErrorCodes.contains(errorCode)
+    }
+
+    public static func shouldReconnect(error: Error?) -> Bool {
+        guard let error else { return false }
+        let nsError = error as NSError
+        if shouldReconnect(errorDomain: nsError.domain, errorCode: nsError.code) {
+            return true
+        }
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError {
+            return shouldReconnect(errorDomain: underlying.domain, errorCode: underlying.code)
+        }
+        return false
+    }
+}
+
+/// 编辑电台时决定流格式与码率：只有流地址未变时才沿用旧值，换了新流地址就重新推断格式并清空旧码率。
+public enum RadioStationStreamCharacteristicsPolicy {
+    public struct Characteristics: Equatable, Sendable {
+        public let streamFormat: RadioStreamFormat
+        public let bitRate: Int?
+
+        public init(streamFormat: RadioStreamFormat, bitRate: Int?) {
+            self.streamFormat = streamFormat
+            self.bitRate = bitRate
+        }
+    }
+
+    public static func resolve(
+        streamURL: URL,
+        previousStation: RadioStation?
+    ) -> Characteristics {
+        if let previousStation, previousStation.streamURL == streamURL.absoluteString {
+            return Characteristics(
+                streamFormat: previousStation.streamFormat,
+                bitRate: previousStation.bitRate
+            )
+        }
+        return Characteristics(
+            streamFormat: RadioStreamFormat.inferred(from: streamURL),
+            bitRate: nil
+        )
+    }
+}
+
+/// 电台实时元数据更新时的封面解析：换了新曲目且新元数据未带封面时清空旧图，回退到台标；
+/// 同一首歌重复推送或无标题更新时沿用当前封面。
+public enum RadioLiveMetadataPolicy {
+    public static func resolvedArtworkURL(
+        incoming: RadioLiveMetadata,
+        previousTitle: RadioStreamTitle?,
+        previousArtworkURL: String?
+    ) -> String? {
+        if let artwork = incoming.artworkURL {
+            return artwork
+        }
+        guard let incomingTitle = incoming.title else {
+            return previousArtworkURL
+        }
+        return RadioStreamTitleParser.isSameTrack(previousTitle, incomingTitle)
+            ? previousArtworkURL
+            : nil
+    }
+}

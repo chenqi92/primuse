@@ -51,3 +51,21 @@ public enum SpokenWordVoiceBoostPolicy {
         return EQRenderConfiguration(filters: combined, preampDB: min(0, base.preampDB, safety))
     }
 }
+
+/// 跨收听空间共用的语音增强启用策略（播客、有声书、以及支持人声增强的电台）。
+public enum VoiceBoostActivationPolicy {
+    public static func isActive(
+        space: ListeningSpace?,
+        spokenWordEnabled: Bool,
+        radioEnabled: Bool = false
+    ) -> Bool {
+        switch space {
+        case .spokenWord, .podcast:
+            return spokenWordEnabled
+        case .radio:
+            return radioEnabled
+        case .music, .ambient, nil:
+            return false
+        }
+    }
+}

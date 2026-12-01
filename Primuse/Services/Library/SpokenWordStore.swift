@@ -1096,7 +1096,14 @@ extension SpokenWordStore {
     }
 
     func clearPosition(forSongID songID: String) {
-        guard removePosition(songID, at: Date()) else { return }
+        clearPositions(forSongIDs: [songID])
+    }
+
+    func clearPositions(forSongIDs songIDs: [String]) {
+        let now = Date()
+        var changed = false
+        for songID in songIDs where removePosition(songID, at: now) { changed = true }
+        guard changed else { return }
         completionRevision &+= 1
         didChange(cloud: .prompt, progressOnly: true)
     }

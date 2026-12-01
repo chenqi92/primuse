@@ -521,6 +521,16 @@ struct AudiobookshelfDeletionTests {
             _ = try await client.deleteTrack(reference: file)
         }
     }
+
+    /// 403 是权限不足而非会话过期，读接口也不应误判为认证失效或触发换 token 重试。
+    @Test func forbiddenOnReadEndpointIsBadServerResponseNotAuthenticationFailure() async throws {
+        let recorder = AudiobookshelfDeletionRequests()
+        let client = Self.client(status: 403, recorder: recorder)
+        await #expect(throws: AudiobookshelfServiceError.badServerResponse(403)) {
+            _ = try await client.mediaProgress()
+        }
+        #expect(await recorder.requests.count == 1)
+    }
 }
 
 private actor AudiobookshelfDeletionRequests {

@@ -137,7 +137,7 @@ struct SpokenWordContentsView: View {
                 .frame(height: 0.5)
                 .padding(.leading, Self.tabLeadingInset)
 
-            if let song = player.currentSong {
+            if tab == .contents, let song = player.currentSong {
                 HStack {
                     Spacer()
                     Button { chapterSong = song } label: {

@@ -121,7 +121,10 @@ extension AudioPlayerService {
         if airPlaySampleBufferFallbackSongID == song.id {
             return false
         }
-        let voiceBoostActive = SpokenWordStore.shared.isSpokenWord(song) && playbackSettings.spokenWordVoiceBoostEnabled
+        let voiceBoostActive = VoiceBoostActivationPolicy.isActive(
+            space: listeningSpace(of: song),
+            spokenWordEnabled: playbackSettings.spokenWordVoiceBoostEnabled
+        )
         let effectsEnabled = (audioEffectsService.effectChainEnabled
             && (audioEffectsService.compressorEnabled || audioEffectsService.reverbEnabled))
             || voiceBoostActive

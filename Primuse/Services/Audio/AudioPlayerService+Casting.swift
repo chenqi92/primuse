@@ -193,7 +193,7 @@ extension AudioPlayerService {
             finishingCommittedTransition: true,
             completionMode: .preserveCachedProgress
         )
-        let resumeSong = currentSong
+        let resumeSong = isLiveRadio ? nil : currentSong
         let resumeTime = currentTime
         let wasPlaying = isPlaying
 
@@ -213,6 +213,7 @@ extension AudioPlayerService {
         audioEngine.stop()
         hasPreparedLocalPlayback = false
         stopMusicVideoPlayback(clearPlayer: true)
+        if isLiveRadio { stopRadioTransport(clearSelection: true) }
         isPlaying = false
         AudioSessionManager.shared.deactivate()
         updateNowPlayingInfo()

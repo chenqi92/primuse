@@ -141,6 +141,8 @@ extension AudioPlayerService {
         stopMusicVideoPlayback(clearPlayer: true)
         stopTimeUpdater()
         radioPlaybackController.stop()
+        rememberCurrentMusicQueue()
+        remembersMusicQueue = false
 
         playbackKind = .liveRadio
         currentRadioStation = station
@@ -154,6 +156,7 @@ extension AudioPlayerService {
             radioStationOrder.append(station)
         }
         currentSong = station.playbackSong
+        handleSpokenWordItemChange(to: nil)
         currentTime = 0
         duration = 0
         isAtTrackEnd = false
@@ -284,6 +287,7 @@ extension AudioPlayerService {
                 self.applySpatialAudioSettings()
                 self.audioEffectsService.applySettings()
                 self.equalizerService.applySettings()
+                self.applySpokenWordVoiceBoost()
                 guard let outputFormat = self.audioEngine.outputFormat else {
                     throw AudioDecoderError.decodingFailed("Audio engine not ready")
                 }
@@ -466,9 +470,7 @@ extension AudioPlayerService {
         case .playing:
             guard interruptionResumePolicy.playbackIsIntended,
                   !interruptionResumePolicy.isAwaitingInterruptionEnd else {
-                radioPlaybackController.stop()
-                isLoading = false
-                isPlaying = false
+                stopRadioTransport(clearSelection: false)
                 break
             }
             isLoading = false
@@ -526,7 +528,11 @@ extension AudioPlayerService {
             radioNowPlaying?.title,
             metadata.title
         )
-        let artwork = metadata.artworkURL ?? radioNowPlayingArtworkURL
+        let artwork = RadioLiveMetadataPolicy.resolvedArtworkURL(
+            incoming: metadata,
+            previousTitle: radioNowPlaying?.title,
+            previousArtworkURL: radioNowPlayingArtworkURL
+        )
         guard !isSameTitle || artwork != radioNowPlayingArtworkURL else { return }
 
         radioTitleHistory = RadioTitleHistoryPolicy.appending(metadata, to: radioTitleHistory)
@@ -644,6 +650,27 @@ extension AudioPlayerService {
             playbackKind = .track
             currentSong = nil
         }
+    }
+
+    func recoverDecodedRadioTransportIfNeeded() {
+        guard isLiveRadio, radioUsesDecodedTransport,
+              let station = currentRadioStation,
+              let id = playID else { return }
+        #if !os(macOS)
+        if configurationRecoveryOwnerPlayID == id {
+            configurationRecoveryOwnerPlayID = nil
+            return
+        }
+        #endif
+        guard (isPlaying || isLoading),
+              interruptionResumePolicy.playbackIsIntended,
+              !interruptionResumePolicy.isAwaitingInterruptionEnd else { return }
+        audioEngine.markHardwareConfigurationChanged()
+        #if !os(macOS)
+        configurationRecoveryOwnerPlayID = id
+        #endif
+        plog("📻 Rebuilding decoded radio transport after audio configuration change")
+        startRadioTransport(station: station, playID: id)
     }
 
     private func resolveRadioStreamURL(

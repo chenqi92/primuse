@@ -6577,7 +6577,8 @@ extension TVStore {
     }
 
     func spokenWordIntroOutro(for song: Song) -> SpokenWordIntroOutro? {
-        guard SpokenWordStore.shared.kind(for: song) == .spokenWord,
+        guard SpokenWordStore.shared.kind(for: song).isSpokenWordListening,
+              !PodcastPlaybackSong.isEpisode(song),
               song.appliedPlaybackRange == nil, !isMedleyActive,
               let bookID = spokenWordBookID(forSongID: song.id) else { return nil }
         if currentSongID == song.id, currentPlaybackRange != nil { return nil }

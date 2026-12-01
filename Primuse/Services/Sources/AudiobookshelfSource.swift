@@ -432,8 +432,8 @@ extension AudiobookshelfSource: ServerListeningProgressConnector {
         try await connect()
         var result: [ServerListeningProgress] = []
         for progress in try await client.mediaProgress() where wantedItemIDs.contains(progress.libraryItemID) {
-            guard let item = try await catalogItem(id: progress.libraryItemID) else { continue }
-            let stamp = progress.lastUpdate ?? Date()
+            guard let stamp = progress.lastUpdate,
+                  let item = try await catalogItem(id: progress.libraryItemID) else { continue }
             for track in item.trackProgress(from: progress) {
                 let path = AudiobookshelfAPIProtocol.trackPath(
                     itemID: item.id,

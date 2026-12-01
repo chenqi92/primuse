@@ -1543,7 +1543,7 @@ public actor AudiobookshelfServiceClient {
     }
 
     private static func isAuthenticationFailure(_ statusCode: Int) -> Bool {
-        statusCode == 401 || statusCode == 403
+        statusCode == 401
     }
 
     private static func makeSession() -> URLSession {
