@@ -141,6 +141,29 @@ final class ServerFavoriteSyncServiceTests: XCTestCase {
         XCTAssertTrue(library.isLiked(songID: added.id))
     }
 
+    /// 读不出「这个源现在喜欢了哪些」(目录读不了)不是「一首都没喜欢」:不落地,不把已喜欢的撤掉。
+    func testRefreshDoesNothingWhileTheSourcesLikedSongsCannotBeRead() async {
+        let source = makeSource(type: .navidrome)
+        let kept = makeSong(sourceID: source.id, path: "/songs/song-1.flac")
+        let added = makeSong(sourceID: source.id, path: "/songs/song-2.flac")
+        let manager = FavoriteManagerFake()
+        manager.serverItemIDs = ["song-2"]
+        manager.isComplete = false
+        let library = FavoriteLibraryFake(songs: [kept, added])
+        library.setLocalLiked(kept.id, true)
+        let service = makeService(source: source, manager: manager, library: library)
+
+        library.likedStateUnreadable = true
+        await service.refresh(source: source)
+        XCTAssertTrue(library.isLiked(songID: kept.id), "an unreadable like state must not un-like anything")
+        XCTAssertFalse(library.isLiked(songID: added.id), "nothing is applied while the like state is unknown")
+
+        library.likedStateUnreadable = false
+        await service.refresh(source: source)
+        XCTAssertTrue(library.isLiked(songID: kept.id))
+        XCTAssertTrue(library.isLiked(songID: added.id))
+    }
+
     func testStaleRefreshCannotOverwriteMutationCompletedWhileFetchIsInFlight() async {
         let source = makeSource(type: .navidrome)
         let song = makeSong(sourceID: source.id, path: "/songs/song-1.flac")
@@ -792,6 +815,8 @@ private final class FavoriteSourcesFake: ServerFavoriteSourcesProviding {
 private final class FavoriteLibraryFake: ServerFavoriteLibraryManaging {
     private(set) var songs: [Song]
     var isLibraryLoaded = true
+    /// 目录读不了:「这个源喜欢了哪些」答不出来(nil)。
+    var likedStateUnreadable = false
     private var likedSongIDs = Set<String>()
     private(set) var errorMessages: [String] = []
 
@@ -814,6 +839,11 @@ private final class FavoriteLibraryFake: ServerFavoriteLibraryManaging {
 
     func isLiked(songID: String) -> Bool {
         likedSongIDs.contains(songID)
+    }
+
+    func likedSongIDs(fromSourceID sourceID: String) -> [String]? {
+        if likedStateUnreadable { return nil }
+        return songs.filter { $0.sourceID == sourceID && isLiked(songID: $0.id) }.map(\.id)
     }
 
     func setLiked(songID: String, isLiked: Bool, propagatesServerMutation: Bool) {

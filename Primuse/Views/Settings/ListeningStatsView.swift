@@ -194,6 +194,9 @@ struct ListeningStatsView: View {
                     } else {
                         emptyReport(snapshot)
                     }
+                } else if model.readFailed {
+                    LibraryReadFailedView { refreshGeneration &+= 1 }
+                        .padding(.vertical, 80)
                 } else {
                     ProgressView()
                         .frame(maxWidth: .infinity)
@@ -390,6 +393,8 @@ extension ListeningStatsView {
         /// 播放记录里的音乐源各记到哪里；记录或音乐源变了才重算（可能要扫一遍曲库）。
         fileprivate var attribution: [String: ListeningSourceAttribution.Resolution]?
         fileprivate var attributionKey: AttributionKey?
+        /// 读曲库(归属、歌曲特征)没读成:页面给重试,不能一直转圈。
+        var readFailed = false
 
         init() {}
     }
@@ -472,6 +477,7 @@ extension ListeningStatsView {
     private func refresh(trigger: RefreshTrigger) async {
         await Task.yield()
         guard !Task.isCancelled, trigger == refreshTrigger else { return }
+        model.readFailed = false
 
         let clearedAt = store.clearedAt
         let corpusKey = CorpusKey(
@@ -530,6 +536,7 @@ extension ListeningStatsView {
             ) {
                 librarySongs = catalogSongs
             } else if library != nil {
+                model.readFailed = true
                 return
             } else {
                 librarySongs = []
@@ -559,6 +566,7 @@ extension ListeningStatsView {
         ) {
             traits = catalogTraits
         } else if library != nil {
+            model.readFailed = true
             return
         } else {
             traits = [:]

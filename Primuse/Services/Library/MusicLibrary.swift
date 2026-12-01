@@ -9101,9 +9101,9 @@ extension MusicLibrary {
         Set(playlistSongIDs[Self.likedSongsPlaylistID] ?? [])
     }
 
-    func likedSongIDs(fromSourceID sourceID: String) -> [String] {
+    func likedSongIDs(fromSourceID sourceID: String) -> [String]? {
         let liked = playlistSongIDs[Self.likedSongsPlaylistID] ?? []
-        guard !liked.isEmpty, let lookup = lookupOutsideTheModel else { return [] }
+        guard let lookup = lookupOutsideTheModel, !liked.isEmpty else { return liked.isEmpty ? [] : nil }
         if deviceLocalExcludedSongIdentities.isEmpty,
            let sources = try? lookup.sourceIDs(ids: liked) {
             return zip(liked, sources).compactMap { id, src in src == sourceID ? id : nil }
@@ -9111,7 +9111,7 @@ extension MusicLibrary {
         if let rows = rowsForWritingWithoutTheModel(liked, lookup: lookup) {
             return liked.filter { rows[$0]?.sourceID == sourceID }
         }
-        return []
+        return nil
     }
 
     func setLiked(

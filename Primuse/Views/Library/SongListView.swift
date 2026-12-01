@@ -2005,11 +2005,11 @@ struct SongListView: View {
 
     /// 目录列表上的动作要整份 id:按显示顺序取好再做(播放、加入队列、导出)。
     private func withCatalogSongIDs(_ body: @escaping @MainActor ([String]) -> Void) {
-        Task { @MainActor in guard let ids = await catalogList.orderedSongIDs(), !ids.isEmpty else { return }; body(ids) }
+        Task { @MainActor in let ids = await catalogList.orderedSongIDs(); LibraryReadFailureNotice.deliver(ids, body) }
     }
 
     private func withCatalogSongIDs(in range: ClosedRange<Int>, _ body: @escaping @MainActor ([String]) -> Void) {
-        Task { @MainActor in guard let ids = await catalogList.orderedSongIDs(in: range), !ids.isEmpty else { return }; body(ids) }
+        Task { @MainActor in let ids = await catalogList.orderedSongIDs(in: range); LibraryReadFailureNotice.deliver(ids, body) }
     }
 
     private var requiresDownloadedSongSnapshot: Bool {
@@ -3368,7 +3368,7 @@ struct SongListView: View {
                 Task { @MainActor in
                     guard let songs = await SongListHeaderSongs.resolveVisibleSongs(
                         ids: ids, playableOnly: playableOnly, in: library
-                    ) else { return }
+                    ) else { LibraryReadFailureNotice.show(); return }
                     body(songs)
                 }
             }

@@ -13,6 +13,12 @@ extension MusicLibrary {
         return resolved
     }
 
+    /// `albumSongs`,但目录答不了时给 nil:调用方要靠这份歌写东西(手动发行类别)时,读失败不能当成「专辑里没有歌」。
+    func albumSongsIfReadable(_ albumID: String) -> [Song]? {
+        guard let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return nil }
+        return songsOutsideTheModel(forAlbum: albumID, lookup: lookup)
+    }
+
     func boundedSongs(forAlbum albumID: String) -> [Song] {
         albumSongs(albumID)
     }

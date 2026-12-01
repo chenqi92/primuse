@@ -69,12 +69,15 @@ enum SmartPlaylistEngine {
             host.flushAuthoritativeWritesSync()
         }
         guard let inputs = inputs(for: smart, in: library, history: history) else {
-            return computeMatch(smart, in: library, history: history)
+            return computeMatch(smart, in: library, history: history) ?? []
         }
         if let entry = library.smartPlaylistMatchCache[smart.id], entry.inputs == inputs {
             return finalized(entry.songs, smart: smart)
         }
-        let songs = computeMatch(smart, in: library, history: history)
+        // 算不出来(目录读不了)不是「没有匹配的歌」:不记进缓存,有上一份算好的就继续给它,下次再算。
+        guard let songs = computeMatch(smart, in: library, history: history) else {
+            return library.smartPlaylistMatchCache[smart.id].map { finalized($0.songs, smart: smart) } ?? []
+        }
         if library.smartPlaylistMatchCache.count >= 64 {
             library.smartPlaylistMatchCache.removeAll(keepingCapacity: true)
         }
@@ -146,7 +149,10 @@ enum SmartPlaylistEngine {
         _ smart: SmartPlaylist,
         in library: MusicLibrary,
         history: PlayHistoryStore
-    ) -> [Song] {
+    ) -> [Song]? {
+        #if DEBUG
+        if catalogEvaluationFailsForTesting { return nil }
+        #endif
         if let host = library.catalogHost, host.pendingWrites.pendingCount > 0 {
             host.flushAuthoritativeWritesSync()
         }
@@ -168,8 +174,13 @@ enum SmartPlaylistEngine {
                 return matched.ids.prefix(MusicLibrary.boundedCollectionSongLimit).compactMap { library.unobservedVisibleSong(id: $0) }
             }
         }
-        return []
+        return nil
     }
+
+    #if DEBUG
+    /// 测试用:让目录上的匹配当作读失败。
+    nonisolated(unsafe) static var catalogEvaluationFailsForTesting = false
+    #endif
 
     static func makeEvaluationPlan(
         for smart: SmartPlaylist,

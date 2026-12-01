@@ -24,7 +24,7 @@ struct AlbumGridView: View {
     /// 后台准备好的筛选结果。
     @State private var displayedAlbums: AlbumGridFilteredAlbums?
     /// 目录路径的列表(P3)。
-    @State private var catalogList = AlbumGridCatalogList()
+    @State private var catalogList = AlbumGridCatalogList(retryDelays: AlbumGridCatalogKey.retryDelays)
     @State private var artistNameSettings = ArtistNameSettingsStore.shared
     private let favorites = LibraryFavoritesStore.shared
 
@@ -109,7 +109,7 @@ struct AlbumGridView: View {
 
     /// 目录可读时读目录;按发行类别筛要目录里的发行类别算齐了(RC-b,见 `AlbumGridCatalogKey.catalogAnswers`),
     /// 没齐时照旧排内存里的专辑。读目录失败的那组条件改走内存路径。
-    private var catalogKey: AlbumGridCatalogKey? {
+    private var desiredCatalogKey: AlbumGridCatalogKey? {
         guard AlbumGridCatalogKey.catalogAnswers(AlbumReleaseCategory(rawValue: releaseCategory), library: library) else { return nil }
         let key = AlbumGridCatalogKey(
             order: albumOrder.browseOrder ?? .title, bySongCount: albumOrder == .songCount,
@@ -120,7 +120,12 @@ struct AlbumGridView: View {
             releaseCategory: AlbumReleaseCategory(rawValue: releaseCategory),
             releaseChoicesRevision: releaseCategory.isEmpty ? 0 : AlbumReleaseCategoryStore.shared.revision
         )
-        return catalogList.failedKey == key ? nil : key
+        return key
+    }
+
+    /// 读失败的那组条件不当目录键用,页面转圈等自动重读,重读用完了给重试(`catalogList.hasGivenUp`)。
+    private var catalogKey: AlbumGridCatalogKey? {
+        desiredCatalogKey.flatMap { catalogList.failedKey == $0 ? nil : $0 }
     }
 
     /// 正在显示的目录列表;条件刚变时先留着上一份,新的取好再换。
@@ -129,7 +134,7 @@ struct AlbumGridView: View {
     }
 
     private func updateCatalogList() {
-        guard let key = catalogKey, let host = library.catalogHost else {
+        guard let key = desiredCatalogKey, let host = library.catalogHost else {
             catalogList.reset()
             return
         }
@@ -192,7 +197,10 @@ struct AlbumGridView: View {
     #endif
 
     var body: some View {
-        if totalAlbumCount == 0 {
+        if AlbumGridCatalogKey.libraryHasNoAlbums(
+            readableCount: LibraryHubCatalogCountsModel.shared(for: library)?.readableCounts?.albums,
+            hasCatalog: library.catalogHost != nil, listCount: catalogKey == nil ? nil : catalogModel?.count
+        ) {
             EmptyStateView(
                 titleKey: "no_albums",
                 descriptionKey: "no_albums_desc",
@@ -220,7 +228,7 @@ struct AlbumGridView: View {
                 }
             #else
             Group {
-                if catalogKey != nil { iosCatalogGrid(catalogModel) } else { iosGrid(displayedResult, isPreparing: isPreparing) }
+                if catalogList.hasGivenUp { LibraryReadFailedView { catalogList.retry() } } else if catalogKey != nil { iosCatalogGrid(catalogModel) } else { iosGrid(displayedResult, isPreparing: isPreparing) }
             }
                 .serverCatalogPullToRefresh()
                 .safeAreaInset(edge: .top, spacing: 0) {
@@ -462,7 +470,9 @@ struct AlbumGridView: View {
                             outerPadding: EdgeInsets(top: 0, leading: PMSpace.xxxl, bottom: 0, trailing: PMSpace.xxxl)
                         )
 
-                        if preparing {
+                        if catalogList.hasGivenUp {
+                            LibraryReadFailedView { catalogList.retry() }.frame(maxWidth: .infinity, minHeight: 280)
+                        } else if preparing {
                             ProgressView()
                                 .controlSize(.small)
                                 .frame(maxWidth: .infinity, minHeight: 280)
