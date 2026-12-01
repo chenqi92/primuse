@@ -19,6 +19,7 @@ final class CatalogAuthoritativeWriteTests: XCTestCase {
         LibraryCatalogHost.importBatchHookForTesting = nil
         LibraryCatalogHost.importBatchSizeForTesting = nil
         CatalogUpgradeLaunchSession.overrideIDForTesting = nil
+        CatalogAuthoritativeBootstrapPlan.retiredLegacyFilesRetentionForTesting = nil
         for library in libraries {
             await library.stopCatalogMirror()
         }
@@ -339,8 +340,10 @@ final class CatalogAuthoritativeWriteTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: storeURL.path))
         await resumed.stopCatalogMirror()
 
-        // Next launch (session 2): catalog opens authoritative immediately and deletes all retired files!
+        // Next launch (session 2): catalog opens authoritative immediately and, once the retention period is over
+        // (shortened to nothing here; `CatalogUpgradeSafetyTests` covers the period itself), deletes all retired files.
         CatalogUpgradeLaunchSession.overrideIDForTesting = "upgrade-session-2"
+        CatalogAuthoritativeBootstrapPlan.retiredLegacyFilesRetentionForTesting = 0
         let nextLaunch = track(MusicLibrary(
             storageDirectory: legacyDir,
             artistNameConfiguration: .defaultValue
@@ -358,7 +361,7 @@ final class CatalogAuthoritativeWriteTests: XCTestCase {
         ] {
             XCTAssertFalse(
                 fm.fileExists(atPath: legacyDir.appendingPathComponent(retired).path),
-                "retired file \(retired) must be deleted on the next launch"
+                "retired file \(retired) must be deleted on a launch after the retention period"
             )
         }
 

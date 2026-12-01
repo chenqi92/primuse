@@ -2748,6 +2748,8 @@
 "playback_rate_reset" = "Normale sıfırla";
 "library" = "Arşiv";
 "library_preparing" = "Arşiv hazırlanıyor…";
+"library_upgrade_failed_title" = "Arşiv açılamadı";
+"library_upgrade_failed_message" = "Müziğiniz, çalma listeleriniz ve dinleme geçmişiniz hâlâ bu aygıtta. Hiçbir şey silinmedi. Boş alan olduğundan emin olun, ardından uygulamayı kapatıp yeniden açın.";
 "tag_editor_writeback_error_title" = "Müzik Dosyası Yazılamıyor";
 "family_sharing_title" = "Aile Paylaşımı";
 "in progress" = "devam ediyor";

@@ -750,6 +750,8 @@
 "audio_output" = "Audioausgabe";
 "library" = "Mediathek";
 "library_preparing" = "Mediathek wird vorbereitet …";
+"library_upgrade_failed_title" = "Mediathek konnte nicht geöffnet werden";
+"library_upgrade_failed_message" = "Deine Musik, Playlists und dein Hörverlauf befinden sich weiterhin auf diesem Gerät. Es wurde nichts gelöscht. Stelle sicher, dass genügend Speicherplatz frei ist, und beende und öffne die App dann erneut.";
 "cache_size" = "Cachegröße";
 "clear_cache" = "Cache leeren";
 "clear_cache_confirm" = "Alle zwischengespeicherten Dateien löschen?";

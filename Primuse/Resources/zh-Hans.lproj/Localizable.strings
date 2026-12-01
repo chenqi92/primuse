@@ -471,6 +471,8 @@
 "audio_output" = "音频输出";
 "library" = "资料库";
 "library_preparing" = "正在准备资料库…";
+"library_upgrade_failed_title" = "资料库暂时打不开";
+"library_upgrade_failed_message" = "你的音乐、歌单和播放记录都还在这台设备上，没有被删除。请确认设备有可用空间，然后退出并重新打开 App。";
 "cache_size" = "缓存大小";
 "clear_cache_confirm" = "确定要清除所有缓存文件吗？";
 "clear" = "清除";

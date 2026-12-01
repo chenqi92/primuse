@@ -1891,6 +1891,8 @@
 "later" = "Mais tarde";
 "library" = "Biblioteca";
 "library_preparing" = "Preparando sua biblioteca…";
+"library_upgrade_failed_title" = "Não foi possível abrir a biblioteca";
+"library_upgrade_failed_message" = "Suas músicas, playlists e histórico de reprodução continuam neste dispositivo. Nada foi apagado. Verifique se há espaço livre e depois feche e abra o app novamente.";
 "library_add_quick_access" = "Adicionar aos favoritos";
 "library_browse" = "Navegar na Biblioteca";
 "library_browse_flat" = "Plana";

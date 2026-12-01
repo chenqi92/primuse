@@ -458,6 +458,8 @@
 "audio_output" = "音訊輸出";
 "library" = "資料庫";
 "library_preparing" = "正在準備資料庫…";
+"library_upgrade_failed_title" = "資料庫暫時無法開啟";
+"library_upgrade_failed_message" = "你的音樂、播放清單和播放記錄都還在這部裝置上，沒有被刪除。請確認裝置有可用空間，然後結束並重新開啟 App。";
 "cache_size" = "快取大小";
 "clear_cache" = "清除快取";
 "clear_cache_confirm" = "確定要清除所有快取檔案嗎？";

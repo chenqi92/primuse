@@ -264,6 +264,9 @@ extension LibrarySnapshotSync {
     }
 
     func automaticUploadFingerprint() -> AutomaticUploadFingerprint? {
+        // 目录是从空重新开始的(损坏或者不见了)、歌还没重新扫描补齐:这份曲库不完整,不自动上传去替换云端那一份。
+        // 没有指纹就是「不欠上传」;手动上传不走这里。
+        guard !LibraryCatalog.startedEmptyAndNotYetRefilled(atCatalogPath: catalogURL.path) else { return nil }
         guard let library = Self.fileIdentity(at: libraryCacheURL) else { return nil }
         let cloudSourcesDigest = localSourcesData(including: [])
             .flatMap { cloudOutgoingSourcesData($0) }

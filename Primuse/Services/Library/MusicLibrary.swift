@@ -13735,11 +13735,11 @@ extension MusicLibrary {
 
     /// 清理歌单成员、最近播放用的「这个 id 还在不在曲库里」(口径同 `songForSynchronization`)。
     /// 模型在内存里:逐个查索引,与以前一样。不在内存里:把要问的 id 一次交给目录(不是一首一查)。
-    /// nil:此刻答不了,调用方什么都别删。
-
+    /// nil:此刻答不了(含目录是从空重建、歌还没重新扫描补齐的这段时间),调用方什么都别删。
     private func librarySongPresence<IDs: Sequence>(among ids: () -> IDs) -> ((String) -> Bool)? where IDs.Element == String {
         let asked = Array(ids())
         guard !asked.isEmpty else { return { _ in false } }
+        guard catalogHost?.rebuiltAfterCorruptionAt == nil else { return nil }
         if let present = presentSongIDsOutsideTheModel(asked) { return { present.contains($0) } }
         guard let lookup = lookupOutsideTheModel,
               let stored = storedSongsOutsideTheModel(asked, lookup: lookup, observed: false) else { return nil }
@@ -15258,7 +15258,7 @@ extension MusicLibrary {
     ///
     /// 返回清掉的成员数与最近播放条数;nil:没做(模型在内存里、目录这条路不通、读失败、期间状态变了)。
     func cleanPlaylistAndHistoryEntriesWithoutTheModel() async -> (members: Int, history: Int)? {
-        guard let lookup = smallStateWritesWithoutTheModel, let host = catalogHost else { return nil }
+        guard let lookup = smallStateWritesWithoutTheModel, let host = catalogHost, host.rebuiltAfterCorruptionAt == nil else { return nil }
         let asked = Array(Set(playlistSongIDs.values.joined()).union(recentPlaybackSongIDs))
         guard !asked.isEmpty else { return (0, 0) }
         let inputs = playlistCleanupInputs

@@ -750,6 +750,8 @@
 "audio_output" = "Sortie audio";
 "library" = "Bibliothèque";
 "library_preparing" = "Préparation de la bibliothèque…";
+"library_upgrade_failed_title" = "Impossible d’ouvrir la bibliothèque";
+"library_upgrade_failed_message" = "Votre musique, vos playlists et votre historique d’écoute sont toujours sur cet appareil. Rien n’a été supprimé. Vérifiez qu’il reste de l’espace libre, puis quittez et rouvrez l’app.";
 "cache_size" = "Taille du cache";
 "clear_cache" = "Vider le cache";
 "clear_cache_confirm" = "Supprimer tous les fichiers en cache ?";

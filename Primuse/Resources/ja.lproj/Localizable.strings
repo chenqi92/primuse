@@ -751,6 +751,8 @@
 "audio_output" = "オーディオ出力";
 "library" = "ライブラリ";
 "library_preparing" = "ライブラリを準備しています…";
+"library_upgrade_failed_title" = "ライブラリを開けませんでした";
+"library_upgrade_failed_message" = "音楽、プレイリスト、再生履歴はこのデバイスに残っており、何も削除されていません。空き容量を確認してから、アプリを終了してもう一度開いてください。";
 "cache_size" = "キャッシュサイズ";
 "clear_cache" = "キャッシュを消去";
 "clear_cache_confirm" = "すべてのキャッシュファイルを消去しますか？";
