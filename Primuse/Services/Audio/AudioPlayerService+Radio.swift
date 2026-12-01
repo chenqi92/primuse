@@ -88,9 +88,15 @@ extension AudioPlayerService {
         radioReconnectTask = nil
         radioReconnectAttempt = 0
         radioResolvedStreamURL = url
-        let inferredFormat = RadioStreamFormat.inferred(from: url)
-        radioPrefersDecodedTransport = station.streamFormat == .flac || inferredFormat == .flac
-        radioDidAttemptDecodedFallback = radioPrefersDecodedTransport
+        let needsDecoded = RadioTransportRoutingPolicy.prefersDecodedTransport(
+            stationFormat: station.streamFormat,
+            resolvedURL: url,
+            voiceBoostActive: effectiveVoiceBoostActive(for: station.playbackSong),
+            equalizerEnabled: equalizerService.isEnabled,
+            outputAllowsEffects: playbackSettings.outputMode == .effects
+        )
+        radioPrefersDecodedTransport = needsDecoded
+        radioDidAttemptDecodedFallback = needsDecoded
         radioDecodedFallbackNeedsValidation = false
 
         if let controller = castingController {
@@ -253,7 +259,7 @@ extension AudioPlayerService {
         playID id: UUID
     ) {
         radioUsesDecodedTransport = true
-        let source = RadioLiveStreamSource(url: url) { [weak self] metadata in
+        let source = RadioLiveStreamSource(url: url, allowsAnyFormat: true) { [weak self] metadata in
             Task { @MainActor [weak self] in
                 guard let self,
                       self.playID == id,
@@ -497,6 +503,15 @@ extension AudioPlayerService {
             radioSubtitleText = text
             return
         case .failed(let message, let shouldReconnect):
+            if radioUsesDecodedTransport,
+               radioPlaybackStartedAt == nil,
+               station.streamFormat != .flac,
+               radioResolvedStreamURL.map({ RadioStreamFormat.inferred(from: $0) != .flac }) == true {
+                radioPrefersDecodedTransport = false
+                radioDidAttemptDecodedFallback = true
+                startRadioTransport(station: station, playID: id)
+                return
+            }
             if !radioUsesDecodedTransport,
                !radioDidAttemptDecodedFallback,
                station.streamFormat == .automatic,
@@ -670,6 +685,45 @@ extension AudioPlayerService {
         configurationRecoveryOwnerPlayID = id
         #endif
         plog("📻 Rebuilding decoded radio transport after audio configuration change")
+        startRadioTransport(station: station, playID: id)
+    }
+
+    /// 只有非 HLS 电台在音效模式下支持本地解码与人声增强。
+    var canToggleCurrentRadioVoiceBoost: Bool {
+        guard isLiveRadio, let station = currentRadioStation else { return false }
+        let inferred = radioResolvedStreamURL.map { RadioStreamFormat.inferred(from: $0) }
+        return station.streamFormat != .hls && inferred != .hls && radioStreamFormat != .hls
+    }
+
+    func toggleCurrentRadioVoiceBoost() {
+        guard let station = currentRadioStation else { return }
+        let scopeID = SpokenWordAudioEffectsPolicy.radioScopeID(forStationID: station.id)
+        let target = !currentEffectiveVoiceBoostEnabled
+        let stored = SpokenWordAudioEffectsPolicy.storedVoiceBoostOverride(
+            for: target,
+            global: playbackSettings.radioVoiceBoostEnabled
+        )
+        SpokenWordAudioEffectsPreferences.shared.setVoiceBoostEnabled(stored, forScopeID: scopeID)
+    }
+
+    func reconcileRadioTransportForAudioEffects() {
+        guard isLiveRadio,
+              let station = currentRadioStation,
+              let url = radioResolvedStreamURL,
+              let id = playID,
+              isPlaying || isLoading else { return }
+        applySpokenWordVoiceBoost()
+        let desiredDecoded = RadioTransportRoutingPolicy.prefersDecodedTransport(
+            stationFormat: station.streamFormat,
+            resolvedURL: url,
+            voiceBoostActive: effectiveVoiceBoostActive(for: station.playbackSong),
+            equalizerEnabled: equalizerService.isEnabled,
+            outputAllowsEffects: playbackSettings.outputMode == .effects
+        )
+        guard desiredDecoded != radioUsesDecodedTransport else { return }
+        radioPrefersDecodedTransport = desiredDecoded
+        radioDidAttemptDecodedFallback = desiredDecoded
+        plog("📻 Switching live radio transport decoded=\(desiredDecoded) for audio effects")
         startRadioTransport(station: station, playID: id)
     }
 

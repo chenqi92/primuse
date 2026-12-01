@@ -82,3 +82,29 @@ public enum RadioLiveMetadataPolicy {
             : nil
     }
 }
+
+/// 直播电台链路路由策略：决定走本地 PCM 解码（经 AudioEngine 复用语音增强与均衡器）还是原生 AVPlayer。
+/// HLS 清单始终走 AVPlayer；FLAC / Ogg / Opus 始终走本地解码；普通 MP3/AAC HTTP 流在开启
+/// 电台人声增强或均衡器（且处于音效模式）时切入本地解码，其余时候沿用低功耗 AVPlayer。
+public enum RadioTransportRoutingPolicy {
+    public static func prefersDecodedTransport(
+        stationFormat: RadioStreamFormat,
+        resolvedURL: URL,
+        voiceBoostActive: Bool,
+        equalizerEnabled: Bool,
+        outputAllowsEffects: Bool
+    ) -> Bool {
+        let inferred = RadioStreamFormat.inferred(from: resolvedURL)
+        if stationFormat == .hls || inferred == .hls {
+            return false
+        }
+        if stationFormat == .flac || inferred == .flac {
+            return true
+        }
+        let ext = resolvedURL.pathExtension.lowercased()
+        if ext == "ogg" || ext == "oga" || ext == "opus" {
+            return true
+        }
+        return outputAllowsEffects && (voiceBoostActive || equalizerEnabled)
+    }
+}

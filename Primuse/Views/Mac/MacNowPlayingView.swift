@@ -787,6 +787,7 @@ struct MacNowPlayingView: View {
                         .frame(minWidth: 420, minHeight: 540)
                 }
             }
+            RadioVoiceBoostToggleButton(style: .circle(primary: playerPrimaryColor, onAccent: theme.onAccent, accent: theme.accentColor))
             // 电台没有「更多」菜单, 睡眠定时直接放在这排。
             Button { showsRadioSleepTimer.toggle() } label: {
                 circleIcon(player.isSleepTimerActive ? "moon.zzz.fill" : "moon.zzz",

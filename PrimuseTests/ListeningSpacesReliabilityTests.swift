@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import PrimuseKit
 import XCTest
@@ -264,5 +265,116 @@ final class ListeningSpacesReliabilityTests: XCTestCase {
 
         player.scheduleSleep(until: now.addingTimeInterval(45))
         XCTAssertFalse(player.handleSleepTimerShakeExtension(now: now.addingTimeInterval(1)))
+    }
+
+    func testToggleCurrentRadioVoiceBoostStoresPerStationOverrideAndRespectsHLS() throws {
+        let player = AudioPlayerService()
+        let prevRadioVoice = player.playbackSettings.radioVoiceBoostEnabled
+        cleanups.append { player.playbackSettings.radioVoiceBoostEnabled = prevRadioVoice }
+        player.playbackSettings.radioVoiceBoostEnabled = false
+
+        let talkStation = RadioStation(
+            id: "toggle-talk-\(UUID().uuidString)",
+            name: "Talk FM",
+            streamURL: "https://radio.example.com/talk.aac",
+            streamFormat: .aac
+        )
+        let scopeID = SpokenWordAudioEffectsPolicy.radioScopeID(forStationID: talkStation.id)
+        cleanups.append { SpokenWordAudioEffectsPreferences.shared.clear(forScopeID: scopeID) }
+
+        player.playbackKind = .liveRadio
+        player.currentRadioStation = talkStation
+        player.currentSong = talkStation.playbackSong
+        player.radioStreamFormat = .aac
+        player.radioResolvedStreamURL = URL(string: talkStation.streamURL)
+
+        XCTAssertTrue(player.canToggleCurrentRadioVoiceBoost)
+        XCTAssertFalse(player.currentEffectiveVoiceBoostEnabled)
+
+        player.toggleCurrentRadioVoiceBoost()
+        XCTAssertTrue(player.currentEffectiveVoiceBoostEnabled)
+
+        player.toggleCurrentRadioVoiceBoost()
+        XCTAssertFalse(player.currentEffectiveVoiceBoostEnabled)
+        XCTAssertFalse(SpokenWordAudioEffectsPreferences.shared.hasOverride(forScopeID: scopeID))
+
+        let hlsStation = RadioStation(
+            id: "hls-\(UUID().uuidString)",
+            name: "HLS FM",
+            streamURL: "https://radio.example.com/live.m3u8",
+            streamFormat: .hls
+        )
+        player.currentRadioStation = hlsStation
+        player.radioStreamFormat = .hls
+        player.radioResolvedStreamURL = URL(string: hlsStation.streamURL)
+        XCTAssertFalse(player.canToggleCurrentRadioVoiceBoost)
+    }
+
+    func testFFmpegStreamDecoderDecodesChunkedAudioAndRejectsSeeking() throws {
+        let sampleRate = 44_100
+        let channels = 2
+        let frameCount = 4_410
+        let pcmByteCount = frameCount * channels * MemoryLayout<Int16>.size
+        var wav = Data(capacity: 44 + pcmByteCount)
+        func appendLE16(_ value: UInt16) {
+            var le = value.littleEndian
+            withUnsafeBytes(of: &le) { wav.append(contentsOf: $0) }
+        }
+        func appendLE32(_ value: UInt32) {
+            var le = value.littleEndian
+            withUnsafeBytes(of: &le) { wav.append(contentsOf: $0) }
+        }
+        wav.append(contentsOf: "RIFF".utf8)
+        appendLE32(UInt32(36 + pcmByteCount))
+        wav.append(contentsOf: "WAVEfmt ".utf8)
+        appendLE32(16)
+        appendLE16(1)
+        appendLE16(UInt16(channels))
+        appendLE32(UInt32(sampleRate))
+        appendLE32(UInt32(sampleRate * channels * 2))
+        appendLE16(UInt16(channels * 2))
+        appendLE16(16)
+        wav.append(contentsOf: "data".utf8)
+        appendLE32(UInt32(pcmByteCount))
+        for frame in 0..<frameCount {
+            let sample = Int16(sin(2.0 * .pi * 440.0 * Double(frame) / Double(sampleRate)) * 12_000.0)
+            for _ in 0..<channels {
+                appendLE16(UInt16(bitPattern: sample))
+            }
+        }
+
+        var cursor = 0
+        let bridge = try FFmpegDecoderBridge(
+            streamRead: { maximumLength, atEOF, _ in
+                if cursor >= wav.count {
+                    atEOF.pointee = true
+                    return Data()
+                }
+                let step = min(min(maximumLength, 1024), wav.count - cursor)
+                let slice = wav[cursor..<(cursor + step)]
+                cursor += step
+                atEOF.pointee = false
+                return Data(slice)
+            },
+            formatHint: nil,
+            ioTimeout: 5
+        )
+
+        XCTAssertEqual(bridge.fileInfo.sampleRate, Double(sampleRate))
+        XCTAssertEqual(bridge.fileInfo.channelCount, channels)
+        XCTAssertThrowsError(try bridge.seek(toTime: 0.05))
+
+        var decodedFrames: AVAudioFrameCount = 0
+        var peakAmplitude: Float = 0
+        while let buffer = try bridge.readNextBuffer().buffer {
+            decodedFrames += buffer.frameLength
+            if let channelData = buffer.floatChannelData {
+                for i in 0..<Int(buffer.frameLength) {
+                    peakAmplitude = max(peakAmplitude, abs(channelData[0][i]))
+                }
+            }
+        }
+        XCTAssertEqual(Int(decodedFrames), frameCount)
+        XCTAssertGreaterThan(peakAmplitude, 0.25)
     }
 }

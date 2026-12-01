@@ -319,6 +319,7 @@ extension AudioPlayerService {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.applySpokenWordVoiceBoost()
+                self.reconcileRadioTransportForAudioEffects()
                 if self.currentEffectiveSmartSpeedLevel != activeSmartSpeedLevel,
                    self.currentItemIsSpokenWord,
                    !self.isCastingMode,

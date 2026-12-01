@@ -104,4 +104,34 @@ struct RadioPlaybackPolicyTests {
             ) == "https://img.example.com/a.jpg"
         )
     }
+
+    @Test func transportRoutingRoutesNonHLSToDecodedPipelineWhenDSPActiveOrNativeUnsupported() throws {
+        let mp3URL = try #require(URL(string: "https://radio.example.com/news.mp3"))
+        let aacURL = try #require(URL(string: "https://radio.example.com/talk.aac"))
+        let flacURL = try #require(URL(string: "https://radio.example.com/hifi.flac"))
+        let oggURL = try #require(URL(string: "https://radio.example.com/stream.ogg"))
+        let hlsURL = try #require(URL(string: "https://radio.example.com/live.m3u8"))
+
+        #expect(RadioTransportRoutingPolicy.prefersDecodedTransport(
+            stationFormat: .mp3, resolvedURL: mp3URL, voiceBoostActive: false, equalizerEnabled: false, outputAllowsEffects: true
+        ) == false)
+        #expect(RadioTransportRoutingPolicy.prefersDecodedTransport(
+            stationFormat: .mp3, resolvedURL: mp3URL, voiceBoostActive: true, equalizerEnabled: false, outputAllowsEffects: true
+        ) == true)
+        #expect(RadioTransportRoutingPolicy.prefersDecodedTransport(
+            stationFormat: .aac, resolvedURL: aacURL, voiceBoostActive: false, equalizerEnabled: true, outputAllowsEffects: true
+        ) == true)
+        #expect(RadioTransportRoutingPolicy.prefersDecodedTransport(
+            stationFormat: .mp3, resolvedURL: mp3URL, voiceBoostActive: true, equalizerEnabled: true, outputAllowsEffects: false
+        ) == false)
+        #expect(RadioTransportRoutingPolicy.prefersDecodedTransport(
+            stationFormat: .flac, resolvedURL: flacURL, voiceBoostActive: false, equalizerEnabled: false, outputAllowsEffects: false
+        ) == true)
+        #expect(RadioTransportRoutingPolicy.prefersDecodedTransport(
+            stationFormat: .automatic, resolvedURL: oggURL, voiceBoostActive: false, equalizerEnabled: false, outputAllowsEffects: false
+        ) == true)
+        #expect(RadioTransportRoutingPolicy.prefersDecodedTransport(
+            stationFormat: .hls, resolvedURL: hlsURL, voiceBoostActive: true, equalizerEnabled: true, outputAllowsEffects: true
+        ) == false)
+    }
 }

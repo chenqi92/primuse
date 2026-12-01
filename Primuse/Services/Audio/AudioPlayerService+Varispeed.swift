@@ -186,6 +186,7 @@ extension AudioPlayerService {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.reconcileAirPlaySampleBufferBackend()
+                self.reconcileRadioTransportForAudioEffects()
                 self.observeAirPlayBufferedCompatibility()
             }
         }

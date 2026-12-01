@@ -442,6 +442,9 @@ static BOOL FFmpegFormatRequiresPacketScanSeek(const AVInputFormat *iformat,
     const AVInputFormat *_forcedInputFormat;
     BOOL _containsDTSSync;
     AVFormatContext *_formatContext;
+    AVIOContext *_customIOContext;
+    FFmpegStreamReadBlock _streamReadBlock;
+    NSError *_streamReadError;
     AVCodecContext *_codecContext;
     AVPacket *_packet;
     AVFrame *_frame;
@@ -826,6 +829,163 @@ static BOOL FFmpegFormatRequiresPacketScanSeek(const AVInputFormat *iformat,
     return self;
 }
 
+static int FFmpegStreamAVIORead(void *opaque, uint8_t *buf, int buf_size) {
+    FFmpegDecoderBridge *bridge = (__bridge FFmpegDecoderBridge *)opaque;
+    if (!bridge || buf_size <= 0) return AVERROR_EOF;
+    return [bridge readLiveStreamBytes:buf maxLength:buf_size];
+}
+
+- (int)readLiveStreamBytes:(uint8_t *)buffer maxLength:(int)maxLength {
+    if (atomic_load_explicit(&_interruptState.cancelled, memory_order_acquire)) {
+        return AVERROR_EXIT;
+    }
+    if (!_streamReadBlock) return AVERROR_EOF;
+    BOOL atEOF = NO;
+    NSError *readError = nil;
+    NSData *chunk = _streamReadBlock(maxLength, &atEOF, &readError);
+    if (atomic_load_explicit(&_interruptState.cancelled, memory_order_acquire)) {
+        return AVERROR_EXIT;
+    }
+    if (readError) {
+        _streamReadError = readError;
+        return AVERROR(EIO);
+    }
+    if (chunk.length > 0) {
+        NSUInteger count = MIN(chunk.length, (NSUInteger)maxLength);
+        memcpy(buffer, chunk.bytes, count);
+        return (int)count;
+    }
+    return atEOF ? AVERROR_EOF : AVERROR(EAGAIN);
+}
+
+- (nullable instancetype)initWithStreamReadBlock:(FFmpegStreamReadBlock)readBlock
+                                      formatHint:(nullable NSString *)formatHint
+                                       ioTimeout:(NSTimeInterval)ioTimeout
+                                           error:(NSError **)error {
+    self = [super init];
+    if (!self) return nil;
+
+    NSTimeInterval boundedTimeout = isfinite(ioTimeout)
+        ? MIN(MAX(ioTimeout, 0.1), 3600.0)
+        : FFmpegDefaultIOTimeout;
+    _ioTimeoutNanos = (uint64_t)llround(boundedTimeout * 1000000000.0);
+    atomic_init(&_interruptState.cancelled, false);
+    atomic_init(&_interruptState.timedOut, false);
+    atomic_init(&_interruptState.deadlineNanos, 0);
+    _audioStreamIndex = -1;
+    _resamplerInputFormat = AV_SAMPLE_FMT_NONE;
+    av_channel_layout_uninit(&_resamplerInputLayout);
+    _streamReadBlock = [readBlock copy];
+
+    static const int kLiveIOBufferSize = 32768;
+    uint8_t *ioBuffer = av_malloc(kLiveIOBufferSize);
+    if (!ioBuffer) {
+        if (error) *error = FFmpegError(AVERROR(ENOMEM), @"Unable to allocate live stream buffer");
+        [self closeDecoder];
+        return nil;
+    }
+    _customIOContext = avio_alloc_context(
+        ioBuffer,
+        kLiveIOBufferSize,
+        0,
+        (__bridge void *)self,
+        FFmpegStreamAVIORead,
+        NULL,
+        NULL
+    );
+    if (!_customIOContext) {
+        av_free(ioBuffer);
+        if (error) *error = FFmpegError(AVERROR(ENOMEM), @"Unable to create live stream IO context");
+        [self closeDecoder];
+        return nil;
+    }
+    _customIOContext->seekable = 0;
+
+    _formatContext = avformat_alloc_context();
+    if (!_formatContext) {
+        if (error) *error = FFmpegError(AVERROR(ENOMEM), @"Unable to allocate input context");
+        [self closeDecoder];
+        return nil;
+    }
+    _formatContext->pb = _customIOContext;
+    _formatContext->flags |= AVFMT_FLAG_CUSTOM_IO;
+    _formatContext->probesize = 65536;
+    _formatContext->max_analyze_duration = (int64_t)(1.5 * AV_TIME_BASE);
+    _formatContext->interrupt_callback.callback = FFmpegInterruptCallback;
+    _formatContext->interrupt_callback.opaque = &_interruptState;
+
+    const AVInputFormat *forcedFormat = formatHint.length > 0
+        ? av_find_input_format(formatHint.UTF8String)
+        : NULL;
+    FFmpegBeginInterruptibleOperation(&_interruptState, _ioTimeoutNanos);
+    int result = avformat_open_input(&_formatContext, "", forcedFormat, NULL);
+    if (result < 0) {
+        if (error) *error = _streamReadError ?: FFmpegOperationError(result, @"Opening live radio stream", &_interruptState);
+        [self closeDecoder];
+        return nil;
+    }
+    FFmpegBeginInterruptibleOperation(&_interruptState, _ioTimeoutNanos);
+    result = avformat_find_stream_info(_formatContext, NULL);
+    if (result < 0) {
+        if (error) *error = _streamReadError ?: FFmpegOperationError(result, @"Reading live radio stream info", &_interruptState);
+        [self closeDecoder];
+        return nil;
+    }
+    const AVCodec *codec = NULL;
+    result = av_find_best_stream(_formatContext, AVMEDIA_TYPE_AUDIO, -1, -1, &codec, 0);
+    if (result < 0 || !codec) {
+        if (error) *error = FFmpegError(result < 0 ? result : AVERROR_DECODER_NOT_FOUND, @"No supported radio audio stream");
+        [self closeDecoder];
+        return nil;
+    }
+    _audioStreamIndex = result;
+    AVStream *stream = _formatContext->streams[_audioStreamIndex];
+    _codecContext = avcodec_alloc_context3(codec);
+    if (!_codecContext) {
+        if (error) *error = FFmpegError(AVERROR(ENOMEM), @"Unable to allocate radio decoder");
+        [self closeDecoder];
+        return nil;
+    }
+    result = avcodec_parameters_to_context(_codecContext, stream->codecpar);
+    if (result < 0) {
+        if (error) *error = FFmpegError(result, @"Unable to configure radio decoder");
+        [self closeDecoder];
+        return nil;
+    }
+    _codecContext->request_sample_fmt = AV_SAMPLE_FMT_FLTP;
+    result = avcodec_open2(_codecContext, codec, NULL);
+    if (result < 0) {
+        if (error) *error = FFmpegError(result, @"Unable to start radio decoder");
+        [self closeDecoder];
+        return nil;
+    }
+    _packet = av_packet_alloc();
+    _frame = av_frame_alloc();
+    if (!_packet || !_frame) {
+        if (error) *error = FFmpegError(AVERROR(ENOMEM), @"Unable to allocate radio decode buffers");
+        [self closeDecoder];
+        return nil;
+    }
+
+    _fileInfo = [[FFmpegAudioFileInfo alloc] init];
+    _fileInfo.sampleRate = _codecContext->sample_rate > 0
+        ? _codecContext->sample_rate : stream->codecpar->sample_rate;
+    _fileInfo.channelCount = _codecContext->ch_layout.nb_channels > 0
+        ? _codecContext->ch_layout.nb_channels : stream->codecpar->ch_layout.nb_channels;
+    int64_t bitRate = _codecContext->bit_rate > 0
+        ? _codecContext->bit_rate : stream->codecpar->bit_rate;
+    if (bitRate <= 0) bitRate = _formatContext->bit_rate;
+    _fileInfo.bitRateKbps = bitRate > 0 ? (NSInteger)(bitRate / 1000) : 0;
+    const AVCodecDescriptor *descriptor = avcodec_descriptor_get(_codecContext->codec_id);
+    const char *codecName = descriptor ? descriptor->name : codec->name;
+    _fileInfo.codecName = codecName ? [NSString stringWithUTF8String:codecName] : @"unknown";
+    const char *formatName = _formatContext->iformat ? _formatContext->iformat->name : NULL;
+    _fileInfo.formatName = formatName ? [NSString stringWithUTF8String:formatName] : @"unknown";
+    _fileInfo.lossless = descriptor && (descriptor->props & AV_CODEC_PROP_LOSSLESS);
+    _fileInfo.DSD = NO;
+    return self;
+}
+
 - (void)dealloc { [self closeDecoder]; }
 - (FFmpegAudioFileInfo *)fileInfo { return _fileInfo; }
 
@@ -1204,6 +1364,10 @@ static BOOL FFmpegFormatRequiresPacketScanSeek(const AVInputFormat *iformat,
 }
 
 - (BOOL)seekToTime:(NSTimeInterval)time error:(NSError **)error {
+    if (_customIOContext) {
+        if (error) *error = FFmpegError(AVERROR(ESPIPE), @"Live stream does not support seeking");
+        return NO;
+    }
     if (!_formatContext || _audioStreamIndex < 0 || !isfinite(time)) return NO;
     AVStream *stream = _formatContext->streams[_audioStreamIndex];
     if (!FFmpegFormatRequiresPacketScanSeek(_formatContext->iformat,
@@ -1246,6 +1410,12 @@ static BOOL FFmpegFormatRequiresPacketScanSeek(const AVInputFormat *iformat,
     av_packet_free(&_packet);
     avcodec_free_context(&_codecContext);
     avformat_close_input(&_formatContext);
+    if (_customIOContext) {
+        av_freep(&_customIOContext->buffer);
+        avio_context_free(&_customIOContext);
+    }
+    _streamReadBlock = nil;
+    _streamReadError = nil;
 }
 
 @end

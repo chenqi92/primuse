@@ -6076,19 +6076,19 @@ struct NowPlayingView: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
 
-                HStack(spacing: 7) {
-                    Circle()
-                        .fill(.red)
-                        .frame(width: 8, height: 8)
-                    Text("live_badge")
-                        .font(.caption.weight(.bold))
-                    LiveRadioElapsedTime()
+                HStack(spacing: 8) {
+                    HStack(spacing: 7) {
+                        Circle().fill(.red).frame(width: 8, height: 8)
+                        Text("live_badge").font(.caption.weight(.bold))
+                        LiveRadioElapsedTime()
+                    }
+                    .foregroundStyle(appearance.primary)
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .accessibilityLabel(Text("radio_live"))
+                    RadioVoiceBoostToggleButton(style: .capsule(primary: appearance.primary, accent: themedControlAccent))
                 }
-                .foregroundStyle(appearance.primary)
-                .padding(.horizontal, 12)
-                .frame(height: 30)
-                .background(.ultraThinMaterial, in: Capsule())
-                .accessibilityLabel(Text("radio_live"))
             }
             .padding(.horizontal, 32)
             // 台标先分高度，文字按自己的完整高度留位，不被挤成一行。
