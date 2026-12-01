@@ -111,6 +111,18 @@ extension LibraryCatalog {
         try hasPendingSortIndexes() || needsLocalizedIndexVerification() || hasPendingIndexRequalification()
     }
 
+    /// 目录里一行都还没有(刚新建):本地化索引都是空的,没有可验证的,记成当前身份下已验证。
+    /// 不这样记的话每一份新目录都「还欠一次验证」;验证要等到可以做后台维护的时候,等不到(App 在后台、设备发热)
+    /// 镜像就每隔一会儿回来问一次。之后整库导入补建索引时这个记号照常被清掉,真有数据的索引照常验证。
+    /// 已经有行的目录(这一步之前建的)不记,留给后台验证一遍。
+    static func markLocalizedIndexesVerifiedIfEmpty(in db: Database) throws {
+        let hasRows = try Bool.fetchOne(db, sql: """
+            SELECT EXISTS (SELECT 1 FROM song) OR EXISTS (SELECT 1 FROM album) OR EXISTS (SELECT 1 FROM artist)
+            """) ?? true
+        guard !hasRows else { return }
+        try setMeta(MetaKey.indexVerifiedIdentity, try collationIdentity(in: db), in: db)
+    }
+
     private static func verificationIdentityIfNeeded(in db: Database) throws -> String? {
         guard try metaValue(MetaKey.importState, in: db) != "running",
               try metaValue(MetaKey.sortIndexesDeferred, in: db) != "1" else { return nil }

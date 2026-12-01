@@ -38,6 +38,14 @@ struct LibraryCatalogIndexQuarantineTests {
         }.intersection(LibraryCatalogSchema.localizedIndexNames)
     }
 
+    /// 像加这项验证之前建的目录一样:本地化索引从没验证过。新建的空目录现在直接记成已验证(没有可验证的),
+    /// 之后逐首写入也不会把记号清掉,所以要「还欠一次验证」的测试先把记号拿掉。
+    static func forgetVerification(_ catalog: LibraryCatalog) throws {
+        try catalog.pool.write { db in
+            try LibraryCatalog.removeMeta(LibraryCatalog.MetaKey.indexVerifiedIdentity, in: db)
+        }
+    }
+
     static func albumCount(_ catalog: LibraryCatalog) throws -> Int {
         try catalog.pool.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM album") ?? 0 }
     }
@@ -47,6 +55,7 @@ struct LibraryCatalogIndexQuarantineTests {
         let fixture = try LibraryCatalogSortParityTests.makeFixture(seed: 81, count: 200)
         let path = fixture.temporary.path
         let albums = try Self.albumCount(fixture.temporary.catalog)
+        try Self.forgetVerification(fixture.temporary.catalog)
         fixture.temporary.catalog.close()
 
         let catalog = try Self.openInconsistent(path)
@@ -106,6 +115,7 @@ struct LibraryCatalogIndexQuarantineTests {
     func cleanCatalogIsVerifiedOnce() throws {
         let fixture = try LibraryCatalogSortParityTests.makeFixture(seed: 82, count: 120)
         let path = fixture.temporary.path
+        try Self.forgetVerification(fixture.temporary.catalog)
         fixture.temporary.catalog.close()
 
         let catalog = try LibraryCatalog(path: path)
@@ -141,6 +151,7 @@ struct LibraryCatalogIndexQuarantineTests {
     func quarantineIsScopedToTheIdentity() throws {
         let fixture = try LibraryCatalogSortParityTests.makeFixture(seed: 83, count: 150)
         let path = fixture.temporary.path
+        try Self.forgetVerification(fixture.temporary.catalog)
         fixture.temporary.catalog.close()
 
         let quarantined: Set<String>
@@ -174,6 +185,37 @@ struct LibraryCatalogIndexQuarantineTests {
         let verification = try #require(try changed.verifyLocalizedIndexesIfNeeded())
         #expect(verification.quarantined.isEmpty)
         #expect(try Self.present(changed) == LibraryCatalogSchema.localizedIndexNames)
+        #expect(try !changed.hasPendingIndexMaintenance())
+    }
+
+    @Test("A newly created empty catalog owes no verification; its first index build does")
+    func aNewEmptyCatalogOwesNoVerification() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        // 新建:空表上的索引没有可验证的,后台没有欠着的事(不然等不到维护时机的时候镜像会一直回来问)。
+        #expect(try !catalog.needsLocalizedIndexVerification())
+        #expect(try !catalog.hasPendingIndexMaintenance())
+        #expect(try catalog.verifyLocalizedIndexesIfNeeded() == nil)
+        // 逐首写入不欠验证(索引是一行一行维护的,与验证过的现有目录之后再写入一样)。
+        let fixture = try LibraryCatalogSortParityTests.makeFixture(seed: 85, count: 60)
+        try catalog.apply(upserts: fixture.songs)
+        #expect(try !catalog.needsLocalizedIndexVerification())
+        catalog.close()
+        fixture.temporary.catalog.close()
+
+        // 已经有行、却没有记号的目录(这一步之前建的):打开时不会被当成新建的,照常欠一次验证。
+        let existing = try LibraryCatalog(path: temporary.path)
+        try Self.forgetVerification(existing)
+        existing.close()
+        let reopened = try LibraryCatalog(path: temporary.path)
+        #expect(try reopened.needsLocalizedIndexVerification())
+        // 系统变了:索引拆掉重建,重建之后要验证(真有数据的索引照常验证)。
+        reopened.close()
+        let changed = try LibraryCatalog(path: temporary.path, systemVersion: Self.newSystem)
+        #expect(try changed.buildPendingSortIndexes())
+        #expect(try changed.needsLocalizedIndexVerification())
+        let verification = try #require(try changed.verifyLocalizedIndexesIfNeeded())
+        #expect(verification.quarantined.isEmpty)
         #expect(try !changed.hasPendingIndexMaintenance())
     }
 

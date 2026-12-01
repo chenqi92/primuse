@@ -110,7 +110,8 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         try store.replaceAll(with: Self.makeSongs(40))
         try store.markMigrationCompleted(version: 10)
 
-        let host = LibraryCatalogHost(directory: directory, startDelay: .zero, log: { _ in })
+        let lines = OSAllocatedLogLines()
+        let host = LibraryCatalogHost(directory: directory, startDelay: .zero, log: { lines.append($0) })
         host.beginUpgradeMigrationIfNeeded(inputs: Self.defaultInputs, excludingSong: nil)
         await host.mirror.waitUntilIdle()
         let catalog = try XCTUnwrap(host.mirror.readableCatalog)
@@ -121,6 +122,8 @@ final class LibraryCatalogMirrorTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertFalse(try catalog.needsLocalizedIndexVerification(), "verified once in the background")
+        // 新建的空目录本身不欠验证;欠的是整库导入之后补建出来的索引 —— 这一遍确实跑过。
+        XCTAssertEqual(lines.values.filter { $0.contains("catalog localized indexes verified") }.count, 1)
         XCTAssertTrue(try catalog.quarantinedLocalizedIndexNames().isEmpty, "indexes that verify cleanly are kept")
         XCTAssertFalse(try catalog.hasPendingIndexMaintenance())
         try assertCatalogMatchesStore(catalog)
