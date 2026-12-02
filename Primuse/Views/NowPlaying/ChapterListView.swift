@@ -355,6 +355,16 @@ struct SpokenWordContentsView: View {
                 }
                 #endif
             }
+            if !entries.isEmpty {
+                ShareLink(item: bookmarksMarkdown(entries)) {
+                    Label("share", systemImage: "square.and.arrow.up")
+                        .font(.subheadline)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(palette?.accent ?? spokenContentsSheetAccent)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
             if !isSheet {
                 addBookmarkButton
                     .buttonStyle(.plain)
@@ -365,6 +375,23 @@ struct SpokenWordContentsView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(isSheet ? .automatic : .hidden)
+    }
+
+    private func bookmarksMarkdown(_ entries: [SpokenWordBookBookmarkPolicy.Entry]) -> String {
+        let title = player.currentSpokenWordBook?.title
+            ?? player.currentSong?.albumTitle
+            ?? player.currentSong?.title
+            ?? ""
+        let author = player.currentSpokenWordBook?.author ?? player.currentSong?.artistName
+        let exported = entries.map { entry in
+            ListeningNotesExporter.BookmarkEntry(
+                title: entry.bookmark.title,
+                partTitle: entry.partNumber.map { "#\($0)" },
+                position: entry.bookmark.position,
+                createdAt: entry.bookmark.createdAt
+            )
+        }
+        return ListeningNotesExporter.bookmarksMarkdown(title: title, author: author, entries: exported)
     }
 
     private var addBookmarkButton: some View {

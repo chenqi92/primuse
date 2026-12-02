@@ -379,6 +379,19 @@ struct RadioStationDetailView: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 if !entries.isEmpty {
+                    ShareLink(
+                        item: ListeningNotesExporter.radioHistoryMarkdown(
+                            stationName: station.name,
+                            streamURL: station.streamURL,
+                            entries: entries
+                        )
+                    ) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.subheadline)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(RadioSpacePalette.accent)
+                    .accessibilityLabel(Text("share"))
                     Button("clear") { showsClearHistoryConfirm = true }
                         .font(.subheadline)
                         .buttonStyle(.plain)

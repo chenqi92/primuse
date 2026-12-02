@@ -108,3 +108,24 @@ public enum RadioTransportRoutingPolicy {
         return outputAllowsEffects && (voiceBoostActive || equalizerEnabled)
     }
 }
+
+/// 直播电台卡顿看门狗与网络恢复即时重连策略：
+/// - 原生 AVPlayer 长时间停留在缓冲/无声状态时，由看门狗超时后交回重连状态机；
+/// - 断网后进入指数退避等待期间，一旦网络路径恢复可达，立刻跳过剩余退避时间重连。
+public enum RadioStallWatchdogPolicy {
+    public static let stallTimeoutSeconds: TimeInterval = 18
+
+    public static func shouldTriggerImmediateReconnectOnNetworkReachability(
+        isLiveRadio: Bool,
+        isNetworkReachable: Bool,
+        playbackIntended: Bool,
+        awaitingInterruptionEnd: Bool,
+        hasPendingReconnect: Bool,
+        isPlaying: Bool
+    ) -> Bool {
+        guard isLiveRadio, isNetworkReachable, playbackIntended, !awaitingInterruptionEnd else {
+            return false
+        }
+        return hasPendingReconnect || !isPlaying
+    }
+}

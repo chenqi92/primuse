@@ -134,4 +134,40 @@ struct RadioPlaybackPolicyTests {
             stationFormat: .hls, resolvedURL: hlsURL, voiceBoostActive: true, equalizerEnabled: true, outputAllowsEffects: true
         ) == false)
     }
+
+    @Test func stallWatchdogAndNetworkRecoveryReconnectPolicy() {
+        #expect(RadioStallWatchdogPolicy.stallTimeoutSeconds >= 10)
+        #expect(RadioStallWatchdogPolicy.shouldTriggerImmediateReconnectOnNetworkReachability(
+            isLiveRadio: true,
+            isNetworkReachable: true,
+            playbackIntended: true,
+            awaitingInterruptionEnd: false,
+            hasPendingReconnect: true,
+            isPlaying: false
+        ))
+        #expect(!RadioStallWatchdogPolicy.shouldTriggerImmediateReconnectOnNetworkReachability(
+            isLiveRadio: true,
+            isNetworkReachable: false,
+            playbackIntended: true,
+            awaitingInterruptionEnd: false,
+            hasPendingReconnect: true,
+            isPlaying: false
+        ))
+        #expect(!RadioStallWatchdogPolicy.shouldTriggerImmediateReconnectOnNetworkReachability(
+            isLiveRadio: true,
+            isNetworkReachable: true,
+            playbackIntended: true,
+            awaitingInterruptionEnd: false,
+            hasPendingReconnect: false,
+            isPlaying: true
+        ))
+        #expect(!RadioStallWatchdogPolicy.shouldTriggerImmediateReconnectOnNetworkReachability(
+            isLiveRadio: false,
+            isNetworkReachable: true,
+            playbackIntended: true,
+            awaitingInterruptionEnd: false,
+            hasPendingReconnect: true,
+            isPlaying: false
+        ))
+    }
 }

@@ -594,22 +594,30 @@ extension AudioPlayerService {
         updatePlaybackState()
     }
 
-    private func scheduleRadioReconnect(station: RadioStation, playID id: UUID) {
+    private func scheduleRadioReconnect(station: RadioStation, playID id: UUID, immediate: Bool = false) {
         radioReconnectTask?.cancel()
-        radioReconnectAttempt += 1
-        let delay = min(pow(2, Double(max(0, radioReconnectAttempt - 1))), 15)
+        if immediate {
+            radioReconnectAttempt = 0
+        } else {
+            radioReconnectAttempt += 1
+        }
+        let delay: Double = immediate ? 0 : min(pow(2, Double(max(0, radioReconnectAttempt - 1))), 15)
         isLoading = true
+        RadioNetworkRecoveryObserver.shared.start(for: self)
         radioReconnectTask = Task { @MainActor [weak self] in
-            do {
-                try await Task.sleep(for: .seconds(delay))
-            } catch {
-                return
+            if delay > 0 {
+                do {
+                    try await Task.sleep(for: .seconds(delay))
+                } catch {
+                    return
+                }
             }
             guard let self,
                   self.playID == id,
                   self.currentRadioStation?.id == station.id,
                   self.interruptionResumePolicy.playbackIsIntended,
                   !self.interruptionResumePolicy.isAwaitingInterruptionEnd else { return }
+            self.radioReconnectTask = nil
             if station.requiresSourceStreamResolution {
                 do {
                     self.radioResolvedStreamURL = try await self.resolveRadioStreamURL(
@@ -633,7 +641,27 @@ extension AudioPlayerService {
         }
     }
 
+    @discardableResult
+    func handleRadioNetworkRecoveryIfNeeded(isNetworkReachable: Bool = NetworkMonitor.shared.isReachable) -> Bool {
+        guard let station = currentRadioStation,
+              let id = playID,
+              RadioStallWatchdogPolicy.shouldTriggerImmediateReconnectOnNetworkReachability(
+                  isLiveRadio: isLiveRadio,
+                  isNetworkReachable: isNetworkReachable,
+                  playbackIntended: interruptionResumePolicy.playbackIsIntended,
+                  awaitingInterruptionEnd: interruptionResumePolicy.isAwaitingInterruptionEnd,
+                  hasPendingReconnect: radioReconnectTask != nil,
+                  isPlaying: isPlaying
+              ) else {
+            return false
+        }
+        plog("📻 Network path recovered; reconnecting '\(station.name)' immediately")
+        scheduleRadioReconnect(station: station, playID: id, immediate: true)
+        return true
+    }
+
     func stopRadioTransport(clearSelection: Bool) {
+        RadioNetworkRecoveryObserver.shared.stop(for: self)
         radioReconnectTask?.cancel()
         radioReconnectTask = nil
         radioPlaybackController.stop()
@@ -781,5 +809,54 @@ extension AudioPlayerService {
         updateNowPlayingInfo()
         updateNowPlayingArtworkIfNeeded()
         updatePlaybackState()
+    }
+}
+
+/// 仅在直播电台进入退避重连等待时监听 `NetworkMonitor.pathGeneration`：
+/// 网络恢复可达即刻唤醒重连，正常播放或停止后不留常驻观察。
+@MainActor
+private final class RadioNetworkRecoveryObserver {
+    static let shared = RadioNetworkRecoveryObserver()
+
+    private weak var player: AudioPlayerService?
+    private var lastObservedGeneration: UInt64 = 0
+    private var isObserving = false
+
+    func start(for player: AudioPlayerService) {
+        self.player = player
+        lastObservedGeneration = NetworkMonitor.shared.pathGeneration
+        guard !isObserving else { return }
+        isObserving = true
+        trackNextPathChange()
+    }
+
+    func stop(for player: AudioPlayerService) {
+        guard self.player === player else { return }
+        self.player = nil
+        isObserving = false
+    }
+
+    private func trackNextPathChange() {
+        guard isObserving, player != nil else {
+            isObserving = false
+            return
+        }
+        withObservationTracking {
+            _ = NetworkMonitor.shared.pathGeneration
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.isObserving, let player = self.player else { return }
+                let generation = NetworkMonitor.shared.pathGeneration
+                if generation != self.lastObservedGeneration {
+                    self.lastObservedGeneration = generation
+                    _ = player.handleRadioNetworkRecoveryIfNeeded()
+                }
+                if player.isLiveRadio, player.radioReconnectTask != nil {
+                    self.trackNextPathChange()
+                } else {
+                    self.isObserving = false
+                }
+            }
+        }
     }
 }

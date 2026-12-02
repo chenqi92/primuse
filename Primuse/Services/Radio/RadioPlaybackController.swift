@@ -38,6 +38,7 @@ final class RadioPlaybackController: NSObject {
     private var inferredFormat: RadioStreamFormat = .automatic
     private var generation = UUID()
     private var terminalFailureDelivered = false
+    private var stallWatchdogTask: Task<Void, Never>?
 
     func start(url: URL, volume: Float, eventHandler: @escaping (Event) -> Void) {
         stop()
@@ -48,6 +49,7 @@ final class RadioPlaybackController: NSObject {
         self.inferredFormat = RadioStreamFormat.inferred(from: url)
         terminalFailureDelivered = false
         eventHandler(.loading)
+        armStallWatchdog(generation: generation)
 
         let asset = AVURLAsset(url: url)
         let item = AVPlayerItem(asset: asset)
@@ -88,9 +90,14 @@ final class RadioPlaybackController: NSObject {
             Task { @MainActor [weak self] in
                 guard let self, self.generation == generation else { return }
                 switch player.timeControlStatus {
-                case .playing: self.eventHandler?(.playing)
-                case .waitingToPlayAtSpecifiedRate: self.eventHandler?(.buffering)
-                case .paused: break
+                case .playing:
+                    self.disarmStallWatchdog()
+                    self.eventHandler?(.playing)
+                case .waitingToPlayAtSpecifiedRate:
+                    self.armStallWatchdog(generation: generation)
+                    self.eventHandler?(.buffering)
+                case .paused:
+                    self.disarmStallWatchdog()
                 @unknown default: break
                 }
             }
@@ -114,6 +121,7 @@ final class RadioPlaybackController: NSObject {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.generation == generation else { return }
+                self.armStallWatchdog(generation: generation)
                 self.eventHandler?(.buffering)
             }
         }
@@ -143,6 +151,7 @@ final class RadioPlaybackController: NSObject {
     }
 
     func stop() {
+        disarmStallWatchdog()
         generation = UUID()
         player?.pause()
         player?.replaceCurrentItem(with: nil)
@@ -180,7 +189,29 @@ final class RadioPlaybackController: NSObject {
         eventHandler?(.ready(format: inferredFormat, bitRate: bitRate))
     }
 
+    private func armStallWatchdog(generation: UUID) {
+        guard stallWatchdogTask == nil else { return }
+        let timeout = RadioStallWatchdogPolicy.stallTimeoutSeconds
+        stallWatchdogTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(timeout))
+            } catch {
+                return
+            }
+            guard let self, self.generation == generation, !self.terminalFailureDelivered else { return }
+            self.stallWatchdogTask = nil
+            plog("📻 Radio stall watchdog triggered after \(Int(timeout))s; reconnecting")
+            self.publishFailure(nil, shouldReconnect: true)
+        }
+    }
+
+    private func disarmStallWatchdog() {
+        stallWatchdogTask?.cancel()
+        stallWatchdogTask = nil
+    }
+
     private func publishFailure(_ error: Error?, shouldReconnect: Bool) {
+        disarmStallWatchdog()
         guard !terminalFailureDelivered else { return }
         terminalFailureDelivered = true
         let message = error?.localizedDescription ?? String(localized: "radio_stream_ended")

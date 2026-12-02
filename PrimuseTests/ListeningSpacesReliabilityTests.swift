@@ -500,4 +500,31 @@ final class ListeningSpacesReliabilityTests: XCTestCase {
         XCTAssertEqual(store.position(forSongID: song1.id)?.position ?? -1, 420, accuracy: 0.5)
         XCTAssertNil(store.position(forSongID: song2.id))
     }
+
+    func testRadioNetworkRecoveryResetsBackoffAndSchedulesImmediateReconnect() {
+        let player = AudioPlayerService()
+        cleanups.append { player.stopRadioTransport(clearSelection: true) }
+
+        let station = RadioStation(
+            id: "reconnect-\(UUID().uuidString)",
+            name: "News FM",
+            streamURL: "https://radio.example.com/news.mp3",
+            streamFormat: .mp3
+        )
+        player.playbackKind = .liveRadio
+        player.currentRadioStation = station
+        player.currentSong = station.playbackSong
+        player.playID = UUID()
+        player.isPlaying = false
+        player.radioReconnectAttempt = 4
+        player.registerPlayIntent()
+        player.radioReconnectTask = Task { try? await Task.sleep(for: .seconds(60)) }
+
+        XCTAssertFalse(player.handleRadioNetworkRecoveryIfNeeded(isNetworkReachable: false))
+        XCTAssertEqual(player.radioReconnectAttempt, 4)
+
+        XCTAssertTrue(player.handleRadioNetworkRecoveryIfNeeded(isNetworkReachable: true))
+        XCTAssertEqual(player.radioReconnectAttempt, 0)
+        XCTAssertNotNil(player.radioReconnectTask)
+    }
 }
