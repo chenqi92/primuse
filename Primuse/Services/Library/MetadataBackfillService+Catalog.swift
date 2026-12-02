@@ -12,6 +12,8 @@ extension MetadataBackfillService {
             scope: LibrarySongScope = .everything,
             _ visit: (Song) -> Bool
         ) throws {
+            let job = HeavyJobLedger.begin("backfill.walk")
+            defer { HeavyJobLedger.end(job) }
             let renamedTargetByOldID = Self.renamedTargets(from: pending)
             let scopedSourceID = Self.singleSourceID(of: scope)
             var seenPending = Set<String>()
@@ -55,6 +57,8 @@ extension MetadataBackfillService {
             store: MetadataBackfillMaintenanceStore,
             _ visit: (Song, LibraryCatalogMaintenanceRow) -> Bool
         ) throws {
+            let job = HeavyJobLedger.begin("backfill.walk")
+            defer { HeavyJobLedger.end(job) }
             let renamedTargetByOldID = Self.renamedTargets(from: pending)
             let scopedSourceID = Self.singleSourceID(of: scope)
             var seenPending = Set<String>()

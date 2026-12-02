@@ -218,6 +218,8 @@ extension AlbumRecommendationService {
                     ).map { ListeningTextKey.folded($0.name) })
                     let fromCatalog = try await withTaskCancellationHandler {
                         try await resolvedReader.read { catalog -> RefreshResult? in
+                            let job = HeavyJobLedger.begin("albums.recommend")
+                            defer { HeavyJobLedger.end(job) }
                             guard let index = try reusableIndex ?? AlbumCandidateIndex.build(
                                 catalog: catalog, scope: .visibleMusic, libraryGeneration: generation, isCancelled: isCancelled
                             ) else { return nil }

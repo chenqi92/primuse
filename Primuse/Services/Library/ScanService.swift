@@ -6302,6 +6302,8 @@ extension ScanService {
             guard fence() else { throw CancellationError() }
             if let syncState = committedState {
                 let catalog = await Task.detached(priority: .utility) {
+                    let job = HeavyJobLedger.begin("scan.artistArtwork")
+                    defer { HeavyJobLedger.end(job) }
                     let built = SourceArtistArtworkCatalog(sourceID: source.id, index: syncState.index)
                     // 这是整源替换。整份索引里一张歌手图候选都没有时(服务器源的层级里只有歌名,
                     // 永远如此)引用必然为空, 每首歌的上级目录表用不上: 存一份空的,

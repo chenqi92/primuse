@@ -258,7 +258,9 @@ extension ListeningIntentService {
                 do {
                     let fromCatalog = try await withTaskCancellationHandler {
                         try await resolvedReader.read { catalog -> LightingResult? in
-                            try Self.lighting(
+                            let job = HeavyJobLedger.begin("intents.lighting")
+                            defer { HeavyJobLedger.end(job) }
+                            return try Self.lighting(
                                 history: Self.history(entries, now: now), intents: intents, curatedIntents: curatedIntents,
                                 computesPersonal: computesPersonal, libraryGeneration: generation, isCancelled: isCancelled,
                                 profile: { try ListeningProfile.build(catalog: catalog, scope: .visibleMusic, history: $0, isCancelled: isCancelled) },

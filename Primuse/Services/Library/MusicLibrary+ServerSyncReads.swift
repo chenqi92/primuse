@@ -176,6 +176,8 @@ extension MusicLibrary {
                   let lookup = authoritativeCatalogLookup ?? lookupOutsideTheModel else { return nil }
             let catalog = lookup.catalog
             let rows = await Task.detached(priority: .utility) { () -> [(songID: String, itemID: String, albumID: String?)]? in
+                let job = HeavyJobLedger.begin("rating.walk")
+                defer { HeavyJobLedger.end(job) }
                 var found: [(songID: String, itemID: String, albumID: String?)] = []
                 do {
                     try catalog.forEachSongPathCueFlagAndAlbumID(.source(sourceID), withAlbumID: withAlbumIDs) { id, filePath, isCueTrack, albumID in
@@ -225,6 +227,8 @@ extension MusicLibrary {
             }
             let catalog = lookup.catalog
             let groups = await Task.detached(priority: .utility) { () -> ServerRatingSyncService.AlbumGroups? in
+                let job = HeavyJobLedger.begin("rating.albums")
+                defer { HeavyJobLedger.end(job) }
                 var groups = ServerRatingSyncService.AlbumGroups()
                 do {
                     try catalog.forEachSongPathCueFlagAndAlbumID(.source(sourceID), withAlbumID: true) { _, filePath, isCueTrack, albumID in

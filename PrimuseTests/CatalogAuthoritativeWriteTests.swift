@@ -350,6 +350,8 @@ final class CatalogAuthoritativeWriteTests: XCTestCase {
         ))
         XCTAssertEqual(nextLaunch.upgradeMigrationState, .ready)
         await nextLaunch.waitForCatalogMirror()
+        // The cleanup is queued on the mirror's work queue at launch; `waitForCatalogMirror` does not wait for it.
+        nextLaunch.catalogHost?.mirror.workQueue.sync {}
 
         for retired in [
             "library-songs.sqlite",

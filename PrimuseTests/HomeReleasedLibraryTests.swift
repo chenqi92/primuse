@@ -77,12 +77,16 @@ final class HomeReleasedLibraryTests: LibraryReleasedTwinTestCase {
     /// 换了一次刷新(调用方的 Task 被取消)时,整库那一趟停下、抛 `CancellationError`,不交回半截的结果。
     /// 两条池读连接先被占着,取消落在这一趟排队等连接的时候;放开后它一开头就看到取消。
     /// 改之前:遍历看不到取消,照样走完整库、交回结果。
+    ///
+    /// 占着的必须是这一趟会读的那一份目录:启动后分组配置可能还在应用(冻结读、重建、解冻,见 `applyConfiguration`),
+    /// 那时冻结视图是另一个连接池,占着它挡不住读实时目录的这一趟。所以每一轮先等读没冻结,跑完核对这期间没冻结过、
+    /// 给出的仍是同一份目录才算数,不然再来一轮。
     func testCancelledHighlightsStopAndGiveNoResult() async throws {
         let songs = Self.fixture(prefix: "home-cancel")
         let (library, _) = try makeLaunchedTwin("home-cancel", songs: songs)
         await library.waitForCatalogMirror()
         let reader = try XCTUnwrap(library.readableCatalogReader)
-        let catalog = try XCTUnwrap(library.catalogHost?.mirror.caughtUpCatalog)
+        let mirror = try XCTUnwrap(library.catalogHost?.mirror)
         let seeds = HomeHeroCarouselSeeds(prepared: nil, dayStamp: 20_261_202)
         @Sendable func highlights() async throws -> HomeView.CatalogLibraryHighlights {
             try await HomeView.catalogLibraryHighlights(
@@ -93,6 +97,29 @@ final class HomeReleasedLibraryTests: LibraryReleasedTwinTestCase {
         let answered = try await highlights()
         XCTAssertFalse(answered.latestAdded.isEmpty, "not cancelled, it answers")
 
+        for attempt in 1...5 {
+            await library.waitForCatalogMirror()
+            guard !mirror.readsAreFrozen, let catalog = mirror.readableCatalog else {
+                try await Task.sleep(for: .milliseconds(200))
+                continue
+            }
+            let freezes = mirror.statistics.frozenReads
+            let outcome = try await Self.highlightsCancelledWhileQueued(holding: catalog, highlights)
+            guard mirror.statistics.frozenReads == freezes, mirror.readableCatalog === catalog else {
+                // 这一轮里目录冻结或换过:这一趟读的未必是被占着的那一份,结果不算数。
+                continue
+            }
+            XCTAssertEqual(outcome, "cancelled", "attempt \(attempt)")
+            return
+        }
+        XCTFail("the catalog kept freezing its reads; no attempt held the catalog the walk read")
+    }
+
+    /// 占住 `catalog` 的全部池读连接,起一趟 `highlights`,300 ms 后取消再放开连接;返回这一趟的结局。
+    private static func highlightsCancelledWhileQueued(
+        holding catalog: LibraryCatalog,
+        _ highlights: @escaping @Sendable () async throws -> HomeView.CatalogLibraryHighlights
+    ) async throws -> String {
         let readers = LibraryScale.maximumReaderCount
         let entered = DispatchSemaphore(value: 0)
         let release = DispatchSemaphore(value: 0)
@@ -122,10 +149,12 @@ final class HomeReleasedLibraryTests: LibraryReleasedTwinTestCase {
                 return "failed: \(error)"
             }
         }
-        try await Task.sleep(for: .milliseconds(300))
-        task.cancel()
-        for _ in 0..<readers { release.signal() }
-        let outcome = await task.value
-        XCTAssertEqual(outcome, "cancelled")
+        // 取消与放开在后台线程上做:占着的连接也挡住主线程上的同步读(启动后的重算),主线程一卡,在主线程上等着做的
+        // 取消就落到看门狗放开连接之后,那时这一趟早已走完。
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) {
+            task.cancel()
+            for _ in 0..<readers { release.signal() }
+        }
+        return await task.value
     }
 }

@@ -1014,6 +1014,7 @@ targets:
       # 内网自动发现(Bonjour/NWBrowser 找 NAS),与 iOS/macOS 同一份实现
       - path: Primuse/Services/Sources/NetworkDiscoveryService.swift
       - path: Primuse/Utilities/FileLogger.swift
+      - path: Primuse/Utilities/HeavyJobLedger.swift
       - path: Primuse/Utilities/Extensions/TimeInterval+Format.swift
       # 沉浸播放:风格枚举与共享工艺层,与 iOS / macOS 同一份实现
       - path: Primuse/Services/FullscreenPlayerEffectSettings.swift
