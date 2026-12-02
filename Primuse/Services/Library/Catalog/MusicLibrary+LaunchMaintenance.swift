@@ -73,6 +73,14 @@ extension MusicLibrary {
 
     // MARK: 等认领的云端身份
 
+    /// 一次读遍目录、一个身份也没认领到时记下的样子。同一批身份、同样的目录(`ServerSyncReadToken`:
+    /// 同一份目录、写序号与排除修订都没变)再读一遍结果必然一样,不必再整库走一遍。
+    struct PendingIdentityCatalogMiss: Equatable {
+        let identities: Set<SongIdentity>
+        let exactIDOnly: Bool
+        let catalog: ServerSyncReadToken
+    }
+
     /// 等认领的云端身份重试一次(`schedulePendingIdentityFlush` 到点),经曲库目录读取候选并匹配。
     func flushPendingIdentitiesOutsideTheModel(
         exactIDOnly: Bool, timer: BackgroundMaintenanceTimer, identities: () -> [SongIdentity],
@@ -82,6 +90,14 @@ extension MusicLibrary {
         var reason = "the catalog cannot answer the identities now"
         let started = ContinuousClock.now
         let asked = identities()
+        // 后台每次唤醒都会来一趟(SYQ 上约 8 分钟一次),认不出的那几个每次都要整库读 2 秒多。
+        if let miss = pendingIdentityCatalogMiss, appliesSmallStateWithoutTheModel, miss.identities == Set(asked),
+           miss.exactIDOnly == exactIDOnly, let catalog = serverSyncReadToken(), catalog == miss.catalog {
+            Self.noteLaunchMaintenance(site, "skipped", detail: "reason=neither the identities nor the catalog "
+                + "changed since the last read found none identities=\(asked.count)")
+            return
+        }
+        pendingIdentityCatalogMiss = nil
         #if DEBUG
         let unavailable = Self.catalogIdentityResolutionUnavailableForTesting
         #else
@@ -91,6 +107,10 @@ extension MusicLibrary {
             let current = identities()
             if Set(current).isSubset(of: Set(asked)), readyToResolveRemoteIdentities(resolution) {
                 resolvingRemoteIdentities(resolution) { flush(exactIDOnly) }
+                let stillWaiting = Set(identities())
+                if stillWaiting == Set(asked), let catalog = serverSyncReadToken() {
+                    pendingIdentityCatalogMiss = .init(identities: stillWaiting, exactIDOnly: exactIDOnly, catalog: catalog)
+                }
                 let milliseconds = Int((ContinuousClock.now - started) / .milliseconds(1))
                 Self.noteLaunchMaintenance(site, "without the song model", detail: "identities=\(current.count) "
                     + "stillWaiting=\(identities().count) candidates=\(resolution.candidateCount) exactIDOnly=\(exactIDOnly) ms=\(milliseconds)")
