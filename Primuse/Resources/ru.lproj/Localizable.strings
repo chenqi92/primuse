@@ -3420,6 +3420,10 @@
 "metadata_status_unreadable" = "Нечитаемые теги";
 "scrape_writeback_sidecar" = "Запись в сопутствующие файлы";
 "artist_appears_on" = "Участие в альбомах";
+"artist_sections_title" = "Порядок разделов";
+"artist_sections_settings_label" = "Разделы страницы исполнителя";
+"artist_sections_footer" = "Перетащите, чтобы изменить порядок. Отключённые разделы скрываются. «Все песни» всегда остаются внизу.";
+"artist_section_latest_release" = "Последний релиз";
 "lyrics_editor_add_line" = "Добавить строку";
 "Speed" = "Скорость";
 "equalizer" = "Эквалайзер";

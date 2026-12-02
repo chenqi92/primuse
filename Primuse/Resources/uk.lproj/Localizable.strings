@@ -3420,6 +3420,10 @@
 "metadata_status_unreadable" = "Нечитабельні теги";
 "scrape_writeback_sidecar" = "Запис у супровідні файли";
 "artist_appears_on" = "З’являється на";
+"artist_sections_title" = "Порядок розділів";
+"artist_sections_settings_label" = "Розділи сторінки виконавця";
+"artist_sections_footer" = "Перетягніть, щоб змінити порядок. Вимкнені розділи приховуються. «Усі пісні» завжди залишаються внизу.";
+"artist_section_latest_release" = "Останній реліз";
 "lyrics_editor_add_line" = "Додати рядок";
 "Speed" = "Швидкість";
 "equalizer" = "Еквалайзер";

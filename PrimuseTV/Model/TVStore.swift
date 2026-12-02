@@ -256,10 +256,8 @@ struct TVArtist: Identifiable, Hashable {
 /// 艺人页的几排专辑(见 `TVStore.artistAlbumShelves(for:)`):发行的按分类各一排(专辑、
 /// 单曲与 EP、现场),参与的一排在最后,空的排不列。条目是曲库的专辑,卡片画到时才转成 TVAlbum。
 struct TVArtistAlbumShelves: Equatable, Sendable {
-    enum Kind: Hashable, Sendable {
-        case release(AlbumReleaseCategory)
-        case appearsOn
-    }
+    /// 一排是艺人页的哪一块;页面按 iPhone / Mac 存的「调整区块」排先后、拿掉关掉的(`ArtistPageSectionLayout`)。
+    typealias Kind = ArtistPageSection
 
     struct Shelf: Identifiable, Equatable, Sendable {
         let kind: Kind
@@ -272,7 +270,7 @@ struct TVArtistAlbumShelves: Equatable, Sendable {
     let albumCount: Int
 
     init(partition: ArtistAlbumShelfPolicy.Partition, releaseShelves: [ArtistAlbumShelfPolicy.ReleaseShelf]) {
-        var shelves = releaseShelves.map { Shelf(kind: .release($0.category), albums: $0.albums) }
+        var shelves = releaseShelves.map { Shelf(kind: ArtistPageSection(releaseCategory: $0.category), albums: $0.albums) }
         if !partition.appearsOn.isEmpty {
             shelves.append(Shelf(kind: .appearsOn, albums: partition.appearsOn))
         }

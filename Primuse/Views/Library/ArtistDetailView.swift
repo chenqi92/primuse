@@ -123,7 +123,10 @@ struct ArtistDetailView: View {
     @State private var showsBatchTagEditor = false
     /// 「全部歌曲」从页面根上推进去:链接在染色正文里(深色外观),从那里推的页面会带着深色外观。
     @State private var showsAllSongs = false
-    @State private var expandedAlbumCollections: Set<ArtistAlbumCollection> = []
+    @State private var expandedAlbumCollections: Set<ArtistPageSection> = []
+    /// 区块的先后与显隐(「⋯ › 调整区块」,三端共用一份,随 iCloud 同步)。
+    @AppStorage(ArtistPageSectionLayout.storageKey) private var sectionLayoutRawValue = ""
+    @State private var showsSectionsEditor = false
     @State private var serverMediaShareTarget: ServerMediaShareTarget?
     @State private var listeningSnapshot = ArtistListeningSnapshot()
     @State private var albumShelvesCache = ArtistAlbumShelvesCache()
@@ -189,11 +192,22 @@ struct ArtistDetailView: View {
     }
 
     private var releaseAlbums: [Album] { albumShelves.release }
+    private var sectionLayout: ArtistPageSectionLayout { .decode(sectionLayoutRawValue) }
 
     private func releases(in category: AlbumReleaseCategory) -> [Album] {
         releaseAlbums.filter { ReleaseCategoryCatalog.categories(for: $0, in: library).contains(category) }
     }
     private var appearsOnAlbums: [Album] { albumShelves.appearsOn }
+
+    /// 专辑货架那几块(最常听、三种发行、参与作品)各自的专辑;别的块没有专辑。
+    private func shelfAlbums(_ section: ArtistPageSection, mostPlayedLimit: Int) -> [Album] {
+        switch section {
+        case .latestRelease, .popular: return []
+        case .mostPlayedAlbums: return Array(mostPlayedAlbums.prefix(mostPlayedLimit))
+        case .albums, .singlesAndEPs, .liveAlbums: return section.releaseCategory.map { releases(in: $0) } ?? []
+        case .appearsOn: return appearsOnAlbums
+        }
+    }
 
     private var mostPlayedAlbums: [Album] {
         releaseAlbums
@@ -244,7 +258,8 @@ struct ArtistDetailView: View {
         return Array(rankedSongs.prefix(limit).prefix(while: { effectivePlayCount(for: $0) > 0 }))
     }
     private var albumCount: Int { releaseAlbums.count + appearsOnAlbums.count }
-    private var selectableSongIDs: [String] { topSongs.map(\.id) }
+    /// 「常听歌曲」关掉时页面上没有歌曲行,也就没有可多选的。
+    private var selectableSongIDs: [String] { sectionLayout.isVisible(.popular) ? topSongs.map(\.id) : [] }
 
     private var displayArtistName: String {
         let name = artist.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -291,7 +306,7 @@ struct ArtistDetailView: View {
             player: player, library: library, isEditing: selection.isActive,
             contains: { id in songs.contains { $0.id == id } }
         ) { songID, _ in
-            if topSongs.contains(where: { $0.id == songID }) {
+            if sectionLayout.isVisible(.popular), topSongs.contains(where: { $0.id == songID }) {
                 songLocation.locate(songID)
             } else {
                 allSongsLocationID = songID
@@ -373,6 +388,7 @@ struct ArtistDetailView: View {
         .sheet(item: $serverMediaShareTarget) { target in
             ServerMediaShareSheet(target: target)
         }
+        .sheet(isPresented: $showsSectionsEditor) { ArtistPageSectionsEditor() }
         #endif
         #if os(iOS)
         .toolbar {
@@ -461,6 +477,10 @@ struct ArtistDetailView: View {
                     Label("batch_edit_title", systemImage: "square.and.pencil")
                 }
             }
+            Button { showsSectionsEditor = true } label: {
+                Label("artist_sections_title", systemImage: "slider.horizontal.3")
+            }
+            .accessibilityIdentifier("artistDetail.arrangeSections")
         }
     }
     #endif
@@ -488,26 +508,26 @@ struct ArtistDetailView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.top, 40)
                 } else {
-                    if let latestRelease = releaseAlbums.first {
-                        ArtistFeaturedReleaseCard(album: latestRelease)
-                            .padding(.horizontal, 20)
-                    }
-                    if !topSongs.isEmpty { iosTopSongs }
-                    if !mostPlayedAlbums.isEmpty {
-                        iosAlbumShelf(
-                            title: "artist_most_played_albums",
-                            albums: Array(mostPlayedAlbums.prefix(6)),
-                            showsPlayCount: true
-                        )
-                    }
-                    ForEach(AlbumReleaseCategory.allCases) { category in
-                        let albums = releases(in: category)
-                        if !albums.isEmpty {
-                            iosAlbumShelf(title: LocalizedStringKey(category.titleKey), albums: albums, collection: category == .album ? .releases : (category == .singleEP ? .singleEP : .live))
+                    // 先后与显隐照「调整区块」;关掉的块在这里就跳过,不建出来。
+                    ForEach(sectionLayout.visibleSections(on: .iOS)) { section in
+                        switch section {
+                        case .latestRelease:
+                            if let latestRelease = releaseAlbums.first {
+                                ArtistFeaturedReleaseCard(album: latestRelease)
+                                    .padding(.horizontal, 20)
+                            }
+                        case .popular:
+                            if !topSongs.isEmpty { iosTopSongs }
+                        default:
+                            let albums = shelfAlbums(section, mostPlayedLimit: 6)
+                            if !albums.isEmpty {
+                                iosAlbumShelf(
+                                    title: LocalizedStringKey(section.titleKey), albums: albums,
+                                    showsPlayCount: section == .mostPlayedAlbums,
+                                    collection: section == .mostPlayedAlbums ? nil : section
+                                )
+                            }
                         }
-                    }
-                    if !appearsOnAlbums.isEmpty {
-                        iosAlbumShelf(title: "artist_appears_on", albums: appearsOnAlbums, collection: .appearsOn)
                     }
                     if !songs.isEmpty {
                         allSongsLink.padding(.horizontal, 20)
@@ -728,7 +748,7 @@ struct ArtistDetailView: View {
         title: LocalizedStringKey,
         albums: [Album],
         showsPlayCount: Bool = false,
-        collection: ArtistAlbumCollection? = nil
+        collection: ArtistPageSection? = nil
     ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionHeader(title) {
@@ -830,25 +850,20 @@ struct ArtistDetailView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.top, 48)
                     } else {
-                        if !songs.isEmpty { macTopSongs }
-                        if !mostPlayedAlbums.isEmpty {
-                            macAlbumSection(
-                                title: String(localized: "artist_most_played_albums"),
-                                albums: Array(mostPlayedAlbums.prefix(4)),
-                                showsPlayCount: true
-                            )
-                        }
-                        ForEach(AlbumReleaseCategory.allCases) { category in
-                            let albums = releases(in: category)
-                            if !albums.isEmpty {
-                                macAlbumSection(title: NSLocalizedString(category.titleKey, comment: ""), albums: albums)
+                        // 先后与显隐照「调整区块」;Mac 没有「最新发行」。
+                        ForEach(sectionLayout.visibleSections(on: .macOS)) { section in
+                            switch section {
+                            case .popular:
+                                if !songs.isEmpty { macTopSongs }
+                            default:
+                                let albums = shelfAlbums(section, mostPlayedLimit: 4)
+                                if !albums.isEmpty {
+                                    macAlbumSection(
+                                        title: NSLocalizedString(section.titleKey, comment: ""), albums: albums,
+                                        showsPlayCount: section == .mostPlayedAlbums
+                                    )
+                                }
                             }
-                        }
-                        if !appearsOnAlbums.isEmpty {
-                            macAlbumSection(
-                                title: String(localized: "artist_appears_on"),
-                                albums: appearsOnAlbums
-                            )
                         }
                         if !songs.isEmpty { allSongsLink }
                     }
@@ -902,6 +917,7 @@ struct ArtistDetailView: View {
                   enabled: !songs.isEmpty) {
                 showsBatchTagEditor = true
             },
+            .init(icon: "slider.horizontal.3", title: String(localized: "artist_sections_title")) { showsSectionsEditor = true },
         ]
         if let target = artistServerMediaShareTarget {
             items.append(.init(
@@ -1315,10 +1331,6 @@ private struct ArtistScrollEdgeEffectModifier: ViewModifier {
     }
 }
 #endif
-
-private enum ArtistAlbumCollection: String, Hashable {
-    case releases, singleEP, live, appearsOn
-}
 
 struct ArtistAlbumsGrid: View {
     let albums: [Album]

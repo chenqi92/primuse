@@ -4572,6 +4572,10 @@
 "artist_most_played_albums" = "常听专辑";
 "artist_releases" = "发行作品";
 "artist_appears_on" = "参与作品";
+"artist_sections_title" = "调整区块";
+"artist_sections_settings_label" = "艺人页区块";
+"artist_sections_footer" = "拖动调整顺序，关掉的区块不再显示。「所有歌曲」始终在最下面。";
+"artist_section_latest_release" = "最新发行";
 "ai_recommendation_stream_progress_format" = "已收到 %d 首推荐，可以开始播放，更多歌曲正在到达…";
 "ai_recommendation_stream_partial_format" = "已保留 %d 首完整推荐，可先播放或加载更多。";
 "ai_recommendation_stream_retained_format" = "刷新未完成，已保留之前的 %d 首推荐。";

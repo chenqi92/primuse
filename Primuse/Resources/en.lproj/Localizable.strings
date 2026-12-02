@@ -4244,6 +4244,10 @@
 "artist_most_played_albums" = "Most Played Albums";
 "artist_releases" = "Releases";
 "artist_appears_on" = "Appears On";
+"artist_sections_title" = "Arrange Sections";
+"artist_sections_settings_label" = "Artist Page Sections";
+"artist_sections_footer" = "Drag to reorder. Sections you turn off are hidden. All Songs always stays at the bottom.";
+"artist_section_latest_release" = "Latest Release";
 "ai_recommendation_stream_progress_format" = "Received %d recommendations. Start listening while more arrive…";
 "ai_recommendation_stream_partial_format" = "Kept %d complete recommendations. Play these or load more.";
 "ai_recommendation_stream_retained_format" = "Refresh did not complete. Your previous %d recommendations are still available.";

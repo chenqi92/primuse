@@ -3420,6 +3420,10 @@
 "metadata_status_unreadable" = "Okunamayan Etiketler";
 "scrape_writeback_sidecar" = "Yan dosyaya geri yazma";
 "artist_appears_on" = "Yer Aldığı Albümler";
+"artist_sections_title" = "Bölümleri Düzenle";
+"artist_sections_settings_label" = "Sanatçı Sayfası Bölümleri";
+"artist_sections_footer" = "Yeniden sıralamak için sürükleyin. Kapattığınız bölümler gizlenir. “Tüm Şarkılar” her zaman en altta kalır.";
+"artist_section_latest_release" = "En Yeni Yayın";
 "lyrics_editor_add_line" = "Satır ekle";
 "Speed" = "Hız";
 "equalizer" = "Ekolayzır";

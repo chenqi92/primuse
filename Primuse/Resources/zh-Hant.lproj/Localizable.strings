@@ -4456,6 +4456,10 @@
 "artist_most_played_albums" = "常聽專輯";
 "artist_releases" = "發行作品";
 "artist_appears_on" = "參與作品";
+"artist_sections_title" = "調整區塊";
+"artist_sections_settings_label" = "藝人頁區塊";
+"artist_sections_footer" = "拖移以調整順序，關閉的區塊不再顯示。「所有歌曲」始終在最下方。";
+"artist_section_latest_release" = "最新發行";
 "ai_recommendation_stream_progress_format" = "已收到 %d 首推薦，可以開始播放，更多歌曲正在抵達…";
 "ai_recommendation_stream_partial_format" = "已保留 %d 首完整推薦，可先播放或載入更多。";
 "ai_recommendation_stream_retained_format" = "重新整理未完成，已保留先前的 %d 首推薦。";

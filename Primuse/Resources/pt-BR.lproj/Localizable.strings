@@ -864,6 +864,10 @@
 "apple_music_view_lyrics" = "Ver letras em Apple Music";
 "apply_changes" = "Aplicar alterações";
 "artist_appears_on" = "Aparece em";
+"artist_sections_title" = "Organizar seções";
+"artist_sections_settings_label" = "Seções da página do artista";
+"artist_sections_footer" = "Arraste para reordenar. As seções desativadas ficam ocultas. “Todas as músicas” fica sempre no fim.";
+"artist_section_latest_release" = "Lançamento mais recente";
 "artist_changed" = "Artista atualizado";
 "artist_label" = "Artista";
 "artist_monthly_plays_format" = "%d reproduções este mês";

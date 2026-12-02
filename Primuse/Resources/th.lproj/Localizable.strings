@@ -864,6 +864,10 @@
 "apple_music_view_lyrics" = "ดูเนื้อเพลงใน Apple Music";
 "apply_changes" = "ใช้การเปลี่ยนแปลง";
 "artist_appears_on" = "ปรากฏบน";
+"artist_sections_title" = "จัดเรียงส่วน";
+"artist_sections_settings_label" = "ส่วนต่างๆ ในหน้าศิลปิน";
+"artist_sections_footer" = "ลากเพื่อเรียงลำดับใหม่ ส่วนที่ปิดไว้จะถูกซ่อน และ “เพลงทั้งหมด” จะอยู่ล่างสุดเสมอ";
+"artist_section_latest_release" = "ผลงานล่าสุด";
 "artist_changed" = "อัปเดตศิลปินแล้ว";
 "artist_label" = "ศิลปิน";
 "artist_monthly_plays_format" = "%d เล่นในเดือนนี้";

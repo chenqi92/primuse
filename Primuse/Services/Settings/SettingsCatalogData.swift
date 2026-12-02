@@ -244,6 +244,7 @@ enum SettingsCatalogData {
         SettingDefinition(id: "library.minimalStartListening", titleKey: "listening_intent_minimal_songs_toggle", iosPage: .libraryDisplay, macPage: nil, keywords: ["开始听", "极简", "minimal", "intent"]),
         SettingDefinition(id: "library.sectionOrder", titleKey: "library_sections_settings_label", iosPage: .libraryDisplay, macPage: .appearance),
         SettingDefinition(id: "library.restoreOrder", titleKey: "library_sections_restore_default_order", iosPage: .libraryDisplay, macPage: .appearance, macAnchor: "library.sectionOrder"),
+        SettingDefinition(id: "library.artistSections", titleKey: "artist_sections_settings_label", iosPage: .libraryDisplay, macPage: .appearance, keywords: ["艺人页", "歌手页", "艺术家", "区块", "排序", "隐藏", "常听歌曲", "最新发行", "参与作品", "artist page", "artist sections", "reorder", "hide", "most played", "latest release", "appears on"]),
         SettingDefinition(id: "library.show.recommendations", titleKey: "library_recommendations_title", iosPage: .libraryDisplay, macPage: nil),
         SettingDefinition(id: "library.show.playlists", titleKey: "tab_playlists", iosPage: .libraryDisplay, macPage: .appearance),
         SettingDefinition(id: "library.show.artists", titleKey: "tab_artists", iosPage: .libraryDisplay, macPage: .appearance),

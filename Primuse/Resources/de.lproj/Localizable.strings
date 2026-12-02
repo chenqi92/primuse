@@ -4466,6 +4466,10 @@
 "artist_most_played_albums" = "Meistgespielte Alben";
 "artist_releases" = "Veröffentlichungen";
 "artist_appears_on" = "Erscheint auf";
+"artist_sections_title" = "Bereiche anordnen";
+"artist_sections_settings_label" = "Bereiche der Künstlerseite";
+"artist_sections_footer" = "Zum Sortieren ziehen. Ausgeschaltete Bereiche werden ausgeblendet. „Alle Titel“ bleibt immer ganz unten.";
+"artist_section_latest_release" = "Neueste Veröffentlichung";
 "ai_recommendation_stream_progress_format" = "%d Empfehlungen erhalten. Schon anhören, während weitere eintreffen…";
 "ai_recommendation_stream_partial_format" = "%d vollständige Empfehlungen behalten. Abspielen oder weitere laden.";
 "ai_recommendation_stream_retained_format" = "Aktualisierung nicht abgeschlossen. Die vorherigen %d Empfehlungen bleiben verfügbar.";

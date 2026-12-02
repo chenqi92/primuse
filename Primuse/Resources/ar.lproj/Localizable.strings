@@ -864,6 +864,10 @@
 "apple_music_view_lyrics" = "شاهد الكلمات في Apple Music";
 "apply_changes" = "تطبيق التغييرات";
 "artist_appears_on" = "يظهر في";
+"artist_sections_title" = "ترتيب الأقسام";
+"artist_sections_settings_label" = "أقسام صفحة الفنان";
+"artist_sections_footer" = "اسحب لإعادة الترتيب. الأقسام التي توقفها تُخفى، ويبقى «جميع الأغاني» دائمًا في الأسفل.";
+"artist_section_latest_release" = "أحدث إصدار";
 "artist_changed" = "تم تحديث الفنان";
 "artist_label" = "الفنان";
 "artist_monthly_plays_format" = "%d يتم تشغيله هذا الشهر";

@@ -864,6 +864,10 @@
 "apple_music_view_lyrics" = "Apple Music में गीत के बोल देखें";
 "apply_changes" = "परिवर्तन लागू करें";
 "artist_appears_on" = "इनमें भी शामिल";
+"artist_sections_title" = "अनुभाग व्यवस्थित करें";
+"artist_sections_settings_label" = "कलाकार पेज के अनुभाग";
+"artist_sections_footer" = "क्रम बदलने के लिए खींचें। बंद किए गए अनुभाग छिप जाते हैं। “सभी गाने” हमेशा सबसे नीचे रहता है।";
+"artist_section_latest_release" = "नवीनतम रिलीज़";
 "artist_changed" = "कलाकार अद्यतन";
 "artist_label" = "कलाकार";
 "artist_monthly_plays_format" = "इस महीने %d प्ले";
