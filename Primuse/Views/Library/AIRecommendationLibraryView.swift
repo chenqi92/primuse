@@ -1682,7 +1682,7 @@ private struct AIRecommendationIntentManagerView: View {
         }
         #if os(iOS)
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button(role: .destructive) {
+            Button(role: .destructive) { // crash-pattern: allow swipe-destructive-deferred 当场改存储删行(默认项不在这个列表里)
                 remove(option)
             } label: {
                 Label("ai_recommendation_custom_remove", systemImage: "trash")

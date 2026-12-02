@@ -882,8 +882,8 @@ struct ContextSnapshot: Sendable {
         isPlaying = ctx["isPlaying"] as? Bool ?? false
         isLoading = ctx["isLoading"] as? Bool ?? false
         isLiveStream = ctx["isLiveStream"] as? Bool ?? false
-        duration = ctx["duration"] as? Double ?? 0
-        currentTime = ctx["currentTime"] as? Double ?? 0
+        duration = (ctx["duration"] as? Double).flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } ?? 0 // 坏值(NaN、无穷)当没给
+        currentTime = (ctx["currentTime"] as? Double).flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } ?? 0
         currentTimeAnchor = ctx["currentTimeAnchor"] as? Double ?? Date().timeIntervalSince1970
         queueCount = ctx["queueCount"] as? Int ?? 0
         currentLyric = ctx["currentLyric"] as? String ?? ""

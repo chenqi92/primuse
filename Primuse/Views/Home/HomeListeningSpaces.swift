@@ -1279,11 +1279,13 @@ struct QueueBookmarksSection: View {
                 Task { await player.removeQueueBookmark(bookmark.id) }
             }
         }
-        .swipeActions {
-            Button("queue_bookmark_remove", role: .destructive) {
+        // 异步删、不在动作里同步删行:不用 destructive、不全滑(#475 那种集合视图断言闪退)。
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button("queue_bookmark_remove") {
                 if player.queueBookmarkStore.bookmarks.count == 1 { showsAll = false }
                 Task { await player.removeQueueBookmark(bookmark.id) }
             }
+            .tint(.red)
         }
     }
 }
