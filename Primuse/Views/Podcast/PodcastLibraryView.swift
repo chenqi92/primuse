@@ -109,9 +109,11 @@ final class PodcastNavigationModel {
     var showsSettings = false
     var showsSectionEditor = false
     var showsOPMLImporter = false
+    var showsNewSmartPlaylist = false
     var importMessage: String?
     var pushedShowID: String?
     var pushedEpisodeID: String?
+    var pushedSmartPlaylistID: String?
     var pushedAllEpisodes = false
     var pushedLikedEpisodes = false
     /// 本机下载的播客文件按节目分组后的那一档(`SpokenWordBook.id`)。
@@ -178,6 +180,7 @@ private struct PodcastNavigationDestinations: ViewModifier {
             .sheet(isPresented: $navigation.showsSectionEditor) {
                 PodcastSectionsEditor()
             }
+            .podcastSmartPlaylistNavigation(navigation)
             .podcastShowOrganizerAlerts(navigation.organizer)
             .fileImporter(
                 isPresented: $navigation.showsOPMLImporter,
@@ -243,36 +246,6 @@ struct PodcastLibraryToolbar: ToolbarContent {
     }
 }
 #endif
-
-/// 「+」:发现、按地址添加、导入 OPML。工具栏与极简页头共用。
-struct PodcastAddMenu: View {
-    let navigation: PodcastNavigationModel
-
-    private var availability: PodcastAvailabilityService { PodcastAvailabilityService.shared }
-
-    var body: some View {
-        Menu {
-            Button { navigation.showsDiscover = true } label: {
-                Label("podcast_discover", systemImage: "magnifyingglass")
-            }
-            if availability.allowsCustomFeeds {
-                Button {
-                    navigation.showsAddFeed = true
-                } label: {
-                    Label("podcast_add_by_url", systemImage: "link")
-                }
-                Button {
-                    navigation.showsOPMLImporter = true
-                } label: {
-                    Label("podcast_import_opml", systemImage: "square.and.arrow.down")
-                }
-            }
-        } label: {
-            Label("podcast_add", systemImage: "plus")
-        }
-        .accessibilityIdentifier("podcast.add")
-    }
-}
 
 struct PodcastShareMenu: View {
     let navigation: PodcastNavigationModel
@@ -390,6 +363,9 @@ struct PodcastLibraryContent: View {
                 // 没有喜欢的)画不出东西也照样占一份 28,挪到中间的区块下面就空出两倍。
                 // 区块只有几块,里面的节目网格自己是惰性的。
                 VStack(alignment: .leading, spacing: 28) {
+                    if onManageShows == nil || !PodcastSmartPlaylistStore.shared.playlists.isEmpty {
+                        PodcastSmartPlaylistsSection(navigation: navigation)
+                    }
                     // 先后与显隐由「…›调整区块」定。
                     ForEach(sections, id: \.self) { section in
                         sectionContent(section)

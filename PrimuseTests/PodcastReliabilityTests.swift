@@ -244,6 +244,40 @@ final class PodcastReliabilityTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(reloadCount, 1)
         XCTAssertEqual(defaults.string(forKey: key), "remote-copy")
     }
+
+    func testPodcastSmartPlaylistStorePersistsMergesAndDeletesWithoutResurrection() throws {
+        let defaults = try makeDefaults()
+        let store = PodcastSmartPlaylistStore(defaults: defaults, syncsWithCloud: false)
+        let t1 = Date(timeIntervalSince1970: 1_700_000_000)
+        let t2 = Date(timeIntervalSince1970: 1_700_000_200)
+
+        let commute = PodcastSmartPlaylist(
+            id: "pl-commute",
+            name: "Commute",
+            symbol: "car",
+            priorityShowIDs: ["show-news"],
+            filter: .unplayed,
+            sort: .shortestFirst,
+            maxDurationMinutes: 30
+        )
+        store.save(commute, now: t1)
+        XCTAssertEqual(store.playlists.map(\.id), ["pl-commute"])
+
+        let reloaded = PodcastSmartPlaylistStore(defaults: defaults, syncsWithCloud: false)
+        XCTAssertEqual(reloaded.playlist(id: "pl-commute")?.maxDurationMinutes, 30)
+
+        store.delete(id: "pl-commute", now: t2)
+        XCTAssertTrue(store.playlists.isEmpty)
+
+        // Simulate older remote device pushing pre-delete copy + a brand-new playlist.
+        let remoteDoc = PodcastSmartPlaylistDocument(items: [
+            PodcastSmartPlaylist(id: "pl-commute", name: "Commute Old", updatedAt: t1, isDeleted: false),
+            PodcastSmartPlaylist(id: "pl-deep", name: "Deep Dives", updatedAt: t2, isDeleted: false),
+        ])
+        defaults.set(remoteDoc.encoded(), forKey: CloudKVSKey.podcastSmartPlaylists)
+        store.mergeFromCloud()
+        XCTAssertEqual(store.playlists.map(\.id), ["pl-deep"])
+    }
 }
 
 private final class InMemoryCloudKVSStore: CloudKeyValueStore, @unchecked Sendable {
