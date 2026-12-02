@@ -73,4 +73,59 @@ final class HomeReleasedLibraryTests: LibraryReleasedTwinTestCase {
         XCTAssertTrue(HomeView.refreshesFromTheCatalog(library), "Home refreshes from the catalog while released")
         assertNoLoadAndNoArrayRead(library, since: before, "Home inputs while released")
     }
+
+    /// 换了一次刷新(调用方的 Task 被取消)时,整库那一趟停下、抛 `CancellationError`,不交回半截的结果。
+    /// 两条池读连接先被占着,取消落在这一趟排队等连接的时候;放开后它一开头就看到取消。
+    /// 改之前:遍历看不到取消,照样走完整库、交回结果。
+    func testCancelledHighlightsStopAndGiveNoResult() async throws {
+        let songs = Self.fixture(prefix: "home-cancel")
+        let (library, _) = try makeLaunchedTwin("home-cancel", songs: songs)
+        await library.waitForCatalogMirror()
+        let reader = try XCTUnwrap(library.readableCatalogReader)
+        let catalog = try XCTUnwrap(library.catalogHost?.mirror.caughtUpCatalog)
+        let seeds = HomeHeroCarouselSeeds(prepared: nil, dayStamp: 20_261_202)
+        @Sendable func highlights() async throws -> HomeView.CatalogLibraryHighlights {
+            try await HomeView.catalogLibraryHighlights(
+                reader: reader, cachedLatestAdded: nil, cachedAlbumTiles: nil, recentSongs: [],
+                playedAlbumKeys: [], seeds: seeds, albumLimit: 12, includingExternalSongs: false
+            )
+        }
+        let answered = try await highlights()
+        XCTAssertFalse(answered.latestAdded.isEmpty, "not cancelled, it answers")
+
+        let readers = LibraryScale.maximumReaderCount
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        for _ in 0..<readers {
+            DispatchQueue.global().async {
+                try? catalog.forEachSongIdentity(.everything) { _, _, _ in
+                    entered.signal()
+                    release.wait()
+                    return false
+                }
+            }
+        }
+        for _ in 0..<readers {
+            XCTAssertEqual(entered.wait(timeout: .now() + 10), .success, "both pooled readers are held")
+        }
+        // 看门狗:出了问题也在八秒后放开占着的连接。
+        DispatchQueue.global().asyncAfter(deadline: .now() + 8) {
+            for _ in 0..<readers { release.signal() }
+        }
+        let task = Task.detached { () -> String in
+            do {
+                _ = try await highlights()
+                return "answered"
+            } catch is CancellationError {
+                return "cancelled"
+            } catch {
+                return "failed: \(error)"
+            }
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        task.cancel()
+        for _ in 0..<readers { release.signal() }
+        let outcome = await task.value
+        XCTAssertEqual(outcome, "cancelled")
+    }
 }
