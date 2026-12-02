@@ -50,10 +50,10 @@ struct LibraryCatalogMusicVideoIndexTests {
     /// 打开一份带慢语句日志的句柄,跑一次 MV 计数,返回那条计数语句的执行计划。
     static func countPlan(path: String) throws -> String {
         let statements = Statements()
-        LibraryCatalog.setSlowStatementLog(LibraryCatalogSlowStatementLog(threshold: 0) { _, _, sql in
+        SlowStatementLogTesting.install(LibraryCatalogSlowStatementLog(threshold: 0) { _, _, sql in
             statements.append(sql)
         })
-        defer { LibraryCatalog.setSlowStatementLog(nil) }
+        defer { SlowStatementLogTesting.uninstall() }
         let traced = try LibraryCatalog(path: path)
         defer { traced.close() }
         _ = try traced.musicVideoSongCount()

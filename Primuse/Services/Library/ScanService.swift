@@ -3322,7 +3322,7 @@ extension ScanService {
                 nil
             }
             if storedState == nil || reusableState != nil {
-                workingState = Self.restoringLegacyPathIndexFromCatalog(
+                workingState = await Self.restoringLegacyPathIndexFromCatalogOffMain(
                     base: reusableState,
                     sourceID: source.id,
                     scopeFingerprint: scopeFingerprint,
@@ -3337,7 +3337,7 @@ extension ScanService {
             if !(connector is any ResumableSnapshotMusicSourceConnector), !source.type.usesOpaqueDirectoryIdentifiers,
                scopedState == nil || scopedState?.requiresDeepScan == true
                 || scopedState?.indexBaselineLost == true {
-                workingState = Self.restoringLegacyPathIndexFromCatalog(
+                workingState = await Self.restoringLegacyPathIndexFromCatalogOffMain(
                     base: scopedState, sourceID: source.id, scopeFingerprint: scopeFingerprint,
                     identityScopeFingerprint: identityScopeFingerprint, catalog: catalogStart,
                     directories: Array(folderRoots)

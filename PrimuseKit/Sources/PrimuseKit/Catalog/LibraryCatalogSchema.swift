@@ -412,7 +412,7 @@ enum LibraryCatalogSchema {
     /// 批量导入时先拆掉、导完一次建好(建索引走排序器,比逐行维护快得多)。都用
     /// IF NOT EXISTS,幂等。
     static var deferredIndexes: [(name: String, sql: String)] {
-        secondaryIndexes + groupingIndexes + sortIndexes + [musicVideoIndex]
+        secondaryIndexes + groupingIndexes + sortIndexes + plainBackgroundIndexes
     }
 
     /// 带 MV 的歌的部分索引(只收 `flags` 里 MV 位立着的行,真机 37 万首里只有一百来行,一页就放得下)。
@@ -425,6 +425,20 @@ enum LibraryCatalogSchema {
         name: musicVideoIndexName,
         sql: "CREATE INDEX IF NOT EXISTS song_mv ON song(sourceKey, kind) WHERE (flags & \(LibraryCatalogSongFlags.hasMusicVideo)) != 0"
     )
+
+    /// 每个源的总数与可播放数(`fetchSongAndPlayableCounts`)的覆盖索引:`GROUP BY s.sourceKey` 与可播放位只用这两列,
+    /// 走它整条语句不碰歌曲表(真机启动时主线程上约 1 s、读 5.8 万页;覆盖索引只读约 1,100 页)。
+    /// 旧的 `song_source` 照旧留着(别的语句可能用它)。没有本地化比较,不进 `localizedIndexes`。
+    static let sourceFlagsIndexName = "song_source_flags"
+    static let sourceFlagsIndex = (
+        name: sourceFlagsIndexName,
+        sql: "CREATE INDEX IF NOT EXISTS song_source_flags ON song(sourceKey, flags)"
+    )
+
+    /// 「普通的后台索引」:没有本地化比较,不验证、不隔离、不重验;旧目录打开时不建(要整表扫一遍),
+    /// 记成待建,由 `LibraryCatalog.buildPendingSortIndexes` 在后台补;补建之前对应的查询照旧答,结果一样。
+    static let plainBackgroundIndexes: [(name: String, sql: String)] = [musicVideoIndex, sourceFlagsIndex]
+    static let plainBackgroundIndexNames: Set<String> = Set(plainBackgroundIndexes.map(\.name))
 
     /// 迁移时不建、迁移完后由 `LibraryCatalog.buildPendingSortIndexes` 在后台补的排序索引(只管迁移;
     /// 打开时因系统或语言变了拆掉的是更大的一组,见 `localizedIndexes`):头一列就是
@@ -478,9 +492,10 @@ enum LibraryCatalogSchema {
     ) throws {
         var indexes = includingBackgroundSortIndexes ? deferredIndexes : migrationIndexes
         if !includingLocalizedIndexes {
-            // 标题的二进制键索引也不在打开时建(主线程上整库排一遍),留给后台;MV 的部分索引同理(整表扫一遍)。
+            // 标题的二进制键索引也不在打开时建(主线程上整库排一遍),留给后台;普通的后台索引同理(整表扫一遍)。
             indexes.removeAll {
-                localizedIndexNames.contains($0.name) || $0.name == keyedTitleIndexName || $0.name == musicVideoIndexName
+                localizedIndexNames.contains($0.name) || $0.name == keyedTitleIndexName
+                    || plainBackgroundIndexNames.contains($0.name)
             }
         }
         for index in indexes {

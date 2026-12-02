@@ -173,10 +173,10 @@ struct LibraryCatalogMatchKeyTests {
         let temporary = try TemporaryCatalog()
         try temporary.catalog.apply(upserts: (0..<60).map { Self.song("p\($0)", title: "Syn Plan \($0 % 6)", artist: "Kai") })
         let statements = Statements()
-        LibraryCatalog.setSlowStatementLog(LibraryCatalogSlowStatementLog(threshold: 0) { _, _, sql in
+        SlowStatementLogTesting.install(LibraryCatalogSlowStatementLog(threshold: 0) { _, _, sql in
             statements.append(sql)
         })
-        defer { LibraryCatalog.setSlowStatementLog(nil) }
+        defer { SlowStatementLogTesting.uninstall() }
         // 新开一份句柄:连接是在装上日志之后准备的,语句才抓得到。
         let traced = try LibraryCatalog(path: temporary.path)
         defer { traced.close() }

@@ -53,10 +53,10 @@ struct LibraryCatalogKindPointReadTests {
         let ids = Array(fixture.songs.prefix(12).map { $0.id })
 
         let statements = Statements()
-        LibraryCatalog.setSlowStatementLog(LibraryCatalogSlowStatementLog(threshold: 0) { connection, _, sql in
+        SlowStatementLogTesting.install(LibraryCatalogSlowStatementLog(threshold: 0) { connection, _, sql in
             statements.append(connection, sql)
         })
-        defer { LibraryCatalog.setSlowStatementLog(nil) }
+        defer { SlowStatementLogTesting.uninstall() }
         // 新开一份句柄:连接是在装上日志之后准备的,语句才抓得到。
         let traced = try LibraryCatalog(path: fixture.temporary.path)
         defer { traced.close() }

@@ -71,10 +71,10 @@ struct LibraryCatalogPointReadsTests {
     func twinsUseTheByIDConnectionInSmallStatements() throws {
         let fixture = try LibraryCatalogSortParityTests.makeFixture(seed: 95, count: 30)
         let statements = Statements()
-        LibraryCatalog.setSlowStatementLog(LibraryCatalogSlowStatementLog(threshold: 0) { connection, _, sql in
+        SlowStatementLogTesting.install(LibraryCatalogSlowStatementLog(threshold: 0) { connection, _, sql in
             statements.append(connection, sql)
         })
-        defer { LibraryCatalog.setSlowStatementLog(nil) }
+        defer { SlowStatementLogTesting.uninstall() }
         let traced = try LibraryCatalog(path: fixture.temporary.path)
         defer { traced.close() }
 

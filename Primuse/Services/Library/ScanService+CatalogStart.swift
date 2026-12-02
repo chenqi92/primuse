@@ -281,6 +281,26 @@ extension ScanService {
         )
     }
 
+    /// 同 `restoringLegacyPathIndexFromCatalog`,在主线程外算:要把整个同步索引走两遍、建两个整库大小的 id 集合、
+    /// 再补一遍路径的上级目录(真机一个 34 万首的源有 54 万条,扫描到这里在主线程上卡了 5 s)。纯计算,结果与同步版相同。
+    nonisolated static func restoringLegacyPathIndexFromCatalogOffMain(
+        base: SourceSyncState?,
+        sourceID: String,
+        scopeFingerprint: String,
+        identityScopeFingerprint: String,
+        catalog: ScanExistingSongsFromCatalog,
+        directories: [String],
+        pathFilter: (@Sendable (String) -> Bool)? = nil
+    ) async -> SourceSyncState? {
+        await Task.detached(priority: .userInitiated) {
+            ScanService.restoringLegacyPathIndexFromCatalog(
+                base: base, sourceID: sourceID, scopeFingerprint: scopeFingerprint,
+                identityScopeFingerprint: identityScopeFingerprint, catalog: catalog,
+                directories: directories, pathFilter: pathFilter
+            )
+        }.value
+    }
+
     nonisolated static func restoringLegacyPathIndex(
         base: SourceSyncState?,
         sourceID: String,

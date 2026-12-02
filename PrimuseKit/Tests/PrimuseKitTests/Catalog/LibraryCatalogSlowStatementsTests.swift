@@ -22,10 +22,10 @@ struct LibraryCatalogSlowStatementsTests {
     func slowStatementsAreReportedWithoutBoundValues() throws {
         let lines = Lines()
         // 阈值 0:每条语句都算「慢」,不用真的等一秒。
-        LibraryCatalog.setSlowStatementLog(LibraryCatalogSlowStatementLog(threshold: 0) { connection, _, sql in
+        SlowStatementLogTesting.install(LibraryCatalogSlowStatementLog(threshold: 0) { connection, _, sql in
             lines.append(connection: connection, sql: sql)
         })
-        defer { LibraryCatalog.setSlowStatementLog(nil) }
+        defer { SlowStatementLogTesting.uninstall() }
 
         let privateTitle = "zz-synthetic-private-title-\(UUID().uuidString)"
         let temporary = try TemporaryCatalog()
@@ -45,6 +45,8 @@ struct LibraryCatalogSlowStatementsTests {
 
     @Test("Without a log installed nothing is reported")
     func nothingIsReportedWhenNotInstalled() throws {
+        SlowStatementLogTesting.hold()
+        defer { SlowStatementLogTesting.release() }
         let lines = Lines()
         LibraryCatalog.setSlowStatementLog(LibraryCatalogSlowStatementLog(threshold: 0) { connection, _, sql in
             lines.append(connection: connection, sql: sql)
