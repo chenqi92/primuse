@@ -3268,7 +3268,7 @@ final class DLNAMediaServer {
             respondStatus(404, on: conn); return
         }
         let now = Date()
-        if !pinnedTokens.contains(token), entry.expiresAt <= now {
+        if !pinnedTokens.contains(token), entry.expiresAt.timeIntervalSinceReferenceDate <= now.timeIntervalSinceReferenceDate {
             entries.removeValue(forKey: token)
             respondStatus(410, on: conn); return
         }

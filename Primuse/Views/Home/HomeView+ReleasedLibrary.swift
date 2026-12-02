@@ -105,7 +105,7 @@ extension HomeView {
                     var high = latest.count
                     while low < high {
                         let middle = (low + high) / 2
-                        if latest[middle].dateAdded >= song.dateAdded { low = middle + 1 } else { high = middle }
+                        if latest[middle].dateAdded.timeIntervalSinceReferenceDate >= song.dateAdded.timeIntervalSinceReferenceDate { low = middle + 1 } else { high = middle }
                     }
                     latest.insert(song, at: low)
                     if latest.count > latestLimit { latest.removeLast() }

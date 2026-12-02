@@ -11,7 +11,7 @@ extension LibraryCatalogMirror {
     func runWriteAheadLogMaintenance(catalog: LibraryCatalog, now: Date = Date()) {
         let proceed = lock.withLock { () -> Bool in
             guard state.ownerReady, state.frozenView == nil, !state.upgradeRunning, !state.stopped, !state.poisoned,
-                  state.directOperations.isEmpty, state.walMaintenanceNotBefore <= now else { return false }
+                  state.directOperations.isEmpty, state.walMaintenanceNotBefore.timeIntervalSinceReferenceDate <= now.timeIntervalSinceReferenceDate else { return false }
             state.walMaintenanceNotBefore = now.addingTimeInterval(Self.walMaintenanceInterval)
             return true
         }

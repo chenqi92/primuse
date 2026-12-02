@@ -183,7 +183,7 @@ private enum BackgroundScanResumeTask {
                     await services.musicLibrary.whenUsable()
                 }
                 let scans = services.scanService
-                let quickSyncIsDue = scans.nextPeriodicSyncDate(sourceStore: services.sourcesStore).map { $0 <= Date() } ?? false
+                let quickSyncIsDue = scans.nextPeriodicSyncDate(sourceStore: services.sourcesStore).map { $0.timeIntervalSinceReferenceDate <= Date().timeIntervalSinceReferenceDate } ?? false
                 let hasWork = !scans.isStartupStateReady || scans.hasResumableScanWork || quickSyncIsDue
                     || services.scraperService.hasPendingBackgroundContinuation
                     || services.metadataBackfill.hasPendingWork
