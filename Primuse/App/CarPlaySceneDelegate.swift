@@ -2549,43 +2549,9 @@ extension CarPlaySceneDelegate {
         player: AudioPlayerService = AppServices.shared.playerService,
         maximumActionCount: Int = Int(CPAlertTemplate.maximumActionCount)
     ) -> CPAlertTemplate {
-        let quality = CarPlayAudioQualityText(song: song, transcodePlan: player.activeTranscodePlan)
-        let outputRate: String?
-        if !player.isSystemAudioPlaybackActive, !player.isCastingMode {
-            outputRate = NowPlayingAudioInfoTextPolicy.output(
-                sourceSampleRate: nil,
-                outputSampleRate: player.audioEngine.observedOutputSampleRate
-            )?.rateText
-        } else {
-            outputRate = nil
-        }
-        let supportsSwitching: Bool
-        if !player.isLiveRadio,
-           !player.isSystemAudioPlaybackActive,
-           !player.isCastingMode,
-           let source = sourcesStore.source(id: song.sourceID) {
-            supportsSwitching = sourceManager.supportsUserAdaptiveStreamQuality(for: song, source: source)
-        } else {
-            supportsSwitching = false
-        }
-        let labels = CarPlayAudioQualityPopupPolicy.Labels(
-            original: StreamQualityPreference.original.displayName,
-            kbps320: StreamQualityPreference.kbps320.displayName,
-            kbps256: StreamQualityPreference.kbps256.displayName,
-            kbps192: StreamQualityPreference.kbps192.displayName,
-            kbps128: StreamQualityPreference.kbps128.displayName,
-            ok: String(localized: "carplay_ok"),
-            originalFilePrefix: String(localized: "carplay_audio_original"),
-            outputPrefix: String(localized: "audio_output"),
-            fallbackTitle: String(localized: "carplay_top_audioInfo")
-        )
-        let presentation = CarPlayAudioQualityPopupPolicy.presentation(
-            quality: quality,
-            outputSampleRateText: outputRate,
-            supportsBitrateSwitching: supportsSwitching,
-            activePreference: player.activeStreamQualityPreference,
-            maximumActionCount: maximumActionCount,
-            labels: labels
+        let presentation = audioQualityPopupPresentation(
+            for: song, sourcesStore: sourcesStore, sourceManager: sourceManager, player: player,
+            maximumActionCount: maximumActionCount
         )
         let context = AudioQualityPopupContext(songID: song.id)
         let actions = presentation.actions.map { spec in
