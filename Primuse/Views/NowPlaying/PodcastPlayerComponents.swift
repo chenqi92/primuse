@@ -387,6 +387,54 @@ private struct PodcastUpNextRow: View {
 
 // MARK: - Menu items
 
+/// 切去听音乐/电台后再回播客列表时展示的「恢复播客队列」横幅，一键恢复上次的 Up Next 队列。
+struct PodcastRememberedQueueBanner: View {
+    @Environment(AudioPlayerService.self) private var player
+
+    var body: some View {
+        let _ = PodcastQueueMemoryStore.shared.memory
+        let _ = SpokenWordStore.shared.finishedAt.count
+        if let summary = player.rememberedPodcastQueueSummary {
+            HStack(spacing: 12) {
+                Image(systemName: "text.line.first.and.arrowtriangle.forward")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(ListeningSpace.podcast.tint)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: "\(String(localized: "up_next")) · \(summary.remainingCount)")
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(ListeningSpace.podcast.tint)
+                    Text(verbatim: summary.lead.title)
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Button("podcast_continue") {
+                    Task { _ = await player.resumeRememberedPodcastQueue() }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(ListeningSpace.podcast.tint)
+                .controlSize(.small)
+                Button {
+                    pmWithAnimation(.list) {
+                        PodcastQueueMemoryStore.shared.clear()
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("clear"))
+            }
+            .padding(12)
+            .background(
+                ListeningSpace.podcast.tint.opacity(0.10),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+        }
+    }
+}
+
 /// 更多菜单里「下载 / 取消下载」这一项。单独一个视图:下载进度一变只重画它,不惊动整个播放页。
 /// 已经下好的不给「删除下载」:正在播的就是这个文件。
 struct PodcastPlayerDownloadMenuItem: View {

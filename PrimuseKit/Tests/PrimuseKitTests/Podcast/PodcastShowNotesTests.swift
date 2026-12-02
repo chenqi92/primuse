@@ -140,4 +140,32 @@ struct PodcastShowNotesChaptersTests {
         )
         #expect(results.map(\.id) == ["s-2"])
     }
+
+    @Test("PodcastQueueMemoryPolicy skips finished episodes and preserves Up Next order")
+    func podcastQueueMemoryPolicyAndCenteredClipRange() throws {
+        let restored = try #require(PodcastQueueMemoryPolicy.restored(
+            songIDs: ["ep-0", "ep-1", "ep-2", "ep-3"],
+            currentIndex: 1,
+            isFinished: { $0 == "ep-1" }
+        ))
+        #expect(restored.songIDs == ["ep-2", "ep-3"])
+        #expect(restored.startIndex == 0)
+        #expect(PodcastQueueMemoryPolicy.restored(
+            songIDs: ["ep-0", "ep-1"],
+            currentIndex: 1,
+            isFinished: { _ in true }
+        ) == nil)
+
+        let middle = try #require(AudioClipExportPolicy.centeredClipRange(around: 600, songDuration: 3600))
+        #expect(middle.start == 585)
+        #expect(middle.end == 615)
+
+        let nearStart = try #require(AudioClipExportPolicy.centeredClipRange(around: 5, songDuration: 3600))
+        #expect(nearStart.start == 0)
+        #expect(nearStart.end == 30)
+
+        let nearEnd = try #require(AudioClipExportPolicy.centeredClipRange(around: 3595, songDuration: 3600))
+        #expect(nearEnd.start == 3570)
+        #expect(nearEnd.end == 3600)
+    }
 }

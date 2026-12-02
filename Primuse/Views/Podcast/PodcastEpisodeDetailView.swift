@@ -357,6 +357,10 @@ struct PodcastEpisodeFeedView: View {
             .listRowSeparator(.hidden)
             #endif
             Section {
+                if player.rememberedPodcastQueueSummary != nil {
+                    PodcastRememberedQueueBanner()
+                        .listRowSeparator(.hidden)
+                }
                 Picker("podcast_filter", selection: $filterRawValue) {
                     Text("podcast_filter_unplayed").tag(PodcastEpisodeFilter.unplayed.rawValue)
                     Text("podcast_filter_in_progress").tag(PodcastEpisodeFilter.inProgress.rawValue)

@@ -210,6 +210,36 @@ public enum PodcastEpisodeSearchPolicy {
     }
 }
 
+/// 跨收听空间切离播客时保存的播客队列（当前集 + Up Next）在恢复时的裁剪策略：
+/// 保留从当前位起尚未播完的单集顺序；若当前集已在别的设备标为听完，则自动推进到下一集未播单集。
+public enum PodcastQueueMemoryPolicy {
+    public static let maxStoredItems = 100
+
+    public struct Restored: Equatable, Sendable {
+        // crash-pattern: allow song-id-collection-property bounded remembered podcast queue capped at maxStoredItems (100)
+        public var songIDs: [String]
+        public var startIndex: Int
+
+        public init(songIDs: [String], startIndex: Int) {
+            self.songIDs = songIDs
+            self.startIndex = startIndex
+        }
+    }
+
+    public static func restored(
+        songIDs: [String],
+        currentIndex: Int,
+        isFinished: (String) -> Bool
+    ) -> Restored? {
+        guard !songIDs.isEmpty else { return nil }
+        let clamped = min(max(0, currentIndex), songIDs.count - 1)
+        let suffix = Array(songIDs[clamped...].prefix(maxStoredItems))
+        let remaining = suffix.filter { !isFinished($0) }
+        guard !remaining.isEmpty else { return nil }
+        return Restored(songIDs: remaining, startIndex: 0)
+    }
+}
+
 public enum PodcastEpisodeListPolicy {
     /// `episodes` 约定是从新到旧(`PodcastFeedMerge` 的输出)。
     public static func ordered(_ episodes: [PodcastEpisode], order: PodcastEpisodeOrder) -> [PodcastEpisode] {

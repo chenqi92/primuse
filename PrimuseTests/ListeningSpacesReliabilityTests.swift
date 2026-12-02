@@ -527,4 +527,70 @@ final class ListeningSpacesReliabilityTests: XCTestCase {
         XCTAssertEqual(player.radioReconnectAttempt, 0)
         XCTAssertNotNil(player.radioReconnectTask)
     }
+
+    func testClipExportAvailabilityAndPodcastQueueMemoryPersistence() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("podcast-q-mem-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        cleanups.append { try? FileManager.default.removeItem(at: dir) }
+
+        let ep1 = PodcastEpisode(
+            id: "podcast:mem-ep-1",
+            showID: "show-1",
+            guid: "g1",
+            title: "Episode 1",
+            duration: 1800,
+            enclosureURL: URL(string: "https://example.com/1.mp3")!,
+            firstSeenAt: Date()
+        )
+        let ep2 = PodcastEpisode(
+            id: "podcast:mem-ep-2",
+            showID: "show-1",
+            guid: "g2",
+            title: "Episode 2",
+            duration: 1800,
+            enclosureURL: URL(string: "https://example.com/2.mp3")!,
+            firstSeenAt: Date()
+        )
+        let show = PodcastShow(
+            id: "show-1",
+            feedURL: URL(string: "https://example.com/feed.xml")!,
+            title: "Show 1",
+            subscribedAt: Date()
+        )
+        let epSong1 = PodcastPlaybackSong.song(for: ep1, show: show)
+        let epSong2 = PodcastPlaybackSong.song(for: ep2, show: show)
+
+        // Podcast episodes support clip export while keeping playback range music-only.
+        XCTAssertFalse(SongPlaybackRangeAvailability.supports(epSong1))
+        XCTAssertTrue(SongPlaybackRangeAvailability.supportsClipExport(epSong1))
+
+        let audiobook = Song(
+            id: "book-clip-\(UUID().uuidString)",
+            title: "Chapter 1",
+            duration: 2400,
+            fileFormat: .m4a,
+            filePath: "/books/ch1.m4b",
+            sourceID: "local-books",
+            genre: "Audiobook"
+        )
+        XCTAssertFalse(SongPlaybackRangeAvailability.supports(audiobook))
+        XCTAssertTrue(SongPlaybackRangeAvailability.supportsClipExport(audiobook))
+
+        let radioStation = RadioStation(id: "r1", name: "FM", streamURL: "https://radio.example.com/live.mp3")
+        XCTAssertFalse(SongPlaybackRangeAvailability.supportsClipExport(radioStation.playbackSong))
+
+        // PodcastQueueMemoryStore persists and reloads remembered podcast queues.
+        let storeURL = dir.appendingPathComponent("remembered-queue.json")
+        let queueStore = PodcastQueueMemoryStore(url: storeURL)
+        let player = AudioPlayerService()
+        player.queueEntries = [QueueEntry(song: epSong1), QueueEntry(song: epSong2)]
+        player.currentIndex = 0
+        player.currentSong = epSong1
+        player.rememberCurrentPodcastQueue(store: queueStore)
+
+        let reloaded = PodcastQueueMemoryStore(url: storeURL)
+        XCTAssertEqual(reloaded.memory?.items.map(\.id), [epSong1.id, epSong2.id])
+        XCTAssertEqual(reloaded.memory?.currentIndex, 0)
+    }
 }
