@@ -473,6 +473,10 @@
 "library_preparing" = "正在准备资料库…";
 "library_upgrade_failed_title" = "资料库暂时打不开";
 "library_upgrade_failed_message" = "你的音乐、歌单和播放记录都还在这台设备上，没有被删除。请确认设备有可用空间，然后退出并重新打开 App。";
+"library_upgrade_rebuilding_groups" = "正在整理专辑与艺人索引…";
+"library_upgrade_keep_open_hint" = "版本更新正在升级资料库，完成前请勿关闭应用。";
+"library_snapshot_updating_title" = "正在同步更新资料库…";
+"library_snapshot_keep_open_hint" = "正在写入曲库数据，完成前请勿关闭应用。";
 "cache_size" = "缓存大小";
 "clear_cache_confirm" = "确定要清除所有缓存文件吗？";
 "clear" = "清除";

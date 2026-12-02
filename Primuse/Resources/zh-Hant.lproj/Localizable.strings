@@ -460,6 +460,10 @@
 "library_preparing" = "正在準備資料庫…";
 "library_upgrade_failed_title" = "資料庫暫時無法開啟";
 "library_upgrade_failed_message" = "你的音樂、播放清單和播放記錄都還在這部裝置上，沒有被刪除。請確認裝置有可用空間，然後結束並重新開啟 App。";
+"library_upgrade_rebuilding_groups" = "正在整理專輯與藝人索引…";
+"library_upgrade_keep_open_hint" = "版本更新正在升級資料庫，完成前請勿關閉應用程式。";
+"library_snapshot_updating_title" = "正在同步更新資料庫…";
+"library_snapshot_keep_open_hint" = "正在寫入曲庫資料，完成前請勿關閉應用程式。";
 "cache_size" = "快取大小";
 "clear_cache" = "清除快取";
 "clear_cache_confirm" = "確定要清除所有快取檔案嗎？";

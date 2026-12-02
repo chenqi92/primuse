@@ -1893,6 +1893,10 @@
 "library_preparing" = "กำลังเตรียมคลังเพลง...";
 "library_upgrade_failed_title" = "ไม่สามารถเปิดคลังเพลงได้";
 "library_upgrade_failed_message" = "เพลง เพลย์ลิสต์ และประวัติการฟังของคุณยังอยู่ในอุปกรณ์นี้ ไม่มีสิ่งใดถูกลบ โปรดตรวจสอบว่ามีพื้นที่ว่างเพียงพอ จากนั้นปิดแอปแล้วเปิดใหม่อีกครั้ง";
+"library_upgrade_rebuilding_groups" = "กำลังจัดระเบียบอัลบั้มและศิลปิน...";
+"library_upgrade_keep_open_hint" = "กำลังอัปเดตคลังเพลงสำหรับเวอร์ชันนี้ โปรดเปิดแอปค้างไว้จนกว่าจะเสร็จ";
+"library_snapshot_updating_title" = "กำลังอัปเดตคลังเพลงของคุณ...";
+"library_snapshot_keep_open_hint" = "กำลังบันทึกข้อมูลคลังเพลง โปรดเปิดแอปค้างไว้จนกว่าจะเสร็จ";
 "library_add_quick_access" = "เพิ่มในรายการโปรด";
 "library_browse" = "เรียกดูคลังเพลง";
 "library_browse_flat" = "แบน";

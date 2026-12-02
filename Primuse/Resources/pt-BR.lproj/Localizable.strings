@@ -1893,6 +1893,10 @@
 "library_preparing" = "Preparando sua biblioteca…";
 "library_upgrade_failed_title" = "Não foi possível abrir a biblioteca";
 "library_upgrade_failed_message" = "Suas músicas, playlists e histórico de reprodução continuam neste dispositivo. Nada foi apagado. Verifique se há espaço livre e depois feche e abra o app novamente.";
+"library_upgrade_rebuilding_groups" = "Organizando álbuns e artistas…";
+"library_upgrade_keep_open_hint" = "Atualizando a biblioteca para esta versão. Mantenha o app aberto.";
+"library_snapshot_updating_title" = "Atualizando sua biblioteca…";
+"library_snapshot_keep_open_hint" = "Aplicando atualização da biblioteca. Mantenha o app aberto.";
 "library_add_quick_access" = "Adicionar aos favoritos";
 "library_browse" = "Navegar na Biblioteca";
 "library_browse_flat" = "Plana";

@@ -1893,6 +1893,10 @@
 "library_preparing" = "लाइब्रेरी तैयार की जा रही है...";
 "library_upgrade_failed_title" = "लाइब्रेरी खोली नहीं जा सकी";
 "library_upgrade_failed_message" = "आपका संगीत, प्लेलिस्ट और सुनने का इतिहास इसी डिवाइस पर सुरक्षित है। कुछ भी हटाया नहीं गया है। जाँच लें कि डिवाइस में खाली जगह है, फिर ऐप बंद करके दोबारा खोलें।";
+"library_upgrade_rebuilding_groups" = "एल्बम और कलाकार व्यवस्थित किए जा रहे हैं...";
+"library_upgrade_keep_open_hint" = "इस संस्करण के लिए लाइब्रेरी अपडेट हो रही है। कृपया ऐप खुला रखें।";
+"library_snapshot_updating_title" = "आपकी लाइब्रेरी अपडेट हो रही है...";
+"library_snapshot_keep_open_hint" = "लाइब्रेरी अपडेट लागू किया जा रहा है। कृपया ऐप खुला रखें।";
 "library_add_quick_access" = "पसंदीदा में जोड़ें";
 "library_browse" = "लाइब्रेरी ब्राउज़ करें";
 "library_browse_flat" = "सपाट";

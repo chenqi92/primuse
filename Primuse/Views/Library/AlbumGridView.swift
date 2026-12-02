@@ -251,8 +251,8 @@ struct AlbumGridView: View {
                             showsOfflineOnly: $showsOfflineOnly,
                             isGlobalOfflineMode: sourceManager.isGlobalOfflineMode,
                             hidesSingleSongAlbums: $hidesSingleSongAlbums,
-                            mergesCollaborative: artistNameSettings.mergesCollaborativeBinding,
-                            mergesSameNamed: artistNameSettings.mergesSameNamedBinding,
+                            mergesCollaborative: artistNameSettings.menuMergesCollaborativeBinding,
+                            mergesSameNamed: artistNameSettings.menuMergesSameNamedBinding,
                             offersLikedFilter: showsLikedFilter,
                             offersIntroFill: offersIntroFill,
                             fillIntros: { requestsIntroFill = true }
@@ -275,8 +275,8 @@ struct AlbumGridView: View {
                                 showsOfflineOnly: $showsOfflineOnly,
                                 isGlobalOfflineMode: sourceManager.isGlobalOfflineMode,
                                 hidesSingleSongAlbums: $hidesSingleSongAlbums,
-                                mergesCollaborative: artistNameSettings.mergesCollaborativeBinding,
-                                mergesSameNamed: artistNameSettings.mergesSameNamedBinding,
+                                mergesCollaborative: artistNameSettings.menuMergesCollaborativeBinding,
+                                mergesSameNamed: artistNameSettings.menuMergesSameNamedBinding,
                                 offersLikedFilter: showsLikedFilter,
                                 offersIntroFill: offersIntroFill,
                                 fillIntros: { requestsIntroFill = true }

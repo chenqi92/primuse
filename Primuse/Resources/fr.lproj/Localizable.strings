@@ -752,6 +752,10 @@
 "library_preparing" = "Préparation de la bibliothèque…";
 "library_upgrade_failed_title" = "Impossible d’ouvrir la bibliothèque";
 "library_upgrade_failed_message" = "Votre musique, vos playlists et votre historique d’écoute sont toujours sur cet appareil. Rien n’a été supprimé. Vérifiez qu’il reste de l’espace libre, puis quittez et rouvrez l’app.";
+"library_upgrade_rebuilding_groups" = "Organisation des albums et des artistes…";
+"library_upgrade_keep_open_hint" = "Mise à jour de la bibliothèque pour cette version. Veuillez garder l’app ouverte.";
+"library_snapshot_updating_title" = "Mise à jour de la bibliothèque…";
+"library_snapshot_keep_open_hint" = "Application de la mise à jour. Veuillez garder l’app ouverte.";
 "cache_size" = "Taille du cache";
 "clear_cache" = "Vider le cache";
 "clear_cache_confirm" = "Supprimer tous les fichiers en cache ?";

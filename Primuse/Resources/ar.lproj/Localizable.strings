@@ -1893,6 +1893,10 @@
 "library_preparing" = "يتم تحضير المكتبة...";
 "library_upgrade_failed_title" = "تعذّر فتح المكتبة";
 "library_upgrade_failed_message" = "الموسيقى وقوائم التشغيل وسجل الاستماع ما زالت على هذا الجهاز ولم يُحذف شيء. تأكد من وجود مساحة تخزين فارغة، ثم أغلق التطبيق وافتحه من جديد.";
+"library_upgrade_rebuilding_groups" = "جارٍ تنظيم الألبومات والفنانين...";
+"library_upgrade_keep_open_hint" = "جارٍ تحديث المكتبة لهذا الإصدار. يُرجى إبقاء التطبيق مفتوحًا.";
+"library_snapshot_updating_title" = "جارٍ تحديث المكتبة...";
+"library_snapshot_keep_open_hint" = "جارٍ تطبيق تحديث المكتبة. يُرجى إبقاء التطبيق مفتوحًا.";
 "library_add_quick_access" = "إضافة إلى المفضلة";
 "library_browse" = "تصفح المكتبة";
 "library_browse_flat" = "مسطحة";

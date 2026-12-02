@@ -753,6 +753,10 @@
 "library_preparing" = "ライブラリを準備しています…";
 "library_upgrade_failed_title" = "ライブラリを開けませんでした";
 "library_upgrade_failed_message" = "音楽、プレイリスト、再生履歴はこのデバイスに残っており、何も削除されていません。空き容量を確認してから、アプリを終了してもう一度開いてください。";
+"library_upgrade_rebuilding_groups" = "アルバムとアーティストを整理しています…";
+"library_upgrade_keep_open_hint" = "新バージョン向けにライブラリを更新しています。完了するまでアプリを閉じないでください。";
+"library_snapshot_updating_title" = "ライブラリを同期して更新しています…";
+"library_snapshot_keep_open_hint" = "ライブラリデータを書き込んでいます。完了するまでアプリを閉じないでください。";
 "cache_size" = "キャッシュサイズ";
 "clear_cache" = "キャッシュを消去";
 "clear_cache_confirm" = "すべてのキャッシュファイルを消去しますか？";

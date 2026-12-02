@@ -77,4 +77,82 @@ extension TVStore {
         return PMString("ext.tv.settings.libraryStat", TVFmt.count(counts.songs), counts.albums, counts.artists)
     }
 }
+
+@MainActor
+enum TVArtworkMissMemo {
+    private static let capacity = 512
+    private static var expiryByTaskIdentity: [String: TimeInterval] = [:]
+
+    static func remainingTTL(for taskIdentity: String) -> TimeInterval? {
+        guard let expiry = expiryByTaskIdentity[taskIdentity] else { return nil }
+        let remaining = expiry - ProcessInfo.processInfo.systemUptime
+        if remaining > 0 { return remaining }
+        expiryByTaskIdentity.removeValue(forKey: taskIdentity)
+        return nil
+    }
+
+    static func recordMiss(for taskIdentity: String, ttl: TimeInterval) {
+        guard ttl > 0 else { return }
+        if expiryByTaskIdentity.count >= capacity {
+            let now = ProcessInfo.processInfo.systemUptime
+            expiryByTaskIdentity = expiryByTaskIdentity.filter { $0.value > now }
+            if expiryByTaskIdentity.count >= capacity { expiryByTaskIdentity.removeAll(keepingCapacity: true) }
+        }
+        expiryByTaskIdentity[taskIdentity] = ProcessInfo.processInfo.systemUptime + ttl
+    }
+
+    static func invalidateAll() { expiryByTaskIdentity.removeAll() }
+}
+
+enum TVTabFocusSelectionPolicy {
+    static let highlightDuration: TimeInterval = 0.18
+
+    static func contentDestination(focused: TVRoot.Tab, active: TVRoot.Tab) -> TVRoot.Tab {
+        focused == .nowPlaying ? active : focused
+    }
+
+    static func settledSelection(_ selection: TVRoot.Tab?) async -> TVRoot.Tab? {
+        guard let selection else { return nil }
+        do { try await Task.sleep(for: .milliseconds(220)) } catch { return nil }
+        return Task.isCancelled ? nil : selection
+    }
+
+    static func selection(
+        focused: TVRoot.Tab?, active: TVRoot.Tab, allowsFocusDrivenSelection: Bool
+    ) -> TVRoot.Tab? {
+        guard allowsFocusDrivenSelection, let focused, focused != active, focused != .nowPlaying else { return nil }
+        return focused
+    }
+
+    static func restoredFocusAfterSuppression(
+        active: TVRoot.Tab, focused: TVTabBarFocusTarget?,
+        suppressedActive: TVRoot.Tab?, suppressedFocused: TVTabBarFocusTarget?
+    ) -> TVTabBarFocusTarget? {
+        guard let focused else { return nil }
+        if let suppressedActive, suppressedActive != active { return .tab(active) }
+        if focused == .settings || focused != suppressedFocused { return nil }
+        return focused == .tab(active) ? nil : .tab(active)
+    }
+}
+
+enum TVTabBarFocusTarget: Hashable {
+    case tab(TVRoot.Tab)
+    case settings
+
+    var tab: TVRoot.Tab? {
+        switch self {
+        case let .tab(tab): return tab
+        case .settings: return nil
+        }
+    }
+}
+
+enum TVTabBarEntryFocusPolicy {
+    static func correctedTarget(
+        previous: TVTabBarFocusTarget?, focused: TVTabBarFocusTarget?, active: TVRoot.Tab
+    ) -> TVTabBarFocusTarget? {
+        guard previous == nil, let focused, focused != .tab(active) else { return nil }
+        return .tab(active)
+    }
+}
 #endif

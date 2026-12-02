@@ -4699,6 +4699,34 @@ extension MusicLibrary {
         loadSnapshot(preparedStartup: prepared)
     }
 
+    func publishAsync(_ prepared: PreparedStartup) async {
+        guard isPreparing else { return }
+        if let importedSongs = prepared.storage.importedSongs {
+            disabledSourceIDs = prepared.storage.disabledSourceIDs
+            artistNameConfiguration = prepared.storage.artistNameConfiguration
+            invalidateArtistDisplayNameCache()
+            visibleContentClassification = prepared.storage.spokenWordClassification ?? SpokenWordStore.shared.classificationSnapshot
+            startCatalogIfNeeded()
+            if let catalogHost {
+                catalogHost.ownerBecameReady()
+                catalogHost.revisions.setReadable(false)
+                catalogHost.mirror.updateInputs(catalogInputs())
+                let ok = await catalogHost.replaceAllAuthoritativeSongsAndWait(
+                    importedSongs,
+                    snapshotImportID: prepared.storage.externalSnapshotImportID,
+                    writer: catalogSnapshotWriter
+                )
+                guard isPreparing else { return }
+                var storage = prepared.storage
+                storage.importedSongs = nil
+                storage.asyncImportedSongsResult = ok
+                loadSnapshot(preparedStartup: PreparedStartup(storage: storage))
+                return
+            }
+        }
+        loadSnapshot(preparedStartup: prepared)
+    }
+
     func refreshContentClassification() {
         if isPreparing {
             preparingContentClassificationRefresh = true
@@ -11619,6 +11647,7 @@ extension MusicLibrary {
 
         // crash-pattern: allow library-array-property 外部内联快照一次性导入权威目录的瞬时缓冲
         var importedSongs: [Song]?
+        var asyncImportedSongsResult: Bool?
         var externalSnapshotImportID: String?
         var persistenceBlockedByCorruption = false
         var albumArtistFolders: AlbumArtistFolderIndex?
@@ -12055,7 +12084,7 @@ extension MusicLibrary {
             storage.loadSnapshot(preferExternalSnapshot: preferExternalSnapshot)
             return PreparedStartup(storage: storage)
         }.value
-        publish(prepared)
+        await publishAsync(prepared)
     }
 
     private func loadSnapshot(
@@ -12148,7 +12177,18 @@ extension MusicLibrary {
         catalogHost?.revisions.setReadable(true)
         catalogHost?.mirror.updateInputs(catalogInputs())
 
-        if let importedSongs = storage.importedSongs {
+        if let asyncResult = storage.asyncImportedSongsResult {
+            if asyncResult {
+                catalogRequiresExternalSnapshotRetry = false
+                unreportedExternalSnapshotFailure = false
+                pendingSnapshotImportID = nil
+            } else {
+                catalogRequiresExternalSnapshotRetry = true
+                unreportedExternalSnapshotFailure = true
+                pendingSnapshotImportID = storage.externalSnapshotImportID
+                plog("⚠️ Authoritative catalog snapshot import failed; JSON remains authoritative until retry")
+            }
+        } else if let importedSongs = storage.importedSongs {
             storage.importedSongs = nil
             if let catalogHost {
                 do {

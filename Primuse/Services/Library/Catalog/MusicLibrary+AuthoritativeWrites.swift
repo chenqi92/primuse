@@ -664,42 +664,47 @@ extension MusicLibrary {
     func updateArtistNameConfigurationWithoutTheModel(_ rawValue: ArtistNameConfiguration) -> Bool {
         guard !isPreparing, catalogAttached, let host = catalogHost else { return false }
         let value = rawValue.normalized()
-        guard artistNameConfiguration != value else { return true }
+        let previous = artistNameConfiguration
+        guard previous != value else { return true }
         artistNameConfiguration = value
         invalidateArtistDisplayNameCache()
-        host.mirror.updateInputs(catalogInputs())
+        let artistParsingRulesChanged = previous.separators != value.separators
+            || previous.protectedNames != value.protectedNames
 
-        host.flushAuthoritativeWritesSync()
-        if let catalog = host.mirror.caughtUpCatalog,
-           let counts = try? catalog.songCountsBySource(.everything) {
-            let derivedIDMemo = DerivedIDMemo()
-            var artworkMemo = AutomaticArtistArtworkMemo()
-            let catalogs = automaticArtistArtworkCatalogsBySource
-            for sourceID in counts.keys.sorted() {
-                var batchChanges: [Song] = []
-                try? catalog.forEachSongBatchInSource(sourceID, batchSize: 1_000) { batch in
-                    for var song in batch {
-                        let prevArtistID = song.artistID
-                        let prevAlbumID = song.albumID
-                        let prevArtwork = song.artistArtworkFileName
-                        Self.fillDerivedIDs(&song, configuration: value, memo: derivedIDMemo)
-                        Self.applyAutomaticArtistArtwork(
-                            to: &song, catalogsBySource: catalogs,
-                            artistNameConfiguration: value, memo: &artworkMemo
-                        )
-                        if song.artistID != prevArtistID
-                            || song.albumID != prevAlbumID
-                            || song.artistArtworkFileName != prevArtwork {
-                            batchChanges.append(song)
+        if artistParsingRulesChanged {
+            host.flushAuthoritativeWritesSync()
+            if let catalog = host.mirror.caughtUpCatalog,
+               let counts = try? catalog.songCountsBySource(.everything) {
+                let derivedIDMemo = DerivedIDMemo()
+                var artworkMemo = AutomaticArtistArtworkMemo()
+                let catalogs = automaticArtistArtworkCatalogsBySource
+                for sourceID in counts.keys.sorted() {
+                    var batchChanges: [Song] = []
+                    try? catalog.forEachSongBatchInSource(sourceID, batchSize: 1_000) { batch in
+                        for var song in batch {
+                            let prevArtistID = song.artistID
+                            let prevAlbumID = song.albumID
+                            let prevArtwork = song.artistArtworkFileName
+                            Self.fillDerivedIDs(&song, configuration: value, memo: derivedIDMemo)
+                            Self.applyAutomaticArtistArtwork(
+                                to: &song, catalogsBySource: catalogs,
+                                artistNameConfiguration: value, memo: &artworkMemo
+                            )
+                            if song.artistID != prevArtistID
+                                || song.albumID != prevAlbumID
+                                || song.artistArtworkFileName != prevArtwork {
+                                batchChanges.append(song)
+                            }
                         }
+                        return true
                     }
-                    return true
-                }
-                if !batchChanges.isEmpty {
-                    persistSongChanges(upserts: batchChanges, withoutTheModel: true)
+                    if !batchChanges.isEmpty {
+                        persistSongChanges(upserts: batchChanges, withoutTheModel: true)
+                    }
                 }
             }
         }
+        host.mirror.updateInputs(catalogInputs())
         host.flushAuthoritativeWritesSync()
         catalogCollectionLookups = CatalogCollectionLookups()
         visibleAlbumsRevision &+= 1

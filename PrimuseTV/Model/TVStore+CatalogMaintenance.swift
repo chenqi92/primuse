@@ -50,15 +50,29 @@ extension TVStore {
             plog("⚠️ TVStore: catalog not settled; snapshot install skipped to keep TV-scanned songs")
             return nil
         }
-        var collected: [Song] = []
-        do {
-            for sourceID in locallyScannedSourceIDs.sorted() {
-                try catalog.forEachSong(.source(sourceID)) { _, song in
-                    collected.append(song)
-                    return true
+        let sourceIDs = locallyScannedSourceIDs.sorted()
+        let readResult: Result<[Song], Error> = await Task.detached(priority: .userInitiated) {
+            var collected: [Song] = []
+            do {
+                for sourceID in sourceIDs {
+                    try catalog.forEachSong(.source(sourceID)) { _, song in
+                        if Task.isCancelled { return false }
+                        collected.append(song)
+                        return true
+                    }
+                    if Task.isCancelled { break }
                 }
+                return .success(collected)
+            } catch {
+                return .failure(error)
             }
-        } catch {
+        }.value
+        guard !Task.isCancelled else { return nil }
+        let collected: [Song]
+        switch readResult {
+        case .success(let songs):
+            collected = songs
+        case .failure(let error):
             plog("⚠️ TVStore: TV-scanned songs unreadable (\(error.localizedDescription)); snapshot install skipped")
             return nil
         }
@@ -67,6 +81,44 @@ extension TVStore {
             return nil
         }
         return collected
+    }
+
+    func firstVisibleAlbum() -> TVAlbum? {
+        _ = libraryContentRevision
+        _ = albumArtworkPaletteRevision
+        if let wall = catalogAlbumWall?.wall, wall.rows.count > 0 {
+            let first = wall.rows.element(at: 0)
+            if first.songCount > 0 { return albumMapper.map(first) }
+        }
+        if let catalog = caughtUpCatalog {
+            var foundAlbumID: String?
+            try? catalog.forEachSong(.visibleMusic) { _, song in
+                guard let id = song.albumID, !id.isEmpty else { return true }
+                foundAlbumID = id
+                return false
+            }
+            if let id = foundAlbumID, let album = library.visibleAlbum(id: id) {
+                return albumMapper.map(album)
+            }
+        }
+        return albums.first(where: { !songIDs(forAlbum: $0.id).isEmpty }) ?? albums.first
+    }
+
+    func leadingVisibleSongs(limit: Int) -> [TVSong] {
+        _ = libraryContentRevision
+        let capped = max(0, min(limit, LibraryScale.maxMaterializedRows))
+        guard capped > 0 else { return [] }
+        if let catalog = caughtUpCatalog {
+            var collected: [Song] = []
+            collected.reserveCapacity(capped)
+            try? catalog.forEachSong(.visibleMusic) { _, song in
+                collected.append(song)
+                return collected.count < capped
+            }
+            let mapper = songMapper
+            return collected.map(mapper.map)
+        }
+        return Array(songs.prefix(capped))
     }
 
     func standaloneVisibleSongIDs() -> [String] {
@@ -170,14 +222,32 @@ extension TVStore {
             uniquingKeysWith: { first, _ in first }
         )
         guard !tvIDByFile.isEmpty else { return }
-        var replacements: [String: String] = [:]
-        for sourceID in locallyScannedSourceIDs.sorted() {
-            forEachStoredSongInSource(sourceID) { song in
-                if let tvID = tvIDByFile[Self.scanFileIdentity(song)], tvID != song.id {
-                    replacements[song.id] = tvID
+        let sourceIDs = locallyScannedSourceIDs.sorted()
+        let replacements: [String: String]
+        if let catalog = caughtUpCatalog {
+            replacements = await Task.detached(priority: .userInitiated) {
+                var matched: [String: String] = [:]
+                for sourceID in sourceIDs {
+                    try? catalog.forEachSong(.source(sourceID)) { _, song in
+                        if let tvID = tvIDByFile[Self.scanFileIdentity(song)], tvID != song.id {
+                            matched[song.id] = tvID
+                        }
+                        return true
+                    }
                 }
-                return true
+                return matched
+            }.value
+        } else {
+            var matched: [String: String] = [:]
+            for sourceID in sourceIDs {
+                forEachStoredSongInSource(sourceID) { song in
+                    if let tvID = tvIDByFile[Self.scanFileIdentity(song)], tvID != song.id {
+                        matched[song.id] = tvID
+                    }
+                    return true
+                }
             }
+            replacements = matched
         }
         guard !replacements.isEmpty, await library.remapSongIDsInBackground(replacements) else { return }
         applySongIDReplacements(replacements, remapLibrary: false)

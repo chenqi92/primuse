@@ -752,6 +752,10 @@
 "library_preparing" = "Mediathek wird vorbereitet …";
 "library_upgrade_failed_title" = "Mediathek konnte nicht geöffnet werden";
 "library_upgrade_failed_message" = "Deine Musik, Playlists und dein Hörverlauf befinden sich weiterhin auf diesem Gerät. Es wurde nichts gelöscht. Stelle sicher, dass genügend Speicherplatz frei ist, und beende und öffne die App dann erneut.";
+"library_upgrade_rebuilding_groups" = "Alben und Künstler werden geordnet …";
+"library_upgrade_keep_open_hint" = "Mediathek wird für diese Version aktualisiert. Bitte die App geöffnet lassen.";
+"library_snapshot_updating_title" = "Mediathek wird aktualisiert …";
+"library_snapshot_keep_open_hint" = "Mediatheksdaten werden übernommen. Bitte die App geöffnet lassen.";
 "cache_size" = "Cachegröße";
 "clear_cache" = "Cache leeren";
 "clear_cache_confirm" = "Alle zwischengespeicherten Dateien löschen?";

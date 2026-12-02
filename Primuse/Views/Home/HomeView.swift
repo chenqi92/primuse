@@ -91,6 +91,7 @@ struct PersistedHomeAlbumTile: Codable, Sendable {
 private enum HomeLibraryPage: Hashable {
     case recentAlbum(String)
     case recentlyAddedAlbums
+    case recentlyAddedSongs
     case quickAccess
     case musicVideos
 }
@@ -2214,6 +2215,11 @@ struct HomeView: View {
                         #if os(iOS)
                         .minimalNavigationDetail()
                         #endif
+                case .recentlyAddedSongs:
+                    libraryPageWhenReady { HomeRecentlyAddedSongsView() }
+                        #if os(iOS)
+                        .minimalNavigationDetail()
+                        #endif
                 case .quickAccess:
                     FavoriteCollectionView()
                         .navigationTitle(Text("library_quick_access"))
@@ -2690,17 +2696,7 @@ struct HomeView: View {
                         recentlyPlayedIDs: recentIDs,
                         isInteractive: !editorMode
                     ) {
-                        NavigationLink(value: HomeLibraryPage.musicVideos) {
-                            HStack(spacing: 5) {
-                                Text("home_section_view_all")
-                                Image(systemName: "chevron.right").font(.caption)
-                            }
-                            .font(.subheadline)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("home.musicVideos.viewAll")
+                        homeViewAllLink(.musicVideos, id: "home.musicVideos.viewAll")
                     }
                 }
             }
@@ -4163,14 +4159,14 @@ struct HomeView: View {
                 let width: CGFloat = usesPadMetrics ? 300 : 250
                 return .init(.row(card: CGSize(width: width, height: 60), artwork: nil, circular: false, rows: rows, spacing: 10, inset: 20))
             case .list:
-                let count = min(sectionItemCount(.recentlyAddedSongs, recentlyAddedSongsFallbackCount(.list)), 8)
+                let count = min(sectionItemCount(.recentlyAddedSongs, HomeRecentlyAddedSongsMetrics.defaultItemCount(for: .list, usesPadMetrics: usesPadMetrics)), 8)
                 return .init(.list(rows: count, rowHeight: 61, artwork: 48, spacing: 0, filled: false))
             case .grid:
                 // 同 `HomeRecentlyAddedSongsSection.gridColumns`:手机竖屏固定三列。
                 let count = usesPadMetrics
                     ? columns(minimum: 130, spacing: 14)
                     : heightClass.isCompact ? columns(minimum: 110, spacing: 14) : 3
-                return .init(.grid(columns: count, rows: gridRows(.recentlyAddedSongs, fallback: recentlyAddedSongsFallbackCount(.grid), columns: count), circular: false))
+                return .init(.grid(columns: count, rows: gridRows(.recentlyAddedSongs, fallback: HomeRecentlyAddedSongsMetrics.defaultItemCount(for: .grid, usesPadMetrics: usesPadMetrics), columns: count), circular: false))
             }
         }
     }
@@ -5531,17 +5527,7 @@ struct HomeView: View {
                 Spacer()
                 HomeRecentlyAddedPlayButton(albumIDs: albums.map(\.album.id), includesExternalSongs: showsExternalAlbums)
                 // value 式:页里的专辑卡要压在这一页上面,见 `HomeSeeAllPage`。
-                NavigationLink(value: HomeLibraryPage.recentlyAddedAlbums) {
-                    HStack(spacing: 5) {
-                        Text("home_section_view_all")
-                        Image(systemName: "chevron.right").font(.caption)
-                    }
-                    .font(.subheadline)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("home.recentAlbums.viewAll")
+                homeViewAllLink(.recentlyAddedAlbums, id: "home.recentAlbums.viewAll")
             }
             .padding(.horizontal, 20)
 
@@ -5605,7 +5591,8 @@ struct HomeView: View {
     /// 界面编辑里调过就照调的;播放键与点歌排进队列的是整份(最多 30 首)。
     private func recentlyAddedSongsSection(_ style: HomeSectionLayoutStyle) -> some View {
         let pool = model.snapshot.recentlyAddedSongs
-        let shown = Array(pool.prefix(sectionItemCount(.recentlyAddedSongs, recentlyAddedSongsFallbackCount(style))))
+        let fallback = HomeRecentlyAddedSongsMetrics.defaultItemCount(for: style, usesPadMetrics: usesPadMetrics)
+        let shown = Array(pool.prefix(sectionItemCount(.recentlyAddedSongs, fallback)))
         return HomeRecentlyAddedSongsSection(
             songs: shown,
             queue: pool,
@@ -5614,15 +5601,23 @@ struct HomeView: View {
             usesPadMetrics: usesPadMetrics,
             isCompactHeight: heightClass.isCompact,
             isInteractive: !editorMode
-        )
+        ) {
+            homeViewAllLink(.recentlyAddedSongs, id: "home.recentSongs.viewAll")
+        }
     }
 
-    private func recentlyAddedSongsFallbackCount(_ style: HomeSectionLayoutStyle) -> Int {
-        switch style {
-        case .list: usesPadMetrics ? 8 : 6
-        case .carousel: HomeSectionLayoutPolicy.defaultItemCount(for: .recentlyAddedSongs)
-        case .grid: usesPadMetrics ? 12 : 9
+    private func homeViewAllLink(_ page: HomeLibraryPage, id: String) -> some View {
+        NavigationLink(value: page) {
+            HStack(spacing: 5) {
+                Text("home_section_view_all")
+                Image(systemName: "chevron.right").font(.caption)
+            }
+            .font(.subheadline)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .accessibilityIdentifier(id)
     }
 
     /// 「最近添加」网格的列方案。

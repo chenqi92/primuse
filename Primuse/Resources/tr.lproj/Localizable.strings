@@ -2743,6 +2743,10 @@
 "library_preparing" = "Arşiv hazırlanıyor…";
 "library_upgrade_failed_title" = "Arşiv açılamadı";
 "library_upgrade_failed_message" = "Müziğiniz, çalma listeleriniz ve dinleme geçmişiniz hâlâ bu aygıtta. Hiçbir şey silinmedi. Boş alan olduğundan emin olun, ardından uygulamayı kapatıp yeniden açın.";
+"library_upgrade_rebuilding_groups" = "Albümler ve sanatçılar düzenleniyor…";
+"library_upgrade_keep_open_hint" = "Arşiv bu sürüm için güncelleniyor. Lütfen uygulamayı açık tutun.";
+"library_snapshot_updating_title" = "Arşiviniz güncelleniyor…";
+"library_snapshot_keep_open_hint" = "Arşiv güncellemesi uygulanıyor. Lütfen uygulamayı açık tutun.";
 "tag_editor_writeback_error_title" = "Müzik Dosyası Yazılamıyor";
 "family_sharing_title" = "Aile Paylaşımı";
 "in progress" = "devam ediyor";

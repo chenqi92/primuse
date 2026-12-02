@@ -285,8 +285,31 @@ final class LibraryCatalogHost {
         snapshotImportID: String? = nil,
         writer: (@Sendable (LibraryCatalog, [Song], String?) throws -> Void)? = nil
     ) async -> Bool {
+        let tracksProgress = writer == nil && songs.count >= CatalogSnapshotReplaceState.progressThreshold
+        let tracker = migrationTracker
+        let finished = InteractionFlag()
+        if tracksProgress {
+            tracker.updateSnapshotReplace(.replacing(imported: 0, total: songs.count, phase: .importingSongs))
+        }
+        defer {
+            if tracksProgress {
+                finished.set(true)
+                tracker.updateSnapshotReplace(.idle)
+            }
+        }
+        var progressCallback: (@Sendable (Int, Int, CatalogUpgradeMigrationPhase) -> Void)?
+        if tracksProgress {
+            progressCallback = { (imported: Int, total: Int, phase: CatalogUpgradeMigrationPhase) -> Void in
+                guard !finished.isSet else { return }
+                _ = Task { @MainActor in
+                    guard !finished.isSet else { return }
+                    tracker.updateSnapshotReplace(.replacing(imported: imported, total: total, phase: phase))
+                }
+            }
+        }
         let ok = await mirror.replaceAllAuthoritativeSongsAndWait(
-            songs, snapshotImportID: snapshotImportID, pendingWrites: pendingWrites, writer: writer
+            songs, snapshotImportID: snapshotImportID, pendingWrites: pendingWrites,
+            writer: writer, onProgress: progressCallback
         )
         relay.drain()
         return ok
@@ -663,7 +686,8 @@ extension LibraryCatalogMirror {
         _ songs: [Song],
         snapshotImportID: String? = nil,
         pendingWrites: LibraryPendingSongWrites,
-        writer: (@Sendable (LibraryCatalog, [Song], String?) throws -> Void)? = nil
+        writer: (@Sendable (LibraryCatalog, [Song], String?) throws -> Void)? = nil,
+        onProgress: (@Sendable (Int, Int, CatalogUpgradeMigrationPhase) -> Void)? = nil
     ) async -> Bool {
         let replacedThrough = pendingWrites.lastSequence
         let (canSchedule, ownsDrainToken) = lock.withLock { () -> (Bool, Bool) in
@@ -680,7 +704,7 @@ extension LibraryCatalogMirror {
                 do {
                     try performReplaceAllAuthoritativeSongsOnWorkQueue(
                         songs, snapshotImportID: snapshotImportID, pendingWrites: pendingWrites,
-                        replacedThrough: replacedThrough, writer: writer
+                        replacedThrough: replacedThrough, writer: writer, onProgress: onProgress
                     )
                     succeeded = true
                 } catch {

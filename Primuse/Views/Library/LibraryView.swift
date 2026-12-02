@@ -1245,8 +1245,8 @@ struct LibraryView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 LibraryOfflineModeBanner(horizontalInset: 16)
-                if library.upgradeMigrationState.showsProgressUI {
-                    CatalogUpgradeMigrationProgressView(state: library.upgradeMigrationState, inlineCard: true)
+                if library.showsCatalogProgressUI {
+                    CatalogUpgradeMigrationProgressView(state: library.upgradeMigrationState, replaceState: library.snapshotReplaceState, inlineCard: true)
                 } else if !hubIsLive, currentStartupPreview == nil {
                     ProgressView("library_preparing")
                         .font(.caption)

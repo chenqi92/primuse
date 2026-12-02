@@ -228,7 +228,7 @@ struct AIRecommendationLibraryView: View {
             VStack(spacing: 0) {
                 panelHeader
                 ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 14) {
                         recommendationControls
                         if showsSongDiscoveryEntry {
                             songDiscoveryEntry
@@ -263,7 +263,7 @@ struct AIRecommendationLibraryView: View {
         let showsIndicators = true
         #endif
         return ScrollView(.vertical, showsIndicators: showsIndicators) {
-            LazyVStack(alignment: .leading, spacing: platformSectionSpacing) {
+            VStack(alignment: .leading, spacing: platformSectionSpacing) {
                 mixCard
                 pageControls
                 if showsActionableStatus {
@@ -918,30 +918,20 @@ struct AIRecommendationLibraryView: View {
         }
     }
 
-    /// 推荐出来的歌,一行一首:封面、序号和歌名、艺人,下面一行写推荐理由。宽画布上分两栏。
+    /// 推荐出来的歌,一行一首:封面、序号和歌名、艺人,下面一行写推荐理由。宽画布上分栏。
     private var recommendationResultsGrid: some View {
-        LazyVGrid(
-            columns: [
-                GridItem(.adaptive(minimum: platformRowMinimumWidth, maximum: 640), spacing: 24, alignment: .top),
-            ],
-            alignment: .leading,
-            spacing: 0
-        ) {
-            // 网格嵌在页面的 LazyVStack 里，异步渲染帧会在别的线程上现建格子，见 `LazyItemCell`。
-            ForEach(Array(displayedResults.enumerated()), id: \.element.id) { @Sendable index, result in
-                LazyItemCell {
-                    Button {
-                        play(result.song)
-                    } label: {
-                        recommendationRow(result, ordinal: index + 1)
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu { rowMenu(result.song) }
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
+        AIRecommendationAdaptiveGrid(
+            items: displayedResults,
+            minimumColumnWidth: platformRowMinimumWidth
+        ) { index, result in
+            Button {
+                play(result.song)
+            } label: {
+                recommendationRow(result, ordinal: index + 1)
             }
+            .buttonStyle(.plain)
+            .contextMenu { rowMenu(result.song) }
         }
-        .animation(.snappy(duration: 0.28), value: aiRecommendation.orderedSongIDs)
     }
 
     @ViewBuilder
@@ -1097,7 +1087,7 @@ struct AIRecommendationLibraryView: View {
         .padding(.bottom, 8)
     }
 
-    /// 面板里一列紧凑的行; AI 一首首写出来时从右边滑进来。
+    /// 面板里一列紧凑的行。
     private var panelResultsList: some View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(Array(displayedResults.enumerated()), id: \.element.id) { index, result in
@@ -1107,10 +1097,8 @@ struct AIRecommendationLibraryView: View {
                     panelRow(result, ordinal: index + 1)
                 }
                 .buttonStyle(.plain)
-                .transition(.opacity.combined(with: .move(edge: .trailing)))
             }
         }
-        .animation(.snappy(duration: 0.28), value: aiRecommendation.orderedSongIDs)
     }
 
     private func panelRow(_ result: MusicDiscoveryResult, ordinal: Int) -> some View {
@@ -1171,31 +1159,24 @@ struct AIRecommendationLibraryView: View {
 
     private var recommendationLoadingGrid: some View {
         LoadingSkeletonGroup {
-            LazyVGrid(
-                columns: [
-                    GridItem(.adaptive(minimum: platformRowMinimumWidth, maximum: 640), spacing: 24, alignment: .top),
-                ],
-                alignment: .leading,
-                spacing: 0
-            ) {
-                ForEach(0..<8, id: \.self) { @Sendable index in
-                    LazyItemCell {
-                        HStack(spacing: 12) {
-                            recommendationSkeletonBlock(
-                                width: platformRowArtworkSize,
-                                height: platformRowArtworkSize,
-                                cornerRadius: 8
-                            )
-                            VStack(alignment: .leading, spacing: 7) {
-                                recommendationSkeletonBlock(width: 140 + CGFloat((index % 3) * 26), height: 13)
-                                recommendationSkeletonBlock(width: 90 + CGFloat((index % 2) * 20), height: 11)
-                                recommendationSkeletonBlock(width: 170, height: 9)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.vertical, 9)
+            AIRecommendationAdaptiveGrid(
+                items: (0..<8).map(AIRecommendationSkeletonItem.init),
+                minimumColumnWidth: platformRowMinimumWidth
+            ) { index, _ in
+                HStack(spacing: 12) {
+                    recommendationSkeletonBlock(
+                        width: platformRowArtworkSize,
+                        height: platformRowArtworkSize,
+                        cornerRadius: 8
+                    )
+                    VStack(alignment: .leading, spacing: 7) {
+                        recommendationSkeletonBlock(width: 140 + CGFloat((index % 3) * 26), height: 13)
+                        recommendationSkeletonBlock(width: 90 + CGFloat((index % 2) * 20), height: 11)
+                        recommendationSkeletonBlock(width: 170, height: 9)
                     }
+                    Spacer(minLength: 0)
                 }
+                .padding(.vertical, 9)
             }
         }
     }
@@ -1418,13 +1399,13 @@ struct AIRecommendationLibraryView: View {
     }
 
     private var showsActionableStatus: Bool {
-        if aiRecommendation.isPartial { return true }
-        switch aiRecommendation.feedback {
-        case .needsConsent, .localFallback, .loading:
-            return true
-        case .idle, .success:
-            return false
-        }
+        Self.shouldShowActionableStatus(
+            feedback: aiRecommendation.feedback,
+            isPartial: aiRecommendation.isPartial,
+            isLoadingMore: isLoadingMore,
+            loadMoreFailed: loadMoreFailed,
+            hasOrderedSongs: !aiRecommendation.orderedSongIDs.isEmpty
+        )
     }
 
     #if os(macOS)
