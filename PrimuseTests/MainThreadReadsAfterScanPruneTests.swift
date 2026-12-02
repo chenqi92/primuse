@@ -53,12 +53,29 @@ final class MainThreadReadsAfterScanPruneTests: IncomingRowsTwinTestCase {
         let store = try memoryStore(queue: present + gone, current: present[0])
 
         MusicLibrary.absentSongIDBatchesForTesting = []
-        store.pruneStaleSongs(forSourceIDs: [Self.sourceA], library: library)
+        await store.pruneStaleSongs(forSourceIDs: [Self.sourceA], library: library)
 
         let batches = try XCTUnwrap(MusicLibrary.absentSongIDBatchesForTesting)
         XCTAssertEqual(batches.sorted(by: >), [500, 500, present.count + gone.count - 1_000])
         XCTAssertEqual(store.memory?.snapshot.queueSongIDs, present)
         XCTAssertEqual(store.memory?.snapshot.currentSongID, present[0])
+    }
+
+    /// 很长的一串 id(续接名单可以是整个曲库):按 500 一批问、不攒成整份数组,答案与逐首问的相同。
+    func testAbsentIDsAreAskedInBatchesAlongALongSequence() async throws {
+        let prefix = "absent-sequence"
+        let songs = Self.fixture(prefix: prefix)
+        let library = try await launchedLibrary(prefix, songs: songs)
+        let present = songs.filter { $0.sourceID == Self.sourceA }.map(\.id)
+        let ids = (0..<1_300).lazy.map { index in index % 100 == 0 ? present[(index / 100) % present.count] : "\(prefix)-gone-\(index)" }
+
+        MusicLibrary.absentSongIDBatchesForTesting = []
+        let answer = await library.absentSongIDsOutsideTheModel(among: ids)
+        let absent = try XCTUnwrap(answer)
+
+        XCTAssertEqual(MusicLibrary.absentSongIDBatchesForTesting, [500, 500, 300])
+        XCTAssertEqual(absent, Set(ids.filter { library.storedSong(id: $0) == nil }))
+        XCTAssertEqual(absent.count, 1_287)
     }
 
     /// 目录此刻答不了:一首都不删(答不了不是「不在了」)。
@@ -71,7 +88,7 @@ final class MainThreadReadsAfterScanPruneTests: IncomingRowsTwinTestCase {
         let store = try memoryStore(queue: queue, current: present[0])
 
         MusicLibrary.absentSongIDsCannotAnswerForTesting = true
-        store.pruneStaleSongs(forSourceIDs: [Self.sourceA], library: library)
+        await store.pruneStaleSongs(forSourceIDs: [Self.sourceA], library: library)
 
         XCTAssertEqual(store.memory?.snapshot.queueSongIDs, queue)
     }

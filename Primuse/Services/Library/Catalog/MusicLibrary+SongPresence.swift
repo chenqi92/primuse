@@ -73,6 +73,26 @@ extension MusicLibrary {
         return Set(ids.filter { storedSong(id: $0) == nil })
     }
 
+    /// 同上,`ids` 可以很长(续接名单可以是整个曲库,在映射文件里):按 `batchSize` 一批问,批与批之间让出主线程,
+    /// 不攒成一个整库的数组。哪一批答不了就整个答不了(nil)。
+    func absentSongIDsOutsideTheModel<S: Sequence>(among ids: S, batchSize: Int = 500) async -> Set<String>?
+    where S.Element == String {
+        var absent = Set<String>()
+        var batch: [String] = []
+        batch.reserveCapacity(batchSize)
+        for id in ids {
+            batch.append(id)
+            guard batch.count >= batchSize else { continue }
+            guard let found = absentSongIDsOutsideTheModel(batch) else { return nil }
+            absent.formUnion(found)
+            batch.removeAll(keepingCapacity: true)
+            await Task.yield()
+        }
+        guard !batch.isEmpty else { return absent }
+        guard let found = absentSongIDsOutsideTheModel(batch) else { return nil }
+        return absent.union(found)
+    }
+
     #if DEBUG
     /// 测试:`absentSongIDsOutsideTheModel` 每一批问的 id 数。
     nonisolated(unsafe) static var absentSongIDBatchesForTesting: [Int]?
