@@ -21328,7 +21328,8 @@ struct LyricsScrollView: View, @MainActor Equatable {
         CGFloat(LyricDepthEffectPolicy.blurRadius(
             forRow: index,
             activeRow: isSingingRow(index) ? index : currentLineIndex,
-            isEnabled: (blursInactiveLyrics || usesCascadeStyle)
+            // 只看「非当前歌词模糊」开关:换句样式不替用户打开(层叠弹性以前一律虚化,关了开关歌词还是虚的)。
+            isEnabled: blursInactiveLyrics
                 && !reduceTransparency
                 && !isManuallyBrowsingLyrics
                 && !isPinchingLyrics,

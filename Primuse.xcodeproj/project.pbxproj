@@ -2666,6 +2666,7 @@
 		C4C4A1AA9FAEC57DC288AA6F /* AppleMusicPlaybackOwnershipPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 654F8B3F58600EE483DEA97C /* AppleMusicPlaybackOwnershipPolicy.swift */; };
 		C4C9F865227C580D60591D45 /* AppServices+Catalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E04DC880F9EE1A3F02FED24 /* AppServices+Catalog.swift */; };
 		C4D76C4E0B16038C11270FDB /* MacCredentialKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0333E6A736D2732367E0CA6 /* MacCredentialKeychain.swift */; };
+		C4DB961D1F822AF2A9D86E10 /* LyricsBlurSettingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEB038B254534426ABF391CD /* LyricsBlurSettingTests.swift */; };
 		C4E05A9233779CA5C5E26EEC /* PlayerActivityBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75D2785104A3437943C8F439 /* PlayerActivityBar.swift */; };
 		C5017C7E189A5C943BF203B0 /* DesktopLyricsWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A682DE882BF7C18268F9428 /* DesktopLyricsWindowController.swift */; };
 		C50DFAF285078C89CB860BEC /* WiFiTransferHTTP.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67EDF7DB74CD3E0D6F725125 /* WiFiTransferHTTP.swift */; };
@@ -5658,6 +5659,7 @@
 		CDA6ABB215328194E1CEA840 /* ru */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ru; path = ru.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		CDF2C1C93E3F66742DB829CA /* PlayHistoryArchiver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayHistoryArchiver.swift; sourceTree = "<group>"; };
 		CE54E5F4531DDDB62B59D76B /* SpokenWordVideoPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpokenWordVideoPolicy.swift; sourceTree = "<group>"; };
+		CEB038B254534426ABF391CD /* LyricsBlurSettingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsBlurSettingTests.swift; sourceTree = "<group>"; };
 		CEE2C637A78576C7A05DF5BF /* AlbumDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlbumDetailView.swift; sourceTree = "<group>"; };
 		CEEDF841710389644E89A3A1 /* AudioVisualizerService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioVisualizerService.swift; sourceTree = "<group>"; };
 		CF1F59E05FD764211336C02D /* MacRadioStationsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacRadioStationsView.swift; sourceTree = "<group>"; };
@@ -8950,6 +8952,7 @@
 				5D617CA2E47B244965424CF6 /* LocalReferenceFileChangeTests.swift */,
 				65C163A6A5CD5B15DA0A6D1D /* LRCLIBHTTPErrorTests.swift */,
 				F6689B45FBB7DF903AEC8EFE /* LyricPosterAudioExportTests.swift */,
+				CEB038B254534426ABF391CD /* LyricsBlurSettingTests.swift */,
 				CA6B1DCD6B57A6C2829B3510 /* LyricsDocumentSourcesResolutionTests.swift */,
 				2E8E50CF998ACBA8871BE39B /* LyricsWritebackFailureTextTests.swift */,
 				62DEF619469BFB99247669CD /* M4ATagWritebackTests.swift */,
@@ -10137,6 +10140,7 @@
 				928146F0EF3650B675D4F97F /* ListeningFeaturesTests.swift in Sources */,
 				D88A1CF15A06C1CF6688E5A5 /* LocalReferenceFileChangeTests.swift in Sources */,
 				55C957669733EE4F39E15AC9 /* LyricPosterAudioExportTests.swift in Sources */,
+				C4DB961D1F822AF2A9D86E10 /* LyricsBlurSettingTests.swift in Sources */,
 				01D6951366B9D34A0CBC68FA /* LyricsDocumentSourcesResolutionTests.swift in Sources */,
 				1609AC2A129AD3DA25291372 /* LyricsWritebackFailureTextTests.swift in Sources */,
 				EA237C94D49D7420947E8446 /* M4ATagWritebackTests.swift in Sources */,
