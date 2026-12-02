@@ -2991,6 +2991,7 @@ private struct DebugLaunchAutomation: ViewModifier {
             .task { await MacFavoritesPopoverDebugSnapshot.writeIfRequested() }
             #endif
             .modifier(DebugListeningFeatureAutomation())
+            .task { await DebugScanSourceAtLaunch.runIfRequested() }
     }
 }
 
