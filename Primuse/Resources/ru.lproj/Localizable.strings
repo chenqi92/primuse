@@ -6430,7 +6430,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "Этот текст нельзя сохранить как LRC-текст";
 "lyrics_editor_source_text_unavailable_title" = "Нельзя изменить как LRC-текст";
 "lyrics_editor_source_text_unavailable_message" = "В этом тексте есть пословная синхронизация, переводы, бэк-вокал или структура TTML — в LRC-тексте всё это потеряется.";
-"lyrics_editor_source_text_unavailable_sources_message" = "В этом тексте есть пословная синхронизация, переводы, бэк-вокал или структура TTML — в LRC-тексте всё это потеряется. Исходный файл можно изменить напрямую в разделе «Источники текста».";
+"lyrics_editor_source_text_unavailable_sources_message" = "В этом тексте есть явные границы конца слов, переводы, бэк-вокал или структура TTML, которые пропадут в LRC-тексте (начальные метки слов сохраняются). Отредактируйте исходник TTML или преобразуйте в LRC-текст.";
+"lyrics_editor_edit_ttml_source" = "Изменить исходник TTML";
+"lyrics_editor_convert_lrc_source" = "Преобразовать в LRC-текст";
 "lyrics_sources_title" = "Источники текста";
 "lyrics_sources_loading" = "Поиск файлов с текстом…";
 "lyrics_sources_count %lld" = "Источники текста: %lld";

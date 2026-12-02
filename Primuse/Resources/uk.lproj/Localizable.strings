@@ -6430,7 +6430,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "Цей текст не можна зберегти як LRC-текст";
 "lyrics_editor_source_text_unavailable_title" = "Не можна редагувати як LRC-текст";
 "lyrics_editor_source_text_unavailable_message" = "Цей текст містить синхронізацію за словами, переклади, бек-вокал або структуру TTML — у LRC-тексті все це буде втрачено.";
-"lyrics_editor_source_text_unavailable_sources_message" = "Цей текст містить синхронізацію за словами, переклади, бек-вокал або структуру TTML — у LRC-тексті все це буде втрачено. Вихідний файл можна редагувати безпосередньо в розділі «Джерела тексту».";
+"lyrics_editor_source_text_unavailable_sources_message" = "Цей текст містить явні межі кінця слів, переклади, бек-вокал або структуру TTML, які зникнуть у LRC-тексті (початкові мітки слів зберігаються). Редагуйте вихідний TTML або перетворіть на LRC-текст.";
+"lyrics_editor_edit_ttml_source" = "Редагувати TTML";
+"lyrics_editor_convert_lrc_source" = "Перетворити на LRC-текст";
 "lyrics_sources_title" = "Джерела тексту";
 "lyrics_sources_loading" = "Пошук файлів із текстом…";
 "lyrics_sources_count %lld" = "Джерела тексту: %lld";

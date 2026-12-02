@@ -6286,7 +6286,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "These lyrics don't fit in LRC text";
 "lyrics_editor_source_text_unavailable_title" = "Can't Edit as LRC Text";
 "lyrics_editor_source_text_unavailable_message" = "These lyrics carry word timing, translations, background vocals or TTML structure that LRC text would lose.";
-"lyrics_editor_source_text_unavailable_sources_message" = "These lyrics carry word timing, translations, background vocals or TTML structure that LRC text would lose. You can edit the original file directly in Lyrics Sources.";
+"lyrics_editor_source_text_unavailable_sources_message" = "These lyrics carry explicit word-end gaps, translations, background vocals or TTML structure that LRC text would drop (word start timestamps are kept). Edit the TTML source directly, or convert to LRC text.";
+"lyrics_editor_edit_ttml_source" = "Edit TTML Source";
+"lyrics_editor_convert_lrc_source" = "Convert to LRC Text";
 "lyrics_sources_title" = "Lyrics Sources";
 "lyrics_sources_loading" = "Looking for lyrics files…";
 "lyrics_sources_count %lld" = "Lyrics sources: %lld";

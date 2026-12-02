@@ -6524,7 +6524,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "Ces paroles ne tiennent pas dans du texte LRC";
 "lyrics_editor_source_text_unavailable_title" = "Modification en texte LRC impossible";
 "lyrics_editor_source_text_unavailable_message" = "Ces paroles contiennent un minutage mot à mot, des traductions, des chœurs ou une structure TTML que le texte LRC ferait perdre.";
-"lyrics_editor_source_text_unavailable_sources_message" = "Ces paroles contiennent un minutage mot à mot, des traductions, des chœurs ou une structure TTML que le texte LRC ferait perdre. Vous pouvez modifier directement le fichier d’origine dans « Sources des paroles ».";
+"lyrics_editor_source_text_unavailable_sources_message" = "Ces paroles contiennent des fins de mots explicites, des traductions, des chœurs ou une structure TTML que le texte LRC supprimerait (les débuts de mots sont conservés). Modifiez la source TTML ou convertissez en texte LRC.";
+"lyrics_editor_edit_ttml_source" = "Modifier la source TTML";
+"lyrics_editor_convert_lrc_source" = "Convertir en texte LRC";
 "lyrics_sources_title" = "Sources des paroles";
 "lyrics_sources_loading" = "Recherche des fichiers de paroles…";
 "lyrics_sources_count %lld" = "Sources des paroles : %lld";

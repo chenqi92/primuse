@@ -6430,7 +6430,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "Bu şarkı sözleri LRC metnine sığmıyor";
 "lyrics_editor_source_text_unavailable_title" = "LRC metni olarak düzenlenemez";
 "lyrics_editor_source_text_unavailable_message" = "Bu şarkı sözleri sözcük zamanlaması, çeviri, arka vokal veya TTML yapısı içeriyor; LRC metni olarak yazılırsa bunlar kaybolur.";
-"lyrics_editor_source_text_unavailable_sources_message" = "Bu şarkı sözleri sözcük zamanlaması, çeviri, arka vokal veya TTML yapısı içeriyor; LRC metni olarak yazılırsa bunlar kaybolur. Özgün dosyayı “Şarkı Sözü Kaynakları” bölümünde doğrudan düzenleyebilirsiniz.";
+"lyrics_editor_source_text_unavailable_sources_message" = "Bu şarkı sözleri açık sözcük bitişleri, çeviri, arka vokal veya TTML yapısı içeriyor; LRC metnine dönüştürülürse bunlar kaybolur (sözcük başlangıç zamanları korunur). TTML kaynağını düzenleyin veya LRC metnine dönüştürün.";
+"lyrics_editor_edit_ttml_source" = "TTML Kaynağını Düzenle";
+"lyrics_editor_convert_lrc_source" = "LRC Metnine Dönüştür";
 "lyrics_sources_title" = "Şarkı Sözü Kaynakları";
 "lyrics_sources_loading" = "Şarkı sözü dosyaları aranıyor…";
 "lyrics_sources_count %lld" = "Şarkı sözü kaynakları: %lld";

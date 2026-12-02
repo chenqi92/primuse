@@ -6617,7 +6617,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "这份歌词装不进 LRC 文本";
 "lyrics_editor_source_text_unavailable_title" = "不能按 LRC 文本修改";
 "lyrics_editor_source_text_unavailable_message" = "这份歌词带有逐字时间、译文、和声或 TTML 结构，写成 LRC 文本会丢掉这些内容。";
-"lyrics_editor_source_text_unavailable_sources_message" = "这份歌词带有逐字时间、译文、和声或 TTML 结构，写成 LRC 文本会丢掉这些内容。可以到「歌词来源」里直接改原文件。";
+"lyrics_editor_source_text_unavailable_sources_message" = "这份歌词带有显式词尾间隔、译文、和声或 TTML 结构，直接转为 LRC 文本会丢掉这些扩展结构（逐字起始时间仍会保留）。可直接编辑 TTML 原文，或转为 LRC 文本编辑。";
+"lyrics_editor_edit_ttml_source" = "编辑 TTML 原文";
+"lyrics_editor_convert_lrc_source" = "转为 LRC 文本编辑";
 "lyrics_sources_title" = "歌词来源";
 "lyrics_sources_loading" = "正在查找歌词文件…";
 "lyrics_sources_count %lld" = "歌词来源：%lld";

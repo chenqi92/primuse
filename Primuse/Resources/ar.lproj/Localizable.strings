@@ -6430,7 +6430,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "لا يمكن وضع هذه الكلمات في نص LRC";
 "lyrics_editor_source_text_unavailable_title" = "لا يمكن التحرير كنص LRC";
 "lyrics_editor_source_text_unavailable_message" = "تحتوي هذه الكلمات على توقيت لكل كلمة أو ترجمات أو أصوات خلفية أو بنية TTML، وستُفقد عند كتابتها كنص LRC.";
-"lyrics_editor_source_text_unavailable_sources_message" = "تحتوي هذه الكلمات على توقيت لكل كلمة أو ترجمات أو أصوات خلفية أو بنية TTML، وستُفقد عند كتابتها كنص LRC. يمكنك تحرير الملف الأصلي مباشرةً في «مصادر كلمات الأغاني».";
+"lyrics_editor_source_text_unavailable_sources_message" = "تحتوي هذه الكلمات على نهايات كلمات صريحة أو ترجمات أو أصوات خلفية أو بنية TTML ستُفقد عند التحويل إلى نص LRC (تُحفظ بدايات الكلمات). يمكنك تحرير مصدر TTML مباشرةً أو التحويل إلى نص LRC.";
+"lyrics_editor_edit_ttml_source" = "تحرير مصدر TTML";
+"lyrics_editor_convert_lrc_source" = "تحويل إلى نص LRC";
 "lyrics_sources_title" = "مصادر كلمات الأغاني";
 "lyrics_sources_loading" = "جارٍ البحث عن ملفات الكلمات…";
 "lyrics_sources_count %lld" = "مصادر كلمات الأغاني: %lld";

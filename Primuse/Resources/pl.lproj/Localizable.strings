@@ -6430,7 +6430,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "Tego tekstu nie da się zapisać jako tekst LRC";
 "lyrics_editor_source_text_unavailable_title" = "Nie można edytować jako tekst LRC";
 "lyrics_editor_source_text_unavailable_message" = "Ten tekst zawiera czasy poszczególnych słów, tłumaczenia, chórki lub strukturę TTML, które przepadłyby po zapisaniu jako tekst LRC.";
-"lyrics_editor_source_text_unavailable_sources_message" = "Ten tekst zawiera czasy poszczególnych słów, tłumaczenia, chórki lub strukturę TTML, które przepadłyby po zapisaniu jako tekst LRC. Oryginalny plik możesz edytować bezpośrednio na stronie „Źródła tekstu”.";
+"lyrics_editor_source_text_unavailable_sources_message" = "Ten tekst zawiera jawne końce słów, tłumaczenia, chórki lub strukturę TTML, które przepadłyby w tekście LRC (czasy początku słów zostaną zachowane). Edytuj kod TTML lub przekonwertuj na tekst LRC.";
+"lyrics_editor_edit_ttml_source" = "Edytuj źródło TTML";
+"lyrics_editor_convert_lrc_source" = "Konwertuj na tekst LRC";
 "lyrics_sources_title" = "Źródła tekstu";
 "lyrics_sources_loading" = "Szukanie plików z tekstem…";
 "lyrics_sources_count %lld" = "Źródła tekstów: %lld";

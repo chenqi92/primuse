@@ -6524,7 +6524,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "Dieser Songtext passt nicht in LRC-Text";
 "lyrics_editor_source_text_unavailable_title" = "Nicht als LRC-Text bearbeitbar";
 "lyrics_editor_source_text_unavailable_message" = "Dieser Songtext enthält wortgenaue Zeiten, Übersetzungen, Hintergrundgesang oder TTML-Struktur, die als LRC-Text verloren gingen.";
-"lyrics_editor_source_text_unavailable_sources_message" = "Dieser Songtext enthält wortgenaue Zeiten, Übersetzungen, Hintergrundgesang oder TTML-Struktur, die als LRC-Text verloren gingen. Unter „Songtextquellen“ kannst du die Originaldatei direkt bearbeiten.";
+"lyrics_editor_source_text_unavailable_sources_message" = "Dieser Songtext enthält explizite Wortenden, Übersetzungen, Hintergrundgesang oder TTML-Struktur, die als LRC-Text entfallen (Wort-Startzeiten bleiben erhalten). Bearbeite direkt den TTML-Quelltext oder wandle ihn in LRC-Text um.";
+"lyrics_editor_edit_ttml_source" = "TTML-Quelltext bearbeiten";
+"lyrics_editor_convert_lrc_source" = "Als LRC-Text bearbeiten";
 "lyrics_sources_title" = "Songtextquellen";
 "lyrics_sources_loading" = "Songtextdateien werden gesucht …";
 "lyrics_sources_count %lld" = "Liedtextquellen: %lld";

@@ -6525,7 +6525,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "この歌詞は LRC テキストに収まりません";
 "lyrics_editor_source_text_unavailable_title" = "LRC テキストとして編集できません";
 "lyrics_editor_source_text_unavailable_message" = "この歌詞にはワード単位のタイミング、訳文、バックボーカル、または TTML の構造が含まれており、LRC テキストにするとこれらが失われます。";
-"lyrics_editor_source_text_unavailable_sources_message" = "この歌詞にはワード単位のタイミング、訳文、バックボーカル、または TTML の構造が含まれており、LRC テキストにするとこれらが失われます。「歌詞ソース」で元のファイルを直接編集できます。";
+"lyrics_editor_source_text_unavailable_sources_message" = "この歌詞には明示的な語末間隔、訳文、バックボーカル、または TTML 構造が含まれており、LRC テキストに変換するとこれらが失われます（語頭タイミングは保持されます）。TTML 原文を直接編集するか、LRC テキストに変換できます。";
+"lyrics_editor_edit_ttml_source" = "TTML 原文を編集";
+"lyrics_editor_convert_lrc_source" = "LRC テキストに変換して編集";
 "lyrics_sources_title" = "歌詞ソース";
 "lyrics_sources_loading" = "歌詞ファイルを探しています…";
 "lyrics_sources_count %lld" = "歌詞ソース：%lld";

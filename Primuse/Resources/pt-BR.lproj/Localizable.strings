@@ -6430,7 +6430,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "Esta letra não cabe em texto LRC";
 "lyrics_editor_source_text_unavailable_title" = "Não é possível editar como texto LRC";
 "lyrics_editor_source_text_unavailable_message" = "Esta letra tem tempos por palavra, traduções, vocais de apoio ou estrutura TTML que seriam perdidos em texto LRC.";
-"lyrics_editor_source_text_unavailable_sources_message" = "Esta letra tem tempos por palavra, traduções, vocais de apoio ou estrutura TTML que seriam perdidos em texto LRC. Você pode editar o arquivo original diretamente em “Origens das letras”.";
+"lyrics_editor_source_text_unavailable_sources_message" = "Esta letra tem finais explícitos por palavra, traduções, vocais de apoio ou estrutura TTML que seriam perdidos em texto LRC (os inícios por palavra são mantidos). Edite a origem TTML ou converta para texto LRC.";
+"lyrics_editor_edit_ttml_source" = "Editar código TTML";
+"lyrics_editor_convert_lrc_source" = "Converter para texto LRC";
 "lyrics_sources_title" = "Origens das letras";
 "lyrics_sources_loading" = "Procurando arquivos de letras…";
 "lyrics_sources_count %lld" = "Fontes de letras: %lld";

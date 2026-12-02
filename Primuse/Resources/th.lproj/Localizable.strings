@@ -6430,7 +6430,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "เนื้อเพลงนี้ใส่เป็นข้อความ LRC ไม่ได้";
 "lyrics_editor_source_text_unavailable_title" = "แก้ไขเป็นข้อความ LRC ไม่ได้";
 "lyrics_editor_source_text_unavailable_message" = "เนื้อเพลงนี้มีเวลารายคำ คำแปล เสียงประสาน หรือโครงสร้าง TTML ซึ่งจะหายไปหากเขียนเป็นข้อความ LRC";
-"lyrics_editor_source_text_unavailable_sources_message" = "เนื้อเพลงนี้มีเวลารายคำ คำแปล เสียงประสาน หรือโครงสร้าง TTML ซึ่งจะหายไปหากเขียนเป็นข้อความ LRC คุณแก้ไขไฟล์ต้นฉบับได้โดยตรงใน “แหล่งเนื้อเพลง”";
+"lyrics_editor_source_text_unavailable_sources_message" = "เนื้อเพลงนี้มีช่วงท้ายคำแบบระบุชัด คำแปล เสียงประสาน หรือโครงสร้าง TTML ที่จะหายไปเมื่อแปลงเป็นข้อความ LRC (เวลาเริ่มคำยังคงอยู่) แก้ไขต้นฉบับ TTML โดยตรงหรือแปลงเป็นข้อความ LRC ได้";
+"lyrics_editor_edit_ttml_source" = "แก้ไขต้นฉบับ TTML";
+"lyrics_editor_convert_lrc_source" = "แปลงเป็นข้อความ LRC";
 "lyrics_sources_title" = "แหล่งเนื้อเพลง";
 "lyrics_sources_loading" = "กำลังค้นหาไฟล์เนื้อเพลง…";
 "lyrics_sources_count %lld" = "แหล่งเนื้อเพลง: %lld";

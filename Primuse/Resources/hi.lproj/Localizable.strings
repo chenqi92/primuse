@@ -6430,7 +6430,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "ये बोल LRC पाठ में पूरे नहीं आ सकते";
 "lyrics_editor_source_text_unavailable_title" = "LRC पाठ के रूप में संपादित नहीं कर सकते";
 "lyrics_editor_source_text_unavailable_message" = "इन बोलों में शब्द-स्तर का समय, अनुवाद, बैकग्राउंड वोकल या TTML संरचना है, जो LRC पाठ में लिखने पर खो जाएगी।";
-"lyrics_editor_source_text_unavailable_sources_message" = "इन बोलों में शब्द-स्तर का समय, अनुवाद, बैकग्राउंड वोकल या TTML संरचना है, जो LRC पाठ में लिखने पर खो जाएगी। आप “गीत के बोल के स्रोत” में मूल फ़ाइल को सीधे संपादित कर सकते हैं।";
+"lyrics_editor_source_text_unavailable_sources_message" = "इन बोलों में स्पष्ट शब्द-अंत अंतराल, अनुवाद, बैकग्राउंड वोकल या TTML संरचना है जो LRC पाठ में हट जाएगी (शब्द-प्रारंभ समय सुरक्षित रहेगा)। TTML स्रोत संपादित करें या LRC पाठ में बदलें।";
+"lyrics_editor_edit_ttml_source" = "TTML स्रोत संपादित करें";
+"lyrics_editor_convert_lrc_source" = "LRC पाठ में बदलें";
 "lyrics_sources_title" = "गीत के बोल के स्रोत";
 "lyrics_sources_loading" = "गीत के बोल की फ़ाइलें खोजी जा रही हैं…";
 "lyrics_sources_count %lld" = "गीत के बोल के स्रोत: %lld";

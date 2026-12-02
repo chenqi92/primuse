@@ -6501,7 +6501,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "這份歌詞無法放進 LRC 文字";
 "lyrics_editor_source_text_unavailable_title" = "無法以 LRC 文字修改";
 "lyrics_editor_source_text_unavailable_message" = "這份歌詞含有逐字時間、譯文、和聲或 TTML 結構，寫成 LRC 文字會遺失這些內容。";
-"lyrics_editor_source_text_unavailable_sources_message" = "這份歌詞含有逐字時間、譯文、和聲或 TTML 結構，寫成 LRC 文字會遺失這些內容。可以到「歌詞來源」直接修改原始檔案。";
+"lyrics_editor_source_text_unavailable_sources_message" = "這份歌詞含有顯式詞尾間隔、譯文、和聲或 TTML 結構，直接轉為 LRC 文字會遺失這些擴充結構（逐字起始時間仍會保留）。可直接編輯 TTML 原文，或轉為 LRC 文字編輯。";
+"lyrics_editor_edit_ttml_source" = "編輯 TTML 原文";
+"lyrics_editor_convert_lrc_source" = "轉為 LRC 文字編輯";
 "lyrics_sources_title" = "歌詞來源";
 "lyrics_sources_loading" = "正在尋找歌詞檔案…";
 "lyrics_sources_count %lld" = "歌詞來源：%lld";
