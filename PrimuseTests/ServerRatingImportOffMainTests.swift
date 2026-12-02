@@ -94,6 +94,9 @@ final class ServerRatingImportOffMainTests: XCTestCase {
         found: [(songID: String, itemID: String, albumID: String?)], ratings: [String: Int],
         sourceID: String, fingerprint: String, reviews: [LibraryReview], states: [ServerSongRatingTarget: State]
     ) -> (Outcome, Int) {
+        // 目录那一遍里先按 `SongRatingWalkFilter` 丢掉用不上的行,再筛。
+        let walkFilter = Service.SongRatingWalkFilter(ratings: ratings, reviews: reviews, states: states)
+        let found = found.filter { walkFilter.keeps(songID: $0.songID, itemID: $0.itemID) }
         let rows = Service.songRatingRowsToApply(
             found: found, ratings: ratings, sourceID: sourceID, accountFingerprint: fingerprint,
             reviews: reviews, states: states
@@ -331,6 +334,29 @@ final class ServerRatingImportOffMainTests: XCTestCase {
             ratings["big-\(index)"] = index % 1_500 == 0 ? index % 5 + 1 : 0
             songAlbumIDs["big-\(index)"] = "srv-\(index / 3)"
         }
+        // 目录那一遍只交出可能有动作的行:二十首打过分的,加上有评分、有条目的那几首,不是整个源的三万首。
+        let ratedOnly = Service.SongRatingWalkFilter(ratings: ratings, reviews: [], states: [:])
+        let ratedRows = await library.serverRatedSongsOutsideTheModel(
+            sourceID: sourceID, sourceType: source.type, matchingRow: { ratedOnly.keeps(songID: $0, itemID: $1) },
+            withAlbumIDs: false
+        )
+        XCTAssertEqual(ratedRows?.count, 20, "only the rated songs leave the walk")
+        let reviewedAlso = Service.SongRatingWalkFilter(
+            ratings: ratings,
+            reviews: [review(.song("big-7"), rating: 3, deleted: false, version: 100, target: nil)],
+            states: [ServerSongRatingTarget(sourceID: sourceID, itemID: "big-9", accountFingerprint: "fp"): State(baseline: 2, pending: false)]
+        )
+        let widerRows = await library.serverRatedSongsOutsideTheModel(
+            sourceID: sourceID, sourceType: source.type, matchingRow: { reviewedAlso.keeps(songID: $0, itemID: $1) },
+            withAlbumIDs: false
+        )
+        XCTAssertEqual(widerRows?.count, 22, "rated + reviewed + with an entry")
+        let groups = await library.serverAlbumGroupsOutsideTheModel(
+            sourceID: sourceID, sourceType: source.type, songAlbumIDs: songAlbumIDs
+        )
+        XCTAssertEqual(groups?.firstServerAlbum.count, 10_000, "one group per album, not per song")
+        XCTAssertEqual(groups?.ambiguous.isEmpty, true)
+
         let monitor = MainActorGapMonitor()
         monitor.start()
         await service.serverRatingsObserved(source: source, ratings: ratings)
