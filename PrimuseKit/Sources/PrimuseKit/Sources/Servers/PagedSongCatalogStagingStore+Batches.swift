@@ -29,6 +29,11 @@ public final class PagedSongCatalogFieldDifferences: @unchecked Sendable {
 
     public init() {}
 
+    /// 分页扫描途中合并发布的预览页用:交来的行(已按库里的样子补好派生 id)与库里那一行直接比,没有补全这一步。
+    public func recordPreview(existing: Song, incoming: Song) {
+        record(existing: existing, beforeEnrichment: incoming, afterEnrichment: incoming)
+    }
+
     func record(existing: Song?, beforeEnrichment: Song, afterEnrichment: Song) {
         lock.withLock {
             comparedRows += 1

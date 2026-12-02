@@ -310,3 +310,13 @@ extension MusicLibrary {
         return result
     }
 }
+
+@MainActor
+extension MusicLibrary {
+    /// 刮到的封面、歌词引用是攒着的补丁,窗口到了(`pendingAssetPatchFlushDelay`,0.3 秒)才一起落地:先让它们落地并写进目录,
+    /// 再等索引。只等索引(`waitForPendingIndex`)的话,机器忙时窗口还没到,读到的仍是补丁之前的那一行。
+    func waitForAssetPatchesAndPendingIndex() async {
+        await waitForCatalogMirror()
+        await waitForPendingIndex()
+    }
+}

@@ -431,6 +431,10 @@ extension ScanService {
             return stagedPageSongs.filter { !library.matchesStoredSong($0) }
         }
         var changed: [Song] = []
+        #if DEBUG
+        // 诊断:前几页里「有变化」的行差在哪些字段(完整扫描时每页两千首全算有变化,要知道是哪一列)。
+        let differences = Self.pagedPreviewWhyChangedPagesLeft > 0 ? PagedSongCatalogFieldDifferences() : nil
+        #endif
         for (song, stored) in zip(stagedPageSongs, storedList) {
             guard let stored else {
                 changed.append(song)
@@ -445,10 +449,27 @@ extension ScanService {
                 MusicLibrary.fillDerivedIDs(&prepared, configuration: library.artistNameConfiguration)
             }
             library.applyAutomaticArtistArtwork(to: &prepared)
-            if stored != prepared { changed.append(song) }
+            if stored != prepared {
+                changed.append(song)
+                #if DEBUG
+                // 只比前两百行:逐字段比要把两首歌各编码一次,这一段在主线程上,多了会把要测的卡顿本身拉长。
+                if changed.count <= 200 { differences?.recordPreview(existing: stored, incoming: prepared) }
+                #endif
+            }
         }
+        #if DEBUG
+        if let differences, !changed.isEmpty {
+            Self.pagedPreviewWhyChangedPagesLeft -= 1
+            plog("🔬 Paged preview why-changed page=\(stagedPageSongs.count) changed=\(changed.count) \(differences.summary())")
+        }
+        #endif
         return changed
     }
+
+    #if DEBUG
+    /// 这个进程里还要给几页记差在哪些字段(只记开头几页,一页一行)。
+    static var pagedPreviewWhyChangedPagesLeft = 3
+    #endif
 
     /// 分页曲库提交前等目录安定下来的耐心。
     nonisolated static let pagedCommitCatalogPatience: Duration = .seconds(90)
