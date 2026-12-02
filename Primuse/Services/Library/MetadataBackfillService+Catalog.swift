@@ -59,6 +59,9 @@ extension MetadataBackfillService {
         ) throws {
             let job = HeavyJobLedger.begin("backfill.walk")
             defer { HeavyJobLedger.end(job) }
+            // 登记这一趟:遍历中途落库的改动给早读的行重放,记账迁进目录换存法也等它走完(见 `MetadataBackfillMaintenanceStore.Walk`)。
+            let walk = store.beginWalk()
+            defer { store.endWalk(walk) }
             let renamedTargetByOldID = Self.renamedTargets(from: pending)
             let scopedSourceID = Self.singleSourceID(of: scope)
             var seenPending = Set<String>()
@@ -84,7 +87,7 @@ extension MetadataBackfillService {
                 }
                 if let scopedSourceID, current.sourceID != scopedSourceID { return true }
                 guard admits(current) else { return true }
-                let keepGoing = visit(current, store.overlaid(row, for: current.id))
+                let keepGoing = visit(current, store.overlaid(row, for: current.id, in: walk))
                 if !keepGoing { stopped = true }
                 return keepGoing
             }
@@ -155,6 +158,26 @@ extension MetadataBackfillService {
         }
     }
 
+    /// 启动时推迟的那批行:已经核过标题、只差封面的。遍历出错或被取消时为 nil,不拿半截当整份。遍历中途落库的改动、
+    /// 记账迁进目录换存法都由 `MetadataBackfillMaintenanceStore.Walk` 兜住(以前偶发 500 行只认出 389 行)。
+    nonisolated static func artworkOnlyCandidates(
+        _ stream: CatalogSongStreamSnapshot, store: MetadataBackfillMaintenanceStore, readable: Set<String>,
+        peerCovers: [String: String], _ workReasons: (Song, LibraryCatalogMaintenanceRow) -> MetadataBackfillWorkReasons
+    ) -> Set<String>? {
+        var ids = Set<String>()
+        do {
+            try stream.forEachSongWithMaintenance(store: store) { song, row in
+                guard readable.contains(song.sourceID), !song.isCueTrack, !song.isStreamDescriptor,
+                      peerCovers[song.id] == nil else { return true }
+                if row.flags.contains(.titleChecked), workReasons(song, row) == .artwork { ids.insert(song.id) }
+                return !Task.isCancelled
+            }
+        } catch {
+            return nil
+        }
+        return Task.isCancelled ? nil : ids
+    }
+
     /// 流式查找并按批替换需要迁移修正的行,返回被替换行的 ID 集合。
     @discardableResult
     func replaceMatchingSongsInCatalog(
@@ -163,20 +186,27 @@ extension MetadataBackfillService {
         transform: (Song) -> Song?
     ) -> Set<String> {
         var changedIDs = Set<String>()
-        var batch: [Song] = []
-        try? stream.forEachSong { song in
-            guard let updated = transform(song) else { return true }
-            changedIDs.insert(song.id)
-            batch.append(updated)
-            if batch.count >= batchSize {
-                library.replaceSongs(batch)
-                batch.removeAll(keepingCapacity: true)
+        var matched: [Song] = []
+        // 遍历读到的可能是冻结快照(大曲库重建分组期间)或早先的行:按 id 重读此刻存着的那一行(实时目录加在途写入)再改再写,
+        // 不拿旧行整行盖掉这期间落库的标签、歌词、封面,也不把这期间删掉的歌写回来;这一批读不出来就不写。
+        func replaceMatched() {
+            var current = matched
+            if let lookup = library.lookupOutsideTheModel {
+                let rows = library.rowsForWritingWithoutTheModel(matched.map(\.id), lookup: lookup) ?? [:]
+                current = matched.compactMap { rows[$0.id] }
             }
+            let updated = current.compactMap(transform)
+            if !updated.isEmpty { library.replaceSongs(updated) }
+            changedIDs.formUnion(updated.map(\.id))
+            matched.removeAll(keepingCapacity: true)
+        }
+        try? stream.forEachSong { song in
+            guard transform(song) != nil else { return true }
+            matched.append(song)
+            if matched.count >= batchSize { replaceMatched() }
             return true
         }
-        if !batch.isEmpty {
-            library.replaceSongs(batch)
-        }
+        if !matched.isEmpty { replaceMatched() }
         return changedIDs
     }
 
