@@ -466,14 +466,22 @@ extension PlayHistoryStore {
         return entries.filter { context.space(for: $0) == .music }
     }
 
-    /// Seconds spent on spoken word in `range` (calendar windows, like the
-    /// stats page).
-    func spokenWordListeningSeconds(in range: Range, now: Date = Date(), calendar: Calendar = ListeningCalendar.current) -> TimeInterval {
+    /// Seconds spent in `space` during `range` (calendar windows, like the
+    /// stats page and spoken-word/podcast shelf strips).
+    func listeningSeconds(for space: ListeningSpace, in range: Range, now: Date = Date(), calendar: Calendar = ListeningCalendar.current) -> TimeInterval {
         let context = classification
         let cutoff = range.statisticsStartDate(now: now, calendar: calendar)
         return Self.listenedSeconds(entries.filter {
-            $0.playedAt.timeIntervalSinceReferenceDate >= cutoff.timeIntervalSinceReferenceDate && $0.playedAt.timeIntervalSinceReferenceDate <= now.timeIntervalSinceReferenceDate && context.space(for: $0) == .spokenWord
+            $0.playedAt.timeIntervalSinceReferenceDate >= cutoff.timeIntervalSinceReferenceDate
+                && $0.playedAt.timeIntervalSinceReferenceDate <= now.timeIntervalSinceReferenceDate
+                && context.space(for: $0) == space
         })
+    }
+
+    /// Seconds spent on spoken word in `range` (calendar windows, like the
+    /// stats page).
+    func spokenWordListeningSeconds(in range: Range, now: Date = Date(), calendar: Calendar = ListeningCalendar.current) -> TimeInterval {
+        listeningSeconds(for: .spokenWord, in: range, now: now, calendar: calendar)
     }
 
     nonisolated static func listenedSeconds(_ entries: [Entry]) -> TimeInterval {

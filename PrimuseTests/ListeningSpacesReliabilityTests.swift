@@ -593,4 +593,61 @@ final class ListeningSpacesReliabilityTests: XCTestCase {
         XCTAssertEqual(reloaded.memory?.items.map(\.id), [epSong1.id, epSong2.id])
         XCTAssertEqual(reloaded.memory?.currentIndex, 0)
     }
+
+    func testPlayHistoryListeningSecondsSeparatesPodcastAndAudiobookAndSingleFileChapterSeekOverride() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("history-stats-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        cleanups.append { try? FileManager.default.removeItem(at: dir) }
+
+        let now = Date()
+        let historyURL = dir.appendingPathComponent("play_history.json")
+        let suite = "primuse.test.history.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        cleanups.append { defaults.removePersistentDomain(forName: suite) }
+
+        let history = PlayHistoryStore(storeURL: historyURL, defaults: defaults)
+        let audiobook = Song(
+            id: "single-m4b-\(UUID().uuidString)",
+            title: "Dune",
+            artistName: "Frank Herbert",
+            duration: 72_000,
+            fileFormat: .m4a,
+            filePath: "/books/dune.m4b",
+            sourceID: "local-books",
+            genre: "Audiobook"
+        )
+        let episode = PodcastEpisode(
+            id: "podcast:stats-ep-1",
+            showID: "stats-show",
+            guid: "stats-g1",
+            title: "Stats Episode",
+            duration: 3_600,
+            enclosureURL: URL(string: "https://example.com/stats.mp3")!,
+            firstSeenAt: now
+        )
+        let show = PodcastShow(
+            id: "stats-show",
+            feedURL: URL(string: "https://example.com/feed.xml")!,
+            title: "Stats Show",
+            subscribedAt: now
+        )
+        let podcastSong = PodcastPlaybackSong.song(for: episode, show: show)
+        history.spokenWordSongIDs.insert(audiobook.id)
+        history.record(song: audiobook, startedAt: now.addingTimeInterval(-900), listenedSec: 900)
+        history.record(song: podcastSong, startedAt: now.addingTimeInterval(-1_500), listenedSec: 1_500)
+
+        XCTAssertEqual(history.listeningSeconds(for: .spokenWord, in: .week, now: now), 900, accuracy: 0.5)
+        XCTAssertEqual(history.spokenWordListeningSeconds(in: .week, now: now), 900, accuracy: 0.5)
+        XCTAssertEqual(history.listeningSeconds(for: .podcast, in: .week, now: now), 1_500, accuracy: 0.5)
+        XCTAssertEqual(history.listeningSeconds(for: .podcast, in: .all, now: now), 1_500, accuracy: 0.5)
+
+        let bookItem = SpokenWordBookItem(song: audiobook)
+        let book = try XCTUnwrap(SpokenWordBookGrouping.books(from: [bookItem]).first)
+        let player = AudioPlayerService()
+        cleanups.append { player.stop() }
+        SpokenWordBookSupport.play(book, songs: [audiobook], from: audiobook.id, at: 1_800, player: player)
+        XCTAssertEqual(player.pendingSpokenWordSeekOverride?.songID, audiobook.id)
+        XCTAssertEqual(player.pendingSpokenWordSeekOverride?.position ?? -1, 1_800, accuracy: 0.1)
+    }
 }

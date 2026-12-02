@@ -357,6 +357,10 @@ struct PodcastEpisodeFeedView: View {
             .listRowSeparator(.hidden)
             #endif
             Section {
+                if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    SpokenWordListeningStatsStrip(space: .podcast)
+                        .listRowSeparator(.hidden)
+                }
                 if player.rememberedPodcastQueueSummary != nil {
                     PodcastRememberedQueueBanner()
                         .listRowSeparator(.hidden)
