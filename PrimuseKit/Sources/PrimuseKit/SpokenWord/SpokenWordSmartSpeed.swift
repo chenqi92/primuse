@@ -536,6 +536,25 @@ public enum SmartSpeedLevel: String, Codable, CaseIterable, Hashable, Sendable, 
         case .strong: return .strong
         }
     }
+
+    /// 供 CarPlay / 快捷开关单键循环切换智能速度档位：关 → 轻柔 → 标准 → 强力 → 关。
+    public var nextCycled: SmartSpeedLevel {
+        switch self {
+        case .off: return .mild
+        case .mild: return .standard
+        case .standard: return .strong
+        case .strong: return .off
+        }
+    }
+
+    public var titleKey: String {
+        switch self {
+        case .off: return "smart_speed_level_off"
+        case .mild: return "smart_speed_level_mild"
+        case .standard: return "smart_speed_level_standard"
+        case .strong: return "smart_speed_level_strong"
+        }
+    }
 }
 
 /// 实时估算开启智能速度后的等效倍速（例如基准 1.5× 且已跳过 12% 停顿 → 等效约 1.7×）。

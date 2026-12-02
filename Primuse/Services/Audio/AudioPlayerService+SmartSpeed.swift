@@ -232,6 +232,42 @@ extension AudioPlayerService {
         return effectiveVoiceBoostActive(for: currentSong)
     }
 
+    /// 跨空间一键切换当前条目的人声增强（电台复用按电台覆盖，播客/有声书按节目或按书覆盖），供 CarPlay 等快捷入口复用。
+    func toggleVoiceBoostForCurrentItem() {
+        if isLiveRadio {
+            toggleCurrentRadioVoiceBoost()
+            return
+        }
+        guard let song = currentSong else { return }
+        let target = !effectiveVoiceBoostActive(for: song)
+        if let scopeID = audioEffectsScopeID(for: song) {
+            let stored = SpokenWordAudioEffectsPolicy.storedVoiceBoostOverride(
+                for: target,
+                global: playbackSettings.spokenWordVoiceBoostEnabled
+            )
+            SpokenWordAudioEffectsPreferences.shared.setVoiceBoostEnabled(stored, forScopeID: scopeID)
+        } else {
+            playbackSettings.spokenWordVoiceBoostEnabled = target
+        }
+    }
+
+    /// 跨空间单键循环切换当前有声条目的智能速度档位（关 → 轻柔 → 标准 → 强力 → 关），优先写入按节目/按书覆盖。
+    @discardableResult
+    func cycleSmartSpeedLevelForCurrentItem() -> SmartSpeedLevel {
+        guard let song = currentSong, !isLiveRadio else { return .off }
+        let next = effectiveSmartSpeedLevel(for: song).nextCycled
+        if let scopeID = audioEffectsScopeID(for: song) {
+            let stored = SpokenWordAudioEffectsPolicy.storedSmartSpeedOverride(
+                for: next,
+                global: globalSmartSpeedLevel
+            )
+            SpokenWordAudioEffectsPreferences.shared.setSmartSpeedLevel(stored, forScopeID: scopeID)
+        } else {
+            setGlobalSmartSpeedLevel(next)
+        }
+        return next
+    }
+
     /// 开启智能速度且当前条目已实际缩短停顿时，估算当前等效倍速（例如 1.5× → 1.72×）。
     var currentSmartSpeedEffectiveRate: Float? {
         guard currentItemIsSpokenWord,

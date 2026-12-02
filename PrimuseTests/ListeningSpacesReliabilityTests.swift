@@ -650,4 +650,70 @@ final class ListeningSpacesReliabilityTests: XCTestCase {
         XCTAssertEqual(player.pendingSpokenWordSeekOverride?.songID, audiobook.id)
         XCTAssertEqual(player.pendingSpokenWordSeekOverride?.position ?? -1, 1_800, accuracy: 0.1)
     }
+
+    func testToggleVoiceBoostAndCycleSmartSpeedForCurrentItemAcrossSpaces() {
+        let player = AudioPlayerService()
+        let prevVoice = player.playbackSettings.spokenWordVoiceBoostEnabled
+        let prevRadioVoice = player.playbackSettings.radioVoiceBoostEnabled
+        let prevSmartEnabled = player.playbackSettings.spokenWordSmartSpeedEnabled
+        let prevSmartLevel = player.playbackSettings.spokenWordSmartSpeedLevel
+        cleanups.append {
+            player.playbackSettings.spokenWordVoiceBoostEnabled = prevVoice
+            player.playbackSettings.radioVoiceBoostEnabled = prevRadioVoice
+            player.playbackSettings.spokenWordSmartSpeedEnabled = prevSmartEnabled
+            player.playbackSettings.spokenWordSmartSpeedLevel = prevSmartLevel
+        }
+        player.playbackSettings.spokenWordVoiceBoostEnabled = false
+        player.playbackSettings.radioVoiceBoostEnabled = false
+        player.setGlobalSmartSpeedLevel(.off)
+
+        let bookSong = Song(
+            id: "cycle-book-\(UUID().uuidString)",
+            title: "Cycle Chapter",
+            artistName: "Narrator",
+            duration: 1_800,
+            fileFormat: .m4a,
+            filePath: "/books/cycle.m4b",
+            sourceID: "local-books",
+            genre: "Audiobook"
+        )
+        let bookScope = player.spokenWordBookID(for: bookSong)
+        cleanups.append { SpokenWordAudioEffectsPreferences.shared.clear(forScopeID: bookScope) }
+
+        player.currentSong = bookSong
+        player.handleSpokenWordItemChange(to: bookSong)
+        XCTAssertFalse(player.currentEffectiveVoiceBoostEnabled)
+        player.toggleVoiceBoostForCurrentItem()
+        XCTAssertTrue(player.currentEffectiveVoiceBoostEnabled)
+        player.toggleVoiceBoostForCurrentItem()
+        XCTAssertFalse(player.currentEffectiveVoiceBoostEnabled)
+        XCTAssertFalse(SpokenWordAudioEffectsPreferences.shared.hasOverride(forScopeID: bookScope))
+
+        XCTAssertEqual(player.cycleSmartSpeedLevelForCurrentItem(), .mild)
+        XCTAssertEqual(player.currentEffectiveSmartSpeedLevel, .mild)
+        XCTAssertEqual(player.cycleSmartSpeedLevelForCurrentItem(), .standard)
+        XCTAssertEqual(player.cycleSmartSpeedLevelForCurrentItem(), .strong)
+        XCTAssertEqual(player.cycleSmartSpeedLevelForCurrentItem(), .off)
+        XCTAssertFalse(SpokenWordAudioEffectsPreferences.shared.hasOverride(forScopeID: bookScope))
+
+        let station = RadioStation(
+            id: "carplay-talk-\(UUID().uuidString)",
+            name: "CarPlay Talk FM",
+            streamURL: "https://radio.example.com/talk.aac",
+            streamFormat: .aac
+        )
+        let radioScope = SpokenWordAudioEffectsPolicy.radioScopeID(forStationID: station.id)
+        cleanups.append { SpokenWordAudioEffectsPreferences.shared.clear(forScopeID: radioScope) }
+        player.playbackKind = .liveRadio
+        player.currentRadioStation = station
+        player.currentSong = station.playbackSong
+        player.radioStreamFormat = .aac
+        player.radioResolvedStreamURL = URL(string: station.streamURL)
+
+        XCTAssertFalse(player.currentEffectiveVoiceBoostEnabled)
+        player.toggleVoiceBoostForCurrentItem()
+        XCTAssertTrue(player.currentEffectiveVoiceBoostEnabled)
+        player.toggleVoiceBoostForCurrentItem()
+        XCTAssertFalse(player.currentEffectiveVoiceBoostEnabled)
+    }
 }

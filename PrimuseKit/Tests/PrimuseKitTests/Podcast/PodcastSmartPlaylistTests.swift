@@ -112,4 +112,13 @@ struct PodcastSmartPlaylistTests {
         #expect(decoded.activePlaylists.first(where: { $0.id == "a" })?.name == "Remote New")
         #expect(decoded.items.first(where: { $0.id == "b" })?.isDeleted == true)
     }
+
+    @Test("SmartSpeedLevel cycles through all four intensities and provides localized title keys")
+    func smartSpeedLevelCycleAndTitleKeys() {
+        #expect(SmartSpeedLevel.off.nextCycled == .mild)
+        #expect(SmartSpeedLevel.mild.nextCycled == .standard)
+        #expect(SmartSpeedLevel.standard.nextCycled == .strong)
+        #expect(SmartSpeedLevel.strong.nextCycled == .off)
+        #expect(SmartSpeedLevel.allCases.allSatisfy { $0.titleKey.hasPrefix("smart_speed_level_") })
+    }
 }

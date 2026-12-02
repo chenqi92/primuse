@@ -80,8 +80,10 @@ final class CarPlaySceneDelegate: UIResponder {
     private var likeChangesObserver: NSObjectProtocol?
     private var spokenWordChangesObserver: NSObjectProtocol?
     private var podcastChangesObserver: NSObjectProtocol?
+    private var smartPlaylistChangesObserver: NSObjectProtocol?
 
     var layout: CarPlayLayoutConfiguration { CarPlaySettingsStore.shared.configuration }
+    func isConnected(generation: Int) -> Bool { interfaceController != nil && connectionGeneration == generation }
 }
 
 // MARK: - Scene lifecycle
@@ -239,6 +241,8 @@ extension CarPlaySceneDelegate: CPTemplateApplicationSceneDelegate {
             self.spokenWordChangesObserver = nil
             if let observer = self.podcastChangesObserver { NotificationCenter.default.removeObserver(observer) }
             self.podcastChangesObserver = nil
+            if let observer = self.smartPlaylistChangesObserver { NotificationCenter.default.removeObserver(observer) }
+            self.smartPlaylistChangesObserver = nil
         }
     }
 }
@@ -471,7 +475,7 @@ extension CarPlaySceneDelegate {
     /// Serializes navigation and makes room before the five-level framework
     /// limit. A completion handler alone is insufficient: recent CarPlay builds
     /// can raise `clientExceededHierarchyDepthLimit` before returning an error.
-    private func safePush(_ template: CPTemplate, label: String) {
+    func safePush(_ template: CPTemplate, label: String) {
         if let list = template as? CPListTemplate { configureNavigation(on: list) }
         guard let ic = interfaceController else { return }
         guard !navigationTransitionInFlight, !isNowPlayingTransitionInFlight else {
@@ -1769,7 +1773,7 @@ extension CarPlaySceneDelegate {
         let store = PodcastStore.shared
         var budget = CPListTemplate.maximumItemCount
         var artworkIndex = 0
-        var sections: [CPListSection] = []
+        var sections = podcastQueueAndSmartPlaylistSections(budget: &budget)
 
         let inProgress = Array(store.inProgressEpisodes(limit: 6).prefix(budget))
         if !inProgress.isEmpty {
@@ -1885,7 +1889,7 @@ extension CarPlaySceneDelegate {
         safePush(template, label: "PodcastShow")
     }
 
-    private func podcastEpisodeItem(
+    func podcastEpisodeItem(
         _ episode: PodcastEpisode,
         show: PodcastShow?,
         continuing: [PodcastEpisode],
@@ -2084,7 +2088,7 @@ extension CarPlaySceneDelegate {
         presentMessage(String(format: String(localized: "carplay_play_failed_format"), songTitle))
     }
 
-    private func presentMessage(_ title: String) {
+    func presentMessage(_ title: String) {
         guard let controller = interfaceController, controller.presentedTemplate == nil else { return }
         let alert = CPAlertTemplate(
             titleVariants: [title],
@@ -2171,6 +2175,9 @@ extension CarPlaySceneDelegate {
         let repeatMode: RepeatMode
         let liked: Bool
         let rate: Float
+        let voiceBoostEnabled: Bool
+        let smartSpeedLevel: SmartSpeedLevel
+        let canToggleRadioVoiceBoost: Bool
         let skipBackward: Int
         let skipForward: Int
         let qualityDetails: String?
@@ -2209,6 +2216,9 @@ extension CarPlaySceneDelegate {
             repeatMode: player.repeatMode,
             liked: isCurrentSongLiked(song),
             rate: player.currentSpokenWordRate,
+            voiceBoostEnabled: player.currentEffectiveVoiceBoostEnabled,
+            smartSpeedLevel: player.currentEffectiveSmartSpeedLevel,
+            canToggleRadioVoiceBoost: player.canToggleCurrentRadioVoiceBoost,
             skipBackward: player.spokenWordSkipBackwardSeconds,
             skipForward: player.spokenWordSkipForwardSeconds,
             qualityDetails: song.map { CarPlayAudioQualityText(song: $0, transcodePlan: player.activeTranscodePlan).details },
@@ -2242,7 +2252,10 @@ extension CarPlaySceneDelegate {
             && (topAction != .album || signature.hasAlbum)
         template.isAlbumArtistButtonEnabled = !player.isLiveRadio && !signature.minimal
             && (signature.hasAlbum || signature.hasArtist)
-        template.updateNowPlayingButtons(signature.actions.map { makeNowPlayingButton($0) })
+        let nowPlayingButtons = player.isLiveRadio
+            ? liveRadioNowPlayingButtons(minimal: signature.minimal)
+            : signature.actions.map { makeNowPlayingButton($0) }
+        template.updateNowPlayingButtons(nowPlayingButtons)
         if let controller = interfaceController, let sheet = controller.presentedTemplate as? CPActionSheetTemplate,
            let songID = sheet.userInfo as? String,
            songID != player.currentSong?.id || player.isLiveRadio || player.currentItemIsSpokenWord {
@@ -2614,7 +2627,7 @@ extension CarPlaySceneDelegate {
             }
             return item
         }
-        return [CPListSection(items: items)]
+        return [CPListSection(items: items)] + nowPlayingListeningSpaceEffectsSections()
     }
 
     /// Resolves an SF Symbol name to a `UIImage`, returning a 1x1 blank
@@ -2796,9 +2809,10 @@ extension CarPlaySceneDelegate {
                 self.refreshPodcastListsIfVisible()
             }
         }
+        smartPlaylistChangesObserver = makeSmartPlaylistChangesObserver(generation: generation)
     }
 
-    private func refreshPodcastListsIfVisible() {
+    func refreshPodcastListsIfVisible() {
         let top = interfaceController?.topTemplate as? CPListTemplate
         if let top, top.userInfo as? String == Self.podcastListUserInfo {
             top.updateSections(podcastSections())
@@ -2922,6 +2936,11 @@ extension CarPlaySceneDelegate {
                 _ = player.playbackSettings.spokenWordPlaybackRate
                 _ = SpokenWordStore.shared.bookRates
             }
+            _ = SpokenWordAudioEffectsPreferences.shared.revision
+            _ = player.playbackSettings.spokenWordVoiceBoostEnabled
+            _ = player.playbackSettings.radioVoiceBoostEnabled
+            _ = player.playbackSettings.spokenWordSmartSpeedEnabled
+            _ = player.playbackSettings.spokenWordSmartSpeedLevel
             _ = player.spokenWordSkipForwardSeconds
             _ = player.spokenWordSkipBackwardSeconds
             _ = player.currentIndex
