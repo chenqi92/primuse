@@ -121,10 +121,18 @@ extension LibraryCatalogVersionRead {
             } else {
                 var titleRowids: [Int32] = []
                 let cursor = try Row.fetchCursor(db, sql: "SELECT s.rowid, s.title FROM song s ORDER BY s.rowid")
-                while let row = try cursor.next() {
-                    let title: String = row[1]
-                    guard mayHoldReplacedNUL(title) || cores.contains(coreTitle(title)) else { continue }
-                    titleRowids.append(try LibraryCatalog.rowid32(row[0]))
+                // 每千行放掉一次自动释放对象:每个标题都要过 ICU 的转写与折叠,整库一遍不放就一直攒到这一遍结束。
+                var more = true
+                while more {
+                    more = try autoreleasepool {
+                        for _ in 0..<1_000 {
+                            guard let row = try cursor.next() else { return false }
+                            let title: String = row[1]
+                            guard mayHoldReplacedNUL(title) || cores.contains(coreTitle(title)) else { continue }
+                            titleRowids.append(try LibraryCatalog.rowid32(row[0]))
+                        }
+                        return true
+                    }
                 }
                 for chunk in LibraryCatalog.chunks(of: titleRowids, size: 512) {
                     guard try examine(chunk) else { return nil }

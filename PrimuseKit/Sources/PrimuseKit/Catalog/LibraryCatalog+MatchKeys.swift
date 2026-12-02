@@ -167,7 +167,10 @@ extension LibraryCatalog {
         // 先在读连接上看有没有事:没有就不开写事务(空闲维护每一轮都会来问)。
         while try pool.read({ db in try Self.matchKeyWorkCursor(in: db) != nil }) {
             if isCancelled() { return false }
-            switch try pool.write({ db in try Self.matchKeyStep(batchSize: batchSize, in: db) }) {
+            // 每批放掉这一批的自动释放对象:标题主体要过 ICU 的转写与折叠,一遍要走完整个曲库(真机 d11:这一遍的
+            // 87 秒里内存升到 814 MB,做完就落了 231 MB)。
+            let step = try autoreleasepool { try pool.write({ db in try Self.matchKeyStep(batchSize: batchSize, in: db) }) }
+            switch step {
             case .notNow: return false
             case .idle: break
             case .progress(let seen, let changed):
