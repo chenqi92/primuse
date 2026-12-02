@@ -30,7 +30,6 @@ Primuse/Services/Library/HomeHeroRecommendationModel.swift	HomeHeroRecommendatio
 Primuse/Services/Library/LocalImportService.swift	ExistingLocalImportCoordinator	5
 Primuse/Services/Library/LyricsTextBackfillService.swift	LyricsTextBackfillService	9
 Primuse/Services/Library/PlayHistoryStore.swift	RecentPlaybackStore	3
-Primuse/Services/Library/SpokenWordStore.swift	TingReaderProgressSyncCoordinator	7
 Primuse/Services/Library/SpokenWordTranscriptOffsetStore.swift	SpokenWordTranscriptOffsetStore	19
 Primuse/Services/Library/SpotlightIndexService.swift	SpotlightIndexStatus	7
 Primuse/Services/Lyrics/BaiduTranslateService.swift	BaiduTranslateAccount	15
@@ -46,7 +45,6 @@ Primuse/Services/Podcast/LocalPodcastShowSettingsStore.swift	LocalPodcastShowSet
 Primuse/Services/Podcast/PodcastNetwork.swift	PodcastAvailabilityService	6
 Primuse/Services/Podcast/PodcastNetwork.swift	PodcastDirectoryService	5
 Primuse/Services/Radio/RadioSubscriptionsStore.swift	RadioSubscriptionsStore	18
-Primuse/Services/Radio/RadioTitleHistoryStore.swift	RadioTitleHistoryStore	8
 Primuse/Services/Scrobble/ScrobbleSettings.swift	ScrobbleSettingsStore	6
 Primuse/Services/Sharing/ListeningShareService.swift	ListeningShareCoordinator	6
 Primuse/Services/Sources/JellyfinSourceCreationTransaction.swift	MediaServerSourceCreationTransaction	4
@@ -107,7 +105,7 @@ Primuse/Views/Settings/LyricsTranslationSettingsView.swift	LyricsTranscriptionSe
 Primuse/Views/Settings/SettingsSearchComponents.swift	SettingsNavigation	3
 Primuse/Views/Settings/SettingsSearchComponents.swift	SettingsSearchHistory	4
 Primuse/Views/Settings/SettingsSearchComponents.swift	SettingsSearchState	4
-Primuse/Views/Settings/SettingsView.swift	CompanionAssetDownloadFlow	11
+Primuse/Views/Settings/SettingsView.swift	CompanionAssetDownloadFlow	10
 Primuse/Views/Sources/AddSourceView.swift	AddSourceDraftRestoration	4
 Primuse/Views/Sources/PlexAccountSignIn.swift	PlexAccountSignInModel	15
 Primuse/Views/Sources/SourceAddressForm.swift	SourceAddressProbeController	7
