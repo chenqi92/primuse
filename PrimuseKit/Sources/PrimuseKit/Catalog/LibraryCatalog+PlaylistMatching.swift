@@ -23,11 +23,14 @@ public struct LibraryPlaylistMatchQuery: Sendable {
     public var isEmpty: Bool { ids.isEmpty && serverItems.isEmpty && subjects.isEmpty }
 }
 
-/// 一次候选读的结果:候选行(含停用源,库内顺序,去重)与这个版本里每个源各有几首(调用方据此知道「可见的曲库是不是空的」)。
+/// 一次候选读的结果:候选行(含停用源,库内顺序,去重)与这个版本里有歌的音乐源(含停用的;调用方据此知道「可见的曲库是不是空的」)。
 public struct LibraryPlaylistMatchCandidates: Sendable {
     // crash-pattern: allow library-array-property 不超过 `limit`(物化上限),认完即丢
     public let songs: [Song]
-    public let songCountsBySource: [String: Int]
+    /// 至少有一首歌的音乐源 id(与源的个数同阶)。
+    public let sourcesWithSongs: Set<String>
+    /// 元数据候选是按存下来的标题主体键(索引)找的,不是把整库标题现算一遍;给日志与测试看走了哪条路。
+    public let usedMatchKeyIndex: Bool
 }
 
 extension LibraryCatalogVersionRead {
@@ -39,6 +42,10 @@ extension LibraryCatalogVersionRead {
     ///   读法逐个比,够得上「可能是」的才留。只留命中的行:标题主体相同的歌可以有几万首(「Intro」「第 1 首」),命中的只有几首;
     ///   不命中的行对匹配器的任何一个结果都没有影响(它只在命中里挑,命中之间的先后不变)。
     /// 列里 NUL 换成了 U+FFFD,带 U+FFFD 的行先算进来,解出原文后再比一次。命中超过 `limit` 时为 nil:候选不全,不能拿来认。
+    /// 存下来的键可信时(`LibraryCatalog.matchKeysAreCurrent`,同一个读事务里判)按 `song.matchKey` 的索引找标题主体相同的行,
+    /// 不可信(还没验证、系统或版本变了、旧版写过、导入中索引拆着)走上面的整库现算;两条路给出同样的行、同样的先后、同样的 nil。
+    ///
+    /// `coreTitleIsStoredKeyFunction`:`coreTitle` 就是写键用的 `normalizedCoreTitle` 时为 true;传了别的函数就必须传 false(只能现算)。
     ///
     /// `serverItemID`:路径 → 服务器条目 id(`ServerPlaylistIdentity.serverItemID(fromFilePath:)`);
     /// `coreTitle`:标题 → 归一后的标题主体(`ExternalTrackMatchPolicy.normalizedCoreTitle`,内存那一遍选候选用的同一个函数)。
@@ -46,7 +53,8 @@ extension LibraryCatalogVersionRead {
         _ query: LibraryPlaylistMatchQuery,
         serverItemID: (String) -> String?,
         coreTitle: (String) -> String,
-        limit: Int = LibraryScale.maxMaterializedRows
+        limit: Int = LibraryScale.maxMaterializedRows,
+        coreTitleIsStoredKeyFunction: Bool = true
     ) throws -> LibraryPlaylistMatchCandidates? {
         func mayHoldReplacedNUL(_ text: String) -> Bool {
             text.utf8.contains(0xEF) && text.unicodeScalars.contains("\u{FFFD}")
@@ -80,15 +88,10 @@ extension LibraryCatalogVersionRead {
         let keysByCore = Dictionary(grouping: keys, by: \.coreTitle)
         let cores = Set(query.subjects.map { coreTitle($0.title) }).subtracting([""])
         var metadataHits = Set<Int32>()
+        var usedMatchKeyIndex = false
         if !keys.isEmpty, !cores.isEmpty {
-            var titleRowids: [Int32] = []
-            let cursor = try Row.fetchCursor(db, sql: "SELECT s.rowid, s.title FROM song s ORDER BY s.rowid")
-            while let row = try cursor.next() {
-                let title: String = row[1]
-                guard mayHoldReplacedNUL(title) || cores.contains(coreTitle(title)) else { continue }
-                titleRowids.append(try LibraryCatalog.rowid32(row[0]))
-            }
-            for chunk in LibraryCatalog.chunks(of: titleRowids, size: 512) {
+            // 一批候选行号:解出整首歌,按匹配器同一个规则比,够得上「可能是」的才留。超过 `limit` 返回 false。
+            func examine(_ chunk: ArraySlice<Int32>) throws -> Bool {
                 let songs = try LibraryCatalog.songsByRowid(Array(chunk), in: db)
                 for rowid in chunk {
                     guard let song = songs[rowid], cores.contains(coreTitle(song.title)) else { continue }
@@ -100,7 +103,31 @@ extension LibraryCatalogVersionRead {
                         return verdict >= .probable && verdict != .none
                     }) else { continue }
                     metadataHits.insert(rowid)
-                    guard admit(rowid) else { return nil }
+                    guard admit(rowid) else { return false }
+                }
+                return true
+            }
+            if coreTitleIsStoredKeyFunction, try LibraryCatalog.matchKeysAreCurrent(in: db) {
+                usedMatchKeyIndex = true
+                // 按键找:行号流式交出来,攒满一批就解出来比,内存里不留整个标题主体的行(「Intro」可以有几万首)。
+                var buffer: [Int32] = []
+                let completed = try eachRowid(withMatchKeyOfAny: cores) { rowid in
+                    buffer.append(rowid)
+                    guard buffer.count >= 512 else { return true }
+                    defer { buffer.removeAll(keepingCapacity: true) }
+                    return try examine(buffer[...])
+                }
+                guard completed, try examine(buffer[...]) else { return nil }
+            } else {
+                var titleRowids: [Int32] = []
+                let cursor = try Row.fetchCursor(db, sql: "SELECT s.rowid, s.title FROM song s ORDER BY s.rowid")
+                while let row = try cursor.next() {
+                    let title: String = row[1]
+                    guard mayHoldReplacedNUL(title) || cores.contains(coreTitle(title)) else { continue }
+                    titleRowids.append(try LibraryCatalog.rowid32(row[0]))
+                }
+                for chunk in LibraryCatalog.chunks(of: titleRowids, size: 512) {
+                    guard try examine(chunk) else { return nil }
                 }
             }
         }
@@ -114,11 +141,8 @@ extension LibraryCatalogVersionRead {
             let byItem = query.serverItems[song.sourceID].map { items in serverItemID(song.filePath).map(items.contains) == true } ?? false
             if query.ids.contains(song.id) || byItem || metadataHits.contains(rowid) { songs.append(song) }
         }
-        var counts: [String: Int] = [:]
-        let rows = try Row.fetchCursor(
-            db, sql: "SELECT source.id, COUNT(*) FROM song s JOIN source ON source.key = s.sourceKey GROUP BY s.sourceKey"
+        return LibraryPlaylistMatchCandidates(
+            songs: songs, sourcesWithSongs: try sourceIDsWithSongs(), usedMatchKeyIndex: usedMatchKeyIndex
         )
-        while let row = try rows.next() { counts[row[0]] = row[1] }
-        return LibraryPlaylistMatchCandidates(songs: songs, songCountsBySource: counts)
     }
 }

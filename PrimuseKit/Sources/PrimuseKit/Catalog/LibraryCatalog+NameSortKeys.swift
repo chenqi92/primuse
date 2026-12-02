@@ -157,7 +157,7 @@ extension LibraryCatalog {
         }
     }
 
-    private static func nameKeyMayRun(in db: Database) throws -> Bool {
+    static func nameKeyMayRun(in db: Database) throws -> Bool {
         try metaValue(MetaKey.importState, in: db) != "running"
             && metaValue(MetaKey.groupingRebuildPhase, in: db) == nil
     }

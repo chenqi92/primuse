@@ -393,6 +393,11 @@ final class LibraryCatalogMirror: @unchecked Sendable {
                 format: "📚 catalog name sort keys switched table=%@ ms=%.0f", switched.table, switched.milliseconds
             ))
             events(.invalidatedAll(reason: "name sort keys"))
+        }, onMatchKeysVerified: { [self] verified in
+            environment.log(String(
+                format: "🎵 S7c: match keys verified rows=%d rewritten=%d ms=%.0f",
+                verified.rows, verified.rewritten, verified.milliseconds
+            ))
         })
         if done, let lastBuilt {
             environment.log(String(

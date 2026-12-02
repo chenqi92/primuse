@@ -112,7 +112,7 @@ struct LibraryCatalogDerivedFields {
             trackKey: AlbumTrackOrder.trackNumber(for: song) ?? Int.max,
             kind: LibraryCatalogContentKind.music.rawValue,
             flags: flags(for: song, duration: duration),
-            matchKey: columnText(ExternalTrackMatchPolicy.normalizedCoreTitle(song.title)),
+            matchKey: matchKey(forTitle: song.title),
             pathHash: pathHash(song.filePath),
             titleHash: albumTitleHash,
             inferenceDirectory: nil,

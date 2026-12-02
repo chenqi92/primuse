@@ -53,3 +53,30 @@ extension MusicLibrary {
         return .memory
     }
 }
+
+extension MusicLibrary {
+    /// 这些 id 里已经不在曲库里的(与逐首 `storedSong(id:) == nil` 同一口径):没有本机移除的歌时按批问
+    /// (`presentSongIDsOutsideTheModel`,一句几百个 id,走按 id 读专用的连接),有时逐首按存着的那一行判。
+    /// 播放会话记忆在扫描剪枝之后核对整条队列与续接名单,原来逐首在主线程上查,几千首就卡十几秒(真机 d10 量到 14 s)。
+    ///
+    /// nil:目录此刻答不了(写还没确认、读失败):调用方不能当「都不在了」。
+    func absentSongIDsOutsideTheModel(_ ids: [String]) -> Set<String>? {
+        guard !ids.isEmpty else { return [] }
+        #if DEBUG
+        if Self.absentSongIDsCannotAnswerForTesting { return nil }
+        Self.absentSongIDBatchesForTesting?.append(ids.count)
+        #endif
+        if deviceLocalExcludedSongIdentities.isEmpty, deviceLocalExcludedSongsByID.isEmpty {
+            guard let present = presentSongIDsOutsideTheModel(ids) else { return nil }
+            return Set(ids.filter { !present.contains($0) })
+        }
+        return Set(ids.filter { storedSong(id: $0) == nil })
+    }
+
+    #if DEBUG
+    /// 测试:`absentSongIDsOutsideTheModel` 每一批问的 id 数。
+    nonisolated(unsafe) static var absentSongIDBatchesForTesting: [Int]?
+    /// 测试:当作目录此刻答不了。
+    nonisolated(unsafe) static var absentSongIDsCannotAnswerForTesting = false
+    #endif
+}

@@ -240,6 +240,9 @@ extension MusicSessionMemoryStore {
         save(current)
     }
 
+    /// 扫描剪枝之后核对队列时一次问多少个 id(与按 id 读的一句同量级)。
+    static let staleCheckBatchSize = 500
+
     /// Sweeps songs that no longer exist in `library` after an authoritative full-scan prune.
     func pruneStaleSongs(forSourceIDs sourceIDs: Set<String>, library: MusicLibrary) {
         guard !sourceIDs.isEmpty, library.isReady, let current = memory else { return }
@@ -254,21 +257,31 @@ extension MusicSessionMemoryStore {
         if !current.songID.isEmpty {
             candidates.insert(current.songID)
         }
-        func isStale(_ id: String) -> Bool {
-            guard !id.hasPrefix(RadioStation.playbackSongIDPrefix),
-                  !PodcastIdentity.isEpisodeID(id) else {
-                return false
-            }
-            return library.storedSong(id: id) == nil
+        func isCheckable(_ id: String) -> Bool {
+            !id.hasPrefix(RadioStation.playbackSongIDPrefix) && !PodcastIdentity.isEpisodeID(id)
         }
-        var stale = candidates.filter(isStale)
-        // 续接欠着的(整库请求时在映射文件里)逐条看,不先并成一个整库的集合。
+        // 按批问哪些已经不在曲库里(一句几百个 id),不逐首在主线程上查。目录答不了就什么都不删:答不了不是「不在了」。
+        var stale = Set<String>()
+        var batch: [String] = []
+        func flush() -> Bool {
+            defer { batch.removeAll(keepingCapacity: true) }
+            guard !batch.isEmpty else { return true }
+            guard let absent = library.absentSongIDsOutsideTheModel(batch) else { return false }
+            stale.formUnion(absent)
+            return true
+        }
+        for id in candidates where isCheckable(id) {
+            batch.append(id)
+            if batch.count >= Self.staleCheckBatchSize, !flush() { return }
+        }
+        // 续接欠着的(整库请求时在映射文件里)分批看,不先并成一个整库的集合。
         if let continuation = current.continuation {
-            for id in continuation.requestedIDList where !candidates.contains(id) && !stale.contains(id) && isStale(id) {
-                stale.insert(id)
+            for id in continuation.requestedIDList where !candidates.contains(id) && isCheckable(id) {
+                batch.append(id)
+                if batch.count >= Self.staleCheckBatchSize, !flush() { return }
             }
         }
-        guard !stale.isEmpty else { return }
+        guard flush(), !stale.isEmpty else { return }
         removeSongs(withIDs: stale, resolveSong: { library.storedSong(id: $0) })
     }
 

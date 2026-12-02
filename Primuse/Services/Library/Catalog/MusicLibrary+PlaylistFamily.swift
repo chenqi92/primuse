@@ -192,7 +192,9 @@ extension MusicLibrary {
                 }
             }
             if !catalogAsked.isEmpty {
-                let candidates = try lookup.catalog.songIDs(catalogAsked, inScope: LibrarySongScope(kinds: [.podcast]))
+                // 按 id 读专用的连接(与连接池里那条同一句、同一口径):主线程上算歌单成员(Siri 推荐、歌单页)时要它,
+                // 扫描收尾时池里两条读连接都被后台占着,排队要等好几秒(真机 d10 量到 8 s)。
+                let candidates = try lookup.catalog.songIDsAtPoint(catalogAsked, kinds: [.podcast])
                 if deviceLocalExcludedSongIdentities.isEmpty, preparingDisabledSourceIDs == nil {
                     ids.formUnion(candidates)
                 } else if !candidates.isEmpty {
@@ -479,15 +481,17 @@ extension MusicLibrary {
             var songs = candidates.songs.filter { !disabled.contains($0.sourceID) && admittedOutsideTheModel($0) != nil }
             let present = Set(songs.map(\.id))
             if keepsLibraryNonEmpty, songs.isEmpty,
-               candidates.songCountsBySource.contains(where: { !disabled.contains($0.key) && $0.value > 0 }) {
+               candidates.sourcesWithSongs.contains(where: { !disabled.contains($0) }) {
                 songs = [Self.placeholderMatchSentinel]
             }
             #if DEBUG
             Self.placeholderCandidateReadsForTesting?.append(present.count)
+            Self.placeholderCandidatePathsForTesting?.append(candidates.usedMatchKeyIndex ? "index" : "walk")
             #endif
             let milliseconds = Int((ContinuousClock.now - started) / .milliseconds(1))
             plog("🎵 S7c: placeholder candidates from the catalog asked=\(query.ids.count)+\(query.serverItems.count)+\(query.subjects.count) "
-                + "candidates=\(present.count) ms=\(milliseconds)")
+                + "candidates=\(present.count) ms=\(milliseconds) "
+                + "path=\(candidates.usedMatchKeyIndex ? "index" : "walk")")
             return PlaceholderCandidates(songs: songs, presentIDs: present, token: token)
         }
         return nil
@@ -496,6 +500,9 @@ extension MusicLibrary {
     #if DEBUG
     /// 测试:设成空数组之后记下每一次从目录读到的候选数(可见、本机没移除的)。
     nonisolated(unsafe) static var placeholderCandidateReadsForTesting: [Int]?
+
+    /// 测试:与 `placeholderCandidateReadsForTesting` 同步记下每一次元数据候选走的路("index":标题主体的键;"walk":整库现算)。
+    nonisolated(unsafe) static var placeholderCandidatePathsForTesting: [String]?
 
     /// 测试:等这一次带走的标记配完(同 `waitForPendingPlaylistResolution`)。
     func waitForCarriedMarksResolution() async {

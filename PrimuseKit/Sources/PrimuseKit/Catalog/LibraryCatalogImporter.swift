@@ -351,7 +351,8 @@ extension LibraryCatalog {
     public func hasPendingSortIndexes() throws -> Bool {
         if try pool.read({ db in try Self.metaValue(MetaKey.sortIndexesPending, in: db) == "1" }) { return true }
         // 专辑墙、艺人列表的键还没补齐(或旧版写进来的行没补、系统升级后要重算)也算:同一条空闲维护去做。
-        return try hasPendingNameSortKeyWork()
+        // 标题主体的键还没验证过(`LibraryCatalog+MatchKeys.swift`)也算。
+        return try hasPendingNameSortKeyWork() || hasPendingMatchKeyWork()
     }
 
     /// 这一条排序的覆盖索引此刻能不能用。待建记号没立,都在;立着,看那一条本身在不在:缺的那几种排序
@@ -389,7 +390,8 @@ extension LibraryCatalog {
     public func buildPendingSortIndexes(
         isCancelled: () -> Bool = { false },
         onIndexBuilt: (LocalizedIndexBuild) throws -> Void = { _ in },
-        onNameKeysSwitched: (NameSortKeySwitch) throws -> Void = { _ in }
+        onNameKeysSwitched: (NameSortKeySwitch) throws -> Void = { _ in },
+        onMatchKeysVerified: (MatchKeyVerification) throws -> Void = { _ in }
     ) throws -> Bool {
         // 专辑墙、艺人列表的键先补(行数比歌曲表少一个量级,墙的整表排序最先恢复),让路了就下一轮接着做。
         guard try runNameSortKeyWork(isCancelled: isCancelled, onSwitched: onNameKeysSwitched) else { return false }
@@ -434,7 +436,8 @@ extension LibraryCatalog {
             ))
         }
         try pool.write { db in try Self.notePendingSortIndexes(in: db) }
-        return true
+        // 索引都回来之后,歌单占位按标题主体找歌用的键验证一遍(每批一个写事务,让路了下一轮接着做)。
+        return try runMatchKeyWork(isCancelled: isCancelled, onVerified: onMatchKeysVerified)
     }
 
     /// 从 v3 升上来、专辑的发行类别还欠补算(`backfillReleaseCategories`)。
