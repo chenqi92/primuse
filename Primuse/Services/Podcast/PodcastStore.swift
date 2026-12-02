@@ -267,8 +267,8 @@ extension PodcastStore {
     func latestEpisodes(limit: Int, includeFinished: Bool = false) -> [PodcastEpisode] {
         latestEpisodes(limit: limit, filter: includeFinished ? .all : .unplayed)
     }
-    func latestEpisodes(limit: Int, filter: PodcastEpisodeFilter) -> [PodcastEpisode] {
-        PodcastEpisodeListPolicy.latest(episodesByShow: visibleEpisodesByShow, state: state(for:), filter: filter, limit: limit)
+    func latestEpisodes(limit: Int, filter: PodcastEpisodeFilter, query: String = "") -> [PodcastEpisode] {
+        PodcastEpisodeListPolicy.latest(episodesByShow: visibleEpisodesByShow, state: state(for:), filter: filter, query: query, showTitle: { self.show(id: $0)?.title }, limit: limit)
     }
 
     private var visibleEpisodesByShow: [String: [PodcastEpisode]] {
@@ -421,12 +421,12 @@ extension PodcastStore {
     /// 改一档节目的设置或水位线。算用户的决定:推 iCloud。
     func updateDefinition(_ showID: String, mutate: (inout PodcastShow) -> Void) {
         guard let index = subscribedShows.firstIndex(where: { $0.id == showID }) else { return }
-        let wasKeepLatest = subscribedShows[index].settings.keepOnlyLatestEpisode
+        let previousKeepCount = subscribedShows[index].settings.keepLatestEpisodeCount
         var show = subscribedShows[index]
         mutate(&show)
         show.definitionModifiedAt = Date()
         subscribedShows[index] = show
-        if !wasKeepLatest, show.settings.keepOnlyLatestEpisode {
+        if PodcastKeepLatestPolicy.tightensRetention(from: previousKeepCount, to: show.settings.keepLatestEpisodeCount) {
             _ = enforceKeepOnlyLatest(at: index)
         }
         markDirty(showID: nil, showsChanged: true)
@@ -753,9 +753,9 @@ extension PodcastStore {
 
     /// 这档节目现在有多少较早单集的下载(不分手动自动;最新一集、正在放的、听到一半的不算)。
     /// 设置页在用户打开「仅保留最新一集」时拿它决定要不要问一句「已有的这些也删掉吗」。
-    func olderDownloadCountForKeepLatest(showID: String) -> Int {
-        guard var show = show(id: showID) else { return 0 }
-        show.settings.keepOnlyLatestEpisode = true
+    func olderDownloadCountForKeepLatest(showID: String, limit: Int = 1) -> Int {
+        guard var show = show(id: showID), limit > 0 else { return 0 }
+        show.settings.keepLatestEpisodeCount = limit
         return keepLatestPlan(for: show, includesManualDownloads: true).downloadEpisodeIDsToRemove.count
     }
 

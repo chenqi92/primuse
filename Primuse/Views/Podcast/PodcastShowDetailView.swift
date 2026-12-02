@@ -20,6 +20,7 @@ struct PodcastShowDetailView: View {
     @State private var loadError: String?
     @State private var pendingInsecureHost: String?
     @State private var filter: PodcastEpisodeFilter = .all
+    @State private var searchText = ""
     @State private var expandsSummary = false
     @State private var showsSettings = false
     @State private var shareSelection: ListeningShareSelection?
@@ -91,13 +92,26 @@ struct PodcastShowDetailView: View {
     private func content(_ show: PodcastShow) -> some View {
         let all = store.episodes(forShowID: show.id)
         let ordered = PodcastEpisodeListPolicy.ordered(all, order: show.effectiveEpisodeOrder)
-        let visible = ordered.filter { filter.includes(store.state(for: $0)) }
+        let tokens = PodcastEpisodeSearchPolicy.tokens(from: searchText)
+        let visible = ordered.filter { episode in
+            filter.includes(store.state(for: episode))
+                && (tokens.isEmpty || PodcastEpisodeSearchPolicy.matches(episode, showTitle: show.title, tokens: tokens))
+        }
         let groups = PodcastEpisodeListPolicy.seasonGroups(visible, order: show.effectiveEpisodeOrder)
         return List {
             Section {
                 #if os(macOS)
-                PodcastInlineBackButton()
-                    .listRowSeparator(.hidden)
+                HStack(spacing: 12) {
+                    PodcastInlineBackButton()
+                    Spacer()
+                    MacSheetSearchField(
+                        text: $searchText,
+                        prompt: Text("podcast_search_episodes_prompt"),
+                        tint: tint
+                    )
+                    .frame(maxWidth: 260)
+                }
+                .listRowSeparator(.hidden)
                 #endif
                 header(show, episodes: all)
                     .listRowSeparator(.hidden)
@@ -135,6 +149,7 @@ struct PodcastShowDetailView: View {
         .podcastPushedPageChrome()
         #if os(iOS)
         .navigationTitle(show.title)
+        .searchable(text: $searchText, prompt: Text("podcast_search_episodes_prompt"))
         #endif
         .refreshable {
             if store.isSubscribed(show.id) { await store.refresh(showID: show.id) }
@@ -537,14 +552,19 @@ enum PodcastClipboard {
 struct PodcastShowSettingsView: View {
     let showID: String
 
+    @Environment(AudioPlayerService.self) private var player
     @Environment(\.dismiss) private var dismiss
-    /// 刚打开「仅保留最新一集」、这档节目又有较早单集的下载:问一次要不要现在删掉。
+    /// 收紧「保留最近 N 集」、这档节目又有较早单集的下载:问一次要不要现在删掉。
     @State private var asksToRemoveOlderDownloads = false
+    @State private var showsAudioEffects = false
     private var store: PodcastStore { PodcastStore.shared }
 
     var body: some View {
+        let _ = SpokenWordStore.shared.bookRates.count
+        let _ = SpokenWordAudioEffectsPreferences.shared.revision
         Form {
             if let show = store.show(id: showID) {
+                let scopeID = PodcastPlaybackSong.bookID(for: show)
                 Section {
                     Picker("podcast_episode_order", selection: binding(\.episodeOrder, show: show)) {
                         Text(show.isSerial ? "podcast_order_auto_serial" : "podcast_order_auto_episodic").tag(PodcastEpisodeOrder?.none)
@@ -552,13 +572,28 @@ struct PodcastShowSettingsView: View {
                         Text("podcast_order_oldest").tag(PodcastEpisodeOrder?.some(.oldestFirst))
                     }
                     Toggle("podcast_auto_download", isOn: binding(\.autoDownloadsNewEpisodes, show: show))
-                    Toggle("podcast_keep_only_latest_episode", isOn: keepOnlyLatestBinding(show: show))
-                        .accessibilityIdentifier("podcast.show.keepOnlyLatest")
+                    Picker("podcast_keep_episodes", selection: keepLatestCountBinding(show: show)) {
+                        ForEach(PodcastShowSettings.keepLatestChoices, id: \.self) { count in
+                            Text(keepLatestLabel(count)).tag(count)
+                        }
+                    }
+                    .accessibilityIdentifier("podcast.show.keepOnlyLatest")
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("podcast_auto_download_footer")
                         Text("podcast_keep_latest_footer")
                     }
+                }
+                Section {
+                    Button {
+                        showsAudioEffects = true
+                    } label: {
+                        LabeledContent("spoken_word_speed_short") {
+                            Text(audioEffectsSummary(forScopeID: scopeID))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .tint(.primary)
                 }
                 Section {
                     Picker("podcast_skip_intro", selection: binding(\.skipIntroSeconds, show: show)) {
@@ -586,6 +621,18 @@ struct PodcastShowSettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .sheet(isPresented: $showsAudioEffects) {
+            if let show = store.show(id: showID) {
+                SpokenWordAudioEffectsSheet(
+                    targetBookID: PodcastPlaybackSong.bookID(for: show),
+                    isPodcastContext: true
+                )
+                .presentationDetents([.medium, .large])
+                #if os(macOS)
+                .frame(minWidth: 380, minHeight: 420)
+                #endif
+            }
+        }
         .alert("podcast_keep_latest_confirm_title", isPresented: $asksToRemoveOlderDownloads) {
             Button("podcast_keep_latest_confirm_remove", role: .destructive) {
                 store.removeOlderDownloadsForKeepLatest(showID: showID)
@@ -614,21 +661,58 @@ struct PodcastShowSettingsView: View {
         #endif
     }
 
+    private func keepLatestLabel(_ count: Int?) -> String {
+        guard let count else { return String(localized: "podcast_keep_episodes_all") }
+        return String(format: String(localized: "podcast_keep_episodes_count_format"), count)
+    }
+
+    private func audioEffectsSummary(forScopeID scopeID: String) -> String {
+        let rate = SpokenWordPlaybackRatePolicy.bookRate(
+            stored: SpokenWordStore.shared.playbackRate(forBookID: scopeID),
+            globalSpokenWordRate: player.playbackSettings.spokenWordPlaybackRate
+        )
+        var parts = [SpokenWordPlaybackRatePolicy.label(for: rate)]
+        let override = SpokenWordAudioEffectsPreferences.shared.override(forScopeID: scopeID)
+        let globalSmart = SpokenWordAudioEffectsPolicy.globalSmartSpeedLevel(
+            enabled: player.playbackSettings.spokenWordSmartSpeedEnabled,
+            preferredLevel: player.playbackSettings.spokenWordSmartSpeedLevel
+        )
+        let smartLevel = SpokenWordAudioEffectsPolicy.effectiveSmartSpeedLevel(
+            space: .podcast,
+            override: override,
+            globalLevel: globalSmart
+        )
+        if smartLevel != .off {
+            parts.append(smartLevel.localizedTitle)
+        }
+        let voiceBoost = SpokenWordAudioEffectsPolicy.effectiveVoiceBoost(
+            space: .podcast,
+            override: override,
+            globalSpokenWordEnabled: player.playbackSettings.spokenWordVoiceBoostEnabled
+        )
+        if voiceBoost {
+            parts.append(String(localized: "spoken_word_voice_boost"))
+        }
+        return parts.joined(separator: " · ")
+    }
+
     private func secondsLabel(_ seconds: Int) -> String {
         seconds == 0
             ? String(localized: "podcast_skip_off")
             : String(format: String(localized: "podcast_seconds_format %lld"), seconds)
     }
 
-    /// 打开开关本身只清自动下载的旧集。这档节目若还有别的较早下载(手动下的、升级前下的),问一次要不要一起删;
-    /// 不问就删会删掉用户特意留的,不问也不删则开关看起来没起作用。
-    private func keepOnlyLatestBinding(show: PodcastShow) -> Binding<Bool> {
-        let base = binding(\.keepOnlyLatestEpisode, show: show)
+    /// 收紧保留数量本身只清自动下载的旧集。这档节目若还有别的较早下载(手动下的、升级前下的),问一次要不要一起删。
+    private func keepLatestCountBinding(show: PodcastShow) -> Binding<Int?> {
+        let base = binding(\.keepLatestEpisodeCount, show: show)
         return Binding(
             get: { base.wrappedValue },
-            set: { isOn in
-                base.wrappedValue = isOn
-                if isOn, store.olderDownloadCountForKeepLatest(showID: showID) > 0 {
+            set: { newCount in
+                let oldCount = base.wrappedValue
+                base.wrappedValue = newCount
+                if let newCount,
+                   PodcastKeepLatestPolicy.tightensRetention(from: oldCount, to: newCount),
+                   store.olderDownloadCountForKeepLatest(showID: showID, limit: newCount) > 0 {
                     asksToRemoveOlderDownloads = true
                 }
             }

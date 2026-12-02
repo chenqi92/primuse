@@ -8560,3 +8560,7 @@
 "sleep_timer_shake_to_extend" = "摇一摇延长定时";
 "sleep_timer_shake_to_extend_desc" = "在倒计时最后 5 分钟或渐弱期间轻摇手机，自动延长 15 分钟。";
 "chapter_open_link" = "打开章节链接";
+"podcast_keep_episodes" = "保留已下载单集";
+"podcast_keep_episodes_all" = "全部单集";
+"podcast_keep_episodes_count_format" = "最近 %lld 集";
+"podcast_search_episodes_prompt" = "搜索单集";

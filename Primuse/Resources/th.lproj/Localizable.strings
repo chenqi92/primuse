@@ -8373,3 +8373,7 @@
 "sleep_timer_shake_to_extend" = "เขย่าเพื่อต่อเวลา";
 "sleep_timer_shake_to_extend_desc" = "ในช่วง 5 นาทีสุดท้ายหรือขณะค่อยๆ ลดเสียง เขย่า iPhone เบาๆ เพื่อเพิ่มอีก 15 นาที";
 "chapter_open_link" = "เปิดลิงก์บท";
+"podcast_keep_episodes" = "เก็บไฟล์ที่ดาวน์โหลด";
+"podcast_keep_episodes_all" = "ทุกตอน";
+"podcast_keep_episodes_count_format" = "%lld ตอนล่าสุด";
+"podcast_search_episodes_prompt" = "ค้นหาตอน";

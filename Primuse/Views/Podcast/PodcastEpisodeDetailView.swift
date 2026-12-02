@@ -333,6 +333,7 @@ private struct PodcastEpisodeActions: View {
 struct PodcastEpisodeFeedView: View {
     @Environment(AudioPlayerService.self) private var player
     @AppStorage("primuse.podcast.feed.filter") private var filterRawValue = PodcastEpisodeFilter.unplayed.rawValue
+    @State private var searchText = ""
     @State private var pushedEpisodeID: String?
     @State private var pushedShowID: String?
 
@@ -340,11 +341,20 @@ struct PodcastEpisodeFeedView: View {
     private var filter: PodcastEpisodeFilter { PodcastEpisodeFilter(rawValue: filterRawValue) ?? .unplayed }
 
     var body: some View {
-        let episodes = store.latestEpisodes(limit: 300, filter: filter)
+        let episodes = store.latestEpisodes(limit: 300, filter: filter, query: searchText)
         List {
             #if os(macOS)
-            PodcastInlineBackButton()
-                .listRowSeparator(.hidden)
+            HStack(spacing: 12) {
+                PodcastInlineBackButton()
+                Spacer()
+                MacSheetSearchField(
+                    text: $searchText,
+                    prompt: Text("podcast_search_episodes_prompt"),
+                    tint: ListeningSpace.podcast.tint
+                )
+                .frame(maxWidth: 260)
+            }
+            .listRowSeparator(.hidden)
             #endif
             Section {
                 Picker("podcast_filter", selection: $filterRawValue) {
@@ -416,6 +426,7 @@ struct PodcastEpisodeFeedView: View {
         #if os(iOS)
         .navigationTitle("podcast_latest_episodes")
         .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $searchText, prompt: Text("podcast_search_episodes_prompt"))
         #endif
         .refreshable { await store.refreshAll() }
         .navigationDestination(item: $pushedEpisodeID) { id in

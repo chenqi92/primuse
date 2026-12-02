@@ -8467,3 +8467,7 @@
 "sleep_timer_shake_to_extend" = "Schütteln zum Verlängern";
 "sleep_timer_shake_to_extend_desc" = "In den letzten 5 Minuten oder beim Ausblenden kurz schütteln, um um 15 Minuten zu verlängern.";
 "chapter_open_link" = "Kapitellink öffnen";
+"podcast_keep_episodes" = "Downloads behalten";
+"podcast_keep_episodes_all" = "Alle Folgen";
+"podcast_keep_episodes_count_format" = "Neueste %lld";
+"podcast_search_episodes_prompt" = "Folgen durchsuchen";

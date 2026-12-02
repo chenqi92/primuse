@@ -8373,3 +8373,7 @@
 "sleep_timer_shake_to_extend" = "Струсити для продовження";
 "sleep_timer_shake_to_extend_desc" = "Протягом останніх 5 хвилин або затухання злегка струсіть iPhone, щоб додати 15 хвилин.";
 "chapter_open_link" = "Відкрити посилання розділу";
+"podcast_keep_episodes" = "Зберігати завантаження";
+"podcast_keep_episodes_all" = "Усі випуски";
+"podcast_keep_episodes_count_format" = "Останні %lld";
+"podcast_search_episodes_prompt" = "Пошук випусків";

@@ -8373,3 +8373,7 @@
 "sleep_timer_shake_to_extend" = "बढ़ाने के लिए हिलाएँ";
 "sleep_timer_shake_to_extend_desc" = "अंतिम 5 मिनट या फ़ेड-आउट के दौरान 15 मिनट जोड़ने के लिए iPhone को हल्का हिलाएँ।";
 "chapter_open_link" = "अध्याय लिंक खोलें";
+"podcast_keep_episodes" = "डाउनलोड सहेजें";
+"podcast_keep_episodes_all" = "सभी एपिसोड";
+"podcast_keep_episodes_count_format" = "नवीनतम %lld";
+"podcast_search_episodes_prompt" = "एपिसोड खोजें";

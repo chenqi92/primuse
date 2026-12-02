@@ -8467,3 +8467,7 @@
 "sleep_timer_shake_to_extend" = "흔들어서 연장";
 "sleep_timer_shake_to_extend_desc" = "종료 5분 전 또는 페이드아웃 중에 iPhone을 가볍게 흔들면 15분 연장됩니다.";
 "chapter_open_link" = "챕터 링크 열기";
+"podcast_keep_episodes" = "다운로드 보관";
+"podcast_keep_episodes_all" = "모든 에피소드";
+"podcast_keep_episodes_count_format" = "최신 %lld개";
+"podcast_search_episodes_prompt" = "에피소드 검색";

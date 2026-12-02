@@ -8229,3 +8229,7 @@
 "sleep_timer_shake_to_extend" = "Shake to Extend";
 "sleep_timer_shake_to_extend_desc" = "During the final 5 minutes or fade-out, gently shake your iPhone to add 15 minutes.";
 "chapter_open_link" = "Open Chapter Link";
+"podcast_keep_episodes" = "Keep Downloads";
+"podcast_keep_episodes_all" = "All Episodes";
+"podcast_keep_episodes_count_format" = "Latest %lld";
+"podcast_search_episodes_prompt" = "Search episodes";

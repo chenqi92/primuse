@@ -37,6 +37,25 @@ public enum PodcastPlaybackSong {
         isEpisode(song) && song?.mvPath?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
     }
 
+    /// Stable spoken-word book/scope ID matching what `AudioPlayerService.spokenWordBookID(for:)`
+    /// produces for any episode of `show`.
+    public static func bookID(for show: PodcastShow) -> String {
+        let author = show.author ?? show.title
+        let probe = Song(
+            id: show.id,
+            title: show.title,
+            albumTitle: show.title,
+            artistName: author,
+            albumArtistName: author,
+            duration: 0,
+            fileFormat: .mp3,
+            filePath: show.feedURL.absoluteString,
+            sourceID: sourceID,
+            genre: genre
+        )
+        return SpokenWordBookGrouping.bookID(for: SpokenWordBookItem(song: probe))
+    }
+
     public static func hasSeparateVideo(_ song: Song?) -> Bool {
         guard let song, isVideoEpisode(song) else { return false }
         return song.mvPath != song.filePath

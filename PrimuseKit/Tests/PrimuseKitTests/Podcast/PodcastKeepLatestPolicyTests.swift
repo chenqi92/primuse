@@ -222,6 +222,6 @@ struct PodcastKeepLatestPolicyTests {
             automaticDownloadEpisodeIDs: ["podcast:ep1"]
         )
         #expect(Mirror(reflecting: plan).children.map { $0.label ?? "" }.sorted()
-            == ["autoDownloadEpisodeIDs", "downloadEpisodeIDsToRemove", "keptEpisodeID"])
+            == ["autoDownloadEpisodeIDs", "downloadEpisodeIDsToRemove", "keptEpisodeID", "keptEpisodeIDs"])
     }
 }

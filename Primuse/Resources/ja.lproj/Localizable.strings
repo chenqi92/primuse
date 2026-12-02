@@ -8468,3 +8468,7 @@
 "sleep_timer_shake_to_extend" = "シェイクで延長";
 "sleep_timer_shake_to_extend_desc" = "残り5分以内またはフェードアウト中にiPhoneを軽く振ると15分延長されます。";
 "chapter_open_link" = "チャプターリンクを開く";
+"podcast_keep_episodes" = "ダウンロード保持数";
+"podcast_keep_episodes_all" = "すべてのエピソード";
+"podcast_keep_episodes_count_format" = "最新 %lld 件";
+"podcast_search_episodes_prompt" = "エピソードを検索";

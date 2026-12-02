@@ -8373,3 +8373,7 @@
 "sleep_timer_shake_to_extend" = "Agitar para estender";
 "sleep_timer_shake_to_extend_desc" = "Nos últimos 5 minutos ou durante o fade-out, agite suavemente o iPhone para adicionar 15 minutos.";
 "chapter_open_link" = "Abrir link do capítulo";
+"podcast_keep_episodes" = "Manter downloads";
+"podcast_keep_episodes_all" = "Todos os episódios";
+"podcast_keep_episodes_count_format" = "Últimos %lld";
+"podcast_search_episodes_prompt" = "Buscar episódios";

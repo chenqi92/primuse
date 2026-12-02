@@ -8373,3 +8373,7 @@
 "sleep_timer_shake_to_extend" = "Potrząśnij, aby przedłużyć";
 "sleep_timer_shake_to_extend_desc" = "W ciągu ostatnich 5 minut lub wyciszania lekko potrząśnij iPhonem, aby dodać 15 minut.";
 "chapter_open_link" = "Otwórz link rozdziału";
+"podcast_keep_episodes" = "Zachowaj pobrane";
+"podcast_keep_episodes_all" = "Wszystkie odcinki";
+"podcast_keep_episodes_count_format" = "Ostatnie %lld";
+"podcast_search_episodes_prompt" = "Szukaj odcinków";

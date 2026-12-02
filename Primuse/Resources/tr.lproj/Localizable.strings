@@ -8373,3 +8373,7 @@
 "sleep_timer_shake_to_extend" = "Uzatmak İçin Salla";
 "sleep_timer_shake_to_extend_desc" = "Son 5 dakikada veya ses kısılırken 15 dakika eklemek için iPhone'u hafifçe sallayın.";
 "chapter_open_link" = "Bölüm Bağlantısını Aç";
+"podcast_keep_episodes" = "İndirilenleri Sakla";
+"podcast_keep_episodes_all" = "Tüm Bölümler";
+"podcast_keep_episodes_count_format" = "Son %lld";
+"podcast_search_episodes_prompt" = "Bölümlerde ara";

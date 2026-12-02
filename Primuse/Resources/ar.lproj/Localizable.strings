@@ -8373,3 +8373,7 @@
 "sleep_timer_shake_to_extend" = "الهز للتمديد";
 "sleep_timer_shake_to_extend_desc" = "خلال آخر 5 دقائق أو أثناء خفت الصوت، هزّ iPhone برفق لإضافة 15 دقيقة.";
 "chapter_open_link" = "فتح رابط الفصل";
+"podcast_keep_episodes" = "الاحتفاظ بالتنزيلات";
+"podcast_keep_episodes_all" = "كل الحلقات";
+"podcast_keep_episodes_count_format" = "أحدث %lld";
+"podcast_search_episodes_prompt" = "البحث في الحلقات";

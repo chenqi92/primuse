@@ -8444,3 +8444,7 @@
 "sleep_timer_shake_to_extend" = "搖一搖延長定時";
 "sleep_timer_shake_to_extend_desc" = "在倒數最後 5 分鐘或淡出期間輕搖手機，自動延長 15 分鐘。";
 "chapter_open_link" = "開啟章節連結";
+"podcast_keep_episodes" = "保留已下載單集";
+"podcast_keep_episodes_all" = "全部單集";
+"podcast_keep_episodes_count_format" = "最近 %lld 集";
+"podcast_search_episodes_prompt" = "搜尋單集";
