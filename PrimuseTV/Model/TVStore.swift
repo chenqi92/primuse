@@ -1834,7 +1834,7 @@ extension TVStore {
             defaults: defaults,
             store: .shared,
             sources: { [weak self] in self?.sourcesStore.sources ?? [] },
-            songs: { [weak self] in self?.library.sourceVisibleSongs($0) ?? [] },
+            songs: { [weak self] in self?.tingReaderChapterSongs(sourceID: $0, ids: $1) },
             fetch: { [weak self] source in
                 guard let self else { throw CancellationError() }
                 let credential = TVCredentialStore.credential(for: source, bundle: self.credentialBundle)

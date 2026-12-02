@@ -1522,7 +1522,7 @@ final class AppServices {
             sources: { [weak store] in store?.sources ?? [] },
             songs: { [weak library] in
                 guard let library, library.isUsable else { return nil }
-                return library.sourceVisibleSongs($0)
+                return library.sourceVisibleSongs($0, ids: $1)
             },
             fetch: { [weak manager] source in
                 guard let manager else { throw CancellationError() }

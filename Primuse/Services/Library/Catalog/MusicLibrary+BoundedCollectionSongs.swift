@@ -135,6 +135,15 @@ extension MusicLibrary {
         return catalogScopedSongs(.source(sourceID, includesDisabled: false), limit: limit)
     }
 
+    /// 这个源里这些 id 的可见歌曲(按给的顺序;停用源、本机移除的不给,同上)。按 id 读,不受源内列表 5,000 行的上限,
+    /// 条数由调用方给的 id 决定。nil:目录此刻答不了 —— 不是「这个源里没有这些歌」。
+    func sourceVisibleSongs(_ sourceID: String, ids: [String]) -> [Song]? {
+        guard !disabledSourceIDs.contains(sourceID) else { return [] }
+        guard let lookup = lookupOutsideTheModel,
+              let visible = visibleSongsOutsideTheModel(ids: ids, lookup: lookup) else { return nil }
+        return visible.filter { $0.sourceID == sourceID }
+    }
+
     /// 指定来源的可播放可见歌曲(库内顺序,有上限)。
     func sourcePlayableSongs(_ sourceID: String, limit: Int = LibraryScale.maxMaterializedRows) -> [Song] {
         guard !disabledSourceIDs.contains(sourceID) else { return [] }

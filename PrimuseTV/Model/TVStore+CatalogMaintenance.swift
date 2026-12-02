@@ -105,6 +105,12 @@ extension TVStore {
         }
     }
 
+    /// Ting Reader 进度按章节算出的歌曲 id 在电视上取歌。电视存的是规范化的短 id(`TVScanPipelinePolicy.canonicalSongID`:
+    /// 扫描入库与装快照后的迁移都这样存),按长 id 问一首也对不上;没迁移完的长 id 也一并问。nil:目录此刻答不了。
+    func tingReaderChapterSongs(sourceID: String, ids: [String]) -> [Song]? {
+        library.sourceVisibleSongs(sourceID, ids: ids.flatMap { [TVScanPipelinePolicy.canonicalSongID($0), $0] })
+    }
+
     func localPodcastShowMembers(showID: String) -> [Song] {
         let showIDs = library.localPodcastBookIDs
         var members: [Song] = []
