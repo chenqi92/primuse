@@ -1294,6 +1294,7 @@
 		6012F0EB874C90A6384CE9A9 /* PodcastLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F203F53C6664325EA554337 /* PodcastLibraryView.swift */; };
 		601D23A84856955A6F4AD5D9 /* ConnectorScanner+ExistingSongs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0270070BA6E76D35AB19DC93 /* ConnectorScanner+ExistingSongs.swift */; };
 		60230B95F3E59B1BD6ECD497 /* LibraryFolderRescanAnchor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D7316823494AAFC196EFB4B /* LibraryFolderRescanAnchor.swift */; };
+		6039ECD95C4C6E487D964D25 /* LibraryCatalog+VisibleProbes.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2BB8C87B2C78399D146912C /* LibraryCatalog+VisibleProbes.swift */; };
 		607C2F93D31E295F757109D7 /* BuiltInAIConsentSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D90A159F2EA0284F720FF903 /* BuiltInAIConsentSheet.swift */; };
 		6096CA15590322DA80AB5667 /* LibraryCatalogMirror+IndexVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0F096ACFF197A2F66DBFACB /* LibraryCatalogMirror+IndexVerification.swift */; };
 		60B5104305219D48BC6D38A9 /* SourceMetadataStatusView+Catalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 630D8264213982C34653502D /* SourceMetadataStatusView+Catalog.swift */; };
@@ -5833,6 +5834,7 @@
 		E23E654E9B3C1D8DFE9E9E90 /* PagedSongCatalogStagingStore+Batches.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PagedSongCatalogStagingStore+Batches.swift"; sourceTree = "<group>"; };
 		E29AA1A6283A60FD0B2BA640 /* ParametricEqualizerUnit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParametricEqualizerUnit.swift; sourceTree = "<group>"; };
 		E2B101E997CE237808F2AF27 /* LibraryCatalogMirrorSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryCatalogMirrorSupport.swift; sourceTree = "<group>"; };
+		E2BB8C87B2C78399D146912C /* LibraryCatalog+VisibleProbes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LibraryCatalog+VisibleProbes.swift"; sourceTree = "<group>"; };
 		E2BF8455CF57CC8CA701D4A1 /* PMToast.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PMToast.swift; sourceTree = "<group>"; };
 		E2D0387BBD51A5C1F092E546 /* LibraryReleasedTwinTestCase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryReleasedTwinTestCase.swift; sourceTree = "<group>"; };
 		E3142B39C89D5F04CD2D7740 /* LibraryCatalog+ScopeMembership.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LibraryCatalog+ScopeMembership.swift"; sourceTree = "<group>"; };
@@ -6980,6 +6982,7 @@
 				230FCD2AF52D494D032E4A20 /* LibraryCatalog+SourceFiles.swift */,
 				57CD859B233FA42337D38E1D /* LibraryCatalog+SourcePages.swift */,
 				AA475E7F7EB6B88A9DE7DE6B /* LibraryCatalog+Transfer.swift */,
+				E2BB8C87B2C78399D146912C /* LibraryCatalog+VisibleProbes.swift */,
 				90DDF13F2101FDB7B4306376 /* LibraryCatalogAlbumArtistMaintenance.swift */,
 				9525C90B59A6CCCCD6DD14E1 /* LibraryCatalogBrowseOrders.swift */,
 				51F0B3694A10F48975CB7D1D /* LibraryCatalogDerivedFields.swift */,
@@ -10585,6 +10588,7 @@
 				67C3ED30DCD901480622FD27 /* LibraryCatalog+SourceFiles.swift in Sources */,
 				89FDB71F0982EB96F4F5C558 /* LibraryCatalog+SourcePages.swift in Sources */,
 				E1FDD3466E5E0B373C7EF5B7 /* LibraryCatalog+Transfer.swift in Sources */,
+				6039ECD95C4C6E487D964D25 /* LibraryCatalog+VisibleProbes.swift in Sources */,
 				B1E4F7E70A9D5638467D9877 /* LibraryCatalog.swift in Sources */,
 				2C9828C6AC0FBCB41E2135F7 /* LibraryCatalogAlbumArtistMaintenance.swift in Sources */,
 				E46BFF65D58391F2709849BC /* LibraryCatalogBrowseOrders.swift in Sources */,
