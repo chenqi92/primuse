@@ -147,6 +147,19 @@ extension MusicLibrary {
         if Self.serverSyncReadsCannotAnswerForTesting { return nil }
         #endif
         guard !itemIDs.isEmpty else { return [] }
+        return await serverRatedSongsOutsideTheModel(
+            sourceID: sourceID, sourceType: sourceType, matching: { itemIDs.contains($0) }, withAlbumIDs: withAlbumIDs
+        )
+    }
+
+    /// 同上,条目由 `matching` 判:调用方手里已经有按条目 id 的字典时直接问它,不在主线程上为这一问把整库规模的键再建成一个集合。
+    /// 调用方保证至少有一个条目可能命中(同上面「空集合直接答空」)。
+    func serverRatedSongsOutsideTheModel(
+        sourceID: String, sourceType: MusicSourceType, matching: @escaping @Sendable (String) -> Bool, withAlbumIDs: Bool
+    ) async -> [(songID: String, itemID: String, albumID: String?)]? {
+        #if DEBUG
+        if Self.serverSyncReadsCannotAnswerForTesting { return nil }
+        #endif
         for _ in 1...3 {
             guard let token = await settledAuthoritativeServerSyncRead(),
                   let lookup = authoritativeCatalogLookup ?? lookupOutsideTheModel else { return nil }
@@ -156,7 +169,7 @@ extension MusicLibrary {
                 do {
                     try catalog.forEachSongPathAndCueFlag(.source(sourceID)) { id, filePath, isCueTrack in
                         if let itemID = Self.serverRatingItemID(filePath: filePath, isCueTrack: isCueTrack, sourceType: sourceType),
-                           itemIDs.contains(itemID) {
+                           matching(itemID) {
                             found.append((id, itemID, nil))
                         }
                         return true

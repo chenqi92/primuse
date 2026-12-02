@@ -772,7 +772,12 @@ extension MusicLibrary {
            hasAmbientContent != (ambient > 0) {
             hasAmbientContent = ambient > 0
         }
-        if let musicVideos = try? catalog.musicVideoSongCount() {
+        // MV 计数先走部分索引(按 id 读专用的连接,一页);索引还没建好时只有小库当场数,大库不在主线程上整表读一遍(真机
+        // 启动时 3.5 s):紧接着排上的目录跟随刷新(`refreshClassificationAndCountsFromTheCatalog`,在主线程外)会算这一项,
+        // 算出来之前 MV 入口照旧不显示。
+        var musicVideos = try? catalog.musicVideoSongCountIfIndexed()
+        if musicVideos == nil, isSmall { musicVideos = try? catalog.musicVideoSongCount() }
+        if let musicVideos {
             lastCatalogMusicVideoCount = musicVideos
             if hasMusicVideoContent != (musicVideos > 0) { hasMusicVideoContent = musicVideos > 0 }
         }

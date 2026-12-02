@@ -411,7 +411,20 @@ enum LibraryCatalogSchema {
 
     /// 批量导入时先拆掉、导完一次建好(建索引走排序器,比逐行维护快得多)。都用
     /// IF NOT EXISTS,幂等。
-    static var deferredIndexes: [(name: String, sql: String)] { secondaryIndexes + groupingIndexes + sortIndexes }
+    static var deferredIndexes: [(name: String, sql: String)] {
+        secondaryIndexes + groupingIndexes + sortIndexes + [musicVideoIndex]
+    }
+
+    /// 带 MV 的歌的部分索引(只收 `flags` 里 MV 位立着的行,真机 37 万首里只有一百来行,一页就放得下)。
+    /// 「MV 计数」`musicVideoSongCount` 与挑选、列表用的 `(s.flags & 2) != 0` 必须与这里的 WHERE 是同一个表达式,
+    /// SQLite 才认得出它蕴含查询条件而改走这条索引(不然沿 `song_sort_dateAdded` 把全表读一遍,真机上启动时 3.5 s)。
+    /// 列是 (sourceKey, kind):查询的停用源条件与类别条件正好是这两列。没有本地化比较,不进 `localizedIndexes`。
+    /// 旧目录打开时不建(建它要整表扫一遍),由 `LibraryCatalog.buildPendingSortIndexes` 在后台补;补建之前计数照旧整表答,结果一样。
+    static let musicVideoIndexName = "song_mv"
+    static let musicVideoIndex = (
+        name: musicVideoIndexName,
+        sql: "CREATE INDEX IF NOT EXISTS song_mv ON song(sourceKey, kind) WHERE (flags & \(LibraryCatalogSongFlags.hasMusicVideo)) != 0"
+    )
 
     /// 迁移时不建、迁移完后由 `LibraryCatalog.buildPendingSortIndexes` 在后台补的排序索引(只管迁移;
     /// 打开时因系统或语言变了拆掉的是更大的一组,见 `localizedIndexes`):头一列就是
@@ -465,8 +478,10 @@ enum LibraryCatalogSchema {
     ) throws {
         var indexes = includingBackgroundSortIndexes ? deferredIndexes : migrationIndexes
         if !includingLocalizedIndexes {
-            // 标题的二进制键索引也不在打开时建(主线程上整库排一遍),留给后台。
-            indexes.removeAll { localizedIndexNames.contains($0.name) || $0.name == keyedTitleIndexName }
+            // 标题的二进制键索引也不在打开时建(主线程上整库排一遍),留给后台;MV 的部分索引同理(整表扫一遍)。
+            indexes.removeAll {
+                localizedIndexNames.contains($0.name) || $0.name == keyedTitleIndexName || $0.name == musicVideoIndexName
+            }
         }
         for index in indexes {
             try db.execute(sql: index.sql)

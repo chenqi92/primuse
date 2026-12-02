@@ -1,0 +1,105 @@
+import Foundation
+import PrimuseKit
+import XCTest
+@testable import Primuse
+
+/// 启动阶段与封面视图在主线程上的两处曲库读(真机 d12):
+/// - 启动时的 MV 计数走部分索引与按 id 读专用的连接,不在主线程上占连接池的读连接(那一句以前要把整张歌曲表读一遍);
+/// - 「这位艺人有没有 Apple Music 的歌」只问有没有,不把名下的歌整份列出来;两条池读连接都被占着时照样马上答完。
+@MainActor
+final class LaunchCountsAndArtistPresenceTests: IncomingRowsTwinTestCase {
+    override func tearDown() async throws {
+        LibraryCatalog.mainThreadPooledStatementsForTesting = nil
+        try await super.tearDown()
+    }
+
+    private func launchedLibrary(_ name: String, songs: [Song]) async throws -> MusicLibrary {
+        let storage = try await fixtureDirectory(name, songs: songs)
+        let library = await launch(storage, unloaded: true)
+        try await waitUntilUsable(library)
+        await library.waitForCatalogMirror()
+        return library
+    }
+
+    /// 两首带 MV 的歌;Apple Music 资料库里三首:一位艺人两边都有,一位只在 Apple Music 里。
+    private func songs(_ prefix: String) -> [Song] {
+        var songs = Self.fixture(prefix: prefix)
+        for index in 0..<2 {
+            var song = Self.row("\(prefix)-mv-\(index)", "Clip \(index)", album: "Clips", artist: "Ada", path: "/MV/\(index).flac")
+            song.mvPath = "/MV/\(index).mp4"
+            songs.append(song)
+        }
+        for index in 0..<3 {
+            songs.append(Self.row(
+                "\(prefix)-am-\(index)", "Cloud \(index)", album: "Cloud", artist: index == 0 ? "Ada" : "Cloud Only",
+                path: "/Cloud/\(index)", source: Self.appleMusic
+            ))
+        }
+        return songs
+    }
+
+    func testLaunchCountsDoNotCountMusicVideosOnAPooledReaderOnTheMainThread() async throws {
+        let prefix = "launch-mv"
+        let library = try await launchedLibrary(prefix, songs: songs(prefix))
+
+        LibraryCatalog.mainThreadPooledStatementsForTesting = []
+        library.applyLaunchCountsFromTheCatalog()
+        let pooledOnMain = LibraryCatalog.mainThreadPooledStatementsForTesting ?? []
+
+        // 对照:其余几项启动计数仍在池里读,记录器看得见主线程上的池读(没有它,下面一条什么也证明不了)。
+        XCTAssertFalse(pooledOnMain.isEmpty, "the trace sees the launch counts' pooled reads on the main thread")
+        XCTAssertFalse(pooledOnMain.contains { $0.contains("s.flags &") }, "the music-video count ran on a pooled reader")
+        XCTAssertEqual(library.lastCatalogMusicVideoCount, 2)
+        XCTAssertTrue(library.hasMusicVideoContent)
+    }
+
+    func testArtistAppleMusicPresenceAnswersLikeTheSongListWithoutWaitingForThePool() async throws {
+        let prefix = "artist-am"
+        let library = try await launchedLibrary(prefix, songs: songs(prefix))
+        let catalog = try XCTUnwrap(library.catalogHost?.mirror.caughtUpCatalog)
+        let artists = try catalog.artists(keys: catalog.artistKeys(visibleOnly: true).keys)
+        XCTAssertFalse(artists.isEmpty)
+
+        // 每位可见艺人:快答与原来整份列歌再看源的答案相同;曲目艺人都能快答。
+        var answeredByPresence = 0
+        for artist in artists {
+            let listed = library.artistSongs(artist.id).contains { $0.sourceID == AppleMusicLibraryIdentity.sourceID }
+            XCTAssertEqual(library.artistHasAppleMusicSongs(artist.id), listed, artist.name)
+            if let fast = library.artistHasSongs(inSource: AppleMusicLibraryIdentity.sourceID, artistID: artist.id) {
+                XCTAssertEqual(fast, listed, artist.name)
+                answeredByPresence += 1
+            }
+        }
+        XCTAssertGreaterThan(answeredByPresence, 0)
+        let ada = try XCTUnwrap(artists.first { $0.name == "Ada" })
+        let cloudOnly = try XCTUnwrap(artists.first { $0.name == "Cloud Only" })
+        XCTAssertTrue(library.artistHasAppleMusicSongs(ada.id))
+        XCTAssertTrue(library.artistHasAppleMusicSongs(cloudOnly.id))
+
+        // 两条池读连接都被长语句占着:照样马上答完。看门狗在八秒后放开占着的连接。
+        let readers = LibraryScale.maximumReaderCount
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        for _ in 0..<readers {
+            DispatchQueue.global().async {
+                try? catalog.forEachSongIdentity(.everything) { _, _, _ in
+                    entered.signal()
+                    release.wait()
+                    return false
+                }
+            }
+        }
+        for _ in 0..<readers {
+            XCTAssertEqual(entered.wait(timeout: .now() + 10), .success, "both pooled readers are held")
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 8) {
+            for _ in 0..<readers { release.signal() }
+        }
+        let started = ContinuousClock.now
+        let answer = library.artistHasAppleMusicSongs(ada.id)
+        let elapsed = started.duration(to: .now)
+        for _ in 0..<readers { release.signal() }
+        XCTAssertTrue(answer)
+        XCTAssertLessThan(elapsed, .seconds(4), "the main-thread question waited for a pooled reader")
+    }
+}

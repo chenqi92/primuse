@@ -337,9 +337,9 @@ extension LibraryCatalog {
     /// 不算待建:它们不再补建,不然每一轮空闲都会重建一遍又验证失败。
     static func notePendingSortIndexes(in db: Database) throws {
         let existing = try Set(String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'index'"))
-        // 标题的二进制键索引不会被隔离:缺了就是待建。
+        // 标题的二进制键索引与 MV 的部分索引不会被隔离:缺了就是待建。
         let wanted = try LibraryCatalogSchema.localizedIndexNames.subtracting(quarantinedIndexNames(in: db))
-            .union([LibraryCatalogSchema.keyedTitleIndexName])
+            .union([LibraryCatalogSchema.keyedTitleIndexName, LibraryCatalogSchema.musicVideoIndexName])
         if wanted.isSubset(of: existing) {
             try removeMeta(MetaKey.sortIndexesPending, in: db)
         } else {
@@ -400,7 +400,9 @@ extension LibraryCatalog {
             let quarantined = try Self.quarantinedIndexNames(in: db)
             // 标题的二进制键索引排在最前(建它不调比较器,最快);它不进隔离名单,旧的 `song_sort_title` 被隔离也不挡它。
             let keyed = LibraryCatalogSchema.sortIndexes.filter { $0.name == LibraryCatalogSchema.keyedTitleIndexName }
-            return (keyed + LibraryCatalogSchema.localizedIndexes).filter {
+            // MV 的部分索引紧随其后(一遍整表扫、写进一页,不调比较器);它同样不进隔离名单。
+            let musicVideo = [LibraryCatalogSchema.musicVideoIndex]
+            return (keyed + musicVideo + LibraryCatalogSchema.localizedIndexes).filter {
                 !existing.contains($0.name) && !quarantined.contains($0.name)
             }
         }
@@ -414,8 +416,10 @@ extension LibraryCatalog {
                 if try Self.quarantinedIndexNames(in: db).contains(index.name) { return nil }
                 let isKeyedTitle = index.name == LibraryCatalogSchema.keyedTitleIndexName
                 // 新建的本地化索引还没验证过:去掉「已验证」记号,与建索引同一个事务(被杀就一起回滚)。
-                // 标题的二进制键索引没有可验证的(没有本地化比较),不动这个记号。
-                if !isKeyedTitle { try Self.removeMeta(MetaKey.indexVerifiedIdentity, in: db) }
+                // 标题的二进制键索引与 MV 的部分索引没有可验证的(没有本地化比较),不动这个记号(也不碰隔离与重验)。
+                if !isKeyedTitle, index.name != LibraryCatalogSchema.musicVideoIndexName {
+                    try Self.removeMeta(MetaKey.indexVerifiedIdentity, in: db)
+                }
                 // 用连接平常的页缓存建(见 `createIndexesProfiled`:页缓存大了内存峰值随曲库变大)。
                 // IF NOT EXISTS:别的打开方已经补上了就什么也不做。
                 try LibraryCatalogImportProfile.measure("sortIndexes.\(index.name)") { try db.execute(sql: index.sql) }

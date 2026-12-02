@@ -14447,10 +14447,6 @@ final class ArtworkInvalidationBatch: Sendable {
 }
 
 extension MusicLibrary {
-    func artistHasAppleMusicSongs(_ artistID: String) -> Bool {
-        artistSongs(artistID).contains { $0.sourceID == AppleMusicLibraryIdentity.sourceID }
-    }
-
     func hasAppleMusicSongs(for subject: LibraryInsightSubject) -> Bool {
         if subject.kind == .album {
             return catalogAlbums().contains { album in

@@ -719,7 +719,9 @@ extension LibraryCatalog {
     /// 读 `flags` 里的 MV 位,不逐首解码;资料库入口与 Mac 侧栏的 MV 计数用它,歌曲模型不在内存里时照样答。
     public func musicVideoSongCount() throws -> Int {
         try reader.read { db in
-            let (sql, arguments) = try LibrarySongScope.visibleMusic.whereClause(in: db)
+            // 范围只当过滤用(`filterOnly`):优化器没有统计信息,会拿类别、源的条件去挑以它们打头的索引,把整张表的音乐行逐行
+            // 回表看标志位;只过滤时能用的只剩 MV 的部分索引(`song_mv`,一页),没有它就顺序扫表。
+            let (sql, arguments) = try LibrarySongScope.visibleMusic.whereClause(in: db, filterOnly: true)
             return try Int.fetchOne(
                 db,
                 sql: "SELECT count(*) FROM song s WHERE \(sql) AND (s.flags & \(LibraryCatalogSongFlags.hasMusicVideo)) != 0",

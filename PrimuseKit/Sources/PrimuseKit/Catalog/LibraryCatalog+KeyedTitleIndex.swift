@@ -39,7 +39,9 @@ extension LibraryCatalog {
     static func noteKeyedTitleIndexPendingIfMissing(in db: Database) throws {
         guard try metaValue(MetaKey.sortIndexesDeferred, in: db) != "1",
               try metaValue(MetaKey.importState, in: db) != "running" else { return }
-        if try !indexExists(LibraryCatalogSchema.keyedTitleIndexName, in: db) {
+        // MV 的部分索引(`song_mv`)同样:旧目录没有它,打开时不在主线程上建,记成待建交给后台。
+        if try !indexExists(LibraryCatalogSchema.keyedTitleIndexName, in: db)
+            || !indexExists(LibraryCatalogSchema.musicVideoIndexName, in: db) {
             try setMeta(MetaKey.sortIndexesPending, "1", in: db)
         }
     }

@@ -100,3 +100,24 @@ extension MusicLibrary {
     nonisolated(unsafe) static var absentSongIDsCannotAnswerForTesting = false
     #endif
 }
+
+extension MusicLibrary {
+    /// 这位艺人名下有没有 Apple Music 资料库里的歌(封面视图据此决定要不要去取 Apple Music 的艺人图)。
+    /// 能按目录直接答时只问「有没有」(`artistSourcePresence`,碰到第一首就停,按 id 读专用的连接),不把名下的歌整份
+    /// 列出来逐首解码 —— 封面视图在主线程上为每位艺人问一次,大艺人几千首,还排在连接池后面(真机 d12)。
+    func artistHasAppleMusicSongs(_ artistID: String) -> Bool {
+        if let answer = artistHasSongs(inSource: AppleMusicLibraryIdentity.sourceID, artistID: artistID) { return answer }
+        return artistSongs(artistID).contains { $0.sourceID == AppleMusicLibraryIdentity.sourceID }
+    }
+
+    /// 只在与逐首看一定相同时给答案:没有本机移除的歌(那要按身份筛)、路上没有没确认的写(列歌时要按待写登记改过的
+    /// 样子看)、名下有歌(只当过专辑艺人的人要按署名的专辑另算)。nil:调用方照原来整份列歌判。
+    func artistHasSongs(inSource sourceID: String, artistID: String) -> Bool? {
+        guard deviceLocalExcludedSongIdentities.isEmpty, deviceLocalExcludedSongsByID.isEmpty,
+              let lookup = lookupOutsideTheModel, lookup.pendingWrites.pendingCount == 0,
+              let presence = try? lookup.catalog.artistSourcePresence(artistID: artistID, sourceID: sourceID),
+              presence.hasSongs else { return nil }
+        observeCatalogSongs()
+        return presence.songsInSource
+    }
+}
