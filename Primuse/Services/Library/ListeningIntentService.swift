@@ -210,7 +210,7 @@ extension ListeningIntentService {
         refreshSmartPlaylists(library: library)
         updateRankingIfNeeded(now: now)
         let generation = library.musicSongsRevision
-        let interval = ListeningIntentEngine.refreshInterval(songCount: library.catalogMusicSongCount())
+        let interval = ListeningIntentEngine.refreshInterval(songCount: library.musicSongCountForThrottling())
         // 停用集合与 `musicSongs` 在同一拍里换上,看到集合变了时数组已经是新的。
         let disabledSourceIDs = library.disabledSourceIDs
         let sourcesChanged = disabledSourceIDs != countedDisabledSourceIDs

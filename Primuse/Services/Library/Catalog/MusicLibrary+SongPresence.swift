@@ -110,6 +110,20 @@ extension MusicLibrary {
         return artistSongs(artistID).contains { $0.sourceID == AppleMusicLibraryIdentity.sourceID }
     }
 
+    /// 封面加载器用:挑艺人图从哪里取。目录答得出名下有歌,就按目录答「有没有 Apple Music 的歌」,哪怕本机移除过歌、
+    /// 路上还有没确认的写(差的只是刚写进来或刚移除的那几首,挑错了也只是多试一个图源)。以前答不准就在主线程上把
+    /// 这位艺人的歌整份列出来,扫描入库期间每一格艺人封面都这样卡(真机 d14 一次 1–6 s)。只当过专辑艺人的照旧整份判。
+    func artistMayHaveAppleMusicSongs(_ artistID: String) -> Bool {
+        if let answer = artistHasSongs(inSource: AppleMusicLibraryIdentity.sourceID, artistID: artistID) { return answer }
+        if let lookup = lookupOutsideTheModel,
+           let presence = try? lookup.catalog.artistSourcePresence(artistID: artistID, sourceID: AppleMusicLibraryIdentity.sourceID),
+           presence.hasSongs {
+            observeCatalogSongs()
+            return presence.songsInSource
+        }
+        return artistHasAppleMusicSongs(artistID)
+    }
+
     /// 只在与逐首看一定相同时给答案:没有本机移除的歌(那要按身份筛)、路上没有没确认的写(列歌时要按待写登记改过的
     /// 样子看)、名下有歌(只当过专辑艺人的人要按署名的专辑另算)。nil:调用方照原来整份列歌判。
     func artistHasSongs(inSource sourceID: String, artistID: String) -> Bool? {

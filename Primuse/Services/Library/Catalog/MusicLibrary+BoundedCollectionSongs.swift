@@ -296,6 +296,16 @@ extension MusicLibrary {
         return (try? catalog.songCount(.visibleMusic)) ?? 0
     }
 
+    /// 只用来按曲库量级分档(整库推算的节流间隔):计数模型算好了答它;刚启动还没算好时用每源歌数账本估(启用的源
+    /// 各类内容之和,比音乐略多,分档够用),不在主线程上把整库数一遍(真机 40 万首每次约 1 s,d14)。账本也没有才照旧数。
+    func musicSongCountForThrottling() -> Int {
+        if let count = LibraryCountsModel.musicSongCount(in: self) { return count }
+        if let ledger = ledgerSongCountsBySourceID(allowingStale: true) {
+            return ledger.reduce(0) { disabledSourceIDs.contains($1.key) ? $0 : $0 + $1.value }
+        }
+        return catalogMusicSongCount()
+    }
+
     func catalogVisibleSongCount() -> Int {
         observeCatalogSongs()
         let bySource = songCountsBySourceID()

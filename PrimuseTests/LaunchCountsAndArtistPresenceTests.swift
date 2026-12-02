@@ -102,4 +102,43 @@ final class LaunchCountsAndArtistPresenceTests: IncomingRowsTwinTestCase {
         XCTAssertTrue(answer)
         XCTAssertLessThan(elapsed, .seconds(4), "the main-thread question waited for a pooled reader")
     }
+
+    /// 封面加载器那一问:本机移除过歌,快答就让位(逐首看要按身份筛),以前于是在主线程上把名下的歌整份列出来、占着
+    /// 连接池读(真机 d14 扫描期间每格艺人封面 1–6 s)。现在按目录答「有没有」,主线程上不碰连接池;移除的那首不是
+    /// 谁唯一的 Apple Music 歌时,与整份列歌的答案相同。
+    func testArtworkPresenceAnswersFromTheCatalogWhenSongsWereRemovedOnThisDevice() async throws {
+        let prefix = "artist-am-removed"
+        let fixture = songs(prefix)
+        let library = try await launchedLibrary(prefix, songs: fixture)
+        let removed = try XCTUnwrap(fixture.first { $0.sourceID != Self.appleMusic && $0.artistName != "Ada" })
+        _ = try library.removeSongsFromThisDevice([removed])
+        await library.waitForCatalogMirror()
+        let catalog = try XCTUnwrap(library.catalogHost?.mirror.caughtUpCatalog)
+        let artists = try catalog.artists(keys: catalog.artistKeys(visibleOnly: true).keys)
+        let ada = try XCTUnwrap(artists.first { $0.name == "Ada" })
+        XCTAssertNil(library.artistHasSongs(inSource: AppleMusicLibraryIdentity.sourceID, artistID: ada.id),
+                     "with a song removed on this device the exact quick answer steps aside")
+
+        // 对照:精确的那一问照旧整份列歌,记录器看得见它在主线程上的池读。
+        LibraryCatalog.mainThreadPooledStatementsForTesting = []
+        XCTAssertTrue(library.artistHasAppleMusicSongs(ada.id))
+        XCTAssertFalse(LibraryCatalog.mainThreadPooledStatementsForTesting?.isEmpty ?? true, "the exact answer lists the songs")
+
+        for artist in artists {
+            let listed = library.artistSongs(artist.id).contains { $0.sourceID == AppleMusicLibraryIdentity.sourceID }
+            let answersFromTheCatalog = catalog.artistSourcePresenceForTesting(artist.id)
+            LibraryCatalog.mainThreadPooledStatementsForTesting = []
+            XCTAssertEqual(library.artistMayHaveAppleMusicSongs(artist.id), listed, artist.name)
+            if answersFromTheCatalog {
+                XCTAssertEqual(LibraryCatalog.mainThreadPooledStatementsForTesting ?? [], [], "\(artist.name) was listed")
+            }
+        }
+    }
+}
+
+private extension LibraryCatalog {
+    /// 名下有曲目(不是只当过专辑艺人):这样的艺人封面那一问按目录答。
+    func artistSourcePresenceForTesting(_ artistID: String) -> Bool {
+        (try? artistSourcePresence(artistID: artistID, sourceID: AppleMusicLibraryIdentity.sourceID).hasSongs) ?? false
+    }
 }

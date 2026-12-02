@@ -171,7 +171,7 @@ extension AlbumRecommendationService {
             // other whole-library derivations while a scan keeps it moving.
             return identity.isEmpty
                 || now.timeIntervalSince(indexBuiltAt ?? .distantPast)
-                    >= ListeningIntentEngine.refreshInterval(songCount: library.catalogMusicSongCount())
+                    >= ListeningIntentEngine.refreshInterval(songCount: library.musicSongCountForThrottling())
         } ?? true
         let picksAreStale = forcePicksOnNextRefresh
             || recommendations == nil
