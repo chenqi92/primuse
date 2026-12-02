@@ -558,6 +558,7 @@ final class WatchSessionBridge: NSObject {
         extras.volumeChangedAt = lastVolumeChangeSignal?.timeIntervalSince1970 ?? 0
         guard let player, let song else { return extras }
         extras.canSwitchStation = player.canSwitchRadioStation
+        populateListeningSpaceExtras(&extras, player: player)
         guard !player.isLiveRadio else { return extras }
         // 倍速播放时手表按这个速度往前推进度, 表盘进度圈也按它算哪一刻放完。
         // 走系统播放器时倍速不生效 (会先退回 PCM 引擎), 按 1 倍报。
@@ -768,78 +769,6 @@ final class WatchSessionBridge: NSObject {
     nonisolated private static let watchCoverPixelSize = 240
 }
 
-/// Sendable 命令载体 ── 把 WCSession 来的 `[String: Any]` 在 nonisolated
-/// 上下文里立刻拆出标量字段。Swift 6 严格并发不允许跨 actor 传 Any。
-struct WatchCommand: Sendable {
-    let command: String
-    let time: Double?
-    let songID: String?
-    let liked: Bool?
-    let mode: String?
-
-    init(_ message: [String: Any]) {
-        command = message["command"] as? String ?? ""
-        time = message["time"] as? Double
-        songID = message["songID"] as? String
-        liked = message["liked"] as? Bool
-        mode = message["mode"] as? String
-    }
-}
-
-/// iPhone 现在把声音放到哪: kind 给手表挑图标, name 是系统给的设备名。
-struct WatchOutputRoute: Equatable {
-    let name: String
-    let kind: String
-}
-
-/// 推给手表的附加状态, 跟着每条状态消息一起走。旧版手表不认这些键, 照常显示。
-struct WatchStateExtras: Equatable {
-    var canLike = false
-    var isLiked = false
-    var offersPlaybackModes = false
-    var playbackMode = PlaybackOrderMode.sequential.rawValue
-    var allowsShuffle = false
-    var skipBackwardSeconds = 0
-    var skipForwardSeconds = 0
-    var skipBackwardSymbol = ""
-    var skipForwardSymbol = ""
-    var canSwitchStation = false
-    var hasLyrics = false
-    var nextLyric = ""
-    var outputName = ""
-    var outputKind = ""
-    var playbackRate = 1.0
-    var volumeChangedAt: TimeInterval = 0
-
-    var withoutTransientFields: Self {
-        var copy = self
-        copy.nextLyric = ""
-        copy.volumeChangedAt = 0
-        return copy
-    }
-
-    var payload: [String: Any] {
-        [
-            "canLike": canLike,
-            "isLiked": isLiked,
-            "offersPlaybackModes": offersPlaybackModes,
-            "playbackMode": playbackMode,
-            "allowsShuffle": allowsShuffle,
-            "skipBackwardSeconds": skipBackwardSeconds,
-            "skipForwardSeconds": skipForwardSeconds,
-            "skipBackwardSymbol": skipBackwardSymbol,
-            "skipForwardSymbol": skipForwardSymbol,
-            "canSwitchStation": canSwitchStation,
-            "hasLyrics": hasLyrics,
-            "nextLyric": nextLyric,
-            "outputName": outputName,
-            "outputKind": outputKind,
-            "playbackRate": playbackRate,
-            "volumeChangedAt": volumeChangedAt,
-        ]
-    }
-}
-
 // MARK: - WCSessionDelegate
 
 extension WatchSessionBridge: WCSessionDelegate {
@@ -1026,8 +955,10 @@ extension WatchSessionBridge: WCSessionDelegate {
                 pushLibraryDigest()
             }
         default:
-            plog("⌚️ unknown command: \(cmd.command)")
-            return
+            if !handleListeningSpaceCommand(cmd.command, player: player) {
+                plog("⌚️ unknown command: \(cmd.command)")
+                return
+            }
         }
         // 控制类指令处理后立刻强推一次最新状态 (含新 currentTime, 让 watch
         // 校准外推基准), 不等 0.5s tick。

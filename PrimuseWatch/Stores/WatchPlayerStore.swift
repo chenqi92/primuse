@@ -76,7 +76,14 @@ final class WatchPlayerStore: NSObject, WCSessionDelegate {
     private var sentTimeAnchor: TimeInterval = 0
     private var sentCurrentTime: TimeInterval = 0
     /// iPhone 那边的实际倍速 (有声书常开 1.5、2 倍), 外推进度按它走。
-    private var playbackRate: Double = 1
+    var playbackRate: Double = 1
+    var canToggleVoiceBoost: Bool = false
+    var voiceBoostEnabled: Bool = false
+    var canCycleSmartSpeed: Bool = false
+    var smartSpeedLevel: String = "off"
+    var canCyclePlaybackRate: Bool = false
+    var canAddBookmark: Bool = false
+    var lastBookmarkAddedAt: Date = .distantPast
 
     /// 用户最近一次主动 toggle play/pause 的时刻。1 秒内收到 iPhone 推过来
     /// 跟乐观值矛盾的 isPlaying 时暂不采纳 (大概率是命令到达 iPhone 之前
@@ -505,12 +512,12 @@ extension WatchPlayerStore {
     }
 
 
-    private var canSendRealtimeCommand: Bool {
+    var canSendRealtimeCommand: Bool {
         guard let session else { return false }
         return session.activationState == .activated && session.isReachable
     }
 
-    private func send(
+    func send(
         _ message: [String: Any],
         rollback: (@MainActor @Sendable () -> Void)? = nil
     ) {
@@ -727,6 +734,9 @@ extension WatchPlayerStore {
         if !snap.skipForwardSymbol.isEmpty { skipForwardSymbol = snap.skipForwardSymbol }
         canSwitchStation = snap.canSwitchStation
         outputName = snap.outputName; outputKind = snap.outputKind; playbackRate = snap.playbackRate
+        canToggleVoiceBoost = snap.canToggleVoiceBoost; voiceBoostEnabled = snap.voiceBoostEnabled
+        canCycleSmartSpeed = snap.canCycleSmartSpeed; smartSpeedLevel = snap.smartSpeedLevel
+        canCyclePlaybackRate = snap.canCyclePlaybackRate; canAddBookmark = snap.canAddBookmark
         if snap.volumeChangedAt > lastVolumeChangedAt {
             lastVolumeChangedAt = snap.volumeChangedAt
             if abs(now.timeIntervalSince1970 - snap.volumeChangedAt) < 3 { volumeActivity &+= 1 }
@@ -835,80 +845,6 @@ extension WatchPlayerStore {
     var outputDisplayName: String {
         if outputKind == "iphone" || outputName.isEmpty { return "iPhone" }
         return outputName
-    }
-}
-
-/// Sendable 状态快照 ── 把 WCSession 传过来的 `[String: Any]` 在 nonisolated
-/// 上下文里立刻解包成具体类型, 再跨 actor 投递。Swift 6 严格并发下 [String:
-/// Any] 不是 Sendable, 直接捕获会编译报错。
-struct ContextSnapshot: Sendable {
-    let songID: String
-    let title: String
-    let artist: String
-    let album: String
-    let isPlaying: Bool
-    let isLoading: Bool
-    let isLiveStream: Bool
-    let duration: TimeInterval
-    let currentTime: TimeInterval
-    let currentTimeAnchor: TimeInterval
-    let queueCount: Int
-    let currentLyric: String
-    let accentR: Double
-    let accentG: Double
-    let accentB: Double
-    let canLike: Bool
-    let isLiked: Bool
-    let offersPlaybackModes: Bool
-    let playbackMode: String
-    let allowsShuffle: Bool
-    let skipBackwardSeconds: Int
-    let skipForwardSeconds: Int
-    let skipBackwardSymbol: String
-    let skipForwardSymbol: String
-    let canSwitchStation: Bool
-    let hasLyrics: Bool
-    let nextLyric: String
-    let outputName: String
-    let outputKind: String
-    let playbackRate: Double
-    let volumeChangedAt: TimeInterval
-
-    init(_ ctx: [String: Any]) {
-        songID = ctx["songID"] as? String ?? ""
-        title = ctx["title"] as? String ?? ""
-        artist = ctx["artist"] as? String ?? ""
-        album = ctx["album"] as? String ?? ""
-        isPlaying = ctx["isPlaying"] as? Bool ?? false
-        isLoading = ctx["isLoading"] as? Bool ?? false
-        isLiveStream = ctx["isLiveStream"] as? Bool ?? false
-        duration = ctx["duration"] as? Double ?? 0
-        currentTime = ctx["currentTime"] as? Double ?? 0
-        currentTimeAnchor = ctx["currentTimeAnchor"] as? Double ?? Date().timeIntervalSince1970
-        queueCount = ctx["queueCount"] as? Int ?? 0
-        currentLyric = ctx["currentLyric"] as? String ?? ""
-        accentR = ctx["accentR"] as? Double ?? 0.078
-        accentG = ctx["accentG"] as? Double ?? 0.490
-        accentB = ctx["accentB"] as? Double ?? 0.541
-        // 以下是后加的键, 旧版 iPhone 不带时按「没有这项」处理。
-        canLike = ctx["canLike"] as? Bool ?? false
-        isLiked = ctx["isLiked"] as? Bool ?? false
-        offersPlaybackModes = ctx["offersPlaybackModes"] as? Bool ?? false
-        playbackMode = ctx["playbackMode"] as? String ?? ""
-        allowsShuffle = ctx["allowsShuffle"] as? Bool ?? false
-        skipBackwardSeconds = ctx["skipBackwardSeconds"] as? Int ?? 0
-        skipForwardSeconds = ctx["skipForwardSeconds"] as? Int ?? 0
-        skipBackwardSymbol = ctx["skipBackwardSymbol"] as? String ?? ""
-        skipForwardSymbol = ctx["skipForwardSymbol"] as? String ?? ""
-        canSwitchStation = ctx["canSwitchStation"] as? Bool ?? false
-        // 旧版 iPhone 不报这项: 有当前行就当作有歌词。
-        hasLyrics = ctx["hasLyrics"] as? Bool ?? !currentLyric.isEmpty
-        nextLyric = ctx["nextLyric"] as? String ?? ""
-        outputName = ctx["outputName"] as? String ?? ""
-        outputKind = ctx["outputKind"] as? String ?? ""
-        let rate = ctx["playbackRate"] as? Double ?? 1
-        playbackRate = rate.isFinite && rate > 0 ? rate : 1
-        volumeChangedAt = ctx["volumeChangedAt"] as? Double ?? 0
     }
 }
 

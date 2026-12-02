@@ -716,4 +716,84 @@ final class ListeningSpacesReliabilityTests: XCTestCase {
         player.toggleVoiceBoostForCurrentItem()
         XCTAssertFalse(player.currentEffectiveVoiceBoostEnabled)
     }
+
+    func testWatchLocalizationAndPodcastSmartIntentsExecuteAgainstSharedServices() async throws {
+        XCTAssertEqual(WatchOfflineLocalization.string("ext.watch.voiceBoost", language: "zh-Hans"), "人声增强")
+        XCTAssertEqual(WatchOfflineLocalization.string("ext.watch.voiceBoost", language: "en"), "Voice Boost")
+        XCTAssertEqual(WatchOfflineLocalization.string("ext.watch.smartSpeed.strong", language: "ja"), "強")
+        XCTAssertEqual(WatchOfflineLocalization.string("ext.watch.bookmark.add", language: "en"), "Add Bookmark")
+
+        let playlistID = "intent-pl-\(UUID().uuidString)"
+        let playlist = PodcastSmartPlaylist(id: playlistID, name: "Morning Briefing", symbol: "sun.max")
+        PodcastSmartPlaylistStore.shared.save(playlist)
+        cleanups.append { PodcastSmartPlaylistStore.shared.delete(id: playlistID) }
+
+        let query = PrimusePodcastSmartPlaylistQuery()
+        let matched = try await query.entities(matching: "Briefing")
+        XCTAssertTrue(matched.contains { $0.id == playlistID })
+        let byID = try await query.entities(for: [playlistID])
+        XCTAssertEqual(byID.map(\.name), ["Morning Briefing"])
+
+        let player = AppServices.shared.playerService
+        let prevSong = player.currentSong
+        let prevKind = player.playbackKind
+        let prevSpoken = player.currentItemIsSpokenWord
+        let prevTime = player.currentTime
+        let prevVoice = player.playbackSettings.spokenWordVoiceBoostEnabled
+        let prevSmartEnabled = player.playbackSettings.spokenWordSmartSpeedEnabled
+        let prevSmartLevel = player.playbackSettings.spokenWordSmartSpeedLevel
+
+        let bookSong = Song(
+            id: "intent-book-\(UUID().uuidString)",
+            title: "Intent Chapter",
+            artistName: "Author",
+            duration: 1_800,
+            fileFormat: .m4a,
+            filePath: "/books/intent.m4b",
+            sourceID: "local-books",
+            genre: "Audiobook"
+        )
+        let bookScope = player.spokenWordBookID(for: bookSong)
+        cleanups.append {
+            player.currentSong = prevSong
+            player.playbackKind = prevKind
+            player.currentItemIsSpokenWord = prevSpoken
+            player.currentTime = prevTime
+            player.playbackSettings.spokenWordVoiceBoostEnabled = prevVoice
+            player.playbackSettings.spokenWordSmartSpeedEnabled = prevSmartEnabled
+            player.playbackSettings.spokenWordSmartSpeedLevel = prevSmartLevel
+            SpokenWordAudioEffectsPreferences.shared.clear(forScopeID: bookScope)
+            for bm in SpokenWordStore.shared.bookmarks(forSongID: bookSong.id) {
+                SpokenWordStore.shared.removeBookmark(id: bm.id, songID: bookSong.id)
+            }
+        }
+
+        player.playbackKind = .track
+        player.currentSong = bookSong
+        player.handleSpokenWordItemChange(to: bookSong)
+        player.currentTime = 240
+        player.playbackSettings.spokenWordVoiceBoostEnabled = false
+        player.setGlobalSmartSpeedLevel(.off)
+
+        _ = try await PrimuseToggleVoiceBoostIntent().perform()
+        XCTAssertTrue(player.currentEffectiveVoiceBoostEnabled)
+
+        _ = try await PrimuseCycleSmartSpeedIntent().perform()
+        XCTAssertEqual(player.currentEffectiveSmartSpeedLevel, .mild)
+
+        _ = try await PrimuseAddSpokenWordBookmarkIntent().perform()
+        XCTAssertEqual(SpokenWordStore.shared.bookmarks(forSongID: bookSong.id).count, 1)
+
+        #if os(iOS)
+        var extras = WatchStateExtras()
+        WatchSessionBridge.shared.populateListeningSpaceExtras(&extras, player: player)
+        XCTAssertTrue(extras.canToggleVoiceBoost)
+        XCTAssertTrue(extras.voiceBoostEnabled)
+        XCTAssertTrue(extras.canCyclePlaybackRate)
+        XCTAssertTrue(extras.canAddBookmark)
+        XCTAssertEqual(extras.payload["smartSpeedLevel"] as? String, SmartSpeedLevel.mild.rawValue)
+        XCTAssertTrue(WatchSessionBridge.shared.handleListeningSpaceCommand("toggleVoiceBoost", player: player))
+        XCTAssertFalse(player.currentEffectiveVoiceBoostEnabled)
+        #endif
+    }
 }
