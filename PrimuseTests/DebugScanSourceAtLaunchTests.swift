@@ -21,4 +21,13 @@ final class DebugScanSourceAtLaunchTests: XCTestCase {
         XCTAssertNil(DebugScanSourceAtLaunch.matchingSource("", in: sources))
         XCTAssertNil(DebugScanSourceAtLaunch.matchingSource("missing-source", in: sources))
     }
+
+    /// `PRIMUSE_DEBUG_SCAN_MODE`:不设时是完整走查(来源页「重新扫描」),`automatic` 是启动时自动刷新的那种。
+    func testTheScanModeDefaultsToTheDeepWalkAndReadsTheNamedModes() {
+        XCTAssertEqual(DebugScanSourceAtLaunch.mode(nil), .deep)
+        XCTAssertEqual(DebugScanSourceAtLaunch.mode("automatic"), .automatic)
+        XCTAssertEqual(DebugScanSourceAtLaunch.mode(" Quick "), .quick)
+        XCTAssertEqual(DebugScanSourceAtLaunch.mode("deep"), .deep)
+        XCTAssertEqual(DebugScanSourceAtLaunch.mode("unknown"), .deep)
+    }
 }
