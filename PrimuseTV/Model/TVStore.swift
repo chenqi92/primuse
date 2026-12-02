@@ -3381,7 +3381,7 @@ extension TVStore {
         var holdsSnapshotWrite = true
         defer { if holdsSnapshotWrite { library.endExternalSnapshotWrite() } }
         guard let localSources = try? sourcesStore.validatedSourcesForSnapshot() else { return false }
-        let before = locallyScannedSongs()
+        guard let before = await locallyScannedSongs() else { return false } // 读不全不装,见 locallyScannedSongs
         let previousCredentialReference = try? Data(contentsOf: TVCredentialStore.pairedBundleReferenceURL)
         var staged: StagedCredentials?
         if let incoming = payload.credentials {
@@ -3541,9 +3541,9 @@ extension TVStore {
             }
         }
         await adoptTVSongIDsForLocallyScannedFiles(before: before)
-        let tvOnly = before.filter {
-            locallyScannedSourceIDs.contains($0.sourceID) && library.storedSong(id: $0.id) == nil
-        }
+        // 按批问哪些不在了,不在主线程上逐首点读;答不了就照旧整份补回(按 id 合并,已在的原样再写一次)。
+        let absent = await library.absentSongIDsOutsideTheModel(among: before.lazy.map(\.id))
+        let tvOnly = before.filter { locallyScannedSourceIDs.contains($0.sourceID) && absent?.contains($0.id) != false }
         if !tvOnly.isEmpty {
             library.addSongs(tvOnly, affectedSourceIDs: nil, notifyRemovals: false, pruneMissingSongs: false)
             library.persistNow()

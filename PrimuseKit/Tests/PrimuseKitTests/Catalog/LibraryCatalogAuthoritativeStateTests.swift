@@ -357,6 +357,48 @@ struct LibraryCatalogAuthoritativeStateTests {
         #expect(!LibraryCatalog.startedEmptyAndNotYetRefilled(atCatalogPath: again.path))
     }
 
+    @Test("An upgrade that came up short of the legacy store marks the catalog as possibly missing songs until every source is rescanned")
+    func anUpgradeDiscrepancyMarksTheCatalogAsPossiblyMissingSongs() throws {
+        let migratedAt = Date(timeIntervalSince1970: 1_800_000_000)
+
+        // 对得上(含空说明):不记。
+        let matched = try TemporaryCatalog()
+        try matched.catalog.markAuthoritative(
+            migratedInSession: "upgrade-session", minimumSongsContentRevision: 1, migratedAt: migratedAt
+        )
+        #expect(try matched.catalog.rebuiltAfterCorruptionAt() == nil)
+        #expect(!LibraryCatalog.startedEmptyAndNotYetRefilled(atCatalogPath: matched.path))
+        let blank = try TemporaryCatalog()
+        try blank.catalog.markAuthoritative(migratedInSession: "upgrade-session", migratedAt: migratedAt, upgradeDiscrepancy: "")
+        #expect(try blank.catalog.rebuiltAfterCorruptionAt() == nil)
+
+        // 对不上:与标成真相同一个事务记下,从迁移那一刻算;每个要求的源都重新完整扫描过才去掉。
+        let shortfall = try TemporaryCatalog()
+        try shortfall.catalog.markAuthoritative(
+            migratedInSession: "upgrade-session", minimumSongsContentRevision: 1,
+            migratedAt: migratedAt, upgradeDiscrepancy: "store=3 catalog=2"
+        )
+        #expect(try shortfall.catalog.isAuthoritative())
+        #expect(try shortfall.catalog.rebuiltAfterCorruptionAt() == migratedAt)
+        #expect(LibraryCatalog.startedEmptyAndNotYetRefilled(atCatalogPath: shortfall.path))
+        #expect(try !shortfall.catalog.noteSourceRefilled("src-a", required: ["src-a", "src-b"]))
+        #expect(try shortfall.catalog.noteSourceRefilled("src-b", required: ["src-a", "src-b"]))
+        #expect(try shortfall.catalog.rebuiltAfterCorruptionAt() == nil)
+        #expect(!LibraryCatalog.startedEmptyAndNotYetRefilled(atCatalogPath: shortfall.path))
+        // 对不上的说明一直留着:旧文件照旧不清。
+        #expect(try shortfall.catalog.upgradeDiscrepancy() == "store=3 catalog=2")
+
+        // 目录先前已经记着(损坏后从空重建):不改,留最早那一刻。
+        let earlier = migratedAt.addingTimeInterval(-3_600)
+        let rebuilt = try TemporaryCatalog()
+        try rebuilt.catalog.markRebuiltAfterCorruption(at: earlier)
+        try rebuilt.catalog.markAuthoritative(
+            migratedInSession: "upgrade-session", minimumSongsContentRevision: 1,
+            migratedAt: migratedAt, upgradeDiscrepancy: "store=3 catalog=2"
+        )
+        #expect(try rebuilt.catalog.rebuiltAfterCorruptionAt() == earlier)
+    }
+
     @Test("A catalog promoted without a migration time starts its retention period when first asked")
     func migrationTimeIsStampedWhenMissing() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)

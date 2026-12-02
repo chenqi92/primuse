@@ -81,6 +81,24 @@ extension MusicLibrary {
         playlistStoredSongs(playlistID)
     }
 
+    /// 同上,按批读(一句几百个 id,不逐首点查),批与批之间让出主线程:「保持离线」每轮核对都要把几万首的歌单整份读一遍。
+    /// nil:有一批读不出来(或目录此刻答不了)—— 调用方不能拿缺了一截的成员去替换下载清单。
+    func storedSongs(forPlaylist playlistID: String, batchSize: Int) async -> [Song]? {
+        let ids = playlistMemberIDs(playlistID)
+        guard !ids.isEmpty else { return [] }
+        guard let lookup = lookupOutsideTheModel else { return nil }
+        var songs: [Song] = []
+        var start = 0
+        while start < ids.count {
+            let batch = Array(ids[start..<min(ids.count, start + batchSize)])
+            guard let rows = rowsForWritingWithoutTheModel(batch, lookup: lookup) else { return nil }
+            songs.append(contentsOf: batch.compactMap { rows[$0] })
+            start += batch.count
+            await Task.yield()
+        }
+        return songs
+    }
+
     /// 指定范围的曲目切片(库内顺序,受 `limit` 与 `LibraryScale.maxMaterializedRows` 双重约束)。
     func catalogScopedSongs(_ scope: LibrarySongScope, limit: Int = LibraryScale.maxMaterializedRows) -> [Song] {
         observeCatalogSongs()

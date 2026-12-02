@@ -4,7 +4,8 @@ import XCTest
 @testable import Primuse
 
 /// 升级与打开目录这条路上「答不了不等于没有」的几条保证:旧歌曲文件读不出来不当成空库;损坏的目录留着不删;
-/// 目录从空重新开始的这段时间,歌单成员与播放记录不照它清;退休的旧文件过了保留期、与旧库对得上才清。
+/// 目录从空重新开始、升级迁移比旧库少了歌或从兜底文件导入的这段时间,歌单成员与播放记录不照它清;
+/// 退休的旧文件过了保留期、与旧库对得上才清。
 @MainActor
 final class CatalogUpgradeSafetyTests: XCTestCase {
     private var rootDirectory: URL!
@@ -18,6 +19,7 @@ final class CatalogUpgradeSafetyTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        LibraryCatalogHost.importBatchHookForTesting = nil
         CatalogUpgradeLaunchSession.overrideIDForTesting = nil
         CatalogAuthoritativeBootstrapPlan.retiredLegacyFilesRetentionForTesting = nil
         for library in libraries {
@@ -52,13 +54,16 @@ final class CatalogUpgradeSafetyTests: XCTestCase {
         )
     }
 
-    /// 小状态快照:歌不在它里面(另外存着),带一张歌单。
-    private func writeSonglessSnapshot(in directory: URL, playlistSongIDs: [String: [String]] = [:]) throws {
+    /// 小状态快照:歌不在它里面(另外存着),带歌单与最近播放。
+    private func writeSonglessSnapshot(
+        in directory: URL, playlistSongIDs: [String: [String]] = [:], recentPlaybackSongIDs: [String]? = nil
+    ) throws {
         var snapshot = MusicLibrary.Snapshot(
             songs: [], playlists: playlistSongIDs.keys.sorted().map { Playlist(id: $0, name: $0) }
         )
         snapshot.separateSongStore = true
         snapshot.playlistSongIDs = playlistSongIDs
+        snapshot.recentPlaybackSongIDs = recentPlaybackSongIDs
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         try encoder.encode(snapshot).write(to: directory.appendingPathComponent("library-cache.json"), options: .atomic)
@@ -246,6 +251,132 @@ final class CatalogUpgradeSafetyTests: XCTestCase {
         XCTAssertNotNil(sync.automaticUploadFingerprint())
         _ = await library.cleanPlaylistAndHistoryEntriesWithoutTheModel()
         XCTAssertEqual(library.playlistSongIDs["p-1"] ?? [], [])
+    }
+
+    // MARK: - 升级迁移比旧库少了歌
+
+    /// 这次启动里两条清理路都没动歌单 p-1 与最近播放,也没把这份可能缺歌的曲库当成要自动上传的。
+    private func assertNothingWasCleaned(
+        _ library: MusicLibrary, playlist: [String], history: [String], in directory: URL,
+        file: StaticString = #filePath, line: UInt = #line
+    ) async {
+        XCTAssertNotNil(library.catalogHost?.rebuiltAfterCorruptionAt, file: file, line: line)
+        let skipped = await library.cleanPlaylistAndHistoryEntriesWithoutTheModel()
+        XCTAssertNil(skipped, "the cleanup without the song model must not run", file: file, line: line)
+        library.cleanPlaylistAndHistoryEntriesForTesting()
+        XCTAssertEqual(library.playlistSongIDs["p-1"], playlist, file: file, line: line)
+        XCTAssertEqual(library.recentPlaybackSongIDs, history, file: file, line: line)
+        XCTAssertNil(LibrarySnapshotSync(storageDirectoryURL: directory).automaticUploadFingerprint(), file: file, line: line)
+    }
+
+    func testPlaylistMembersSurviveLaunchesAfterAnUpgradeThatCameUpShort() async throws {
+        let dir = try makeSubdirectory("upgrade-came-up-short")
+        let songs = (0..<3).map(Self.makeSong)
+        do {
+            let store = try IncrementalSongStore(path: dir.appendingPathComponent("library-songs.sqlite").path)
+            _ = try store.replaceAll(with: songs, snapshotImportID: nil)
+        }
+        try writeSonglessSnapshot(
+            in: dir, playlistSongIDs: ["p-1": ["song-0", "song-1", "song-2"]], recentPlaybackSongIDs: ["song-2", "song-0"]
+        )
+        do {
+            // 目录只导进了前两首,迁移记下与旧库对不上,照样标成真相(App 要能用)。
+            let catalog = try LibraryCatalog(path: dir.appendingPathComponent("library-catalog.sqlite").path)
+            defer { catalog.close() }
+            _ = try catalog.apply(upserts: Array(songs.prefix(2)))
+            try catalog.markAuthoritative(
+                migratedInSession: "upgrade", minimumSongsContentRevision: 1, upgradeDiscrepancy: "store=3 catalog=2"
+            )
+        }
+        let everyMember = ["song-0", "song-1", "song-2"]
+        let everyPlay = ["song-2", "song-0"]
+
+        // 启动时那一遍清理与这里再叫的两遍都不动:目录里没有 song-2,不能证明它不在了。
+        let library = track(MusicLibrary(storageDirectory: dir, artistNameConfiguration: .defaultValue))
+        await library.waitForCatalogMirror()
+        await assertNothingWasCleaned(library, playlist: everyMember, history: everyPlay, in: dir)
+
+        // 下一次启动照样不清,磁盘上存着的歌单成员与最近播放也没被改过。
+        await library.stopCatalogMirror()
+        let relaunched = track(MusicLibrary(storageDirectory: dir, artistNameConfiguration: .defaultValue))
+        await relaunched.waitForCatalogMirror()
+        await assertNothingWasCleaned(relaunched, playlist: everyMember, history: everyPlay, in: dir)
+        let persisted = try XCTUnwrap(try JSONSerialization.jsonObject(
+            with: MusicLibrary.persistedSnapshotData(at: dir.appendingPathComponent("library-cache.json"))
+        ) as? [String: Any])
+        XCTAssertEqual((persisted["playlistSongIDs"] as? [String: [String]])?["p-1"], everyMember)
+        XCTAssertEqual(persisted["recentPlaybackSongIDs"] as? [String], everyPlay)
+
+        // 对照:扫过的源都重新完整扫描过、记号去掉之后,同样的清理照常去掉 song-2,自动上传也恢复。
+        relaunched.catalogHost?.noteSourceRefilled("source-a", requiredSourceIDs: ["source-a"])
+        relaunched.catalogHost?.mirror.workQueue.sync {}
+        for _ in 0..<200 where relaunched.catalogHost?.rebuiltAfterCorruptionAt != nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNil(relaunched.catalogHost?.rebuiltAfterCorruptionAt)
+        XCTAssertNotNil(LibrarySnapshotSync(storageDirectoryURL: dir).automaticUploadFingerprint())
+        _ = await relaunched.cleanPlaylistAndHistoryEntriesWithoutTheModel()
+        XCTAssertEqual(relaunched.playlistSongIDs["p-1"], ["song-0", "song-1"])
+        XCTAssertEqual(relaunched.recentPlaybackSongIDs, ["song-0"])
+    }
+
+    func testTheLaunchThatFindsTheUpgradeShortDoesNotCleanWhenTheUpgradeFinishes() async throws {
+        let dir = try makeSubdirectory("upgrade-short-same-launch")
+        let storeURL = dir.appendingPathComponent("library-songs.sqlite")
+        do {
+            let store = try IncrementalSongStore(path: storeURL.path)
+            _ = try store.replaceAll(with: (0..<3).map(Self.makeSong), snapshotImportID: nil)
+        }
+        let everyMember = ["song-0", "song-1", "song-2", "song-3"]
+        let everyPlay = ["song-3", "song-0"]
+        try writeSonglessSnapshot(in: dir, playlistSongIDs: ["p-1": everyMember], recentPlaybackSongIDs: everyPlay)
+        // 导完、和旧库对数之前旧库里又多了一首:目录比旧库少一首,这次迁移记下对不上。
+        let storePath = storeURL.path
+        let lateSong = Self.makeSong(3)
+        LibraryCatalogHost.importBatchHookForTesting = { progress in
+            if progress.isComplete, let store = try? IncrementalSongStore(path: storePath) {
+                _ = try? store.apply(upserts: [lateSong])
+            }
+            return true
+        }
+
+        let library = track(MusicLibrary(storageDirectory: dir, artistNameConfiguration: .defaultValue))
+        LibraryCatalogHost.importBatchHookForTesting = nil
+        let usable = await library.whenUsable(timeout: .seconds(30))
+        XCTAssertTrue(usable)
+        await library.waitForCatalogMirror()
+        let catalog = try XCTUnwrap(library.catalogHost?.mirror.caughtUpCatalog)
+        XCTAssertEqual(try catalog.upgradeDiscrepancy(), "store=4 catalog=3")
+        XCTAssertEqual(try catalog.songCount(.everything), 3)
+
+        // 升级做完那一轮(`catalogUpgradeDidFinish`)的清理在同一次启动里就照记号跳过,不等下次启动。
+        await assertNothingWasCleaned(library, playlist: everyMember, history: everyPlay, in: dir)
+    }
+
+    func testAnUpgradeFromTheDayOldFallbackFileWaitsForARescanBeforeCleaning() async throws {
+        let dir = try makeSubdirectory("upgrade-from-fallback")
+        // 旧歌曲库不在了,歌只能从按天刷新的兜底文件导入:最近加的 song-2 还没写进去。
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(MusicLibrary.Snapshot(songs: (0..<2).map(Self.makeSong), playlists: []))
+            .write(to: dir.appendingPathComponent("library-songs-fallback.json"), options: .atomic)
+        let everyMember = ["song-0", "song-1", "song-2"]
+        let everyPlay = ["song-2", "song-0"]
+        try writeSonglessSnapshot(in: dir, playlistSongIDs: ["p-1": everyMember], recentPlaybackSongIDs: everyPlay)
+        guard case .inlineJSONSnapshot(_, 2, true) = CatalogUpgradeLegacySource.detect(in: dir) else {
+            return XCTFail("the day-old fallback file is the only place the songs can come from")
+        }
+
+        let library = track(MusicLibrary(storageDirectory: dir, artistNameConfiguration: .defaultValue))
+        let usable = await library.whenUsable(timeout: .seconds(30))
+        XCTAssertTrue(usable)
+        await library.waitForCatalogMirror()
+        let catalog = try XCTUnwrap(library.catalogHost?.mirror.caughtUpCatalog)
+        XCTAssertEqual(try catalog.songCount(.everything), 2)
+        // 不算与旧库对不上:补齐之后退休的旧文件照保留期清,不一直留着。
+        XCTAssertNil(try catalog.upgradeDiscrepancy())
+
+        await assertNothingWasCleaned(library, playlist: everyMember, history: everyPlay, in: dir)
     }
 
     // MARK: - 退休的旧文件

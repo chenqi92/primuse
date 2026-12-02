@@ -93,6 +93,52 @@ final class MainThreadReadsAfterScanPruneTests: IncomingRowsTwinTestCase {
         XCTAssertEqual(store.memory?.snapshot.queueSongIDs, queue)
     }
 
+    /// 「保持离线」核对整份读歌单成员:按批读、先后与成员顺序相同;有一批读不出来就整个答不了,不能拿缺了一截的成员
+    /// 去替换下载清单(以前逐首点查,读失败的那首直接漏掉,已下载的歌随之失去「保持离线」)。
+    func testKeepOfflinePlaylistMembersAreReadInBatchesAndNilOnFailure() async throws {
+        let prefix = "keep-offline-batches"
+        let songs = Self.fixture(prefix: prefix)
+        let library = try await launchedLibrary(prefix, songs: songs)
+        let members = songs.map(\.id)
+        let playlist = library.createPlaylist(name: "Keep", songIDs: members)
+        await library.waitForCatalogMirror()
+        let read = await library.storedSongs(forPlaylist: playlist.id, batchSize: 2)
+        XCTAssertEqual(read?.map(\.id), library.storedSongs(forPlaylist: playlist.id).map(\.id))
+        let memberCount = library.playlistMemberIDs(playlist.id).count
+        XCTAssertGreaterThan(memberCount, 2, "more than one batch")
+        XCTAssertEqual(read?.count, memberCount)
+
+        let pending = try XCTUnwrap(library.catalogHost?.pendingWrites)
+        pending.suspend()
+        defer { pending.resumeFollowing() }
+        let failed = await library.storedSongs(forPlaylist: playlist.id, batchSize: 2)
+        XCTAssertNil(failed, "a failed read must not look like a shorter playlist")
+    }
+
+    /// 本机移除过别的歌(按身份筛的那条路),这时目录读失败:同样一首都不删。以前逐首 `storedSong(id:)` 分不出读失败与
+    /// 不在,一条无关的移除记录就让读错一次把整条队列当成已删,当前这首也被跳过。
+    func testPruningRemovesNothingWhenReadsFailWithDeviceRemovals() async throws {
+        let prefix = "prune-removals-unanswered"
+        let songs = Self.fixture(prefix: prefix)
+        let library = try await launchedLibrary(prefix, songs: songs)
+        let present = songs.filter { $0.sourceID == Self.sourceA }.map(\.id)
+        let unrelated = try XCTUnwrap(songs.first { $0.sourceID == Self.sourceB })
+        _ = try library.removeSongsFromThisDevice([unrelated])
+        XCTAssertFalse(library.deviceLocalExcludedSongIdentities.isEmpty)
+        let store = try memoryStore(queue: present, current: present[0])
+        let gone = "\(prefix)-gone-1"
+        XCTAssertEqual(library.absentSongIDsOutsideTheModel([present[0], gone]), [gone], "answers normally while readable")
+
+        let pending = try XCTUnwrap(library.catalogHost?.pendingWrites)
+        pending.suspend()
+        defer { pending.resumeFollowing() }
+        XCTAssertNil(library.absentSongIDsOutsideTheModel(present), "a failed read is not «all gone»")
+        await store.pruneStaleSongs(forSourceIDs: [Self.sourceA], library: library)
+
+        XCTAssertEqual(store.memory?.snapshot.queueSongIDs, present)
+        XCTAssertEqual(store.memory?.snapshot.currentSongID, present[0])
+    }
+
     /// 连接池里的两条读连接都被长语句占着:主线程上算「收藏的播客」照样很快答完,答案不变。
     /// 看门狗在八秒后放开占着的连接,免得出了问题测试整个挂住。
     func testLikedPodcastIDsDoNotWaitForThePooledReaders() async throws {

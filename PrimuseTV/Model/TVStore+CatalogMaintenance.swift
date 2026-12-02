@@ -35,14 +35,36 @@ extension TVStore {
         return collected
     }
 
-    func locallyScannedSongs() -> [Song] {
+    /// 装手机或 iCloud 快照前读电视本机扫过的歌(随新快照留下)。读不全就 nil,这次别装:漏读的歌会随整库替换从目录删掉,
+    /// 歌单成员、喜欢、最近播放跟着清掉(局域网发送端会重传,云端下次引导再试)。先等目录落定 —— 路上的写都确认、分组重建
+    /// 放掉冻结视图,最多等 `settle`;读或解码出错、读的途中目录换了版本(冻结、不可读、对账、重建)都算没读全。
+    func locallyScannedSongs(settle: Duration = .seconds(30)) async -> [Song]? {
         guard !locallyScannedSourceIDs.isEmpty else { return [] }
+        let deadline = ContinuousClock.now.advanced(by: settle)
+        var token = await library.settledServerSyncRead()
+        while token == nil, ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(200))
+            token = await library.settledServerSyncRead()
+        }
+        guard let token, let catalog = library.catalogHost?.mirror.caughtUpCatalog, !catalog.isFrozenView else {
+            plog("⚠️ TVStore: catalog not settled; snapshot install skipped to keep TV-scanned songs")
+            return nil
+        }
         var collected: [Song] = []
-        for sourceID in locallyScannedSourceIDs.sorted() {
-            forEachStoredSongInSource(sourceID) { song in
-                collected.append(song)
-                return true
+        do {
+            for sourceID in locallyScannedSourceIDs.sorted() {
+                try catalog.forEachSong(.source(sourceID)) { _, song in
+                    collected.append(song)
+                    return true
+                }
             }
+        } catch {
+            plog("⚠️ TVStore: TV-scanned songs unreadable (\(error.localizedDescription)); snapshot install skipped")
+            return nil
+        }
+        guard library.serverSyncReadToken() == token else {
+            plog("⚠️ TVStore: catalog changed while reading TV-scanned songs; snapshot install skipped")
+            return nil
         }
         return collected
     }

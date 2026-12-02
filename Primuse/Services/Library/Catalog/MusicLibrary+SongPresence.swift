@@ -56,7 +56,7 @@ extension MusicLibrary {
 
 extension MusicLibrary {
     /// 这些 id 里已经不在曲库里的(与逐首 `storedSong(id:) == nil` 同一口径):没有本机移除的歌时按批问
-    /// (`presentSongIDsOutsideTheModel`,一句几百个 id,走按 id 读专用的连接),有时逐首按存着的那一行判。
+    /// (`presentSongIDsOutsideTheModel`,一句几百个 id,走按 id 读专用的连接),有时按批读出存着的行、按身份筛。
     /// 播放会话记忆在扫描剪枝之后核对整条队列与续接名单,原来逐首在主线程上查,几千首就卡十几秒(真机 d10 量到 14 s)。
     ///
     /// nil:目录此刻答不了(写还没确认、读失败):调用方不能当「都不在了」。
@@ -70,7 +70,9 @@ extension MusicLibrary {
             guard let present = presentSongIDsOutsideTheModel(ids) else { return nil }
             return Set(ids.filter { !present.contains($0) })
         }
-        return Set(ids.filter { storedSong(id: $0) == nil })
+        // 读失败要答「答不了」:逐首 `storedSong(id:)` 分不出读失败与不在,扫描收尾读错一次就把整条队列与续接名单当成已删。
+        guard let lookup = lookupOutsideTheModel, let rows = rowsForWritingWithoutTheModel(ids, lookup: lookup) else { return nil }
+        return Set(ids.filter { rows[$0] == nil })
     }
 
     /// 同上,`ids` 可以很长(续接名单可以是整个曲库,在映射文件里):按 `batchSize` 一批问,批与批之间让出主线程,
