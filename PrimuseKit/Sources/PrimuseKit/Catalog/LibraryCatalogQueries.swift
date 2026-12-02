@@ -468,7 +468,9 @@ extension LibraryCatalog {
         var lastRowid: Int64 = 0
         while true {
             var batch: [(Int32, Song)] = []
-            try reader.read { db in
+            // 每一批读与回调各放掉一次自动释放对象:整库遍历在后台任务里一走就是几十万首,任务结束前不放就一直攒着
+            // (启动时几个这样的遍历同时跑,真机 d12 的内存高峰就在那一段)。
+            try autoreleasepool { try reader.read { db in
                 let (sql, arguments) = try scope.whereClause(in: db)
                 var batchArguments = arguments
                 batchArguments += [lastRowid, LibraryScale.importBatchSize]
@@ -485,11 +487,15 @@ extension LibraryCatalog {
                     let rowid: Int64 = row[LibraryCatalogSongCodec.Column.rowid]
                     batch.append((try Self.rowid32(rowid), try LibraryCatalogSongCodec.decode(row)))
                 }
-            }
+            } }
             guard let last = batch.last else { return }
-            for (rowid, song) in batch {
-                guard try body(rowid, song) else { return }
+            let keepGoing = try autoreleasepool { () throws -> Bool in
+                for (rowid, song) in batch {
+                    guard try body(rowid, song) else { return false }
+                }
+                return true
             }
+            guard keepGoing else { return }
             lastRowid = Int64(last.0)
             if batch.count < LibraryScale.importBatchSize { return }
         }
@@ -587,9 +593,17 @@ public struct LibraryCatalogVersionRead {
                 """,
             arguments: arguments
         )
-        while let row = try rows.next() {
-            let rowid: Int64 = row[LibraryCatalogSongCodec.Column.rowid]
-            guard try body(try LibraryCatalog.rowid32(rowid), try LibraryCatalogSongCodec.decode(row)) else { return }
+        // 每千首放掉一次自动释放对象(同上面按批读的那一版):一条语句流式读完整个范围,中途不放就攒到这一遍结束。
+        var more = true
+        while more {
+            more = try autoreleasepool { () throws -> Bool in
+                for _ in 0..<1_000 {
+                    guard let row = try rows.next() else { return false }
+                    let rowid: Int64 = row[LibraryCatalogSongCodec.Column.rowid]
+                    guard try body(try LibraryCatalog.rowid32(rowid), try LibraryCatalogSongCodec.decode(row)) else { return false }
+                }
+                return true
+            }
         }
     }
 

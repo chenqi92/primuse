@@ -50,7 +50,21 @@ public final class PagedSongCatalogFieldDifferences: @unchecked Sendable {
             // 算「有变化」却没有一个落盘字段不同:差在不落盘的东西上,单独记一栏。
             if names.isEmpty { fieldCounts["(nothing persisted)", default: 0] += 1 }
             for name in names { fieldCounts[name, default: 0] += 1 }
+            // 标题不同的再分一下类(只计数,不记内容):真机上每轮都有同样几百首「标题不同」,写入时却判成没变。
+            if names.contains("title") {
+                fieldCounts["title~" + Self.titleDifferenceKind(existing.title, afterEnrichment.title), default: 0] += 1
+            }
+            if existing.userMetadataEditedAt != nil { fieldCounts["(user edited)", default: 0] += 1 }
         }
+    }
+
+    /// 两个标题差在哪:规范等价(Swift 判等,字节不同)、只差大小写、只差首尾空白、别的。
+    static func titleDifferenceKind(_ left: String, _ right: String) -> String {
+        if left == right { return "canonical" }
+        if left.lowercased() == right.lowercased() { return "case" }
+        let trimmed = { (text: String) in text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if trimmed(left) == trimmed(right) { return "space" }
+        return "other"
     }
 
     /// 两首歌按落盘的字段(`Codable` 的键)逐个比,返回不同的字段名。歌的存储是打包过的(公共字段、少见字段各一个盒子),

@@ -319,4 +319,11 @@ extension MusicLibrary {
         await waitForCatalogMirror()
         await waitForPendingIndex()
     }
+
+    /// 加歌并等它们都写进目录:后台按目录遍历的流程(补标签、封面队列)要看得见全部的行。只调 `addSongs` 就去遍历,
+    /// 目录的写入还在路上时只看得到已经落地的那几批,机器一忙结果就不定(整包测试里见过 501 行只看到 76 行)。
+    func addSongsAndWaitForCatalog(_ songs: [Song]) async {
+        addSongs(songs)
+        await waitForCatalogMirror()
+    }
 }
