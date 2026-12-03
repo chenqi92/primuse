@@ -109,9 +109,11 @@ final class PodcastNavigationModel {
     var showsSettings = false
     var showsSectionEditor = false
     var showsOPMLImporter = false
+    var showsNewSmartPlaylist = false
     var importMessage: String?
     var pushedShowID: String?
     var pushedEpisodeID: String?
+    var pushedSmartPlaylistID: String?
     var pushedAllEpisodes = false
     var pushedLikedEpisodes = false
     /// 本机下载的播客文件按节目分组后的那一档(`SpokenWordBook.id`)。
@@ -178,6 +180,7 @@ private struct PodcastNavigationDestinations: ViewModifier {
             .sheet(isPresented: $navigation.showsSectionEditor) {
                 PodcastSectionsEditor()
             }
+            .podcastSmartPlaylistNavigation(navigation)
             .podcastShowOrganizerAlerts(navigation.organizer)
             .fileImporter(
                 isPresented: $navigation.showsOPMLImporter,
@@ -243,36 +246,6 @@ struct PodcastLibraryToolbar: ToolbarContent {
     }
 }
 #endif
-
-/// 「+」:发现、按地址添加、导入 OPML。工具栏与极简页头共用。
-struct PodcastAddMenu: View {
-    let navigation: PodcastNavigationModel
-
-    private var availability: PodcastAvailabilityService { PodcastAvailabilityService.shared }
-
-    var body: some View {
-        Menu {
-            Button { navigation.showsDiscover = true } label: {
-                Label("podcast_discover", systemImage: "magnifyingglass")
-            }
-            if availability.allowsCustomFeeds {
-                Button {
-                    navigation.showsAddFeed = true
-                } label: {
-                    Label("podcast_add_by_url", systemImage: "link")
-                }
-                Button {
-                    navigation.showsOPMLImporter = true
-                } label: {
-                    Label("podcast_import_opml", systemImage: "square.and.arrow.down")
-                }
-            }
-        } label: {
-            Label("podcast_add", systemImage: "plus")
-        }
-        .accessibilityIdentifier("podcast.add")
-    }
-}
 
 struct PodcastShareMenu: View {
     let navigation: PodcastNavigationModel
@@ -419,6 +392,7 @@ struct PodcastLibraryContent: View {
                 PodcastShowsGrid(navigation: navigation, onManage: onManageShows, organizes: onManageShows == nil)
             }
         case .continueListening: PodcastContinueListeningRow(navigation: navigation)
+        case .smartPlaylists: PodcastSmartPlaylistsSection(navigation: navigation)
         case .latestEpisodes: PodcastLatestEpisodesSection(navigation: navigation)
         case .likedEpisodes: PodcastLikedEpisodesSection(navigation: navigation)
         case .localShows: PodcastLocalShowsSection(navigation: navigation)
@@ -433,6 +407,7 @@ extension PodcastLibrarySection {
         switch self {
         case .myShows: "podcast_my_shows"
         case .continueListening: "podcast_continue_listening"
+        case .smartPlaylists: "podcast_smart_playlists_title"
         case .latestEpisodes: "podcast_latest_episodes"
         case .likedEpisodes: "podcast_liked_episodes"
         case .localShows: "podcast_local_shows"
@@ -443,6 +418,7 @@ extension PodcastLibrarySection {
         switch self {
         case .myShows: "square.grid.2x2"
         case .continueListening: "play.circle"
+        case .smartPlaylists: "sparkles.rectangle.stack"
         case .latestEpisodes: "clock"
         case .likedEpisodes: "heart"
         case .localShows: "internaldrive"

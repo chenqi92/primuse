@@ -155,7 +155,7 @@ public struct PodcastEpisodeState: Sendable, Hashable {
     public static let untouched = PodcastEpisodeState()
 }
 
-public enum PodcastEpisodeFilter: String, CaseIterable, Sendable {
+public enum PodcastEpisodeFilter: String, Codable, CaseIterable, Sendable {
     case all
     case unplayed
     case inProgress
@@ -322,6 +322,7 @@ public enum PodcastRefreshSchedule {
 public enum PodcastLibrarySection: String, CaseIterable, Sendable {
     case myShows
     case continueListening
+    case smartPlaylists
     case latestEpisodes
     case likedEpisodes
     case localShows
