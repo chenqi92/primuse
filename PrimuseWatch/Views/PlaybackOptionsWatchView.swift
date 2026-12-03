@@ -21,6 +21,11 @@ struct WatchPlaybackOptionsView: View {
                 if store.offersPlaybackModes {
                     playbackModeRow
                 }
+                if !store.isOfflinePlayback, store.canToggleRadioVoiceEnhance {
+                    Section {
+                        radioVoiceEnhanceRow
+                    }
+                }
                 if !store.isLiveStream, store.duration > 0 {
                     Button(action: onShowSeek) {
                         Label(WatchString("ext.watch.seek.title"), systemImage: "timeline.selection")
@@ -69,6 +74,25 @@ struct WatchPlaybackOptionsView: View {
             }
         }
         .accessibilityValue(WatchString(store.playbackMode.titleKey))
+    }
+
+    private var radioVoiceEnhanceRow: some View {
+        Button {
+            store.toggleRadioVoiceEnhance()
+        } label: {
+            Label {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(WatchString("ext.watch.voiceEnhance"))
+                    Text(WatchString(store.radioVoiceEnhanceEnabled ? "ext.watch.on" : "ext.watch.off"))
+                        .font(.footnote)
+                        .foregroundStyle(store.radioVoiceEnhanceEnabled ? store.accent : Color.secondary)
+                }
+            } icon: {
+                Image(systemName: store.radioVoiceEnhanceEnabled ? "waveform.circle.fill" : "waveform")
+                    .foregroundStyle(store.radioVoiceEnhanceEnabled ? store.accent : Color.secondary)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+        }
     }
 
     private var outputRow: some View {

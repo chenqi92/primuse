@@ -670,7 +670,8 @@ struct MacNowPlayingView: View {
                 RadioStationArtworkView(
                     station: station,
                     size: size,
-                    cornerRadius: isWindowFullScreen ? 24 : 18
+                    cornerRadius: isWindowFullScreen ? 24 : 18,
+                    liveArtworkURLString: player.radioNowPlayingArtworkURL
                 )
                 .shadow(color: .black.opacity(0.30), radius: 28, y: 14)
             }
@@ -787,6 +788,7 @@ struct MacNowPlayingView: View {
                         .frame(minWidth: 420, minHeight: 540)
                 }
             }
+            RadioVoiceEnhanceToggleButton(style: .circle(primary: playerPrimaryColor, onAccent: theme.onAccent, accent: theme.accentColor))
             // 电台没有「更多」菜单, 睡眠定时直接放在这排。
             Button { showsRadioSleepTimer.toggle() } label: {
                 circleIcon(player.isSleepTimerActive ? "moon.zzz.fill" : "moon.zzz",

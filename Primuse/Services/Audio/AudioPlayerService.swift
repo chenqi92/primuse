@@ -3648,11 +3648,11 @@ extension AudioPlayerService {
             guard !self.isAppleMusicMode,
                   self.activeAppleMusicRequestID == nil,
                   appleMusic.activePlaybackRequestID == nil,
-                  !self.isLiveRadio,
                   !self.isCastingMode,
                   (self.pendingMusicVideoPlayID == nil
                     || self.pendingMusicVideoPlayID != self.playID),
                   !self.isSystemMediaPlaybackActive else { return }
+            if self.isLiveRadio { self.recoverDecodedRadioTransportIfNeeded(); return }
             if self.localRouteFocusRecoveryOwnerPlayID == self.playID {
                 if AudioSessionManager.shared.outputRouteIsBuiltIn {
                     plog("🔧 Audio engine configuration change absorbed by local route focus recovery")

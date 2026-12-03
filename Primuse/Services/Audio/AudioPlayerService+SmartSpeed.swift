@@ -228,26 +228,29 @@ extension AudioPlayerService {
 
     // MARK: - Voice boost
 
-    /// 有声内容在放、语音增强打开时,均衡和压缩器换成说话用的设定;其余时候照用户自己的设置。
+    /// 有声内容或支持人声增强的电台在放且开关打开时,均衡和压缩器换成说话用的设定;其余时候照用户自己的设置。
     func applySpokenWordVoiceBoost() {
-        let active = currentItemIsSpokenWord && playbackSettings.spokenWordVoiceBoostEnabled
+        let active = (currentItemIsSpokenWord && playbackSettings.spokenWordVoiceBoostEnabled)
+            || currentRadioVoiceEnhancementActive
         audioEffectsService.voiceBoostActive = active
         equalizerService.voiceBoostActive = active
     }
 
     // MARK: - Settings
 
-    /// 两个开关改了马上生效:语音增强直接切;智能速度要换一条解码流,有声内容正在本机放时
+    /// 两个开关及电台按台人声增强改了马上生效:语音增强直接切;智能速度要换一条解码流,有声内容正在本机放时
     /// 在原位重建一次(和换输出模式一样)。
     func observeSpokenWordListeningAids() {
         let smartSpeedEnabled = playbackSettings.spokenWordSmartSpeedEnabled
         withObservationTracking {
             _ = playbackSettings.spokenWordSmartSpeedEnabled
             _ = playbackSettings.spokenWordVoiceBoostEnabled
+            _ = playbackSettings.outputMode
+            _ = RadioVoiceEnhancementPreferences.shared.revision
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.applySpokenWordVoiceBoost()
+                self.reconcileRadioTransportForAudioEffects()
                 if self.playbackSettings.spokenWordSmartSpeedEnabled != smartSpeedEnabled,
                    self.currentItemIsSpokenWord,
                    !self.isCastingMode,

@@ -778,9 +778,9 @@ extension TVAudioEngine {
             isSourceBacked: isSourceBacked
         )
         let urlKey = url.absoluteString
-        let knownDecoded = streamFormat == .flac
-            || RadioStreamFormat.inferred(from: url) == .flac
-            || decodedRadioURLs.contains(urlKey)
+        let knownDecoded = RadioTransportRoutingPolicy.prefersDecodedTransport(
+            stationFormat: streamFormat, resolvedURL: url, voiceEnhancementActive: false, outputAllowsEffects: false
+        ) || decodedRadioURLs.contains(urlKey)
         liveDidAttemptDecodedFallback = knownDecoded || rejectedDecodedRadioURLs.contains(urlKey)
         liveDecodedFallbackNeedsValidation = false
         liveRequest = request
@@ -831,9 +831,9 @@ extension TVAudioEngine {
         )
         segmentEndHandled = false
 
-        if request.streamFormat == .flac
-            || RadioStreamFormat.inferred(from: request.url) == .flac
-            || decodedRadioURLs.contains(request.url.absoluteString) {
+        if RadioTransportRoutingPolicy.prefersDecodedTransport(
+            stationFormat: request.streamFormat, resolvedURL: request.url, voiceEnhancementActive: false, outputAllowsEffects: false
+        ) || decodedRadioURLs.contains(request.url.absoluteString) {
             startDecodedLiveRadio(request)
             return
         }
@@ -891,8 +891,7 @@ extension TVAudioEngine {
     private func startDecodedLiveRadio(_ request: LiveRequest) {
         activateAudioSession()
         let source = RadioLiveStreamSource(
-            url: request.url,
-            headers: request.headers
+            url: request.url, headers: request.headers, allowsAnyFormat: true
         ) { [weak self] metadata in
             Task { @MainActor [weak self] in
                 guard let self,

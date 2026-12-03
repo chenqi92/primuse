@@ -6055,7 +6055,7 @@ struct NowPlayingView: View {
                 // 内屏分屏半幅这类宽而矮的窗口会把底部控件顶出屏幕。
                 NowPlayingRadioArtworkCard(maximumSide: artworkSize, scale: scale) { side in
                     if let station = player.currentRadioStation {
-                        RadioStationArtworkView(station: station, size: side, cornerRadius: max(18, side * 0.06))
+                        RadioStationArtworkView(station: station, size: side, cornerRadius: max(18, side * 0.06), liveArtworkURLString: player.radioNowPlayingArtworkURL)
                     }
                 }
                 .layoutPriority(1)
@@ -6075,19 +6075,19 @@ struct NowPlayingView: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
 
-                HStack(spacing: 7) {
-                    Circle()
-                        .fill(.red)
-                        .frame(width: 8, height: 8)
-                    Text("live_badge")
-                        .font(.caption.weight(.bold))
-                    LiveRadioElapsedTime()
+                HStack(spacing: 8) {
+                    HStack(spacing: 7) {
+                        Circle().fill(.red).frame(width: 8, height: 8)
+                        Text("live_badge").font(.caption.weight(.bold))
+                        LiveRadioElapsedTime()
+                    }
+                    .foregroundStyle(appearance.primary)
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .accessibilityLabel(Text("radio_live"))
+                    RadioVoiceEnhanceToggleButton(style: .capsule(primary: appearance.primary, accent: themedControlAccent))
                 }
-                .foregroundStyle(appearance.primary)
-                .padding(.horizontal, 12)
-                .frame(height: 30)
-                .background(.ultraThinMaterial, in: Capsule())
-                .accessibilityLabel(Text("radio_live"))
             }
             .padding(.horizontal, 32)
             // 台标先分高度，文字按自己的完整高度留位，不被挤成一行。
@@ -6291,7 +6291,7 @@ struct NowPlayingView: View {
     private func liveRadioLandscapeLogoCard(size: CGFloat) -> some View {
         ZStack {
             if let station = player.currentRadioStation, size >= 48 {
-                RadioStationArtworkView(station: station, size: size, cornerRadius: 18)
+                RadioStationArtworkView(station: station, size: size, cornerRadius: 18, liveArtworkURLString: player.radioNowPlayingArtworkURL)
                     .shadow(color: .black.opacity(0.28), radius: 20, y: 10)
             }
         }
@@ -6357,14 +6357,11 @@ struct NowPlayingView: View {
                     .padding(.top, CGFloat(NowPlayingCompactLandscapeLayoutPolicy.titleBottomSpacing))
             }
 
-            // 进度条的位置：直播没有进度，换成直播标签和码率。
+            // 进度条的位置：直播没有进度，换成直播标签、人声增强和码率。
             HStack(spacing: 10) {
                 HStack(spacing: 7) {
-                    Circle()
-                        .fill(.red)
-                        .frame(width: 8, height: 8)
-                    Text("live_badge")
-                        .font(.caption.weight(.bold))
+                    Circle().fill(.red).frame(width: 8, height: 8)
+                    Text("live_badge").font(.caption.weight(.bold))
                     LiveRadioElapsedTime()
                 }
                 .foregroundStyle(appearance.primary)
@@ -6373,6 +6370,8 @@ struct NowPlayingView: View {
                 .background(.ultraThinMaterial, in: Capsule())
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(Text("radio_live"))
+
+                RadioVoiceEnhanceToggleButton(style: .capsule(primary: appearance.primary, accent: themedControlAccent))
 
                 if radioBottomRowItems.contains(.info) {
                     Text(radioTechnicalSummary)

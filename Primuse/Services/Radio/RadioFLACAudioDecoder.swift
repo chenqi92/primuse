@@ -38,21 +38,38 @@ final class RadioFLACAudioDecoder: Sendable {
         RadioFLACBufferStream(capacity: Self.bufferingLimit) { continuation in
             let task = Task.detached(priority: .userInitiated) {
                 do {
-                    let bridge = try RadioFLACDecoderBridge(
-                        oggContainer: prepared.container == .oggFLAC
-                    ) { maximumLength, atEOF, errorOut in
-                        source.read(
-                            maximumLength: maximumLength,
-                            atEOF: atEOF,
-                            errorOut: errorOut
+                    let readNext: () throws -> AVAudioPCMBuffer?
+                    switch prepared.container {
+                    case .flac, .oggFLAC:
+                        let bridge = try RadioFLACDecoderBridge(
+                            oggContainer: prepared.container == .oggFLAC
+                        ) { maximumLength, atEOF, errorOut in
+                            source.read(
+                                maximumLength: maximumLength,
+                                atEOF: atEOF,
+                                errorOut: errorOut
+                            )
+                        }
+                        readNext = { try bridge.readNextBuffer().buffer }
+                    case .mp3, .aac, .oggAudio, .genericFFmpeg:
+                        let bridge = try FFmpegDecoderBridge(
+                            streamRead: { maximumLength, atEOF, errorOut in
+                                source.read(
+                                    maximumLength: maximumLength,
+                                    atEOF: atEOF,
+                                    errorOut: errorOut
+                                )
+                            },
+                            formatHint: prepared.container.ffmpegFormatHint,
+                            ioTimeout: 15
                         )
+                        readNext = { try bridge.readNextBuffer().buffer }
                     }
 
                     var converter: AVAudioConverter?
                     var converterSourceFormat: AVAudioFormat?
                     while !Task.isCancelled {
-                        let result = try bridge.readNextBuffer()
-                        guard let sourceBuffer = result.buffer else { break }
+                        guard let sourceBuffer = try readNext() else { break }
                         guard sourceBuffer.frameLength > 0 else { continue }
 
                         let outputBuffer: AVAudioPCMBuffer

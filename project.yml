@@ -414,6 +414,7 @@ targets:
       - path: PrimuseTests/PodcastRequestQuotaTests.swift
       - path: PrimuseTests/CrossFeatureQuotaTests.swift
       - path: PrimuseTests/RadioDirectoryQuotaTests.swift
+      - path: PrimuseTests/LiveRadioReliabilityTests.swift
       - path: PrimuseTests/ExternalPlaylistQuotaTests.swift
       - path: PrimuseTests/AppleMusicPlaylistPaginationTests.swift
       - path: PrimuseTests/PlaylistPartialImportNoticeTests.swift

@@ -2157,6 +2157,8 @@ extension CarPlaySceneDelegate {
         let repeatMode: RepeatMode
         let liked: Bool
         let rate: Float
+        let radioVoiceEnhancementActive: Bool
+        let canToggleRadioVoiceEnhancement: Bool
         let skipBackward: Int
         let skipForward: Int
         let qualityDetails: String?
@@ -2195,6 +2197,8 @@ extension CarPlaySceneDelegate {
             repeatMode: player.repeatMode,
             liked: isCurrentSongLiked(song),
             rate: player.currentSpokenWordRate,
+            radioVoiceEnhancementActive: player.currentRadioVoiceEnhancementActive,
+            canToggleRadioVoiceEnhancement: player.canToggleCurrentRadioVoiceEnhancement,
             skipBackward: player.spokenWordSkipBackwardSeconds,
             skipForward: player.spokenWordSkipForwardSeconds,
             qualityDetails: song.map { CarPlayAudioQualityText(song: $0, transcodePlan: player.activeTranscodePlan).details },
@@ -2228,7 +2232,10 @@ extension CarPlaySceneDelegate {
             && (topAction != .album || signature.hasAlbum)
         template.isAlbumArtistButtonEnabled = !player.isLiveRadio && !signature.minimal
             && (signature.hasAlbum || signature.hasArtist)
-        template.updateNowPlayingButtons(signature.actions.map { makeNowPlayingButton($0) })
+        let nowPlayingButtons = player.isLiveRadio
+            ? liveRadioNowPlayingButtons(minimal: signature.minimal)
+            : signature.actions.map { makeNowPlayingButton($0) }
+        template.updateNowPlayingButtons(nowPlayingButtons)
         if let controller = interfaceController, let sheet = controller.presentedTemplate as? CPActionSheetTemplate,
            let songID = sheet.userInfo as? String,
            songID != player.currentSong?.id || player.isLiveRadio || player.currentItemIsSpokenWord {
@@ -2921,6 +2928,9 @@ extension CarPlaySceneDelegate {
             _ = player.isLiveRadio
             _ = player.currentRadioStation?.id
             _ = player.radioMetadataTitle
+            _ = player.radioStreamFormat
+            _ = player.radioResolvedStreamURL
+            _ = RadioVoiceEnhancementPreferences.shared.revision
             _ = player.isPlaying
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in

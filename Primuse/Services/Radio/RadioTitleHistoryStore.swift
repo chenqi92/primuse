@@ -13,8 +13,6 @@ import PrimuseKit
 @MainActor
 @Observable
 final class RadioTitleHistoryStore {
-    static let shared = RadioTitleHistoryStore()
-
     private(set) var log: [String: RadioStationHeardTitles] = [:]
 
     @ObservationIgnored private let storeURL: URL
@@ -32,6 +30,10 @@ final class RadioTitleHistoryStore {
         }
         load()
     }
+}
+
+extension RadioTitleHistoryStore {
+    static let shared = RadioTitleHistoryStore()
 
     /// 这个台听到过的标题，最新的在最前。
     func entries(forStationID stationID: String) -> [RadioHeardTitle] {
@@ -57,7 +59,15 @@ final class RadioTitleHistoryStore {
 
     /// 清掉一个台的记录（详情页「清除」、电台被删除时）。
     func clear(stationID: String) {
-        guard log.removeValue(forKey: stationID) != nil else { return }
+        clear(stationIDs: [stationID])
+    }
+
+    func clear(stationIDs: [String]) {
+        var removedAny = false
+        for stationID in stationIDs where log.removeValue(forKey: stationID) != nil {
+            removedAny = true
+        }
+        guard removedAny else { return }
         scheduleSave()
     }
 
