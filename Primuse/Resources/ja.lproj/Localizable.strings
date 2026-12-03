@@ -1895,6 +1895,13 @@
 "source_diag_advice_invalid_response" = "ソースから解析できない応答が返されました。";
 "settings_menu_item" = "設定…";
 "playback_menu" = "再生";
+"ios_keyboard_navigation_menu" = "ナビゲーション";
+"ios_keyboard_seek_forward" = "10秒早送り";
+"ios_keyboard_seek_backward" = "10秒巻き戻し";
+"ios_keyboard_toggle_like" = "再生中の曲をいいね / 解除";
+"ios_keyboard_toggle_now_playing" = "再生中画面を表示 / 非表示";
+"ios_keyboard_toggle_queue" = "キューを表示 / 非表示";
+"ios_keyboard_navigate_back" = "戻る";
 "play_pause" = "再生/一時停止";
 "next_song" = "次へ";
 "previous_song" = "前へ";

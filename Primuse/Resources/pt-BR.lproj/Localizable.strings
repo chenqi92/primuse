@@ -2704,6 +2704,13 @@
 "playback_history_note" = "Conta reproduções cujo progresso de reprodução atingiu %1$d segundos, a partir dos últimos registros retidos %2$d.";
 "playback_info" = "Reprodução";
 "playback_menu" = "Reprodução";
+"ios_keyboard_navigation_menu" = "Navegação";
+"ios_keyboard_seek_forward" = "Avançar 10 s";
+"ios_keyboard_seek_backward" = "Voltar 10 s";
+"ios_keyboard_toggle_like" = "Curtir / descurtir música atual";
+"ios_keyboard_toggle_now_playing" = "Mostrar / ocultar Tocando agora";
+"ios_keyboard_toggle_queue" = "Mostrar / ocultar fila";
+"ios_keyboard_navigate_back" = "Voltar";
 "playback_rate" = "Velocidade de reprodução";
 "playback_rate_desc" = "0,5×–2,0×. O tom é preservado – útil para podcasts ou para ouvir com atenção.";
 "playback_rate_normal" = "Normal";

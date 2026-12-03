@@ -2681,6 +2681,9 @@ struct PrimuseApp: App {
             }
         }
         #if os(iOS)
+        .commands {
+            IOSKeyboardCommands()
+        }
         .onChange(of: scenePhase, initial: true) { _, phase in
             guard phase == .active else { return }
             Task { @MainActor in

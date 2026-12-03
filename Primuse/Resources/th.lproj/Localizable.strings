@@ -2704,6 +2704,13 @@
 "playback_history_note" = "นับการเล่นที่มีความคืบหน้าในการเล่นถึง %1$d วินาที จากบันทึกที่เก็บไว้ล่าสุด %2$d";
 "playback_info" = "การเล่น";
 "playback_menu" = "การเล่น";
+"ios_keyboard_navigation_menu" = "การนำทาง";
+"ios_keyboard_seek_forward" = "กรอไปข้างหน้า 10 วินาที";
+"ios_keyboard_seek_backward" = "กรอย้อนกลับ 10 วินาที";
+"ios_keyboard_toggle_like" = "ถูกใจ / เลิกถูกใจเพลงปัจจุบัน";
+"ios_keyboard_toggle_now_playing" = "แสดง / ซ่อนหน้ากำลังเล่น";
+"ios_keyboard_toggle_queue" = "แสดง / ซ่อนคิวเล่น";
+"ios_keyboard_navigate_back" = "ย้อนกลับ";
 "playback_rate" = "ความเร็วในการเล่น";
 "playback_rate_desc" = "0.5×–2.0× ระดับเสียงจะยังคงอยู่ — มีประโยชน์สำหรับพ็อดคาสท์หรือการฟังอย่างระมัดระวัง";
 "playback_rate_normal" = "ปกติ";

@@ -3903,6 +3903,13 @@
 "Fruit fly hearing circuit in the Neural Resonance effect" = "Слуховий ланцюг мушки для ефекту «Нейронний резонанс»";
 "lyrics_translation_overall_footer" = "Показувати перекладений текст під кожним рядком за допомогою системного або інтелектуального перекладу.";
 "playback_menu" = "Відтворення";
+"ios_keyboard_navigation_menu" = "Навігація";
+"ios_keyboard_seek_forward" = "Перемотати вперед на 10 с";
+"ios_keyboard_seek_backward" = "Перемотати назад на 10 с";
+"ios_keyboard_toggle_like" = "Вподобати / прибрати поточний трек";
+"ios_keyboard_toggle_now_playing" = "Показати / приховати «Зараз грає»";
+"ios_keyboard_toggle_queue" = "Показати / приховати чергу";
+"ios_keyboard_navigate_back" = "Назад";
 "Last 30 Days" = "Останні 30 днів";
 "songs_export_failed" = "Помилка експорту";
 "Copied" = "Скопійовано";
