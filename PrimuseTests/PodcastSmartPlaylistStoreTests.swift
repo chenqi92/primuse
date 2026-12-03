@@ -22,29 +22,63 @@ final class PodcastSmartPlaylistStoreTests: XCTestCase {
         return defaults
     }
 
+    private func makeShow(id: String, title: String, artworkURL: URL? = nil, playedThrough: Date? = nil) -> PodcastShow {
+        PodcastShow(
+            id: id,
+            feedURL: URL(string: "https://example.com/\(id).xml")!,
+            title: title,
+            artworkURL: artworkURL,
+            subscribedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            playedThrough: playedThrough
+        )
+    }
+
+    private func makeEpisode(
+        id: String,
+        showID: String,
+        publishedAt: Date,
+        duration: TimeInterval = 1800
+    ) -> PodcastEpisode {
+        PodcastEpisode(
+            id: id,
+            showID: showID,
+            guid: id,
+            title: id,
+            publishedAt: publishedAt,
+            duration: duration,
+            enclosureURL: URL(string: "https://example.com/\(id).mp3")!,
+            firstSeenAt: publishedAt
+        )
+    }
+
     func testStartsEmptyWithoutWritingToDefaults() throws {
         let defaults = try makeDefaults()
-        let store = PodcastSmartPlaylistStore(defaults: defaults, syncsWithCloud: false)
+        let store = PodcastSmartPlaylistStore(defaults: defaults, syncsWithCloud: false, observesLiveStores: false)
         XCTAssertTrue(store.playlists.isEmpty)
         XCTAssertNil(defaults.string(forKey: PodcastSmartPlaylistStore.localStorageKey))
         XCTAssertNil(defaults.string(forKey: CloudKVSKey.podcastSmartPlaylists))
     }
 
-    func testPersistsUpdatesReordersAndDeletesWithoutResurrection() throws {
+    func testPersistsUpdatesAndDeletesWithCompactTombstoneWithoutResurrection() throws {
         let defaults = try makeDefaults()
-        let store = PodcastSmartPlaylistStore(defaults: defaults, syncsWithCloud: false)
         let t1 = Date(timeIntervalSince1970: 1_700_000_000)
-        let t2 = Date(timeIntervalSince1970: 1_700_000_200)
-        let t3 = Date(timeIntervalSince1970: 1_700_000_400)
+        let t2 = Date(timeIntervalSince1970: 1_700_000_400)
+        let store = PodcastSmartPlaylistStore(
+            defaults: defaults,
+            syncsWithCloud: false,
+            observesLiveStores: false,
+            clock: { t2 }
+        )
 
         store.save(PodcastSmartPlaylist(id: "blank", name: "   "), now: t1)
         XCTAssertTrue(store.playlists.isEmpty)
 
         let commute = PodcastSmartPlaylist(
             id: "pl-commute",
-            name: "  Commute  ",
+            name: "  Commute Secret Name  ",
             symbol: "car",
-            priorityShowIDs: ["show-news"],
+            selectedShowIDs: ["secret-selected-show"],
+            priorityShowIDs: ["secret-priority-show"],
             filter: .unplayed,
             sort: .shortestFirst,
             maxDurationMinutes: 30
@@ -59,29 +93,101 @@ final class PodcastSmartPlaylistStoreTests: XCTestCase {
         store.save(commute, now: t1)
         store.save(evening, now: t1)
         XCTAssertEqual(store.playlists.map(\.id), ["pl-commute", "pl-evening"])
-        XCTAssertEqual(store.playlist(id: "pl-commute")?.name, "Commute")
+        XCTAssertEqual(store.playlist(id: "pl-commute")?.name, "Commute Secret Name")
 
-        store.move(fromOffsets: IndexSet(integer: 1), toOffset: 0, now: t2)
-        XCTAssertEqual(store.playlists.map(\.id), ["pl-evening", "pl-commute"])
-
-        let reloaded = PodcastSmartPlaylistStore(defaults: defaults, syncsWithCloud: false)
-        XCTAssertEqual(reloaded.playlists.map(\.id), ["pl-evening", "pl-commute"])
+        let reloaded = PodcastSmartPlaylistStore(
+            defaults: defaults,
+            syncsWithCloud: false,
+            observesLiveStores: false,
+            clock: { t2 }
+        )
+        XCTAssertEqual(reloaded.playlists.map(\.id), ["pl-commute", "pl-evening"])
         XCTAssertEqual(reloaded.playlist(id: "pl-commute")?.maxDurationMinutes, 30)
 
-        store.delete(id: "pl-commute", now: t3)
+        store.delete(id: "pl-commute", now: t2)
         XCTAssertEqual(store.playlists.map(\.id), ["pl-evening"])
 
+        let storedRaw = try XCTUnwrap(defaults.string(forKey: CloudKVSKey.podcastSmartPlaylists))
+        XCTAssertFalse(storedRaw.contains("Commute Secret Name"))
+        XCTAssertFalse(storedRaw.contains("secret-selected-show"))
+        XCTAssertFalse(storedRaw.contains("secret-priority-show"))
+        XCTAssertTrue(storedRaw.contains("\"tombstones\":{\"pl-commute\":"))
+
         let remoteDoc = PodcastSmartPlaylistDocument(items: [
-            PodcastSmartPlaylist(id: "pl-commute", name: "Commute Old", updatedAt: t1, isDeleted: false),
-            PodcastSmartPlaylist(id: "pl-deep", name: "Deep Dives", updatedAt: t3, isDeleted: false),
+            PodcastSmartPlaylist(id: "pl-commute", name: "Commute Old", sortOrderIndex: 0, updatedAt: t1),
+            PodcastSmartPlaylist(id: "pl-deep", name: "Deep Dives", sortOrderIndex: 2, updatedAt: t2),
         ])
         defaults.set(remoteDoc.encoded(), forKey: CloudKVSKey.podcastSmartPlaylists)
-        store.mergeFromCloud()
+        store.mergeFromCloud(now: t2)
         XCTAssertEqual(store.playlists.map(\.id), ["pl-evening", "pl-deep"])
         XCTAssertNil(store.playlist(id: "pl-commute"))
     }
 
-    func testCloudKVSSyncMergesTwoDevicesAndPushesMergedDocumentBack() throws {
+    func testStoreDropsTombstonesOlderThan120Days() throws {
+        let defaults = try makeDefaults()
+        let createdAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let deletedAt = createdAt.addingTimeInterval(60)
+        let after120Days = deletedAt.addingTimeInterval(PodcastSmartPlaylistDocument.tombstoneLifetime + 60)
+
+        let store = PodcastSmartPlaylistStore(
+            defaults: defaults,
+            syncsWithCloud: false,
+            observesLiveStores: false,
+            clock: { deletedAt }
+        )
+        store.save(PodcastSmartPlaylist(id: "pl-old", name: "Old"), now: createdAt)
+        store.delete(id: "pl-old", now: deletedAt)
+        XCTAssertEqual(store.document.tombstones["pl-old"], deletedAt)
+
+        // Reloading more than 120 days later prunes the expired tombstone.
+        let reloadedLater = PodcastSmartPlaylistStore(
+            defaults: defaults,
+            syncsWithCloud: false,
+            observesLiveStores: false,
+            clock: { after120Days }
+        )
+        XCTAssertNil(reloadedLater.document.tombstones["pl-old"])
+    }
+
+    func testPodcastLibrarySectionIncludesSmartPlaylistsAndHidesWhenDisabled() {
+        var layout = PodcastLibrarySectionLayout.decode("")
+        XCTAssertEqual(
+            layout.visibleSections(hasSubscriptions: true, hasLibraryEpisodes: false),
+            [.myShows, .continueListening, .smartPlaylists, .latestEpisodes, .likedEpisodes, .localShows]
+        )
+        XCTAssertFalse(
+            layout.visibleSections(hasSubscriptions: false, hasLibraryEpisodes: true).contains(.smartPlaylists)
+        )
+        layout.setVisible(false, for: .smartPlaylists)
+        XCTAssertFalse(
+            layout.visibleSections(hasSubscriptions: true, hasLibraryEpisodes: false).contains(.smartPlaylists)
+        )
+    }
+
+    func testMonotonicClockStampingOnSaveAndDeleteWhenClockIsBehind() throws {
+        let defaults = try makeDefaults()
+        let tFuture = Date(timeIntervalSince1970: 1_700_005_000)
+        let tBehind = Date(timeIntervalSince1970: 1_700_000_000)
+        let store = PodcastSmartPlaylistStore(
+            defaults: defaults,
+            syncsWithCloud: false,
+            observesLiveStores: false,
+            clock: { tFuture }
+        )
+
+        store.save(PodcastSmartPlaylist(id: "pl-1", name: "Initial"), now: tFuture)
+        let firstStamp = try XCTUnwrap(store.playlist(id: "pl-1")?.updatedAt)
+
+        store.save(PodcastSmartPlaylist(id: "pl-1", name: "Edited With Slow Clock"), now: tBehind)
+        let secondStamp = try XCTUnwrap(store.playlist(id: "pl-1")?.updatedAt)
+        XCTAssertEqual(secondStamp.timeIntervalSince1970, firstStamp.timeIntervalSince1970 + 0.001, accuracy: 1e-6)
+
+        store.delete(id: "pl-1", now: tBehind)
+        let tombstoneStamp = try XCTUnwrap(store.document.tombstones["pl-1"])
+        XCTAssertEqual(tombstoneStamp.timeIntervalSince1970, secondStamp.timeIntervalSince1970 + 0.001, accuracy: 1e-6)
+    }
+
+    func testCloudKVSSyncMergesTwoDevicesAndPushesCompactTombstoneBack() throws {
         let kvs = InMemorySmartPlaylistKVS()
         let defaultsA = try makeDefaults()
         let defaultsB = try makeDefaults()
@@ -91,10 +197,22 @@ final class PodcastSmartPlaylistStoreTests: XCTestCase {
         let t1 = Date(timeIntervalSince1970: 1_700_000_000)
         let t2 = Date(timeIntervalSince1970: 1_700_000_200)
 
-        let storeA = PodcastSmartPlaylistStore(defaults: defaultsA, cloud: cloudA, syncsWithCloud: true)
+        let storeA = PodcastSmartPlaylistStore(
+            defaults: defaultsA,
+            cloud: cloudA,
+            syncsWithCloud: true,
+            observesLiveStores: false,
+            clock: { t2 }
+        )
         storeA.save(PodcastSmartPlaylist(id: "pl-a", name: "Morning", symbol: "sun.max"), now: t1)
 
-        let storeB = PodcastSmartPlaylistStore(defaults: defaultsB, cloud: cloudB, syncsWithCloud: true)
+        let storeB = PodcastSmartPlaylistStore(
+            defaults: defaultsB,
+            cloud: cloudB,
+            syncsWithCloud: true,
+            observesLiveStores: false,
+            clock: { t2 }
+        )
         XCTAssertEqual(storeB.playlists.map(\.id), ["pl-a"])
 
         // Device A deletes pl-a while sync is paused; Device B adds pl-b online.
@@ -107,9 +225,11 @@ final class PodcastSmartPlaylistStoreTests: XCTestCase {
         _ = cloudA.catchUp()
         XCTAssertEqual(storeA.playlists.map(\.id), ["pl-b"])
 
-        let pushed = PodcastSmartPlaylistDocument.decode(kvs.string(forKey: CloudKVSKey.podcastSmartPlaylists))
-        XCTAssertEqual(pushed?.activePlaylists.map(\.id), ["pl-b"])
-        XCTAssertEqual(pushed?.items.first(where: { $0.id == "pl-a" })?.isDeleted, true)
+        let pushedRaw = try XCTUnwrap(kvs.string(forKey: CloudKVSKey.podcastSmartPlaylists))
+        XCTAssertFalse(pushedRaw.contains("Morning"))
+        let pushed = try XCTUnwrap(PodcastSmartPlaylistDocument.decode(pushedRaw))
+        XCTAssertEqual(pushed.activePlaylists.map(\.id), ["pl-b"])
+        XCTAssertEqual(pushed.tombstones["pl-a"], t2)
 
         // Device B catches up and receives Device A's tombstone while keeping pl-b.
         _ = cloudB.catchUp()
@@ -117,22 +237,148 @@ final class PodcastSmartPlaylistStoreTests: XCTestCase {
         XCTAssertNil(storeB.playlist(id: "pl-a"))
     }
 
-    func testSmartPlaylistIntentQueryMatchesAndResolvesSharedStore() async throws {
+    func testCloudBudgetSkipsPushWhenLivePlaylistsExceedBudgetWhileKeepingLocalPersistence() throws {
+        let kvs = InMemorySmartPlaylistKVS()
+        let defaults = try makeDefaults()
+        let cloud = CloudKVSSync(store: kvs, defaults: defaults, observing: nil)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+
+        let store = PodcastSmartPlaylistStore(
+            defaults: defaults,
+            cloud: cloud,
+            syncsWithCloud: true,
+            observesLiveStores: false,
+            cloudByteBudget: 120,
+            clock: { now }
+        )
+        store.save(
+            PodcastSmartPlaylist(
+                id: "pl-large",
+                name: "A Smart Playlist Exceeding Tiny Cloud Budget",
+                selectedShowIDs: ["show-1", "show-2", "show-3"],
+                priorityShowIDs: ["show-1"]
+            ),
+            now: now
+        )
+
+        XCTAssertEqual(store.playlists.map(\.id), ["pl-large"])
+        XCTAssertNotNil(defaults.string(forKey: PodcastSmartPlaylistStore.localStorageKey))
+        XCTAssertNil(kvs.string(forKey: CloudKVSKey.podcastSmartPlaylists))
+    }
+
+    func testPrecomputedSummaryAvoidsRecomputingMembershipOnFifteenSecondPositionTicks() throws {
+        let defaults = try makeDefaults()
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let store = PodcastSmartPlaylistStore(
+            defaults: defaults,
+            syncsWithCloud: false,
+            observesLiveStores: false,
+            clock: { now }
+        )
+
+        store.save(PodcastSmartPlaylist(id: "pl-unplayed", name: "Unplayed", filter: .unplayed), now: now)
+        store.save(PodcastSmartPlaylist(id: "pl-inprogress", name: "In Progress", filter: .inProgress), now: now)
+
+        let artURL = URL(string: "https://example.com/show.jpg")!
+        let show = makeShow(id: "show-1", title: "Daily News", artworkURL: artURL)
+        let ep1 = makeEpisode(id: "ep-1", showID: "show-1", publishedAt: now, duration: 2700) // 45m
+        let ep2 = makeEpisode(id: "ep-2", showID: "show-1", publishedAt: now.addingTimeInterval(60), duration: 1800) // 30m
+        let episodesByShow = ["show-1": [ep2, ep1]]
+
+        // Prime summaries with ep-1 already in progress at 60s (44m + 30m = 74m remaining).
+        store.refreshSummaries(
+            shows: [show],
+            episodesByShow: episodesByShow,
+            finishedIDs: [],
+            positions: ["ep-1": 60],
+            downloadedIDs: [],
+            forceFullRecompute: true
+        )
+        XCTAssertEqual(store.membershipEvaluationCount, 2)
+        XCTAssertEqual(store.summaryPublishCount, 1)
+        XCTAssertEqual(store.summary(for: "pl-unplayed").episodeIDs, ["ep-2", "ep-1"])
+        XCTAssertEqual(store.summary(for: "pl-unplayed").displayedRemainingMinutes, 74)
+        XCTAssertEqual(store.summary(for: "pl-unplayed").previewArtworkURLs, [artURL])
+        XCTAssertEqual(store.summary(for: "pl-inprogress").episodeIDs, ["ep-1"])
+        XCTAssertEqual(store.resolvedEntries(for: "pl-unplayed").first?.show?.title, "Daily News")
+
+        // 15-second autosave tick: remaining goes from 74m 00s -> 73m 45s (still displays 74 min).
+        // Must NOT re-evaluate membership and must NOT publish an @Observable invalidation.
+        store.refreshSummaries(
+            shows: [show],
+            episodesByShow: episodesByShow,
+            finishedIDs: [],
+            positions: ["ep-1": 75],
+            downloadedIDs: [],
+            forceFullRecompute: false
+        )
+        XCTAssertEqual(store.membershipEvaluationCount, 2)
+        XCTAssertEqual(store.summaryPublishCount, 1)
+
+        // Advance across a minute boundary (60s -> 180s, 74m -> 72m):
+        // Still must NOT re-evaluate membership; only lightweight remaining update publishes.
+        store.refreshSummaries(
+            shows: [show],
+            episodesByShow: episodesByShow,
+            finishedIDs: [],
+            positions: ["ep-1": 180],
+            downloadedIDs: [],
+            forceFullRecompute: false
+        )
+        XCTAssertEqual(store.membershipEvaluationCount, 2)
+        XCTAssertEqual(store.summaryPublishCount, 2)
+        XCTAssertEqual(store.summary(for: "pl-unplayed").displayedRemainingMinutes, 72)
+        XCTAssertEqual(store.summary(for: "pl-inprogress").displayedRemainingMinutes, 42)
+
+        // Untouched episode ep-2 starts playing: ONLY .inProgress playlist re-evaluates membership (2 -> 3).
+        store.refreshSummaries(
+            shows: [show],
+            episodesByShow: episodesByShow,
+            finishedIDs: [],
+            positions: ["ep-1": 180, "ep-2": 30],
+            downloadedIDs: [],
+            forceFullRecompute: false
+        )
+        XCTAssertEqual(store.membershipEvaluationCount, 3)
+        XCTAssertEqual(store.summary(for: "pl-inprogress").episodeIDs, ["ep-2", "ep-1"])
+
+        // Marking ep-1 finished updates membership for both playlists.
+        store.refreshSummaries(
+            shows: [show],
+            episodesByShow: episodesByShow,
+            finishedIDs: ["ep-1"],
+            positions: ["ep-2": 30],
+            downloadedIDs: [],
+            forceFullRecompute: false
+        )
+        XCTAssertEqual(store.summary(for: "pl-unplayed").episodeIDs, ["ep-2"])
+        XCTAssertEqual(store.summary(for: "pl-inprogress").episodeIDs, ["ep-2"])
+    }
+
+    func testSmartPlaylistIntentQueryMatchesAndResolvesIsolatedStore() async throws {
+        let defaults = try makeDefaults()
+        let isolatedStore = PodcastSmartPlaylistStore(
+            defaults: defaults,
+            syncsWithCloud: false,
+            observesLiveStores: false
+        )
         let playlistID = "intent-smart-pl-\(UUID().uuidString)"
         let playlist = PodcastSmartPlaylist(id: playlistID, name: "Morning Briefing", symbol: "sun.max")
-        PodcastSmartPlaylistStore.shared.save(playlist)
-        defer { PodcastSmartPlaylistStore.shared.delete(id: playlistID) }
+        isolatedStore.save(playlist)
 
-        let query = PrimusePodcastSmartPlaylistQuery()
+        // Verify shared store was never mutated.
+        XCTAssertNil(PodcastSmartPlaylistStore.shared.playlist(id: playlistID))
+
+        let query = PrimusePodcastSmartPlaylistQuery(store: isolatedStore)
         let matched = try await query.entities(matching: "Briefing")
-        XCTAssertTrue(matched.contains { $0.id == playlistID })
+        XCTAssertEqual(matched.map(\.id), [playlistID])
 
         let byID = try await query.entities(for: [playlistID])
         XCTAssertEqual(byID.map(\.name), ["Morning Briefing"])
         XCTAssertEqual(byID.map(\.symbol), ["sun.max"])
 
         let suggested = try await query.suggestedEntities()
-        XCTAssertTrue(suggested.contains { $0.id == playlistID })
+        XCTAssertEqual(suggested.map(\.id), [playlistID])
     }
 }
 

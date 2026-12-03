@@ -363,9 +363,6 @@ struct PodcastLibraryContent: View {
                 // 没有喜欢的)画不出东西也照样占一份 28,挪到中间的区块下面就空出两倍。
                 // 区块只有几块,里面的节目网格自己是惰性的。
                 VStack(alignment: .leading, spacing: 28) {
-                    if onManageShows == nil || !PodcastSmartPlaylistStore.shared.playlists.isEmpty {
-                        PodcastSmartPlaylistsSection(navigation: navigation)
-                    }
                     // 先后与显隐由「…›调整区块」定。
                     ForEach(sections, id: \.self) { section in
                         sectionContent(section)
@@ -395,6 +392,7 @@ struct PodcastLibraryContent: View {
                 PodcastShowsGrid(navigation: navigation, onManage: onManageShows, organizes: onManageShows == nil)
             }
         case .continueListening: PodcastContinueListeningRow(navigation: navigation)
+        case .smartPlaylists: PodcastSmartPlaylistsSection(navigation: navigation)
         case .latestEpisodes: PodcastLatestEpisodesSection(navigation: navigation)
         case .likedEpisodes: PodcastLikedEpisodesSection(navigation: navigation)
         case .localShows: PodcastLocalShowsSection(navigation: navigation)
@@ -409,6 +407,7 @@ extension PodcastLibrarySection {
         switch self {
         case .myShows: "podcast_my_shows"
         case .continueListening: "podcast_continue_listening"
+        case .smartPlaylists: "podcast_smart_playlists_title"
         case .latestEpisodes: "podcast_latest_episodes"
         case .likedEpisodes: "podcast_liked_episodes"
         case .localShows: "podcast_local_shows"
@@ -419,6 +418,7 @@ extension PodcastLibrarySection {
         switch self {
         case .myShows: "square.grid.2x2"
         case .continueListening: "play.circle"
+        case .smartPlaylists: "sparkles.rectangle.stack"
         case .latestEpisodes: "clock"
         case .likedEpisodes: "heart"
         case .localShows: "internaldrive"

@@ -1764,13 +1764,13 @@ extension CarPlaySceneDelegate {
         safePush(template, label: "Podcasts")
     }
 
-    /// 车上的播客:听到一半的在最前,接着是订阅里新出的,最后是各档节目。
+    /// 车上的播客:听到一半的在最前,接着是智能列表与订阅里新出的,最后是各档节目。
     /// 点一集就从记住的位置接着放;最新单集按列表顺序往下放。
     fileprivate func podcastSections() -> [CPListSection] {
         let store = PodcastStore.shared
         var budget = CPListTemplate.maximumItemCount
         var artworkIndex = 0
-        var sections = podcastSmartPlaylistSections(budget: &budget)
+        var sections: [CPListSection] = []
 
         let inProgress = Array(store.inProgressEpisodes(limit: 6).prefix(budget))
         if !inProgress.isEmpty {
@@ -1784,6 +1784,8 @@ extension CarPlaySceneDelegate {
             budget -= items.count
             sections.append(CPListSection(items: items, header: String(localized: "podcast_continue_listening"), sectionIndexTitle: nil))
         }
+
+        sections.append(contentsOf: podcastSmartPlaylistSections(budget: &budget))
 
         let skipped = Set(inProgress.map(\.episode.id))
         let latest = Array(store.latestEpisodes(limit: 12).filter { !skipped.contains($0.id) }.prefix(max(0, budget)))
@@ -1863,37 +1865,15 @@ extension CarPlaySceneDelegate {
         return sections
     }
 
-    /// 一档节目的单集,按这档节目的顺序;点一集之后按收听顺序接着放。
-    private func pushPodcastShow(_ showID: String) {
-        let store = PodcastStore.shared
-        guard let show = store.show(id: showID) else { return }
-        // 车上点开一档节目也算看过它的新单集,手机上的封面角标跟着清。
-        store.markNewEpisodesSeen(showID: showID)
-        let all = store.episodes(forShowID: showID)
-        let ordered = Array(PodcastEpisodeListPolicy.ordered(all, order: show.effectiveEpisodeOrder)
-            .prefix(CPListTemplate.maximumItemCount))
-        let items = ordered.enumerated().map { index, episode -> CPListItem in
-            let continuing = Array(
-                PodcastEpisodeListPolicy.continuation(from: episode.id, in: all, state: store.state(for:)).dropFirst()
-            )
-            return podcastEpisodeItem(
-                episode, show: show, continuing: continuing, showsShowTitle: false,
-                loadsArtwork: CarPlayArtworkLoadPolicy.shouldLoad(index: index)
-            )
-        }
-        let template = CPListTemplate(title: show.title, sections: [CPListSection(items: items)])
-        template.emptyViewTitleVariants = [String(localized: "podcast_no_episodes")]
-        safePush(template, label: "PodcastShow")
-    }
-
     func podcastEpisodeItem(
         _ episode: PodcastEpisode,
         show: PodcastShow?,
         continuing: [PodcastEpisode],
         showsShowTitle: Bool,
-        loadsArtwork: Bool
+        loadsArtwork: Bool,
+        state suppliedState: PodcastEpisodeState? = nil
     ) -> CPListItem {
-        let state = PodcastStore.shared.state(for: episode)
+        let state = suppliedState ?? PodcastStore.shared.state(for: episode)
         var details: [String] = []
         if showsShowTitle, let show { details.append(show.title) }
         if let date = PodcastFormat.date(episode.publishedAt) { details.append(date) }

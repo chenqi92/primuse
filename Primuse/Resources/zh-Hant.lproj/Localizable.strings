@@ -8433,9 +8433,10 @@
 "custom_header_error_invalid_value" = "值裡不能包含換行或空字元。";
 "custom_header_error_value_too_long" = "值太長(最多 4,096 位元組)。";
 "custom_header_error_too_many" = "最多只能新增 16 個請求標頭。";
-"podcast_smart_playlists_title" = "智慧播放列表";
-"podcast_smart_playlists_empty_title" = "建立 Podcast 智慧列表";
-"podcast_smart_playlists_empty_subtitle" = "依節目範圍、優先置頂順序、收聽狀態與時長上限自動編排佇列。";
+"podcast_smart_playlists_title" = "智慧列表";
+"podcast_smart_playlist_new" = "新增智慧列表";
+"podcast_smart_playlist_edit" = "編輯智慧列表";
+"podcast_smart_playlist_deleted" = "智慧列表已被刪除";
 "podcast_smart_episode_count_format" = "%lld 集";
 "podcast_smart_duration_limit" = "單集時長上限";
 "podcast_smart_duration_any" = "不限時長";

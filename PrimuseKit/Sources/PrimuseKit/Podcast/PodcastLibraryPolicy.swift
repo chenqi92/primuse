@@ -322,6 +322,7 @@ public enum PodcastRefreshSchedule {
 public enum PodcastLibrarySection: String, CaseIterable, Sendable {
     case myShows
     case continueListening
+    case smartPlaylists
     case latestEpisodes
     case likedEpisodes
     case localShows

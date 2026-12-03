@@ -15,7 +15,7 @@ struct PodcastSmartPlaylistsSection: View {
 
     var body: some View {
         let playlists = playlistStore.playlists
-        if !podcastStore.shows.isEmpty {
+        if !podcastStore.shows.isEmpty, !playlists.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .firstTextBaseline) {
                     Text("podcast_smart_playlists_title")
@@ -25,7 +25,7 @@ struct PodcastSmartPlaylistsSection: View {
                     Button {
                         navigation.showsNewSmartPlaylist = true
                     } label: {
-                        Label("new_smart_playlist", systemImage: "plus")
+                        Label("podcast_smart_playlist_new", systemImage: "plus")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(tint)
                     }
@@ -34,19 +34,25 @@ struct PodcastSmartPlaylistsSection: View {
                 }
                 .padding(.horizontal, 16)
 
-                if playlists.isEmpty {
-                    emptyPromptRow
-                        .padding(.horizontal, 16)
-                } else {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(spacing: 12) {
-                            ForEach(playlists) { playlist in
-                                playlistCard(playlist)
-                            }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 12) {
+                        ForEach(playlists) { playlist in
+                            PodcastSmartPlaylistCard(
+                                playlist: playlist,
+                                summary: playlistStore.summary(for: playlist.id),
+                                tint: tint,
+                                onOpen: { navigation.pushedSmartPlaylistID = playlist.id },
+                                onPlay: { playAll(playlistID: playlist.id) },
+                                onEdit: { editingPlaylist = playlist },
+                                onDelete: { playlistStore.delete(id: playlist.id) }
+                            )
                         }
-                        .padding(.horizontal, 16)
                     }
+                    .padding(.horizontal, 16)
                 }
+            }
+            .onAppear {
+                playlistStore.refreshSummariesIfNeeded()
             }
             .sheet(item: $editingPlaylist) { playlist in
                 PodcastSmartPlaylistEditorSheet(existing: playlist)
@@ -61,46 +67,29 @@ struct PodcastSmartPlaylistsSection: View {
         }
     }
 
-    private var emptyPromptRow: some View {
-        Button {
-            navigation.showsNewSmartPlaylist = true
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "sparkles.rectangle.stack")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(tint)
-                    .frame(width: 36, height: 36)
-                    .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("podcast_smart_playlists_empty_title")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                    Text("podcast_smart_playlists_empty_subtitle")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
-                Spacer(minLength: 8)
-                Image(systemName: "plus.circle.fill")
-                    .font(.title3)
-                    .foregroundStyle(tint)
-            }
-            .padding(12)
-            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    private func playAll(playlistID: String) {
+        let episodes = playlistStore.resolvedEpisodes(for: playlistID)
+        guard let first = episodes.first else { return }
+        let rest = Array(episodes.dropFirst().prefix(50))
+        PodcastPlaybackLauncher.play(first, continuing: rest, player: player) { host in
+            pendingPlayEpisodes = episodes
+            pendingInsecureHost = host
         }
-        .buttonStyle(.plain)
     }
+}
 
-    private func playlistCard(_ playlist: PodcastSmartPlaylist) -> some View {
-        let episodes = playlistStore.episodes(for: playlist, in: podcastStore)
-        let remaining = PodcastSmartPlaylistPolicy.totalRemainingSeconds(
-            for: episodes,
-            state: podcastStore.state(for:)
-        )
-        return HStack(spacing: 10) {
-            Button {
-                navigation.pushedSmartPlaylistID = playlist.id
-            } label: {
+private struct PodcastSmartPlaylistCard: View {
+    let playlist: PodcastSmartPlaylist
+    let summary: PodcastSmartPlaylistSummary
+    let tint: Color
+    let onOpen: () -> Void
+    let onPlay: () -> Void
+    let onEdit: () -> Void
+    let onDelete: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(action: onOpen) {
                 HStack(spacing: 10) {
                     Image(systemName: playlist.symbol)
                         .font(.body.weight(.semibold))
@@ -112,7 +101,7 @@ struct PodcastSmartPlaylistsSection: View {
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
-                        Text(verbatim: cardSubtitle(count: episodes.count, remaining: remaining))
+                        Text(verbatim: cardSubtitle)
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -123,17 +112,15 @@ struct PodcastSmartPlaylistsSection: View {
             }
             .buttonStyle(.plain)
 
-            Button {
-                playAll(episodes)
-            } label: {
+            Button(action: onPlay) {
                 Image(systemName: "play.fill")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.white)
                     .frame(width: 28, height: 28)
-                    .background(episodes.isEmpty ? Color.secondary.opacity(0.35) : tint, in: Circle())
+                    .background(summary.isEmpty ? Color.secondary.opacity(0.35) : tint, in: Circle())
             }
             .buttonStyle(.plain)
-            .disabled(episodes.isEmpty)
+            .disabled(summary.isEmpty)
             .accessibilityLabel(Text("play_all"))
         }
         .padding(.horizontal, 12)
@@ -144,38 +131,23 @@ struct PodcastSmartPlaylistsSection: View {
                 .strokeBorder(tint.opacity(0.14), lineWidth: 0.5)
         }
         .contextMenu {
-            Button {
-                playAll(episodes)
-            } label: {
+            Button(action: onPlay) {
                 Label("play_all", systemImage: "play.fill")
             }
-            .disabled(episodes.isEmpty)
-            Button {
-                editingPlaylist = playlist
-            } label: {
-                Label("smart_playlist_edit", systemImage: "pencil")
+            .disabled(summary.isEmpty)
+            Button(action: onEdit) {
+                Label("podcast_smart_playlist_edit", systemImage: "pencil")
             }
-            Button(role: .destructive) {
-                playlistStore.delete(id: playlist.id)
-            } label: {
+            Button(role: .destructive, action: onDelete) {
                 Label("delete", systemImage: "trash")
             }
         }
     }
 
-    private func cardSubtitle(count: Int, remaining: TimeInterval) -> String {
-        let countText = String(format: String(localized: "podcast_smart_episode_count_format"), count)
-        guard let formatted = PodcastFormat.duration(remaining) else { return countText }
+    private var cardSubtitle: String {
+        let countText = String(format: String(localized: "podcast_smart_episode_count_format"), summary.episodeCount)
+        guard let formatted = PodcastFormat.duration(summary.remainingSeconds) else { return countText }
         return "\(countText) · \(formatted)"
-    }
-
-    private func playAll(_ episodes: [PodcastEpisode]) {
-        guard let first = episodes.first else { return }
-        let rest = Array(episodes.dropFirst().prefix(50))
-        PodcastPlaybackLauncher.play(first, continuing: rest, player: player) { host in
-            pendingPlayEpisodes = episodes
-            pendingInsecureHost = host
-        }
     }
 }
 
@@ -196,21 +168,18 @@ struct PodcastSmartPlaylistDetailView: View {
     var body: some View {
         Group {
             if let playlist = playlistStore.playlist(id: playlistID) {
-                let episodes = playlistStore.episodes(for: playlist, in: podcastStore)
-                let remaining = PodcastSmartPlaylistPolicy.totalRemainingSeconds(
-                    for: episodes,
-                    state: podcastStore.state(for:)
-                )
+                let summary = playlistStore.summary(for: playlistID)
+                let entries = playlistStore.resolvedEntries(for: playlistID)
                 List {
                     #if os(macOS)
                     PodcastInlineBackButton()
                         .listRowSeparator(.hidden)
                     #endif
                     Section {
-                        header(playlist, episodes: episodes, remaining: remaining)
+                        header(playlist, entries: entries, summary: summary)
                             .listRowSeparator(.hidden)
                     }
-                    if episodes.isEmpty {
+                    if entries.isEmpty {
                         Text("podcast_no_matching_episodes")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -218,25 +187,24 @@ struct PodcastSmartPlaylistDetailView: View {
                             .padding(.vertical, 30)
                             .listRowSeparator(.hidden)
                     }
-                    ForEach(Array(episodes.enumerated()), id: \.element.id) { index, episode in
-                        let continuing = Array(episodes.dropFirst(index + 1).prefix(50))
+                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                        let continuing = Array(entries.dropFirst(index + 1).prefix(50).map(\.episode))
                         PodcastEpisodeRow(
-                            episode: episode,
-                            show: podcastStore.show(id: episode.showID),
+                            episode: entry.episode,
+                            show: entry.show,
                             showsArtwork: true,
                             continuing: continuing
                         ) {
-                            pushedEpisodeID = episode.id
+                            pushedEpisodeID = entry.episode.id
                         }
-                        .podcastEpisodeContextMenu(episode, continuing: continuing, openShow: { pushedShowID = $0 })
+                        .podcastEpisodeContextMenu(entry.episode, continuing: continuing, openShow: { pushedShowID = $0 })
                         .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                            let finished = podcastStore.state(for: episode).isFinished
                             Button {
-                                podcastStore.setPlayed(!finished, episode: episode)
+                                podcastStore.setPlayed(!entry.isFinished, episode: entry.episode)
                             } label: {
                                 Label(
-                                    finished ? "podcast_mark_unplayed" : "podcast_mark_played",
-                                    systemImage: finished ? "circle" : "checkmark.circle"
+                                    entry.isFinished ? "podcast_mark_unplayed" : "podcast_mark_played",
+                                    systemImage: entry.isFinished ? "circle" : "checkmark.circle"
                                 )
                             }
                             .tint(tint)
@@ -258,8 +226,11 @@ struct PodcastSmartPlaylistDetailView: View {
                     PodcastSmartPlaylistEditorSheet(existing: playlist)
                 }
             } else {
-                ContentUnavailableView("smart_playlist_unavailable", systemImage: "list.bullet.rectangle")
+                ContentUnavailableView("podcast_smart_playlist_deleted", systemImage: "list.bullet.rectangle")
             }
+        }
+        .onAppear {
+            playlistStore.refreshSummariesIfNeeded()
         }
         .podcastPushedPageChrome()
         .navigationDestination(item: $pushedEpisodeID) { PodcastEpisodeDetailView(episodeID: $0) }
@@ -275,8 +246,8 @@ struct PodcastSmartPlaylistDetailView: View {
 
     private func header(
         _ playlist: PodcastSmartPlaylist,
-        episodes: [PodcastEpisode],
-        remaining: TimeInterval
+        entries: [PodcastSmartPlaylistResolvedEntry],
+        summary: PodcastSmartPlaylistSummary
     ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
@@ -288,7 +259,7 @@ struct PodcastSmartPlaylistDetailView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(playlist.name)
                         .font(.title3.weight(.bold))
-                    Text(verbatim: ruleSummary(playlist, count: episodes.count, remaining: remaining))
+                    Text(verbatim: ruleSummary(playlist, count: summary.episodeCount, remaining: summary.remainingSeconds))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
@@ -298,6 +269,7 @@ struct PodcastSmartPlaylistDetailView: View {
 
             HStack(spacing: 10) {
                 Button {
+                    let episodes = entries.map(\.episode)
                     guard let first = episodes.first else { return }
                     let rest = Array(episodes.dropFirst().prefix(50))
                     PodcastPlaybackLauncher.play(first, continuing: rest, player: player) { host in
@@ -311,7 +283,7 @@ struct PodcastSmartPlaylistDetailView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(tint)
-                .disabled(episodes.isEmpty)
+                .disabled(entries.isEmpty)
 
                 #if os(macOS)
                 Button {
@@ -392,6 +364,8 @@ struct PodcastSmartPlaylistEditorSheet: View {
     }
 
     var body: some View {
+        let shows = podcastStore.shows
+        let showsByID = Dictionary(shows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         NavigationStack {
             VStack(spacing: 0) {
                 #if os(macOS)
@@ -399,7 +373,7 @@ struct PodcastSmartPlaylistEditorSheet: View {
                     Button("cancel") { dismiss() }
                         .keyboardShortcut(.cancelAction)
                     Spacer()
-                    Text(existing == nil ? "new_smart_playlist" : "smart_playlist_edit")
+                    Text(existing == nil ? "podcast_smart_playlist_new" : "podcast_smart_playlist_edit")
                         .font(.headline)
                     Spacer()
                     Button("save") { saveDraft() }
@@ -463,7 +437,7 @@ struct PodcastSmartPlaylistEditorSheet: View {
                             Text("podcast_smart_shows_exclude").tag(PodcastSmartPlaylist.ShowScopeMode.exclude)
                         }
                         if showScopeMode != .all {
-                            ForEach(podcastStore.shows) { show in
+                            ForEach(shows) { show in
                                 let included = selectedShowIDs.contains(show.id)
                                 Button {
                                     if included { selectedShowIDs.remove(show.id) } else { selectedShowIDs.insert(show.id) }
@@ -482,10 +456,10 @@ struct PodcastSmartPlaylistEditorSheet: View {
                         }
                     }
 
-                    if !podcastStore.shows.isEmpty {
+                    if !shows.isEmpty {
                         Section {
                             ForEach(priorityShowIDs, id: \.self) { showID in
-                                if let show = podcastStore.show(id: showID) {
+                                if let show = showsByID[showID] {
                                     HStack(spacing: 8) {
                                         Image(systemName: "arrow.up.to.line")
                                             .font(.caption.weight(.semibold))
@@ -511,7 +485,8 @@ struct PodcastSmartPlaylistEditorSheet: View {
                                     }
                                 }
                             }
-                            let available = podcastStore.shows.filter { !priorityShowIDs.contains($0.id) }
+                            let prioritySet = Set(priorityShowIDs)
+                            let available = shows.filter { !prioritySet.contains($0.id) }
                             if !available.isEmpty {
                                 Menu {
                                     ForEach(available) { show in
@@ -548,7 +523,7 @@ struct PodcastSmartPlaylistEditorSheet: View {
             .frame(minWidth: 460, idealWidth: 500, minHeight: 500, idealHeight: 560)
             #endif
             #if os(iOS)
-            .navigationTitle(Text(existing == nil ? "new_smart_playlist" : "smart_playlist_edit"))
+            .navigationTitle(Text(existing == nil ? "podcast_smart_playlist_new" : "podcast_smart_playlist_edit"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -577,7 +552,7 @@ struct PodcastAddMenu: View {
             }
             if !PodcastStore.shared.shows.isEmpty {
                 Button { navigation.showsNewSmartPlaylist = true } label: {
-                    Label("new_smart_playlist", systemImage: "sparkles.rectangle.stack")
+                    Label("podcast_smart_playlist_new", systemImage: "sparkles.rectangle.stack")
                 }
             }
             if availability.allowsCustomFeeds {

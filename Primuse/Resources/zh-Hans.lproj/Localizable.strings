@@ -8550,8 +8550,9 @@
 "custom_header_error_value_too_long" = "值太长(最多 4,096 字节)。";
 "custom_header_error_too_many" = "最多只能添加 16 个请求头。";
 "podcast_smart_playlists_title" = "智能列表";
-"podcast_smart_playlists_empty_title" = "创建播客智能列表";
-"podcast_smart_playlists_empty_subtitle" = "按节目范围、优先置顶顺序、收听状态与时长上限自动编排队列。";
+"podcast_smart_playlist_new" = "新建智能列表";
+"podcast_smart_playlist_edit" = "编辑智能列表";
+"podcast_smart_playlist_deleted" = "智能列表已被删除";
 "podcast_smart_episode_count_format" = "%lld 集";
 "podcast_smart_duration_limit" = "单集时长上限";
 "podcast_smart_duration_any" = "不限时长";

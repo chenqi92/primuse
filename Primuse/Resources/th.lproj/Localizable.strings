@@ -8363,8 +8363,9 @@
 "custom_header_error_value_too_long" = "ค่ายาวเกินไป (สูงสุด 4,096 ไบต์)";
 "custom_header_error_too_many" = "เพิ่มส่วนหัวได้สูงสุด 16 รายการ";
 "podcast_smart_playlists_title" = "เพลย์ลิสต์อัจฉริยะ";
-"podcast_smart_playlists_empty_title" = "สร้างเพลย์ลิสต์อัจฉริยะ";
-"podcast_smart_playlists_empty_subtitle" = "จัดคิวอัตโนมัติตามรายการ ลำดับความสำคัญ สถานะ และความยาว";
+"podcast_smart_playlist_new" = "เพลย์ลิสต์อัจฉริยะใหม่";
+"podcast_smart_playlist_edit" = "แก้ไขเพลย์ลิสต์อัจฉริยะ";
+"podcast_smart_playlist_deleted" = "ลบเพลย์ลิสต์อัจฉริยะแล้ว";
 "podcast_smart_episode_count_format" = "%lld ตอน";
 "podcast_smart_duration_limit" = "ความยาวสูงสุด";
 "podcast_smart_duration_any" = "ไม่จำกัดความยาว";

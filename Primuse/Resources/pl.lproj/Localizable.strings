@@ -8363,8 +8363,9 @@
 "custom_header_error_value_too_long" = "Wartość jest za długa (maksymalnie 4096 bajtów).";
 "custom_header_error_too_many" = "Można dodać co najwyżej 16 nagłówków.";
 "podcast_smart_playlists_title" = "Inteligentne listy";
-"podcast_smart_playlists_empty_title" = "Utwórz inteligentną listę";
-"podcast_smart_playlists_empty_subtitle" = "Automatycznie układaj kolejkę według audycji, priorytetu, statusu i długości.";
+"podcast_smart_playlist_new" = "Nowa inteligentna lista";
+"podcast_smart_playlist_edit" = "Edytuj inteligentną listę";
+"podcast_smart_playlist_deleted" = "Usunięto inteligentną listę";
 "podcast_smart_episode_count_format" = "%lld odc.";
 "podcast_smart_duration_limit" = "Maks. długość";
 "podcast_smart_duration_any" = "Dowolna długość";

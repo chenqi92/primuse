@@ -8363,8 +8363,9 @@
 "custom_header_error_value_too_long" = "Değer çok uzun (en fazla 4.096 bayt).";
 "custom_header_error_too_many" = "En fazla 16 üstbilgi eklenebilir.";
 "podcast_smart_playlists_title" = "Akıllı Listeler";
-"podcast_smart_playlists_empty_title" = "Akıllı Liste Oluştur";
-"podcast_smart_playlists_empty_subtitle" = "Program, öncelik, durum ve süre sınırına göre otomatik sıra oluşturun.";
+"podcast_smart_playlist_new" = "Yeni Akıllı Liste";
+"podcast_smart_playlist_edit" = "Akıllı Listeyi Düzenle";
+"podcast_smart_playlist_deleted" = "Akıllı liste silindi";
 "podcast_smart_episode_count_format" = "%lld bölüm";
 "podcast_smart_duration_limit" = "En Uzun Süre";
 "podcast_smart_duration_any" = "Herhangi Bir Süre";

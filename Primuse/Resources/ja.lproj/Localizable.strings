@@ -8458,8 +8458,9 @@
 "custom_header_error_value_too_long" = "値が長すぎます(最大4,096バイト)。";
 "custom_header_error_too_many" = "ヘッダーは最大16個まで追加できます。";
 "podcast_smart_playlists_title" = "スマートプレイリスト";
-"podcast_smart_playlists_empty_title" = "スマートプレイリストを作成";
-"podcast_smart_playlists_empty_subtitle" = "番組、優先順位、再生状態、長さの上限からキューを自動作成します。";
+"podcast_smart_playlist_new" = "新規スマートプレイリスト";
+"podcast_smart_playlist_edit" = "スマートプレイリストを編集";
+"podcast_smart_playlist_deleted" = "スマートプレイリストは削除されました";
 "podcast_smart_episode_count_format" = "%lld エピソード";
 "podcast_smart_duration_limit" = "長さの上限";
 "podcast_smart_duration_any" = "制限なし";

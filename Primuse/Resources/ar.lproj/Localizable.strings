@@ -8363,13 +8363,14 @@
 "custom_header_error_value_too_long" = "القيمة طويلة جدًا (4096 بايت كحد أقصى).";
 "custom_header_error_too_many" = "يمكن إضافة 16 رأسًا كحد أقصى.";
 "podcast_smart_playlists_title" = "قوائم ذكية";
-"podcast_smart_playlists_empty_title" = "إنشاء قائمة ذكية";
-"podcast_smart_playlists_empty_subtitle" = "رتّب الحلقات تلقائيًا حسب البرنامج والأولوية والحالة والمدة.";
+"podcast_smart_playlist_new" = "قائمة ذكية جديدة";
+"podcast_smart_playlist_edit" = "تعديل القائمة الذكية";
+"podcast_smart_playlist_deleted" = "تم حذف القائمة الذكية";
 "podcast_smart_episode_count_format" = "%lld حلقة";
 "podcast_smart_duration_limit" = "الحد الأقصى للمدة";
 "podcast_smart_duration_any" = "أي مدة";
 "podcast_smart_duration_limit_format" = "≤ %lld د";
-"podcast_smart_priority_count_format" = "%lld أولوية";
+"podcast_smart_priority_count_format" = "%lld ذات أولوية";
 "podcast_smart_rules_section" = "القواعد";
 "podcast_smart_sort_title" = "الترتيب";
 "podcast_sort_shortest" = "الأقصر أولًا";

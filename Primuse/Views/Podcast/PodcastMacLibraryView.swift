@@ -181,6 +181,14 @@ struct MacPodcastLibraryView: View {
 
     private var moreMenu: some View {
         Menu {
+            if !store.shows.isEmpty {
+                Button {
+                    navigation.showsNewSmartPlaylist = true
+                } label: {
+                    Label("podcast_smart_playlist_new", systemImage: "sparkles.rectangle.stack")
+                }
+                Divider()
+            }
             PodcastActionsMenuItems(navigation: navigation, library: library)
         } label: {
             Image(systemName: "ellipsis")

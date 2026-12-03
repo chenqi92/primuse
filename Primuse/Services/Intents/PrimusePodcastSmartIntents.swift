@@ -25,19 +25,49 @@ struct PrimusePodcastSmartPlaylistEntity: AppEntity, Identifiable, Hashable {
 }
 
 struct PrimusePodcastSmartPlaylistQuery: EntityStringQuery {
+    private let storeOverride: PodcastSmartPlaylistStore?
+
+    init() {
+        storeOverride = nil
+    }
+
+    init(store: PodcastSmartPlaylistStore) {
+        storeOverride = store
+    }
+
+    @MainActor
+    private var resolvedStore: PodcastSmartPlaylistStore {
+        storeOverride ?? .shared
+    }
+
     @MainActor
     func entities(for identifiers: [String]) async throws -> [PrimusePodcastSmartPlaylistEntity] {
+        Self.entities(for: identifiers, in: resolvedStore)
+    }
+
+    @MainActor
+    func entities(matching string: String) async throws -> [PrimusePodcastSmartPlaylistEntity] {
+        Self.entities(matching: string, in: resolvedStore)
+    }
+
+    @MainActor
+    func suggestedEntities() async throws -> [PrimusePodcastSmartPlaylistEntity] {
+        Self.suggestedEntities(in: resolvedStore)
+    }
+
+    @MainActor
+    static func entities(for identifiers: [String], in store: PodcastSmartPlaylistStore) -> [PrimusePodcastSmartPlaylistEntity] {
         let byID = Dictionary(
-            PodcastSmartPlaylistStore.shared.playlists.map { ($0.id, $0) },
+            store.playlists.map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
         )
         return identifiers.compactMap { byID[$0].map(PrimusePodcastSmartPlaylistEntity.init) }
     }
 
     @MainActor
-    func entities(matching string: String) async throws -> [PrimusePodcastSmartPlaylistEntity] {
+    static func entities(matching string: String, in store: PodcastSmartPlaylistStore) -> [PrimusePodcastSmartPlaylistEntity] {
         let query = string.trimmingCharacters(in: .whitespacesAndNewlines)
-        let playlists = PodcastSmartPlaylistStore.shared.playlists
+        let playlists = store.playlists
         guard !query.isEmpty else { return playlists.map(PrimusePodcastSmartPlaylistEntity.init) }
         return playlists
             .filter { $0.name.localizedCaseInsensitiveContains(query) }
@@ -45,8 +75,8 @@ struct PrimusePodcastSmartPlaylistQuery: EntityStringQuery {
     }
 
     @MainActor
-    func suggestedEntities() async throws -> [PrimusePodcastSmartPlaylistEntity] {
-        PodcastSmartPlaylistStore.shared.playlists.map(PrimusePodcastSmartPlaylistEntity.init)
+    static func suggestedEntities(in store: PodcastSmartPlaylistStore) -> [PrimusePodcastSmartPlaylistEntity] {
+        store.playlists.map(PrimusePodcastSmartPlaylistEntity.init)
     }
 }
 
@@ -64,7 +94,7 @@ struct PrimusePlayPodcastSmartPlaylistIntent: AudioPlaybackIntent {
         let store = PodcastStore.shared
         _ = await AppServices.siriPodcastShowsWhenLoaded(store: store)
         guard let resolved = PodcastSmartPlaylistStore.shared.playlist(id: playlist.id) else {
-            return .result(dialog: IntentDialog("smart_playlist_unavailable"))
+            return .result(dialog: IntentDialog("podcast_smart_playlist_deleted"))
         }
         let episodes = PodcastSmartPlaylistStore.shared.episodes(for: resolved, in: store)
         guard let first = episodes.first else {

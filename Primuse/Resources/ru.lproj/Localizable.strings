@@ -8363,8 +8363,9 @@
 "custom_header_error_value_too_long" = "Значение слишком длинное (не более 4096 байт).";
 "custom_header_error_too_many" = "Можно добавить не более 16 заголовков.";
 "podcast_smart_playlists_title" = "Умные плейлисты";
-"podcast_smart_playlists_empty_title" = "Создать умный плейлист";
-"podcast_smart_playlists_empty_subtitle" = "Автосборка очереди по шоу, приоритету, статусу и длительности.";
+"podcast_smart_playlist_new" = "Новый умный плейлист";
+"podcast_smart_playlist_edit" = "Редактировать умный плейлист";
+"podcast_smart_playlist_deleted" = "Умный плейлист удалён";
 "podcast_smart_episode_count_format" = "%lld вып.";
 "podcast_smart_duration_limit" = "Макс. длительность";
 "podcast_smart_duration_any" = "Любая длина";
