@@ -2834,6 +2834,7 @@
 "player_empty_message" = "Виберіть один із медіатеки або здійсніть пошук ліворуч.";
 "artwork_upload_failed" = "Ілюстрацію не вдалося оновити";
 "metadata_writeback_error_unsupported" = "Це музичне джерело чи аудіоформат не підтримує зворотний запис вбудованих метаданих.";
+"metadata_writeback_error_unsupported_tag_layout" = "У структуру тегів цього файлу поки що не можна записати зміни. Зміну збережено лише в Primuse.";
 "stats_hours_minutes_format" = "%d год %d хв";
 "ai_models_empty" = "Сервіс не повернув жодної моделі. Ви все ще можете ввести його вручну.";
 "apple_music_library_sync_timeout" = "Час очікування синхронізації Apple Music минув. Перевірте дозволи для Музики або повторіть спробу пізніше.";

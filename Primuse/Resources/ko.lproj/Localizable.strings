@@ -124,6 +124,7 @@
 "tag_editor_writeback_error_title" = "음악 파일에 쓸 수 없음";
 "tag_editor_cover_cache_failed" = "새 로컬 커버 캐시를 저장할 수 없습니다. 음악 소스를 다시 스캔한 후 재시도하세요.";
 "metadata_writeback_error_unsupported" = "이 음악 소스 또는 오디오 형식은 내장 메타데이터 쓰기를 지원하지 않습니다.";
+"metadata_writeback_error_unsupported_tag_layout" = "이 파일의 태그 구조는 아직 쓰기를 지원하지 않습니다. 변경 사항은 Primuse에만 저장됩니다.";
 "metadata_writeback_error_conflict" = "편집 중 원본 파일이 변경되었습니다. 다른 변경을 덮어쓰지 않도록 다시 스캔한 후 재시도하세요.";
 "metadata_writeback_error_invalid_state" = "음악 소스가 검증 가능한 파일 상태를 반환하지 않았습니다.";
 "metadata_writeback_error_missing_revision" = "음악 소스가 안전한 교체를 위한 버전 식별자를 제공하지 않았습니다.";

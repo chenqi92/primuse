@@ -1453,6 +1453,7 @@
 "tag_editor_writeback_error_title" = "無法寫回音樂檔案";
 "tag_editor_cover_cache_failed" = "無法儲存新的本機封面快取。請重新掃描音樂來源後再試。";
 "metadata_writeback_error_unsupported" = "此音樂來源或音訊格式不支援內嵌標籤寫回。";
+"metadata_writeback_error_unsupported_tag_layout" = "這個檔案的標籤結構暫不支援寫回，修改只儲存在 Primuse 裡。";
 "metadata_writeback_error_conflict" = "來源檔案在編輯期間已發生變更。為避免覆蓋其他修改，請重新掃描後再試。";
 "metadata_writeback_error_invalid_state" = "音樂來源沒有傳回可驗證的檔案狀態。";
 "metadata_writeback_error_missing_revision" = "音樂來源沒有提供可用於安全覆寫的版本識別。";

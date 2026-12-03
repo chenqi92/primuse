@@ -124,6 +124,7 @@
 "tag_editor_writeback_error_title" = "Impossible d’écrire le fichier musical";
 "tag_editor_cover_cache_failed" = "Le nouveau cache local de pochette n’a pas pu être enregistré. Analysez de nouveau la source musicale, puis réessayez.";
 "metadata_writeback_error_unsupported" = "Cette source musicale ou ce format audio ne permet pas la réécriture des métadonnées intégrées.";
+"metadata_writeback_error_unsupported_tag_layout" = "La structure des tags de ce fichier ne permet pas encore l'écriture. La modification est enregistrée uniquement dans Primuse.";
 "metadata_writeback_error_conflict" = "Le fichier source a changé pendant la modification. Analysez-le de nouveau avant de réessayer.";
 "metadata_writeback_error_invalid_state" = "La source musicale n’a pas renvoyé d’état de fichier vérifiable.";
 "metadata_writeback_error_missing_revision" = "La source musicale n’a pas fourni de révision permettant de sécuriser le remplacement.";

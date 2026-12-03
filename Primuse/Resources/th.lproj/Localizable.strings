@@ -2443,6 +2443,7 @@
 "metadata_writeback_error_remote_verification" = "ไฟล์ที่ดาวน์โหลดหลังจากเขียนกลับไม่ตรงกับการอัปโหลดที่ตรวจสอบแล้ว";
 "metadata_writeback_error_stage_format" = "%@: %@ ล้มเหลว: %@";
 "metadata_writeback_error_unsupported" = "แหล่งที่มาของเพลงหรือรูปแบบเสียงนี้ไม่รองรับการเขียนกลับเมทาดาทาแบบฝัง";
+"metadata_writeback_error_unsupported_tag_layout" = "ยังเขียนลงโครงสร้างแท็กของไฟล์นี้ไม่ได้ การเปลี่ยนแปลงถูกบันทึกไว้ใน Primuse เท่านั้น";
 "metadata_writeback_media_invalid_item" = "เซิร์ฟเวอร์สื่อส่งคืนเส้นทางรายการเพลงที่ไม่ถูกต้อง";
 "metadata_writeback_media_readback_mismatch" = "ฟิลด์ที่อ่านกลับจากเซิร์ฟเวอร์สื่อไม่ตรงกับค่าที่ร้องขอ";
 "metadata_writeback_plex_genre_unsupported" = "Plex API ที่เสถียรไม่รองรับการเขียนกลับแนวเพลง";

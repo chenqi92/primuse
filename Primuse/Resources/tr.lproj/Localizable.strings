@@ -2834,6 +2834,7 @@
 "player_empty_message" = "Arşivden birini seçin veya soldan arayın.";
 "artwork_upload_failed" = "Yapıt Güncellenemedi";
 "metadata_writeback_error_unsupported" = "Bu müzik kaynağı veya ses formatı, gömülü üst veri geri yazmayı desteklemez.";
+"metadata_writeback_error_unsupported_tag_layout" = "Bu dosyanın etiket yapısına henüz yazılamıyor. Değişiklik yalnızca Primuse'ta kaydedildi.";
 "stats_hours_minutes_format" = "%d sa %d dk";
 "ai_models_empty" = "Hizmet hiçbir model döndürmedi. Yine de manuel olarak bir tane girebilirsiniz.";
 "apple_music_library_sync_timeout" = "Apple Music senkronizasyonu zaman aşımına uğradı. Müzik izinlerini kontrol edin veya daha sonra tekrar deneyin.";

@@ -2443,6 +2443,7 @@
 "metadata_writeback_error_remote_verification" = "O arquivo baixado após o write-back não corresponde ao upload verificado.";
 "metadata_writeback_error_stage_format" = "%@: %@ falhou: %@";
 "metadata_writeback_error_unsupported" = "Esta fonte de música ou formato de áudio não suporta gravação de metadados incorporados.";
+"metadata_writeback_error_unsupported_tag_layout" = "Ainda não é possível gravar na estrutura de tags deste arquivo. A alteração fica salva apenas no Primuse.";
 "metadata_writeback_media_invalid_item" = "O servidor de mídia retornou um caminho de item de música inválido.";
 "metadata_writeback_media_readback_mismatch" = "A leitura do campo do servidor de mídia não correspondeu ao valor solicitado.";
 "metadata_writeback_plex_genre_unsupported" = "O Plex API estável não suporta gravação de gênero musical.";

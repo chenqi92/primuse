@@ -246,4 +246,51 @@ final class EmbeddedWriteIsolationTests: XCTestCase {
         XCTAssertEqual(tags.mood, "Calm")
         XCTAssertEqual(try backupLeftovers(), [])
     }
+
+    /// 文件的标签结构写不了(REQ-228):修改只存在 Primuse,标成不重试,不进补写清单,说明只说一次。
+    func testUnsupportedTagLayoutIsKeptLocallyWithoutRetrying() async {
+        let original = Song(id: UUID().uuidString, title: "Original", fileFormat: .flac,
+                            filePath: "/Music/song.flac", sourceID: "layout-fixture")
+        var edited = original
+        edited.title = "Edited"
+        edited.artistName = "Someone"
+        let failures: [any Error] = [
+            OrderedTagContainer.Failure.unsupportedLayout(check: "flac.signature"),
+            EmbeddedTagLayoutUnsupportedError(OrderedTagContainer.Failure.unsupportedLayout(check: "mp4.fragmented"))!,
+        ]
+        for error in failures {
+            let report = await TagMetadataWritebackCoordinator.write(
+                mode: .embedded, connector: LayoutRejectingConnector(error: error),
+                original: original, updated: edited, coverData: nil
+            )
+            XCTAssertFalse(report.embeddedWriteFailed, "\(error)")
+            XCTAssertFalse(report.remoteMutationOccurred)
+            XCTAssertEqual(report.updatedSong.title, "Edited")
+            XCTAssertTrue(report.keepOutcome.isLocalOnly)
+            XCTAssertFalse(report.keepOutcome.canRetry, "A structural failure fails the same way every time")
+            XCTAssertEqual(report.issueMessage, String(localized: "metadata_writeback_error_unsupported_tag_layout"))
+            XCTAssertFalse(BatchTagEditService.written(from: report).canRetry)
+        }
+        XCTAssertEqual(EmbeddedTagLayoutUnsupportedError(OrderedTagContainer.Failure.unsupportedLayout(check: "id3.padding"))?.check,
+                       "id3.padding")
+        XCTAssertNil(EmbeddedTagLayoutUnsupportedError(OrderedTagContainer.Failure.invalidEntry))
+        XCTAssertNil(EmbeddedTagLayoutUnsupportedError(URLError(.timedOut)))
+    }
+}
+
+/// 写嵌入标签时抛出给定的错误。
+private actor LayoutRejectingConnector: MusicSourceConnector {
+    nonisolated let sourceID = "layout-fixture"
+    let error: any Error
+    init(error: any Error) { self.error = error }
+    func connect() async throws {}
+    func disconnect() async {}
+    func listFiles(at path: String) async throws -> [RemoteFileItem] { [] }
+    func localURL(for path: String) async throws -> URL { throw SourceError.fileNotFound(path) }
+    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { .init { $0.finish() } }
+    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { .init { $0.finish() } }
+    func writeEmbeddedMetadata(original: Song, updated: Song, coverData: Data?, lyrics: EmbeddedLyricsEdit,
+                               writesTextTags: Bool) async throws -> EmbeddedMetadataWritebackResult {
+        throw error
+    }
 }

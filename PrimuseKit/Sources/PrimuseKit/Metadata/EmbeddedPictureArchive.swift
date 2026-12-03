@@ -55,7 +55,7 @@ public enum EmbeddedPictureArchive {
                 }
             case .mp3:
                 let legacy = item.key == "PIC"
-                guard item.flags == 0, bytes.count > 4, bytes[0] <= 3 else { throw OrderedTagContainer.Failure.unsupportedLayout }
+                guard item.flags == 0, bytes.count > 4, bytes[0] <= 3 else { throw OrderedTagContainer.Failure.unsupportedLayout(check: "picture.id3Frame") }
                 let roleOffset: Int
                 if legacy { roleOffset = 4 }
                 else if let end = bytes[1...].firstIndex(of: 0) { roleOffset = end + 1 }
@@ -79,7 +79,7 @@ public enum EmbeddedPictureArchive {
                 }
                 result.append(Slot(item: item, bytes: (dimensions + 20)..<bytes.count, nested: nil,
                                    role: OrderedTagContainer.value(bytes, 0, 4), flacDimensions: dimensions))
-            default: throw OrderedTagContainer.Failure.unsupportedLayout
+            default: throw OrderedTagContainer.Failure.unsupportedLayout(check: "picture.format")
             }
         }
         return result

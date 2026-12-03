@@ -2443,6 +2443,7 @@
 "metadata_writeback_error_remote_verification" = "الملف الذي تم تنزيله بعد إعادة الكتابة لم يتطابق مع التحميل الذي تم التحقق منه.";
 "metadata_writeback_error_stage_format" = "%@: %@ فاشل: %@";
 "metadata_writeback_error_unsupported" = "لا يدعم مصدر الموسيقى أو تنسيق الصوت هذا إعادة كتابة بيانات التعريف المضمنة.";
+"metadata_writeback_error_unsupported_tag_layout" = "لا يمكن الكتابة في بنية الوسوم لهذا الملف بعد. يُحفظ التغيير في Primuse فقط.";
 "metadata_writeback_media_invalid_item" = "قام خادم الوسائط بإرجاع مسار عنصر أغنية غير صالح.";
 "metadata_writeback_media_readback_mismatch" = "لم يتطابق حقل القراءة من خادم الوسائط مع القيمة المطلوبة.";
 "metadata_writeback_plex_genre_unsupported" = "الإسطبل Plex API لا يدعم إعادة كتابة نوع الموسيقى.";

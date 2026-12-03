@@ -1518,6 +1518,7 @@
 "tag_editor_writeback_error_title" = "Unable to Write Music File";
 "tag_editor_cover_cache_failed" = "The new local cover cache could not be saved. Rescan the music source, then try again.";
 "metadata_writeback_error_unsupported" = "This music source or audio format does not support embedded metadata writeback.";
+"metadata_writeback_error_unsupported_tag_layout" = "This file's tag layout can't be written to yet. The change is saved in Primuse only.";
 "metadata_writeback_error_conflict" = "The source file changed while it was being edited. Rescan before retrying to avoid overwriting another change.";
 "metadata_writeback_error_invalid_state" = "The music source did not return a verifiable file state.";
 "metadata_writeback_error_missing_revision" = "The music source did not provide a revision that can safely guard replacement.";

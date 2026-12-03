@@ -124,6 +124,7 @@
 "tag_editor_writeback_error_title" = "Musikdatei kann nicht geschrieben werden";
 "tag_editor_cover_cache_failed" = "Der neue lokale Cover-Cache konnte nicht gespeichert werden. Scanne die Musikquelle erneut und versuche es dann noch einmal.";
 "metadata_writeback_error_unsupported" = "Diese Musikquelle oder dieses Audioformat unterstützt kein Zurückschreiben eingebetteter Metadaten.";
+"metadata_writeback_error_unsupported_tag_layout" = "In die Tag-Struktur dieser Datei kann noch nicht geschrieben werden. Die Änderung wird nur in Primuse gespeichert.";
 "metadata_writeback_error_conflict" = "Die Quelldatei wurde während der Bearbeitung geändert. Scanne sie erneut, bevor du es wieder versuchst.";
 "metadata_writeback_error_invalid_state" = "Die Musikquelle hat keinen überprüfbaren Dateistatus zurückgegeben.";
 "metadata_writeback_error_missing_revision" = "Die Musikquelle hat keine Version zum sicheren Absichern des Ersetzens bereitgestellt.";
