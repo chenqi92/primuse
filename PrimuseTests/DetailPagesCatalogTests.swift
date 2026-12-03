@@ -113,6 +113,20 @@ final class DetailPagesCatalogTests: LibraryReadyCatalogFixture {
             catalogCovers.append(await ArtworkSongCatalogMemo.shared.preferredSong(for: .album(album.id), library: library)?.id)
         }
         XCTAssertEqual(catalogCovers, covers, "released: the song the cover (and the page tint) comes from")
+        // 专辑页、艺人页的歌在主线程外读(`CatalogGroupSongs`),与同步读的同一份,不装回模型。
+        let pageSongs = CatalogGroupSongs()
+        for (album, ids) in zip(albums, albumSongs) {
+            await pageSongs.load(.album(album.id), library: library)
+            XCTAssertEqual(pageSongs.songs(for: .album(album.id)).map(\.id), ids, "released: \(album.title) page songs")
+        }
+        for artist in expected {
+            await pageSongs.load(.artist(artist.artist.id), library: library)
+            XCTAssertEqual(pageSongs.songs(for: .artist(artist.artist.id)).map(\.id), library.artistSongs(artist.artist.id).map(\.id),
+                           "released: \(artist.artist.name) page songs")
+            XCTAssertEqual(pageSongs.loadedKey, CatalogSongGroup.artist(artist.artist.id).readKey(library: library))
+        }
+        let batch = await library.albumSongsOffTheMain(albums.map(\.id))
+        XCTAssertEqual(albums.map { batch?[$0.id]?.map(\.id) ?? [] }, albumSongs, "released: album songs read in one go")
         assertNoLoadAndNoArrayRead(library, since: before, "released")
     }
 
@@ -128,6 +142,37 @@ final class DetailPagesCatalogTests: LibraryReadyCatalogFixture {
     }
 
     #if os(iOS)
+    /// 首页推荐卡的专辑歌在主线程外读好(`loadAlbumSongs`),与同步读的一样;界面编辑的预览只从预览歌里取。
+    func testHomeHeroAlbumSongsAreReadOffTheMain() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("HeroAlbumSongs-\(UUID())")
+        let suite = "HeroAlbumSongs-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let library = MusicLibrary(storageDirectory: directory, searchIndexDefaults: defaults)
+        library.addSongs((0..<150).map { index in
+            Song(id: "hero-\(index)", title: "Track \(index)", albumTitle: "Album \(index / 3)", artistName: "Artist \(index / 3)",
+                 trackNumber: 3 - index % 3, duration: 180, fileFormat: .mp3, filePath: "Music/\(index).mp3", sourceID: "hero-fixture")
+        }, indexMaintenance: .deferredIncremental)
+        await library.waitForPendingIndex()
+        let intelligence = MusicIntelligenceService(settingsStore: AISettingsStore(defaults: defaults), recommendationReuseDefaults: defaults)
+        let model = HomeHeroRecommendationModel(defaults: defaults)
+        await model.refresh(configuration: .init(content: .albums, songCount: 50, albumCount: 6), library: library, intelligence: intelligence)
+        let albums = model.albums
+        XCTAssertEqual(albums.count, 6)
+        XCTAssertTrue(model.songs(ofAlbum: albums[0].id).isEmpty, "not read yet")
+        await model.loadAlbumSongs(library: library)
+        for album in albums {
+            XCTAssertEqual(model.songs(ofAlbum: album.id).map(\.id), library.albumSongs(album.id).map(\.id))
+            XCTAssertEqual(model.songs(ofAlbum: album.id).count, 3)
+        }
+        let preview = Array(model.songs(ofAlbum: albums[0].id).prefix(1))
+        XCTAssertEqual(model.songs(ofAlbum: albums[0].id, preview: preview).map(\.id), preview.map(\.id))
+        XCTAssertTrue(model.songs(ofAlbum: albums[1].id, preview: preview).isEmpty)
+    }
+
     func testArtistDetailExpandedShelvesShowYearInsteadOfAlbumArtist() async throws {
         let songs = [
             Song(id: "by2-album-1", title: "赛博 2072", albumTitle: "赛博 2072", artistName: "By2",

@@ -869,7 +869,7 @@ private struct MacSTSection<Content: View>: View {
     }
 }
 
-private struct MacSTGroup<Content: View>: View {
+struct MacSTGroup<Content: View>: View {
     private let content: Content
 
     init(@ViewBuilder content: () -> Content) {
@@ -894,7 +894,7 @@ extension EnvironmentValues {
     @Entry var macSettingRowHint: String? = nil
 }
 
-private struct MacSTRow<Content: View>: View {
+struct MacSTRow<Content: View>: View {
     let label: String
     let hint: String?
     let help: String?
@@ -1011,7 +1011,7 @@ private struct MacSTToggleStyle: ToggleStyle {
     }
 }
 
-private struct MacSTToggle: View {
+struct MacSTToggle: View {
     @Binding var isOn: Bool
     @Environment(\.macSettingRowLabel) private var rowLabel
     @Environment(\.macSettingRowHint) private var rowHint
@@ -1653,7 +1653,7 @@ private struct MacLibraryBackupGroup: View {
     }
 }
 
-private struct MacSTButton: View {
+struct MacSTButton: View {
     let title: String
     var systemImage: String? = nil
     var prominent = false
@@ -3397,10 +3397,10 @@ private struct MacSTPlaybackView: View {
                             formatter: { "\(Int($0))s" }
                         )
                     }
-                    .disabled(s.outputMode == .highFidelity)
-                    .pmSlideTransition(edge: .top)
+                    .disabled(s.outputMode == .highFidelity).pmSlideTransition(edge: .top)
                     KeepAlbumsAsMasteredRow(settings: s)
                 }
+                SavedTransitionsSettingsRow(settings: s)
                 MacSTRow(Lz("Skip leading silence")) {
                     MacSTToggle(isOn: $s.skipLeadingSilenceEnabled)
                 }
@@ -8854,6 +8854,8 @@ private struct MacSTThemeView: View {
                 }
                 .settingsAnchor("library.sectionOrder")
             }
+            // 艺人页区块的先后与显隐,和艺人页「更多 › 调整区块」是同一组。
+            MacArtistPageSectionsGroup()
         }
     }
 

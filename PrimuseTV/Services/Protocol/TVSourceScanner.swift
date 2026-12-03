@@ -2521,12 +2521,11 @@ extension TVSourceScanner {
 
             case .fnMusic:
                 let client = fnMusicClient(source: routedSource, credential: credential)
-                let tracks = try await client.searchTracks(query: trimmed, limit: capped)
                 var seen = Set<String>()
-                return tracks.compactMap { track -> Song? in
-                    guard seen.insert(track.guid).inserted else { return nil }
-                    return track.makeSong(sourceID: source.id, albumArtistName: nil)
-                }
+                let tracks = try await client.searchTracks(query: trimmed, limit: capped).filter { seen.insert($0.guid).inserted }
+                // 和手机同一口径：CUE 分轨按专辑补上起点，不然点开每首都从整轨开头放。
+                let located = (try? await FnMusicCueTrackGroups.resolveSubset(tracks, using: client.library)) ?? tracks
+                return located.compactMap { $0.makeSong(sourceID: source.id, albumArtistName: nil) }
 
             case .daoliyu:
                 guard let baseURL = DaoLiYuAPIProtocol.serverBaseURL(
@@ -2689,6 +2688,7 @@ extension TVSourceScanner {
 
         let cueCatalog = try await cueGroups.resolvedCatalog(using: client.library)
         if !cueCatalog.complete { catalogDriftObserved = true }
+        if let unlocated = FnMusicCueTrackGroups.unlocatedSummary(cueCatalog.tracks) { plog("TV FN cue tracks without start \(unlocated)") }
         for track in cueCatalog.tracks {
             try Task.checkCancellation()
             try await append(track)

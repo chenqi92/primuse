@@ -162,6 +162,26 @@ final class ReturnToForegroundMaintenanceTests: LibraryReleasedTwinTestCase {
                        ["dl5-idle-arrive-1", "remote-arrive-2", "remote-none"])
     }
 
+    /// 后台每次唤醒都会重试一次:上一次读遍目录一个也没认领到、身份和目录都没变时,这一次不再整库读。
+    func testRetryAfterAMissSkipsTheCatalogReadWhileNothingChanged() async throws {
+        let (directory, _) = try await pendingIdentityFixture("dl5-repeat", arrive: false)
+        let candidate = try await catalogLaunch(directory, "dl5-repeat-never")
+        let before = outcome(candidate)
+        MusicLibrary.BackgroundMaintenanceTimer.delayForTesting = .milliseconds(200)
+
+        candidate.resumePendingIdentityResolution()
+        try await waitFor { self.events(.pendingIdentities).contains("without the song model") }
+        XCTAssertNotNil(candidate.pendingIdentityCatalogMiss, "a read that found none is remembered")
+
+        candidate.resumePendingIdentityResolution()
+        try await waitFor { self.events(.pendingIdentities).contains("skipped") }
+        let events = events(.pendingIdentities)
+        XCTAssertEqual(events.filter { $0 == "without the song model" }.count, 1, "the second retry does not read again")
+        XCTAssertEqual(events.last, "skipped", "\(events)")
+        XCTAssertEqual(outcome(candidate), before, "skipping drops nothing")
+        XCTAssertEqual(candidate.pendingHistoryIdentitiesForTesting.count, 3)
+    }
+
     // MARK: Real work
 
     func testIdentitiesThatNowResolveAreResolvedFromTheCatalogAndPersistAcrossRelaunch() async throws {

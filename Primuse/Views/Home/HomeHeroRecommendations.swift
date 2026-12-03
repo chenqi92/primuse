@@ -240,7 +240,7 @@ struct HomeHeroRecommendationSection: View {
                             ForEach(Array(albums.enumerated()), id: \.element.id) { index, album in
                                 NavigationLink(value: HomeHeroRecommendationDestination.albums) {
                                     HomeHeroRecommendationCard(
-                                        metrics: metrics, songs: Array(library.albumSongs(album.id).prefix(appearance.cover == .collage ? 4 : 1)),
+                                        metrics: metrics, songs: Array(catalog.albums.songs(ofAlbum: album.id, preview: isInteractive ? nil : previewSongs).prefix(appearance.cover == .collage ? 4 : 1)),
                                         title: album.title, subtitle: album.artistName ?? "",
                                         appearance: appearance, medium: style == .medium,
                                         focused: focused(index, count: albums.count)
@@ -329,6 +329,8 @@ private struct HomeHeroRecommendationRefresh: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            // 推荐的专辑的歌在主线程外读好,卡片、封面墙、详情页头图不在 body 里读目录(PM-NTWKF2)。
+            .task(id: isEnabled ? models.map { $0.albumSongsKey(library: library) } : []) { for model in models where isEnabled { await model.loadAlbumSongs(library: library) } }
             .task(id: refreshKey) {
                 guard isEnabled, scenePhase == .active, library.isReady || library.isUsable else { return }
                 let force = refreshRound != handledRefreshRound
@@ -349,9 +351,7 @@ private struct HomeHeroRecommendationRefresh: ViewModifier {
                     day = HomeHeroRecommendationPolicy.dayStamp(Date())
                 }
             }
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .active { day = HomeHeroRecommendationPolicy.dayStamp(Date()) }
-            }
+            .onChange(of: scenePhase) { _, phase in if phase == .active { day = HomeHeroRecommendationPolicy.dayStamp(Date()) } }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
                 day = HomeHeroRecommendationPolicy.dayStamp(Date())
             }
@@ -618,7 +618,7 @@ struct HomeHeroCoverWallSection: View {
 
     private func albumItems(_ albums: [Album]) -> [HomeHeroCoverWallItem] {
         albums.prefix(HomeHeroCoverWallMetrics.maximumTiles).compactMap { album in
-            library.albumSongs(album.id).first.map { HomeHeroCoverWallItem(song: $0, album: album, queueIndex: 0) }
+            model.songs(ofAlbum: album.id, preview: isInteractive ? nil : previewSongs).first.map { HomeHeroCoverWallItem(song: $0, album: album, queueIndex: 0) }
         }
     }
 
@@ -916,7 +916,7 @@ struct HomeHeroRecommendationDetail: View {
     private var collectionArtwork: [Song] {
         var seen = Set<String>()
         let candidates = content == .albums
-            ? model.albums.compactMap { library.albumSongs($0.id).first } : model.songs
+            ? model.albums.compactMap { model.songs(ofAlbum: $0.id).first } : model.songs
         let distinct = candidates.filter { song in
             guard let cover = song.coverArtFileName, !cover.isEmpty else { return false }
             return seen.insert(cover).inserted
@@ -996,7 +996,7 @@ struct HomeHeroRecommendationDetail: View {
             controls {
                 Button {
                     let songs = content == .albums && !model.albums.isEmpty
-                        ? model.albums.flatMap { library.albumSongs($0.id).filteredPlayable() }
+                        ? model.albums.flatMap { model.songs(ofAlbum: $0.id).filteredPlayable() }
                         : model.songs
                     play(songs, startingAt: 0)
                 } label: {

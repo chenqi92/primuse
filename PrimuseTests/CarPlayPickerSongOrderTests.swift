@@ -216,6 +216,41 @@ final class CarPlayPickerSongOrderTests: XCTestCase {
         await library.stopCatalogMirror()
     }
 
+    /// 「前往专辑 / 艺人」点下去推的页，和按钮亮不亮读同一处：目录暂停跟写时内存那条只答 nil，这里照样找得到。
+    func testNowPlayingNavigationTargetsFollowTheCatalogWhileWritesAreSuspended() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CarPlayNowPlayingTargets-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = MusicLibrary(
+            storageDirectory: directory, deferredMaintenanceAllowed: { true }, catalogMirroring: .enabled(startDelay: .zero)
+        )
+        let song = Song(
+            id: "nav-target-1", title: "Night Drive", albumTitle: "Midnight", artistName: "Synth Band",
+            duration: 220, fileFormat: .flac, filePath: "/music/night-drive.flac", sourceID: "src-nav"
+        )
+        library.addSongs([song], affectedSourceIDs: ["src-nav"])
+        await library.waitForCatalogMirror()
+        let stored = try XCTUnwrap(library.song(id: song.id))
+        let albumID = try XCTUnwrap(stored.albumID)
+
+        library.catalogHost?.pendingWrites.suspend()
+        XCTAssertNil(library.visibleAlbum(id: albumID), "the in-memory lookup gives up while writes are suspended")
+        let targets = await CarPlayNowPlayingNavigationCache.targets(for: stored, in: library)
+        XCTAssertEqual(targets.album?.id, albumID)
+        XCTAssertEqual(targets.artists.map(\.name), ["Synth Band"])
+        let availability = await CarPlayNowPlayingNavigationCache.resolve(song: stored, in: library)
+        XCTAssertTrue(availability.hasAlbum && availability.hasLinkedArtists)
+        library.catalogHost?.pendingWrites.resumeFollowing()
+
+        library.updateDisabledSourceIDs(["src-nav"])
+        await library.waitForCatalogMirror()
+        let disabled = await CarPlayNowPlayingNavigationCache.targets(for: stored, in: library)
+        XCTAssertNil(disabled.album)
+        XCTAssertTrue(disabled.artists.isEmpty)
+        await library.stopCatalogMirror()
+    }
+
     func testCarPlayNowPlayingButtonsExposeSelectedStateAndAccessibilityLabels() throws {
         let player = AppServices.shared.playerService
         let delegate = CarPlaySceneDelegate()

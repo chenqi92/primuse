@@ -14,7 +14,8 @@ struct SplitTrackAllSourcesTests {
         startTime: Double? = nil,
         endTime: Double? = nil,
         cueSheet: String? = nil,
-        fileName: String? = nil
+        fileName: String? = nil,
+        discNo: Int? = nil
     ) throws -> FnMusicCatalogTrack {
         var audio: [String: Any] = ["format": "flac"]
         if let imagePath { audio["path"] = imagePath }
@@ -32,7 +33,19 @@ struct SplitTrackAllSourcesTests {
         if let endTime { json["endTime"] = endTime }
         if let cueSheet { json["cueSheet"] = cueSheet }
         if let fileName { json["filename"] = fileName }
+        if let discNo { json["discNo"] = discNo }
         return try #require(FnMusicCatalogTrack(json: json))
+    }
+
+    /// 整轨 15 分钟、曲目合计 5 分钟的一张碟；`numbered` 为假时模拟不带曲号的精简曲目行。
+    private static func shortImageRow(_ number: Int, numbered: Bool = true) -> [String: Any] {
+        var row: [String: Any] = [
+            "guid": "s-\(number)", "title": "Short \(number)", "isCue": true, "duration": 100_000,
+            "albumGUID": "album-short",
+            "audioSpec": ["format": "flac", "path": "/music/Short.flac", "duration": 900_000],
+        ]
+        if numbered { row["trackNo"] = number }
+        return row
     }
 
     @Test("Feiniu CUE reconstructs timeline with CD pregap and integer-second duration rounding")
@@ -87,6 +100,136 @@ struct SplitTrackAllSourcesTests {
             #expect(buffered)
         }
         #expect(missingImageDuration.resolvedTracks().map(\.cueStartTime) == [0.0, 100.0])
+    }
+
+    @Test("Feiniu CUE estimates a sequential timeline only when the strict check fails and numbering starts at 1")
+    func fnMusicSequentialEstimateForUnmatchedImages() throws {
+        // 列表只给了前三首（合计 300s，整轨 600s，差得比首轨前隙上限多）：严格校验不定位，
+        // 估算按曲号把时长首尾相接，从整轨 0:00 排起。
+        var tailMissing = FnMusicCueTrackGroups()
+        for track in try [
+            fnCueRow(guid: "t-3", trackNo: 3, durationMs: 100_000),
+            fnCueRow(guid: "t-1", trackNo: 1, durationMs: 100_000),
+            fnCueRow(guid: "t-2", trackNo: 2, durationMs: 100_000),
+        ] {
+            let buffered = tailMissing.buffer(track)
+            #expect(buffered)
+        }
+        #expect(tailMissing.resolvedTracks().allSatisfy { $0.cueStartTime == nil })
+        let estimated = try tailMissing.resolvedTracks(estimatingUnmatched: true)
+            .map { try #require($0.makeSong(sourceID: "fn")) }
+        #expect(estimated.map(\.title) == ["Track 1", "Track 2", "Track 3"])
+        #expect(estimated.map(\.cueStartTime) == [0, 100, 200])
+        #expect(estimated.map(\.cueEndTime) == [100, 200, 300])
+
+        // 严格校验能对上的照旧用严格结果（首轨前隙 2s），估算不改写它。
+        var pregap = FnMusicCueTrackGroups()
+        for track in try [
+            fnCueRow(guid: "g-1", trackNo: 1, durationMs: 299_000, imageDurationMs: 600_000),
+            fnCueRow(guid: "g-2", trackNo: 2, durationMs: 299_000, imageDurationMs: 600_000),
+        ] {
+            _ = pregap.buffer(track)
+        }
+        #expect(pregap.resolvedTracks(estimatingUnmatched: true).map(\.cueStartTime) == [2, 301])
+
+        // 整轨时长各报各的（多文件 CUE 每轨一个文件）、合计超出整轨、缺了前面的曲号：都不估，
+        // 播放仍从各自文件开头放。
+        var differingImages = FnMusicCueTrackGroups()
+        for track in try [
+            fnCueRow(guid: "x-1", trackNo: 1, durationMs: 200_000, imageDurationMs: 200_000),
+            fnCueRow(guid: "x-2", trackNo: 2, durationMs: 250_000, imageDurationMs: 250_000),
+        ] {
+            _ = differingImages.buffer(track)
+        }
+        #expect(differingImages.resolvedTracks(estimatingUnmatched: true).allSatisfy { $0.cueStartTime == nil })
+
+        var overshoot = FnMusicCueTrackGroups()
+        for track in try [
+            fnCueRow(guid: "o-1", trackNo: 1, durationMs: 100_000, imageDurationMs: 250_000),
+            fnCueRow(guid: "o-2", trackNo: 2, durationMs: 100_000, imageDurationMs: 250_000),
+            fnCueRow(guid: "o-3", trackNo: 3, durationMs: 100_000, imageDurationMs: 250_000),
+        ] {
+            _ = overshoot.buffer(track)
+        }
+        #expect(overshoot.resolvedTracks(estimatingUnmatched: true).allSatisfy { $0.cueStartTime == nil })
+
+        var loneSecond = FnMusicCueTrackGroups()
+        let second = try fnCueRow(guid: "l-2", trackNo: 2, durationMs: 100_000)
+        _ = loneSecond.buffer(second)
+        #expect(loneSecond.resolvedTracks(estimatingUnmatched: true).first?.cueStartTime == nil)
+
+        var loneFirst = FnMusicCueTrackGroups()
+        let opening = try fnCueRow(guid: "l-1", trackNo: 1, durationMs: 100_000)
+        _ = loneFirst.buffer(opening)
+        let first = try #require(loneFirst.resolvedTracks(estimatingUnmatched: true).first)
+        #expect(first.cueStartTime == 0)
+        #expect(first.cueEndTime == 100)
+    }
+
+    @Test("Feiniu CUE rows without a file path group per album disc")
+    func fnMusicPathlessRowsGroupPerDisc() throws {
+        var groups = FnMusicCueTrackGroups()
+        for track in try [
+            fnCueRow(guid: "a-1", trackNo: 1, durationMs: 100_000, imagePath: nil, imageDurationMs: nil, discNo: 1),
+            fnCueRow(guid: "b-1", trackNo: 1, durationMs: 120_000, imagePath: nil, imageDurationMs: nil, discNo: 2),
+            fnCueRow(guid: "a-2", trackNo: 2, durationMs: 100_000, imagePath: nil, imageDurationMs: nil, discNo: 1),
+            fnCueRow(guid: "b-2", trackNo: 2, durationMs: 120_000, imagePath: nil, imageDurationMs: nil, discNo: 2),
+        ] {
+            let buffered = groups.buffer(track)
+            #expect(buffered)
+        }
+        let byID = Dictionary(uniqueKeysWithValues: groups.resolvedTracks().map { ($0.guid, $0) })
+        #expect(byID["a-1"]?.cueStartTime == 0)
+        #expect(byID["a-2"]?.cueStartTime == 100)
+        #expect(byID["b-1"]?.cueStartTime == 0)
+        #expect(byID["b-2"]?.cueStartTime == 120)
+    }
+
+    @Test("Feiniu catalog resolution estimates after album detail and when album detail fails")
+    func fnMusicResolvedCatalogEstimatesAfterAlbumDetail() async throws {
+        // 曲目行不带曲号：专辑详情补上曲号后，整轨仍对不上，按曲号估算。
+        let detailLibrary = FnMusicLibraryClient { request in
+            let rows: [[String: Any]] = request.path == "/track/album-detail/list"
+                ? (1...3).map { Self.shortImageRow($0) } : []
+            let payload: [String: Any] = ["list": rows, "total": rows.count]
+            return try JSONSerialization.data(withJSONObject: payload)
+        }
+        var slimRows = FnMusicCueTrackGroups()
+        for number in 1...3 {
+            let track = try #require(FnMusicCatalogTrack(json: Self.shortImageRow(number, numbered: false)))
+            _ = slimRows.buffer(track)
+        }
+        let resolved = try await slimRows.resolvedCatalog(using: detailLibrary)
+        #expect(resolved.complete)
+        let starts = Dictionary(uniqueKeysWithValues: resolved.tracks.map { ($0.guid, $0.cueStartTime) })
+        #expect(starts == ["s-1": 0, "s-2": 100, "s-3": 200])
+
+        // 专辑详情读失败：记成不完整，但手上的曲目照样估算。
+        let failingLibrary = FnMusicLibraryClient { _ in throw URLError(.notConnectedToInternet) }
+        var listed = FnMusicCueTrackGroups()
+        for number in 1...2 {
+            let track = try #require(FnMusicCatalogTrack(json: Self.shortImageRow(number)))
+            _ = listed.buffer(track)
+        }
+        let partial = try await listed.resolvedCatalog(using: failingLibrary)
+        #expect(!partial.complete)
+        #expect(partial.tracks.map(\.cueStartTime) == [0, 100])
+        #expect(partial.tracks.map(\.cueEndTime) == [100, 200])
+    }
+
+    @Test("Feiniu unlocated CUE summary counts tracks and the step each image stopped at")
+    func fnMusicUnlocatedSummary() throws {
+        let located = try fnCueRow(guid: "ok-1", trackNo: 1, durationMs: 100_000, startTime: 0, endTime: 100)
+        #expect(located.cueStartTime == 0)
+        #expect(FnMusicCueTrackGroups.unlocatedSummary([located]) == nil)
+        let tracks = try [
+            located,
+            fnCueRow(guid: "d-1", trackNo: 1, durationMs: 200_000, imagePath: "/music/Multi.cue", imageDurationMs: 200_000),
+            fnCueRow(guid: "d-2", trackNo: 2, durationMs: 250_000, imagePath: "/music/Multi.cue", imageDurationMs: 250_000),
+            fnCueRow(guid: "n-3", trackNo: 3, durationMs: 100_000, imagePath: "/music/Lone.flac"),
+        ]
+        #expect(FnMusicCueTrackGroups.unlocatedSummary(tracks)
+            == "tracks=3 images=2 withoutImage=0 imageDurationsDiffer=1 numberingNotFromOne=1")
     }
 
     @Test("Feiniu inline cueSheet text and millisecond offsets resolve per-track windows")

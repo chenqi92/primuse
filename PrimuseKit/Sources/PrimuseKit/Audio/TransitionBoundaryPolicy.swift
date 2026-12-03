@@ -8,9 +8,10 @@ import Foundation
 /// then the adaptive blend, then today's smart plan, then the fixed overlap.
 /// Everything the policy cannot be sure about falls to the smart plan or the
 /// fixed overlap, which the player already knew how to run.
+/// 用户存的过渡同样只在淡入淡出开着时才用:关着(或这个输出用不上)时照旧是 `off`。
 public enum TransitionBoundaryPolicy {
     public enum Rule: String, Equatable, Sendable {
-        /// Nothing fills this in yet; reserved for transitions the user saved.
+        /// A transition the user saved for this pair of songs (`SavedSongTransitionPolicy`).
         case savedTransition
         case masteredGapless
         case adaptive
@@ -69,14 +70,18 @@ public enum TransitionBoundaryPolicy {
         }
     }
 
-    /// A blend a user saved for a pair of songs. Reserved: no code produces one yet.
+    /// A blend a user saved for a pair of songs, already fitted to this
+    /// boundary (`SavedSongTransitionPolicy.Applied.boundaryTransition()`).
     public struct SavedTransition: Equatable, Sendable {
         public var plan: AdaptivePlan
         public var reason: String
+        /// 下一首从这里开始放(它自己的歌曲时间)。
+        public var incomingStart: TimeInterval
 
-        public init(plan: AdaptivePlan, reason: String) {
+        public init(plan: AdaptivePlan, reason: String, incomingStart: TimeInterval = 0) {
             self.plan = plan
             self.reason = reason
+            self.incomingStart = incomingStart
         }
     }
 
@@ -166,11 +171,14 @@ public enum TransitionBoundaryPolicy {
         public var plan: AdaptivePlan?
         /// A short line for the log: which rule decided and why.
         public var reason: String
+        /// 只有用户存的过渡会让下一首不从开头放;其余规则都是 0。
+        public var incomingStart: TimeInterval
 
-        public init(rule: Rule, plan: AdaptivePlan? = nil, reason: String) {
+        public init(rule: Rule, plan: AdaptivePlan? = nil, reason: String, incomingStart: TimeInterval = 0) {
             self.rule = rule
             self.plan = plan
             self.reason = reason
+            self.incomingStart = incomingStart
         }
     }
 
@@ -191,11 +199,12 @@ public enum TransitionBoundaryPolicy {
     // MARK: - Decision
 
     public static func decide(_ input: Input) -> Decision {
-        if let saved = input.savedTransition {
-            return Decision(rule: .savedTransition, plan: saved.plan, reason: saved.reason)
-        }
         guard input.crossfadeIsOn else {
             return Decision(rule: .off, reason: "crossfade off")
+        }
+        // 串烧按自己的片段定时,存的过渡不插手。
+        if let saved = input.savedTransition, !input.isMedley {
+            return Decision(rule: .savedTransition, plan: saved.plan, reason: saved.reason, incomingStart: saved.incomingStart)
         }
         guard input.isSmartMode else {
             return Decision(rule: .fixed, reason: "fixed mode")

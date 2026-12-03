@@ -1396,6 +1396,7 @@ struct RecentPlaybackSection: View {
         // 跟着首页一起滚动:macOS 15 上不能用系统按钮和 NavigationLink,原因见 `PMScrollingButton`。
         case .song(let song):
             PMScrollingButton { Task { await player.play(queue: [song]) } } label: { label(tile.content) }
+                .contextMenu { songMenu(song) }
         case .album(let album):
             #if os(macOS)
             MacHomeDetailLink(album: album) { label(tile.content) }
@@ -1420,6 +1421,26 @@ struct RecentPlaybackSection: View {
             #else
             NavigationLink(value: artist) { label(tile.content) }.buttonStyle(.plain)
             #endif
+        }
+    }
+
+    /// 点一下只放这一首；长按还能排到下一首或加到队尾，不打断正在放的（#524）。
+    @ViewBuilder
+    private func songMenu(_ song: Song) -> some View {
+        Button { Task { await player.play(queue: [song]) } } label: {
+            Label("play", systemImage: "play.fill")
+        }
+        Button {
+            guard player.insertNextInQueue([song]) != nil else { return }
+            QueueReceipt.announce(.next, systemImage: "text.line.first.and.arrowtriangle.forward")
+        } label: {
+            Label("insert_next", systemImage: "text.line.first.and.arrowtriangle.forward")
+        }
+        Button {
+            player.appendToQueue([song])
+            QueueReceipt.announce(.last, systemImage: "text.line.last.and.arrowtriangle.forward")
+        } label: {
+            Label("add_to_queue", systemImage: "text.line.last.and.arrowtriangle.forward")
         }
     }
 

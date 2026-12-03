@@ -1741,7 +1741,7 @@ final class FnMusicSourceTests: XCTestCase {
         XCTAssertEqual(disconnects, 1)
     }
 
-    private func makeSource(
+    func makeSource(
         connectionMode: FnMusicConnectionMode = .address,
         loginDelay: TimeInterval = 0,
         discoveryDelay: TimeInterval = 0,
@@ -1835,7 +1835,7 @@ private final class FavoriteSourceStub: ServerFavoriteSourcesProviding, ServerFa
     func republishNowPlayingSurfaces() {}
 }
 
-private final class FnMusicSourceURLProtocol: URLProtocol, @unchecked Sendable {
+final class FnMusicSourceURLProtocol: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     private struct State {
         var logins = 0

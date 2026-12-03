@@ -8307,7 +8307,7 @@ extension AudioPlayerService {
         for song: Song,
         url: URL,
         outputFormat: AVAudioFormat,
-        sourceStreamEpoch: UInt64
+        sourceStreamEpoch: UInt64, openingSkip: TimeInterval = 0
     ) async -> AudioBufferStream? {
         if url.scheme == SourceManager.cloudStreamingScheme
             || url.scheme == "http"
@@ -8318,8 +8318,8 @@ extension AudioPlayerService {
             ) else { return nil }
         }
         let onResolveLength = makeResolveLengthCallback(for: song)
-        // The next CUE track or medley slice opens at its start, not the file top.
-        let sliceStart = decoderStartTime(for: song)
+        // The next CUE track or medley slice opens at its start, not the file top; 存的过渡再往后跳 openingSkip。
+        let sliceStart = decoderStartTime(for: song) + openingSkip
         let startingAt: TimeInterval? = sliceStart > 0 ? sliceStart : nil
 
         let rawStream: AudioBufferStream?
