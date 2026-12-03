@@ -2086,7 +2086,9 @@ struct PlaylistDetailView: View {
                                     )
                                     .contextMenu {
                                         // 菜单里读曲库、离线状态、多选状态：放进小视图，建行时不读。
-                                        MacDeferredSongMenu { macSongContextMenu(for: song, isPinned: rowPinned) }
+                                        SongSelectionAwareContextMenu(selection: selection, songID: song.id) {
+                                            macSongContextMenu(for: song, isPinned: rowPinned)
+                                        }
                                     }
                             case .pending(let pending):
                                 HStack(spacing: 12) {

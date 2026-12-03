@@ -1254,8 +1254,8 @@ struct AlbumDetailView: View {
                                     defaultAction: { playSong(song) }
                                 )
                                 .contextMenu {
-                                    // 菜单里读曲库、离线状态、有声分类、多选状态：放进小视图，建行时不读。
-                                    MacDeferredSongMenu { macTrackContextMenu(for: song) }
+                                    // 菜单里读曲库、离线状态、有声分类、多选状态：放进小视图，建行时不读；多选时作用于全部选中的歌。
+                                    SongSelectionAwareContextMenu(selection: selection, songID: song.id) { macTrackContextMenu(for: song) }
                                 }
                         }
                     }

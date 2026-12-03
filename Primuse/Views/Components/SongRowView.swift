@@ -175,11 +175,11 @@ struct SongRowView: View {
         // 菜单修饰符跨选择态常驻，iPhone 选择中只把内容清空（空菜单不弹出）：
         // 按开关拆掉修饰符会替换承载菜单的子树，正是 77906e03 修过的崩溃形态。
         .songRowContextMenu(isEnabled: actionRequest == nil && !actionsOnly) {
-            if !hidesContextMenuDuringSelection {
-                songActionMenuContent(
-                    entryPoint: .songRowContextMenu,
-                    offline: offlineSnapshot
-                )
+            // Mac 上右键点在多选中选中的行上:菜单作用于全部选中的歌。
+            SongSelectionAwareContextMenu(selection: selection, songID: song.id) {
+                if !hidesContextMenuDuringSelection {
+                    songActionMenuContent(entryPoint: .songRowContextMenu, offline: offlineSnapshot)
+                }
             }
         }
         .menuOrder(.fixed)
