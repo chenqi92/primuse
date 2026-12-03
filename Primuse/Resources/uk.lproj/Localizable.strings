@@ -1698,6 +1698,17 @@
 "back_to_options" = "Назад";
 "apple_music_library_syncing" = "Синхронізація медіатеки Apple Music…";
 "keyboard_shortcuts_not_set" = "Не встановлено";
+"keyboard_shortcuts_navigation_section" = "Навігація та панелі";
+"keyboard_shortcuts_builtin_hint" = "Вбудовані скорочення: ⌘1–⌘6 перемикають розділи бічної панелі; у редакторі тексту: Пробіл (Пуск/Пауза), T (Мітка), ←/→ (Зміна рядка), ⌥←/⌥→ (Перемотка 3 с), [ / ] (Зсув ±0,1 с), ⌘Z/⇧⌘Z (Скасувати/Повторити), ⌘S (Зберегти).";
+"keyboard_shortcut_seek_forward" = "Перемотати вперед на 10 с";
+"keyboard_shortcut_seek_backward" = "Перемотати назад на 10 с";
+"keyboard_shortcut_toggle_mute" = "Вимкнути / увімкнути звук";
+"keyboard_shortcut_toggle_like" = "Вподобати / прибрати поточний трек";
+"keyboard_shortcut_toggle_queue" = "Показати / приховати чергу";
+"keyboard_shortcut_toggle_now_playing" = "Показати / приховати «Зараз грає»";
+"keyboard_shortcut_edit_tags" = "Редагувати теги треку";
+"keyboard_shortcut_navigate_back" = "Назад";
+"keyboard_shortcut_navigate_forward" = "Вперед";
 "local_import_copy_title" = "Копіювати до Primuse";
 "ai_listening_context_consent" = "Дозволити надсилання мінімальних відомостей про музичні вподобання та пісні-кандидати";
 "smart_mac_match" = "Збіг";

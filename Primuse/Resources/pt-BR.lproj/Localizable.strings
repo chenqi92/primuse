@@ -1865,6 +1865,17 @@
 "keyboard_shortcuts_conflict_title" = "Atalho já em uso";
 "keyboard_shortcuts_modifier_required" = "Adicione Command, Option, Control ou Shift a esta tecla.";
 "keyboard_shortcuts_not_set" = "Não definido";
+"keyboard_shortcuts_navigation_section" = "Navegação e painéis";
+"keyboard_shortcuts_builtin_hint" = "Atalhos integrados: ⌘1–⌘6 alternam a barra lateral; no editor de letras: Espaço (Reproduzir/Pausar), T (Marcar), ←/→ (Mudar linha), ⌥←/⌥→ (Avançar/voltar 3 s), [ / ] (Ajustar ±0,1 s), ⌘Z/⇧⌘Z (Desfazer/Refazer) e ⌘S (Salvar).";
+"keyboard_shortcut_seek_forward" = "Avançar 10 s";
+"keyboard_shortcut_seek_backward" = "Voltar 10 s";
+"keyboard_shortcut_toggle_mute" = "Silenciar / ativar som";
+"keyboard_shortcut_toggle_like" = "Curtir / descurtir música atual";
+"keyboard_shortcut_toggle_queue" = "Mostrar / ocultar fila";
+"keyboard_shortcut_toggle_now_playing" = "Mostrar / ocultar Tocando agora";
+"keyboard_shortcut_edit_tags" = "Editar tags da música";
+"keyboard_shortcut_navigate_back" = "Voltar";
+"keyboard_shortcut_navigate_forward" = "Avançar";
 "keyboard_shortcuts_playback_section" = "Controles de reprodução";
 "keyboard_shortcuts_press_combination" = "Pressione a nova combinação de teclas agora.";
 "keyboard_shortcuts_recorder_hint" = "Escolha uma ação abaixo e pressione o atalho que deseja usar.";

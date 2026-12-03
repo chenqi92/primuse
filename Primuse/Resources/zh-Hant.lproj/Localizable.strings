@@ -3425,6 +3425,17 @@
 "keyboard_shortcuts_clear" = "清除快速鍵";
 "keyboard_shortcuts_recording_short" = "錄製中…";
 "keyboard_shortcuts_not_set" = "未設定";
+"keyboard_shortcuts_navigation_section" = "導覽與面板";
+"keyboard_shortcuts_builtin_hint" = "內建快捷鍵：⌘1–⌘6 切換側欄分區；在歌詞編輯器中使用空白鍵（播放/暫停）、T（打軸）、←/→（換句）、⌥←/⌥→（倒退/快轉 3 秒）、[ / ]（微調 ±0.1 秒）、⌘Z/⇧⌘Z（還原/重做）與 ⌘S（儲存）。";
+"keyboard_shortcut_seek_forward" = "快轉 10 秒";
+"keyboard_shortcut_seek_backward" = "倒退 10 秒";
+"keyboard_shortcut_toggle_mute" = "靜音 / 取消靜音";
+"keyboard_shortcut_toggle_like" = "喜歡 / 取消喜歡目前歌曲";
+"keyboard_shortcut_toggle_queue" = "顯示 / 隱藏播放佇列";
+"keyboard_shortcut_toggle_now_playing" = "展開 / 收合正在播放";
+"keyboard_shortcut_edit_tags" = "編輯目前歌曲標籤";
+"keyboard_shortcut_navigate_back" = "返回上一頁";
+"keyboard_shortcut_navigate_forward" = "前進下一頁";
 
 /* MARK: - macOS 歌詞格式轉換 */
 "lyrics_converter_title" = "歌詞格式轉換";

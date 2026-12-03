@@ -1865,6 +1865,17 @@
 "keyboard_shortcuts_conflict_title" = "शॉर्टकट पहले से ही उपयोग में है";
 "keyboard_shortcuts_modifier_required" = "इस कुंजी में कमांड, विकल्प, नियंत्रण या शिफ्ट जोड़ें।";
 "keyboard_shortcuts_not_set" = "सेट नहीं है";
+"keyboard_shortcuts_navigation_section" = "नेविगेशन और पैनल";
+"keyboard_shortcuts_builtin_hint" = "अंतर्निहित शॉर्टकट: ⌘1–⌘6 साइडबार अनुभाग बदलते हैं; गीत संपादक में: Space (चलाएँ/रोकें), T (टाइमस्टैम्प), ←/→ (पंक्ति बदलें), ⌥←/⌥→ (3 सेकंड आगे/पीछे), [ / ] (±0.1 से समायोजन), ⌘Z/⇧⌘Z (पूर्ववत/पुनः करें), ⌘S (सहेजें)।";
+"keyboard_shortcut_seek_forward" = "10 सेकंड आगे बढ़ाएँ";
+"keyboard_shortcut_seek_backward" = "10 सेकंड पीछे ले जाएँ";
+"keyboard_shortcut_toggle_mute" = "म्यूट / अनम्यूट";
+"keyboard_shortcut_toggle_like" = "वर्तमान गीत पसंद / नापसंद करें";
+"keyboard_shortcut_toggle_queue" = "कतार दिखाएँ / छिपाएँ";
+"keyboard_shortcut_toggle_now_playing" = "अभी चल रहा है दिखाएँ / छिपाएँ";
+"keyboard_shortcut_edit_tags" = "गीत के टैग संपादित करें";
+"keyboard_shortcut_navigate_back" = "पीछे जाएँ";
+"keyboard_shortcut_navigate_forward" = "आगे जाएँ";
 "keyboard_shortcuts_playback_section" = "प्लेबैक नियंत्रण";
 "keyboard_shortcuts_press_combination" = "अब नया कुंजी संयोजन दबाएँ।";
 "keyboard_shortcuts_recorder_hint" = "नीचे एक क्रिया चुनें, फिर उस शॉर्टकट को दबाएं जिसका आप उपयोग करना चाहते हैं।";

@@ -1698,6 +1698,17 @@
 "back_to_options" = "Назад";
 "apple_music_library_syncing" = "Синхронизация медиатеки Apple Music…";
 "keyboard_shortcuts_not_set" = "Не установлено";
+"keyboard_shortcuts_navigation_section" = "Навигация и панели";
+"keyboard_shortcuts_builtin_hint" = "Встроенные сочетания: ⌘1–⌘6 переключают разделы боковой панели; в редакторе текстов: Пробел (Пуск/Пауза), T (Метка), ←/→ (Смена строки), ⌥←/⌥→ (Перемотка 3 с), [ / ] (Сдвиг ±0,1 с), ⌘Z/⇧⌘Z (Отмена/Повтор), ⌘S (Сохранить).";
+"keyboard_shortcut_seek_forward" = "Перемотать вперёд на 10 с";
+"keyboard_shortcut_seek_backward" = "Перемотать назад на 10 с";
+"keyboard_shortcut_toggle_mute" = "Выкл. / вкл. звук";
+"keyboard_shortcut_toggle_like" = "Нравится / убрать отметку";
+"keyboard_shortcut_toggle_queue" = "Показать / скрыть очередь";
+"keyboard_shortcut_toggle_now_playing" = "Показать / скрыть «Сейчас играет»";
+"keyboard_shortcut_edit_tags" = "Изменить теги трека";
+"keyboard_shortcut_navigate_back" = "Назад";
+"keyboard_shortcut_navigate_forward" = "Вперёд";
 "local_import_copy_title" = "Копировать в Primuse.";
 "ai_listening_context_consent" = "Разрешить отправку минимальных сведений о музыкальных предпочтениях и песнях-кандидатах";
 "smart_mac_match" = "Матч";
