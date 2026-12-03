@@ -6814,6 +6814,12 @@
 "player_radio_artwork_style_title" = "Estilo do logotipo";
 "player_artwork_style_radio_footer" = "De ponta a ponta preenche o topo do player com o logotipo da rádio, que se dissolve no fundo. Vale para o player do iPhone na vertical.";
 "player_full_bleed_middle_softening" = "Suavizar a área central";
+"player_artwork_card_look_title" = "Estilo do cartão";
+"player_artwork_card_look_soft" = "Brilho suave";
+"player_artwork_card_look_classic" = "Clássico";
+"player_artwork_card_look_description" = "Brilho suave troca a sombra preta por um halo suave nas cores da própria capa, adiciona uma borda fina mais clara no topo e esfuma levemente as bordas para que a capa pareça flutuar sobre o fundo. Clássico mantém o cartão e a sombra originais. Só a capa em cartão muda; a capa de ponta a ponta, a capa pequena da página de letra e as capas de audiolivros continuam iguais.";
+"player_artwork_card_float" = "Capa flutuante";
+"player_artwork_card_float_description" = "Durante a reprodução, a capa sobe e desce bem devagar e para quando você pausa. Só com Brilho suave; fica parada quando Reduzir Movimento está ativado.";
 "player_full_bleed_top_softening" = "Suavizar a borda superior";
 "player_full_bleed_top_softening_description" = "Quando a capa ocupa o topo do player de ponta a ponta, a faixa atrás da barra de status e da alça mostra uma cópia desfocada da capa que fica nítida para baixo: a hora continua legível e a imagem não tem uma borda superior marcada. Vale para músicas e podcasts.";
 "player_always_dark_title" = "Player sempre escuro";

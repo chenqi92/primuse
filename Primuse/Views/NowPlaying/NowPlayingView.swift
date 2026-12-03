@@ -960,162 +960,6 @@ enum LyricsArtworkPlacement: Hashable {
     case landscapeChrome
 }
 
-struct LyricsArtworkShadow {
-    var opacity: Double = 0
-    var radius: CGFloat = 0
-    var y: CGFloat = 0
-    /// 只有有声内容封面的贴图阴影认它(书的暖色版式是褐色的);飞行封面那条按黑色画。
-    var color: Color = .black
-}
-
-/// 有声内容大封面的阴影(#349)。点封面切到文字稿时封面一路飞向顶上的小封面,`.shadow` 每一帧都要把封面
-/// 内容重画一遍再模糊;这里按封面停着时的边长画一张只有阴影的贴图(封面底下挖空),飞行和暂停缩小时
-/// 贴图跟着封面等比缩放,阴影也跟着一起变小,不再每帧重做模糊。
-private struct LyricsCoverShadowSprite: ViewModifier {
-    /// 封面停着时的边长;飞行途中的大小从这一层量。
-    let side: CGFloat
-    let cornerRadius: CGFloat
-    let shadow: LyricsArtworkShadow
-
-    private struct Geometry: Hashable {
-        let side: CGFloat
-        let cornerRadius: CGFloat
-
-        func matchesShape(of other: Self) -> Bool {
-            abs(cornerRadius / max(side, 1) - other.cornerRadius / max(other.side, 1)) < 0.0001
-        }
-    }
-
-    private typealias Sprite = (image: CGImage, geometry: Geometry)
-
-    @Environment(\.displayScale) private var displayScale
-    /// 正在用的贴图和它按多大的边长画的。
-    @State private var sprite: Sprite?
-
-    private var renderScale: CGFloat { LyricsCoverShadowSpriteCache.renderScale(for: displayScale) }
-    private var geometry: Geometry { Geometry(side: side, cornerRadius: cornerRadius) }
-
-    func body(content: Content) -> some View {
-        // 封面重新出现(从文字稿回来)时是新的一层,先拿画过的那张,不用等一拍才有阴影。
-        let matchingSprite = sprite.flatMap { $0.geometry.matchesShape(of: geometry) ? $0 : nil }
-        let cachedSprite = LyricsCoverShadowSpriteCache.cachedImage(
-            side: side, cornerRadius: cornerRadius, shadow: shadow, scale: renderScale
-        ).map { (image: $0, geometry: geometry) }
-        // 圆角比例变了、新的那张还没画好时，先接着画手上这张，画好再换：不让阴影整个没了一阵再冒出来。
-        let shown = matchingSprite ?? cachedSprite ?? sprite
-        content
-            .background {
-                if let shown { spriteView(shown) }
-            }
-            .task(id: geometry) { await refresh() }
-    }
-
-    private func spriteView(_ sprite: Sprite) -> some View {
-        GeometryReader { geometry in
-            let scale = geometry.size.width / sprite.geometry.side
-            let extent = (sprite.geometry.side + 2 * LyricsCoverShadowSpriteCache.padding(for: shadow)) * scale
-            Image(decorative: sprite.image, scale: renderScale)
-                .resizable()
-                .frame(width: extent, height: extent)
-                .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
-                .opacity(shadow.opacity)
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
-    /// 边长差得不多时直接缩放现有的这张;差得多(转屏、换版面)时等边长停稳再按新的重画,途中先缩放旧的。
-    /// 画一张要做一次大半径模糊,在主线程上要几十毫秒:封面刚出现(展开播放页、从文字稿飞回来)
-    /// 又没有画过的时,等飞行停下再画,画好淡入,不在动画中途卡一下(#361)。
-    private func refresh() async {
-        if let sprite, sprite.geometry.matchesShape(of: geometry),
-           abs(side / sprite.geometry.side - 1) < 0.15 { return }
-        let cached = LyricsCoverShadowSpriteCache.cachedImage(
-            side: side, cornerRadius: cornerRadius, shadow: shadow, scale: renderScale
-        )
-        if cached == nil {
-            try? await Task.sleep(for: .milliseconds(sprite == nil ? 450 : 250))
-            guard !Task.isCancelled else { return }
-        }
-        guard let image = LyricsCoverShadowSpriteCache.image(
-            side: side, cornerRadius: cornerRadius, shadow: shadow, scale: renderScale
-        ) else { return }
-        if sprite == nil, cached == nil {
-            withAnimation(.easeOut(duration: 0.25)) { sprite = (image, geometry) }
-        } else {
-            sprite = (image, geometry)
-        }
-    }
-}
-
-@MainActor
-private enum LyricsCoverShadowSpriteCache {
-    private struct Key: Hashable {
-        let side: CGFloat
-        let cornerRadius: CGFloat
-        let radius: CGFloat
-        let y: CGFloat
-        let color: Color
-        let scale: CGFloat
-    }
-
-    private static var images: [Key: CGImage] = [:]
-    /// 最近用过的在后面;同时在用的只有一两张(大封面、转屏前后)。
-    private static var recent: [Key] = []
-    private static let capacity = 4
-
-    /// 阴影是糊的,两倍分辨率就看不出差别,贴图小一半。
-    static func renderScale(for displayScale: CGFloat) -> CGFloat {
-        min(max(displayScale, 1), 2)
-    }
-
-    /// 阴影画出封面外多远:模糊半径的两倍半,再加上往下的偏移。
-    static func padding(for shadow: LyricsArtworkShadow) -> CGFloat {
-        (shadow.radius * 2.5 + abs(shadow.y)).rounded(.up)
-    }
-
-    static func cachedImage(side: CGFloat, cornerRadius: CGFloat, shadow: LyricsArtworkShadow, scale: CGFloat) -> CGImage? {
-        images[key(side: side, cornerRadius: cornerRadius, shadow: shadow, scale: scale)]
-    }
-
-    static func image(side: CGFloat, cornerRadius: CGFloat, shadow: LyricsArtworkShadow, scale: CGFloat) -> CGImage? {
-        guard side > 0, shadow.opacity > 0, shadow.radius > 0 else { return nil }
-        let key = key(side: side, cornerRadius: cornerRadius, shadow: shadow, scale: scale)
-        if let image = images[key] {
-            recent.removeAll { $0 == key }
-            recent.append(key)
-            return image
-        }
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let renderer = ImageRenderer(content: ZStack {
-            shape
-                .fill(Color.black)
-                .shadow(color: shadow.color, radius: shadow.radius, y: shadow.y)
-            // 封面底下挖空:封面淡入淡出时底下不会透出一块黑。往里缩一点挖,贴图分辨率低于屏幕时
-            // 挖口的那半个像素不会在封面边上透出一道亮线(那一圈被封面盖着)。
-            shape
-                .inset(by: 1)
-                .fill(Color.black)
-                .blendMode(.destinationOut)
-        }
-        .frame(width: side, height: side)
-        .padding(padding(for: shadow))
-        .compositingGroup())
-        renderer.scale = scale
-        guard let image = renderer.cgImage else { return nil }
-        images[key] = image
-        recent.append(key)
-        while recent.count > capacity {
-            images[recent.removeFirst()] = nil
-        }
-        return image
-    }
-
-    private static func key(side: CGFloat, cornerRadius: CGFloat, shadow: LyricsArtworkShadow, scale: CGFloat) -> Key {
-        Key(side: side, cornerRadius: cornerRadius, radius: shadow.radius, y: shadow.y, color: shadow.color, scale: scale)
-    }
-}
-
 private struct LyricsArtworkAnchor {
     let bounds: Anchor<CGRect>
     let cornerRadius: CGFloat
@@ -1138,6 +982,8 @@ private struct LyricsArtworkAnchor {
     /// 圆角占边长的比例，按排版时给槽位的边长和圆角算。暂停缩小、恢复播放时槽位的边长逐帧在变，
     /// 圆角却一下子就是终点值，拿量到的边长去除会算出一串忽大忽小的比例。nil 时按量到的边长算。
     var cornerRadiusRatio: CGFloat? = nil
+    /// 普通播放页的卡片封面位：柔光样式只画在这一位上(见 `ArtworkCardLookPolicy.emphasis`)。
+    var isCardSlot = false
 }
 
 private extension CGRect {
@@ -1180,13 +1026,17 @@ struct LyricsArtworkFlight: ViewModifier, Animatable {
     var topContentInset: CGFloat = 0
     /// 长方形封面盖满槽位的程度：铺满的封面位是 1，卡片与歌词小封面是 0，飞行途中跟着插值。
     var contentFill: CGFloat = 0
+    /// 柔光卡片(见 `ArtworkCardSoftLook.swift`)：nil 时照经典画，这一层一点不变。
+    var softCard: ArtworkCardSoftFlight? = nil
+    /// 柔光画多少：卡片位 1，歌词小封面、铺满位 0，飞行途中插值，光晕、描边、羽化跟着收放。
+    var cardEmphasis: CGFloat = 0
 
     nonisolated var animatableData: AnimatablePair<
         AnimatablePair<
             CGRect.AnimatableData,
             AnimatablePair<CGFloat, AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>>
         >,
-        AnimatablePair<Double, AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>>
+        AnimatablePair<Double, AnimatablePair<CGFloat, AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>>>
     > {
         get {
             AnimatablePair(
@@ -1194,7 +1044,7 @@ struct LyricsArtworkFlight: ViewModifier, Animatable {
                     rect.animatableData,
                     AnimatablePair(cornerRadius, AnimatablePair(bottomFade, AnimatablePair(trailingFade, contentFill)))
                 ),
-                AnimatablePair(shadow.opacity, AnimatablePair(shadow.radius, AnimatablePair(shadow.y, topContentInset)))
+                AnimatablePair(shadow.opacity, AnimatablePair(shadow.radius, AnimatablePair(shadow.y, AnimatablePair(topContentInset, cardEmphasis))))
             )
         }
         set {
@@ -1206,7 +1056,8 @@ struct LyricsArtworkFlight: ViewModifier, Animatable {
             shadow.opacity = newValue.second.first
             shadow.radius = newValue.second.second.first
             shadow.y = newValue.second.second.second.first
-            topContentInset = newValue.second.second.second.second
+            topContentInset = newValue.second.second.second.second.first
+            cardEmphasis = newValue.second.second.second.second.second
         }
     }
 
@@ -1226,7 +1077,7 @@ struct LyricsArtworkFlight: ViewModifier, Animatable {
             width: visible.width,
             height: visible.height
         )
-        content
+        let clipped = content
             .environment(\.artworkContentViewport, artworkViewport)
             .environment(\.artworkContentFill, ArtworkContentFill(
                 visibleRect: visibleRect,
@@ -1241,25 +1092,72 @@ struct LyricsArtworkFlight: ViewModifier, Animatable {
                     .mask { Self.fadeGradient(trailingFade, startPoint: .leading, endPoint: .trailing) }
                     .frame(width: visible.width, height: visible.height)
             }
-            .background {
-                // 常驻封面的阴影用固定尺寸贴图一起缩放，往返歌词或文字稿时不重建模糊。
-                if usesShadowSprite {
-                    Color.clear
-                        .frame(width: renderSize, height: renderSize)
-                        .modifier(LyricsCoverShadowSprite(
-                            side: renderSize,
-                            cornerRadius: shadowCornerRadius ?? max(0, cornerRadius) / scale,
-                            shadow: .init(opacity: 1, radius: 20 * shadowScale, y: 8 * shadowScale)
-                        ))
-                        .opacity(max(0, shadow.opacity))
+        if let softCard {
+            softCardBody(clipped, softCard: softCard, scale: scale, visible: visible)
+        } else {
+            clipped
+                .background {
+                    // 常驻封面的阴影用固定尺寸贴图一起缩放，往返歌词或文字稿时不重建模糊。
+                    if usesShadowSprite {
+                        Color.clear
+                            .frame(width: renderSize, height: renderSize)
+                            .modifier(LyricsCoverShadowSprite(
+                                side: renderSize,
+                                cornerRadius: shadowCornerRadius ?? max(0, cornerRadius) / scale,
+                                shadow: .init(opacity: 1, radius: 20 * shadowScale, y: 8 * shadowScale)
+                            ))
+                            .opacity(max(0, shadow.opacity))
+                    }
                 }
+                .scaleEffect(scale)
+                .if(!usesShadowSprite) { view in
+                    view.shadow(color: .black.opacity(max(0, shadow.opacity)), radius: max(0, shadow.radius), y: shadow.y)
+                }
+                .position(x: rect.midX, y: rect.midY)
+                // 外层已经按矩形逐帧插值，内部缩放和裁切不能再分别追赶目标尺寸。
+                .transaction { $0.animation = nil }
+        }
+    }
+
+    /// 柔光卡片：黑色投影按 `cardEmphasis` 让给封面色光晕；描边、羽化只在卡片位，飞向歌词小封面途中一起收掉；
+    /// 浮动只挪封面本身(光晕不动)，停在卡片位、在播放时才浮。光晕、羽化都是现成的小图，跟着缩放走。
+    private func softCardBody<Clipped: View>(
+        _ clipped: Clipped, softCard: ArtworkCardSoftFlight, scale: CGFloat, visible: CGSize
+    ) -> some View {
+        let spec = ArtworkCardSoftLookSpec.spec(isLight: softCard.isLight)
+        let emphasis = min(max(cardEmphasis, 0), 1)
+        let shadowScale = renderSize / 320
+        let corner = max(0, cornerRadius) / scale
+        return clipped
+            .modifier(ArtworkCardFeather(
+                emphasis: emphasis, size: visible, cornerRadius: shadowCornerRadius ?? corner,
+                featherWidth: renderSize * CGFloat(spec.featherWidthFraction), edgeAlpha: spec.featherEdgeAlpha
+            ))
+            .overlay {
+                ArtworkCardRim(cornerRadius: corner, lineWidth: CGFloat(spec.rimWidth) / scale, spec: spec)
+                    .frame(width: visible.width, height: visible.height)
+                    .opacity(Double(emphasis))
+            }
+            .modifier(ArtworkCardFloat(
+                isActive: softCard.floatsWhenSettled && emphasis >= 1,
+                amplitude: CGFloat(spec.floatAmplitude) / scale,
+                period: spec.floatPeriod
+            ))
+            .background {
+                ArtworkCardGlowLayer(subject: softCard.subject, side: renderSize)
+                    .equatable()
+                    .opacity(Double(emphasis))
+                Color.clear
+                    .frame(width: renderSize, height: renderSize)
+                    .modifier(LyricsCoverShadowSprite(
+                        side: renderSize,
+                        cornerRadius: shadowCornerRadius ?? corner,
+                        shadow: .init(opacity: 1, radius: 20 * shadowScale, y: 8 * shadowScale)
+                    ))
+                    .opacity(ArtworkCardLookPolicy.classicShadowOpacity(shadow.opacity, emphasis: Double(emphasis)))
             }
             .scaleEffect(scale)
-            .if(!usesShadowSprite) { view in
-                view.shadow(color: .black.opacity(max(0, shadow.opacity)), radius: max(0, shadow.radius), y: shadow.y)
-            }
             .position(x: rect.midX, y: rect.midY)
-            // 外层已经按矩形逐帧插值，内部缩放和裁切不能再分别追赶目标尺寸。
             .transaction { $0.animation = nil }
     }
 
@@ -1361,10 +1259,13 @@ struct NowPlayingCardArtworkCompositor<Artwork: View>: UIViewControllerRepresent
     var placement: LyricsArtworkPlacement
     var artworkAppearsPlaying: Bool
     var containerSize: CGSize
+    /// 柔光卡片(nil 照经典画)与它在这一位上画多少。
+    var softCard: ArtworkCardSoftStageInput? = nil
+    var cardEmphasis: CGFloat = 0
     @ViewBuilder var artwork: () -> Artwork
 
     func makeUIViewController(context: Context) -> NowPlayingCardArtworkStageController<Artwork> {
-        NowPlayingCardArtworkStageController(
+        let controller = NowPlayingCardArtworkStageController(
             key: key,
             environment: context.environment,
             artwork: artwork(),
@@ -1375,9 +1276,12 @@ struct NowPlayingCardArtworkCompositor<Artwork: View>: UIViewControllerRepresent
             artworkAppearsPlaying: artworkAppearsPlaying,
             containerSize: containerSize
         )
+        controller.stageView.updateSoftCard(softCard, emphasis: cardEmphasis, environment: context.environment)
+        return controller
     }
 
     func updateUIViewController(_ controller: NowPlayingCardArtworkStageController<Artwork>, context: Context) {
+        controller.stageView.updateSoftCard(softCard, emphasis: cardEmphasis, environment: context.environment)
         controller.update(
             key: key,
             environment: context.environment,
@@ -1518,15 +1422,22 @@ final class NowPlayingCardArtworkStageView: UIView {
         var cornerRadius: CGFloat
         var shadowOpacity: Double
         var renderSize: CGFloat
+        var cardEmphasis: CGFloat = 0
     }
 
     let moverView = UIView()
     let shadowContainerView = UIView()
     let shadowImageView = UIImageView()
+    /// 封面浮动只挪这一层(光晕、投影留在原位);经典样式时它一直不动。
+    let floatView = UIView()
     let clipView = UIView()
+    /// 柔光卡片的光晕、描边、羽化与浮动(见 `ArtworkCardSoftStage.swift`);经典样式时为 nil,一层也不加。
+    var softLayers: ArtworkCardSoftStageLayers?
+    var softCard: ArtworkCardSoftStageInput?
+    var cardEmphasis: CGFloat = 0
     private weak var hostedContentView: UIView?
     private var hasLaidOutOnce = false
-    private var lastPose: Pose?
+    var lastPose: Pose?
     private var lastPlacement: LyricsArtworkPlacement?
     private var lastAppearsPlaying: Bool?
     private var lastContainerSize: CGSize?
@@ -1552,11 +1463,15 @@ final class NowPlayingCardArtworkStageView: UIView {
         shadowImageView.contentMode = .scaleToFill
         shadowContainerView.addSubview(shadowImageView)
 
+        floatView.isUserInteractionEnabled = false
+        floatView.backgroundColor = .clear
+        moverView.addSubview(floatView)
+
         clipView.isUserInteractionEnabled = false
         clipView.backgroundColor = .clear
         clipView.clipsToBounds = true
         clipView.layer.cornerCurve = .continuous
-        moverView.addSubview(clipView)
+        floatView.addSubview(clipView)
     }
 
     @available(*, unavailable)
@@ -1630,7 +1545,8 @@ final class NowPlayingCardArtworkStageView: UIView {
             rect: rect,
             cornerRadius: cornerRadius,
             shadowOpacity: shadow.opacity,
-            renderSize: max(renderSize, 1)
+            renderSize: max(renderSize, 1),
+            cardEmphasis: softCard == nil ? 0 : cardEmphasis
         )
         let speedScale = Self.animationDurationScale
 
@@ -1698,13 +1614,16 @@ final class NowPlayingCardArtworkStageView: UIView {
         lastPlacement = placement
         lastAppearsPlaying = artworkAppearsPlaying
         lastContainerSize = containerSize
+        updateSoftFloat(pose: pose)
     }
 
     private func configureRenderBounds(renderSize: CGFloat) {
         let contentBounds = CGRect(x: 0, y: 0, width: renderSize, height: renderSize)
         moverView.bounds = contentBounds
+        floatView.frame = contentBounds
         clipView.frame = contentBounds
         hostedContentView?.frame = contentBounds
+        softLayers?.layout(renderSize: renderSize)
 
         let shadowScale = renderSize / 320
         let spec = LyricsArtworkShadow(opacity: 1, radius: 20 * shadowScale, y: 8 * shadowScale)
@@ -1715,7 +1634,7 @@ final class NowPlayingCardArtworkStageView: UIView {
         shadowImageView.frame = CGRect(x: 0, y: 0, width: extent, height: extent)
     }
 
-    private func applyPose(_ pose: Pose) {
+    func applyPose(_ pose: Pose) {
         if moverView.bounds.width != pose.renderSize || moverView.bounds.height != pose.renderSize {
             configureRenderBounds(renderSize: pose.renderSize)
         }
@@ -1724,7 +1643,14 @@ final class NowPlayingCardArtworkStageView: UIView {
         moverView.center = CGPoint(x: pose.rect.midX, y: pose.rect.midY)
         moverView.transform = CGAffineTransform(scaleX: scale, y: scale)
         clipView.layer.cornerRadius = unscaledCornerRadius
-        shadowContainerView.alpha = max(0, min(1, pose.shadowOpacity))
+        if let softLayers {
+            shadowContainerView.alpha = CGFloat(ArtworkCardLookPolicy.classicShadowOpacity(
+                max(0, min(1, pose.shadowOpacity)), emphasis: Double(pose.cardEmphasis)
+            ))
+            softLayers.apply(emphasis: pose.cardEmphasis, unscaledCornerRadius: unscaledCornerRadius, scale: scale)
+        } else {
+            shadowContainerView.alpha = max(0, min(1, pose.shadowOpacity))
+        }
     }
 
     private static var animationDurationScale: TimeInterval {
@@ -9894,7 +9820,8 @@ struct NowPlayingView: View {
         cornerRadius: CGFloat,
         placement: LyricsArtworkPlacement,
         shadow: LyricsArtworkShadow = .init(),
-        showsVideoPreparation: Bool = false
+        showsVideoPreparation: Bool = false,
+        isCardSlot: Bool = false
     ) -> some View {
         Color.clear
             .frame(width: size, height: size)
@@ -9905,7 +9832,8 @@ struct NowPlayingView: View {
                     cornerRadius: cornerRadius,
                     shadow: shadow,
                     showsVideoPreparation: showsVideoPreparation,
-                    cornerRadiusRatio: size > 0 ? cornerRadius / size : nil
+                    cornerRadiusRatio: size > 0 ? cornerRadius / size : nil,
+                    isCardSlot: isCardSlot
                 )]
             }
     }
@@ -10147,9 +10075,11 @@ struct NowPlayingView: View {
 
     @AppStorage(PlayerAppearancePreferences.fullBleedMiddleSofteningKey)
     private var fullBleedMiddleSoftening = PlayerAppearancePreferences.fullBleedMiddleSofteningByDefault
+    @AppStorage(NowPlayingArtworkCardLook.storageKey) private var artworkCardLookRawValue = NowPlayingArtworkCardLook.defaultValue.rawValue
+    @AppStorage(NowPlayingArtworkCardLook.floatsStorageKey) private var artworkCardFloats = NowPlayingArtworkCardLook.floatsByDefault
 
     /// 播放页大封面固定按这个尺寸画一次再缩放（单层飞行封面）。迷你条状态下的预热按同一尺寸解码。
-    static let artworkRenderSize: CGFloat = 512
+    nonisolated static let artworkRenderSize: CGFloat = 512
 
     private func lyricsArtworkOverlay(
         anchors: [LyricsArtworkPlacement: LyricsArtworkAnchor]
@@ -10183,6 +10113,18 @@ struct NowPlayingView: View {
                 // 贴图形状对不上会整张撤掉，缩放那一下阴影就闪没了。取到 1/4 点，播放和暂停算出同一个值。
                 let shadowCornerRatio = anchor.cornerRadiusRatio ?? anchor.cornerRadius / max(rect.width, rect.height, 1)
                 let shadowCornerRadius = (shadowCornerRatio * renderSize * 4).rounded() / 4
+                // 柔光卡片：音乐、播客的常驻封面在柔光样式下一直走这一支(歌词小封面位上画 0)，飞行途中只改程度不改结构。
+                let cardLook = NowPlayingArtworkCardLook(storedValue: artworkCardLookRawValue)
+                let usesSoftCard = cardLook == .soft && !player.isMusicVideoPlaybackActive
+                    && (currentItemIsPodcast || !usesSpokenWordTransport)
+                let cardEmphasis = CGFloat(ArtworkCardLookPolicy.emphasis(
+                    look: cardLook, isCardSlot: anchor.isCardSlot, fillsSlot: anchor.fillsSlot,
+                    isMusicVideo: player.isMusicVideoPlaybackActive
+                ))
+                let cardFloats = ArtworkCardLookPolicy.floats(
+                    look: cardLook, floatsEnabled: artworkCardFloats, emphasis: 1, isPlaying: isArtworkPlaying,
+                    isSurfaceAwake: isAnimVisible && isVisualSceneActive, reduceMotion: reduceMotion
+                )
                 // 换歌时按方向换(下一首从右边进、上一首从左边进,自己播完的更柔):只在大封面位、
                 // 封面⇄歌词没在飞、播放页露着时;其余时候(包括全铺封面、歌词页的小封面)两层原地交叉淡入。
                 NowPlayingArtworkSwapHost(
@@ -10223,7 +10165,12 @@ struct NowPlayingView: View {
                             shadow: anchor.shadow,
                             placement: placement,
                             artworkAppearsPlaying: artworkAppearsPlaying,
-                            containerSize: geometry.size
+                            containerSize: geometry.size,
+                            softCard: usesSoftCard ? ArtworkCardSoftStageInput(
+                                subject: ArtworkCardGlowSubject(song: subject.song, coverRevision: subject.coverRevision),
+                                floatsWhenSettled: cardFloats, sourceManager: sourceManager
+                            ) : nil,
+                            cardEmphasis: cardEmphasis
                         ) {
                             CachedArtworkView(
                                 coverRef: subject.song?.coverArtFileName,
@@ -10269,7 +10216,12 @@ struct NowPlayingView: View {
                             usesShadowSprite: currentItemIsPodcast || !usesSpokenWordTransport,
                             shadowCornerRadius: shadowCornerRadius,
                             topContentInset: anchor.coversTopChrome ? FullBleedArtworkTopSoftening.height(topSafeArea: topSafeArea) : 0,
-                            contentFill: anchor.fillsSlot ? 1 : 0
+                            contentFill: anchor.fillsSlot ? 1 : 0,
+                            softCard: usesSoftCard ? ArtworkCardSoftFlight(
+                                subject: ArtworkCardGlowSubject(song: subject.song, coverRevision: subject.coverRevision),
+                                floatsWhenSettled: cardFloats, isLight: appearance.isLight
+                            ) : nil,
+                            cardEmphasis: cardEmphasis
                         ), usesCompositorTransform: false))
                     }
                     #else
@@ -10299,7 +10251,12 @@ struct NowPlayingView: View {
                         usesShadowSprite: currentItemIsPodcast || !usesSpokenWordTransport,
                         shadowCornerRadius: shadowCornerRadius,
                         topContentInset: anchor.coversTopChrome ? FullBleedArtworkTopSoftening.height(topSafeArea: topSafeArea) : 0,
-                        contentFill: anchor.fillsSlot ? 1 : 0
+                        contentFill: anchor.fillsSlot ? 1 : 0,
+                        softCard: usesSoftCard ? ArtworkCardSoftFlight(
+                            subject: ArtworkCardGlowSubject(song: subject.song, coverRevision: subject.coverRevision),
+                            floatsWhenSettled: cardFloats, isLight: appearance.isLight
+                        ) : nil,
+                        cardEmphasis: cardEmphasis
                     ), usesCompositorTransform: usesCompositorTransform))
                     #endif
                 }
@@ -10449,7 +10406,8 @@ struct NowPlayingView: View {
                 cornerRadius: displayedCornerRadius,
                 placement: isLyricsImmersive ? .immersiveLyrics : .cover,
                 shadow: shadow,
-                showsVideoPreparation: true
+                showsVideoPreparation: true,
+                isCardSlot: !isLyricsImmersive
             )
             .frame(width: size, height: size)
         }

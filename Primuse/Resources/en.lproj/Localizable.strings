@@ -6670,6 +6670,12 @@
 "player_radio_artwork_style_title" = "Logo Style";
 "player_artwork_style_radio_footer" = "Edge to Edge fills the top of the player with the station logo, fading into the background below. Applies to the iPhone player in portrait.";
 "player_full_bleed_middle_softening" = "Soften Middle Area";
+"player_artwork_card_look_title" = "Card Style";
+"player_artwork_card_look_soft" = "Soft Glow";
+"player_artwork_card_look_classic" = "Classic";
+"player_artwork_card_look_description" = "Soft Glow replaces the black drop shadow with a soft halo in the artwork’s own colors, adds a faint rim that is brighter at the top, and lightly feathers the edges so the artwork floats in the background. Classic keeps the original card and shadow. Only card artwork changes; Edge to Edge artwork, the small artwork on the lyrics page and audiobook covers stay the same.";
+"player_artwork_card_float" = "Floating Artwork";
+"player_artwork_card_float_description" = "While music plays, the artwork drifts up and down very slowly, and it settles when you pause. Works with Soft Glow only and stays still when Reduce Motion is on.";
 "player_full_bleed_top_softening" = "Soften Top Edge";
 "player_full_bleed_top_softening_description" = "When the artwork fills the top of the player, the strip behind the status bar and the grabber shows a blurred copy of the artwork that sharpens as it goes down, so the time stays readable and the photo has no hard top edge. Shared by music and podcasts.";
 "player_always_dark_title" = "Always Dark Player";

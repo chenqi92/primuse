@@ -6909,6 +6909,12 @@
 "player_radio_artwork_style_title" = "ロゴのスタイル";
 "player_artwork_style_radio_footer" = "全面表示では、局のロゴが画面上端から横幅いっぱいに広がり、下端は背景に溶け込みます。iPhoneの縦向きのプレーヤーのみ。";
 "player_full_bleed_middle_softening" = "中央部分をぼかす";
+"player_artwork_card_look_title" = "カードのスタイル";
+"player_artwork_card_look_soft" = "ソフトグロー";
+"player_artwork_card_look_classic" = "クラシック";
+"player_artwork_card_look_description" = "ソフトグローでは、黒いドロップシャドウの代わりにアートワーク自身の色でできた柔らかな光をカードの下に敷き、上が明るく下が暗い細い縁取りを加え、縁をわずかにぼかして、アートワークが背景に浮かんでいるように見せます。クラシックは従来のカードと影のままです。変わるのはカード表示のアートワークだけで、全面表示のアートワーク、歌詞ページの小さなアートワーク、オーディオブックの表紙は変わりません。";
+"player_artwork_card_float" = "アートワークを浮かせる";
+"player_artwork_card_float_description" = "再生中はアートワークがごくゆっくり上下に揺れ、一時停止すると静止します。ソフトグローのときのみ有効で、「視差効果を減らす」がオンのときは動きません。";
 "player_full_bleed_top_softening" = "上端をぼかす";
 "player_full_bleed_top_softening_description" = "アートワークを全面表示すると、ステータスバーとつまみの後ろの帯がぼかしたアートワークになり、下に向かって徐々にくっきりします。時刻が読みやすくなり、上端で写真が途切れて見えなくなります。音楽とポッドキャストで共通です。";
 "player_always_dark_title" = "プレーヤーを常にダークにする";

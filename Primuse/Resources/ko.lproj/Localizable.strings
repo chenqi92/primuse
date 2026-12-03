@@ -6908,6 +6908,12 @@
 "player_radio_artwork_style_title" = "로고 스타일";
 "player_artwork_style_radio_footer" = "가득 채우기를 선택하면 방송국 로고가 화면 맨 위부터 가로 전체를 채우고 아래쪽은 배경으로 자연스럽게 사라집니다. iPhone 세로 화면의 플레이어에만 적용됩니다.";
 "player_full_bleed_middle_softening" = "중간 영역 부드럽게";
+"player_artwork_card_look_title" = "카드 스타일";
+"player_artwork_card_look_soft" = "부드러운 빛";
+"player_artwork_card_look_classic" = "클래식";
+"player_artwork_card_look_description" = "부드러운 빛을 선택하면 검은 그림자 대신 앨범 아트 자체의 색으로 만든 은은한 빛이 깔리고, 위쪽이 더 밝은 가는 테두리가 생기며 가장자리가 살짝 흐려져 앨범 아트가 배경 위에 떠 있는 것처럼 보입니다. 클래식은 기존 카드와 그림자를 유지합니다. 카드 형태의 앨범 아트만 바뀌며, 가득 채우기 앨범 아트, 가사 화면의 작은 앨범 아트와 오디오북 표지는 그대로입니다.";
+"player_artwork_card_float" = "앨범 아트 띄우기";
+"player_artwork_card_float_description" = "재생 중에는 앨범 아트가 아주 천천히 위아래로 움직이고, 일시 정지하면 멈춥니다. 부드러운 빛에서만 작동하며 동작 줄이기가 켜져 있으면 움직이지 않습니다.";
 "player_full_bleed_top_softening" = "위쪽 가장자리 부드럽게";
 "player_full_bleed_top_softening_description" = "아트워크를 가득 채우면 상태 막대와 손잡이 뒤쪽 띠에 흐리게 처리한 아트워크가 깔리고 아래로 갈수록 선명해집니다. 시간이 잘 보이고 사진 위쪽이 딱 잘려 보이지 않습니다. 음악과 팟캐스트에 함께 적용됩니다.";
 "player_always_dark_title" = "플레이어 항상 다크";

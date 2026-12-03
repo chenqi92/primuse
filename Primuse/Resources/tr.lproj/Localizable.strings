@@ -6814,6 +6814,12 @@
 "player_radio_artwork_style_title" = "Logo stili";
 "player_artwork_style_radio_footer" = "Kenardan Kenara, istasyon logosunu oynatıcının üst kısmında tüm genişliğe yayar ve alt kenarını arka plana karıştırır. Yalnızca dikey iPhone oynatıcısında geçerlidir.";
 "player_full_bleed_middle_softening" = "Orta Alanı Yumuşat";
+"player_artwork_card_look_title" = "Kart Stili";
+"player_artwork_card_look_soft" = "Yumuşak Işıltı";
+"player_artwork_card_look_classic" = "Klasik";
+"player_artwork_card_look_description" = "Yumuşak Işıltı, siyah gölgenin yerine kapağın kendi renklerinden oluşan yumuşak bir hâle koyar, üstte daha parlak ince bir kenar ekler ve kenarları hafifçe yumuşatır; böylece kapak arka planın üzerinde süzülüyormuş gibi görünür. Klasik, eski kartı ve gölgeyi korur. Yalnızca kart şeklindeki kapak değişir; kenardan kenara kapak, şarkı sözü sayfasındaki küçük kapak ve sesli kitap kapakları aynı kalır.";
+"player_artwork_card_float" = "Süzülen Kapak";
+"player_artwork_card_float_description" = "Çalarken kapak çok yavaşça yukarı aşağı süzülür, duraklatınca durur. Yalnızca Yumuşak Işıltı ile çalışır; Hareketi Azalt açıksa hareket etmez.";
 "player_full_bleed_top_softening" = "Üst Kenarı Yumuşat";
 "player_full_bleed_top_softening_description" = "Kapak oynatıcının üst kısmını kenardan kenara doldurduğunda, durum çubuğu ve tutamacın arkasındaki şerit kapağın bulanık bir kopyasını gösterir ve aşağı doğru netleşir: saat okunaklı kalır, görselin üstünde sert bir kenar olmaz. Müzik ve podcast’ler için ortaktır.";
 "player_always_dark_title" = "Oynatıcı Hep Koyu";

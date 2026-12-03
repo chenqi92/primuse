@@ -6885,6 +6885,12 @@
 "player_radio_artwork_style_title" = "台標樣式";
 "player_artwork_style_radio_footer" = "鋪滿：台標從螢幕頂端鋪滿整個寬度，下緣漸隱進背景。只用於 iPhone 直向的播放頁。";
 "player_full_bleed_middle_softening" = "中部柔化";
+"player_artwork_card_look_title" = "卡片樣式";
+"player_artwork_card_look_soft" = "柔光";
+"player_artwork_card_look_classic" = "經典";
+"player_artwork_card_look_description" = "柔光：去掉黑色投影，封面墊在用它自己顏色做成的柔和光暈上，邊緣一圈上亮下暗的微光、輕輕羽化，像浮在背景裡。經典：原來的卡片和投影。只改卡片式的封面；鋪滿的封面、歌詞頁的小封面和有聲書書封不變。";
+"player_artwork_card_float" = "封面懸浮";
+"player_artwork_card_float_description" = "播放時封面極慢地上下浮動一點，暫停時停住。只在柔光樣式下有效；開啟了「減少動態效果」時不動。";
 "player_full_bleed_top_softening" = "鋪滿時頂部柔化";
 "player_full_bleed_top_softening_description" = "封面鋪滿時，狀態列和下拉把手那一段換成模糊的封面，往下漸漸變清楚：時間看得清楚，頂端也不再是一刀切的照片邊緣。音樂和 Podcast 共用這一項。";
 "player_always_dark_title" = "播放頁始終用深色";
