@@ -764,6 +764,7 @@ final class AudioPlayerService {
             if isPlaying != oldValue {
                 noteSpokenWordPlayingChanged()
                 syncMusicHapticsState()
+                if sleepTimerEndDate != nil { syncSleepTimerShakeExtender() }
             }
         }
     }

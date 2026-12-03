@@ -5,14 +5,22 @@ import CoreMotion
 import UIKit
 #endif
 
+/// 摇一摇延长睡眠定时(默认关,仅 iOS)。Core Motion 只在摇了能算数的那一段开:定时进了最后几分钟
+/// (含到点前的渐弱)并且正在播放;还没到就先关着,等到那时再判一次。暂停、取消、到点、摇一下延长到
+/// 窗口之外,都会关掉(`SleepTimerShakeExtendPolicy.listening`)。
 @MainActor
 final class SleepTimerShakeExtender {
     static let shared = SleepTimerShakeExtender()
 
     private var lastExtendedAt: Date?
+    /// 上一次判下来的结果;测试看它。
+    private(set) var listening: SleepTimerShakeListening = .off
+    /// 还没进最后几分钟时,等到那时再判一次。
+    private var windowTask: Task<Void, Never>?
     #if os(iOS)
-    private let motionManager = CMMotionManager()
-    private let motionQueue: OperationQueue = {
+    /// 第一次真要开传感器时才建:多数人不开这个开关。
+    private var motionManager: CMMotionManager?
+    private lazy var motionQueue: OperationQueue = {
         let queue = OperationQueue()
         queue.name = "com.welape.yuanyin.sleep-shake"
         queue.maxConcurrentOperationCount = 1
@@ -22,39 +30,50 @@ final class SleepTimerShakeExtender {
 
     private init() {}
 
+    /// 按此刻的定时、开关与播放状态开关传感器。`resync` 在等到最后几分钟时调,由调用方带着当时的状态
+    /// 再来一次 `sync`;`onExtend` 在窗口里摇了一下时调。
     func sync(
         activeEndDate: Date?,
         enabled: Bool,
+        isPlaying: Bool,
+        now: Date = Date(),
+        resync: @escaping @MainActor () -> Void,
         onExtend: @escaping @MainActor () -> Void
     ) {
         #if os(iOS)
-        guard enabled, activeEndDate != nil, motionManager.isDeviceMotionAvailable else {
-            stop()
-            return
-        }
-        if motionManager.isDeviceMotionActive { return }
-        motionManager.deviceMotionUpdateInterval = 0.1
-        motionManager.startDeviceMotionUpdates(to: motionQueue) { motion, _ in
-            guard let acc = motion?.userAcceleration else { return }
-            guard SleepTimerShakeExtendPolicy.exceedsThreshold(
-                userAccelerationX: acc.x,
-                y: acc.y,
-                z: acc.z
-            ) else { return }
-            Task { @MainActor in
-                onExtend()
+        let decision = SleepTimerShakeExtendPolicy.listening(
+            isEnabled: enabled,
+            endDate: activeEndDate,
+            isPlaying: isPlaying,
+            now: now
+        )
+        listening = decision
+        windowTask?.cancel()
+        windowTask = nil
+        switch decision {
+        case .off:
+            stopMotionUpdates()
+        case .waiting(let delay):
+            stopMotionUpdates()
+            windowTask = Task {
+                try? await Task.sleep(for: .seconds(delay))
+                guard !Task.isCancelled else { return }
+                resync()
             }
+        case .listening:
+            startMotionUpdates(onExtend: onExtend)
         }
         #else
-        _ = (activeEndDate, enabled, onExtend)
+        _ = (activeEndDate, enabled, isPlaying, now, resync, onExtend)
         #endif
     }
 
     func stop() {
+        windowTask?.cancel()
+        windowTask = nil
+        listening = .off
         #if os(iOS)
-        if motionManager.isDeviceMotionActive {
-            motionManager.stopDeviceMotionUpdates()
-        }
+        stopMotionUpdates()
         #endif
     }
 
@@ -76,4 +95,29 @@ final class SleepTimerShakeExtender {
     func resetCooldownForTesting() {
         lastExtendedAt = nil
     }
+
+    #if os(iOS)
+    private func startMotionUpdates(onExtend: @escaping @MainActor () -> Void) {
+        let manager = motionManager ?? CMMotionManager()
+        motionManager = manager
+        guard manager.isDeviceMotionAvailable, !manager.isDeviceMotionActive else { return }
+        manager.deviceMotionUpdateInterval = 0.1
+        manager.startDeviceMotionUpdates(to: motionQueue) { motion, _ in
+            guard let acc = motion?.userAcceleration else { return }
+            guard SleepTimerShakeExtendPolicy.exceedsThreshold(
+                userAccelerationX: acc.x,
+                y: acc.y,
+                z: acc.z
+            ) else { return }
+            Task { @MainActor in
+                onExtend()
+            }
+        }
+    }
+
+    private func stopMotionUpdates() {
+        guard let motionManager, motionManager.isDeviceMotionActive else { return }
+        motionManager.stopDeviceMotionUpdates()
+    }
+    #endif
 }

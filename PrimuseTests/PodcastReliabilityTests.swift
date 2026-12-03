@@ -345,6 +345,55 @@ final class PodcastReliabilityTests: XCTestCase {
         XCTAssertFalse(player.handleSleepTimerShakeExtension(now: now.addingTimeInterval(1)))
     }
 
+    /// 摇一摇的传感器只在定时最后 5 分钟、正在播放时开:更早的先等着,暂停、取消、关开关、摇一下延长到窗口之外
+    /// 都关掉,继续播放时回到窗口里再开。模拟器没有传感器,这里看判下来的结果(`SleepTimerShakeExtender.listening`)。
+    func testSleepTimerShakeSensorListensOnlyInTheClosingWindowWhilePlaying() throws {
+        let player = try makePlayer()
+        let extender = SleepTimerShakeExtender.shared
+        let prevExists = UserDefaults.standard.object(forKey: SleepTimerShakeExtendPolicy.preferenceKey)
+        cleanups.append {
+            player.cancelSleep()
+            player.isPlaying = false
+            if let prevExists {
+                UserDefaults.standard.set(prevExists, forKey: SleepTimerShakeExtendPolicy.preferenceKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: SleepTimerShakeExtendPolicy.preferenceKey)
+            }
+            SleepTimerShakeExtender.shared.resetCooldownForTesting()
+        }
+        SleepTimerShakeExtender.shared.resetCooldownForTesting()
+
+        player.sleepTimerShakeToExtend = true
+        player.isPlaying = true
+        player.scheduleSleep(until: Date().addingTimeInterval(20 * 60))
+        guard case .waiting(let delay) = extender.listening else {
+            return XCTFail("a 20-minute timer waits for its last 5 minutes, got \(extender.listening)")
+        }
+        XCTAssertEqual(delay, 15 * 60, accuracy: 5)
+
+        player.scheduleSleep(until: Date().addingTimeInterval(4 * 60))
+        XCTAssertEqual(extender.listening, .listening)
+        player.isPlaying = false
+        XCTAssertEqual(extender.listening, .off, "paused: the sensor is off")
+        player.isPlaying = true
+        XCTAssertEqual(extender.listening, .listening, "resumed inside the window: on again")
+
+        XCTAssertTrue(player.handleSleepTimerShakeExtension())
+        guard case .waiting = extender.listening else {
+            return XCTFail("a shake that extends past the window turns the sensor off, got \(extender.listening)")
+        }
+
+        player.scheduleSleep(until: Date().addingTimeInterval(60))
+        XCTAssertEqual(extender.listening, .listening)
+        player.cancelSleep()
+        XCTAssertEqual(extender.listening, .off, "cancelled")
+
+        player.scheduleSleep(until: Date().addingTimeInterval(60))
+        XCTAssertEqual(extender.listening, .listening)
+        player.sleepTimerShakeToExtend = false
+        XCTAssertEqual(extender.listening, .off, "switched off")
+    }
+
     func testSleepWakeAutoRewindRewindsSpokenWordOnImmediateResumeAndClearsAfterManualSeek() throws {
         let player = try makePlayer()
         cleanups.append {
