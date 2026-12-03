@@ -2783,7 +2783,7 @@ final class TVPlaybackCoordinator {
             }
         }
         guard !Task.isCancelled, store.sourcesStore.source(id: source.id) == source else { return [] }
-        if lines.isEmpty { lines = await MetadataAssetStore.shared.embeddedFallbackLyrics(forSongID: song.id) ?? [] }
+        if lines.isEmpty { lines = await TVEmbeddedLyricsProbe.fallback(for: song, store: store) ?? [] }
         if !lines.isEmpty { _ = await MetadataAssetStore.shared.cacheLyrics(lines, forSongID: song.id, force: false) }
         return lines
     }
@@ -3256,14 +3256,14 @@ final class TVPlaybackCoordinator {
         plog("🎬 TV lyrics '\(song.title)' switched to \(names[preferred]) (finer timing)")
     }
 
-    /// 源里的歌词文件不在或读不出:用扫描时单独存下的内嵌歌词,在在线兜底之前。
+    /// 源里的歌词文件不在或读不出:用文件里的内嵌歌词(扫描时存下的副本,不在就现读一次),在在线兜底之前。
     private func applyEmbeddedFallbackLyrics(
         song: Song,
         requestID: UUID,
         destinationID: String,
         store: TVStore
     ) async {
-        guard let lines = await MetadataAssetStore.shared.embeddedFallbackLyrics(forSongID: song.id),
+        guard let lines = await TVEmbeddedLyricsProbe.fallback(for: song, store: store),
               isCurrent(requestID, store: store) else { return }
         _ = await MetadataAssetStore.shared.cacheLyrics(lines, forSongID: song.id, force: false)
         guard isCurrent(requestID, store: store) else { return }
