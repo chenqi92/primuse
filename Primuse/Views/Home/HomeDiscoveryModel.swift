@@ -229,6 +229,13 @@ final class HomeDiscoveryModel {
     @ObservationIgnored var handledMetadataToken: UUID?
     @ObservationIgnored private var preparedDirectoryNames: [String: [String: String]] = [:]
     @ObservationIgnored private var historySignature: HistorySignature?
+    /// 首页文件夹区的置顶照这份索引解析好的结果(没置顶过时是各源前几个有歌的目录,要把每个源的子目录走一遍):建好索引时
+    /// 在后台算好一起发布,视图的 body 只取它;置顶或显示张数改了才在主线程上重算一次。
+    @ObservationIgnored private var resolvedPins: HomeFolderResolvedPins?
+    #if DEBUG
+    /// 测试:在主线程上解析置顶的次数。
+    @ObservationIgnored private(set) var pinResolutionsForTesting = 0
+    #endif
     @ObservationIgnored nonisolated(unsafe) private var memoryPressureObserver: NSObjectProtocol?
 
     init() {
@@ -292,8 +299,10 @@ extension HomeDiscoveryModel {
         request: Request,
         metadataToken: UUID,
         directoryNames: [String: [String: String]],
-        spokenWordSongIDs: Set<String> = []
+        spokenWordSongIDs: Set<String> = [],
+        resolvedPins: HomeFolderResolvedPins? = nil
     ) {
+        self.resolvedPins = resolvedPins
         self.songsByID = songs
         self.folderCoverSongIDs = covers
         self.pinnedCoverNodeIDs = pinnedNodeIDs
@@ -484,10 +493,18 @@ extension HomeDiscoveryModel {
         }
     }
 
+    /// 置顶的目录(按存下的先后,索引里没有的不算)。照这份索引解析过同样的置顶与显示张数就直接给那一份:首页每次重画都要问,
+    /// 没置顶过的要把每个源的子目录走一遍(真机 40 万首、Debug 构建一次 1 秒)。
     func pins(from rawValue: String) -> [LibraryFolderNodeID] {
         let count = UserDefaults.standard.object(forKey: HomeFolderPinStorage.displayCountKey) as? Int
             ?? HomeFolderPinStorage.defaultDisplayCount
-        return HomeFolderPinStorage.resolvedPins(rawValue, index: index, defaultCount: count)
+        if let resolvedPins, resolvedPins.answers(raw: rawValue, displayCount: count) { return resolvedPins.ids }
+        #if DEBUG
+        pinResolutionsForTesting += 1
+        #endif
+        let ids = HomeFolderPinStorage.resolvedPins(rawValue, index: index, defaultCount: count)
+        if index != nil { resolvedPins = HomeFolderResolvedPins(raw: rawValue, displayCount: count, ids: ids) }
+        return ids
     }
 
     func songs(
@@ -655,7 +672,8 @@ struct HomeDiscoveryObserver: View {
             )
         }
         let task = Task.detached(priority: .utility) {
-            [descriptors, providers, spokenWordSongIDs, catalogReader] () async -> (LibraryFolderIndex, HomeFolderCoverPrewarm.Covers)? in
+            [descriptors, providers, spokenWordSongIDs, catalogReader] () async
+                -> (LibraryFolderIndex, HomeFolderCoverPrewarm.Covers, HomeFolderResolvedPins)? in
             let job = HeavyJobLedger.begin("home.folders")
             defer { HeavyJobLedger.end(job) }
             guard !Task.isCancelled else { return nil }
@@ -701,7 +719,7 @@ struct HomeDiscoveryObserver: View {
                 let prewarmed = HomeFolderCoverPrewarm.covers(
                     for: index, catalog: coverCatalog, pins: pins
                 ) { Task.isCancelled }
-                return (index, prewarmed)
+                return (index, prewarmed, HomeFolderResolvedPins(pins, in: index))
             } catch is CancellationError {
                 return nil
             } catch {
@@ -715,7 +733,7 @@ struct HomeDiscoveryObserver: View {
             task.cancel()
         }
         guard !Task.isCancelled, self.request == request,
-              case let (builtIndex, prewarmed)? = built else { return }
+              case let (builtIndex, prewarmed, resolvedPins)? = built else { return }
         if canUseCachedIndex {
             HomeDiscoveryFolderIndexCache.shared.store(
                 builtIndex,
@@ -727,6 +745,7 @@ struct HomeDiscoveryObserver: View {
         publish(
             builtIndex,
             prewarmed: prewarmed,
+            resolvedPins: resolvedPins,
             request: request,
             metadataToken: metadataToken,
             directoryNames: directoryNames,
@@ -750,9 +769,10 @@ struct HomeDiscoveryObserver: View {
         let coverCatalog = library.catalogHost?.mirror.readableCatalog
         let pins = HomeFolderCoverPrewarm.Pins.current()
         let task = Task.detached(priority: .utility) {
-            HomeFolderCoverPrewarm.covers(for: cachedIndex, catalog: coverCatalog, pins: pins) { Task.isCancelled }
+            (HomeFolderCoverPrewarm.covers(for: cachedIndex, catalog: coverCatalog, pins: pins) { Task.isCancelled },
+             HomeFolderResolvedPins(pins, in: cachedIndex))
         }
-        let prewarmed = await withTaskCancellationHandler {
+        let (prewarmed, resolvedPins) = await withTaskCancellationHandler {
             await task.value
         } onCancel: {
             task.cancel()
@@ -762,6 +782,7 @@ struct HomeDiscoveryObserver: View {
         publish(
             cachedIndex,
             prewarmed: prewarmed,
+            resolvedPins: resolvedPins,
             request: request,
             metadataToken: metadataToken,
             directoryNames: directoryNames,
@@ -789,6 +810,7 @@ struct HomeDiscoveryObserver: View {
     private func publish(
         _ index: LibraryFolderIndex,
         prewarmed: HomeFolderCoverPrewarm.Covers,
+        resolvedPins: HomeFolderResolvedPins,
         request: HomeDiscoveryModel.Request,
         metadataToken: UUID,
         directoryNames: [String: [String: String]],
@@ -803,7 +825,8 @@ struct HomeDiscoveryObserver: View {
             request: request,
             metadataToken: metadataToken,
             directoryNames: directoryNames,
-            spokenWordSongIDs: spokenWordSongIDs
+            spokenWordSongIDs: spokenWordSongIDs,
+            resolvedPins: resolvedPins
         )
         for id in pendingMetadataIDs {
             if let song = library.unobservedVisibleSong(id: id) { model.updateMetadata(song: song) }

@@ -3455,6 +3455,18 @@
 "keyboard_shortcut_edit_tags" = "曲のタグを編集";
 "keyboard_shortcut_navigate_back" = "戻る";
 "keyboard_shortcut_navigate_forward" = "進む";
+"global_hotkeys_section_title" = "グローバルショートカット";
+"global_hotkeys_section_hint" = "Primuse がバックグラウンドにある時でも再生やデスクトップ歌詞を操作できます。macOS 標準ホットキーを使用するため、アクセシビリティ権限は不要です。macOS や他のアプリで予約された組み合わせは動作しない場合があります。";
+"global_hotkeys_enable_title" = "グローバルショートカットを有効にする";
+"global_hotkeys_enable_subtitle" = "どのアプリからでも下のショートカットを使用";
+"global_hotkeys_clear_all" = "すべてのグローバルショートカットを消去";
+"global_hotkeys_recorder_idle" = "グローバルショートカットの記録待機中";
+"global_hotkeys_recorder_idle_hint" = "下の操作を選択してキーの組み合わせを割り当てます。初期状態ではすべて未設定です。";
+"global_hotkeys_press_combination" = "Command または Control を含む組み合わせを押してください。";
+"global_hotkeys_modifier_required" = "グローバルショートカットには Command または Control が必要です。";
+"global_hotkeys_option_only_unsupported" = "Option のみ、または Option-Shift のみの組み合わせはグローバルショートカットに使用できません。Command または Control を含めてください。";
+"global_hotkeys_registration_failed" = "このショートカットを macOS に登録できませんでした。";
+"global_hotkeys_in_app_conflict_format" = "アプリ内ショートカット「%@」と同じです。グローバルショートカットが優先されます。";
 
 /* MARK: - macOS 歌詞形式コンバーター */
 "lyrics_converter_title" = "歌詞形式コンバーター";
@@ -6897,6 +6909,12 @@
 "player_radio_artwork_style_title" = "ロゴのスタイル";
 "player_artwork_style_radio_footer" = "全面表示では、局のロゴが画面上端から横幅いっぱいに広がり、下端は背景に溶け込みます。iPhoneの縦向きのプレーヤーのみ。";
 "player_full_bleed_middle_softening" = "中央部分をぼかす";
+"player_artwork_card_look_title" = "カードのスタイル";
+"player_artwork_card_look_soft" = "ソフトグロー";
+"player_artwork_card_look_classic" = "クラシック";
+"player_artwork_card_look_description" = "ソフトグローでは、黒いドロップシャドウの代わりにアートワーク自身の色でできた柔らかな光をカードの下に敷き、上が明るく下が暗い細い縁取りを加え、縁をわずかにぼかして、アートワークが背景に浮かんでいるように見せます。クラシックは従来のカードと影のままです。変わるのはカード表示のアートワークだけで、全面表示のアートワーク、歌詞ページの小さなアートワーク、オーディオブックの表紙は変わりません。";
+"player_artwork_card_float" = "アートワークを浮かせる";
+"player_artwork_card_float_description" = "再生中はアートワークがごくゆっくり上下に揺れ、一時停止すると静止します。ソフトグローのときのみ有効で、「視差効果を減らす」がオンのときは動きません。";
 "player_full_bleed_top_softening" = "上端をぼかす";
 "player_full_bleed_top_softening_description" = "アートワークを全面表示すると、ステータスバーとつまみの後ろの帯がぼかしたアートワークになり、下に向かって徐々にくっきりします。時刻が読みやすくなり、上端で写真が途切れて見えなくなります。音楽とポッドキャストで共通です。";
 "player_always_dark_title" = "プレーヤーを常にダークにする";
@@ -8500,6 +8518,8 @@
 "custom_header_error_invalid_value" = "値に改行や NUL 文字は使えません。";
 "custom_header_error_value_too_long" = "値が長すぎます(最大4,096バイト)。";
 "custom_header_error_too_many" = "ヘッダーは最大16個まで追加できます。";
+"sleep_timer_shake_to_extend" = "シェイクで延長";
+"sleep_timer_shake_to_extend_desc" = "残り5分以内またはフェードアウト中にiPhoneを軽く振ると15分延長されます。";
 "podcast_smart_playlists_title" = "スマートプレイリスト";
 "podcast_smart_playlist_new" = "新規スマートプレイリスト";
 "podcast_smart_playlist_edit" = "スマートプレイリストを編集";

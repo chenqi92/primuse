@@ -395,17 +395,42 @@ extension EnvironmentValues {
 
 // MARK: - 详情页 zoom 展开
 
-/// 列表卡片与详情页之间的转场标识。专辑 / 艺术家 / 歌单共用一层导航栈的
-/// 命名空间,靠 kind 区分,免得不同类型撞上同一个 ID 时互相匹配。
+/// 列表卡片与详情页之间的转场标识。专辑 / 艺术家 / 歌单 / 流派 / 智能歌单 / 有声书共用一层
+/// 导航栈的命名空间，靠 kind 区分，免得不同类型撞上同一个 ID 时互相匹配。
 struct MediaZoomTransitionID: Hashable {
     enum Kind: String {
         case album
         case artist
         case playlist
+        case genre
+        case smartPlaylist
+        case spokenWordBook
     }
 
     let kind: Kind
     let id: String
+}
+
+/// 列表页缩放转场源的裁剪形状：纯封面或圆形头像直接按自身形状飞出与缩回，避免拉扯标题文字。
+enum MediaZoomSourceShape: Equatable {
+    case automatic
+    case roundedRect(CGFloat)
+    case circle
+}
+
+extension QuickAccessArtworkItem {
+    var zoomIdentity: (kind: MediaZoomTransitionID.Kind, id: String) {
+        switch self {
+        case .album(let album): return (.album, album.id)
+        case .artist(let artist): return (.artist, artist.id)
+        case .playlist(let playlist): return (.playlist, playlist.id)
+        }
+    }
+
+    func zoomSourceShape(isCircle: Bool, isAutomatic: Bool, cornerRadius: CGFloat) -> MediaZoomSourceShape {
+        (isCircle || (isAutomatic && zoomIdentity.kind == .artist))
+            ? .circle : .roundedRect(cornerRadius)
+    }
 }
 
 /// 用可选值:绝大多数视图不在这套转场里,取不到命名空间时两个修饰符都原样
@@ -423,6 +448,7 @@ extension EnvironmentValues {
 
 private struct MediaZoomSourceModifier: ViewModifier {
     let transitionID: MediaZoomTransitionID
+    let shape: MediaZoomSourceShape
     @Environment(\.mediaZoomNamespace) private var namespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -430,10 +456,18 @@ private struct MediaZoomSourceModifier: ViewModifier {
     func body(content: Content) -> some View {
         #if os(iOS)
         if let namespace, !reduceMotion {
-            // 不自定义裁剪形状:卡片是"封面 + 标题"的组合,拿一个矩形去裁本来
-            // 就对不上,而圆形头像想要的超大圆角会让 continuous 圆角路径退化,
-            // 整张卡片被裁成空白。交给系统按视图自身形状取转场源。
-            content.matchedTransitionSource(id: transitionID, in: namespace)
+            switch shape {
+            case .automatic:
+                content.matchedTransitionSource(id: transitionID, in: namespace)
+            case .roundedRect(let radius):
+                content.matchedTransitionSource(id: transitionID, in: namespace) { source in
+                    source.clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                }
+            case .circle:
+                content.matchedTransitionSource(id: transitionID, in: namespace) { source in
+                    source.clipShape(RoundedRectangle(cornerRadius: 999, style: .circular))
+                }
+            }
         } else {
             content
         }
@@ -468,11 +502,16 @@ extension View {
         environment(\.mediaZoomNamespace, namespace)
     }
 
-    /// 挂在列表卡片上:详情页从这张卡片放大出来,返回时缩回原位。
-    func mediaZoomSource(_ kind: MediaZoomTransitionID.Kind, id: String) -> some View {
+    /// 挂在列表卡片或封面容器上:详情页从源形状放大出来,返回时缩回原位。
+    func mediaZoomSource(
+        _ kind: MediaZoomTransitionID.Kind,
+        id: String,
+        shape: MediaZoomSourceShape = .automatic
+    ) -> some View {
         modifier(
             MediaZoomSourceModifier(
-                transitionID: MediaZoomTransitionID(kind: kind, id: id)
+                transitionID: MediaZoomTransitionID(kind: kind, id: id),
+                shape: shape
             )
         )
     }

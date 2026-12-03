@@ -439,9 +439,13 @@ private struct TVSpokenWordChoicePanel<Content: View>: View {
             TVColor.bg.opacity(0.52).ignoresSafeArea()
             VStack(alignment: .leading, spacing: 22) {
                 Text(title).tvFont(.sectionTitle).foregroundStyle(TVColor.text)
-                VStack(alignment: .leading, spacing: 12) {
-                    content()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        content()
+                    }
+                    .padding(4)
                 }
+                .frame(maxHeight: 620)
                 .focusSection()
                 if let footnote {
                     Text(footnote).tvFont(.caption).foregroundStyle(TVColor.textFaint)

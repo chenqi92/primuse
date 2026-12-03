@@ -1328,7 +1328,8 @@ final class TVStore {
     @ObservationIgnored private var currentSpokenWordIntroOutro: SpokenWordIntroOutro?
     /// 片尾已经跳过的那一条:每条只跳一次。
     @ObservationIgnored private var serverOutroHandledSongID: String?
-    @ObservationIgnored private var sleepWorkItem: DispatchWorkItem?
+    @ObservationIgnored var sleepTimerTask: Task<Void, Never>?
+    @ObservationIgnored var sleepTimerPausedSongID: String?
     /// 正在播的这一条所在的书:播放页每拍都要问。分书按(书、分类修订、曲库修订)缓存,
     /// 只是存了进度就只重读进度,不重新分书(见 `SpokenWordCurrentBookCache`)。
     @ObservationIgnored private var spokenWordBookCache = SpokenWordCurrentBookCache()
@@ -1835,6 +1836,11 @@ extension TVStore {
                 guard let self else { throw CancellationError() }
                 let credential = TVCredentialStore.credential(for: source, bundle: self.credentialBundle)
                 return try await TVSourceAssetReader.shared.recentTingReaderProgress(source: source, credential: credential)
+            },
+            fetchAudiobookshelf: { [weak self] source in
+                guard let self else { throw CancellationError() }
+                let credential = TVCredentialStore.credential(for: source, bundle: self.credentialBundle)
+                return try await TVSourceAssetReader.shared.recentAudiobookshelfProgress(source: source, credential: credential)
             },
             protectedSongID: { [weak self] in
                 guard let self, self.isPlaying || self.engine.status == .loading else { return nil }
@@ -6133,7 +6139,7 @@ extension TVStore {
         }
     }
 
-    private func pausePlayback() {
+    func pausePlayback() {
         endSourceQuotaSkip(showingReason: true)
         if isMedleyActive { engine.pause(); return }
         radioReconnectTask?.cancel()
@@ -6194,6 +6200,12 @@ extension TVStore {
             return
         }
         guard let id = currentSongID, let currentSong = song(id) else {
+            if let episodeID = currentPodcastEpisodeID,
+               let rewind = spokenWordSmartRewindTarget(songID: episodeID) {
+                engine.seek(to: rewind)
+            }
+            spokenWordStoppedAt = nil
+            sleepTimerPausedSongID = nil
             engine.play()
             return
         }
@@ -6215,6 +6227,7 @@ extension TVStore {
         // 智能回退(#363):停得久就从往回退一点的地方接着放;服务端进度的锚点记退过之后的位置。
         let rewindTarget = isAtTrackEnd ? nil : spokenWordSmartRewindTarget(songID: id)
         spokenWordStoppedAt = nil
+        sleepTimerPausedSongID = nil
         if currentItemIsSpokenWord, !isAtTrackEnd {
             refreshServerSpokenWordPosition(songID: id, resuming: true, anchor: rewindTarget)
         }
@@ -6247,17 +6260,20 @@ extension TVStore {
 
     /// 继续播放这一条有声内容时往回退到哪;不用退是 nil。停了多久按暂停的那一刻算,
     /// 冷启动恢复出来的按这一条最后存位置的时间算。
-    private func spokenWordSmartRewindTarget(songID: String) -> Double? {
+    func spokenWordSmartRewindTarget(songID: String) -> Double? {
         guard currentItemIsSpokenWord, !isLiveRadio,
-              let stopped = spokenWordStoppedAt, stopped.songID == songID,
               let limit = spokenWordSmartRewindLimit else { return nil }
+        let triggeredBySleepTimer = sleepTimerPausedSongID == songID
+        let stoppedAt = spokenWordStoppedAt.flatMap { $0.songID == songID ? $0.at : nil }
+        if !triggeredBySleepTimer, stoppedAt == nil { return nil }
         let position = currentTime
-        let away = Date().timeIntervalSince(stopped.at)
+        let away = stoppedAt.map { Date().timeIntervalSince($0) } ?? 0
         let rewound = SpokenWordSmartRewindPolicy.resumePosition(
             from: position,
             away: away,
             limit: limit,
-            floor: currentPlaybackRange?.start ?? 0
+            floor: currentPlaybackRange?.start ?? 0,
+            triggeredBySleepTimer: triggeredBySleepTimer
         )
         let target = library.song(id: songID).flatMap { song in
             spokenWordIntroOutro(for: song).flatMap {
@@ -6265,12 +6281,13 @@ extension TVStore {
             }
         } ?? rewound
         guard position - target >= 1 else { return nil }
-        plog("🎧 TV spoken word: smart rewind \(Int(position - target))s after \(Int(away))s away")
+        plog("🎧 TV spoken word: smart rewind \(Int(position - target))s after \(Int(away))s away\(triggeredBySleepTimer ? " (sleep-wake)" : "")")
         return target
     }
     func seek(toFraction f: Double) {
         guard !isLiveRadio else { return }
         spokenWordStoppedAt = nil
+        sleepTimerPausedSongID = nil
         engine.seekToFraction(f)
         if duration > 0 {
             noteSpokenWordChapterRepeatSeek(to: duration * f, preservesChapterOnBackwardCrossing: false)
@@ -6324,6 +6341,7 @@ extension TVStore {
         // 手动跳过就是这一条的新位置,不必再等续播定位;停着时也不再回退。
         pendingSpokenWordResume = nil
         spokenWordStoppedAt = nil
+        sleepTimerPausedSongID = nil
         engine.seek(to: target)
         noteSpokenWordChapterRepeatSeek(to: target, preservesChapterOnBackwardCrossing: offset < 0)
         rememberSpokenWordPosition(force: true)
@@ -6336,6 +6354,7 @@ extension TVStore {
         serverSpokenWordStateTask = nil
         serverSpokenWordStateSongID = nil
         pendingServerSpokenWordResume = nil
+        sleepTimerPausedSongID = nil
         let isSpokenWord = library.spokenWordSongIDs.contains(song.id)
             || (library.catalogHost?.mirror.readableCatalog.flatMap { try? $0.bookPlacement(songID: song.id) } != nil)
         currentItemIsSpokenWord = isSpokenWord
@@ -6552,7 +6571,8 @@ extension TVStore {
     }
 
     func spokenWordIntroOutro(for song: Song) -> SpokenWordIntroOutro? {
-        guard SpokenWordStore.shared.kind(for: song) == .spokenWord,
+        guard SpokenWordStore.shared.kind(for: song).isSpokenWordListening,
+              !PodcastPlaybackSong.isEpisode(song),
               song.appliedPlaybackRange == nil, !isMedleyActive,
               let bookID = spokenWordBookID(forSongID: song.id) else { return nil }
         if currentSongID == song.id, currentPlaybackRange != nil { return nil }
@@ -6659,6 +6679,7 @@ extension TVStore {
         serverSpokenWordStateTask = nil
         serverSpokenWordStateSongID = nil
         pendingServerSpokenWordResume = nil
+        sleepTimerPausedSongID = nil
         rememberSpokenWordPosition(force: true)
         currentItemIsSpokenWord = false
         spokenWordPositionArmed = false
@@ -6808,6 +6829,7 @@ extension TVStore {
             if let position {
                 pendingSpokenWordResume = nil
                 spokenWordStoppedAt = nil
+                sleepTimerPausedSongID = nil
                 engine.seek(to: position)
                 rememberSpokenWordPosition(force: true)
             }
@@ -7709,54 +7731,13 @@ extension TVStore {
         }
     }
 
-    /// 睡眠定时:关→15→30→60→关 分钟。到点停止播放。
-    func cycleSleepTimer() {
-        let presets = [0, 15, 30, 60]
-        let cur = presets.firstIndex(of: sleepTimerMinutes) ?? 0
-        setSleepTimer(minutes: presets[(cur + 1) % presets.count])
-    }
-
-    /// 按分钟定时;0 关闭。与「本集结束 / 整本听完」互斥。
-    func setSleepTimer(minutes: Int) {
+    func applySleepTimerState(minutes: Int, endDate: Date?, stopAfterItemID: String?) {
         selectedChapterSleep = nil
-        sleepWorkItem?.cancel()
-        sleepWorkItem = nil
-        sleepStopAfterItemID = nil
+        sleepStopAfterItemID = stopAfterItemID
         sleepStopAfterBookID = nil
         sleepStopAfterChapter = nil
-        sleepTimerMinutes = max(0, minutes)
-        guard sleepTimerMinutes > 0 else {
-            sleepTimerEndDate = nil
-            return
-        }
-        sleepTimerEndDate = Date().addingTimeInterval(Double(sleepTimerMinutes) * 60)
-        // 走 pausePlayback 而不是 engine.pause():电台要先断掉重连任务和
-        // 解析任务,并在 .loading 阶段用 stop(),否则到点后又被拉起来接着播。
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.sleepTimerMinutes = 0
-            self.sleepTimerEndDate = nil
-            // 开了「计时结束时播完当前这首」:这首还剩不多就改成曲终停止。
-            if self.hasNowPlaying, self.isPlaying,
-               SleepTimerSchedulePolicy.shouldFinishTrack(
-                   isEnabled: UserDefaults.standard.bool(forKey: SleepTimerSchedulePolicy.finishesTrackPreferenceKey),
-                   isMusic: !self.currentItemIsSpokenWord,
-                   isLiveRadio: self.isLiveRadio,
-                   trackDuration: self.duration,
-                   position: self.engine.currentTime
-               ) {
-                plog("🎧 TV sleep: timer ran out, letting '\(self.nowPlaying.title)' finish")
-                self.sleepStopAfterItemID = self.nowPlaying.songID
-                return
-            }
-            self.pausePlayback()
-        }
-        sleepWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Double(sleepTimerMinutes) * 60, execute: work)
-    }
-
-    func cancelSleepTimer() {
-        setSleepTimer(minutes: 0)
+        sleepTimerMinutes = minutes
+        sleepTimerEndDate = endDate
     }
 
     /// 音乐:当前这首播完就停(和有声内容的「本集结束」用同一把锁)。
@@ -8641,14 +8622,17 @@ extension TVStore {
 
     /// 起点:记住的位置(快听完的按有声规则回到开头);没有就跳过这档节目设的片头。
     private func podcastStartTime(song: Song, episode: PodcastEpisode, show: PodcastShow?) -> Double {
-        if let stored = SpokenWordStore.shared.resumePosition(for: song, rewind: spokenWordResumeRewind), stored > 0 {
+        let stored = SpokenWordStore.shared.resumePosition(for: song, rewind: spokenWordResumeRewind)
+        let skip = SpokenWordIntroOutro(
+            introSeconds: show?.settings.skipIntroSeconds ?? 0,
+            outroSeconds: show?.settings.skipOutroSeconds ?? 0
+        )
+        let total = episode.duration ?? song.duration
+        let target = SpokenWordIntroOutroPolicy.startPosition(resume: stored, duration: total, skip: skip)
+        if let stored, stored > 0, target == stored {
             plog("🎧 TV podcast: resuming '\(episode.title)' at \(Int(stored))s")
-            return stored
         }
-        let intro = Double(show?.settings.skipIntroSeconds ?? 0)
-        guard intro > 0 else { return 0 }
-        if let duration = episode.duration, duration <= intro + 30 { return 0 }
-        return intro
+        return target ?? 0
     }
 
     /// 取真实地址再交给引擎:先探一次(记下跳转后的 CDN 地址,之后的分段请求不再每次经过统计跳转),
@@ -8751,14 +8735,20 @@ extension TVStore {
     /// 片尾跳过:离结尾只剩这档节目设的秒数时当作播完。
     private func applyPodcastOutroSkipIfNeeded() {
         guard let episodeID = currentPodcastEpisodeID,
-              podcastOutroHandledEpisodeID != episodeID,
-              let show = podcastStore.episode(id: episodeID)?.show,
-              show.settings.skipOutroSeconds > 0 else { return }
-        let total = duration > 0 ? duration : nowPlaying.duration
-        let outro = Double(show.settings.skipOutroSeconds)
-        guard total > outro + 60, engine.currentTime >= total - outro else { return }
+              let found = podcastStore.episode(id: episodeID) else { return }
+        let skip = SpokenWordIntroOutro(
+            introSeconds: found.show.settings.skipIntroSeconds,
+            outroSeconds: found.show.settings.skipOutroSeconds
+        )
+        let total = duration > 0 ? duration : (found.episode.duration ?? nowPlaying.duration)
+        guard SpokenWordIntroOutroPolicy.shouldSkipOutro(position: engine.currentTime, duration: total, skip: skip) else {
+            if podcastOutroHandledEpisodeID == episodeID { podcastOutroHandledEpisodeID = nil }
+            return
+        }
+        guard podcastOutroHandledEpisodeID != episodeID else { return }
         podcastOutroHandledEpisodeID = episodeID
-        plog("🎙️ TV podcast: skipping the last \(Int(outro))s of '\(nowPlaying.title)'")
+        plog("🎙️ TV podcast: skipping the last \(skip.outroSeconds)s of '\(nowPlaying.title)'")
+        podcastStore.setPlayed(true, episode: found.episode)
         advanceAfterEnd()
     }
 

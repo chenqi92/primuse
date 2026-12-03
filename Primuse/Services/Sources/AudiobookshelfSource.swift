@@ -432,8 +432,8 @@ extension AudiobookshelfSource: ServerListeningProgressConnector {
         try await connect()
         var result: [ServerListeningProgress] = []
         for progress in try await client.mediaProgress() where wantedItemIDs.contains(progress.libraryItemID) {
-            guard let item = try await catalogItem(id: progress.libraryItemID) else { continue }
-            let stamp = progress.lastUpdate ?? Date()
+            guard let stamp = progress.lastUpdate,
+                  let item = try await catalogItem(id: progress.libraryItemID) else { continue }
             for track in item.trackProgress(from: progress) {
                 let path = AudiobookshelfAPIProtocol.trackPath(
                     itemID: item.id,
@@ -601,6 +601,53 @@ extension AudiobookshelfSource: ServerTranscriptFileConnector {
     private func shouldRecheckTranscripts(itemID: String) -> Bool {
         guard let fetchedAt = transcriptItemFetchedAt[itemID] else { return true }
         return Date().timeIntervalSince(fetchedAt) >= Self.transcriptRecheckInterval
+    }
+}
+
+protocol AudiobookshelfProgressConnector: MusicSourceConnector {
+    func fetchRecentListeningProgress() async throws -> [ServerListeningProgress]
+}
+
+extension AudiobookshelfSource: AudiobookshelfProgressConnector {
+    func fetchRecentListeningProgress() async throws -> [ServerListeningProgress] {
+        try await connect()
+        let records = AudiobookshelfAPIProtocol.recentProgressRecords(from: try await client.mediaProgress())
+        var result: [ServerListeningProgress] = []
+        var missingItemIDs: Set<String> = []
+        for progress in records {
+            guard let stamp = progress.lastUpdate,
+                  !missingItemIDs.contains(progress.libraryItemID) else { continue }
+            let item: AudiobookshelfCatalogItem?
+            do {
+                item = try await catalogItem(id: progress.libraryItemID)
+            } catch AudiobookshelfServiceError.badServerResponse(403),
+                    AudiobookshelfServiceError.badServerResponse(404) {
+                missingItemIDs.insert(progress.libraryItemID)
+                continue
+            }
+            guard let item, !excludedLibraryIDs.contains(item.libraryID) else { continue }
+            for track in item.trackProgress(from: progress) {
+                result.append(ServerListeningProgress(
+                    songPath: AudiobookshelfAPIProtocol.trackPath(
+                        itemID: item.id,
+                        kind: track.kind,
+                        fileExtension: track.fileExtension
+                    ),
+                    position: track.position,
+                    duration: track.duration,
+                    isFinished: track.isFinished,
+                    updatedAt: stamp
+                ))
+            }
+        }
+        return result
+    }
+}
+
+extension SourceManager {
+    func fetchRecentAudiobookshelfProgress(for source: MusicSource) async throws -> [ServerListeningProgress] {
+        guard let provider = connector(for: source) as? any AudiobookshelfProgressConnector else { return [] }
+        return try await provider.fetchRecentListeningProgress()
     }
 }
 
