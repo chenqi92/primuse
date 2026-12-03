@@ -783,10 +783,13 @@
 "ext.tv.nowPlaying.artworkControls" = "Sélectionnez la pochette · Gauche / droite : titre précédent / suivant";
 
 "ext.tv.remote.transportButton" = "Bouton lecture / pause";
-"ext.tv.remote.transportShortcuts" = "Appui : lecture / pause\nDouble appui : titre suivant\nTriple appui : titre précédent\nAppui long : avancer / reculer avec gauche / droite";
+"ext.tv.remote.transportShortcuts" = "Appui : lecture / pause\nDouble appui : titre suivant\nAppui long : avancer / reculer avec gauche / droite";
+"ext.tv.remote.transportShortcuts.triple" = "Appui : lecture / pause\nDouble appui : titre suivant\nTriple appui : recommencer / titre précédent (reculer en contenu parlé)\nAppui long : avancer / reculer avec gauche / droite";
 "ext.tv.remote.transportShortcuts.instant" = "Appui : lecture / pause immédiate";
-"ext.tv.settings.remoteMultiPress" = "Raccourcis multi-appuis de la télécommande";
-"ext.tv.settings.remoteMultiPress.desc" = "Double appui pour le titre suivant, triple appui pour le titre précédent et appui long pour avancer/reculer. Désactivez pour une lecture/pause instantanée.";
+"ext.tv.settings.remoteMultiPress" = "Multi-appuis et appui long pour avancer/reculer";
+"ext.tv.settings.remoteMultiPress.desc" = "Double appui pour le titre suivant et appui long pour avancer/reculer. Désactivez pour une lecture/pause instantanée.";
+"ext.tv.settings.remoteTriplePress" = "Triple appui sur Lecture / Pause";
+"ext.tv.settings.remoteTriplePress.desc" = "Triple appui pour recommencer le titre ou revenir au précédent (recule en contenu parlé). Ajoute un court délai au double appui pour le titre suivant.";
 
 "tv_complete_artist_artwork" = "Compléter les images des artistes";
 

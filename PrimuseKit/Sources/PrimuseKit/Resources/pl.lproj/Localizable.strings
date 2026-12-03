@@ -730,10 +730,13 @@
 "ext.tv.nowPlaying.artworkControls" = "Ustaw fokus na okładce · Lewo / prawo: poprzedni / następny utwór";
 
 "ext.tv.remote.transportButton" = "Przycisk odtwarzania / pauzy";
-"ext.tv.remote.transportShortcuts" = "Naciśnij: odtwarzanie / pauza\nNaciśnij dwa razy: następny utwór\nNaciśnij trzy razy: poprzedni utwór\nPrzytrzymaj: przewijaj w lewo / w prawo";
+"ext.tv.remote.transportShortcuts" = "Naciśnij: odtwarzanie / pauza\nNaciśnij dwa razy: następny utwór\nPrzytrzymaj: przewijaj w lewo / w prawo";
+"ext.tv.remote.transportShortcuts.triple" = "Naciśnij: odtwarzanie / pauza\nNaciśnij dwa razy: następny utwór\nNaciśnij trzy razy: od początku / poprzedni utwór (cofnij w audiobookach i podcastach)\nPrzytrzymaj: przewijaj w lewo / w prawo";
 "ext.tv.remote.transportShortcuts.instant" = "Naciśnij: natychmiastowe odtwarzanie / pauza";
-"ext.tv.settings.remoteMultiPress" = "Skróty wielokrotnego naciskania pilota";
-"ext.tv.settings.remoteMultiPress.desc" = "Dwukrotne naciśnięcie przechodzi do następnego utworu, trzykrotne do poprzedniego, a przytrzymanie przewija. Wyłącz, aby pauza działała natychmiast.";
+"ext.tv.settings.remoteMultiPress" = "Wielokrotne naciskanie i przytrzymanie do przewijania";
+"ext.tv.settings.remoteMultiPress.desc" = "Dwukrotne naciśnięcie przechodzi do następnego utworu, a przytrzymanie przewija. Wyłącz, aby pauza działała natychmiast.";
+"ext.tv.settings.remoteTriplePress" = "Trzykrotne naciśnięcie Odtwarzaj / Pauza";
+"ext.tv.settings.remoteTriplePress.desc" = "Trzykrotne naciśnięcie uruchamia utwór od początku lub przechodzi do poprzedniego (cofa w audiobookach i podcastach). Dodaje krótkie opóźnienie do dwukrotnego naciśnięcia.";
 
 "tv_complete_artist_artwork" = "Uzupełnij zdjęcia wykonawców";
 

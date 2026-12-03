@@ -730,10 +730,13 @@
 "ext.tv.nowPlaying.artworkControls" = "Enfoca la portada · Izquierda / derecha: pista anterior / siguiente";
 
 "ext.tv.remote.transportButton" = "Botón reproducir / pausar";
-"ext.tv.remote.transportShortcuts" = "Presionar: reproducir / pausar\nDoble pulsación: pista siguiente\nTriple pulsación: pista anterior\nMantener: adelantar / retroceder con izquierda / derecha";
+"ext.tv.remote.transportShortcuts" = "Presionar: reproducir / pausar\nDoble pulsación: pista siguiente\nMantener: adelantar / retroceder con izquierda / derecha";
+"ext.tv.remote.transportShortcuts.triple" = "Presionar: reproducir / pausar\nDoble pulsación: pista siguiente\nTriple pulsación: reiniciar / pista anterior (retroceder en audio hablado)\nMantener: adelantar / retroceder con izquierda / derecha";
 "ext.tv.remote.transportShortcuts.instant" = "Presionar: reproducir / pausar al instante";
-"ext.tv.settings.remoteMultiPress" = "Atajos de pulsación múltiple del control";
-"ext.tv.settings.remoteMultiPress.desc" = "Usa doble pulsación para la siguiente pista, triple para la anterior y mantén para adelantar/retroceder. Desactívalo para reproducir/pausar sin demora.";
+"ext.tv.settings.remoteMultiPress" = "Pulsación múltiple y mantener para buscar";
+"ext.tv.settings.remoteMultiPress.desc" = "Usa doble pulsación para la siguiente pista y mantén para adelantar/retroceder. Desactívalo para reproducir/pausar sin demora.";
+"ext.tv.settings.remoteTriplePress" = "Triple pulsación en Reproducir / Pausar";
+"ext.tv.settings.remoteTriplePress.desc" = "Presiona tres veces para reiniciar o ir a la pista anterior (retrocede en audio hablado). Agrega una breve demora al cambiar con doble pulsación.";
 
 "tv_complete_artist_artwork" = "Completar imágenes de artistas";
 

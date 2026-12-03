@@ -293,8 +293,8 @@ struct TVRoot: View {
                     && !hasChildModalPresentation && tab != .search
                     && certificateTrustStore.pendingRequest == nil
                     && certificateTrustStore.pendingInsecureHTTPRequest == nil,
-                keyboardShortcutsEnabled: rootModalPresentationCount == 0 && !hasChildModalPresentation,
-                handlesSearchShortcut: true
+                playbackKeyboardShortcutsEnabled: store.hasNowPlaying && rootModalPresentationCount == 0 && !hasChildModalPresentation,
+                searchKeyboardShortcutEnabled: rootModalPresentationCount == 0 && !hasChildModalPresentation
             ) { command in
                 if command == .focusSearch { selectTab(.search); return }
                 guard store.hasNowPlaying else { return }

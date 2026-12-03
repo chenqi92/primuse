@@ -780,10 +780,13 @@
 "ext.tv.nowPlaying.artworkControls" = "聚焦封面後，按左 / 右鍵切換歌曲";
 
 "ext.tv.remote.transportButton" = "播放 / 暫停鍵";
-"ext.tv.remote.transportShortcuts" = "單擊：播放 / 暫停\n雙擊：下一首\n三擊：上一首\n長按：調整進度（左 / 右）";
+"ext.tv.remote.transportShortcuts" = "單擊：播放 / 暫停\n雙擊：下一首\n長按：調整進度（左 / 右）";
+"ext.tv.remote.transportShortcuts.triple" = "單擊：播放 / 暫停\n雙擊：下一首\n三擊：重頭 / 上一首（有聲內容倒轉）\n長按：調整進度（左 / 右）";
 "ext.tv.remote.transportShortcuts.instant" = "單擊：即時播放 / 暫停";
-"ext.tv.settings.remoteMultiPress" = "遙控器連按快速鍵";
-"ext.tv.settings.remoteMultiPress.desc" = "啟用雙擊下一首、三擊上一首與長按調整進度。關閉後單按播放/暫停鍵零延遲即時回應。";
+"ext.tv.settings.remoteMultiPress" = "遙控器連按與長按調進度";
+"ext.tv.settings.remoteMultiPress.desc" = "啟用雙擊下一首與長按調整進度。關閉後單按播放 / 暫停鍵零延遲即時回應。";
+"ext.tv.settings.remoteTriplePress" = "三擊播放 / 暫停鍵";
+"ext.tv.settings.remoteTriplePress.desc" = "三擊播放 / 暫停鍵從頭播放或切到上一首（有聲內容為倒轉）。開啟後雙擊下一首會多等待一次連按間隔。";
 
 "tv_complete_artist_artwork" = "補全藝人圖片";
 

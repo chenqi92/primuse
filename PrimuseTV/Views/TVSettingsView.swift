@@ -61,6 +61,8 @@ struct TVSettingsView: View {
     private var showsReplayGainBadge = PlayerAppearancePreferences.showsReplayGainBadgeByDefault
     @AppStorage(TVRemoteShortcutPreferences.multiPressEnabledKey)
     private var remoteMultiPressShortcutsEnabled = TVRemoteShortcutPreferences.multiPressEnabledDefault
+    @AppStorage(TVRemoteShortcutPreferences.triplePressEnabledKey)
+    private var remoteTriplePressShortcutEnabled = TVRemoteShortcutPreferences.triplePressEnabledDefault
     @AppStorage(LibraryRowNumberPreferences.storageKey)
     private var showsRowNumbers = LibraryRowNumberPreferences.defaultValue
     @AppStorage(WordLyricsDiscoveryPreferences.enabledKey)
@@ -427,6 +429,15 @@ struct TVSettingsView: View {
                                 detail: PMString("ext.tv.settings.remoteMultiPress.desc"),
                                 isOn: $remoteMultiPressShortcutsEnabled
                             )
+                            if remoteMultiPressShortcutsEnabled {
+                                settingDivider
+                                toggleRow(
+                                    "backward.end.fill",
+                                    PMString("ext.tv.settings.remoteTriplePress"),
+                                    detail: PMString("ext.tv.settings.remoteTriplePress.desc"),
+                                    isOn: $remoteTriplePressShortcutEnabled
+                                )
+                            }
                             settingDivider
                             appleMusicRow
                             settingDivider

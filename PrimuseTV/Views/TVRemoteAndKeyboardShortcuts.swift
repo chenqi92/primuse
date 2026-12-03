@@ -14,12 +14,14 @@ enum TVRemoteTransportCommand: Equatable {
 
 struct TVRemoteTransportModifier: ViewModifier {
     var shortcutsEnabled: Bool
-    var keyboardShortcutsEnabled: Bool? = nil
-    var handlesSearchShortcut: Bool = false
+    var playbackKeyboardShortcutsEnabled: Bool? = nil
+    var searchKeyboardShortcutEnabled: Bool = false
     var onCommand: (TVRemoteTransportCommand) -> Void
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(TVRemoteShortcutPreferences.multiPressEnabledKey)
     private var multiPressShortcutsEnabled = TVRemoteShortcutPreferences.multiPressEnabledDefault
+    @AppStorage(TVRemoteShortcutPreferences.triplePressEnabledKey)
+    private var triplePressShortcutEnabled = TVRemoteShortcutPreferences.triplePressEnabledDefault
     @State private var isVisible = false
     @State private var assistiveNavigation = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
 
@@ -33,6 +35,14 @@ struct TVRemoteTransportModifier: ViewModifier {
         )
     }
 
+    private var installsTriplePressRecognizer: Bool {
+        multiPressShortcutsEnabled && triplePressShortcutEnabled
+    }
+
+    private var effectivePlaybackKeyboardShortcutsEnabled: Bool {
+        playbackKeyboardShortcutsEnabled ?? shortcutsEnabled
+    }
+
     func body(content: Content) -> some View {
         // 播放键、快进这些不挪焦点的按键也算一次操作（播放时屏幕常亮的计时从这里重算）。
         let reportingCommand: (TVRemoteTransportCommand) -> Void = { [onCommand] command in
@@ -41,18 +51,28 @@ struct TVRemoteTransportModifier: ViewModifier {
         }
         return content
             .background {
-                TVRemoteTransportBridge(enabled: capturesPresses, onCommand: reportingCommand)
+                TVRemoteTransportBridge(
+                    enabled: capturesPresses,
+                    triplePressEnabled: installsTriplePressRecognizer,
+                    onCommand: reportingCommand
+                )
                     .frame(width: 0, height: 0)
                     .accessibilityHidden(true)
             }
             .onPlayPauseCommand {
-                // The UIKit recognizers arbitrate single/double/triple/long presses.
-                // Keep the native zero-delay single-press route when multi-press shortcuts are disabled
-                // or temporarily unavailable.
                 if !capturesPresses { reportingCommand(.togglePlayback) }
             }
             .onKeyPress(phases: .down) { press in
-                handleHardwareKeyPress(press, report: reportingCommand)
+                Self.handleHardwareKeyPress(
+                    key: press.key,
+                    characters: press.characters,
+                    modifiers: press.modifiers,
+                    isVisible: isVisible,
+                    isSceneActive: scenePhase == .active,
+                    playbackKeyboardShortcutsEnabled: effectivePlaybackKeyboardShortcutsEnabled,
+                    searchKeyboardShortcutEnabled: searchKeyboardShortcutEnabled,
+                    report: reportingCommand
+                )
             }
             .onAppear { isVisible = true }
             .onDisappear { isVisible = false }
@@ -64,29 +84,40 @@ struct TVRemoteTransportModifier: ViewModifier {
             }
     }
 
-    private func handleHardwareKeyPress(
-        _ press: KeyPress,
+    static func handleHardwareKeyPress(
+        key: KeyEquivalent,
+        characters: String,
+        modifiers: EventModifiers,
+        isVisible: Bool,
+        isSceneActive: Bool,
+        playbackKeyboardShortcutsEnabled: Bool,
+        searchKeyboardShortcutEnabled: Bool,
+        hasActiveTextInput: @MainActor () -> Bool = { Self.hasActiveTextInput() },
         report: (TVRemoteTransportCommand) -> Void
     ) -> KeyPress.Result {
-        guard isVisible, scenePhase == .active, (keyboardShortcutsEnabled ?? shortcutsEnabled) else { return .ignored }
-        let key: String
-        switch press.key {
-        case .space: key = " "
-        case .rightArrow: key = "right"
-        case .leftArrow: key = "left"
-        default: key = press.characters
+        guard isVisible, isSceneActive,
+              playbackKeyboardShortcutsEnabled || searchKeyboardShortcutEnabled else {
+            return .ignored
         }
-        guard let command = TVHardwareKeyboardPolicy.command(
-            key: key,
-            hasCommandModifier: press.modifiers.contains(.command),
-            hasOptionModifier: press.modifiers.contains(.option),
-            hasControlModifier: press.modifiers.contains(.control),
-            hasShiftModifier: press.modifiers.contains(.shift),
-            isEditingText: Self.hasActiveTextInput()
+        let mappedKey: String
+        switch key {
+        case .space: mappedKey = " "
+        case .rightArrow: mappedKey = "right"
+        case .leftArrow: mappedKey = "left"
+        default: mappedKey = characters
+        }
+        guard let command = TVHardwareKeyboardPolicy.matchedCommand(
+            key: mappedKey,
+            hasCommandModifier: modifiers.contains(.command),
+            hasOptionModifier: modifiers.contains(.option),
+            hasControlModifier: modifiers.contains(.control),
+            hasShiftModifier: modifiers.contains(.shift),
+            canControlPlayback: playbackKeyboardShortcutsEnabled,
+            handlesSearchShortcut: searchKeyboardShortcutEnabled
         ) else {
             return .ignored
         }
-        if command == .focusSearch && !handlesSearchShortcut {
+        guard !hasActiveTextInput() else {
             return .ignored
         }
         switch command {
@@ -100,7 +131,7 @@ struct TVRemoteTransportModifier: ViewModifier {
         return .handled
     }
 
-    private static func hasActiveTextInput() -> Bool {
+    static func hasActiveTextInput() -> Bool {
         let windows = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .flatMap(\.windows)
@@ -129,6 +160,7 @@ struct TVRemoteTransportModifier: ViewModifier {
 
 private struct TVRemoteTransportBridge: UIViewRepresentable {
     let enabled: Bool
+    let triplePressEnabled: Bool
     let onCommand: (TVRemoteTransportCommand) -> Void
 
     func makeCoordinator() -> TVRemoteTransportCoordinator { TVRemoteTransportCoordinator() }
@@ -141,7 +173,11 @@ private struct TVRemoteTransportBridge: UIViewRepresentable {
     }
 
     func updateUIView(_ view: TVRemoteTransportAnchor, context: Context) {
-        context.coordinator.configure(enabled: enabled, onCommand: onCommand)
+        context.coordinator.configure(
+            enabled: enabled,
+            triplePressEnabled: triplePressEnabled,
+            onCommand: onCommand
+        )
         view.attachToHostingView()
     }
 
@@ -163,8 +199,6 @@ private final class TVRemoteTransportAnchor: UIView {
         var responder: UIResponder? = next
         while let current = responder {
             if let controller = current as? UIViewController {
-                // The hosting view contains the focused controls. An invisible
-                // background view does not receive their remote presses.
                 coordinator?.attach(to: controller)
                 return
             }
@@ -176,19 +210,65 @@ private final class TVRemoteTransportAnchor: UIView {
 @MainActor
 final class TVRemoteTransportCoordinator: NSObject, UIGestureRecognizerDelegate {
     private(set) var enabled = false
+    private(set) var triplePressEnabled = false
     private weak var controller: UIViewController?
     private var onCommand: (TVRemoteTransportCommand) -> Void = { _ in }
-    private(set) lazy var singlePress = UITapGestureRecognizer(target: self, action: #selector(singlePressed))
-    private(set) lazy var doublePress = UITapGestureRecognizer(target: self, action: #selector(doublePressed))
-    private(set) lazy var triplePress = UITapGestureRecognizer(target: self, action: #selector(triplePressed))
-    private(set) lazy var longPress = UILongPressGestureRecognizer(target: self, action: #selector(longPressed))
+    private let registerFailureRequirement: (UIGestureRecognizer, UIGestureRecognizer) -> Void
+    private(set) var singlePress: UITapGestureRecognizer!
+    private(set) var doublePress: UITapGestureRecognizer!
+    private(set) var triplePress: UITapGestureRecognizer!
+    private(set) var longPress: UILongPressGestureRecognizer!
 
-    override init() {
+    init(
+        registerFailureRequirement: @escaping (UIGestureRecognizer, UIGestureRecognizer) -> Void = {
+            $0.require(toFail: $1)
+        }
+    ) {
+        self.registerFailureRequirement = registerFailureRequirement
         super.init()
-        doublePress.numberOfTapsRequired = 2
-        triplePress.numberOfTapsRequired = 3
-        longPress.minimumPressDuration = 0.7
-        for gesture in recognizers {
+        rebuildRecognizers()
+    }
+
+    private var allRecognizers: [UIGestureRecognizer] {
+        [singlePress, doublePress, triplePress, longPress].compactMap { $0 }
+    }
+
+    private func recognizer(for kind: TVRemotePlayPauseGestureKind) -> UIGestureRecognizer {
+        switch kind {
+        case .singlePress: singlePress
+        case .doublePress: doublePress
+        case .triplePress: triplePress
+        case .longPress: longPress
+        }
+    }
+
+    private func gestureKind(for gesture: UIGestureRecognizer) -> TVRemotePlayPauseGestureKind? {
+        if gesture === singlePress { return .singlePress }
+        if gesture === doublePress { return .doublePress }
+        if gesture === triplePress { return .triplePress }
+        if gesture === longPress { return .longPress }
+        return nil
+    }
+
+    private var activeRecognizers: [UIGestureRecognizer] {
+        TVRemotePlayPauseArbitrationPolicy
+            .activeGestures(triplePressEnabled: triplePressEnabled)
+            .map(recognizer(for:))
+    }
+
+    private func rebuildRecognizers() {
+        let attachedController = controller
+        detach()
+
+        let single = UITapGestureRecognizer(target: self, action: #selector(singlePressed))
+        let double = UITapGestureRecognizer(target: self, action: #selector(doublePressed))
+        double.numberOfTapsRequired = 2
+        let triple = UITapGestureRecognizer(target: self, action: #selector(triplePressed))
+        triple.numberOfTapsRequired = 3
+        let long = UILongPressGestureRecognizer(target: self, action: #selector(longPressed))
+        long.minimumPressDuration = 0.7
+
+        for gesture in [single, double, triple, long] as [UIGestureRecognizer] {
             gesture.allowedPressTypes = [NSNumber(value: UIPress.PressType.playPause.rawValue)]
             gesture.allowedTouchTypes = []
             gesture.delaysTouchesBegan = true
@@ -196,34 +276,55 @@ final class TVRemoteTransportCoordinator: NSObject, UIGestureRecognizerDelegate 
             gesture.delegate = self
             gesture.isEnabled = false
         }
-        singlePress.require(toFail: doublePress)
-        singlePress.require(toFail: triplePress)
-        singlePress.require(toFail: longPress)
-        doublePress.require(toFail: triplePress)
-        doublePress.require(toFail: longPress)
-        triplePress.require(toFail: longPress)
+
+        singlePress = single
+        doublePress = double
+        triplePress = triple
+        longPress = long
+
+        let active = activeRecognizers
+        for gesture in active {
+            for other in active where gesture !== other {
+                if gestureRecognizer(gesture, shouldRequireFailureOf: other) {
+                    registerFailureRequirement(gesture, other)
+                }
+            }
+        }
+
+        if let attachedController {
+            attach(to: attachedController)
+        }
     }
 
-    private var recognizers: [UIGestureRecognizer] { [singlePress, doublePress, triplePress, longPress] }
-
-    func configure(enabled: Bool, onCommand: @escaping (TVRemoteTransportCommand) -> Void) {
+    func configure(
+        enabled: Bool,
+        triplePressEnabled: Bool = false,
+        onCommand: @escaping (TVRemoteTransportCommand) -> Void
+    ) {
         self.onCommand = onCommand
         self.enabled = enabled
-        for gesture in recognizers { gesture.isEnabled = enabled && controller != nil }
+        let tripleChanged = self.triplePressEnabled != triplePressEnabled
+        self.triplePressEnabled = triplePressEnabled
+        if tripleChanged {
+            rebuildRecognizers()
+        } else {
+            for gesture in activeRecognizers { gesture.isEnabled = enabled && controller != nil }
+            if !triplePressEnabled { triplePress.isEnabled = false }
+        }
     }
 
     func attach(to controller: UIViewController) {
         guard self.controller !== controller else { return }
         detach()
         self.controller = controller
-        for gesture in recognizers {
+        for gesture in activeRecognizers {
             controller.view.addGestureRecognizer(gesture)
             gesture.isEnabled = enabled
         }
     }
 
     func detach() {
-        for gesture in recognizers {
+        for gesture in allRecognizers {
             gesture.isEnabled = false
             gesture.view?.removeGestureRecognizer(gesture)
         }
@@ -239,7 +340,24 @@ final class TVRemoteTransportCoordinator: NSObject, UIGestureRecognizerDelegate 
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive press: UIPress) -> Bool {
-        canHandleCommand && press.type == .playPause
+        guard canHandleCommand, press.type == .playPause else { return false }
+        if gestureRecognizer === triplePress && !triplePressEnabled { return false }
+        return true
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        guard let gesture = gestureKind(for: gestureRecognizer),
+              let other = gestureKind(for: otherGestureRecognizer) else {
+            return false
+        }
+        return TVRemotePlayPauseArbitrationPolicy.shouldRequireFailure(
+            of: other,
+            for: gesture,
+            triplePressEnabled: triplePressEnabled
+        )
     }
 
     func perform(_ command: TVRemoteTransportCommand) {
@@ -271,12 +389,15 @@ final class TVRemoteTransportCoordinator: NSObject, UIGestureRecognizerDelegate 
 struct TVSettingsRemoteTips: View {
     @AppStorage(TVRemoteShortcutPreferences.multiPressEnabledKey)
     private var multiPressShortcutsEnabled = TVRemoteShortcutPreferences.multiPressEnabledDefault
+    @AppStorage(TVRemoteShortcutPreferences.triplePressEnabledKey)
+    private var triplePressShortcutEnabled = TVRemoteShortcutPreferences.triplePressEnabledDefault
 
     var body: some View {
         let scale = TVSettingsLayout.remoteScale
-        let transportShortcutsKey = multiPressShortcutsEnabled
-            ? "ext.tv.remote.transportShortcuts"
-            : "ext.tv.remote.transportShortcuts.instant"
+        let transportShortcutsKey = TVRemoteShortcutPreferences.transportShortcutsLocalizationKey(
+            multiPressEnabled: multiPressShortcutsEnabled,
+            triplePressEnabled: triplePressShortcutEnabled
+        )
         VStack(alignment: .leading, spacing: 14) {
             Text(PMString("ext.tv.settings.remoteTips"))
                 .tvFont(.rowTitle, weight: .bold)
