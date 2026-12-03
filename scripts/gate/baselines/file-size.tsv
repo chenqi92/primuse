@@ -31,7 +31,7 @@ Primuse/Services/DLNA/DLNARendererService.swift	3544
 Primuse/Services/FullscreenPlayerEffectSettings.swift	2101
 Primuse/Services/Library/LocalImportService.swift	1383
 Primuse/Services/Library/MetadataBackfillService.swift	9025
-Primuse/Services/Library/MusicLibrary.swift	15977
+Primuse/Services/Library/MusicLibrary.swift	15969
 Primuse/Services/Library/ScanService.swift	6833
 Primuse/Services/Library/SpokenWordStore.swift	1431
 Primuse/Services/Library/SpotlightIndexService.swift	1955
