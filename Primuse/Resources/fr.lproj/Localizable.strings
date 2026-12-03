@@ -8456,3 +8456,5 @@
 "custom_header_error_invalid_value" = "La valeur ne peut pas contenir de saut de ligne ni de caractère nul.";
 "custom_header_error_value_too_long" = "La valeur est trop longue (4 096 octets maximum).";
 "custom_header_error_too_many" = "16 en-têtes au maximum.";
+"sleep_timer_shake_to_extend" = "Secouer pour prolonger";
+"sleep_timer_shake_to_extend_desc" = "Durant les 5 dernières minutes ou le fondu, secouez doucement l’iPhone pour ajouter 15 minutes.";

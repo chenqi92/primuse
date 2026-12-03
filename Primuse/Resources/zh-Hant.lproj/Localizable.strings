@@ -8433,3 +8433,5 @@
 "custom_header_error_invalid_value" = "值裡不能包含換行或空字元。";
 "custom_header_error_value_too_long" = "值太長(最多 4,096 位元組)。";
 "custom_header_error_too_many" = "最多只能新增 16 個請求標頭。";
+"sleep_timer_shake_to_extend" = "搖一搖延長定時";
+"sleep_timer_shake_to_extend_desc" = "在倒數最後 5 分鐘或淡出期間輕搖手機，自動延長 15 分鐘。";

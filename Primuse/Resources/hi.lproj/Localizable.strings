@@ -8362,3 +8362,5 @@
 "custom_header_error_invalid_value" = "मान में लाइन ब्रेक या नल वर्ण नहीं हो सकते।";
 "custom_header_error_value_too_long" = "मान बहुत लंबा है (अधिकतम 4,096 बाइट)।";
 "custom_header_error_too_many" = "अधिकतम 16 हेडर जोड़े जा सकते हैं।";
+"sleep_timer_shake_to_extend" = "बढ़ाने के लिए हिलाएँ";
+"sleep_timer_shake_to_extend_desc" = "अंतिम 5 मिनट या फ़ेड-आउट के दौरान 15 मिनट जोड़ने के लिए iPhone को हल्का हिलाएँ।";

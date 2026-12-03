@@ -8362,3 +8362,5 @@
 "custom_header_error_invalid_value" = "ค่าต้องไม่มีการขึ้นบรรทัดใหม่หรืออักขระ null";
 "custom_header_error_value_too_long" = "ค่ายาวเกินไป (สูงสุด 4,096 ไบต์)";
 "custom_header_error_too_many" = "เพิ่มส่วนหัวได้สูงสุด 16 รายการ";
+"sleep_timer_shake_to_extend" = "เขย่าเพื่อต่อเวลา";
+"sleep_timer_shake_to_extend_desc" = "ในช่วง 5 นาทีสุดท้ายหรือขณะค่อยๆ ลดเสียง เขย่า iPhone เบาๆ เพื่อเพิ่มอีก 15 นาที";

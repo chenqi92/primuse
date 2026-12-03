@@ -330,8 +330,37 @@ extension AudioPlayerService {
         set { UserDefaults.standard.set(newValue, forKey: SleepTimerSchedulePolicy.finishesTrackPreferenceKey) }
     }
 
+    var sleepTimerShakeToExtend: Bool {
+        get { UserDefaults.standard.bool(forKey: SleepTimerShakeExtendPolicy.preferenceKey) }
+        set {
+            UserDefaults.standard.set(newValue, forKey: SleepTimerShakeExtendPolicy.preferenceKey)
+            syncSleepTimerShakeExtender()
+        }
+    }
+
+    func syncSleepTimerShakeExtender() {
+        SleepTimerShakeExtender.shared.sync(
+            activeEndDate: sleepTimerEndDate,
+            enabled: sleepTimerShakeToExtend
+        ) { [weak self] in
+            self?.handleSleepTimerShakeExtension()
+        }
+    }
+
+    @discardableResult
+    func handleSleepTimerShakeExtension(now: Date = Date()) -> Bool {
+        guard sleepTimerShakeToExtend,
+              SleepTimerShakeExtender.shared.consumeShakeIfEligible(endDate: sleepTimerEndDate, now: now) else {
+            return false
+        }
+        plog("🌙 Sleep timer extended by \(SleepTimerShakeExtendPolicy.defaultExtensionMinutes)m via shake")
+        extendSleep(minutes: SleepTimerShakeExtendPolicy.defaultExtensionMinutes)
+        return true
+    }
+
     private func startSleepCountdown(until endDate: Date) {
         sleepTimerEndDate = endDate
+        syncSleepTimerShakeExtender()
         sleepTimerTask = Task {
             // Wait until the fade begins, then bring the level down over the
             // last half minute so falling asleep does not end on a hard cut.
@@ -356,11 +385,16 @@ extension AudioPlayerService {
                     self.sleepTimerEndDate = nil
                     self.sleepTimerStartDate = nil
                     self.sleepStopAfterSongID = songID
+                    SleepTimerShakeExtender.shared.stop()
                     return
+                }
+                if self.currentItemIsSpokenWord {
+                    PodcastPlaybackState.shared.sleepTimerPausedSongID = self.currentSong?.id
                 }
                 self.pause()
                 self.sleepTimerEndDate = nil
                 self.sleepTimerStartDate = nil
+                SleepTimerShakeExtender.shared.stop()
                 return
             }
             let restoreVolume = self.audioEngine.userVolume
@@ -379,10 +413,14 @@ extension AudioPlayerService {
                     return
                 }
             }
+            if self.currentItemIsSpokenWord {
+                PodcastPlaybackState.shared.sleepTimerPausedSongID = self.currentSong?.id
+            }
             self.pause()
             self.setPlaybackVolume(restoreVolume, persist: false)
             self.sleepTimerEndDate = nil
             self.sleepTimerStartDate = nil
+            SleepTimerShakeExtender.shared.stop()
         }
     }
 
@@ -414,6 +452,7 @@ extension AudioPlayerService {
         sleepStopAfterSongID = nil
         sleepStopAfterChapter = nil
         sleepStopAfterBook = nil
+        SleepTimerShakeExtender.shared.stop()
     }
 
     // MARK: - DLNA Casting Media Resolution, Gapless Preload & Runtime Keep-Alive

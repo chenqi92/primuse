@@ -8362,3 +8362,5 @@
 "custom_header_error_invalid_value" = "El valor no puede contener saltos de línea ni caracteres nulos.";
 "custom_header_error_value_too_long" = "El valor es demasiado largo (máximo 4.096 bytes).";
 "custom_header_error_too_many" = "Se pueden agregar como máximo 16 encabezados.";
+"sleep_timer_shake_to_extend" = "Agitar para extender";
+"sleep_timer_shake_to_extend_desc" = "Durante los últimos 5 minutos o el desvanecimiento, agita suavemente el iPhone para sumar 15 minutos.";

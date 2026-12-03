@@ -8362,3 +8362,5 @@
 "custom_header_error_invalid_value" = "Значення не може містити розривів рядка чи нульових символів.";
 "custom_header_error_value_too_long" = "Значення задовге (не більше 4096 байтів).";
 "custom_header_error_too_many" = "Можна додати щонайбільше 16 заголовків.";
+"sleep_timer_shake_to_extend" = "Струсити для продовження";
+"sleep_timer_shake_to_extend_desc" = "Протягом останніх 5 хвилин або затухання злегка струсіть iPhone, щоб додати 15 хвилин.";
