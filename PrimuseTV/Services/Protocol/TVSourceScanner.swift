@@ -347,14 +347,9 @@ actor TVS3Lister: TVDirectoryLister {
         let prefix = TVS3PathPolicy.prefix(for: path)
         let endpoint = (source.host ?? "s3.amazonaws.com").trimmingCharacters(in: .whitespaces)
         let scheme = source.useSsl ? "https" : "http"
-        let host = S3StreamResolver.host(from: endpoint, port: source.port, scheme: scheme)
-        let endpointPrefix = S3StreamResolver.pathPrefix(from: endpoint, scheme: scheme)
-        let canonicalURI = S3StreamResolver.canonicalObjectPath(
-            endpointPrefix: endpointPrefix,
-            bucket: bucket,
-            key: ""
-        )
-        let region = S3StreamResolver.region(from: source.extraConfig)
+        // 桶在路径里还是域名里(阿里云 OSS)、签名地域,与播放的预签名地址同一套。
+        let target = S3AddressingPolicy.target(endpoint: endpoint, port: source.port, scheme: scheme,
+                                               bucket: bucket, configuredRegion: S3StreamResolver.region(from: source.extraConfig))
         var query: [(String, String)] = [
             ("delimiter", "/"),
             ("list-type", "2"),
@@ -372,9 +367,9 @@ actor TVS3Lister: TVDirectoryLister {
             }
             let page = try await fetchPage(
                 scheme: scheme,
-                host: host,
-                canonicalURI: canonicalURI,
-                region: region,
+                host: target.host,
+                canonicalURI: target.canonicalURI(forKey: ""),
+                region: target.region,
                 query: pageQuery,
                 prefix: prefix
             )
@@ -448,6 +443,9 @@ actor TVS3Lister: TVDirectoryLister {
                 for: source.id
             ) {
                 clockOffset = synced
+            }
+            if (400..<500).contains(http.statusCode) {
+                plog("⚠️ TV S3 list rejected: HTTP \(http.statusCode) code=\(S3ErrorResponseClassifier.errorCode(in: data) ?? "none")")
             }
             switch http.statusCode {
             case 200...299:
