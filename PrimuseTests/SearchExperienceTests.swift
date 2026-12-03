@@ -127,11 +127,20 @@ final class SearchExperienceTests: XCTestCase {
             XCTAssertFalse(songs?.isEmpty ?? true)
         }
 
-        let detail = AlbumDetailSongs()
-        XCTAssertFalse(detail.isLoaded(albumID))
-        await detail.load(albumID, library: library)
-        XCTAssertEqual(detail.songs(forAlbum: albumID).map(\.id), album?.map(\.id))
-        XCTAssertTrue(detail.songs(forAlbum: "another-album").isEmpty)
+        let detail = CatalogGroupSongs()
+        XCTAssertFalse(detail.isLoaded(.album(albumID)))
+        await detail.load(.album(albumID), library: library)
+        XCTAssertEqual(detail.songs(for: .album(albumID)).map(\.id), album?.map(\.id))
+        XCTAssertTrue(detail.songs(for: .album("another-album")).isEmpty)
+        XCTAssertEqual(detail.loadedKey, CatalogSongGroup.album(albumID).readKey(library: library))
+        let artistID = try XCTUnwrap(artistIDs.first)
+        await detail.load(.artist(artistID), library: library)
+        XCTAssertEqual(detail.songs(for: .artist(artistID)).map(\.id), library.artistSongs(artistID).map(\.id))
+        XCTAssertTrue(detail.songs(for: .album(albumID)).isEmpty, "the page moved to another group")
+
+        let batch = await library.albumSongsOffTheMain([albumID, "missing-album"])
+        XCTAssertEqual(batch?[albumID]?.map(\.id), album?.map(\.id))
+        XCTAssertEqual(batch?["missing-album"], [])
     }
 
     func testSingleTrackCollectionsAlwaysAddWhileIndividualSongsCanToggle() async throws {

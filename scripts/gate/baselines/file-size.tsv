@@ -78,7 +78,7 @@ Primuse/Views/Components/MediaDetailActionBar.swift	1644
 Primuse/Views/Components/MinimalShell.swift	1256
 Primuse/Views/Components/SongPlaybackRangeEditor.swift	1147
 Primuse/Views/Components/SongRowView.swift	2792
-Primuse/Views/Components/StoredCoverArtView.swift	2315
+Primuse/Views/Components/StoredCoverArtView.swift	2302
 Primuse/Views/ContentView.swift	4500
 Primuse/Views/Home/HomeFoldersSection.swift	2431
 Primuse/Views/Home/HomeForYouSection.swift	1097
@@ -90,7 +90,7 @@ Primuse/Views/Home/HomeView.swift	5955
 Primuse/Views/Library/AIRecommendationLibraryView.swift	2196
 Primuse/Views/Library/AlbumDetailView.swift	1760
 Primuse/Views/Library/AlbumGridView.swift	1119
-Primuse/Views/Library/ArtistDetailView.swift	1363
+Primuse/Views/Library/ArtistDetailView.swift	1337
 Primuse/Views/Library/LibraryInsightCard.swift	1054
 Primuse/Views/Library/LibraryView.swift	2432
 Primuse/Views/Library/LyricsEditorView.swift	3952

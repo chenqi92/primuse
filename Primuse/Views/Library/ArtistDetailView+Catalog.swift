@@ -28,6 +28,18 @@ struct ArtistCatalogShelves: Equatable {
         )
     }
 
+    /// 货架那一轮任务的键:目录的键,加上艺人的歌读到时的键 —— 歌读到了(换成这一刻的键)要再算一次。
+    struct Request: Equatable {
+        let key: Key?
+        let songs: CatalogSongGroup.ReadKey?
+
+        @MainActor
+        init(artistID: String, displayName: String, library: MusicLibrary, songs: CatalogGroupSongs) {
+            key = ArtistCatalogShelves.key(artistID: artistID, displayName: displayName, library: library)
+            self.songs = songs.loadedKey
+        }
+    }
+
     /// 读不出来时 nil(页面先空着这两排,下一次目录变了再读)。
     @MainActor
     static func load(_ key: Key, songs: [Song], library: MusicLibrary) async -> ArtistCatalogShelves? {
@@ -70,23 +82,22 @@ struct ArtistAllSongsView: View {
     var initialLocationID: String? = nil
     @State private var songLocation = SongListLocation()
     @State private var selection = SongSelectionModel()
-    @State private var songsCache = ArtistSongsCache()
+    @State private var loadedSongs = CatalogGroupSongs()
 
-    private var songs: [Song] {
-        songsCache.songs(
-            for: ArtistSongsCache.key(artistID: artist.id, library: library)
-        ) { library.artistSongs(artist.id) }
-    }
+    /// 主线程外读好的那份(`CatalogGroupSongs`),body 里不读目录。
+    private var songs: [Song] { loadedSongs.songs(for: .artist(artist.id)) }
     private var playableSongs: [Song] { songs.filteredPlayable() }
 
     var body: some View {
         Group {
-            if songs.isEmpty {
+            if songs.isEmpty, loadedSongs.isLoaded(.artist(artist.id)) {
                 EmptyStateView(
                     titleKey: "no_songs",
                     descriptionKey: "no_songs_desc",
                     systemImage: "music.note"
                 )
+            } else if songs.isEmpty {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
@@ -133,6 +144,7 @@ struct ArtistAllSongsView: View {
             }
         }
         .songLocationReader(songLocation, revision: songs.map(\.id))
+        .task(id: CatalogSongGroup.artist(artist.id).readKey(library: library)) { await loadedSongs.load(.artist(artist.id), library: library) }
         .onAppear {
             if let initialLocationID { songLocation.locate(initialLocationID) }
         }

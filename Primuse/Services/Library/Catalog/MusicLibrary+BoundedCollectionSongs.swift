@@ -75,9 +75,27 @@ extension MusicLibrary {
         }
     }
 
+    /// 几张专辑各自的歌(同 `albumSongsOffTheMain`,一次在主线程外读完);键是专辑 id。nil 的意思同上。
+    func albumSongsOffTheMain(_ albumIDs: [String]) async -> [String: [Song]]? {
+        guard catalogHost != nil else { return [:] }
+        guard let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return nil }
+        let pending = lookup.pendingWrites.pendingLookups()
+        let catalog = lookup.catalog, limit = LibraryScale.maxMaterializedRows
+        do {
+            let rows = try await Self.readOffTheMain {
+                try albumIDs.map { try catalog.songs(rowids: catalog.albumSongRowList(albumID: $0).rowids.prefix(limit)) }
+            }
+            return Dictionary(zip(albumIDs, rows).map { ($0, albumSongs(fromRows: $1, albumID: $0, pending: pending)) },
+                              uniquingKeysWith: { first, _ in first })
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return nil
+        }
+    }
+
     /// 读到为止:目录暂时答不了时隔一段再读(间隔同 `retryWhenTheCatalogMayAnswer`);视图的 `.task(id:)` 换了键就
     /// 取消这一轮,取消时 nil。
-    func untilTheCatalogAnswers(_ read: () async -> [Song]?) async -> [Song]? {
+    func untilTheCatalogAnswers<Value>(_ read: () async -> Value?) async -> Value? {
         var waits = 0
         while !Task.isCancelled {
             if let songs = await read() { return Task.isCancelled ? nil : songs }

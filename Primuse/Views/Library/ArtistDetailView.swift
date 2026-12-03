@@ -14,41 +14,18 @@ private struct ArtistCompactTintRequest: Hashable {
     let isCompact: Bool
 }
 
-/// 艺人页一次重绘要问好几遍「这位艺人的歌」(计数、是否为空、分享、排行、货架),
-/// 每问一遍都要从库里逐首查出、整份拷贝; 排行还要整份排序。按可见歌曲的版本记住。
+/// 艺人页的排行要把这位艺人的歌整份排序:按读到这组歌的键(`CatalogGroupSongs.loadedKey`)与听歌记录的版本记住。
+/// 歌本身在主线程外读(`CatalogGroupSongs`),body 里不读目录。
 final class ArtistSongsCache {
-    struct Key: Equatable {
-        let version: MusicLibrary.VisibleSongsVersion
-        let artistID: String
-        /// 歌曲模型不在内存里时曲库目录的修订号(歌、成员):目录变了重取(那时可见歌曲的版本不动);在内存里时 nil。
-        var catalog: [UInt64]?
-    }
-
-    @MainActor
-    static func key(artistID: String, library: MusicLibrary) -> Key {
-        let revisions = library.catalogHost?.revisions
-        return Key(version: library.visibleSongsVersion, artistID: artistID,
-                   catalog: revisions.map { [$0.songs, $0.membership, $0.everything] })
-    }
-
     private struct RankedKey: Equatable {
-        let songs: Key
+        let songs: CatalogSongGroup.ReadKey?
         let listeningRevision: Int
     }
 
-    private var songsKey: Key?
-    private var cachedSongs: [Song] = [] // crash-pattern: allow library-array-property bounded songs of the single displayed artist
     private var rankedKey: RankedKey?
     private var cachedRanked: [Song] = [] // crash-pattern: allow library-array-property bounded ranked songs of the single displayed artist
 
-    func songs(for key: Key, make: () -> [Song]) -> [Song] {
-        if key == songsKey { return cachedSongs }
-        cachedSongs = make()
-        songsKey = key
-        return cachedSongs
-    }
-
-    func ranked(for key: Key, listeningRevision: Int, make: () -> [Song]) -> [Song] {
+    func ranked(for key: CatalogSongGroup.ReadKey?, listeningRevision: Int, make: () -> [Song]) -> [Song] {
         let rankedKey = RankedKey(songs: key, listeningRevision: listeningRevision)
         if rankedKey == self.rankedKey { return cachedRanked }
         cachedRanked = make()
@@ -133,6 +110,7 @@ struct ArtistDetailView: View {
     /// 歌曲模型不在内存里时从曲库目录取的两排专辑(`ArtistCatalogShelves`)。
     @State private var catalogShelves: ArtistCatalogShelves?
     @State private var songsCache = ArtistSongsCache()
+    @State private var loadedSongs = CatalogGroupSongs()
     #if os(macOS)
     /// 热门歌曲右键菜单里的刮削数据、编辑标签、编辑歌词、重新读取文件标签，交给 `macSongActionHost`。
     @State private var macSongAction: SongRowActionRequest?
@@ -157,13 +135,8 @@ struct ArtistDetailView: View {
         #endif
     }
 
-    private var songsKey: ArtistSongsCache.Key {
-        ArtistSongsCache.key(artistID: artist.id, library: library)
-    }
-
-    var songs: [Song] {
-        songsCache.songs(for: songsKey) { library.artistSongs(artist.id) }
-    }
+    /// 主线程外读好的那份(`CatalogGroupSongs`),body 里不读目录。
+    var songs: [Song] { loadedSongs.songs(for: .artist(artist.id)) }
     var playableSongs: [Song] { songs.filteredPlayable() }
 
     #if os(iOS)
@@ -221,7 +194,7 @@ struct ArtistDetailView: View {
     }
 
     private var rankedSongs: [Song] {
-        songsCache.ranked(for: songsKey, listeningRevision: listeningSnapshot.revision) {
+        songsCache.ranked(for: loadedSongs.loadedKey, listeningRevision: listeningSnapshot.revision) {
             rankSongs(songs)
         }
     }
@@ -359,8 +332,11 @@ struct ArtistDetailView: View {
             resolve: { library.song(id: $0) }
         )
         .onAppear(perform: refreshListeningSnapshot)
-        .task(id: ArtistCatalogShelves.key(artistID: artist.id, displayName: displayArtistName, library: library)) {
+        .task(id: CatalogSongGroup.artist(artist.id).readKey(library: library)) { await loadedSongs.load(.artist(artist.id), library: library) }
+        // 货架要用他唱的歌所在的专辑:等这一刻的歌读到了再算(读到时 `loadedKey` 换成这一刻的键)。
+        .task(id: ArtistCatalogShelves.Request(artistID: artist.id, displayName: displayArtistName, library: library, songs: loadedSongs)) {
             guard let key = ArtistCatalogShelves.key(artistID: artist.id, displayName: displayArtistName, library: library),
+                  loadedSongs.loadedKey == CatalogSongGroup.artist(artist.id).readKey(library: library),
                   catalogShelves?.key != key, let loaded = await ArtistCatalogShelves.load(key, songs: songs, library: library),
                   !Task.isCancelled else { return }
             catalogShelves = loaded
@@ -499,7 +475,7 @@ struct ArtistDetailView: View {
             iosHero(insets: insets)
         } content: {
             VStack(alignment: .leading, spacing: 30) {
-                if songs.isEmpty && releaseAlbums.isEmpty {
+                if songs.isEmpty && releaseAlbums.isEmpty && loadedSongs.isLoaded(.artist(artist.id)) {
                     EmptyStateView(
                         titleKey: "no_songs",
                         descriptionKey: "no_songs_desc",
@@ -841,7 +817,7 @@ struct ArtistDetailView: View {
                 macHero
 
                 VStack(alignment: .leading, spacing: 28) {
-                    if releaseAlbums.isEmpty && songs.isEmpty {
+                    if releaseAlbums.isEmpty && songs.isEmpty && loadedSongs.isLoaded(.artist(artist.id)) {
                         EmptyStateView(
                             titleKey: "no_songs",
                             descriptionKey: "no_songs_desc",
