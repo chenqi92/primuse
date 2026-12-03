@@ -61,15 +61,15 @@ struct LibraryCatalogCollationChangeTests {
         )
     }
 
-    /// 墙上的先后与 Swift 的 `localizedCompare` 一致(同名保持墙的先后,不在这里比)。
+    /// 墙上的先后与 Swift 的名字排序键(`LibrarySortKey`)一致(同名保持墙的先后,不在这里比)。
     static func expectWallsFollowSwiftOrder(_ catalog: LibraryCatalog, _ label: String) throws {
         let albums = try catalog.albums(keys: catalog.albumKeys().keys)
         for (left, right) in zip(albums, albums.dropFirst()) {
-            #expect(left.title.localizedCompare(right.title) != .orderedDescending, "\(label): album \(left.title) / \(right.title)")
+            #expect(LibrarySortKey.compare(left.title, right.title) != .orderedDescending, "\(label): album \(left.title) / \(right.title)")
         }
         let artists = try catalog.artists(keys: catalog.artistKeys().keys)
         for (left, right) in zip(artists, artists.dropFirst()) {
-            #expect(left.name.localizedCompare(right.name) != .orderedDescending, "\(label): artist \(left.name) / \(right.name)")
+            #expect(LibrarySortKey.compare(left.name, right.name) != .orderedDescending, "\(label): artist \(left.name) / \(right.name)")
         }
     }
 
@@ -150,7 +150,7 @@ struct LibraryCatalogCollationChangeTests {
 
         // 主要的排序查询又走各自的覆盖索引,不再临时排序。
         let orders: [(LibrarySongSortOrder, String)] = [
-            (.title, "song_sort_title"), (.artist, "song_sort_artist"), (.album, "song_sort_album"),
+            (.title, "song_k_title"), (.artist, "song_sort_artist"), (.album, "song_sort_album"),
             (.fileName, "song_sort_fileName"), (.albumDescending, "song_sort_album"),
         ]
         for (order, index) in orders {
@@ -163,18 +163,15 @@ struct LibraryCatalogCollationChangeTests {
             #expect(detail.contains("COVERING INDEX \(index)"), "\(order.rawValue): \(detail)")
             #expect(!detail.contains("TEMP B-TREE"), "\(order.rawValue): \(detail)")
         }
-        let albumWall = try Self.plan(catalog, """
-            SELECT key FROM album ORDER BY title COLLATE \(LibraryCatalogSchema.localizedCollation), firstRowid
-            """)
-        #expect(albumWall.contains("album_title") && !albumWall.contains("TEMP B-TREE"), "\(albumWall)")
-        let artistWall = try Self.plan(catalog, """
-            SELECT key FROM artist ORDER BY name COLLATE \(LibraryCatalogSchema.localizedCollation), firstRowid, firstOrdinal
-            """)
-        #expect(artistWall.contains("artist_name") && !artistWall.contains("TEMP B-TREE"), "\(artistWall)")
+        // 专辑墙与艺人列表走键的索引(不是本地化索引,换系统、换语言时不拆),没有临时排序。
+        let albumWall = try Self.plan(catalog, "SELECT key FROM album ORDER BY \(LibraryCatalog.NameKeyTable.album.keyedOrder)")
+        #expect(albumWall.contains("album_k_title") && !albumWall.contains("TEMP B-TREE"), "\(albumWall)")
+        let artistWall = try Self.plan(catalog, "SELECT key FROM artist ORDER BY \(LibraryCatalog.NameKeyTable.artist.keyedOrder)")
+        #expect(artistWall.contains("artist_k_name") && !artistWall.contains("TEMP B-TREE"), "\(artistWall)")
     }
 
     @Test("A kill after the drop or after k of n index builds is completed by the next open without redoing anything",
-          arguments: [0, 1, 2, 3, 4, 5])
+          arguments: [0, 1, 2, 3])
     func killBetweenBuilds(builtBeforeKill k: Int) throws {
         let fixture = try LibraryCatalogSortParityTests.makeFixture(seed: UInt64(62 + k), count: 150)
         fixture.temporary.catalog.close()
@@ -277,11 +274,14 @@ struct LibraryCatalogCollationChangeTests {
         let reopened = try LibraryCatalog(path: temporary.path)
         let names = try Self.indexNames(reopened)
         #expect(names.isSuperset(of: ["song_id", "song_source", "song_sort_dateAdded"]))
-        // 标题那条也不在打开里建:本地化的四条歌曲索引都留给后台。
-        #expect(names.isDisjoint(with: ["song_sort_title", "song_sort_artist", "song_sort_album", "song_sort_fileName"]))
+        // 标题的二进制键索引也不在打开里建:它与本地化的三条歌曲索引都留给后台。
+        let background: Set = ["song_k_title", "song_sort_artist", "song_sort_album", "song_sort_fileName"]
+        #expect(names.isDisjoint(with: background))
         #expect(try reopened.hasPendingSortIndexes())
         #expect(try reopened.buildPendingSortIndexes())
         #expect(try Self.localizedPresent(reopened) == LibraryCatalogSchema.localizedIndexNames)
+        #expect(try Self.indexNames(reopened).contains("song_k_title"))
+        #expect(try !Self.indexNames(reopened).contains("song_sort_title"))
     }
 
     @Test("Every index that uses a system-dependent collation is registered for the drop and the rebuild")

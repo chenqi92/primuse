@@ -656,6 +656,8 @@ struct HomeDiscoveryObserver: View {
         }
         let task = Task.detached(priority: .utility) {
             [descriptors, providers, spokenWordSongIDs, catalogReader] () async -> (LibraryFolderIndex, HomeFolderCoverPrewarm.Covers)? in
+            let job = HeavyJobLedger.begin("home.folders")
+            defer { HeavyJobLedger.end(job) }
             guard !Task.isCancelled else { return nil }
             guard let collectionSongs = await LibraryFolderCatalogSongs.appleMusicSongs(
                 collectionSnapshot, scope: .visible, reader: catalogReader

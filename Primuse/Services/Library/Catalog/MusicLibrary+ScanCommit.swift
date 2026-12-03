@@ -58,8 +58,8 @@ extension MusicLibrary {
     /// 扫描收尾要的「这个源此刻在库里有几首」:从目录与在途写入覆盖层读取。
     /// 目录答不了、或者有这台设备移除了的歌时 nil —— 答不了,调用方按「有变化」算。
     func scanSongCount(forSourceID sourceID: String) -> Int? {
-        guard deviceLocalExcludedSongIdentities.isEmpty, let lookup = lookupOutsideTheModel,
-              let counts = try? lookup.songCountsBySource() else { return nil }
+        // 每入库一批就问一次(主线程):从每源歌数账本答,不整表聚合;账本没有值时 nil(调用方照旧往下问)。
+        guard deviceLocalExcludedSongIdentities.isEmpty, let counts = ledgerSongCountsBySourceID() else { return nil }
         return counts[sourceID] ?? 0
     }
 }

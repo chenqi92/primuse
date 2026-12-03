@@ -50,7 +50,7 @@ extension LibraryCatalogVersionRead {
         var answers = LibraryQueueRequestAnswers()
         guard !ids.isEmpty else { return answers }
         typealias Column = LibraryCatalogSongCodec.Column
-        let (scopeSQL, scopeArguments) = try LibrarySongScope.visible.whereClause(in: db)
+        let (scopeSQL, scopeArguments) = try LibrarySongScope.visible.whereClause(in: db, filterOnly: true)
         let weightColumns = weighting == nil ? "" : """
             , s.artistName, s.artistID, s.serverPlayCount,
             CASE WHEN s.extra IS NOT NULL AND (instr(s.artistName, char(65533)) > 0

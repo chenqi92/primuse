@@ -200,6 +200,8 @@ enum MusicDiscoveryCatalogTable {
               let table = await table(for: catalog, freshness: freshness), !Task.isCancelled else { return nil }
         let pass = MusicDiscoveryCatalogPass(table: table, catalog: catalog)
         let worker = Task.detached(priority: .userInitiated) { () -> T? in
+            let job = HeavyJobLedger.begin("discovery.pass")
+            defer { HeavyJobLedger.end(job) }
             do {
                 let value = try body(pass)
                 return Task.isCancelled ? nil : value
@@ -216,6 +218,8 @@ enum MusicDiscoveryCatalogTable {
     private static func build(
         _ catalog: LibraryCatalog, expected: LibraryCatalogDiscoveryKey, generation: UInt64
     ) -> DiscoveryFeatureTable? {
+        let job = HeavyJobLedger.begin("discovery.table")
+        defer { HeavyJobLedger.end(job) }
         let id = ObjectIdentifier(catalog)
         let started = ContinuousClock.now
         defer {

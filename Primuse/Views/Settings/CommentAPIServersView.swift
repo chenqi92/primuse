@@ -66,7 +66,7 @@ struct CommentAPIServersView: View {
                     ForEach(Array(store.servers.enumerated()), id: \.element.id) { index, server in
                         iosServerRow(server, index: index)
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button(role: .destructive) {
+                                Button(role: .destructive) { // crash-pattern: allow swipe-destructive-deferred 当场删
                                     store.remove(id: server.id)
                                 } label: {
                                     Image(systemName: "trash")

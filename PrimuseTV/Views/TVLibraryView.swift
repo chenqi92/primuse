@@ -48,29 +48,6 @@ final class TVLibraryBrowseMemory {
     }
 }
 
-/// 首页的返回位置。首页各排卡片按下就播放(或先进专辑页),首页随之移出视图树;
-/// 从播放页按 Menu 回来时靠它把焦点放回进去前的那张卡片、或先重开那张专辑页。
-/// 只记「按下的那一张」:焦点挪到别处再从别处开播(比如 hero 的按钮),回来就照旧落在顶栏。
-@MainActor
-final class TVHomeBrowseMemory {
-    /// 开始播放 / 打开专辑页的那张卡片(`TVHomeView` 里带所在那一排前缀的焦点 id)。
-    var cardID: String?
-    /// 从首页打开的专辑页里开始播放:专辑 id 与点的那首(全部 / 随机播放时为 nil)。
-    var albumDetailID: String?
-    var albumDetailSongID: String?
-    /// 由 `TVRoot.leavePlayer` 打上,首页出现时用掉;经顶栏换页回来不恢复。
-    var restoresAfterPlayer = false
-
-    var hasReturnTarget: Bool { cardID != nil || albumDetailID != nil }
-
-    func forget() {
-        cardID = nil
-        albumDetailID = nil
-        albumDetailSongID = nil
-        restoresAfterPlayer = false
-    }
-}
-
 extension ArtistBrowseMode {
     var title: String {
         switch self {

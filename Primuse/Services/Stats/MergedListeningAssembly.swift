@@ -138,7 +138,7 @@ enum MergedListeningAssembler {
                 let songID = server.prepared.aggregateKeys[position]
                 serverCounts[songID, default: 0] += item.playCount
                 if let current = representative[songID]?.item,
-                   (current.lastPlayedAt ?? .distantPast) >= (item.lastPlayedAt ?? .distantPast) { continue }
+                   (current.lastPlayedAt ?? .distantPast).timeIntervalSinceReferenceDate >= (item.lastPlayedAt ?? .distantPast).timeIntervalSinceReferenceDate { continue }
                 representative[songID] = (item, server.sourceID)
             }
         }

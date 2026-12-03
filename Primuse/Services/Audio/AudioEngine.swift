@@ -669,7 +669,8 @@ extension AudioEngine {
                     mScope: kAudioObjectPropertyScopeGlobal,
                     mElement: kAudioObjectPropertyElementMain
                 )
-                let listener: AudioObjectPropertyListenerBlock = { _, _ in callback(event) }
+                // `@Sendable`:CoreAudio 在上面那条串行队列上回调,闭包不能带调用处的隔离(Swift 6 会在别的线程上断言)。
+                let listener: AudioObjectPropertyListenerBlock = { @Sendable _, _ in callback(event) }
                 let status = AudioObjectAddPropertyListenerBlock(object, &address, queue, listener)
                 guard status == noErr else {
                     throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))

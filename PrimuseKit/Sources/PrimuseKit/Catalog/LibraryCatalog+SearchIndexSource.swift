@@ -57,7 +57,7 @@ extension LibraryCatalog {
         guard !ids.isEmpty else { return [:] }
         var byID: [String: Song] = [:]
         byID.reserveCapacity(ids.count)
-        let (scopeSQL, scopeArguments) = try scope.whereClause(in: db)
+        let (scopeSQL, scopeArguments) = try scope.whereClause(in: db, filterOnly: true)
         for chunk in chunks(of: Array(Set(ids))) {
             var arguments = StatementArguments(chunk)
             arguments += scopeArguments

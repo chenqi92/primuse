@@ -220,7 +220,7 @@ struct LyricsSourcesView: View {
                 ForEach(Array(documents.entries.enumerated()), id: \.element.id) { index, entry in
                     row(entry, number: index + 1, documents: documents)
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            deleteVersionButton(entry, documents: documents)
+                            deleteVersionButton(entry, documents: documents, swipe: true)
                         }
                 }
             } header: {
@@ -389,15 +389,15 @@ struct LyricsSourcesView: View {
         }
     }
 
-    private func deleteVersionButton(
-        _ entry: LyricsDocumentCatalog.Entry,
-        documents: LyricsDocumentCatalog.Documents
-    ) -> some View {
-        Button(role: .destructive) {
+    /// 左滑里(`swipe`)不用 destructive:只弹确认、不在动作里删行,否则集合视图断言闪退(#475);菜单里照旧。
+    private func deleteVersionButton(_ entry: LyricsDocumentCatalog.Entry, documents: LyricsDocumentCatalog.Documents,
+                                     swipe: Bool = false) -> some View {
+        Button(role: swipe ? nil : .destructive) {
             requestDeletion(entry, in: documents)
         } label: {
             Label(String(localized: "lyrics_version_delete"), systemImage: "trash")
         }
+        .tint(.red)
     }
 
     private func selectionMark(_ entry: LyricsDocumentCatalog.Entry) -> some View {

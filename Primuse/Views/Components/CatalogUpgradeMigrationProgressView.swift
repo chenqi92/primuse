@@ -3,28 +3,25 @@ import PrimuseKit
 
 struct CatalogUpgradeMigrationProgressView: View {
     let state: CatalogUpgradeMigrationState
+    var replaceState: CatalogSnapshotReplaceState = .idle
     var inlineCard: Bool = false
 
     var body: some View {
-        if case .migrating(let imported, let total, _) = state, state.showsProgressUI {
-            let safeTotal = max(1, total)
-            let clampedImported = min(max(0, imported), safeTotal)
-            placed(
-                VStack(spacing: 10) {
-                    Text(String(localized: "library_preparing"))
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.primary)
-                    ProgressView(value: Double(clampedImported), total: Double(safeTotal))
-                        .progressViewStyle(.linear)
-                        .frame(maxWidth: 260)
-                    Text("(\(clampedImported.formatted()) / \(total.formatted()))")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 16)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .accessibilityIdentifier("library.upgradeMigrationProgress")
+        if case .migrating(let imported, let total, let phase) = state, state.showsProgressUI {
+            progressCard(
+                imported: imported,
+                total: total,
+                titleKey: phase == .rebuildingGroups ? "library_upgrade_rebuilding_groups" : "library_preparing",
+                hintKey: "library_upgrade_keep_open_hint",
+                identifier: "library.upgradeMigrationProgress"
+            )
+        } else if case .replacing(let imported, let total, let phase) = replaceState, replaceState.showsProgressUI {
+            progressCard(
+                imported: imported,
+                total: total,
+                titleKey: phase == .rebuildingGroups ? "library_upgrade_rebuilding_groups" : "library_snapshot_updating_title",
+                hintKey: "library_snapshot_keep_open_hint",
+                identifier: "library.snapshotReplaceProgress"
             )
         } else if case .failed(let detail) = state {
             // 升级没做成:曲库读不了。说明歌和歌单都还在,不留一页空白让人以为东西丢了。
@@ -57,6 +54,40 @@ struct CatalogUpgradeMigrationProgressView: View {
                 .accessibilityIdentifier("library.upgradeMigrationFailed")
             )
         }
+    }
+
+    @ViewBuilder
+    private func progressCard(
+        imported: Int,
+        total: Int,
+        titleKey: String.LocalizationValue,
+        hintKey: String.LocalizationValue,
+        identifier: String
+    ) -> some View {
+        let safeTotal = max(1, total)
+        let clampedImported = min(max(0, imported), safeTotal)
+        placed(
+            VStack(spacing: 10) {
+                Text(String(localized: titleKey))
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                ProgressView(value: Double(clampedImported), total: Double(safeTotal))
+                    .progressViewStyle(.linear)
+                    .frame(maxWidth: 260)
+                Text("(\(clampedImported.formatted()) / \(total.formatted()))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Text(String(localized: hintKey))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 280)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .accessibilityIdentifier(identifier)
+        )
     }
 
     @ViewBuilder

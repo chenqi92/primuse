@@ -229,7 +229,7 @@ public final class PagedSongCatalogStagingStore: @unchecked Sendable {
         return compressedPayloadPrefix + compressed
     }
 
-    private static func decodedPayload<T: Decodable>(
+    static func decodedPayload<T: Decodable>(
         _ type: T.Type, from payload: Data, decoder: JSONDecoder
     ) throws -> T {
         // Existing checkpoints keep their JSON rows; a resumed scan can contain both formats.
@@ -981,7 +981,7 @@ public final class PagedSongCatalogStagingStore: @unchecked Sendable {
         return true
     }
 
-    private static func snapshot(
+    static func snapshot(
         sourceID: String,
         in db: Database
     ) throws -> PagedSongCatalogStageSnapshot? {

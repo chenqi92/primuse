@@ -191,4 +191,62 @@ final class LibraryListModelTests: XCTestCase {
         await waitUntil { model.cachedItem(at: 50) != nil }
         XCTAssertGreaterThan(model.loadedGeneration, baselineGeneration)
     }
+
+    #if !SWIFT_PACKAGE
+    func testHomeRecentlyAddedSongsListOrdersByDateAddedAndFiltersSearch() async throws {
+        let baseDate = Date(timeIntervalSinceReferenceDate: 900_000_000)
+        var olderRecent = LibraryCatalogMirrorTests.makeSongs(1, prefix: "recent-older")[0]
+        olderRecent.title = "Fresh Horizon Alpha"
+        olderRecent.dateAdded = baseDate.addingTimeInterval(100)
+        var newestRecent = LibraryCatalogMirrorTests.makeSongs(1, prefix: "recent-newest")[0]
+        newestRecent.title = "Fresh Horizon Beta"
+        newestRecent.dateAdded = baseDate.addingTimeInterval(200)
+        try write([olderRecent, newestRecent])
+        await host.mirror.waitUntilIdle()
+        await settleRevisions()
+
+        let allModel = LibraryListModel(
+            query: HomeRecentlyAddedSongsView.listQuery(),
+            reader: host.reader,
+            revisions: host.revisions,
+            pageSize: 5,
+            prefetchDistance: 5,
+            debounce: .milliseconds(10)
+        )
+        defer { allModel.deactivate() }
+        allModel.activate()
+        await waitUntil { !allModel.isLoading }
+
+        XCTAssertEqual(allModel.count, 59)
+        let first = await allModel.waitForItem(at: 0)
+        let second = await allModel.waitForItem(at: 1)
+        XCTAssertEqual(first?.id, newestRecent.id)
+        XCTAssertEqual(second?.id, olderRecent.id)
+        let expectedTop = try await host.reader.recentlyAddedSongs(limit: 2, scope: HomeRecentlyAddedSongsView.catalogScope)
+        XCTAssertEqual([first?.id, second?.id], expectedTop.map(\.id))
+
+        let filteredModel = LibraryListModel(
+            query: HomeRecentlyAddedSongsView.listQuery(searchText: "Fresh Horizon"),
+            reader: host.reader,
+            revisions: host.revisions,
+            pageSize: 5,
+            prefetchDistance: 5,
+            debounce: .milliseconds(10)
+        )
+        defer { filteredModel.deactivate() }
+        filteredModel.activate()
+        await waitUntil { !filteredModel.isLoading }
+
+        XCTAssertEqual(filteredModel.count, 2)
+        let filteredFirst = await filteredModel.waitForItem(at: 0)
+        let filteredSecond = await filteredModel.waitForItem(at: 1)
+        XCTAssertEqual([filteredFirst?.id, filteredSecond?.id], [newestRecent.id, olderRecent.id])
+
+        XCTAssertEqual(HomeRecentlyAddedSongsMetrics.defaultItemCount(for: .list, usesPadMetrics: false), 6)
+        XCTAssertEqual(HomeRecentlyAddedSongsMetrics.defaultItemCount(for: .list, usesPadMetrics: true), 8)
+        XCTAssertEqual(HomeRecentlyAddedSongsMetrics.defaultItemCount(for: .carousel, usesPadMetrics: false), 12)
+        XCTAssertEqual(HomeRecentlyAddedSongsMetrics.defaultItemCount(for: .grid, usesPadMetrics: false), 9)
+        XCTAssertEqual(HomeRecentlyAddedSongsMetrics.defaultItemCount(for: .grid, usesPadMetrics: true), 12)
+    }
+    #endif
 }

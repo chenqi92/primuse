@@ -16,6 +16,8 @@ final class SourceCountRefreshTests: IncomingRowsTwinTestCase {
         let library = await launch(storage, unloaded: true)
         try await waitUntilUsable(library)
         await library.waitForCatalogMirror()
+        // 每源歌数账本由一次权威读播种(启动时的刷新也会播;这里显式做一次,不依赖那个时序),入库的一批才按增量走。
+        library.refreshSourceCounts(publishing: .lookup)
         return library
     }
 
@@ -78,20 +80,29 @@ final class SourceCountRefreshTests: IncomingRowsTwinTestCase {
     }
 
     /// 总数为零的源不算有可播放歌:源里仅有的一首可播放歌刚删掉(路上的删除还没落盘或刚落盘),
-    /// 它的源不能因为目录里还留着旧的可播放行就算有。
+    /// 它的源不能因为目录里还留着旧的可播放行就算有。删除由后台镜像落盘,落盘的时刻相对这次刷新是随机的:
+    /// 连做多个源,刷新读目录与套覆盖层规则之间被落盘插进来的那种时序也要对(以前这时会留到下一次目录变化才纠正)。
     func testASourceWhoseOnlySongWasDeletedIsNotPlayable() async throws {
         let library = try await launchedLibrary("u5a-zero")
-        let only = Self.row("u5a-zero-only", "Only", album: "One", artist: "Solo", path: "/Music/Solo/only.flac", source: Self.playableSource)
-        library.addSongs([only], affectedSourceIDs: [Self.playableSource], notifyRemovals: false, pruneMissingSongs: false)
-        _ = try await settledCatalog(library)
-        library.refreshSourceCounts(publishing: .lookup)
-        XCTAssertTrue(library.sourceIDsWithPlayableSongs.contains(Self.playableSource))
+        for round in 0..<24 {
+            let source = "\(Self.playableSource)-\(round)"
+            let only = Self.row(
+                "u5a-zero-only-\(round)", "Only \(round)", album: "One", artist: "Solo",
+                path: "/Music/Solo/only-\(round).flac", source: source
+            )
+            library.addSongs([only], affectedSourceIDs: [source], notifyRemovals: false, pruneMissingSongs: false)
+            _ = try await settledCatalog(library)
+            library.refreshSourceCounts(publishing: .lookup)
+            XCTAssertTrue(library.sourceIDsWithPlayableSongs.contains(source), "round \(round)")
 
-        _ = library.deleteSong(only)
-        library.refreshSourceCounts(publishing: .lookup)
-        XCTAssertFalse(library.sourceIDsWithPlayableSongs.contains(Self.playableSource))
-        XCTAssertEqual(library.songCountBySourceID[Self.playableSource] ?? 0, 0)
-        XCTAssertTrue(library.sourceIDsWithPlayableSongs.contains(Self.sourceA), "the other source stays")
+            _ = library.deleteSong(only)
+            // 让出几次主线程,给镜像一个在「删除入队」与「刷新」之间落盘的机会(每一轮让的次数不同)。
+            for _ in 0..<(round % 4) { await Task.yield() }
+            library.refreshSourceCounts(publishing: .lookup)
+            XCTAssertFalse(library.sourceIDsWithPlayableSongs.contains(source), "round \(round)")
+            XCTAssertEqual(library.songCountBySourceID[source] ?? 0, 0, "round \(round)")
+            XCTAssertTrue(library.sourceIDsWithPlayableSongs.contains(Self.sourceA), "the other source stays")
+        }
     }
 
     /// 目录读不出(不可读)时,「有可播放歌的源」保持上一次的值,恢复可读后照常刷新。以前这里会清成空集合。

@@ -192,13 +192,13 @@ extension LibraryCatalog {
             let splits = try Self.visibleSplitsLibrary(in: db)
             let filter = splits
                 ? """
-                  WHERE album.key IN (SELECT albumKey FROM albumSourceStat
+                  WHERE +album.key IN (SELECT albumKey FROM albumSourceStat
                       WHERE kind = 0 AND sourceKey IN (\(Self.enabledSourcesSQL)))
                   """
                 : ""
             let cursor = try Row.fetchCursor(db, sql: """
                 SELECT key, id, artistRef, artistName FROM album \(filter)
-                ORDER BY title COLLATE \(LibraryCatalogSchema.localizedCollation), firstRowid
+                ORDER BY \(Self.albumWallOrder(db))
                 """)
             var keys: [Int32] = []
             while let row = try cursor.next(), keys.count < LibraryScale.maxMaterializedRows {
@@ -284,14 +284,14 @@ extension LibraryCatalog {
             let splits = try Self.visibleSplitsLibrary(in: db)
             let filter = splits
                 ? """
-                  WHERE artist.key IN (SELECT artistRef FROM artistSourceStat
+                  WHERE +artist.key IN (SELECT artistRef FROM artistSourceStat
                       WHERE kind = 0 AND sourceKey IN (\(Self.enabledSourcesSQL)))
                   """
                 : ""
             var rows: [(key: Int32, id: String, name: String, nameKey: Data)] = []
             let cursor = try Row.fetchCursor(db, sql: """
                 SELECT key, id, name, nameKey FROM artist \(filter)
-                ORDER BY name COLLATE \(LibraryCatalogSchema.localizedCollation), firstRowid, firstOrdinal
+                ORDER BY \(Self.artistWallOrder(db))
                 """)
             while let row = try cursor.next() {
                 rows.append((try Self.rowid32(row[0]), row[1], row[2], row[3]))

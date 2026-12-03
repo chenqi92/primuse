@@ -663,11 +663,11 @@ enum LyricsDocumentCatalog {
         case "TTML":
             document = LyricsContentParser.serializeTTML(lines)
             keepLocalCopy = translated && !EmbeddedLyricsPrecedencePolicy.sameDocument(LyricsParser.parse(document), lines)
-        case "LRC", "ELRC":
-            keepLocalCopy = rich || (translated && !LyricManualTranslationPolicy.canPersistAsBilingualLRC(lines))
-            document = keepLocalCopy ? LyricsContentParser.serializeTTML(lines) : text
         case "TXT" where LyricsTimingLevel(lines: lines) == .plain && !rich && !translated:
             document = lines.map(\.text).joined(separator: "\n")
+        case "LRC", "ELRC", "TXT" where entry.isEmbedded && !["SYLT", "SLT"].contains(entry.name):
+            keepLocalCopy = rich || (translated && !LyricManualTranslationPolicy.canPersistAsBilingualLRC(lines))
+            document = keepLocalCopy ? LyricsContentParser.serializeTTML(lines) : text
         default:
             document = LyricsContentParser.serializeTTML(lines)
             keepLocalCopy = true

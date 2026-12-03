@@ -312,10 +312,8 @@ struct MacSongTableColumnOptions: View {
                     spacing: 10
                 ) {
                     ForEach(MacSongsColumn.allCases) { column in
-                        Toggle(isOn: Binding(
-                            get: { layout.visibleColumns.contains(column) },
-                            set: { _ in layout.toggle(column) }
-                        )) {
+                        // 快照绑定:macOS 辅助功能会在后台线程读勾选框的绑定(见 `Binding(snapshot:set:)`)。
+                        Toggle(isOn: Binding(snapshot: layout.visibleColumns.contains(column)) { [layout] _ in layout.toggle(column) }) {
                             Text(verbatim: column.title)
                                 .fixedSize(horizontal: false, vertical: true)
                         }

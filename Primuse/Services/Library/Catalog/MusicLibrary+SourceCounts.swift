@@ -4,18 +4,21 @@ import PrimuseKit
 extension LibraryCatalogSongLookup {
     /// 按源的总数(含停用源,路上的改动算在内,同 `songCountsBySource()`)与可播放数(只算启用的源,
     /// 不含路上的改动,同目录的可播放范围查询),一次 `GROUP BY` 读完:没有路上的改动时一次读,
-    /// 有时在同一个读版本里一并读出改动涉及的 id 所在的源。
-    func songCountsWithPlayable() throws -> (totals: [String: Int], playable: [String: Int]) {
+    /// 有时在同一个读版本里一并读出改动涉及的 id 所在的源。`pending` 是读之前取的那份覆盖层快照,
+    /// 调用方接着套「路上的可播放歌」「总数为零」两条规则时要用它,不能另取一份。
+    func songCountsWithPlayable() throws -> (
+        totals: [String: Int], playable: [String: Int], pending: [String: LibrarySongOverlay.Lookup]
+    ) {
         let (pending, ids) = try pendingOverlayIDs(treatingAsRemoved: [])
         guard !ids.isEmpty else {
             let fused = try catalog.songAndPlayableCountsBySource()
-            return (fused.totals, fused.playableCounts)
+            return (fused.totals, fused.playableCounts, pending)
         }
         let (counts, catalogSource) = try catalog.readingOneVersion { version in
             try version.songAndPlayableCountsAndSources(forIDs: ids)
         }.value
         let totals = Self.counts(counts.totals, applying: pending, treatingAsRemoved: [], ids: ids, catalogSource: catalogSource)
-        return (totals, counts.playableCounts)
+        return (totals, counts.playableCounts, pending)
     }
 }
 
@@ -65,11 +68,13 @@ extension MusicLibrary {
         let readable = catalogHost?.mirror.readableCatalog
         var totals: [String: Int]?
         var playable: [String: Int]?
+        var overlayAtRead: [String: LibrarySongOverlay.Lookup]?
         if readable != nil, let lookup {
             noteSourceCountScan()
             if let both = try? lookup.songCountsWithPlayable() {
                 totals = both.totals
                 playable = both.playable
+                overlayAtRead = both.pending
             }
         }
         if playable == nil, let readable {
@@ -81,10 +86,16 @@ extension MusicLibrary {
             totals = try? totalsLookup.songCountsBySource()
         }
         if totalsLookup != nil, let totals { songCountBySourceID = totals }
+        // 路上没有未落盘的改动时这一次读到的就是权威值:给每源歌数账本播种(之后入库的一批按增量走,不再整表读)。
+        if let totals, let playable, overlayAtRead?.isEmpty == true {
+            seedSourceCountLedger(totals: totals, playable: playable, publishing: false)
+        }
 
         guard var counts = playable else { return }
         if let lookup {
-            let pending = lookup.pendingWrites.pendingLookups()
+            // 融合读成了就用它读之前取的那份覆盖层:镜像恰好在读与这里之间把删除落了盘、清掉覆盖层时,
+            // 另取一份会是空的,刚删光的源就会带着读到的旧可播放数留在「有可播放歌」里,要等下一次目录变化才纠正。
+            let pending = overlayAtRead ?? lookup.pendingWrites.pendingLookups()
             if !pending.isEmpty {
                 let disabled = disabledSourceIDs
                 for state in pending.values {

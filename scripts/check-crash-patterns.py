@@ -233,29 +233,111 @@ def avaudionode_tap(lines):
 
 
 @rule("viewthatfits-foreach",
-      "ViewThatFits 内嵌 ForEach 在 Swift 6 异步 DisplayLink 排版测量候选分支时会在后台线程调 ForEach 闭包,"
-      "触发 MainActor 断言闪退;改用单份 ScrollView + onGeometryChange 或自定义 Layout",
+      "ViewThatFits 内嵌 ForEach(含经同一文件里的函数、计算属性间接包进来的)在 Swift 6 异步 DisplayLink 排版"
+      "测量候选分支时会在后台线程调 ForEach 闭包,触发 MainActor 断言闪退;改用单份视图 + onGeometryChange 量高。"
+      "Menu 的内容不参与测量,不算",
       "1.15.0(138) macOS ScrapeWritebackCard.jobList 闪退")
 def viewthatfits_foreach(lines):
-    text = [strip_comment(line) for line in lines]
+    """命中记在 ViewThatFits 那一行(一个块一处,豁免写在它上面)。"""
+    if not any("ViewThatFits" in line for line in lines):
+        return
+    text = code_only(lines)
+    helpers = None
     for index, code in enumerate(text):
         if not re.search(r"\bViewThatFits\b", code):
             continue
-        depth = 0
-        started = False
-        for offset in range(index, len(text)):
-            segment = text[offset]
-            if not started:
-                brace = segment.find("{")
-                if brace < 0:
-                    continue
-                started = True
-                segment = segment[brace:]
-            depth += segment.count("{") - segment.count("}")
-            if re.search(r"\bForEach\s*\(", segment):
+        end = block_end(text, index)
+        if end is None:
+            continue
+        if helpers is None:
+            helpers = helper_pattern(foreach_helpers(text))
+        menus = menu_lines(text, index, end)
+        if any(offset not in menus and references_foreach(text[offset], helpers) for offset in range(index, end + 1)):
+            yield index + 1
+
+
+@rule("swipe-destructive-deferred",
+      "列表左滑(.swipeActions)里 role: .destructive 的按钮一点,系统先把这一行动画删掉;动作里没当场删数据(先弹确认、"
+      "异步删、可能拒删)时列表与数据对不上,UICollectionView 断言闪退。改成不带 role 加 .tint(.red);"
+      "确认是当场同步删行的,写 allow 并说明",
+      "1.15.0(138) iOS 离线下载页左滑删除闪退(#475)")
+def swipe_destructive_deferred(lines):
+    if not any(".swipeActions" in line for line in lines):
+        return
+    text = code_only(lines)
+    for index, code in enumerate(text):
+        if ".swipeActions" not in code:
+            continue
+        end = block_end(text, index)
+        for offset in range(index, (end if end is not None else index) + 1):
+            if re.search(r"\brole:\s*\.destructive\b", text[offset]):
                 yield offset + 1
-            if started and depth <= 0:
-                break
+
+
+FOREACH_RE = re.compile(r"\bForEach\s*\(")
+VIEW_HELPER_RE = re.compile(r"\b(?:func\s+([A-Za-z_]\w*)\s*[(<]|var\s+([A-Za-z_]\w*)\s*:\s*some\s+View\b)")
+
+
+def block_end(text, index):
+    """从 index 行起第一个 { 到与它配对的 } 所在的行;没配上返回 None。"""
+    depth, started = 0, False
+    for offset in range(index, len(text)):
+        segment = text[offset]
+        if not started:
+            brace = segment.find("{")
+            if brace < 0:
+                continue
+            started, segment = True, segment[brace:]
+        depth += segment.count("{") - segment.count("}")
+        if depth <= 0:
+            return offset
+    return None
+
+
+def menu_lines(text, start, end):
+    """start..end 里 Menu 的花括号占的行:菜单内容不参与测量。"""
+    lines = set()
+    for offset in range(start, end + 1):
+        if offset not in lines and re.search(r"(?<![\w.])Menu\s*[({]", text[offset]):
+            close = block_end(text, offset)
+            lines.update(range(offset, (close if close is not None else offset) + 1))
+    return lines
+
+
+def helper_pattern(names):
+    if not names:
+        return None
+    alternatives = "|".join(sorted(map(re.escape, names)))
+    return re.compile(r"(?:(?<![\w.])|\bself\.)(?:%s)\b" % alternatives)
+
+
+def references_foreach(segment, helpers):
+    return bool(FOREACH_RE.search(segment)) or bool(helpers and helpers.search(segment))
+
+
+def foreach_helpers(text):
+    """同一文件里(直接或经别的 helper)含 ForEach 的函数与 `some View` 计算属性名。"""
+    bodies = {}
+    for index, code in enumerate(text):
+        match = VIEW_HELPER_RE.search(code)
+        if not match:
+            continue
+        end = block_end(text, index)
+        if end is None:
+            continue
+        menus = menu_lines(text, index, end)
+        body = [text[offset] for offset in range(index, end + 1) if offset not in menus]
+        if body:
+            body[0] = body[0][match.end():]
+        bodies.setdefault(match.group(1) or match.group(2), []).extend(body)
+    found = {name for name, body in bodies.items() if any(FOREACH_RE.search(line) for line in body)}
+    while True:
+        pattern = helper_pattern(found)
+        more = {name for name, body in bodies.items() if name not in found
+                and any(references_foreach(line, pattern) for line in body)}
+        if not more:
+            return found
+        found |= more
 
 
 # ---------------------------------------------------------------------------
@@ -714,6 +796,23 @@ SELF_TEST = [
     ("avaudionode-tap", "_ = PrimuseRemoveNodeTap(node, 0)", False),
     ("viewthatfits-foreach", "ViewThatFits(in: .horizontal) {\n  HStack { ForEach(items) { Text($0) } }\n}", True),
     ("viewthatfits-foreach", "ViewThatFits(in: .horizontal) {\n  HStack { Text(\"a\") }\n}\nForEach(items) { Text($0) }", False),
+    ("viewthatfits-foreach", "ViewThatFits(in: .vertical) {\n  rows(compact: false)\n  rows(compact: true)\n}\n"
+                             "func rows(compact: Bool) -> some View {\n  VStack { ForEach(items) { Text($0) } }\n}", True),
+    ("viewthatfits-foreach", "ViewThatFits { list }\nprivate var list: some View {\n  inner(1)\n}\n"
+                             "func inner(_ n: Int) -> some View {\n  VStack { ForEach(items) { Text($0) } }\n}", True),
+    ("viewthatfits-foreach", "ViewThatFits { list }\nvar list: some View {\n  VStack { Text(\"a\") }\n}\n"
+                             "func other() -> some View {\n  ForEach(items) { Text($0) }\n}", False),
+    ("viewthatfits-foreach", "ViewThatFits(in: .horizontal) {\n  Menu {\n    ForEach(options) { Text($0) }\n"
+                             "  } label: {\n    Text(\"a\")\n  }\n}", False),
+    ("viewthatfits-foreach", "ViewThatFits { Text(model.rows) }\nvar rows: some View {\n  ForEach(items) { Text($0) }\n}", False),
+    ("swipe-destructive-deferred", "row.swipeActions(edge: .trailing) {\n  Button(role: .destructive) { pending = item } label: {\n"
+                                   "    Text(\"x\")\n  }\n}", True),
+    ("swipe-destructive-deferred", ".swipeActions { Button(\"remove\", role: .destructive) { confirm(item) } }", True),
+    ("swipe-destructive-deferred", "row.swipeActions(edge: .trailing, allowsFullSwipe: false) {\n"
+                                   "  Button { pending = item } label: { Text(\"x\") }\n  .tint(.red)\n}", False),
+    ("swipe-destructive-deferred", ".swipeActions {\n  // crash-pattern: allow swipe-destructive-deferred 当场同步删行\n"
+                                   "  Button(role: .destructive) { store.remove(id: item.id) } label: { Text(\"x\") }\n}", False),
+    ("swipe-destructive-deferred", ".contextMenu {\n  Button(role: .destructive) { pending = item } label: { Text(\"x\") }\n}", False),
 ]
 
 

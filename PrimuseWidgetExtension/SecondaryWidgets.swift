@@ -307,7 +307,7 @@ struct AdaptiveWidgetLyricsView: View {
         GeometryReader { geometry in
             Group {
                 if typography == .standaloneLarge {
-                    ViewThatFits(in: .vertical) {
+                    ViewThatFits(in: .vertical) { // crash-pattern: allow viewthatfits-foreach 小组件由 WidgetKit 按快照一次排版,没有异步 DisplayLink 测量
                         lyricRows(maximumRowCount: 8, currentLineLimit: 3, adjacentLineLimit: 1)
                             .frame(width: geometry.size.width)
                         lyricRows(maximumRowCount: 7, currentLineLimit: 3, adjacentLineLimit: 1)
@@ -333,7 +333,7 @@ struct AdaptiveWidgetLyricsView: View {
                         .frame(width: geometry.size.width)
                     }
                 } else {
-                    ViewThatFits(in: .vertical) {
+                    ViewThatFits(in: .vertical) { // crash-pattern: allow viewthatfits-foreach 小组件由 WidgetKit 按快照一次排版,没有异步 DisplayLink 测量
                         lyricRows(
                             maximumRowCount: WidgetLyricsPresentationPolicy.compactMaximumRowCount,
                             currentLineLimit: nil,

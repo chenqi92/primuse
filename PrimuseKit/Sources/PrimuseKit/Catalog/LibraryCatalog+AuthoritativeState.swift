@@ -121,7 +121,8 @@ extension LibraryCatalog {
 
     /// 将目录标为歌曲真相来源(`catalog.authoritative = "1"`),可选记录完成升级迁移的会话 ID 与时刻,
     /// 并将 `songs.contentRevision` 保底推进到 `minimumSongsContentRevision`。
-    /// `upgradeDiscrepancy`:迁移完与旧库对不上的地方(行数不等、有读不出来的行);记下之后旧文件不再自动清。
+    /// `upgradeDiscrepancy`:迁移完与旧库对不上的地方(行数不等、有读不出来的行);记下之后旧文件不再自动清,
+    /// 同一个事务里还记下目录可能缺歌(`rebuiltAfterCorruptionAt`,已经有的不改),等扫过的源都重新完整扫描补齐。
     public func markAuthoritative(
         migratedInSession sessionID: String? = nil,
         minimumSongsContentRevision: Int64 = 0,
@@ -139,6 +140,9 @@ extension LibraryCatalog {
             }
             if let upgradeDiscrepancy, !upgradeDiscrepancy.isEmpty {
                 try Self.setMeta(MetaKey.upgradeDiscrepancy, upgradeDiscrepancy, in: db)
+                // 目录可能比旧库少歌:少掉的那些在补齐之前不能当成不在了(歌单成员、最近播放不照它清,
+                // 也不自动上传去替换云端那一份)。与标成真相同一个事务,不会有真相目录却没有记号的时候。
+                try Self.markMayBeMissingSongs(at: migratedAt, in: db)
             }
             _ = try Self.seedSongsContentRevision(minimumSongsContentRevision, in: db)
         }
@@ -164,7 +168,7 @@ extension LibraryCatalog {
     }
 
     /// 退休的旧歌曲文件现在能不能清。全部满足才为 true:目录已权威、旧文件尚未清理、升级迁移发生在先前会话
-    /// (`migratedInSession != currentSessionID`)、迁移时没有记下与旧库对不上的地方、目录不是损坏后从空重建的、
+    /// (`migratedInSession != currentSessionID`)、迁移时没有记下与旧库对不上的地方、目录没有记着可能缺歌、
     /// 迁移完成已满 `retention`(没有记迁移时刻的一律不清,先用 `stampMigrationTimeIfMissing` 补记)。
     public func shouldCleanRetiredLegacyFiles(
         currentSessionID: String,
@@ -194,7 +198,8 @@ extension LibraryCatalog {
         }
     }
 
-    /// 目录是损坏后从空重新开始的(当时没有旧库可导)时给出那一刻;nil:不是,或者已经确认补齐。
+    /// 目录可能缺歌、还没重新扫描补齐时给出记下的那一刻:损坏后从空重新开始(当时没有旧库可导),或者升级迁移
+    /// 与旧库对不上、从兜底文件导入;nil:不是,或者已经确认补齐。
     public func rebuiltAfterCorruptionAt() throws -> Date? {
         try pool.read { db in
             try Self.metaValue(MetaKey.rebuiltAfterCorruptionAt, in: db)
@@ -203,15 +208,21 @@ extension LibraryCatalog {
         }
     }
 
-    /// 记下目录是损坏后从空重新开始的。已经记过的不改(留最早那一刻)。
+    /// 记下目录是损坏后从空重新开始的(或者别的原因可能缺歌)。已经记过的不改(留最早那一刻)。
     public func markRebuiltAfterCorruption(at date: Date = Date()) throws {
         try pool.write { db in
-            guard try Self.metaValue(MetaKey.rebuiltAfterCorruptionAt, in: db) == nil else { return }
-            try Self.setMeta(MetaKey.rebuiltAfterCorruptionAt, String(Int64(date.timeIntervalSince1970)), in: db)
+            try Self.markMayBeMissingSongs(at: date, in: db)
         }
     }
 
-    /// 快照同步的轻量只读读取:目录是从空重新开始、歌还没重新扫描补齐(`catalog.rebuiltAfterCorruptionAt` 有值)时为 true。
+    /// 在写事务里记下目录可能缺歌、要等重新扫描补齐(`catalog.rebuiltAfterCorruptionAt`)。已经记过的不改。
+    private static func markMayBeMissingSongs(at date: Date, in db: Database) throws {
+        guard try metaValue(MetaKey.rebuiltAfterCorruptionAt, in: db) == nil else { return }
+        try setMeta(MetaKey.rebuiltAfterCorruptionAt, String(Int64(date.timeIntervalSince1970)), in: db)
+    }
+
+    /// 快照同步的轻量只读读取:目录可能缺歌(从空重新开始、升级迁移可能少了歌)、还没重新扫描补齐
+    /// (`catalog.rebuiltAfterCorruptionAt` 有值)时为 true。
     /// 这时的曲库不完整,不能自动当成整份曲库上传去替换云端那一份。文件不在、读不了时为 false。
     public static func startedEmptyAndNotYetRefilled(atCatalogPath path: String) -> Bool {
         var isDirectory: ObjCBool = false

@@ -1470,7 +1470,7 @@ private struct StandaloneArtworkSources: View {
         ForEach(endpoints) { endpoint in
             row(endpoint)
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    Button(role: .destructive) {
+                    Button(role: .destructive) { // crash-pattern: allow swipe-destructive-deferred 当场删
                         MotionArtworkSourceStyle.update { $0.remove(id: endpoint.id) }
                     } label: { Image(systemName: "trash") }
                 }
@@ -1713,7 +1713,7 @@ struct MetadataScrapingView: View {
                     }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         if !source.type.isBuiltIn {
-                            Button(role: .destructive) {
+                            Button(role: .destructive) { // crash-pattern: allow swipe-destructive-deferred 当场删
                                 scraperSettings.removeCustomSource(id: source.id)
                             } label: {
                                 Image(systemName: "trash")

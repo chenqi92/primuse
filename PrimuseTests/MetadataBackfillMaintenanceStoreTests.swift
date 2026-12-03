@@ -113,4 +113,56 @@ final class MetadataBackfillMaintenanceStoreTests: XCTestCase {
         XCTAssertEqual(try catalog.maintenanceCount(withAny: .titleChecked), 2)
         XCTAssertEqual(store.rows(["x", "z"]).map { $0.flags.contains(.titleChecked) }, [true, false])
     }
+
+    /// 一趟整库遍历已经读出了迁移提交之前的目录行(还没有记账行,底行是空的),逐行叠账时迁移刚好写完:以前马上换成
+    /// 目录存法、放掉内存那一份,这一趟叠出的就是空行,标记全丢(整包测试里偶发 500 行只认出 389 行、状态多算 80 行)。
+    /// 现在换存法等这一趟走完,其间叠出的仍是内存那一份;走完才换。
+    func testMigrationWaitsForAWalkThatReadTheCatalogBeforeIt() async throws {
+        let store = MetadataBackfillMaintenanceStore(storage: .memory)
+        var legacy = MetadataBackfillMaintenanceStore.LegacyState()
+        legacy.sets[MetadataBackfillMaintenanceFlags.titleChecked.rawValue] = ["song-0", "song-1"]
+        store.loadLegacy(legacy)
+        let catalog = try makeCatalog()
+        let reader = try catalog.makeMaintenanceReader()
+        let walk = store.beginWalk()
+        let migration = Task { try await store.migrate(to: catalog, reader: reader) }
+        let deadline = ContinuousClock.now + .seconds(10)
+        while try catalog.maintenanceCount(withAny: .titleChecked) < 2, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(try catalog.maintenanceCount(withAny: .titleChecked), 2, "the migration wrote the state")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(store.storage, .memory, "the storage switched under a walk")
+        XCTAssertTrue(store.overlaid(.empty, for: "song-1", in: walk).flags.contains(.titleChecked), "the walk lost the flag")
+        store.endWalk(walk)
+        try await migration.value
+        XCTAssertEqual(store.storage, .catalog)
+        XCTAssertTrue(store.contains("song-1", .titleChecked))
+        let next = store.beginWalk()
+        XCTAssertTrue(store.overlaid(.empty, for: "song-1", in: next).flags.isEmpty, "after the switch rows come from the catalog")
+        store.endWalk(next)
+    }
+
+    /// 遍历早读了一批行(那时目录里还没有这几首的记账),之后刷写把改动落库、从待写里清掉:以前再叠就两头都没有,标记丢掉
+    /// (剩余计数多算后按没变的修订号缓存一整个会话、选批重读已核过的歌)。现在遍历期间落库的改动按序重放到早读的底行上。
+    func testWalkKeepsChangesFlushedAfterItReadTheRow() async throws {
+        let store = MetadataBackfillMaintenanceStore(storage: .catalog)
+        let catalog = try makeCatalog()
+        try await store.attach(catalog: catalog, reader: try catalog.makeMaintenanceReader())
+        let walk = store.beginWalk()
+        store.update("x", .init(setFlags: .titleChecked))
+        store.update("y", .init(setFlags: [.titleChecked, .failed]))
+        await store.flushNow()
+        store.update("y", .init(clearFlags: .failed))
+        await store.flushNow()
+        XCTAssertEqual(try catalog.maintenanceCount(withAny: .titleChecked), 2, "both rows reached the catalog")
+        XCTAssertTrue(store.overlaid(.empty, for: "x", in: walk).flags.contains(.titleChecked), "the walk lost a flushed flag")
+        XCTAssertEqual(store.overlaid(.empty, for: "y", in: walk).flags, .titleChecked, "the later clear replays after the set")
+        let late = LibraryCatalogMaintenanceRow(flags: .titleChecked)
+        XCTAssertEqual(store.overlaid(late, for: "y", in: walk).flags, .titleChecked, "a row read after the flush stays as read")
+        store.endWalk(walk)
+        let next = store.beginWalk()
+        XCTAssertTrue(store.overlaid(.empty, for: "x", in: next).flags.isEmpty, "a walk started after the flush reads the catalog")
+        store.endWalk(next)
+    }
 }

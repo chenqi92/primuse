@@ -195,7 +195,7 @@ enum MergedListeningServers {
         var gathered = Gathered()
         guard let stats else { return gathered }
         for source in sources {
-            if stats.musicPayload(for: source) == nil {
+            if await stats.musicPayload(for: source) == nil {
                 _ = await stats.loadCachedIfNeeded(for: source)
                 guard !Task.isCancelled else { return gathered }
             }
@@ -217,7 +217,7 @@ enum MergedListeningServers {
                 }
             }
             let state = stats.state(for: source)
-            let payload = stats.musicPayload(for: source)
+            let payload = await stats.musicPayload(for: source)
             gathered.statuses.append(MergedListeningSourceStatus(
                 id: source.id, name: source.name,
                 kind: MergedListeningSourceStatus.classify(

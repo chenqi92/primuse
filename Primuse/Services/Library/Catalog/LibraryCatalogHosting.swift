@@ -98,7 +98,8 @@ final class LibraryCatalogHost {
     let pendingWrites: LibraryPendingSongWrites
     private let relay: LibraryCatalogEventRelay
     private var pendingBootstrapPlan: CatalogAuthoritativeBootstrapPlan?
-    /// 目录是从空重新开始的(文件损坏或者不见了,当时小状态还在)那一刻;nil:不是,或者歌已经重新扫描补齐。
+    /// 目录可能缺歌的那一刻:从空重新开始(文件损坏或者不见了,当时小状态还在),或者升级迁移与旧库对不上、从兜底
+    /// 文件导入;nil:不是,或者歌已经重新扫描补齐。
     /// 有值的这段时间里「目录里没有这首歌」不能证明歌不在了:歌单成员、最近播放不照它清。
     private(set) var rebuiltAfterCorruptionAt: Date?
     #if DEBUG
@@ -117,6 +118,8 @@ final class LibraryCatalogHost {
         log: @escaping @Sendable (String) -> Void
     ) {
         self.directory = directory
+        // 诊断日志模式下记耗时长的目录语句;只对这之后准备的连接生效,所以放在打开目录之前。
+        LibraryCatalogSlowStatementReporter.installIfDiagnosing()
         let link = LibraryCatalogOwnerLink()
         let revisions = LibraryCatalogRevisions()
         let rowCache = LibraryRowCache()
@@ -201,20 +204,26 @@ final class LibraryCatalogHost {
         pendingBootstrapPlan = nil
         let tracker = migrationTracker
         let ownerLink = link
+        // 初始化时读记号是在迁移之前:迁移做完时目录新记下的「可能缺歌」(与旧库对不上、从兜底文件导入)先记到这边,
+        // 再告诉持有方,它随后那一遍歌单与最近播放的清理照它跳过。这里只记不清,清只走补齐那条路。
+        let onCompleted: @MainActor @Sendable (Bool, Date?) -> Void = { [weak self] needsRewrite, mayBeMissingSongsSince in
+            if let mayBeMissingSongsSince, let self, self.rebuiltAfterCorruptionAt == nil {
+                self.rebuiltAfterCorruptionAt = mayBeMissingSongsSince
+            }
+            ownerLink.upgradeDidFinish(needsSonglessRewrite: needsRewrite)
+        }
         switch plan {
         case .needsCatchUpAndPromote(let catalog, let legacy, _, _):
             mirror.startUpgradeMigration(
                 catalog: catalog, legacy: legacy, isCatchUpOnly: true,
                 initialInputs: inputs, excludingSong: excludingSong,
-                pendingWrites: pendingWrites, tracker: tracker,
-                onCompleted: { needsRewrite in ownerLink.upgradeDidFinish(needsSonglessRewrite: needsRewrite) }
+                pendingWrites: pendingWrites, tracker: tracker, onCompleted: onCompleted
             )
         case .needsFullImport(let catalog, let legacy, _, _):
             mirror.startUpgradeMigration(
                 catalog: catalog, legacy: legacy, isCatchUpOnly: false,
                 initialInputs: inputs, excludingSong: excludingSong,
-                pendingWrites: pendingWrites, tracker: tracker,
-                onCompleted: { needsRewrite in ownerLink.upgradeDidFinish(needsSonglessRewrite: needsRewrite) }
+                pendingWrites: pendingWrites, tracker: tracker, onCompleted: onCompleted
             )
         case .authoritativeReady, .failed:
             break
@@ -276,8 +285,31 @@ final class LibraryCatalogHost {
         snapshotImportID: String? = nil,
         writer: (@Sendable (LibraryCatalog, [Song], String?) throws -> Void)? = nil
     ) async -> Bool {
+        let tracksProgress = writer == nil && songs.count >= CatalogSnapshotReplaceState.progressThreshold
+        let tracker = migrationTracker
+        let finished = InteractionFlag()
+        if tracksProgress {
+            tracker.updateSnapshotReplace(.replacing(imported: 0, total: songs.count, phase: .importingSongs))
+        }
+        defer {
+            if tracksProgress {
+                finished.set(true)
+                tracker.updateSnapshotReplace(.idle)
+            }
+        }
+        var progressCallback: (@Sendable (Int, Int, CatalogUpgradeMigrationPhase) -> Void)?
+        if tracksProgress {
+            progressCallback = { (imported: Int, total: Int, phase: CatalogUpgradeMigrationPhase) -> Void in
+                guard !finished.isSet else { return }
+                _ = Task { @MainActor in
+                    guard !finished.isSet else { return }
+                    tracker.updateSnapshotReplace(.replacing(imported: imported, total: total, phase: phase))
+                }
+            }
+        }
         let ok = await mirror.replaceAllAuthoritativeSongsAndWait(
-            songs, snapshotImportID: snapshotImportID, pendingWrites: pendingWrites, writer: writer
+            songs, snapshotImportID: snapshotImportID, pendingWrites: pendingWrites,
+            writer: writer, onProgress: progressCallback
         )
         relay.drain()
         return ok
@@ -400,7 +432,8 @@ struct LibraryCatalogSongLookup: Sendable {
         var start = 0
         while start < asked.count {
             let end = min(asked.count, start + LibraryScale.maxMaterializedRows)
-            stored.merge(try catalog.sourceIDs(forIDs: Array(asked[start..<end]))) { first, _ in first }
+            // 主线程上也会调:走按 id 读专用的连接,不排在连接池里被整表读占着的两条读连接后面。
+            stored.merge(try catalog.sourceIDsAtPoint(forIDs: Array(asked[start..<end]))) { first, _ in first }
             start = end
         }
         return ids.enumerated().map { offset, id in
@@ -470,6 +503,8 @@ struct LibraryCatalogSongLookup: Sendable {
         titleMatching matches: (String) -> Bool, limit: Int = LibraryScale.maxMaterializedRows
     ) throws -> [Song]? {
         guard pendingWrites.answersLikeMemory else { throw LibraryCatalogReaderError.unavailable }
+        // 先取覆盖层快照再扫目录:扫描途中落盘并清掉的新写入不会两头都看不到(删歌时找同曲副本接替歌单成员靠它)。
+        let pending = pendingWrites.pendingLookups()
         var rowids: [Int32] = []
         var overflowed = false
         try catalog.forEachSongTitle(.everything) { rowid, title in
@@ -483,7 +518,6 @@ struct LibraryCatalogSongLookup: Sendable {
         }
         guard !overflowed else { return nil }
         let committed = try catalog.songs(rowids: rowids)
-        let pending = pendingWrites.pendingLookups()
         guard !pending.isEmpty else { return committed }
         var result: [Song] = []
         var included = Set<String>()
@@ -652,7 +686,8 @@ extension LibraryCatalogMirror {
         _ songs: [Song],
         snapshotImportID: String? = nil,
         pendingWrites: LibraryPendingSongWrites,
-        writer: (@Sendable (LibraryCatalog, [Song], String?) throws -> Void)? = nil
+        writer: (@Sendable (LibraryCatalog, [Song], String?) throws -> Void)? = nil,
+        onProgress: (@Sendable (Int, Int, CatalogUpgradeMigrationPhase) -> Void)? = nil
     ) async -> Bool {
         let replacedThrough = pendingWrites.lastSequence
         let (canSchedule, ownsDrainToken) = lock.withLock { () -> (Bool, Bool) in
@@ -669,7 +704,7 @@ extension LibraryCatalogMirror {
                 do {
                     try performReplaceAllAuthoritativeSongsOnWorkQueue(
                         songs, snapshotImportID: snapshotImportID, pendingWrites: pendingWrites,
-                        replacedThrough: replacedThrough, writer: writer
+                        replacedThrough: replacedThrough, writer: writer, onProgress: onProgress
                     )
                     succeeded = true
                 } catch {

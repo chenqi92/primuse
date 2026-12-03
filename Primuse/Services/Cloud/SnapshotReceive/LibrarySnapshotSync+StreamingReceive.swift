@@ -535,14 +535,77 @@ extension LibrarySnapshotSync {
         writeLyrics(blob: raw, fm: fm)
     }
 
+    enum TVPayloadDownloadOutcome: Sendable {
+        case payload(LANSyncPayload)
+        case skipped(TVCloudSnapshotInstallPolicy.Disposition)
+        case unavailable
+    }
+
     /// Downloads and merges all device snapshots from CloudKit page-by-page for Apple TV.
     func downloadTVPayload() async -> LANSyncPayload? {
+        guard case .payload(let payload) = await downloadTVPayloadIfNeeded(
+            installedChangeTag: nil,
+            lastLANInstallAt: nil
+        ) else {
+            return nil
+        }
+        return payload
+    }
+
+    /// Checks lightweight CloudKit record headers first when a baseline tag/timestamp exists,
+    /// avoiding 60MB+ multi-device snapshot downloads and merges on launches where nothing changed.
+    func downloadTVPayloadIfNeeded(
+        installedChangeTag: String?,
+        lastLANInstallAt: Date?
+    ) async -> TVPayloadDownloadOutcome {
         guard let database else {
             plog("TV snapshot download skipped: no CloudKit database")
-            return nil
+            return .unavailable
         }
         do {
             for _ in 0..<3 {
+                if installedChangeTag != nil || lastLANInstallAt != nil {
+                    let headerMap = try await database.records(
+                        for: [recordID],
+                        desiredKeys: [LibrarySnapshotDeviceManifestPolicy.manifestFieldKey, "modifiedAt"]
+                    )
+                    if case .success(let headerRecord)? = headerMap[recordID] {
+                        let manifest = LibrarySnapshotDeviceManifestPolicy.decode(
+                            headerRecord[LibrarySnapshotDeviceManifestPolicy.manifestFieldKey] as? Data
+                        )
+                        var deviceTags: [String: String?] = [:]
+                        var deviceDates: [Date] = []
+                        if !manifest.isEmpty {
+                            let ordered = LibrarySnapshotDeviceManifestPolicy.mergeOrder(manifest)
+                            let ids = ordered.map {
+                                CKRecord.ID(recordName: LibrarySnapshotDeviceManifestPolicy.recordName(forDevice: $0.deviceID))
+                            }
+                            let deviceHeaders = try await database.records(for: ids, desiredKeys: [])
+                            for (entry, id) in zip(ordered, ids) {
+                                guard case .success(let devHeader)? = deviceHeaders[id] else { continue }
+                                deviceTags[entry.deviceID] = devHeader.recordChangeTag
+                                deviceDates.append(entry.modifiedAt)
+                            }
+                        }
+                        let candidateTag = LibrarySnapshotDeviceManifestPolicy.compositeChangeTag(
+                            manifestRecordTag: headerRecord.recordChangeTag,
+                            deviceRecordTags: deviceTags
+                        )
+                        let headerModifiedAt = headerRecord["modifiedAt"] as? Date ?? headerRecord.modificationDate
+                        let candidateModifiedAt = (deviceDates + [headerModifiedAt].compactMap { $0 }).max()
+                        let disposition = TVCloudSnapshotInstallPolicy.disposition(
+                            cloudChangeTag: candidateTag,
+                            installedChangeTag: installedChangeTag,
+                            cloudModifiedAt: candidateModifiedAt,
+                            lastLANInstallAt: lastLANInstallAt
+                        )
+                        if disposition != .install {
+                            plog("TV snapshot download skipped (\(disposition)): cloud snapshot unchanged")
+                            return .skipped(disposition)
+                        }
+                    }
+                }
+
                 let record = try await database.record(for: recordID)
                 let manifest = LibrarySnapshotDeviceManifestPolicy.decode(
                     record[LibrarySnapshotDeviceManifestPolicy.manifestFieldKey] as? Data
@@ -551,7 +614,7 @@ extension LibrarySnapshotSync {
                 if manifest.isEmpty {
                     guard let raw = try Self.libraryData(from: record) else {
                         plog("TV snapshot download: singleton record has no readable library")
-                        return nil
+                        return .unavailable
                     }
                     libraries.append((nil, raw, record["lyricsGz"] as? Data, nil))
                 } else {
@@ -573,7 +636,7 @@ extension LibrarySnapshotSync {
                     }
                     guard !libraries.isEmpty else {
                         plog("TV snapshot download: no readable device library (manifest=\(manifest.count))")
-                        return nil
+                        return .unavailable
                     }
                 }
                 var rawLibrary = libraries[0].library
@@ -592,20 +655,20 @@ extension LibrarySnapshotSync {
                 }
                 guard rawLibrary.count <= Self.maxLibraryRawBytes else {
                     plog("TV snapshot download: merged library too large bytes=\(rawLibrary.count) limit=\(Self.maxLibraryRawBytes) devices=\(libraries.count)")
-                    return nil
+                    return .unavailable
                 }
                 guard Self.isValidSnapshotDataStreaming(rawLibrary) else {
                     plog("TV snapshot download: merged library does not decode bytes=\(rawLibrary.count)")
-                    return nil
+                    return .unavailable
                 }
                 guard let sourceData = sourcesSnapshotData(from: record, fm: .default) else {
                     plog("TV snapshot download: sources missing from snapshot record")
-                    return nil
+                    return .unavailable
                 }
                 guard let libraryGz = Self.gzip(rawLibrary),
                       let sourcesGz = Self.gzip(sourceData) else {
                     plog("TV snapshot download: gzip failed")
-                    return nil
+                    return .unavailable
                 }
                 let credentials = await downloadCredentials()
                 let latest = try await database.record(for: recordID)
@@ -618,7 +681,7 @@ extension LibrarySnapshotSync {
                     guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
                           size <= Self.maxRadioStationsRawBytes else {
                         plog("TV snapshot download: radio stations asset missing or over limit")
-                        return nil
+                        return .unavailable
                     }
                     payload.radioStationsGz = Self.gzip(try Data(contentsOf: url))
                 }
@@ -636,12 +699,12 @@ extension LibrarySnapshotSync {
                 if libraries.count > 1 {
                     plog("LibrarySnapshotSync: merged \(libraries.count) device libraries for Apple TV")
                 }
-                return payload
+                return .payload(payload)
             }
         } catch {
             plog("TV snapshot download failed: \(error.localizedDescription)")
         }
-        return nil
+        return .unavailable
     }
 
     private static func mergedLyricsGz(_ blobs: [Data?]) -> Data? {

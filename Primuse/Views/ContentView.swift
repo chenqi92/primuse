@@ -1259,7 +1259,7 @@ struct LibraryReadyContent<Content: View>: View {
     private var showsContent: Bool {
         switch policy {
         case .always: true
-        case .catalog, .legacy: !library.upgradeMigrationState.showsProgressUI && (library.isUsable || library.isReady)
+        case .catalog, .legacy: !library.showsCatalogProgressUI && (library.isUsable || library.isReady)
         }
     }
 
@@ -1267,8 +1267,11 @@ struct LibraryReadyContent<Content: View>: View {
         ZStack {
             if showsContent {
                 content()
-            } else if policy != .always && library.upgradeMigrationState.showsProgressUI {
-                CatalogUpgradeMigrationProgressView(state: library.upgradeMigrationState)
+            } else if policy != .always && library.showsCatalogProgressUI {
+                CatalogUpgradeMigrationProgressView(
+                    state: library.upgradeMigrationState,
+                    replaceState: library.snapshotReplaceState
+                )
             } else {
                 Group {
                     if let startupSearch, !startupSearch.matches.isEmpty {
@@ -1351,7 +1354,7 @@ struct ContentView: View {
         _homeModel = StateObject(wrappedValue: homeModel())
     }
     @Environment(AudioPlayerService.self) var player
-    @Environment(MusicLibrary.self) private var library
+    @Environment(MusicLibrary.self) var library
     @Environment(SourcesStore.self) private var sourcesStore
     @Environment(AppleMusicService.self) private var appleMusic
     @Environment(MetadataBackfillService.self) private var backfill
@@ -1406,7 +1409,7 @@ struct ContentView: View {
     @State var showNowPlaying = false
     @State var showsKeyboardQueue = false
     /// 迷你条长按菜单「自定义…」打开的睡眠定时面板(播放页收着时从这一层弹)。
-    @State private var showSleepTimerSheet = false
+    @State var showSleepTimerSheet = false
     @State private var nowPlayingPresentationID = UUID()
     @State private var batchSelectionActive = false
     @State private var carPlayEditorActive = false
@@ -1428,18 +1431,18 @@ struct ContentView: View {
     @State private var minimalReturnPage: MinimalNavigationPage?
     /// 点顶栏换页的过渡（旧页截屏淡出、新页轻推、选中指示滑过去）。普通引用，记下换页不会让谁重算。
     @State private var minimalPageSwitchMotion = MinimalPageSwitchMotion()
-    @State private var showsMinimalQueue = false
+    @State var showsMinimalQueue = false
     @State private var scraperSettingsRoute = ScraperSettingsRouteState()
     /// 跨年自动弹年度报告的状态。1/1 之后用户首次进 app + 上一年听满 2 个月
     /// 时由 YearlyReportAutoTrigger 触发。
-    @State private var autoYearlyReport: YearlyReportYear?
+    @State var autoYearlyReport: YearlyReportYear?
     /// 首启 onboarding —— @AppStorage 持久, 关掉后永久 true。
     @AppStorage("primuse.hasSeenOnboarding") private var hasSeenOnboarding: Bool = false
     @AppStorage(LibraryDisplayConfiguration.sectionOrderKey)
     private var librarySectionOrderRawValue = ""
     @AppStorage(LibraryDisplayConfiguration.hiddenSectionsKey)
     private var hiddenLibrarySectionsRawValue = ""
-    @State private var showInitialOnboarding = false
+    @State var showInitialOnboarding = false
     private let legacyTabBarClearance: CGFloat = 49
     /// 叠加式迷你条的实测高度（随字号变），标签页外层照它垫出底部空白。
     @State private var legacyAccessoryHeight: CGFloat = 0
@@ -1619,7 +1622,7 @@ struct ContentView: View {
     /// 详情页)，UIKit 改走「搜索栏不在导航栏里」的呈现，要把已被标签栏借走的输入框再挪到
     /// 键盘上方，`-[UISearchController _setInlineSearchAccessoryEnabled:]` 断言失败直接闪退
     /// (1.10.1(87)，iOS 26.5)。这时弹键盘交给系统的 `.searchTabSelection`。
-    private var searchTabHostsSearchField: Bool {
+    var searchTabHostsSearchField: Bool {
         guard rootLayout == .standardTabs, tabConfiguration.isVisible(.search),
               searchTabRole == .search else { return false }
         if #available(iOS 26.0, *) { return true }
@@ -2265,12 +2268,13 @@ struct ContentView: View {
             QueueView(player: player)
                 .queueSheetPresentation()
         }
-        .modifier(IOSKeyboardCommandReceiver(
+        .modifier(IOSKeyboardSceneBridge(
             onFocusSearch: handleIOSKeyboardFocusSearch,
             onOpenSettings: handleIOSKeyboardOpenSettings,
             onSelectTab: handleIOSKeyboardSelectTab,
             onToggleNowPlaying: handleIOSKeyboardToggleNowPlaying,
             onToggleQueue: handleIOSKeyboardToggleQueue,
+            onToggleLike: handleIOSKeyboardToggleLike,
             onNavigateBack: handleIOSKeyboardNavigateBack
         ))
         .task(id: navigationScenePhase == .active ? pendingSupplementaryTab : nil) {

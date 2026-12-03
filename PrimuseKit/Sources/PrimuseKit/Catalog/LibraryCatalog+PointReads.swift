@@ -1,0 +1,60 @@
+import Foundation
+import GRDB
+
+/// 主线程上按 id 问「在不在、在哪个源、行号是多少」的读,走按 id 读专用的连接(`pointRead`),不占连接池里的读连接。
+///
+/// 连接池一共只有 `LibraryScale.maximumReaderCount`(2)条读连接;整库扫描、计数把它们占着的时候,主线程上的
+/// 按 id 读排在后面一等就是几秒(真机扫描入库时主线程的等待栈停在连接池的信号量上)。这两条只碰 `song` 与 `source`
+/// 两张表、每句只查几百个 id,符合 `pointRead` 的约定;整表聚合不能走这里(会把唯一一条按 id 的连接占住)。
+extension LibraryCatalog {
+    /// 一句语句里最多放这么多 id:按 id 的连接是一条串行队列,主线程上的读最多等别人一句。
+    static let pointReadStatementIDs = 500
+
+    /// 同 `sourceIDs(forIDs:)`(id → 所在的音乐源,不在目录里的 id 不在结果里),走按 id 的连接。
+    /// 失败照样抛出,调用方「答不了」不能当成「没有」。
+    public func sourceIDsAtPoint(forIDs ids: [String]) throws -> [String: String] {
+        let admitted = LibraryScaleGuard.admitMaterialization(count: ids.count)
+        let requested = Array(Set(ids.prefix(admitted)))
+        guard !requested.isEmpty else { return [:] }
+        var result: [String: String] = [:]
+        try pointRead { db in
+            for chunk in Self.chunks(of: requested, size: Self.pointReadStatementIDs) {
+                let rows = try Row.fetchCursor(
+                    db,
+                    sql: """
+                        SELECT s.id, source.id FROM song s JOIN source ON source.key = s.sourceKey
+                        WHERE s.id IN (\(Self.placeholders(chunk.count)))
+                        """,
+                    arguments: StatementArguments(chunk)
+                )
+                while let row = try rows.next() {
+                    let id: String = row[0]
+                    let source: String = row[1]
+                    result[id] = source
+                }
+            }
+        }
+        return result
+    }
+
+    /// 同 `rowids(forIDs:)`(id → 行号,保持顺序,不存在的是 nil),走按 id 的连接。
+    public func rowidsAtPoint(forIDs ids: [String]) throws -> [Int32?] {
+        let admitted = LibraryScaleGuard.admitMaterialization(count: ids.count)
+        let requested = Array(ids.prefix(admitted))
+        guard !requested.isEmpty else { return [] }
+        var byID: [String: Int32] = [:]
+        try pointRead { db in
+            for chunk in Self.chunks(of: Array(Set(requested)), size: Self.pointReadStatementIDs) {
+                let rows = try Row.fetchCursor(
+                    db,
+                    sql: "SELECT id, rowid FROM song WHERE id IN (\(Self.placeholders(chunk.count)))",
+                    arguments: StatementArguments(chunk)
+                )
+                while let row = try rows.next() {
+                    byID[row[0]] = try Self.rowid32(row[1])
+                }
+            }
+        }
+        return requested.map { byID[$0] }
+    }
+}
