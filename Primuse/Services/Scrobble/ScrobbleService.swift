@@ -12,7 +12,8 @@ final class ScrobbleService {
     private let legacyQueueIsOfficial: () -> Bool?
     private let savedListenBrainzURL: () -> URL?
     private let spokenWordStore: SpokenWordStore
-    private let songLookup: (String) -> Song?
+    /// 一轮判定取一次的查歌对象(见 `ScrobbleSongLookup`)。
+    private let songLookup: @MainActor () -> ScrobbleSongLookup
     /// 当前正在播放的歌曲信息 (用于计入规则的触发判断)。
     /// AudioPlayerService 切歌时会 reset。
     private var currentSession: PlaySession?
@@ -44,8 +45,8 @@ final class ScrobbleService {
         legacyQueueIsOfficial: @escaping () -> Bool? = { ListenBrainzCredentialsStore.legacyQueueIsOfficial },
         savedListenBrainzURL: @escaping () -> URL? = { ListenBrainzCredentialsStore.savedBaseURL() },
         spokenWordStore: SpokenWordStore = .shared,
-        songLookup: @escaping (String) -> Song? = {
-            try? PlayHistoryStore.shared.classification.library?.song(id: $0)
+        songLookup: @escaping @MainActor () -> ScrobbleSongLookup = {
+            ScrobbleSongLookup(catalog: PlayHistoryStore.shared.catalogSongLookup)
         },
         listenCountRule: @escaping @MainActor () -> ListenCountRule = {
             ScrobbleSettingsStore.shared.listenCountRule
@@ -89,6 +90,8 @@ extension ScrobbleService {
     private static let queueKey = "primuse.scrobble.queue.v2"
     private static let legacyQueueKey = "primuse.scrobble.queue.v1"
     private static let queueLimit = 5_000
+    /// 判定能不能上报时一次查多少首。
+    private static let reportabilityBatchSize = 500
     private static let queueRetention: TimeInterval = 90 * 24 * 60 * 60
     private static let recentReportsKey = "primuse.scrobble.recentReports.v1"
     private static let recentReportsLimit = 12
@@ -509,11 +512,16 @@ extension ScrobbleService {
             let snapshot = providerSnapshot()
             var available = snapshot.ready
             let generation = retryGeneration
+            // 这一轮到期的整批一次判定;真要发之前下面还会单独再认一次。
+            let dueVerdicts = Dictionary(zip(dueIDs, canReport(dueIndices.map { queue[$0].entry })),
+                                         uniquingKeysWith: { first, _ in first })
             for id in dueIDs {
                 guard generation == retryGeneration else { break }
                 guard let idx = queue.firstIndex(where: { $0.id == id }) else { continue }
                 let item = queue[idx]
-                let eligible = canReport(item.entry)
+                var eligible = dueVerdicts[id] ?? nil
+                // 要删的这一刻再认一次:前面几条发送时等过网络,分类可能已经变了。
+                if eligible == false { eligible = canReport(item.entry) }
                 guard eligible == true else {
                     // An unresolved legacy listen is retained until its library
                     // becomes available; it must not default to music on launch.
@@ -667,20 +675,58 @@ extension ScrobbleService {
 
     /// nil means a legacy record has no reliable classification yet.
     private func canReport(_ entry: ScrobbleEntry) -> Bool? {
-        guard ListeningHistorySpacePolicy.space(
+        canReport([entry]).first ?? nil
+    }
+
+    /// 一批记录各能不能上报,与输入一一对应。查歌对象与分类输入整批只取一次,
+    /// 查歌每 `reportabilityBatchSize` 条一次查询;不再一条一取、一条一查。
+    private func canReport(_ entries: [ScrobbleEntry]) -> [Bool?] {
+        guard !entries.isEmpty else { return [] }
+        let lookup = songLookup()
+        let inputs = spokenWordStore.classificationSnapshot
+        var verdicts: [Bool?] = []
+        verdicts.reserveCapacity(entries.count)
+        var start = entries.startIndex
+        while start < entries.endIndex {
+            let chunk = entries[start..<min(entries.endIndex, start + Self.reportabilityBatchSize)]
+            // 播客、电台这类按 id 就能认出的不用查歌。
+            let wanted = chunk.filter { Self.hasMusicIdentity($0) }
+            let found = wanted.isEmpty ? [] : lookup.songs(wanted.map(\.songID))
+            var songs = zip(wanted, found).makeIterator()
+            for entry in chunk {
+                guard Self.hasMusicIdentity(entry) else { verdicts.append(false); continue }
+                verdicts.append(Self.reportability(of: entry, song: songs.next()?.1, inputs: inputs))
+            }
+            start = chunk.endIndex
+        }
+        return verdicts
+    }
+
+    private nonisolated static func hasMusicIdentity(_ entry: ScrobbleEntry) -> Bool {
+        ListeningHistorySpacePolicy.space(
             songID: entry.songID, sourceID: entry.content?.sourceID ?? "", spokenWordSongIDs: []
-        ) == .music else { return false }
-        if let song = songLookup(entry.songID) {
+        ) == .music
+    }
+
+    /// 一条记录能不能上报:`song` 是曲库里这首(查不到为 nil),`inputs` 是这一轮取的分类输入。
+    nonisolated static func reportability(
+        of entry: ScrobbleEntry, song: Song?, inputs: SpokenWordClassificationInputs
+    ) -> Bool? {
+        guard hasMusicIdentity(entry) else { return false }
+        if let song {
             return ListeningHistorySpacePolicy.space(
                 songID: song.id, sourceID: song.sourceID, spokenWordSongIDs: []
-            ) == .music && spokenWordStore.isMusic(song)
+            ) == .music && inputs.kind(
+                songID: song.id, sourceID: song.sourceID, filePath: song.filePath,
+                genre: song.genre, serverLibraryID: song.serverLibraryID
+            ) == .music
         }
-        if let kind = spokenWordStore.overrides[entry.songID] {
+        if let kind = inputs.overrides[entry.songID] {
             // 环境音不上报;关了「单独归类环境音」时它就是普通音乐。
-            return kind == .music || (kind == .ambient && !spokenWordStore.separatesAmbient)
+            return kind == .music || (kind == .ambient && !inputs.separatesAmbient)
         }
         guard let content = entry.content else { return nil }
-        return spokenWordStore.classificationSnapshot.kind(
+        return inputs.kind(
             songID: entry.songID, sourceID: content.sourceID, filePath: content.filePath,
             genre: content.genre, serverLibraryID: content.serverLibraryID
         ) == .music
@@ -743,9 +789,11 @@ extension ScrobbleService {
     /// allowing UserDefaults to grow without limit.
     private func pruneQueue(now: TimeInterval = Date().timeIntervalSince1970) {
         let cutoff = now - Self.queueRetention
-        queue.removeAll {
-            $0.pendingProviders.isEmpty || TimeInterval($0.entry.startedAt) < cutoff
-                || canReport($0.entry) == false
+        queue.removeAll { $0.pendingProviders.isEmpty || TimeInterval($0.entry.startedAt) < cutoff }
+        // 整队一次判定:分类输入与查歌对象只取一次,查歌按批。
+        let verdicts = canReport(queue.map(\.entry))
+        if verdicts.contains(false) {
+            queue = zip(queue, verdicts).compactMap { row, verdict in verdict == false ? nil : row }
         }
         if queue.count > Self.queueLimit {
             queue.sort {
@@ -835,5 +883,30 @@ extension ScrobbleService {
 
     private static func monotonicNow() -> TimeInterval {
         ProcessInfo.processInfo.systemUptime
+    }
+}
+
+/// 判定一条听歌记录能不能上报时查歌用。`ScrobbleService` 一轮判定只取一次,整理队列时一批一次查询。
+struct ScrobbleSongLookup {
+    /// 与输入一一对应;不在曲库里、或曲库此刻答不了的位置为 nil。
+    let songs: ([String]) -> [Song?]
+}
+
+extension ScrobbleSongLookup {
+    /// 曲库还答不了:只按记录里带的内容与手动归属判定。
+    static var unavailable: ScrobbleSongLookup { ScrobbleSongLookup { ids in ids.map { _ in nil } } }
+
+    /// 一首一查。
+    init(single: @escaping (String) -> Song?) {
+        self.init { ids in ids.map(single) }
+    }
+
+    /// 曲库目录的按 id 读法:一批一次查询;目录途中答不了时整批按查不到算(与一首一查时相同)。
+    init(catalog: LibraryCatalogSongLookup?) {
+        guard let catalog else {
+            self = .unavailable
+            return
+        }
+        self.init { ids in (try? catalog.songs(ids: ids)) ?? ids.map { _ in nil } }
     }
 }

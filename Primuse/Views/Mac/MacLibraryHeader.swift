@@ -339,6 +339,8 @@ struct MacNavigationBackButton: View {
     var style: Style = .standard
     var accessibilityIdentifier = "macInlineBack"
     let action: () -> Void
+    @Environment(\.macDetailBackRouter) private var backRouter
+    @State private var backHandlerID = UUID()
 
     var body: some View {
         // 和页头其他按钮同一档高度、圆角(`MacControlTier.header`)。
@@ -360,6 +362,12 @@ struct MacNavigationBackButton: View {
         .accessibilityIdentifier(accessibilityIdentifier)
         .pmHoverLift()
         .macSwipeBackHandler(priority: .detail, action: action)
+        .onAppear {
+            backRouter?.registerDetailBackHandler(id: backHandlerID, action: action)
+        }
+        .onDisappear {
+            backRouter?.unregisterDetailBackHandler(id: backHandlerID)
+        }
     }
 
     private var foregroundColor: Color {

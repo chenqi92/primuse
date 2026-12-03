@@ -3,6 +3,7 @@ import Foundation
 import AppKit
 import QuartzCore
 import PrimuseKit
+import SwiftUI
 
 enum MacRoute: Hashable {
     case home
@@ -56,6 +57,13 @@ final class MacRouteSwitch {
     var isSwitching = false
     /// 排着等第二步的那一页。
     @ObservationIgnored var pending: MacRoute?
+    @ObservationIgnored var pendingRecordsHistory = true
+    @ObservationIgnored var backStack: [MacRoute] = []
+    @ObservationIgnored var forwardStack: [MacRoute] = []
+    @ObservationIgnored private var detailBackHandlers: [DetailBackHandler] = []
+    @ObservationIgnored private var detailPathNavigationID: UUID?
+    @ObservationIgnored private var detailPathDepth: (@MainActor () -> Int)?
+    @ObservationIgnored private var detailPathPopper: (@MainActor () -> Bool)?
     /// 侧栏每一行各订一份「是不是我」: 换高亮时只惊动新旧两行, 不是二十来行全部重算。
     @ObservationIgnored private var rowHighlights: [String: MacRouteRowHighlight] = [:]
     /// `requested` 的不观察副本: 侧栏建行时取一份高亮要看它, 读 `requested` 的话侧栏自己就订上了。
@@ -75,6 +83,133 @@ final class MacRouteSwitch {
             let isSelected = key == requestedKey
             if highlight.isSelected != isSelected { highlight.isSelected = isSelected }
         }
+    }
+}
+
+extension MacRouteSwitch {
+    struct DetailBackHandler {
+        let id: UUID
+        let navigationID: UUID
+        let pathDepth: Int
+        let action: () -> Void
+    }
+
+    private static let maxHistoryDepth = 50
+
+    var canGoBack: Bool { !backStack.isEmpty }
+    var canGoForward: Bool { !forwardStack.isEmpty }
+    var currentDetailPathDepth: Int {
+        guard detailPathNavigationID == navigationID else { return 0 }
+        return detailPathDepth?() ?? 0
+    }
+
+    func setDetailPathHandler(
+        navigationID: UUID,
+        depth: @escaping @MainActor () -> Int,
+        pop: @escaping @MainActor () -> Bool
+    ) {
+        detailPathNavigationID = navigationID
+        detailPathDepth = depth
+        detailPathPopper = pop
+    }
+
+    func clearDetailPathHandler(navigationID: UUID) {
+        guard detailPathNavigationID == navigationID else { return }
+        detailPathNavigationID = nil
+        detailPathDepth = nil
+        detailPathPopper = nil
+    }
+
+    func registerDetailBackHandler(id: UUID, action: @escaping () -> Void) {
+        let entry = DetailBackHandler(
+            id: id,
+            navigationID: navigationID,
+            pathDepth: currentDetailPathDepth,
+            action: action
+        )
+        if let existing = detailBackHandlers.firstIndex(where: { $0.id == id }) {
+            detailBackHandlers[existing] = entry
+        } else {
+            detailBackHandlers.append(entry)
+        }
+    }
+
+    func unregisterDetailBackHandler(id: UUID) {
+        detailBackHandlers.removeAll { $0.id == id }
+    }
+
+    func resetDetailNavigation(to newNavigationID: UUID = UUID()) {
+        navigationID = newNavigationID
+        detailBackHandlers.removeAll { $0.navigationID != newNavigationID }
+        if detailPathNavigationID != newNavigationID {
+            detailPathNavigationID = nil
+            detailPathDepth = nil
+            detailPathPopper = nil
+        }
+    }
+
+    @discardableResult
+    func popDetailIfPossible() -> Bool {
+        guard !isSwitching else { return false }
+        let activeNavigationID = navigationID
+        detailBackHandlers.removeAll { $0.navigationID != activeNavigationID }
+        let liveDepth = detailPathNavigationID == activeNavigationID ? (detailPathDepth?() ?? 0) : 0
+        if let top = detailBackHandlers.last, top.pathDepth >= liveDepth {
+            top.action()
+            return true
+        }
+        if detailPathNavigationID == activeNavigationID, detailPathPopper?() == true {
+            return true
+        }
+        if let top = detailBackHandlers.last {
+            top.action()
+            return true
+        }
+        return false
+    }
+
+    func recordTransition(from previous: MacRoute, to destination: MacRoute) {
+        guard previous.stableID != destination.stableID else { return }
+        if backStack.last?.stableID != previous.stableID {
+            backStack.append(previous)
+            if backStack.count > Self.maxHistoryDepth {
+                backStack.removeFirst(backStack.count - Self.maxHistoryDepth)
+            }
+        }
+        forwardStack.removeAll()
+    }
+
+    func popBack(current: MacRoute) -> MacRoute? {
+        guard let previous = backStack.popLast() else { return nil }
+        if forwardStack.last?.stableID != current.stableID {
+            forwardStack.append(current)
+            if forwardStack.count > Self.maxHistoryDepth {
+                forwardStack.removeFirst(forwardStack.count - Self.maxHistoryDepth)
+            }
+        }
+        return previous
+    }
+
+    func popForward(current: MacRoute) -> MacRoute? {
+        guard let next = forwardStack.popLast() else { return nil }
+        if backStack.last?.stableID != current.stableID {
+            backStack.append(current)
+            if backStack.count > Self.maxHistoryDepth {
+                backStack.removeFirst(backStack.count - Self.maxHistoryDepth)
+            }
+        }
+        return next
+    }
+}
+
+private struct MacDetailBackRouterKey: EnvironmentKey {
+    static let defaultValue: MacRouteSwitch? = nil
+}
+
+extension EnvironmentValues {
+    var macDetailBackRouter: MacRouteSwitch? {
+        get { self[MacDetailBackRouterKey.self] }
+        set { self[MacDetailBackRouterKey.self] = newValue }
     }
 }
 

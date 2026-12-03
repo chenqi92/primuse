@@ -259,11 +259,23 @@ enum SettingsCatalog {
         )
     }
     static let byID: [String: SettingDefinition] = Dictionary(uniqueKeysWithValues: available.map { ($0.id, $0) })
-    static let index = SettingsSearchIndex(documents: available.map {
-        SettingsSearchDocument(id: $0.id, title: $0.title, path: $0.path,
-                               keywords: $0.keywords + $0.keywords.map { Bundle.main.localizedString(forKey: $0, value: $0, table: nil) },
-                               isPage: $0.isPage)
-    })
+    /// 建一次要给每条标题做拼音转写、把关键词本地化一遍(上千条,真机约两秒),由 `prewarmSearchIndex()` 在后台先建好。
+    static let index = makeSearchIndex()
+
+    static func makeSearchIndex() -> SettingsSearchIndex {
+        SettingsSearchIndex(documents: available.map {
+            SettingsSearchDocument(id: $0.id, title: $0.title, path: $0.path,
+                                   keywords: $0.keywords + $0.keywords.map { Bundle.main.localizedString(forKey: $0, value: $0, table: nil) },
+                                   isPage: $0.isPage)
+        })
+    }
+
+    /// 进设置页时(底部标签布局在启动空闲时预建设置页也会走到)在后台把搜索索引建好,第一次打字不在主线程上建。
+    /// 后台还没建完就开始搜时,搜索等这一次建完(`static let` 只建一次),不会在主线程上再整表转写一遍。
+    @discardableResult
+    static func prewarmSearchIndex() -> Task<Void, Never> {
+        Task.detached(priority: .utility) { _ = index }
+    }
 
     static func search(_ text: String, showsIntelligence: Bool = true) -> [SettingDefinition] {
         index.search(text).compactMap { byID[$0] }.filter { showsIntelligence || $0.page != .intelligence }

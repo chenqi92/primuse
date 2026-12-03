@@ -780,11 +780,16 @@ extension AudioPlayerService {
         // too, so a real press is told apart by `isAutomaticAdvance`: by then
         // the outgoing node has nothing left to blend out of.
         let isManualSkip = !isAutomaticAdvance && context == .userInitiated
+        let skippedSong = isManualSkip ? currentSong : nil
+        let skippedListenedSeconds = isManualSkip
+            ? (PlayHistoryStore.shared.activeListenedSeconds(for: skippedSong?.id) ?? currentTime)
+            : 0
+        let skippedDuration = duration
         if isManualSkip {
             SmartNudgeCenter.shared.noteManualSkip(
-                of: currentSong,
+                of: skippedSong,
                 listened: currentTime,
-                duration: duration
+                duration: skippedDuration
             )
         }
         // An earlier skip is still preparing its short crossfade and has not
@@ -795,6 +800,13 @@ extension AudioPlayerService {
         if let pendingTarget = takePendingManualSkipCrossfade(), isManualSkip {
             applyQueueTraversalTarget(pendingTarget)
             countedPendingSkip = true
+        }
+        if isManualSkip {
+            noteManualShuffleSkipIfNeeded(
+                of: skippedSong,
+                listenedSeconds: skippedListenedSeconds,
+                duration: skippedDuration
+            )
         }
         if queueEntries.count == 1, shuffleEnabled, repeatMode == .off {
             // 歌曲模型不在内存里时要等它装回来才续得上;这一会儿里换过歌,这一次「下一首」就作废。
@@ -2408,6 +2420,7 @@ extension AudioPlayerService {
            autoContinuationEntryIDs.isDisjoint(with: movedEntryIDs),
            continuation == queueContinuation,
            !isAppleMusicMode || isPrimuseManagingAppleMusicQueue {
+            noteHandQueuedEntries(inserted.map(\.id))
             return insertionIndex
         }
 
@@ -2428,6 +2441,7 @@ extension AudioPlayerService {
             shuffledIndices = traversal
             shufflePosition = anchor
         }
+        noteHandQueuedEntries(inserted.map(\.id))
         persistPlaybackSession()
         if isPlaybackActuallyActive { prefetchNextSong() }
         else { synchronizeAppleMusicQueue() }
@@ -2763,6 +2777,9 @@ extension AudioPlayerService {
                 guard actualCurrentRoundIDs == currentRoundIDs,
                       currentRawIndices.count == reorderedRawIndices.count else { return false }
                 shuffledIndices.replaceSubrange(start..<shuffledIndices.count, with: reorderedRawIndices)
+                if let draggedPosition = reorderedRoundIDs.firstIndex(of: dragged.queueEntryID) {
+                    noteHandQueuedEntries(Array(reorderedRoundIDs.prefix(through: draggedPosition)))
+                }
             case 1:
                 guard repeatMode == .all else { return false }
                 let pending = preparedNextShuffleRound()

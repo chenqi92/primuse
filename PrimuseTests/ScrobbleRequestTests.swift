@@ -418,7 +418,7 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
                 var active = locked
                 let service = ScrobbleService(defaults: defaults, providers: { [active] },
                                               legacyQueueIsOfficial: { nil },
-                                              spokenWordStore: store, songLookup: { self.contentSong($0) })
+                                              spokenWordStore: store, songLookup: { ScrobbleSongLookup(single: { self.contentSong($0) }) })
                 service.handlePlaybackStarted(song: contentSong("started-while-locked"))
                 active = custom
                 service.handleProgressTick(playedDelta: 240)
@@ -429,7 +429,7 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
                 var legacyDecision: Bool?
                 let reopened = ScrobbleService(defaults: defaults, providers: { [active, lastFm] },
                                               legacyQueueIsOfficial: { legacyDecision },
-                                              spokenWordStore: store, songLookup: { self.contentSong($0) })
+                                              spokenWordStore: store, songLookup: { ScrobbleSongLookup(single: { self.contentSong($0) }) })
                 defer { reopened.clearQueue() }
                 legacyDecision = legacyOfficial
                 ScrobbleSettingsStore.shared.isEnabled = true
@@ -468,7 +468,7 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
             let official = ScrobbleRecordingProvider(id: .listenBrainz)
             @MainActor func reopen() -> ScrobbleService {
                 ScrobbleService(defaults: defaults, providers: { [lastFm, official] },
-                                legacyQueueIsOfficial: { true }, spokenWordStore: store, songLookup: { self.contentSong($0) })
+                                legacyQueueIsOfficial: { true }, spokenWordStore: store, songLookup: { ScrobbleSongLookup(single: { self.contentSong($0) }) })
             }
             let first = reopen()
             XCTAssertNil(defaults.data(forKey: v1))
@@ -509,7 +509,7 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
         try await withContentFixture { defaults, store in
             let providers = ScrobbleProviderID.allCases.map { ScrobbleRecordingProvider(id: $0) }
             let service = ScrobbleService(defaults: defaults, providers: { providers },
-                                          spokenWordStore: store, songLookup: { _ in nil })
+                                          spokenWordStore: store, songLookup: { .unavailable })
             defer { service.clearQueue() }
             ScrobbleSettingsStore.shared.isEnabled = true
             var serverStarts: [String] = []
@@ -574,7 +574,7 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
             let settings = ScrobbleSettingsStore.shared
             let provider = ScrobbleRecordingProvider(id: .lastFm)
             let service = ScrobbleService(defaults: defaults, providers: { [provider] },
-                                          spokenWordStore: store, songLookup: { _ in nil })
+                                          spokenWordStore: store, songLookup: { .unavailable })
             var reports = [String]()
             service.serverScrobbleHandler = { song, submission in
                 reports.append(song.id + (submission ? ":played" : ":started"))
@@ -608,7 +608,7 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
         try await withContentFixture { defaults, store in
             let rule = ListenCountRule(percent: 80, countsAfterFourMinutes: false)
             let service = ScrobbleService(defaults: defaults, providers: { [] },
-                                          spokenWordStore: store, songLookup: { _ in nil },
+                                          spokenWordStore: store, songLookup: { .unavailable },
                                           listenCountRule: { rule })
             var played = [String]()
             service.serverScrobbleHandler = { song, submission in
@@ -673,7 +673,7 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
         try await withContentFixture { defaults, store in
             let provider = ScrobbleRecordingProvider(id: .lastFm)
             let service = ScrobbleService(defaults: defaults, providers: { [provider] },
-                                          spokenWordStore: store, songLookup: { _ in nil })
+                                          spokenWordStore: store, songLookup: { .unavailable })
             defer { service.clearQueue() }
             service.handlePlaybackStarted(song: contentSong("music"))
             service.handleProgressTick(playedDelta: 239)
@@ -704,7 +704,7 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
             }
             defaults.set(try JSONSerialization.data(withJSONObject: rows), forKey: "primuse.scrobble.queue.v1")
             let service = ScrobbleService(defaults: defaults, providers: { [provider] },
-                                          spokenWordStore: store, songLookup: { songs[$0] })
+                                          spokenWordStore: store, songLookup: { ScrobbleSongLookup(single: { songs[$0] }) })
             defer { service.clearQueue() }
             XCTAssertEqual(service.pendingCount, 2)
             ScrobbleSettingsStore.shared.isEnabled = true
@@ -720,7 +720,7 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
             defaults.set(saved, forKey: "primuse.scrobble.queue.v2")
             songs["unknown"] = contentSong("unknown")
             let reopened = ScrobbleService(defaults: defaults, providers: { [provider] },
-                                           spokenWordStore: store, songLookup: { songs[$0] })
+                                           spokenWordStore: store, songLookup: { ScrobbleSongLookup(single: { songs[$0] }) })
             defer { reopened.clearQueue() }
             ScrobbleSettingsStore.shared.isEnabled = true
             reopened.retryPendingNow()
@@ -735,7 +735,7 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
         try await withContentFixture { defaults, store in
             let initial = ScrobbleRecordingProvider(id: .lastFm)
             let service = ScrobbleService(defaults: defaults, providers: { [initial] },
-                                          spokenWordStore: store, songLookup: { _ in nil })
+                                          spokenWordStore: store, songLookup: { .unavailable })
             defer { service.clearQueue() }
             for song in [contentSong("music"), contentSong("later-book", path: "/Books/part.mp3")] {
                 service.handlePlaybackStarted(song: song)
@@ -750,7 +750,7 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
             store.setFolderKind(.spokenWord, sourceID: "fixture", path: "/Books")
             let online = ScrobbleRecordingProvider(id: .lastFm)
             let reopened = ScrobbleService(defaults: defaults, providers: { [online] },
-                                           spokenWordStore: store, songLookup: { _ in nil })
+                                           spokenWordStore: store, songLookup: { .unavailable })
             defer { reopened.clearQueue() }
             XCTAssertEqual(reopened.pendingCount, 1)
             ScrobbleSettingsStore.shared.isEnabled = true
@@ -758,6 +758,42 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
             for _ in 0..<500 where reopened.pendingCount > 0 { try await Task.sleep(for: .milliseconds(10)) }
             XCTAssertEqual(online.listens, ["music"])
             XCTAssertEqual(reopened.pendingCount, 0)
+        }
+    }
+
+    /// 整理补报队列与重试一轮时,整队只取一次查歌对象、按批查歌,不再一条一取一查(REQ-224 的主线程卡顿)。
+    @MainActor
+    func testQueueRoundsTakeOneLookupAndQueryInBatches() async throws {
+        try await withContentFixture { defaults, store in
+            let now = Int(Date().timeIntervalSince1970)
+            let rows: [[String: Any]] = (0..<5_000).map { index in
+                ["entry": ["songID": "song-\(index)", "title": "Song", "artist": "Fixture", "startedAt": now - index],
+                 "pendingProviders": ["lastFm"], "attempts": 0, "nextRetryAt": 0]
+            }
+            defaults.set(try JSONSerialization.data(withJSONObject: ["entries": rows]), forKey: "primuse.scrobble.queue.v2")
+            var lookups = 0
+            var batches: [Int] = []
+            let service = ScrobbleService(defaults: defaults, providers: { [] }, spokenWordStore: store, songLookup: {
+                lookups += 1
+                return ScrobbleSongLookup { ids in
+                    batches.append(ids.count)
+                    return ids.map { $0.hasSuffix("7") ? self.contentSong($0, path: "/chapter.m4b") : self.contentSong($0) }
+                }
+            })
+            defer { service.clearQueue() }
+            XCTAssertEqual(lookups, 1, "Opening the queue prunes it once")
+            XCTAssertEqual(batches, Array(repeating: 500, count: 10))
+            XCTAssertEqual(service.pendingCount, 4_500, "Spoken-word rows are still dropped")
+
+            lookups = 0
+            batches = []
+            ScrobbleSettingsStore.shared.isEnabled = true
+            service.retryPendingNow()
+            // 手动重试先整理一次,重试那一轮再整批判定一次,轮末存盘又整理一次。
+            for _ in 0..<500 where lookups < 3 { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(lookups, 3)
+            XCTAssertEqual(batches, Array(repeating: 500, count: 27))
+            XCTAssertEqual(service.pendingCount, 4_500, "Listens without a usable provider stay queued")
         }
     }
 

@@ -16,15 +16,26 @@ final class PlayerRenderHostController<Content: View>: UIHostingController<Conte
         let showingChanged = self.isShowing != isShowing
         let lightChanged = self.prefersLightStatusBar != prefersLightStatusBar
         guard showingChanged || lightChanged else { return }
+        let ownersBefore = statusBarOwners
+        let lightContentBefore = self.isShowing && self.prefersLightStatusBar
         self.isShowing = isShowing
         self.prefersLightStatusBar = prefersLightStatusBar
+        let ownersAfter = statusBarOwners
+        var refreshesOnEveryChange = false
+        if #available(iOS 26.0, *) { refreshesOnEveryChange = true }
         PlayerStatusBarOverlay.shared.apply(
             prefersLightContent: isShowing && prefersLightStatusBar,
             from: self,
             in: hostWindow,
             animated: lightChanged,
             showingChanged: showingChanged,
-            isShowing: isShowing
+            isShowing: isShowing,
+            refreshesAppearance: PlayerStatusBarOwnershipPolicy.needsAppearanceRefresh(
+                lightContentChanged: lightContentBefore != (isShowing && prefersLightStatusBar),
+                visibilityOwnerChanged: ownersBefore.visibility != ownersAfter.visibility,
+                styleOwnerChanged: ownersBefore.style != ownersAfter.style,
+                refreshesOnEveryChange: refreshesOnEveryChange
+            )
         )
     }
 
@@ -37,7 +48,8 @@ final class PlayerRenderHostController<Content: View>: UIHostingController<Conte
                 in: hostWindow,
                 animated: false,
                 showingChanged: false,
-                isShowing: true
+                isShowing: true,
+                refreshesAppearance: true
             )
         }
         PlayerUnderlyingLayoutProbe.record("appear", in: hostWindow, player: self)
@@ -81,11 +93,7 @@ final class PlayerRenderHostController<Content: View>: UIHostingController<Conte
 
     override var childForStatusBarHidden: UIViewController? {
         let underlying = underlyingContent
-        switch PlayerStatusBarOwnershipPolicy.visibilityOwner(
-            isPlayerShowing: isShowing,
-            playerHidesStatusBar: playerHidesStatusBar,
-            hasUnderlyingContent: underlying != nil
-        ) {
+        switch visibilityOwner(hasUnderlyingContent: underlying != nil) {
         case .underlyingContent: return underlying
         case .player: return super.childForStatusBarHidden
         }
@@ -93,18 +101,40 @@ final class PlayerRenderHostController<Content: View>: UIHostingController<Conte
 
     override var childForStatusBarStyle: UIViewController? {
         let underlying = underlyingContent
-        let styleSource = playerEffectiveController({ $0.childForStatusBarStyle }, first: super.childForStatusBarStyle)
-        let innerDeclaresStyle = styleSource !== self && styleSource.preferredStatusBarStyle != .default
-        let declaresStyle = prefersLightStatusBar || super.preferredStatusBarStyle != .default || innerDeclaresStyle
-        switch PlayerStatusBarOwnershipPolicy.styleOwner(
-            isPlayerShowing: isShowing,
-            playerHidesStatusBar: playerHidesStatusBar,
-            playerDeclaresStyle: declaresStyle,
-            hasUnderlyingContent: underlying != nil
-        ) {
+        let (owner, innerDeclaresStyle) = styleOwnership(hasUnderlyingContent: underlying != nil)
+        switch owner {
         case .underlyingContent: return underlying
         case .player: return innerDeclaresStyle ? super.childForStatusBarStyle : nil
         }
+    }
+
+    private func visibilityOwner(hasUnderlyingContent: Bool) -> PlayerStatusBarOwnershipPolicy.Owner {
+        PlayerStatusBarOwnershipPolicy.visibilityOwner(
+            isPlayerShowing: isShowing,
+            playerHidesStatusBar: playerHidesStatusBar,
+            hasUnderlyingContent: hasUnderlyingContent
+        )
+    }
+
+    private func styleOwnership(
+        hasUnderlyingContent: Bool
+    ) -> (owner: PlayerStatusBarOwnershipPolicy.Owner, innerDeclaresStyle: Bool) {
+        let styleSource = playerEffectiveController({ $0.childForStatusBarStyle }, first: super.childForStatusBarStyle)
+        let innerDeclaresStyle = styleSource !== self && styleSource.preferredStatusBarStyle != .default
+        let declaresStyle = prefersLightStatusBar || super.preferredStatusBarStyle != .default || innerDeclaresStyle
+        let owner = PlayerStatusBarOwnershipPolicy.styleOwner(
+            isPlayerShowing: isShowing,
+            playerHidesStatusBar: playerHidesStatusBar,
+            playerDeclaresStyle: declaresStyle,
+            hasUnderlyingContent: hasUnderlyingContent
+        )
+        return (owner, innerDeclaresStyle)
+    }
+
+    /// 这一刻藏不藏状态栏、字色各听谁的;展开、收起前后比一比,决定要不要让系统重新问。
+    private var statusBarOwners: (visibility: PlayerStatusBarOwnershipPolicy.Owner, style: PlayerStatusBarOwnershipPolicy.Owner) {
+        let hasUnderlying = underlyingContent != nil
+        return (visibilityOwner(hasUnderlyingContent: hasUnderlying), styleOwnership(hasUnderlyingContent: hasUnderlying).owner)
     }
 }
 
@@ -136,7 +166,8 @@ final class PlayerStatusBarOverlay {
         in host: UIWindow?,
         animated: Bool,
         showingChanged: Bool,
-        isShowing: Bool
+        isShowing: Bool,
+        refreshesAppearance: Bool
     ) {
         activePlayer = player
         let lightChanged = lastLightContent != prefersLightContent
@@ -147,9 +178,10 @@ final class PlayerStatusBarOverlay {
             player.parent?.setNeedsStatusBarAppearanceUpdate()
             host?.rootViewController?.setNeedsStatusBarAppearanceUpdate()
         }
-        if animated, host != nil {
+        // iOS 26 以下字色与归属都没变时不让系统重问(见 `PlayerStatusBarOwnershipPolicy.needsAppearanceRefresh`)。
+        if refreshesAppearance, animated, host != nil {
             UIView.animate(withDuration: 0.25, animations: refreshHost)
-        } else {
+        } else if refreshesAppearance {
             refreshHost()
         }
 

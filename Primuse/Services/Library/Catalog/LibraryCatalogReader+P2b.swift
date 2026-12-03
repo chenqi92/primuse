@@ -189,10 +189,21 @@ extension LibraryCatalogReader {
             songs.append(song)
         }
         guard !songs.isEmpty else { return .empty(requestedCount: requestedCount) }
+        let finalSelected = selected ?? songs.count - 1
+        if weighting != nil, (request.order == .shuffled || request.order == .shuffledAfterStart), songs.count > 1 {
+            let frozen = (request.order == .shuffledAfterStart && finalSelected == 0) ? 1 : 0
+            var resolver = ShuffleArtistKeyResolver()
+            songs = SmartShufflePolicy.arrange(
+                songs,
+                preservingLeadingCount: frozen,
+                linkGraph: linkGraph,
+                descriptor: { SmartShuffleTrackDescriptor.make(from: $0, resolver: &resolver) }
+            )
+        }
         return .prepared(
             PreparedQueueRequest(
                 items: songs,
-                selectedIndex: selected ?? songs.count - 1,
+                selectedIndex: finalSelected,
                 continuation: planned.continuation
             ),
             requestedCount: requestedCount
