@@ -134,7 +134,7 @@ struct MacImmersivePlayerView: View {
     /// 这首歌拿不到声音数据:Apple Music、电台、MV、投放一开始就知道;别的要挂过两次才知道。
     private var lacksSpectrumFeed: Bool {
         if player.isAppleMusicMode || player.isLiveRadio || player.isCastingMode
-            || player.isSystemMediaPlaybackActive {
+            || player.isSystemMediaPlaybackActive || player.audioEngine.isDirectHALActive {
             return true
         }
         guard let songID = player.currentSong?.id else { return false }

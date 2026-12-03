@@ -112,7 +112,7 @@ struct PlayerVisualizerBackdrop: View {
 
     /// 这首歌有没有声音数据可拿。Apple Music 与电台一开始就知道没有;别的要挂过才知道。
     private var hasFeed: Bool {
-        guard !player.isAppleMusicMode, !player.isLiveRadio else { return false }
+        guard !player.isAppleMusicMode, !player.isLiveRadio, !player.audioEngine.isDirectHALActive else { return false }
         guard let songID = player.currentSong?.id else { return false }
         return feedUnavailableSongID != songID
     }

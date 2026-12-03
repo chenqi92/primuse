@@ -178,6 +178,9 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
     var matchSampleRateWithinAlbum: Bool = false
     /// Mac 高保真直通时独占输出设备(Core Audio hog mode), 设备物理位深跟随歌曲。
     var exclusiveOutputEnabled: Bool = false
+    /// Mac 高保真直通下显式启用原生 Core Audio Direct HAL 输出后端(默认关)，
+    /// 用于非混音整数模式、768 kHz PCM 与 DSD256/512 DoP，绕过 EQ 与回放增益。
+    var coreAudioDirectHALEnabled: Bool = false
     /// iPhone / iPad 播放时不打断别的 App 的声音(#311)。代价是系统不再把这里当作
     /// 「正在播放」的 App, 锁屏与耳机按键控制不到; CarPlay 连着时不混音。
     var mixesWithOtherAudio: Bool = false
@@ -275,6 +278,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         matchOutputSampleRate = try c.decodeIfPresent(Bool.self, forKey: .matchOutputSampleRate) ?? false
         matchSampleRateWithinAlbum = try c.decodeIfPresent(Bool.self, forKey: .matchSampleRateWithinAlbum) ?? false
         exclusiveOutputEnabled = try c.decodeIfPresent(Bool.self, forKey: .exclusiveOutputEnabled) ?? false
+        coreAudioDirectHALEnabled = try c.decodeIfPresent(Bool.self, forKey: .coreAudioDirectHALEnabled) ?? false
         mixesWithOtherAudio = try c.decodeIfPresent(Bool.self, forKey: .mixesWithOtherAudio) ?? false
         applicationVolumeEnabled = try c.decodeIfPresent(Bool.self, forKey: .applicationVolumeEnabled) ?? false
         effectChainEnabled = try c.decodeIfPresent(Bool.self, forKey: .effectChainEnabled) ?? true
@@ -344,6 +348,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         matchOutputSampleRate: Bool = false,
         matchSampleRateWithinAlbum: Bool = false,
         exclusiveOutputEnabled: Bool = false,
+        coreAudioDirectHALEnabled: Bool = false,
         mixesWithOtherAudio: Bool = false,
         applicationVolumeEnabled: Bool = false,
         effectChainEnabled: Bool = true,
@@ -411,6 +416,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         self.matchOutputSampleRate = matchOutputSampleRate
         self.matchSampleRateWithinAlbum = matchSampleRateWithinAlbum
         self.exclusiveOutputEnabled = exclusiveOutputEnabled
+        self.coreAudioDirectHALEnabled = coreAudioDirectHALEnabled
         self.mixesWithOtherAudio = mixesWithOtherAudio
         self.applicationVolumeEnabled = applicationVolumeEnabled
         self.effectChainEnabled = effectChainEnabled
@@ -448,6 +454,8 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         .init("matchSampleRateWithinAlbum", \.matchSampleRateWithinAlbum),
         // 独占的是接在这台 Mac 上的 DAC。
         .init("exclusiveOutputEnabled", \.exclusiveOutputEnabled),
+        // Core Audio Direct HAL 后端取决于接在这台 Mac 上的 DAC 驱动兼容性。
+        .init("coreAudioDirectHALEnabled", \.coreAudioDirectHALEnabled),
         // 提前准备几首是本机内存与网络预算的取舍。
         .init("prewarmQueueCount", \.prewarmQueueCount),
         // 头部追踪要这台设备连着带传感器的耳机; 空间音频本身是听感偏好, 照常同步。
@@ -480,45 +488,6 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         defaults.set(data, forKey: Self.defaultsKey)
     }
 
-    /// The initial lock-screen lyrics implementation shipped disabled, which
-    /// made the feature appear absent after an update. Enable it once while
-    /// retaining the user's later opt-out as an ordinary persisted setting.
-    @discardableResult
-    static func applyLockScreenLyricsRolloutIfNeeded(
-        defaults: UserDefaults = .standard
-    ) -> Bool {
-        guard defaults.object(forKey: lockScreenLyricsRolloutKey) == nil else {
-            return false
-        }
-        var settings = load(defaults: defaults)
-        settings.lockScreenLyricsEnabled = true
-        settings.save(defaults: defaults)
-        defaults.set(true, forKey: lockScreenLyricsRolloutKey)
-        return true
-    }
-
-    /// The whole payload is persisted on first launch, so the old three-second
-    /// value is frozen into existing installs even when crossfade was never used.
-    /// Move those to the current default once; a duration picked while
-    /// crossfade is on, or any value other than the old default, is a choice
-    /// and stays as it is.
-    @discardableResult
-    static func applyCrossfadeDurationRolloutIfNeeded(
-        defaults: UserDefaults = .standard
-    ) -> Bool {
-        guard defaults.object(forKey: crossfadeDurationRolloutKey) == nil else {
-            return false
-        }
-        defaults.set(true, forKey: crossfadeDurationRolloutKey)
-        var settings = load(defaults: defaults)
-        guard !settings.crossfadeEnabled,
-              settings.crossfadeDuration == legacyDefaultCrossfadeDuration else {
-            return false
-        }
-        settings.crossfadeDuration = defaultCrossfadeDuration
-        settings.save(defaults: defaults)
-        return true
-    }
 }
 
 @MainActor
@@ -672,6 +641,7 @@ final class PlaybackSettingsStore {
     var matchOutputSampleRate: Bool { didSet { persist() } }
     var matchSampleRateWithinAlbum: Bool { didSet { persist() } }
     var exclusiveOutputEnabled: Bool { didSet { persist() } }
+    var coreAudioDirectHALEnabled: Bool { didSet { persist() } }
     var mixesWithOtherAudio: Bool { didSet { persist() } }
     var applicationVolumeEnabled: Bool { didSet { persist() } }
 
@@ -756,6 +726,7 @@ final class PlaybackSettingsStore {
         self.matchOutputSampleRate = s.matchOutputSampleRate
         self.matchSampleRateWithinAlbum = s.matchSampleRateWithinAlbum
         self.exclusiveOutputEnabled = s.exclusiveOutputEnabled
+        self.coreAudioDirectHALEnabled = s.coreAudioDirectHALEnabled
         self.mixesWithOtherAudio = s.mixesWithOtherAudio
         self.applicationVolumeEnabled = s.applicationVolumeEnabled
         self.effectChainEnabled = s.effectChainEnabled
@@ -890,6 +861,7 @@ extension PlaybackSettingsStore {
         matchOutputSampleRate = s.matchOutputSampleRate
         matchSampleRateWithinAlbum = s.matchSampleRateWithinAlbum
         exclusiveOutputEnabled = s.exclusiveOutputEnabled
+        coreAudioDirectHALEnabled = s.coreAudioDirectHALEnabled
         mixesWithOtherAudio = s.mixesWithOtherAudio
         applicationVolumeEnabled = s.applicationVolumeEnabled
         effectChainEnabled = s.effectChainEnabled
@@ -968,6 +940,7 @@ extension PlaybackSettingsStore {
             matchOutputSampleRate: matchOutputSampleRate,
             matchSampleRateWithinAlbum: matchSampleRateWithinAlbum,
             exclusiveOutputEnabled: exclusiveOutputEnabled,
+            coreAudioDirectHALEnabled: coreAudioDirectHALEnabled,
             mixesWithOtherAudio: mixesWithOtherAudio,
             applicationVolumeEnabled: applicationVolumeEnabled,
             effectChainEnabled: effectChainEnabled,

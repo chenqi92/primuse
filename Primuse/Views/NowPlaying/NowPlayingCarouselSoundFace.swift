@@ -113,7 +113,7 @@ private struct NowPlayingCarouselSpectrumStrip: View {
 
     private var hasFeed: Bool {
         guard !player.isAppleMusicMode, !player.isLiveRadio, player.castingRenderer == nil,
-              let songID = player.currentSong?.id else { return false }
+              !player.audioEngine.isDirectHALActive, let songID = player.currentSong?.id else { return false }
         return feedUnavailableSongID != songID
     }
 

@@ -2757,6 +2757,12 @@
 "output_mode_high_fidelity_desc" = "Kürzester Signalweg: umgeht EQ, Dynamik, Hall, räumliches Audio, ReplayGain, Geschwindigkeitsänderung und Crossfade und passt die Abtastrate automatisch an. Die Lautstärke lässt sich weiterhin regeln – außer bei DSD-Direktausgabe.";
 "output_mode_high_fidelity_confirm_title" = "Hi-Fi-Direktausgabe aktivieren?";
 "output_mode_high_fidelity_hardware_note" = "Dieser Modus lohnt sich vor allem mit einem externen DAC oder Kopfhörerverstärker. Über Bluetooth oder die eingebauten Lautsprecher wird der Ton ohnehin erneut verarbeitet, sodass der Unterschied kaum hörbar ist.";
+"coreaudio_direct_hal_title" = "Core Audio Direktausgabe (HAL)";
+"coreaudio_direct_hal_desc" = "Umgeht AVAudioEngine an kabelgebundenen DACs für den Integer-Modus (mit Exklusivausgabe), 768 kHz PCM und DSD256/512 DoP. EQ und ReplayGain werden umgangen; bei Fehlern wird automatisch zurückgefallen.";
+"coreaudio_direct_hal_fallback_setup" = "Core Audio Direktausgabe ist für dieses Gerät oder Format nicht verfügbar; Standardausgabe wird verwendet.";
+"coreaudio_direct_hal_fallback_runtime" = "Core Audio Direktausgabe konnte nicht gestartet werden oder wurde beendet; Rückfall auf Standardausgabe.";
+"coreaudio_direct_hal_fallback_dop" = "DoP erfordert ein nicht mischbares 24-Bit+-Integer-Format; Wechsel auf PCM-Wandlung.";
+"coreaudio_direct_hal_dsp_inactive" = "Inaktiv, solange Core Audio Direktausgabe (HAL) aktiv ist.";
 "output_mode_effects_desc" = "Verwendet die vollständige Verarbeitungskette für EQ, Dynamik, Hall, Spatial Audio, ReplayGain, Tempo, Crossfade und Visualisierung.";
 "volume_high_fidelity_system_hint" = "Die Hi-Fi-Direktausgabe verwendet unveränderte Verstärkung. Regeln Sie die Lautstärke über das System.";
 "volume_output_device_hint" = "Regelt die Lautstärke des Ausgabegeräts; der Direktpfad bleibt bit-perfekt.";

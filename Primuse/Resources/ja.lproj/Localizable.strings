@@ -2758,6 +2758,12 @@
 "output_mode_high_fidelity_desc" = "最短の信号経路で再生し、EQ・ダイナミクス・リバーブ・空間オーディオ・ReplayGain・速度変更・クロスフェードをバイパスして、サンプルレートを自動で合わせます。音量は引き続き調整できます（DSD ダイレクト出力時を除く）。";
 "output_mode_high_fidelity_confirm_title" = "高音質ダイレクトをオンにしますか？";
 "output_mode_high_fidelity_hardware_note" = "このモードは主に外付け DAC やヘッドフォンアンプで効果があります。Bluetooth や内蔵スピーカーでは音声が再度処理されるため、違いはほとんど聞き取れません。";
+"coreaudio_direct_hal_title" = "Core Audio ダイレクト出力（HAL）";
+"coreaudio_direct_hal_desc" = "有線DACでAVAudioEngineをバイパスし、Integer Mode（排他出力併用）、768 kHz PCM、DSD256/512 DoPに対応します。EQとReplayGainは無効になり、エラー時は標準出力へ自動復帰します。";
+"coreaudio_direct_hal_fallback_setup" = "このデバイスまたは形式ではCore Audioダイレクト出力を利用できないため、標準出力を使用しています。";
+"coreaudio_direct_hal_fallback_runtime" = "Core Audioダイレクト出力を開始できないか停止したため、標準出力へ戻しました。";
+"coreaudio_direct_hal_fallback_dop" = "DoPには24ビット以上の非ミキシング整数出力が必要なため、PCM変換に切り替えました。";
+"coreaudio_direct_hal_dsp_inactive" = "Core Audioダイレクト出力（HAL）の使用中は無効になります。";
 "output_mode_effects_desc" = "EQ、ダイナミクス、リバーブ、空間オーディオ、ReplayGain、速度、クロスフェード、ビジュアライザーを使用します。";
 "volume_high_fidelity_system_hint" = "高音質ダイレクトではユニティゲインを使用します。音量はシステム側で調整してください。";
 "volume_output_device_hint" = "出力デバイスの音量を調整します。ダイレクト信号はビットパーフェクトのままです。";

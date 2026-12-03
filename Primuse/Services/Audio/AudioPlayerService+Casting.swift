@@ -1753,6 +1753,11 @@ extension AudioPlayerService {
                     return
                 }
                 let didStartPlayback = shouldStartPlaying ? audioEngine.play() : false
+                if shouldStartPlaying, !didStartPlayback, audioEngine.consumePendingCoreAudioDirectReconfigure() {
+                    await gate.drain()
+                    handleCoreAudioDirectFallback(targetTime: targetTime)
+                    return
+                }
 
                 isLoading = false
                 if didStartPlayback {
@@ -3123,13 +3128,4 @@ extension Notification.Name {
 
 enum PrimuseUserPlaybackStart {
     static let musicVideoKey = "musicVideo"
-}
-
-/// 队列列表这一次要画的内容(`AudioPlayerService.queueList(historyLimit:)`)。`rowsBeforeCurrent` 是排在
-/// 正在播放前面、画出来的那一段,一共多少首在 `layout.playedCount`;`upcoming` 是接下来(分段时含下一轮)。
-struct QueueListContent {
-    let order: QueueListOrder
-    let rowsBeforeCurrent: [QueuePresentationEntry]
-    let upcoming: [QueuePresentationEntry]
-    let layout: QueueHistoryLayout
 }

@@ -248,7 +248,7 @@ extension AudioEngine {
 /// `PlayerNodeRegistry`, packs them into owned interleaved Float32 `CMSampleBuffer`s with
 /// exact sample-clock PTS, and manages backpressure, `.dataPlayedBack` completion callbacks,
 /// and automatic-flush recovery.
-final class AirPlaySampleBufferBackend: @unchecked Sendable {
+final class AirPlaySampleBufferBackend: DirectAudioOutputBackend, @unchecked Sendable {
     private struct SampleBufferBox: @unchecked Sendable {
         let buffer: CMSampleBuffer
         let generation: UInt64
