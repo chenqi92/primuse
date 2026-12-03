@@ -13,11 +13,11 @@ public enum MacHorizontalSwipePhase: Equatable, Sendable {
 }
 
 /// Pure state machine classifying trackpad two-finger horizontal swipes for macOS navigation
-/// and fullscreen playback skipping without conflicting with vertical or inertial scrolling.
+/// without conflicting with vertical or inertial scrolling.
 public struct MacHorizontalSwipeRecognizer: Equatable, Sendable {
     private var isTracking = false
-    private var hasTriggeredInGesture = false
-    private var isRejectedAsVertical = false
+    public private(set) var hasTriggeredInGesture = false
+    public private(set) var isRejectedAsVertical = false
     private var allowsBackForGesture = false
     private var allowsForwardForGesture = false
     private var accumulatedX: Double = 0
@@ -62,9 +62,11 @@ public struct MacHorizontalSwipeRecognizer: Equatable, Sendable {
                 isTracking = true
                 allowsBackForGesture = canTriggerBack
                 allowsForwardForGesture = canTriggerForward
+            } else if isRejectedAsVertical || hasTriggeredInGesture {
+                return nil
             }
         case .ended:
-            if !isTracking {
+            guard isTracking, !isRejectedAsVertical, !hasTriggeredInGesture else {
                 reset()
                 return nil
             }

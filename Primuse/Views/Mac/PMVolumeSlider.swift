@@ -18,6 +18,7 @@ struct PMVolumeSlider: NSViewRepresentable {
     var fillColor: Color?
     var accessibilityLabel: String = String(localized: "volume")
     var accessibilityHelp: String?
+    var allowsScrollWheelAdjustment = false
     var onEditingChanged: (Bool) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator {
@@ -54,13 +55,16 @@ struct PMVolumeSlider: NSViewRepresentable {
     fileprivate func applyConfiguration(to slider: PMWindowSafeSlider) {
         guard let coordinator = slider.target as? Coordinator else { return }
         coordinator.value = $value
+        slider.onEditingChanged = onEditingChanged
         if slider.minValue != range.lowerBound { slider.minValue = range.lowerBound }
         if slider.maxValue != range.upperBound { slider.maxValue = range.upperBound }
         if slider.controlSize != controlSize { slider.controlSize = controlSize }
         if slider.isEnabled != isEnabled { slider.isEnabled = isEnabled }
+        if slider.allowsScrollWheelAdjustment != allowsScrollWheelAdjustment {
+            slider.allowsScrollWheelAdjustment = allowsScrollWheelAdjustment
+        }
         let trackFillColor = fillColor.map { NSColor($0) }
         if slider.trackFillColor != trackFillColor { slider.trackFillColor = trackFillColor }
-        slider.onEditingChanged = onEditingChanged
         if slider.trackThicknessScale != trackThicknessScale {
             slider.trackThicknessScale = trackThicknessScale
             slider.needsDisplay = true
@@ -79,9 +83,12 @@ struct PMVolumeSlider: NSViewRepresentable {
         }
 
         func updateValue(_ value: Double, on slider: NSSlider) {
-            // AppKit owns the knob until mouse tracking finishes. A SwiftUI
+            // AppKit owns the knob until mouse or scroll tracking finishes. A SwiftUI
             // refresh must not replace its position with an earlier binding.
-            guard (slider as? PMWindowSafeSlider)?.isTrackingMouse != true else { return }
+            if let safeSlider = slider as? PMWindowSafeSlider,
+               safeSlider.isTrackingMouse || safeSlider.isScrollEditing {
+                return
+            }
             if abs(slider.doubleValue - value) > 0.0005 {
                 slider.doubleValue = value
             }
@@ -130,7 +137,23 @@ final class PMWindowSafeSlider: NSSlider {
     var isTrackingMouse = false {
         didSet { updateTrackDrawing() }
     }
+    var allowsScrollWheelAdjustment = false {
+        didSet {
+            if !allowsScrollWheelAdjustment {
+                endScrollEditingIfNeeded()
+            }
+        }
+    }
+    private(set) var isScrollEditing = false
     var onEditingChanged: (Bool) -> Void = { _ in }
+
+    override var isEnabled: Bool {
+        didSet {
+            if !isEnabled {
+                endScrollEditingIfNeeded()
+            }
+        }
+    }
 
     nonisolated func update(_ configuration: PMVolumeSlider) {
         let revision = configurationRevision.withLock { value in
@@ -203,53 +226,143 @@ final class PMWindowSafeSlider: NSSlider {
         super.mouseDown(with: event)
     }
 
-    override func scrollWheel(with event: NSEvent) {
-        guard isEnabled else {
-            super.scrollWheel(with: event)
-            return
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            endScrollEditingIfNeeded()
         }
-        guard event.momentumPhase.isEmpty else { return }
-        let endsEditing = event.phase.contains(.ended)
-            || event.phase.contains(.cancelled)
-            || !event.hasPreciseScrollingDeltas
-        if !applyScrollWheelDelta(
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        let handled = handleScrollWheel(
             deltaX: Double(event.scrollingDeltaX),
             deltaY: Double(event.scrollingDeltaY),
+            phase: event.phase,
+            momentumPhase: event.momentumPhase,
             hasPreciseDeltas: event.hasPreciseScrollingDeltas,
-            isDirectionInverted: event.isDirectionInvertedFromDevice,
-            endsEditing: endsEditing
-        ) && endsEditing {
-            onEditingChanged(false)
+            isDirectionInverted: event.isDirectionInvertedFromDevice
+        )
+        if !handled {
+            super.scrollWheel(with: event)
         }
     }
 
     @discardableResult
-    func applyScrollWheelDelta(
+    func handleScrollWheel(
+        deltaX: Double,
+        deltaY: Double,
+        phase: NSEvent.Phase,
+        momentumPhase: NSEvent.Phase,
+        hasPreciseDeltas: Bool,
+        isDirectionInverted: Bool
+    ) -> Bool {
+        guard allowsScrollWheelAdjustment, isEnabled else {
+            endScrollEditingIfNeeded()
+            return false
+        }
+        guard momentumPhase.isEmpty else {
+            endScrollEditingIfNeeded()
+            return false
+        }
+
+        if phase.isEmpty {
+            let hasDelta = abs(deltaX) > 0.0001 || abs(deltaY) > 0.0001
+            guard hasDelta else { return false }
+            if let next = adjustedScrollValue(
+                deltaX: deltaX,
+                deltaY: deltaY,
+                hasPreciseDeltas: hasPreciseDeltas,
+                isDirectionInverted: isDirectionInverted
+            ) {
+                let startedHere = !isScrollEditing
+                if startedHere {
+                    isScrollEditing = true
+                    onEditingChanged(true)
+                }
+                commitScrollValue(next)
+                if startedHere {
+                    endScrollEditingIfNeeded()
+                }
+            }
+            return true
+        }
+
+        if phase.contains(.cancelled) {
+            let wasEditing = isScrollEditing
+            endScrollEditingIfNeeded()
+            return wasEditing
+        }
+
+        if phase.contains(.ended) {
+            let next = adjustedScrollValue(
+                deltaX: deltaX,
+                deltaY: deltaY,
+                hasPreciseDeltas: hasPreciseDeltas,
+                isDirectionInverted: isDirectionInverted
+            )
+            if isScrollEditing {
+                if let next {
+                    commitScrollValue(next)
+                }
+                endScrollEditingIfNeeded()
+                return true
+            }
+            if let next {
+                isScrollEditing = true
+                onEditingChanged(true)
+                commitScrollValue(next)
+                endScrollEditingIfNeeded()
+                return true
+            }
+            return false
+        }
+
+        if phase.contains(.began) || phase.contains(.changed) {
+            if !isScrollEditing {
+                isScrollEditing = true
+                onEditingChanged(true)
+            }
+            if let next = adjustedScrollValue(
+                deltaX: deltaX,
+                deltaY: deltaY,
+                hasPreciseDeltas: hasPreciseDeltas,
+                isDirectionInverted: isDirectionInverted
+            ) {
+                commitScrollValue(next)
+            }
+            return true
+        }
+
+        return isScrollEditing
+    }
+
+    private func adjustedScrollValue(
         deltaX: Double,
         deltaY: Double,
         hasPreciseDeltas: Bool,
-        isDirectionInverted: Bool,
-        endsEditing: Bool
-    ) -> Bool {
-        guard isEnabled else { return false }
-        guard let next = MacVolumeScrollGesturePolicy.adjustedValue(
+        isDirectionInverted: Bool
+    ) -> Double? {
+        MacVolumeScrollGesturePolicy.adjustedValue(
             current: doubleValue,
             range: minValue...maxValue,
             deltaX: deltaX,
             deltaY: deltaY,
             hasPreciseDeltas: hasPreciseDeltas,
             isDirectionInverted: isDirectionInverted
-        ) else {
-            return false
-        }
+        )
+    }
+
+    private func commitScrollValue(_ next: Double) {
         doubleValue = next
         if let action {
             sendAction(action, to: target)
         }
-        if endsEditing {
-            onEditingChanged(false)
-        }
-        return true
+    }
+
+    private func endScrollEditingIfNeeded() {
+        guard isScrollEditing else { return }
+        isScrollEditing = false
+        onEditingChanged(false)
     }
 }
 

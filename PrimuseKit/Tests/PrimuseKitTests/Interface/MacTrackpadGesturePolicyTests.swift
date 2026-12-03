@@ -73,6 +73,35 @@ struct MacTrackpadGesturePolicyTests {
         ) == nil)
     }
 
+    @Test("Vertical rejection and triggered swipe short-circuit remaining changed events until gesture end")
+    func verticalRejectionAndTriggerStateLifecycle() {
+        var recognizer = MacHorizontalSwipeRecognizer()
+        #expect(recognizer.process(
+            deltaX: 0, deltaY: 0, phase: .began, hasMomentum: false,
+            isDirectionInverted: true, canTriggerBack: true, canTriggerForward: false
+        ) == nil)
+        #expect(!recognizer.isRejectedAsVertical)
+
+        #expect(recognizer.process(
+            deltaX: 2, deltaY: 14, phase: .changed, hasMomentum: false,
+            isDirectionInverted: true, canTriggerBack: true, canTriggerForward: false
+        ) == nil)
+        #expect(recognizer.isRejectedAsVertical)
+
+        #expect(recognizer.process(
+            deltaX: 120, deltaY: 0, phase: .changed, hasMomentum: false,
+            isDirectionInverted: true, canTriggerBack: true, canTriggerForward: false
+        ) == nil)
+        #expect(recognizer.isRejectedAsVertical)
+
+        #expect(recognizer.process(
+            deltaX: 120, deltaY: 0, phase: .ended, hasMomentum: false,
+            isDirectionInverted: true, canTriggerBack: true, canTriggerForward: false
+        ) == nil)
+        #expect(!recognizer.isRejectedAsVertical)
+        #expect(!recognizer.hasTriggeredInGesture)
+    }
+
     @Test("RTL layout flips horizontal swipe directions cleanly")
     func rtlSwipeDirections() {
         var rtl = MacHorizontalSwipeRecognizer()

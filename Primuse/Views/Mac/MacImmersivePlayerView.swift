@@ -324,14 +324,14 @@ struct MacImmersivePlayerView: View {
                     }
                     .onEnded { _ in discPosition.endDrag() }
             )
-            .onContinuousHover { if case .active = $0 { revealChrome() } }
-            .macImmersiveTrackSwipe(
-                isEnabled: presentationEffect != .albumFlow && isRenderingActive && !showsKaraoke && !showsEffectPicker,
-                onSwipeNext: { revealChrome(); Task { await player.next() } },
-                onSwipePrevious: { revealChrome(); Task { await player.previous() } }
-            )
+            .onContinuousHover { phase in
+                if case .active = phase { revealChrome() }
+            }
             .background {
-                MacAlbumFlowScrollMonitor(isEnabled: presentationEffect == .albumFlow && isRenderingActive, onScroll: { handleAlbumFlowScroll($0, metrics: metrics) })
+                MacAlbumFlowScrollMonitor(
+                    isEnabled: presentationEffect == .albumFlow && isRenderingActive,
+                    onScroll: { handleAlbumFlowScroll($0, metrics: metrics) }
+                )
             }
         }
         .ignoresSafeArea(edges: ignoresWindowSafeArea ? .all : [])
