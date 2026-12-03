@@ -558,6 +558,7 @@ public enum LyricManualTranslationPolicy {
             let (main, child, original) = targets[target]
             var line = original
             let annotation = annotations[index]
+            guard !LyricWordTimedReadingPolicy.isEmptyTranslationMarker(annotation.text) else { continue }
             if field.role == .romanization {
                 LyricAnnotationKind.romanization.attach(annotation, language: field.languageCode, to: &line)
             } else {
@@ -1367,7 +1368,7 @@ public enum LyricManualTranslationPolicy {
         makePreferred: Bool
     ) -> LyricLine {
         let text = translatedLine.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return originalLine }
+        guard !text.isEmpty, !LyricWordTimedReadingPolicy.isEmptyTranslationMarker(text) else { return originalLine }
 
         let trimmedLanguageCode = translationLanguageCode?
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1658,7 +1659,12 @@ public enum LyricBundledTranslationPolicy {
 /// 中译 + 英译」四行文件）就只认像的那些行；更少就一行都不认。
 public enum LyricRomanizedReadingPolicy {
     /// 整篇里被判定为读音的附属行，以 `LyricManualTranslation.id` 标识。
+    /// 逐字起点和原文对得上的读音行不看拼写，直接算。
     public static func readingIDs(in lines: [LyricLine]) -> Set<String> {
+        votedReadingIDs(in: lines).union(LyricWordTimedReadingPolicy.readingIDs(in: lines))
+    }
+
+    private static func votedReadingIDs(in lines: [LyricLine]) -> Set<String> {
         let documentHasKana = lines.contains { containsKana($0.text) }
         var rows: [(id: String, tokenCount: Int, isLike: Bool)] = []
         for line in lines {
@@ -1879,7 +1885,8 @@ public enum LyricBilingualPairingPolicy {
     /// Older caches may already have paired most of a document while leaving
     /// mixed-script rows separate. Those established pairs still provide the
     /// document structure needed to recognize a single remaining cluster.
-    public static func normalizingCachedLines(_ lines: [LyricLine]) -> [LyricLine] {
+    public static func normalizingCachedLines(_ cached: [LyricLine]) -> [LyricLine] {
+        let lines = LyricWordTimedReadingPolicy.removingPlaceholderRows(from: cached)
         // LRC inference must not reinterpret authored TTML/subtitle boundaries,
         // language fields, readings, or voice structure during cache loading.
         guard lines.allSatisfy({ line in
@@ -1913,7 +1920,9 @@ public enum LyricBilingualPairingPolicy {
         // inferred pairs. Reinterpreting them would also change save fingerprints.
         // 例外：旧版本把整句一个时间块的译文当成逐字行、没有配对就存进了缓存，
         // 这种形态只能来自那次误判，照常重新配对。
-        guard !evidence.isEmpty || containsLineTimedCompanion(lines) else { return lines }
+        // 旧版本也没把逐字起点对得上的读音行并进原文。
+        guard !evidence.isEmpty || containsLineTimedCompanion(lines)
+            || LyricWordTimedReadingPolicy.containsUnpairedReading(in: lines) else { return lines }
         return pair(lines, enabled: true, timestampTolerance: 0.002, storedEvidence: evidence)
     }
 
@@ -1973,13 +1982,11 @@ public enum LyricBilingualPairingPolicy {
 
             // 文件里的先后顺序就是作者想要的阅读顺序：注音写在译文前面就先显示
             // 注音。这里不去猜哪一条是注音、哪一条是翻译，只把第一条当首选译文。
-            let companions = candidate.companionIndexes.map { companionIndex in
-                LyricManualTranslation(
-                    id: lines[companionIndex].id,
-                    text: lines[companionIndex].text,
-                    source: .bilingualLRC
-                )
-            }
+            // 唯一的例外是逐字起点对得上的读音行：它提到最前、紧贴原文一起逐字高亮。
+            let companions = LyricWordTimedReadingPolicy.companions(
+                candidate.companionIndexes.map { lines[$0] },
+                of: line
+            )
             var sourceLine = line
             sourceLine.manualTranslation = companions.first
             sourceLine.alternateManualTranslations = Array(companions.dropFirst())
@@ -2018,7 +2025,8 @@ public enum LyricBilingualPairingPolicy {
         for companionIndex in cluster.dropFirst() {
             let companion = lines[companionIndex]
             // 写了说话人的行只有和原文是同一个人时才可能是译文，否则是对唱的另一声部。
-            guard isOrdinarySynchronizedLine(companion),
+            // 带逐字时间的行只收逐字起点和原文对得上的读音（`LyricWordTimedReadingPolicy`）。
+            guard isOrdinarySynchronizedLine(companion) || LyricWordTimedReadingPolicy.isReading(companion, of: source),
                   LyricSpeakerLabelPolicy.allowsPairing(sourceText: source.text, companionText: companion.text),
                   companion.manualTranslation == nil,
                   companion.alternateManualTranslations.isEmpty else {
