@@ -52,7 +52,70 @@ extension AudioPlayerService {
             if !isPlaying { togglePlayPause() }
             return
         }
+        PodcastQueueMemoryStore.shared.clear()
         await play(queue: songs, startingAt: 0)
+    }
+
+    // MARK: - Remembered Podcast Queue
+
+    func rememberCurrentPodcastQueue(
+        outgoing: Song? = nil,
+        store: PodcastQueueMemoryStore = .shared
+    ) {
+        guard let song = outgoing ?? currentSong,
+              listeningSpace(of: song) == .podcast,
+              queueEntries.indices.contains(currentIndex),
+              queueEntries[currentIndex].song.id == song.id else { return }
+        let items = queueEntries.map { entry in
+            PodcastQueueMemoryStore.Item(
+                id: entry.song.id,
+                title: entry.song.title,
+                subtitle: (entry.song.albumTitle?.isEmpty == false ? entry.song.albumTitle : nil) ?? entry.song.artistName,
+                coverRef: entry.song.coverArtFileName
+            )
+        }
+        store.save(items: items, currentIndex: currentIndex)
+    }
+
+    var rememberedPodcastQueueSummary: (lead: PodcastQueueMemoryStore.Item, remainingCount: Int)? {
+        guard currentListeningSpace != .podcast,
+              let memory = PodcastQueueMemoryStore.shared.memory,
+              let plan = PodcastQueueMemoryPolicy.restored(
+                  songIDs: memory.items.map(\.id),
+                  currentIndex: memory.currentIndex,
+                  isFinished: { SpokenWordStore.shared.isFinished(songID: $0) }
+              ),
+              let firstID = plan.songIDs.first,
+              let lead = memory.items.first(where: { $0.id == firstID }) else { return nil }
+        return (lead, plan.songIDs.count)
+    }
+
+    @discardableResult
+    func resumeRememberedPodcastQueue(store: PodcastQueueMemoryStore = .shared) async -> Bool {
+        guard let memory = store.memory,
+              let plan = PodcastQueueMemoryPolicy.restored(
+                  songIDs: memory.items.map(\.id),
+                  currentIndex: memory.currentIndex,
+                  isFinished: { SpokenWordStore.shared.isFinished(songID: $0) }
+              ) else {
+            store.clear()
+            return false
+        }
+        let podcastStore = PodcastStore.shared
+        podcastStore.loadIfNeeded()
+        let songs: [Song] = plan.songIDs.compactMap { id in
+            if let found = podcastStore.episode(id: id) {
+                return PodcastPlaybackSong.song(for: found.episode, show: found.show)
+            }
+            return library?.visibleSong(id: id)
+        }
+        guard !songs.isEmpty else {
+            store.clear()
+            return false
+        }
+        store.clear()
+        await play(queue: songs, startingAt: 0)
+        return true
     }
 
     /// 起播前的准备(`play(song:)` 里、取地址之前调)。探到的长度写回 `currentSong`
@@ -227,7 +290,7 @@ extension AudioPlayerService {
             }
         }
         if !found.episode.chapters.isEmpty {
-            spokenWordChapters = found.episode.chapters.map { MediaChapter(startTime: $0.start, title: $0.title) }
+            spokenWordChapters = found.episode.chapters.map(\.mediaChapter)
             refreshCurrentChapter()
         } else {
             // feed 指的 JSON,没有就读音频文件里的 ID3 章节(MP3 单集多半只写在那里)。

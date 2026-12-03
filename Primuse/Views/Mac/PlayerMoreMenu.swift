@@ -887,20 +887,18 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     @ViewBuilder
     private var editingSubmenu: some View {
         if let rangeSong = playbackRangeSong {
-            // 播放时间段:设过时这一行就是开关(行尾写着时间段,开着打勾),
-            // 下面一行编辑;没设过时只有「设置播放时间段…」。
-            if let range = SongPlaybackRangeStore.shared.range(for: rangeSong) {
-                playbackRangeToggleRow(song: rangeSong, range: range)
-                menuRow(title: "playback_range_edit", symbol: "slider.horizontal.3") {
-                    playbackRangeEditorRequest = .init(song: rangeSong, purpose: .playbackRange)
-                }
-            } else {
-                menuRow(title: "playback_range_set", symbol: "selection.pin.in.out") {
-                    playbackRangeEditorRequest = .init(song: rangeSong, purpose: .playbackRange)
+            if SongPlaybackRangeAvailability.supports(rangeSong) {
+                // 播放时间段:设过时这一行就是开关(行尾写着时间段,开着打勾),
+                // 下面一行编辑;没设过时只有「设置播放时间段…」。
+                if let range = SongPlaybackRangeStore.shared.range(for: rangeSong) {
+                    playbackRangeToggleRow(song: rangeSong, range: range)
+                    menuRow(title: "playback_range_edit", symbol: "slider.horizontal.3") { playbackRangeEditorRequest = .init(song: rangeSong, purpose: .playbackRange) }
+                } else {
+                    menuRow(title: "playback_range_set", symbol: "selection.pin.in.out") { playbackRangeEditorRequest = .init(song: rangeSong, purpose: .playbackRange) }
                 }
             }
-            menuRow(title: "clip_export_menu_mac", symbol: SongPlaybackRangeEditor.clipSymbol) {
-                playbackRangeEditorRequest = .init(song: rangeSong, purpose: .clip)
+            if SongPlaybackRangeAvailability.supportsClipExport(rangeSong) {
+                menuRow(title: "clip_export_menu_mac", symbol: SongPlaybackRangeEditor.clipSymbol) { playbackRangeEditorRequest = .init(song: rangeSong, purpose: .clip) }
             }
             // 把到下一首的过渡存下来(#519):有下一首、两首都是音乐时才有。
             if let request = player.savedTransitionEditorRequest() {
@@ -1222,11 +1220,12 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         return ShuffleLinkMenuState(songID: songID, library: library)
     }
 
-    /// 能设播放时间段的当前歌曲(整首);有声内容、Apple Music、电台没有这一项。
+    /// 能设播放时间段或导出片段的当前条目(整首);Apple Music 与直播电台不提供。
     private var playbackRangeSong: Song? {
-        guard !player.isAppleMusicMode, !player.isLiveRadio, !player.currentItemIsSpokenWord,
+        guard !player.isAppleMusicMode, !player.isLiveRadio,
               let song = player.currentSong?.withoutAppliedPlaybackRange,
-              SongPlaybackRangeAvailability.supports(song) else { return nil }
+              SongPlaybackRangeAvailability.supports(song)
+                || SongPlaybackRangeAvailability.supportsClipExport(song) else { return nil }
         return song
     }
 

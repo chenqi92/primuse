@@ -139,6 +139,9 @@ struct PodcastUpNextList: View {
                     ForEach(upcoming) { item in
                         row(item)
                     }
+                    .onMove { source, destination in
+                        move(upcoming, fromOffsets: source, toOffset: destination)
+                    }
                 } header: {
                     header(upcoming)
                 }
@@ -149,26 +152,102 @@ struct PodcastUpNextList: View {
     }
 
     private func header(_ upcoming: [QueuePresentationEntry]) -> some View {
-        HStack {
-            Text("up_next")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(secondary)
-            Spacer()
-            if player.canRemoveUpcomingQueueEntries {
-                Button("clear") {
-                    pmWithAnimation(.list) {
-                        // 从后往前删,每删一项队列里前面的位置都不变。
-                        for item in upcoming.reversed() {
-                            _ = player.removeUpcomingQueueEntry(occurrence(item))
+        let stopAfterCurrent = player.currentSong != nil
+            && player.sleepStopAfterSongID == player.currentSong?.id
+            && player.selectedChapterSleep == nil
+        let totalDuration = totalAdjustedDuration(for: upcoming)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(headerTitle(count: upcoming.count, totalDuration: totalDuration))
+                    .font(.footnote.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(secondary)
+                    .lineLimit(1)
+                Spacer()
+                if player.currentSong != nil {
+                    Button {
+                        pmWithAnimation(.control) {
+                            if stopAfterCurrent {
+                                player.cancelSleep()
+                            } else {
+                                player.scheduleSleepAtTrackEnd()
+                            }
+                        }
+                    } label: {
+                        Label(
+                            String(localized: "sleep_at_item_end"),
+                            systemImage: stopAfterCurrent ? "stop.circle.fill" : "stop.circle"
+                        )
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(stopAfterCurrent ? accent : secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(
+                            (stopAfterCurrent ? accent.opacity(0.16) : secondary.opacity(0.12)),
+                            in: Capsule()
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+                if player.canRemoveUpcomingQueueEntries {
+                    Button("clear") {
+                        pmWithAnimation(.list) {
+                            // 从后往前删,每删一项队列里前面的位置都不变。
+                            for item in upcoming.reversed() {
+                                _ = player.removeUpcomingQueueEntry(occurrence(item))
+                            }
                         }
                     }
+                    .font(.footnote.weight(.semibold))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(accent)
                 }
-                .font(.footnote.weight(.semibold))
-                .buttonStyle(.plain)
-                .foregroundStyle(accent)
             }
         }
         .textCase(nil)
+    }
+
+    private func headerTitle(count: Int, totalDuration: TimeInterval) -> String {
+        var parts = [String(localized: "up_next"), "\(count)"]
+        if totalDuration >= 60, let formatted = PodcastFormat.duration(totalDuration) {
+            parts.append(formatted)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func totalAdjustedDuration(for upcoming: [QueuePresentationEntry]) -> TimeInterval {
+        let store = SpokenWordStore.shared
+        return upcoming.reduce(0) { total, item in
+            let song = item.entry.song
+            guard !store.isFinished(songID: song.id) else { return total }
+            let rawRemaining: TimeInterval
+            if let stored = store.position(forSongID: song.id), stored.duration > stored.position {
+                rawRemaining = stored.duration - stored.position
+            } else {
+                rawRemaining = max(0, song.duration)
+            }
+            let rate = player.requestedPlaybackRate(for: song)
+            return total + SpokenWordNowPlayingPolicy.listeningTime(forContent: rawRemaining, rate: rate)
+        }
+    }
+
+    private func move(
+        _ upcoming: [QueuePresentationEntry],
+        fromOffsets source: IndexSet,
+        toOffset destination: Int
+    ) {
+        guard player.canRemoveUpcomingQueueEntries else { return }
+        let occurrences = upcoming.map(occurrence)
+        let steps = QueueUpcomingReorderPolicy.moveSteps(
+            fromOffsets: source,
+            toOffset: destination,
+            in: occurrences
+        )
+        guard !steps.isEmpty else { return }
+        pmWithAnimation(.list) {
+            for step in steps {
+                _ = player.moveUpcomingQueueEntry(step.dragged, over: step.over)
+            }
+        }
     }
 
     private func row(_ item: QueuePresentationEntry) -> some View {
@@ -177,7 +256,11 @@ struct PodcastUpNextList: View {
             Task { await player.playFromQueue(at: index) }
             onOpen?()
         } label: {
-            PodcastUpNextRow(song: item.entry.song, palette: palette)
+            PodcastUpNextRow(
+                song: item.entry.song,
+                playbackRate: player.requestedPlaybackRate(for: item.entry.song),
+                palette: palette
+            )
         }
         .buttonStyle(.plain)
         .listRowBackground(Color.clear)
@@ -236,6 +319,7 @@ struct PodcastUpNextList: View {
 /// 「接下来」里的一行:方形封面、单集名、节目名与还剩多少。
 private struct PodcastUpNextRow: View {
     let song: Song
+    var playbackRate: Float = 1
     var palette: SpokenWordPlayerPalette?
 
     private var primary: Color { palette?.primary ?? .primary }
@@ -282,18 +366,84 @@ private struct PodcastUpNextRow: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    /// 听完的说「已播放」,听到一半的说还剩多久,没听过的说多长。
+    /// 听完的说「已播放」,听到一半的说还剩多久,没听过的说多长（按该节目有效倍速折算）。
     private var progress: String? {
         let store = SpokenWordStore.shared
         if store.isFinished(songID: song.id) { return String(localized: "podcast_played") }
         if let stored = store.position(forSongID: song.id), stored.duration > stored.position {
-            return PodcastFormat.remaining(stored.duration - stored.position)
+            let adjusted = SpokenWordNowPlayingPolicy.listeningTime(
+                forContent: stored.duration - stored.position,
+                rate: playbackRate
+            )
+            return PodcastFormat.remaining(adjusted)
         }
-        return PodcastFormat.duration(song.duration)
+        let adjusted = SpokenWordNowPlayingPolicy.listeningTime(
+            forContent: song.duration,
+            rate: playbackRate
+        )
+        return PodcastFormat.duration(adjusted)
     }
 }
 
 // MARK: - Menu items
+
+/// 播客页「上次的队列」区块（受「调整区块」控制，没有可恢复的播客队列时不绘制任何内容）。
+struct PodcastRememberedQueueSection: View {
+    @Environment(AudioPlayerService.self) private var player
+
+    var body: some View {
+        let _ = PodcastQueueMemoryStore.shared.memory
+        let _ = SpokenWordStore.shared.finishedAt.count
+        if let summary = player.rememberedPodcastQueueSummary {
+            PodcastRememberedQueueBannerContent(summary: summary)
+                .padding(.horizontal, 16)
+        }
+    }
+}
+
+private struct PodcastRememberedQueueBannerContent: View {
+    let summary: (lead: PodcastQueueMemoryStore.Item, remainingCount: Int)
+    @Environment(AudioPlayerService.self) private var player
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "text.line.first.and.arrowtriangle.forward")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(ListeningSpace.podcast.tint)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: "\(String(localized: "up_next")) · \(summary.remainingCount)")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(ListeningSpace.podcast.tint)
+                Text(verbatim: summary.lead.title)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Button("podcast_continue") {
+                Task { _ = await player.resumeRememberedPodcastQueue() }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(ListeningSpace.podcast.tint)
+            .controlSize(.small)
+            Button {
+                pmWithAnimation(.list) {
+                    PodcastQueueMemoryStore.shared.clear()
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("clear"))
+        }
+        .padding(12)
+        .background(
+            ListeningSpace.podcast.tint.opacity(0.10),
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
+    }
+}
 
 /// 更多菜单里「下载 / 取消下载」这一项。单独一个视图:下载进度一变只重画它,不惊动整个播放页。
 /// 已经下好的不给「删除下载」:正在播的就是这个文件。

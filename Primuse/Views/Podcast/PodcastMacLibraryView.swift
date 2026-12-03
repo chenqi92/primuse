@@ -18,6 +18,8 @@ struct MacPodcastLibraryView: View {
     @State private var search = PodcastDirectorySearch()
     @State private var page: Page = .library
     @State private var feedPreviewURL: URL?
+    @State private var matchedEpisodes: [PodcastEpisode] = []
+    @State private var episodeSearchEngine = PodcastEpisodeSearchEngine()
     @FocusState private var searchFocused: Bool
 
     @Environment(MusicLibrary.self) private var library
@@ -36,6 +38,7 @@ struct MacPodcastLibraryView: View {
     }
 
     var body: some View {
+        let request = store.episodeSearchRequest(query: search.trimmedQuery)
         VStack(alignment: .leading, spacing: 0) {
             header
             ScrollView {
@@ -56,6 +59,8 @@ struct MacPodcastLibraryView: View {
             if loaded { store.refreshAllIfDue() }
         }
         .task(id: search.trimmedQuery) { await search.run() }
+        .task(id: request) { await runEpisodeSearch(request) }
+        .releasesPodcastSearchIndex(episodeSearchEngine)
         .navigationDestination(item: $feedPreviewURL) { url in
             PodcastShowDetailView(source: .feed(url))
         }
@@ -214,6 +219,10 @@ struct MacPodcastLibraryView: View {
                         PodcastShowsGrid(navigation: navigation, findQuery: findQuery, organizes: true)
                             .padding(.horizontal, -16)
                     }
+                    if !matchedEpisodes.isEmpty {
+                        PodcastEpisodeSearchResultsSection(navigation: navigation, matches: matchedEpisodes)
+                            .padding(.horizontal, -16)
+                    }
                 }
                 MacPodcastSearchResults(search: search, openShow: openDirectoryShow) { feedPreviewURL = $0 }
             }
@@ -238,6 +247,24 @@ struct MacPodcastLibraryView: View {
 
     private func openDirectoryShow(_ show: PodcastDirectoryShow) {
         navigation.pushedDirectoryShow = show
+    }
+
+    private func runEpisodeSearch(_ request: PodcastEpisodeSearchRequest?) async {
+        guard let request else {
+            matchedEpisodes = []
+            await episodeSearchEngine.discardIndex()
+            return
+        }
+        do {
+            try await Task.sleep(for: .milliseconds(150))
+        } catch {
+            return
+        }
+        let results = await store.searchEpisodes(
+            request, limit: PodcastEpisodeSearchResultsSection.defaultLimit, using: episodeSearchEngine
+        )
+        guard !Task.isCancelled else { return }
+        matchedEpisodes = results
     }
 }
 

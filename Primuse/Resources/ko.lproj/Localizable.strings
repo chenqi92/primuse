@@ -8566,3 +8566,7 @@
 "intent_podcast_smart_playlist_title" = "팟캐스트 스마트 재생목록 재생";
 "intent_podcast_smart_playlist_description" = "우선 프로그램, 필터 및 정렬 규칙에 따라 팟캐스트 스마트 재생목록을 재생합니다.";
 "intent_podcast_smart_playlist_playing_format" = "팟캐스트 스마트 재생목록 %@을(를) 재생합니다.";
+"chapter_open_link" = "챕터 링크 열기";
+"podcast_search_episodes_prompt" = "에피소드 검색";
+"podcast_section_remembered_queue" = "저장된 대기열";
+"podcast_section_listening_stats" = "청취 통계";

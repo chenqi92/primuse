@@ -8543,3 +8543,7 @@
 "intent_podcast_smart_playlist_title" = "播放 Podcast 智慧列表";
 "intent_podcast_smart_playlist_description" = "依自訂 Podcast 智慧列表的優先節目、篩選與排序規則排隊播放。";
 "intent_podcast_smart_playlist_playing_format" = "正在播放 Podcast 智慧列表「%@」。";
+"chapter_open_link" = "開啟章節連結";
+"podcast_search_episodes_prompt" = "搜尋單集";
+"podcast_section_remembered_queue" = "上次的佇列";
+"podcast_section_listening_stats" = "收聽統計";

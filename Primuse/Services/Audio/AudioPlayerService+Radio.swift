@@ -141,6 +141,7 @@ extension AudioPlayerService {
         stopMusicVideoPlayback(clearPlayer: true)
         stopTimeUpdater()
         radioPlaybackController.stop()
+        rememberCurrentPodcastQueue()
 
         playbackKind = .liveRadio
         currentRadioStation = station

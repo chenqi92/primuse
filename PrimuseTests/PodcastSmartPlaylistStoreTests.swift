@@ -153,7 +153,10 @@ final class PodcastSmartPlaylistStoreTests: XCTestCase {
         var layout = PodcastLibrarySectionLayout.decode("")
         XCTAssertEqual(
             layout.visibleSections(hasSubscriptions: true, hasLibraryEpisodes: false),
-            [.myShows, .continueListening, .smartPlaylists, .latestEpisodes, .likedEpisodes, .localShows]
+            [
+                .rememberedQueue, .myShows, .continueListening, .smartPlaylists,
+                .latestEpisodes, .likedEpisodes, .localShows, .listeningStats,
+            ]
         )
         XCTAssertFalse(
             layout.visibleSections(hasSubscriptions: false, hasLibraryEpisodes: true).contains(.smartPlaylists)

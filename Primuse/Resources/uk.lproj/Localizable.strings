@@ -8472,3 +8472,7 @@
 "intent_podcast_smart_playlist_title" = "Увімкнути розумний список подкастів";
 "intent_podcast_smart_playlist_description" = "Відтворює розумний список подкастів за пріоритетом, фільтром і сортуванням.";
 "intent_podcast_smart_playlist_playing_format" = "Відтворюється розумний список «%@».";
+"chapter_open_link" = "Відкрити посилання розділу";
+"podcast_search_episodes_prompt" = "Пошук випусків";
+"podcast_section_remembered_queue" = "Збережена черга";
+"podcast_section_listening_stats" = "Статистика прослуховування";

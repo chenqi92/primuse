@@ -8567,3 +8567,7 @@
 "intent_podcast_smart_playlist_title" = "ポッドキャストのスマートプレイリストを再生";
 "intent_podcast_smart_playlist_description" = "優先番組やルールに従ってカスタムスマートプレイリストを再生します。";
 "intent_podcast_smart_playlist_playing_format" = "スマートプレイリスト「%@」を再生します。";
+"chapter_open_link" = "チャプターリンクを開く";
+"podcast_search_episodes_prompt" = "エピソードを検索";
+"podcast_section_remembered_queue" = "保存されたキュー";
+"podcast_section_listening_stats" = "再生統計";

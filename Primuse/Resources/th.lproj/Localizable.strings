@@ -8472,3 +8472,7 @@
 "intent_podcast_smart_playlist_title" = "เล่นเพลย์ลิสต์อัจฉริยะของพอดแคสต์";
 "intent_podcast_smart_playlist_description" = "เล่นเพลย์ลิสต์อัจฉริยะตามลำดับความสำคัญ ตัวกรอง และการเรียงลำดับ";
 "intent_podcast_smart_playlist_playing_format" = "กำลังเล่นเพลย์ลิสต์อัจฉริยะ %@";
+"chapter_open_link" = "เปิดลิงก์บท";
+"podcast_search_episodes_prompt" = "ค้นหาตอน";
+"podcast_section_remembered_queue" = "คิวที่บันทึกไว้";
+"podcast_section_listening_stats" = "สถิติการฟัง";

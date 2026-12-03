@@ -8566,3 +8566,7 @@
 "intent_podcast_smart_playlist_title" = "Intelligente Podcast-Playlist abspielen";
 "intent_podcast_smart_playlist_description" = "Spielt eine intelligente Podcast-Playlist nach Priorität, Filter und Sortierung ab.";
 "intent_podcast_smart_playlist_playing_format" = "Intelligente Podcast-Playlist „%@“ wird abgespielt.";
+"chapter_open_link" = "Kapitellink öffnen";
+"podcast_search_episodes_prompt" = "Folgen durchsuchen";
+"podcast_section_remembered_queue" = "Gespeicherte Warteliste";
+"podcast_section_listening_stats" = "Hörstatistik";
