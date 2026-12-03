@@ -1,4 +1,4 @@
-#if os(iOS)
+import PrimuseKit
 import SwiftUI
 
 /// 「更多」里的均衡器子菜单:第一项「关闭」,往下是预设(与均衡器页的卡片同序),
@@ -59,4 +59,3 @@ struct NowPlayingEqualizerMenu: View {
         }
     }
 }
-#endif
