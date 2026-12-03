@@ -400,10 +400,10 @@ private struct SearchAlbumResultsGrid<Actions: View>: View {
                     VStack(alignment: .leading, spacing: 2) {
                         NavigationLink(value: album) {
                             AlbumCardView(album: album, showsSongCount: true,
-                                          isIntelligentRecommendation: intelligentRecommendationIDs.contains(album.id))
+                                          isIntelligentRecommendation: intelligentRecommendationIDs.contains(album.id),
+                                          usesCoverZoomSource: true)
                         }
                         .buttonStyle(.plain)
-                        .mediaZoomSource(.album, id: album.id)
                         actions(album)
                     }
                 }
@@ -4168,11 +4168,11 @@ struct SearchView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 NavigationLink(value: album) {
                                     AlbumCardView(album: album, showsSongCount: true,
-                                                  isIntelligentRecommendation: intelligentAlbumIDs.contains(album.id))
+                                                  isIntelligentRecommendation: intelligentAlbumIDs.contains(album.id),
+                                                  usesCoverZoomSource: true)
                                         .frame(width: albumCardWidth)
                                 }
                                 .buttonStyle(.plain)
-                                .mediaZoomSource(.album, id: album.id)
                                 resultActions(.album(album.id))
                             }
                         }
@@ -4206,6 +4206,7 @@ struct SearchView: View {
                             HStack(spacing: 12) {
                                 ArtistArtworkView(artist: artist, size: 44, cornerRadius: 22)
                                     .searchRecommendationOverlay(isRecommended: intelligentArtistIDs.contains(artist.id), iconOnly: true, inset: 3)
+                                    .mediaZoomSource(.artist, id: artist.id, shape: .circle)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(artist.name).font(.subheadline).lineLimit(1)
                                     Text(LibraryCountText.songs(artist.songCount))
@@ -4213,7 +4214,6 @@ struct SearchView: View {
                                 }
                             }
                         }
-                        .mediaZoomSource(.artist, id: artist.id)
                         resultActions(.artist(artist.id))
                     }
                 }

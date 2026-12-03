@@ -56,6 +56,7 @@ struct GenreLibraryView: View {
                 iosBody
                     .navigationDestination(for: LibraryGenre.self) { genre in
                         GenreDetailView(genre: genre)
+                            .mediaZoomDestination(.genre, id: genre.id)
                     }
             }
             #endif
@@ -99,6 +100,7 @@ struct GenreLibraryView: View {
                         ForEach(genres) { genre in
                             NavigationLink(value: genre) {
                                 LibraryGenreCard(genre: genre, height: cardHeight)
+                                    .mediaZoomSource(.genre, id: genre.id, shape: .roundedRect(18))
                             }
                             .buttonStyle(.pmPressable)
                         }
@@ -212,7 +214,7 @@ struct GenreLibraryView: View {
                     if let selectedGenre {
                         // 淡入挂在 .id 里面: 换流派时身份重建, 修饰符的状态才会跟着重置。
                         GenreDetailView(genre: selectedGenre)
-                            .pmAppearFade()
+                            .pmPageEnter()
                             .id(selectedGenre.id)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
@@ -760,10 +762,9 @@ struct GenreDetailView: View {
                 LazyHStack(alignment: .top, spacing: 14) {
                     ForEach(albums) { album in
                         NavigationLink(value: album) {
-                            AlbumCardView(album: album).frame(width: 142)
+                            AlbumCardView(album: album, usesCoverZoomSource: true).frame(width: 142)
                         }
                         .buttonStyle(.plain)
-                        .mediaZoomSource(.album, id: album.id)
                     }
                 }
                 .padding(.horizontal, sectionInset)
