@@ -3460,6 +3460,18 @@
 "keyboard_shortcut_edit_tags" = "곡 태그 편집";
 "keyboard_shortcut_navigate_back" = "뒤로 이동";
 "keyboard_shortcut_navigate_forward" = "앞으로 이동";
+"global_hotkeys_section_title" = "전역 단축키";
+"global_hotkeys_section_hint" = "Primuse가 백그라운드에 있어도 재생 및 데스크톱 가사를 제어할 수 있습니다. macOS 기본 단축키를 사용하며 손쉬운 사용 권한이 필요하지 않습니다. macOS나 다른 앱에서 예약한 조합은 작동하지 않을 수 있습니다.";
+"global_hotkeys_enable_title" = "전역 단축키 활성화";
+"global_hotkeys_enable_subtitle" = "어느 앱에서나 아래 단축키에 응답";
+"global_hotkeys_clear_all" = "모든 전역 단축키 지우기";
+"global_hotkeys_recorder_idle" = "전역 단축키 기록 준비됨";
+"global_hotkeys_recorder_idle_hint" = "아래에서 동작을 선택해 키 조합을 지정하세요. 기본 상태에서는 모두 비어 있습니다.";
+"global_hotkeys_press_combination" = "Command 또는 Control이 포함된 조합을 누르세요.";
+"global_hotkeys_modifier_required" = "전역 단축키에는 Command 또는 Control 키가 필요합니다.";
+"global_hotkeys_option_only_unsupported" = "Option 또는 Option-Shift만으로는 전역 단축키를 설정할 수 없습니다. Command 또는 Control을 함께 포함하세요.";
+"global_hotkeys_registration_failed" = "이 단축키를 macOS에 등록할 수 없습니다.";
+"global_hotkeys_in_app_conflict_format" = "앱 내 단축키 “%@”와(과) 같습니다. 전역 단축키가 우선 적용됩니다.";
 
 /* MARK: - macOS 가사 형식 변환 */
 "lyrics_converter_title" = "가사 형식 변환";
@@ -6902,6 +6914,12 @@
 "player_radio_artwork_style_title" = "로고 스타일";
 "player_artwork_style_radio_footer" = "가득 채우기를 선택하면 방송국 로고가 화면 맨 위부터 가로 전체를 채우고 아래쪽은 배경으로 자연스럽게 사라집니다. iPhone 세로 화면의 플레이어에만 적용됩니다.";
 "player_full_bleed_middle_softening" = "중간 영역 부드럽게";
+"player_artwork_card_look_title" = "카드 스타일";
+"player_artwork_card_look_soft" = "부드러운 빛";
+"player_artwork_card_look_classic" = "클래식";
+"player_artwork_card_look_description" = "부드러운 빛을 선택하면 검은 그림자 대신 앨범 아트 자체의 색으로 만든 은은한 빛이 깔리고, 위쪽이 더 밝은 가는 테두리가 생기며 가장자리가 살짝 흐려져 앨범 아트가 배경 위에 떠 있는 것처럼 보입니다. 클래식은 기존 카드와 그림자를 유지합니다. 카드 형태의 앨범 아트만 바뀌며, 가득 채우기 앨범 아트, 가사 화면의 작은 앨범 아트와 오디오북 표지는 그대로입니다.";
+"player_artwork_card_float" = "앨범 아트 띄우기";
+"player_artwork_card_float_description" = "재생 중에는 앨범 아트가 아주 천천히 위아래로 움직이고, 일시 정지하면 멈춥니다. 부드러운 빛에서만 작동하며 동작 줄이기가 켜져 있으면 움직이지 않습니다.";
 "player_full_bleed_top_softening" = "위쪽 가장자리 부드럽게";
 "player_full_bleed_top_softening_description" = "아트워크를 가득 채우면 상태 막대와 손잡이 뒤쪽 띠에 흐리게 처리한 아트워크가 깔리고 아래로 갈수록 선명해집니다. 시간이 잘 보이고 사진 위쪽이 딱 잘려 보이지 않습니다. 음악과 팟캐스트에 함께 적용됩니다.";
 "player_always_dark_title" = "플레이어 항상 다크";

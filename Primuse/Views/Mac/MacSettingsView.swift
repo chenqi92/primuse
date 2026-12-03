@@ -1075,7 +1075,7 @@ private struct MacSTSlider: View {
 }
 
 /// 真实 Picker — Menu 下拉, 点击会弹真菜单。
-private struct MacSTPicker<T: Hashable>: View {
+struct MacSTPicker<T: Hashable>: View {
     @Binding var selection: T
     let options: [(value: T, label: String)]
     var width: CGFloat = 200
@@ -7712,7 +7712,6 @@ private struct MacSTThemeView: View {
     private var progressMotionRawValue = NowPlayingProgressMotion.none.rawValue
     @AppStorage(PlayerAppearancePreferences.progressArtworkColorsKey)
     private var progressUsesArtworkColors = PlayerAppearancePreferences.progressArtworkColorsByDefault
-    @AppStorage(MissingArtworkStyle.storageKey) private var missingArtworkStyle = MissingArtworkStyle.standard.rawValue
     @AppStorage(PlayerAppearancePreferences.animatedArtworkEnabledKey)
     private var animatedArtworkEnabled = PlayerAppearancePreferences.animatedArtworkEnabledByDefault
     @AppStorage(PlayerAppearancePreferences.animatedArtworkUnmeteredOnlyKey)
@@ -7998,14 +7997,7 @@ private struct MacSTThemeView: View {
 
         MacSTSection(String(localized: "player_appearance_title")) {
             MacSTGroup {
-                MacSTRow(String(localized: "default_artwork_title"), divider: false) {
-                    MacSTPicker(
-                        selection: $missingArtworkStyle,
-                        options: MissingArtworkStyle.allCases.map { ($0.rawValue, PMString($0.localizationKey)) },
-                        width: 180
-                    )
-                }
-                .settingsAnchor("appearance.defaultArtwork")
+                MacPlayerArtworkSettingsRows()
                 MacSTRow(
                     String(localized: "player_animated_artwork")
                 ) {
