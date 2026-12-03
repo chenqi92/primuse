@@ -8447,3 +8447,4 @@
 "intent_cycle_smart_speed_description" = "Geçerli podcast veya sesli kitap için duraklama kısaltma düzeyini değiştirir.";
 "intent_smart_speed_unavailable" = "Duraklama kısaltma yalnızca podcast veya sesli kitap çalarken kullanılabilir.";
 "intent_smart_speed_set_format" = "Duraklama kısaltma %@ olarak ayarlandı.";
+"ai_recommendation_saved_playlist_format" = "“%1$@” çalma listesi olarak kaydedildi (%2$d şarkı)";

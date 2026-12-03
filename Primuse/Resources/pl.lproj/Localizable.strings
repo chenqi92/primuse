@@ -8447,3 +8447,4 @@
 "intent_cycle_smart_speed_description" = "Zmienia intensywność skracania pauz dla bieżącego podcastu lub audiobooka.";
 "intent_smart_speed_unavailable" = "Skracanie pauz jest dostępne tylko podczas odtwarzania podcastu lub audiobooka.";
 "intent_smart_speed_set_format" = "Ustawiono skracanie pauz: %@.";
+"ai_recommendation_saved_playlist_format" = "Zapisano jako listę odtwarzania „%1$@” (utwory: %2$d)";

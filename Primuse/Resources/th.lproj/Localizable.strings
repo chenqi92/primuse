@@ -8447,3 +8447,4 @@
 "intent_cycle_smart_speed_description" = "วนเปลี่ยนระดับการย่อช่วงเงียบสำหรับพอดแคสต์หรือหนังสือเสียงที่กำลังเล่น";
 "intent_smart_speed_unavailable" = "การย่อช่วงเงียบใช้ได้เฉพาะขณะเล่นพอดแคสต์หรือหนังสือเสียง";
 "intent_smart_speed_set_format" = "ตั้งค่าการย่อช่วงเงียบเป็น %@ แล้ว";
+"ai_recommendation_saved_playlist_format" = "บันทึกเป็นเพลย์ลิสต์ “%1$@” แล้ว (%2$d เพลง)";

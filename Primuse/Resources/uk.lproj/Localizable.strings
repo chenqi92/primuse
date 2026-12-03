@@ -8447,3 +8447,4 @@
 "intent_cycle_smart_speed_description" = "Послідовно змінює рівень скорочення пауз для поточного подкасту чи аудіокниги.";
 "intent_smart_speed_unavailable" = "Скорочення пауз доступне лише під час відтворення подкасту чи аудіокниги.";
 "intent_smart_speed_set_format" = "Для скорочення пауз вибрано режим: %@.";
+"ai_recommendation_saved_playlist_format" = "Збережено як список відтворення «%1$@» (треків: %2$d)";

@@ -8541,3 +8541,4 @@
 "intent_cycle_smart_speed_description" = "Wechselt die Stufe der Pausenverkürzung für den aktuellen Podcast oder das Hörbuch.";
 "intent_smart_speed_unavailable" = "Pausenverkürzung ist nur bei Podcasts oder Hörbüchern verfügbar.";
 "intent_smart_speed_set_format" = "Pausenverkürzung auf %@ eingestellt.";
+"ai_recommendation_saved_playlist_format" = "Als Playlist „%1$@“ gesichert (%2$d Titel)";

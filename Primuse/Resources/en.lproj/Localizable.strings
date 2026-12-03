@@ -8303,3 +8303,4 @@
 "intent_cycle_smart_speed_description" = "Cycles pause-shortening intensity for the current podcast or audiobook.";
 "intent_smart_speed_unavailable" = "Shorten Pauses is only available while playing a podcast or audiobook.";
 "intent_smart_speed_set_format" = "Shorten Pauses set to %@.";
+"ai_recommendation_saved_playlist_format" = "Saved as playlist “%1$@” (%2$d songs)";

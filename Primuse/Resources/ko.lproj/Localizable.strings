@@ -8541,3 +8541,4 @@
 "intent_cycle_smart_speed_description" = "현재 재생 중인 팟캐스트나 오디오북의 무음 줄이기 강도를 순환합니다.";
 "intent_smart_speed_unavailable" = "무음 줄이기는 팟캐스트나 오디오북 재생 중에만 사용할 수 있습니다.";
 "intent_smart_speed_set_format" = "무음 줄이기를 %@(으)로 설정했습니다.";
+"ai_recommendation_saved_playlist_format" = "플레이리스트 “%1$@”(으)로 저장했습니다 (%2$d곡)";

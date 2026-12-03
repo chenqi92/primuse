@@ -8541,3 +8541,4 @@
 "intent_cycle_smart_speed_description" = "Fait défiler l’intensité de la réduction des pauses pour le podcast ou le livre audio en cours.";
 "intent_smart_speed_unavailable" = "La réduction des pauses n’est disponible que pour les podcasts et les livres audio.";
 "intent_smart_speed_set_format" = "Réduction des pauses réglée sur %@.";
+"ai_recommendation_saved_playlist_format" = "Enregistré dans la playlist « %1$@ » (%2$d titres)";

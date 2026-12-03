@@ -8447,3 +8447,4 @@
 "intent_cycle_smart_speed_description" = "Alterna la intensidad del acortamiento de pausas para el podcast o audiolibro actual.";
 "intent_smart_speed_unavailable" = "El acortamiento de pausas solo está disponible al reproducir un podcast o audiolibro.";
 "intent_smart_speed_set_format" = "Acortamiento de pausas ajustado a %@.";
+"ai_recommendation_saved_playlist_format" = "Se guardó como la lista de reproducción “%1$@” (%2$d canciones)";
