@@ -137,7 +137,13 @@ struct MacLibraryHeader: View {
                         Button(action: favorite.toggle) {
                             Image(systemName: favorite.isLiked ? "heart.fill" : "heart")
                                 .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(favorite.isLiked ? Color.red : Color.white)
+                                .contentTransition(.symbolEffect(.replace))
+                                .pmLikeBurst(
+                                    isLiked: favorite.isLiked,
+                                    identity: coverAlbum?.id ?? coverArtist?.id ?? coverPlaylist?.id ?? title,
+                                    tint: .red
+                                )
                                 .frame(width: 32, height: 32)
                                 .background(Color.white.opacity(0.16), in: .rect(cornerRadius: 8))
                                 .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.22), lineWidth: 0.5) }
@@ -475,8 +481,10 @@ private struct MacControlChrome: ViewModifier {
 private struct MacSegmentChrome: ViewModifier {
     let selected: Bool
     let iconOnly: Bool
+    let namespace: Namespace.ID?
     @Environment(\.macControlTier) private var tier
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         let inner = tier.height - 4
@@ -489,13 +497,18 @@ private struct MacSegmentChrome: ViewModifier {
             .frame(width: iconOnly ? tier.height - 2 : nil, height: inner)
             .background {
                 if selected {
-                    RoundedRectangle(cornerRadius: tier.cornerRadius - 2, style: .continuous)
+                    let pill = RoundedRectangle(cornerRadius: tier.cornerRadius - 2, style: .continuous)
                         .fill(colorScheme == .dark ? Color.white.opacity(0.16) : Color.white)
                         .shadow(color: .black.opacity(colorScheme == .dark ? 0.25 : 0.10), radius: 1.5, y: 0.5)
+                    if let namespace, !reduceMotion {
+                        pill.matchedGeometryEffect(id: "macSegmentHighlight", in: namespace)
+                    } else {
+                        pill
+                    }
                 }
             }
             .contentShape(Rectangle())
-            .pmAnimation(.hover, value: selected)
+            .pmAnimation(namespace == nil ? .hover : .selection, value: selected)
     }
 }
 
@@ -541,8 +554,8 @@ extension View {
         modifier(MacSegmentedContainerChrome())
     }
 
-    func macSegment(selected: Bool, iconOnly: Bool = false) -> some View {
-        modifier(MacSegmentChrome(selected: selected, iconOnly: iconOnly))
+    func macSegment(selected: Bool, iconOnly: Bool = false, namespace: Namespace.ID? = nil) -> some View {
+        modifier(MacSegmentChrome(selected: selected, iconOnly: iconOnly, namespace: namespace))
     }
 }
 

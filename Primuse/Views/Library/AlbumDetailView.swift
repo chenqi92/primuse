@@ -1423,9 +1423,7 @@ struct AlbumDetailView: View {
             HStack(spacing: PMSpace.s10) {
                 ZStack {
                     if isCurrent {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(PMColor.brand)
+                        SongRowPlayingWaveform(tint: PMColor.brand)
                             .pmFadeTransition()
                     } else if showsRowNumbers {
                         Text(verbatim: trackNumber.formatted(.number.locale(locale)))
@@ -1592,6 +1590,7 @@ private struct AlbumHeroActionRow: View {
                     PMHaptics.likeToggled(isLiked: !favorite.isLiked)
                     favorite.toggle()
                 }
+                .pmLikeBurst(isLiked: favorite.isLiked, tint: .red)
                 .accessibilityAddTraits(favorite.isLiked ? .isSelected : [])
                 .accessibilityIdentifier("libraryDetail.favorite")
             }

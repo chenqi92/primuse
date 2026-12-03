@@ -353,8 +353,6 @@ struct HomeForYouSection: View {
                 }
                 .buttonStyle(.pmPressable)
                 .contextMenu { albumMenu(pick, album: album) }
-                // 点卡片是整张播放;长按「前往专辑」时专辑页从这张卡片放大出来。
-                .mediaZoomSource(.album, id: album.id)
                 .accessibilityIdentifier("home.forYou.album")
             }
         }
@@ -380,7 +378,6 @@ struct HomeForYouSection: View {
                 }
                 .buttonStyle(.pmPressable)
                 .contextMenu { albumMenu(pick, album: album) }
-                .mediaZoomSource(.album, id: album.id)
             }
         }
     }
@@ -546,6 +543,7 @@ struct HomeForYouSection: View {
                         .padding(6)
                         .accessibilityHidden(true)
                 }
+                .mediaZoomSource(.album, id: album.id, shape: .roundedRect(13))
         }
         .padding(14)
         .frame(width: cardWidth, height: cardHeight)
@@ -561,6 +559,7 @@ struct HomeForYouSection: View {
     ) -> some View {
         HStack(spacing: 12) {
             AlbumArtworkView(album: album, size: 54, cornerRadius: 9)
+                .mediaZoomSource(.album, id: album.id, shape: .roundedRect(9))
 
             VStack(alignment: .leading, spacing: 3) {
                 albumReasonLine(reason, lineLimit: 1)
