@@ -555,24 +555,7 @@ struct SpokenWordContentsRowView: View {
     var body: some View {
         HStack(spacing: 12) {
             if let imageURL = row.imageURL {
-                AsyncImage(url: imageURL) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .scaledToFill()
-                    default:
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(tertiary.opacity(0.16))
-                            Text(verbatim: "\(row.number)")
-                                .font(.caption.monospacedDigit().weight(.semibold))
-                                .foregroundStyle(row.isCurrent ? accent : secondary)
-                        }
-                    }
-                }
-                .frame(width: 36, height: 36)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                PodcastArtwork(chapterImageURL: imageURL, size: 36, cornerRadius: 6)
             } else {
                 Text(verbatim: "\(row.number)")
                     .font(.footnote.monospacedDigit().weight(.semibold))

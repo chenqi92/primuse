@@ -180,19 +180,7 @@ struct PodcastEpisodeDetailView: View {
                     } label: {
                         HStack(spacing: 12) {
                             if let imageURL = chapter.imageURL {
-                                AsyncImage(url: imageURL) { phase in
-                                    switch phase {
-                                    case .success(let image):
-                                        image
-                                            .resizable()
-                                            .scaledToFill()
-                                    default:
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .fill(Color.secondary.opacity(0.14))
-                                    }
-                                }
-                                .frame(width: 34, height: 34)
-                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                PodcastArtwork(chapterImageURL: imageURL, size: 34, cornerRadius: 6)
                             }
                             Text(ChapterTimeFormatter.string(from: chapter.start))
                                 .font(.subheadline.monospacedDigit())
@@ -365,18 +353,46 @@ private struct PodcastEpisodeActions: View {
 
 /// 所有订阅的单集按发布时间排:主页「最新单集」的「全部」。可筛未播、听到一半、已下载。
 struct PodcastEpisodeFeedView: View {
-    @Environment(AudioPlayerService.self) private var player
+    private struct FeedSearchKey: Equatable {
+        let query: String
+        let filter: PodcastEpisodeFilter
+        let catalogSignature: Int
+        let finishedCount: Int
+        let positionCount: Int
+        let spokenWordRevision: Int
+        let downloadCount: Int
+    }
+
     @AppStorage("primuse.podcast.feed.filter") private var filterRawValue = PodcastEpisodeFilter.unplayed.rawValue
     @State private var searchText = ""
+    @State private var searchedEpisodes: [PodcastEpisode] = []
+    @State private var completedSearchKey: FeedSearchKey?
     @State private var pushedEpisodeID: String?
     @State private var pushedShowID: String?
 
     private var store: PodcastStore { PodcastStore.shared }
     private var filter: PodcastEpisodeFilter { PodcastEpisodeFilter(rawValue: filterRawValue) ?? .unplayed }
+    private static let feedLimit = 300
+
+    private var currentSearchKey: FeedSearchKey {
+        FeedSearchKey(
+            query: searchText,
+            filter: filter,
+            catalogSignature: store.searchCatalogSignature,
+            finishedCount: SpokenWordStore.shared.finishedAt.count,
+            positionCount: SpokenWordStore.shared.positions.count,
+            spokenWordRevision: SpokenWordStore.shared.revision,
+            downloadCount: PodcastDownloadStore.shared.records.count
+        )
+    }
 
     var body: some View {
-        let episodes = store.latestEpisodes(limit: 300, filter: filter, query: searchText)
-        List {
+        let isSearching = !PodcastEpisodeSearchPolicy.tokens(from: searchText).isEmpty
+        let searchKey = currentSearchKey
+        let episodes = isSearching
+            ? searchedEpisodes
+            : store.latestEpisodes(limit: Self.feedLimit, filter: filter)
+        return List {
             #if os(macOS)
             HStack(spacing: 12) {
                 PodcastInlineBackButton()
@@ -391,14 +407,6 @@ struct PodcastEpisodeFeedView: View {
             .listRowSeparator(.hidden)
             #endif
             Section {
-                if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    SpokenWordListeningStatsStrip(space: .podcast)
-                        .listRowSeparator(.hidden)
-                }
-                if player.rememberedPodcastQueueSummary != nil {
-                    PodcastRememberedQueueBanner()
-                        .listRowSeparator(.hidden)
-                }
                 Picker("podcast_filter", selection: $filterRawValue) {
                     Text("podcast_filter_unplayed").tag(PodcastEpisodeFilter.unplayed.rawValue)
                     Text("podcast_filter_in_progress").tag(PodcastEpisodeFilter.inProgress.rawValue)
@@ -409,7 +417,7 @@ struct PodcastEpisodeFeedView: View {
                 .labelsHidden()
                 .listRowSeparator(.hidden)
             }
-            if episodes.isEmpty {
+            if episodes.isEmpty && (!isSearching || completedSearchKey == searchKey) {
                 Text("podcast_no_matching_episodes")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -448,12 +456,57 @@ struct PodcastEpisodeFeedView: View {
         .searchable(text: $searchText, prompt: Text("podcast_search_episodes_prompt"))
         #endif
         .refreshable { await store.refreshAll() }
+        .onChange(of: searchText) { _, next in
+            if PodcastEpisodeSearchPolicy.tokens(from: next).isEmpty {
+                searchedEpisodes = []
+                completedSearchKey = nil
+            }
+        }
+        .task(id: searchKey) { await runSearch(for: searchKey) }
         .navigationDestination(item: $pushedEpisodeID) { id in
             PodcastEpisodeDetailView(episodeID: id)
         }
         .navigationDestination(item: $pushedShowID) { id in
             PodcastShowDetailView(source: .show(id))
         }
+    }
+
+    private func runSearch(for searchKey: FeedSearchKey) async {
+        guard !PodcastEpisodeSearchPolicy.tokens(from: searchKey.query).isEmpty else {
+            searchedEpisodes = []
+            completedSearchKey = nil
+            return
+        }
+        do {
+            try await Task.sleep(for: .milliseconds(150))
+        } catch {
+            return
+        }
+        let snapshot = store.searchableSnapshot()
+        let filterSnapshot: PodcastEpisodeFilterSnapshot? = searchKey.filter == .all
+            ? nil
+            : PodcastEpisodeFilterSnapshot.capture(filter: searchKey.filter, store: store)
+        let results = await PodcastEpisodeSearchEngine.shared.searchAll(
+            episodesByShow: snapshot.episodesByShow,
+            showTitles: snapshot.showTitles,
+            query: searchKey.query,
+            limit: Self.feedLimit,
+            filter: filterSnapshot
+        )
+        guard !Task.isCancelled else { return }
+        searchedEpisodes = results
+        completedSearchKey = searchKey
+    }
+}
+
+extension PodcastArtwork {
+    /// 章节缩略图（如 Podcasting 2.0 章节配图）：按 URL 摘要做缓存键，走 `CachedArtworkView`
+    /// 缩略图解码桶与 `TrustedHTTPTransport`，避免把 1400–3000 px 原图全尺寸解码。
+    init(chapterImageURL: URL, size: CGFloat, cornerRadius: CGFloat = 6) {
+        self.url = chapterImageURL
+        self.cacheKey = "podcast-chapter:\(PodcastIdentity.digest(chapterImageURL.absoluteString))"
+        self.size = size
+        self.cornerRadius = cornerRadius
     }
 }
 

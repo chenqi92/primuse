@@ -37,24 +37,27 @@ struct SpokenWordSingleFileDetailBody<Header: View, FallbackRow: View>: View {
         return loadedEmbeddedChapters
     }
 
-    private var activePlaybackPosition: TimeInterval? {
-        if player.currentSong?.id == song.id {
-            return player.currentTime
-        }
-        return item.position
-    }
-
     var body: some View {
         let _ = library.generatedChaptersRevision
         let chapters = resolvedChapters
-        let rows = SpokenWordSingleFileChapterPolicy.rows(
-            from: chapters,
-            totalDuration: max(item.duration, song.duration),
-            playbackPosition: activePlaybackPosition,
-            isFinished: item.isFinished
-        )
+        let isCurrentSong = player.currentSong?.id == song.id
+        let rows: [SpokenWordSingleFileChapterRow] = if isCurrentSong, !player.spokenWordChapters.isEmpty {
+            SpokenWordSingleFileChapterPolicy.rows(
+                from: chapters,
+                totalDuration: max(item.duration, song.duration),
+                activeChapterIndex: player.currentChapterIndex,
+                isFinished: item.isFinished
+            )
+        } else {
+            SpokenWordSingleFileChapterPolicy.rows(
+                from: chapters,
+                totalDuration: max(item.duration, song.duration),
+                playbackPosition: item.position,
+                isFinished: item.isFinished
+            )
+        }
         let bookmarks = SpokenWordStore.shared.bookmarks(forSongID: song.id)
-        let isPlayingThisSong = player.isPlaying && player.currentSong?.id == song.id
+        let isPlayingThisSong = player.isPlaying && isCurrentSong
 
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -176,9 +179,15 @@ struct SpokenWordSingleFileDetailBody<Header: View, FallbackRow: View>: View {
                                     .foregroundStyle(.tertiary)
                             }
                         }
-                        if row.isCurrent, row.progress > 0 {
-                            SpokenWordProgressBar(value: row.progress, tint: tint)
-                                .frame(maxWidth: 200)
+                        if row.isCurrent {
+                            SpokenWordCurrentChapterProgressView(
+                                songID: song.id,
+                                chapterStart: row.chapter.startTime,
+                                chapterDuration: row.duration,
+                                fallbackPosition: item.position,
+                                tint: tint
+                            )
+                            .frame(maxWidth: 200)
                         }
                     }
                 }
@@ -237,6 +246,29 @@ struct SpokenWordSingleFileDetailBody<Header: View, FallbackRow: View>: View {
             } label: {
                 Label("delete", systemImage: "trash")
             }
+        }
+    }
+}
+
+/// 仅由这个小视图读取 `player.currentTime`，避免单文件有声书播放时每一拍重建页头、全部章节行与书签。
+private struct SpokenWordCurrentChapterProgressView: View {
+    let songID: String
+    let chapterStart: TimeInterval
+    let chapterDuration: TimeInterval?
+    let fallbackPosition: TimeInterval?
+    let tint: Color
+
+    @Environment(AudioPlayerService.self) private var player
+
+    var body: some View {
+        let position = player.currentSong?.id == songID ? player.currentTime : fallbackPosition
+        let progress = SpokenWordSingleFileChapterPolicy.chapterProgress(
+            position: position,
+            chapterStart: chapterStart,
+            chapterDuration: chapterDuration
+        )
+        if progress > 0 {
+            SpokenWordProgressBar(value: progress, tint: tint)
         }
     }
 }

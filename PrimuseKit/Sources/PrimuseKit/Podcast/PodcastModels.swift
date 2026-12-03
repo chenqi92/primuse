@@ -278,8 +278,8 @@ public struct PodcastShowSettings: Codable, Hashable, Sendable {
         skipOutroSeconds = try c.decodeIfPresent(Int.self, forKey: .skipOutroSeconds) ?? 0
     }
 
-    /// 片头/片尾可选的秒数,设置页的菜单用。
-    public static let skipChoices = [0, 5, 10, 15, 20, 30, 45, 60, 90, 120]
+    /// 片头/片尾可选的秒数（最高 5 分钟），设置页的菜单用。
+    public static let skipChoices = [0, 5, 10, 15, 20, 30, 45, 60, 90, 120, 150, 180, 240, 300]
 }
 
 /// 单档节目「仅保留最新一集」的纯清理策略。

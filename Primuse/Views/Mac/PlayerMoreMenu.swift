@@ -474,12 +474,12 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
             ) {
                 player.togglePlayPause()
             }
-            menuRow(title: "previous_song", symbol: "backward.fill") {
-                Task { await player.previous() }
-            }
-            menuRow(title: "next_song", symbol: "forward.fill") {
-                Task { await player.next() }
-            }
+            menuRow(title: "previous_song", symbol: "backward.fill") { Task { await player.previous() } }
+            menuRow(title: "next_song", symbol: "forward.fill") { Task { await player.next() } }
+            // 「播放列表保持」:队列按原来的顺序一整列显示,和设置 › 播放里是同一个开关。
+            checkRow(title: "queue_keep_order", symbol: "list.number", isChecked: player.playbackSettings.queueKeepsOrder) {
+                player.playbackSettings.queueKeepsOrder.toggle()
+            }.help(Text("queue_keep_order_footer"))
             divider()
         }
 

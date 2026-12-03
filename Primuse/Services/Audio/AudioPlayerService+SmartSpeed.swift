@@ -139,24 +139,41 @@ enum SmartSpeedStream {
 @MainActor
 @Observable
 final class SpokenWordSmartSpeedSavings {
-    static let shared = SpokenWordSmartSpeedSavings()
-
     private(set) var totalSeconds: TimeInterval
+    /// 仅在累计省时跨过展示阈值（30 秒）时变化，供统计条容器判断显隐而不随播放时钟每拍重建。
+    private(set) var hasMeaningfulSavings: Bool
+    /// 仅在展示文案变化时更新，只由独立的小标签视图观察。
+    private(set) var formattedTotal: String
     @ObservationIgnored private var unsavedSeconds: TimeInterval = 0
     @ObservationIgnored private let defaults: UserDefaults
-    private static let key = "primuse_spoken_word_smart_speed_saved_seconds"
-    /// 攒够这么多再写盘,不每一拍都写。
-    private static let persistInterval: TimeInterval = 15
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let stored = defaults.double(forKey: Self.key)
-        totalSeconds = stored.isFinite && stored > 0 ? stored : 0
+        let clamped = stored.isFinite && stored > 0 ? stored : 0
+        totalSeconds = clamped
+        hasMeaningfulSavings = clamped >= SpokenWordListeningStatsSummary.minimumSavingsSeconds
+        formattedTotal = SpokenWordListeningStatsPolicy.formattedDuration(clamped)
     }
+}
+
+extension SpokenWordSmartSpeedSavings {
+    static let shared = SpokenWordSmartSpeedSavings()
+    private static let key = "primuse_spoken_word_smart_speed_saved_seconds"
+    /// 攒够这么多再写盘,不每一拍都写。
+    private static let persistInterval: TimeInterval = 15
 
     func add(_ seconds: TimeInterval) {
         guard seconds.isFinite, seconds > 0 else { return }
         totalSeconds += seconds
+        let meaningful = totalSeconds >= SpokenWordListeningStatsSummary.minimumSavingsSeconds
+        if meaningful != hasMeaningfulSavings {
+            hasMeaningfulSavings = meaningful
+        }
+        let formatted = SpokenWordListeningStatsPolicy.formattedDuration(totalSeconds)
+        if formatted != formattedTotal {
+            formattedTotal = formatted
+        }
         unsavedSeconds += seconds
         if unsavedSeconds >= Self.persistInterval { persist() }
     }
@@ -166,26 +183,115 @@ final class SpokenWordSmartSpeedSavings {
         defaults.set(totalSeconds, forKey: Self.key)
         unsavedSeconds = 0
     }
-
-    /// 设置里显示的「已节省」:几小时几分,不到一分钟显示秒。
-    var formattedTotal: String {
-        SpokenWordListeningStatsPolicy.formattedDuration(totalSeconds)
-    }
 }
 
 extension AudioPlayerService {
-    // MARK: - Smart speed
+    // MARK: - Pause shortening & per-item audio effects
 
-    /// 本机解码流排进节点前的最后一站:有声内容、开关打开时缩短长停顿,否则原样返回。
+    func audioEffectsScopeID(for song: Song?) -> String? {
+        guard let song, listeningSpace(of: song).playbackFamily == .spokenWord else { return nil }
+        return spokenWordBookID(for: song)
+    }
+
+    var globalSmartSpeedLevel: SmartSpeedLevel {
+        SpokenWordAudioEffectsPolicy.globalSmartSpeedLevel(
+            enabled: playbackSettings.spokenWordSmartSpeedEnabled,
+            preferredLevel: playbackSettings.spokenWordSmartSpeedLevel
+        )
+    }
+
+    func setGlobalSmartSpeedLevel(_ level: SmartSpeedLevel) {
+        if level == .off {
+            playbackSettings.spokenWordSmartSpeedEnabled = false
+        } else {
+            playbackSettings.spokenWordSmartSpeedLevel = level
+            playbackSettings.spokenWordSmartSpeedEnabled = true
+        }
+    }
+
+    func effectiveSmartSpeedLevel(for song: Song?) -> SmartSpeedLevel {
+        guard let song else { return .off }
+        let scopeID = audioEffectsScopeID(for: song)
+        let override = scopeID.flatMap { SpokenWordAudioEffectsPreferences.shared.override(forScopeID: $0) }
+        return SpokenWordAudioEffectsPolicy.effectiveSmartSpeedLevel(
+            space: listeningSpace(of: song),
+            override: override,
+            globalLevel: globalSmartSpeedLevel
+        )
+    }
+
+    var currentEffectiveSmartSpeedLevel: SmartSpeedLevel {
+        _ = SpokenWordAudioEffectsPreferences.shared.revision
+        return effectiveSmartSpeedLevel(for: currentSong)
+    }
+
+    func effectiveVoiceBoostActive(for song: Song?) -> Bool {
+        guard let song else { return false }
+        let scopeID = audioEffectsScopeID(for: song)
+        let override = scopeID.flatMap { SpokenWordAudioEffectsPreferences.shared.override(forScopeID: $0) }
+        return SpokenWordAudioEffectsPolicy.effectiveVoiceBoost(
+            space: listeningSpace(of: song),
+            override: override,
+            globalSpokenWordEnabled: playbackSettings.spokenWordVoiceBoostEnabled
+        )
+    }
+
+    var currentEffectiveVoiceBoostEnabled: Bool {
+        _ = SpokenWordAudioEffectsPreferences.shared.revision
+        return effectiveVoiceBoostActive(for: currentSong)
+    }
+
+    func toggleVoiceBoostForCurrentItem() {
+        guard let song = currentSong, currentItemIsSpokenWord, !isLiveRadio else { return }
+        let target = !effectiveVoiceBoostActive(for: song)
+        if let scopeID = audioEffectsScopeID(for: song) {
+            let stored = SpokenWordAudioEffectsPolicy.storedVoiceBoostOverride(
+                for: target,
+                global: playbackSettings.spokenWordVoiceBoostEnabled
+            )
+            SpokenWordAudioEffectsPreferences.shared.setVoiceBoostEnabled(stored, forScopeID: scopeID)
+        } else {
+            playbackSettings.spokenWordVoiceBoostEnabled = target
+        }
+    }
+
+    @discardableResult
+    func cycleSmartSpeedLevelForCurrentItem() -> SmartSpeedLevel {
+        guard let song = currentSong, currentItemIsSpokenWord, !isLiveRadio else { return .off }
+        let next = effectiveSmartSpeedLevel(for: song).nextCycled
+        if let scopeID = audioEffectsScopeID(for: song) {
+            let stored = SpokenWordAudioEffectsPolicy.storedSmartSpeedOverride(
+                for: next,
+                global: globalSmartSpeedLevel
+            )
+            SpokenWordAudioEffectsPreferences.shared.setSmartSpeedLevel(stored, forScopeID: scopeID)
+        } else {
+            setGlobalSmartSpeedLevel(next)
+        }
+        return next
+    }
+
+    var currentSmartSpeedEffectiveRate: Float? {
+        guard currentItemIsSpokenWord,
+              !isSystemMediaPlaybackActive,
+              currentEffectiveSmartSpeedLevel.isEnabled else { return nil }
+        return SmartSpeedEffectiveRateEstimator.effectiveRate(
+            baseRate: currentSpokenWordRate,
+            elapsedSourceSeconds: currentTime,
+            skippedSourceSeconds: audioEngine.primarySmartSpeedSkippedDuration
+        )
+    }
+
+    /// 本机解码流排进节点前的最后一站:有声内容、缩短停顿打开时按对应强度缩短长停顿,否则原样返回。
     func smartSpeedProcessed(
         _ stream: AudioBufferStream,
         for song: Song,
         passthroughFrames: Int64 = 0
     ) -> AudioBufferStream {
-        guard playbackSettings.spokenWordSmartSpeedEnabled,
-              SpokenWordStore.shared.isSpokenWord(song) else { return stream }
+        guard let policy = effectiveSmartSpeedLevel(for: song).policy else { return stream }
         return SmartSpeedStream.shorteningPauses(
             stream,
+            policy: policy,
             passthroughFrames: max(0, passthroughFrames),
             registry: audioEngine.nodeRegistry
         )
@@ -221,25 +327,27 @@ extension AudioPlayerService {
 
     /// 有声内容在放、语音增强打开时,均衡和压缩器换成说话用的设定;其余时候照用户自己的设置。
     func applySpokenWordVoiceBoost() {
-        let active = currentItemIsSpokenWord && playbackSettings.spokenWordVoiceBoostEnabled
+        let active = effectiveVoiceBoostActive(for: currentSong)
         audioEffectsService.voiceBoostActive = active
         equalizerService.voiceBoostActive = active
     }
 
     // MARK: - Settings
 
-    /// 两个开关改了马上生效:语音增强直接切;智能速度要换一条解码流,有声内容正在本机放时
-    /// 在原位重建一次(和换输出模式一样)。
+    /// 开关及按节目/按书覆盖改了马上生效:语音增强直接切;缩短停顿强度变化时,有声内容正在本机放
+    /// 就在原位重建一次(和换输出模式一样)。
     func observeSpokenWordListeningAids() {
-        let smartSpeedEnabled = playbackSettings.spokenWordSmartSpeedEnabled
+        let activeSmartSpeedLevel = currentEffectiveSmartSpeedLevel
         withObservationTracking {
             _ = playbackSettings.spokenWordSmartSpeedEnabled
+            _ = playbackSettings.spokenWordSmartSpeedLevel
             _ = playbackSettings.spokenWordVoiceBoostEnabled
+            _ = SpokenWordAudioEffectsPreferences.shared.revision
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.applySpokenWordVoiceBoost()
-                if self.playbackSettings.spokenWordSmartSpeedEnabled != smartSpeedEnabled,
+                if self.currentEffectiveSmartSpeedLevel != activeSmartSpeedLevel,
                    self.currentItemIsSpokenWord,
                    !self.isCastingMode,
                    self.canRebuildOutputPipelineForSettingsChange {

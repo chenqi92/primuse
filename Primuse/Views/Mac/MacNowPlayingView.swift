@@ -127,6 +127,7 @@ struct MacNowPlayingView: View {
     @State private var showComments = false
     @AppStorage(FullscreenPlayerEffect.storageKey)
     private var fullscreenPlayerEffectRawValue = FullscreenPlayerEffect.defaultValue.rawValue
+    @AppStorage(NowPlayingArtworkCardLook.storageKey) private var artworkCardLookRawValue = NowPlayingArtworkCardLook.defaultValue.rawValue
     @AppStorage(PlayerAppearancePreferences.showsVolumeBarKey)
     private var showsPlayerVolumeBar = PlayerAppearancePreferences.showsVolumeBarByDefault
     @AppStorage(PlayerAppearancePreferences.audioInfoModeKey)
@@ -246,7 +247,7 @@ struct MacNowPlayingView: View {
         usesLightPlayerAppearance ? .black.opacity(0.64) : .white.opacity(0.72)
     }
     private var playerFaintColor: Color {
-        usesLightPlayerAppearance ? .black.opacity(0.46) : .white.opacity(0.5)
+        usesLightPlayerAppearance ? .black.opacity(0.46) : .white.opacity(NowPlayingDarkIconOpacity.macFaint)
     }
     private var playerGlassFill: Color {
         usesLightPlayerAppearance ? .black.opacity(0.07) : .white.opacity(0.12)
@@ -1083,6 +1084,7 @@ struct MacNowPlayingView: View {
                     .artworkCrossfade()
                     .aspectRatio(1, contentMode: .fit)
                     .frame(width: coverSize, height: coverSize)
+                    .modifier(ArtworkCardStaticLook(subject: ArtworkCardGlowSubject(song: song, coverRevision: player.coverRevision), side: coverSize, cornerRadius: coverRadius, isAwake: player.isPlaying && !showsImmersiveStage && scenePhase == .active && controlActiveState != .inactive))
                     .overlay(alignment: .bottom) {
                         MusicVideoPreparationBadge(songID: song.id)
                     }
@@ -1102,7 +1104,8 @@ struct MacNowPlayingView: View {
                     : .spring(response: 0.38, dampingFraction: 0.88),
                 value: player.isPlaying
             )
-            .shadow(color: .black.opacity(0.18), radius: 20, y: 8)
+            // 柔光样式下音乐封面的黑色投影换成封面色光晕(`ArtworkCardStaticLook`);MV、书封照旧。
+            .shadow(color: .black.opacity(ArtworkCardLookPolicy.classicShadowOpacity(0.18, emphasis: ArtworkCardLookPolicy.emphasis(look: NowPlayingArtworkCardLook(storedValue: artworkCardLookRawValue), isCardSlot: !isSpokenWord && player.currentSong != nil, fillsSlot: false, isMusicVideo: isShowingMusicVideo))), radius: 20, y: 8)
 
             if isSpokenWord {
                 spokenWordDetails(alignment: horizontalAlignment, frameAlignment: frameAlignment, width: coverSize)

@@ -1,47 +1,16 @@
 import PrimuseKit
 import SwiftUI
 
-/// 播客主页顶部的收听统计与跨空间队列记忆恢复横幅。
-struct PodcastLibraryOverviewHeader: View {
-    @Environment(AudioPlayerService.self) private var player
-
-    private var history: PlayHistoryStore { PlayHistoryStore.shared }
-    private var savings: SpokenWordSmartSpeedSavings { SpokenWordSmartSpeedSavings.shared }
-
-    var body: some View {
-        let _ = PodcastQueueMemoryStore.shared.memory
-        let _ = SpokenWordStore.shared.finishedAt.count
-        let _ = history.classificationRevision
-        let statsSummary = SpokenWordListeningStatsSummary(
-            weekSeconds: history.listeningSeconds(for: .podcast, in: .week),
-            allTimeSeconds: history.listeningSeconds(for: .podcast, in: .all),
-            silenceSkipSavedSeconds: savings.totalSeconds
-        )
-        let hasRememberedQueue = player.rememberedPodcastQueueSummary != nil
-        if statsSummary.hasAnyActivity || hasRememberedQueue {
-            VStack(alignment: .leading, spacing: 12) {
-                if statsSummary.hasAnyActivity {
-                    SpokenWordListeningStatsStrip(space: .podcast)
-                }
-                if hasRememberedQueue {
-                    PodcastRememberedQueueBanner()
-                }
-            }
-            .padding(.horizontal, 16)
-        }
-    }
-}
-
-/// 跨节目单集搜索结果区：供播客主页（iOS 与 macOS）在查找框有输入时展示命中的已订阅单集。
+/// 跨节目单集搜索结果区：只负责渲染由后台索引计算好的命中结果，不在 `body` 里搜索或解析 HTML。
 struct PodcastEpisodeSearchResultsSection: View {
+    static let defaultLimit = 50
+
     let navigation: PodcastNavigationModel
-    let query: String
+    let matches: [PodcastEpisode]
 
     private var store: PodcastStore { PodcastStore.shared }
-    private static let resultLimit = 50
 
     var body: some View {
-        let matches = store.latestEpisodes(limit: Self.resultLimit, filter: .all, query: query)
         if !matches.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 PodcastSectionHeader(titleKey: "podcast_latest_episodes") {
@@ -72,7 +41,13 @@ struct PodcastEpisodeSearchResultsSection: View {
 }
 
 /// 播客页「在本页里找」结果汇总：依次展示命中的本机节目、已订阅节目以及跨节目匹配的单集。
+/// 单集搜索经防抖与后台缓存索引单次算好后传入子视图，不在 `body` 中反复扫描或解析节目说明。
 struct PodcastLibrarySearchResults: View {
+    private struct EpisodeSearchKey: Equatable {
+        let query: String
+        let catalogSignature: Int
+    }
+
     let navigation: PodcastNavigationModel
     let findText: String
     let findQuery: LibraryFindPolicy.Query
@@ -80,28 +55,59 @@ struct PodcastLibrarySearchResults: View {
     let organizes: Bool
 
     @Environment(MusicLibrary.self) private var library
+    @State private var matchedEpisodes: [PodcastEpisode] = []
+    @State private var completedSearchKey: EpisodeSearchKey?
+
     private var store: PodcastStore { PodcastStore.shared }
+    private static let debounceInterval: Duration = .milliseconds(150)
 
     var body: some View {
         let localMatches = PodcastLocalShowsSection.hasMatches(findQuery, in: library, catalogAnswer: localFindAnswer)
         let subscriptionMatches = !PodcastShowsGrid.shows(matching: findQuery, in: store.shows).isEmpty
-        let episodeMatches = !store.latestEpisodes(limit: 1, filter: .all, query: findText).isEmpty
-        if !subscriptionMatches && !localMatches && !episodeMatches {
-            ContentUnavailableView.search(text: findText)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 40)
-        } else {
-            VStack(alignment: .leading, spacing: 28) {
-                if localMatches {
-                    PodcastLocalShowsSection(navigation: navigation, findQuery: findQuery)
-                }
-                if subscriptionMatches {
-                    PodcastShowsGrid(navigation: navigation, findQuery: findQuery, organizes: organizes)
-                }
-                if episodeMatches {
-                    PodcastEpisodeSearchResultsSection(navigation: navigation, query: findText)
+        let searchKey = EpisodeSearchKey(query: findText, catalogSignature: store.searchCatalogSignature)
+        let episodeMatches = !matchedEpisodes.isEmpty
+        let isWaitingForEpisodes = completedSearchKey != searchKey
+
+        Group {
+            if !subscriptionMatches && !localMatches && !episodeMatches && !isWaitingForEpisodes {
+                ContentUnavailableView.search(text: findText)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 40)
+            } else {
+                VStack(alignment: .leading, spacing: 28) {
+                    if localMatches {
+                        PodcastLocalShowsSection(navigation: navigation, findQuery: findQuery)
+                    }
+                    if subscriptionMatches {
+                        PodcastShowsGrid(navigation: navigation, findQuery: findQuery, organizes: organizes)
+                    }
+                    if episodeMatches {
+                        PodcastEpisodeSearchResultsSection(navigation: navigation, matches: matchedEpisodes)
+                    }
                 }
             }
+        }
+        .task(id: searchKey) {
+            if PodcastEpisodeSearchPolicy.tokens(from: searchKey.query).isEmpty {
+                matchedEpisodes = []
+                completedSearchKey = searchKey
+                return
+            }
+            do {
+                try await Task.sleep(for: Self.debounceInterval)
+            } catch {
+                return
+            }
+            let snapshot = store.searchableSnapshot()
+            let results = await PodcastEpisodeSearchEngine.shared.searchAll(
+                episodesByShow: snapshot.episodesByShow,
+                showTitles: snapshot.showTitles,
+                query: searchKey.query,
+                limit: PodcastEpisodeSearchResultsSection.defaultLimit
+            )
+            guard !Task.isCancelled else { return }
+            matchedEpisodes = results
+            completedSearchKey = searchKey
         }
     }
 }

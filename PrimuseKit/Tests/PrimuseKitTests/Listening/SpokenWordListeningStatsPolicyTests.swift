@@ -31,6 +31,12 @@ struct SpokenWordListeningStatsPolicyTests {
 
         #expect(!SpokenWordListeningStatsPolicy.formattedDuration(0).isEmpty)
         #expect(!SpokenWordListeningStatsPolicy.formattedDuration(3_720).isEmpty)
+
+        let zeroTotals = SpokenWordListeningTotals(weekSeconds: -5, allTimeSeconds: .nan)
+        #expect(zeroTotals == .zero)
+        #expect(!zeroTotals.hasListeningActivity)
+        #expect(!SpokenWordListeningTotals(weekSeconds: 59, allTimeSeconds: 59).hasListeningActivity)
+        #expect(SpokenWordListeningTotals(weekSeconds: 0, allTimeSeconds: 60).hasListeningActivity)
     }
 
     @Test("Single-file chapter rows compute durations, active chapter, and completion state")
@@ -71,5 +77,32 @@ struct SpokenWordListeningStatsPolicyTests {
         )
         #expect(finished.allSatisfy { $0.isCompleted })
         #expect(finished.allSatisfy { !$0.isCurrent })
+
+        let byActiveIndex = SpokenWordSingleFileChapterPolicy.rows(
+            from: chapters,
+            totalDuration: 3_000,
+            activeChapterIndex: 1,
+            isFinished: false
+        )
+        #expect(byActiveIndex[0].isCompleted)
+        #expect(byActiveIndex[1].isCurrent)
+        #expect(byActiveIndex[1].progress == 0)
+        #expect(!byActiveIndex[2].isCompleted && !byActiveIndex[2].isCurrent)
+
+        #expect(abs(SpokenWordSingleFileChapterPolicy.chapterProgress(
+            position: 1_200,
+            chapterStart: 600,
+            chapterDuration: 1_200
+        ) - 0.5) < 0.001)
+        #expect(SpokenWordSingleFileChapterPolicy.chapterProgress(
+            position: 300,
+            chapterStart: 600,
+            chapterDuration: 1_200
+        ) == 0)
+        #expect(SpokenWordSingleFileChapterPolicy.chapterProgress(
+            position: nil,
+            chapterStart: 600,
+            chapterDuration: 1_200
+        ) == 0)
     }
 }

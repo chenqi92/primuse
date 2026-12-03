@@ -32,9 +32,42 @@ final class TVTingReaderChapterLookupTests: XCTestCase {
                             sessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")))
 
         XCTAssertEqual(library.sourceVisibleSongs(ting.id, ids: [longID("c1")])?.count, 0, "the long id alone misses the TV's row")
-        let found = store.tingReaderChapterSongs(sourceID: ting.id, ids: ["c1", "c2", "missing"].map(longID))
+        let found = await store.tingReaderChapterSongs(sourceID: ting.id, ids: ["c1", "c2", "missing"].map(longID))
         XCTAssertEqual(found.map { Set($0.compactMap { TingReaderAPIProtocol.trackReference(from: $0.filePath)?.chapterID }) },
                        ["c1", "c2"])
+    }
+
+    func testAudiobookshelfShortIDsAndSleepTimerFadeStateWorkOnTV() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TVAudiobookshelfLookupTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let defaultsName = "TVAudiobookshelfLookupTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let sources = SourcesStore(storageDirectoryURL: directory)
+        let library = MusicLibrary(storageDirectory: directory)
+        let abs = MusicSource(id: "abs-source", name: "ABS", type: .audiobookshelf)
+        try sources.addDurably(abs)
+        let path = AudiobookshelfAPIProtocol.trackPath(itemID: "li_1", kind: .file(ino: "99"), fileExtension: "m4b")
+        let longID = try XCTUnwrap(AudiobookshelfAPIProtocol.songID(sourceID: abs.id, trackPath: path))
+        let song = Song(id: TVScanPipelinePolicy.canonicalSongID(longID), title: "Part 1", fileFormat: .m4a, filePath: path, sourceID: abs.id, genre: "Audiobook")
+        library.addSongs([song])
+        await library.waitForCatalogMirror()
+        let store = TVStore(sourcesStore: sources, library: library, defaults: defaults,
+                            sessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")))
+
+        let found = await store.tingReaderChapterSongs(sourceID: abs.id, ids: [longID])
+        XCTAssertEqual(found?.map(\.filePath), [path])
+        XCTAssertTrue(store.tingReaderProgressSync.hasSources)
+
+        store.setSleepTimer(minutes: 15)
+        XCTAssertEqual(store.sleepTimerMinutes, 15)
+        XCTAssertNotNil(store.sleepTimerEndDate)
+        XCTAssertNotNil(store.sleepTimerTask)
+        store.cancelSleepTimer()
+        XCTAssertEqual(store.sleepTimerMinutes, 0)
+        XCTAssertNil(store.sleepTimerEndDate)
+        XCTAssertNil(store.sleepTimerTask)
     }
 }
 #endif

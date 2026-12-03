@@ -548,7 +548,7 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
                     ?? "\(self.title) \(position + 1)"
             }
             return Song(
-                id: Self.hash("\(sourceID):audiobookshelf:\(id):\(file.ino)"),
+                id: AudiobookshelfAPIProtocol.songID(sourceID: sourceID, itemID: id, kind: .file(ino: file.ino)),
                 title: title,
                 albumID: id,
                 artistID: authorIDs.first,
@@ -583,7 +583,7 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
             let file = episode.audioFile
             let year = episode.publishedAt.map { Calendar(identifier: .gregorian).component(.year, from: $0) }
             return Song(
-                id: Self.hash("\(sourceID):audiobookshelf:\(id):episode:\(episode.id)"),
+                id: AudiobookshelfAPIProtocol.songID(sourceID: sourceID, itemID: id, kind: .episode(id: episode.id)),
                 title: episode.title,
                 albumID: id,
                 albumTitle: self.title,
@@ -612,10 +612,6 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
     private static func revisionValue(_ date: Date?) -> Int64 {
         guard let date else { return 0 }
         return Int64(date.timeIntervalSince1970 * 1_000)
-    }
-
-    private static func hash(_ value: String) -> String {
-        SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 }
 
@@ -1543,7 +1539,7 @@ public actor AudiobookshelfServiceClient {
     }
 
     private static func isAuthenticationFailure(_ statusCode: Int) -> Bool {
-        statusCode == 401 || statusCode == 403
+        statusCode == 401
     }
 
     private static func makeSession() -> URLSession {

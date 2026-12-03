@@ -204,7 +204,7 @@ public enum PodcastEpisodeSearchPolicy {
         return tokens.allSatisfy { combined.contains($0) }
     }
 
-    private static func normalized(_ text: String) -> String {
+    public static func normalized(_ text: String) -> String {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
     }
 }
@@ -411,11 +411,13 @@ public enum PodcastRefreshSchedule {
 
 /// 播客页(以及首页「播客」那一面、Mac 播客页)正文里的几个区块。
 public enum PodcastLibrarySection: String, CaseIterable, Sendable {
+    case rememberedQueue
     case myShows
     case continueListening
     case latestEpisodes
     case likedEpisodes
     case localShows
+    case listeningStats
 
     /// 「我的节目」是进节目页的唯一常驻入口,只能挪位置不能关。
     public var canHide: Bool { self != .myShows }
@@ -447,7 +449,10 @@ public struct PodcastLibrarySectionLayout: Equatable, Sendable {
         if hasSubscriptions { return visibleSections }
         guard hasLibraryEpisodes else { return [] }
         // 只有资料库节目时，它们占用常驻的「我的节目」，即使先前收起了额外的资料库区块也能进入。
-        return visibleSections.filter { $0 == .myShows || $0 == .continueListening || $0 == .likedEpisodes }
+        return visibleSections.filter {
+            $0 == .rememberedQueue || $0 == .myShows || $0 == .continueListening
+                || $0 == .likedEpisodes || $0 == .listeningStats
+        }
     }
 
     public var isDefault: Bool { self == Self() }

@@ -18,6 +18,7 @@ struct MacPodcastLibraryView: View {
     @State private var search = PodcastDirectorySearch()
     @State private var page: Page = .library
     @State private var feedPreviewURL: URL?
+    @State private var matchedEpisodes: [PodcastEpisode] = []
     @FocusState private var searchFocused: Bool
 
     @Environment(MusicLibrary.self) private var library
@@ -56,6 +57,7 @@ struct MacPodcastLibraryView: View {
             if loaded { store.refreshAllIfDue() }
         }
         .task(id: search.trimmedQuery) { await search.run() }
+        .task(id: episodeSearchKey) { await runEpisodeSearch() }
         .navigationDestination(item: $feedPreviewURL) { url in
             PodcastShowDetailView(source: .feed(url))
         }
@@ -206,8 +208,10 @@ struct MacPodcastLibraryView: View {
                         PodcastShowsGrid(navigation: navigation, findQuery: findQuery, organizes: true)
                             .padding(.horizontal, -16)
                     }
-                    PodcastEpisodeSearchResultsSection(navigation: navigation, query: search.query)
-                        .padding(.horizontal, -16)
+                    if !matchedEpisodes.isEmpty {
+                        PodcastEpisodeSearchResultsSection(navigation: navigation, matches: matchedEpisodes)
+                            .padding(.horizontal, -16)
+                    }
                 }
                 MacPodcastSearchResults(search: search, openShow: openDirectoryShow) { feedPreviewURL = $0 }
             }
@@ -232,6 +236,34 @@ struct MacPodcastLibraryView: View {
 
     private func openDirectoryShow(_ show: PodcastDirectoryShow) {
         navigation.pushedDirectoryShow = show
+    }
+
+    private var episodeSearchKey: String {
+        let trimmed = search.trimmedQuery
+        guard !trimmed.isEmpty else { return "" }
+        return "\(trimmed)|\(store.searchCatalogSignature)"
+    }
+
+    private func runEpisodeSearch() async {
+        let query = search.trimmedQuery
+        guard !PodcastEpisodeSearchPolicy.tokens(from: query).isEmpty else {
+            matchedEpisodes = []
+            return
+        }
+        do {
+            try await Task.sleep(for: .milliseconds(150))
+        } catch {
+            return
+        }
+        let snapshot = store.searchableSnapshot()
+        let results = await PodcastEpisodeSearchEngine.shared.searchAll(
+            episodesByShow: snapshot.episodesByShow,
+            showTitles: snapshot.showTitles,
+            query: query,
+            limit: PodcastEpisodeSearchResultsSection.defaultLimit
+        )
+        guard !Task.isCancelled else { return }
+        matchedEpisodes = results
     }
 }
 

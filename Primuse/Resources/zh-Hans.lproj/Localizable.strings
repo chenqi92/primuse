@@ -236,6 +236,8 @@
 "queue_empty_desc" = "添加歌曲到队列";
 "queue_empty_mac_hint_format" = "播放一首歌、一张专辑或一个歌单，接下来要播的歌会排在这里。也可以在歌曲上右键选「%@」。";
 "queue_clear_played" = "清除已播放";
+"queue_keep_order" = "播放列表保持";
+"queue_keep_order_footer" = "打开后播放列表按原来的顺序显示，正在播放的那首高亮，歌不随播放挪位置；随机播放时按随机排好的顺序。";
 "up_next" = "接下来播放";
 
 // MARK: - 搜索
@@ -3560,6 +3562,18 @@
 "keyboard_shortcut_edit_tags" = "编辑当前歌曲标签";
 "keyboard_shortcut_navigate_back" = "返回上一页";
 "keyboard_shortcut_navigate_forward" = "前进下一页";
+"global_hotkeys_section_title" = "全局快捷键";
+"global_hotkeys_section_hint" = "即使 Primuse 在后台也能控制播放与桌面歌词。基于 macOS 原生热键接口，无需辅助功能权限。已被系统或其他应用保留的组合键可能不会生效。";
+"global_hotkeys_enable_title" = "启用全局快捷键";
+"global_hotkeys_enable_subtitle" = "在任意应用中响应下方的快捷键";
+"global_hotkeys_clear_all" = "清除全部全局快捷键";
+"global_hotkeys_recorder_idle" = "准备录制全局快捷键";
+"global_hotkeys_recorder_idle_hint" = "点击下方任意操作即可指定按键组合，所有操作默认不绑定。";
+"global_hotkeys_press_combination" = "请按下包含 Command 或 Control 的组合键。";
+"global_hotkeys_modifier_required" = "全局快捷键必须包含 Command 或 Control 修饰键。";
+"global_hotkeys_option_only_unsupported" = "不能仅使用 Option 或 Option-Shift 作为全局快捷键，请同时包含 Command 或 Control。";
+"global_hotkeys_registration_failed" = "系统未能注册此快捷键。";
+"global_hotkeys_in_app_conflict_format" = "与应用内快捷键“%@”相同，将优先触发全局快捷键。";
 
 /* MARK: - macOS 歌词格式转换 */
 "lyrics_converter_title" = "歌词格式转换";
@@ -6989,6 +7003,12 @@
 "player_radio_artwork_style_title" = "台标样式";
 "player_artwork_style_radio_footer" = "铺满：台标从屏幕顶端铺满整个宽度，下沿渐隐进背景。只用于 iPhone 竖屏的播放页。";
 "player_full_bleed_middle_softening" = "中部柔化";
+"player_artwork_card_look_title" = "卡片样式";
+"player_artwork_card_look_soft" = "柔光";
+"player_artwork_card_look_classic" = "经典";
+"player_artwork_card_look_description" = "柔光：去掉黑色投影，封面垫在用它自己颜色做成的柔和光晕上，边缘一圈上亮下暗的微光、轻轻羽化，像浮在背景里。经典：原来的卡片和投影。只改卡片式的封面；铺满的封面、歌词页的小封面和有声书书封不变。";
+"player_artwork_card_float" = "封面悬浮";
+"player_artwork_card_float_description" = "播放时封面极慢地上下浮动一点，暂停时停住。只在柔光样式下有效；打开了「减弱动态效果」时不动。";
 "player_full_bleed_top_softening" = "铺满时顶部柔化";
 "player_full_bleed_top_softening_description" = "封面铺满时，状态栏和下拉把手那一截换成模糊的封面，往下渐渐变清楚：时间看得清，顶上也不再是一刀切的照片边。音乐和播客共用这一项。";
 "player_always_dark_title" = "播放页始终用深色";
@@ -8592,5 +8612,30 @@
 "custom_header_error_invalid_value" = "值里不能包含换行或空字符。";
 "custom_header_error_value_too_long" = "值太长(最多 4,096 字节)。";
 "custom_header_error_too_many" = "最多只能添加 16 个请求头。";
+"sleep_timer_shake_to_extend" = "摇一摇延长定时";
+"sleep_timer_shake_to_extend_desc" = "在倒计时最后 5 分钟或渐弱期间轻摇手机，自动延长 15 分钟。";
+"smart_speed_level_title" = "停顿缩短强度";
+"smart_speed_level_off" = "关闭";
+"smart_speed_level_mild" = "轻柔";
+"smart_speed_level_standard" = "标准";
+"smart_speed_level_strong" = "强力";
+"audio_effects_scope_all" = "全部";
+"audio_effects_scope_this_show" = "当前节目";
+"audio_effects_scope_this_book" = "当前书籍";
+"audio_effects_reset_custom" = "恢复默认";
+"audio_effects_effective_rate_format" = "等效约 %@";
+"intent_toggle_voice_boost_title" = "切换语音增强";
+"intent_toggle_voice_boost_description" = "开启或关闭当前播客或有声书的语音增强。";
+"intent_listening_nothing_playing" = "当前没有正在播放的内容。";
+"intent_voice_boost_unavailable" = "仅在播放播客或有声书时可开启语音增强。";
+"intent_voice_boost_enabled" = "已开启语音增强。";
+"intent_voice_boost_disabled" = "已关闭语音增强。";
+"intent_cycle_smart_speed_title" = "切换停顿缩短强度";
+"intent_cycle_smart_speed_description" = "在关闭、轻柔、标准、强力之间循环切换当前播客或有声书的停顿缩短强度。";
+"intent_smart_speed_unavailable" = "仅在播放播客或有声书时可调整停顿缩短。";
+"intent_smart_speed_set_format" = "停顿缩短已设为%@。";
+"ai_recommendation_saved_playlist_format" = "已存为歌单「%1$@」，共 %2$d 首";
 "chapter_open_link" = "打开章节链接";
 "podcast_search_episodes_prompt" = "搜索单集";
+"podcast_section_remembered_queue" = "上次的队列";
+"podcast_section_listening_stats" = "收听统计";

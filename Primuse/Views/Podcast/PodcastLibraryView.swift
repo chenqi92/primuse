@@ -381,9 +381,6 @@ struct PodcastLibraryContent: View {
                 // 没有喜欢的)画不出东西也照样占一份 28,挪到中间的区块下面就空出两倍。
                 // 区块只有几块,里面的节目网格自己是惰性的。
                 VStack(alignment: .leading, spacing: 28) {
-                    if onManageShows == nil {
-                        PodcastLibraryOverviewHeader()
-                    }
                     // 先后与显隐由「…›调整区块」定。
                     ForEach(sections, id: \.self) { section in
                         sectionContent(section)
@@ -405,6 +402,7 @@ struct PodcastLibraryContent: View {
     @ViewBuilder
     private func sectionContent(_ section: PodcastLibrarySection) -> some View {
         switch section {
+        case .rememberedQueue: PodcastRememberedQueueSection()
         // 文件夹与标签只在播客页上整理;首页那一面和电台那一面一样,只摆节目。
         case .myShows:
             if store.shows.isEmpty {
@@ -416,6 +414,7 @@ struct PodcastLibraryContent: View {
         case .latestEpisodes: PodcastLatestEpisodesSection(navigation: navigation)
         case .likedEpisodes: PodcastLikedEpisodesSection(navigation: navigation)
         case .localShows: PodcastLocalShowsSection(navigation: navigation)
+        case .listeningStats: PodcastListeningStatsSection()
         }
     }
 }
@@ -425,21 +424,25 @@ struct PodcastLibraryContent: View {
 extension PodcastLibrarySection {
     var title: LocalizedStringKey {
         switch self {
+        case .rememberedQueue: "podcast_section_remembered_queue"
         case .myShows: "podcast_my_shows"
         case .continueListening: "podcast_continue_listening"
         case .latestEpisodes: "podcast_latest_episodes"
         case .likedEpisodes: "podcast_liked_episodes"
         case .localShows: "podcast_local_shows"
+        case .listeningStats: "podcast_section_listening_stats"
         }
     }
 
     var systemImage: String {
         switch self {
+        case .rememberedQueue: "text.line.first.and.arrowtriangle.forward"
         case .myShows: "square.grid.2x2"
         case .continueListening: "play.circle"
         case .latestEpisodes: "clock"
         case .likedEpisodes: "heart"
         case .localShows: "internaldrive"
+        case .listeningStats: "chart.bar"
         }
     }
 }

@@ -53,6 +53,11 @@ public struct SpokenWordPartPosition: Equatable, Sendable {
     }
 }
 
+public enum SpokenWordRemainingTimeDisplay: Equatable, Sendable {
+    case underAMinute
+    case roundedMinutes(TimeInterval)
+}
+
 public enum SpokenWordNowPlayingPolicy {
     /// 已有关联文件时保留入口,读取中或失败也能进去查看和重试。
     public static func offersTranscript(
@@ -153,6 +158,15 @@ public enum SpokenWordNowPlayingPolicy {
         guard seconds.isFinite, seconds > 0 else { return 0 }
         let rate = Double(SpokenWordPlaybackRatePolicy.clamped(rate))
         return seconds / rate
+    }
+
+    public static func remainingTimeDisplay(
+        forContent seconds: TimeInterval,
+        rate: Float
+    ) -> SpokenWordRemainingTimeDisplay {
+        let listening = listeningTime(forContent: seconds, rate: rate)
+        guard listening.isFinite, listening >= 60 else { return .underAMinute }
+        return .roundedMinutes((listening / 60).rounded() * 60)
     }
 
     /// Content time left in the part being heard: to the next chapter mark

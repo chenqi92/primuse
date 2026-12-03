@@ -1138,7 +1138,7 @@ final class AppServices {
     let serverCatalogAutoRefresh: ServerCatalogAutoRefreshCoordinator
     let plexServerLinks: PlexServerLinkRefresher
     let serverMirrorRefresh: ServerMirrorRefreshCoordinator
-    let tingReaderProgressSync: TingReaderProgressSyncCoordinator
+    let tingReaderProgressSync: ServerSpokenWordProgressSyncCoordinator
     let alwaysDownload: AlwaysDownloadCoordinator
     #if os(iOS) || os(macOS)
     let localReferenceRefresh: LocalReferenceRefreshService
@@ -1518,20 +1518,18 @@ final class AppServices {
             scraperService: scraper,
             player: player
         )
-        self.tingReaderProgressSync = TingReaderProgressSyncCoordinator(
+        self.tingReaderProgressSync = ServerSpokenWordProgressSyncCoordinator(
             sources: { [weak store] in store?.sources ?? [] },
-            songs: { [weak library] in
-                guard let library, library.isUsable else { return nil }
-                return library.sourceVisibleSongs($0, ids: $1)
-            },
+            songs: { [weak library] in await library?.isUsable == true ? library?.sourceVisibleSongsOffTheMain($0, ids: $1) : nil },
             fetch: { [weak manager] source in
                 guard let manager else { throw CancellationError() }
                 return try await manager.fetchRecentTingReaderProgress(for: source)
             },
-            protectedSongID: { [weak player] in
-                guard let player, player.isPlaying || player.isLoading else { return nil }
-                return player.currentSong?.id
+            fetchAudiobookshelf: { [weak manager] source in
+                guard let manager else { throw CancellationError() }
+                return try await manager.fetchRecentAudiobookshelfProgress(for: source)
             },
+            protectedSongID: { [weak player] in (player?.isPlaying == true || player?.isLoading == true) ? player?.currentSong?.id : nil },
             didAdopt: { [weak player] song in player?.applySyncedSpokenWordPosition(for: song) },
             didFinishAdopting: { [weak player] in player?.followSpokenWordBookIfPaused() }
         )
@@ -2844,29 +2842,29 @@ final class AppServices {
 
     private func refreshSiriSongs() async -> Bool {
         guard musicLibrary.isUsable else { return false }
+        // 挑完输入已经变了(扫描、补读还在改曲库)时记下变成的样子:隔一会儿再看,两次一样了才重挑,不跟着曲库一遍遍从头挑。
+        var unsettled: (inputs: SiriSongSuggestionCache.Inputs, rounds: Int)?
         while !Task.isCancelled {
+            if let unsettled, (try? await Task.sleep(for: SiriSongSuggestionCache.quietWait(afterUnsettledRounds: unsettled.rounds))) == nil { return false }
             guard let books = await siriCatalogBookList(), !Task.isCancelled else { return false }
             let inputs = siriSongSuggestionInputs(limit: siriSongShortcutLimit(bookCount: books.count))
+            if let previous = unsettled, previous.inputs != inputs {
+                unsettled = (inputs, previous.rounds + 1)
+                continue
+            }
             guard let reader = PlaybackCatalogAccess.reader(for: musicLibrary) else { return false }
             let unanswered = SiriSongSelectionFailure()
             let selected = await siriSongSuggestions.songs(for: inputs) {
-                do {
-                    return try await reader.read { catalog in
-                        try SiriSongCatalog.shortcuts(priorityIDs: inputs.priorityIDs, limit: inputs.limit) { body in
-                            try catalog.forEachSong(.visibleMusic) { _, song in body(song) }
-                        }
-                    }
-                } catch {
-                    plog("Siri song shortcuts: catalog read failed (\(error)); skipping this round")
-                    unanswered.mark()
-                    return nil
-                }
+                await SiriSongSuggestionCache.selectFromTheCatalog(reader, inputs: inputs, unanswered: unanswered)
             }
             if unanswered.isMarked { return false }
             guard let currentBooks = await siriCatalogBookList(), !Task.isCancelled else { return false }
             // A source can disappear or metadata can land while selection runs.
             let current = siriSongSuggestionInputs(limit: siriSongShortcutLimit(bookCount: currentBooks.count))
-            guard inputs == current, let selected else { continue }
+            guard inputs == current, let selected else {
+                unsettled = (current, (unsettled?.rounds ?? 0) + 1)
+                continue
+            }
             siriShortcutSongs = selected
             return true
         }

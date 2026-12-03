@@ -876,7 +876,7 @@ struct MacMiniPlayerView: View {
 }
 
 /// 迷你播放器底下的队列。和队列面板一样从上往下是已播放、正在播放、接下来(见 `QueueHistoryLayout`),
-/// 打开时停在正在播放,往上翻是已播放;随机时按实际要放的先后排。
+/// 打开时停在正在播放,往上翻是已播放;随机时按实际要放的先后排。「播放列表保持」时不分段(见 `QueueListOrder`)。
 private struct MacMiniQueueList: View {
     @Environment(AudioPlayerService.self) private var player
     @Environment(MusicLibrary.self) private var library
@@ -888,15 +888,9 @@ private struct MacMiniQueueList: View {
 
     var body: some View {
         let entries = player.queueEntries
-        let history = entries.isEmpty
-            ? (entries: [QueuePresentationEntry](), totalCount: 0)
-            : player.playedQueueHistory(limit: historyLimit)
-        let upcomingEntries = entries.isEmpty ? [] : player.upcomingQueueEntries
-        let layout = QueueHistoryLayout(
-            playedCount: history.totalCount,
-            upcomingCount: upcomingEntries.count,
-            historyLimit: historyLimit
-        )
+        let list = player.queueList(historyLimit: historyLimit)
+        let layout = list.layout
+        let order = list.order
         let revealsCurrent = player.currentSong != nil && layout.revealsCurrentOnAppear
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
@@ -907,20 +901,20 @@ private struct MacMiniQueueList: View {
                         emptyState
                     } else {
                         if layout.playedCount > 0 {
-                            historySection(history.entries, layout: layout)
+                            historySection(list.rowsBeforeCurrent, layout: layout, order: order)
                         }
                         if let current = player.currentSong {
                             // currentIndex 在切歌/换队列瞬间可能越界, 先钳到合法区间。
                             let currentEntry = entries[min(max(player.currentIndex, 0), entries.count - 1)]
                             VStack(alignment: .leading, spacing: 8) {
-                                sectionTitle("now_playing")
+                                if order.showsSectionHeaders { sectionTitle("now_playing") }
                                 row(currentEntry, ordinal: layout.currentOrdinal, totalCount: layout.totalCount, song: current, isPlaying: true)
                             }
                             .accessibilityElement(children: .contain)
-                            .padding(.bottom, 4)
+                            .padding(.bottom, order.showsSectionHeaders ? 4 : 0)
                             .id(Self.nowPlayingAnchor)
                         }
-                        upcomingSections(upcomingEntries, layout: layout)
+                        upcomingSections(list.upcoming, layout: layout, order: order)
                     }
                 }
                 .padding(.vertical, 4)
@@ -931,15 +925,17 @@ private struct MacMiniQueueList: View {
                 .pmForceHideScrollers()
             }
             .scrollIndicators(.hidden)
-            // 每次切到队列都停在正在播放这一段;开着时切歌不去抢正在看的位置。
-            .onAppear {
-                guard revealsCurrent else { return }
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
-                    proxy.scrollTo(Self.nowPlayingAnchor, anchor: .top)
-                }
-            }
+            // 每次切到队列都停在正在播放这一段(保持时停在中间);开着时切歌不去抢正在看的位置,换排法时再定一次。
+            .onAppear { if revealsCurrent { reveal(proxy, order: order) } }
+            .onChange(of: order) { _, newOrder in reveal(proxy, order: newOrder) }
+        }
+    }
+
+    private func reveal(_ proxy: ScrollViewProxy, order: QueueListOrder) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            proxy.scrollTo(Self.nowPlayingAnchor, anchor: order.centersCurrentOnReveal ? .center : .top)
         }
     }
 
@@ -965,10 +961,10 @@ private struct MacMiniQueueList: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    /// 已播放:最早的在上,刚放完的紧挨正在播放。更早的收在顶上的「显示更早的」里。
-    private func historySection(_ played: [QueuePresentationEntry], layout: QueueHistoryLayout) -> some View {
+    /// 已播放:最早的在上,刚放完的紧挨正在播放。更早的收在顶上的「显示更早的」里。保持时不带标题、不压暗。
+    private func historySection(_ played: [QueuePresentationEntry], layout: QueueHistoryLayout, order: QueueListOrder) -> some View {
         QueueSectionStack(spacing: 8) {
-            sectionTitle("played")
+            if order.showsSectionHeaders { sectionTitle("played") }
             if layout.nextRevealCount > 0 {
                 PMScrollingButton {
                     historyLimit = layout.expandedHistoryLimit
@@ -984,23 +980,22 @@ private struct MacMiniQueueList: View {
         } rows: {
             ForEach(Array(played.enumerated()), id: \.element.id) { index, presentation in
                 row(presentation.entry, ordinal: layout.historyOrdinal(visibleOffset: index), totalCount: layout.totalCount)
-                    .opacity(0.55)
+                    .opacity(order.dimsRowsBeforeCurrent ? 0.55 : 1)
             }
         }
-        .padding(.bottom, 4)
+        .padding(.bottom, order.showsSectionHeaders ? 4 : 0)
     }
 
     /// 接下来:自己排的歌在前,播完后自动续上的相似歌曲单独一段。
     @ViewBuilder
-    private func upcomingSections(_ upcomingEntries: [QueuePresentationEntry], layout: QueueHistoryLayout) -> some View {
+    private func upcomingSections(_ upcomingEntries: [QueuePresentationEntry], layout: QueueHistoryLayout, order: QueueListOrder) -> some View {
         let upNext = QueueContinuationPolicy.splitUpcoming(upcomingEntries) {
             player.isAutoContinuationEntry($0.entry)
         }
         // 外层是普通的 VStack,行一定要放进惰性列表,整条队列才不会一打开就全建出来。
         if !upNext.queued.isEmpty {
             QueueSectionStack(spacing: 8) {
-                sectionTitle("up_next")
-                    .padding(.top, 6)
+                if order.showsSectionHeaders { sectionTitle("up_next").padding(.top, 6) }
             } rows: {
                 ForEach(Array(upNext.queued.enumerated()), id: \.element.id) { index, presentation in
                     row(presentation.entry, ordinal: layout.upcomingOrdinal(offset: index), totalCount: layout.totalCount)

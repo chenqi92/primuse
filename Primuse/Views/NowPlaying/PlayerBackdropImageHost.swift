@@ -832,6 +832,8 @@ struct PlayerBackdropPrewarmer: View {
     private var podcastArtworkStyleRawValue = NowPlayingArtworkStyle.card.rawValue
     @AppStorage(PlayerAppearancePreferences.fullBleedTopSofteningKey)
     private var fullBleedTopSoftening = PlayerAppearancePreferences.fullBleedTopSofteningByDefault
+    @AppStorage(NowPlayingArtworkCardLook.storageKey)
+    private var cardLookRawValue = NowPlayingArtworkCardLook.defaultValue.rawValue
 
     private struct PrewarmKey: Equatable {
         let request: PlayerBackdropResolver.Request
@@ -895,8 +897,23 @@ struct PlayerBackdropPrewarmer: View {
                 sourceManager: sourceManager
             )
         }
+        // 柔光卡片封面底下那团光晕(一张 48 像素的小图)也提前备好,展开时和封面一起出现。
+        .task(id: cardGlowKey(song: song)) {
+            guard cardGlowKey(song: song).isSceneActive,
+                  let subject = ArtworkCardGlowSubject(song: song, coverRevision: player.coverRevision) else { return }
+            _ = await ArtworkCardGlowLoader.load(subject, sourceManager: sourceManager)
+        }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    /// 柔光样式、卡片封面(没选铺满)、不是 MV 时才用得上;有声书的书封不画光晕,播客单集照画。
+    private func cardGlowKey(song: Song?) -> ExtensionKey {
+        let isBook = song.map { SpokenWordStore.shared.isSpokenWord($0) && !SpokenWordStore.shared.isPodcast($0) && !PodcastPlaybackSong.isEpisode($0) } ?? true
+        let applies = NowPlayingArtworkCardLook(storedValue: cardLookRawValue) == .soft
+            && !usesFullBleedArtwork(song: song) && !player.isMusicVideoPlaybackActive && !isBook
+        let subject = applies ? ArtworkCardGlowSubject(song: song, coverRevision: player.coverRevision) : nil
+        return ExtensionKey(cacheKey: subject?.cacheKey, isSceneActive: subject != nil && scenePhase == .active)
     }
 
     /// 只有 iPhone 选了铺满封面、背景是封面取色时才用得上；电台的台标和 MV 不铺这一截，也不备。

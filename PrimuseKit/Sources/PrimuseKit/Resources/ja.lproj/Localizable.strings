@@ -1136,3 +1136,14 @@
 "listeningShare.error.tooLarge" = "共有する内容がサイズの上限を超えているか、書き出せない音声が含まれています。";
 "listeningShare.error.incompleteFile" = "ファイルが不完全です。もう一度共有してください。";
 "send_to_tv_credential_custom_headers" = "カスタムHTTPヘッダー";
+"server_identity_mismatch_error" = "%@ のサーバーは、このソースが以前接続したサーバーではありません。Primuse はサインイン情報を送信していません。";
+"server_identity_notice_title" = "以前とは別のサーバー";
+"server_identity_notice_message" = "%@ のサーバーは、このソースが以前接続したサーバーではないため、Primuse はサインインしませんでした。自宅と同じアドレスを使う別の Wi-Fi ネットワークで起こることがあります。";
+"server_identity_notice_choose" = "対応を選ぶ";
+"server_identity_trust_action" = "このサーバーを信頼";
+"server_identity_keep_not_connecting_action" = "接続しないままにする";
+"server_identity_decision_message" = "サーバーを交換または再インストールした場合にのみ信頼してください。以後 Primuse はこのサーバーにサインインします。接続しないままにすると、Primuse はこのサーバーにサインインせず、今後は通知しません。";
+"server_identity_diag_title" = "サーバーの識別";
+"server_identity_diag_first_use" = "このアドレスへの初めての接続です。サインインに成功すると、Primuse はこのサーバーを記憶します。";
+"server_identity_diag_match" = "以前と同じサーバーです。";
+"server_identity_diag_mismatch_suggestion" = "サーバーを交換または再インストールした場合は、ソースで「このサーバーを信頼」を選んでください。それ以外の場合は、自分のネットワークから接続するか、公開アドレスを使ってください。";

@@ -354,12 +354,6 @@ struct SourceDirectorySelectionSession {
     let previousDirectories: [String]
 }
 
-enum MetadataReadingText {
-    static func string(_ key: String) -> String {
-        NSLocalizedString(key, tableName: "MetadataReading", bundle: .main, comment: "")
-    }
-}
-
 /// 桌面端不提供这个选择 —— 见 `MetadataReadingMode.offersUserSelection`。
 #if !os(macOS)
 struct MetadataBackfillPerformanceButton<Label: View>: View {
@@ -1119,6 +1113,7 @@ struct SourcesContentView: View {
                ) {
                 GoogleDriveAccessChangeNotice()
             }
+            ServerIdentityNoticeView(sourceID: source.id)
 
             sourceCardFooter(source, dirs: dirs, isSourceCaching: isSourceCaching)
         }

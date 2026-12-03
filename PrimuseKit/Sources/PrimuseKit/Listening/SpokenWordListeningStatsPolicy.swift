@@ -1,7 +1,29 @@
 import Foundation
 
+/// 某一有声空间从播放历史聚合出的本周与历史累计收听时长，
+/// 与「缩短停顿已节省时间」解耦缓存，避免播放时钟每拍重扫历史。
+public struct SpokenWordListeningTotals: Equatable, Sendable {
+    public let weekSeconds: TimeInterval
+    public let allTimeSeconds: TimeInterval
+
+    public static let zero = Self(weekSeconds: 0, allTimeSeconds: 0)
+
+    public init(weekSeconds: TimeInterval, allTimeSeconds: TimeInterval) {
+        self.weekSeconds = weekSeconds.isFinite && weekSeconds > 0 ? weekSeconds : 0
+        self.allTimeSeconds = allTimeSeconds.isFinite && allTimeSeconds > 0 ? allTimeSeconds : 0
+    }
+
+    public var hasListeningActivity: Bool {
+        weekSeconds >= SpokenWordListeningStatsSummary.minimumListeningSeconds
+            || allTimeSeconds >= SpokenWordListeningStatsSummary.minimumListeningSeconds
+    }
+}
+
 /// 播客与有声书收听统计摘要（本周 / 累计 / 静音跳过节省时间），供书架与播客页的统计条复用。
 public struct SpokenWordListeningStatsSummary: Equatable, Sendable {
+    public static let minimumListeningSeconds: TimeInterval = 60
+    public static let minimumSavingsSeconds: TimeInterval = 30
+
     public let weekSeconds: TimeInterval
     public let allTimeSeconds: TimeInterval
     public let silenceSkipSavedSeconds: TimeInterval
@@ -18,7 +40,9 @@ public struct SpokenWordListeningStatsSummary: Equatable, Sendable {
 
     /// 避免刚装应用或误点几秒就展示全零统计条。
     public var hasAnyActivity: Bool {
-        weekSeconds >= 60 || allTimeSeconds >= 60 || silenceSkipSavedSeconds >= 30
+        weekSeconds >= Self.minimumListeningSeconds
+            || allTimeSeconds >= Self.minimumListeningSeconds
+            || silenceSkipSavedSeconds >= Self.minimumSavingsSeconds
     }
 
     private static func sanitized(_ value: TimeInterval) -> TimeInterval {
@@ -71,6 +95,33 @@ public struct SpokenWordSingleFileChapterRow: Equatable, Sendable, Identifiable 
 }
 
 public enum SpokenWordSingleFileChapterPolicy {
+    /// 计算单章内进度（0...1），供独立的当前章进度条小视图单独订阅播放时间时调用。
+    public static func chapterProgress(
+        position: TimeInterval?,
+        chapterStart: TimeInterval,
+        chapterDuration: TimeInterval?
+    ) -> Double {
+        guard let position, position.isFinite, position >= chapterStart,
+              let chapterDuration, chapterDuration.isFinite, chapterDuration > 0 else { return 0 }
+        return min(1, max(0, (position - chapterStart) / chapterDuration))
+    }
+
+    /// 仅按当前章节下标生成章节行，不读取实时播放秒数，避免详情页随播放时钟每拍整页重建。
+    public static func rows(
+        from chapters: [MediaChapter],
+        totalDuration: TimeInterval,
+        activeChapterIndex: Int?,
+        isFinished: Bool
+    ) -> [SpokenWordSingleFileChapterRow] {
+        buildRows(
+            from: chapters,
+            totalDuration: totalDuration,
+            activeIndex: isFinished ? nil : activeChapterIndex,
+            position: nil,
+            isFinished: isFinished
+        )
+    }
+
     /// 由内嵌或生成章节列表结合总时长与播放进度，生成单文件书详情页的章节行模型。
     public static func rows(
         from chapters: [MediaChapter],
@@ -78,8 +129,6 @@ public enum SpokenWordSingleFileChapterPolicy {
         playbackPosition: TimeInterval?,
         isFinished: Bool
     ) -> [SpokenWordSingleFileChapterRow] {
-        guard !chapters.isEmpty else { return [] }
-        let safeTotal = totalDuration.isFinite && totalDuration > 0 ? totalDuration : 0
         let position: TimeInterval? = {
             guard let playbackPosition, playbackPosition.isFinite, playbackPosition >= 0 else { return nil }
             return playbackPosition
@@ -88,6 +137,24 @@ public enum SpokenWordSingleFileChapterPolicy {
             guard !isFinished, let position else { return nil }
             return chapters.chapterIndex(at: position)
         }()
+        return buildRows(
+            from: chapters,
+            totalDuration: totalDuration,
+            activeIndex: activeIndex,
+            position: position,
+            isFinished: isFinished
+        )
+    }
+
+    private static func buildRows(
+        from chapters: [MediaChapter],
+        totalDuration: TimeInterval,
+        activeIndex: Int?,
+        position: TimeInterval?,
+        isFinished: Bool
+    ) -> [SpokenWordSingleFileChapterRow] {
+        guard !chapters.isEmpty else { return [] }
+        let safeTotal = totalDuration.isFinite && totalDuration > 0 ? totalDuration : 0
 
         return chapters.enumerated().map { index, chapter in
             let nextStart = index + 1 < chapters.count ? chapters[index + 1].startTime : nil
@@ -112,8 +179,8 @@ public enum SpokenWordSingleFileChapterPolicy {
             }()
             let progress: Double = {
                 if isCompleted { return 1 }
-                guard isCurrent, let position, let duration, duration > 0 else { return 0 }
-                return min(1, max(0, (position - chapter.startTime) / duration))
+                guard isCurrent else { return 0 }
+                return chapterProgress(position: position, chapterStart: chapter.startTime, chapterDuration: duration)
             }()
             return SpokenWordSingleFileChapterRow(
                 index: index,

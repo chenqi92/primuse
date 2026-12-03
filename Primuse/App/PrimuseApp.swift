@@ -653,7 +653,7 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
                 guard MacKeyboardShortcutPolicy.shouldHandleEvent(
                     isEditingText: MacKeyboardShortcutStore.isEditingText(in: window),
                     isEligibleWindow: Self.acceptsKeyboardShortcut(in: window),
-                    isRecordingShortcut: shortcutStore.recordingAction != nil
+                    isRecordingShortcut: shortcutStore.isRecordingShortcut
                 ) else { return input }
                 let shortcut = MacKeyboardShortcut.appKitShortcut(from: event)
                 if let action = MacKeyboardShortcutPolicy.action(
@@ -814,7 +814,7 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
         return MacKeyboardShortcutPolicy.shouldHandleEvent(
             isEditingText: MacKeyboardShortcutStore.isEditingText(in: window),
             isEligibleWindow: acceptsKeyboardShortcut(in: window),
-            isRecordingShortcut: shortcutStore.recordingAction != nil
+            isRecordingShortcut: shortcutStore.isRecordingShortcut
         )
     }
 

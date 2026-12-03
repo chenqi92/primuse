@@ -21,6 +21,8 @@ struct PodcastShowDetailView: View {
     @State private var pendingInsecureHost: String?
     @State private var filter: PodcastEpisodeFilter = .all
     @State private var searchText = ""
+    /// 由后台搜索索引防抖计算出的命中单集 ID；搜索框为空时为 nil（不做搜索过滤）。
+    @State private var matchedSearchEpisodeIDs: Set<String>?
     @State private var expandsSummary = false
     @State private var showsSettings = false
     @State private var shareSelection: ListeningShareSelection?
@@ -89,15 +91,31 @@ struct PodcastShowDetailView: View {
 
     // MARK: - Content
 
+    private struct ShowSearchKey: Equatable {
+        let showID: String
+        let showTitle: String
+        let query: String
+        let episodeCount: Int
+        let firstEpisodeID: String?
+        let lastEpisodeID: String?
+    }
+
     private func content(_ show: PodcastShow) -> some View {
         let all = store.episodes(forShowID: show.id)
         let ordered = PodcastEpisodeListPolicy.ordered(all, order: show.effectiveEpisodeOrder)
-        let tokens = PodcastEpisodeSearchPolicy.tokens(from: searchText)
         let visible = ordered.filter { episode in
             filter.includes(store.state(for: episode))
-                && (tokens.isEmpty || PodcastEpisodeSearchPolicy.matches(episode, showTitle: show.title, tokens: tokens))
+                && (matchedSearchEpisodeIDs?.contains(episode.id) ?? true)
         }
         let groups = PodcastEpisodeListPolicy.seasonGroups(visible, order: show.effectiveEpisodeOrder)
+        let searchKey = ShowSearchKey(
+            showID: show.id,
+            showTitle: show.title,
+            query: searchText,
+            episodeCount: all.count,
+            firstEpisodeID: all.first?.id,
+            lastEpisodeID: all.last?.id
+        )
         return List {
             Section {
                 #if os(macOS)
@@ -153,6 +171,31 @@ struct PodcastShowDetailView: View {
         #endif
         .refreshable {
             if store.isSubscribed(show.id) { await store.refresh(showID: show.id) }
+        }
+        .onChange(of: searchText) { _, next in
+            if PodcastEpisodeSearchPolicy.tokens(from: next).isEmpty {
+                matchedSearchEpisodeIDs = nil
+            }
+        }
+        .task(id: searchKey) {
+            if PodcastEpisodeSearchPolicy.tokens(from: searchKey.query).isEmpty {
+                matchedSearchEpisodeIDs = nil
+                return
+            }
+            do {
+                try await Task.sleep(for: .milliseconds(150))
+            } catch {
+                return
+            }
+            let currentEpisodes = store.episodes(forShowID: searchKey.showID)
+            let matches = await PodcastEpisodeSearchEngine.shared.matchingEpisodeIDs(
+                showID: searchKey.showID,
+                showTitle: searchKey.showTitle,
+                episodes: currentEpisodes,
+                query: searchKey.query
+            )
+            guard !Task.isCancelled else { return }
+            matchedSearchEpisodeIDs = matches
         }
         .sheet(item: $shareSelection) { ListeningShareExportView(selection: $0) }
         .sheet(isPresented: $showsSettings) {
@@ -554,12 +597,16 @@ enum PodcastClipboard {
 struct PodcastShowSettingsView: View {
     let showID: String
 
+    @Environment(AudioPlayerService.self) private var player
     @Environment(\.dismiss) private var dismiss
     /// 刚打开「仅保留最新一集」、这档节目又有较早单集的下载:问一次要不要现在删掉。
     @State private var asksToRemoveOlderDownloads = false
+    @State private var showsAudioEffects = false
     private var store: PodcastStore { PodcastStore.shared }
 
     var body: some View {
+        let _ = SpokenWordStore.shared.revision
+        let _ = SpokenWordAudioEffectsPreferences.shared.revision
         Form {
             if let show = store.show(id: showID) {
                 Section {
@@ -576,6 +623,18 @@ struct PodcastShowSettingsView: View {
                         Text("podcast_auto_download_footer")
                         Text("podcast_keep_latest_footer")
                     }
+                }
+                Section {
+                    let scopeID = PodcastPlaybackSong.bookID(for: show)
+                    Button {
+                        showsAudioEffects = true
+                    } label: {
+                        LabeledContent("spoken_word_speed_short") {
+                            Text(audioEffectsSummary(forScopeID: scopeID))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .tint(.primary)
                 }
                 Section {
                     Picker("podcast_skip_intro", selection: binding(\.skipIntroSeconds, show: show)) {
@@ -603,6 +662,18 @@ struct PodcastShowSettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .sheet(isPresented: $showsAudioEffects) {
+            if let show = store.show(id: showID) {
+                SpokenWordAudioEffectsSheet(
+                    targetBookID: PodcastPlaybackSong.bookID(for: show),
+                    isPodcastContext: true
+                )
+                .presentationDetents([.medium, .large])
+                #if os(macOS)
+                .frame(minWidth: 380, minHeight: 420)
+                #endif
+            }
+        }
         .alert("podcast_keep_latest_confirm_title", isPresented: $asksToRemoveOlderDownloads) {
             Button("podcast_keep_latest_confirm_remove", role: .destructive) {
                 store.removeOlderDownloadsForKeepLatest(showID: showID)
@@ -629,6 +700,36 @@ struct PodcastShowSettingsView: View {
             }
         }
         #endif
+    }
+
+    private func audioEffectsSummary(forScopeID scopeID: String) -> String {
+        let rate = SpokenWordPlaybackRatePolicy.bookRate(
+            stored: SpokenWordStore.shared.playbackRate(forBookID: scopeID),
+            globalSpokenWordRate: player.playbackSettings.spokenWordPlaybackRate
+        )
+        var parts = [SpokenWordPlaybackRatePolicy.label(for: rate)]
+        let override = SpokenWordAudioEffectsPreferences.shared.override(forScopeID: scopeID)
+        let globalSmart = SpokenWordAudioEffectsPolicy.globalSmartSpeedLevel(
+            enabled: player.playbackSettings.spokenWordSmartSpeedEnabled,
+            preferredLevel: player.playbackSettings.spokenWordSmartSpeedLevel
+        )
+        let smartLevel = SpokenWordAudioEffectsPolicy.effectiveSmartSpeedLevel(
+            space: .podcast,
+            override: override,
+            globalLevel: globalSmart
+        )
+        if smartLevel != .off {
+            parts.append(smartLevel.localizedTitle)
+        }
+        let voiceBoost = SpokenWordAudioEffectsPolicy.effectiveVoiceBoost(
+            space: .podcast,
+            override: override,
+            globalSpokenWordEnabled: player.playbackSettings.spokenWordVoiceBoostEnabled
+        )
+        if voiceBoost {
+            parts.append(String(localized: "spoken_word_voice_boost"))
+        }
+        return parts.joined(separator: " · ")
     }
 
     private func secondsLabel(_ seconds: Int) -> String {

@@ -1083,3 +1083,14 @@
 "listeningShare.error.tooLarge" = "Udostępniana zawartość przekracza limit rozmiaru lub obejmuje dźwięk, którego nie można wyeksportować.";
 "listeningShare.error.incompleteFile" = "Plik jest niekompletny. Udostępnij go ponownie.";
 "send_to_tv_credential_custom_headers" = "własne nagłówki HTTP";
+"server_identity_mismatch_error" = "Serwer pod adresem %@ nie jest tym, z którym to źródło łączyło się wcześniej. Primuse nie wysłał mu Twoich danych logowania.";
+"server_identity_notice_title" = "To nie ten sam serwer";
+"server_identity_notice_message" = "Serwer pod adresem %@ nie jest tym, z którym to źródło łączyło się wcześniej, więc Primuse się na nim nie zalogował. Może się to zdarzyć w innej sieci Wi-Fi, która używa tych samych adresów co Twoja sieć domowa.";
+"server_identity_notice_choose" = "Wybierz, co zrobić";
+"server_identity_trust_action" = "Ufaj temu serwerowi";
+"server_identity_keep_not_connecting_action" = "Nadal nie łącz";
+"server_identity_decision_message" = "Zaufaj mu tylko wtedy, gdy Twój serwer został wymieniony lub ponownie zainstalowany; od tej pory Primuse będzie się na nim logował. Jeśli nadal nie łączysz, Primuse nie zaloguje się na tym serwerze i nie będzie już o nim przypominał.";
+"server_identity_diag_title" = "Tożsamość serwera";
+"server_identity_diag_first_use" = "Pierwsze połączenie z tym adresem. Po zalogowaniu Primuse zapamięta ten serwer.";
+"server_identity_diag_match" = "To ten sam serwer co wcześniej.";
+"server_identity_diag_mismatch_suggestion" = "Jeśli serwer został wymieniony lub ponownie zainstalowany, wybierz „Ufaj temu serwerowi” w źródle. W przeciwnym razie połącz się z własnej sieci lub przez adres publiczny.";

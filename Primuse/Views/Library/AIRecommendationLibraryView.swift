@@ -343,6 +343,9 @@ struct AIRecommendationLibraryView: View {
                 .buttonStyle(.plain)
                 .disabled(playable.isEmpty)
                 .accessibilityLabel(Text("shuffle"))
+                // 这一组存成歌单或加进已有歌单(以场景名、选歌方向名为默认名)。
+                AIRecommendationPlaylistMenu(groupTitle: mixTitle, style: .mixCard) { displayedResults.map(\.song) }
+                    .disabled(displayedResults.isEmpty)
                 Spacer(minLength: 0)
                 #if os(macOS)
                 // Mac 的推荐页没有导航栏:两颗设置键排在卡片里刷新键的左边。
@@ -1049,6 +1052,8 @@ struct AIRecommendationLibraryView: View {
             }
             .buttonStyle(.plain)
             .disabled(displayedResults.map(\.song).filteredPlayable().isEmpty)
+            AIRecommendationPlaylistMenu(groupTitle: mixTitle, style: .panel) { displayedResults.map(\.song) }
+                .disabled(displayedResults.isEmpty)
             Menu {
                 Button { showsIntentManager = true } label: {
                     Label("ai_recommendation_intents_settings_title", systemImage: "wand.and.stars")

@@ -182,7 +182,8 @@ struct LibraryCatalogSmartPlaylistDirectoryTests {
             )
             let expected = LibraryFolderBrowsePolicy.sortedSongs(songs, order: .sorted(listOrder)).map(\.id)
             #expect(fromCatalog.ids == expected)
-            #expect(Array(fromCatalog.ids.suffix(3)) == ["s-1", "s-2", "s-3"])
+            // 空流派排在最后;同为空的按 id,跟着方向。
+            #expect(Array(fromCatalog.ids.suffix(3)) == (ascending ? ["s-1", "s-2", "s-3"] : ["s-3", "s-2", "s-1"]))
         }
     }
 

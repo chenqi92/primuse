@@ -20,17 +20,21 @@ import PrimuseKit
 final class PlayHistoryStore {
 
     private(set) var entries: [Entry] = [] {
-        didSet { entriesMutation &+= 1 }
+        didSet { entriesMutation &+= 1; recomputeSpaceListeningTotals() }
     }
     @ObservationIgnored private var entriesMutation: UInt64 = 0
     @ObservationIgnored private var playCountsCache: (mutation: UInt64, counts: [String: Int])?
     /// Legacy override sets retained for unit tests and pre-content history entries.
     // crash-pattern: allow song-id-collection-property legacy spoken-word override IDs for pre-content history entries and tests
-    var spokenWordSongIDs: Set<String> = []
+    var spokenWordSongIDs: Set<String> = [] { didSet { recomputeSpaceListeningTotals() } }
     // crash-pattern: allow song-id-collection-property legacy ambient override IDs for pre-content history entries and tests
-    var ambientSongIDs: Set<String> = []
+    var ambientSongIDs: Set<String> = [] { didSet { recomputeSpaceListeningTotals() } }
     private(set) var classificationRevision = 0
     private(set) var resolutionRevision = 0
+    var podcastListeningTotals: SpokenWordListeningTotals = .zero
+    var spokenWordListeningTotals: SpokenWordListeningTotals = .zero
+    @ObservationIgnored var spaceListeningTotalsWeekStart: Date?
+    @ObservationIgnored var spaceListeningTotalsScanCount = 0
     @ObservationIgnored private weak var library: MusicLibrary?
     @ObservationIgnored private var classificationInputs: SpokenWordClassificationInputs?
     @ObservationIgnored private var classificationLegacyIDs: Set<String> = []
@@ -368,6 +372,8 @@ extension PlayHistoryStore {
             entries = enriched
             scheduleSave()
             notifyChanged()
+        } else {
+            recomputeSpaceListeningTotals()
         }
         scheduleLegacyClassificationRecovery(context)
     }

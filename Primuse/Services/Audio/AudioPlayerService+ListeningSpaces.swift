@@ -437,6 +437,20 @@ extension AudioPlayerService {
         queueContinuation.map(QueueRequestedSongs.continuation) ?? .ids(queueEntries.map(\.song.id))
     }
 
+    func prepareQueueMemoryForReplacement(with incomingSong: Song?, request: QueueRequestedSongs) {
+        let incomingSpace = incomingSong.map { listeningSpace(of: $0) }
+        if incomingSpace != .podcast {
+            rememberCurrentPodcastQueue()
+        }
+        let isMusicQueue = !isInstallingMedleyQueue && request.count > 1 && incomingSpace == .music
+        if remembersMusicQueue, !isMusicQueue || activeQueueRequest != request {
+            rememberCurrentMusicQueue()
+        }
+        queueIdentity = UUID()
+        remembersMusicQueue = isMusicQueue
+        if isMusicQueue { musicSessionMemoryStore.excludeActiveQueue(request) }
+    }
+
     func rememberCurrentMusicQueue(outgoing: Song? = nil) {
         guard remembersMusicQueue, let song = outgoing ?? currentSong,
               listeningSpace(of: song) == .music,
