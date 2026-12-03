@@ -108,9 +108,9 @@ Primuse/Views/Mac/MacHomeView.swift	2640
 Primuse/Views/Mac/MacImmersivePlayerView.swift	2365
 Primuse/Views/Mac/MacMiniPlayerView.swift	1249
 Primuse/Views/Mac/MacNowPlayingView.swift	3500
-Primuse/Views/Mac/MacSettingsView.swift	11339
+Primuse/Views/Mac/MacSettingsView.swift	11334
 Primuse/Views/Mac/MacSourcesView.swift	1481
-Primuse/Views/Mac/PlayerMoreMenu.swift	2468
+Primuse/Views/Mac/PlayerMoreMenu.swift	2281
 Primuse/Views/Mac/Theme/PrimuseTheme.swift	2390
 Primuse/Views/NowPlaying/ImmersiveKineticShaderSource.swift	1378
 Primuse/Views/NowPlaying/ImmersivePlayerView.swift	2182
@@ -121,7 +121,7 @@ Primuse/Views/NowPlaying/ImmersiveWatercolorStoryScene.swift	1480
 Primuse/Views/NowPlaying/KaraokeStageView.swift	2104
 Primuse/Views/NowPlaying/LyricsTranslationTask.swift	1054
 Primuse/Views/NowPlaying/NowPlayingCarousel.swift	1784
-Primuse/Views/NowPlaying/NowPlayingView.swift	22913
+Primuse/Views/NowPlaying/NowPlayingView.swift	22903
 Primuse/Views/NowPlaying/PlayerTextFont.swift	1262
 Primuse/Views/NowPlaying/ScrapeFieldReviewView.swift	1173
 Primuse/Views/NowPlaying/ScrapeWritebackProgress.swift	1057
@@ -140,7 +140,7 @@ Primuse/Views/Settings/NowPlayingStylePreview.swift	1253
 Primuse/Views/Settings/NowPlayingStylePreviewScreens.swift	1359
 Primuse/Views/Settings/PlaylistImportView.swift	3820
 Primuse/Views/Settings/ScrobbleSettingsView.swift	1173
-Primuse/Views/Settings/SettingsView.swift	4541
+Primuse/Views/Settings/SettingsView.swift	4502
 Primuse/Views/Settings/ThemeColorSettingsView.swift	1087
 Primuse/Views/Sharing/LyricPoster/LyricPosterShareSheet.swift	1188
 Primuse/Views/Sharing/ServerMediaShareSheet.swift	2867

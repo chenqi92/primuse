@@ -2678,12 +2678,12 @@ struct PlaybackSettingsView: View {
                             )
                         }
                         Text("\(settings.crossfadeDuration.finiteInt()) \(String(localized: "seconds"))")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(.caption2).foregroundStyle(.secondary)
                     }
                     .pmFadeTransition()
                     KeepAlbumsAsMasteredRow(settings: settings)
                 }
+                SavedTransitionsSettingsRow(settings: settings)
             }
             .disabled(settings.outputMode == .highFidelity)
 

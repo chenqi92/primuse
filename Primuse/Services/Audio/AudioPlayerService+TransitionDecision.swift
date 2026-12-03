@@ -35,6 +35,8 @@ final class TransitionBoundaryState {
         var shuffle: Bool
         var repeatMode: RepeatMode
         var isMedley: Bool
+        /// 存的过渡改了、删了、别的设备同步来了、编辑器在试听:都要重新决定。
+        var savedRevision: Int
     }
 
     struct Cached {
@@ -81,6 +83,10 @@ final class TransitionBoundaryState {
     /// the log line for a mastered join looks at this.
     var closingSilenceTrimmed = Set<String>()
     var loggedMasteredPair: [String]?
+    /// 存的过渡被夹过或放不下时记过日志的那一对,同一对只记一次。
+    var loggedSavedPair: [String]?
+    /// Tests: 用临时的存档,不碰 `SavedSongTransitionStore.shared`。
+    var savedTransitionStoreOverride: SavedSongTransitionStore?
     /// How long a probe waits for playback to settle before it touches a file.
     var probeStartDelay: Duration = .seconds(3)
     /// Tests: where a song's complete file is, instead of the source manager.
@@ -130,7 +136,7 @@ extension AudioPlayerService {
         return TransitionBoundaryPolicy.albumContinuity(
             from: transitionFacts(current),
             to: transitionFacts(next)
-        ) != nil
+        ) != nil && savedTransition(from: current, to: next, settings: settings) == nil
     }
 
     /// Whether the stream prepared for `song` (the next song of the queue,
@@ -146,10 +152,9 @@ extension AudioPlayerService {
               queueEntries.indices.contains(targets[0].queueIndex),
               queueEntries.indices.contains(targets[1].queueIndex),
               queueEntries[targets[0].queueIndex].song.id == song.id else { return false }
-        return TransitionBoundaryPolicy.albumContinuity(
-            from: transitionFacts(song),
-            to: transitionFacts(queueEntries[targets[1].queueIndex].song)
-        ) != nil
+        let successor = queueEntries[targets[1].queueIndex].song
+        return TransitionBoundaryPolicy.albumContinuity(from: transitionFacts(song), to: transitionFacts(successor)) != nil
+            && savedTransition(from: song, to: successor, settings: settings) == nil
     }
 
     // MARK: - Decision cache
@@ -164,7 +169,8 @@ extension AudioPlayerService {
             probeEpoch: transitionBoundary.probeEpoch,
             shuffle: shuffleEnabled,
             repeatMode: repeatMode,
-            isMedley: isMedleyActive
+            isMedley: isMedleyActive,
+            savedRevision: savedTransitionStore.revision
         )
     }
 
@@ -179,6 +185,7 @@ extension AudioPlayerService {
         var incoming: TransitionEnvelopeClassifier.HeadCharacter?
         if case .measured(let value)? = state.heads[next.id] { incoming = value }
         return TransitionBoundaryPolicy.Input(
+            savedTransition: savedBoundaryTransition(current: current, next: next, settings: settings),
             crossfadeIsOn: settings.outputMode == .effects && (settings.crossfadeEnabled || isMedleyActive),
             isSmartMode: settings.crossfadeMode == .smart,
             keepAlbumsAsMastered: settings.keepAlbumsAsMastered,
@@ -235,23 +242,37 @@ extension AudioPlayerService {
         var plan: TransitionBoundaryPolicy.AdaptivePlan
         var nextEntryID: UUID
         var reason: String
+        /// `.adaptive` 或 `.savedTransition`。
+        var rule: TransitionBoundaryPolicy.Rule = .adaptive
+        /// 存的过渡里下一首从哪里放(歌曲时间);其余是 0。
+        var incomingStart: TimeInterval = 0
     }
 
     /// The adaptive plan for the coming boundary, if the decision is
     /// adaptive and it is not too late to start it. Its times are song time.
+    /// 存的过渡走同一条路:淡入淡出哪种模式都用,正在放的这首放着播放时间段也用(时间同样是歌曲时间)。
     func adaptiveTransitionChoice(settings: PlaybackSettings, isWindowed: Bool) -> AdaptiveTransitionChoice? {
-        guard settings.crossfadeMode == .smart, !isMedleyActive, !isWindowed,
+        guard !isMedleyActive, settings.crossfadeMode == .smart || !savedTransitionStore.isEmpty,
               let cached = cachedTransitionDecision(settings: settings),
-              let decision = cached.decision, decision.rule == .adaptive,
+              let decision = cached.decision,
+              decision.rule == .savedTransition
+                || (decision.rule == .adaptive && settings.crossfadeMode == .smart && !isWindowed),
               let plan = decision.plan, let nextEntryID = cached.nextEntryID,
               currentTime < plan.playableEndpoint - TransitionBoundaryPolicy.latestStartBeforeEnd
         else { return nil }
-        return AdaptiveTransitionChoice(plan: plan, nextEntryID: nextEntryID, reason: decision.reason)
+        return AdaptiveTransitionChoice(
+            plan: plan, nextEntryID: nextEntryID, reason: decision.reason,
+            rule: decision.rule, incomingStart: decision.incomingStart
+        )
     }
 
     /// The one log line of a boundary that is crossed by a blend: which rule
     /// decided and why.
     func logBlendRule(adaptive: AdaptiveTransitionChoice?, settings: PlaybackSettings) {
+        if let adaptive, adaptive.rule == .savedTransition {
+            plog("Transition rule=savedTransition: \(adaptive.reason)")
+            return
+        }
         if let adaptive {
             plog("🎚️ Transition rule=adaptive: \(adaptive.reason)")
             return
@@ -283,8 +304,9 @@ extension AudioPlayerService {
             state.probeSignature = nil
             return
         }
-        // A mastered join is not blended: nothing to measure for it.
-        if nextPlaysAsMastered(entry.song, settings: settings) { return }
+        // A mastered join is not blended: nothing to measure for it. 存的过渡也不用量。
+        if nextPlaysAsMastered(entry.song, settings: settings)
+            || savedTransition(from: current, to: entry.song, settings: settings) != nil { return }
         let signature = [current.id, entry.song.id]
         if state.probeSignature == signature, state.probeTask != nil { return }
         state.probeTask?.cancel()

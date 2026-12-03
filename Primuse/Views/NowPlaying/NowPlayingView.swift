@@ -2503,6 +2503,7 @@ struct NowPlayingView: View {
     @State private var showSongInfo = false
     /// 「更多」› 播放时间段 打开的编辑面板；打开时冻结目标，自然切歌后仍改这一首。
     @State private var playbackRangeEditorRequest: SongPlaybackRangeEditor.Request?
+    @State private var savedTransitionRequest: SavedTransitionEditorRequest?
     @State private var showSleepTimer = false
     @State private var showABRepeatEditor = false
     /// 音乐的上一首 / 下一首按住不放时快退 / 快进的预览位置。
@@ -2586,7 +2587,7 @@ struct NowPlayingView: View {
             || libraryActions.failureMessage != nil
             || shareSong != nil
             || showSongInfo
-            || playbackRangeEditorRequest != nil
+            || playbackRangeEditorRequest != nil || savedTransitionRequest != nil
             || showTagEditor
             || lyricsEditorTargetSong != nil
             || lyricPosterComposer != nil
@@ -3243,7 +3244,7 @@ struct NowPlayingView: View {
             presentsLyricPosterAfterShare = false
             lyricPosterComposer = nil
             showSongInfo = false
-            playbackRangeEditorRequest = nil
+            (playbackRangeEditorRequest, savedTransitionRequest) = (nil, nil)
             showTagEditor = false
             showKaraoke = false
             lyricsEditorTargetSong = nil
@@ -5744,10 +5745,8 @@ struct NowPlayingView: View {
                     .playerPresentationColorScheme()
             }
         }
-        .sheet(item: $playbackRangeEditorRequest) { request in
-            SongPlaybackRangeEditor(song: request.song, purpose: request.purpose)
-                .playerPresentationColorScheme()
-        }
+        .sheet(item: $playbackRangeEditorRequest) { SongPlaybackRangeEditor(song: $0.song, purpose: $0.purpose).playerPresentationColorScheme() }
+        .sheet(item: $savedTransitionRequest) { SavedTransitionEditor(request: $0).playerPresentationColorScheme() }
         .sheet(isPresented: $showTagEditor) {
             if let song = tagEditorSong {
                 TagEditorView(song: song) { updated in
@@ -10994,9 +10993,8 @@ struct NowPlayingView: View {
             canDislike: player.canDislikeCurrentSong && !menuSuppressed.contains(.dislike) && shows(.dislike),
             isCurrentDisliked: isCurrentDisliked,
             playbackRangeSong: isSpokenWord || player.isAppleMusicMode || player.isLiveRadio
-                || (!shows(.playbackRange) && !shows(.clipExport))
-                ? nil
-                : player.currentSong?.withoutAppliedPlaybackRange,
+                || (!shows(.playbackRange) && !shows(.clipExport)) ? nil : player.currentSong?.withoutAppliedPlaybackRange,
+            savedTransitionRequest: isSpokenWord ? nil : player.savedTransitionEditorRequest(),
             showsPlaybackRange: shows(.playbackRange),
             showsClipExport: shows(.clipExport),
             shuffleLink: isSpokenWord || player.isAppleMusicMode || player.isLiveRadio || !shows(.shuffleLink)
@@ -11084,6 +11082,7 @@ struct NowPlayingView: View {
                 guard let song = player.currentSong?.withoutAppliedPlaybackRange else { return }
                 playbackRangeEditorRequest = .init(song: song, purpose: purpose)
             },
+            onSaveTransition: { savedTransitionRequest = $0 },
             onSetShuffleLink: { direction, isLinked in
                 guard let songID = player.currentSong?.id else { return }
                 library.setShuffleLinked(songID: songID, direction: direction, isLinked: isLinked)
@@ -17226,6 +17225,8 @@ private struct NowPlayingMoreMenuSnapshot: Equatable {
     let isCurrentDisliked: Bool
     /// 能设播放时间段的当前歌曲(整首);有声内容、Apple Music、电台为 nil。
     let playbackRangeSong: Song?
+    /// 「存下到下一首的过渡」那一对;没有下一首、不是音乐时为 nil(#519)。
+    let savedTransitionRequest: SavedTransitionEditorRequest?
     /// 播放时间段与「铃声与导出」在菜单设置里各有一个开关。
     let showsPlaybackRange: Bool
     let showsClipExport: Bool
@@ -17565,6 +17566,7 @@ private struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
     let onOpenUpNext: () -> Void
     let onToggleDislike: () -> Void
     let onEditPlaybackRange: (SongPlaybackRangeEditor.Purpose) -> Void
+    let onSaveTransition: (SavedTransitionEditorRequest) -> Void
     let onSetShuffleLink: (ShuffleLinkDirection, Bool) -> Void
     let onShowEffectPicker: () -> Void
     let onAdjustLyricsTiming: () -> Void
@@ -18025,13 +18027,10 @@ private struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
 
                 // 播放时间段:设过时是开关加「编辑」,没设过时是「设置播放时间段…」。
                 if let rangeSong = snapshot.playbackRangeSong {
-                    SongPlaybackRangeMenuItems(
-                        song: rangeSong,
-                        showsPlaybackRange: snapshot.showsPlaybackRange,
-                        showsClipExport: snapshot.showsClipExport,
-                        onEdit: onEditPlaybackRange
-                    )
+                    SongPlaybackRangeMenuItems(song: rangeSong, showsPlaybackRange: snapshot.showsPlaybackRange,
+                                               showsClipExport: snapshot.showsClipExport, onEdit: onEditPlaybackRange)
                 }
+                SaveTransitionMenuItem(request: snapshot.savedTransitionRequest, action: onSaveTransition)
 
                 if let shuffleLink = snapshot.shuffleLink {
                     ShuffleLinkMenu(state: shuffleLink, setLinked: onSetShuffleLink)
