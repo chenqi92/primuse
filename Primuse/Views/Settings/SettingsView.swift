@@ -2584,12 +2584,7 @@ struct PlaybackSettingsView: View {
                 }
                 .settingsAnchor("playback.shufflePreference")
 
-                Toggle(isOn: $settings.previousRestartsCurrentSong) {
-                    SettingsInfoLabel("previous_restarts_current_song") {
-                        Text("previous_restarts_current_song_footer")
-                    }
-                }
-                .settingsAnchor("playback.previousRestarts")
+                PlaybackQueueSettingsRows(settings: settings)
             }
 
             Section {

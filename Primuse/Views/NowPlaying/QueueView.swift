@@ -36,6 +36,7 @@ struct QueueView: View {
                     .toolbar {
                         closeToolbarItem(close)
                         playbackModeToolbarContent(titled: verticalBarEdge != nil)
+                        queueMoreToolbarItem(titled: verticalBarEdge != nil)
                     }
             }
         }
@@ -76,6 +77,36 @@ struct QueueView: View {
                 shufflePreferenceToolbarItem(titled: false)
                 playbackModeToolbarItem(titled: false)
             }
+        }
+    }
+
+    /// 右上角最右边的「⋯」:「播放列表保持」(和设置 › 播放里是同一个开关),能清时再给「清除已播放」——
+    /// 保持时列表不分段,已播放那一段标题旁的「清除」也就没了。同样只读 `player`,不碰环境。
+    @ToolbarContentBuilder
+    private func queueMoreToolbarItem(titled: Bool) -> some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Menu {
+                Toggle(isOn: Binding(
+                    get: { player.playbackSettings.queueKeepsOrder },
+                    set: { player.playbackSettings.queueKeepsOrder = $0 }
+                )) {
+                    Label("queue_keep_order", systemImage: "list.number")
+                }
+                if player.canClearPlayedQueueEntries {
+                    Button(role: .destructive) {
+                        pmWithAnimation(.list) { player.clearPlayedQueueEntries() }
+                    } label: {
+                        Label("queue_clear_played", systemImage: "trash")
+                    }
+                }
+            } label: {
+                if titled {
+                    Label("more", systemImage: "ellipsis.circle")
+                } else {
+                    Image(systemName: "ellipsis.circle")
+                }
+            }
+            .accessibilityLabel(Text("more"))
         }
     }
 
@@ -243,20 +274,20 @@ struct QueueView: View {
         } else {
             let currentIndex = min(max(player.currentIndex, 0), entries.count - 1)
             let currentEntry = entries[currentIndex]
-            let history = player.playedQueueHistory(limit: historyLimit)
-            let upcomingEntries = player.upcomingQueueEntries
-            let layout = QueueHistoryLayout(
-                playedCount: history.totalCount,
-                upcomingCount: upcomingEntries.count,
-                historyLimit: historyLimit
-            )
+            // 分段(默认)或「播放列表保持」时的一整列,见 `QueueListOrder`。
+            let list = player.queueList(historyLimit: historyLimit)
+            let layout = list.layout
+            let order = list.order
             // 播完后自动续上的相似歌曲单独一段,和自己排的歌分开。
-            let upcoming = QueueContinuationPolicy.splitUpcoming(upcomingEntries) {
+            let upcoming = QueueContinuationPolicy.splitUpcoming(list.upcoming) {
                 player.isAutoContinuationEntry($0.entry)
             }
             let revealsCurrent = layout.revealsCurrentOnAppear
+            let revealAnchor: UnitPoint = order.centersCurrentOnReveal ? .center : .top
             let edgePadding = heightClass.value(12, compact: 8)
-            let sectionSpacing = heightClass.value(18, compact: 10)
+            let headerSpacing = heightClass.value(18, compact: 10)
+            // 保持时整张一列不分段,行接着行。
+            let sectionSpacing = order.showsSectionHeaders ? headerSpacing : 0
             ScrollViewReader { proxy in
                 ScrollView {
                     // Match the large song list's virtualization strategy. List's
@@ -270,17 +301,17 @@ struct QueueView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         // 从上往下:已播放 → 正在播放 → 接下来(见 `QueueHistoryLayout`)。
                         if layout.playedCount > 0 {
-                            historySection(history.entries, layout: layout)
+                            historySection(list.rowsBeforeCurrent, layout: layout, order: order)
                                 .padding(.top, edgePadding)
                         }
-                        nowPlayingSection(currentEntry, layout: layout)
+                        nowPlayingSection(currentEntry, layout: layout, showsHeader: order.showsSectionHeaders)
                             // 上沿的间距算在这一段里:定位时连它一起停在顶上,标题不贴着导航栏;
                             // 上面没有已播放时就是列表本来的顶。
                             .padding(.top, layout.playedCount > 0 ? sectionSpacing : edgePadding)
                             .id(Self.nowPlayingAnchor)
                         if !upcoming.queued.isEmpty {
                             QueueSectionStack {
-                                sectionHeader("up_next")
+                                if order.showsSectionHeaders { sectionHeader("up_next") }
                             } rows: {
                                 ForEach(Array(upcoming.queued.enumerated()), id: \.element.id) { @Sendable index, presentation in
                                     LazyItemCell {
@@ -300,7 +331,7 @@ struct QueueView: View {
                                     }
                                 }
                             }
-                            .padding(.top, sectionSpacing)
+                            .padding(.top, headerSpacing)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -308,20 +339,23 @@ struct QueueView: View {
                 }
                 // 半屏队列(iPhone Duo 竖栏)里的行和拖动把手停在竖栏左侧;嵌在播放页右栏时竖栏那一条归播放页自己用。
                 .modifier(QueueVerticalBarFill(isEnabled: !isEmbedded))
-                // 打开时停在正在播放这一段,已播放留在上面、往上翻才看到。只在出现时定位,
-                // 开着时切歌不去抢正在看的位置。播放页「接下来」那一面另见 `QueueParkingReposition`。
+                // 打开时停在正在播放这一段,已播放留在上面、往上翻才看到;保持时正在播放那一行停在中间。
+                // 只在出现时和换排法时定位,开着时切歌不去抢正在看的位置。播放页「接下来」那一面另见 `QueueParkingReposition`。
                 .onAppear {
-                    if revealsCurrent { scrollToCurrent(proxy) }
+                    if revealsCurrent { scrollToCurrent(proxy, anchor: revealAnchor) }
                 }
                 .task {
                     // 弹出页刚出现时第一下可能还没排好,下一轮再定一次;已经在那儿就不会动。
                     guard revealsCurrent else { return }
                     await Task.yield()
-                    scrollToCurrent(proxy)
+                    scrollToCurrent(proxy, anchor: revealAnchor)
+                }
+                .onChange(of: order) { _, newOrder in
+                    scrollToCurrent(proxy, anchor: newOrder.centersCurrentOnReveal ? .center : .top)
                 }
                 .background {
                     QueueParkingReposition(currentEntryID: currentEntry.id) {
-                        scrollToCurrent(proxy)
+                        scrollToCurrent(proxy, anchor: revealAnchor)
                     }
                 }
             }
@@ -335,18 +369,19 @@ struct QueueView: View {
 
     /// 定位用的是整段「正在播放」(列表的直接子项),不是某一行:不用到惰性列表里去找,
     /// 上面的已播放又只画最近一段,不会从顶上一格一格建过来。
-    private func scrollToCurrent(_ proxy: ScrollViewProxy) {
+    private func scrollToCurrent(_ proxy: ScrollViewProxy, anchor: UnitPoint) {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            proxy.scrollTo(Self.nowPlayingAnchor, anchor: .top)
+            proxy.scrollTo(Self.nowPlayingAnchor, anchor: anchor)
         }
     }
 
     /// 已播放:最早的在上,刚放完的紧挨正在播放。更早的收在顶上的「显示更早的」里。
-    private func historySection(_ played: [QueuePresentationEntry], layout: QueueHistoryLayout) -> some View {
+    /// 保持时这一段只是列表里排在正在播放前面的那些:不带标题、不压暗。
+    private func historySection(_ played: [QueuePresentationEntry], layout: QueueHistoryLayout, order: QueueListOrder) -> some View {
         QueueSectionStack {
-            historyHeader
+            if order.showsSectionHeaders { historyHeader }
             if layout.nextRevealCount > 0 {
                 showEarlierButton(layout)
             }
@@ -357,7 +392,7 @@ struct QueueView: View {
                         entry: presentation.entry,
                         ordinal: layout.historyOrdinal(visibleOffset: index),
                         totalCount: layout.totalCount,
-                        dimmed: true
+                        dimmed: order.dimsRowsBeforeCurrent
                     )
                 }
             }
@@ -408,9 +443,9 @@ struct QueueView: View {
         .padding(.horizontal, 8)
     }
 
-    private func nowPlayingSection(_ currentEntry: QueueEntry, layout: QueueHistoryLayout) -> some View {
+    private func nowPlayingSection(_ currentEntry: QueueEntry, layout: QueueHistoryLayout, showsHeader: Bool) -> some View {
         QueueSectionStack {
-            sectionHeader("now_playing")
+            if showsHeader { sectionHeader("now_playing") }
         } rows: {
             queueRow(
                 entry: currentEntry,

@@ -527,6 +527,8 @@
 "queue_empty_desc" = "대기열에 곡을 추가하세요";
 "queue_empty_mac_hint_format" = "곡, 앨범 또는 플레이리스트를 재생하면 다음에 나올 곡이 여기에 표시됩니다. 곡을 오른쪽 클릭해 ‘%@’을(를) 선택할 수도 있습니다.";
 "queue_clear_played" = "재생한 곡 지우기";
+"queue_keep_order" = "재생 대기열 순서 유지";
+"queue_keep_order_footer" = "켜면 재생 대기열이 원래 순서대로 표시되고 재생 중인 곡이 강조되며, 재생이 진행돼도 곡 위치가 바뀌지 않습니다. 셔플 중에는 섞인 순서대로 표시합니다.";
 "up_next" = "다음 곡";
 "recent_searches" = "최근 검색";
 "browse" = "둘러보기";

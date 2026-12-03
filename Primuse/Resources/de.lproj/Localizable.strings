@@ -527,6 +527,8 @@
 "queue_empty_desc" = "Füge Titel zur Warteschlange hinzu";
 "queue_empty_mac_hint_format" = "Spiele einen Titel, ein Album oder eine Playlist ab – was als Nächstes kommt, erscheint hier. Du kannst auch mit der rechten Maustaste auf einen Titel klicken und „%@“ wählen.";
 "queue_clear_played" = "Gespielte entfernen";
+"queue_keep_order" = "Reihenfolge beibehalten";
+"queue_keep_order_footer" = "Wenn aktiviert, bleibt die Warteschlange in ihrer ursprünglichen Reihenfolge, der laufende Titel ist hervorgehoben und die Titel rücken beim Abspielen nicht weiter. Bei Zufallswiedergabe gilt die gemischte Reihenfolge.";
 "up_next" = "Als Nächstes";
 "recent_searches" = "Letzte Suchanfragen";
 "browse" = "Durchsuchen";

@@ -157,6 +157,9 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
     var autoContinueSimilarEnabled: Bool = true
     /// 「上一首」先回到这首开头(放过 3 秒时, 按钮、耳机线控、锁屏的老习惯)。关掉后一律直接切到上一首(#348)。
     var previousRestartsCurrentSong: Bool = true
+    /// 「播放列表保持」: 队列按原来的顺序(随机时按这一轮随机后的顺序)一整列显示, 正在播放的那首原地高亮,
+    /// 歌不随播放挪位置; 关着时是已播放 → 正在播放 → 接下来分段(见 `QueueListOrder`)。默认关。
+    var queueKeepsOrder: Bool = false
     /// 随机播放怎么抽歌(#332): 完全随机, 或按播放次数让常听 / 少听的歌、歌手更常排在前面。
     var shufflePreference: ShufflePreference = .defaultValue
     /// Uses the current synchronized lyric as the system Now Playing title.
@@ -263,6 +266,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         medleyPrefersPlaybackRange = try c.decodeIfPresent(Bool.self, forKey: .medleyPrefersPlaybackRange) ?? false
         autoContinueSimilarEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoContinueSimilarEnabled) ?? true
         previousRestartsCurrentSong = try c.decodeIfPresent(Bool.self, forKey: .previousRestartsCurrentSong) ?? true
+        queueKeepsOrder = try c.decodeIfPresent(Bool.self, forKey: .queueKeepsOrder) ?? false
         // 新版本加的档位旧版本解不出来: 不认识的值按完全随机, 不让整包设置解码失败。
         shufflePreference = (try? c.decodeIfPresent(ShufflePreference.self, forKey: .shufflePreference)) ?? .defaultValue
         lockScreenLyricsEnabled = try c.decodeIfPresent(Bool.self, forKey: .lockScreenLyricsEnabled) ?? true
@@ -332,6 +336,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         medleyPrefersPlaybackRange: Bool = false,
         autoContinueSimilarEnabled: Bool = true,
         previousRestartsCurrentSong: Bool = true,
+        queueKeepsOrder: Bool = false,
         shufflePreference: ShufflePreference = .defaultValue,
         lockScreenLyricsEnabled: Bool = true,
         musicLockScreenUsesSkip: Bool = false,
@@ -398,6 +403,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         self.medleyPrefersPlaybackRange = medleyPrefersPlaybackRange
         self.autoContinueSimilarEnabled = autoContinueSimilarEnabled
         self.previousRestartsCurrentSong = previousRestartsCurrentSong
+        self.queueKeepsOrder = queueKeepsOrder
         self.shufflePreference = shufflePreference
         self.lockScreenLyricsEnabled = lockScreenLyricsEnabled
         self.musicLockScreenUsesSkip = musicLockScreenUsesSkip
@@ -658,6 +664,7 @@ final class PlaybackSettingsStore {
     var medleyPrefersPlaybackRange: Bool { didSet { persist() } }
     var autoContinueSimilarEnabled: Bool { didSet { persist() } }
     var previousRestartsCurrentSong: Bool { didSet { persist() } }
+    var queueKeepsOrder: Bool { didSet { persist() } }
     var shufflePreference: ShufflePreference { didSet { persist() } }
     var lockScreenLyricsEnabled: Bool { didSet { persist() } }
     var musicLockScreenUsesSkip: Bool { didSet { persist() } }
@@ -741,6 +748,7 @@ final class PlaybackSettingsStore {
         self.medleyPrefersPlaybackRange = s.medleyPrefersPlaybackRange
         self.autoContinueSimilarEnabled = s.autoContinueSimilarEnabled
         self.previousRestartsCurrentSong = s.previousRestartsCurrentSong
+        self.queueKeepsOrder = s.queueKeepsOrder
         self.shufflePreference = s.shufflePreference
         self.lockScreenLyricsEnabled = s.lockScreenLyricsEnabled
         self.musicLockScreenUsesSkip = s.musicLockScreenUsesSkip
@@ -874,6 +882,7 @@ extension PlaybackSettingsStore {
         medleyPrefersPlaybackRange = s.medleyPrefersPlaybackRange
         autoContinueSimilarEnabled = s.autoContinueSimilarEnabled
         previousRestartsCurrentSong = s.previousRestartsCurrentSong
+        queueKeepsOrder = s.queueKeepsOrder
         shufflePreference = s.shufflePreference
         lockScreenLyricsEnabled = s.lockScreenLyricsEnabled
         musicLockScreenUsesSkip = s.musicLockScreenUsesSkip
@@ -951,6 +960,7 @@ extension PlaybackSettingsStore {
             medleyPrefersPlaybackRange: medleyPrefersPlaybackRange,
             autoContinueSimilarEnabled: autoContinueSimilarEnabled,
             previousRestartsCurrentSong: previousRestartsCurrentSong,
+            queueKeepsOrder: queueKeepsOrder,
             shufflePreference: shufflePreference,
             lockScreenLyricsEnabled: lockScreenLyricsEnabled,
             musicLockScreenUsesSkip: musicLockScreenUsesSkip,

@@ -2924,6 +2924,8 @@
 "queue_empty_desc" = "Agregar canciones a la cola";
 "queue_empty_mac_hint_format" = "Reproduce una canción, un álbum o una lista de reproducción y lo que sigue aparecerá aquí. También puedes hacer clic derecho en una canción y elegir “%@”.";
 "queue_clear_played" = "Borrar reproducidas";
+"queue_keep_order" = "Mantener el orden de la cola";
+"queue_keep_order_footer" = "Al activarlo, la cola se muestra en su orden original, la canción en reproducción se resalta y las canciones no cambian de lugar mientras se reproducen. En modo aleatorio, sigue el orden aleatorio.";
 "queue_title" = "Cola de reproducción";
 "quit_app" = "Salir de Primuse";
 "radio_add" = "Agregar estación";

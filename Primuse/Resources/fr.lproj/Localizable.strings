@@ -527,6 +527,8 @@
 "queue_empty_desc" = "Ajoutez des morceaux à la file de lecture";
 "queue_empty_mac_hint_format" = "Lancez un morceau, un album ou une playlist : la suite s’affichera ici. Vous pouvez aussi faire un clic droit sur un morceau et choisir « %@ ».";
 "queue_clear_played" = "Effacer les morceaux écoutés";
+"queue_keep_order" = "Conserver l’ordre de la file";
+"queue_keep_order_footer" = "Une fois activé, la file garde son ordre d’origine, le morceau en cours est mis en évidence et les morceaux ne changent pas de place pendant la lecture. En lecture aléatoire, c’est l’ordre mélangé qui s’affiche.";
 "up_next" = "À suivre";
 "recent_searches" = "Recherches récentes";
 "browse" = "Parcourir";

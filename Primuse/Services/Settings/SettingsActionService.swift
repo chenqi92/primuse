@@ -23,7 +23,7 @@ struct SettingsActionService {
 
     nonisolated static let toggleIDs: Set<String> = [
         "playback.matchSampleRate", "playback.matchSampleRateWithinAlbum", "playback.exclusiveOutput",
-        "playback.autoContinueSimilar", "playback.previousRestarts", "playback.gapless", "playback.crossfade",
+        "playback.autoContinueSimilar", "playback.previousRestarts", "playback.queueKeepsOrder", "playback.gapless", "playback.crossfade",
         "playback.skipLeadingSilence", "playback.skipTrailingSilence", "playback.keepAlbums", "playback.replayGain",
         "playback.spatialAudio", "playback.headTracking", "lyrics.lockScreen", "playback.lockScreenLike",
         "playback.mixWithOthers", "playback.appVolume", "playback.autoplayOnLaunch", "playback.rememberPositionOnLaunch",
@@ -153,6 +153,7 @@ struct SettingsActionService {
         case "playback.appVolume": playback.applicationVolumeEnabled
         case "playback.autoContinueSimilar": playback.autoContinueSimilarEnabled
         case "playback.previousRestarts": playback.previousRestartsCurrentSong
+        case "playback.queueKeepsOrder": playback.queueKeepsOrder
         case "playback.autoplayOnLaunch": preference(PlaybackSessionRestoreLifecycle.launchAutoplayKey, fallback: false)
         case "playback.rememberPositionOnLaunch": PlaybackSessionRestorationPolicy.remembersMusicPositionOnLaunch(in: defaults)
         case "playback.opensNowPlayingOnPlay": preference(PlayerAppearancePreferences.opensNowPlayingOnPlayKey, fallback: PlayerAppearancePreferences.opensNowPlayingOnPlayByDefault)
@@ -225,6 +226,7 @@ struct SettingsActionService {
         case "playback.appVolume": playback.applicationVolumeEnabled = enabled
         case "playback.autoContinueSimilar": playback.autoContinueSimilarEnabled = enabled
         case "playback.previousRestarts": playback.previousRestartsCurrentSong = enabled
+        case "playback.queueKeepsOrder": playback.queueKeepsOrder = enabled
         case "playback.autoplayOnLaunch": defaults.set(enabled, forKey: PlaybackSessionRestoreLifecycle.launchAutoplayKey)
         case "playback.rememberPositionOnLaunch": defaults.set(enabled, forKey: PlaybackSessionRestorationPolicy.remembersMusicPositionOnLaunchKey)
         case "playback.opensNowPlayingOnPlay": defaults.set(enabled, forKey: PlayerAppearancePreferences.opensNowPlayingOnPlayKey)

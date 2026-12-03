@@ -1891,7 +1891,7 @@ final class MacSettingsAuditRegressionTests: XCTestCase {
             "playback.autoplayOnLaunch",
             "playback.opensNowPlayingOnPlay",
             "playback.musicVideoStartsFullScreen",
-            "playback.previousRestarts",
+            "playback.previousRestarts", "playback.queueKeepsOrder",
             "lyrics.interludeDots",
             "lyrics.sourceBadge",
             "library.showRowNumbers",

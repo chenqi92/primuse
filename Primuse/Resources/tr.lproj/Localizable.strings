@@ -2183,6 +2183,8 @@
 "queue_empty_desc" = "Şarkıları sıraya ekleyin";
 "queue_empty_mac_hint_format" = "Bir şarkı, albüm veya çalma listesi başlatın; sıradakiler burada görünür. Bir şarkıya sağ tıklayıp “%@” seçeneğini de seçebilirsiniz.";
 "queue_clear_played" = "Çalınanları temizle";
+"queue_keep_order" = "Sıra düzenini koru";
+"queue_keep_order_footer" = "Açıkken sıra özgün düzeninde gösterilir, çalan şarkı vurgulanır ve şarkılar çaldıkça yer değiştirmez. Karışık çalmada karıştırılmış düzen izlenir.";
 "search_title" = "Ara";
 "relay_share_password_footer" = "Dinleyiciler markalı paylaşım sayfasının kilidini açar. Primuse bu parolayı saklamaz.";
 "source_diag_config_missing_host_suggestion" = "Kaynağı düzenleyin ve sunucu IP, etki alanı veya .local ana bilgisayar adını girin.";

@@ -235,6 +235,8 @@
 "queue_empty_desc" = "Add songs to the queue";
 "queue_empty_mac_hint_format" = "Play a song, album or playlist and what's coming up appears here. You can also right-click a song and choose “%@”.";
 "queue_clear_played" = "Clear Played";
+"queue_keep_order" = "Keep Queue Order";
+"queue_keep_order_footer" = "When on, the queue stays in its original order with the playing song highlighted, and songs don’t move as they play. With shuffle on, it follows the shuffled order.";
 "up_next" = "Up Next";
 
 // MARK: - Search
