@@ -20738,9 +20738,8 @@ struct LyricsScrollView: View, @MainActor Equatable {
         textWidth: CGFloat,
         activity: @escaping (Int) -> RowActivity
     ) -> some View {
-        let entries = lyrics.indices.lazy.map { [lyrics] index in
-            LyricRowEntry(index: index, line: lyrics[index])
-        }
+        // 不带主线程隔离:SwiftUI 会在别的线程取 ForEach 的元素,隔离检查当场 trap(PM-EQ2KCC,iOS 18)。
+        let entries = lyrics.indices.lazy.map { @Sendable [lyrics] index in LyricRowEntry(index: index, line: lyrics[index]) }
         if usesLazyRows {
             let placeholderHeight = lazyRowPlaceholderHeight
             ForEach(entries) { entry in
