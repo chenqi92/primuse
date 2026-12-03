@@ -462,6 +462,13 @@ final class SongCommentServiceTests: XCTestCase {
         let darkSheetImage = try await renderView(darkSheet, size: CGSize(width: 402, height: 760), style: .dark)
         XCTAssertEqual(Int(darkSheetImage.size.width), 402)
 
+        // iPhone Duo inner screen / iPad page sheet: two columns (song, 我的评论, 热评 | 全部评论)
+        let wideSheet = SongCommentsSheet(song: song, service: service, serverStore: uiStore, moderationStore: modStore)
+            .preferredColorScheme(.dark)
+            .background(Color(uiColor: .systemBackground))
+        let wideSheetImage = try await renderView(wideSheet, size: CGSize(width: 890, height: 626), style: .dark)
+        XCTAssertEqual(Int(wideSheetImage.size.width), 890)
+
         // Own comments only: no comment server, the sheet shows 「我的评论」 and the hint to add a service
         let ownOnlyStore = CommentAPIServerStore(defaults: makeDefaults(), registersCloudSync: false)
         let ownOnlySheet = SongCommentsSheet(song: song, service: service, serverStore: ownOnlyStore, moderationStore: modStore)
@@ -514,6 +521,7 @@ final class SongCommentServiceTests: XCTestCase {
             try darkSheetImage.pngData()?.write(to: dirURL.appendingPathComponent("comments-sheet-dark.png"))
             try lightSheetImage.pngData()?.write(to: dirURL.appendingPathComponent("comments-sheet-light.png"))
             try ownOnlyImage.pngData()?.write(to: dirURL.appendingPathComponent("comments-sheet-own-only.png"))
+            try wideSheetImage.pngData()?.write(to: dirURL.appendingPathComponent("comments-sheet-wide.png"))
             try carouselImage.pngData()?.write(to: dirURL.appendingPathComponent("comments-carousel-dark.png"))
             try settingsImage.pngData()?.write(to: dirURL.appendingPathComponent("comments-settings-dark.png"))
         }

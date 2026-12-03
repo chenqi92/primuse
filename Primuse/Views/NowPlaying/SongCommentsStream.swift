@@ -119,6 +119,16 @@ struct SongCommentsToolbarBar: View {
 
 // MARK: - 评论内容流
 
+/// 评论页排成两栏时,这一份评论流放哪一栏(`SongCommentsPresentationPolicy.usesTwoColumns`)。
+enum SongCommentsColumn {
+    /// 一栏:我的评论、热评、全部评论从上往下。
+    case single
+    /// 两栏的左栏:我的评论、热评。
+    case leading
+    /// 两栏的右栏:全部评论与翻页;加载、失败、没有评论的状态页也在这一栏。
+    case trailing
+}
+
 struct SongCommentsStreamBody: View {
     let song: Song?
     let query: SongCommentQuery?
@@ -131,6 +141,7 @@ struct SongCommentsStreamBody: View {
     var showsMine = false
     /// 没配评论服务、只有自己那一块时,提示里「添加评论服务」的去处(弹框要先收起自己再跳)。
     var onOpenServiceSettings: () -> Void = {}
+    var column: SongCommentsColumn = .single
 
     @Environment(\.nowPlayingCarouselTapGuard) private var tapGuard
 
@@ -140,19 +151,48 @@ struct SongCommentsStreamBody: View {
 
     var body: some View {
         Group {
-            if serverStore.hasEnabledServers {
-                serviceComments
-            } else {
+            if !serverStore.hasEnabledServers, column == .trailing {
+                SongCommentsServiceHint(appearance: appearance, onOpenSettings: onOpenServiceSettings)
+            } else if !serverStore.hasEnabledServers {
                 ScrollView(.vertical) {
                     VStack(spacing: 8) {
                         mine(inList: false)
-                        SongCommentsServiceHint(appearance: appearance, onOpenSettings: onOpenServiceSettings)
+                        if column == .single {
+                            SongCommentsServiceHint(appearance: appearance, onOpenSettings: onOpenServiceSettings)
+                        }
                     }
                     .padding(.bottom, 28)
                 }
+            } else if column == .leading {
+                leadingColumn
+            } else {
+                serviceComments
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// 两栏的左栏:我的评论和精彩热评。评论服务还在加载、失败或没有评论时,状态页在右栏。
+    private var leadingColumn: some View {
+        let hot = session.visibleSections(using: moderationStore).hot
+        return ScrollView(.vertical) {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                mine(inList: true)
+                if !hot.isEmpty {
+                    sectionHeader(title: LocalizedStringKey("comments_section_hot"), symbol: "flame.fill", accent: Color.orange)
+                    ForEach(hot) { item in
+                        commentRow(item, showsDivider: true)
+                    }
+                }
+            }
+            .padding(.top, 4)
+            .padding(.bottom, 28)
+        }
+        #if os(iOS)
+        .refreshable {
+            session.load(query: query, store: serverStore, forceRefresh: true)
+        }
+        #endif
     }
 
     /// 评论服务返回的评论:加载、失败、没有评论时各有一个状态页,「我的评论」照样在最上面。
@@ -195,7 +235,7 @@ struct SongCommentsStreamBody: View {
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: isCarousel ? 10 : 0) {
                     mine(inList: true)
-                    if !sections.hot.isEmpty {
+                    if column == .single, !sections.hot.isEmpty {
                         sectionHeader(
                             title: LocalizedStringKey("comments_section_hot"),
                             symbol: "flame.fill",
@@ -207,7 +247,7 @@ struct SongCommentsStreamBody: View {
                     }
 
                     if !sections.regular.isEmpty {
-                        if !sections.hot.isEmpty {
+                        if column == .single, !sections.hot.isEmpty {
                             sectionHeader(
                                 title: LocalizedStringKey("comments_section_all"),
                                 symbol: "text.bubble",
@@ -242,7 +282,7 @@ struct SongCommentsStreamBody: View {
     /// 「我的评论」。弹框里左右留 18,和下面的评论卡片对齐;转轮里列表外面那层已经留了 14,列表外的要自己留。
     @ViewBuilder
     private func mine(inList: Bool) -> some View {
-        if showsMine, let song {
+        if showsMine, column != .trailing, let song {
             SongMyCommentsSection(song: song, appearance: appearance, isCarousel: isCarousel)
                 .padding(.horizontal, isCarousel ? (inList ? 0 : 14) : 18)
                 .padding(.top, isCarousel ? 2 : 10)

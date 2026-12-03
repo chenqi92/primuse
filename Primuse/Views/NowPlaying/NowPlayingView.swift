@@ -2208,6 +2208,8 @@ struct NowPlayingView: View {
     @State private var sidePaneHidden = false
     /// 这块画布能左右分栏(内屏横握):队列键与歌词键改为开合右栏,右栏收着也一样。
     @State private var isPlayerSplit = false
+    /// 分栏右栏选着「评论」页;实际显示哪一页看 `sidePaneTab`(换到没有评论的内容时退回接下来播放)。
+    @State private var sidePaneShowsComments = false
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -3747,13 +3749,10 @@ struct NowPlayingView: View {
                 // 有声内容的右栏自带「目录 / 书签 / 文字」切换。
                 if !usesSpokenWordTransport {
                     PlayerPaneTabBar(
-                        items: [
-                            .init(value: false, title: String(localized: "lyrics_title")),
-                            .init(value: true, title: String(localized: "up_next")),
-                        ],
+                        items: NowPlayingSidePaneTab.paneItems(offersComments: commentControlAvailable),
                         selection: Binding(
-                            get: { !showLyrics },
-                            set: { selectSidePane(showsQueue: $0) }
+                            get: { sidePaneTab },
+                            set: { selectSidePane($0) }
                         ),
                         primary: appearance.primary,
                         secondary: appearance.secondary,
@@ -3784,6 +3783,9 @@ struct NowPlayingView: View {
                 if usesSpokenWordTransport {
                     spokenWordContentsPane
                         .pmAppearFade(.contentAppear)
+                } else if sidePaneTab == .comments {
+                    NowPlayingSidePaneComments(appearance: appearance)
+                        .pmAppearFade(.contentAppear)
                 } else if !showLyrics {
                     QueueView(player: player, isEmbedded: true)
                         .scrollContentBackground(.hidden)
@@ -3806,17 +3808,33 @@ struct NowPlayingView: View {
     }
 
     private func selectSidePane(showsQueue: Bool) {
+        selectSidePane(showsQueue ? .queue : .lyrics)
+    }
+
+    private func selectSidePane(_ tab: NowPlayingSidePaneTab) {
         withAnimation(standardLyricsAnimation) {
             sidePaneHidden = false
-            showLyrics = !showsQueue
+            showLyrics = tab == .lyrics
+            sidePaneShowsComments = tab == .comments
             isLyricsImmersive = false
             isLyricsChromeCollapsed = false
         }
     }
 
+    /// 分栏右栏此刻在哪一页。
+    private var sidePaneTab: NowPlayingSidePaneTab {
+        .selected(showsLyrics: showLyrics, showsComments: sidePaneShowsComments, offersComments: commentControlAvailable)
+    }
+
+    /// 评论键与「更多」里的「查看评论」:能分栏时翻到右栏的「评论」页(右栏收着就打开),其它时候弹出评论页。
+    private func openComments() {
+        if isPlayerSplit { selectSidePane(.comments) } else { showComments = true }
+    }
+
     private func closeSidePane() {
         withAnimation(standardLyricsAnimation) {
             sidePaneHidden = true
+            sidePaneShowsComments = false
             // 收起后整屏排开的是封面那一副;下次从歌词键或接下来播放键打开时再选右栏看哪一页。
             showLyrics = false
             isLyricsImmersive = false
@@ -3839,7 +3857,7 @@ struct NowPlayingView: View {
             }
             return
         }
-        if !sidePaneHidden, !showLyrics, podcastUpNext == nil {
+        if !sidePaneHidden, sidePaneTab == .queue, podcastUpNext == nil {
             closeSidePane()
         } else {
             contentsRequestedTab = podcastUpNext
@@ -5731,13 +5749,7 @@ struct NowPlayingView: View {
         }
         .similarSongsPanel(isPresented: $showSimilarSongs, seed: player.currentSong)
         .sheet(isPresented: $showComments) {
-            SongCommentsSheet(song: player.currentSong)
-                #if os(iOS)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-                .presentationCornerRadius(28)
-                #endif
-                .playerPresentationColorScheme()
+            SongCommentsSheet(song: player.currentSong).songCommentsPresentation()
         }
         .sheet(isPresented: $showCastPicker) {
             CastDevicePickerSheet()
@@ -10993,7 +11005,7 @@ struct NowPlayingView: View {
             onReloadLyricsFromSource: { reloadLyricsFromSource() },
             onStartSongRadio: { startSongRadioForCurrentSong() },
             onShowSimilarSongs: { showSimilarSongs = true },
-            onShowComments: { showComments = true },
+            onShowComments: { openComments() },
             onEditTags: { showTagEditor = true },
             onEditLyrics: {
                 lyricsEditorAutoStartsAudioTranscription = false
@@ -12312,7 +12324,7 @@ struct NowPlayingView: View {
                 appearance: appearance,
                 size: itemSize,
                 tint: themedControlAccent,
-                isSelected: isPlayerSplit && !sidePaneHidden && !showLyrics
+                isSelected: isPlayerSplit && !sidePaneHidden && sidePaneTab == .queue
             )
         }
         .buttonStyle(.plain)
@@ -13055,7 +13067,7 @@ struct NowPlayingView: View {
         case .share: shareSong = player.currentSong
         case .cast: showCastPicker = true
         case .orientation: togglePlayerOrientation()
-        case .comments: showComments = true
+        case .comments: openComments()
         case .songRadio: startSongRadioForCurrentSong()
         case .airPlay, .playbackSpeed: break
         }

@@ -27,6 +27,29 @@ struct SongCommentsPresentationPolicyTests {
         }
     }
 
+    @Test("the comments page uses two columns only on wide, not short, canvases")
+    func twoColumnsOnWideCanvases() {
+        // iPhone 竖握、iPhone Duo 外屏竖握、内屏竖握的半屏都不分栏。
+        for width in [393.0, 440, 466, 669, 699] {
+            #expect(!SongCommentsPresentationPolicy.usesTwoColumns(width: width, isCompactHeight: false), "\(width)")
+        }
+        // Duo 内屏横握(约 890 / 951)、iPad 整页弹框分两栏。
+        for width in [700.0, 890, 951, 1024] {
+            #expect(SongCommentsPresentationPolicy.usesTwoColumns(width: width, isCompactHeight: false), "\(width)")
+        }
+        // 普通 iPhone 横握再宽也是紧凑高度,保持一栏。
+        #expect(!SongCommentsPresentationPolicy.usesTwoColumns(width: 956, isCompactHeight: true))
+        #expect(!SongCommentsPresentationPolicy.usesTwoColumns(width: .infinity, isCompactHeight: false))
+    }
+
+    @Test("the leading column stays readable and leaves the rest to all comments")
+    func leadingColumnWidth() {
+        #expect(SongCommentsPresentationPolicy.leadingColumnWidth(totalWidth: 700) == 320)
+        #expect(SongCommentsPresentationPolicy.leadingColumnWidth(totalWidth: 890) == 890 * 0.44)
+        #expect(SongCommentsPresentationPolicy.leadingColumnWidth(totalWidth: 1194) == 420)
+        #expect(SongCommentsPresentationPolicy.leadingColumnWidth(totalWidth: 0) == 0)
+    }
+
     @Test("the carousel keeps its comments face when only own comments are on")
     func carouselKeepsCommentsFaceForOwnComments() {
         var config = NowPlayingCarouselConfiguration.default

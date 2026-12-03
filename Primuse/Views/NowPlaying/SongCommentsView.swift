@@ -248,6 +248,9 @@ struct SongCommentsSheet: View {
     @State private var moderationStore: SongCommentModerationStore
     @AppStorage(LibraryReviewPreferences.enabledKey) private var ownCommentsEnabled = false
     @State private var pendingSettingID: String?
+    #if !os(macOS)
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    #endif
 
     init(
         song: Song?,
@@ -275,18 +278,20 @@ struct SongCommentsSheet: View {
 
     #if !os(macOS)
     private var iosSheetBody: some View {
-        VStack(spacing: 0) {
-            sheetSongHeader
-                .padding(.horizontal, 18)
-                .padding(.top, 18)
-                .padding(.bottom, 12)
-
-            toolbar
-
-            Divider()
-                .opacity(0.45)
-
-            streamBody
+        // 按弹框此刻的宽度排:同一次布局里就定下一栏还是两栏,弹出来时不先排一栏再跳成两栏。
+        GeometryReader { proxy in
+            let width = Double(proxy.size.width)
+            if SongCommentsPresentationPolicy.usesTwoColumns(width: width, isCompactHeight: verticalSizeClass == .compact) {
+                wideSheetBody(width: width)
+            } else {
+                VStack(spacing: 0) {
+                    sheetSongHeader(showsClose: true)
+                    toolbar
+                    Divider()
+                        .opacity(0.45)
+                    streamBody(column: .single)
+                }
+            }
         }
         .overlay(alignment: .bottom) {
             if let toast = session.toastMessage {
@@ -301,7 +306,43 @@ struct SongCommentsSheet: View {
         .onDisappear(perform: disappear)
     }
 
-    private var sheetSongHeader: some View {
+    /// 够宽时(iPhone Duo 内屏、iPad)排成两栏,不再一窄条评论、右边空着:左栏是歌曲、我的评论和热评,
+    /// 右栏是全部评论和翻页。
+    private func wideSheetBody(width: Double) -> some View {
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                sheetSongHeader(showsClose: false)
+                toolbar
+                Divider()
+                    .opacity(0.45)
+                streamBody(column: .leading)
+            }
+            .frame(width: SongCommentsPresentationPolicy.leadingColumnWidth(totalWidth: width))
+
+            Divider()
+                .opacity(0.45)
+
+            VStack(spacing: 0) {
+                HStack(spacing: 6) {
+                    if serverStore.hasEnabledServers {
+                        Image(systemName: "text.bubble")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.secondary)
+                        Text("comments_section_all")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    Spacer(minLength: 8)
+                    closeButton
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 18)
+                .padding(.bottom, 8)
+                streamBody(column: .trailing)
+            }
+        }
+    }
+
+    private func sheetSongHeader(showsClose: Bool) -> some View {
         HStack(spacing: 12) {
             if let song {
                 CachedArtworkView(
@@ -339,19 +380,28 @@ struct SongCommentsSheet: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 30, height: 30)
-                    .background(.primary.opacity(0.08), in: Circle())
-                    .contentShape(Circle().inset(by: -6))
+            if showsClose {
+                closeButton
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text("close"))
         }
+        .padding(.horizontal, 18)
+        .padding(.top, 18)
+        .padding(.bottom, 12)
+    }
+
+    private var closeButton: some View {
+        Button {
+            dismiss()
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(.secondary)
+                .frame(width: 30, height: 30)
+                .background(.primary.opacity(0.08), in: Circle())
+                .contentShape(Circle().inset(by: -6))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("close"))
     }
     #endif
 
@@ -427,7 +477,7 @@ struct SongCommentsSheet: View {
 
             Rectangle().fill(PMColor.divider).frame(height: 0.5)
 
-            streamBody
+            streamBody(column: .single)
         }
         .overlay(alignment: .bottom) {
             if let toast = session.toastMessage {
@@ -467,7 +517,7 @@ struct SongCommentsSheet: View {
         }
     }
 
-    private var streamBody: some View {
+    private func streamBody(column: SongCommentsColumn) -> some View {
         SongCommentsStreamBody(
             song: song,
             query: query,
@@ -480,7 +530,8 @@ struct SongCommentsSheet: View {
             onOpenServiceSettings: {
                 pendingSettingID = SongCommentsEntry.serviceSettingID
                 dismiss()
-            }
+            },
+            column: column
         )
     }
 
@@ -506,6 +557,22 @@ struct SongCommentsSheet: View {
             return "\(song.title) · \(artist)"
         }
         return song.title
+    }
+}
+
+extension View {
+    /// 播放页弹出评论页的样子:iPhone 半屏起、可拉满;常规宽度的画布(iPad、iPhone Duo 内屏)用整页大小的弹框,
+    /// 够宽时里面排成两栏(`SongCommentsPresentationPolicy.usesTwoColumns`)。
+    func songCommentsPresentation() -> some View {
+        #if os(iOS)
+        presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .presentationCornerRadius(28)
+            .presentationSizing(.page)
+            .playerPresentationColorScheme()
+        #else
+        playerPresentationColorScheme()
+        #endif
     }
 }
 

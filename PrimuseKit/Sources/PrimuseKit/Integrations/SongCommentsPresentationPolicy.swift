@@ -21,4 +21,22 @@ public enum SongCommentsPresentationPolicy {
         offersComments(hasEnabledServers: hasEnabledServers, ownCommentsEnabled: ownCommentsEnabled)
             && !isSpokenWord && !isLiveRadio
     }
+
+    /// 评论页至少这么宽(而且不是横握手机那种矮画布)才排成两栏:iPhone Duo 内屏单窗口、iPad 上整页大小的弹框。
+    /// 普通 iPhone 竖握不到 440,横握是紧凑高度,都保持一栏。
+    public static let twoColumnMinimumWidth: Double = 700
+    /// 两栏时左栏(歌曲、我的评论、热评)占整幅的这个比例,夹在下面的范围里;右栏是全部评论。
+    public static let leadingColumnFraction: Double = 0.44
+    public static let leadingColumnMinimum: Double = 320
+    public static let leadingColumnMaximum: Double = 420
+
+    public static func usesTwoColumns(width: Double, isCompactHeight: Bool) -> Bool {
+        guard width.isFinite else { return false }
+        return !isCompactHeight && width >= twoColumnMinimumWidth
+    }
+
+    public static func leadingColumnWidth(totalWidth: Double) -> Double {
+        guard totalWidth.isFinite, totalWidth > 0 else { return 0 }
+        return min(max(totalWidth * leadingColumnFraction, leadingColumnMinimum), leadingColumnMaximum)
+    }
 }
