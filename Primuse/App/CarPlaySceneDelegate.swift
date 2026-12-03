@@ -80,8 +80,10 @@ final class CarPlaySceneDelegate: UIResponder {
     private var likeChangesObserver: NSObjectProtocol?
     private var spokenWordChangesObserver: NSObjectProtocol?
     private var podcastChangesObserver: NSObjectProtocol?
+    private var smartPlaylistChangesObserver: NSObjectProtocol?
 
     var layout: CarPlayLayoutConfiguration { CarPlaySettingsStore.shared.configuration }
+    func isConnected(generation: Int) -> Bool { interfaceController != nil && connectionGeneration == generation }
 }
 
 // MARK: - Scene lifecycle
@@ -239,6 +241,8 @@ extension CarPlaySceneDelegate: CPTemplateApplicationSceneDelegate {
             self.spokenWordChangesObserver = nil
             if let observer = self.podcastChangesObserver { NotificationCenter.default.removeObserver(observer) }
             self.podcastChangesObserver = nil
+            if let observer = self.smartPlaylistChangesObserver { NotificationCenter.default.removeObserver(observer) }
+            self.smartPlaylistChangesObserver = nil
         }
     }
 }
@@ -468,7 +472,7 @@ extension CarPlaySceneDelegate {
     /// Serializes navigation and makes room before the five-level framework
     /// limit. A completion handler alone is insufficient: recent CarPlay builds
     /// can raise `clientExceededHierarchyDepthLimit` before returning an error.
-    private func safePush(_ template: CPTemplate, label: String) {
+    func safePush(_ template: CPTemplate, label: String) {
         if let list = template as? CPListTemplate { configureNavigation(on: list) }
         guard let ic = interfaceController else { return }
         guard !navigationTransitionInFlight, !isNowPlayingTransitionInFlight else {
@@ -1766,7 +1770,7 @@ extension CarPlaySceneDelegate {
         let store = PodcastStore.shared
         var budget = CPListTemplate.maximumItemCount
         var artworkIndex = 0
-        var sections: [CPListSection] = []
+        var sections = podcastSmartPlaylistSections(budget: &budget)
 
         let inProgress = Array(store.inProgressEpisodes(limit: 6).prefix(budget))
         if !inProgress.isEmpty {
@@ -1882,7 +1886,7 @@ extension CarPlaySceneDelegate {
         safePush(template, label: "PodcastShow")
     }
 
-    private func podcastEpisodeItem(
+    func podcastEpisodeItem(
         _ episode: PodcastEpisode,
         show: PodcastShow?,
         continuing: [PodcastEpisode],
@@ -2793,9 +2797,10 @@ extension CarPlaySceneDelegate {
                 self.refreshPodcastListsIfVisible()
             }
         }
+        smartPlaylistChangesObserver = makeSmartPlaylistChangesObserver(generation: generation)
     }
 
-    private func refreshPodcastListsIfVisible() {
+    func refreshPodcastListsIfVisible() {
         let top = interfaceController?.topTemplate as? CPListTemplate
         if let top, top.userInfo as? String == Self.podcastListUserInfo {
             top.updateSections(podcastSections())
