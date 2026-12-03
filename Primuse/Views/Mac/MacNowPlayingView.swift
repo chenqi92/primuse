@@ -247,7 +247,7 @@ struct MacNowPlayingView: View {
         usesLightPlayerAppearance ? .black.opacity(0.64) : .white.opacity(0.72)
     }
     private var playerFaintColor: Color {
-        usesLightPlayerAppearance ? .black.opacity(0.46) : .white.opacity(0.5)
+        usesLightPlayerAppearance ? .black.opacity(0.46) : .white.opacity(NowPlayingDarkIconOpacity.macFaint)
     }
     private var playerGlassFill: Color {
         usesLightPlayerAppearance ? .black.opacity(0.07) : .white.opacity(0.12)

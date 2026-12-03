@@ -94,20 +94,20 @@ struct NowPlayingAppearance {
         if isLight {
             return .black.opacity(usesIncreasedContrast ? 0.64 : 0.48)
         }
-        return .white.opacity(usesIncreasedContrast ? 0.72 : 0.52)
+        return .white.opacity(usesIncreasedContrast ? NowPlayingDarkIconOpacity.tertiaryIncreased : NowPlayingDarkIconOpacity.tertiary)
     }
 
     var faint: Color {
         if isLight {
             return .black.opacity(usesIncreasedContrast ? 0.52 : 0.38)
         }
-        return .white.opacity(usesIncreasedContrast ? 0.60 : 0.38)
+        return .white.opacity(usesIncreasedContrast ? NowPlayingDarkIconOpacity.faintIncreased : NowPlayingDarkIconOpacity.faint)
     }
 
     /// 系统投放键平时的颜色(`AirPlayButton` 给 AVRoutePickerView 设的 tintColor)。
     /// 有声内容播放页上传输键以外的按钮都用这一档,和投放键一样亮(#336)。
     var routePickerTint: Color {
-        (isLight ? Color.black : Color.white).opacity(usesIncreasedContrast ? 0.72 : 0.52)
+        isLight ? .black.opacity(usesIncreasedContrast ? 0.72 : 0.52) : .white.opacity(usesIncreasedContrast ? NowPlayingDarkIconOpacity.routePickerIncreased : NowPlayingDarkIconOpacity.routePicker)
     }
 
     var divider: Color {
@@ -13080,7 +13080,7 @@ struct NowPlayingView: View {
             return appearance.primary
         }
         guard theme.colorID != "default" else { return appearance.primary }
-        return appearance.isLight ? theme.darkAccent : theme.accentColor
+        return appearance.isLight ? theme.darkAccent : NowPlayingDarkIconAccent.legible(theme.accentColor, increasedContrast: appearance.contrast == .increased)
     }
 
     private func loadLyrics() async {
