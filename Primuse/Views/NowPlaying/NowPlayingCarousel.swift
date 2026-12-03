@@ -1457,6 +1457,7 @@ struct NowPlayingCarouselNowPlayingStrip: View {
     var body: some View {
         let song = player.currentSong
         HStack(spacing: 12) {
+            // 照常读盘(同迷你条):关了 `loadsHighResolution` 只认内存里的缩略图,播放页开着时换歌这里一直是占位。
             CachedArtworkView(
                 coverRef: song?.coverArtFileName,
                 songID: song?.id ?? "",
@@ -1465,7 +1466,6 @@ struct NowPlayingCarouselNowPlayingStrip: View {
                 sourceID: song?.sourceID,
                 filePath: song?.filePath,
                 fileFormat: song?.fileFormat,
-                loadsHighResolution: false,
                 revisionToken: player.coverRevision
             )
             .artworkCrossfade()

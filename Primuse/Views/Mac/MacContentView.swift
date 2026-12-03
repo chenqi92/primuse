@@ -148,7 +148,7 @@ struct MacContentView: View {
     @State private var savedSidebarCollapsed: Bool = false
     @State var nowPlayingPresented = false
     @State var queuePresented = false
-    @State private var isWindowFullScreen = false
+    @State var isWindowFullScreen = false
     @State private var hostWindow: NSWindow?
     @State private var searchText = ""
     @State private var songLocationRequest: SongLibraryLocationRequest?
@@ -176,7 +176,7 @@ struct MacContentView: View {
     @State private var showsListeningStats = false
     @State var tagEditorSong: Song?
     /// 底栏「全屏播放」键开出来的效果面板,点哪一张就带着它进全屏播放。全屏播放页自己带一份。
-    @State private var showsFullscreenEffectPicker = false
+    @State var showsFullscreenEffectPicker = false
     /// 进全屏播放之前停在哪儿(播放页开没开、窗口本来是不是全屏、右侧面板)。退出时照着回去;
     /// 不是从「全屏播放」进的全屏(绿灯、系统菜单)没有这一份。只在事件里读写,body 不读。
     @State private var fullScreenPlayerReturnPoint: MacFullScreenPlayerPolicy.ReturnPoint?
@@ -325,9 +325,6 @@ struct MacContentView: View {
                             // 播放页铺满全屏窗口(全屏效果、原生全屏双栏、全屏 MV)才算沉浸画面,播放时屏幕常亮
                             // 只在这时起作用;点绿灯进的资料库全屏没有播放页,不算。
                             .screenIdleImmersiveSurface(isWindowFullScreen)
-                            .macSwipeBackHandler(priority: .overlay, action: isWindowFullScreen ? nil : {
-                                pmWithAnimation(.panel) { nowPlayingPresented = false }
-                            })
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                             .onAppear { homeModel.diagnostics.setCovered(true) }
                             .onDisappear { homeModel.diagnostics.setCovered(false) }
@@ -359,7 +356,6 @@ struct MacContentView: View {
                                 onClose: { closeFullscreenEffectPicker() }
                             )
                             .onExitCommand { closeFullscreenEffectPicker() }
-                            .macSwipeBackBlocker(priority: .overlay)
                             // 右边让出「更多」键和间距,面板右沿对齐全屏播放键。
                             .padding(.trailing, 58)
                             .padding(.bottom, 12)
@@ -373,7 +369,7 @@ struct MacContentView: View {
                     .zIndex(2)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .macSwipeNavigationSurface()
+                .macSwipeNavigationSurface(handler: mainWindowNavigationHandler)
                 .modifier(MacPanelCommandReceiver(
                     onOpenTool: { activeTool = $0 },
                     onToggleRecommendations: toggleRecommendationsPanel,

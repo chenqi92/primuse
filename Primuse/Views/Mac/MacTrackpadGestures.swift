@@ -12,9 +12,8 @@ enum MacSwipeBackPriority: Int, Comparable {
     }
 }
 
-/// Window-scoped LIFO registry of macOS inline back-navigation handlers.
-/// Detail screens register at `.detail`, while overlays register at `.overlay`
-/// (with `action: nil` acting as a barrier that blocks hidden `.detail` handlers underneath).
+/// Window-scoped LIFO registry of macOS inline back-navigation handlers for sheet and
+/// auxiliary windows. Main-window navigation routes directly through `MacSwipeNavigationHandler`.
 @MainActor
 final class MacSwipeNavigationRegistry {
     static let shared = MacSwipeNavigationRegistry()
@@ -92,23 +91,40 @@ final class MacSwipeNavigationRegistry {
     }
 }
 
+struct MacSwipeNavigationHandler {
+    let canGoBack: @MainActor () -> Bool
+    let canGoForward: @MainActor () -> Bool
+    let performBack: @MainActor () -> Bool
+    let performForward: @MainActor () -> Bool
+}
+
+struct MacSwipeScrollTargetEligibility: Equatable {
+    let allowsBack: Bool
+    let allowsForward: Bool
+
+    static let none = MacSwipeScrollTargetEligibility(allowsBack: false, allowsForward: false)
+    static let both = MacSwipeScrollTargetEligibility(allowsBack: true, allowsForward: true)
+}
+
 @MainActor
 enum MacSwipeScrollTargetClassifier {
-    static func allowsBackSwipe(from hitView: NSView?, isRTL: Bool) -> Bool {
+    static func eligibility(from hitView: NSView?, isRTL: Bool) -> MacSwipeScrollTargetEligibility {
+        var allowsBack = true
+        var allowsForward = true
         var current = hitView
         while let candidate = current {
             if isExemptTextOrSlider(candidate) {
-                return false
+                return .none
             }
             if let clipView = candidate as? NSClipView,
                let documentView = clipView.documentView,
                isExemptTextOrSlider(documentView) {
-                return false
+                return .none
             }
             if let scrollView = candidate as? NSScrollView,
                let documentView = scrollView.documentView {
                 if isExemptTextOrSlider(documentView) {
-                    return false
+                    return .none
                 }
                 let docBounds = documentView.bounds
                 let clipBounds = scrollView.contentView.bounds
@@ -116,14 +132,31 @@ enum MacSwipeScrollTargetClassifier {
                     let atBackEdge = isRTL
                         ? clipBounds.maxX >= docBounds.maxX - 1
                         : clipBounds.minX <= docBounds.minX + 1
+                    let atForwardEdge = isRTL
+                        ? clipBounds.minX <= docBounds.minX + 1
+                        : clipBounds.maxX >= docBounds.maxX - 1
                     if !atBackEdge {
-                        return false
+                        allowsBack = false
+                    }
+                    if !atForwardEdge {
+                        allowsForward = false
+                    }
+                    if !allowsBack && !allowsForward {
+                        return .none
                     }
                 }
             }
             current = candidate.superview
         }
-        return true
+        return MacSwipeScrollTargetEligibility(allowsBack: allowsBack, allowsForward: allowsForward)
+    }
+
+    static func allowsBackSwipe(from hitView: NSView?, isRTL: Bool) -> Bool {
+        eligibility(from: hitView, isRTL: isRTL).allowsBack
+    }
+
+    static func allowsForwardSwipe(from hitView: NSView?, isRTL: Bool) -> Bool {
+        eligibility(from: hitView, isRTL: isRTL).allowsForward
     }
 
     private static func isExemptTextOrSlider(_ view: NSView) -> Bool {
@@ -147,7 +180,7 @@ struct MacSwipeScrollGestureSession {
     private enum State {
         case idle
         case ignored
-        case tracking(isRTL: Bool)
+        case tracking(isRTL: Bool, allowsBack: Bool, allowsForward: Bool)
     }
 
     private var state: State = .idle
@@ -171,7 +204,8 @@ struct MacSwipeScrollGestureSession {
         isDirectionInverted: Bool,
         isRTL: Bool,
         canGoBack: () -> Bool,
-        isTargetEligible: () -> Bool
+        canGoForward: () -> Bool = { false },
+        targetEligibility: () -> MacSwipeScrollTargetEligibility
     ) -> MacHorizontalSwipeDirection? {
         guard !hasMomentum else { return nil }
 
@@ -182,17 +216,26 @@ struct MacSwipeScrollGestureSession {
 
         case .began:
             recognizer.reset()
-            guard canGoBack(), isTargetEligible() else {
+            let backAvailable = canGoBack()
+            let forwardAvailable = canGoForward()
+            guard backAvailable || forwardAvailable else {
                 state = .ignored
                 return nil
             }
-            state = .tracking(isRTL: isRTL)
+            let eligibility = targetEligibility()
+            let allowsBack = backAvailable && eligibility.allowsBack
+            let allowsForward = forwardAvailable && eligibility.allowsForward
+            guard allowsBack || allowsForward else {
+                state = .ignored
+                return nil
+            }
+            state = .tracking(isRTL: isRTL, allowsBack: allowsBack, allowsForward: allowsForward)
 
         case .changed:
             guard case .tracking = state else { return nil }
 
         case .ended:
-            guard case .tracking(let trackedIsRTL) = state else {
+            guard case .tracking(let trackedIsRTL, let allowsBack, let allowsForward) = state else {
                 reset()
                 return nil
             }
@@ -204,12 +247,12 @@ struct MacSwipeScrollGestureSession {
                 hasMomentum: false,
                 isDirectionInverted: isDirectionInverted,
                 isRightToLeft: trackedIsRTL,
-                canTriggerBack: true,
-                canTriggerForward: false
+                canTriggerBack: allowsBack,
+                canTriggerForward: allowsForward
             )
         }
 
-        guard case .tracking(let trackedIsRTL) = state else { return nil }
+        guard case .tracking(let trackedIsRTL, let allowsBack, let allowsForward) = state else { return nil }
         let direction = recognizer.process(
             deltaX: deltaX,
             deltaY: deltaY,
@@ -217,8 +260,8 @@ struct MacSwipeScrollGestureSession {
             hasMomentum: false,
             isDirectionInverted: isDirectionInverted,
             isRightToLeft: trackedIsRTL,
-            canTriggerBack: true,
-            canTriggerForward: false
+            canTriggerBack: allowsBack,
+            canTriggerForward: allowsForward
         )
         if recognizer.isRejectedAsVertical || recognizer.hasTriggeredInGesture {
             state = .ignored
@@ -251,10 +294,16 @@ extension View {
         macSwipeBackHandler(priority: priority, isEnabled: isEnabled, action: nil)
     }
 
-    func macSwipeNavigationSurface(usesWindowBounds: Bool = false) -> some View {
+    func macSwipeNavigationSurface(
+        usesWindowBounds: Bool = false,
+        handler: MacSwipeNavigationHandler? = nil
+    ) -> some View {
         background {
-            MacSwipeNavigationSurfaceBridge(usesWindowBounds: usesWindowBounds)
-                .allowsHitTesting(false)
+            MacSwipeNavigationSurfaceBridge(
+                usesWindowBounds: usesWindowBounds,
+                navigationHandler: handler
+            )
+            .allowsHitTesting(false)
         }
     }
 }
@@ -345,24 +394,32 @@ private final class MacGestureEventBox: @unchecked Sendable {
 
 private struct MacSwipeNavigationSurfaceBridge: NSViewRepresentable {
     let usesWindowBounds: Bool
+    let navigationHandler: MacSwipeNavigationHandler?
 
     func makeNSView(context: Context) -> MacSwipeNavigationSurfaceNSView {
         let view = MacSwipeNavigationSurfaceNSView()
         view.usesWindowBounds = usesWindowBounds
+        view.navigationHandler = navigationHandler
         return view
     }
 
     func updateNSView(_ nsView: MacSwipeNavigationSurfaceNSView, context: Context) {
         nsView.usesWindowBounds = usesWindowBounds
+        nsView.navigationHandler = navigationHandler
     }
 
     static func dismantleNSView(_ nsView: MacSwipeNavigationSurfaceNSView, coordinator: ()) {
+        nsView.navigationHandler = nil
         nsView.removeMonitor()
     }
 }
 
-private final class MacSwipeNavigationSurfaceNSView: NSView {
+final class MacSwipeNavigationSurfaceNSView: NSView {
     var usesWindowBounds = false
+    var navigationHandler: MacSwipeNavigationHandler?
+    var isSwipeTrackingFromScrollEventsEnabled: () -> Bool = {
+        NSEvent.isSwipeTrackingFromScrollEventsEnabled
+    }
     private var scrollSession = MacSwipeScrollGestureSession()
     nonisolated(unsafe) private var monitor: Any?
 
@@ -409,7 +466,7 @@ private final class MacSwipeNavigationSurfaceNSView: NSView {
         }
     }
 
-    private func handle(_ event: NSEvent) -> Bool {
+    func handle(_ event: NSEvent) -> Bool {
         guard let hostWindow = window else {
             scrollSession.reset()
             return false
@@ -425,19 +482,14 @@ private final class MacSwipeNavigationSurfaceNSView: NSView {
 
         switch event.type {
         case .otherMouseUp:
-            guard isPointInSurface(event.locationInWindow) else { return false }
-            guard MacNavigationPointerPolicy.direction(
-                forOtherMouseButtonNumber: event.buttonNumber
-            ) == .back else { return false }
-            return MacSwipeNavigationRegistry.shared.performBack(in: hostWindow)
+            return handleOtherMouseUp(buttonNumber: event.buttonNumber, in: hostWindow)
 
         case .swipe:
-            guard isPointInSurface(event.locationInWindow) else { return false }
-            guard MacNavigationPointerPolicy.direction(
-                forThreeFingerSwipeDeltaX: Double(event.deltaX),
-                isRightToLeft: isRTL
-            ) == .back else { return false }
-            return MacSwipeNavigationRegistry.shared.performBack(in: hostWindow)
+            return handleThreeFingerSwipe(
+                deltaX: Double(event.deltaX),
+                isRTL: isRTL,
+                in: hostWindow
+            )
 
         case .scrollWheel:
             guard event.momentumPhase.isEmpty,
@@ -445,28 +497,115 @@ private final class MacSwipeNavigationSurfaceNSView: NSView {
                   let phase = mapPhase(event.phase) else {
                 return false
             }
-            let direction = scrollSession.process(
+            return handleScrollWheel(
                 phase: phase,
                 deltaX: Double(event.scrollingDeltaX),
                 deltaY: Double(event.scrollingDeltaY),
-                hasMomentum: false,
                 isDirectionInverted: event.isDirectionInvertedFromDevice,
                 isRTL: isRTL,
-                canGoBack: {
-                    NSEvent.isSwipeTrackingFromScrollEventsEnabled
-                        && MacSwipeNavigationRegistry.shared.canGoBack(in: hostWindow)
-                },
-                isTargetEligible: { [self] in
-                    isScrollTargetEligible(at: event.locationInWindow, in: hostWindow, isRTL: isRTL)
-                }
+                locationInWindow: event.locationInWindow,
+                in: hostWindow
             )
-            if direction == .back {
-                return MacSwipeNavigationRegistry.shared.performBack(in: hostWindow)
-            }
-            return false
 
         default:
             return false
+        }
+    }
+
+    func handleOtherMouseUp(buttonNumber: Int, in hostWindow: NSWindow) -> Bool {
+        guard hostWindow.attachedSheet == nil else {
+            scrollSession.reset()
+            return false
+        }
+        guard let direction = MacNavigationPointerPolicy.direction(
+            forOtherMouseButtonNumber: buttonNumber
+        ) else {
+            return false
+        }
+        return performNavigation(direction, in: hostWindow)
+    }
+
+    func handleThreeFingerSwipe(
+        deltaX: Double,
+        isRTL: Bool,
+        in hostWindow: NSWindow
+    ) -> Bool {
+        guard hostWindow.attachedSheet == nil else {
+            scrollSession.reset()
+            return false
+        }
+        guard let direction = MacNavigationPointerPolicy.direction(
+            forThreeFingerSwipeDeltaX: deltaX,
+            isRightToLeft: isRTL
+        ) else {
+            return false
+        }
+        return performNavigation(direction, in: hostWindow)
+    }
+
+    func handleScrollWheel(
+        phase: MacHorizontalSwipePhase,
+        deltaX: Double,
+        deltaY: Double,
+        isDirectionInverted: Bool,
+        isRTL: Bool,
+        locationInWindow: NSPoint,
+        in hostWindow: NSWindow
+    ) -> Bool {
+        guard hostWindow.attachedSheet == nil else {
+            scrollSession.reset()
+            return false
+        }
+        let direction = scrollSession.process(
+            phase: phase,
+            deltaX: deltaX,
+            deltaY: deltaY,
+            hasMomentum: false,
+            isDirectionInverted: isDirectionInverted,
+            isRTL: isRTL,
+            canGoBack: { [self] in
+                isSwipeTrackingFromScrollEventsEnabled() && canNavigate(.back, in: hostWindow)
+            },
+            canGoForward: { [self] in
+                isSwipeTrackingFromScrollEventsEnabled() && canNavigate(.forward, in: hostWindow)
+            },
+            targetEligibility: { [self] in
+                scrollTargetEligibility(at: locationInWindow, in: hostWindow, isRTL: isRTL)
+            }
+        )
+        guard let direction else { return false }
+        return performNavigation(direction, in: hostWindow)
+    }
+
+    private func canNavigate(
+        _ direction: MacHorizontalSwipeDirection,
+        in hostWindow: NSWindow
+    ) -> Bool {
+        if let navigationHandler {
+            switch direction {
+            case .back: return navigationHandler.canGoBack()
+            case .forward: return navigationHandler.canGoForward()
+            }
+        }
+        switch direction {
+        case .back: return MacSwipeNavigationRegistry.shared.canGoBack(in: hostWindow)
+        case .forward: return false
+        }
+    }
+
+    private func performNavigation(
+        _ direction: MacHorizontalSwipeDirection,
+        in hostWindow: NSWindow
+    ) -> Bool {
+        if let navigationHandler {
+            switch direction {
+            case .back: return navigationHandler.performBack()
+            case .forward: return navigationHandler.performForward()
+            }
+        }
+        switch direction {
+        case .back: return MacSwipeNavigationRegistry.shared.performBack(in: hostWindow)
+        case .forward: return false
         }
     }
 
@@ -476,16 +615,16 @@ private final class MacSwipeNavigationSurfaceNSView: NSView {
         return bounds.contains(localPoint)
     }
 
-    private func isScrollTargetEligible(
+    private func scrollTargetEligibility(
         at locationInWindow: NSPoint,
         in hostWindow: NSWindow,
         isRTL: Bool
-    ) -> Bool {
-        guard isPointInSurface(locationInWindow) else { return false }
-        guard let contentView = hostWindow.contentView else { return true }
+    ) -> MacSwipeScrollTargetEligibility {
+        guard isPointInSurface(locationInWindow) else { return .none }
+        guard let contentView = hostWindow.contentView else { return .both }
         let hitPoint = contentView.superview?.convert(locationInWindow, from: nil) ?? locationInWindow
         let hitView = contentView.hitTest(hitPoint)
-        return MacSwipeScrollTargetClassifier.allowsBackSwipe(from: hitView, isRTL: isRTL)
+        return MacSwipeScrollTargetClassifier.eligibility(from: hitView, isRTL: isRTL)
     }
 
     private func mapPhase(_ phase: NSEvent.Phase) -> MacHorizontalSwipePhase? {

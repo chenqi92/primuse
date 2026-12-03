@@ -23,7 +23,7 @@ final class TVSFBEngine: NSObject, @unchecked Sendable {
     private var timePitch: PlaybackTimePitchProcessor?
 
     func setPlaybackRate(_ rate: Float) {
-        let clamped = rate.isFinite ? min(2, max(0.5, rate)) : 1
+        let clamped = SpokenWordPlaybackRatePolicy.clamped(rate)
         playbackRate = clamped
         guard let timePitch else { return }
         player.modifyProcessingGraph { _ in

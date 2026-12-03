@@ -139,3 +139,35 @@ public enum LibrarySongListFolderOrder {
         return result
     }
 }
+
+public extension LibrarySongListFolderOrder {
+    /// 歌曲页「目录」版式里一层的子文件夹。文件夹没有艺人、时长这些值,只有名字:跟着列表排序、按标题或文件名
+    /// 降序时,同一类(普通文件夹、歌单、「未分类」「其他」……)里的先后整段倒过来;别的情况照索引给的先后
+    /// (同一类里按名字正序、数字按数值比)。升序、曲目顺序时一点不动。
+    static func childNodes(_ nodes: [LibraryFolderNode], listOrder: LibrarySongSortOrder?) -> [LibraryFolderNode] {
+        guard let listOrder, !listOrder.isAscending, nodes.count > 1,
+              listOrder.criterion == .title || listOrder.criterion == .fileName else { return nodes }
+        var result = nodes
+        var start = 0
+        while start < result.count {
+            let rank = kindRank(result[start].kind)
+            var end = start + 1
+            while end < result.count, kindRank(result[end].kind) == rank { end += 1 }
+            result[start..<end].reverse()
+            start = end
+        }
+        return result
+    }
+
+    /// 与索引排子节点时的分类先后相同(`LibraryFolderIndex` 建索引时的 `nodeSortRank`):同一类才按名字比。
+    private static func kindRank(_ kind: LibraryFolderNodeKind) -> Int {
+        switch kind {
+        case .scanRoot, .folder, .librarySongs: return 0
+        case .playlist: return 1
+        case .notInPlaylist: return 2
+        case .uncategorized: return 3
+        case .other: return 4
+        case .source: return 5
+        }
+    }
+}

@@ -98,6 +98,14 @@ extension MacRouteSwitch {
 
     var canGoBack: Bool { !backStack.isEmpty }
     var canGoForward: Bool { !forwardStack.isEmpty }
+    var canPopDetail: Bool {
+        guard !isSwitching else { return false }
+        let activeNavigationID = navigationID
+        if detailBackHandlers.contains(where: { $0.navigationID == activeNavigationID }) {
+            return true
+        }
+        return detailPathNavigationID == activeNavigationID && (detailPathDepth?() ?? 0) > 0
+    }
     var currentDetailPathDepth: Int {
         guard detailPathNavigationID == navigationID else { return 0 }
         return detailPathDepth?() ?? 0

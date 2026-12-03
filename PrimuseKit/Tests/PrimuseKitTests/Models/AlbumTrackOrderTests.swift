@@ -415,6 +415,6 @@ struct AlbumTrackOrderTests {
         #expect(LibraryFolderBrowsePolicy.sortedSongs(genreMixed, order: .sorted(.genre)).map(\.id)
             == ["g-jazz-1", "g-jazz-2", "g-rock", "g-empty-1", "g-empty-2"])
         #expect(LibraryFolderBrowsePolicy.sortedSongs(genreMixed, order: .sorted(.genreDescending)).map(\.id)
-            == ["g-rock", "g-jazz-1", "g-jazz-2", "g-empty-1", "g-empty-2"])
+            == ["g-rock", "g-jazz-2", "g-jazz-1", "g-empty-2", "g-empty-1"])
     }
 }

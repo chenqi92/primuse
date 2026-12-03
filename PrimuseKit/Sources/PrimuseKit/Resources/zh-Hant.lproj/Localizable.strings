@@ -1133,3 +1133,14 @@
 "listeningShare.error.tooLarge" = "分享內容超過大小限制，或包含無法匯出的音訊。";
 "listeningShare.error.incompleteFile" = "檔案不完整，請重新分享。";
 "send_to_tv_credential_custom_headers" = "自訂請求標頭";
+"server_identity_mismatch_error" = "%@ 上的伺服器不是這個音樂來源之前連線的那一台，Primuse 沒有把登入資訊傳給它。";
+"server_identity_notice_title" = "不是之前那台伺服器";
+"server_identity_notice_message" = "%@ 上的伺服器不是這個音樂來源之前連線的那一台，Primuse 沒有登入它。在別人的 Wi-Fi 上，如果那裡的位址和你家裡的一樣，就會發生這種情況。";
+"server_identity_notice_choose" = "選擇如何處理";
+"server_identity_trust_action" = "信任這台伺服器";
+"server_identity_keep_not_connecting_action" = "保持不連線";
+"server_identity_decision_message" = "只有更換或重新安裝過伺服器時才信任它，之後 Primuse 會登入這台伺服器。選擇保持不連線，Primuse 不會登入它，也不再提醒。";
+"server_identity_diag_title" = "伺服器身分";
+"server_identity_diag_first_use" = "第一次連線這個位址，登入成功後 Primuse 會記住這台伺服器。";
+"server_identity_diag_match" = "和之前連線的是同一台伺服器。";
+"server_identity_diag_mismatch_suggestion" = "如果更換或重新安裝過伺服器，請在音樂來源上選擇「信任這台伺服器」；否則請回到自己的網路，或改用公開位址。";

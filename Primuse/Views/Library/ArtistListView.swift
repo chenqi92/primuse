@@ -522,7 +522,6 @@ struct ArtistListView: View {
         .accessibilityAction(named: Text(favorites.isLiked(artist) ? "library_favorite_unlike" : "library_favorite_like")) {
             favorites.toggle(artistNamed: artist.name)
         }
-        .mediaZoomSource(.artist, id: artist.id)
     }
 
     private func artistGridCell(_ artist: Artist) -> some View {
@@ -534,6 +533,7 @@ struct ArtistListView: View {
                     Circle().strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
                 }
                 .searchRecommendationOverlay(isRecommended: intelligentRecommendationIDs.contains(artist.id), iconOnly: true)
+                .mediaZoomSource(.artist, id: artist.id, shape: .circle)
 
             Text(displayName(for: artist))
                 .font(.subheadline.weight(.medium))
@@ -589,6 +589,7 @@ struct ArtistListView: View {
                     cornerRadius: 22
                 )
                 .searchRecommendationOverlay(isRecommended: intelligentRecommendationIDs.contains(artist.id), iconOnly: true, inset: 3)
+                .mediaZoomSource(.artist, id: artist.id, shape: .circle)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(displayName(for: artist))
@@ -624,7 +625,6 @@ struct ArtistListView: View {
         .accessibilityAction(named: Text(favorites.isLiked(artist) ? "library_favorite_unlike" : "library_favorite_like")) {
             favorites.toggle(artistNamed: artist.name)
         }
-        .mediaZoomSource(.artist, id: artist.id)
     }
 
     #endif
@@ -708,7 +708,7 @@ struct ArtistListView: View {
                         // 只在重建后淡入: 详情页一次 body 要过滤整库专辑,
                         // 不能把它拉进交叉淡入的事务里。
                         ArtistDetailView(artist: artist)
-                            .pmAppearFade()
+                            .pmPageEnter()
                             .id(artist.id)
                     } else if !showsCatalogArtistList && (!library.isReady || macCatalogKey != nil || library.catalogHost != nil) {
                         ProgressView()

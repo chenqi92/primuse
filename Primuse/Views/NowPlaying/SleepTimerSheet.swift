@@ -83,6 +83,7 @@ struct SleepTimerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage(SleepTimerSchedulePolicy.finishesTrackPreferenceKey) private var finishesTrack = false
+    @AppStorage(SleepTimerShakeExtendPolicy.preferenceKey) private var shakeToExtend = false
     /// 上一次自定义的时长与时刻,下次打开接着用。
     @AppStorage("primuse.sleepTimer.customMinutes") private var customMinutes = 20
     @AppStorage("primuse.sleepTimer.clockMinuteOfDay") private var clockMinuteOfDay = 23 * 60
@@ -158,6 +159,12 @@ struct SleepTimerSheet: View {
                     VStack(alignment: .leading, spacing: 18) {
                         if showsRunningTimer {
                             statusCard
+                            #if os(iOS)
+                            if player.sleepTimerEndDate != nil {
+                                Divider()
+                                shakeToExtendSection
+                            }
+                            #endif
                         } else {
                             modeEditor
                                 .frame(minHeight: 202)
@@ -165,6 +172,12 @@ struct SleepTimerSheet: View {
                                 Divider()
                                 finishTrackSection
                             }
+                            #if os(iOS)
+                            if customMode != .end {
+                                Divider()
+                                shakeToExtendSection
+                            }
+                            #endif
                         }
                     }
                     .padding(.horizontal, 20)
@@ -684,6 +697,26 @@ struct SleepTimerSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
+
+    #if os(iOS)
+    private var shakeToExtendSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle(isOn: $shakeToExtend) {
+                Text("sleep_timer_shake_to_extend")
+                    .font(.subheadline)
+            }
+            .toggleStyle(.switch)
+            .onChange(of: shakeToExtend) { _, _ in
+                player.syncSleepTimerShakeExtender()
+            }
+            .accessibilityIdentifier("sleepTimer.shakeToExtend")
+            Text("sleep_timer_shake_to_extend_desc")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+    #endif
 }
 
 #if os(iOS)

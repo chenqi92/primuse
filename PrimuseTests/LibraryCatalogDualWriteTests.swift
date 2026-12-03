@@ -777,6 +777,13 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
             }
             let fromMemory = SiriSongCatalog.shortcuts(from: library.musicSongs, priorityIDs: priority, limit: limit)
             XCTAssertEqual(fromCatalog.map(\.id), fromMemory.map(\.id), "priority \(priority) limit \(limit)")
+            // App 用的那条路:目录的一个版本上只看要看的行。
+            let usedByTheApp = try await reader.read { catalog in
+                try catalog.readingOneVersion { read in
+                    try SiriSongCatalog.shortcuts(in: read, priorityIDs: priority, limit: limit)
+                }.value
+            }
+            XCTAssertEqual(usedByTheApp.map(\.id), fromMemory.map(\.id), "on one version: priority \(priority) limit \(limit)")
         }
 
         let named = await SiriLibrarySongs.candidates(

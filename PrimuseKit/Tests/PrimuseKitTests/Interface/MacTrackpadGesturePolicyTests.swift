@@ -42,6 +42,60 @@ struct MacTrackpadGesturePolicyTests {
         ) == .back)
     }
 
+    @Test("Two-finger horizontal swipe triggers forward on right-to-left motion in LTR and respects availability")
+    func twoFingerSwipeForwardNaturalClassicAndRTL() {
+        // Natural scrolling ON: fingers moving right->left yields negative deltaX.
+        var natural = MacHorizontalSwipeRecognizer()
+        #expect(natural.process(
+            deltaX: -24, deltaY: 1, phase: .began, hasMomentum: false,
+            isDirectionInverted: true, canTriggerBack: false, canTriggerForward: true
+        ) == nil)
+        #expect(natural.process(
+            deltaX: -48, deltaY: 1, phase: .changed, hasMomentum: false,
+            isDirectionInverted: true, canTriggerBack: false, canTriggerForward: true
+        ) == .forward)
+        // Does not trigger twice in the same gesture.
+        #expect(natural.process(
+            deltaX: -40, deltaY: 0, phase: .changed, hasMomentum: false,
+            isDirectionInverted: true, canTriggerBack: false, canTriggerForward: true
+        ) == nil)
+
+        // Natural scrolling OFF: fingers moving right->left yields positive deltaX.
+        var classic = MacHorizontalSwipeRecognizer()
+        _ = classic.process(
+            deltaX: 20, deltaY: 0, phase: .began, hasMomentum: false,
+            isDirectionInverted: false, canTriggerBack: false, canTriggerForward: true
+        )
+        #expect(classic.process(
+            deltaX: 22, deltaY: 0, phase: .ended, hasMomentum: false,
+            isDirectionInverted: false, canTriggerBack: false, canTriggerForward: true
+        ) == .forward)
+
+        // RTL: right-to-left physical fingers go back, left-to-right physical fingers go forward.
+        var rtl = MacHorizontalSwipeRecognizer()
+        _ = rtl.process(
+            deltaX: 30, deltaY: 0, phase: .began, hasMomentum: false,
+            isDirectionInverted: true, isRightToLeft: true,
+            canTriggerBack: false, canTriggerForward: true
+        )
+        #expect(rtl.process(
+            deltaX: 40, deltaY: 0, phase: .changed, hasMomentum: false,
+            isDirectionInverted: true, isRightToLeft: true,
+            canTriggerBack: false, canTriggerForward: true
+        ) == .forward)
+
+        // When forward is unavailable, swiping forward never fires.
+        var blocked = MacHorizontalSwipeRecognizer()
+        _ = blocked.process(
+            deltaX: -30, deltaY: 0, phase: .began, hasMomentum: false,
+            isDirectionInverted: true, canTriggerBack: true, canTriggerForward: false
+        )
+        #expect(blocked.process(
+            deltaX: -50, deltaY: 0, phase: .ended, hasMomentum: false,
+            isDirectionInverted: true, canTriggerBack: true, canTriggerForward: false
+        ) == nil)
+    }
+
     @Test("Vertical scrolling, momentum coasting, and edge-blocked gestures never trigger navigation")
     func rejectsVerticalMomentumAndEdgeBlockedSwipes() {
         var recognizer = MacHorizontalSwipeRecognizer()

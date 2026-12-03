@@ -17,6 +17,7 @@ struct SemanticAlbumResultCard: View {
                 VStack(alignment: .leading, spacing: 4) {
                     AlbumArtworkView(album: album, cornerRadius: 10)
                         .aspectRatio(1, contentMode: .fit)
+                        .mediaZoomSource(.album, id: album.id, shape: .roundedRect(10))
                         .padding(.bottom, 2)
                     Text(album.title)
                         .font(.subheadline.weight(.semibold))
@@ -43,10 +44,8 @@ struct SemanticAlbumResultCard: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            #if os(iOS)
-            .mediaZoomSource(.album, id: album.id)
-            #else
-            .pmHoverLift()
+            #if os(macOS)
+            .pmScrollingHoverLift()
             #endif
 
             HStack(spacing: 6) {

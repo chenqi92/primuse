@@ -3,6 +3,23 @@ import PrimuseKit
 import XCTest
 @testable import Primuse
 
+private final class StubWindowWithAttachedSheetForGestures: NSWindow {
+    private let stubSheet: NSWindow
+
+    init(sheet: NSWindow) {
+        self.stubSheet = sheet
+        super.init(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        isReleasedWhenClosed = false
+    }
+
+    override var attachedSheet: NSWindow? { stubSheet }
+}
+
 private final class RecordingScrollSuperview: NSView {
     var forwardedScrollEventCount = 0
 
@@ -266,7 +283,7 @@ final class MacTrackpadGestureTests: XCTestCase {
         let slider = PMWindowSafeSlider(value: 0.5, minValue: 0, maxValue: 1, target: nil, action: nil)
         XCTAssertFalse(MacSwipeScrollTargetClassifier.allowsBackSwipe(from: slider, isRTL: false))
 
-        // Horizontal NSScrollView allows back swipe only at its back edge.
+        // Horizontal NSScrollView allows back swipe only at its back edge and forward swipe only at its forward edge.
         let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
         let documentView = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 100))
         let itemView = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
@@ -274,10 +291,19 @@ final class MacTrackpadGestureTests: XCTestCase {
         scrollView.documentView = documentView
 
         XCTAssertTrue(MacSwipeScrollTargetClassifier.allowsBackSwipe(from: itemView, isRTL: false))
+        XCTAssertFalse(MacSwipeScrollTargetClassifier.allowsForwardSwipe(from: itemView, isRTL: false))
         XCTAssertFalse(MacSwipeScrollTargetClassifier.allowsBackSwipe(from: itemView, isRTL: true))
+        XCTAssertTrue(MacSwipeScrollTargetClassifier.allowsForwardSwipe(from: itemView, isRTL: true))
 
         scrollView.contentView.scroll(to: NSPoint(x: 120, y: 0))
         XCTAssertFalse(MacSwipeScrollTargetClassifier.allowsBackSwipe(from: itemView, isRTL: false))
+        XCTAssertFalse(MacSwipeScrollTargetClassifier.allowsForwardSwipe(from: itemView, isRTL: false))
+
+        scrollView.contentView.scroll(to: NSPoint(x: 400, y: 0))
+        XCTAssertFalse(MacSwipeScrollTargetClassifier.allowsBackSwipe(from: itemView, isRTL: false))
+        XCTAssertTrue(MacSwipeScrollTargetClassifier.allowsForwardSwipe(from: itemView, isRTL: false))
+        XCTAssertTrue(MacSwipeScrollTargetClassifier.allowsBackSwipe(from: itemView, isRTL: true))
+        XCTAssertFalse(MacSwipeScrollTargetClassifier.allowsForwardSwipe(from: itemView, isRTL: true))
     }
 
     func testScrollGestureSessionClassifiesTargetOnceAtBeganAndShortCircuitsAfterVerticalRejection() {
@@ -290,7 +316,7 @@ final class MacTrackpadGestureTests: XCTestCase {
             phase: .began, deltaX: 0, deltaY: 0, hasMomentum: false,
             isDirectionInverted: true, isRTL: false,
             canGoBack: { canGoBackCalls += 1; return true },
-            isTargetEligible: { targetEligibilityCalls += 1; return true }
+            targetEligibility: { targetEligibilityCalls += 1; return .both }
         ))
         XCTAssertEqual(canGoBackCalls, 1)
         XCTAssertEqual(targetEligibilityCalls, 1)
@@ -300,7 +326,7 @@ final class MacTrackpadGestureTests: XCTestCase {
             phase: .changed, deltaX: 1, deltaY: 14, hasMomentum: false,
             isDirectionInverted: true, isRTL: false,
             canGoBack: { canGoBackCalls += 1; return true },
-            isTargetEligible: { targetEligibilityCalls += 1; return true }
+            targetEligibility: { targetEligibilityCalls += 1; return .both }
         ))
         XCTAssertTrue(session.isIgnoringCurrentGesture)
 
@@ -309,36 +335,39 @@ final class MacTrackpadGestureTests: XCTestCase {
                 phase: .changed, deltaX: 80, deltaY: 0, hasMomentum: false,
                 isDirectionInverted: true, isRTL: false,
                 canGoBack: { canGoBackCalls += 1; return true },
-                isTargetEligible: { targetEligibilityCalls += 1; return true }
+                targetEligibility: { targetEligibilityCalls += 1; return .both }
             ))
         }
         XCTAssertNil(session.process(
             phase: .ended, deltaX: 80, deltaY: 0, hasMomentum: false,
             isDirectionInverted: true, isRTL: false,
             canGoBack: { canGoBackCalls += 1; return true },
-            isTargetEligible: { targetEligibilityCalls += 1; return true }
+            targetEligibility: { targetEligibilityCalls += 1; return .both }
         ))
         XCTAssertEqual(canGoBackCalls, 1)
         XCTAssertEqual(targetEligibilityCalls, 1)
 
-        // When no back handler is active (or blocked by full-screen overlay), target hit-test is skipped completely.
+        // When neither back nor forward is available, target hit-test is skipped completely.
         XCTAssertNil(session.process(
             phase: .began, deltaX: 20, deltaY: 0, hasMomentum: false,
             isDirectionInverted: true, isRTL: false,
             canGoBack: { canGoBackCalls += 1; return false },
-            isTargetEligible: { targetEligibilityCalls += 1; return true }
+            canGoForward: { false },
+            targetEligibility: { targetEligibilityCalls += 1; return .both }
         ))
         XCTAssertNil(session.process(
             phase: .changed, deltaX: 80, deltaY: 0, hasMomentum: false,
             isDirectionInverted: true, isRTL: false,
             canGoBack: { canGoBackCalls += 1; return true },
-            isTargetEligible: { targetEligibilityCalls += 1; return true }
+            canGoForward: { true },
+            targetEligibility: { targetEligibilityCalls += 1; return .both }
         ))
         XCTAssertNil(session.process(
             phase: .ended, deltaX: 0, deltaY: 0, hasMomentum: false,
             isDirectionInverted: true, isRTL: false,
             canGoBack: { canGoBackCalls += 1; return true },
-            isTargetEligible: { targetEligibilityCalls += 1; return true }
+            canGoForward: { true },
+            targetEligibility: { targetEligibilityCalls += 1; return .both }
         ))
         XCTAssertEqual(canGoBackCalls, 2)
         XCTAssertEqual(targetEligibilityCalls, 1)
@@ -348,22 +377,363 @@ final class MacTrackpadGestureTests: XCTestCase {
             phase: .began, deltaX: 24, deltaY: 0, hasMomentum: false,
             isDirectionInverted: true, isRTL: false,
             canGoBack: { canGoBackCalls += 1; return true },
-            isTargetEligible: { targetEligibilityCalls += 1; return true }
+            targetEligibility: { targetEligibilityCalls += 1; return .both }
         ))
         XCTAssertEqual(session.process(
             phase: .changed, deltaX: 48, deltaY: 0, hasMomentum: false,
             isDirectionInverted: true, isRTL: false,
             canGoBack: { canGoBackCalls += 1; return true },
-            isTargetEligible: { targetEligibilityCalls += 1; return true }
+            targetEligibility: { targetEligibilityCalls += 1; return .both }
         ), .back)
         XCTAssertTrue(session.isIgnoringCurrentGesture)
         XCTAssertNil(session.process(
             phase: .changed, deltaX: 80, deltaY: 0, hasMomentum: false,
             isDirectionInverted: true, isRTL: false,
             canGoBack: { canGoBackCalls += 1; return true },
-            isTargetEligible: { targetEligibilityCalls += 1; return true }
+            targetEligibility: { targetEligibilityCalls += 1; return .both }
+        ))
+        XCTAssertNil(session.process(
+            phase: .ended, deltaX: 0, deltaY: 0, hasMomentum: false,
+            isDirectionInverted: true, isRTL: false,
+            canGoBack: { canGoBackCalls += 1; return true },
+            targetEligibility: { targetEligibilityCalls += 1; return .both }
         ))
         XCTAssertEqual(canGoBackCalls, 3)
         XCTAssertEqual(targetEligibilityCalls, 2)
+
+        // Forward-only history over a carousel at its leading edge ignores forward swipe so the carousel scrolls.
+        XCTAssertNil(session.process(
+            phase: .began, deltaX: -24, deltaY: 0, hasMomentum: false,
+            isDirectionInverted: true, isRTL: false,
+            canGoBack: { false },
+            canGoForward: { true },
+            targetEligibility: { MacSwipeScrollTargetEligibility(allowsBack: true, allowsForward: false) }
+        ))
+        XCTAssertTrue(session.isIgnoringCurrentGesture)
+        XCTAssertNil(session.process(
+            phase: .ended, deltaX: -48, deltaY: 0, hasMomentum: false,
+            isDirectionInverted: true, isRTL: false,
+            canGoBack: { false },
+            canGoForward: { true },
+            targetEligibility: { .both }
+        ))
+    }
+
+    private func performTwoFingerSwipe(
+        on surface: MacSwipeNavigationSurfaceNSView,
+        in window: NSWindow,
+        direction: MacHorizontalSwipeDirection,
+        at point: NSPoint = NSPoint(x: 320, y: 240),
+        isRTL: Bool = false
+    ) -> Bool {
+        let sign: Double = (direction == .back ? 1 : -1) * (isRTL ? -1 : 1)
+        let began = surface.handleScrollWheel(
+            phase: .began,
+            deltaX: 28 * sign,
+            deltaY: 0,
+            isDirectionInverted: true,
+            isRTL: isRTL,
+            locationInWindow: point,
+            in: window
+        )
+        let changed = surface.handleScrollWheel(
+            phase: .changed,
+            deltaX: 48 * sign,
+            deltaY: 0,
+            isDirectionInverted: true,
+            isRTL: isRTL,
+            locationInWindow: point,
+            in: window
+        )
+        let ended = surface.handleScrollWheel(
+            phase: .ended,
+            deltaX: 0,
+            deltaY: 0,
+            isDirectionInverted: true,
+            isRTL: isRTL,
+            locationInWindow: point,
+            in: window
+        )
+        return began || changed || ended
+    }
+
+    private func makeMainWindowHarness() -> (
+        window: NSWindow,
+        surface: MacSwipeNavigationSurfaceNSView,
+        routeSwitch: MacRouteSwitch,
+        getOverlay: () -> MacMainWindowNavigation.OverlayState,
+        setOverlay: (MacMainWindowNavigation.OverlayState) -> Void,
+        navigateShortcutBack: () -> Bool,
+        navigateShortcutForward: () -> Bool
+    ) {
+        let window = makeTestWindow()
+        let surface = MacSwipeNavigationSurfaceNSView(frame: NSRect(x: 200, y: 0, width: 440, height: 480))
+        surface.isSwipeTrackingFromScrollEventsEnabled = { true }
+        window.contentView?.addSubview(surface)
+
+        let routeSwitch = MacRouteSwitch()
+        var overlay = MacMainWindowNavigation.OverlayState(
+            isNowPlayingPresented: false,
+            isWindowFullScreen: false,
+            showsFullscreenEffectPicker: false
+        )
+
+        let closeNowPlaying: @MainActor () -> Void = {
+            overlay = MacMainWindowNavigation.OverlayState(
+                isNowPlayingPresented: false,
+                isWindowFullScreen: overlay.isWindowFullScreen,
+                showsFullscreenEffectPicker: overlay.showsFullscreenEffectPicker
+            )
+        }
+        let navigateToRoute: @MainActor (MacRoute) -> Void = { destination in
+            routeSwitch.requested = destination
+            routeSwitch.shown = destination
+            routeSwitch.resetDetailNavigation()
+        }
+
+        let handler = MacMainWindowNavigation.makeHandler(
+            routeSwitch: routeSwitch,
+            overlay: { overlay },
+            closeNowPlaying: closeNowPlaying,
+            navigateToRoute: navigateToRoute
+        )
+        surface.navigationHandler = handler
+
+        return (
+            window: window,
+            surface: surface,
+            routeSwitch: routeSwitch,
+            getOverlay: { overlay },
+            setOverlay: { overlay = $0 },
+            navigateShortcutBack: { handler.performBack() },
+            navigateShortcutForward: { handler.performForward() }
+        )
+    }
+
+    func testMainWindowNavigationUnifiesSidebarHistoryAndDetailAcrossShortcutsMouseAndSwipes() {
+        let harness = makeMainWindowHarness()
+        let routeSwitch = harness.routeSwitch
+        let surface = harness.surface
+        let window = harness.window
+
+        // Navigate Home -> Songs -> Albums via sidebar.
+        routeSwitch.recordTransition(from: .home, to: .section(.songs))
+        routeSwitch.requested = .section(.songs)
+        routeSwitch.shown = .section(.songs)
+        routeSwitch.recordTransition(from: .section(.songs), to: .section(.albums))
+        routeSwitch.requested = .section(.albums)
+        routeSwitch.shown = .section(.albums)
+
+        // Open an inline detail inside Albums.
+        let detailID = UUID()
+        var detailPopCount = 0
+        routeSwitch.registerDetailBackHandler(id: detailID) {
+            detailPopCount += 1
+            routeSwitch.unregisterDetailBackHandler(id: detailID)
+        }
+
+        // Two-finger swipe outside the detail surface (over sidebar) is ignored.
+        XCTAssertFalse(performTwoFingerSwipe(
+            on: surface, in: window, direction: .back, at: NSPoint(x: 80, y: 240)
+        ))
+        XCTAssertEqual(detailPopCount, 0)
+
+        // Two-finger swipe inside detail pops the detail first without leaving Albums.
+        XCTAssertTrue(performTwoFingerSwipe(on: surface, in: window, direction: .back))
+        XCTAssertEqual(detailPopCount, 1)
+        XCTAssertEqual(routeSwitch.requested, .section(.albums))
+
+        // Mouse Back navigates sidebar history Albums -> Songs.
+        XCTAssertTrue(surface.handleOtherMouseUp(buttonNumber: 3, in: window))
+        XCTAssertEqual(routeSwitch.requested, .section(.songs))
+
+        // Three-finger back swipe navigates sidebar history Songs -> Home.
+        XCTAssertTrue(surface.handleThreeFingerSwipe(deltaX: 1, isRTL: false, in: window))
+        XCTAssertEqual(routeSwitch.requested, .home)
+        XCTAssertFalse(surface.handleOtherMouseUp(buttonNumber: 3, in: window))
+
+        // Mouse Forward navigates forward Home -> Songs.
+        XCTAssertTrue(surface.handleOtherMouseUp(buttonNumber: 4, in: window))
+        XCTAssertEqual(routeSwitch.requested, .section(.songs))
+
+        // Two-finger forward swipe navigates forward Songs -> Albums.
+        XCTAssertTrue(performTwoFingerSwipe(on: surface, in: window, direction: .forward))
+        XCTAssertEqual(routeSwitch.requested, .section(.albums))
+        XCTAssertFalse(surface.handleOtherMouseUp(buttonNumber: 4, in: window))
+
+        // Shortcut back/forward and three-finger forward swipe share the exact same stack.
+        XCTAssertTrue(harness.navigateShortcutBack())
+        XCTAssertEqual(routeSwitch.requested, .section(.songs))
+        XCTAssertTrue(surface.handleThreeFingerSwipe(deltaX: -1, isRTL: false, in: window))
+        XCTAssertEqual(routeSwitch.requested, .section(.albums))
+        XCTAssertTrue(harness.navigateShortcutBack())
+        XCTAssertEqual(routeSwitch.requested, .section(.songs))
+        XCTAssertTrue(harness.navigateShortcutForward())
+        XCTAssertEqual(routeSwitch.requested, .section(.albums))
+    }
+
+    func testWindowedNowPlayingClosesFirstOnBackAndBlocksForwardAcrossAllTriggers() {
+        let harness = makeMainWindowHarness()
+        let routeSwitch = harness.routeSwitch
+        let surface = harness.surface
+        let window = harness.window
+
+        // Prepare both back and forward history plus an active detail back handler underneath Now Playing.
+        routeSwitch.recordTransition(from: .home, to: .section(.songs))
+        routeSwitch.recordTransition(from: .section(.songs), to: .section(.albums))
+        routeSwitch.requested = .section(.albums)
+        routeSwitch.shown = .section(.albums)
+        XCTAssertEqual(routeSwitch.popBack(current: .section(.albums)), .section(.songs))
+        routeSwitch.requested = .section(.songs)
+        routeSwitch.shown = .section(.songs)
+        XCTAssertTrue(routeSwitch.canGoBack)
+        XCTAssertTrue(routeSwitch.canGoForward)
+
+        let detailID = UUID()
+        var detailPopCount = 0
+        routeSwitch.registerDetailBackHandler(id: detailID) {
+            detailPopCount += 1
+            routeSwitch.unregisterDetailBackHandler(id: detailID)
+        }
+
+        let windowedNowPlaying = MacMainWindowNavigation.OverlayState(
+            isNowPlayingPresented: true,
+            isWindowFullScreen: false,
+            showsFullscreenEffectPicker: false
+        )
+        harness.setOverlay(windowedNowPlaying)
+
+        // All forward triggers are blocked while Now Playing covers the library.
+        XCTAssertFalse(harness.navigateShortcutForward())
+        XCTAssertFalse(surface.handleOtherMouseUp(buttonNumber: 4, in: window))
+        XCTAssertFalse(surface.handleThreeFingerSwipe(deltaX: -1, isRTL: false, in: window))
+        XCTAssertFalse(performTwoFingerSwipe(on: surface, in: window, direction: .forward))
+        XCTAssertTrue(harness.getOverlay().isNowPlayingPresented)
+        XCTAssertEqual(routeSwitch.requested, .section(.songs))
+        XCTAssertEqual(detailPopCount, 0)
+
+        // Every back trigger closes Now Playing first without touching hidden detail or sidebar history.
+        let backTriggers: [() -> Bool] = [
+            { harness.navigateShortcutBack() },
+            { surface.handleOtherMouseUp(buttonNumber: 3, in: window) },
+            { surface.handleThreeFingerSwipe(deltaX: 1, isRTL: false, in: window) },
+            { self.performTwoFingerSwipe(on: surface, in: window, direction: .back) }
+        ]
+        for trigger in backTriggers {
+            harness.setOverlay(windowedNowPlaying)
+            XCTAssertTrue(trigger())
+            XCTAssertFalse(harness.getOverlay().isNowPlayingPresented)
+            XCTAssertEqual(detailPopCount, 0)
+            XCTAssertEqual(routeSwitch.requested, .section(.songs))
+        }
+
+        // Once Now Playing is closed, back pops the detail first, then sidebar history, and forward works again.
+        XCTAssertTrue(harness.navigateShortcutBack())
+        XCTAssertEqual(detailPopCount, 1)
+        XCTAssertEqual(routeSwitch.requested, .section(.songs))
+        XCTAssertTrue(harness.navigateShortcutForward())
+        XCTAssertEqual(routeSwitch.requested, .section(.albums))
+    }
+
+    func testFullScreenNowPlayingAndEffectPickerBlockBackAndForwardAcrossAllTriggers() {
+        let harness = makeMainWindowHarness()
+        let routeSwitch = harness.routeSwitch
+        let surface = harness.surface
+        let window = harness.window
+
+        routeSwitch.recordTransition(from: .home, to: .section(.songs))
+        routeSwitch.recordTransition(from: .section(.songs), to: .section(.albums))
+        routeSwitch.requested = .section(.albums)
+        routeSwitch.shown = .section(.albums)
+        XCTAssertEqual(routeSwitch.popBack(current: .section(.albums)), .section(.songs))
+        routeSwitch.requested = .section(.songs)
+        routeSwitch.shown = .section(.songs)
+
+        let detailID = UUID()
+        var detailPopCount = 0
+        routeSwitch.registerDetailBackHandler(id: detailID) {
+            detailPopCount += 1
+            routeSwitch.unregisterDetailBackHandler(id: detailID)
+        }
+
+        let blockedStates: [MacMainWindowNavigation.OverlayState] = [
+            .init(isNowPlayingPresented: true, isWindowFullScreen: true, showsFullscreenEffectPicker: false),
+            .init(isNowPlayingPresented: false, isWindowFullScreen: false, showsFullscreenEffectPicker: true),
+            .init(isNowPlayingPresented: true, isWindowFullScreen: false, showsFullscreenEffectPicker: true)
+        ]
+
+        for blockedState in blockedStates {
+            harness.setOverlay(blockedState)
+            XCTAssertFalse(harness.navigateShortcutBack())
+            XCTAssertFalse(harness.navigateShortcutForward())
+            XCTAssertFalse(surface.handleOtherMouseUp(buttonNumber: 3, in: window))
+            XCTAssertFalse(surface.handleOtherMouseUp(buttonNumber: 4, in: window))
+            XCTAssertFalse(surface.handleThreeFingerSwipe(deltaX: 1, isRTL: false, in: window))
+            XCTAssertFalse(surface.handleThreeFingerSwipe(deltaX: -1, isRTL: false, in: window))
+            XCTAssertFalse(performTwoFingerSwipe(on: surface, in: window, direction: .back))
+            XCTAssertFalse(performTwoFingerSwipe(on: surface, in: window, direction: .forward))
+            XCTAssertEqual(harness.getOverlay(), blockedState)
+            XCTAssertEqual(detailPopCount, 0)
+            XCTAssertEqual(routeSwitch.requested, .section(.songs))
+        }
+
+        // Library full-screen (without Now Playing or effect picker) keeps back/forward active.
+        harness.setOverlay(.init(
+            isNowPlayingPresented: false,
+            isWindowFullScreen: true,
+            showsFullscreenEffectPicker: false
+        ))
+        XCTAssertTrue(surface.handleOtherMouseUp(buttonNumber: 3, in: window))
+        XCTAssertEqual(detailPopCount, 1)
+        XCTAssertTrue(surface.handleOtherMouseUp(buttonNumber: 4, in: window))
+        XCTAssertEqual(routeSwitch.requested, .section(.albums))
+    }
+
+    func testSheetWindowDismissesViaRegistryWhileMainWindowIgnoresEventsWithAttachedSheet() {
+        let sheetWindow = makeTestWindow()
+        let sheetSurface = MacSwipeNavigationSurfaceNSView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
+        sheetSurface.usesWindowBounds = true
+        sheetSurface.isSwipeTrackingFromScrollEventsEnabled = { true }
+        sheetWindow.contentView?.addSubview(sheetSurface)
+
+        let token = UUID()
+        defer { MacSwipeNavigationRegistry.shared.unregisterBack(token: token, from: sheetWindow) }
+        var sheetBackCount = 0
+        MacSwipeNavigationRegistry.shared.registerBack(token: token, for: sheetWindow, priority: .detail) {
+            sheetBackCount += 1
+        }
+
+        // Sheet windows still route mouse Back, 3-finger back swipe, and 2-finger back swipe via the registry.
+        XCTAssertTrue(sheetSurface.handleOtherMouseUp(buttonNumber: 3, in: sheetWindow))
+        XCTAssertTrue(sheetSurface.handleThreeFingerSwipe(deltaX: 1, isRTL: false, in: sheetWindow))
+        XCTAssertTrue(performTwoFingerSwipe(on: sheetSurface, in: sheetWindow, direction: .back))
+        XCTAssertEqual(sheetBackCount, 3)
+
+        // Forward is a no-op in sheet windows.
+        XCTAssertFalse(sheetSurface.handleOtherMouseUp(buttonNumber: 4, in: sheetWindow))
+        XCTAssertFalse(sheetSurface.handleThreeFingerSwipe(deltaX: -1, isRTL: false, in: sheetWindow))
+        XCTAssertFalse(performTwoFingerSwipe(on: sheetSurface, in: sheetWindow, direction: .forward))
+        XCTAssertEqual(sheetBackCount, 3)
+
+        // Meanwhile the main window ignores all gestures while a sheet is attached.
+        let mainWindow = StubWindowWithAttachedSheetForGestures(sheet: sheetWindow)
+        let mainSurface = MacSwipeNavigationSurfaceNSView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
+        mainSurface.isSwipeTrackingFromScrollEventsEnabled = { true }
+        var mainBackCalls = 0
+        var mainForwardCalls = 0
+        mainSurface.navigationHandler = MacSwipeNavigationHandler(
+            canGoBack: { true },
+            canGoForward: { true },
+            performBack: { mainBackCalls += 1; return true },
+            performForward: { mainForwardCalls += 1; return true }
+        )
+        mainWindow.contentView?.addSubview(mainSurface)
+
+        XCTAssertFalse(mainSurface.handleOtherMouseUp(buttonNumber: 3, in: mainWindow))
+        XCTAssertFalse(mainSurface.handleOtherMouseUp(buttonNumber: 4, in: mainWindow))
+        XCTAssertFalse(mainSurface.handleThreeFingerSwipe(deltaX: 1, isRTL: false, in: mainWindow))
+        XCTAssertFalse(performTwoFingerSwipe(on: mainSurface, in: mainWindow, direction: .back))
+        XCTAssertEqual(mainBackCalls, 0)
+        XCTAssertEqual(mainForwardCalls, 0)
     }
 }

@@ -135,10 +135,9 @@ private struct RecentlyAddedAlbumsView: View {
                     // 走首页导航栈上的 Album 目的地,和资料库的专辑网格一样从卡片放大展开。
                     ForEach(filteredAlbums) { album in
                         NavigationLink(value: album) {
-                            AlbumCardView(album: album, showsSongCount: true)
+                            AlbumCardView(album: album, showsSongCount: true, usesCoverZoomSource: true)
                         }
                         .buttonStyle(.pmPressable)
-                        .mediaZoomSource(.album, id: album.id)
                         .contextMenu { Toggle("home_show_preview_albums", isOn: $showsExternalAlbums) }
                     }
                 }
@@ -2198,6 +2197,7 @@ struct HomeView: View {
             }
             .navigationDestination(for: SmartPlaylist.self) {
                 SmartPlaylistDetailView(smartPlaylistID: $0.id)
+                    .mediaZoomDestination(.smartPlaylist, id: $0.id)
             }
             .navigationDestination(for: HomeLibraryPage.self) { page in
                 switch page {
@@ -5152,51 +5152,48 @@ struct HomeView: View {
         case .liked(let playlist):
             NavigationLink(value: playlist) {
                 quickAccessDockLabel(title: String(localized: "sidebar_liked_songs")) {
-                    QuickAccessArtworkView(item: .playlist(playlist), size: 52, cornerRadius: 9) {
+                    QuickAccessArtworkView(item: .playlist(playlist), size: 52, cornerRadius: 9, usesZoomSource: true) {
                         likedSongsArtwork(size: 52)
                     }
                 }
             }
             .buttonStyle(.pmPressable)
-            .mediaZoomSource(.playlist, id: playlist.id)
         case .album(let album):
             NavigationLink(value: album) {
                 quickAccessDockLabel(title: album.title) {
-                    QuickAccessArtworkView(item: .album(album), size: 52, cornerRadius: 9) {
+                    QuickAccessArtworkView(item: .album(album), size: 52, cornerRadius: 9, usesZoomSource: true) {
                         AlbumArtworkView(album: album, size: 52, cornerRadius: 9)
                     }
                 }
             }
             .buttonStyle(.pmPressable)
-            .mediaZoomSource(.album, id: album.id)
         case .artist(let artist):
             NavigationLink(value: artist) {
                 quickAccessDockLabel(title: artist.name) {
-                    QuickAccessArtworkView(item: .artist(artist), size: 52, cornerRadius: 9) {
+                    QuickAccessArtworkView(item: .artist(artist), size: 52, cornerRadius: 9, usesZoomSource: true) {
                         ArtistArtworkView(artist: artist, size: 52, cornerRadius: 26)
                     }
                 }
             }
             .buttonStyle(.pmPressable)
-            .mediaZoomSource(.artist, id: artist.id)
         case .playlist(let tile):
             NavigationLink(value: tile.playlist) {
                 quickAccessDockLabel(title: tile.playlist.name) {
-                    QuickAccessArtworkView(item: .playlist(tile.playlist), size: 52, cornerRadius: 9) {
+                    QuickAccessArtworkView(item: .playlist(tile.playlist), size: 52, cornerRadius: 9, usesZoomSource: true) {
                         homePlaylistArtwork(tile, size: 52, cornerRadius: 9)
                     }
                 }
             }
             .buttonStyle(.pmPressable)
-            .mediaZoomSource(.playlist, id: tile.playlist.id)
         case .book(let id):
             // 和收藏页一样:点开是这本书,从那里接着听。
             if let entry = books.entriesByID[id] {
                 NavigationLink {
-                    SpokenWordBookDetailView(bookID: entry.id)
+                    SpokenWordBookDetailView(bookID: entry.id).mediaZoomDestination(.spokenWordBook, id: entry.id)
                 } label: {
                     quickAccessDockLabel(title: entry.book.title) {
                         FavoriteBookArtwork(song: entry.songs.first, size: 52, cornerRadius: 9)
+                            .mediaZoomSource(.spokenWordBook, id: entry.id, shape: .roundedRect(9))
                     }
                 }
                 .buttonStyle(.pmPressable)
@@ -5260,7 +5257,6 @@ struct HomeView: View {
                                 playlistCard(tile, width: cardWidth)
                             }
                             .buttonStyle(.pmPressable)
-                            .mediaZoomSource(.playlist, id: tile.playlist.id)
                         }
                     }
                     .padding(.horizontal, 20)
@@ -5278,7 +5274,6 @@ struct HomeView: View {
                             playlistCard(tile, width: cardWidth)
                         }
                         .buttonStyle(.pmPressable)
-                        .mediaZoomSource(.playlist, id: tile.playlist.id)
                     }
                 }
                 .padding(.horizontal, 20)
@@ -5292,7 +5287,6 @@ struct HomeView: View {
                             playlistListRow(tile)
                         }
                         .buttonStyle(.plain)
-                        .mediaZoomSource(.playlist, id: tile.playlist.id)
 
                         if index < displayed.count - 1 {
                             Divider()
@@ -5310,6 +5304,7 @@ struct HomeView: View {
     private func playlistCard(_ tile: HomePlaylistTile, width: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             homePlaylistArtwork(tile, size: width, cornerRadius: HomeCoverCardMetrics.cornerRadius)
+                .mediaZoomSource(.playlist, id: tile.playlist.id, shape: .roundedRect(HomeCoverCardMetrics.cornerRadius))
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(tile.playlist.name)
@@ -5342,6 +5337,7 @@ struct HomeView: View {
         let playlist = tile.playlist
         return HStack(spacing: 12) {
             homePlaylistArtwork(tile, size: 54, cornerRadius: 9)
+                .mediaZoomSource(.playlist, id: playlist.id, shape: .roundedRect(9))
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(playlist.name)
@@ -5495,11 +5491,10 @@ struct HomeView: View {
                     LazyHGrid(rows: carouselRows(.recentlyAdded, height: Self.coverCardHeight(width: cardWidth), itemCount: shownAlbums.count), spacing: 14) {
                         ForEach(shownAlbums) { tile in
                             NavigationLink(value: HomeLibraryPage.recentAlbum(tile.id)) {
-                                AlbumCardView(album: tile.album, showsSongCount: true)
+                                AlbumCardView(album: tile.album, showsSongCount: true, usesCoverZoomSource: true)
                                     .frame(width: cardWidth)
                             }
                             .buttonStyle(.pmPressable)
-                            .mediaZoomSource(.album, id: tile.album.id)
                             .contextMenu { Toggle("home_show_preview_albums", isOn: $showsExternalAlbums) }
                         }
                     }
@@ -5514,7 +5509,6 @@ struct HomeView: View {
                             albumListRow(tile.album)
                         }
                         .buttonStyle(.plain)
-                        .mediaZoomSource(.album, id: tile.album.id)
                         .contextMenu { Toggle("home_show_preview_albums", isOn: $showsExternalAlbums) }
 
                         if index < displayed.count - 1 {
@@ -5527,10 +5521,9 @@ struct HomeView: View {
                 LazyVGrid(columns: recentlyAddedGridColumns, spacing: 20) {
                     ForEach(albums.prefix(sectionItemCount(.recentlyAdded, usesPadMetrics ? 12 : 6))) { tile in
                         NavigationLink(value: HomeLibraryPage.recentAlbum(tile.id)) {
-                            AlbumCardView(album: tile.album, showsSongCount: true)
+                            AlbumCardView(album: tile.album, showsSongCount: true, usesCoverZoomSource: true)
                         }
                         .buttonStyle(.pmPressable)
-                        .mediaZoomSource(.album, id: tile.album.id)
                         .contextMenu { Toggle("home_show_preview_albums", isOn: $showsExternalAlbums) }
                     }
                 }
@@ -5595,6 +5588,7 @@ struct HomeView: View {
     private func albumListRow(_ album: Album) -> some View {
         HStack(spacing: 12) {
             AlbumArtworkView(album: album, size: 54, cornerRadius: 9)
+                .mediaZoomSource(.album, id: album.id, shape: .roundedRect(9))
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(album.title)
@@ -5648,7 +5642,6 @@ struct HomeView: View {
                     ForEach(displayed.prefix(sectionItemCount(.topArtists, usesPadMetrics ? 16 : 8))) { artist in
                         NavigationLink(value: artist) { artistBubble(artist) }
                             .buttonStyle(.pmPressable)
-                            .mediaZoomSource(.artist, id: artist.id)
                     }
                 }
                 .padding(.horizontal, 20)
@@ -5661,7 +5654,6 @@ struct HomeView: View {
                         ForEach(shownArtists) { artist in
                             NavigationLink(value: artist) { artistBubble(artist) }
                                 .buttonStyle(.pmPressable)
-                                .mediaZoomSource(.artist, id: artist.id)
                         }
                     }
                     .padding(.horizontal, 20)
@@ -5674,6 +5666,7 @@ struct HomeView: View {
     private func artistBubble(_ artist: Artist) -> some View {
         VStack(spacing: 6) {
             ArtistArtworkView(artist: artist, size: 80, cornerRadius: 40)
+                .mediaZoomSource(.artist, id: artist.id, shape: .circle)
             Text(artist.name).font(.caption).lineLimit(1).frame(width: 80)
         }
     }
