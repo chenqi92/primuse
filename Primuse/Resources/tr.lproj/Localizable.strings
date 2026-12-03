@@ -1698,6 +1698,17 @@
 "back_to_options" = "Geri";
 "apple_music_library_syncing" = "Apple Music arşivi senkronize ediliyor…";
 "keyboard_shortcuts_not_set" = "Ayarlanmadı";
+"keyboard_shortcuts_navigation_section" = "Gezinme ve Paneller";
+"keyboard_shortcuts_builtin_hint" = "Yerleşik kısayollar: ⌘1–⌘6 kenar çubuğu bölümlerini değiştirir; Şarkı Sözü Düzenleyici’de: Boşluk (Oynat/Duraklat), T (Zaman damgası), ←/→ (Satır değiştir), ⌥←/⌥→ (3 sn atla), [ / ] (±0,1 sn ayarla), ⌘Z/⇧⌘Z (Geri Al/Yinele) ve ⌘S (Kaydet).";
+"keyboard_shortcut_seek_forward" = "10 sn İleri Sar";
+"keyboard_shortcut_seek_backward" = "10 sn Geri Sar";
+"keyboard_shortcut_toggle_mute" = "Sesi Kapat / Aç";
+"keyboard_shortcut_toggle_like" = "Çalan Parçayı Beğen / Kaldır";
+"keyboard_shortcut_toggle_queue" = "Sırayı Göster / Gizle";
+"keyboard_shortcut_toggle_now_playing" = "Şimdi Çalınanı Göster / Gizle";
+"keyboard_shortcut_edit_tags" = "Parça Etiketlerini Düzenle";
+"keyboard_shortcut_navigate_back" = "Geri Git";
+"keyboard_shortcut_navigate_forward" = "İleri Git";
 "local_import_copy_title" = "Primuse'ye kopyala";
 "ai_listening_context_consent" = "Asgari dinleme tercihleri ve aday şarkı bilgilerinin gönderilmesine izin ver";
 "smart_mac_match" = "Maç";
@@ -2823,6 +2834,7 @@
 "player_empty_message" = "Arşivden birini seçin veya soldan arayın.";
 "artwork_upload_failed" = "Yapıt Güncellenemedi";
 "metadata_writeback_error_unsupported" = "Bu müzik kaynağı veya ses formatı, gömülü üst veri geri yazmayı desteklemez.";
+"metadata_writeback_error_unsupported_tag_layout" = "Bu dosyanın etiket yapısına henüz yazılamıyor. Değişiklik yalnızca Primuse'ta kaydedildi.";
 "stats_hours_minutes_format" = "%d sa %d dk";
 "ai_models_empty" = "Hizmet hiçbir model döndürmedi. Yine de manuel olarak bir tane girebilirsiniz.";
 "apple_music_library_sync_timeout" = "Apple Music senkronizasyonu zaman aşımına uğradı. Müzik izinlerini kontrol edin veya daha sonra tekrar deneyin.";

@@ -221,7 +221,9 @@ extension AudioPlayerService {
             dislikedIDs: library.dislikedSongIDs,
             weighting: shuffleWeighting(),
             linkGraph: graph,
-            linkNeighborIDs: graph.isEmpty ? [] : Self.shuffleLinkNeighborIDs(in: library, graph: graph)
+            linkNeighborIDs: graph.isEmpty ? [] : Self.shuffleLinkNeighborIDs(in: library, graph: graph),
+            previousContext: smartShuffleDescriptor(for: currentSong),
+            feedback: currentShuffleSessionFeedback()
         )
         guard let additions = try? ShuffleExtensionCatalogPicker.pick(request, in: catalog) else { return false }
         return appendShuffleExtension(additions)
@@ -327,7 +329,10 @@ extension AudioPlayerService {
         let firstNewIndex = queueEntries.count
         queueEntries.append(contentsOf: additions.map { QueueEntry(song: $0) })
         if shuffleEnabled {
-            let addition = shuffledQueueIndices(firstNewIndex..<queueEntries.count)
+            let addition = shuffledQueueIndices(
+                firstNewIndex..<queueEntries.count,
+                previousContext: lastUpcomingShuffledSong()
+            )
             let graph = shuffleLinkGraph()
             if graph.isEmpty {
                 shuffledIndices.append(contentsOf: addition)
@@ -833,6 +838,7 @@ extension AudioPlayerService {
         shuffledIndices = shuffledQueueIndices(0..<queueEntries.count, leading: currentIndex)
         shufflePosition = 0
         pendingNextShuffleIndices = nil
+        clearShownUpNextEntries()
     }
 
     /// 随机播放的抽歌偏好(#332)换成的加权快照; 完全随机时为 nil, 各处照原来的 `shuffled()` 走。
@@ -843,73 +849,6 @@ extension AudioPlayerService {
     /// 随机时连着放的歌(#335)。
     func shuffleLinkGraph() -> ShuffleLinkGraph {
         library?.shuffleLinkGraph ?? .empty
-    }
-
-    /// 各入口「随机播放」先自己排好整张列表再交给 `play(queue:)`, 第一首就是排在最前的那首;
-    /// 经这里排, 第一首也按抽歌偏好来抽。完全随机时就是 `shuffled()`。
-    /// 连着放的歌排在一起, 列表里缺的那首按设了开关的一边从曲库补进来(#335)。
-    func shufflePlayOrder(_ songs: [Song]) -> [Song] {
-        let graph = shuffleLinkGraph()
-        guard !graph.isEmpty, let library, !songs.isEmpty else {
-            guard songs.count > 1, let weighting = shuffleWeighting() else { return songs.shuffled() }
-            return weighting.shuffled(songs, song: { $0 })
-        }
-        let ids = ShuffleLinkPolicy.bringingLinkedSongs(songs.map(\.id), graph: graph) { id in
-            library.unobservedVisibleSong(id: id)?.isPlayable == true
-        }
-        // 原有的歌先后不变, 补进来的都不在原列表里: 顺着走一遍就能对回原来那份 `Song`。
-        var list: [Song] = []
-        list.reserveCapacity(ids.count)
-        var original = songs.makeIterator()
-        var pending = original.next()
-        for id in ids {
-            if let song = pending, song.id == id {
-                list.append(song)
-                pending = original.next()
-            } else if let song = library.unobservedVisibleSong(id: id) {
-                list.append(song)
-            }
-        }
-        let weighting = shuffleWeighting()
-        let order = ShuffleLinkPolicy.shuffled(Array(list.indices), graph: graph, id: { list[$0].id }) { heads in
-            guard heads.count > 1, let weighting else { return heads.shuffled() }
-            return weighting.shuffled(heads, song: { list[$0] })
-        }
-        return order.map { list[$0] }
-    }
-
-    /// 队列里这一段位置按抽歌偏好排成的随机顺序。连着放的歌排在一起(#335);
-    /// 给了 `lead` 时它打头(不在这一段里也一样), 跟它连着的紧跟在后面。
-    func shuffledQueueIndices(_ range: Range<Int>, leading lead: Int? = nil) -> [Int] {
-        let entries = queueEntries
-        let weighting = shuffleWeighting()
-        let graph = shuffleLinkGraph()
-        guard !graph.isEmpty else {
-            var order: [Int]
-            if range.count > 1, let weighting {
-                order = weighting.shuffled(Array(range), song: { entries.indices.contains($0) ? entries[$0].song : nil })
-            } else {
-                order = Array(range).shuffled()
-            }
-            // 挪到最前而不是和 0 号位对调: 按抽歌偏好排在最前的那首不该被换到当前这首
-            // 原来的位置上。完全随机时两种做法得到的顺序分布一样。
-            if let lead {
-                if let position = order.firstIndex(of: lead) { order.remove(at: position) }
-                order.insert(lead, at: 0)
-            }
-            return order
-        }
-        var elements = Array(range)
-        if let lead, !range.contains(lead) { elements.insert(lead, at: 0) }
-        return ShuffleLinkPolicy.shuffled(
-            elements,
-            graph: graph,
-            id: { entries.indices.contains($0) ? entries[$0].song.id : nil },
-            leading: lead
-        ) { heads in
-            guard heads.count > 1, let weighting else { return heads.shuffled() }
-            return weighting.shuffled(heads, song: { entries.indices.contains($0) ? entries[$0].song : nil })
-        }
     }
 
     /// Cache the first generated repeat-all round. `pendingNextShuffleIndices`
@@ -933,11 +872,12 @@ extension AudioPlayerService {
     /// repeat-one even when the UI prepares the round early.
     private func buildPendingNextRound() -> [Int] {
         guard !queueEntries.isEmpty else { return [] }
-        var order = shuffledQueueIndices(0..<queueEntries.count)
         // The UI may prepare this round well before the current song reaches
         // the boundary. Compare against the eventual last slot of this round,
         // not the song that happened to be current when the preview opened.
         let boundaryIndex = shuffledIndices.last ?? currentIndex
+        let boundarySong = queueEntries.indices.contains(boundaryIndex) ? queueEntries[boundaryIndex].song : nil
+        var order = shuffledQueueIndices(0..<queueEntries.count, previousContext: boundarySong)
         let graph = shuffleLinkGraph()
         if !graph.isEmpty {
             // 连着放的歌(#335)整块挪, 也不插进别的块中间。

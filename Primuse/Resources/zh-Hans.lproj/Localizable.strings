@@ -1534,6 +1534,7 @@
 "tag_editor_writeback_error_title" = "无法写回音乐文件";
 "tag_editor_cover_cache_failed" = "无法保存新的本地封面缓存。请重新扫描音乐源后再试。";
 "metadata_writeback_error_unsupported" = "此音乐源或音频格式不支持内嵌标签写回。";
+"metadata_writeback_error_unsupported_tag_layout" = "这个文件的标签结构暂不支持写回，修改只保存在 Primuse 里。";
 "metadata_writeback_error_conflict" = "源文件在编辑期间已发生变化。为避免覆盖其他修改，请重新扫描后再试。";
 "metadata_writeback_error_invalid_state" = "音乐源没有返回可验证的文件状态。";
 "metadata_writeback_error_missing_revision" = "音乐源没有提供可用于安全覆盖的版本标识。";
@@ -3541,6 +3542,17 @@
 "keyboard_shortcuts_clear" = "清除快捷键";
 "keyboard_shortcuts_recording_short" = "录制中…";
 "keyboard_shortcuts_not_set" = "未设置";
+"keyboard_shortcuts_navigation_section" = "导航与面板";
+"keyboard_shortcuts_builtin_hint" = "内置快捷键：⌘1–⌘6 切换侧栏分区；在歌词编辑器中使用空格（播放/暂停）、T（打轴）、←/→（切句）、⌥←/⌥→（快退/快进 3 秒）、[ / ]（微调 ±0.1 秒）、⌘Z/⇧⌘Z（撤销/重做）和 ⌘S（保存）。";
+"keyboard_shortcut_seek_forward" = "快进 10 秒";
+"keyboard_shortcut_seek_backward" = "快退 10 秒";
+"keyboard_shortcut_toggle_mute" = "静音 / 取消静音";
+"keyboard_shortcut_toggle_like" = "喜欢 / 取消喜欢当前歌曲";
+"keyboard_shortcut_toggle_queue" = "显示 / 隐藏播放队列";
+"keyboard_shortcut_toggle_now_playing" = "展开 / 收起正在播放";
+"keyboard_shortcut_edit_tags" = "编辑当前歌曲标签";
+"keyboard_shortcut_navigate_back" = "返回上一页";
+"keyboard_shortcut_navigate_forward" = "前进下一页";
 
 /* MARK: - macOS 歌词格式转换 */
 "lyrics_converter_title" = "歌词格式转换";

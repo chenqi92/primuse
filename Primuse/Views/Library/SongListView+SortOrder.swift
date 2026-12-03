@@ -308,6 +308,9 @@ struct MacSongNativeTableView: NSViewRepresentable {
             tableView.onKeyActivateRow = { [weak self] row, isSpace in
                 self?.handleKeyActivate(row: row, isSpace: isSpace)
             }
+            tableView.isSelectionActive = { [weak self] in
+                self?.config.selection.isActive == true
+            }
             tableView.onSelectAllRows = { [weak self] in
                 self?.handleSelectAll()
             }

@@ -294,13 +294,13 @@ struct TVRoot: View {
                 shortcutsEnabled: store.hasNowPlaying && rootModalPresentationCount == 0
                     && !hasChildModalPresentation && tab != .search
                     && certificateTrustStore.pendingRequest == nil
-                    && certificateTrustStore.pendingInsecureHTTPRequest == nil
+                    && certificateTrustStore.pendingInsecureHTTPRequest == nil,
+                playbackKeyboardShortcutsEnabled: store.hasNowPlaying && rootModalPresentationCount == 0 && !hasChildModalPresentation,
+                searchKeyboardShortcutEnabled: rootModalPresentationCount == 0 && !hasChildModalPresentation
             ) { command in
+                if command == .focusSearch { selectTab(.search); return }
                 guard store.hasNowPlaying else { return }
-                switch command {
-                case .togglePlayback: store.togglePlayPause()
-                case .nextTrack: store.transportForward()
-                case .seek:
+                if !store.performCommonTransportCommand(command), command == .seek {
                     guard store.duration > 0,
                           let request = contentFocusRouting.seekInNowPlaying(mode: nowPlayingFocusMode) else { return }
                     isRoutingToScrubber = true

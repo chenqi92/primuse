@@ -80,8 +80,8 @@ public enum S3ClockSkewPolicy {
 /// AVPlayer 可直接播;iOS 端用的是 Authorization 头签名,不适合直接喂给 AVPlayer)。
 ///
 /// 字段映射(同 iOS S3Source):host=endpoint、basePath=bucket、extraConfig JSON 的
-/// `region`、username=accessKey、password(凭据)=secretKey。采用 path-style:
-/// `scheme://endpoint/bucket/key`。
+/// `region`、username=accessKey、password(凭据)=secretKey。桶放在路径里还是域名里、签名地域
+/// 由 `S3AddressingPolicy` 定(阿里云 OSS 为 `scheme://bucket.endpoint/key`,其余 `scheme://endpoint/bucket/key`)。
 public struct S3StreamResolver: StreamResolver {
     static let service = "s3"
     static let presignExpires = 3600   // 预签名有效期(秒)
@@ -99,24 +99,20 @@ public struct S3StreamResolver: StreamResolver {
         let bucket = (source.basePath ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let region = Self.region(from: source.extraConfig)
         let key = Self.normalizedObjectKey(song.filePath)
         guard !bucket.isEmpty, !key.isEmpty else { throw StreamResolveError.cannotBuildURL }
 
         let scheme = source.useSsl ? "https" : "http"
-        let host = Self.host(from: endpoint, port: source.port, scheme: scheme)
-        let endpointPrefix = Self.pathPrefix(from: endpoint, scheme: scheme)
-        let canonicalURI = Self.canonicalObjectPath(
-            endpointPrefix: endpointPrefix,
-            bucket: bucket,
-            key: key
+        let target = S3AddressingPolicy.target(
+            endpoint: endpoint, port: source.port, scheme: scheme,
+            bucket: bucket, configuredRegion: Self.region(from: source.extraConfig)
         )
         let correctedDate = S3ClockSkewPolicy.correctedDate(for: source.id)
         let (amzDate, dateStamp) = Self.timestamps(correctedDate)
 
-        guard let url = Self.presignedURL(method: "GET", scheme: scheme, host: host,
-                                          canonicalURI: canonicalURI, accessKey: accessKey,
-                                          secretKey: secretKey, region: region, service: Self.service,
+        guard let url = Self.presignedURL(method: "GET", scheme: scheme, host: target.host,
+                                          canonicalURI: target.canonicalURI(forKey: key), accessKey: accessKey,
+                                          secretKey: secretKey, region: target.region, service: Self.service,
                                           amzDate: amzDate, dateStamp: dateStamp, expires: Self.presignExpires) else {
             throw StreamResolveError.cannotBuildURL
         }

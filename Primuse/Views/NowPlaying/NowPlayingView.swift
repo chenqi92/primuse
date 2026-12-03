@@ -13195,11 +13195,11 @@ struct NowPlayingView: View {
             setLyricsIfCurrent(parsed, for: song, loadRevision: loadRevision); return
         }
 
-        // 刚确认过源里没有同名歌词 / 文字稿：不再每次展开播放页都去源里问一遍。
+        // 刚确认过源里没有同名歌词 / 文字稿：不再每次展开播放页都去源里问一遍，但文件里的内嵌歌词照常用。
         if !readsPinnedDocument,
            await LyricsSidecarMissLedger.shared.isRecentMiss(Self.lyricsSidecarMissKey(for: song)) {
             plog(String(format: "📜 loadLyrics '%@' sidecar known missing, skip Tier3", song.title))
-            setLyricsIfCurrent([], for: song, loadRevision: loadRevision)
+            setLyricsIfCurrent(await LyricsLoader.embeddedFallbackLyrics(for: song) ?? [], for: song, loadRevision: loadRevision)
             return
         }
 

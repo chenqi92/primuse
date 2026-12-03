@@ -784,6 +784,12 @@
 
 "ext.tv.remote.transportButton" = "재생 / 일시 정지 버튼";
 "ext.tv.remote.transportShortcuts" = "한 번 누르기: 재생 / 일시 정지\n두 번 누르기: 다음 곡\n길게 누르기: 좌우로 재생 위치 조절";
+"ext.tv.remote.transportShortcuts.triple" = "한 번 누르기: 재생 / 일시 정지\n두 번 누르기: 다음 곡\n세 번 누르기: 처음부터 / 이전 곡 (오디오북·팟캐스트는 뒤로 건너뛰기)\n길게 누르기: 좌우로 재생 위치 조절";
+"ext.tv.remote.transportShortcuts.instant" = "한 번 누르기: 즉시 재생 / 일시 정지";
+"ext.tv.settings.remoteMultiPress" = "리모컨 연속 누르기 및 길게 눌러 탐색";
+"ext.tv.settings.remoteMultiPress.desc" = "두 번 눌러 다음 곡과 길게 눌러 탐색을 사용합니다. 끄면 한 번 누를 때 지연 없이 즉시 재생/일시 정지됩니다.";
+"ext.tv.settings.remoteTriplePress" = "재생 / 일시 정지 세 번 누르기";
+"ext.tv.settings.remoteTriplePress.desc" = "세 번 눌러 현재 곡을 처음부터 재생하거나 이전 곡으로 이동합니다(오디오북·팟캐스트는 뒤로 건너뛰기). 켜면 두 번 눌러 다음 곡으로 넘길 때 짧은 대기 시간이 추가됩니다.";
 
 "tv_complete_artist_artwork" = "아티스트 이미지 채우기";
 

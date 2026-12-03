@@ -73,7 +73,10 @@ extension AudioPlayerService {
             ?? spokenWordResumeTarget(for: song) ?? 0
         reconcileSpokenWordChapterRepeat(startTime: incomingStartTime)
         // The transport publishes the incoming item once its clock and duration are ready.
-        applySpokenWordSkipIntervals(to: .shared())
+        mediaRemote.setSkipIntervals(
+            forward: spokenWordSkipForwardSeconds,
+            backward: spokenWordSkipBackwardSeconds
+        )
         guard currentItemIsSpokenWord else {
             pendingSpokenWordSeekOverride = nil
             return
@@ -1433,46 +1436,33 @@ extension AudioPlayerService {
     /// Which pair is live is decided in one place — the Now Playing
     /// availability projection — because iOS gives both the same two slots.
     func updateSpokenWordRemoteCommands() {
-        applySpokenWordSkipIntervals(to: MPRemoteCommandCenter.shared())
+        mediaRemote.setSkipIntervals(
+            forward: spokenWordSkipForwardSeconds,
+            backward: spokenWordSkipBackwardSeconds
+        )
         updateNowPlayingInfo()
     }
 
-    /// The lock screen draws the interval it is given, so it follows the
-    /// setting. Written only when it changed: each write is an XPC.
-    private func applySpokenWordSkipIntervals(to center: MPRemoteCommandCenter) {
-        let forward = NSNumber(value: spokenWordSkipForwardSeconds)
-        let backward = NSNumber(value: spokenWordSkipBackwardSeconds)
-        if center.skipForwardCommand.preferredIntervals != [forward] {
-            center.skipForwardCommand.preferredIntervals = [forward]
-        }
-        if center.skipBackwardCommand.preferredIntervals != [backward] {
-            center.skipBackwardCommand.preferredIntervals = [backward]
-        }
-    }
-
     func setupSpokenWordRemoteCommands() {
-        let center = MPRemoteCommandCenter.shared()
-        applySpokenWordSkipIntervals(to: center)
-        center.skipForwardCommand.addTarget { [weak self] event in
+        mediaRemote.setSkipIntervals(
+            forward: spokenWordSkipForwardSeconds,
+            backward: spokenWordSkipBackwardSeconds
+        )
+        mediaRemote.registerSkipForwardTarget { [weak self] interval in
             guard let self, self.currentSong != nil else {
                 return .noActionableNowPlayingItem
             }
-            let interval = (event as? MPSkipIntervalCommandEvent)?.interval
-                ?? TimeInterval(self.spokenWordSkipForwardSeconds)
-            self.skipSpokenWord(by: interval)
+            self.skipSpokenWord(by: interval ?? TimeInterval(self.spokenWordSkipForwardSeconds))
             return .success
         }
-        center.skipBackwardCommand.addTarget { [weak self] event in
+        mediaRemote.registerSkipBackwardTarget { [weak self] interval in
             guard let self, self.currentSong != nil else {
                 return .noActionableNowPlayingItem
             }
-            let interval = (event as? MPSkipIntervalCommandEvent)?.interval
-                ?? TimeInterval(self.spokenWordSkipBackwardSeconds)
-            self.skipSpokenWord(by: -interval)
+            self.skipSpokenWord(by: -(interval ?? TimeInterval(self.spokenWordSkipBackwardSeconds)))
             return .success
         }
-        center.skipForwardCommand.isEnabled = false
-        center.skipBackwardCommand.isEnabled = false
+        mediaRemote.setSkipCommandsEnabled(forward: false, backward: false)
         observeSpokenWordRemoteSettings()
     }
 

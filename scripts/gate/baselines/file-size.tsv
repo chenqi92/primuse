@@ -3,7 +3,7 @@ CarPlayEditorUITests/CarPlayEditorUITests.swift	1199
 CarPlayEditorUITests/HomeTopSwitchingUITests.swift	1217
 CarPlayEditorUITests/SearchExperienceUITests.swift	1220
 Primuse/App/AppServices.swift	3426
-Primuse/App/CarPlaySceneDelegate.swift	3124
+Primuse/App/CarPlaySceneDelegate.swift	3060
 Primuse/App/PlayMediaIntentHandler.swift	1579
 Primuse/App/PrimuseApp.swift	3777
 Primuse/Services/AI/MusicIntelligenceService.swift	4942
@@ -38,7 +38,7 @@ Primuse/Services/Library/SpotlightIndexService.swift	1955
 Primuse/Services/Lyrics/WordLyricsAlignmentService.swift	1123
 Primuse/Services/Metadata/BatchTagEditService.swift	1217
 Primuse/Services/Metadata/FileMetadataReader.swift	2935
-Primuse/Services/Metadata/LyricsDocumentCatalog.swift	1184
+Primuse/Services/Metadata/LyricsDocumentCatalog.swift	1182
 Primuse/Services/Metadata/LyricsLoader.swift	1362
 Primuse/Services/Metadata/LyricsWriteback.swift	2869
 Primuse/Services/Metadata/MetadataAssetStore.swift	3262
@@ -55,8 +55,8 @@ Primuse/Services/Sources/CloudDrive/DrimeSource.swift	1087
 Primuse/Services/Sources/CloudDrive/U115Source.swift	1133
 Primuse/Services/Sources/ConnectorScanner.swift	2449
 Primuse/Services/Sources/FnMusicAPI.swift	1159
-Primuse/Services/Sources/LocalBookmarkStore.swift	1354
-Primuse/Services/Sources/LocalFileSource.swift	2351
+Primuse/Services/Sources/LocalBookmarkStore.swift	1295
+Primuse/Services/Sources/LocalFileSource.swift	2306
 Primuse/Services/Sources/MediaServerSource.swift	6356
 Primuse/Services/Sources/MusicSourceProtocol.swift	3108
 Primuse/Services/Sources/NFSSource.swift	1080
@@ -108,7 +108,7 @@ Primuse/Views/Mac/MacHomeView.swift	2640
 Primuse/Views/Mac/MacImmersivePlayerView.swift	2365
 Primuse/Views/Mac/MacMiniPlayerView.swift	1249
 Primuse/Views/Mac/MacNowPlayingView.swift	3500
-Primuse/Views/Mac/MacSettingsView.swift	11334
+Primuse/Views/Mac/MacSettingsView.swift	11027
 Primuse/Views/Mac/MacSourcesView.swift	1481
 Primuse/Views/Mac/PlayerMoreMenu.swift	2281
 Primuse/Views/Mac/Theme/PrimuseTheme.swift	2390
@@ -211,12 +211,12 @@ PrimuseKit/Tests/PrimuseKitTests/Streaming/StreamResolverTests.swift	1521
 PrimuseKit/Tests/PrimuseKitTests/Streaming/SynologyAudioStationTests.swift	1237
 PrimuseMacTests/MacResourceRegressionTests.swift	2097
 PrimuseTV/Audio/TVAudioEngine.swift	3011
-PrimuseTV/Audio/TVPlaybackCoordinator.swift	3765
+PrimuseTV/Audio/TVPlaybackCoordinator.swift	3751
 PrimuseTV/Model/TVArtwork.swift	2077
 PrimuseTV/Model/TVServerFeedbackService.swift	1199
-PrimuseTV/Model/TVStore.swift	10401
+PrimuseTV/Model/TVStore.swift	10374
 PrimuseTV/Services/Protocol/TVMetadataEnricher.swift	1062
-PrimuseTV/Services/Protocol/TVSourceScanner.swift	3611
+PrimuseTV/Services/Protocol/TVSourceScanner.swift	3572
 PrimuseTV/Services/TVMetadataScrapeService.swift	1035
 PrimuseTV/Services/TVPlayMediaIntentHandler.swift	1202
 PrimuseTV/Views/TVAISettingsView.swift	1254

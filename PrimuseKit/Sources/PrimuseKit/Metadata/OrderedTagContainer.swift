@@ -3,7 +3,18 @@ import Foundation
 /// Physical, ordered tag entries used when editing one of several attachments.
 /// Unknown entries stay opaque. Reject layouts we cannot rewrite without moving audio.
 public enum OrderedTagContainer {
-    public enum Failure: Error { case unsupportedLayout, invalidEntry, staleEntry }
+    public enum Failure: Error, Equatable {
+        /// 文件的标签结构不搬动音频数据就改不了。`check` 是没过的那一项检查(如 `flac.signature`:FLAC 前面还带着 ID3),
+        /// 只用来记日志;这类失败再写几次都一样。
+        case unsupportedLayout(check: String)
+        case invalidEntry, staleEntry
+
+        /// 标签结构写不了时没过的那一项检查;别的失败为 nil。
+        public var unsupportedLayoutCheck: String? {
+            if case .unsupportedLayout(let check) = self { return check }
+            return nil
+        }
+    }
 
     public struct Item: Equatable, Sendable {
         public let ordinal: Int
@@ -49,18 +60,18 @@ public enum OrderedTagContainer {
         var cursor = bounds.lowerBound
         var result: [Box] = []
         while cursor < bounds.upperBound {
-            guard bounds.upperBound - cursor >= 8 else { throw Failure.unsupportedLayout }
+            guard bounds.upperBound - cursor >= 8 else { throw Failure.unsupportedLayout(check: "mp4.boxHeader") }
             let key = String(data: data[(cursor + 4)..<(cursor + 8)], encoding: .isoLatin1)
             var length = value(data, cursor, 4)
             var header = 8
             if length == 1 {
-                guard bounds.upperBound - cursor >= 16, data[cursor + 8] < 128 else { throw Failure.unsupportedLayout }
+                guard bounds.upperBound - cursor >= 16, data[cursor + 8] < 128 else { throw Failure.unsupportedLayout(check: "mp4.largeBoxSize") }
                 length = value(data, cursor + 8, 8)
                 header = 16
             } else if length == 0 {
                 length = bounds.upperBound - cursor
             }
-            guard let key, length >= header, length <= bounds.upperBound - cursor else { throw Failure.unsupportedLayout }
+            guard let key, length >= header, length <= bounds.upperBound - cursor else { throw Failure.unsupportedLayout(check: "mp4.boxLength") }
             result.append(Box(key: key, start: cursor, body: (cursor + header)..<(cursor + length)))
             cursor += length
         }
@@ -69,10 +80,11 @@ public enum OrderedTagContainer {
 
     private static func mp4Paths(_ data: Data) throws -> [[Box]] {
         let top = try boxes(data, in: 0..<data.count)
-        guard !top.contains(where: { $0.key == "moof" }), top.filter({ $0.key == "moov" }).count == 1,
-              let movie = top.first(where: { $0.key == "moov" }) else { throw Failure.unsupportedLayout }
+        guard !top.contains(where: { $0.key == "moof" }) else { throw Failure.unsupportedLayout(check: "mp4.fragmented") }
+        guard top.filter({ $0.key == "moov" }).count == 1,
+              let movie = top.first(where: { $0.key == "moov" }) else { throw Failure.unsupportedLayout(check: "mp4.moovCount") }
         let movieChildren = try boxes(data, in: movie.body)
-        guard !movieChildren.contains(where: { $0.key == "mvex" || $0.key == "cmov" }) else { throw Failure.unsupportedLayout }
+        guard !movieChildren.contains(where: { $0.key == "mvex" || $0.key == "cmov" }) else { throw Failure.unsupportedLayout(check: "mp4.mvexOrCmov") }
         var paths: [[Box]] = []
         var parents = [([movie], movieChildren)]
         for udta in movieChildren where udta.key == "udta" {
@@ -98,32 +110,34 @@ public enum OrderedTagContainer {
         switch format {
         case .m4a, .alac:
             let paths = try mp4Paths(data)
-            guard paths.indices.contains(pathIndex) else { throw Failure.unsupportedLayout }
+            guard paths.indices.contains(pathIndex) else { throw Failure.unsupportedLayout(check: "mp4.noIlst") }
             let path = paths[pathIndex]
-            guard let list = path.last else { throw Failure.unsupportedLayout }
+            guard let list = path.last else { throw Failure.unsupportedLayout(check: "mp4.emptyPath") }
             let spans = try boxes(data, in: list.body).map { Span(key: $0.key, start: $0.start, body: $0.body) }
             return Layout(spans: spans, end: list.body.upperBound, path: path)
         case .flac:
-            guard data.starts(with: "fLaC".utf8) else { throw Failure.unsupportedLayout }
+            guard data.starts(with: "fLaC".utf8) else { throw Failure.unsupportedLayout(check: "flac.signature") }
             var cursor = 4
             var spans: [Span] = []
             while data.count - cursor >= 4 {
                 let type = data[cursor] & 127
                 let length = value(data, cursor + 1, 3)
                 guard length <= data.count - cursor - 4, type < 127,
-                      !spans.isEmpty || (type == 0 && length == 34) else { throw Failure.unsupportedLayout }
+                      !spans.isEmpty || (type == 0 && length == 34) else { throw Failure.unsupportedLayout(check: "flac.metadataBlock") }
                 spans.append(Span(key: String(type), start: cursor, body: (cursor + 4)..<(cursor + 4 + length)))
                 let last = data[cursor] & 128 != 0
                 cursor += 4 + length
                 if last { return Layout(spans: spans, end: cursor) }
             }
-            throw Failure.unsupportedLayout
+            throw Failure.unsupportedLayout(check: "flac.noLastBlock")
         case .mp3:
-            guard data.count >= 10, data.starts(with: "ID3".utf8), (2...4).contains(data[3]),
-                  data[5] == 0 else { throw Failure.unsupportedLayout }
+            guard data.count >= 10, data.starts(with: "ID3".utf8) else { throw Failure.unsupportedLayout(check: "id3.header") }
+            guard (2...4).contains(data[3]) else { throw Failure.unsupportedLayout(check: "id3.version") }
+            // 不同步化、扩展头、尾标这些头部标志都没法原地改写。
+            guard data[5] == 0 else { throw Failure.unsupportedLayout(check: "id3.headerFlags") }
             let version = Int(data[3])
             let length = try syncSize(data, at: 6)
-            guard length <= data.count - 10 else { throw Failure.unsupportedLayout }
+            guard length <= data.count - 10 else { throw Failure.unsupportedLayout(check: "id3.tagLength") }
             let end = length + 10
             let keyLength = version == 2 ? 3 : 4
             let headerLength = version == 2 ? 6 : 10
@@ -132,22 +146,22 @@ public enum OrderedTagContainer {
             while cursor < end, data[cursor] != 0 {
                 guard end - cursor >= headerLength,
                       data[cursor..<(cursor + keyLength)].allSatisfy({ (65...90).contains($0) || (48...57).contains($0) }),
-                      let key = String(data: data[cursor..<(cursor + keyLength)], encoding: .ascii) else { throw Failure.unsupportedLayout }
+                      let key = String(data: data[cursor..<(cursor + keyLength)], encoding: .ascii) else { throw Failure.unsupportedLayout(check: "id3.frameID") }
                 let size = version == 4 ? try syncSize(data, at: cursor + 4) : value(data, cursor + keyLength, keyLength)
-                guard size > 0, size <= end - cursor - headerLength else { throw Failure.unsupportedLayout }
+                guard size > 0, size <= end - cursor - headerLength else { throw Failure.unsupportedLayout(check: "id3.frameSize") }
                 let flags = version == 2 ? 0 : UInt16(value(data, cursor + 8, 2))
                 spans.append(Span(key: key, start: cursor, body: (cursor + headerLength)..<(cursor + headerLength + size), flags: flags))
                 cursor += headerLength + size
             }
-            guard data[cursor..<end].allSatisfy({ $0 == 0 }) else { throw Failure.unsupportedLayout }
+            guard data[cursor..<end].allSatisfy({ $0 == 0 }) else { throw Failure.unsupportedLayout(check: "id3.padding") }
             return Layout(spans: spans, version: version, end: end)
-        default: throw Failure.unsupportedLayout
+        default: throw Failure.unsupportedLayout(check: "format")
         }
     }
 
     private static func syncSize(_ data: Data, at offset: Int) throws -> Int {
         let bytes = data[offset..<(offset + 4)]
-        guard bytes.allSatisfy({ $0 < 128 }) else { throw Failure.unsupportedLayout }
+        guard bytes.allSatisfy({ $0 < 128 }) else { throw Failure.unsupportedLayout(check: "id3.syncsafeSize") }
         return bytes.reduce(0) { ($0 << 7) | Int($1) }
     }
 
@@ -162,18 +176,18 @@ public enum OrderedTagContainer {
         switch format {
         case .m4a, .alac:
             let top = try boxes(data, in: 0..<data.count)
-            guard let movie = top.first(where: { $0.key == "moov" }) else { throw Failure.unsupportedLayout }
+            guard let movie = top.first(where: { $0.key == "moov" }) else { throw Failure.unsupportedLayout(check: "mp4.noMoov") }
             return data.subdata(in: movie.range)
         case .mp3:
             guard data.starts(with: "ID3".utf8) else { return Data() }
-            guard data.count >= 10 else { throw Failure.unsupportedLayout }
+            guard data.count >= 10 else { throw Failure.unsupportedLayout(check: "id3.truncatedHeader") }
             let end = 10 + (try syncSize(data, at: 6)) + (data[5] & 0x10 == 0 ? 0 : 10)
-            guard end <= data.count else { throw Failure.unsupportedLayout }
+            guard end <= data.count else { throw Failure.unsupportedLayout(check: "id3.tagLength") }
             return data.subdata(in: 0..<end)
         case .flac:
             let tag = try layout(data, format: format)
             return data.subdata(in: 0..<tag.end)
-        default: throw Failure.unsupportedLayout
+        default: throw Failure.unsupportedLayout(check: "format")
         }
     }
 
@@ -182,7 +196,7 @@ public enum OrderedTagContainer {
             // A legal MPEG audio frame header, with no leading ID3 tag.
             guard data.count >= 4, data[0] == 0xff, data[1] & 0xe0 == 0xe0,
                   data[1] & 0x18 != 0x08, data[1] & 0x06 != 0,
-                  data[2] & 0xf0 != 0xf0, data[2] & 0x0c != 0x0c else { throw Failure.unsupportedLayout }
+                  data[2] & 0xf0 != 0xf0, data[2] & 0x0c != 0x0c else { throw Failure.unsupportedLayout(check: "mpeg.frameHeader") }
             return []
         }
         let pathCount = format == .m4a || format == .alac ? try mp4Paths(data).count : 1
@@ -204,9 +218,9 @@ public enum OrderedTagContainer {
         let meta = layout.path[layout.path.count - 2]
         guard let keys = try boxes(data, in: (meta.body.lowerBound + 4)..<meta.body.upperBound)
             .first(where: { $0.key == "keys" }) else { return [:] }
-        guard keys.body.count >= 8 else { throw Failure.unsupportedLayout }
+        guard keys.body.count >= 8 else { throw Failure.unsupportedLayout(check: "mp4.keysHeader") }
         let entries = try boxes(data, in: (keys.body.lowerBound + 8)..<keys.body.upperBound)
-        guard entries.count == value(data, keys.body.lowerBound + 4, 4) else { throw Failure.unsupportedLayout }
+        guard entries.count == value(data, keys.body.lowerBound + 4, 4) else { throw Failure.unsupportedLayout(check: "mp4.keysCount") }
         var names: [Int: String] = [:]
         for (index, entry) in entries.enumerated() {
             names[index + 1] = String(data: data[entry.body], encoding: .utf8) ?? String(data: data[entry.body], encoding: .isoLatin1)
@@ -291,7 +305,7 @@ public enum OrderedTagContainer {
                 case .mp3:
                     let keyLength = layout.version == 2 ? 3 : 4
                     guard span.flags == 0, payload.count <= (layout.version == 2 ? 0xffffff : Int(UInt32.max)) else {
-                        throw Failure.unsupportedLayout
+                        throw Failure.unsupportedLayout(check: "id3.frameFlags")
                     }
                     if let name = frameNames[ordinal] {
                         guard let id = name.data(using: .ascii), id.count == keyLength,
@@ -303,7 +317,7 @@ public enum OrderedTagContainer {
                     contents += layout.version == 4 ? try syncBytes(payload.count) : integer(payload.count, bytes: keyLength)
                     if layout.version != 2 { contents += Data([0, 0]) }
                     contents += payload
-                default: throw Failure.unsupportedLayout
+                default: throw Failure.unsupportedLayout(check: "format")
                 }
             } else { contents += data[span.start..<span.body.upperBound] }
             if format == .flac {
@@ -318,7 +332,7 @@ public enum OrderedTagContainer {
                 let keyLength = layout.version == 2 ? 3 : 4
                 guard let key = item.key.data(using: .ascii), key.count == keyLength, !item.payload.isEmpty,
                       item.majorVersion == 0 || item.majorVersion == layout.version,
-                      item.payload.count <= (layout.version == 2 ? 0xffffff : Int(UInt32.max)) else { throw Failure.unsupportedLayout }
+                      item.payload.count <= (layout.version == 2 ? 0xffffff : Int(UInt32.max)) else { throw Failure.unsupportedLayout(check: "id3.appendedFrame") }
                 contents += key
                 contents += layout.version == 4 ? try syncBytes(item.payload.count) : integer(item.payload.count, bytes: keyLength)
                 if layout.version != 2 { contents += integer(Int(item.flags), bytes: 2) }
@@ -331,7 +345,7 @@ public enum OrderedTagContainer {
                 contents.append(type)
                 contents += integer(item.payload.count, bytes: 3)
                 contents += item.payload
-            default: throw Failure.unsupportedLayout
+            default: throw Failure.unsupportedLayout(check: "format")
             }
         }
         switch format {
@@ -343,7 +357,7 @@ public enum OrderedTagContainer {
             let length = max(contents.count, layout.end - 10)
             return data.prefix(6) + (try syncBytes(length)) + contents + Data(count: length - contents.count) + data[layout.end...]
         case .m4a, .alac:
-            guard let list = layout.path.last, let movie = layout.path.first else { throw Failure.unsupportedLayout }
+            guard let list = layout.path.last, let movie = layout.path.first else { throw Failure.unsupportedLayout(check: "mp4.emptyPath") }
             var rewritten = try box(key: list.key, payload: contents)
             var child = list
             for parent in layout.path.dropLast().reversed() {
@@ -357,17 +371,17 @@ public enum OrderedTagContainer {
             // Keep every media offset (including co64) stable. The original movie atom
             // becomes free space and the replacement goes after the final top-level box.
             let top = try boxes(data, in: 0..<data.count)
-            guard let last = top.last else { throw Failure.unsupportedLayout }
+            guard let last = top.last else { throw Failure.unsupportedLayout(check: "mp4.noTopBox") }
             var result = data
             if value(data, last.start, 4) == 0 {
-                guard last.range.count <= Int(UInt32.max) else { throw Failure.unsupportedLayout }
+                guard last.range.count <= Int(UInt32.max) else { throw Failure.unsupportedLayout(check: "mp4.lastBoxSize") }
                 result.replaceSubrange(last.start..<(last.start + 4), with: integer(last.range.count, bytes: 4))
             }
             result.replaceSubrange((movie.start + 4)..<(movie.start + 8), with: "free".utf8)
             result.replaceSubrange(movie.body, with: Data(count: movie.body.count))
             result += rewritten
             return result
-        default: throw Failure.unsupportedLayout
+        default: throw Failure.unsupportedLayout(check: "format")
         }
     }
 }

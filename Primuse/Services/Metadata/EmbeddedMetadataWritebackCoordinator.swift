@@ -768,6 +768,7 @@ enum EmbeddedMetadataWritebackCoordinator {
         } catch EmbeddedMetadataWritebackSourceError.conflict {
             throw EmbeddedMetadataCoordinatedWritebackError.conflict
         } catch {
+            if let layout = EmbeddedTagLayoutUnsupportedError(error) { throw layout }
             if let reason = MetadataWriteFailurePolicy.denial(error) {
                 throw EmbeddedMetadataCoordinatedWritebackError.accessDenied(
                     source: source, stage: stage, reason: reason
@@ -808,6 +809,25 @@ enum EmbeddedMetadataWritebackCoordinator {
             return name.hasSuffix("Source") ? String(name.dropLast("Source".count)) : name
         }
     }
+}
+
+/// 文件自己的标签结构写不了(例如 FLAC 前面还带着 ID3、M4A 是分片的):再写几次都一样,不进补写清单。
+struct EmbeddedTagLayoutUnsupportedError: LocalizedError, Equatable {
+    /// 没过的那一项检查(`OrderedTagContainer.Failure.unsupportedLayout`),只记日志。
+    let check: String
+
+    /// 认得出是标签结构写不了时为它,否则 nil。
+    init?(_ error: any Error) {
+        if let error = error as? EmbeddedTagLayoutUnsupportedError {
+            self = error
+        } else if let check = (error as? OrderedTagContainer.Failure)?.unsupportedLayoutCheck {
+            self.check = check
+        } else {
+            return nil
+        }
+    }
+
+    var errorDescription: String? { String(localized: "metadata_writeback_error_unsupported_tag_layout") }
 }
 
 enum SHA256FileDigest {

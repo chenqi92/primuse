@@ -347,6 +347,14 @@ extension TVStore {
         sources.insert(sourceID)
     }
 
+    /// 服务器曲库自动刷新记下的源身份。和手机同一口径带上连接器的字段版本：
+    /// 版本升了（如飞牛补上 CUE 分轨起止时间）就当身份变了，整源重扫一次。
+    func serverCatalogIdentity(for source: MusicSource) -> String {
+        ServerCatalogAutoRefreshPolicy.identityFingerprint(
+            scope: MusicSourceScopeFingerprint.make(for: source), type: source.type
+        )
+    }
+
     func postScanDeferredSongIDs(sourceID: String) async -> [String] {
         _ = await library.catalogHost?.waitUntilAuthoritativeWritesCommitted()
         guard let catalog = caughtUpCatalog else { return [] }
