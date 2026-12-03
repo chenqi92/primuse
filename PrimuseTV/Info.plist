@@ -131,6 +131,8 @@
 	<string>$(DROPBOX_CLIENT_ID)</string>
 	<key>PrimuseDropboxClientSecret</key>
 	<string>$(DROPBOX_CLIENT_SECRET)</string>
+	<key>PrimuseFanartProjectKey</key>
+	<string>$(FANART_PROJECT_KEY)</string>
 	<key>PrimuseGoogleClientID</key>
 	<string>$(GOOGLE_CLIENT_ID)</string>
 	<key>PrimuseGuangYaClientID</key>

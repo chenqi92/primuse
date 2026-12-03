@@ -5402,52 +5402,6 @@ struct HomeView: View {
         )
     }
 
-    /// 纵向列表里要铺满一行 —— 沿用横排的固定宽度会在右侧留一条空白。
-    private func continueListeningRow(_ song: Song, ordinal: Int, fillsWidth: Bool = false) -> some View {
-        HStack(spacing: 10) {
-            CachedArtworkView(
-                coverRef: song.coverArtFileName,
-                songID: song.id,
-                size: 48,
-                cornerRadius: 8,
-                sourceID: song.sourceID,
-                filePath: song.filePath,
-                fileFormat: song.fileFormat
-            )
-
-            VStack(alignment: .leading, spacing: 2) {
-                SongRowNumberedTitle(number: ordinal, title: song.title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text(
-                    library.artistDisplayName(for: song)
-                        ?? String(localized: "unknown_artist")
-                )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 4)
-
-            Image(systemName: "play.circle.fill")
-                .font(.title3)
-                .foregroundStyle(.tint)
-        }
-        .padding(.horizontal, 6)
-        .frame(
-            width: fillsWidth ? nil : (usesPadMetrics ? 300 : 250),
-            height: 60
-        )
-        .frame(maxWidth: fillsWidth ? .infinity : nil)
-        .background {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(homeCardSurface)
-        }
-        .contentShape(Rectangle())
-    }
-
     private var homeCardSurface: Color {
         #if os(iOS)
         Color(uiColor: .secondarySystemBackground)

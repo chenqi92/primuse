@@ -1030,6 +1030,7 @@ private struct LibraryDisplaySettingsView: View {
     @State private var backupFlow = LibraryBackupFlow()
     @State private var showsBackupImporter = false
     @State private var confirmsDiscardingWaitingMarks = false
+    @State private var showsArtistSections = false
     @AppStorage(QuickAccessCoverStyle.storageKey) private var quickAccessCoverStyle = QuickAccessCoverStyle.automatic
     #if os(iOS)
     @AppStorage(SongRowSwipePolicy.enabledKey) private var songRowSwipesEnabled = true
@@ -1211,6 +1212,15 @@ private struct LibraryDisplaySettingsView: View {
                 .settingsAnchor("library.restoreOrder")
             }
 
+            // 艺人页区块的先后与显隐,和艺人页「⋯ › 调整区块」打开的是同一张表。
+            Section {
+                Button { showsArtistSections = true } label: {
+                    Label("artist_sections_settings_label", systemImage: "music.mic")
+                }
+                .accessibilityIdentifier("library.artistSections")
+                .settingsAnchor("library.artistSections")
+            }
+
             Section {
                 Toggle("library_default_flat_view", isOn: defaultFlatBrowseBinding)
                 .settingsAnchor("library.flatBrowse")
@@ -1240,6 +1250,8 @@ private struct LibraryDisplaySettingsView: View {
             showsImporter: $showsBackupImporter,
             confirmsDiscardingWaitingMarks: $confirmsDiscardingWaitingMarks
         )
+        // 挂在页面上而不是那一节上: Form 的节是懒加载的。
+        .sheet(isPresented: $showsArtistSections) { ArtistPageSectionsEditor() }
         .task { library.loadCarriedSongMarksIfNeeded() }
     }
 
@@ -2666,12 +2678,12 @@ struct PlaybackSettingsView: View {
                             )
                         }
                         Text("\(settings.crossfadeDuration.finiteInt()) \(String(localized: "seconds"))")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(.caption2).foregroundStyle(.secondary)
                     }
                     .pmFadeTransition()
                     KeepAlbumsAsMasteredRow(settings: settings)
                 }
+                SavedTransitionsSettingsRow(settings: settings)
             }
             .disabled(settings.outputMode == .highFidelity)
 

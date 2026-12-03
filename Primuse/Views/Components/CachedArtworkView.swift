@@ -105,9 +105,10 @@ struct CachedArtworkView: View {
         return settings.cookie(for: source.id)
     }
 
-    private var motionArtworkSong: PrimuseKit.Song? {
-        if let songID { return library.song(id: songID) }
-        return albumID.flatMap { library.albumSongs($0).first }
+    /// 问动态封面源时带上的那首:这首歌的就是它;专辑的取第一首,在主线程外读(body 里同步读专辑会卡住主线程,PM-NTWKF2)。
+    private func motionArtworkSong() async -> PrimuseKit.Song? {
+        guard let songID else { return await albumID.map(CatalogSongGroup.album)?.read(library: library)?.first }
+        return library.song(id: songID)
     }
 
     // Keep the bitmap in a reference holder: closures retained by a lazy
@@ -928,8 +929,9 @@ struct CachedArtworkView: View {
             data.append(Data((motionArtworkCookie(for: id) ?? "").utf8))
             components += [
                 id, SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
-                motionArtworkSong?.title ?? "", motionArtworkSong?.artistName ?? "",
-                motionArtworkSong?.duration.description ?? "",
+                // 专辑的不带那首歌(要在主线程外读,见 `motionArtworkSong`);这首歌的照旧带上。
+                songID.flatMap { library.song(id: $0)?.title } ?? "", songID.flatMap { library.song(id: $0)?.artistName } ?? "",
+                songID.flatMap { library.song(id: $0)?.duration.description } ?? "",
             ]
         }
         return components.joined(separator: "\u{1F}")
@@ -1405,18 +1407,16 @@ struct CachedArtworkView: View {
             let scraper = sourceConfig.map {
                 ConfigurableScraper(config: $0, cookie: motionArtworkCookie(for: $0.id), allowExpensiveNetwork: allowExpensiveNetwork)
             }
+            let hint = await motionArtworkSong()
             let resolution = try await MotionArtworkEndpointClient.shared.resolve(
                 endpoint: endpoint,
                 input: input,
                 requestKey: diskKey,
                 allowExpensiveNetwork: allowExpensiveNetwork,
                 scraper: scraper,
-                title: motionArtworkSong?.title,
-                trackArtist: motionArtworkSong?.artistName ?? input.albumArtist,
-                durationMs: motionArtworkSong.flatMap { song in
-                    guard song.duration.isFinite else { return nil }
-                    return Int(min(max(song.duration, 0), 86_400) * 1_000)
-                }
+                title: hint?.title,
+                trackArtist: hint?.artistName ?? input.albumArtist,
+                durationMs: hint.flatMap { $0.duration.isFinite ? Int(min(max($0.duration, 0), 86_400) * 1_000) : nil }
             )
             guard !Task.isCancelled, animationLoadIdentity == identity else { return .abandoned }
             switch resolution {

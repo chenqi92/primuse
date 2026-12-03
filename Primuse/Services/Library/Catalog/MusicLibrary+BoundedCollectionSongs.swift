@@ -23,6 +23,101 @@ extension MusicLibrary {
         albumSongs(albumID)
     }
 
+    // MARK: 给视图用:行在主线程外读
+
+    /// `albumSongs`,行在主线程外读,待写登记、停用源与排队的字段改动回到主线程上套(同 `artworkOwnerSongs`)。
+    /// 视图 body 里不能同步读:目录的读连接池只有两条,被整库计算占着时主线程排在后面等,等过看门狗的时限就被杀
+    /// (PM-D1J4W9、PM-NTWKF2)。nil:目录此刻答不了(不是「专辑里没有歌」);没开目录时与 `albumSongs` 一样是空的。
+    func albumSongsOffTheMain(_ albumID: String) async -> [Song]? {
+        guard catalogHost != nil else { return [] }
+        guard let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return nil }
+        let pending = lookup.pendingWrites.pendingLookups()
+        let catalog = lookup.catalog, limit = LibraryScale.maxMaterializedRows
+        do {
+            let rows = try await Self.readOffTheMain {
+                try catalog.songs(rowids: catalog.albumSongRowList(albumID: albumID).rowids.prefix(limit))
+            }
+            return albumSongs(fromRows: rows, albumID: albumID, pending: pending)
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return nil
+        }
+    }
+
+    /// `artistSongs`,行在主线程外读;只当过专辑艺人的人取名下各张专辑的歌(同 `songsOutsideTheModel(forArtist:)`)。
+    /// nil 与空的意思同 `albumSongsOffTheMain`。
+    func artistSongsOffTheMain(_ artistID: String) async -> [Song]? {
+        guard catalogHost != nil else { return [] }
+        guard let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return nil }
+        let pending = lookup.pendingWrites.pendingLookups()
+        let catalog = lookup.catalog, limit = LibraryScale.maxMaterializedRows
+        do {
+            let read = try await Self.readOffTheMain { () throws -> (direct: [Song], albums: [(id: String, rows: [Song])]) in
+                let rowids = try catalog.artistSongRowList(artistID: artistID).rowids
+                if !rowids.isEmpty { return (try catalog.songs(rowids: rowids.prefix(limit)), []) }
+                var albums: [(id: String, rows: [Song])] = []
+                var count = 0
+                for albumID in try catalog.albumOnlyArtistAlbumIDs(id: artistID) where count < limit {
+                    let rows = try catalog.songs(rowids: catalog.albumSongRowList(albumID: albumID).rowids.prefix(limit))
+                    albums.append((albumID, rows))
+                    count += rows.count
+                }
+                return ([], albums)
+            }
+            if !read.direct.isEmpty {
+                return currentSongs(fromRows: read.direct, pending: pending) { self.song($0, includesArtistID: artistID) }.songs
+            }
+            let songs = read.albums.flatMap { albumSongs(fromRows: $0.rows, albumID: $0.id, pending: pending) }
+            return Array(songs.prefix(limit))
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return nil
+        }
+    }
+
+    /// 几张专辑各自的歌(同 `albumSongsOffTheMain`,一次在主线程外读完);键是专辑 id。nil 的意思同上。
+    func albumSongsOffTheMain(_ albumIDs: [String]) async -> [String: [Song]]? {
+        guard catalogHost != nil else { return [:] }
+        guard let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return nil }
+        let pending = lookup.pendingWrites.pendingLookups()
+        let catalog = lookup.catalog, limit = LibraryScale.maxMaterializedRows
+        do {
+            let rows = try await Self.readOffTheMain {
+                try albumIDs.map { try catalog.songs(rowids: catalog.albumSongRowList(albumID: $0).rowids.prefix(limit)) }
+            }
+            return Dictionary(zip(albumIDs, rows).map { ($0, albumSongs(fromRows: $1, albumID: $0, pending: pending)) },
+                              uniquingKeysWith: { first, _ in first })
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return nil
+        }
+    }
+
+    /// 读到为止:目录暂时答不了时隔一段再读(间隔同 `retryWhenTheCatalogMayAnswer`);视图的 `.task(id:)` 换了键就
+    /// 取消这一轮,取消时 nil。
+    func untilTheCatalogAnswers<Value>(_ read: () async -> Value?) async -> Value? {
+        var waits = 0
+        while !Task.isCancelled {
+            if let songs = await read() { return Task.isCancelled ? nil : songs }
+            waits += 1
+            try? await Task.sleep(for: LibraryIndexMaintenancePolicy.catalogUnavailableRetryDelay(afterWaits: waits))
+        }
+        return nil
+    }
+
+    private func albumSongs(fromRows rows: [Song], albumID: String, pending: [String: LibrarySongOverlay.Lookup]) -> [Song] {
+        let current = currentSongs(fromRows: rows, pending: pending) { $0.albumID == albumID }
+        // 目录按它提交的那一份排的序;有行换成了更新的内容就按同一规则再排一次(同 `albumSongsOutsideTheModel`)。
+        return current.replacedAny ? AlbumTrackOrder.sorted(current.songs) : current.songs
+    }
+
+    /// 在全局队列上做一段同步的目录读(同 `LibraryCatalogReader.read`:不占着协作线程池等连接)。
+    private nonisolated static func readOffTheMain<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try body() }) }
+        }
+    }
+
     /// 一位艺人的可见歌曲(库内顺序;仅专辑艺人取名下各专辑歌曲,有上限)。
     func artistSongs(_ artistID: String) -> [Song] {
         guard let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel,

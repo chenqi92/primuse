@@ -11,20 +11,24 @@ import PrimuseKit
 /// starts this way begins at the cut length instead of at 0. The stream
 /// records the length here before it delivers its first buffer, which is
 /// before either transition can activate the song.
+///
+/// 用户存的过渡让下一首从中间某处放起时,解码器直接从那里开;跳过的这一段也记在这里
+/// (`begin` 的 `openingSkip`),和切掉的静音一样算「没听到、时钟从这里起」。
 final class TransitionLeadingTrimLedger: @unchecked Sendable {
     private let lock = NSLock()
-    private var entries: [String: (token: UInt64, duration: TimeInterval)] = [:]
+    private var entries: [String: (token: UInt64, base: TimeInterval, duration: TimeInterval)] = [:]
     private var lastToken: UInt64 = 0
 
     /// Starts a new stream for `songID`, forgetting what an earlier one cut.
     /// The returned token lets only this stream record its result.
-    func begin(songID: String) -> UInt64 {
+    func begin(songID: String, openingSkip: TimeInterval = 0) -> UInt64 {
         lock.withLock {
             lastToken &+= 1
             if entries.count >= 64, entries[songID] == nil, let oldestKey = entries.keys.first {
                 entries[oldestKey] = nil
             }
-            entries[songID] = (lastToken, 0)
+            let base = openingSkip.isFinite ? max(0, openingSkip) : 0
+            entries[songID] = (lastToken, base, base)
             return lastToken
         }
     }
@@ -32,8 +36,8 @@ final class TransitionLeadingTrimLedger: @unchecked Sendable {
     func record(_ duration: TimeInterval, songID: String, token: UInt64) {
         guard duration.isFinite, duration > 0 else { return }
         lock.withLock {
-            guard entries[songID]?.token == token else { return }
-            entries[songID] = (token, duration)
+            guard let entry = entries[songID], entry.token == token else { return }
+            entries[songID] = (token, entry.base, entry.base + duration)
         }
     }
 
@@ -45,7 +49,7 @@ final class TransitionLeadingTrimLedger: @unchecked Sendable {
 extension AudioPlayerService {
     /// Song time at the first sample of a song activated by gapless or
     /// crossfade: its playback range start, if any, plus the opening silence
-    /// its prepared stream cut.
+    /// its prepared stream cut (and the opening a saved transition skipped).
     func transitionTimelineStart(for song: Song) -> TimeInterval {
         (song.appliedPlaybackRange?.start ?? 0) + transitionLeadingTrims.duration(songID: song.id)
     }
@@ -70,6 +74,8 @@ extension AudioPlayerService {
     ) -> AudioBufferStream {
         let segmentedStream = segmented(stream, for: song, sourceStartTime: sourceStartTime)
         let settings = playbackSettings.snapshot()
+        // 存的过渡让这首从中间放起:解码器已经从那里开(`decodeStream` 的 `openingSkip`)。
+        let openingSkip = max(0, sourceStartTime - decoderStartTime(for: song))
         let effectsEnabled = settings.outputMode == .effects
         let smartCrossfade = effectsEnabled
             && settings.crossfadeEnabled
@@ -82,14 +88,18 @@ extension AudioPlayerService {
             && pendingManualSkipCrossfade == nil
             && nextPlaysAsMastered(song, settings: settings)
         let closesAsMastered = smartCrossfade && songPlaysIntoMasteredSuccessor(song, settings: settings)
-        let trimLeading = effectsEnabled
-            && (settings.skipLeadingSilenceEnabled || (smartCrossfade && !opensAsMastered))
+        // 存的过渡两头都按用户挑的时间走:智能模式自己的切静音关掉,用户明确打开的照旧;
+        // 从中间放起时开头不切,起点要原样。
+        let opensSaved = smartCrossfade && savedTransitionOpens(into: song, settings: settings)
+        let closesSaved = smartCrossfade && songClosesIntoSavedTransition(song, settings: settings)
+        let trimLeading = effectsEnabled && openingSkip == 0
+            && (settings.skipLeadingSilenceEnabled || (smartCrossfade && !opensAsMastered && !opensSaved))
         let trimTrailing = effectsEnabled
-            && (settings.skipTrailingSilenceEnabled || (smartCrossfade && !closesAsMastered))
+            && (settings.skipTrailingSilenceEnabled || (smartCrossfade && !closesAsMastered && !closesSaved))
         if trimTrailing { transitionBoundary.noteClosingSilenceTrimmed(song.id) }
 
         silenceProfiles[song.id] = nil
-        let leadingTrimToken = transitionLeadingTrims.begin(songID: song.id)
+        let leadingTrimToken = transitionLeadingTrims.begin(songID: song.id, openingSkip: openingSkip)
         resetSmartMixAnalysis(for: song.id)
         if smartCrossfade, let completeFileURL {
             scheduleMusicUnderstandingAnalysis(
@@ -105,6 +115,8 @@ extension AudioPlayerService {
             ledger.record(duration, songID: songID, token: leadingTrimToken)
         }
         let profileHandler: @Sendable (AudioSilenceProfile) -> Void = { [weak self] profile in
+            // 从中间放起的流量出的时间对不上歌曲时间,不留;这首的结尾按名义长度接。
+            guard openingSkip == 0 else { return }
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if self.silenceProfiles.count >= 64,
@@ -126,7 +138,7 @@ extension AudioPlayerService {
             }
         }
 
-        guard smartCrossfade else {
+        guard smartCrossfade, openingSkip == 0 else {
             return smartSpeedProcessed(AudioSilenceStream.trim(
                 segmentedStream,
                 leading: trimLeading,

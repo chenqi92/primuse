@@ -1061,9 +1061,9 @@ extension ServerCatalogAutoRefreshCoordinator {
     /// Includes the connector's catalogue field revision, so a source last
     /// checked before its connector kept a new field reads as changed once.
     private static func identityFingerprint(for source: MusicSource) -> String {
-        let fingerprint = MusicSourceSecurityRevision.scopedFingerprint(for: source)
-        let fieldRevision = ServerCatalogAutoRefreshPolicy.catalogFieldRevision(for: source.type)
-        return fieldRevision > 0 ? "\(fingerprint)|fields\(fieldRevision)" : fingerprint
+        ServerCatalogAutoRefreshPolicy.identityFingerprint(
+            scope: MusicSourceSecurityRevision.scopedFingerprint(for: source), type: source.type
+        )
     }
 
     private static func availableDiskBytes() -> Int64 {
@@ -2450,8 +2450,8 @@ final class AppServices {
             guard existing.isEnabled, !existing.isDeleted, LocalImportService.isManagedSource(existing) else { return }
             if !hasPendingScan && !hasPendingCheckpoint {
                 guard let incomplete = await Self.sourceHasIncompleteDurations(sourceID, library: musicLibrary) else {
-                    // 模型不在、目录也答不了:等装好再来(与以前相同)。
-                    musicLibrary.onReady { [weak self] in self?.resumePendingLocalImportScanIfNeeded() }
+                    // 目录答不了:隔一段再来(曲库已可用时交给 `onReady` 会当场又来、空转,PM-NTWKF2)。
+                    musicLibrary.retryWhenTheCatalogMayAnswer { [weak self] in self?.resumePendingLocalImportScanIfNeeded() }
                     return
                 }
                 guard incomplete else { return }
