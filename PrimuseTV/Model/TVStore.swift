@@ -721,7 +721,7 @@ final class TVStore {
     @ObservationIgnored private let snapshotRecovery: @MainActor () throws -> Bool
     @ObservationIgnored private let scanPersistence: @MainActor @Sendable (MusicLibrary) async -> Result<Void, AppleTVTransferFailure>
     @ObservationIgnored let engine = TVAudioEngine()
-    @ObservationIgnored private lazy var coordinator = TVPlaybackCoordinator(store: self, engine: engine)
+    @ObservationIgnored private(set) lazy var coordinator = TVPlaybackCoordinator(store: self, engine: engine)
     @ObservationIgnored private var playbackTask: Task<Void, Never>?
     @ObservationIgnored var activePlaybackRequestID: UUID?
     @ObservationIgnored private var sourceQuotaSkip: SourceQuotaSkip?
