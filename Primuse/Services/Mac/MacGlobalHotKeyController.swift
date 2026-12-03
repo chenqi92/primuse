@@ -132,6 +132,7 @@ final class MacGlobalHotKeyController {
     @ObservationIgnored private var isStarted: Bool
     @ObservationIgnored private var isSuspendedForInAppRecording: Bool
     @ObservationIgnored nonisolated(unsafe) private var focusObservers: [NSObjectProtocol]
+    @ObservationIgnored nonisolated(unsafe) private var terminationObserver: NSObjectProtocol?
 
     init(
         defaults: UserDefaults = .standard,
@@ -159,6 +160,7 @@ final class MacGlobalHotKeyController {
         self.isStarted = false
         self.isSuspendedForInAppRecording = false
         self.focusObservers = []
+        self.terminationObserver = nil
 
         self.registrar.onHotKeyPressed = { [weak self] identifier in
             self?.handlePressed(identifier: identifier)
@@ -169,11 +171,37 @@ final class MacGlobalHotKeyController {
         for observer in focusObservers {
             notificationCenter.removeObserver(observer)
         }
+        if let terminationObserver {
+            notificationCenter.removeObserver(terminationObserver)
+        }
     }
 }
 
 extension MacGlobalHotKeyController {
-    static let shared = MacGlobalHotKeyController()
+    /// 第一次用到时就开始注册,退出时自己撤掉。启动时装应用内快捷键(`MacKeyboardShortcutStore.shared`)
+    /// 就会用到它,所以 App 那边不用再记着开、关。
+    static let shared: MacGlobalHotKeyController = {
+        let controller = MacGlobalHotKeyController()
+        controller.startUntilTermination()
+        return controller
+    }()
+
+    /// `start()`,并在 App 退出前(`NSApplication.willTerminateNotification`)自己 `stop()`。重复调用只挂一次。
+    func startUntilTermination() {
+        start()
+        guard terminationObserver == nil else { return }
+        terminationObserver = notificationCenter.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.stop() }
+            } else {
+                Task { @MainActor [weak self] in self?.stop() }
+            }
+        }
+    }
 
     var isRecordingSuspended: Bool {
         recordingAction != nil || isSuspendedForInAppRecording
