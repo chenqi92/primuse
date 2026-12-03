@@ -1534,6 +1534,7 @@
 "tag_editor_writeback_error_title" = "无法写回音乐文件";
 "tag_editor_cover_cache_failed" = "无法保存新的本地封面缓存。请重新扫描音乐源后再试。";
 "metadata_writeback_error_unsupported" = "此音乐源或音频格式不支持内嵌标签写回。";
+"metadata_writeback_error_unsupported_tag_layout" = "这个文件的标签结构暂不支持写回，修改只保存在 Primuse 里。";
 "metadata_writeback_error_conflict" = "源文件在编辑期间已发生变化。为避免覆盖其他修改，请重新扫描后再试。";
 "metadata_writeback_error_invalid_state" = "音乐源没有返回可验证的文件状态。";
 "metadata_writeback_error_missing_revision" = "音乐源没有提供可用于安全覆盖的版本标识。";

@@ -298,9 +298,12 @@ extension PlayHistoryStore {
         library.authoritativeCatalogLookup ?? library.lookupOutsideTheModel
     }
 
+    /// 只要按 id 查歌时用它,不必取 `classification`(那个每取一次都要现并一遍有声条目集合)。
+    var catalogSongLookup: LibraryCatalogSongLookup? { library.flatMap(Self.loadedSongLookup(for:)) }
+
     var classification: Classification {
         Classification(
-            library: library.flatMap(Self.loadedSongLookup(for:)), inputs: spokenWordStore.classificationSnapshot,
+            library: catalogSongLookup, inputs: spokenWordStore.classificationSnapshot,
             legacySpokenWordIDs: spokenWordSongIDs.union(spokenWordStore.positions.keys).union(spokenWordStore.finishedAt.keys),
             legacyAmbientIDs: ambientSongIDs
         )

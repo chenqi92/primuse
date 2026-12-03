@@ -226,6 +226,26 @@ public enum SourceLocalHandshakeBackoff {
     }
 }
 
+/// How long a private route that timed out waits before it is tried again.
+///
+/// A timeout is much weaker evidence than a refused connection: a tunnel that
+/// is still coming up, or a tailnet peer waiting on a relay, answers a moment
+/// later, so the first cooldown stays short. A private address that simply is
+/// not reachable from here keeps timing out, though, and retrying it every few
+/// seconds cost a full timeout on request after request; consecutive timeouts
+/// on an unchanged network path double the wait up to `ceiling`. A success on
+/// the private route or a path change starts over.
+public enum SourceLocalTimeoutBackoff {
+    public static let firstInterval: TimeInterval = 8
+    public static let ceiling: TimeInterval = 5 * 60
+
+    /// `consecutiveTimeouts` counts the timeout being recorded, starting at 1.
+    public static func interval(afterConsecutiveTimeouts consecutiveTimeouts: Int) -> TimeInterval {
+        let doublings = min(max(consecutiveTimeouts, 1) - 1, 16)
+        return min(ceiling, firstInterval * Double(1 << doublings))
+    }
+}
+
 /// Layer-2/Layer-3 snapshot of a BSD network interface read via `getifaddrs`.
 ///
 /// Companion and control links (`awdl*`, `llw*`, `nan*`, `anpi*`, `anri*`, IDS

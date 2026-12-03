@@ -2455,6 +2455,7 @@
 "metadata_writeback_error_remote_verification" = "राइटबैक के बाद डाउनलोड की गई फ़ाइल सत्यापित अपलोड से मेल नहीं खाती।";
 "metadata_writeback_error_stage_format" = "%@: %@ विफल: %@";
 "metadata_writeback_error_unsupported" = "यह संगीत स्रोत या ऑडियो प्रारूप एम्बेडेड मेटाडेटा राइटबैक का समर्थन नहीं करता है।";
+"metadata_writeback_error_unsupported_tag_layout" = "इस फ़ाइल की टैग संरचना में अभी लिखा नहीं जा सकता। बदलाव केवल Primuse में सहेजा गया है।";
 "metadata_writeback_media_invalid_item" = "मीडिया सर्वर ने एक अमान्य गीत आइटम पथ लौटाया।";
 "metadata_writeback_media_readback_mismatch" = "मीडिया सर्वर से पढ़ा गया फ़ील्ड अनुरोधित मान से मेल नहीं खाता।";
 "metadata_writeback_plex_genre_unsupported" = "स्थिर Plex API संगीत शैली राइटबैक का समर्थन नहीं करता है।";

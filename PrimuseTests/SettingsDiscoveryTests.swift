@@ -289,6 +289,19 @@ final class SettingsDiscoveryTests: XCTestCase {
         XCTAssertFalse(SettingsCatalog.available.contains { $0.title.contains("%d") || $0.title.contains("%@") })
     }
 
+    /// 第一次搜索不在主线程上建索引:进设置页时在后台先建好,建出来的与共用的那份答案相同。
+    func testSearchIndexBuildsOffTheMainThreadAndPrewarmLeavesItReady() async {
+        let built = await Task.detached(priority: .utility) {
+            (pthread_main_np() != 0, SettingsCatalog.makeSearchIndex())
+        }.value
+        XCTAssertFalse(built.0)
+        for query in ["锁屏没歌词", "省流量", "ReplayGain", "dongxiao", "hi@yzs.ai"] {
+            XCTAssertEqual(built.1.search(query), SettingsCatalog.index.search(query), query)
+        }
+        await SettingsCatalog.prewarmSearchIndex().value
+        XCTAssertEqual(SettingsCatalog.search("锁屏没歌词").first?.id, "lyrics.lockScreen")
+    }
+
     func testAboutAndDiagnosticSearchFollowMovedEntries() {
         XCTAssertEqual(SettingsCatalog.byID["about.build"]?.anchorID, "about.version")
         XCTAssertNil(SettingsCatalog.byID["about.contact"])

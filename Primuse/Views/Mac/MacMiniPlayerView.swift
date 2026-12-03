@@ -638,7 +638,7 @@ struct MacMiniPlayerView: View {
                         }
                     } else {
                         Spacer().frame(height: 30)
-                        let indexedLines = lyrics.indices.lazy.map { [lyrics] i in (i, lyrics[i]) }
+                        let indexedLines = lyrics.indices.lazy.map { @Sendable [lyrics] i in (i, lyrics[i]) } // 不带主线程隔离:SwiftUI 会在别的线程取 ForEach 的元素
                         ForEach(indexedLines, id: \.1.id) { i, line in
                             let active = i == currentIndex || concurrentLyricRows?.contains(i) == true
                             miniLyricLine(line: line, index: i, isActive: active)

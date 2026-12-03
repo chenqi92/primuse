@@ -125,6 +125,7 @@
 "tag_editor_writeback_error_title" = "音楽ファイルに書き込めません";
 "tag_editor_cover_cache_failed" = "新しいローカルカバーキャッシュを保存できませんでした。音楽ソースを再スキャンして、もう一度お試しください。";
 "metadata_writeback_error_unsupported" = "この音楽ソースまたは音声形式は埋め込みメタデータの書き戻しに対応していません。";
+"metadata_writeback_error_unsupported_tag_layout" = "このファイルのタグ構造にはまだ書き戻せません。変更は Primuse にのみ保存されます。";
 "metadata_writeback_error_conflict" = "編集中にソースファイルが変更されました。再スキャンしてからもう一度お試しください。";
 "metadata_writeback_error_invalid_state" = "音楽ソースから検証可能なファイル状態が返されませんでした。";
 "metadata_writeback_error_missing_revision" = "音楽ソースから安全な置換に必要なリビジョンが提供されませんでした。";

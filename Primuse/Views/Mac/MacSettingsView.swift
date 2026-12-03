@@ -218,6 +218,8 @@ struct MacSettingsView: View {
             showingSearchResults = !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
         .onChange(of: navigation.revision) { _, _ in showingSearchResults = false }
+        // 第一次在侧栏搜索前在后台把索引建好。
+        .task { SettingsCatalog.prewarmSearchIndex() }
         .sheet(isPresented: Binding(
             get: { navigation.showsCacheSync },
             set: { navigation.showsCacheSync = $0 }

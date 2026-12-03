@@ -2455,6 +2455,7 @@
 "metadata_writeback_error_remote_verification" = "Plik pobrany po zapisie zwrotnym nie pasuje do zweryfikowanego przesłania.";
 "metadata_writeback_error_stage_format" = "%@: %@ nie powiodło się: %@";
 "metadata_writeback_error_unsupported" = "To źródło muzyki lub format audio nie obsługuje wbudowanego zapisu metadanych.";
+"metadata_writeback_error_unsupported_tag_layout" = "Do struktury tagów tego pliku nie można jeszcze zapisywać. Zmiana jest zapisana tylko w Primuse.";
 "metadata_writeback_media_invalid_item" = "Serwer multimediów zwrócił nieprawidłową ścieżkę elementu utworu.";
 "metadata_writeback_media_readback_mismatch" = "Pole odczytane z serwera multimediów nie odpowiada żądanej wartości.";
 "metadata_writeback_plex_genre_unsupported" = "Stabilna wersja Plex API nie obsługuje zapisu zwrotnego gatunków muzycznych.";
