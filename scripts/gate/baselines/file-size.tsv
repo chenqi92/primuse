@@ -88,7 +88,7 @@ Primuse/Views/Home/HomeListeningSpaces.swift	1486
 Primuse/Views/Home/HomeStartListeningSection.swift	1583
 Primuse/Views/Home/HomeView.swift	5955
 Primuse/Views/Library/AIRecommendationLibraryView.swift	2196
-Primuse/Views/Library/AlbumDetailView.swift	1762
+Primuse/Views/Library/AlbumDetailView.swift	1760
 Primuse/Views/Library/AlbumGridView.swift	1119
 Primuse/Views/Library/ArtistDetailView.swift	1363
 Primuse/Views/Library/LibraryInsightCard.swift	1054
@@ -131,7 +131,7 @@ Primuse/Views/Podcast/PodcastComponents.swift	1395
 Primuse/Views/Podcast/PodcastLibraryView.swift	1928
 Primuse/Views/Radio/RadioStationsView.swift	2201
 Primuse/Views/Radio/RadioSubscriptionsView.swift	1162
-Primuse/Views/Search/SearchView.swift	5664
+Primuse/Views/Search/SearchView.swift	5663
 Primuse/Views/Settings/AISettingsView.swift	2597
 Primuse/Views/Settings/DuplicateSongsView.swift	1783
 Primuse/Views/Settings/ListeningStatsChartsView.swift	1649

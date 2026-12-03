@@ -103,6 +103,37 @@ final class SearchExperienceTests: XCTestCase {
         XCTAssertEqual(restored.songs(forPlaylist: MusicLibrary.likedSongsPlaylistID).map(\.id), expected)
     }
 
+    /// 搜索卡片、专辑页在主线程外读的歌与同步读的那份一样:专辑按碟号曲号,艺人含只当过专辑艺人的那一支。
+    func testOffTheMainAlbumAndArtistSongsMatchTheSynchronousRead() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = MusicLibrary(storageDirectory: directory)
+        let tracks = (1...6).map { index in
+            Song(id: "t-\(index)", title: "Track \(index)", albumTitle: "Album", artistName: "Singer \(index % 2)",
+                 albumArtistName: "Band", trackNumber: 7 - index, discNumber: 1,
+                 fileFormat: .flac, filePath: "/Album/\(index).flac", sourceID: "source")
+        }
+        library.addSongs(tracks, affectedSourceIDs: ["source"])
+        await library.waitForPendingIndex()
+        let albumID = try XCTUnwrap(library.song(id: "t-1")?.albumID)
+
+        let album = await library.albumSongsOffTheMain(albumID)
+        XCTAssertEqual(album?.map(\.id), ["t-6", "t-5", "t-4", "t-3", "t-2", "t-1"])
+        XCTAssertEqual(album?.map(\.id), library.albumSongs(albumID).map(\.id))
+        let artistIDs = LibraryCatalogReader.artistIDs(forNames: ["Singer 0", "Singer 1", "Band"])
+        for artistID in artistIDs {
+            let songs = await library.artistSongsOffTheMain(artistID)
+            XCTAssertEqual(songs?.map(\.id), library.artistSongs(artistID).map(\.id))
+            XCTAssertFalse(songs?.isEmpty ?? true)
+        }
+
+        let detail = AlbumDetailSongs()
+        XCTAssertFalse(detail.isLoaded(albumID))
+        await detail.load(albumID, library: library)
+        XCTAssertEqual(detail.songs(forAlbum: albumID).map(\.id), album?.map(\.id))
+        XCTAssertTrue(detail.songs(forAlbum: "another-album").isEmpty)
+    }
+
     func testSingleTrackCollectionsAlwaysAddWhileIndividualSongsCanToggle() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

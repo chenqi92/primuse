@@ -5425,26 +5425,25 @@ struct SearchView: View {
         playCollection(library.albumSongs(album.id))
     }
 
-    /// `songs` 是调用方已经取好的同一份(歌单、目录那一行要先数歌)。卡片和「⋯」菜单
-    /// 共用这一份: 原来一张卡片每次重绘要按目标取四遍歌, 智能歌单每遍都是整库匹配。
+    /// `songs` 是调用方已经取好的(歌单、目录那一行要先数歌);专辑、艺人的在主线程外读(`SearchResultSongsReader`)。
+    /// 卡片、「⋯」菜单和点下去的动作共用这一份,body 里与点按时都不在主线程上读目录。
     private func resultActions(
         _ target: SearchResultActionTarget,
         songs resolvedSongs: [PrimuseKit.Song]? = nil
     ) -> some View {
-        let songs = resolvedSongs ?? target.songs(in: library)
-        return HStack(spacing: 6) {
-            Button { playCollection(target.songs(in: library)) } label: {
-                Image(systemName: "play.fill")
-                    .frame(width: 32, height: 32)
-                    .contentShape(Rectangle())
+        SearchResultSongsReader(target: target, resolved: resolvedSongs) { songs in
+            HStack(spacing: 6) {
+                Button { playCollection(songs) } label: {
+                    Image(systemName: "play.fill").frame(width: 32, height: 32).contentShape(Rectangle())
+                }
+                .disabled(!songs.contains(where: \.isPlayable))
+                .accessibilityLabel(Text("play_all"))
+                .help(Text("play_all"))
+                resultMoreMenu(target, songs: songs)
             }
-            .disabled(!songs.contains(where: \.isPlayable))
-            .accessibilityLabel(Text("play_all"))
-            .help(Text("play_all"))
-            resultMoreMenu(target, songs: songs)
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
         }
-        .buttonStyle(.borderless)
-        .foregroundStyle(.secondary)
     }
 
     private func songMoreMenu(_ song: PrimuseKit.Song) -> some View {
@@ -5459,7 +5458,7 @@ struct SearchView: View {
         let allLiked = !songs.isEmpty && songs.allSatisfy { library.isLiked(songID: $0.id) }
         return Menu {
             if case .album = target {
-                Button { playCollection(target.songs(in: library)) } label: {
+                Button { playCollection(songs) } label: {
                     Label("play_all", systemImage: "play.fill")
                 }
                 .disabled(!songs.contains(where: \.isPlayable))
@@ -5467,22 +5466,22 @@ struct SearchView: View {
             }
             Button {
                 PMHaptics.likeToggled(isLiked: true)
-                target.addToLiked(in: library)
+                library.likeSongs(songs.map(\.id))
             } label: {
                 Label(String(format: String(localized: allLiked ? "search_all_songs_liked_format" : "search_like_all_songs_format"), songs.count),
                       systemImage: allLiked ? "heart.fill" : "heart")
             }
             .disabled(allLiked)
             Button {
-                songsToAddToPlaylist = target.songs(in: library)
+                songsToAddToPlaylist = songs
                 showsAddToPlaylist = true
             } label: {
                 Label("add_to_playlist", systemImage: "text.badge.plus")
             }
-            Button { player.insertNextInQueue(target.songs(in: library)) } label: {
+            Button { player.insertNextInQueue(songs) } label: {
                 Label("insert_next", systemImage: "text.line.first.and.arrowtriangle.forward")
             }
-            Button { player.appendToQueue(target.songs(in: library)) } label: {
+            Button { player.appendToQueue(songs) } label: {
                 Label("add_to_queue", systemImage: "text.badge.plus")
             }
         } label: {
