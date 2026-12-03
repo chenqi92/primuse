@@ -3571,8 +3571,9 @@ final class MusicLibrary {
     @ObservationIgnored var lastCatalogMusicVideoCount = 0
 
     @ObservationIgnored var preparingDisabledSourceIDs: Set<String>?
-    @ObservationIgnored private var preparingArtistNameConfiguration: ArtistNameConfiguration?
-    @ObservationIgnored private var preparingAlbumArtistFolders: AlbumArtistFolderIndex?
+    /// 准备期间、或发布时目录还没接上时收到的艺人名设置与专辑艺人文件夹:目录能用了再照最新的一份做。
+    @ObservationIgnored var preparingArtistNameConfiguration: ArtistNameConfiguration?
+    @ObservationIgnored var preparingAlbumArtistFolders: AlbumArtistFolderIndex?
     @ObservationIgnored private var preparingGenreSeparatorsChanged = false
     @ObservationIgnored nonisolated(unsafe) private var notificationObservers: [NSObjectProtocol] = []
     @ObservationIgnored private var preparingContentClassificationRefresh = false
@@ -4583,6 +4584,7 @@ extension MusicLibrary {
     }
 
     func reconcilePreparingConfiguration() {
+        attachCatalogIfItBecameReadable()
         if let ids = preparingDisabledSourceIDs {
             preparingDisabledSourceIDs = nil
             updateDisabledSourceIDs(ids)
@@ -7588,8 +7590,12 @@ extension MusicLibrary {
             deferredMutations.append { [weak self] in self?.updateArtistNameConfiguration(normalized) }
             return
         }
-        guard normalized != artistNameConfiguration else { return }
+        guard normalized != artistNameConfiguration else {
+            preparingArtistNameConfiguration = nil
+            return
+        }
         if updateArtistNameConfigurationWithoutTheModel(normalized) { return }
+        preparingArtistNameConfiguration = normalized
     }
 
     func updateAlbumArtistFolders(_ value: AlbumArtistFolderIndex) {
@@ -7602,8 +7608,12 @@ extension MusicLibrary {
             deferredMutations.append { [weak self] in self?.updateAlbumArtistFolders(value) }
             return
         }
-        guard value != albumArtistFolders else { return }
+        guard value != albumArtistFolders else {
+            preparingAlbumArtistFolders = nil
+            return
+        }
         if updateAlbumArtistFoldersWithoutTheModel(value) { return }
+        preparingAlbumArtistFolders = value
     }
 
     func recentlyAddedAlbums(limit: Int = 10, includingExternalSongs: Bool = false) -> [Album] {
@@ -15595,7 +15605,7 @@ extension MusicLibrary: LibraryCatalogOwner {
     }
 
     func catalogReadabilityDidChange(_ readable: Bool) {
-        _ = readable
+        if readable { catalogBecameReadable() }
     }
 
     func startCatalogBeforePublish(spokenWordClassification: SpokenWordClassificationInputs) {
@@ -15951,16 +15961,6 @@ extension MusicLibrary {
         artworkOverrideRevision &+= 1
         libraryReviewRevision &+= 1
         libraryInsightRevision &+= 1
-    }
-
-    func takePreparingArtistNameConfiguration() -> ArtistNameConfiguration? {
-        defer { preparingArtistNameConfiguration = nil }
-        return preparingArtistNameConfiguration
-    }
-
-    func takePreparingAlbumArtistFolders() -> AlbumArtistFolderIndex? {
-        defer { preparingAlbumArtistFolders = nil }
-        return preparingAlbumArtistFolders
     }
 }
 
