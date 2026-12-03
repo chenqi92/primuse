@@ -507,7 +507,6 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
     /// 有声书听到哪里要在这里写掉。
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
-            MacGlobalHotKeyController.shared.stop()
             AppServices.shared.playerService.flushSpokenWordPosition()
             // 排在后台队列里还没落盘的目录写入, 退出前同步做完。
             AppServices.shared.musicLibrary.commitQueuedCatalogWritesBeforeExit()
@@ -535,7 +534,6 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
             self.menuBar = bar
 
             self.installKeyboardShortcutMonitor()
-            MacGlobalHotKeyController.shared.start()
 
             let lyrics = DesktopLyricsWindowController()
             self.desktopLyrics = lyrics
@@ -655,8 +653,7 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
                 guard MacKeyboardShortcutPolicy.shouldHandleEvent(
                     isEditingText: MacKeyboardShortcutStore.isEditingText(in: window),
                     isEligibleWindow: Self.acceptsKeyboardShortcut(in: window),
-                    isRecordingShortcut: shortcutStore.recordingAction != nil
-                        || MacGlobalHotKeyController.shared.recordingAction != nil
+                    isRecordingShortcut: shortcutStore.isRecordingShortcut
                 ) else { return input }
                 let shortcut = MacKeyboardShortcut.appKitShortcut(from: event)
                 if let action = MacKeyboardShortcutPolicy.action(
@@ -817,8 +814,7 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
         return MacKeyboardShortcutPolicy.shouldHandleEvent(
             isEditingText: MacKeyboardShortcutStore.isEditingText(in: window),
             isEligibleWindow: acceptsKeyboardShortcut(in: window),
-            isRecordingShortcut: shortcutStore.recordingAction != nil
-                || MacGlobalHotKeyController.shared.recordingAction != nil
+            isRecordingShortcut: shortcutStore.isRecordingShortcut
         )
     }
 

@@ -390,20 +390,20 @@ struct AlbumGridView: View {
 
     private func albumCell(_ album: Album) -> some View {
         NavigationLink(value: album) {
-            AlbumCardView(album: album)
+            AlbumCardView(album: album, usesCoverZoomSource: true)
         }
         .buttonStyle(.pmPressable)
         .contextMenu { albumMenu(album) }
         .accessibilityAction(named: Text(favorites.isLiked(album) ? "library_favorite_unlike" : "library_favorite_like")) {
             favorites.toggle(album)
         }
-        .mediaZoomSource(.album, id: album.id)
     }
     #endif
 
     #if os(macOS)
     @State private var albumViewMode: AlbumViewMode = .grid
     @State private var selectedAlbumID: String?
+    @Namespace private var viewModeNamespace
 
     private enum AlbumViewMode: String, CaseIterable, Hashable {
         case grid, list
@@ -428,22 +428,23 @@ struct AlbumGridView: View {
             // Keep the overview mounted: replacing its branch destroys the
             // scroll view and returns both grid and list modes to the top.
             macAlbumOverview
+                .transaction { $0.animation = nil }
                 .opacity(selectedAlbum == nil ? 1 : 0)
                 .disabled(selectedAlbum != nil)
                 .allowsHitTesting(selectedAlbum == nil)
                 .accessibilityHidden(selectedAlbum != nil)
 
             if let selectedAlbum {
-                AlbumDetailView(
-                    album: selectedAlbum,
-                    onMacInlineBack: closeAlbum
-                )
-                // 淡入挂在 .id 里面: 换一张专辑时身份跟着重建, 修饰符的状态才会跟着重置。
-                .pmAppearFade()
-                .id(selectedAlbum.id)
-                .pmFadeTransition()
-                .zIndex(1)
+                AlbumDetailView(album: selectedAlbum, onMacInlineBack: closeAlbum)
+                    .pmPageEnter()
+                    .id(selectedAlbum.id)
+                    .pmFadeTransition()
+                    .zIndex(1)
             }
+        }
+        .transaction(value: selectedAlbumID) { transaction in
+            transaction.disablesAnimations = false
+            transaction.animation = PMMotion.pageSwitch.animation
         }
     }
 
@@ -537,7 +538,7 @@ struct AlbumGridView: View {
             macAlbumTile(album, artworkSize: artworkSize)
         }
         .contextMenu { albumMenu(album) }
-        .pmHoverLift()
+        .pmScrollingHoverLift()
     }
 
     private func macAlbumListButton(_ album: Album) -> some View {
@@ -592,15 +593,11 @@ struct AlbumGridView: View {
     }
 
     private func openAlbum(_ album: Album) {
-        pmWithAnimation(.list) {
-            selectedAlbumID = album.id
-        }
+        selectedAlbumID = album.id
     }
 
     private func closeAlbum() {
-        pmWithAnimation(.list) {
-            selectedAlbumID = nil
-        }
+        selectedAlbumID = nil
     }
 
     /// 和电台、播客页同一种页头: 标题一行, 右侧控件同一档 32 高(`MacControlTier.header`),
@@ -651,7 +648,7 @@ struct AlbumGridView: View {
                     albumViewMode = mode
                 } label: {
                     Image(systemName: mode.icon)
-                        .macSegment(selected: albumViewMode == mode, iconOnly: true)
+                        .macSegment(selected: albumViewMode == mode, iconOnly: true, namespace: viewModeNamespace)
                 }
                 .buttonStyle(.plain)
                 .help(Text(mode.label))

@@ -3,14 +3,31 @@ import Foundation
 import PrimuseKit
 
 extension CarPlaySceneDelegate {
+    /// 点歌单直接播(不进歌单页):照手机歌单页上选的排序(「我喜欢」默认最近加的在前),与车机歌单页列的先后一样;
+    /// 行在主线程外读。目录此刻答不了时提示放不了。
+    func playPlaylist(_ playlistID: String, title: String) {
+        let library = AppServices.shared.musicLibrary
+        Task { @MainActor [weak self] in
+            let songs = await library.playlistSongsOffTheMain(playlistID, order: library.playlistDisplayOrder(playlistID))
+            guard let self else { return }
+            guard let songs else { return self.presentPlayFailureAlert(songTitle: title) }
+            self.playCollection(songs, title: title, donating: .playlist(id: playlistID))
+        }
+    }
+
     /// 车机歌单页的列表只读前 `LibraryScale.maxMaterializedRows` 首;「播放全部」读满一批时说明歌单可能更大,
-    /// 改按歌单的成员 id 播放(不把整张歌单取成歌曲数组)。不是歌单、或没读满时返回 `false`,走原来的路。
+    /// 改按歌单的成员 id 播放(不把整张歌单取成歌曲数组):随机不看先后,整张都放;按顺序时照歌单页的先后,
+    /// 只看成员先后排得出的(歌单顺序、添加日期)整张按 id 排好放。按歌曲的值排的、不是歌单、或没读满时返回 `false`,
+    /// 走原来的路(放列表里排好的这一批)。
     func playsLargePlaylistByIDs(
         _ songs: [Song], title: String, shuffled: Bool, donation: SiriMediaDonationContainer?
     ) -> Bool {
         guard songs.count >= LibraryScale.maxMaterializedRows, case .playlist(let id)? = donation else { return false }
-        let ids = AppServices.shared.musicLibrary.playlistMemberIDs(id)
-        guard !ids.isEmpty else { return false }
+        let library = AppServices.shared.musicLibrary
+        let members = library.playlistMemberIDs(id)
+        let ordered: [String]? = shuffled
+            ? members : library.playlistDisplayOrder(id).memberIDs(members, pinned: library.pinnedSongIDs(forPlaylist: id))
+        guard let ids = ordered, !ids.isEmpty else { return false }
         SiriMediaInteractionDonor.donate(.playlist(id: id), shuffled: shuffled)
         AppServices.shared.playerService.shuffleEnabled = shuffled
         presentPlayback(failureTitle: title) { player in

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Audiobookshelf 的地址与引用约定。
@@ -149,6 +150,44 @@ public enum AudiobookshelfAPIProtocol {
         default:
             return nil
         }
+    }
+
+    public static func songID(sourceID: String, itemID: String, kind: TrackKind) -> String {
+        let key: String
+        switch kind {
+        case .file(let ino):
+            key = "\(sourceID):audiobookshelf:\(itemID):\(ino)"
+        case .episode(let id):
+            key = "\(sourceID):audiobookshelf:\(itemID):episode:\(id)"
+        }
+        return SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    public static func songID(sourceID: String, trackPath: String) -> String? {
+        guard let reference = trackReference(from: trackPath) else { return nil }
+        return songID(sourceID: sourceID, itemID: reference.itemID, kind: reference.kind)
+    }
+
+    public static let recentProgressItemLimit = 50
+
+    public static func recentProgressRecords(
+        from records: [AudiobookshelfMediaProgress],
+        itemLimit: Int = recentProgressItemLimit
+    ) -> [AudiobookshelfMediaProgress] {
+        guard itemLimit > 0 else { return [] }
+        let dated = records
+            .filter { $0.lastUpdate != nil }
+            .sorted { ($0.lastUpdate ?? .distantPast) > ($1.lastUpdate ?? .distantPast) }
+        var selectedItemIDs: Set<String> = []
+        var result: [AudiobookshelfMediaProgress] = []
+        for record in dated {
+            if !selectedItemIDs.contains(record.libraryItemID) {
+                guard selectedItemIDs.count < itemLimit else { continue }
+                selectedItemIDs.insert(record.libraryItemID)
+            }
+            result.append(record)
+        }
+        return result
     }
 
     // MARK: - Cover references

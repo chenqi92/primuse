@@ -94,20 +94,20 @@ struct NowPlayingAppearance {
         if isLight {
             return .black.opacity(usesIncreasedContrast ? 0.64 : 0.48)
         }
-        return .white.opacity(usesIncreasedContrast ? 0.72 : 0.52)
+        return .white.opacity(usesIncreasedContrast ? NowPlayingDarkIconOpacity.tertiaryIncreased : NowPlayingDarkIconOpacity.tertiary)
     }
 
     var faint: Color {
         if isLight {
             return .black.opacity(usesIncreasedContrast ? 0.52 : 0.38)
         }
-        return .white.opacity(usesIncreasedContrast ? 0.60 : 0.38)
+        return .white.opacity(usesIncreasedContrast ? NowPlayingDarkIconOpacity.faintIncreased : NowPlayingDarkIconOpacity.faint)
     }
 
     /// 系统投放键平时的颜色(`AirPlayButton` 给 AVRoutePickerView 设的 tintColor)。
     /// 有声内容播放页上传输键以外的按钮都用这一档,和投放键一样亮(#336)。
     var routePickerTint: Color {
-        (isLight ? Color.black : Color.white).opacity(usesIncreasedContrast ? 0.72 : 0.52)
+        isLight ? .black.opacity(usesIncreasedContrast ? 0.72 : 0.52) : .white.opacity(usesIncreasedContrast ? NowPlayingDarkIconOpacity.routePickerIncreased : NowPlayingDarkIconOpacity.routePicker)
     }
 
     var divider: Color {
@@ -13083,7 +13083,7 @@ struct NowPlayingView: View {
             return appearance.primary
         }
         guard theme.colorID != "default" else { return appearance.primary }
-        return appearance.isLight ? theme.darkAccent : theme.accentColor
+        return appearance.isLight ? theme.darkAccent : NowPlayingDarkIconAccent.legible(theme.accentColor, increasedContrast: appearance.contrast == .increased)
     }
 
     private func loadLyrics() async {
@@ -18390,65 +18390,6 @@ private struct NowPlayingMoreMenuLabel: View {
             )
         case .barColumn(let itemSize):
             NowPlayingBarColumnIcon(symbol: "ellipsis", appearance: appearance, size: itemSize)
-        }
-    }
-}
-
-/// 「更多」里的均衡器子菜单:第一项「关闭」,往下是预设(与均衡器页的卡片同序),
-/// 最后一项打开完整的均衡器页。自己读 `EqualizerService`,开关、换预设只重画这一小块,
-/// 不经过外层那份菜单快照。
-private struct NowPlayingEqualizerMenu: View {
-    let eq: EqualizerService
-    let bypassTitle: String?
-    let onAdjust: () -> Void
-    let onShowBypassNotice: () -> Void
-
-    var body: some View {
-        if bypassTitle != nil {
-            // 高保真直通不经过均衡器。系统菜单里置灰的项点不动,所以这里不置灰:
-            // 副标题写明原因,点了弹说明,可以一键切到音效输出。
-            Button(action: onShowBypassNotice) { label }
-        } else {
-            presetMenu
-        }
-    }
-
-    private var presetMenu: some View {
-        Menu {
-            Section {
-                Picker(selection: Binding(
-                    get: { eq.menuSelectionID },
-                    set: { eq.selectFromMenu($0) }
-                )) {
-                    Text("eq_menu_off")
-                        .tag(EqualizerService.menuOffID)
-                    ForEach(eq.menuPresets) { preset in
-                        Text(verbatim: preset.localizedName)
-                            .tag(preset.id)
-                    }
-                } label: {
-                    Text("equalizer")
-                }
-                .pickerStyle(.inline)
-                .labelsHidden()
-            }
-
-            Section {
-                Button(action: onAdjust) {
-                    Label(String(localized: "eq_menu_adjust"), systemImage: "slider.horizontal.3")
-                }
-            }
-        } label: {
-            label
-        }
-    }
-
-    private var label: some View {
-        Label {
-            Text("equalizer")
-            Text(verbatim: bypassTitle ?? eq.menuSelectionTitle)
-        } icon: {
-            Image(systemName: "slider.vertical.3")
         }
     }
 }

@@ -1281,42 +1281,6 @@ private final class OfflineDirectDownloadDelegate: NSObject, URLSessionDataDeleg
     }
 }
 
-enum SourceDiagnosticStatus: Sendable {
-    case running
-    case skipped
-    case passed
-    case warning
-    case failed
-}
-
-struct SourceDiagnosticCheck: Identifiable, Sendable {
-    let id: UUID
-    let status: SourceDiagnosticStatus
-    let title: String
-    let message: String
-    let suggestion: String
-
-    init(id: UUID = UUID(), status: SourceDiagnosticStatus, title: String, message: String, suggestion: String = "") {
-        self.id = id
-        self.status = status
-        self.title = title
-        self.message = message
-        self.suggestion = suggestion
-    }
-}
-
-struct SourceDiagnosticProgress: Sendable {
-    var checks: [SourceDiagnosticCheck] = []
-    var totalChecks: Int = 0
-
-    var completedChecks: Int { checks.filter { $0.status != .running }.count }
-}
-
-struct SourceDiagnosticConnectionResult: Sendable {
-    let title: String
-    let isAvailable: Bool
-}
-
 protocol SourceDiagnosticConnectionPreparing: MusicSourceConnector {
     func prepareDiagnosticConnection() async throws
 }
@@ -2022,6 +1986,8 @@ actor SourceConnectionRouter {
 
     private func isTransportFailure(_ error: Error) -> Bool {
         guard !Task.isCancelled else { return false }
+        // 不是之前那台服务器：凭据没有发出去，和连不上一样换下一条线路。
+        if error is ServerIdentityMismatchError { return true }
         return SourceTransportFailure.isTransportFailure(error)
     }
 }
@@ -4757,7 +4723,7 @@ extension SourceManager {
         let probesDownload = Self.diagnosticDownloadProbeTypes.contains(source.type)
         var progress = SourceDiagnosticProgress(totalChecks: configuration.count + candidates.reduce(0) {
             $0 + ($1?.endpoint == nil ? 0 : 1) + ($1?.kind == .vendorRemote ? 1 : 0) + 1 + roots.count
-                + (probesDownload ? 1 : 0)
+                + (probesDownload ? 1 : 0) + Self.serverIdentityDiagnosticStepCount(source: source, candidate: $1)
         })
         var connections: [SourceDiagnosticConnectionResult] = []
         var routeResults: [(kind: SourceConnectionCandidateKind, isAvailable: Bool)] = []
@@ -4852,6 +4818,14 @@ extension SourceManager {
             }
             lastFailure = nil
             if wasCancelled || Task.isCancelled { wasCancelled = true; break }
+            if let step = Self.serverIdentityDiagnosticStep(source: source, candidate: candidate) {
+                let stepTitle = title(step.title)
+                if available {
+                    available = await perform(stepTitle) { try await step.run(title: stepTitle) }
+                } else {
+                    await skip(stepTitle)
+                }
+            }
 
             let loginTitle = title(String(localized: "source_diag_login_title"))
             let connector: (any MusicSourceConnector)?

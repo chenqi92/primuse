@@ -264,6 +264,85 @@ final class MacGlobalHotKeyTests: XCTestCase {
         XCTAssertEqual(registrar.registered.count, 1)
     }
 
+    /// 全局快捷键自己管开、关:`startUntilTermination` 注册上,App 退出(`willTerminate`)时自己撤掉,重复调用只挂一次。
+    func testStartUntilTerminationRegistersAndTearsDownWhenTheAppTerminates() {
+        let suiteName = "primuse.tests.globalHotKeysLifecycle.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let center = NotificationCenter()
+        let registrar = FakeGlobalHotKeyRegistrar()
+        let controller = MacGlobalHotKeyController(
+            defaults: defaults,
+            notificationCenter: center,
+            registrar: registrar,
+            performAction: { _ in },
+            cancelInAppRecording: {}
+        )
+        controller.setEnabled(true)
+        controller.assign(ctrlOptP, to: .playPause)
+        // 还没开始:绑了也不注册。
+        XCTAssertTrue(registrar.registered.isEmpty)
+
+        controller.startUntilTermination()
+        controller.startUntilTermination()
+        XCTAssertEqual(registrar.registered.count, 1)
+        XCTAssertFalse(registrar.tornDown)
+
+        center.post(name: NSApplication.willTerminateNotification, object: nil)
+        XCTAssertTrue(registrar.tornDown)
+        XCTAssertTrue(registrar.registered.isEmpty)
+    }
+
+    /// 应用内或全局快捷键有一个在录制,按键监听和菜单快捷键就不拿按键当快捷键用(`isRecordingShortcut`)。
+    /// 共用的那一份接的是共用的全局快捷键。
+    func testShortcutStoreReportsRecordingFromEitherRecorder() {
+        let suiteName = "primuse.tests.globalHotKeysRecordingFlag.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let controller = MacGlobalHotKeyController(
+            defaults: defaults,
+            notificationCenter: NotificationCenter(),
+            registrar: FakeGlobalHotKeyRegistrar(),
+            performAction: { _ in },
+            cancelInAppRecording: {}
+        )
+        let store = MacKeyboardShortcutStore(
+            defaults: defaults,
+            observesWindowContext: false,
+            acceptsWindow: { _ in true },
+            isRecordingGlobalHotKey: { controller.recordingAction != nil }
+        )
+        XCTAssertFalse(store.isRecordingShortcut)
+
+        store.recordingAction = .playPause
+        XCTAssertTrue(store.isRecordingShortcut)
+        store.recordingAction = nil
+        XCTAssertFalse(store.isRecordingShortcut)
+
+        controller.beginRecording(.nextTrack)
+        XCTAssertTrue(store.isRecordingShortcut)
+        XCTAssertFalse(store.suspendsMenuKeyEquivalents)
+        controller.cancelRecording()
+        XCTAssertFalse(store.isRecordingShortcut)
+
+        let shared = MacKeyboardShortcutStore.shared
+        XCTAssertEqual(
+            shared.isRecordingShortcut,
+            shared.recordingAction != nil || MacGlobalHotKeyController.shared.recordingAction != nil
+        )
+        // 不带全局快捷键的那份只看自己。
+        let standalone = MacKeyboardShortcutStore(
+            defaults: defaults,
+            observesWindowContext: false,
+            acceptsWindow: { _ in true }
+        )
+        controller.beginRecording(.playPause)
+        XCTAssertFalse(standalone.isRecordingShortcut)
+        controller.cancelRecording()
+    }
+
     func testEveryGlobalActionDelegatesTitleToSharedInAppAction() {
         for action in MacGlobalHotKeyAction.allCases {
             XCTAssertFalse(action.localizedTitle.isEmpty)

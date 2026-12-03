@@ -139,7 +139,43 @@ extension LibrarySnapshotSync {
         #if DEBUG
         if let defaults = Self.automaticUploadDefaultsForTesting { return defaults }
         #endif
-        return .standard
+        return Self.automaticUploadStore
+    }
+
+    /// 自动上传的记账(上一次导出、重试、计时、留着的那份的样子……)单独存一份设置,不写 App 自己的那份(`.standard`)。
+    /// `.standard` 每写一次,SwiftUI 里所有 `@AppStorage` 都当成变了:根视图、首页和各区块整页重画一遍。上传在退到后台
+    /// 十来秒时开始与结束各写一串(一开始一次、记账五次),每次一遍,40 万首的真机上主线程接连被占 2–3 秒。
+    static let automaticUploadDefaultsSuiteName = "primuse.librarySnapshot.automaticUpload"
+
+    /// 以前写在 `.standard` 里的那几个键。
+    static let automaticUploadBookkeepingKeys = [
+        automaticUploadFingerprintKey, automaticUploadLastAttemptKey, automaticUploadExportRetryOwedKey,
+        readingProgressPendingKey, automaticUploadAttemptsWithoutProgressKey, automaticUploadConsecutiveRestartsKey,
+        automaticUploadLastRestartAtKey, automaticUploadRetryNotBeforeKey, automaticUploadTimingsKey,
+        automaticUploadInfeasibleLoggedKey,
+    ]
+
+    /// `UserDefaults` 本身线程安全(SDK 没标 Sendable)。
+    nonisolated(unsafe) private static let automaticUploadStore: UserDefaults = {
+        let store = UserDefaults(suiteName: automaticUploadDefaultsSuiteName) ?? .standard
+        if store !== UserDefaults.standard {
+            moveAutomaticUploadBookkeeping(from: .standard, to: store)
+        }
+        return store
+    }()
+
+    /// 单独那份里记着「旧账搬过了」。
+    static let automaticUploadBookkeepingMovedKey = "primuse.librarySnapshot.automaticUploadBookkeepingMoved.v1"
+
+    /// 第一次用到单独那份时把旧版本记在 `.standard` 里的账抄过去,只抄一次(之后单独那份里删掉的键不会被旧值补回来)。
+    /// 旧键留在 `.standard` 里不再读写:删一个就让界面整页重画一遍,留着只占几十字节。
+    static func moveAutomaticUploadBookkeeping(from old: UserDefaults, to new: UserDefaults) {
+        guard !new.bool(forKey: automaticUploadBookkeepingMovedKey) else { return }
+        for key in automaticUploadBookkeepingKeys {
+            guard let value = old.object(forKey: key), new.object(forKey: key) == nil else { continue }
+            new.set(value, forKey: key)
+        }
+        new.set(true, forKey: automaticUploadBookkeepingMovedKey)
     }
 
     var uploadDatabase: (any LibrarySnapshotUploadDatabase)? {

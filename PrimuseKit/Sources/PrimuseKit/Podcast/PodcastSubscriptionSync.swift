@@ -84,6 +84,11 @@ public struct PodcastSubscriptionRecord: Codable, Hashable, Sendable {
 
     /// 把记录里的用户决定写到已有的节目上,节目自己的信息和刷新状态不动。
     public func apply(to show: inout PodcastShow) {
+        if show.feedURL != feedURL {
+            show.feedURL = feedURL
+            show.httpETag = nil
+            show.httpLastModified = nil
+        }
         show.settings = settings
         show.playedThrough = playedThrough
         show.reopenedEpisodeIDs = Set(reopenedEpisodeIDs)

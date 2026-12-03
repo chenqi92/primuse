@@ -401,6 +401,7 @@ private struct SpokenWordContinueRow: View {
             SpokenWordBookLink(bookID: entry.id) {
                 HStack(alignment: .center, spacing: 12) {
                     SpokenWordBookCover(song: entry.coverSong, width: featured ? 80 : rowCoverWidth, cornerRadius: 10)
+                        .mediaZoomSource(.spokenWordBook, id: entry.id, shape: .roundedRect(10))
                     VStack(alignment: .leading, spacing: 5) {
                         Text(entry.book.title)
                             .font(.headline)
@@ -496,23 +497,18 @@ struct HomeAudiobooksSection: View {
     /// 「在听的书」开着时,没挑过的情况下不再重复放听到一半的书。
     /// 挑过就完全照挑选来。
     var excludesInProgressWhenAutomatic = false
+    /// `snapshot` 是书架的第几份(`SpokenWordBooksModel.snapshotGeneration`):同一份时挑好的书直接沿用。
+    var snapshotGeneration: UInt? = nil
     var openSpace: (ListeningSpace) -> Void
 
     @AppStorage(HomeSpotlightSelection.booksStorageKey) private var selectionRawValue = ""
     @AppStorage("spokenWord.shelf.order") private var shelfOrderRawValue = ""
+    @State private var selectionCache = ObservedDerivation<SelectionInputs, [SpokenWordLibrarySnapshot.Entry]>()
 
     var body: some View {
-        let selection = HomeSpotlightSelection.decode(selectionRawValue)
-        let entries = snapshot.allEntries(shelfOrder: shelfOrderRawValue)
-        let candidates = selection.isAutomatic && excludesInProgressWhenAutomatic
-            ? entries.filter { !$0.book.isInProgress }
-            : entries
-        let resolved = selection.resolve(
-            candidates,
-            limit: limit,
-            id: \.id,
-            name: \.book.title,
-            lastListenedAt: \.book.lastListenedAt
+        let resolved = Self.resolvedEntries(
+            snapshot, generation: snapshotGeneration, cache: selectionCache, selectionRawValue: selectionRawValue,
+            shelfOrderRawValue: shelfOrderRawValue, limit: limit, excludesInProgressWhenAutomatic: excludesInProgressWhenAutomatic
         )
         if !resolved.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
@@ -562,7 +558,7 @@ struct HomeBookCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             NavigationLink {
-                SpokenWordBookDetailView(bookID: book.id)
+                SpokenWordBookDetailView(bookID: book.id).mediaZoomDestination(.spokenWordBook, id: book.id)
             } label: {
                 SpokenWordBookCover(song: coverSong ?? songs.first, width: cardWidth, cornerRadius: HomeCoverCardMetrics.cornerRadius)
                     .overlay(alignment: .topTrailing) {
@@ -574,6 +570,7 @@ struct HomeBookCard: View {
                                 .padding(5)
                         }
                     }
+                    .mediaZoomSource(.spokenWordBook, id: book.id, shape: .roundedRect(HomeCoverCardMetrics.cornerRadius))
             }
             .buttonStyle(.plain)
             .overlay(alignment: .bottomTrailing) {
@@ -582,7 +579,7 @@ struct HomeBookCard: View {
                     .padding(8)
             }
             NavigationLink {
-                SpokenWordBookDetailView(bookID: book.id)
+                SpokenWordBookDetailView(bookID: book.id).mediaZoomDestination(.spokenWordBook, id: book.id)
             } label: {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(book.title)
@@ -1464,13 +1461,20 @@ struct RecentPlaybackSection: View {
         case .song(let song):
             CachedArtworkView(coverRef: song.coverArtFileName, songID: song.id, size: 48,
                               cornerRadius: 8, sourceID: song.sourceID)
-        case .album(let album): AlbumArtworkView(album: album, size: 48, cornerRadius: 8)
-        case .playlist(let playlist): PlaylistArtworkView(playlist: playlist, size: 48, cornerRadius: 8)
-        case .smartPlaylist:
+        case .album(let album):
+            AlbumArtworkView(album: album, size: 48, cornerRadius: 8)
+                .mediaZoomSource(.album, id: album.id, shape: .roundedRect(8))
+        case .playlist(let playlist):
+            PlaylistArtworkView(playlist: playlist, size: 48, cornerRadius: 8)
+                .mediaZoomSource(.playlist, id: playlist.id, shape: .roundedRect(8))
+        case .smartPlaylist(let playlist):
             Image(systemName: "sparkles").font(.title2).foregroundStyle(Color.accentColor)
                 .frame(width: 48, height: 48)
                 .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-        case .artist(let artist): ArtistArtworkView(artist: artist, size: 48, cornerRadius: 24)
+                .mediaZoomSource(.smartPlaylist, id: playlist.id, shape: .roundedRect(8))
+        case .artist(let artist):
+            ArtistArtworkView(artist: artist, size: 48, cornerRadius: 24)
+                .mediaZoomSource(.artist, id: artist.id, shape: .circle)
         }
     }
 }

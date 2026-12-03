@@ -235,6 +235,31 @@ final class SettingsDiscoveryTests: XCTestCase {
         }
     }
 
+    /// 「播放列表保持」:默认关(旧版本存下的整包里没有这个键也解出关);设置 › 播放里搜得到,按名字切换两种状态
+    /// 都存进播放设置整包。它随整包经 iCloud 同步到别的设备,不是本机字段。
+    @MainActor
+    func testQueueKeepsOrderIsDiscoverableAndPersistsBothStates() throws {
+        let id = "playback.queueKeepsOrder"
+        XCTAssertEqual(SettingsCatalog.byID[id]?.page, .playback)
+        for query in ["播放列表保持", "keep order"] {
+            XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == id }, query)
+        }
+        XCTAssertFalse(try JSONDecoder().decode(PlaybackSettings.self, from: Data("{}".utf8)).queueKeepsOrder)
+        XCTAssertFalse(PlaybackSettings.deviceLocalFields.names.contains("queueKeepsOrder"))
+        try withService { service, playback, defaults in
+            XCTAssertFalse(playback.queueKeepsOrder)
+            XCTAssertEqual(service.booleanValue(for: id), false)
+            try service.setEnabled(true, for: id)
+            XCTAssertTrue(PlaybackSettings.load(defaults: defaults).queueKeepsOrder)
+            let restored = PlaybackSettingsStore(defaults: defaults)
+            XCTAssertTrue(restored.queueKeepsOrder)
+            XCTAssertEqual(SettingsActionService(playback: restored, defaults: defaults).booleanValue(for: id), true)
+            playback.queueKeepsOrder = false
+            XCTAssertFalse(PlaybackSettingsStore(defaults: defaults).queueKeepsOrder)
+            XCTAssertEqual(service.booleanValue(for: id), false)
+        }
+    }
+
     func testCatalogHasUniqueStableIDsAndPlatformAppropriateDestinations() {
         let all = SettingsCatalog.definitions
         XCTAssertEqual(Set(all.map(\.id)).count, all.count)

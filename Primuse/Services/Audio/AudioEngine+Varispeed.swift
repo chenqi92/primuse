@@ -34,7 +34,7 @@ extension AudioEngine {
     ) {
         let previousRate = playbackRate
         let previousVarispeed = self.varispeedEnabled
-        playbackRate = VarispeedPolicy.clampedRate(rate)
+        playbackRate = SpokenWordPlaybackRatePolicy.clampedEngineRate(rate, isSpokenWord: isSpokenWord)
         self.userPitchCents = userPitchCents
         playbackIsSpokenWord = isSpokenWord
         self.varispeedEnabled = varispeedEnabled && !isSpokenWord
@@ -72,7 +72,7 @@ extension AudioEngine {
     /// and linked speed/pitch stretching (`AVAudioUnitVarispeed`) so rates never multiply.
     func applyPitchToGraph() {
         guard outputMode == .effects else { return }
-        let safeRate = VarispeedPolicy.clampedRate(playbackRate)
+        let safeRate = SpokenWordPlaybackRatePolicy.clampedEngineRate(playbackRate, isSpokenWord: playbackIsSpokenWord)
 
         // Until the graph is rebuilt with the varispeed unit, keep the requested speed through
         // time stretching so the clock rate published for progress and lyrics stays true.
@@ -308,7 +308,7 @@ extension AudioEngine {
 
     func applyRateToAirPlaySampleBufferBackend() {
         guard let backend = sampleBufferBackend else { return }
-        let rate: Float = outputMode == .effects ? VarispeedPolicy.clampedRate(playbackRate) : 1
+        let rate: Float = outputMode == .effects ? SpokenWordPlaybackRatePolicy.clampedEngineRate(playbackRate, isSpokenWord: playbackIsSpokenWord) : 1
         backend.setPlaybackRate(rate, isSpokenWord: playbackIsSpokenWord)
     }
 
@@ -450,7 +450,7 @@ final class AirPlaySampleBufferBackend: @unchecked Sendable {
     }
 
     func setPlaybackRate(_ rate: Float, isSpokenWord: Bool) {
-        let safeRate = VarispeedPolicy.clampedRate(rate)
+        let safeRate = SpokenWordPlaybackRatePolicy.clampedEngineRate(rate, isSpokenWord: isSpokenWord)
         let algorithm: AVAudioTimePitchAlgorithm = isSpokenWord ? .timeDomain : .spectral
         queue.async { [weak self] in
             guard let self else { return }
@@ -467,7 +467,7 @@ final class AirPlaySampleBufferBackend: @unchecked Sendable {
     }
 
     func play(rate: Float, isSpokenWord: Bool) -> Bool {
-        let safeRate = VarispeedPolicy.clampedRate(rate)
+        let safeRate = SpokenWordPlaybackRatePolicy.clampedEngineRate(rate, isSpokenWord: isSpokenWord)
         let algorithm: AVAudioTimePitchAlgorithm = isSpokenWord ? .timeDomain : .spectral
         return queue.sync {
             let (tornDown, isFailed, alreadyStarted) = stateLock.withLock { (isTornDown, failed, hasStarted) }
@@ -495,8 +495,8 @@ final class AirPlaySampleBufferBackend: @unchecked Sendable {
         }
     }
 
-    func resume(rate: Float) -> Bool {
-        let safeRate = VarispeedPolicy.clampedRate(rate)
+    func resume(rate: Float, isSpokenWord: Bool = false) -> Bool {
+        let safeRate = SpokenWordPlaybackRatePolicy.clampedEngineRate(rate, isSpokenWord: isSpokenWord)
         return queue.sync {
             let (tornDown, isFailed) = stateLock.withLock { (isTornDown, failed) }
             guard !tornDown, !isFailed else { return false }

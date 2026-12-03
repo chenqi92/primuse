@@ -239,6 +239,10 @@ final class SongSelectionModel {
     /// 让它触发行重建纯属浪费。
     @ObservationIgnored private var anchorID: String?
 
+    /// 页面的批量操作(`songBatchActions`)登记在这里:Mac 上右键点选中的行时,菜单直接调它,
+    /// 作用于全部选中的歌(`SongSelectionBatchCommands.swift`)。
+    @ObservationIgnored var batchCommandHandler: SongBatchCommandHandler?
+
 }
 
 extension SongSelectionModel {

@@ -80,11 +80,91 @@ public enum SiriSongCatalog {
 
     /// 能当快捷指令短语的歌:三个字以内、显示名与 id 都安全。
     private static func isShortcutEligible(_ song: Song) -> Bool {
+        isShortcutEligible(title: song.title, id: song.id)
+    }
+
+    private static func isShortcutEligible(title: String, id: String) -> Bool {
         autoreleasepool {
-            let title = song.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
             return !title.isEmpty && title.count <= 3
                 && SiriRadioStationCatalog.safeDisplayName(title) != nil
-                && SiriRadioStationCatalog.isSafeIdentifier(song.id)
+                && SiriRadioStationCatalog.isSafeIdentifier(id)
         }
+    }
+
+    // MARK: - 曲库目录上挑
+
+    /// 同 `shortcuts(priorityIDs:limit:forEachSong:)` 拿可见音乐整库流式挑,但在目录的一个版本上只看要看的行:
+    /// - 优先的歌按 id 找(唯一索引);
+    /// - 其余的按加入时间从新到旧只读几列(`forEachSongHeaderNewestFirst`),够格的凑够 `limit` 首、再往后加入时间更早时就停;
+    /// - 只有挑中的那几首解码整首,另外只有几列答不了的行(路径为空要看时长,id 或标题里有列里的 NUL)取出整首再判断。
+    /// 挑出的与整库流式挑的相同(加入时间是 NaN 的歌除外:那种值没有先后,原来的挑法本身就看遇到的顺序)。
+    /// 原来是把可见音乐逐首解码,真机 80 万首一轮 CPU 几十秒。被取消时返回空。
+    public static func shortcuts(in read: LibraryCatalogVersionRead, priorityIDs: [String], limit: Int) throws -> [Song] {
+        try catalogShortcuts(in: read, priorityIDs: priorityIDs, limit: limit).songs
+    }
+
+    /// 测试看:挑出的歌、解码了几首整首、按加入时间读了几行。
+    struct CatalogSelection {
+        // crash-pattern: allow library-array-property 至多 limit 首(快捷指令短语的预算,几十到几百)
+        let songs: [Song]
+        let decodedRows: Int
+        let examinedRows: Int
+    }
+
+    static func catalogShortcuts(in read: LibraryCatalogVersionRead, priorityIDs: [String], limit: Int) throws -> CatalogSelection {
+        guard limit > 0 else { return CatalogSelection(songs: [], decodedRows: 0, examinedRows: 0) }
+        let scope = LibrarySongScope.visibleMusic
+        let priority = Set(priorityIDs)
+        var decoded: [Int32: Song] = [:]
+        func mayHoldReplacedNUL(_ text: String) -> Bool {
+            text.utf8.contains(0xEF) && text.unicodeScalars.contains("\u{FFFD}")
+        }
+        /// 够不够格,和这首歌的 id(原文)。几列答得了就不解码。
+        func examine(_ header: LibraryCatalogSongHeader) throws -> (eligible: Bool, id: String) {
+            if header.hasFilePath, !mayHoldReplacedNUL(header.id), !mayHoldReplacedNUL(header.title) {
+                return (isShortcutEligible(title: header.title, id: header.id), header.id)
+            }
+            guard let song = try read.songs(rowids: [header.rowid]).first else { return (false, header.id) }
+            decoded[header.rowid] = song
+            return (song.isPlayable && isShortcutEligible(song), song.id)
+        }
+        var prioritized: [String: Int32] = [:]
+        for header in try read.songHeaders(ids: priority, in: scope) {
+            let (eligible, id) = try examine(header)
+            if eligible, priority.contains(id) { prioritized[id] = header.rowid }
+        }
+        // 其余够格的歌,按加入时间从新到旧读到的顺序;凑够 `limit` 首后只再收加入时间相同的(先后要按 id 排)。
+        var newest: [(rowid: Int32, id: String, dateAdded: Double)] = []
+        var cutoff: Double?
+        var examined = 0
+        var cancelled = false
+        try read.forEachSongHeaderNewestFirst(scope) { header in
+            if examined.isMultiple(of: 256), Task.isCancelled {
+                cancelled = true
+                return false
+            }
+            examined += 1
+            if let cutoff, header.dateAdded < cutoff { return false }
+            let (eligible, id) = try examine(header)
+            guard eligible, !priority.contains(id) else { return true }
+            newest.append((header.rowid, id, header.dateAdded))
+            if newest.count == limit { cutoff = header.dateAdded }
+            return true
+        }
+        guard !cancelled else { return CatalogSelection(songs: [], decodedRows: decoded.count, examinedRows: examined) }
+        var chosen: [Int32] = []
+        for id in priorityIDs where chosen.count < limit {
+            if let rowid = prioritized.removeValue(forKey: id) { chosen.append(rowid) }
+        }
+        if chosen.count < limit {
+            guard !Task.isCancelled else { return CatalogSelection(songs: [], decodedRows: decoded.count, examinedRows: examined) }
+            newest.sort { $0.dateAdded != $1.dateAdded ? $0.dateAdded > $1.dateAdded : $0.id < $1.id }
+            chosen += newest.prefix(limit - chosen.count).map(\.rowid)
+        }
+        let missing = chosen.filter { decoded[$0] == nil }
+        for (rowid, song) in try read.songsByRowid(missing) { decoded[rowid] = song }
+        let songs = chosen.compactMap { decoded[$0] }
+        return CatalogSelection(songs: songs, decodedRows: decoded.count, examinedRows: examined)
     }
 }
