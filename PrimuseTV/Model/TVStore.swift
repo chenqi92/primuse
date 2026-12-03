@@ -9893,7 +9893,7 @@ extension TVStore {
                 await refreshServerCatalogIfIdle(source, pending: pending)
                 continue
             }
-            let identity = MusicSourceScopeFingerprint.make(for: source)
+            let identity = serverCatalogIdentity(for: source)
             let marker = markers[source.id].flatMap { $0.identityFingerprint == identity ? $0 : nil }
             let lastAsked = [marker?.lastCheckedAt, serverCatalogLastProbeAt[source.id]]
                 .compactMap { $0 }
@@ -9916,7 +9916,7 @@ extension TVStore {
             let checkedAt = Date()
             guard let current = sourcesStore.source(id: source.id),
                   isServerCatalogCheckable(current),
-                  MusicSourceScopeFingerprint.make(for: current) == identity else { continue }
+                  serverCatalogIdentity(for: current) == identity else { continue }
             let decision = ServerCatalogRefreshPolicy.decision(
                 serverIsScanning: status.isScanning,
                 lastAppliedServerScanAt: marker?.lastAppliedServerScanAt,
@@ -9969,7 +9969,7 @@ extension TVStore {
         guard let after = sourcesStore.source(id: source.id),
               let scannedAfter = after.lastScannedAt,
               scannedAfter != scannedBefore,
-              MusicSourceScopeFingerprint.make(for: after) == pending.identityFingerprint else { return }
+              serverCatalogIdentity(for: after) == pending.identityFingerprint else { return }
         var markers = serverCatalogMarkers ?? loadServerCatalogMarkers()
         markers[source.id] = pending
         serverCatalogMarkers = markers
