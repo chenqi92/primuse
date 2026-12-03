@@ -50,7 +50,6 @@ struct RadioVoiceEnhanceToggleButton: View {
     }
 }
 
-#if os(iOS)
 struct LiveRadioElapsedTime: View {
     @Environment(AudioPlayerService.self) private var player
     @Environment(\.playerSurfaceIsAwake) private var surfaceIsAwake
@@ -65,4 +64,3 @@ struct LiveRadioElapsedTime: View {
         }
     }
 }
-#endif
