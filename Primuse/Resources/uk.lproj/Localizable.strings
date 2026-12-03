@@ -8478,3 +8478,11 @@
 "like_symbol_style_description" = "Яким значком позначаються вподобані пісні, альбоми, виконавці та обране в усьому застосунку. Оцінки зірками не змінюються.";
 "like_symbol_style_heart" = "Серце";
 "like_symbol_style_star" = "Зірка";
+
+/* Combined like / dislike player control */
+"player_controls_action_like_dislike" = "Подобається / Не подобається";
+"like_state_neither" = "Ні те, ні інше";
+"like_state_liked" = "Подобається";
+"like_state_disliked" = "Не подобається";
+"like_dislike_a11y_value_format" = "%1$@. Торкніться, щоб вибрати «%2$@».";
+"like_dislike_long_press_hint" = "Натисніть і утримуйте, щоб вибрати «Подобається», «Не подобається» або «Ні те, ні інше».";

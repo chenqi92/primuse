@@ -8572,3 +8572,11 @@
 "like_symbol_style_description" = "앱 전체에서 좋아하는 노래, 앨범, 아티스트, 즐겨찾기를 표시하는 아이콘입니다. 별점은 바뀌지 않습니다.";
 "like_symbol_style_heart" = "하트";
 "like_symbol_style_star" = "별";
+
+/* Combined like / dislike player control */
+"player_controls_action_like_dislike" = "좋아요 / 싫어요";
+"like_state_neither" = "선택 안 함";
+"like_state_liked" = "좋아요";
+"like_state_disliked" = "싫어요";
+"like_dislike_a11y_value_format" = "%1$@. 탭하면 '%2$@'(으)로 바뀝니다.";
+"like_dislike_long_press_hint" = "길게 눌러 좋아요, 싫어요, 선택 안 함 중에서 고를 수 있습니다.";

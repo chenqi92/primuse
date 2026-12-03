@@ -8334,3 +8334,11 @@
 "like_symbol_style_description" = "How liked songs, albums, artists and favorites are marked throughout the app. Star ratings are not affected.";
 "like_symbol_style_heart" = "Heart";
 "like_symbol_style_star" = "Star";
+
+/* Combined like / dislike player control */
+"player_controls_action_like_dislike" = "Like / Dislike";
+"like_state_neither" = "Neither";
+"like_state_liked" = "Liked";
+"like_state_disliked" = "Disliked";
+"like_dislike_a11y_value_format" = "%1$@. Tap to change to %2$@.";
+"like_dislike_long_press_hint" = "Touch and hold to choose Liked, Disliked or Neither.";

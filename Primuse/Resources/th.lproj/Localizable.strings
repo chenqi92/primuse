@@ -8478,3 +8478,11 @@
 "like_symbol_style_description" = "ไอคอนที่ใช้ทำเครื่องหมายเพลง อัลบั้ม ศิลปิน และรายการโปรดที่ถูกใจทั่วทั้งแอป ไม่มีผลกับการให้คะแนนแบบดาว";
 "like_symbol_style_heart" = "หัวใจ";
 "like_symbol_style_star" = "ดาว";
+
+/* Combined like / dislike player control */
+"player_controls_action_like_dislike" = "ชอบ / ไม่ชอบ";
+"like_state_neither" = "ไม่เลือก";
+"like_state_liked" = "ชอบ";
+"like_state_disliked" = "ไม่ชอบ";
+"like_dislike_a11y_value_format" = "%1$@ แตะเพื่อเปลี่ยนเป็น %2$@";
+"like_dislike_long_press_hint" = "แตะค้างไว้เพื่อเลือก ชอบ ไม่ชอบ หรือไม่เลือก";

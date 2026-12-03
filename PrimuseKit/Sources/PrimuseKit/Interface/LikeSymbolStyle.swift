@@ -41,6 +41,8 @@ public enum LikeSymbolStyle: String, CaseIterable, Sendable {
     public var outline: String { base }
     /// 「取消喜欢」「取消收藏」这个动作。
     public var slash: String { base + ".slash" }
+    /// 「不喜欢」那一档(播放页「喜欢 / 不喜欢」合成的那一颗):同一种图形,带斜线的实心。
+    public var slashFilled: String { base + ".slash.fill" }
     /// 「喜欢的专辑」那种方框里的。
     public var square: String { base + ".square" }
     /// 「喜欢的艺人」那种圆圈里的。

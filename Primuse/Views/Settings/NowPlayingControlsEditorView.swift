@@ -2498,36 +2498,9 @@ private struct NowPlayingSlotChoicePicker: View {
     }
 }
 
-// MARK: - 名字与图标
+// MARK: - 名字与图标(播放页按钮的图标与名字在 `NowPlayingControlAction+Editor.swift`)
 
 extension NowPlayingControlAction {
-    /// 编辑页里的图标,不随播放状态变。
-    var editorSymbol: String {
-        switch self {
-        case .like: LikeSymbolStyle.current.outline
-        case .dislike: "hand.thumbsdown"
-        case .lyrics: "quote.bubble"
-        case .airPlay: "airplayaudio"
-        case .queue: "list.bullet"
-        case .shuffle: "shuffle"
-        case .repeatMode: "repeat"
-        case .sleepTimer: "moon.zzz"
-        case .equalizer: "slider.vertical.3"
-        case .playbackSpeed: "speedometer"
-        case .karaoke: "music.mic"
-        case .fullScreen: "viewfinder.rectangular"
-        case .addToPlaylist: "text.badge.plus"
-        case .share: "square.and.arrow.up"
-        case .cast: "hifispeaker"
-        case .playMode: "list.number"
-        case .abRepeat: "selection.pin.in.out"
-        case .queueBookmark: "bookmark"
-        case .orientation: "rectangle.landscape.rotate"
-        case .comments: "bubble.left.and.text.bubble.right"
-        case .songRadio: "dot.radiowaves.left.and.right"
-        }
-    }
-
     /// 这台设备的编辑页里列不列出来:横竖屏切换只在手机上列;评论仅在配置了评论源时列。
     @MainActor
     var isOfferedInEditor: Bool {
@@ -2535,32 +2508,6 @@ extension NowPlayingControlAction {
         case .orientation: NowPlayingControlsEditorView.offersOrientationControl
         case .comments: CommentAPIServerStore.shared.hasEnabledServers
         default: true
-        }
-    }
-
-    var editorTitleKey: LocalizedStringKey {
-        switch self {
-        case .like: "player_controls_action_like"
-        case .dislike: "song_dislike"
-        case .lyrics: "player_controls_action_lyrics"
-        case .airPlay: "player_controls_action_airplay"
-        case .queue: "a11y_queue"
-        case .shuffle: "shuffle"
-        case .repeatMode: "repeat"
-        case .sleepTimer: "sleep_timer"
-        case .equalizer: "equalizer"
-        case .playbackSpeed: "playback_rate"
-        case .karaoke: "karaoke_title"
-        case .fullScreen: "full_screen_player"
-        case .addToPlaylist: "add_to_playlist"
-        case .share: "share"
-        case .cast: "cast_to_device"
-        case .playMode: "queue_play_mode"
-        case .abRepeat: "ab_repeat"
-        case .queueBookmark: "queue_bookmark_save"
-        case .orientation: "player_controls_action_orientation"
-        case .comments: "comments_view_action"
-        case .songRadio: "start_song_radio"
         }
     }
 }

@@ -8478,3 +8478,11 @@
 "like_symbol_style_description" = "Beğenilen şarkıların, albümlerin, sanatçıların ve favorilerin uygulama genelinde nasıl işaretleneceği. Yıldızlı puanlar değişmez.";
 "like_symbol_style_heart" = "Kalp";
 "like_symbol_style_star" = "Yıldız";
+
+/* Combined like / dislike player control */
+"player_controls_action_like_dislike" = "Beğen / Beğenme";
+"like_state_neither" = "Hiçbiri";
+"like_state_liked" = "Beğendim";
+"like_state_disliked" = "Beğenmedim";
+"like_dislike_a11y_value_format" = "%1$@. %2$@ olarak değiştirmek için dokunun.";
+"like_dislike_long_press_hint" = "Beğendim, Beğenmedim veya Hiçbiri arasından seçmek için basılı tutun.";

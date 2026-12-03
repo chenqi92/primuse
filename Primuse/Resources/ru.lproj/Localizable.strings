@@ -8478,3 +8478,11 @@
 "like_symbol_style_description" = "Каким значком отмечаются понравившиеся песни, альбомы, исполнители и избранное во всём приложении. Оценки звёздами не меняются.";
 "like_symbol_style_heart" = "Сердце";
 "like_symbol_style_star" = "Звезда";
+
+/* Combined like / dislike player control */
+"player_controls_action_like_dislike" = "Нравится / Не нравится";
+"like_state_neither" = "Ни то ни другое";
+"like_state_liked" = "Нравится";
+"like_state_disliked" = "Не нравится";
+"like_dislike_a11y_value_format" = "%1$@. Коснитесь, чтобы выбрать «%2$@».";
+"like_dislike_long_press_hint" = "Нажмите и удерживайте, чтобы выбрать «Нравится», «Не нравится» или «Ни то ни другое».";

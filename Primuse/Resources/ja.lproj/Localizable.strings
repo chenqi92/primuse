@@ -8573,3 +8573,11 @@
 "like_symbol_style_description" = "好きな曲、アルバム、アーティスト、お気に入りをアプリ全体でどのアイコンで示すかを選びます。星の評価は変わりません。";
 "like_symbol_style_heart" = "ハート";
 "like_symbol_style_star" = "星";
+
+/* Combined like / dislike player control */
+"player_controls_action_like_dislike" = "好き / 好みではない";
+"like_state_neither" = "どちらでもない";
+"like_state_liked" = "好き";
+"like_state_disliked" = "好みではない";
+"like_dislike_a11y_value_format" = "%1$@。タップで「%2$@」に変更";
+"like_dislike_long_press_hint" = "長押しで「好き」「好みではない」「どちらでもない」を選べます。";

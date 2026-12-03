@@ -8572,3 +8572,11 @@
 "like_symbol_style_description" = "Wie gemochte Titel, Alben, Künstler und Favoriten in der ganzen App markiert werden. Sternbewertungen bleiben unverändert.";
 "like_symbol_style_heart" = "Herz";
 "like_symbol_style_star" = "Stern";
+
+/* Combined like / dislike player control */
+"player_controls_action_like_dislike" = "Gefällt mir / Gefällt mir nicht";
+"like_state_neither" = "Keins von beiden";
+"like_state_liked" = "Gefällt mir";
+"like_state_disliked" = "Gefällt mir nicht";
+"like_dislike_a11y_value_format" = "%1$@. Tippen, um zu „%2$@“ zu wechseln.";
+"like_dislike_long_press_hint" = "Halten, um „Gefällt mir“, „Gefällt mir nicht“ oder „Keins von beiden“ zu wählen.";

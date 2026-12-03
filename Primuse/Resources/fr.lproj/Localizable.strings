@@ -8572,3 +8572,11 @@
 "like_symbol_style_description" = "La façon dont les morceaux, albums, artistes et favoris aimés sont marqués dans toute l’app. Les notes en étoiles ne changent pas.";
 "like_symbol_style_heart" = "Cœur";
 "like_symbol_style_star" = "Étoile";
+
+/* Combined like / dislike player control */
+"player_controls_action_like_dislike" = "J’aime / Je n’aime pas";
+"like_state_neither" = "Ni l’un ni l’autre";
+"like_state_liked" = "J’aime";
+"like_state_disliked" = "Je n’aime pas";
+"like_dislike_a11y_value_format" = "%1$@. Touchez pour passer à « %2$@ ».";
+"like_dislike_long_press_hint" = "Maintenez le doigt pour choisir J’aime, Je n’aime pas ou Ni l’un ni l’autre.";

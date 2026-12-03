@@ -8478,3 +8478,11 @@
 "like_symbol_style_description" = "الرمز الذي يميّز الأغاني والألبومات والفنانين والمفضلة التي أعجبتك في كل التطبيق. لا يتغير التقييم بالنجوم.";
 "like_symbol_style_heart" = "قلب";
 "like_symbol_style_star" = "نجمة";
+
+/* Combined like / dislike player control */
+"player_controls_action_like_dislike" = "إعجاب / عدم إعجاب";
+"like_state_neither" = "لا هذا ولا ذاك";
+"like_state_liked" = "أعجبني";
+"like_state_disliked" = "لم يعجبني";
+"like_dislike_a11y_value_format" = "%1$@. اضغط للتغيير إلى %2$@.";
+"like_dislike_long_press_hint" = "المس مع الاستمرار للاختيار بين أعجبني ولم يعجبني ولا هذا ولا ذاك.";

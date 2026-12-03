@@ -8665,3 +8665,11 @@
 "like_symbol_style_description" = "App 里各处标记喜欢的歌曲、专辑、艺人和收藏时用的图标。评分的星星不受影响。";
 "like_symbol_style_heart" = "心形";
 "like_symbol_style_star" = "五角星";
+
+/* Combined like / dislike player control */
+"player_controls_action_like_dislike" = "喜欢 / 不喜欢";
+"like_state_neither" = "都不选";
+"like_state_liked" = "喜欢";
+"like_state_disliked" = "不喜欢";
+"like_dislike_a11y_value_format" = "%1$@，轻点改为「%2$@」";
+"like_dislike_long_press_hint" = "长按可直接选喜欢、不喜欢或都不选。";
