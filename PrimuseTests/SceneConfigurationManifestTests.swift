@@ -13,6 +13,13 @@ final class SceneConfigurationManifestTests: XCTestCase {
             #selector(UIWindowSceneDelegate.windowScene(_:userDidAcceptCloudKitShareWith:))))
     }
 
+    /// 内置的 Fanart.tv 项目 Key 从构建配置经 Info.plist 进来：键要在，没配时读出来是空，不是没展开的 `$(…)`。
+    func testFanartProjectKeyIsDeclaredInTheInstalledInfoPlist() {
+        XCTAssertNotNil(Bundle.main.object(forInfoDictionaryKey: "PrimuseFanartProjectKey") as? String)
+        XCTAssertFalse(AppSecrets.fanartProjectKey.hasPrefix("$("))
+        XCTAssertEqual(AppSecrets.fanartProjectKey, AppSecrets.fanartProjectKey.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     func testCarPlayAndExternalDisplayResolveTheirManifestConfigurations() {
         let carPlay = UISceneSession.Role(rawValue: "CPTemplateApplicationSceneSessionRoleApplication")
         XCTAssertEqual(PrimuseAppDelegate.manifestConfigurationName(for: carPlay), "CarPlay")
