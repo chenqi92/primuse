@@ -438,6 +438,52 @@ final class CarPlayNowPlayingNavigationCache {
         )
     }
 
+    /// 点「前往专辑 / 艺人」时要推的页。按钮亮不亮是 `resolve` 在后台读目录定的，点下去也走同一条路：
+    /// 内存那条（`visibleAlbum(id:)`、`linkedArtists(for:)`）在目录暂停应答、整份替换时只答 nil，按钮亮着点了没反应。
+    struct Targets: Sendable {
+        let album: Album?
+        let artists: [Artist]
+    }
+
+    static func targets(for song: Song, in library: MusicLibrary) async -> Targets {
+        let names = library.artistNames(for: song)
+        // 每个署名：整名的 id、拆开的各段 id（同 `linkedArtists(for:)`）。
+        let lookups = names.map { name in
+            (name: name,
+             id: MusicLibrary.hashID(ArtistIdentityPolicy.groupingKey(name)),
+             pieceIDs: ArtistLinkResolutionPolicy.fallbackPieces(of: name)
+                .map { MusicLibrary.hashID(ArtistIdentityPolicy.groupingKey($0)) })
+        }
+        if let host = library.catalogHost, host.revisions.isReadable {
+            let albumID = song.albumID
+            let artistID = song.artistID
+            let read = try? await host.reader.read { catalog -> Targets in
+                var artists: [Artist] = []
+                for lookup in lookups {
+                    // 同 `resolve`：有候选就算有（写法一致的优先）。
+                    let candidates = (try? catalog.visibleArtistCandidates(named: lookup.name)) ?? []
+                    let named = candidates.first { $0.name.localizedCaseInsensitiveCompare(lookup.name) == .orderedSame }
+                        ?? candidates.first
+                    if let artist = (try? catalog.visibleArtist(id: lookup.id)) ?? named {
+                        artists.append(artist)
+                    } else {
+                        artists += lookup.pieceIDs.compactMap { try? catalog.visibleArtist(id: $0) }
+                    }
+                }
+                if artists.isEmpty, let artistID, let artist = try? catalog.visibleArtist(id: artistID) {
+                    artists = [artist]
+                }
+                var seen = Set<String>()
+                return Targets(album: albumID.flatMap { try? catalog.visibleAlbum(id: $0) },
+                               artists: artists.filter { seen.insert($0.id).inserted })
+            }
+            if let read, read.album != nil || !read.artists.isEmpty { return read }
+        }
+        let artists = library.linkedArtists(for: song)
+        let byID = artists.isEmpty ? song.artistID.flatMap { library.visibleArtist(id: $0) } : nil
+        return Targets(album: library.linkedAlbum(for: song), artists: byID.map { [$0] } ?? artists)
+    }
+
     private static func candidateArtistIDs(from names: [String]) -> [String] {
         var result: [String] = []
         var seen: Set<String> = []
