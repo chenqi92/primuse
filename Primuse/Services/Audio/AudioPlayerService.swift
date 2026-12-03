@@ -9188,8 +9188,8 @@ extension AudioPlayerService {
             space: currentItemIsAmbient ? .ambient : nil,
             repeatMode: repeatMode
         )
-        // 单曲循环不交叉混合自身；开启淡入淡出时也直接接上下一遍。
-        guard settings.gaplessEnabled || joinsShuffleLink || (repeatsCurrentSong && usesCrossfade)
+        // 单曲循环不交叉混合自身；开着淡入淡出时也直接接上下一遍(高保真直通不做淡入淡出,开关开着也照样接上)。
+        guard settings.gaplessEnabled || joinsShuffleLink || (repeatsCurrentSong && settings.crossfadeEnabled)
                 || loopsAmbientSeamlessly,
               !usesCrossfade || joinsShuffleLink || repeatsCurrentSong else { return .restart }
 

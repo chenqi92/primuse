@@ -15,7 +15,7 @@ Primuse/Services/Audio/AudioEngine.swift	AudioEngine	1
 Primuse/Services/Audio/AudioOutputDeviceManager.swift	AudioOutputDeviceManager	12
 Primuse/Services/Audio/AudioPlayerService+ListeningSpaces.swift	QueueBookmarkStore	7
 Primuse/Services/Audio/AudioPlayerService+SmartSpeed.swift	SpokenWordSmartSpeedSavings	6
-Primuse/Services/Audio/AudioPlayerService.swift	AudioPlayerService	33
+Primuse/Services/Audio/AudioPlayerService.swift	AudioPlayerService	32
 Primuse/Services/Audio/AudioVisualizerService.swift	AudioVisualizerService	11
 Primuse/Services/Audio/MusicVideoCompatibilityConverter.swift	MusicVideoPreparationStatus	5
 Primuse/Services/CarPlaySettingsStore.swift	CarPlayFolderLibrary	9
