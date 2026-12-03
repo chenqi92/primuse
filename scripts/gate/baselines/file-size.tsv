@@ -68,7 +68,7 @@ Primuse/Services/Sources/SubsonicSource.swift	4523
 Primuse/Services/Sources/SynologyScanner.swift	1343
 Primuse/Services/Sources/UPnPSource.swift	1860
 Primuse/Services/Sources/WebDAVSource.swift	2151
-Primuse/Services/ThemeService.swift	1189
+Primuse/Services/ThemeService.swift	1134
 Primuse/Services/Watch/WatchSessionBridge.swift	1045
 Primuse/Utilities/FileLogger.swift	1096
 Primuse/Views/Components/BatchSelection/BatchTagEditorView.swift	1482
