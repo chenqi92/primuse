@@ -4590,6 +4590,7 @@
 "carplay_top_audioInfo_style" = "오디오 정보 표시";
 "carplay_audio_badge" = "음질 배지";
 "carplay_audio_badge_and_specs" = "음질 및 사양";
+"carplay_option_example" = "%1$@: %2$@";
 "carplay_buttons_footer" = "차량에는 버튼이 최대 5개 표시됩니다. 버튼을 탭하면 다른 버튼으로 바꿀 수 있고, 핸들을 드래그하면 순서를 바꿀 수 있습니다.";
 "carplay_buttons_focus_footer" = "‘집중 재생’ 스타일에서는 차량에 이 줄이 표시되지 않습니다. 여기서 바꾼 내용은 저장되며 ‘표준’으로 돌아가면 나타납니다.";
 "carplay_buttons_use_standard" = "‘표준’으로 바꿔 이 줄 표시";

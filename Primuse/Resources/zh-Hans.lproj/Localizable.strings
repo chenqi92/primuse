@@ -4696,6 +4696,7 @@
 "carplay_top_audioInfo_style" = "音频信息显示";
 "carplay_audio_badge" = "音质标识";
 "carplay_audio_badge_and_specs" = "音质与规格";
+"carplay_option_example" = "%1$@：%2$@";
 "carplay_buttons_footer" = "车上这一排最多 5 个按钮。点一个按钮可以直接换成别的，按住横线拖动可以调整顺序。";
 "carplay_buttons_focus_footer" = "现在是「专注播放」样式，车上不显示这一排按钮。这里的改动会保存下来，换回「标准」后就会出现。";
 "carplay_buttons_use_standard" = "换回「标准」样式，显示这一排";

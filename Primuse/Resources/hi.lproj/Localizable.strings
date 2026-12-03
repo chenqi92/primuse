@@ -4496,6 +4496,7 @@
 "carplay_top_audioInfo_style" = "ऑडियो जानकारी शैली";
 "carplay_audio_badge" = "गुणवत्ता बैज";
 "carplay_audio_badge_and_specs" = "गुणवत्ता और विवरण";
+"carplay_option_example" = "%1$@: %2$@";
 "carplay_buttons_footer" = "कार में अधिकतम 5 बटन दिखते हैं। किसी बटन पर टैप करके उसे दूसरे बटन से बदलें; क्रम बदलने के लिए हैंडल खींचें।";
 "carplay_buttons_focus_footer" = "‘ध्यान से सुनें’ शैली में कार में यह पंक्ति नहीं दिखती। यहाँ किए बदलाव सहेजे जाते हैं और ‘मानक’ पर लौटने पर दिखेंगे।";
 "carplay_buttons_use_standard" = "यह पंक्ति दिखाने के लिए ‘मानक’ पर जाएँ";

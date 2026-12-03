@@ -85,6 +85,46 @@ final class CarPlayNowPlayingButtonsEditingTests: XCTestCase {
         }
     }
 
+    /// 右上角选「音频信息」时默认写音质标识加规格:Hi-Res、无损这些字车上直接看得到;设置里搜 Hi-Res、无损能找到这一项。
+    func testTopRightAudioInfoShowsTheQualityBadgeByDefault() {
+        let settings = CarPlaySettingsStore.shared
+        let player = AppServices.shared.playerService
+        let original = settings.configuration
+        let originalSong = player.currentSong
+        let originalPlan = player.activeTranscodePlan
+        let delegate = CarPlaySceneDelegate()
+        defer {
+            player.currentSong = originalSong
+            player.activeTranscodePlan = originalPlan
+            settings.configuration = original
+            delegate.refreshNowPlayingButtons()
+        }
+        var configuration = CarPlayLayoutConfiguration()
+        configuration.topRightAction = .audioInfo
+        settings.configuration = configuration
+        player.activeTranscodePlan = .original
+        var song = Song(id: "carplay-badge-default-hires", title: "晨间公路", fileFormat: .flac, filePath: "hires.flac",
+                        sourceID: "fixture", bitRate: 2_304, sampleRate: 96_000, bitDepth: 24)
+        player.currentSong = song
+        delegate.refreshNowPlayingButtons()
+        XCTAssertEqual(CPNowPlayingTemplate.shared.upNextTitle, "Hi-Res · 24/96")
+        song.id = "carplay-badge-default-lossless"
+        song.sampleRate = 44_100
+        song.bitDepth = 16
+        song.bitRate = 1_411
+        player.currentSong = song
+        delegate.refreshNowPlayingButtons()
+        XCTAssertEqual(CPNowPlayingTemplate.shared.upNextTitle, "\(AudioQuality.lossless.displayName) · 16/44.1")
+
+        XCTAssertEqual(CarPlayAudioInfoExampleText.labeled("A", "B"),
+                       String(format: String(localized: "carplay_option_example"), "A", "B"))
+        XCTAssertTrue(CarPlayAudioInfoExampleText.title(.audioBadge).hasSuffix("Hi-Res"))
+        XCTAssertEqual(CarPlayAudioInfoExampleText.title(.like), String(localized: "player_controls_action_like"))
+        for query in ["Hi-Res", "无损", "quality badge"] {
+            XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == "carplay.audioInfo" }, query)
+        }
+    }
+
     private func render(_ model: CarPlayEditorModel, name: String) async throws {
         let size = CGSize(width: 390, height: 640)
         let view = NavigationStack {

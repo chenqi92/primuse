@@ -4496,6 +4496,7 @@
 "carplay_top_audioInfo_style" = "รูปแบบข้อมูลเสียง";
 "carplay_audio_badge" = "ป้ายคุณภาพเสียง";
 "carplay_audio_badge_and_specs" = "คุณภาพและสเปก";
+"carplay_option_example" = "%1$@: %2$@";
 "carplay_buttons_footer" = "ในรถแสดงปุ่มได้สูงสุด 5 ปุ่ม แตะปุ่มเพื่อเปลี่ยนเป็นปุ่มอื่น ลากที่จับเพื่อจัดลำดับใหม่";
 "carplay_buttons_focus_footer" = "สไตล์ “เน้นการเล่น” จะซ่อนแถวนี้ในรถ การเปลี่ยนแปลงที่นี่จะถูกบันทึกไว้และแสดงเมื่อเปลี่ยนกลับเป็น “มาตรฐาน”";
 "carplay_buttons_use_standard" = "เปลี่ยนเป็น “มาตรฐาน” เพื่อแสดงแถวนี้";

@@ -65,7 +65,7 @@ struct CarPlayLayoutConfigurationTests {
         let old = try JSONDecoder().decode(CarPlayLayoutConfiguration.self, from: Data("{}".utf8))
         #expect(old.lyricsPosition == .followPhone)
         #expect(old.topRightAction == .queue)
-        #expect(old.topRightAudioInfoStyle == .specs)
+        #expect(old.topRightAudioInfoStyle == .badgeAndSpecs)
         #expect(!old.lyricsPosition.isEnabled(phoneEnabled: false))
         #expect(old.lyricsPosition.isEnabled(phoneEnabled: true))
         var config = old
@@ -78,7 +78,7 @@ struct CarPlayLayoutConfigurationTests {
             from: Data(#"{"lyricsPosition":"future","topRightAction":"future","topRightAudioInfoStyle":"future"}"#.utf8))
         #expect(unknown.lyricsPosition == .followPhone)
         #expect(unknown.topRightAction == .queue)
-        #expect(unknown.topRightAudioInfoStyle == .specs)
+        #expect(unknown.topRightAudioInfoStyle == .badgeAndSpecs)
         #expect(CarPlayNowPlayingAction.available(isSpokenWord: false).contains(.audioBadge))
         #expect(CarPlayNowPlayingAction.available(isSpokenWord: true).contains(.audioBadge))
     }
@@ -237,5 +237,43 @@ struct CarPlayLayoutConfigurationTests {
         let restored = try JSONDecoder().decode(CarPlayLayoutConfiguration.self, from: JSONEncoder().encode(config))
         #expect(restored.nowPlayingButtons(isSpokenWord: false) == config.nowPlayingButtons(isSpokenWord: false))
         #expect(restored.nowPlayingButtons(isSpokenWord: true) == config.nowPlayingButtons(isSpokenWord: true))
+    }
+
+    /// 右上角音频信息默认写音质标识加规格(和手机播放页那枚标签一样)。11-30 到 12-03 的测试版把样式存在旧键下,
+    /// 那时每次存设置都会把预选的「规格摘要」写进去,分不出是不是自己选的:旧键里的「规格摘要」按新默认,
+    /// 自己挑的另外两种照旧;新键里存的什么就是什么。
+    @Test func audioInfoStyleDefaultsToBadgeAndKeepsDeliberateChoices() throws {
+        func decode(_ json: String) throws -> CarPlayLayoutConfiguration {
+            try JSONDecoder().decode(CarPlayLayoutConfiguration.self, from: Data(json.utf8))
+        }
+        #expect(CarPlayLayoutConfiguration().topRightAudioInfoStyle == .badgeAndSpecs)
+        #expect(CarPlayLayoutConfiguration.recommended.topRightAudioInfoStyle == .badgeAndSpecs)
+        #expect(try decode(#"{"topRightAction":"audioInfo","topRightAudioInfoStyle":"specs"}"#).topRightAudioInfoStyle == .badgeAndSpecs)
+        #expect(try decode(#"{"topRightAudioInfoStyle":"badge"}"#).topRightAudioInfoStyle == .badge)
+        #expect(try decode(#"{"topRightAudioInfoStyle":"badgeAndSpecs"}"#).topRightAudioInfoStyle == .badgeAndSpecs)
+        // 新键优先:换回「规格摘要」以后就一直是它。
+        #expect(try decode(#"{"topRightAudioInfoDisplay":"specs","topRightAudioInfoStyle":"badge"}"#).topRightAudioInfoStyle == .specs)
+        var chosen = CarPlayLayoutConfiguration()
+        chosen.topRightAudioInfoStyle = .specs
+        let data = try JSONEncoder().encode(chosen)
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object["topRightAudioInfoDisplay"] as? String == "specs")
+        #expect(object["topRightAudioInfoStyle"] == nil)
+        #expect(try JSONDecoder().decode(CarPlayLayoutConfiguration.self, from: data).topRightAudioInfoStyle == .specs)
+        // 换了默认样式不影响「是不是某个预设」的判断。
+        var focus = CarPlayLayoutConfiguration()
+        focus.apply(.focus)
+        #expect(try JSONDecoder().decode(CarPlayLayoutConfiguration.self, from: JSONEncoder().encode(focus)).matchingPreset == .focus)
+
+        // 设置里选项后面的示例。
+        #expect(CarPlayTopRightAudioInfoStyle.specs.example == "FLAC · 24/96 · 2304k")
+        #expect(CarPlayTopRightAudioInfoStyle.badge.example == "Hi-Res")
+        #expect(CarPlayTopRightAudioInfoStyle.badgeAndSpecs.example == "Hi-Res · 24/96")
+        #expect(CarPlayNowPlayingAction.audioBadge.audioInfoExample == "Hi-Res")
+        #expect(CarPlayNowPlayingAction.audioQuality.audioInfoExample == "FLAC 24/96")
+        #expect(CarPlayNowPlayingAction.audioBitRate.audioInfoExample == "2304 kbps")
+        #expect(CarPlayNowPlayingAction.audioResolution.audioInfoExample == "24bit 96kHz")
+        #expect(CarPlayNowPlayingAction.audioFormat.audioInfoExample == "FLAC")
+        #expect(CarPlayNowPlayingAction.like.audioInfoExample == nil)
     }
 }

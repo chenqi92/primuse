@@ -4590,6 +4590,7 @@
 "carplay_top_audioInfo_style" = "Anzeige der Audioinfos";
 "carplay_audio_badge" = "Qualitätsabzeichen";
 "carplay_audio_badge_and_specs" = "Qualität & Daten";
+"carplay_option_example" = "%1$@: %2$@";
 "carplay_buttons_footer" = "Im Auto passen bis zu 5 Tasten. Tippe auf eine Taste, um sie durch eine andere zu ersetzen; ziehe am Griff, um die Reihenfolge zu ändern.";
 "carplay_buttons_focus_footer" = "Bei „Konzentrierte Wiedergabe“ wird diese Reihe im Auto ausgeblendet. Änderungen hier werden gespeichert und erscheinen, sobald du zu „Standard“ zurückwechselst.";
 "carplay_buttons_use_standard" = "Zu „Standard“ wechseln und Reihe zeigen";

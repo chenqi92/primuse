@@ -4591,6 +4591,7 @@
 "carplay_top_audioInfo_style" = "オーディオ情報の表示";
 "carplay_audio_badge" = "音質バッジ";
 "carplay_audio_badge_and_specs" = "音質と仕様";
+"carplay_option_example" = "%1$@：%2$@";
 "carplay_buttons_footer" = "車に表示できるボタンは最大 5 個です。ボタンをタップすると別のボタンに入れ替えられます。ハンドルをドラッグすると並べ替えられます。";
 "carplay_buttons_focus_footer" = "「再生に集中」スタイルでは、車にこの列は表示されません。ここでの変更は保存され、「標準」に戻すと表示されます。";
 "carplay_buttons_use_standard" = "「標準」に戻してこの列を表示";

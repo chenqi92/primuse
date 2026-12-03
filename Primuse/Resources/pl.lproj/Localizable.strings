@@ -4496,6 +4496,7 @@
 "carplay_top_audioInfo_style" = "Styl informacji o dźwięku";
 "carplay_audio_badge" = "Znacznik jakości";
 "carplay_audio_badge_and_specs" = "Jakość i parametry";
+"carplay_option_example" = "%1$@: %2$@";
 "carplay_buttons_footer" = "W samochodzie mieści się do 5 przycisków. Stuknij przycisk, aby zamienić go na inny; przeciągnij uchwyt, aby zmienić kolejność.";
 "carplay_buttons_focus_footer" = "Styl „Odtwarzanie bez rozpraszania” ukrywa ten rząd w samochodzie. Zmiany zostaną zapisane i pojawią się po powrocie do stylu Standard.";
 "carplay_buttons_use_standard" = "Przełącz na Standard, aby pokazać ten rząd";

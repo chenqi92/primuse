@@ -4368,6 +4368,7 @@
 "carplay_top_audioInfo_style" = "Audio Info Display";
 "carplay_audio_badge" = "Quality Badge";
 "carplay_audio_badge_and_specs" = "Quality & Specs";
+"carplay_option_example" = "%1$@: %2$@";
 "carplay_buttons_footer" = "Up to 5 buttons fit in the car. Tap a button to swap it for another; drag the handle to reorder.";
 "carplay_buttons_focus_footer" = "Focused Playback hides this row in the car. Changes here are saved and appear when you switch back to Standard.";
 "carplay_buttons_use_standard" = "Switch to Standard to Show This Row";

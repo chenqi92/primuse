@@ -141,6 +141,29 @@ public enum CarPlayTopRightAudioInfoStyle: String, Codable, CaseIterable, Identi
     }
 }
 
+extension CarPlayTopRightAudioInfoStyle {
+    /// 设置里给每种样式配的示例:一首 24bit/96kHz 的 FLAC 在车上右上角会写成什么。
+    public var example: String {
+        CarPlayAudioQualityText(song: CarPlayAudioInfoExample.song, transcodePlan: .original).topRightTitle(style: self)
+    }
+}
+
+extension CarPlayNowPlayingAction {
+    /// 音频信息类按钮在车上写什么的示例(同一首 24bit/96kHz 的 FLAC);别的按钮没有。
+    public var audioInfoExample: String? {
+        guard isAudioInfo else { return nil }
+        let quality = CarPlayAudioQualityText(song: CarPlayAudioInfoExample.song, transcodePlan: .original)
+        if self == .audioBadge { return quality.tierLabel }
+        return quality.lines(for: self).joined(separator: " ")
+    }
+}
+
+/// 设置里音频信息类选项的示例用的那首歌。
+enum CarPlayAudioInfoExample {
+    static let song = Song(id: "carplay-audio-info-example", title: "", fileFormat: .flac, filePath: "example.flac",
+                           sourceID: "example", bitRate: 2_304, sampleRate: 96_000, bitDepth: 24)
+}
+
 public enum CarPlayNowPlayingAction: String, Codable, CaseIterable, Identifiable, Sendable {
     case shuffle, repeatMode, like, audioQuality, queue, album, playbackRate, skipBackward, skipForward
     case audioBadge, audioFormat, audioBitRate, audioResolution, songActions, artist
@@ -227,7 +250,9 @@ public struct CarPlayLayoutConfiguration: Codable, Equatable, Sendable {
     public var minimalNowPlaying = false
     public var lyricsPosition: CarPlayLyricsPosition = .followPhone
     public var topRightAction: CarPlayTopRightAction = .queue
-    public var topRightAudioInfoStyle: CarPlayTopRightAudioInfoStyle = .specs
+    /// 右上角选了「音频信息」时写什么。默认「音质与规格」(Hi-Res · 24/96、无损 · 16/44.1、MP3 · 320k),
+    /// 和手机播放页进度条下那枚音质标签一样;存在 `topRightAudioInfoDisplay` 键下,旧键见 `init(from:)`。
+    public var topRightAudioInfoStyle: CarPlayTopRightAudioInfoStyle = .badgeAndSpecs
     public var customNowPlayingButtons: [CarPlayNowPlayingAction]?
     public var customSpokenWordButtons: [CarPlayNowPlayingAction]?
     public var pinnedPlaylistIDs: [String] = []
@@ -454,8 +479,14 @@ public struct CarPlayLayoutConfiguration: Codable, Equatable, Sendable {
         case browseStyle, sectionOrder, hiddenSections, playsCollectionsDirectly
         case opensNowPlayingOnConnect, opensNowPlayingAfterSelection, minimalNowPlaying
         case customNowPlayingButtons, customSpokenWordButtons
-        case lyricsPosition, topRightAction, topRightAudioInfoStyle
+        case lyricsPosition, topRightAction
+        case topRightAudioInfoStyle = "topRightAudioInfoDisplay"
         case pinnedPlaylistIDs, pinnedFolders, customBlocks, visualStyle, customTabs, siriPresentation
+    }
+
+    /// 11-30 到 12-03 的测试版把右上角样式存在这个键下。
+    private enum LegacyCodingKeys: String, CodingKey {
+        case topRightAudioInfoStyle
     }
 
     public init(from decoder: Decoder) throws {
@@ -483,7 +514,14 @@ public struct CarPlayLayoutConfiguration: Codable, Equatable, Sendable {
         minimalNowPlaying = (try? values.decode(Bool.self, forKey: .minimalNowPlaying)) ?? minimalNowPlaying
         lyricsPosition = (try? values.decode(CarPlayLyricsPosition.self, forKey: .lyricsPosition)) ?? lyricsPosition
         topRightAction = (try? values.decode(CarPlayTopRightAction.self, forKey: .topRightAction)) ?? topRightAction
-        topRightAudioInfoStyle = (try? values.decode(CarPlayTopRightAudioInfoStyle.self, forKey: .topRightAudioInfoStyle)) ?? topRightAudioInfoStyle
+        if let style = try? values.decode(CarPlayTopRightAudioInfoStyle.self, forKey: .topRightAudioInfoStyle) {
+            topRightAudioInfoStyle = style
+        } else if let legacy = try? decoder.container(keyedBy: LegacyCodingKeys.self)
+            .decode(CarPlayTopRightAudioInfoStyle.self, forKey: .topRightAudioInfoStyle), legacy != .specs {
+            // 旧键里的「规格摘要」是当时预选的默认值(每次存设置都会写进去),分不出是不是自己选的,
+            // 按新的默认显示音质标识;另外两种只能是自己挑的,照旧。
+            topRightAudioInfoStyle = legacy
+        }
         if let actions = try? values.decode([String].self, forKey: .customNowPlayingButtons) {
             customNowPlayingButtons = actions.compactMap(CarPlayNowPlayingAction.init(rawValue:))
         }
