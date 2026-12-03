@@ -20,10 +20,18 @@ actor SimilarArtistsService {
         case entries([Entry])
         case cancelled
         case failed
+        case reset
+    }
+
+    private struct InFlightFetch {
+        let id: UUID
+        let task: Task<Void, Never>
+        var waiters: [UUID: CheckedContinuation<FetchOutcome, Never>]
     }
 
     private static let defaultTTL: TimeInterval = 24 * 3_600
     private static let defaultFailureCooldown: TimeInterval = 10 * 60
+    private static let maxStaleCancelRetries = 2
 
     private let fetchSimilar: @Sendable (String, Int) async throws -> [Entry]
     private let cacheLimit: Int
@@ -36,7 +44,8 @@ actor SimilarArtistsService {
     private var lruOrder: [String] = []
     private var retryAfter: [String: Date] = [:]
     private var retryOrder: [String] = []
-    private var inFlight: [String: Task<FetchOutcome, Never>] = [:]
+    private var inFlight: [String: InFlightFetch] = [:]
+    private var stateGeneration: UInt64 = 0
 
     init(
         api: LastFmSimilarAPI = LastFmSimilarAPI(),
@@ -64,16 +73,22 @@ actor SimilarArtistsService {
 
     var cacheCount: Int { cache.count }
     var failureCooldownCount: Int { retryAfter.count }
+    var inFlightWaiterCount: Int { inFlight.values.reduce(0) { $0 + $1.waiters.count } }
 
     func reset() {
+        stateGeneration &+= 1
         cache.removeAll()
         lruOrder.removeAll()
         retryAfter.removeAll()
         retryOrder.removeAll()
-        for task in inFlight.values {
-            task.cancel()
-        }
+        let active = inFlight
         inFlight.removeAll()
+        for entry in active.values {
+            entry.task.cancel()
+            for continuation in entry.waiters.values {
+                continuation.resume(returning: .reset)
+            }
+        }
     }
 
     func similarArtists(
@@ -87,66 +102,147 @@ actor SimilarArtistsService {
               let normalized = SimilarArtistsPolicy.normalizedArtistName(artistName),
               let key = SimilarArtistsPolicy.cacheKey(for: normalized) else { return [] }
 
-        let currentTime = now()
-        if let cached = cache[key] {
-            if currentTime.timeIntervalSince(cached.fetchedAt) < ttl {
-                touchCache(key)
-                return Array(cached.entries.prefix(boundedLimit))
+        var staleCancelRetries = 0
+        while !Task.isCancelled {
+            let currentTime = now()
+            if let cached = cache[key] {
+                if currentTime.timeIntervalSince(cached.fetchedAt) < ttl {
+                    touchCache(key)
+                    return Array(cached.entries.prefix(boundedLimit))
+                }
+                cache[key] = nil
+                lruOrder.removeAll { $0 == key }
             }
-            cache[key] = nil
-            lruOrder.removeAll { $0 == key }
-        }
 
-        guard conditions.allowsRemoteLookup else { return [] }
+            guard conditions.allowsRemoteLookup else { return [] }
 
-        if let blockedUntil = retryAfter[key] {
-            if blockedUntil > currentTime {
-                return []
+            if let blockedUntil = retryAfter[key] {
+                if blockedUntil > currentTime {
+                    return []
+                }
+                retryAfter[key] = nil
+                retryOrder.removeAll { $0 == key }
             }
-            retryAfter[key] = nil
-            retryOrder.removeAll { $0 == key }
-        }
 
-        if let existing = inFlight[key] {
-            let outcome = await existing.value
+            let waiterID = UUID()
+            let outcome: FetchOutcome = await withTaskCancellationHandler {
+                await withCheckedContinuation { (continuation: CheckedContinuation<FetchOutcome, Never>) in
+                    guard !Task.isCancelled else {
+                        continuation.resume(returning: .cancelled)
+                        return
+                    }
+                    joinOrStartInFlight(
+                        key: key,
+                        artistName: normalized,
+                        limit: boundedLimit,
+                        waiterID: waiterID,
+                        continuation: continuation
+                    )
+                }
+            } onCancel: {
+                Task { await self.cancelWaiter(waiterID, for: key) }
+            }
+
             guard !Task.isCancelled else { return [] }
-            if case .entries(let entries) = outcome {
+
+            switch outcome {
+            case .entries(let entries):
                 return Array(entries.prefix(boundedLimit))
+            case .failed, .reset:
+                return []
+            case .cancelled:
+                guard staleCancelRetries < Self.maxStaleCancelRetries else { return [] }
+                staleCancelRetries += 1
             }
-            return []
+        }
+        return []
+    }
+
+    private func joinOrStartInFlight(
+        key: String,
+        artistName: String,
+        limit: Int,
+        waiterID: UUID,
+        continuation: CheckedContinuation<FetchOutcome, Never>
+    ) {
+        if var existing = inFlight[key] {
+            existing.waiters[waiterID] = continuation
+            inFlight[key] = existing
+            return
         }
 
+        let fetchID = UUID()
+        let generation = stateGeneration
         let fetch = fetchSimilar
-        let task = Task<FetchOutcome, Never> {
+        let task = Task<Void, Never> { [weak self] in
+            let outcome: FetchOutcome
             do {
-                let entries = try await fetch(normalized, boundedLimit)
-                return Task.isCancelled ? .cancelled : .entries(entries)
-            } catch is CancellationError {
-                return .cancelled
+                let entries = try await fetch(artistName, limit)
+                outcome = Task.isCancelled ? .cancelled : .entries(entries)
             } catch {
-                return .failed
+                outcome = Task.isCancelled ? .cancelled : .failed
+            }
+            guard let self else { return }
+            await self.finishInFlight(
+                fetchID: fetchID,
+                for: key,
+                outcome: outcome,
+                generation: generation
+            )
+        }
+        inFlight[key] = InFlightFetch(
+            id: fetchID,
+            task: task,
+            waiters: [waiterID: continuation]
+        )
+    }
+
+    private func cancelWaiter(_ waiterID: UUID, for key: String) {
+        guard var existing = inFlight[key],
+              let continuation = existing.waiters.removeValue(forKey: waiterID) else {
+            return
+        }
+        continuation.resume(returning: .cancelled)
+        if existing.waiters.isEmpty {
+            inFlight[key] = nil
+            existing.task.cancel()
+        } else {
+            inFlight[key] = existing
+        }
+    }
+
+    private func finishInFlight(
+        fetchID: UUID,
+        for key: String,
+        outcome: FetchOutcome,
+        generation: UInt64
+    ) {
+        let activeEntry: InFlightFetch?
+        if inFlight[key]?.id == fetchID {
+            activeEntry = inFlight.removeValue(forKey: key)
+        } else {
+            activeEntry = nil
+        }
+
+        if generation == stateGeneration {
+            let completedAt = now()
+            switch outcome {
+            case .cancelled, .reset:
+                break
+            case .entries(let entries) where !entries.isEmpty:
+                let bounded = Array(entries.prefix(SimilarArtistsPolicy.maxCandidateLimit))
+                storeCache(bounded, for: key, at: completedAt)
+            case .entries, .failed:
+                if activeEntry != nil {
+                    recordFailure(for: key, at: completedAt)
+                }
             }
         }
-        inFlight[key] = task
-        let outcome = await withTaskCancellationHandler {
-            await task.value
-        } onCancel: {
-            task.cancel()
-        }
-        inFlight[key] = nil
 
-        let completedAt = now()
-        switch outcome {
-        case .cancelled:
-            return []
-        case .entries(let entries) where !entries.isEmpty:
-            let bounded = Array(entries.prefix(SimilarArtistsPolicy.maxCandidateLimit))
-            storeCache(bounded, for: key, at: completedAt)
-            return Task.isCancelled ? [] : Array(bounded.prefix(boundedLimit))
-        case .entries, .failed:
-            guard !Task.isCancelled else { return [] }
-            recordFailure(for: key, at: completedAt)
-            return []
+        if let activeEntry {
+            for continuation in activeEntry.waiters.values {
+                continuation.resume(returning: outcome)
+            }
         }
     }
 
@@ -202,15 +298,14 @@ actor SimilarArtistsService {
     @MainActor
     static func currentNetworkConditions(
         defaults: UserDefaults = .standard,
-        network: NetworkMonitor = .shared
+        network: NetworkMonitor = .shared,
+        sourceManager: SourceManager = AppServices.shared.sourceManager
     ) -> SimilarArtistsNetworkConditions {
-        let wifiOnly = defaults.object(forKey: MetadataBackfillService.wifiOnlyDefaultsKey) as? Bool ?? true
-        return SimilarArtistsNetworkConditions(
+        SimilarArtistsNetworkConditions(
             isFeatureEnabled: SimilarArtistsPreferences.isEnabled(defaults: defaults),
+            isOfflineMode: sourceManager.isGlobalOfflineMode,
             allowsAutomaticInternetRequests: network.allowsAutomaticInternetRequests,
-            isConstrained: network.isConstrained,
-            isMeteredNetwork: network.isOnMeteredNetwork || network.isExpensive,
-            wifiOnlyOnCellular: wifiOnly
+            isConstrained: network.isConstrained
         )
     }
 

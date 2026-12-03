@@ -146,8 +146,10 @@ struct MiniPlayerSwipeContent: View {
     @State private var feedbackOffset: CGFloat = 0
     @State private var directionHint: MiniPlayerSwipeAction?
     @State private var contentWidth: CGFloat = 0
+    @Environment(NowPlayingLibraryActions.self) private var sharedLibraryActions: NowPlayingLibraryActions?
     /// 长按菜单收起后保存还在进行(Apple Music 歌加进资料库),所以放在迷你条上,不放在菜单里。
-    @State private var libraryActions = NowPlayingLibraryActions()
+    @State private var fallbackLibraryActions = NowPlayingLibraryActions()
+    private var libraryActions: NowPlayingLibraryActions { sharedLibraryActions ?? fallbackLibraryActions }
 
     var body: some View {
         ZStack {
@@ -282,7 +284,7 @@ struct MiniPlayerSwipeContent: View {
         .pmGesture(swipeGesture(containerWidth: contentWidth), attachment: .simultaneous, onCancel: resetFeedback)
         // 长按:不点开播放页也能喜欢 / 不喜欢这首、去它的专辑或艺人、设睡眠定时。
         .contextMenu { MiniPlayerMenuItems(libraryActions: libraryActions) }
-        .nowPlayingLibraryActionAlert(libraryActions)
+        .nowPlayingLibraryActionAlert(fallbackLibraryActions)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityAddTraits(.isButton)

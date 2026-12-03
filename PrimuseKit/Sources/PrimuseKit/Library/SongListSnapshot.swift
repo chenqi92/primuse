@@ -1191,7 +1191,9 @@ public enum SongListSnapshotBuilder {
         }
 
         if comparison == .orderedSame {
-            return lhs.id < rhs.id
+            // 键相同(同一位艺人、同一种格式、都没有年份……)时按 id 兜底,兜底也跟着方向走:
+            // 降序正好是升序倒过来,不会出现「换了方向,一大段歌原样不动」。专辑排序在上面已经按曲号返回。
+            return order.isAscending ? lhs.id < rhs.id : rhs.id < lhs.id
         }
         switch order {
         case .titleDescending, .fileNameDescending, .artistDescending, .albumDescending, .genreDescending,

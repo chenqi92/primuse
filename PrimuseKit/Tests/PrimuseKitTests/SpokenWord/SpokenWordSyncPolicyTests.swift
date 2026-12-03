@@ -421,14 +421,14 @@ struct SpokenWordBookPlaybackPolicyTests {
     @Test func bookRateFallsBackToGlobal() {
         #expect(SpokenWordPlaybackRatePolicy.bookRate(stored: nil, globalSpokenWordRate: 1.25) == 1.25)
         #expect(SpokenWordPlaybackRatePolicy.bookRate(stored: 1.75, globalSpokenWordRate: 1.25) == 1.75)
-        #expect(SpokenWordPlaybackRatePolicy.bookRate(stored: 9, globalSpokenWordRate: 1) == 2)
+        #expect(SpokenWordPlaybackRatePolicy.bookRate(stored: 9, globalSpokenWordRate: 1) == 3)
         #expect(SpokenWordPlaybackRatePolicy.bookRate(stored: .nan, globalSpokenWordRate: 1.5) == 1.5)
     }
 
     @Test func storedBookRateIsNilWhenEqualToGlobal() {
         #expect(SpokenWordPlaybackRatePolicy.storedBookRate(for: 1.25, globalSpokenWordRate: 1.25) == nil)
         #expect(SpokenWordPlaybackRatePolicy.storedBookRate(for: 1.5, globalSpokenWordRate: 1.25) == 1.5)
-        #expect(SpokenWordPlaybackRatePolicy.storedBookRate(for: 5, globalSpokenWordRate: 1) == 2)
+        #expect(SpokenWordPlaybackRatePolicy.storedBookRate(for: 5, globalSpokenWordRate: 1) == 3)
     }
 
     @Test func adjacentItems() {

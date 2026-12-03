@@ -91,13 +91,15 @@ struct RemoteCommandTransportPolicyTests {
 
     @Test("Playback rate sanitization rejects invalid values and clamps within supported bounds")
     func playbackRateSanitization() {
-        #expect(RemoteCommandTransportPolicy.supportedPlaybackRates == [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0])
+        #expect(RemoteCommandTransportPolicy.supportedPlaybackRates == [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0])
+        #expect(RemoteCommandTransportPolicy.supportedPlaybackRates.last == SpokenWordPlaybackRatePolicy.maximumRate)
         #expect(RemoteCommandTransportPolicy.sanitizedPlaybackRate(0) == nil)
         #expect(RemoteCommandTransportPolicy.sanitizedPlaybackRate(-1.0) == nil)
         #expect(RemoteCommandTransportPolicy.sanitizedPlaybackRate(.nan) == nil)
         #expect(RemoteCommandTransportPolicy.sanitizedPlaybackRate(.infinity) == nil)
         #expect(RemoteCommandTransportPolicy.sanitizedPlaybackRate(0.25) == 0.5)
-        #expect(RemoteCommandTransportPolicy.sanitizedPlaybackRate(3.0) == 2.0)
+        #expect(RemoteCommandTransportPolicy.sanitizedPlaybackRate(3.0) == 3.0)
+        #expect(RemoteCommandTransportPolicy.sanitizedPlaybackRate(3.5) == 3.0)
         #expect(RemoteCommandTransportPolicy.sanitizedPlaybackRate(1.5) == 1.5)
     }
 }

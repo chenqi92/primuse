@@ -211,6 +211,25 @@ struct AudiobookshelfServiceTests {
         #expect(item.serverProgress(for: .file(ino: "99"), position: 1, isFinished: false) == nil)
     }
 
+    @Test func songIDMatchesCatalogItemAndRecentProgressFiltersAndBounds() throws {
+        let bookItem = try #require(AudiobookshelfCatalogItem(json: Self.bookJSON))
+        for song in bookItem.makeSongs(sourceID: "abs-1") {
+            #expect(AudiobookshelfAPIProtocol.songID(sourceID: "abs-1", trackPath: song.filePath) == song.id)
+        }
+
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let records = [
+            AudiobookshelfMediaProgress(libraryItemID: "no_stamp", episodeID: nil, currentTime: 10, duration: 100, isFinished: false, lastUpdate: nil),
+            AudiobookshelfMediaProgress(libraryItemID: "older", episodeID: nil, currentTime: 20, duration: 100, isFinished: false, lastUpdate: t0),
+            AudiobookshelfMediaProgress(libraryItemID: "newest", episodeID: "ep1", currentTime: 30, duration: 100, isFinished: false, lastUpdate: t0.addingTimeInterval(300)),
+            AudiobookshelfMediaProgress(libraryItemID: "newest", episodeID: "ep2", currentTime: 40, duration: 100, isFinished: false, lastUpdate: t0.addingTimeInterval(100)),
+            AudiobookshelfMediaProgress(libraryItemID: "middle", episodeID: nil, currentTime: 50, duration: 100, isFinished: false, lastUpdate: t0.addingTimeInterval(200)),
+        ]
+        let bounded = AudiobookshelfAPIProtocol.recentProgressRecords(from: records, itemLimit: 2)
+        #expect(bounded.map(\.libraryItemID) == ["newest", "middle", "newest"])
+        #expect(bounded.compactMap(\.episodeID) == ["ep1", "ep2"])
+    }
+
     @Test("A minified list row that reports files asks for the expanded item")
     func minifiedRow() throws {
         let json: [String: Any] = [
@@ -520,6 +539,16 @@ struct AudiobookshelfDeletionTests {
         await #expect(throws: AudiobookshelfServiceError.badServerResponse(404)) {
             _ = try await client.deleteTrack(reference: file)
         }
+    }
+
+    /// 403 是权限不足而非会话过期，读接口也不应误判为认证失效或触发换 token 重试。
+    @Test func forbiddenOnReadEndpointIsBadServerResponseNotAuthenticationFailure() async throws {
+        let recorder = AudiobookshelfDeletionRequests()
+        let client = Self.client(status: 403, recorder: recorder)
+        await #expect(throws: AudiobookshelfServiceError.badServerResponse(403)) {
+            _ = try await client.mediaProgress()
+        }
+        #expect(await recorder.requests.count == 1)
     }
 }
 

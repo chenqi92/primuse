@@ -20,54 +20,41 @@ struct SimilarArtistsPolicyTests {
         #expect(SimilarArtistsPreferences.isEnabled(defaults: defaults) == false)
     }
 
-    @Test("Network conditions enforce opt-in, offline, Low Data Mode, and Wi-Fi-only cellular gating")
+    @Test("Network conditions enforce opt-in, Offline Mode, no network, and Low Data Mode without gating cellular")
     func networkConditionsGateRemoteLookups() {
         #expect(SimilarArtistsNetworkConditions(
             isFeatureEnabled: false,
+            isOfflineMode: false,
             allowsAutomaticInternetRequests: true,
-            isConstrained: false,
-            isMeteredNetwork: false,
-            wifiOnlyOnCellular: true
+            isConstrained: false
         ).allowsRemoteLookup == false)
 
         #expect(SimilarArtistsNetworkConditions(
             isFeatureEnabled: true,
+            isOfflineMode: true,
+            allowsAutomaticInternetRequests: true,
+            isConstrained: false
+        ).allowsRemoteLookup == false)
+
+        #expect(SimilarArtistsNetworkConditions(
+            isFeatureEnabled: true,
+            isOfflineMode: false,
             allowsAutomaticInternetRequests: false,
-            isConstrained: false,
-            isMeteredNetwork: false,
-            wifiOnlyOnCellular: false
+            isConstrained: false
         ).allowsRemoteLookup == false)
 
         #expect(SimilarArtistsNetworkConditions(
             isFeatureEnabled: true,
+            isOfflineMode: false,
             allowsAutomaticInternetRequests: true,
-            isConstrained: true,
-            isMeteredNetwork: false,
-            wifiOnlyOnCellular: false
+            isConstrained: true
         ).allowsRemoteLookup == false)
 
         #expect(SimilarArtistsNetworkConditions(
             isFeatureEnabled: true,
+            isOfflineMode: false,
             allowsAutomaticInternetRequests: true,
-            isConstrained: false,
-            isMeteredNetwork: true,
-            wifiOnlyOnCellular: true
-        ).allowsRemoteLookup == false)
-
-        #expect(SimilarArtistsNetworkConditions(
-            isFeatureEnabled: true,
-            allowsAutomaticInternetRequests: true,
-            isConstrained: false,
-            isMeteredNetwork: true,
-            wifiOnlyOnCellular: false
-        ).allowsRemoteLookup == true)
-
-        #expect(SimilarArtistsNetworkConditions(
-            isFeatureEnabled: true,
-            allowsAutomaticInternetRequests: true,
-            isConstrained: false,
-            isMeteredNetwork: false,
-            wifiOnlyOnCellular: true
+            isConstrained: false
         ).allowsRemoteLookup == true)
     }
 

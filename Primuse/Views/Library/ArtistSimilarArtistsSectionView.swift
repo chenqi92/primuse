@@ -5,7 +5,7 @@ private struct ArtistSimilarArtistsTaskKey: Hashable {
     let artistID: String
     let artistName: String
     let isEnabled: Bool
-    let wifiOnlyOnCellular: Bool
+    let isOfflineMode: Bool
     let catalogReadable: Bool
     let artistsRevision: UInt64
     let membershipRevision: UInt64
@@ -13,7 +13,6 @@ private struct ArtistSimilarArtistsTaskKey: Hashable {
     let pathGeneration: UInt64
     let allowsAutomaticInternetRequests: Bool
     let isConstrained: Bool
-    let isMeteredNetwork: Bool
 }
 
 /// 挂在非空父容器上驱动相似艺人加载，避免 `.task(id:)` 挂在空 `Group` 上不触发。
@@ -21,13 +20,12 @@ struct ArtistSimilarArtistsLoader: ViewModifier {
     let artist: Artist
     @Binding var similarArtists: [Artist]
     let service: SimilarArtistsService
-    let networkConditions: (@MainActor (_ isFeatureEnabled: Bool, _ wifiOnlyOnCellular: Bool) -> SimilarArtistsNetworkConditions)?
+    let networkConditions: (@MainActor (_ isFeatureEnabled: Bool, _ isOfflineMode: Bool) -> SimilarArtistsNetworkConditions)?
 
     @Environment(MusicLibrary.self) private var library
+    @Environment(SourceManager.self) private var sourceManager
     @AppStorage(SimilarArtistsPreferences.enabledKey)
     private var isEnabled = SimilarArtistsPreferences.defaultEnabled
-    @AppStorage(MetadataBackfillService.wifiOnlyDefaultsKey)
-    private var wifiOnlyOnCellular = true
     @State private var loadedArtistID: String?
 
     init(
@@ -35,7 +33,7 @@ struct ArtistSimilarArtistsLoader: ViewModifier {
         similarArtists: Binding<[Artist]>,
         service: SimilarArtistsService = .shared,
         defaults: UserDefaults = .standard,
-        networkConditions: (@MainActor (_ isFeatureEnabled: Bool, _ wifiOnlyOnCellular: Bool) -> SimilarArtistsNetworkConditions)? = nil
+        networkConditions: (@MainActor (_ isFeatureEnabled: Bool, _ isOfflineMode: Bool) -> SimilarArtistsNetworkConditions)? = nil
     ) {
         self.artist = artist
         self._similarArtists = similarArtists
@@ -44,11 +42,6 @@ struct ArtistSimilarArtistsLoader: ViewModifier {
         _isEnabled = AppStorage(
             wrappedValue: SimilarArtistsPreferences.defaultEnabled,
             SimilarArtistsPreferences.enabledKey,
-            store: defaults
-        )
-        _wifiOnlyOnCellular = AppStorage(
-            wrappedValue: true,
-            MetadataBackfillService.wifiOnlyDefaultsKey,
             store: defaults
         )
     }
@@ -61,30 +54,28 @@ struct ArtistSimilarArtistsLoader: ViewModifier {
             artistID: artist.id,
             artistName: artist.name,
             isEnabled: conditions.isFeatureEnabled,
-            wifiOnlyOnCellular: conditions.wifiOnlyOnCellular,
+            isOfflineMode: conditions.isOfflineMode,
             catalogReadable: revisions?.isReadable ?? false,
             artistsRevision: revisions?.artists ?? 0,
             membershipRevision: revisions?.membership ?? 0,
             everythingRevision: revisions?.everything ?? 0,
             pathGeneration: monitor.pathGeneration,
             allowsAutomaticInternetRequests: conditions.allowsAutomaticInternetRequests,
-            isConstrained: conditions.isConstrained,
-            isMeteredNetwork: conditions.isMeteredNetwork
+            isConstrained: conditions.isConstrained
         )
     }
 
     private func effectiveConditions(monitor: NetworkMonitor) -> SimilarArtistsNetworkConditions {
         let enabled = isEnabled
-        let wifiOnly = wifiOnlyOnCellular
+        let offlineMode = sourceManager.isGlobalOfflineMode
         if let networkConditions {
-            return networkConditions(enabled, wifiOnly)
+            return networkConditions(enabled, offlineMode)
         }
         return SimilarArtistsNetworkConditions(
             isFeatureEnabled: enabled,
+            isOfflineMode: offlineMode,
             allowsAutomaticInternetRequests: monitor.allowsAutomaticInternetRequests,
-            isConstrained: monitor.isConstrained,
-            isMeteredNetwork: monitor.isOnMeteredNetwork || monitor.isExpensive,
-            wifiOnlyOnCellular: wifiOnly
+            isConstrained: monitor.isConstrained
         )
     }
 
@@ -116,7 +107,7 @@ extension View {
         similarArtists: Binding<[Artist]>,
         service: SimilarArtistsService = .shared,
         defaults: UserDefaults = .standard,
-        networkConditions: (@MainActor (_ isFeatureEnabled: Bool, _ wifiOnlyOnCellular: Bool) -> SimilarArtistsNetworkConditions)? = nil
+        networkConditions: (@MainActor (_ isFeatureEnabled: Bool, _ isOfflineMode: Bool) -> SimilarArtistsNetworkConditions)? = nil
     ) -> some View {
         modifier(ArtistSimilarArtistsLoader(
             artist: artist,
@@ -207,7 +198,7 @@ struct ArtistSimilarArtistsSectionView: View {
                             .frame(width: 108)
                         }
                         .buttonStyle(.plain)
-                        .pmHoverLift()
+                        .pmScrollingHoverLift()
                     }
                 }
             }

@@ -4,8 +4,8 @@ import Testing
 @testable import PrimuseKit
 
 /// 目录的 SQL 排序与 `SongListSnapshotBuilder` 的比较器逐行一致(15 种排序 × 升降、分节索引、汇总)。
-/// 夹具打乱了写入顺序(行号的先后不是 id 的先后),并故意做出各种键完全相等的组:键全等时比较器按 id 升序兜底,
-/// 目录也要给出同一个顺序(T1)。
+/// 夹具打乱了写入顺序(行号的先后不是 id 的先后),并故意做出各种键完全相等的组:键全等时比较器按 id 兜底
+/// (升序按 id 升序、降序按 id 降序,专辑组内总是升序),目录也要给出同一个顺序(T1)。
 @Suite("Library catalog sort parity", .serialized)
 struct LibraryCatalogSortParityTests {
     struct Fixture {
@@ -138,9 +138,13 @@ struct LibraryCatalogSortParityTests {
             try catalog.songIDs(atRowids: Array(catalog.songRowList(order: order, scope: .everything).rowids)).map { $0 ?? "?" }
         }
         let byID = songs.map(\.id).sorted()
+        // 降序时兜底的 id 也倒过来(换方向整份列表正好倒过来);专辑组内永远按曲号与 id 升序。
+        func expected(_ order: LibrarySongSortOrder) -> [String] {
+            order.isAscending || order.criterion == .album ? byID : byID.reversed()
+        }
         for order in orders {
-            #expect(try ids(order) == byID, "\(order.rawValue)")
-            #expect(try ids(order.reversed) == byID, "\(order.reversed.rawValue)")
+            #expect(try ids(order) == expected(order), "\(order.rawValue)")
+            #expect(try ids(order.reversed) == expected(order.reversed), "\(order.reversed.rawValue)")
         }
         // 改一个与排序无关的字段:顺序不变。删掉一首再写回来(行号变到最后):它仍按 id 排在原处。
         var edited = songs[2]
@@ -149,8 +153,8 @@ struct LibraryCatalogSortParityTests {
         try catalog.apply(upserts: [], deletingIDs: [songs[4].id])
         try catalog.apply(upserts: [songs[4]])
         for order in orders {
-            #expect(try ids(order) == byID, "\(order.rawValue) after edits")
-            #expect(try ids(order.reversed) == byID, "\(order.reversed.rawValue) after edits")
+            #expect(try ids(order) == expected(order), "\(order.rawValue) after edits")
+            #expect(try ids(order.reversed) == expected(order.reversed), "\(order.reversed.rawValue) after edits")
         }
     }
 

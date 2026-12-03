@@ -6,7 +6,7 @@ import SQLite3
 /// 一致:本地化比较走 GRDB 内置的 `localizedCompare` / `localizedStandardCompare` 排序规则(标题是例外:读音键之后
 /// 只比字节,没有本地化比较),
 /// 缺值的位置与方向无关。键完全相等的行 SQL 按行号给(索引不必带上 id,倒着扫同一条索引就是降序),
-/// 读出来以后按 `ties` 认出这样的组、组内按 id 升序重排,升降序都与比较器的 id 兜底一致
+/// 读出来以后按 `ties` 认出这样的组、组内按 id 重排(升序按 id 升序、降序按 id 降序),与比较器的 id 兜底一致
 /// (`LibraryCatalogSongSort+Ties.swift`)。专辑排序例外:组内永远按碟号、曲号升序。
 enum LibraryCatalogSongSort {
     enum SectionSource {
@@ -376,7 +376,11 @@ extension LibraryCatalog {
                     end = Int(start)
                 }
             }
-            let tieStatistics = try LibrarySongTieOrder.apply(rowids: &rowids, codes: &codes, strategy: tieStrategy, in: db)
+            // 并列的组按 id 跟着方向排(降序正好是升序倒过来);专辑组内永远按曲号与 id 升序。
+            let tieStatistics = try LibrarySongTieOrder.apply(
+                rowids: &rowids, codes: &codes, strategy: tieStrategy,
+                idsDescending: !order.isAscending && order.criterion != .album, in: db
+            )
             var sectionOffsets: [String: Int] = [:]
             var seen: UInt32 = 0
             for (offset, code) in codes.enumerated() {
@@ -406,7 +410,7 @@ extension LibraryCatalog {
         return "(CASE s.sourceKey \(cases.joined(separator: " ")) ELSE \(rank + 1) END)"
     }
 
-    /// 超过整首物化上限的大文件夹按流派排序：仅分段读取 `(rowid, id, genre)`，空流派排后、同流派按 `id` 升序。
+    /// 超过整首物化上限的大文件夹按流派排序：仅分段读取 `(rowid, id, genre)`，空流派排后、同流派按 `id`(跟着方向)。
     public func folderGenreOrdered(
         in nodeID: LibraryFolderNodeID,
         scope: LibraryFolderCatalogSongOrder.Scope,
@@ -455,14 +459,14 @@ extension LibraryCatalog {
             switch (lhs.genre, rhs.genre) {
             case let (left?, right?):
                 let cmp = left.localizedCompare(right)
-                if cmp == .orderedSame { return lhs.id < rhs.id }
+                if cmp == .orderedSame { return ascending ? lhs.id < rhs.id : rhs.id < lhs.id }
                 return ascending ? cmp == .orderedAscending : cmp == .orderedDescending
             case (_?, nil):
                 return true
             case (nil, _?):
                 return false
             case (nil, nil):
-                return lhs.id < rhs.id
+                return ascending ? lhs.id < rhs.id : rhs.id < lhs.id
             }
         }
         return LibraryFolderCatalogSongOrder.Ordered(

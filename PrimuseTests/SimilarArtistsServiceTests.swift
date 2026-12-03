@@ -8,12 +8,11 @@ import AppKit
 #endif
 
 final class SimilarArtistsServiceTests: XCTestCase {
-    private static let onlineWiFi = SimilarArtistsNetworkConditions(
+    private static let online = SimilarArtistsNetworkConditions(
         isFeatureEnabled: true,
+        isOfflineMode: false,
         allowsAutomaticInternetRequests: true,
-        isConstrained: false,
-        isMeteredNetwork: false,
-        wifiOnlyOnCellular: true
+        isConstrained: false
     )
 
     private func makeDefaults() throws -> (UserDefaults, String) {
@@ -23,6 +22,21 @@ final class SimilarArtistsServiceTests: XCTestCase {
             UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
         }
         return (defaults, suite)
+    }
+
+    @MainActor
+    private func makeSourceManager() -> SourceManager {
+        let previousOfflineData = UserDefaults.standard.data(forKey: OfflineModeState.storageKey)
+        let sourceManager = SourceManager(sourcesProvider: { [] })
+        sourceManager.setGlobalOfflineMode(false)
+        addTeardownBlock {
+            if let previousOfflineData {
+                UserDefaults.standard.set(previousOfflineData, forKey: OfflineModeState.storageKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: OfflineModeState.storageKey)
+            }
+        }
+        return sourceManager
     }
 
     @MainActor
@@ -82,10 +96,9 @@ final class SimilarArtistsServiceTests: XCTestCase {
         let seed = try XCTUnwrap(library.visibleArtist(named: "Radiohead"))
         let conditions = SimilarArtistsNetworkConditions(
             isFeatureEnabled: SimilarArtistsPreferences.isEnabled(defaults: defaults),
+            isOfflineMode: false,
             allowsAutomaticInternetRequests: true,
-            isConstrained: false,
-            isMeteredNetwork: false,
-            wifiOnlyOnCellular: true
+            isConstrained: false
         )
 
         let raw = await service.similarArtists(for: seed.name, conditions: conditions)
@@ -149,7 +162,7 @@ final class SimilarArtistsServiceTests: XCTestCase {
         let matched = await service.matchingLibraryArtists(
             for: seed,
             reader: reader,
-            conditions: Self.onlineWiFi
+            conditions: Self.online
         )
         XCTAssertEqual(matched.map(\.name), ["Portishead", "Björk", "Massive Attack"])
         XCTAssertEqual(fixture.requests.count, 1)
@@ -160,7 +173,7 @@ final class SimilarArtistsServiceTests: XCTestCase {
         let cachedLimited = await service.matchingLibraryArtists(
             for: seed,
             reader: reader,
-            conditions: Self.onlineWiFi,
+            conditions: Self.online,
             resultLimit: 2
         )
         XCTAssertEqual(cachedLimited.map(\.name), ["Portishead", "Björk"])
@@ -187,48 +200,73 @@ final class SimilarArtistsServiceTests: XCTestCase {
             now: { clock.current }
         )
 
-        _ = await service.similarArtists(for: "Artist A", conditions: Self.onlineWiFi)
-        _ = await service.similarArtists(for: "Artist B", conditions: Self.onlineWiFi)
-        _ = await service.similarArtists(for: "Artist C", conditions: Self.onlineWiFi)
+        _ = await service.similarArtists(for: "Artist A", conditions: Self.online)
+        _ = await service.similarArtists(for: "Artist B", conditions: Self.online)
+        _ = await service.similarArtists(for: "Artist C", conditions: Self.online)
         // Touch A so B becomes least recently used before inserting D.
-        _ = await service.similarArtists(for: "Artist A", conditions: Self.onlineWiFi)
-        _ = await service.similarArtists(for: "Artist D", conditions: Self.onlineWiFi)
+        _ = await service.similarArtists(for: "Artist A", conditions: Self.online)
+        _ = await service.similarArtists(for: "Artist D", conditions: Self.online)
 
         let cacheCount = await service.cacheCount
         XCTAssertEqual(cacheCount, 3)
         XCTAssertEqual(requests.value, ["Artist A", "Artist B", "Artist C", "Artist D"])
 
-        _ = await service.similarArtists(for: "Artist A", conditions: Self.onlineWiFi)
-        _ = await service.similarArtists(for: "Artist C", conditions: Self.onlineWiFi)
-        _ = await service.similarArtists(for: "Artist D", conditions: Self.onlineWiFi)
+        _ = await service.similarArtists(for: "Artist A", conditions: Self.online)
+        _ = await service.similarArtists(for: "Artist C", conditions: Self.online)
+        _ = await service.similarArtists(for: "Artist D", conditions: Self.online)
         XCTAssertEqual(requests.value.count, 4, "A, C, D must remain cached")
 
-        _ = await service.similarArtists(for: "Artist B", conditions: Self.onlineWiFi)
+        _ = await service.similarArtists(for: "Artist B", conditions: Self.online)
         XCTAssertEqual(requests.value.count, 5, "Evicted LRU entry B must re-fetch")
 
         clock.advance(by: 61)
-        _ = await service.similarArtists(for: "Artist B", conditions: Self.onlineWiFi)
+        _ = await service.similarArtists(for: "Artist B", conditions: Self.online)
         XCTAssertEqual(requests.value.count, 6, "Expired cache entry must re-fetch after TTL")
 
         for index in 1...5 {
-            let empty = await service.similarArtists(for: "Fail \(index)", conditions: Self.onlineWiFi)
+            let empty = await service.similarArtists(for: "Fail \(index)", conditions: Self.online)
             XCTAssertTrue(empty.isEmpty)
         }
         let cooldownCount = await service.failureCooldownCount
         XCTAssertEqual(cooldownCount, 3, "Failure cooldown map must stay strictly bounded")
 
         let countBeforeCooldownRetry = requests.value.count
-        _ = await service.similarArtists(for: "Fail 3", conditions: Self.onlineWiFi)
-        _ = await service.similarArtists(for: "Fail 4", conditions: Self.onlineWiFi)
-        _ = await service.similarArtists(for: "Fail 5", conditions: Self.onlineWiFi)
+        _ = await service.similarArtists(for: "Fail 3", conditions: Self.online)
+        _ = await service.similarArtists(for: "Fail 4", conditions: Self.online)
+        _ = await service.similarArtists(for: "Fail 5", conditions: Self.online)
         XCTAssertEqual(requests.value.count, countBeforeCooldownRetry, "Active cooldown entries must suppress retries")
 
         clock.advance(by: 31)
-        _ = await service.similarArtists(for: "Fail 5", conditions: Self.onlineWiFi)
+        _ = await service.similarArtists(for: "Fail 5", conditions: Self.online)
         XCTAssertEqual(requests.value.count, countBeforeCooldownRetry + 1, "Expired cooldown must allow retry")
     }
 
-    func testCellularLowDataAndOfflineGatingMakeZeroNetworkRequests() async {
+    @MainActor
+    func testOfflineModeNoNetworkAndLowDataGatingIgnoreWifiOnlyCloudDetails() async throws {
+        let (defaults, _) = try makeDefaults()
+        let sourceManager = makeSourceManager()
+        SimilarArtistsPreferences.setEnabled(true, defaults: defaults)
+        // Turning ON "Wi-Fi only for cloud details" must NOT disable similar artists on cellular.
+        defaults.set(true, forKey: MetadataBackfillService.wifiOnlyDefaultsKey)
+
+        sourceManager.setGlobalOfflineMode(true)
+        let offlineModeSnapshot = SimilarArtistsService.currentNetworkConditions(
+            defaults: defaults,
+            network: .shared,
+            sourceManager: sourceManager
+        )
+        XCTAssertTrue(offlineModeSnapshot.isOfflineMode)
+        XCTAssertFalse(offlineModeSnapshot.allowsRemoteLookup)
+
+        sourceManager.setGlobalOfflineMode(false)
+        let onlineSnapshot = SimilarArtistsService.currentNetworkConditions(
+            defaults: defaults,
+            network: .shared,
+            sourceManager: sourceManager
+        )
+        XCTAssertFalse(onlineSnapshot.isOfflineMode)
+        XCTAssertTrue(onlineSnapshot.isFeatureEnabled)
+
         let requests = LockedBox<[String]>([])
         let service = SimilarArtistsService(
             fetchSimilar: { artist, _ in
@@ -238,10 +276,10 @@ final class SimilarArtistsServiceTests: XCTestCase {
         )
 
         let gatedConditions: [SimilarArtistsNetworkConditions] = [
-            .init(isFeatureEnabled: false, allowsAutomaticInternetRequests: true, isConstrained: false, isMeteredNetwork: false, wifiOnlyOnCellular: true),
-            .init(isFeatureEnabled: true, allowsAutomaticInternetRequests: false, isConstrained: false, isMeteredNetwork: false, wifiOnlyOnCellular: false),
-            .init(isFeatureEnabled: true, allowsAutomaticInternetRequests: true, isConstrained: true, isMeteredNetwork: false, wifiOnlyOnCellular: false),
-            .init(isFeatureEnabled: true, allowsAutomaticInternetRequests: true, isConstrained: false, isMeteredNetwork: true, wifiOnlyOnCellular: true),
+            .init(isFeatureEnabled: false, isOfflineMode: false, allowsAutomaticInternetRequests: true, isConstrained: false),
+            .init(isFeatureEnabled: true, isOfflineMode: true, allowsAutomaticInternetRequests: true, isConstrained: false),
+            .init(isFeatureEnabled: true, isOfflineMode: false, allowsAutomaticInternetRequests: false, isConstrained: false),
+            .init(isFeatureEnabled: true, isOfflineMode: false, allowsAutomaticInternetRequests: true, isConstrained: true),
         ]
 
         for conditions in gatedConditions {
@@ -250,46 +288,42 @@ final class SimilarArtistsServiceTests: XCTestCase {
         }
         XCTAssertEqual(requests.value.count, 0)
         let cooldownCount = await service.failureCooldownCount
-        XCTAssertEqual(cooldownCount, 0, "Network-gated skips must not poison failure cooldown")
+        XCTAssertEqual(cooldownCount, 0, "Network- or offline-gated skips must not poison failure cooldown")
 
-        let fetchedOnWiFi = await service.similarArtists(for: "Radiohead", conditions: Self.onlineWiFi)
-        XCTAssertEqual(fetchedOnWiFi.map(\.name), ["Portishead"])
+        let fetchedOnline = await service.similarArtists(for: "Radiohead", conditions: Self.online)
+        XCTAssertEqual(fetchedOnline.map(\.name), ["Portishead"])
         XCTAssertEqual(requests.value.count, 1)
 
-        // Cached entry remains readable when offline, with zero extra network calls.
-        let offlineEnabled = SimilarArtistsNetworkConditions(
+        // Cached entry remains readable in Offline Mode or without network, with zero extra calls.
+        let offlineMode = SimilarArtistsNetworkConditions(
             isFeatureEnabled: true,
-            allowsAutomaticInternetRequests: false,
-            isConstrained: false,
-            isMeteredNetwork: false,
-            wifiOnlyOnCellular: true
+            isOfflineMode: true,
+            allowsAutomaticInternetRequests: true,
+            isConstrained: false
         )
-        let cachedOffline = await service.similarArtists(for: "Radiohead", conditions: offlineEnabled)
-        XCTAssertEqual(cachedOffline.map(\.name), ["Portishead"])
+        let cachedInOfflineMode = await service.similarArtists(for: "Radiohead", conditions: offlineMode)
+        XCTAssertEqual(cachedInOfflineMode.map(\.name), ["Portishead"])
+        XCTAssertEqual(requests.value.count, 1)
+
+        let noNetwork = SimilarArtistsNetworkConditions(
+            isFeatureEnabled: true,
+            isOfflineMode: false,
+            allowsAutomaticInternetRequests: false,
+            isConstrained: false
+        )
+        let cachedWithoutNetwork = await service.similarArtists(for: "Radiohead", conditions: noNetwork)
+        XCTAssertEqual(cachedWithoutNetwork.map(\.name), ["Portishead"])
         XCTAssertEqual(requests.value.count, 1)
 
         // Disabling the opt-in hides cached entries immediately too.
         let disabled = SimilarArtistsNetworkConditions(
             isFeatureEnabled: false,
+            isOfflineMode: false,
             allowsAutomaticInternetRequests: true,
-            isConstrained: false,
-            isMeteredNetwork: false,
-            wifiOnlyOnCellular: true
+            isConstrained: false
         )
         let hiddenWhenDisabled = await service.similarArtists(for: "Radiohead", conditions: disabled)
         XCTAssertTrue(hiddenWhenDisabled.isEmpty)
-
-        // Cellular with Wi-Fi-only explicitly turned OFF is allowed.
-        let cellularAllowed = SimilarArtistsNetworkConditions(
-            isFeatureEnabled: true,
-            allowsAutomaticInternetRequests: true,
-            isConstrained: false,
-            isMeteredNetwork: true,
-            wifiOnlyOnCellular: false
-        )
-        let fetchedOnCellular = await service.similarArtists(for: "Massive Attack", conditions: cellularAllowed)
-        XCTAssertEqual(fetchedOnCellular.map(\.name), ["Portishead"])
-        XCTAssertEqual(requests.value.count, 2)
     }
 
     func testCancellationDoesNotPoisonCooldownAndPlaceholdersNeverFetch() async throws {
@@ -309,13 +343,13 @@ final class SimilarArtistsServiceTests: XCTestCase {
         )
 
         for placeholder in ["", "   ", "Various Artists", "Unknown Artist", "群星"] {
-            let result = await service.similarArtists(for: placeholder, conditions: Self.onlineWiFi)
+            let result = await service.similarArtists(for: placeholder, conditions: Self.online)
             XCTAssertTrue(result.isEmpty)
         }
         XCTAssertEqual(requests.value.count, 0)
 
         let task = Task {
-            await service.similarArtists(for: "Radiohead", conditions: Self.onlineWiFi)
+            await service.similarArtists(for: "Radiohead", conditions: Self.online)
         }
         await fulfillment(of: [started], timeout: 3)
         task.cancel()
@@ -325,9 +359,114 @@ final class SimilarArtistsServiceTests: XCTestCase {
         XCTAssertEqual(cooldownCount, 0)
 
         shouldSleep.withValue { $0 = false }
-        let retried = await service.similarArtists(for: "Radiohead", conditions: Self.onlineWiFi)
+        let retried = await service.similarArtists(for: "Radiohead", conditions: Self.online)
         XCTAssertEqual(retried.map(\.name), ["Portishead"])
         XCTAssertEqual(requests.value.count, 2)
+    }
+
+    func testCancellingOneWaiterKeepsSharedInFlightFetchAliveForRestartedWaiter() async throws {
+        let requests = LockedBox<[String]>([])
+        let fetchCancelled = LockedBox<Bool>(false)
+        let started = expectation(description: "Shared fetch started")
+        let gate = AsyncTestGate()
+
+        let service = SimilarArtistsService(
+            fetchSimilar: { artist, _ in
+                requests.withValue { $0.append(artist) }
+                started.fulfill()
+                do {
+                    try await gate.wait()
+                } catch is CancellationError {
+                    fetchCancelled.withValue { $0 = true }
+                    throw CancellationError()
+                }
+                return [
+                    SimilarArtistsService.Entry(name: "Portishead", match: 0.95, lastFmURL: nil),
+                    SimilarArtistsService.Entry(name: "Björk", match: 0.85, lastFmURL: nil),
+                ]
+            }
+        )
+
+        let firstWaiter = Task {
+            await service.similarArtists(for: "Radiohead", conditions: Self.online)
+        }
+        await fulfillment(of: [started], timeout: 3)
+
+        let restartedWaiter = Task {
+            await service.similarArtists(for: "Radiohead", conditions: Self.online)
+        }
+        let joinDeadline = ContinuousClock.now + .seconds(3)
+        while await service.inFlightWaiterCount < 2, ContinuousClock.now < joinDeadline {
+            await Task.yield()
+        }
+        let joinedCount = await service.inFlightWaiterCount
+        XCTAssertEqual(joinedCount, 2, "Second waiter must join the active in-flight fetch")
+
+        // Cancel the first waiter while the shared request is still in flight.
+        firstWaiter.cancel()
+        let cancelledResult = await firstWaiter.value
+        XCTAssertTrue(cancelledResult.isEmpty, "Cancelled waiter must exit promptly with an empty result")
+        let remainingWaiters = await service.inFlightWaiterCount
+        XCTAssertEqual(remainingWaiters, 1, "Shared fetch must keep the restarted waiter attached")
+        XCTAssertFalse(fetchCancelled.value, "Shared fetch must not cancel while another waiter remains")
+
+        gate.open()
+        let restartedResult = await restartedWaiter.value
+        XCTAssertEqual(restartedResult.map(\.name), ["Portishead", "Björk"])
+        XCTAssertEqual(requests.value.count, 1, "Restarted waiter must reuse the original in-flight fetch")
+        let cacheCount = await service.cacheCount
+        let cooldownCount = await service.failureCooldownCount
+        XCTAssertEqual(cacheCount, 1)
+        XCTAssertEqual(cooldownCount, 0)
+    }
+
+    func testImmediateCancelAndRestartNeverReturnsStaleCancelledResult() async throws {
+        for iteration in 0..<8 {
+            let started = expectation(description: "Iteration \(iteration) started")
+            let callCount = LockedBox<Int>(0)
+            let gate = AsyncTestGate()
+            let artistName = "Radiohead \(iteration)"
+
+            let service = SimilarArtistsService(
+                fetchSimilar: { _, _ in
+                    let attempt = callCount.withValue { value -> Int in
+                        value += 1
+                        return value
+                    }
+                    if attempt == 1 {
+                        started.fulfill()
+                        try await gate.wait()
+                    }
+                    return [
+                        SimilarArtistsService.Entry(name: "Portishead", match: 0.92, lastFmURL: nil),
+                        SimilarArtistsService.Entry(name: "Björk", match: 0.81, lastFmURL: nil),
+                    ]
+                }
+            )
+
+            let firstWaiter = Task {
+                await service.similarArtists(for: artistName, conditions: Self.online)
+            }
+            await fulfillment(of: [started], timeout: 3)
+
+            // Simulate SwiftUI .task(id:) cancelling the old task and starting the restarted task back-to-back.
+            firstWaiter.cancel()
+            let restartedWaiter = Task {
+                await service.similarArtists(for: artistName, conditions: Self.online)
+            }
+            gate.open()
+
+            let firstResult = await firstWaiter.value
+            let restartedResult = await restartedWaiter.value
+            XCTAssertTrue(firstResult.isEmpty)
+            XCTAssertEqual(
+                restartedResult.map(\.name),
+                ["Portishead", "Björk"],
+                "Restarted waiter must never receive someone else's .cancelled (iteration \(iteration))"
+            )
+            let cooldownCount = await service.failureCooldownCount
+            XCTAssertEqual(cooldownCount, 0)
+        }
     }
 
     @MainActor
@@ -340,7 +479,7 @@ final class SimilarArtistsServiceTests: XCTestCase {
 
     #if os(macOS)
     @MainActor
-    func testLoaderModifierFiresTaskWhenEnabledAndSkipsNetworkWhenDisabled() async throws {
+    func testLoaderModifierFiresTaskWhenEnabledRespectsOfflineModeAndSurvivesInFlightRestart() async throws {
         let (defaults, _) = try makeDefaults()
         let library = try await makeLibrary(songs: [
             makeSong(id: "s1", artist: "Radiohead"),
@@ -348,13 +487,30 @@ final class SimilarArtistsServiceTests: XCTestCase {
             makeSong(id: "s3", artist: "Björk"),
         ])
         let seed = try XCTUnwrap(library.visibleArtist(named: "Radiohead"))
-        let fixture = MockLastFmSimilarFixture(
-            body: #"{"similarartists":{"artist":[{"name":"Portishead","match":"0.9"},{"name":"bjork","match":"0.8"}]}}"#
+        let started = expectation(description: "Initial loader fetch started")
+        let gate = AsyncTestGate()
+        let requestCount = LockedBox<Int>(0)
+        let service = SimilarArtistsService(
+            fetchSimilar: { _, _ in
+                let count = requestCount.withValue { value -> Int in
+                    value += 1
+                    return value
+                }
+                if count == 1 {
+                    started.fulfill()
+                    try await gate.wait()
+                }
+                return [
+                    SimilarArtistsService.Entry(name: "Portishead", match: 0.9, lastFmURL: nil),
+                    SimilarArtistsService.Entry(name: "bjork", match: 0.8, lastFmURL: nil),
+                    SimilarArtistsService.Entry(name: "Massive Attack", match: 0.7, lastFmURL: nil),
+                ]
+            }
         )
-        let service = SimilarArtistsService(api: fixture.api())
         let recorder = LoaderObservationBox()
 
-        let sourceManager = SourceManager(sourcesProvider: { [] })
+        let sourceManager = makeSourceManager()
+        sourceManager.setGlobalOfflineMode(true)
         let harness = SimilarArtistsLoaderHarness(
             artist: seed,
             service: service,
@@ -379,17 +535,29 @@ final class SimilarArtistsServiceTests: XCTestCase {
 
         // Default OFF: task runs on the non-empty host container but makes zero network requests.
         try await Task.sleep(for: .milliseconds(150))
-        XCTAssertEqual(fixture.requests.count, 0)
+        XCTAssertEqual(requestCount.value, 0)
         XCTAssertTrue(recorder.latestNames.isEmpty)
 
-        // Turning opt-in ON triggers .task(id:) immediately and populates the shelf.
+        // Turning opt-in ON while Offline Mode is enabled still makes zero network requests.
         SimilarArtistsPreferences.setEnabled(true, defaults: defaults)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(requestCount.value, 0)
+        XCTAssertTrue(recorder.latestNames.isEmpty)
+
+        // Leaving Offline Mode starts the fetch; publish a catalog update while Last.fm is in flight
+        // so .task(id:) restarts, then release the gate and verify the shelf still populates cleanly.
+        sourceManager.setGlobalOfflineMode(false)
+        await fulfillment(of: [started], timeout: 5)
+        await library.addSongsAndWaitForCatalog([makeSong(id: "s4", artist: "Massive Attack", sourceID: "src-b")])
+        gate.open()
+
         let deadline = ContinuousClock.now + .seconds(5)
-        while recorder.latestNames != ["Portishead", "Björk"], ContinuousClock.now < deadline {
+        while recorder.latestNames != ["Portishead", "Björk", "Massive Attack"], ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(25))
         }
-        XCTAssertEqual(fixture.requests.count, 1)
-        XCTAssertEqual(recorder.latestNames, ["Portishead", "Björk"])
+        XCTAssertEqual(recorder.latestNames, ["Portishead", "Björk", "Massive Attack"])
+        let requestsAfterPopulate = requestCount.value
+        XCTAssertGreaterThanOrEqual(requestsAfterPopulate, 1)
 
         // Turning opt-in back OFF clears the shelf without making any new requests.
         SimilarArtistsPreferences.setEnabled(false, defaults: defaults)
@@ -398,7 +566,7 @@ final class SimilarArtistsServiceTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(25))
         }
         XCTAssertTrue(recorder.latestNames.isEmpty)
-        XCTAssertEqual(fixture.requests.count, 1)
+        XCTAssertEqual(requestCount.value, requestsAfterPopulate)
     }
     #endif
 }
@@ -429,13 +597,12 @@ private struct SimilarArtistsLoaderHarness: View {
             similarArtists: $similarArtists,
             service: service,
             defaults: defaults,
-            networkConditions: { isFeatureEnabled, wifiOnlyOnCellular in
+            networkConditions: { isFeatureEnabled, isOfflineMode in
                 SimilarArtistsNetworkConditions(
                     isFeatureEnabled: isFeatureEnabled,
+                    isOfflineMode: isOfflineMode,
                     allowsAutomaticInternetRequests: true,
-                    isConstrained: false,
-                    isMeteredNetwork: false,
-                    wifiOnlyOnCellular: wifiOnlyOnCellular
+                    isConstrained: false
                 )
             }
         )
@@ -445,6 +612,50 @@ private struct SimilarArtistsLoaderHarness: View {
     }
 }
 #endif
+
+private final class AsyncTestGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOpen = false
+    private var waiters: [UUID: CheckedContinuation<Void, Error>] = [:]
+
+    func wait() async throws {
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let result: Result<Void, Error>? = lock.withLock {
+                    if Task.isCancelled {
+                        return .failure(CancellationError())
+                    }
+                    if isOpen {
+                        return .success(())
+                    }
+                    waiters[id] = continuation
+                    return nil
+                }
+                if let result {
+                    continuation.resume(with: result)
+                }
+            }
+        } onCancel: {
+            let continuation: CheckedContinuation<Void, Error>? = lock.withLock {
+                waiters.removeValue(forKey: id)
+            }
+            continuation?.resume(throwing: CancellationError())
+        }
+    }
+
+    func open() {
+        let pending: [CheckedContinuation<Void, Error>] = lock.withLock {
+            isOpen = true
+            let all = Array(waiters.values)
+            waiters.removeAll()
+            return all
+        }
+        for continuation in pending {
+            continuation.resume()
+        }
+    }
+}
 
 private final class LockedBox<Value>: @unchecked Sendable {
     private let lock = NSLock()

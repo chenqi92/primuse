@@ -15,41 +15,34 @@ public enum SimilarArtistsPreferences {
 
 public struct SimilarArtistsNetworkConditions: Sendable, Equatable {
     public let isFeatureEnabled: Bool
+    public let isOfflineMode: Bool
     public let allowsAutomaticInternetRequests: Bool
     public let isConstrained: Bool
-    public let isMeteredNetwork: Bool
-    public let wifiOnlyOnCellular: Bool
 
     public init(
         isFeatureEnabled: Bool,
+        isOfflineMode: Bool = false,
         allowsAutomaticInternetRequests: Bool,
-        isConstrained: Bool,
-        isMeteredNetwork: Bool,
-        wifiOnlyOnCellular: Bool
+        isConstrained: Bool
     ) {
         self.isFeatureEnabled = isFeatureEnabled
+        self.isOfflineMode = isOfflineMode
         self.allowsAutomaticInternetRequests = allowsAutomaticInternetRequests
         self.isConstrained = isConstrained
-        self.isMeteredNetwork = isMeteredNetwork
-        self.wifiOnlyOnCellular = wifiOnlyOnCellular
     }
 
     public static let disabled = SimilarArtistsNetworkConditions(
         isFeatureEnabled: false,
+        isOfflineMode: false,
         allowsAutomaticInternetRequests: false,
-        isConstrained: false,
-        isMeteredNetwork: false,
-        wifiOnlyOnCellular: true
+        isConstrained: false
     )
 
     public var allowsRemoteLookup: Bool {
-        guard isFeatureEnabled,
-              allowsAutomaticInternetRequests,
-              !isConstrained else { return false }
-        if wifiOnlyOnCellular && isMeteredNetwork {
-            return false
-        }
-        return true
+        isFeatureEnabled
+            && !isOfflineMode
+            && allowsAutomaticInternetRequests
+            && !isConstrained
     }
 }
 

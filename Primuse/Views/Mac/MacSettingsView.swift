@@ -1075,7 +1075,7 @@ private struct MacSTSlider: View {
 }
 
 /// 真实 Picker — Menu 下拉, 点击会弹真菜单。
-private struct MacSTPicker<T: Hashable>: View {
+struct MacSTPicker<T: Hashable>: View {
     @Binding var selection: T
     let options: [(value: T, label: String)]
     var width: CGFloat = 200
@@ -2984,26 +2984,19 @@ private struct MacSpokenWordListeningAidRows: View {
 
     var body: some View {
         @Bindable var s = store
-        MacSTRow(
-            String(localized: "spoken_word_smart_speed"),
-            hint: String(localized: "spoken_word_smart_speed_desc"),
-            hintLineLimit: 3
-        ) {
+        MacSTRow(String(localized: "spoken_word_smart_speed"), hint: String(localized: "spoken_word_smart_speed_desc"), hintLineLimit: 3) {
             MacSTToggle(isOn: $s.spokenWordSmartSpeedEnabled)
         }
         .settingsAnchor("playback.spokenWordSmartSpeed")
         if s.spokenWordSmartSpeedEnabled {
+            MacSTRow(String(localized: "smart_speed_level_title")) {
+                MacSTPicker(selection: $s.spokenWordSmartSpeedLevel, options: SmartSpeedLevel.enabledLevels.map { ($0, $0.localizedTitle) }, width: 140)
+            }
             MacSTRow(String(localized: "spoken_word_smart_speed_saved")) {
-                Text(verbatim: SpokenWordSmartSpeedSavings.shared.formattedTotal)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+                Text(verbatim: SpokenWordSmartSpeedSavings.shared.formattedTotal).foregroundStyle(.secondary).monospacedDigit()
             }
         }
-        MacSTRow(
-            String(localized: "spoken_word_voice_boost"),
-            hint: String(localized: "spoken_word_voice_boost_desc"),
-            hintLineLimit: 3
-        ) {
+        MacSTRow(String(localized: "spoken_word_voice_boost"), hint: String(localized: "spoken_word_voice_boost_desc"), hintLineLimit: 3) {
             MacSTToggle(isOn: $s.spokenWordVoiceBoostEnabled)
         }
         .settingsAnchor("playback.spokenWordVoiceBoost")
@@ -3340,14 +3333,7 @@ private struct MacSTPlaybackView: View {
                     )
                 }
                 .settingsAnchor("playback.shufflePreference")
-                MacSTRow(
-                    String(localized: "previous_restarts_current_song"),
-                    hint: String(localized: "previous_restarts_current_song_footer"),
-                    hintLineLimit: 3
-                ) {
-                    MacSTToggle(isOn: $s.previousRestartsCurrentSong)
-                }
-                .settingsAnchor("playback.previousRestarts")
+                MacPlaybackQueueSettingsRows(settings: s)
                 MacSTRow(Lz("Gapless Playback")) {
                     MacSTToggle(isOn: $s.gaplessEnabled)
                 }
@@ -7714,7 +7700,6 @@ private struct MacSTThemeView: View {
     private var progressMotionRawValue = NowPlayingProgressMotion.none.rawValue
     @AppStorage(PlayerAppearancePreferences.progressArtworkColorsKey)
     private var progressUsesArtworkColors = PlayerAppearancePreferences.progressArtworkColorsByDefault
-    @AppStorage(MissingArtworkStyle.storageKey) private var missingArtworkStyle = MissingArtworkStyle.standard.rawValue
     @AppStorage(PlayerAppearancePreferences.animatedArtworkEnabledKey)
     private var animatedArtworkEnabled = PlayerAppearancePreferences.animatedArtworkEnabledByDefault
     @AppStorage(PlayerAppearancePreferences.animatedArtworkUnmeteredOnlyKey)
@@ -8000,14 +7985,7 @@ private struct MacSTThemeView: View {
 
         MacSTSection(String(localized: "player_appearance_title")) {
             MacSTGroup {
-                MacSTRow(String(localized: "default_artwork_title"), divider: false) {
-                    MacSTPicker(
-                        selection: $missingArtworkStyle,
-                        options: MissingArtworkStyle.allCases.map { ($0.rawValue, PMString($0.localizationKey)) },
-                        width: 180
-                    )
-                }
-                .settingsAnchor("appearance.defaultArtwork")
+                MacPlayerArtworkSettingsRows()
                 MacSTRow(
                     String(localized: "player_animated_artwork")
                 ) {

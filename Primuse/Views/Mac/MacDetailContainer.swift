@@ -41,37 +41,37 @@ struct MacDetailContainer: View {
                     AlbumDetailView(album: album, onMacInlineBack: popDetail)
                         .macLibraryPage(.albumDetail)
                         .navigationBarBackButtonHidden(true)
-                        .pmAppearFade()
+                        .pmPageEnter()
                 }
                 .navigationDestination(for: Artist.self) { artist in
                     ArtistDetailView(artist: artist, onMacInlineBack: popDetail)
                         .macLibraryPage(.artistDetail)
                         .navigationBarBackButtonHidden(true)
-                        .pmAppearFade()
+                        .pmPageEnter()
                 }
                 .navigationDestination(for: Playlist.self) { playlist in
                     PlaylistDetailView(playlist: playlist, onMacInlineBack: popDetail)
                         .macLibraryPage(.playlistDetail)
                         .navigationBarBackButtonHidden(true)
-                        .pmAppearFade()
+                        .pmPageEnter()
                 }
                 .navigationDestination(for: MacSearchCollectionDestination.self) { destination in
                     SearchCollectionDetailView(result: destination.result, onMacInlineBack: popDetail)
                         .macLibraryPage(.searchCollection)
                         .navigationBarBackButtonHidden(true)
-                        .pmAppearFade()
+                        .pmPageEnter()
                 }
                 .navigationDestination(for: AppleMusicCatalogArtistHit.self) { artist in
                     AppleMusicCatalogArtistView(artist: artist, onMacInlineBack: popDetail)
                         .macLibraryPage(.appleMusicArtist)
                         .navigationBarBackButtonHidden(true)
-                        .pmAppearFade()
+                        .pmPageEnter()
                 }
                 .navigationDestination(for: MacSpokenWordBookDestination.self) { destination in
                     SpokenWordBookDetailView(bookID: destination.bookID, onMacInlineBack: popDetail)
                         .macLibraryPage(.spokenWordBook)
                         .navigationBarBackButtonHidden(true)
-                        .pmAppearFade()
+                        .pmPageEnter()
                 }
                 .navigationDestination(for: SmartPlaylist.self) { smart in
                     SmartPlaylistDetailView(
@@ -80,7 +80,7 @@ struct MacDetailContainer: View {
                     )
                     .macLibraryPage(.smartPlaylistDetail)
                     .navigationBarBackButtonHidden(true)
-                    .pmAppearFade()
+                    .pmPageEnter()
                 }
         }
         .environment(\.macFolderShowInLibrary) { song in

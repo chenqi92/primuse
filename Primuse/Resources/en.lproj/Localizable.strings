@@ -235,6 +235,8 @@
 "queue_empty_desc" = "Add songs to the queue";
 "queue_empty_mac_hint_format" = "Play a song, album or playlist and what's coming up appears here. You can also right-click a song and choose “%@”.";
 "queue_clear_played" = "Clear Played";
+"queue_keep_order" = "Keep Queue Order";
+"queue_keep_order_footer" = "When on, the queue stays in its original order with the playing song highlighted, and songs don’t move as they play. With shuffle on, it follows the shuffled order.";
 "up_next" = "Up Next";
 
 // MARK: - Search
@@ -1908,6 +1910,13 @@
 // MARK: - macOS Playback menu
 "settings_menu_item" = "Settings…";
 "playback_menu" = "Playback";
+"ios_keyboard_navigation_menu" = "Navigation";
+"ios_keyboard_seek_forward" = "Seek Forward 10s";
+"ios_keyboard_seek_backward" = "Seek Backward 10s";
+"ios_keyboard_toggle_like" = "Like / Unlike Current Song";
+"ios_keyboard_toggle_now_playing" = "Show / Hide Now Playing";
+"ios_keyboard_toggle_queue" = "Show / Hide Queue";
+"ios_keyboard_navigate_back" = "Back";
 "play_pause" = "Play / Pause";
 "next_song" = "Next";
 "previous_song" = "Previous";
@@ -3223,6 +3232,18 @@
 "keyboard_shortcut_edit_tags" = "Edit Song Tags";
 "keyboard_shortcut_navigate_back" = "Navigate Back";
 "keyboard_shortcut_navigate_forward" = "Navigate Forward";
+"global_hotkeys_section_title" = "Global Shortcuts";
+"global_hotkeys_section_hint" = "Trigger playback and lyrics controls even while Primuse is in the background. Uses macOS native hotkeys and requires no Accessibility permission. Combinations reserved by macOS or another app may not trigger.";
+"global_hotkeys_enable_title" = "Enable Global Shortcuts";
+"global_hotkeys_enable_subtitle" = "Listen for the shortcuts below from any app";
+"global_hotkeys_clear_all" = "Clear All Global Shortcuts";
+"global_hotkeys_recorder_idle" = "Ready to record global shortcut";
+"global_hotkeys_recorder_idle_hint" = "Select an action below to assign a key combination. Actions start unassigned.";
+"global_hotkeys_press_combination" = "Press a combination with Command or Control.";
+"global_hotkeys_modifier_required" = "Global shortcuts require Command or Control.";
+"global_hotkeys_option_only_unsupported" = "Option or Option-Shift alone cannot be used for global shortcuts. Include Command or Control.";
+"global_hotkeys_registration_failed" = "Could not register this shortcut with macOS.";
+"global_hotkeys_in_app_conflict_format" = "Matches in-app shortcut “%@”. The global shortcut will take precedence.";
 
 /* MARK: - macOS lyrics converter */
 "lyrics_converter_title" = "Lyrics Converter";
@@ -6651,6 +6672,12 @@
 "player_radio_artwork_style_title" = "Logo Style";
 "player_artwork_style_radio_footer" = "Edge to Edge fills the top of the player with the station logo, fading into the background below. Applies to the iPhone player in portrait.";
 "player_full_bleed_middle_softening" = "Soften Middle Area";
+"player_artwork_card_look_title" = "Card Style";
+"player_artwork_card_look_soft" = "Soft Glow";
+"player_artwork_card_look_classic" = "Classic";
+"player_artwork_card_look_description" = "Soft Glow replaces the black drop shadow with a soft halo in the artwork’s own colors, adds a faint rim that is brighter at the top, and lightly feathers the edges so the artwork floats in the background. Classic keeps the original card and shadow. Only card artwork changes; Edge to Edge artwork, the small artwork on the lyrics page and audiobook covers stay the same.";
+"player_artwork_card_float" = "Floating Artwork";
+"player_artwork_card_float_description" = "While music plays, the artwork drifts up and down very slowly, and it settles when you pause. Works with Soft Glow only and stays still when Reduce Motion is on.";
 "player_full_bleed_top_softening" = "Soften Top Edge";
 "player_full_bleed_top_softening_description" = "When the artwork fills the top of the player, the strip behind the status bar and the grabber shows a blurred copy of the artwork that sharpens as it goes down, so the time stays readable and the photo has no hard top edge. Shared by music and podcasts.";
 "player_always_dark_title" = "Always Dark Player";
@@ -8254,6 +8281,29 @@
 "custom_header_error_invalid_value" = "The value cannot contain line breaks or null characters.";
 "custom_header_error_value_too_long" = "The value is too long (4,096 bytes at most).";
 "custom_header_error_too_many" = "At most 16 headers can be added.";
+"sleep_timer_shake_to_extend" = "Shake to Extend";
+"sleep_timer_shake_to_extend_desc" = "During the final 5 minutes or fade-out, gently shake your iPhone to add 15 minutes.";
+"smart_speed_level_title" = "Pause Shortening Level";
+"smart_speed_level_off" = "Off";
+"smart_speed_level_mild" = "Gentle";
+"smart_speed_level_standard" = "Standard";
+"smart_speed_level_strong" = "Strong";
+"audio_effects_scope_all" = "All";
+"audio_effects_scope_this_show" = "This Show";
+"audio_effects_scope_this_book" = "This Book";
+"audio_effects_reset_custom" = "Reset";
+"audio_effects_effective_rate_format" = "≈ %@ effective";
+"intent_toggle_voice_boost_title" = "Toggle Enhance Voices";
+"intent_toggle_voice_boost_description" = "Turns Enhance Voices on or off for the current podcast or audiobook.";
+"intent_listening_nothing_playing" = "Nothing is playing right now.";
+"intent_voice_boost_unavailable" = "Enhance Voices is only available while playing a podcast or audiobook.";
+"intent_voice_boost_enabled" = "Enhance Voices turned on.";
+"intent_voice_boost_disabled" = "Enhance Voices turned off.";
+"intent_cycle_smart_speed_title" = "Cycle Shorten Pauses";
+"intent_cycle_smart_speed_description" = "Cycles pause-shortening intensity for the current podcast or audiobook.";
+"intent_smart_speed_unavailable" = "Shorten Pauses is only available while playing a podcast or audiobook.";
+"intent_smart_speed_set_format" = "Shorten Pauses set to %@.";
+"ai_recommendation_saved_playlist_format" = "Saved as playlist “%1$@” (%2$d songs)";
 "artist_similar_artists" = "Similar Artists in Library";
 "artist_similar_artists_setting" = "Show Similar Artists in Library";
-"artist_similar_artists_setting_footer" = "When enabled, sends the current artist name to Last.fm to find similar artists already in your library. Respects offline, Low Data Mode, and Wi-Fi-only settings.";
+"artist_similar_artists_setting_footer" = "When enabled, sends the current artist name to Last.fm to find similar artists already in your library. Respects Offline Mode and Low Data Mode.";

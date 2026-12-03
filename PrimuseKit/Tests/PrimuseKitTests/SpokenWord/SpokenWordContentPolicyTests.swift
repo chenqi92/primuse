@@ -208,6 +208,26 @@ struct SpokenWordSmartRewindPolicyTests {
         #expect(SpokenWordSmartRewindPolicy.clampedLimit(10_000) == 300)
         #expect(SpokenWordSmartRewindPolicy.limitChoices.contains(SpokenWordSmartRewindPolicy.defaultLimit))
     }
+
+    @Test("Resuming after a sleep-timer pause rewinds at least the sleep-wake floor")
+    func sleepTimerWakeRewindsAtLeastFloor() {
+        #expect(
+            SpokenWordSmartRewindPolicy.rewind(afterAway: 2, limit: 60, triggeredBySleepTimer: true)
+                == SpokenWordSmartRewindPolicy.sleepWakeMinimumRewind
+        )
+        #expect(
+            SpokenWordSmartRewindPolicy.rewind(afterAway: 2, limit: 15, triggeredBySleepTimer: true)
+                == 15
+        )
+        #expect(
+            SpokenWordSmartRewindPolicy.rewind(afterAway: 8 * 3600, limit: 120, triggeredBySleepTimer: true)
+                == 120
+        )
+        #expect(
+            SpokenWordSmartRewindPolicy.resumePosition(from: 600, away: 1, limit: 30, triggeredBySleepTimer: true)
+                == 570
+        )
+    }
 }
 
 @Suite("Spoken word skipping")
