@@ -4496,6 +4496,11 @@
 "carplay_top_audioInfo_style" = "Ses Bilgisi Görünümü";
 "carplay_audio_badge" = "Kalite Rozeti";
 "carplay_audio_badge_and_specs" = "Kalite ve Özellikler";
+"carplay_buttons_footer" = "Araçta en fazla 5 düğme gösterilir. Bir düğmeye dokunarak onu başka bir düğmeyle değiştirin; sıralamak için tutamacı sürükleyin.";
+"carplay_buttons_focus_footer" = "Odaklı oynatma stili bu sırayı araçta gizler. Buradaki değişiklikler kaydedilir ve Standart’a döndüğünüzde görünür.";
+"carplay_buttons_use_standard" = "Bu sırayı göstermek için Standart’a geç";
+"carplay_now_playing_row_detail" = "Alt sıradaki düğmeler, sağ üst düğme, şarkı sözleri";
+"carplay_now_playing_buttons" = "CarPlay oynatma ekranı düğmeleri";
 "carplay_song_actions" = "Parça seçenekleri";
 "carplay_radio_and_recommendations" = "Radyo ve öneriler";
 "carplay_suggest_less" = "Daha az öner";

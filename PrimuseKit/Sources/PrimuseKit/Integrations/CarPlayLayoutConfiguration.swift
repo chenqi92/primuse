@@ -513,6 +513,47 @@ public struct CarPlayLayoutConfiguration: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - 手机上改「最下面那一排」
+
+extension CarPlayLayoutConfiguration {
+    /// 编辑器里列的那一排:存下的(没存过就是默认那五个);右上角已经是「即将播放」时不列队列键,车上也不摆它。
+    public func editableNowPlayingButtons(isSpokenWord: Bool) -> [CarPlayNowPlayingAction] {
+        nowPlayingButtons(isSpokenWord: isSpokenWord).filter { $0 != .queue || topRightAction != .queue }
+    }
+
+    /// 还能放进这一排的:同一份可选清单里没摆上的,右上角占着的队列键除外。
+    public func addableNowPlayingButtons(isSpokenWord: Bool) -> [CarPlayNowPlayingAction] {
+        let current = editableNowPlayingButtons(isSpokenWord: isSpokenWord)
+        return CarPlayNowPlayingAction.available(isSpokenWord: isSpokenWord).filter {
+            !current.contains($0) && ($0 != .queue || topRightAction != .queue)
+        }
+    }
+
+    /// 点一颗键时列出的选择:它自己在最前(打勾),后面是还能放进来的。五颗都摆满时也能直接换,不必先删一颗。
+    public func nowPlayingButtonReplacements(for action: CarPlayNowPlayingAction, isSpokenWord: Bool) -> [CarPlayNowPlayingAction] {
+        [action] + addableNowPlayingButtons(isSpokenWord: isSpokenWord)
+    }
+
+    /// 把一颗键原地换成另一颗,位置不变;新键已经在这一排里时两颗对调。换不了(同一颗、不在这一排、
+    /// 这份清单里没有、或是右上角占着的队列键)返回 false,什么也不改。
+    @discardableResult
+    public mutating func replaceNowPlayingButton(
+        _ action: CarPlayNowPlayingAction, with replacement: CarPlayNowPlayingAction, isSpokenWord: Bool
+    ) -> Bool {
+        var buttons = editableNowPlayingButtons(isSpokenWord: isSpokenWord)
+        guard action != replacement, let index = buttons.firstIndex(of: action),
+              CarPlayNowPlayingAction.available(isSpokenWord: isSpokenWord).contains(replacement),
+              replacement != .queue || topRightAction != .queue else { return false }
+        if let other = buttons.firstIndex(of: replacement) {
+            buttons.swapAt(index, other)
+        } else {
+            buttons[index] = replacement
+        }
+        setNowPlayingButtons(buttons, isSpokenWord: isSpokenWord)
+        return true
+    }
+}
+
 /// Pure presentation and bitrate-selection policy for the CarPlay Now Playing
 /// audio-quality modal popup (`CPAlertTemplate`).
 ///

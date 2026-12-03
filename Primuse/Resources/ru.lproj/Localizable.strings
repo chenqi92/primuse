@@ -4496,6 +4496,11 @@
 "carplay_top_audioInfo_style" = "Отображение аудио";
 "carplay_audio_badge" = "Значок качества";
 "carplay_audio_badge_and_specs" = "Качество и параметры";
+"carplay_buttons_footer" = "В машине помещается до 5 кнопок. Нажмите кнопку, чтобы заменить её другой; перетащите маркер, чтобы изменить порядок.";
+"carplay_buttons_focus_footer" = "В стиле «Сосредоточенное прослушивание» этот ряд в машине не показывается. Изменения сохраняются и появятся, когда вы вернётесь к стилю «Стандартный».";
+"carplay_buttons_use_standard" = "Перейти к стилю «Стандартный» и показать ряд";
+"carplay_now_playing_row_detail" = "Нижний ряд кнопок, кнопка вверху справа, тексты песен";
+"carplay_now_playing_buttons" = "Кнопки экрана воспроизведения CarPlay";
 "carplay_song_actions" = "Действия с треком";
 "carplay_radio_and_recommendations" = "Радио и рекомендации";
 "carplay_suggest_less" = "Рекомендовать реже";

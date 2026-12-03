@@ -3355,6 +3355,7 @@
 		ECA9B480B9ED360B1563F1A2 /* CatalogUpgradeSafetyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA5DED1A474D20442FB13551 /* CatalogUpgradeSafetyTests.swift */; };
 		ECAAC9437C343E5F4F9A60E1 /* ArtistHeroArtworkView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8D7421EBB92BAD4F1B7F9C9 /* ArtistHeroArtworkView.swift */; };
 		ECAF2BA404E7CFB6B83392C5 /* AppleIntelligenceProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7795B4D14DBB045A753002F8 /* AppleIntelligenceProvider.swift */; };
+		ECB1F1B4464FE40AEABCC59D /* CarPlayNowPlayingButtonsEditingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 135183C3CB901424D571FA3C /* CarPlayNowPlayingButtonsEditingTests.swift */; };
 		ECCCD48250A85942BB01885F /* TVStreamResourceLoaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58A5CD2326E587D468F9930F /* TVStreamResourceLoaderTests.swift */; };
 		ECDDDC7107FB4CC43091C1C3 /* StoredCoverArtView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9B1688ED9374813585EC4C6 /* StoredCoverArtView.swift */; };
 		ECDEC154D08212BBCA63F5D9 /* PlaybackWordLyricsDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C2B682A62F4394D846BA786 /* PlaybackWordLyricsDiscovery.swift */; };
@@ -4115,6 +4116,7 @@
 		12F59991EAFC4E37A3C22EA3 /* LyricTrackSelectionPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricTrackSelectionPolicy.swift; sourceTree = "<group>"; };
 		1311FAE83819D951A690CABB /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/CacheSync.strings; sourceTree = "<group>"; };
 		13293A056E3172393ED220B7 /* ArtistMergePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtistMergePolicy.swift; sourceTree = "<group>"; };
+		135183C3CB901424D571FA3C /* CarPlayNowPlayingButtonsEditingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayNowPlayingButtonsEditingTests.swift; sourceTree = "<group>"; };
 		135CA6C804F75302640FD895 /* LibraryInsightRecordStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryInsightRecordStoreTests.swift; sourceTree = "<group>"; };
 		13618BBC1AAAA6A08A1BC763 /* SpokenWordPartTitleLabel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpokenWordPartTitleLabel.swift; sourceTree = "<group>"; };
 		1365182302DDAB2FEAD0FB48 /* SourceLyricsDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceLyricsDocument.swift; sourceTree = "<group>"; };
@@ -9368,6 +9370,7 @@
 				4BEBA1EE13D6FA2A8D067FDB /* CarPlayCatalogScaleTests.swift */,
 				746DF16EAA8A85F4915C7A0F /* CarPlayEditorCatalogListsTests.swift */,
 				FF79136405E8277A347A1CA8 /* CarPlayEditorRenderingTests.swift */,
+				135183C3CB901424D571FA3C /* CarPlayNowPlayingButtonsEditingTests.swift */,
 				2F8559616C14B88D9D849185 /* CarPlayPickerSongOrderTests.swift */,
 				91DAAE4B0282E5F455CF4C4B /* CarPlayReleasedListsTests.swift */,
 				63F2BF0692D7D3A853257830 /* CatalogAuthoritativeWriteTests.swift */,
@@ -10603,6 +10606,7 @@
 				851CAB99E33DC62C0D8F9AEE /* CarPlayCatalogScaleTests.swift in Sources */,
 				FA8F557B495185CE0484F012 /* CarPlayEditorCatalogListsTests.swift in Sources */,
 				EDBAA6D45F7DDCB2D39E1E06 /* CarPlayEditorRenderingTests.swift in Sources */,
+				ECB1F1B4464FE40AEABCC59D /* CarPlayNowPlayingButtonsEditingTests.swift in Sources */,
 				39DF8CB7D639C7B0207283FE /* CarPlayPickerSongOrderTests.swift in Sources */,
 				97E47882C10CAE731A79B5AE /* CarPlayReleasedListsTests.swift in Sources */,
 				45F7D0FFDE848CB2DB4951CD /* CatalogAuthoritativeWriteTests.swift in Sources */,

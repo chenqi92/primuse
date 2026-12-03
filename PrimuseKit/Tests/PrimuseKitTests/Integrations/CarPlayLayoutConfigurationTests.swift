@@ -185,4 +185,57 @@ struct CarPlayLayoutConfigurationTests {
         #expect(CarPlayHomeMorePolicy.hasMore(fetchedCount: 5, itemLimit: 6, shownCount: 2))
         #expect(!CarPlayHomeMorePolicy.hasMore(fetchedCount: 0, itemLimit: 6, shownCount: 0))
     }
+
+    /// 五颗都摆满(默认就是满的)时也能直接把一颗换成别的,位置不变;音乐和有声各管各的,
+    /// 专注播放下照样能改、存下来,换回标准就出现在车上。
+    @Test func fullRowButtonsCanBeReplacedInPlace() throws {
+        var config = CarPlayLayoutConfiguration()
+        // `#expect` 里不能直接调变更方法:先换,再看结果。
+        func replace(_ action: CarPlayNowPlayingAction, _ replacement: CarPlayNowPlayingAction, spoken: Bool = false) -> Bool {
+            config.replaceNowPlayingButton(action, with: replacement, isSpokenWord: spoken)
+        }
+        #expect(config.editableNowPlayingButtons(isSpokenWord: false) == [.shuffle, .repeatMode, .like, .audioQuality, .audioBitRate])
+        // 右上角默认是「即将播放」:队列键不在可选里。
+        #expect(config.addableNowPlayingButtons(isSpokenWord: false) == [.audioBadge, .songActions, .album, .artist, .audioFormat, .audioResolution])
+        #expect(config.nowPlayingButtonReplacements(for: .audioBitRate, isSpokenWord: false).first == .audioBitRate)
+        #expect(config.nowPlayingButtonReplacements(for: .audioBitRate, isSpokenWord: false).dropFirst()
+            == config.addableNowPlayingButtons(isSpokenWord: false)[...])
+
+        #expect(replace(.audioBitRate, .audioBadge))
+        #expect(config.nowPlayingButtons(isSpokenWord: false) == [.shuffle, .repeatMode, .like, .audioQuality, .audioBadge])
+        #expect(config.customSpokenWordButtons == nil)
+        #expect(config.visibleNowPlayingButtons(isSpokenWord: false, isLiveRadio: false, supportsPlaybackRate: false)
+            == [.shuffle, .repeatMode, .like, .audioQuality, .audioBadge])
+
+        // 换成已经在这一排里的:两颗对调。
+        #expect(replace(.shuffle, .like))
+        #expect(config.nowPlayingButtons(isSpokenWord: false) == [.like, .repeatMode, .shuffle, .audioQuality, .audioBadge])
+        // 换不了的什么也不改:同一颗、不在这一排、清单里没有、右上角占着的队列键。
+        let before = config
+        #expect(!replace(.like, .like))
+        #expect(!replace(.artist, .album))
+        #expect(!replace(.like, .playbackRate))
+        #expect(!replace(.like, .queue))
+        #expect(config == before)
+        // 右上角换成别的,队列键就能放进这一排。
+        config.topRightAction = .audioInfo
+        #expect(config.addableNowPlayingButtons(isSpokenWord: false).contains(.queue))
+        #expect(replace(.audioBadge, .queue))
+        #expect(config.nowPlayingButtons(isSpokenWord: false).last == .queue)
+
+        // 有声那一排单独存。
+        #expect(replace(.slowerPlaybackRate, .like, spoken: true))
+        #expect(config.nowPlayingButtons(isSpokenWord: true) == [.skipBackward, .like, .playbackRate, .fasterPlaybackRate, .skipForward])
+        #expect(!replace(.like, .artist, spoken: true), "artist is music-only")
+
+        // 专注播放:车上不摆这一排,改动照样存下,换回标准就出现。
+        config.apply(.focus)
+        #expect(config.visibleNowPlayingButtons(isSpokenWord: false, isLiveRadio: false, supportsPlaybackRate: true).isEmpty)
+        #expect(replace(.repeatMode, .album))
+        config.minimalNowPlaying = false
+        #expect(config.visibleNowPlayingButtons(isSpokenWord: false, isLiveRadio: false, supportsPlaybackRate: true).contains(.album))
+        let restored = try JSONDecoder().decode(CarPlayLayoutConfiguration.self, from: JSONEncoder().encode(config))
+        #expect(restored.nowPlayingButtons(isSpokenWord: false) == config.nowPlayingButtons(isSpokenWord: false))
+        #expect(restored.nowPlayingButtons(isSpokenWord: true) == config.nowPlayingButtons(isSpokenWord: true))
+    }
 }

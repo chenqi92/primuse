@@ -4496,6 +4496,11 @@
 "carplay_top_audioInfo_style" = "Estilo de info de audio";
 "carplay_audio_badge" = "Insignia de calidad";
 "carplay_audio_badge_and_specs" = "Calidad y datos";
+"carplay_buttons_footer" = "En el auto caben hasta 5 botones. Toca un botón para cambiarlo por otro; arrastra el control para reordenar.";
+"carplay_buttons_focus_footer" = "El estilo Reproducción enfocada oculta esta fila en el auto. Los cambios se guardan y aparecen al volver a Estándar.";
+"carplay_buttons_use_standard" = "Cambiar a Estándar para mostrar esta fila";
+"carplay_now_playing_row_detail" = "Fila inferior de botones, botón superior derecho, letras";
+"carplay_now_playing_buttons" = "Botones de reproducción de CarPlay";
 "carplay_song_actions" = "Acciones de la canción";
 "carplay_radio_and_recommendations" = "Radio y recomendaciones";
 "carplay_suggest_less" = "Sugerir menos";

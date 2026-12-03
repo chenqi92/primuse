@@ -397,6 +397,7 @@ enum SettingsCatalogData {
         SettingDefinition(id: "carplay.afterPlay", titleKey: "carplay_open_after_play", iosPage: .carplay, macPage: nil),
         SettingDefinition(id: "carplay.podcastTab", titleKey: "listening_space_podcast", iosPage: .carplay, macPage: nil, keywords: ["CarPlay", "podcast", "播客", "车机", "标签页", "tab"], anchor: "carplay.sections"),
         SettingDefinition(id: "carplay.minimal", titleKey: "carplay_minimal_controls", iosPage: .carplay, macPage: nil, keywords: ["CarPlay", "沉浸", "专注", "全屏"]),
+        SettingDefinition(id: "carplay.buttons", titleKey: "carplay_now_playing_buttons", iosPage: .carplay, macPage: nil, keywords: ["CarPlay", "车机", "车载", "按钮", "车机按钮", "底部", "下面一排", "五个按钮", "buttons", "bottom row"]),
         SettingDefinition(id: "security.httpsTrust", titleKey: "https_certificate_trust", iosPage: .domains, macPage: .domains, keywords: ["Trusted self-signed certificates"]),
         SettingDefinition(id: "security.addTrustedDomain", titleKey: "add_trusted_domain", iosPage: .domains, macPage: .domains, keywords: ["domain_placeholder", "add_trusted_domain_message", "Add Domain"]),
         SettingDefinition(id: "security.httpDomains", titleKey: "insecure_http_domains", iosPage: .domains, macPage: nil),

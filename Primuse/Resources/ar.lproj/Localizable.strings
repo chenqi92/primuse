@@ -4496,6 +4496,11 @@
 "carplay_top_audioInfo_style" = "عرض معلومات الصوت";
 "carplay_audio_badge" = "شارة الجودة";
 "carplay_audio_badge_and_specs" = "الجودة والمواصفات";
+"carplay_buttons_footer" = "يتسع شريط السيارة لخمسة أزرار كحد أقصى. اضغط على زر لاستبداله بزر آخر، واسحب المقبض لإعادة الترتيب.";
+"carplay_buttons_focus_footer" = "نمط «تشغيل مركّز» يخفي هذا الصف في السيارة. تُحفَظ التغييرات هنا وتظهر عند الرجوع إلى النمط المعياري.";
+"carplay_buttons_use_standard" = "التبديل إلى النمط المعياري لإظهار هذا الصف";
+"carplay_now_playing_row_detail" = "صف الأزرار السفلي، الزر العلوي، الكلمات";
+"carplay_now_playing_buttons" = "أزرار شاشة التشغيل في CarPlay";
 "carplay_song_actions" = "خيارات الأغنية";
 "carplay_radio_and_recommendations" = "الراديو والتوصيات";
 "carplay_suggest_less" = "اقتراح هذه الأغنية أقل";
