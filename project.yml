@@ -420,6 +420,7 @@ targets:
       - path: PrimuseTests/AIRequestQuotaTests.swift
       - path: PrimuseTests/GeminiAudioQuotaTests.swift
       - path: PrimuseTests/YearlyReportArtworkServiceTests.swift
+      - path: PrimuseTests/SpokenWordAudioEffectsTests.swift
       - path: PrimuseTests/Support/MusicLibrary+CatalogTestInspection.swift
       - path: PrimuseTests/Support/LegacyIncrementalSongStoreTestWriter.swift
     dependencies:

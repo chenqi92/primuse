@@ -47,9 +47,8 @@ extension AudioPlayerService {
         smartSpeedSavingsMeter.reset()
         smartSpeedNowPlayingBaseline = 0
         defer {
-            // Spoken word runs at its own speed; switching between a book and a
-            // song switches the rate with it.
-            if wasSpokenWord != currentItemIsSpokenWord { applyPlaybackRate() }
+            // Spoken word runs at its own speed (including per-book/show rates).
+            if wasSpokenWord || currentItemIsSpokenWord { applyPlaybackRate() }
             // 语音增强同理:换到有声内容时换上说话用的均衡与压缩,换回音乐时还原。
             applySpokenWordVoiceBoost()
         }
@@ -63,7 +62,7 @@ extension AudioPlayerService {
             return
         }
         let kind = SpokenWordStore.shared.kind(for: song)
-        currentItemIsSpokenWord = kind.isSpokenWordListening
+        currentItemIsSpokenWord = !isRadioPlaybackSong(song) && kind.isSpokenWordListening
         let isAmbient = kind == .ambient && !isRadioPlaybackSong(song) && !PodcastPlaybackSong.isEpisode(song)
         if currentItemIsAmbient != isAmbient { currentItemIsAmbient = isAmbient }
         if let override = pendingSpokenWordSeekOverride, override.songID != song.id {
@@ -148,7 +147,7 @@ extension AudioPlayerService {
         let kind = SpokenWordStore.shared.kind(for: song)
         let isAmbient = kind == .ambient && !isRadioPlaybackSong(song) && !PodcastPlaybackSong.isEpisode(song)
         if currentItemIsAmbient != isAmbient { currentItemIsAmbient = isAmbient }
-        let isSpokenWord = kind.isSpokenWordListening
+        let isSpokenWord = !isRadioPlaybackSong(song) && kind.isSpokenWordListening
         currentSpokenWordIntroOutro = isSpokenWord ? spokenWordIntroOutro(for: song) : nil
         reconcileSpokenWordChapterRepeat()
         guard isSpokenWord != currentItemIsSpokenWord else { return }

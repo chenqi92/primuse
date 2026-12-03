@@ -21,6 +21,19 @@ struct WatchPlaybackOptionsView: View {
                 if store.offersPlaybackModes {
                     playbackModeRow
                 }
+                if store.offersSpokenWordEffectsControls {
+                    Section {
+                        if store.canCyclePlaybackRate {
+                            playbackRateRow
+                        }
+                        if store.canToggleVoiceBoost {
+                            voiceBoostRow
+                        }
+                        if store.canCycleSmartSpeed {
+                            smartSpeedRow
+                        }
+                    }
+                }
                 if !store.isLiveStream, store.duration > 0 {
                     Button(action: onShowSeek) {
                         Label(WatchString("ext.watch.seek.title"), systemImage: "timeline.selection")
@@ -69,6 +82,61 @@ struct WatchPlaybackOptionsView: View {
             }
         }
         .accessibilityValue(WatchString(store.playbackMode.titleKey))
+    }
+
+    private var playbackRateRow: some View {
+        Button {
+            store.cyclePlaybackRate()
+        } label: {
+            Label {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(WatchString("ext.watch.playbackSpeed"))
+                    Text(store.formattedPlaybackRate)
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(store.accent)
+                }
+            } icon: {
+                Image(systemName: "speedometer")
+                    .foregroundStyle(store.accent)
+            }
+        }
+    }
+
+    private var voiceBoostRow: some View {
+        Button {
+            store.toggleVoiceBoost()
+        } label: {
+            Label {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(WatchString("ext.watch.voiceBoost"))
+                    Text(WatchString(store.voiceBoostEnabled ? "ext.watch.on" : "ext.watch.off"))
+                        .font(.footnote)
+                        .foregroundStyle(store.voiceBoostEnabled ? store.accent : Color.secondary)
+                }
+            } icon: {
+                Image(systemName: store.voiceBoostEnabled ? "waveform.circle.fill" : "waveform")
+                    .foregroundStyle(store.voiceBoostEnabled ? store.accent : Color.secondary)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+        }
+    }
+
+    private var smartSpeedRow: some View {
+        Button {
+            store.cycleSmartSpeed()
+        } label: {
+            Label {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(WatchString("ext.watch.smartSpeed"))
+                    Text(WatchString(store.smartSpeedTitleKey))
+                        .font(.footnote)
+                        .foregroundStyle(store.smartSpeedIsActive ? store.accent : Color.secondary)
+                }
+            } icon: {
+                Image(systemName: store.smartSpeedIsActive ? "gauge.with.dots.needle.67percent" : "gauge.with.dots.needle.0percent")
+                    .foregroundStyle(store.smartSpeedIsActive ? store.accent : Color.secondary)
+            }
+        }
     }
 
     private var outputRow: some View {

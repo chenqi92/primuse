@@ -2984,41 +2984,16 @@ struct SpokenWordBookSpeedMenu: View {
     var showsIcon = true
     /// 给了就画成这么高的胶囊键,和同一排的圆键对齐(本地节目页,#336);不给是系统的描边按钮。
     var keyHeight: CGFloat? = nil
+    var isPodcastContext = false
 
     @Environment(AudioPlayerService.self) private var player
+    @State private var showsAudioEffects = false
 
     var body: some View {
         _ = SpokenWordStore.shared.revision
-        let hasOwnRate = SpokenWordStore.shared.playbackRate(forBookID: bookID) != nil
         let rate = player.spokenWordRate(forBookID: bookID)
-        let globalRate = SpokenWordPlaybackRatePolicy.clamped(player.playbackSettings.spokenWordPlaybackRate)
-        return Menu {
-            Button {
-                player.setSpokenWordRate(nil, forBookID: bookID)
-            } label: {
-                let title = String(
-                    format: String(localized: "spoken_word_book_speed_default_format"),
-                    SpokenWordPlaybackRatePolicy.label(for: globalRate)
-                )
-                if hasOwnRate {
-                    Text(verbatim: title)
-                } else {
-                    Label(title, systemImage: "checkmark")
-                }
-            }
-            Divider()
-            ForEach(SpokenWordPlaybackRatePolicy.presets, id: \.self) { preset in
-                Button {
-                    player.setSpokenWordRate(preset, forBookID: bookID)
-                } label: {
-                    let title = SpokenWordPlaybackRatePolicy.label(for: preset)
-                    if hasOwnRate, abs(preset - rate) < 0.001 {
-                        Label(title, systemImage: "checkmark")
-                    } else {
-                        Text(verbatim: title)
-                    }
-                }
-            }
+        return Button {
+            showsAudioEffects = true
         } label: {
             #if os(macOS)
             Label(SpokenWordPlaybackRatePolicy.label(for: rate), systemImage: "gauge.with.dots.needle.67percent")
@@ -3050,13 +3025,19 @@ struct SpokenWordBookSpeedMenu: View {
             #endif
         }
         #if os(macOS)
-        // 与旁边「继续」同高的一颗按钮, 不是系统的弹出菜单外观。
-        .menuStyle(.button)
         .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .fixedSize()
+        .popover(isPresented: $showsAudioEffects, arrowEdge: .bottom) {
+            SpokenWordAudioEffectsSheet(targetBookID: bookID, isPodcastContext: isPodcastContext)
+                .frame(width: 340)
+        }
         #else
         .modifier(SpokenWordSpeedKeyStyle(usesKeyFace: keyHeight != nil))
+        .sheet(isPresented: $showsAudioEffects) {
+            SpokenWordAudioEffectsSheet(targetBookID: bookID, isPodcastContext: isPodcastContext)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
         #endif
         .accessibilityLabel(Text("spoken_word_book_speed"))
         .accessibilityValue(Text(verbatim: SpokenWordPlaybackRatePolicy.label(for: rate)))
