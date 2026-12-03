@@ -251,18 +251,15 @@ struct HomeForYouSection: View {
     private var unitRawValue = AIRecommendationUnit.defaultUnit.rawValue
     @AppStorage(AlbumRecommendationService.homeVisibilityKey) private var showsAlbumPick = true
     @State private var openedAlbum: Album?
+    @State private var presentationCache = ObservedDerivation<HomeForYouPresentation.Inputs, HomeForYouPresentation>()
 
     private var feed: HomeForYouAIFeed { .shared }
 
     var body: some View {
         let unit = AIRecommendationUnit.stored(unitRawValue)
-        let presentation = HomeForYouPresentation(
-            results: results,
-            unit: unit,
-            excludesCurrentAlbumPick: showsAlbumPick,
-            library: library,
-            intelligence: intelligence,
-            feed: feed
+        let presentation = HomeForYouPresentation.cached(
+            in: presentationCache, results: results, unit: unit, excludesCurrentAlbumPick: showsAlbumPick,
+            library: library, intelligence: intelligence, feed: feed
         )
         VStack(alignment: .leading, spacing: 10) {
             header(presentation)
@@ -862,18 +859,15 @@ struct MacHomeForYouSection: View {
     @AppStorage(AIRecommendationUnit.storageKey)
     private var unitRawValue = AIRecommendationUnit.defaultUnit.rawValue
     @AppStorage(AlbumRecommendationService.homeVisibilityKey) private var showsAlbumPick = true
+    @State private var presentationCache = ObservedDerivation<HomeForYouPresentation.Inputs, HomeForYouPresentation>()
 
     private var feed: HomeForYouAIFeed { .shared }
 
     var body: some View {
         let unit = AIRecommendationUnit.stored(unitRawValue)
-        let presentation = HomeForYouPresentation(
-            results: results,
-            unit: unit,
-            excludesCurrentAlbumPick: showsAlbumPick,
-            library: library,
-            intelligence: intelligence,
-            feed: feed
+        let presentation = HomeForYouPresentation.cached(
+            in: presentationCache, results: results, unit: unit, excludesCurrentAlbumPick: showsAlbumPick,
+            library: library, intelligence: intelligence, feed: feed
         )
         VStack(alignment: .leading, spacing: PMSpace.m) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {

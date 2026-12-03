@@ -2634,6 +2634,7 @@ struct HomeView: View {
                     snapshot: books,
                     limit: sectionItemCount(.audiobooks, 10),
                     excludesInProgressWhenAutomatic: showBooksInProgress,
+                    snapshotGeneration: spokenWordBooks.snapshotGeneration,
                     openSpace: openSpace
                 )
             }
