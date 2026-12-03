@@ -155,13 +155,15 @@ extension AudioPlayerService {
             : Self.decodedAudioLookahead
     }
 
-    func shouldUseAirPlaySampleBufferBackend(for song: Song?) -> Bool {
+    func shouldUseAirPlaySampleBufferBackend(for song: Song?, isAirPlayOutput: Bool? = nil) -> Bool {
         guard let song else { return false }
         if airPlaySampleBufferFallbackSongID == song.id {
             return false
         }
-        let effectsEnabled = audioEffectsService.effectChainEnabled
-            && (audioEffectsService.compressorEnabled || audioEffectsService.reverbEnabled)
+        let voiceBoostActive = effectiveVoiceBoostActive(for: song)
+        let effectsEnabled = (audioEffectsService.effectChainEnabled
+            && (audioEffectsService.compressorEnabled || audioEffectsService.reverbEnabled))
+            || voiceBoostActive
         let musicHapticsActive: Bool
         #if os(iOS)
         musicHapticsActive = playbackSettings.musicHapticsEnabled && MusicHapticsEngine.isHardwareSupported
@@ -169,7 +171,7 @@ extension AudioPlayerService {
         musicHapticsActive = false
         #endif
         return AirPlayBufferedPlaybackPolicy.shouldUseSampleBufferBackend(
-            isAirPlayOutput: audioEngine.outputRouteIsAirPlay,
+            isAirPlayOutput: isAirPlayOutput ?? audioEngine.outputRouteIsAirPlay,
             isDSDCarrier: false,
             isLiveRadio: isLiveRadio,
             isAppleMusic: isAppleMusicMode,
@@ -177,7 +179,7 @@ extension AudioPlayerService {
             isKaraokeActive: isKaraokeSessionActive,
             isMedleyActive: isMedleyActive,
             isHighFidelityOutput: outputMode(for: song) == .highFidelity,
-            equalizerEnabled: equalizerService.isEnabled,
+            equalizerEnabled: equalizerService.isEnabled || voiceBoostActive,
             effectsEnabled: effectsEnabled,
             spatialAudioEnabled: playbackSettings.spatialAudioEnabled,
             crossfadeEnabled: playbackSettings.crossfadeEnabled,
@@ -214,6 +216,8 @@ extension AudioPlayerService {
             _ = audioEffectsService.effectChainEnabled
             _ = audioEffectsService.compressorEnabled
             _ = audioEffectsService.reverbEnabled
+            _ = playbackSettings.spokenWordVoiceBoostEnabled
+            _ = SpokenWordAudioEffectsPreferences.shared.revision
             _ = playbackSettings.spatialAudioEnabled
             _ = playbackSettings.crossfadeEnabled
         } onChange: { [weak self] in

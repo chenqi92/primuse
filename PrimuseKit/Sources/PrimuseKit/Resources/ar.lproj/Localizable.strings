@@ -1083,3 +1083,14 @@
 "listeningShare.error.tooLarge" = "يتجاوز المحتوى المشترك الحجم المدعوم أو يتضمن ملفات صوتية لا يمكن تصديرها.";
 "listeningShare.error.incompleteFile" = "الملف غير مكتمل. يرجى مشاركته مرة أخرى.";
 "send_to_tv_credential_custom_headers" = "رؤوس HTTP مخصصة";
+"server_identity_mismatch_error" = "الخادم على العنوان %@ ليس الخادم الذي اتصل به هذا المصدر من قبل. لم يرسل Primuse بيانات تسجيل الدخول إليه.";
+"server_identity_notice_title" = "ليس الخادم المعروف سابقًا";
+"server_identity_notice_message" = "الخادم على العنوان %@ ليس الخادم الذي اتصل به هذا المصدر من قبل، لذلك لم يسجّل Primuse الدخول إليه. قد يحدث هذا على شبكة Wi-Fi أخرى تستخدم العناوين نفسها التي تستخدمها شبكتك المنزلية.";
+"server_identity_notice_choose" = "اختر ما تريد فعله";
+"server_identity_trust_action" = "الوثوق بهذا الخادم";
+"server_identity_keep_not_connecting_action" = "الاستمرار في عدم الاتصال";
+"server_identity_decision_message" = "لا تثق به إلا إذا استبدلت الخادم أو أعدت تثبيته؛ وسيسجّل Primuse الدخول إليه من الآن فصاعدًا. إذا اخترت الاستمرار في عدم الاتصال، فلن يسجّل Primuse الدخول إلى هذا الخادم ولن يذكّرك به مرة أخرى.";
+"server_identity_diag_title" = "هوية الخادم";
+"server_identity_diag_first_use" = "أول اتصال بهذا العنوان. سيتذكر Primuse هذا الخادم بعد تسجيل الدخول.";
+"server_identity_diag_match" = "هذا هو الخادم نفسه كما في السابق.";
+"server_identity_diag_mismatch_suggestion" = "إذا استبدلت الخادم أو أعدت تثبيته، فاختر «الوثوق بهذا الخادم» في المصدر. وإلا فاتصل من شبكتك الخاصة أو عبر العنوان العام.";

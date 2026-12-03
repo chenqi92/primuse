@@ -959,10 +959,10 @@ struct LibraryView: View {
             // `libraryStackRegistersCollectionDetails`）。登记在分类页里面时，极简模式下点流派
             // 卡片没有反应，经典模式下能进；专辑、艺人、歌单一直登记在这里，两种模式都正常。
             .navigationDestination(for: LibraryGenre.self) { genre in
-                GenreDetailView(genre: genre)
+                GenreDetailView(genre: genre).mediaZoomDestination(.genre, id: genre.id)
             }
             .navigationDestination(for: SmartPlaylist.self) { smart in
-                SmartPlaylistDetailView(smartPlaylistID: smart.id)
+                SmartPlaylistDetailView(smartPlaylistID: smart.id).mediaZoomDestination(.smartPlaylist, id: smart.id)
             }
             .onAppear {
                 if deepLink == nil, rootSection == nil {
@@ -1539,14 +1539,13 @@ struct LibraryView: View {
                         title: album.title,
                         subtitle: album.artistName ?? String(localized: "unknown_artist")
                     ) { size in
-                        QuickAccessArtworkView(item: .album(album), size: size, cornerRadius: 16) {
+                        QuickAccessArtworkView(item: .album(album), size: size, cornerRadius: 16, usesZoomSource: true) {
                             libraryAlbumArtwork(album, size: size, cornerRadius: 16, showsPlaceholder: true)
                         }
                     }
                 }
                 .buttonStyle(.plain)
                 .contextMenu { favoriteMenu(.album(album)) }
-                .mediaZoomSource(.album, id: album.id)
             }
         case .artist:
             if let artist = library.favoriteArtist(id: pin.itemID) {
@@ -1555,14 +1554,13 @@ struct LibraryView: View {
                         title: artist.name,
                         subtitle: countText(artist.albumCount, unitKey: "albums_count")
                     ) { size in
-                        QuickAccessArtworkView(item: .artist(artist), size: size, cornerRadius: 16) {
+                        QuickAccessArtworkView(item: .artist(artist), size: size, cornerRadius: 16, usesZoomSource: true) {
                             libraryArtistArtwork(artist, size: size, cornerRadius: size / 2, showsPlaceholder: true)
                         }
                     }
                 }
                 .buttonStyle(.plain)
                 .contextMenu { favoriteMenu(.artist(artist)) }
-                .mediaZoomSource(.artist, id: artist.id)
             }
         case .playlist:
             if pin.itemID == MusicLibrary.likedSongsPlaylistID {
@@ -1574,14 +1572,13 @@ struct LibraryView: View {
                             unitKey: "songs_count"
                         )
                     ) { size in
-                        QuickAccessArtworkView(item: .playlist(likedPlaylist), size: size, cornerRadius: 16) {
+                        QuickAccessArtworkView(item: .playlist(likedPlaylist), size: size, cornerRadius: 16, usesZoomSource: true) {
                             likedArtwork(size: size, cornerRadius: 16)
                         }
                     }
                 }
                 .buttonStyle(.plain)
                 .contextMenu { favoriteMenu(.playlist(likedPlaylist)) }
-                .mediaZoomSource(.playlist, id: likedPlaylist.id)
             } else if let playlist = regularPlaylists.first(where: { $0.id == pin.itemID }) {
                 NavigationLink(value: playlist) {
                     quickAccessLabel(
@@ -1591,14 +1588,13 @@ struct LibraryView: View {
                             unitKey: "songs_count"
                         )
                     ) { size in
-                        QuickAccessArtworkView(item: .playlist(playlist), size: size, cornerRadius: 16) {
+                        QuickAccessArtworkView(item: .playlist(playlist), size: size, cornerRadius: 16, usesZoomSource: true) {
                             playlistArtwork(playlist, size: size, cornerRadius: 16)
                         }
                     }
                 }
                 .buttonStyle(.plain)
                 .contextMenu { favoriteMenu(.playlist(playlist)) }
-                .mediaZoomSource(.playlist, id: playlist.id)
             }
         case .folder:
             if let id = pin.folderNodeID, let node = favoriteFolderModel.index?.node(withID: id) {
@@ -1620,13 +1616,13 @@ struct LibraryView: View {
         case .book:
             if let favorite = FavoriteCollectionResolver.book(id: pin.itemID, library: library) {
                 NavigationLink {
-                    SpokenWordBookDetailView(bookID: favorite.book.id)
+                    SpokenWordBookDetailView(bookID: favorite.book.id).mediaZoomDestination(.spokenWordBook, id: favorite.book.id)
                 } label: {
                     quickAccessLabel(
                         title: favorite.book.title,
                         subtitle: SpokenWordBookSupport.subtitle(favorite.book)
                     ) { size in
-                        FavoriteCollectionArtwork(entry: .book(favorite), size: size)
+                        FavoriteCollectionArtwork(entry: .book(favorite), size: size, usesZoomSource: true)
                     }
                 }
                 .buttonStyle(.plain)

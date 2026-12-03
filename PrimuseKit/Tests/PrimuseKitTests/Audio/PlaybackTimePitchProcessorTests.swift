@@ -41,10 +41,12 @@ struct PlaybackTimePitchProcessorTests {
         processor.apply(rate: 10, pitchCents: -3000)
         #expect(processor.spectralNode.rate == 2)
         #expect(processor.spectralNode.pitch == -2400)
+        processor.apply(rate: 10, pitchCents: 0, isSpokenWord: true)
+        #expect(processor.spectralNode.rate == 3)
     }
 
     @Test("Rendered speech-speed output has the requested duration and retains pitch",
-          arguments: [Float(0.5), 1.25, 1.5, 2])
+          arguments: [Float(0.5), 1.25, 1.5, 2, 2.5, 3])
     func renderedRate(_ rate: Float) throws {
         let fixture = try Fixture()
         defer { fixture.stop() }
@@ -55,7 +57,8 @@ struct PlaybackTimePitchProcessorTests {
         let last = try #require(audible.last)
         let duration = Double(last - first) / fixture.sampleRate
         #expect(abs(duration - 2 / Double(rate)) < 0.12)
-        let middle = Array(output[Int(fixture.sampleRate * 0.3)..<Int(fixture.sampleRate * 0.7)])
+        let span = last - first
+        let middle = Array(output[(first + span / 4)..<(first + span * 3 / 4)])
         #expect(abs(frequency(middle, sampleRate: fixture.sampleRate) - 220) < 4)
     }
 

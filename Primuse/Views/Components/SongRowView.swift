@@ -175,11 +175,11 @@ struct SongRowView: View {
         // 菜单修饰符跨选择态常驻，iPhone 选择中只把内容清空（空菜单不弹出）：
         // 按开关拆掉修饰符会替换承载菜单的子树，正是 77906e03 修过的崩溃形态。
         .songRowContextMenu(isEnabled: actionRequest == nil && !actionsOnly) {
-            if !hidesContextMenuDuringSelection {
-                songActionMenuContent(
-                    entryPoint: .songRowContextMenu,
-                    offline: offlineSnapshot
-                )
+            // Mac 上右键点在多选中选中的行上:菜单作用于全部选中的歌。
+            SongSelectionAwareContextMenu(selection: selection, songID: song.id) {
+                if !hidesContextMenuDuringSelection {
+                    songActionMenuContent(entryPoint: .songRowContextMenu, offline: offlineSnapshot)
+                }
             }
         }
         .menuOrder(.fixed)
@@ -1753,7 +1753,7 @@ private extension View {
 
 /// 正在播那一行的波形。单独一个视图:播放、暂停只重画这一个图标;只有正在播的那一行会建它,
 /// 别的行不观察播放状态。播放时律动,暂停时停在完整的静止波形。
-private struct SongRowPlayingWaveform: View {
+struct SongRowPlayingWaveform: View {
     @Environment(AudioPlayerService.self) private var player
     let tint: Color
 

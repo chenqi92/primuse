@@ -1136,3 +1136,14 @@
 "listeningShare.error.tooLarge" = "Der geteilte Inhalt ist zu groß oder enthält Audio, das sich nicht exportieren lässt.";
 "listeningShare.error.incompleteFile" = "Die Datei ist unvollständig. Bitte teile sie erneut.";
 "send_to_tv_credential_custom_headers" = "eigene HTTP-Header";
+"server_identity_mismatch_error" = "Der Server unter %@ ist nicht der, mit dem sich diese Quelle zuvor verbunden hat. Primuse hat ihm keine Anmeldedaten gesendet.";
+"server_identity_notice_title" = "Nicht der bekannte Server";
+"server_identity_notice_message" = "Der Server unter %@ ist nicht der, mit dem sich diese Quelle zuvor verbunden hat, deshalb hat sich Primuse nicht angemeldet. Das kann in einem anderen WLAN passieren, das dieselben Adressen wie dein Heimnetz verwendet.";
+"server_identity_notice_choose" = "Auswählen, was passieren soll";
+"server_identity_trust_action" = "Diesem Server vertrauen";
+"server_identity_keep_not_connecting_action" = "Weiterhin nicht verbinden";
+"server_identity_decision_message" = "Vertraue ihm nur, wenn du deinen Server ersetzt oder neu installiert hast; Primuse meldet sich dann künftig bei ihm an. Wenn du weiterhin nicht verbindest, meldet sich Primuse nicht an und erinnert dich nicht mehr an diesen Server.";
+"server_identity_diag_title" = "Serveridentität";
+"server_identity_diag_first_use" = "Erste Verbindung zu dieser Adresse. Nach der Anmeldung merkt sich Primuse diesen Server.";
+"server_identity_diag_match" = "Das ist derselbe Server wie zuvor.";
+"server_identity_diag_mismatch_suggestion" = "Wenn du den Server ersetzt oder neu installiert hast, wähle bei der Quelle „Diesem Server vertrauen“. Andernfalls verbinde dich aus deinem eigenen Netzwerk oder über die öffentliche Adresse.";

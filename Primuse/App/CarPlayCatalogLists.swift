@@ -28,7 +28,7 @@ enum CarPlayArtworkLoadPolicy {
 }
 
 /// 车机上那几份按内容列的表 —— 专辑 A–Z、歌曲 A–Z、喜欢的专辑、环境音、有声书架与本机播客节目的歌、打开的文件夹
-/// 这一层的歌 —— 在歌曲模型不在内存里时从曲库目录取(C2;两份艺人列表见 `CarPlayArtistLists`,写法相同)。
+/// 这一层的歌、打开的歌单 —— 在歌曲模型不在内存里时从曲库目录取(C2;两份艺人列表见 `CarPlayArtistLists`,写法相同)。
 ///
 /// 模型在内存里时照旧在内存里取,一字不差。不在时用与内存里同一组、同一先后的目录查询,在主线程外跑;每份列表记住最近
 /// 一份答案(按目录与它的修订号认)。答不出(目录读不了、读失败)时给同一份列表的上一份,一份都没有时 nil:车机摆一行
@@ -50,6 +50,8 @@ final class CarPlayCatalogLists {
     @ObservationIgnored private var watchGeneration = 0
     /// 记着的文件夹层,最近打开的在后:只留最近几层,一层层点下去不会一直攒着。
     @ObservationIgnored private var folderLists: [CarPlayCatalogList] = []
+    /// 记着的歌单,同上(一张至多 5,000 首)。
+    @ObservationIgnored private var playlistLists: [CarPlayCatalogList] = []
     /// 车机断开、内存吃紧时放掉记着的答案(它们只是缓存,再问时重读)。
     @ObservationIgnored nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
 
@@ -74,6 +76,7 @@ enum CarPlayCatalogList: Hashable, Sendable {
     case ambient(limit: Int)
     case spokenWord(SpokenWordCollection)
     case folderSongs(LibraryFolderNodeID)
+    case playlistSongs(String)
 }
 
 extension CarPlayCatalogLists {
@@ -84,11 +87,14 @@ extension CarPlayCatalogLists {
 
     /// 记着的文件夹层至多几层。
     static let rememberedFolderLevels = 6
+    /// 记着的歌单至多几张(打开着的那张的歌本来就挂在车机的行上,多记的才多占内存)。
+    static let rememberedPlaylists = 2
 
     /// 放掉记着的答案;正在读的照旧读完、记下。
     func forgetAnswers() {
         answers = [:]
         folderLists = []
+        playlistLists = []
     }
 
     enum Value: Sendable {
@@ -167,6 +173,27 @@ extension CarPlayCatalogLists {
         }
     }
 
+    /// 一张歌单的歌,照手机歌单页上选的排序排(`MusicLibrary.playlistDisplayOrder`:「我喜欢」没选过时最近加的在前,
+    /// 置顶的在最前),至多 5,000 首,行在主线程外读(`playlistSongsOffTheMain`)。成员、置顶、排序、可见范围变了就重读。
+    func playlistSongs(_ playlistID: String, in library: MusicLibrary, defaults: UserDefaults = .standard) -> [Song]? {
+        let order = library.playlistDisplayOrder(playlistID, defaults: defaults)
+        var arrangement = Hasher()
+        arrangement.combine(order)
+        arrangement.combine(library.pinnedSongIDs(forPlaylist: playlistID))
+        arrangement.combine(library.disabledPlaybackSourceIDs)
+        if order.songSortOrder?.criterion == .playCount { arrangement.combine(PlayHistoryStore.shared.playCountsVersion) }
+        let playlistKey = [library.playlistMembershipRevision, library.localPodcastContentRevision,
+                           UInt64(truncatingIfNeeded: library.visibleSongCollectionRevision),
+                           UInt64(truncatingIfNeeded: arrangement.finalize())]
+        return songs(.playlistSongs(playlistID), in: library,
+                     revisions: { [$0.songs, $0.membership, $0.everything] + playlistKey }) { _ in
+            guard let songs = await library.playlistSongsOffTheMain(playlistID, order: order) else {
+                throw LibraryCatalogReaderError.unavailable
+            }
+            return .songs(songs)
+        }
+    }
+
     // MARK: Engine
 
     private func albums(
@@ -231,18 +258,26 @@ extension CarPlayCatalogLists {
             // 答不出(读失败)不记、不报信:车机照旧摆上一份或「正在准备」,目录再动时重问。
             if let value {
                 self.answers[list] = Answer(key: key, value: value)
-                self.rememberFolderLevel(list)
+                self.rememberRecent(list)
                 self.revision &+= 1
             }
             if let newer = pending.newer { self.start(list, key: newer.key, compute: newer.compute, host: host) }
         }
     }
 
-    private func rememberFolderLevel(_ list: CarPlayCatalogList) {
-        guard case .folderSongs = list else { return }
-        folderLists.removeAll { $0 == list }
-        folderLists.append(list)
-        while folderLists.count > Self.rememberedFolderLevels { answers[folderLists.removeFirst()] = nil }
+    /// 文件夹层与歌单只记最近打开的几份,更早的放掉。
+    private func rememberRecent(_ list: CarPlayCatalogList) {
+        switch list {
+        case .folderSongs: folderLists = recent(folderLists, adding: list, keeping: Self.rememberedFolderLevels)
+        case .playlistSongs: playlistLists = recent(playlistLists, adding: list, keeping: Self.rememberedPlaylists)
+        default: break
+        }
+    }
+
+    private func recent(_ lists: [CarPlayCatalogList], adding list: CarPlayCatalogList, keeping limit: Int) -> [CarPlayCatalogList] {
+        var lists = lists.filter { $0 != list } + [list]
+        while lists.count > limit { answers[lists.removeFirst()] = nil }
+        return lists
     }
 
     /// 问过之后跟一次答案依据的东西:目录能不能读、几个修订号、喜欢的账本。变了就让车机重建(重建时再问,问的时候

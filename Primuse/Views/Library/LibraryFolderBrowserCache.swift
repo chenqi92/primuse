@@ -80,6 +80,16 @@ extension LibraryFolderBrowserCache {
         return LibraryFolderBrowsePolicy.rootNodes(in: index, sourceID: sourceID)
     }
 
+    /// 页面上列出的一层子文件夹:跟着列表排序、按标题或文件名降序时同一类里倒过来排
+    /// (`LibrarySongListFolderOrder.childNodes`),否则照索引的先后。
+    func children(of id: LibraryFolderNodeID, listOrder: LibrarySongSortOrder) -> [LibraryFolderNode] {
+        LibrarySongListFolderOrder.childNodes(children(of: id), listOrder: followsListSort ? listOrder : nil)
+    }
+
+    func rootNodes(sourceID: String?, listOrder: LibrarySongSortOrder) -> [LibraryFolderNode] {
+        LibrarySongListFolderOrder.childNodes(rootNodes(sourceID: sourceID), listOrder: followsListSort ? listOrder : nil)
+    }
+
     func orderedSongIDs(
         in nodeID: LibraryFolderNodeID,
         scope: QueryScope,

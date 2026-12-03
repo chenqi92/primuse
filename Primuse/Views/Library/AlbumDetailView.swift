@@ -1254,8 +1254,8 @@ struct AlbumDetailView: View {
                                     defaultAction: { playSong(song) }
                                 )
                                 .contextMenu {
-                                    // 菜单里读曲库、离线状态、有声分类、多选状态：放进小视图，建行时不读。
-                                    MacDeferredSongMenu { macTrackContextMenu(for: song) }
+                                    // 菜单里读曲库、离线状态、有声分类、多选状态：放进小视图，建行时不读；多选时作用于全部选中的歌。
+                                    SongSelectionAwareContextMenu(selection: selection, songID: song.id) { macTrackContextMenu(for: song) }
                                 }
                         }
                     }
@@ -1423,9 +1423,7 @@ struct AlbumDetailView: View {
             HStack(spacing: PMSpace.s10) {
                 ZStack {
                     if isCurrent {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(PMColor.brand)
+                        SongRowPlayingWaveform(tint: PMColor.brand)
                             .pmFadeTransition()
                     } else if showsRowNumbers {
                         Text(verbatim: trackNumber.formatted(.number.locale(locale)))
@@ -1592,6 +1590,7 @@ private struct AlbumHeroActionRow: View {
                     PMHaptics.likeToggled(isLiked: !favorite.isLiked)
                     favorite.toggle()
                 }
+                .pmLikeBurst(isLiked: favorite.isLiked, tint: .red)
                 .accessibilityAddTraits(favorite.isLiked ? .isSelected : [])
                 .accessibilityIdentifier("libraryDetail.favorite")
             }

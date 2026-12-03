@@ -194,7 +194,7 @@ struct LocalPodcastShowDetailView: View {
     }
 
     private func speedMenu(showsIcon: Bool) -> some View {
-        SpokenWordBookSpeedMenu(bookID: book.id, showsIcon: showsIcon, keyHeight: PodcastHeaderMetrics.keyHeight)
+        SpokenWordBookSpeedMenu(bookID: book.id, showsIcon: showsIcon, keyHeight: PodcastHeaderMetrics.keyHeight, isPodcastContext: true)
             .tint(tint)
     }
 

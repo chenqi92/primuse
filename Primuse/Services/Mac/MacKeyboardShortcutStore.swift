@@ -19,6 +19,8 @@ final class MacKeyboardShortcutStore {
     var isEditingText: Bool
     var isEligibleWindow: Bool
     @ObservationIgnored var onRecordingStateChanged: (@MainActor (Bool) -> Void)?
+    /// 全局快捷键(`MacGlobalHotKeyController`)那边是不是正在录制;见 `isRecordingShortcut`。
+    @ObservationIgnored private let isRecordingGlobalHotKey: @MainActor () -> Bool
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let acceptsWindow: @MainActor (NSWindow?) -> Bool
     @ObservationIgnored private var lastNonZeroVolume: Float
@@ -31,11 +33,13 @@ final class MacKeyboardShortcutStore {
         defaults: UserDefaults = .standard,
         observesWindowContext: Bool = true,
         acceptsWindow: @escaping @MainActor (NSWindow?) -> Bool = PrimuseAppDelegate.acceptsKeyboardShortcut(in:),
-        onRecordingStateChanged: (@MainActor (Bool) -> Void)? = nil
+        onRecordingStateChanged: (@MainActor (Bool) -> Void)? = nil,
+        isRecordingGlobalHotKey: @escaping @MainActor () -> Bool = { false }
     ) {
         self.defaults = defaults
         self.acceptsWindow = acceptsWindow
         self.onRecordingStateChanged = onRecordingStateChanged
+        self.isRecordingGlobalHotKey = isRecordingGlobalHotKey
         self.shortcuts = MacKeyboardShortcutPolicy.decode(
             defaults.data(forKey: MacKeyboardShortcutPolicy.storageKey)
         )
@@ -63,11 +67,22 @@ final class MacKeyboardShortcutStore {
 }
 
 extension MacKeyboardShortcutStore {
-    static let shared = MacKeyboardShortcutStore(
-        onRecordingStateChanged: { isRecording in
-            MacGlobalHotKeyController.shared.setInAppRecordingSuspended(isRecording)
-        }
-    )
+    /// 和全局快捷键接在一起:应用内开始录制时全局快捷键先停,两边谁在录制按键都不当快捷键用。
+    /// 建它的那一刻(启动时装按键监听)全局快捷键也开始注册,退出时自己撤掉(`startUntilTermination`)。
+    static let shared: MacKeyboardShortcutStore = {
+        let globalHotKeys = MacGlobalHotKeyController.shared
+        return MacKeyboardShortcutStore(
+            onRecordingStateChanged: { isRecording in
+                globalHotKeys.setInAppRecordingSuspended(isRecording)
+            },
+            isRecordingGlobalHotKey: { globalHotKeys.recordingAction != nil }
+        )
+    }()
+
+    /// 应用内或全局快捷键正在录制:这时的按键是录进录制框的,按键监听和菜单快捷键都不拿它当快捷键用。
+    var isRecordingShortcut: Bool {
+        recordingAction != nil || isRecordingGlobalHotKey()
+    }
 
     var suspendsMenuKeyEquivalents: Bool {
         recordingAction != nil || isEditingText || !isEligibleWindow

@@ -661,20 +661,26 @@ extension MusicLibrary {
 
     // MARK: - Family 9: Artist name configuration & album artist folders via catalog
 
+    /// 返回 false:目录还没接上或此刻读不了,什么都没改;调用方留着这一份,目录可读时再做(`catalogBecameReadable`)。
     func updateArtistNameConfigurationWithoutTheModel(_ rawValue: ArtistNameConfiguration) -> Bool {
-        guard !isPreparing, catalogAttached, let host = catalogHost else { return false }
+        guard !isPreparing, catalogAttached, hasAuthoritativeCatalog, let host = catalogHost else { return false }
         let value = rawValue.normalized()
         let previous = artistNameConfiguration
         guard previous != value else { return true }
-        artistNameConfiguration = value
-        invalidateArtistDisplayNameCache()
         let artistParsingRulesChanged = previous.separators != value.separators
             || previous.protectedNames != value.protectedNames
-
+        var parsingCatalog: LibraryCatalog?
         if artistParsingRulesChanged {
+            // 拆分规则变了要逐首重写派生 id:冲洗之后目录读不了就先不改设置,免得只换了设置、歌没重写。
             host.flushAuthoritativeWritesSync()
-            if let catalog = host.mirror.caughtUpCatalog,
-               let counts = try? catalog.songCountsBySource(.everything) {
+            guard let catalog = host.mirror.caughtUpCatalog else { return false }
+            parsingCatalog = catalog
+        }
+        artistNameConfiguration = value
+        invalidateArtistDisplayNameCache()
+
+        if let catalog = parsingCatalog {
+            if let counts = try? catalog.songCountsBySource(.everything) {
                 let derivedIDMemo = DerivedIDMemo()
                 var artworkMemo = AutomaticArtistArtworkMemo()
                 let catalogs = automaticArtistArtworkCatalogsBySource

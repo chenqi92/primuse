@@ -60,6 +60,31 @@ final class SiriSongSuggestionCache {
     }
 }
 
+extension SiriSongSuggestionCache {
+    /// 挑完一轮输入已经变了(曲库还在动)时隔多久再看:第 n 次等 2ⁿ 秒,最多 30 秒。
+    nonisolated static func quietWait(afterUnsettledRounds rounds: Int) -> Duration {
+        .seconds(min(30, 1 << min(max(rounds, 1), 5)))
+    }
+
+    /// 在曲库目录的一个版本上挑(`SiriSongCatalog.shortcuts(in:…)`:优先的按 id 找,其余按加入时间从新到旧读几列,找够就停,
+    /// 只解码挑中的那几首)。读失败记在 `unanswered` 上并返回 nil:这一轮答不了。
+    nonisolated static func selectFromTheCatalog(
+        _ reader: LibraryCatalogReader, inputs: Inputs, unanswered: SiriSongSelectionFailure
+    ) async -> [Song]? {
+        do {
+            return try await reader.read { catalog in
+                try catalog.readingOneVersion { read in
+                    try SiriSongCatalog.shortcuts(in: read, priorityIDs: inputs.priorityIDs, limit: inputs.limit)
+                }.value
+            }
+        } catch {
+            plog("Siri song shortcuts: catalog read failed (\(error)); skipping this round")
+            unanswered.mark()
+            return nil
+        }
+    }
+}
+
 /// 调用方自己那一次挑选里「曲库答不了」的记号(挑选在主线程外跑):拿到 nil 时凭它分清是答不了,还是被别的
 /// 请求顶掉了要重挑。几份拷贝共用同一把锁。
 struct SiriSongSelectionFailure: Sendable {

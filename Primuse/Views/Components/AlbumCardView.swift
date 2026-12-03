@@ -6,12 +6,16 @@ struct AlbumCardView: View {
     var showsSongCount = false
     var isIntelligentRecommendation = false
     var subtitle: String? = nil
+    var usesCoverZoomSource = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             AlbumArtworkView(album: album, cornerRadius: 10)
                 .aspectRatio(1, contentMode: .fit)
                 .searchRecommendationOverlay(isRecommended: isIntelligentRecommendation)
+                .if(usesCoverZoomSource) {
+                    $0.mediaZoomSource(.album, id: album.id, shape: .roundedRect(10))
+                }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(album.title)

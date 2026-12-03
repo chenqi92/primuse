@@ -46,7 +46,7 @@ public final class PlaybackTimePitchProcessor: @unchecked Sendable {
     /// slowdown and key shifts retain spectral processing; only one unit stretches time.
     public func apply(rate: Float, pitchCents: Float = 0, isSpokenWord: Bool = false) {
         let next = Configuration(
-            rate: rate.isFinite ? min(2, max(0.5, rate)) : 1,
+            rate: SpokenWordPlaybackRatePolicy.clampedEngineRate(rate, isSpokenWord: isSpokenWord),
             pitch: pitchCents.isFinite ? min(2400, max(-2400, pitchCents)) : 0,
             isSpokenWord: isSpokenWord
         )
