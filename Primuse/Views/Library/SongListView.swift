@@ -5037,7 +5037,7 @@ private struct LibraryFolderRootContent: View {
     let onOpenFolder: ((LibraryFolderNodeID) -> Void)?
 
     var body: some View {
-        let nodes = folderCache.rootNodes(sourceID: rootSourceID)
+        let nodes = folderCache.rootNodes(sourceID: rootSourceID, listOrder: sortOrder.libraryOrder)
         if nodes.isEmpty {
             ContentUnavailableView(
                 "no_songs",
@@ -5094,7 +5094,7 @@ private struct MacLibraryFolderInlineContent: View {
 
                 LibraryFolderMaintenanceStatus(sourceID: nodeID.sourceID, model: maintenance)
 
-                let children = folderCache.children(of: nodeID)
+                let children = folderCache.children(of: nodeID, listOrder: sortOrder.libraryOrder)
                 if !children.isEmpty {
                     sectionHeader("library_browse_folder")
                     ForEach(children) { child in
@@ -5362,7 +5362,7 @@ private struct LibraryFolderNodeBranch: View {
 
                 if showsExpandedChildren {
                     LazyVStack(spacing: 0) {
-                        ForEach(folderCache.children(of: node.id)) { child in
+                        ForEach(folderCache.children(of: node.id, listOrder: sortOrder.libraryOrder)) { child in
                             AnyView(LibraryFolderNodeBranch(
                                 nodeID: child.id,
                                 depth: depth + 1,
@@ -5774,7 +5774,7 @@ private struct LibraryFolderNodeView: View {
 
                     LibraryFolderMaintenanceStatus(sourceID: nodeID.sourceID, model: maintenance)
 
-                    let children = folderCache.children(of: nodeID)
+                    let children = folderCache.children(of: nodeID, listOrder: sortOrder.libraryOrder)
                     if !children.isEmpty {
                         sectionHeader("library_browse_folder")
                         ForEach(children) { child in

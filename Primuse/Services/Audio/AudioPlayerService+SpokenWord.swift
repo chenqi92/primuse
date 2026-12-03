@@ -42,14 +42,14 @@ extension AudioPlayerService {
         let playbackState = PodcastPlaybackState.shared
         if playbackState.outroHandledEpisodeID != song?.id { playbackState.outroHandledEpisodeID = nil }
         if playbackState.positionSaveSuppressedEpisodeID != song?.id { playbackState.positionSaveSuppressedEpisodeID = nil }
+        if playbackState.sleepTimerPausedSongID != song?.id { playbackState.sleepTimerPausedSongID = nil }
 
         let wasSpokenWord = currentItemIsSpokenWord
         smartSpeedSavingsMeter.reset()
         smartSpeedNowPlayingBaseline = 0
         defer {
-            // Spoken word runs at its own speed; switching between a book and a
-            // song switches the rate with it.
-            if wasSpokenWord != currentItemIsSpokenWord { applyPlaybackRate() }
+            // Spoken word runs at its own speed (including per-book/show rates).
+            if wasSpokenWord || currentItemIsSpokenWord { applyPlaybackRate() }
             // 语音增强同理:换到有声内容时换上说话用的均衡与压缩,换回音乐时还原。
             applySpokenWordVoiceBoost()
         }
@@ -63,7 +63,7 @@ extension AudioPlayerService {
             return
         }
         let kind = SpokenWordStore.shared.kind(for: song)
-        currentItemIsSpokenWord = kind.isSpokenWordListening
+        currentItemIsSpokenWord = !isRadioPlaybackSong(song) && kind.isSpokenWordListening
         let isAmbient = kind == .ambient && !isRadioPlaybackSong(song) && !PodcastPlaybackSong.isEpisode(song)
         if currentItemIsAmbient != isAmbient { currentItemIsAmbient = isAmbient }
         if let override = pendingSpokenWordSeekOverride, override.songID != song.id {
@@ -148,7 +148,7 @@ extension AudioPlayerService {
         let kind = SpokenWordStore.shared.kind(for: song)
         let isAmbient = kind == .ambient && !isRadioPlaybackSong(song) && !PodcastPlaybackSong.isEpisode(song)
         if currentItemIsAmbient != isAmbient { currentItemIsAmbient = isAmbient }
-        let isSpokenWord = kind.isSpokenWordListening
+        let isSpokenWord = !isRadioPlaybackSong(song) && kind.isSpokenWordListening
         currentSpokenWordIntroOutro = isSpokenWord ? spokenWordIntroOutro(for: song) : nil
         reconcileSpokenWordChapterRepeat()
         guard isSpokenWord != currentItemIsSpokenWord else { return }
@@ -399,7 +399,8 @@ extension AudioPlayerService {
     // MARK: - Per-book intro and outro
 
     func spokenWordIntroOutro(for song: Song) -> SpokenWordIntroOutro? {
-        guard SpokenWordStore.shared.kind(for: song) == .spokenWord,
+        guard SpokenWordStore.shared.kind(for: song).isSpokenWordListening,
+              !PodcastPlaybackSong.isEpisode(song),
               song.appliedPlaybackRange == nil, !medleySongIDs.contains(song.id) else { return nil }
         return SpokenWordIntroOutroPreferences.shared.settings(
             forBookID: spokenWordBookID(for: song), server: serverSpokenWordIntroOutro(for: song)
@@ -460,34 +461,16 @@ extension AudioPlayerService {
         }
     }
 
-    /// 片尾通过同一张曲终票据推进，避免解码结束回调再次切章。
+    /// 片尾通过同一张曲终票据推进，避免解码结束回调再次切章（有声书与播客共用）。
     func applySpokenWordOutroSkipIfNeeded() {
-        guard currentItemIsSpokenWord, isPlaying, let skip = currentSpokenWordIntroOutro,
-              let song = currentSong, let ticket = localPipelineAdvanceTicket else { return }
+        guard currentItemIsSpokenWord, let skip = currentSpokenWordIntroOutro, let song = currentSong else { return }
         let total = duration > 0 ? duration : song.duration
-        if !SpokenWordIntroOutroPolicy.shouldSkipOutro(position: currentTime, duration: total, skip: skip) {
-            if PodcastPlaybackState.shared.outroHandledEpisodeID == song.id {
-                PodcastPlaybackState.shared.outroHandledEpisodeID = nil
-                PodcastPlaybackState.shared.positionSaveSuppressedEpisodeID = nil
-            }
-            return
-        }
-        guard PodcastPlaybackState.shared.outroHandledEpisodeID != song.id,
-              automaticAdvanceDecision(for: ticket, trigger: "spoken-word-outro", consume: false,
-                                       transportIsActive: isPlaying) == .accepted else { return }
-        PodcastPlaybackState.shared.outroHandledEpisodeID = song.id
-        PodcastPlaybackState.shared.positionSaveSuppressedEpisodeID = song.id
-        plog("🎧 Spoken word: skipping the last \(skip.outroSeconds)s of '\(song.title)'")
-        let wasFinished = SpokenWordStore.shared.isFinished(songID: song.id)
-        SpokenWordStore.shared.markFinished(true, songIDs: [song.id])
-        if !wasFinished { reportSpokenWordFinishedToServer(song) }
-        SpokenWordStore.shared.persistLocally()
-        pushServerSpokenWordPosition(song: song, position: total, duration: total, force: true)
-        let endedPlayID = playID
-        Task { @MainActor [weak self] in
-            guard let self, self.currentSong?.id == song.id, self.playID == endedPlayID else { return }
-            await self.handleTrackEnd(advanceTicket: ticket, trigger: "spoken-word-outro",
-                                      transportIsActive: self.isPlaying)
+        applyOutroSkipIfNeeded(for: song, skip: skip, totalDuration: total, trigger: "spoken-word-outro") {
+            plog("🎧 Spoken word: skipping the last \(skip.outroSeconds)s of '\(song.title)'")
+            let wasFinished = SpokenWordStore.shared.isFinished(songID: song.id)
+            SpokenWordStore.shared.markFinished(true, songIDs: [song.id])
+            if !wasFinished { reportSpokenWordFinishedToServer(song) }
+            pushServerSpokenWordPosition(song: song, position: total, duration: total, force: true)
         }
     }
 
@@ -727,6 +710,7 @@ extension AudioPlayerService {
         if isPlaying {
             spokenWordStoppedAt = nil
             spokenWordRepositionedWhilePaused = false
+            PodcastPlaybackState.shared.sleepTimerPausedSongID = nil
         } else if currentItemIsSpokenWord, let songID = currentSong?.id {
             spokenWordStoppedAt = (songID, Date())
         }
@@ -738,6 +722,7 @@ extension AudioPlayerService {
         guard !isRecovery, !isPlaying, currentItemIsSpokenWord,
               time.isFinite, abs(time - currentTime) > 0.5 else { return }
         spokenWordRepositionedWhilePaused = true
+        PodcastPlaybackState.shared.sleepTimerPausedSongID = nil
     }
 
     /// 继续播放有声内容时从哪里接着放:停得越久往回退得越多。nil 表示原地接着放 —— 没开智能回退、
@@ -749,16 +734,23 @@ extension AudioPlayerService {
         guard currentItemIsSpokenWord, !isPlaying, !isAtTrackEnd, !spokenWordRepositionedWhilePaused,
               let limit = spokenWordSmartRewindLimit, position.isFinite, position > 0 else { return nil }
         if seeksInPlace, activeDecoderKind == .streaming, completedFullDownloadURL(for: song) == nil { return nil }
+        let triggeredBySleepTimer = PodcastPlaybackState.shared.sleepTimerPausedSongID == song.id
         let stoppedAt = spokenWordStoppedAt.flatMap { $0.songID == song.id ? $0.at : nil }
         let storedAt = SpokenWordStore.shared.position(forSongID: song.id)?.updatedAt
-        guard let lastHeard = [stoppedAt, storedAt].compactMap({ $0 }).max() else { return nil }
-        let away = Date().timeIntervalSince(lastHeard)
-        let rewound = SpokenWordSmartRewindPolicy.resumePosition(from: position, away: away, limit: limit)
+        let lastHeard = [stoppedAt, storedAt].compactMap({ $0 }).max()
+        if !triggeredBySleepTimer, lastHeard == nil { return nil }
+        let away = lastHeard.map { Date().timeIntervalSince($0) } ?? 0
+        let rewound = SpokenWordSmartRewindPolicy.resumePosition(
+            from: position,
+            away: away,
+            limit: limit,
+            triggeredBySleepTimer: triggeredBySleepTimer
+        )
         let target = spokenWordIntroOutro(for: song).flatMap {
             SpokenWordIntroOutroPolicy.startPosition(resume: rewound, duration: song.duration, skip: $0)
         } ?? rewound
         guard position - target >= 1 else { return nil }
-        plog("🎧 Spoken word: smart rewind \(Int(position - target))s after \(Int(away))s away on '\(song.title)'")
+        plog("🎧 Spoken word: smart rewind \(Int(position - target))s after \(Int(away))s away\(triggeredBySleepTimer ? " (sleep-wake)" : "") on '\(song.title)'")
         return target
     }
 

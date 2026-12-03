@@ -1083,3 +1083,14 @@
 "listeningShare.error.tooLarge" = "Поширений вміст перевищує обмеження розміру або містить аудіо, яке неможливо експортувати.";
 "listeningShare.error.incompleteFile" = "Файл неповний. Поділіться ним знову.";
 "send_to_tv_credential_custom_headers" = "власні HTTP-заголовки";
+"server_identity_mismatch_error" = "Сервер за адресою %@ — не той, до якого це джерело підключалося раніше. Primuse не надіслав йому ваші дані для входу.";
+"server_identity_notice_title" = "Це не попередній сервер";
+"server_identity_notice_message" = "Сервер за адресою %@ — не той, до якого це джерело підключалося раніше, тому Primuse не виконував вхід. Так буває в іншій мережі Wi-Fi, яка використовує ті самі адреси, що й ваша домашня мережа.";
+"server_identity_notice_choose" = "Вибрати дію";
+"server_identity_trust_action" = "Довіряти цьому серверу";
+"server_identity_keep_not_connecting_action" = "Не підключатися";
+"server_identity_decision_message" = "Довіряйте йому, лише якщо ви замінили або перевстановили сервер — тоді Primuse виконуватиме на ньому вхід. Якщо вибрати «Не підключатися», Primuse не входитиме на цей сервер і більше не нагадуватиме про нього.";
+"server_identity_diag_title" = "Справжність сервера";
+"server_identity_diag_first_use" = "Перше підключення за цією адресою. Після входу Primuse запам’ятає цей сервер.";
+"server_identity_diag_match" = "Це той самий сервер, що й раніше.";
+"server_identity_diag_mismatch_suggestion" = "Якщо ви замінили або перевстановили сервер, виберіть «Довіряти цьому серверу» в джерелі. Інакше підключіться зі своєї мережі або через публічну адресу.";

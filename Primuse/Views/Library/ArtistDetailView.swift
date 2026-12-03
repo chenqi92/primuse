@@ -772,7 +772,6 @@ struct ArtistDetailView: View {
                                 albumShelfTile(album, showsPlayCount: showsPlayCount)
                             }
                             .buttonStyle(.plain)
-                            .mediaZoomSource(.album, id: album.id)
                             .contextMenu { AlbumReleaseCategoryMenu(album: album) }
                         }
                     }
@@ -789,6 +788,7 @@ struct ArtistDetailView: View {
             AlbumArtworkView(album: album, cornerRadius: 14)
                 .frame(width: 142, height: 142)
                 .shadow(color: .black.opacity(0.16), radius: 9, y: 4)
+                .mediaZoomSource(.album, id: album.id, shape: .roundedRect(14))
 
             Text(verbatim: album.title)
                 .font(.subheadline.weight(.semibold))
@@ -966,7 +966,7 @@ struct ArtistDetailView: View {
                         )
                         .contextMenu {
                             // 菜单里读曲库、离线状态、多选状态：放进小视图，建行时不读。
-                            MacDeferredSongMenu { macTopSongContextMenu(for: song) }
+                            SongSelectionAwareContextMenu(selection: selection, songID: song.id) { macTopSongContextMenu(for: song) }
                         }
                     }
                 }
@@ -1282,9 +1282,8 @@ struct ArtistAlbumsGrid: View {
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 240 : 104), spacing: 10)], spacing: 14) {
             ForEach(albums) { album in
-                NavigationLink(value: album) { AlbumCardView(album: album, subtitle: Self.subtitle(for: album)) }
+                NavigationLink(value: album) { AlbumCardView(album: album, subtitle: Self.subtitle(for: album), usesCoverZoomSource: true) }
                     .buttonStyle(.pmPressable)
-                    .mediaZoomSource(.album, id: album.id)
                     .accessibilityIdentifier("artist.album.\(album.id)")
                     .contextMenu {
                         AlbumReleaseCategoryMenu(album: album)

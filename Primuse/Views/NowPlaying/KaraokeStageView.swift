@@ -976,7 +976,7 @@ private struct KaraokeTransportRow: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(player.isPlaying ? LocalizedStringKey("pause") : LocalizedStringKey("play")))
-                .keyboardShortcut(.space, modifiers: [])
+                .keyboardShortcut(IOSKeyboardCommandPolicy.usesAppCommandsForSpacePlayPause ? nil : KeyboardShortcut(.space, modifiers: []))
             }
             KaraokeTransportSlot(titleKey: "karaoke_loop") {
                 KaraokeGlassToggle(

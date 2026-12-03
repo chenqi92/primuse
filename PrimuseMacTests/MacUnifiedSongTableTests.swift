@@ -521,6 +521,123 @@ final class MacUnifiedSongTableTests: XCTestCase {
         }
     }
 
+    func testAlbumDetailWindowsLargeTrackListInNarrowHorizontalViewport() async throws {
+        let fixture = try await makeDetailFixture()
+        defer { fixture.cleanup() }
+
+        let boxSongs: [Song] = (0..<200).map { idx in
+            Song(
+                id: "box-\(idx)", title: String(format: "Box Track %03d", idx + 1),
+                albumTitle: "Complete Archive Box", artistName: "Kieran Vale",
+                trackNumber: idx % 50 + 1, discNumber: idx / 50 + 1, duration: 180,
+                fileFormat: .flac, filePath: "/demo/box-\(idx).flac", sourceID: "demo-src"
+            )
+        }
+        fixture.library.addSongs(boxSongs)
+        await fixture.library.waitForPendingIndex()
+        let boxAlbum = try XCTUnwrap(fixture.library.catalogAlbums().first { $0.title == "Complete Archive Box" })
+
+        let discs: [(number: Int, title: String, songs: [Song])] = (1...4).map { disc in
+            (disc, "Disc \(disc)", boxSongs.filter { $0.discNumber == disc })
+        }
+        let tableModel = MacAlbumTableRows(discs: discs, trackRowHeight: MacSongsRowDensity.standard.rowHeight)
+        XCTAssertEqual(tableModel.rows.count, 204)
+        XCTAssertLessThan(tableModel.windowRange(firstVisibleRow: 0, viewportHeight: 520).count, 60)
+
+        let albumLayout = MacSongTableLayout(scope: .album, defaults: fixture.defaults)
+        let window = mountInWindow(fixture.wrap(AlbumDetailView(album: boxAlbum, tableLayout: albumLayout)), width: 460, height: 520)
+        defer { window.contentView = nil; window.orderOut(nil); window.close() }
+        let host = try XCTUnwrap(window.contentView)
+
+        try await waitUntil(in: host, "narrow large album first track mounted") {
+            self.accessibilityButtonTexts(in: host).contains { $0.contains("Box Track 001") }
+        }
+        let mountedTracks = accessibilityButtonTexts(in: host).filter { $0.contains("Box Track ") }
+        XCTAssertTrue(mountedTracks.contains { $0.contains("Box Track 001") })
+        XCTAssertFalse(mountedTracks.contains { $0.contains("Box Track 200") }, "Album track list must window rows when columns overflow horizontally")
+        XCTAssertLessThan(mountedTracks.count, 80, "Only visible window rows should mount, got \(mountedTracks.count)")
+
+        let horizontalScroll = findAllDescendants(ofType: NSScrollView.self, in: host).first { scroll in
+            guard let doc = scroll.documentView else { return false }
+            return doc.frame.width > scroll.contentView.bounds.width + 1
+        }
+        XCTAssertNotNil(horizontalScroll, "Narrow album table must still allow horizontal scrolling")
+    }
+
+    func testArtistCellAvoidsSplittingWhenLinksOffAndResolvesCatalogLazilyOnClick() async throws {
+        let fixture = try await makeDetailFixture()
+        defer { fixture.cleanup() }
+
+        let collabSong = Song(
+            id: "collab-1", title: "Shared Horizon", albumID: fixture.album.id, artistID: fixture.artist.id,
+            albumTitle: fixture.album.title, artistName: "Kieran Vale / Mira Sol",
+            sourceArtistNames: ["Kieran Vale", "Mira Sol"], duration: 200,
+            fileFormat: .flac, filePath: "/demo/collab.flac", sourceID: "demo-src"
+        )
+        var splitCalls = 0
+        let spySplit: (Song, MusicLibrary) -> [String] = { song, library in
+            splitCalls += 1
+            return library.artistNames(for: song)
+        }
+        func mountCell(_ song: Song, displayName: String, links: Bool) -> NSWindow {
+            mountInWindow(
+                fixture.wrap(MacSongTableArtistCell(song: song, displayName: displayName, enablesLinks: links, splitArtistNames: spySplit)),
+                width: 240, height: 44
+            )
+        }
+
+        MacSongTableNavigation.artistLookupCountForTesting = 0
+        let offWindow = mountCell(collabSong, displayName: "Kieran Vale / Mira Sol", links: false)
+        defer { offWindow.contentView = nil; offWindow.orderOut(nil); offWindow.close() }
+        let offHost = try XCTUnwrap(offWindow.contentView)
+        try await waitUntil(in: offHost, "plain artist text rendered") {
+            self.accessibilityTexts(in: offHost).contains("Kieran Vale / Mira Sol")
+        }
+        XCTAssertEqual(splitCalls, 0, "Links OFF must not call library.artistNames(for:)")
+        XCTAssertEqual(MacSongTableNavigation.artistLookupCountForTesting, 0)
+        XCTAssertFalse(accessibilityIdentifiers(in: offHost).contains("songTable.artist.collab-1"))
+
+        let idlessSong = Song(
+            id: "collab-no-id", title: "Orphan Collab", albumID: nil, artistID: nil, albumTitle: nil,
+            artistName: "Kieran Vale / Mira Sol", sourceArtistNames: ["Kieran Vale", "Mira Sol"],
+            duration: 180, fileFormat: .flac, filePath: "/demo/collab-noid.flac", sourceID: "demo-src"
+        )
+        let idlessWindow = mountCell(idlessSong, displayName: "Kieran Vale / Mira Sol", links: true)
+        defer { idlessWindow.contentView = nil; idlessWindow.orderOut(nil); idlessWindow.close() }
+        let idlessHost = try XCTUnwrap(idlessWindow.contentView)
+        try await waitUntil(in: idlessHost, "idless artist text rendered") {
+            self.accessibilityTexts(in: idlessHost).contains("Kieran Vale / Mira Sol")
+        }
+        XCTAssertEqual(splitCalls, 0, "Song without artistID must not split artist names")
+        XCTAssertEqual(MacSongTableNavigation.artistLookupCountForTesting, 0)
+
+        var openedArtists: [Artist] = []
+        let observer = NotificationCenter.default.addObserver(forName: .primuseDetailOpenArtist, object: nil, queue: nil) { note in
+            if let artist = note.object as? Artist { MainActor.assumeIsolated { openedArtists.append(artist) } }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        let onWindow = mountCell(collabSong, displayName: "Kieran Vale · Mira Sol", links: true)
+        defer { onWindow.contentView = nil; onWindow.orderOut(nil); onWindow.close() }
+        let onHost = try XCTUnwrap(onWindow.contentView)
+        try await waitUntil(in: onHost, "split artist link buttons rendered") {
+            let ids = self.accessibilityIdentifiers(in: onHost)
+            return ids.contains("songTable.artist.collab-1") && ids.contains("songTable.artist.collab-1.1")
+        }
+        XCTAssertGreaterThan(splitCalls, 0, "Links ON should split artist names")
+        XCTAssertEqual(MacSongTableNavigation.artistLookupCountForTesting, 0, "Rendering artist links must not read catalog inside body")
+
+        fixture.library.addSongs([
+            Song(id: "mira-solo", title: "Solo Dawn", albumTitle: "Dawn", artistName: "Mira Sol",
+                 duration: 160, fileFormat: .flac, filePath: "/demo/mira.flac", sourceID: "demo-src"),
+        ])
+        await fixture.library.waitForPendingIndex()
+
+        XCTAssertTrue(pressAccessibilityElement(identifier: "songTable.artist.collab-1.1", in: onHost))
+        XCTAssertGreaterThan(MacSongTableNavigation.artistLookupCountForTesting, 0)
+        XCTAssertEqual(openedArtists.map(\.name), ["Mira Sol"])
+    }
+
     // MARK: - Helpers
 
     private final class LockedFlag: @unchecked Sendable {
@@ -767,11 +884,32 @@ final class MacUnifiedSongTableTests: XCTestCase {
     }
 
     private func findDescendant<T: NSView>(ofType type: T.Type, in root: NSView) -> T? {
-        if let matched = root as? T { return matched }
+        findAllDescendants(ofType: type, in: root).first
+    }
+
+    private func findAllDescendants<T: NSView>(ofType type: T.Type, in root: NSView) -> [T] {
+        var found: [T] = []
+        if let matched = root as? T { found.append(matched) }
         for subview in root.subviews {
-            if let found = findDescendant(ofType: type, in: subview) { return found }
+            found.append(contentsOf: findAllDescendants(ofType: type, in: subview))
         }
-        return nil
+        return found
+    }
+
+    private func pressAccessibilityElement(identifier: String, in root: NSObject) -> Bool {
+        let pressSelector = #selector(NSAccessibilityProtocol.accessibilityPerformPress)
+        var candidates: [NSObject] = []
+        visitAccessibilityTree(in: root) { object in
+            if axString(object, #selector(NSAccessibilityProtocol.accessibilityIdentifier)) == identifier {
+                candidates.append(object)
+            }
+        }
+        for candidate in candidates where candidate.responds(to: pressSelector) {
+            typealias PressIMP = @convention(c) (NSObject, Selector) -> ObjCBool
+            let imp = unsafeBitCast(candidate.method(for: pressSelector), to: PressIMP.self)
+            if imp(candidate, pressSelector).boolValue { return true }
+        }
+        return false
     }
 
     private func visitAccessibilityTree(in root: NSObject, _ visit: (NSObject) -> Void) {

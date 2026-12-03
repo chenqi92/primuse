@@ -226,19 +226,10 @@ struct PlaylistDetailView: View {
             playCountsVersion: usesPlayCounts ? PlayHistoryStore.shared.playCountsVersion : 0
         )
         return sortedSongsCache.songs(for: key) {
-            let sorted: [Song]
-            if let newestFirst = addedOrderNewestFirst {
-                sorted = newestFirst ? Array(storedSongs.reversed()) : storedSongs
-            } else {
-                let values: SongListSortValues = usesPlayCounts
-                    ? SongListSortValues(playCountsBySongID: playCountsBySongID)
-                    : .empty
-                sorted = SongListSnapshot.sortedSongs(storedSongs, order: order, sortValues: values)
-            }
-            // 置顶的歌在任何排序下都排在最上面(#412), 彼此按置顶先后; 其余照所选排序。
-            // 歌单顺序下 `storedSongs` 已经是这样排的。
-            return PlaylistPinnedSongsPolicy.pinnedFirst(
-                sorted, pinned: library.pinnedSongIDs(forPlaylist: playlist.id), id: \.id
+            // 置顶的歌在任何排序下都排在最上面(#412), 彼此按置顶先后; 其余照所选排序。车机照同一份排。
+            displayOrder.arranged(
+                storedSongs, pinned: library.pinnedSongIDs(forPlaylist: playlist.id),
+                sortValues: usesPlayCounts ? SongListSortValues(playCountsBySongID: playCountsBySongID) : .empty
             )
         }
     }
@@ -344,15 +335,16 @@ struct PlaylistDetailView: View {
         )
     }
 
-    /// 歌单里的「添加日期」指加进这张歌单的先后, 不是歌入库的日子。歌单没记每首是
-    /// 哪天加的, 但加歌一律接在末尾(「我喜欢」同步来的新红心、服务端歌单也一样),
-    /// 存着的顺序就是加入的先后, 最早的在前。文件夹歌单的成员按文件夹重算, 顺序与
-    /// 加入无关, 仍按入库日期排 —— 新放进文件夹的歌就是那时入库的。
-    /// 返回 nil = 不走这条, 照常按歌曲的值排。
+    /// 看到的先后:歌单里的「添加日期」指加进这张歌单的先后, 不是歌入库的日子(文件夹歌单除外),
+    /// 规则见 `PlaylistDisplayOrder`。
+    private var displayOrder: PlaylistDisplayOrder {
+        PlaylistDisplayOrder(displaySortOrder, isFolderBound: (currentPlaylist ?? playlist).folderBinding != nil)
+    }
+
+    /// 按加进歌单的先后排时最新的在不在前; nil = 不走这条, 照常按歌曲的值排(或保持歌单顺序)。
     private var addedOrderNewestFirst: Bool? {
-        guard let order = displaySortOrder, order.criterion == .dateAdded,
-              (currentPlaylist ?? playlist).folderBinding == nil else { return nil }
-        return !order.isAscending
+        guard case .added(let newestFirst) = displayOrder else { return nil }
+        return newestFirst
     }
 
     /// 歌单菜单里放的排序维度。码率、位深、格式这些技术参数留给曲库列表 ——
@@ -2086,7 +2078,9 @@ struct PlaylistDetailView: View {
                                     )
                                     .contextMenu {
                                         // 菜单里读曲库、离线状态、多选状态：放进小视图，建行时不读。
-                                        MacDeferredSongMenu { macSongContextMenu(for: song, isPinned: rowPinned) }
+                                        SongSelectionAwareContextMenu(selection: selection, songID: song.id) {
+                                            macSongContextMenu(for: song, isPinned: rowPinned)
+                                        }
                                     }
                             case .pending(let pending):
                                 HStack(spacing: 12) {

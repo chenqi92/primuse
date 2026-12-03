@@ -51,3 +51,20 @@ public enum SpokenWordVoiceBoostPolicy {
         return EQRenderConfiguration(filters: combined, preampDB: min(0, base.preampDB, safety))
     }
 }
+
+public enum VoiceBoostActivationPolicy {
+    public static func isActive(
+        space: ListeningSpace?,
+        spokenWordEnabled: Bool,
+        radioEnabled: Bool = false
+    ) -> Bool {
+        switch space {
+        case .spokenWord, .podcast:
+            return spokenWordEnabled
+        case .radio:
+            return radioEnabled
+        case .music, .ambient, nil:
+            return false
+        }
+    }
+}

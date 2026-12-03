@@ -123,7 +123,7 @@ struct HomeAlbumPickSection: View {
                     .shadow(color: .black.opacity(0.18), radius: 10, y: 5)
             }
             .buttonStyle(.pmPressable)
-            .mediaZoomSource(.album, id: album.id)
+            .mediaZoomSource(.album, id: album.id, shape: .roundedRect(14))
             .accessibilityLabel(Text(pick.title))
 
             VStack(alignment: .leading, spacing: 3) {

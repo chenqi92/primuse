@@ -6,133 +6,6 @@ private let sharedClassificationSnapshotLock = OSAllocatedUnfairLock<SpokenWordC
     initialState: .empty
 )
 
-/// 进度不随书目数量变化；启动、回前台与手动刷新单独读取，按服务端时间合并。
-@MainActor
-@Observable
-final class TingReaderProgressSyncCoordinator {
-    private static let defaultsKey = "primuse.ting-reader-progress-auto-sync.disabled.v1"
-    static let cooldown: TimeInterval = 30
-    private let defaults: UserDefaults
-    private let store: SpokenWordStore
-    private let sources: () -> [MusicSource]
-    /// 这个源里这些 id 的歌(id 由进度记录的章节算出)。nil:此刻答不了(曲库读不了),不是「一首都没有」。
-    private let songs: (_ sourceID: String, _ songIDs: [String]) -> [Song]?
-    private let fetch: @MainActor (MusicSource) async throws -> [TingReaderListeningProgress]
-    private let protectedSongID: () -> String?
-    private let didAdopt: (Song) -> Void
-    /// 一轮读取确认了可用进度后，重新判断暂停中的播放器该接哪一章。
-    private let didFinishAdopting: () -> Void
-    private var disabledSourceIDs: Set<String>
-    private(set) var refreshingSourceIDs: Set<String> = []
-    private(set) var failedSourceIDs: Set<String> = []
-    @ObservationIgnored private var lastAttempt: [String: Date] = [:]
-    @ObservationIgnored private var preferenceRevision: [String: Int] = [:]
-
-    init(
-        defaults: UserDefaults = .standard,
-        store: SpokenWordStore = .shared,
-        sources: @escaping () -> [MusicSource],
-        songs: @escaping (_ sourceID: String, _ songIDs: [String]) -> [Song]?,
-        fetch: @escaping @MainActor (MusicSource) async throws -> [TingReaderListeningProgress],
-        protectedSongID: @escaping () -> String?,
-        didAdopt: @escaping (Song) -> Void = { _ in },
-        didFinishAdopting: @escaping () -> Void = {}
-    ) {
-        self.defaults = defaults
-        self.store = store
-        self.sources = sources
-        self.songs = songs
-        self.fetch = fetch
-        self.protectedSongID = protectedSongID
-        self.didAdopt = didAdopt
-        self.didFinishAdopting = didFinishAdopting
-        disabledSourceIDs = Set(defaults.stringArray(forKey: Self.defaultsKey) ?? [])
-    }
-
-    var hasSources: Bool { sources().contains(where: Self.supports) }
-
-    static func supports(_ source: MusicSource) -> Bool {
-        source.type == .tingReader && source.isEnabled && !source.isDeleted
-    }
-
-    func isEnabled(for sourceID: String) -> Bool { !disabledSourceIDs.contains(sourceID) }
-
-    func setEnabled(_ enabled: Bool, for sourceID: String) {
-        if enabled { disabledSourceIDs.remove(sourceID) }
-        else { disabledSourceIDs.insert(sourceID) }
-        preferenceRevision[sourceID, default: 0] += 1
-        lastAttempt.removeValue(forKey: sourceID)
-        defaults.set(Array(disabledSourceIDs).sorted(), forKey: Self.defaultsKey)
-    }
-
-    func refresh(sourceID: String? = nil, manual: Bool = false) async {
-        for source in sources() where Self.supports(source) && (sourceID == nil || source.id == sourceID) {
-            guard !Task.isCancelled else { return }
-            guard manual || isEnabled(for: source.id),
-                  manual || lastAttempt[source.id].map({ Date().timeIntervalSince($0) >= Self.cooldown }) != false,
-                  refreshingSourceIDs.insert(source.id).inserted else { continue }
-            defer { refreshingSourceIDs.remove(source.id) }
-            lastAttempt[source.id] = Date()
-            failedSourceIDs.remove(source.id)
-            let fingerprint = MusicSourceSecurityRevision.scopedFingerprint(for: source)
-            let revision = preferenceRevision[source.id, default: 0]
-            let protectedAtStart = protectedSongID()
-            do {
-                let records = try await fetch(source)
-                guard !Task.isCancelled,
-                      manual || (isEnabled(for: source.id) && preferenceRevision[source.id, default: 0] == revision),
-                      let current = sources().first(where: { $0.id == source.id }), Self.supports(current),
-                      MusicSourceSecurityRevision.scopedFingerprint(for: current) == fingerprint else { continue }
-                // 按记录的章节算出歌曲 id(只跟源和章节走),每批至多 5,000 个向曲库要:源内列表只给前 5,000 行,后面的章节对不上。
-                // 有一批答不了:这一轮什么也不对,也不算试过(不进冷却),曲库装好后的下一次照常对。
-                var seen = Set<String>()
-                let ids = records.map { TingReaderCatalogBook.songID(sourceID: source.id, chapterID: $0.chapterID) }
-                    .filter { seen.insert($0).inserted }
-                var resolved: [Song]? = []
-                for start in stride(from: 0, to: ids.count, by: LibraryScale.maxMaterializedRows) {
-                    let end = min(ids.count, start + LibraryScale.maxMaterializedRows)
-                    guard let batch = songs(source.id, Array(ids[start..<end])) else { resolved = nil; break }
-                    resolved?.append(contentsOf: batch)
-                }
-                guard let sourceSongs = resolved else {
-                    lastAttempt[source.id] = nil
-                    plog("Ting Reader progress refresh skipped: the library cannot read the reported chapters now")
-                    continue
-                }
-                let byChapter = Dictionary(
-                    sourceSongs.compactMap { song -> (String, Song)? in
-                        guard song.sourceID == source.id,
-                              !current.excludedServerLibraryIDs.contains(song.serverLibraryID ?? ""),
-                              let ref = TingReaderAPIProtocol.trackReference(from: song.filePath) else { return nil }
-                        return (ref.chapterID, song)
-                    }, uniquingKeysWith: { first, _ in first }
-                )
-                var hasListeningProgress = false
-                for record in records {
-                    guard let song = byChapter[record.chapterID],
-                          TingReaderAPIProtocol.trackReference(from: song.filePath)?.bookID == record.bookID,
-                          song.id != protectedAtStart, song.id != protectedSongID() else { continue }
-                    let progress = record.progress
-                    hasListeningProgress = true
-                    if store.adoptServerProgress(
-                        songID: song.id, position: progress.position, duration: progress.duration,
-                        isFinished: progress.isFinished, updatedAt: progress.updatedAt
-                    ) {
-                        didAdopt(song)
-                    }
-                }
-                store.persistLocally()
-                if hasListeningProgress { didFinishAdopting() }
-            } catch is CancellationError {
-                return
-            } catch {
-                failedSourceIDs.insert(source.id)
-                plog("Ting Reader progress refresh failed: \(LogRedactionPolicy.errorSummary(error))")
-            }
-        }
-    }
-}
-
 /// Keeps the two things spoken-word listening needs that music does not: which
 /// items are spoken word, and where each one was left off.
 ///
@@ -221,7 +94,7 @@ final class SpokenWordStore {
         loadBookItemFolders()
         if syncsThroughICloud {
             publishSharedClassificationSnapshot()
-            CloudKVSSync.shared.register(key: Self.cloudStorageKey) { [weak self] in
+            CloudKVSSync.shared.registerMerging(key: Self.cloudStorageKey) { [weak self] in
                 guard let self else { return }
                 if self.isRegisteredWithCloud {
                     self.mergeCloudCopy()
@@ -1150,13 +1023,11 @@ extension SpokenWordStore {
 
     // MARK: - Books regrouped under new ids
 
-    /// The library gave books new ids (old id → new id): their speed and
-    /// archive mark go with them. The old id keeps its own, for a device that
-    /// has not read the tags yet and still groups the book the old way; every
-    /// device carrying the same renames reaches the same state, so nothing
-    /// bounces between them (`SpokenWordSyncPolicy.carryingBookState`).
+    /// The library gave books new ids (old id → new id): their speed, effects and
+    /// archive mark go with them; old ids keep theirs for devices not yet regrouped.
     func carryBookState(renames: [String: String]) {
         SpokenWordIntroOutroPreferences.shared.carryBookState(renames: renames)
+        SpokenWordAudioEffectsPreferences.shared.carryBookState(renames: renames)
         let affected = renames.keys.contains { bookID in
             bookRates[bookID] != nil || archivedAt[bookID] != nil
                 || ledger.rateChangedAt[bookID] != nil || ledger.unarchivedAt[bookID] != nil

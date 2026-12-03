@@ -144,17 +144,33 @@ private struct SongSelectableModifier: ViewModifier {
                 selection.activate(seed: songID)
             }
         #if os(macOS)
+        // ⌘ 点、⇧ 点进入多选并选中这一行;不按修饰键时这层手势认不出来,单击、双击、拖动、右键照旧交给行自己。
+        let modifierClick = TapGesture().modifiers(.command).onEnded { beginSelectionFromModifierClick() }
+            .exclusively(before: TapGesture().modifiers(.shift).onEnded { beginSelectionFromModifierClick() })
         if let defaultAction {
             base
+                .highPriorityGesture(modifierClick)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction(.default, defaultAction)
         } else {
             base
+                .highPriorityGesture(modifierClick)
         }
         #else
         base
         #endif
     }
+
+    #if os(macOS)
+    private func beginSelectionFromModifierClick() {
+        let flags = NSEvent.modifierFlags
+        let click = SongSelectionDesktopClick.resolve(
+            isSelecting: selection.isActive, command: flags.contains(.command), shift: flags.contains(.shift)
+        )
+        // 手势认出来时按键可能已经松开:照「进入多选」处理。
+        selection.apply(click == .rowAction ? .beginSelection : click, songID: songID, orderedIDs: orderedIDs)
+    }
+    #endif
 
     @ViewBuilder
     private func activeContent(_ content: Content, isSelected: Bool) -> some View {
@@ -259,15 +275,11 @@ private struct SongSelectableModifier: ViewModifier {
         #if os(macOS)
         // Shift 连选是 Mac 上表格的肌肉记忆。SwiftUI 的 tap 手势不带修饰键
         // 信息，直接读当前全局修饰键状态。
-        if NSEvent.modifierFlags.contains(.shift) {
-            selection.selectRange(to: songID, in: orderedIDs())
-            return
-        }
-        if NSEvent.modifierFlags.contains(.command) {
-            selection.toggle(songID)
-            return
-        }
-        selection.selectOnly(songID)
+        let flags = NSEvent.modifierFlags
+        let click = SongSelectionDesktopClick.resolve(
+            isSelecting: true, command: flags.contains(.command), shift: flags.contains(.shift)
+        )
+        selection.apply(click, songID: songID, orderedIDs: orderedIDs)
         #else
         selection.toggle(songID)
         #endif

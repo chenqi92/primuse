@@ -2914,9 +2914,11 @@ extension AudioPlayerService {
     /// in shuffle mode `currentIndex` alone isn't enough — `shufflePosition` /
     /// `shuffledIndices` also have to point at the tapped track or the next
     /// `next()` advances from a stale shuffle position. Unlike toggling
-    /// `shuffleEnabled` (which reshuffles the whole round), this only swaps the
-    /// tapped index into the current shuffle position, leaving the *rest* of the
-    /// round's order untouched so Up Next stays stable.
+    /// `shuffleEnabled` (which reshuffles the whole round), this never reshuffles:
+    /// the sectioned list swaps the tapped index into the current shuffle position,
+    /// leaving the *rest* of the round's order untouched so Up Next stays stable;
+    /// with 「播放列表保持」 it jumps to the tapped row and nothing moves
+    /// (`QueueListOrder.traversalAfterTap`).
     func playFromQueue(at requestedIndex: Int) async {
         guard queueEntries.indices.contains(requestedIndex) else { return }
         var index = requestedIndex
@@ -2938,15 +2940,15 @@ extension AudioPlayerService {
             index = relocatedIndex
         }
 
-        if usesManagedShuffleOrder, !isMirroringFromAppleMusic {
-            if let targetPos = shuffledIndices.firstIndex(of: index) {
-                // Pull the tapped track into the current shuffle position. The
-                // displaced index moves to where the tapped one was, so every
-                // other position keeps its relative order (no reshuffle).
-                let anchorPos = shuffleAnchorPosition ?? 0
-                shuffledIndices.swapAt(anchorPos, targetPos)
-                shufflePosition = anchorPos
-            }
+        if usesManagedShuffleOrder, !isMirroringFromAppleMusic,
+           let targetPos = shuffledIndices.firstIndex(of: index) {
+            let traversal = queueListOrder.traversalAfterTap(
+                indices: shuffledIndices,
+                anchorPosition: shuffleAnchorPosition ?? 0,
+                tappedPosition: targetPos
+            )
+            if traversal.indices != shuffledIndices { shuffledIndices = traversal.indices }
+            shufflePosition = traversal.position
         }
 
         currentIndex = index
@@ -2966,17 +2968,30 @@ extension AudioPlayerService {
         return presentationEntries(for: occurrences)
     }
 
-    /// 已播放里最近的 `limit` 首(按播放先后)和一共多少首。队列列表只画最近这一段
+    /// 队列列表这一次要画的(排法见 `QueueListOrder`,「播放列表保持」开着时是 `.kept`)。iPhone / iPad 的队列页
+    /// 与播放页「接下来」一面、Mac 队列面板和迷你播放器都从这里取。排在正在播放前面的只画最近 `historyLimit` 首
     /// (见 `QueueHistoryLayout`),整库队列从中间开播时前面上万首用不着都转成条目。
-    func playedQueueHistory(limit: Int) -> (entries: [QueuePresentationEntry], totalCount: Int) {
-        let recent = QueuePresentationPolicy.recentPlayedOccurrences(
+    func queueList(historyLimit: Int) -> QueueListContent {
+        let order = queueListOrder
+        let arrangement = order.arrangement(
             queueCount: queueEntries.count,
             currentIndex: currentIndex,
             shuffledIndices: usesManagedShuffleOrder ? shuffledIndices : nil,
             shufflePosition: shuffleAnchorPosition ?? shufflePosition,
-            limit: limit
+            repeatsAll: repeatMode == .all,
+            historyLimit: historyLimit,
+            nextRound: { preparedNextShuffleRound() }
         )
-        return (presentationEntries(for: recent.occurrences), recent.totalCount)
+        return QueueListContent(
+            order: order,
+            rowsBeforeCurrent: presentationEntries(for: arrangement.rowsBeforeCurrent),
+            upcoming: presentationEntries(for: arrangement.upcoming),
+            layout: arrangement.layout
+        )
+    }
+
+    var queueListOrder: QueueListOrder {
+        QueueListOrder(keepsOrder: playbackSettings.queueKeepsOrder)
     }
 
     /// 「清除已播放」删的是排在正在播放前面的那一段队列。随机时已播放是这一轮走过的位置,
@@ -3108,4 +3123,13 @@ extension Notification.Name {
 
 enum PrimuseUserPlaybackStart {
     static let musicVideoKey = "musicVideo"
+}
+
+/// 队列列表这一次要画的内容(`AudioPlayerService.queueList(historyLimit:)`)。`rowsBeforeCurrent` 是排在
+/// 正在播放前面、画出来的那一段,一共多少首在 `layout.playedCount`;`upcoming` 是接下来(分段时含下一轮)。
+struct QueueListContent {
+    let order: QueueListOrder
+    let rowsBeforeCurrent: [QueuePresentationEntry]
+    let upcoming: [QueuePresentationEntry]
+    let layout: QueueHistoryLayout
 }

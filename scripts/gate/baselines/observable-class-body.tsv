@@ -3,7 +3,6 @@ Primuse/App/DesktopLyricsWindowController.swift	DesktopLyricsInteraction	3
 Primuse/App/ExternalDisplaySceneDelegate.swift	ExternalDisplayPreferences	2
 Primuse/App/HomeScreenQuickActions.swift	HomeScreenQuickActionCenter	5
 Primuse/App/HomeScreenQuickActions.swift	SystemActivityRouter	13
-Primuse/App/PrimuseApp.swift	MacKeyboardShortcutStore	7
 Primuse/Services/AI/AISettingsStore.swift	AIRegionAvailabilityService	7
 Primuse/Services/AI/AISettingsStore.swift	LyricsTranscriptionSettingsStore	10
 Primuse/Services/AI/AliyunSpeechTranscriptionService.swift	AliyunSpeechTranscriptionAccount	11
@@ -16,7 +15,7 @@ Primuse/Services/Audio/AudioEngine.swift	AudioEngine	1
 Primuse/Services/Audio/AudioOutputDeviceManager.swift	AudioOutputDeviceManager	12
 Primuse/Services/Audio/AudioPlayerService+ListeningSpaces.swift	QueueBookmarkStore	7
 Primuse/Services/Audio/AudioPlayerService+SmartSpeed.swift	SpokenWordSmartSpeedSavings	6
-Primuse/Services/Audio/AudioPlayerService.swift	AudioPlayerService	33
+Primuse/Services/Audio/AudioPlayerService.swift	AudioPlayerService	32
 Primuse/Services/Audio/AudioVisualizerService.swift	AudioVisualizerService	11
 Primuse/Services/Audio/MusicVideoCompatibilityConverter.swift	MusicVideoPreparationStatus	5
 Primuse/Services/CarPlaySettingsStore.swift	CarPlayFolderLibrary	9
@@ -30,7 +29,6 @@ Primuse/Services/Library/HomeHeroRecommendationModel.swift	HomeHeroRecommendatio
 Primuse/Services/Library/LocalImportService.swift	ExistingLocalImportCoordinator	5
 Primuse/Services/Library/LyricsTextBackfillService.swift	LyricsTextBackfillService	9
 Primuse/Services/Library/PlayHistoryStore.swift	RecentPlaybackStore	3
-Primuse/Services/Library/SpokenWordStore.swift	TingReaderProgressSyncCoordinator	7
 Primuse/Services/Library/SpokenWordTranscriptOffsetStore.swift	SpokenWordTranscriptOffsetStore	19
 Primuse/Services/Library/SpotlightIndexService.swift	SpotlightIndexStatus	7
 Primuse/Services/Lyrics/BaiduTranslateService.swift	BaiduTranslateAccount	15

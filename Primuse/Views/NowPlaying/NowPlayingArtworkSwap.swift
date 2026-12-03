@@ -300,8 +300,17 @@ struct NowPlayingArtworkSwapHost<Layer: View>: View {
             if !succeeded || Task.isCancelled {
                 neighbours.prewarmedSongID = nil
                 neighbours.prewarmedRevision = nil
+            } else if Self.usesSoftCardLook, let subject = ArtworkCardGlowSubject(song: song, coverRevision: revision) {
+                // 柔光卡片:下一首的光晕也先画好(只用本机已有的封面),换歌时新封面带着光晕一起进来。
+                _ = await ArtworkCardGlowLoader.load(subject, sourceManager: nil)
             }
         }
+    }
+
+    private static var usesSoftCardLook: Bool {
+        NowPlayingArtworkCardLook(
+            storedValue: UserDefaults.standard.string(forKey: NowPlayingArtworkCardLook.storageKey) ?? ""
+        ) == .soft
     }
 }
 

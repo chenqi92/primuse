@@ -39,8 +39,6 @@ struct ArtistFeaturedReleaseCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        // 和艺人页的专辑货架一样,专辑页从这张卡片放大展开。
-        .mediaZoomSource(.album, id: album.id)
         .layoutPriority(1)
         .accessibilityIdentifier("artistFeaturedRelease.open")
     }
@@ -48,6 +46,7 @@ struct ArtistFeaturedReleaseCard: View {
     private var artwork: some View {
         AlbumArtworkView(album: album, size: 96, cornerRadius: 12)
             .frame(width: 96, height: 96)
+            .mediaZoomSource(.album, id: album.id, shape: .roundedRect(12))
             .accessibilityHidden(true)
     }
 

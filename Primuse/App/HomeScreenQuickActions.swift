@@ -77,7 +77,9 @@ final class HomeScreenQuickActionCenter {
         pendingSearch = false
     }
 
-    func publishShortcutItems() {
+    /// `.background` 那一拍在主线程上调:「我喜欢」的可见首数只看记着的(要按 id 读目录,DL9),记着的对不上时先沿用上次
+    /// 发布的,在主线程外数完再发布一次(`refreshesLikedCount`)。
+    func publishShortcutItems(refreshesLikedCount: Bool = true) {
         let services = AppServices.shared
         let library = services.musicLibrary
         var items: [UIApplicationShortcutItem] = []
@@ -105,7 +107,12 @@ final class HomeScreenQuickActionCenter {
                 icon: UIApplicationShortcutIcon(systemImageName: "shuffle")
             ))
         }
-        if stillOffered(.shuffleLiked, { library.songCount(forPlaylist: MusicLibrary.likedSongsPlaylistID) }) {
+        var likedCountIsKnown = true
+        if stillOffered(.shuffleLiked, {
+            let known = library.knownSongCount(forPlaylist: MusicLibrary.likedSongsPlaylistID)
+            likedCountIsKnown = known != nil
+            return known
+        }) {
             items.append(UIApplicationShortcutItem(
                 type: HomeScreenQuickAction.shuffleLiked.rawValue,
                 localizedTitle: HomeScreenQuickAction.shuffleLiked.localizedTitle(),
@@ -122,6 +129,11 @@ final class HomeScreenQuickActionCenter {
         UIApplication.shared.shortcutItems = items
         let published = items.compactMap { HomeScreenQuickAction(rawValue: $0.type).map { "\($0)" } }
         plog("Home screen quick actions published: \(published.joined(separator: ","))")
+        guard refreshesLikedCount, !likedCountIsKnown else { return }
+        Task { [weak self] in
+            guard await library.songCountsOffTheMain(forPlaylists: [MusicLibrary.likedSongsPlaylistID]) != nil else { return }
+            self?.publishShortcutItems(refreshesLikedCount: false)
+        }
     }
 
     private static func shuffleLikedSongs() async {

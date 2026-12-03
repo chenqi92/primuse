@@ -106,6 +106,52 @@ final class LibraryListModelTests: XCTestCase {
         XCTAssertLessThanOrEqual(host.reader.rowCache.count, LibraryScale.rowCacheCapacity)
     }
 
+    /// 歌曲页换升降序:按页取出来的降序正好是升序倒过来。57 首全是 FLAC、只有两种流派、三位歌手,
+    /// 键相同的大段以前换方向时原样不动;字母条上每个字母指向倒过来以后那一段的开头。
+    func testDescendingPagesAreTheAscendingPagesReversed() async throws {
+        let pairs: [(LibrarySongSortOrder, LibrarySongSortOrder)] = [
+            (.title, .titleDescending), (.format, .formatDescending), (.genre, .genreDescending),
+            (.artist, .artistDescending), (.dateAddedOldest, .dateAdded), (.year, .yearDescending),
+        ]
+        for (ascending, descending) in pairs {
+            var lists: [[String]] = []
+            var sections: [[SongListSectionIndexEntry]] = []
+            for order in [ascending, descending] {
+                let model = LibraryListModel(
+                    query: LibrarySongListQuery(.sorted(order, .visibleMusic)),
+                    reader: host.reader,
+                    revisions: host.revisions,
+                    pageSize: 5,
+                    prefetchDistance: 5,
+                    debounce: .milliseconds(10)
+                )
+                model.activate()
+                await waitUntil { !model.isLoading }
+                var ids: [String] = []
+                // 一页一页往下翻,每一行都从按页物化的那份里取。
+                for index in 0..<model.count {
+                    let song = await model.waitForItem(at: index)
+                    ids.append(try XCTUnwrap(song?.id, "\(order.rawValue) row \(index)"))
+                }
+                lists.append(ids)
+                sections.append(model.sections)
+                model.deactivate()
+            }
+            XCTAssertEqual(lists[0].count, 57, ascending.rawValue)
+            XCTAssertEqual(lists[1], Array(lists[0].reversed()), descending.rawValue)
+            let available = sections[0].filter(\.isAvailable).sorted { $0.rowOffset < $1.rowOffset }
+            var expectedStarts: [String: Int] = [:]
+            for (position, entry) in available.enumerated() {
+                let end = position + 1 < available.count ? available[position + 1].rowOffset : lists[0].count
+                expectedStarts[entry.label] = lists[0].count - end
+            }
+            let starts = Dictionary(
+                sections[1].filter(\.isAvailable).map { ($0.label, $0.rowOffset) }, uniquingKeysWith: { first, _ in first }
+            )
+            XCTAssertEqual(starts, expectedStarts, descending.rawValue)
+        }
+    }
+
     func testCatalogChangesRequeryAfterDebounceAndRefreshChangedRows() async throws {
         let model = LibraryListModel(
             query: LibrarySongListQuery(.scope(.visible)),

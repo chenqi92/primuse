@@ -179,8 +179,8 @@ struct SpokenWordNowPlayingPolicyTests {
     func listeningTime() {
         #expect(SpokenWordNowPlayingPolicy.listeningTime(forContent: 3600, rate: 1.5) == 2400)
         #expect(SpokenWordNowPlayingPolicy.listeningTime(forContent: 3600, rate: 1) == 3600)
-        // Clamped like the engine: 4× plays at 2×.
-        #expect(SpokenWordNowPlayingPolicy.listeningTime(forContent: 3600, rate: 4) == 1800)
+        // Clamped like the engine: 4× plays at 3×.
+        #expect(SpokenWordNowPlayingPolicy.listeningTime(forContent: 3600, rate: 4) == 1200)
         #expect(SpokenWordNowPlayingPolicy.listeningTime(forContent: .nan, rate: 1) == 0)
     }
 

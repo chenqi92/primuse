@@ -338,6 +338,7 @@ struct SourceOverviewPage: View {
             .listRowSeparator(.hidden)
 
             Section {
+                ServerIdentityNoticeView(sourceID: source.id)
                 SourceStatusBanners(
                     source: source,
                     onDiagnose: { sheet = .diagnostics },
@@ -378,7 +379,7 @@ struct SourceOverviewPage: View {
                 }
             }
 
-            if source.type == .tingReader {
+            if source.type == .tingReader || source.type == .audiobookshelf {
                 Section {
                     TingReaderProgressSyncControls(source: source)
                 }
@@ -520,21 +521,6 @@ struct SourceScanButtonRow: View {
             }
             .disabled(isScanning || !source.isEnabled)
         }
-    }
-}
-
-/// 大小写成「0 KB」「3.2 GB」,不写「Zero KB」。
-@MainActor
-enum SourceByteText {
-    private static let formatter: ByteCountFormatter = {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        formatter.allowsNonnumericFormatting = false
-        return formatter
-    }()
-
-    static func string(_ bytes: Int64) -> String {
-        formatter.string(fromByteCount: bytes)
     }
 }
 

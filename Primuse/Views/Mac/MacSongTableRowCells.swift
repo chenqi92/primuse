@@ -5,6 +5,10 @@ import PrimuseKit
 
 @MainActor
 enum MacSongTableNavigation {
+    #if DEBUG
+    static var artistLookupCountForTesting = 0
+    #endif
+
     static func hasArtistID(for song: Song) -> Bool {
         guard let id = song.artistID?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
         return !id.isEmpty
@@ -16,6 +20,9 @@ enum MacSongTableNavigation {
     }
 
     static func targetArtist(for song: Song, in library: MusicLibrary) -> Artist? {
+        #if DEBUG
+        artistLookupCountForTesting += 1
+        #endif
         guard let id = song.artistID?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else {
             return nil
         }
@@ -31,6 +38,9 @@ enum MacSongTableNavigation {
     }
 
     static func targetArtist(named name: String, index: Int, for song: Song, in library: MusicLibrary) -> Artist? {
+        #if DEBUG
+        artistLookupCountForTesting += 1
+        #endif
         guard hasArtistID(for: song) else { return nil }
         if let artist = library.visibleArtist(named: name) {
             return artist
@@ -51,8 +61,27 @@ enum MacSongTableNavigation {
     }
 
     @discardableResult
-    static func openArtist(for song: Song, in library: MusicLibrary) -> Bool {
-        guard let artist = targetArtist(for: song, in: library) else { return false }
+    static func openArtist(for song: Song, in library: MusicLibrary, excludingArtistID: String? = nil) -> Bool {
+        guard let artist = targetArtist(for: song, in: library),
+              artist.id != excludingArtistID else {
+            return false
+        }
+        NotificationCenter.default.post(name: .primuseDetailOpenArtist, object: artist)
+        return true
+    }
+
+    @discardableResult
+    static func openArtist(
+        named name: String,
+        index: Int,
+        for song: Song,
+        in library: MusicLibrary,
+        excludingArtistID: String? = nil
+    ) -> Bool {
+        guard let artist = targetArtist(named: name, index: index, for: song, in: library),
+              artist.id != excludingArtistID else {
+            return false
+        }
         NotificationCenter.default.post(name: .primuseDetailOpenArtist, object: artist)
         return true
     }
@@ -355,72 +384,7 @@ final class MacSongLinkTextCellView: NSTableCellView {
     }
 }
 
-// MARK: - Shared SwiftUI song table container & rows
-
-struct MacSongTableHorizontalContainer<Content: View>: View {
-    let layout: MacSongTableLayout
-    let ordinalWidth: CGFloat
-    var showsArtwork = true
-    var isSelectionActive = false
-    var availableWidth: CGFloat? = nil
-    var sortOrder: LibrarySongSortOrder? = nil
-    var sortableCriteria: Set<LibrarySongSortCriterion>? = []
-    var onSort: (LibrarySongSortCriterion) -> Void = { _ in }
-    @ViewBuilder let content: (CGFloat) -> Content
-
-    @State private var fallbackViewportWidth: CGFloat = 0
-
-    var body: some View {
-        let tableWidth = layout.contentWidth(ordinalWidth: ordinalWidth, showsArtwork: showsArtwork)
-            + MacSongTableLayout.horizontalPadding * 2
-        if let availableWidth {
-            let needsHorizontalScroll = availableWidth > 0 && tableWidth > availableWidth + 1
-            let renderedWidth = availableWidth > 0 ? max(availableWidth, tableWidth) : tableWidth
-            if needsHorizontalScroll {
-                ScrollView(.horizontal, showsIndicators: true) {
-                    tableStack(renderedWidth: renderedWidth)
-                }
-                .defaultScrollAnchor(.topLeading, for: .alignment)
-            } else {
-                tableStack(renderedWidth: renderedWidth)
-            }
-        } else {
-            let renderedWidth = max(fallbackViewportWidth, tableWidth)
-            ScrollView(.horizontal, showsIndicators: tableWidth > fallbackViewportWidth + 1) {
-                tableStack(renderedWidth: renderedWidth)
-            }
-            .defaultScrollAnchor(.topLeading, for: .alignment)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-                if abs(fallbackViewportWidth - width) > 0.5 {
-                    fallbackViewportWidth = width
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func tableStack(renderedWidth: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if layout.showsHeader {
-                MacSongTableHeader(
-                    layout: layout,
-                    ordinalWidth: ordinalWidth,
-                    showsArtwork: showsArtwork,
-                    isSelectionActive: isSelectionActive,
-                    sortOrder: sortOrder,
-                    sortableCriteria: sortableCriteria,
-                    onSort: onSort
-                )
-                .padding(.horizontal, MacSongTableLayout.horizontalPadding)
-                .padding(.vertical, 8)
-                Rectangle().fill(PMColor.divider).frame(height: 0.5)
-            }
-
-            content(renderedWidth)
-        }
-        .frame(width: renderedWidth, alignment: .leading)
-    }
-}
+// MARK: - Shared SwiftUI song table rows
 
 struct MacSongTableOrdinalCell: View {
     @AppStorage(LibraryRowNumberPreferences.storageKey)
@@ -433,9 +397,7 @@ struct MacSongTableOrdinalCell: View {
     var body: some View {
         ZStack(alignment: .leading) {
             if isCurrent {
-                Image(systemName: "play.fill")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(PMColor.brand)
+                SongRowPlayingWaveform(tint: PMColor.brand)
                     .pmFadeTransition()
             } else if showsRowNumbers {
                 Text(verbatim: number.formatted(.number.locale(locale)))
@@ -711,60 +673,71 @@ struct MacSongTableArtistCell: View {
     let displayName: String?
     var currentArtistID: String? = nil
     var enablesLinks = false
+    var splitArtistNames: (Song, MusicLibrary) -> [String] = { song, library in
+        library.artistNames(for: song)
+    }
 
     var body: some View {
-        let canLink = enablesLinks && MacSongTableNavigation.hasArtistID(for: song)
-        let names = library.artistNames(for: song)
-        if canLink && names.count > 1 {
-            HStack(spacing: 0) {
-                ForEach(Array(names.enumerated()), id: \.offset) { index, name in
-                    if index > 0 {
-                        Text(verbatim: " · ")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(PMColor.textFaint)
-                    }
-                    let target = MacSongTableNavigation.targetArtist(named: name, index: index, for: song, in: library)
-                    let isCurrent = currentArtistID != nil && target?.id == currentArtistID
-                    if let target, !isCurrent {
-                        MacSongTableMetadataLink(
-                            title: name,
-                            help: "go_to_artist",
-                            accessibilityIdentifier: index == 0 ? "songTable.artist.\(song.id)" : nil
-                        ) {
-                            MacSongTableNavigation.openArtist(target)
+        let text = (displayName ?? song.artistName)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if enablesLinks, !text.isEmpty, MacSongTableNavigation.hasArtistID(for: song) {
+            let names = splitArtistNames(song, library)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if names.count > 1 {
+                HStack(spacing: 0) {
+                    ForEach(Array(names.enumerated()), id: \.offset) { index, name in
+                        if index > 0 {
+                            Text(verbatim: " · ")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(PMColor.textFaint)
                         }
-                    } else {
-                        Text(verbatim: name)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(PMColor.textMuted)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                        if currentArtistID != nil && index == 0 && song.artistID == currentArtistID {
+                            plainText(name)
+                        } else {
+                            MacSongTableMetadataLink(
+                                title: name,
+                                help: "go_to_artist",
+                                accessibilityIdentifier: index == 0
+                                    ? "songTable.artist.\(song.id)"
+                                    : "songTable.artist.\(song.id).\(index)"
+                            ) {
+                                MacSongTableNavigation.openArtist(
+                                    named: name,
+                                    index: index,
+                                    for: song,
+                                    in: library,
+                                    excludingArtistID: currentArtistID
+                                )
+                            }
+                        }
                     }
                 }
-            }
-        } else {
-            let text = displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let isCurrent: Bool = {
-                guard let currentArtistID else { return false }
-                if let songArtistID = song.artistID { return songArtistID == currentArtistID }
-                return MacSongTableNavigation.targetArtist(for: song, in: library)?.id == currentArtistID
-            }()
-            if canLink && !text.isEmpty && !isCurrent {
+            } else if currentArtistID != nil && song.artistID == currentArtistID {
+                plainText(text)
+            } else {
                 MacSongTableMetadataLink(
                     title: text,
                     help: "go_to_artist",
                     accessibilityIdentifier: "songTable.artist.\(song.id)"
                 ) {
-                    MacSongTableNavigation.openArtist(for: song, in: library)
+                    MacSongTableNavigation.openArtist(
+                        for: song,
+                        in: library,
+                        excludingArtistID: currentArtistID
+                    )
                 }
-            } else {
-                Text(verbatim: text.isEmpty ? "—" : text)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(PMColor.textMuted)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
             }
+        } else {
+            plainText(text.isEmpty ? "—" : text)
         }
+    }
+
+    private func plainText(_ value: String) -> some View {
+        Text(verbatim: value)
+            .font(.system(size: 12.5))
+            .foregroundStyle(PMColor.textMuted)
+            .lineLimit(1)
+            .truncationMode(.tail)
     }
 }
 

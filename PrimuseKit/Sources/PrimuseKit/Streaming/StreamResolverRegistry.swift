@@ -142,15 +142,6 @@ public actor StreamResolverRegistry {
     /// 支持在 tvOS 上流式播放的源类型(已注册 resolver)。
     public var supportedTypes: Set<MusicSourceType> { Set(resolvers.keys) }
 
-    /// `supportedTypes` 的同步可读版,供 UI(非 async 上下文)判断源能否在 TV 播放。
-    /// 电视端能播的类型。`appleMusicLibrary`(macOS iTunesLibrary 源)与 `fnos`
-    /// 没有实现。`appleMusic` 不经本注册表:它是 DRM 流,由 MusicKit 的
-    /// `ApplicationMusicPlayer` 直接播放(见 `AppleMusicTVPlaybackPolicy`),
-    /// 所以 `supportedTypes` 里没有它,这里却要算可播。
-    /// 新增源类型时,这里与 init 一起更新。
-    public nonisolated static let tvSupportedTypes: Set<MusicSourceType> =
-        Set(MusicSourceType.allCases).subtracting([.appleMusicLibrary, .fnos])
-
     public func streamURL(for song: Song,
                           source: MusicSource,
                           credential: SourceCredential?) async throws -> URL {
@@ -344,7 +335,7 @@ public actor StreamResolverRegistry {
             }
             let generation = await runtime.routeGeneration()
             let epoch = sessionEpoch(for: source.id)
-            let value = try await operation(source)
+            let value = try await withVerifiedServerIdentity(source, operation)
             return RoutedResult(value: value, routeGeneration: generation, sessionEpoch: epoch)
         }
 
@@ -395,7 +386,7 @@ public actor StreamResolverRegistry {
                     }
                 }
                 let epoch = sessionEpoch(for: source.id)
-                let result = try await operation(routedSource)
+                let result = try await withVerifiedServerIdentity(routedSource, operation)
                 try Task.checkCancellation()
                 await runtime.record(candidate.kind, for: source.id)
                 return RoutedResult(
@@ -405,6 +396,11 @@ public actor StreamResolverRegistry {
                 )
             } catch {
                 lastError = error
+                if error is ServerIdentityMismatchError {
+                    // 不是之前那台服务器：凭据没有发出去，换下一条线路。
+                    await runtime.recordFailure(of: candidate.kind, for: source.id)
+                    continue
+                }
                 guard !Task.isCancelled,
                       SourceNetworkFailurePolicy.isNetworkFailure(error) else { throw error }
                 // 线路报了网络错误,之前的连通证据不再算数;下面照旧另做一次独立检查。

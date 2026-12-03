@@ -316,6 +316,53 @@ final class CarPlayReleasedListsTests: LibraryReadyCatalogFixture {
         assertNoLoadAndNoArrayRead(library, since: before, "released")
     }
 
+    /// 车机的「我喜欢」照手机歌单页选的排序列:没选过时最近喜欢的在前,置顶的在最前;改成歌单顺序、按标题时跟着换,
+    /// 与歌单页对同一份歌排出的先后相同。模型放掉之后从目录答,先后不变。
+    func testCarPlayLikedSongsFollowThePhonePlaylistOrder() async throws {
+        let prefix = "c2-liked-order"
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.carPlayFixture(prefix: prefix))
+        let liked = ["num-2", "comp-1", "blue-1", "single-z"].map { "\(prefix)-\($0)" }
+        for id in liked { library.setLiked(songID: id, isLiked: true, propagatesServerMutation: false) }
+        await assertShadowMatches(library, "fixture")
+        let likedID = MusicLibrary.likedSongsPlaylistID
+        XCTAssertEqual(library.playlistMemberIDs(likedID), liked, "a new like goes to the end")
+        let suite = "carplay-liked-order-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let key = PlaylistSongSortOrderPreference.storageKey(for: likedID, isLikedSongs: true)
+        let lists = CarPlayCatalogLists()
+        func phoneOrder() -> [String] {
+            library.playlistDisplayOrder(likedID, defaults: defaults)
+                .arranged(library.playlistSongs(likedID), pinned: library.pinnedSongIDs(forPlaylist: likedID)).map(\.id)
+        }
+        func assertCarPlay(_ lists: CarPlayCatalogLists, _ expected: [String], _ step: String) async throws {
+            try await waitUntil("\(step): CarPlay lists the phone's order") {
+                lists.playlistSongs(likedID, in: library, defaults: defaults)?.map(\.id) == expected
+            }
+        }
+
+        let newestFirst = Array(liked.reversed())
+        XCTAssertEqual(phoneOrder(), newestFirst, "unset: the newest likes first")
+        try await assertCarPlay(lists, newestFirst, "unset")
+        XCTAssertTrue(library.pinSongs([liked[1]], inPlaylist: likedID))
+        let pinned = [liked[1], liked[3], liked[2], liked[0]]
+        XCTAssertEqual(phoneOrder(), pinned, "the pinned song on top, the rest newest first")
+        try await assertCarPlay(lists, pinned, "pinned")
+        defaults.set("", forKey: key)
+        XCTAssertEqual(phoneOrder(), [liked[1], liked[0], liked[2], liked[3]], "playlist order")
+        try await assertCarPlay(lists, phoneOrder(), "playlist order")
+        defaults.set(LibrarySongSortOrder.title.rawValue, forKey: key)
+        XCTAssertEqual(phoneOrder(), [liked[1], liked[2], liked[0], liked[3]], "by title, the pinned song still on top")
+        try await assertCarPlay(lists, phoneOrder(), "by title")
+
+        defaults.removeObject(forKey: key)
+        let before = try await releaseForReal(library)
+        let fresh = CarPlayCatalogLists()
+        XCTAssertNil(fresh.playlistSongs(likedID, in: library, defaults: defaults), "released, first ask: pending, not empty")
+        try await assertCarPlay(fresh, pinned, "released")
+        assertNoLoadAndNoArrayRead(library, since: before, "released")
+    }
+
     /// 这次启动没装模型:各份列表、首页、文件夹从目录答,与装过模型的那个库的答案相同,一直没装。
     func testANeverLoadedLaunchAnswersCarPlayFromTheCatalog() async throws {
         let prefix = "c2-unloaded"

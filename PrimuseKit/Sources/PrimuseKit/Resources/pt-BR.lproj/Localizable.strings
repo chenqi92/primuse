@@ -1083,3 +1083,14 @@
 "listeningShare.error.tooLarge" = "O conteúdo compartilhado excede o limite de tamanho ou contém áudio que não pode ser exportado.";
 "listeningShare.error.incompleteFile" = "O arquivo está incompleto. Compartilhe-o novamente.";
 "send_to_tv_credential_custom_headers" = "cabeçalhos HTTP personalizados";
+"server_identity_mismatch_error" = "O servidor em %@ não é o mesmo ao qual esta fonte se conectou antes. O Primuse não enviou seus dados de login para ele.";
+"server_identity_notice_title" = "Não é o servidor de antes";
+"server_identity_notice_message" = "O servidor em %@ não é o mesmo ao qual esta fonte se conectou antes, por isso o Primuse não fez login nele. Isso pode acontecer em outra rede Wi-Fi que usa os mesmos endereços da sua rede de casa.";
+"server_identity_notice_choose" = "Escolher o que fazer";
+"server_identity_trust_action" = "Confiar neste servidor";
+"server_identity_keep_not_connecting_action" = "Continuar sem conectar";
+"server_identity_decision_message" = "Confie nele somente se você substituiu ou reinstalou o servidor; a partir de agora o Primuse fará login nele. Se continuar sem conectar, o Primuse não fará login neste servidor e não vai lembrar você disso de novo.";
+"server_identity_diag_title" = "Identidade do servidor";
+"server_identity_diag_first_use" = "Primeira conexão neste endereço. O Primuse vai lembrar deste servidor depois do login.";
+"server_identity_diag_match" = "É o mesmo servidor de antes.";
+"server_identity_diag_mismatch_suggestion" = "Se você substituiu ou reinstalou o servidor, escolha “Confiar neste servidor” na fonte. Caso contrário, conecte-se pela sua própria rede ou pelo endereço público.";

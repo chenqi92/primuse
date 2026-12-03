@@ -297,6 +297,10 @@ struct MacSongNativeTableView: NSViewRepresentable {
             }
             tableView.onBuildMenuForRow = { [weak self] row in
                 guard let self, let song = self.config.cachedSongAt(row) ?? self.config.songAt(row) else { return nil }
+                // 多选中右键点在选中的行上:菜单作用于全部选中的歌(`SongSelectionBatchMenu`)。
+                if self.config.selection.batchMenuApplies(to: song.id) {
+                    return SongSelectionBatchMenu.make(selection: self.config.selection)
+                }
                 return self.config.buildContextMenu(song)
             }
             tableView.onClickRow = { [weak self] row, modifiers, clickCount in
