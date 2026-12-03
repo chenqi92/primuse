@@ -1083,3 +1083,14 @@
 "listeningShare.error.tooLarge" = "Paylaşılan içerik boyut sınırını aşıyor veya dışa aktarılamayan ses içeriyor.";
 "listeningShare.error.incompleteFile" = "Dosya eksik. Lütfen yeniden paylaşın.";
 "send_to_tv_credential_custom_headers" = "özel HTTP üstbilgileri";
+"server_identity_mismatch_error" = "%@ adresindeki sunucu, bu kaynağın daha önce bağlandığı sunucu değil. Primuse giriş bilgilerinizi ona göndermedi.";
+"server_identity_notice_title" = "Önceki sunucu değil";
+"server_identity_notice_message" = "%@ adresindeki sunucu, bu kaynağın daha önce bağlandığı sunucu değil; bu yüzden Primuse ona giriş yapmadı. Bu durum, ev ağınızla aynı adresleri kullanan başka bir Wi-Fi ağında olabilir.";
+"server_identity_notice_choose" = "Ne yapılacağını seçin";
+"server_identity_trust_action" = "Bu Sunucuya Güven";
+"server_identity_keep_not_connecting_action" = "Bağlanmamaya Devam Et";
+"server_identity_decision_message" = "Ona yalnızca sunucunuzu değiştirdiyseniz veya yeniden kurduysanız güvenin; Primuse bundan sonra ona giriş yapar. Bağlanmamaya devam ederseniz Primuse bu sunucuya giriş yapmaz ve size bir daha hatırlatmaz.";
+"server_identity_diag_title" = "Sunucu kimliği";
+"server_identity_diag_first_use" = "Bu adrese ilk bağlantı. Primuse giriş yaptıktan sonra bu sunucuyu hatırlar.";
+"server_identity_diag_match" = "Bu, önceki sunucunun aynısı.";
+"server_identity_diag_mismatch_suggestion" = "Sunucuyu değiştirdiyseniz veya yeniden kurduysanız kaynakta “Bu Sunucuya Güven” seçeneğini seçin. Aksi halde kendi ağınızdan ya da genel adres üzerinden bağlanın.";

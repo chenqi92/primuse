@@ -936,6 +936,10 @@ targets:
       - path: Primuse/Services/Sources/SubsonicSource.swift
       - path: Primuse/Services/Sources/SongloftSource.swift
       - path: Primuse/Services/Sources/MediaServerSource.swift
+      - path: Primuse/Services/Sources/MediaServerSource+Kind.swift
+      # 内网地址上的服务器身份核对:连接器的核对与记忆、提示状态,和提示文案(卡片电视另写)。
+      - path: Primuse/Services/Sources/ServerIdentity
+      - path: Primuse/Views/Sources/ServerIdentityNoticeView.swift
       - path: Primuse/Services/Sources/TrustedHTTPTransport.swift
       - path: Primuse/Services/Sources/SSLTrustStore.swift
       - path: Primuse/Services/Scrobble/ScrobbleService.swift

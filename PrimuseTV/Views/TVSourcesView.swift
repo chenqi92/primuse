@@ -160,6 +160,7 @@ struct TVSourcesView: View {
                                        source.type == .tingReader || source.type == .audiobookshelf {
                                         TVSpokenWordProgressSyncControls(source: source)
                                     }
+                                    TVServerIdentityNoticeCard(sourceID: s.id)
                                 }
                             }
                         }
@@ -621,22 +622,6 @@ private struct TVGoogleDriveAccessChangeView: View {
             Text(key)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-    }
-}
-
-enum TVSourcePostSaveDestination: Equatable, Sendable {
-    case sources
-    case scan
-}
-
-enum TVSourceSaveContinuationPolicy {
-    static func destination(
-        isNewSource: Bool,
-        type: MusicSourceType
-    ) -> TVSourcePostSaveDestination {
-        isNewSource && TVStore.canBuildLibraryOnTV(type)
-            ? .scan
-            : .sources
     }
 }
 
