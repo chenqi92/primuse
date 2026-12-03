@@ -38,18 +38,17 @@ struct QuickAccessArtworkView<AutomaticArtwork: View>: View {
     let item: QuickAccessArtworkItem
     let size: CGFloat
     let cornerRadius: CGFloat
+    var usesZoomSource = false
     @ViewBuilder var automaticArtwork: () -> AutomaticArtwork
 
     @AppStorage(QuickAccessCoverStyle.storageKey) private var style = QuickAccessCoverStyle.automatic
 
     var body: some View {
-        if style == .automatic {
-            automaticArtwork()
-        } else {
-            QuickAccessCustomArtworkView(
-                item: item, style: style, size: size, cornerRadius: cornerRadius
-            )
+        Group {
+            if style == .automatic { automaticArtwork() }
+            else { QuickAccessCustomArtworkView(item: item, style: style, size: size, cornerRadius: cornerRadius) }
         }
+        .if(usesZoomSource) { $0.mediaZoomSource(item.zoomIdentity.kind, id: item.zoomIdentity.id, shape: item.zoomSourceShape(isCircle: style == .circle, isAutomatic: style == .automatic, cornerRadius: cornerRadius)) }
     }
 }
 

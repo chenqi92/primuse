@@ -1136,3 +1136,14 @@
 "listeningShare.error.tooLarge" = "공유 콘텐츠가 크기 제한을 초과했거나 내보낼 수 없는 오디오가 포함되어 있습니다.";
 "listeningShare.error.incompleteFile" = "파일이 완전하지 않습니다. 다시 공유해 주세요.";
 "send_to_tv_credential_custom_headers" = "사용자 지정 HTTP 헤더";
+"server_identity_mismatch_error" = "%@의 서버는 이 소스가 이전에 연결했던 서버가 아닙니다. Primuse는 로그인 정보를 보내지 않았습니다.";
+"server_identity_notice_title" = "이전과 다른 서버";
+"server_identity_notice_message" = "%@의 서버는 이 소스가 이전에 연결했던 서버가 아니므로 Primuse가 로그인하지 않았습니다. 집과 같은 주소를 쓰는 다른 Wi-Fi 네트워크에서 이런 일이 생길 수 있습니다.";
+"server_identity_notice_choose" = "처리 방법 선택";
+"server_identity_trust_action" = "이 서버 신뢰";
+"server_identity_keep_not_connecting_action" = "계속 연결하지 않기";
+"server_identity_decision_message" = "서버를 교체했거나 다시 설치한 경우에만 신뢰하세요. 이후 Primuse가 이 서버에 로그인합니다. 계속 연결하지 않기를 선택하면 Primuse는 이 서버에 로그인하지 않고 다시 알리지 않습니다.";
+"server_identity_diag_title" = "서버 식별";
+"server_identity_diag_first_use" = "이 주소에 처음 연결합니다. 로그인에 성공하면 Primuse가 이 서버를 기억합니다.";
+"server_identity_diag_match" = "이전과 같은 서버입니다.";
+"server_identity_diag_mismatch_suggestion" = "서버를 교체했거나 다시 설치했다면 소스에서 ‘이 서버 신뢰’를 선택하세요. 그렇지 않다면 내 네트워크에서 연결하거나 공용 주소를 사용하세요.";

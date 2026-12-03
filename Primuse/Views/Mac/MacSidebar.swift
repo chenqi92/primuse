@@ -72,6 +72,7 @@ struct MacSidebar: View {
     }
     /// 这次启动没装过歌曲模型时,书架的本数从曲库目录数(U8a,`spokenWordCatalogShelfCounts`)。
     @State private var catalogShelfCounts: SpokenWordShelfCounts?
+    @Namespace private var selectionNamespace
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
@@ -105,6 +106,7 @@ struct MacSidebar: View {
         }
         .onChange(of: counts, initial: true) { _, counts in shownCounts = counts }
         .spokenWordCatalogShelfCounts($catalogShelfCounts)
+        .environment(\.macSidebarSelectionNamespace, selectionNamespace)
         .frame(maxHeight: .infinity)
         // 底色接到窗口顶: 播放页开着时标题栏褪透明, 侧栏的封面色从红绿灯那一角就开始。
         .background(MacSidebarBackdrop().macExtendsUnderTitleBar().ignoresSafeArea())
@@ -894,6 +896,10 @@ private struct MacSidebarManageSourcesButton: View {
     }
 }
 
+private extension EnvironmentValues {
+    @Entry var macSidebarSelectionNamespace: Namespace.ID? = nil
+}
+
 /// 侧栏里能点进某一页的一行。选没选中在这一行自己的 body 里读(`MacRouteRowHighlight`): 换页时
 /// 重画的只有新旧两行, 侧栏其余部分 —— 各行的计数、歌单列表、每行的右键菜单 —— 不跟着再求一遍。
 private struct MacSidebarRow<Label: View>: View {
@@ -901,6 +907,9 @@ private struct MacSidebarRow<Label: View>: View {
     let highlight: MacRouteRowHighlight
     let onSelectRoute: (MacRoute) -> Void
     @ViewBuilder let label: (_ selected: Bool) -> Label
+    @Environment(\.macSidebarSelectionNamespace) private var selectionNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hover = false
 
     var body: some View {
         let selected = highlight.isSelected
@@ -910,7 +919,29 @@ private struct MacSidebarRow<Label: View>: View {
             label(selected)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .pmRowBackground(selected: selected)
+                .background {
+                    ZStack {
+                        if selected {
+                            let pill = RoundedRectangle(cornerRadius: PMRadius.s, style: .continuous)
+                                .fill(PMColor.brand.opacity(0.22))
+                            if let selectionNamespace, !reduceMotion {
+                                pill.matchedGeometryEffect(id: "macSidebarSelection", in: selectionNamespace)
+                            } else {
+                                pill
+                            }
+                        }
+                    }
+                    .transaction(value: selected) { transaction in
+                        transaction.disablesAnimations = false
+                        transaction.animation = PMMotion.selection.resolved(reduceMotion: reduceMotion)
+                    }
+                }
+                .background {
+                    RoundedRectangle(cornerRadius: PMRadius.s, style: .continuous)
+                        .fill(hover && !selected ? PMColor.rowHover : .clear)
+                        .pmAnimation(.hover, value: hover)
+                }
+                .onHover { hover = $0 }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

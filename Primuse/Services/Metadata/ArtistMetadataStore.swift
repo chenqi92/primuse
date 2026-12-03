@@ -250,8 +250,7 @@ extension ArtistMetadataStore {
         return ArtistMetadataPolicy.fetchGate(
             isFeatureEnabled: ScraperSettings.load().artistProfilesEnabled,
             isOfflineMode: false,
-            isNetworkUnavailable: NetworkPathState.isUnavailable,
-            isConstrainedNetwork: TVMedleyNetworkState.shared.isMetered
+            isNetworkUnavailable: NetworkPathState.isUnavailable
         )
         #else
         let isEnabled = AppServices.shared.scraperSettingsStore.artistProfilesEnabled
@@ -262,8 +261,7 @@ extension ArtistMetadataStore {
             isFeatureEnabled: isEnabled,
             isOfflineMode: isOffline,
             isNetworkUnavailable: !NetworkMonitor.shared.allowsAutomaticInternetRequests
-                || NetworkPathState.isUnavailable,
-            isConstrainedNetwork: NetworkMonitor.shared.isConstrained
+                || NetworkPathState.isUnavailable
         )
         #endif
     }
@@ -343,9 +341,6 @@ extension ArtistMetadataStore {
             return false
         case .blocked(.networkUnavailable):
             setFailure(String(localized: "artist_profile_network_unavailable"), for: id)
-            return false
-        case .blocked(.constrainedNetwork):
-            setFailure(String(localized: "artist_profile_constrained_blocked"), for: id)
             return false
         case .allowed:
             break

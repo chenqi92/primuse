@@ -183,7 +183,6 @@ public enum ArtistProfileFetchBlockReason: Equatable, Sendable {
     case disabled
     case offlineMode
     case networkUnavailable
-    case constrainedNetwork
 }
 
 public enum ArtistProfileFetchGate: Equatable, Sendable {
@@ -200,16 +199,18 @@ public enum ArtistMetadataPolicy {
     public static let maxRelations = 32
     public static let maxDisambiguationAlbums = 3
 
+    /// User-initiated profile fetches honor opt-in, offline mode, and network availability,
+    /// and remain allowed in Low Data Mode (matching the manual "From MusicBrainz" bio action).
     public static func fetchGate(
         isFeatureEnabled: Bool,
         isOfflineMode: Bool,
         isNetworkUnavailable: Bool,
-        isConstrainedNetwork: Bool
+        isConstrainedNetwork: Bool = false
     ) -> ArtistProfileFetchGate {
         guard isFeatureEnabled else { return .blocked(.disabled) }
         if isOfflineMode { return .blocked(.offlineMode) }
         if isNetworkUnavailable { return .blocked(.networkUnavailable) }
-        if isConstrainedNetwork { return .blocked(.constrainedNetwork) }
+        _ = isConstrainedNetwork
         return .allowed
     }
 

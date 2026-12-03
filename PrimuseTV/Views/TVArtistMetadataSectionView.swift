@@ -27,8 +27,7 @@ struct TVArtistMetadataSectionView: View {
         ArtistMetadataPolicy.fetchGate(
             isFeatureEnabled: store.scraperSettings.artistProfilesEnabled,
             isOfflineMode: false,
-            isNetworkUnavailable: NetworkPathState.isUnavailable,
-            isConstrainedNetwork: TVMedleyNetworkState.shared.isMetered
+            isNetworkUnavailable: NetworkPathState.isUnavailable
         )
     }
 

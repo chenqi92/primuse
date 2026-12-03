@@ -85,34 +85,145 @@ final class ArtistMetadataStoreTests: XCTestCase {
         XCTAssertTrue(recorded.isEmpty)
     }
 
-    func testNetworkPolicyBlocksOfflineUnavailableAndConstrainedFetches() async throws {
+    func testNetworkPolicyBlocksOfflineAndUnavailableButAllowsLowDataMode() async throws {
+        let mbid = "11111111-1111-1111-1111-111111111111"
         let counter = RequestCounter()
         let clock = InstantTestClock()
         let client = ArtistMetadataClient(
             loader: { request in
-                await counter.record(request.url)
-                return (Data("{}".utf8), Self.response(url: try XCTUnwrap(request.url)))
+                let url = try XCTUnwrap(request.url)
+                await counter.record(url)
+                let path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                if url.host == "musicbrainz.org", path == "ws/2/artist" {
+                    return (Data(#"{"artists":[{"id":"\#(mbid)","name":"Radiohead"}]}"#.utf8), Self.response(url: url))
+                }
+                if url.host == "musicbrainz.org", path == "ws/2/artist/\(mbid)" {
+                    return (Data(#"{"id":"\#(mbid)","name":"Radiohead","type":"Group"}"#.utf8), Self.response(url: url))
+                }
+                return (Data("{}".utf8), Self.response(url: url))
             },
             quotaRegistry: RequestQuotaRegistry(timing: clock.timing)
         )
         let store = ArtistMetadataStore(storageURL: nil, client: client)
 
-        for reason in [
-            ArtistProfileFetchBlockReason.offlineMode,
-            .networkUnavailable,
-            .constrainedNetwork,
+        for gate in [
+            ArtistMetadataPolicy.fetchGate(isFeatureEnabled: false, isOfflineMode: false, isNetworkUnavailable: false, isConstrainedNetwork: true),
+            ArtistMetadataPolicy.fetchGate(isFeatureEnabled: true, isOfflineMode: true, isNetworkUnavailable: false, isConstrainedNetwork: true),
+            ArtistMetadataPolicy.fetchGate(isFeatureEnabled: true, isOfflineMode: false, isNetworkUnavailable: true, isConstrainedNetwork: true),
         ] {
             let ok = await store.fetchProfile(
                 artistName: "Radiohead",
                 albums: [],
-                gate: .blocked(reason)
+                gate: gate
             )
             XCTAssertFalse(ok)
-            XCTAssertNotNil(store.failure(forArtistName: "Radiohead"))
+            if gate != .blocked(.disabled) {
+                XCTAssertNotNil(store.failure(forArtistName: "Radiohead"))
+            }
             XCTAssertEqual(store.retryAfterCount, 0, "Network policy blocks must not arm a retry cooldown")
         }
-        let urls = await counter.urls
-        XCTAssertTrue(urls.isEmpty)
+        let blockedURLs = await counter.urls
+        XCTAssertTrue(blockedURLs.isEmpty)
+
+        // Manual fetch in Low Data Mode (isConstrainedNetwork: true) must proceed when enabled and online.
+        let lowDataGate = ArtistMetadataPolicy.fetchGate(
+            isFeatureEnabled: true,
+            isOfflineMode: false,
+            isNetworkUnavailable: false,
+            isConstrainedNetwork: true
+        )
+        XCTAssertEqual(lowDataGate, .allowed)
+        let fetched = await store.fetchProfile(
+            artistName: "Radiohead",
+            albums: [],
+            gate: lowDataGate
+        )
+        XCTAssertTrue(fetched)
+        XCTAssertEqual(store.record(forArtistName: "Radiohead")?.musicBrainzID, mbid)
+        let fetchedURLs = await counter.urls
+        XCTAssertFalse(fetchedURLs.isEmpty)
+    }
+
+    func testRelationArtistLookupRunsOffMainInSingleBatchQuery() async throws {
+        let dir = try Self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let catalogPath = dir.appendingPathComponent("relation-lookup.sqlite").path
+
+        let setupCatalog = try LibraryCatalog(path: catalogPath)
+        let makeSong: (String, String, String, String?) -> Song = { id, artist, sourceID, genre in
+            Song(
+                id: id,
+                title: "Track \(id)",
+                albumTitle: "Album",
+                artistName: artist,
+                albumArtistName: artist,
+                trackNumber: 1,
+                discNumber: 1,
+                duration: 180,
+                fileFormat: .flac,
+                filePath: "/\(sourceID)/\(artist)/\(id).flac",
+                sourceID: sourceID,
+                genre: genre
+            )
+        }
+        try setupCatalog.apply(upserts: [
+            makeSong("s1", "Nirvana", "A", "Rock"),
+            makeSong("s2", "Kurt Cobain", "A", "Rock"),
+            makeSong("s3", "Björk", "A", "Electronic"),
+            makeSong("s4", "Hidden Member", "B", "Rock"),
+            makeSong("s5", "Podcast Member", "A", "Podcast"),
+            makeSong("s6", "Various Artists", "A", "Rock"),
+        ])
+        try setupCatalog.setSourceEnabled(false, sourceID: "B")
+        let seed = try XCTUnwrap(try setupCatalog.visibleArtist(
+            id: LibraryGroupingReference.hashID(ArtistIdentityPolicy.groupingKey("Nirvana"))
+        ))
+        setupCatalog.close()
+
+        let trace = SQLThreadTrace()
+        LibraryCatalog.setSlowStatementLog(LibraryCatalogSlowStatementLog(threshold: 0) { _, _, sql in
+            trace.record(onMainThread: Self.isOnMainThread(), sql: sql)
+        })
+        defer { LibraryCatalog.setSlowStatementLog(nil) }
+
+        let tracedCatalog = try LibraryCatalog(path: catalogPath)
+        defer { tracedCatalog.close() }
+        let reader = LibraryCatalogReader(catalog: { tracedCatalog })
+        trace.clear()
+
+        let resolved = await ArtistMetadataSectionView.resolveRelationArtists(
+            names: [
+                "Nirvana",
+                "  kurt   cobain  ",
+                "BJORK",
+                "Not In Library",
+                "Hidden Member",
+                "Podcast Member",
+                "Various Artists",
+            ],
+            excludingArtistID: seed.id,
+            excludingArtistName: seed.name,
+            reader: reader
+        )
+
+        XCTAssertEqual(Set(resolved.keys), [
+            ArtistIdentityPolicy.groupingKey("Kurt Cobain"),
+            ArtistIdentityPolicy.groupingKey("Björk"),
+        ])
+        XCTAssertEqual(resolved[ArtistIdentityPolicy.groupingKey("Kurt Cobain")]?.name, "Kurt Cobain")
+        XCTAssertEqual(resolved[ArtistIdentityPolicy.groupingKey("bjork")]?.name, "Björk")
+        XCTAssertNil(resolved[ArtistIdentityPolicy.groupingKey("Nirvana")])
+        XCTAssertNil(resolved[ArtistIdentityPolicy.groupingKey("Hidden Member")])
+        XCTAssertNil(resolved[ArtistIdentityPolicy.groupingKey("Podcast Member")])
+        XCTAssertNil(resolved[ArtistIdentityPolicy.groupingKey("Various Artists")])
+
+        let events = trace.snapshot()
+        let batchQueries = events.filter { $0.sql.contains("FROM artistRef r") && $0.sql.contains("JOIN artist a") }
+        XCTAssertEqual(batchQueries.count, 1, "All member/member-of names must resolve in one batched query")
+        XCTAssertTrue(
+            batchQueries.allSatisfy { !$0.onMainThread },
+            "Batch artist lookup SQL must execute off the main thread"
+        )
     }
 
     func testOnDemandFetchDisambiguatesOmitsTagsGenresExcludesBandcampAndPersists() async throws {
@@ -477,6 +588,28 @@ private actor OffMainRecorder {
     private(set) var wasOnMainThread: Bool?
     func record(wasOnMainThread: Bool) {
         self.wasOnMainThread = wasOnMainThread
+    }
+}
+
+private final class SQLThreadTrace: @unchecked Sendable {
+    struct Entry: Sendable {
+        let onMainThread: Bool
+        let sql: String
+    }
+
+    private let lock = NSLock()
+    private var entries: [Entry] = []
+
+    func record(onMainThread: Bool, sql: String) {
+        lock.withLock { entries.append(Entry(onMainThread: onMainThread, sql: sql)) }
+    }
+
+    func clear() {
+        lock.withLock { entries.removeAll() }
+    }
+
+    func snapshot() -> [Entry] {
+        lock.withLock { entries }
     }
 }
 

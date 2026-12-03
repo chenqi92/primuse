@@ -1136,3 +1136,14 @@
 "listeningShare.error.tooLarge" = "Le contenu partagé dépasse la taille autorisée ou contient de l’audio qui ne peut pas être exporté.";
 "listeningShare.error.incompleteFile" = "Le fichier est incomplet. Partagez-le à nouveau.";
 "send_to_tv_credential_custom_headers" = "en-têtes HTTP personnalisés";
+"server_identity_mismatch_error" = "Le serveur à l’adresse %@ n’est pas celui auquel cette source s’est connectée auparavant. Primuse ne lui a pas envoyé vos identifiants.";
+"server_identity_notice_title" = "Ce n’est pas le serveur habituel";
+"server_identity_notice_message" = "Le serveur à l’adresse %@ n’est pas celui auquel cette source s’est connectée auparavant ; Primuse ne s’y est donc pas connecté. Cela peut arriver sur un autre réseau Wi-Fi qui utilise les mêmes adresses que votre réseau domestique.";
+"server_identity_notice_choose" = "Choisir quoi faire";
+"server_identity_trust_action" = "Faire confiance à ce serveur";
+"server_identity_keep_not_connecting_action" = "Toujours ne pas se connecter";
+"server_identity_decision_message" = "Ne lui faites confiance que si vous avez remplacé ou réinstallé votre serveur ; Primuse s’y connectera désormais. Si vous choisissez de ne toujours pas vous connecter, Primuse ne s’y connectera pas et ne vous le rappellera plus.";
+"server_identity_diag_title" = "Identité du serveur";
+"server_identity_diag_first_use" = "Première connexion à cette adresse. Primuse mémorisera ce serveur après la connexion.";
+"server_identity_diag_match" = "C’est le même serveur qu’auparavant.";
+"server_identity_diag_mismatch_suggestion" = "Si vous avez remplacé ou réinstallé le serveur, choisissez « Faire confiance à ce serveur » sur la source. Sinon, connectez-vous depuis votre propre réseau ou via l’adresse publique.";

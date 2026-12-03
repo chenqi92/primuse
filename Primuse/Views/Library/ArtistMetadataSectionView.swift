@@ -19,7 +19,22 @@ struct ArtistMetadataSectionView: View {
         let forceRefresh: Bool
     }
 
+    private struct RelationMatchTaskKey: Equatable {
+        let artistID: String
+        let relationNames: [String]
+        let catalogReadable: Bool
+        let artistsRevision: UInt64
+        let membershipRevision: UInt64
+        let everythingRevision: UInt64
+    }
+
+    private struct ResolvedRelationArtists: Equatable {
+        var artistID: String = ""
+        var byKey: [String: Artist] = [:]
+    }
+
     @State private var fetchRequest: FetchRequest?
+    @State private var resolvedRelations = ResolvedRelationArtists()
 
     private var store: ArtistMetadataStore { .shared }
 
@@ -36,8 +51,30 @@ struct ArtistMetadataSectionView: View {
             isFeatureEnabled: isFeatureEnabled,
             isOfflineMode: sourceManager.offlineModeState.isGlobalOffline,
             isNetworkUnavailable: !NetworkMonitor.shared.allowsAutomaticInternetRequests
-                || NetworkPathState.isUnavailable,
-            isConstrainedNetwork: NetworkMonitor.shared.isConstrained
+                || NetworkPathState.isUnavailable
+        )
+    }
+
+    private var relationMatchTaskKey: RelationMatchTaskKey {
+        let names = record?.relations.map(\.name) ?? []
+        guard !names.isEmpty else {
+            return RelationMatchTaskKey(
+                artistID: artist.id,
+                relationNames: [],
+                catalogReadable: false,
+                artistsRevision: 0,
+                membershipRevision: 0,
+                everythingRevision: 0
+            )
+        }
+        let revisions = library.catalogHost?.revisions
+        return RelationMatchTaskKey(
+            artistID: artist.id,
+            relationNames: names,
+            catalogReadable: revisions?.isReadable ?? false,
+            artistsRevision: revisions?.artists ?? 0,
+            membershipRevision: revisions?.membership ?? 0,
+            everythingRevision: revisions?.everything ?? 0
         )
     }
 
@@ -66,6 +103,24 @@ struct ArtistMetadataSectionView: View {
                 forceRefresh: request.forceRefresh,
                 gate: currentFetchGate
             )
+        }
+        .task(id: relationMatchTaskKey) {
+            let currentArtistID = artist.id
+            let names = relationMatchTaskKey.relationNames
+            guard !names.isEmpty, let reader = library.readableCatalogReader else {
+                if resolvedRelations.artistID != currentArtistID || !resolvedRelations.byKey.isEmpty {
+                    resolvedRelations = ResolvedRelationArtists(artistID: currentArtistID, byKey: [:])
+                }
+                return
+            }
+            let matched = await Self.resolveRelationArtists(
+                names: names,
+                excludingArtistID: currentArtistID,
+                excludingArtistName: artist.name,
+                reader: reader
+            )
+            guard !Task.isCancelled else { return }
+            resolvedRelations = ResolvedRelationArtists(artistID: currentArtistID, byKey: matched)
         }
     }
 
@@ -209,7 +264,7 @@ struct ArtistMetadataSectionView: View {
     @ViewBuilder
     private func relationChip(_ relation: ArtistRelation) -> some View {
         let subtitle = relationSubtitle(relation)
-        if let matched = library.visibleArtist(named: relation.name), matched.id != artist.id {
+        if let matched = matchedRelationArtist(for: relation.name), matched.id != artist.id {
             NavigationLink(value: matched) {
                 HStack(spacing: 6) {
                     Image(systemName: relation.kind == .member ? "person.fill" : "person.3.fill")
@@ -251,6 +306,44 @@ struct ArtistMetadataSectionView: View {
             .padding(.vertical, 6)
             .background(mutedChipBackground, in: Capsule())
             .foregroundStyle(secondaryTextColor)
+        }
+    }
+
+    private func matchedRelationArtist(for name: String) -> Artist? {
+        guard resolvedRelations.artistID == artist.id else { return nil }
+        let key = ArtistIdentityPolicy.groupingKey(name)
+        guard !key.isEmpty else { return nil }
+        return resolvedRelations.byKey[key]
+    }
+
+    nonisolated static func resolveRelationArtists(
+        names: [String],
+        excludingArtistID: String,
+        excludingArtistName: String,
+        reader: LibraryCatalogReader
+    ) async -> [String: Artist] {
+        guard !names.isEmpty else { return [:] }
+        let limit = min(names.count, LibraryCatalog.maxMatchingArtistCandidateLimit)
+        do {
+            let matched = try await reader.read { catalog in
+                try catalog.matchingVisibleArtists(
+                    candidateNames: names,
+                    excludingArtistID: excludingArtistID,
+                    excludingArtistName: excludingArtistName,
+                    limit: limit
+                )
+            }
+            var byKey: [String: Artist] = [:]
+            byKey.reserveCapacity(matched.count)
+            for item in matched {
+                let key = ArtistIdentityPolicy.groupingKey(item.name)
+                if !key.isEmpty, byKey[key] == nil {
+                    byKey[key] = item
+                }
+            }
+            return byKey
+        } catch {
+            return [:]
         }
     }
 
@@ -422,7 +515,7 @@ struct ArtistProfilesSettingsRow: View {
 
     var body: some View {
         #if os(macOS)
-        MacSTRow(String(localized: "artist_profile_setting_title"), hint: String(localized: "artist_profile_setting_footer"), hintLineLimit: 3) {
+        MacSTRow(String(localized: "artist_profile_setting_title"), hint: String(localized: "artist_profile_setting_footer"), hintLineLimit: 4) {
             MacSTToggle(isOn: Binding(snapshot: settings.artistProfilesEnabled, set: { settings.artistProfilesEnabled = $0 }))
         }
         .settingsAnchor("scraping.artistProfiles")

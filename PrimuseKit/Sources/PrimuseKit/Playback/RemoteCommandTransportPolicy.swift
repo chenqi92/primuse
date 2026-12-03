@@ -18,10 +18,11 @@ public enum RemoteRepeatType: Int, Equatable, Sendable {
 /// shuffle, repeat, and playback-rate commands across CarPlay, Bluetooth AVRCP,
 /// Control Center, and macOS Now Playing.
 public enum RemoteCommandTransportPolicy {
-    /// Supported MediaRemote playback rate steps matching both spoken-word
-    /// (`SpokenWordPlaybackRatePolicy`) and Varispeed (`VarispeedPolicy`) bounds.
+    /// Supported MediaRemote playback rate steps. The remote rate command only
+    /// sets the spoken-word rate, so the steps reach the spoken-word ceiling
+    /// (`SpokenWordPlaybackRatePolicy.maximumRate`, 3x).
     public static let supportedPlaybackRates: [Float] = [
-        0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0,
+        0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0,
     ]
 
     public static func canChangeShuffleMode(

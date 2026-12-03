@@ -392,7 +392,7 @@ extension TVAudioEngine {
     }
 
     func setSpokenWordRate(_ rate: Double) {
-        let clamped = rate.isFinite ? min(2, max(0.5, rate)) : 1
+        let clamped = Double(SpokenWordPlaybackRatePolicy.clamped(Float(rate)))
         guard clamped != spokenWordRate else { return }
         currentTime = interpolatedTime()
         spokenWordRate = clamped

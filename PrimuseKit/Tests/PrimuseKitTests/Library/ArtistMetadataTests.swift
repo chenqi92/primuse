@@ -168,7 +168,7 @@ struct ArtistMetadataTests {
         #expect(ArtistMetadataPolicy.wikipediaArticleURL(for: .init(site: "evil.com/x", title: "Test", variant: nil)) == nil)
     }
 
-    @Test func fetchGateEnforcesOptInOfflineUnavailableAndConstrainedPolicies() {
+    @Test func fetchGateAllowsLowDataModeWhileBlockingDisabledOfflineAndUnavailable() {
         #expect(ArtistMetadataPolicy.fetchGate(
             isFeatureEnabled: false,
             isOfflineMode: false,
@@ -176,23 +176,29 @@ struct ArtistMetadataTests {
             isConstrainedNetwork: false
         ) == .blocked(.disabled))
         #expect(ArtistMetadataPolicy.fetchGate(
+            isFeatureEnabled: false,
+            isOfflineMode: false,
+            isNetworkUnavailable: false,
+            isConstrainedNetwork: true
+        ) == .blocked(.disabled))
+        #expect(ArtistMetadataPolicy.fetchGate(
             isFeatureEnabled: true,
             isOfflineMode: true,
             isNetworkUnavailable: false,
-            isConstrainedNetwork: false
+            isConstrainedNetwork: true
         ) == .blocked(.offlineMode))
         #expect(ArtistMetadataPolicy.fetchGate(
             isFeatureEnabled: true,
             isOfflineMode: false,
             isNetworkUnavailable: true,
-            isConstrainedNetwork: false
+            isConstrainedNetwork: true
         ) == .blocked(.networkUnavailable))
         #expect(ArtistMetadataPolicy.fetchGate(
             isFeatureEnabled: true,
             isOfflineMode: false,
             isNetworkUnavailable: false,
             isConstrainedNetwork: true
-        ) == .blocked(.constrainedNetwork))
+        ) == .allowed)
         #expect(ArtistMetadataPolicy.fetchGate(
             isFeatureEnabled: true,
             isOfflineMode: false,

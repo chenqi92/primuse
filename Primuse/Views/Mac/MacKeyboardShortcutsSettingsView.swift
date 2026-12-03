@@ -84,11 +84,18 @@ struct MacSTKeyboardShortcutsView: View {
                 secondaryButton: .cancel()
             )
         }
+        .onChange(of: store.recordingAction) { _, newAction in
+            if newAction == nil {
+                recorderMessage = nil
+            }
+        }
         .onDisappear {
             store.recordingAction = nil
             pendingAssignment = nil
             recorderMessage = nil
         }
+
+        MacSTGlobalHotKeysSection()
     }
 
     private var shortcutRecorder: some View {

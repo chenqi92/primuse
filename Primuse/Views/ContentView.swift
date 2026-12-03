@@ -395,17 +395,42 @@ extension EnvironmentValues {
 
 // MARK: - 详情页 zoom 展开
 
-/// 列表卡片与详情页之间的转场标识。专辑 / 艺术家 / 歌单共用一层导航栈的
-/// 命名空间,靠 kind 区分,免得不同类型撞上同一个 ID 时互相匹配。
+/// 列表卡片与详情页之间的转场标识。专辑 / 艺术家 / 歌单 / 流派 / 智能歌单 / 有声书共用一层
+/// 导航栈的命名空间，靠 kind 区分，免得不同类型撞上同一个 ID 时互相匹配。
 struct MediaZoomTransitionID: Hashable {
     enum Kind: String {
         case album
         case artist
         case playlist
+        case genre
+        case smartPlaylist
+        case spokenWordBook
     }
 
     let kind: Kind
     let id: String
+}
+
+/// 列表页缩放转场源的裁剪形状：纯封面或圆形头像直接按自身形状飞出与缩回，避免拉扯标题文字。
+enum MediaZoomSourceShape: Equatable {
+    case automatic
+    case roundedRect(CGFloat)
+    case circle
+}
+
+extension QuickAccessArtworkItem {
+    var zoomIdentity: (kind: MediaZoomTransitionID.Kind, id: String) {
+        switch self {
+        case .album(let album): return (.album, album.id)
+        case .artist(let artist): return (.artist, artist.id)
+        case .playlist(let playlist): return (.playlist, playlist.id)
+        }
+    }
+
+    func zoomSourceShape(isCircle: Bool, isAutomatic: Bool, cornerRadius: CGFloat) -> MediaZoomSourceShape {
+        (isCircle || (isAutomatic && zoomIdentity.kind == .artist))
+            ? .circle : .roundedRect(cornerRadius)
+    }
 }
 
 /// 用可选值:绝大多数视图不在这套转场里,取不到命名空间时两个修饰符都原样
@@ -423,6 +448,7 @@ extension EnvironmentValues {
 
 private struct MediaZoomSourceModifier: ViewModifier {
     let transitionID: MediaZoomTransitionID
+    let shape: MediaZoomSourceShape
     @Environment(\.mediaZoomNamespace) private var namespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -430,10 +456,18 @@ private struct MediaZoomSourceModifier: ViewModifier {
     func body(content: Content) -> some View {
         #if os(iOS)
         if let namespace, !reduceMotion {
-            // 不自定义裁剪形状:卡片是"封面 + 标题"的组合,拿一个矩形去裁本来
-            // 就对不上,而圆形头像想要的超大圆角会让 continuous 圆角路径退化,
-            // 整张卡片被裁成空白。交给系统按视图自身形状取转场源。
-            content.matchedTransitionSource(id: transitionID, in: namespace)
+            switch shape {
+            case .automatic:
+                content.matchedTransitionSource(id: transitionID, in: namespace)
+            case .roundedRect(let radius):
+                content.matchedTransitionSource(id: transitionID, in: namespace) { source in
+                    source.clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                }
+            case .circle:
+                content.matchedTransitionSource(id: transitionID, in: namespace) { source in
+                    source.clipShape(RoundedRectangle(cornerRadius: 999, style: .circular))
+                }
+            }
         } else {
             content
         }
@@ -468,11 +502,16 @@ extension View {
         environment(\.mediaZoomNamespace, namespace)
     }
 
-    /// 挂在列表卡片上:详情页从这张卡片放大出来,返回时缩回原位。
-    func mediaZoomSource(_ kind: MediaZoomTransitionID.Kind, id: String) -> some View {
+    /// 挂在列表卡片或封面容器上:详情页从源形状放大出来,返回时缩回原位。
+    func mediaZoomSource(
+        _ kind: MediaZoomTransitionID.Kind,
+        id: String,
+        shape: MediaZoomSourceShape = .automatic
+    ) -> some View {
         modifier(
             MediaZoomSourceModifier(
-                transitionID: MediaZoomTransitionID(kind: kind, id: id)
+                transitionID: MediaZoomTransitionID(kind: kind, id: id),
+                shape: shape
             )
         )
     }
@@ -1353,8 +1392,8 @@ struct ContentView: View {
     init(homeModel: @autoclosure @escaping () -> HomeView.Model = HomeView.Model()) {
         _homeModel = StateObject(wrappedValue: homeModel())
     }
-    @Environment(AudioPlayerService.self) private var player
-    @Environment(MusicLibrary.self) private var library
+    @Environment(AudioPlayerService.self) var player
+    @Environment(MusicLibrary.self) var library
     @Environment(SourcesStore.self) private var sourcesStore
     @Environment(AppleMusicService.self) private var appleMusic
     @Environment(MetadataBackfillService.self) private var backfill
@@ -1385,7 +1424,7 @@ struct ContentView: View {
     @AppStorage("primuse.navigation.selectedTab.v1") private var selectedTab = 0
     @AppStorage(AppTabConfiguration.storageKey) private var hiddenTabsMask = 0
     @AppStorage(AppTabConfiguration.joinsSearchTabStorageKey) private var joinsSearchTab = false
-    @State private var supplementaryTab: AppNavigationTab?
+    @State var supplementaryTab: AppNavigationTab?
     @State private var pendingSupplementaryTab: AppNavigationTab?
     @AppStorage(PlayerAppearancePreferences.pinsMiniPlayerKey)
     private var pinsMiniPlayer = PlayerAppearancePreferences.pinsMiniPlayerByDefault
@@ -1393,7 +1432,7 @@ struct ContentView: View {
     /// 保持联动 (sidebar 改 → selectedTab 也改; selectedTab 改 → sidebar
     /// 跟到对应顶级项, 但子项不自动猜测)。
     @AppStorage("primuse.navigation.sidebarItem.v1")
-    private var sidebarSelection: SidebarItem = .home
+    var sidebarSelection: SidebarItem = .home
     /// iPad sidebar 的资料库子面板自成一层导航栈,zoom 转场的命名空间也要
     /// 跟着这一层走。
     @Namespace private var librarySubpaneZoomNamespace
@@ -1402,18 +1441,19 @@ struct ContentView: View {
     @State private var searchScope: LibrarySearchScope?
     @State private var searchContext: LibrarySearchScope?
     /// 用户刚点了搜索入口, 搜索页据此直接弹出键盘。
-    @State private var searchFieldActivationRequested = false
+    @State var searchFieldActivationRequested = false
     /// 极简导航没有系统导航栏, 「调整搜索结果」的入口在自绘顶栏里, 由搜索页负责弹出。
     @State private var searchLayoutEditorRequested = false
     @State private var settingsSearch = SettingsSearchState()
-    @State private var showNowPlaying = false
+    @State var showNowPlaying = false
+    @State var showsKeyboardQueue = false
     /// 迷你条长按菜单「自定义…」打开的睡眠定时面板(播放页收着时从这一层弹)。
-    @State private var showSleepTimerSheet = false
+    @State var showSleepTimerSheet = false
     @State private var nowPlayingPresentationID = UUID()
     @State private var batchSelectionActive = false
     @State private var carPlayEditorActive = false
     @State private var libraryDeepLink: LibraryDeepLink?
-    @State private var minimalLibrarySection: LibrarySection?
+    @State var minimalLibrarySection: LibrarySection?
     @State private var minimalDetailLedger =
         MinimalNavigationDetailLedger<MinimalNavigationDetailScope>()
     /// 账本的改动先排在这里，下一拍按到达顺序合成一次写回（见 `changeMinimalDetailLedger`）。
@@ -1430,18 +1470,18 @@ struct ContentView: View {
     @State private var minimalReturnPage: MinimalNavigationPage?
     /// 点顶栏换页的过渡（旧页截屏淡出、新页轻推、选中指示滑过去）。普通引用，记下换页不会让谁重算。
     @State private var minimalPageSwitchMotion = MinimalPageSwitchMotion()
-    @State private var showsMinimalQueue = false
+    @State var showsMinimalQueue = false
     @State private var scraperSettingsRoute = ScraperSettingsRouteState()
     /// 跨年自动弹年度报告的状态。1/1 之后用户首次进 app + 上一年听满 2 个月
     /// 时由 YearlyReportAutoTrigger 触发。
-    @State private var autoYearlyReport: YearlyReportYear?
+    @State var autoYearlyReport: YearlyReportYear?
     /// 首启 onboarding —— @AppStorage 持久, 关掉后永久 true。
     @AppStorage("primuse.hasSeenOnboarding") private var hasSeenOnboarding: Bool = false
     @AppStorage(LibraryDisplayConfiguration.sectionOrderKey)
     private var librarySectionOrderRawValue = ""
     @AppStorage(LibraryDisplayConfiguration.hiddenSectionsKey)
     private var hiddenLibrarySectionsRawValue = ""
-    @State private var showInitialOnboarding = false
+    @State var showInitialOnboarding = false
     private let legacyTabBarClearance: CGFloat = 49
     /// 叠加式迷你条的实测高度（随字号变），标签页外层照它垫出底部空白。
     @State private var legacyAccessoryHeight: CGFloat = 0
@@ -1477,7 +1517,7 @@ struct ContentView: View {
         )
     }
 
-    private var navigationMode: AppNavigationMode {
+    var navigationMode: AppNavigationMode {
         AppNavigationMode.resolve(navigationModeRawValue)
     }
 
@@ -1621,7 +1661,7 @@ struct ContentView: View {
     /// 详情页)，UIKit 改走「搜索栏不在导航栏里」的呈现，要把已被标签栏借走的输入框再挪到
     /// 键盘上方，`-[UISearchController _setInlineSearchAccessoryEnabled:]` 断言失败直接闪退
     /// (1.10.1(87)，iOS 26.5)。这时弹键盘交给系统的 `.searchTabSelection`。
-    private var searchTabHostsSearchField: Bool {
+    var searchTabHostsSearchField: Bool {
         guard rootLayout == .standardTabs, tabConfiguration.isVisible(.search),
               searchTabRole == .search else { return false }
         if #available(iOS 26.0, *) { return true }
@@ -2263,6 +2303,19 @@ struct ContentView: View {
         .sheet(item: $supplementaryTab) { tab in
             supplementaryTabSheet(tab)
         }
+        .sheet(isPresented: $showsKeyboardQueue) {
+            QueueView(player: player)
+                .queueSheetPresentation()
+        }
+        .modifier(IOSKeyboardSceneBridge(
+            onFocusSearch: handleIOSKeyboardFocusSearch,
+            onOpenSettings: handleIOSKeyboardOpenSettings,
+            onSelectTab: handleIOSKeyboardSelectTab,
+            onToggleNowPlaying: handleIOSKeyboardToggleNowPlaying,
+            onToggleQueue: handleIOSKeyboardToggleQueue,
+            onToggleLike: handleIOSKeyboardToggleLike,
+            onNavigateBack: handleIOSKeyboardNavigateBack
+        ))
         .task(id: navigationScenePhase == .active ? pendingSupplementaryTab : nil) {
             await presentPendingSupplementaryTab()
         }
@@ -2569,7 +2622,7 @@ struct ContentView: View {
         )
     }
 
-    private func selectTab(_ tab: Int) {
+    func selectTab(_ tab: Int) {
         let tab = AppTabSelectionPolicy.resolve(tab)
         if tab == 2, selectedTab != 2 {
             // Capture before switching tabs triggers the detail's onDisappear.
@@ -2618,7 +2671,7 @@ struct ContentView: View {
         }
     }
 
-    private func selectMinimalPage(_ page: MinimalNavigationPage) {
+    func selectMinimalPage(_ page: MinimalNavigationPage) {
         showNowPlaying = false
         if navigationMode == .minimal {
             let current = currentMinimalPage
@@ -2684,7 +2737,7 @@ struct ContentView: View {
     /// out, leaving its binding true even though the view is transparent. A
     /// fresh identity remounts the overlay instead of turning `true` into a
     /// no-op, so the mini player remains a reliable recovery entry point.
-    private func presentNowPlaying() {
+    func presentNowPlaying() {
         #if DEBUG
         PlayerUIUpdateDiagnostics.begin("expand")
         #endif

@@ -38,18 +38,20 @@ public enum ThemeAccentContrastPolicy {
     }
 
     public static func legible(_ color: RGB, for appearance: Appearance) -> RGB {
-        let ground = background(for: appearance)
-        if contrastRatio(color, ground) >= minimumContrastRatio { return color }
-        switch appearance {
-        case .light:
-            return darkened(color, against: ground)
-        case .dark:
-            return lightened(color, against: ground)
-        }
+        legible(color, against: background(for: appearance), ratio: minimumContrastRatio)
+    }
+
+    /// 同上,底色和门槛由调用方给(例如深色播放页的色场、图标的 3:1)。底比颜色亮就压暗,否则提亮;
+    /// 已经够用的原样返回。
+    public static func legible(_ color: RGB, against ground: RGB, ratio: Double) -> RGB {
+        if contrastRatio(color, ground) >= ratio { return color }
+        return relativeLuminance(of: ground) > 0.18
+            ? darkened(color, against: ground, ratio: ratio)
+            : lightened(color, against: ground, ratio: ratio)
     }
 
     /// 按比例压暗（色相、饱和度不变），取仍满足对比度的最亮那一档。
-    private static func darkened(_ color: RGB, against ground: RGB) -> RGB {
+    private static func darkened(_ color: RGB, against ground: RGB, ratio minimumContrastRatio: Double) -> RGB {
         // 亮度系数越小相对亮度越低、与白底的对比度越高，单调，可以二分。
         var low = 0.0
         var high = 1.0
@@ -66,7 +68,7 @@ public enum ThemeAccentContrastPolicy {
 
     /// 先提亮度（最多到最亮的分量为 1，色相、饱和度不变），还不够再往白色混，
     /// 都取刚好满足对比度的那一档，免得颜色被洗得太淡。
-    private static func lightened(_ color: RGB, against ground: RGB) -> RGB {
+    private static func lightened(_ color: RGB, against ground: RGB, ratio minimumContrastRatio: Double) -> RGB {
         let peak = max(color.red, color.green, color.blue)
         var brightest = color
         if peak > 0 {

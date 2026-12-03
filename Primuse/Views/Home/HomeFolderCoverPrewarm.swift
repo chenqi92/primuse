@@ -137,3 +137,29 @@ extension HomeFolderCatalogCoverQueue {
         }
     }
 }
+
+/// 首页文件夹区的置顶照某一份索引解析好的结果(`HomeFolderPinStorage.resolvedPins`)。没置顶过时要把每个源的子目录走一遍,
+/// 所以建好索引时在主线程外与封面一起算好,由 `HomeDiscoveryModel` 发布;首页每次重画只取这一份,置顶或显示张数换了才重算。
+struct HomeFolderResolvedPins: Sendable, Equatable {
+    let raw: String
+    let displayCount: Int
+    let ids: [LibraryFolderNodeID]
+
+    init(raw: String, displayCount: Int, ids: [LibraryFolderNodeID]) {
+        self.raw = raw
+        self.displayCount = displayCount
+        self.ids = ids
+    }
+
+    init(_ pins: HomeFolderCoverPrewarm.Pins, in index: LibraryFolderIndex) {
+        self.init(
+            raw: pins.raw, displayCount: pins.displayCount,
+            ids: HomeFolderPinStorage.resolvedPins(pins.raw, index: index, defaultCount: pins.displayCount)
+        )
+    }
+
+    /// 这一份答的是不是这样存着的置顶与显示张数。
+    func answers(raw: String, displayCount: Int) -> Bool {
+        self.raw == raw && self.displayCount == displayCount
+    }
+}
