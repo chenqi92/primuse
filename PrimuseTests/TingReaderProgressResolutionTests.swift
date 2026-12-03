@@ -20,18 +20,20 @@ final class TingReaderProgressResolutionTests: LibraryReleasedTwinTestCase {
 
     /// 一个 Ting Reader 源里的各章,id 与路径照扫描时的规则(`TingReaderCatalogBook.makeSongs`)。
     private static func chapters() -> [Song] {
-        (0..<Self.chapterCount).map { index in
-            let chapterID = "chapter-\(index)"
-            return Song(
-                id: TingReaderCatalogBook.songID(sourceID: Self.sourceA, chapterID: chapterID),
-                title: "Chapter \(index + 1)", albumTitle: "Book \(index / 500)", artistName: "Narrator",
-                albumArtistName: "Author", trackNumber: index % 500 + 1, duration: 3_600, fileFormat: .mp3,
-                filePath: TingReaderAPIProtocol.trackPath(
-                    bookID: "book-\(index / 500)", chapterID: chapterID, fileExtension: "mp3"
-                ),
-                sourceID: Self.sourceA, genre: "Audiobook"
-            )
-        }
+        (0..<Self.chapterCount).map { Self.chapter($0, sourceID: Self.sourceA) }
+    }
+
+    private static func chapter(_ index: Int, sourceID: String) -> Song {
+        let chapterID = "chapter-\(index)"
+        return Song(
+            id: TingReaderCatalogBook.songID(sourceID: sourceID, chapterID: chapterID),
+            title: "Chapter \(index + 1)", albumTitle: "Book \(index / 500)", artistName: "Narrator",
+            albumArtistName: "Author", trackNumber: index % 500 + 1, duration: 3_600, fileFormat: .mp3,
+            filePath: TingReaderAPIProtocol.trackPath(
+                bookID: "book-\(index / 500)", chapterID: chapterID, fileExtension: "mp3"
+            ),
+            sourceID: sourceID, genre: "Audiobook"
+        )
     }
 
     private func record(for chapter: Song, position: Double = 600) throws -> TingReaderListeningProgress {
@@ -144,5 +146,75 @@ final class TingReaderProgressResolutionTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(batches, [LibraryScale.maxMaterializedRows, 1])
         XCTAssertEqual(adopted, [first.id, last.id])
         XCTAssertEqual(store.position(forSongID: last.id)?.position, 600)
+    }
+
+    /// 后台同步按 id 读曲库改在主线程外(`sourceVisibleSongsOffTheMain`):答案与主线程上那一份(`sourceVisibleSongs(_:ids:)`)
+    /// 相同 —— 按给的顺序、没有的 id 不给、别的源与停用源的不给,多过一批(目录那一边每批 2,500 个)也一样;
+    /// 协调器接上它照样对上进度。
+    func testTheOffTheMainReadAnswersLikeTheMainThreadReadAndProgressIsAdopted() async throws {
+        let chapters = Self.chapters()
+        let disabled = Self.chapter(0, sourceID: Self.sourceB)
+        let (library, _) = try makeTwin("ting-progress-off-main", songs: chapters, extra: [disabled])
+        await library.waitForCatalogMirror()
+        try await waitUntilReady(library)
+        XCTAssertTrue(library.isUsable)
+
+        let asked = chapters.reversed().map(\.id) + ["missing-chapter", disabled.id]
+        let offTheMain = await library.sourceVisibleSongsOffTheMain(Self.sourceA, ids: asked)
+        let onTheMain = library.sourceVisibleSongs(Self.sourceA, ids: asked)
+        XCTAssertEqual(offTheMain?.map(\.id), chapters.reversed().map(\.id), "in the order asked; missing and other sources left out")
+        XCTAssertEqual(offTheMain, onTheMain)
+        let fromTheDisabledSource = await library.sourceVisibleSongsOffTheMain(Self.sourceB, ids: [disabled.id])
+        XCTAssertEqual(fromTheDisabledSource?.count, 0, "a disabled source shows nothing")
+        XCTAssertEqual(library.sourceVisibleSongs(Self.sourceB, ids: [disabled.id])?.count, 0)
+
+        let late = try XCTUnwrap(chapters.last)
+        let records = try [record(for: late)]
+        let store = SpokenWordStore(storeURL: directory.appendingPathComponent("progress.json"))
+        let source = MusicSource(id: Self.sourceA, name: "Ting", type: .tingReader)
+        var adopted: [String] = []
+        let sync = ServerSpokenWordProgressSyncCoordinator(
+            defaults: try makeDefaults(), store: store, sources: { [source] },
+            songs: { await library.sourceVisibleSongsOffTheMain($0, ids: $1) },
+            fetch: { _ in records }, protectedSongID: { nil },
+            didAdopt: { adopted.append($0.id) }
+        )
+        await sync.refresh(manual: true)
+        XCTAssertEqual(adopted, [late.id])
+        XCTAssertEqual(store.position(forSongID: late.id)?.position, 600)
+    }
+
+    /// 读曲库时让出了主线程:读的途中这个源关掉了自动同步,读回来的进度不再写;再打开后下一轮照常对上。
+    func testProgressIsNotAdoptedWhenTheSourceChangedWhileTheLibraryWasRead() async throws {
+        let chapter = Self.chapter(0, sourceID: Self.sourceA)
+        let records = try [record(for: chapter)]
+        let store = SpokenWordStore(storeURL: directory.appendingPathComponent("progress.json"))
+        let source = MusicSource(id: Self.sourceA, name: "Ting", type: .tingReader)
+        var coordinator: ServerSpokenWordProgressSyncCoordinator?
+        var reads = 0
+        var adopted: [String] = []
+        let sync = ServerSpokenWordProgressSyncCoordinator(
+            defaults: try makeDefaults(), store: store, sources: { [source] },
+            songs: { _, ids in
+                reads += 1
+                // 第一次读的途中,用户在源详情页关掉了这个源的自动同步。
+                if reads == 1 { coordinator?.setEnabled(false, for: source.id) }
+                await Task.yield()
+                return [chapter].filter { ids.contains($0.id) }
+            },
+            fetch: { _ in records }, protectedSongID: { nil },
+            didAdopt: { adopted.append($0.id) }
+        )
+        coordinator = sync
+        await sync.refresh()
+        XCTAssertEqual(reads, 1)
+        XCTAssertEqual(adopted, [], "the source was switched off while the library was read")
+        XCTAssertNil(store.position(forSongID: chapter.id))
+
+        sync.setEnabled(true, for: source.id)
+        await sync.refresh()
+        XCTAssertEqual(reads, 2)
+        XCTAssertEqual(adopted, [chapter.id])
+        XCTAssertEqual(store.position(forSongID: chapter.id)?.position, 600)
     }
 }

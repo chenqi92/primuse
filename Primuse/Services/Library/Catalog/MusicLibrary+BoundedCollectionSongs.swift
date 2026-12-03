@@ -239,6 +239,23 @@ extension MusicLibrary {
         return visible.filter { $0.sourceID == sourceID }
     }
 
+    /// `sourceVisibleSongs(_:ids:)`,行在主线程外按 id 读(待写登记、行缓存、目录,走按 id 读的专用连接),本机移除、
+    /// 排队的字段改动与停用源回到主线程上套;顺序、nil 与空的意思都同它。给后台同步用(服务端收听进度):一本多文件的
+    /// 有声书能带出几百个 id,同步一次每批至多 5,000 个(电视连短 id 一起问是两倍),不在主线程上读。
+    func sourceVisibleSongsOffTheMain(_ sourceID: String, ids: [String]) async -> [Song]? {
+        guard !disabledSourceIDs.contains(sourceID) else { return [] }
+        guard let lookup = lookupOutsideTheModel else { return nil }
+        do {
+            let stored = try await Self.readOffTheMain { try lookup.songs(ids: ids) }
+            return admittingStoredSongs(stored).compactMap { song in
+                song.flatMap { isVisibleOutsideTheModel($0) && $0.sourceID == sourceID ? $0 : nil }
+            }
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return nil
+        }
+    }
+
     /// 指定来源的可播放可见歌曲(库内顺序,有上限)。
     func sourcePlayableSongs(_ sourceID: String, limit: Int = LibraryScale.maxMaterializedRows) -> [Song] {
         guard !disabledSourceIDs.contains(sourceID) else { return [] }
