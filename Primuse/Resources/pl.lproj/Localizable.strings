@@ -6819,7 +6819,7 @@
 "player_artwork_card_look_title" = "Styl karty";
 "player_artwork_card_look_soft" = "Miękka poświata";
 "player_artwork_card_look_classic" = "Klasyczny";
-"player_artwork_card_look_description" = "Miękka poświata zastępuje czarny cień delikatną aureolą w kolorach okładki, dodaje cienką krawędź jaśniejszą u góry i lekko rozmywa brzegi, dzięki czemu okładka zdaje się unosić nad tłem. Klasyczny zachowuje dawną kartę z cieniem. Zmienia się tylko okładka w formie karty; okładka od krawędzi do krawędzi, mała okładka na stronie tekstu i okładki audiobooków pozostają bez zmian.";
+"player_artwork_card_look_description" = "Miękka poświata zastępuje czarny cień delikatną aureolą w kolorach okładki, dzięki czemu okładka zdaje się unosić nad tłem. Podczas odtwarzania co jakiś czas wzdłuż krawędzi powoli przesuwa się delikatny błysk; nie pojawia się po wstrzymaniu, przy zamkniętym odtwarzaczu ani przy włączonej opcji Ogranicz ruch. Klasyczny zachowuje dawną kartę z cieniem. Zmienia się tylko okładka w formie karty; okładka od krawędzi do krawędzi, mała okładka na stronie tekstu i okładki audiobooków pozostają bez zmian.";
 "player_artwork_card_float" = "Unosząca się okładka";
 "player_artwork_card_float_description" = "Podczas odtwarzania okładka bardzo powoli unosi się i opada, a po wstrzymaniu zatrzymuje się. Działa tylko z miękką poświatą; przy włączonej opcji Ogranicz ruch pozostaje nieruchoma.";
 "player_full_bleed_top_softening" = "Zmiękcz górną krawędź";

@@ -28,8 +28,8 @@ struct ArtworkCardGlowSubject: Equatable, Sendable {
 /// 播放页常驻封面层(`LyricsArtworkFlight`)画柔光要的几样。nil 时照经典画。
 struct ArtworkCardSoftFlight: Equatable {
     var subject: ArtworkCardGlowSubject?
-    /// 浮动开关开着、在播放、页面醒着、没打开减弱动态效果;还要停在卡片位才真的浮动。
-    var floatsWhenSettled: Bool
+    /// 停在卡片位时该不该浮动、流光该不该滑动;还要真的停在卡片位才动。
+    var motion: ArtworkCardMotion
     var isLight: Bool
 }
 
@@ -101,25 +101,6 @@ enum ArtworkCardGlowLoader {
     }
 }
 
-/// 羽化蒙版的九宫格图,按圆角、羽化宽与像素比例记几张(同时在用的只有一两种卡片圆角)。
-@MainActor
-enum ArtworkCardFeatherMaskCache {
-    private static let cache = ArtworkCardRecentCache<ArtworkCardFeatherMask.NineSlice>(capacity: 6)
-
-    static func slice(cornerRadius: CGFloat, featherWidth: CGFloat, edgeAlpha: Double, scale: CGFloat) -> ArtworkCardFeatherMask.NineSlice? {
-        let radius = (cornerRadius * 4).rounded() / 4
-        let width = (featherWidth * 4).rounded() / 4
-        let pixelScale = min(max(scale, 1), 3)
-        let key = "\(radius)|\(width)|\(edgeAlpha)|\(pixelScale)"
-        if let cached = cache.value(forKey: key) { return cached }
-        guard let slice = ArtworkCardFeatherMask.makeImage(
-            cornerRadius: radius, featherWidth: width, edgeAlpha: edgeAlpha, scale: pixelScale
-        ) else { return nil }
-        cache.insert(slice, forKey: key)
-        return slice
-    }
-}
-
 // MARK: - SwiftUI 零件
 
 /// 垫在卡片底下的光晕:位图按卡片边长 `side` 的 `glowExtent` 倍铺开、往下挪一点。换歌时新旧两张交叉淡入。
@@ -173,25 +154,33 @@ struct ArtworkCardGlowLayer: View, Equatable {
     }
 }
 
-/// 一圈上亮下暗的微光描边,画在卡片边缘以内。
+/// 卡片边缘那一圈,画在卡片边缘以内:静止时只有浅色外观里一道淡淡的暗下沿(深色外观什么都不画,
+/// 没有一圈亮边);在播放时再有一道流光沿边缘滑过(`ArtworkCardSheen`)。
 struct ArtworkCardRim: View {
     let cornerRadius: CGFloat
-    /// 描边宽度,按这一层的坐标(飞行里是绘制尺寸,要除以当时的缩放)。
+    /// 这一圈的宽度,按这一层的坐标(飞行里是绘制尺寸,要除以当时的缩放)。
     let lineWidth: CGFloat
     let spec: ArtworkCardSoftLookSpec
+    /// 流光此刻该不该滑动(停在卡片位、在播放、页面醒着、没打开减弱动态效果)。
+    var sweeps = false
 
     var body: some View {
-        RoundedRectangle(cornerRadius: max(0, cornerRadius), style: .continuous)
-            .strokeBorder(
-                LinearGradient(
-                    colors: [Self.color(spec.rimTop), Self.color(spec.rimBottom)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ),
-                lineWidth: max(0, lineWidth)
-            )
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        ZStack {
+            if spec.rimTop.opacity > 0 || spec.rimBottom.opacity > 0 {
+                RoundedRectangle(cornerRadius: max(0, cornerRadius), style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [Self.color(spec.rimTop), Self.color(spec.rimBottom)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: max(0, lineWidth)
+                    )
+            }
+            ArtworkCardSheen(cornerRadius: cornerRadius, lineWidth: lineWidth, spec: spec.sheen, isActive: sweeps)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     static func color(_ stop: ArtworkCardSoftLookSpec.RimStop) -> Color {
@@ -199,34 +188,44 @@ struct ArtworkCardRim: View {
     }
 }
 
-/// 卡片边缘那一圈羽化。`emphasis` 为 0 时蒙版整块实色(和不羽化一样),飞向歌词小封面途中跟着收掉;
-/// 只改透明度不改结构,收到 0 那一下不重建。
-struct ArtworkCardFeather: ViewModifier {
-    let emphasis: CGFloat
-    /// 蒙版铺多大(卡片在这一层里的可见大小)。
-    let size: CGSize
-    /// 停在卡片位时的圆角和羽化宽,按这一层的坐标。
+/// 边缘的流光(`ArtworkCardSheenSpec`):一张锥形渐变围着中心转,边缘那一圈做蒙版。只有这一片叶子按限帧
+/// (每秒至多 `framesPerSecond` 帧)的时间线取角度,播放页与设置页的 body 都不跟着重算;渐变本身不重画,只换旋转。
+/// 不滑动时时间线停住,整道光在原处淡出;再开始时从左上角淡入。
+struct ArtworkCardSheen: View {
     let cornerRadius: CGFloat
-    let featherWidth: CGFloat
-    let edgeAlpha: Double
+    let lineWidth: CGFloat
+    let spec: ArtworkCardSheenSpec
+    let isActive: Bool
 
-    @Environment(\.displayScale) private var displayScale
+    @State private var startDate = Date.distantFuture
 
-    func body(content: Content) -> some View {
-        let slice = ArtworkCardFeatherMaskCache.slice(
-            cornerRadius: cornerRadius, featherWidth: featherWidth, edgeAlpha: edgeAlpha, scale: displayScale
-        )
-        content.mask {
-            ZStack {
-                if let slice {
-                    let cap = CGFloat(slice.capInset)
-                    Image(decorative: slice.image, scale: CGFloat(slice.scale))
-                        .resizable(capInsets: EdgeInsets(top: cap, leading: cap, bottom: cap, trailing: cap), resizingMode: .stretch)
-                }
-                Color.black.opacity(Double(1 - min(max(emphasis, 0), 1)))
-            }
-            .frame(width: size.width, height: size.height)
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / Double(max(spec.framesPerSecond, 1)), paused: !isActive)) { context in
+            let frame = spec.frame(elapsed: context.date.timeIntervalSince(startDate))
+            Rectangle()
+                .fill(AngularGradient(stops: Self.gradientStops(spec), center: .center))
+                // 转起来时四角也要盖住:渐变铺得比卡片大。
+                .scaleEffect(1.5)
+                .rotationEffect(.radians(frame.turn * 2 * .pi))
+                .opacity(frame.opacity)
         }
+        .mask {
+            RoundedRectangle(cornerRadius: max(0, cornerRadius), style: .continuous)
+                .strokeBorder(lineWidth: max(0, lineWidth))
+        }
+        .animation(.easeOut(duration: 0.6)) { $0.opacity(isActive ? 1 : 0) }
+        .onAppear { if isActive { restart() } }
+        .onChange(of: isActive) { _, active in if active { restart() } }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func restart() {
+        startDate = Date().addingTimeInterval(spec.startDelay)
+    }
+
+    static func gradientStops(_ spec: ArtworkCardSheenSpec) -> [Gradient.Stop] {
+        spec.stops.map { Gradient.Stop(color: .white.opacity($0.opacity), location: $0.location) }
     }
 }
 
@@ -254,7 +253,7 @@ struct ArtworkCardFloat: ViewModifier {
     }
 }
 
-/// 不飞行的卡片封面(设置页的实时预览、Mac 播放页)用的柔光:光晕、描边、羽化、浮动都挂在封面上;
+/// 不飞行的卡片封面(设置页的实时预览、Mac 播放页)用的柔光:光晕、边缘那一圈(含流光)、浮动都挂在封面上;
 /// 经典样式时只画 `classicShadow`(传 nil 就什么都不加,由调用方照旧画自己的阴影)。
 struct ArtworkCardStaticLook: ViewModifier {
     let subject: ArtworkCardGlowSubject?
@@ -279,16 +278,14 @@ struct ArtworkCardStaticLook: ViewModifier {
         if emphasis > 0 {
             let spec = ArtworkCardSoftLookSpec.spec(isLight: colorScheme == .light)
             content
-                .modifier(ArtworkCardFeather(
-                    emphasis: 1,
-                    size: CGSize(width: side, height: side),
-                    cornerRadius: cornerRadius,
-                    featherWidth: side * CGFloat(spec.featherWidthFraction),
-                    edgeAlpha: spec.featherEdgeAlpha
-                ))
                 .overlay {
-                    ArtworkCardRim(cornerRadius: cornerRadius, lineWidth: CGFloat(spec.rimWidth), spec: spec)
-                        .frame(width: side, height: side)
+                    ArtworkCardRim(
+                        cornerRadius: cornerRadius, lineWidth: CGFloat(spec.rimWidth), spec: spec,
+                        sweeps: ArtworkCardLookPolicy.sweeps(
+                            look: look, emphasis: emphasis, isPlaying: isAwake, isSurfaceAwake: isAwake, reduceMotion: reduceMotion
+                        )
+                    )
+                    .frame(width: side, height: side)
                 }
                 .modifier(ArtworkCardFloat(
                     isActive: ArtworkCardLookPolicy.floats(

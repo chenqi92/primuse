@@ -6913,7 +6913,7 @@
 "player_artwork_card_look_title" = "Kartenstil";
 "player_artwork_card_look_soft" = "Weiches Leuchten";
 "player_artwork_card_look_classic" = "Klassisch";
-"player_artwork_card_look_description" = "Weiches Leuchten ersetzt den schwarzen Schlagschatten durch einen weichen Schein in den Farben des Covers, fügt einen feinen, oben helleren Rand hinzu und lässt die Kanten leicht auslaufen, sodass das Cover über dem Hintergrund zu schweben scheint. Klassisch behält die ursprüngliche Karte mit Schatten. Betrifft nur das Cover als Karte; randlose Cover, das kleine Cover auf der Songtextseite und Hörbuch-Cover bleiben unverändert.";
+"player_artwork_card_look_description" = "Weiches Leuchten ersetzt den schwarzen Schlagschatten durch einen weichen Schein in den Farben des Covers, sodass das Cover über dem Hintergrund zu schweben scheint. Während der Wiedergabe gleitet ab und zu ein sanfter Lichtschimmer langsam am Rand entlang; beim Pausieren, bei geschlossenem Player oder mit „Bewegung reduzieren“ erscheint er nicht. Klassisch behält die ursprüngliche Karte mit Schatten. Betrifft nur das Cover als Karte; randlose Cover, das kleine Cover auf der Songtextseite und Hörbuch-Cover bleiben unverändert.";
 "player_artwork_card_float" = "Schwebendes Cover";
 "player_artwork_card_float_description" = "Während der Wiedergabe bewegt sich das Cover ganz langsam auf und ab und kommt beim Pausieren zur Ruhe. Nur mit „Weiches Leuchten“; bei aktivierter Option „Bewegung reduzieren“ bleibt es still.";
 "player_full_bleed_top_softening" = "Oberen Rand weichzeichnen";

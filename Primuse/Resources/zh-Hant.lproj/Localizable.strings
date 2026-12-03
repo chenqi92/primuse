@@ -6890,7 +6890,7 @@
 "player_artwork_card_look_title" = "卡片樣式";
 "player_artwork_card_look_soft" = "柔光";
 "player_artwork_card_look_classic" = "經典";
-"player_artwork_card_look_description" = "柔光：去掉黑色投影，封面墊在用它自己顏色做成的柔和光暈上，邊緣一圈上亮下暗的微光、輕輕羽化，像浮在背景裡。經典：原來的卡片和投影。只改卡片式的封面；鋪滿的封面、歌詞頁的小封面和有聲書書封不變。";
+"player_artwork_card_look_description" = "柔光：去掉黑色投影，封面墊在用它自己顏色做成的柔和光暈上，像浮在背景裡；播放時邊緣不時有一道流光緩緩滑過，暫停、播放頁收起或開啟了「減少動態效果」時不出現。經典：原來的卡片和投影。只改卡片式的封面；鋪滿的封面、歌詞頁的小封面和有聲書書封不變。";
 "player_artwork_card_float" = "封面懸浮";
 "player_artwork_card_float_description" = "播放時封面極慢地上下浮動一點，暫停時停住。只在柔光樣式下有效；開啟了「減少動態效果」時不動。";
 "player_full_bleed_top_softening" = "鋪滿時頂部柔化";

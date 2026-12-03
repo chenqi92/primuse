@@ -6819,7 +6819,7 @@
 "player_artwork_card_look_title" = "Estilo de tarjeta";
 "player_artwork_card_look_soft" = "Brillo suave";
 "player_artwork_card_look_classic" = "Clásico";
-"player_artwork_card_look_description" = "Brillo suave cambia la sombra negra por un halo suave con los colores de la propia portada, añade un borde sutil más claro arriba y difumina ligeramente los bordes para que la portada parezca flotar sobre el fondo. Clásico conserva la tarjeta y la sombra originales. Solo cambia la portada en tarjeta; la portada de borde a borde, la portada pequeña de la página de letra y las portadas de audiolibros no cambian.";
+"player_artwork_card_look_description" = "Brillo suave cambia la sombra negra por un halo suave con los colores de la propia portada para que parezca flotar sobre el fondo. Mientras se reproduce, de vez en cuando un destello suave recorre despacio el borde; no aparece al pausar, al cerrar el reproductor ni con Reducir movimiento activado. Clásico conserva la tarjeta y la sombra originales. Solo cambia la portada en tarjeta; la portada de borde a borde, la portada pequeña de la página de letra y las portadas de audiolibros no cambian.";
 "player_artwork_card_float" = "Portada flotante";
 "player_artwork_card_float_description" = "Mientras se reproduce, la portada sube y baja muy despacio y se detiene al pausar. Solo con Brillo suave; no se mueve si Reducir movimiento está activado.";
 "player_full_bleed_top_softening" = "Suavizar el borde superior";

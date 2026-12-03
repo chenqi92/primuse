@@ -6819,7 +6819,7 @@
 "player_artwork_card_look_title" = "Estilo do cartão";
 "player_artwork_card_look_soft" = "Brilho suave";
 "player_artwork_card_look_classic" = "Clássico";
-"player_artwork_card_look_description" = "Brilho suave troca a sombra preta por um halo suave nas cores da própria capa, adiciona uma borda fina mais clara no topo e esfuma levemente as bordas para que a capa pareça flutuar sobre o fundo. Clássico mantém o cartão e a sombra originais. Só a capa em cartão muda; a capa de ponta a ponta, a capa pequena da página de letra e as capas de audiolivros continuam iguais.";
+"player_artwork_card_look_description" = "Brilho suave troca a sombra preta por um halo suave nas cores da própria capa para que ela pareça flutuar sobre o fundo. Durante a reprodução, de vez em quando um reflexo suave desliza devagar pela borda; ele não aparece quando você pausa, fecha o player ou ativa Reduzir Movimento. Clássico mantém o cartão e a sombra originais. Só a capa em cartão muda; a capa de ponta a ponta, a capa pequena da página de letra e as capas de audiolivros continuam iguais.";
 "player_artwork_card_float" = "Capa flutuante";
 "player_artwork_card_float_description" = "Durante a reprodução, a capa sobe e desce bem devagar e para quando você pausa. Só com Brilho suave; fica parada quando Reduzir Movimento está ativado.";
 "player_full_bleed_top_softening" = "Suavizar a borda superior";

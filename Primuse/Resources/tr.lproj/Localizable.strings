@@ -6819,7 +6819,7 @@
 "player_artwork_card_look_title" = "Kart Stili";
 "player_artwork_card_look_soft" = "Yumuşak Işıltı";
 "player_artwork_card_look_classic" = "Klasik";
-"player_artwork_card_look_description" = "Yumuşak Işıltı, siyah gölgenin yerine kapağın kendi renklerinden oluşan yumuşak bir hâle koyar, üstte daha parlak ince bir kenar ekler ve kenarları hafifçe yumuşatır; böylece kapak arka planın üzerinde süzülüyormuş gibi görünür. Klasik, eski kartı ve gölgeyi korur. Yalnızca kart şeklindeki kapak değişir; kenardan kenara kapak, şarkı sözü sayfasındaki küçük kapak ve sesli kitap kapakları aynı kalır.";
+"player_artwork_card_look_description" = "Yumuşak Işıltı, siyah gölgenin yerine kapağın kendi renklerinden oluşan yumuşak bir hâle koyar; böylece kapak arka planın üzerinde süzülüyormuş gibi görünür. Çalarken ara sıra yumuşak bir parıltı kenar boyunca yavaşça kayar; duraklatınca, oynatıcı kapalıyken veya Hareketi Azalt açıkken görünmez. Klasik, eski kartı ve gölgeyi korur. Yalnızca kart şeklindeki kapak değişir; kenardan kenara kapak, şarkı sözü sayfasındaki küçük kapak ve sesli kitap kapakları aynı kalır.";
 "player_artwork_card_float" = "Süzülen Kapak";
 "player_artwork_card_float_description" = "Çalarken kapak çok yavaşça yukarı aşağı süzülür, duraklatınca durur. Yalnızca Yumuşak Işıltı ile çalışır; Hareketi Azalt açıksa hareket etmez.";
 "player_full_bleed_top_softening" = "Üst Kenarı Yumuşat";

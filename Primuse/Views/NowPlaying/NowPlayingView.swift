@@ -1119,8 +1119,8 @@ struct LyricsArtworkFlight: ViewModifier, Animatable {
         }
     }
 
-    /// 柔光卡片：黑色投影按 `cardEmphasis` 让给封面色光晕；描边、羽化只在卡片位，飞向歌词小封面途中一起收掉；
-    /// 浮动只挪封面本身(光晕不动)，停在卡片位、在播放时才浮。光晕、羽化都是现成的小图，跟着缩放走。
+    /// 柔光卡片：黑色投影按 `cardEmphasis` 让给封面色光晕；边缘那一圈只在卡片位，飞向歌词小封面途中一起收掉；
+    /// 浮动只挪封面本身(光晕不动)，流光沿边缘滑过，都只在停在卡片位、在播放时才动。光晕是现成的小图，跟着缩放走。
     private func softCardBody<Clipped: View>(
         _ clipped: Clipped, softCard: ArtworkCardSoftFlight, scale: CGFloat, visible: CGSize
     ) -> some View {
@@ -1129,17 +1129,14 @@ struct LyricsArtworkFlight: ViewModifier, Animatable {
         let shadowScale = renderSize / 320
         let corner = max(0, cornerRadius) / scale
         return clipped
-            .modifier(ArtworkCardFeather(
-                emphasis: emphasis, size: visible, cornerRadius: shadowCornerRadius ?? corner,
-                featherWidth: renderSize * CGFloat(spec.featherWidthFraction), edgeAlpha: spec.featherEdgeAlpha
-            ))
             .overlay {
-                ArtworkCardRim(cornerRadius: corner, lineWidth: CGFloat(spec.rimWidth) / scale, spec: spec)
+                ArtworkCardRim(cornerRadius: corner, lineWidth: CGFloat(spec.rimWidth) / scale, spec: spec,
+                               sweeps: softCard.motion.sweeps && emphasis >= 1)
                     .frame(width: visible.width, height: visible.height)
                     .opacity(Double(emphasis))
             }
             .modifier(ArtworkCardFloat(
-                isActive: softCard.floatsWhenSettled && emphasis >= 1,
+                isActive: softCard.motion.floats && emphasis >= 1,
                 amplitude: CGFloat(spec.floatAmplitude) / scale,
                 period: spec.floatPeriod
             ))
@@ -1431,7 +1428,7 @@ final class NowPlayingCardArtworkStageView: UIView {
     /// 封面浮动只挪这一层(光晕、投影留在原位);经典样式时它一直不动。
     let floatView = UIView()
     let clipView = UIView()
-    /// 柔光卡片的光晕、描边、羽化与浮动(见 `ArtworkCardSoftStage.swift`);经典样式时为 nil,一层也不加。
+    /// 柔光卡片的光晕、边缘那一圈(含流光)与浮动(见 `ArtworkCardSoftStage.swift`);经典样式时为 nil,一层也不加。
     var softLayers: ArtworkCardSoftStageLayers?
     var softCard: ArtworkCardSoftStageInput?
     var cardEmphasis: CGFloat = 0
@@ -1614,7 +1611,7 @@ final class NowPlayingCardArtworkStageView: UIView {
         lastPlacement = placement
         lastAppearsPlaying = artworkAppearsPlaying
         lastContainerSize = containerSize
-        updateSoftFloat(pose: pose)
+        updateSoftMotion(pose: pose)
     }
 
     private func configureRenderBounds(renderSize: CGFloat) {
@@ -10121,8 +10118,8 @@ struct NowPlayingView: View {
                     look: cardLook, isCardSlot: anchor.isCardSlot, fillsSlot: anchor.fillsSlot,
                     isMusicVideo: player.isMusicVideoPlaybackActive
                 ))
-                let cardFloats = ArtworkCardLookPolicy.floats(
-                    look: cardLook, floatsEnabled: artworkCardFloats, emphasis: 1, isPlaying: isArtworkPlaying,
+                let cardMotion = ArtworkCardLookPolicy.motion(
+                    look: cardLook, floatsEnabled: artworkCardFloats, isPlaying: isArtworkPlaying,
                     isSurfaceAwake: isAnimVisible && isVisualSceneActive, reduceMotion: reduceMotion
                 )
                 // 换歌时按方向换(下一首从右边进、上一首从左边进,自己播完的更柔):只在大封面位、
@@ -10168,7 +10165,7 @@ struct NowPlayingView: View {
                             containerSize: geometry.size,
                             softCard: usesSoftCard ? ArtworkCardSoftStageInput(
                                 subject: ArtworkCardGlowSubject(song: subject.song, coverRevision: subject.coverRevision),
-                                floatsWhenSettled: cardFloats, sourceManager: sourceManager
+                                motion: cardMotion, sourceManager: sourceManager
                             ) : nil,
                             cardEmphasis: cardEmphasis
                         ) {
@@ -10219,7 +10216,7 @@ struct NowPlayingView: View {
                             contentFill: anchor.fillsSlot ? 1 : 0,
                             softCard: usesSoftCard ? ArtworkCardSoftFlight(
                                 subject: ArtworkCardGlowSubject(song: subject.song, coverRevision: subject.coverRevision),
-                                floatsWhenSettled: cardFloats, isLight: appearance.isLight
+                                motion: cardMotion, isLight: appearance.isLight
                             ) : nil,
                             cardEmphasis: cardEmphasis
                         ), usesCompositorTransform: false))
@@ -10254,7 +10251,7 @@ struct NowPlayingView: View {
                         contentFill: anchor.fillsSlot ? 1 : 0,
                         softCard: usesSoftCard ? ArtworkCardSoftFlight(
                             subject: ArtworkCardGlowSubject(song: subject.song, coverRevision: subject.coverRevision),
-                            floatsWhenSettled: cardFloats, isLight: appearance.isLight
+                            motion: cardMotion, isLight: appearance.isLight
                         ) : nil,
                         cardEmphasis: cardEmphasis
                     ), usesCompositorTransform: usesCompositorTransform))

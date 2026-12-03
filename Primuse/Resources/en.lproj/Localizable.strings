@@ -6675,7 +6675,7 @@
 "player_artwork_card_look_title" = "Card Style";
 "player_artwork_card_look_soft" = "Soft Glow";
 "player_artwork_card_look_classic" = "Classic";
-"player_artwork_card_look_description" = "Soft Glow replaces the black drop shadow with a soft halo in the artwork’s own colors, adds a faint rim that is brighter at the top, and lightly feathers the edges so the artwork floats in the background. Classic keeps the original card and shadow. Only card artwork changes; Edge to Edge artwork, the small artwork on the lyrics page and audiobook covers stay the same.";
+"player_artwork_card_look_description" = "Soft Glow replaces the black drop shadow with a soft halo in the artwork’s own colors so the artwork floats in the background. While music plays, a soft gleam now and then glides slowly along the edge; it doesn’t appear when you pause, close the player or turn on Reduce Motion. Classic keeps the original card and shadow. Only card artwork changes; Edge to Edge artwork, the small artwork on the lyrics page and audiobook covers stay the same.";
 "player_artwork_card_float" = "Floating Artwork";
 "player_artwork_card_float_description" = "While music plays, the artwork drifts up and down very slowly, and it settles when you pause. Works with Soft Glow only and stays still when Reduce Motion is on.";
 "player_full_bleed_top_softening" = "Soften Top Edge";

@@ -6913,7 +6913,7 @@
 "player_artwork_card_look_title" = "Style de carte";
 "player_artwork_card_look_soft" = "Halo doux";
 "player_artwork_card_look_classic" = "Classique";
-"player_artwork_card_look_description" = "Halo doux remplace l’ombre portée noire par un halo diffus aux couleurs de la pochette, ajoute un fin liseré plus clair en haut et estompe légèrement les bords pour que la pochette semble flotter sur l’arrière-plan. Classique conserve la carte et l’ombre d’origine. Seule la pochette en carte change ; la pochette bord à bord, la petite pochette de la page des paroles et les couvertures de livres audio restent identiques.";
+"player_artwork_card_look_description" = "Halo doux remplace l’ombre portée noire par un halo diffus aux couleurs de la pochette, qui semble ainsi flotter sur l’arrière-plan. Pendant la lecture, un reflet doux glisse de temps en temps lentement le long du bord ; il n’apparaît pas en pause, lecteur fermé ou si Réduire les animations est activé. Classique conserve la carte et l’ombre d’origine. Seule la pochette en carte change ; la pochette bord à bord, la petite pochette de la page des paroles et les couvertures de livres audio restent identiques.";
 "player_artwork_card_float" = "Pochette flottante";
 "player_artwork_card_float_description" = "Pendant la lecture, la pochette monte et descend très lentement, puis se pose quand vous mettez en pause. Uniquement avec Halo doux ; elle reste immobile si Réduire les animations est activé.";
 "player_full_bleed_top_softening" = "Adoucir le bord supérieur";
