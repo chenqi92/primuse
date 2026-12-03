@@ -8519,3 +8519,6 @@
 "intent_smart_speed_unavailable" = "僅在播放播客或有聲書時可調整停頓縮短。";
 "intent_smart_speed_set_format" = "停頓縮短已設為%@。";
 "ai_recommendation_saved_playlist_format" = "已儲存為歌單「%1$@」，共 %2$d 首";
+"artist_similar_artists" = "資料庫中的相似藝人";
+"artist_similar_artists_setting" = "在藝人頁面顯示相似藝人";
+"artist_similar_artists_setting_footer" = "開啟後，會將目前藝人名稱傳送到 Last.fm，以尋找資料庫中已有的相似藝人。會遵循離線模式與低數據模式。";

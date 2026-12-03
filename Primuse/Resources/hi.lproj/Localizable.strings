@@ -8448,3 +8448,6 @@
 "intent_smart_speed_unavailable" = "ठहराव छोटे करें केवल पॉडकास्ट या ऑडियोबुक चलते समय उपलब्ध है।";
 "intent_smart_speed_set_format" = "ठहराव छोटे करें को %@ पर सेट किया गया।";
 "ai_recommendation_saved_playlist_format" = "प्लेलिस्ट “%1$@” के रूप में सहेजा गया (%2$d गाने)";
+"artist_similar_artists" = "लाइब्रेरी में समान कलाकार";
+"artist_similar_artists_setting" = "कलाकार पृष्ठों पर समान कलाकार दिखाएँ";
+"artist_similar_artists_setting_footer" = "चालू करने पर, वर्तमान कलाकार का नाम Last.fm पर भेजा जाता है ताकि आपकी लाइब्रेरी में मौजूद समान कलाकार मिल सकें। यह ऑफ़लाइन मोड और लो डेटा मोड का पालन करता है।";

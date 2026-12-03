@@ -8542,3 +8542,6 @@
 "intent_smart_speed_unavailable" = "La réduction des pauses n’est disponible que pour les podcasts et les livres audio.";
 "intent_smart_speed_set_format" = "Réduction des pauses réglée sur %@.";
 "ai_recommendation_saved_playlist_format" = "Enregistré dans la playlist « %1$@ » (%2$d titres)";
+"artist_similar_artists" = "Artistes similaires dans la bibliothèque";
+"artist_similar_artists_setting" = "Afficher les artistes similaires sur les pages d'artistes";
+"artist_similar_artists_setting_footer" = "Une fois activée, cette option envoie le nom de l'artiste affiché à Last.fm pour trouver des artistes similaires déjà dans votre bibliothèque. Respecte le mode hors ligne et le mode Faibles données.";

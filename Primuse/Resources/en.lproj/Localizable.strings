@@ -8304,3 +8304,6 @@
 "intent_smart_speed_unavailable" = "Shorten Pauses is only available while playing a podcast or audiobook.";
 "intent_smart_speed_set_format" = "Shorten Pauses set to %@.";
 "ai_recommendation_saved_playlist_format" = "Saved as playlist “%1$@” (%2$d songs)";
+"artist_similar_artists" = "Similar Artists in Library";
+"artist_similar_artists_setting" = "Show Similar Artists in Library";
+"artist_similar_artists_setting_footer" = "When enabled, sends the current artist name to Last.fm to find similar artists already in your library. Respects Offline Mode and Low Data Mode.";
