@@ -8517,3 +8517,5 @@
 "custom_header_error_invalid_value" = "Der Wert darf keine Zeilenumbrüche oder Nullzeichen enthalten.";
 "custom_header_error_value_too_long" = "Der Wert ist zu lang (höchstens 4.096 Byte).";
 "custom_header_error_too_many" = "Es können höchstens 16 Header hinzugefügt werden.";
+"sleep_timer_shake_to_extend" = "Schütteln zum Verlängern";
+"sleep_timer_shake_to_extend_desc" = "In den letzten 5 Minuten oder beim Ausblenden kurz schütteln, um um 15 Minuten zu verlängern.";

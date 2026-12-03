@@ -8517,3 +8517,5 @@
 "custom_header_error_invalid_value" = "값에는 줄바꿈이나 널 문자를 넣을 수 없습니다.";
 "custom_header_error_value_too_long" = "값이 너무 깁니다(최대 4,096바이트).";
 "custom_header_error_too_many" = "헤더는 최대 16개까지 추가할 수 있습니다.";
+"sleep_timer_shake_to_extend" = "흔들어서 연장";
+"sleep_timer_shake_to_extend_desc" = "종료 5분 전 또는 페이드아웃 중에 iPhone을 가볍게 흔들면 15분 연장됩니다.";

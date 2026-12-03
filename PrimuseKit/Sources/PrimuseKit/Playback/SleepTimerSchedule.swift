@@ -110,3 +110,29 @@ public enum SleepTimerSchedulePolicy {
         return remaining > 0 && remaining <= maximumTrackFinishWait
     }
 }
+
+public enum SleepTimerShakeExtendPolicy {
+    public static let preferenceKey = "primuse.sleepTimer.shakeToExtend"
+    public static let defaultExtensionMinutes = 15
+    public static let activeWindowBeforeEnd: TimeInterval = 5 * 60
+    public static let cooldownSeconds: TimeInterval = 5
+    public static let accelerationThresholdG: Double = 1.65
+
+    public static func exceedsThreshold(userAccelerationX x: Double, y: Double, z: Double) -> Bool {
+        guard x.isFinite, y.isFinite, z.isFinite else { return false }
+        let magnitude = (x * x + y * y + z * z).squareRoot()
+        return magnitude >= accelerationThresholdG
+    }
+
+    public static func shouldExtend(
+        remaining: TimeInterval,
+        lastExtendedAt: Date?,
+        now: Date
+    ) -> Bool {
+        guard remaining.isFinite, remaining > 0, remaining <= activeWindowBeforeEnd else { return false }
+        if let lastExtendedAt, now.timeIntervalSince(lastExtendedAt) < cooldownSeconds {
+            return false
+        }
+        return true
+    }
+}

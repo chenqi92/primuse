@@ -8518,3 +8518,5 @@
 "custom_header_error_invalid_value" = "値に改行や NUL 文字は使えません。";
 "custom_header_error_value_too_long" = "値が長すぎます(最大4,096バイト)。";
 "custom_header_error_too_many" = "ヘッダーは最大16個まで追加できます。";
+"sleep_timer_shake_to_extend" = "シェイクで延長";
+"sleep_timer_shake_to_extend_desc" = "残り5分以内またはフェードアウト中にiPhoneを軽く振ると15分延長されます。";

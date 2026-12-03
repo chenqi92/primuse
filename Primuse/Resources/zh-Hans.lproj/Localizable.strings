@@ -8610,3 +8610,5 @@
 "custom_header_error_invalid_value" = "值里不能包含换行或空字符。";
 "custom_header_error_value_too_long" = "值太长(最多 4,096 字节)。";
 "custom_header_error_too_many" = "最多只能添加 16 个请求头。";
+"sleep_timer_shake_to_extend" = "摇一摇延长定时";
+"sleep_timer_shake_to_extend_desc" = "在倒计时最后 5 分钟或渐弱期间轻摇手机，自动延长 15 分钟。";

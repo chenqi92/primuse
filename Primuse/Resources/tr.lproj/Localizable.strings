@@ -8423,3 +8423,5 @@
 "custom_header_error_invalid_value" = "Değer satır sonu veya boş karakter içeremez.";
 "custom_header_error_value_too_long" = "Değer çok uzun (en fazla 4.096 bayt).";
 "custom_header_error_too_many" = "En fazla 16 üstbilgi eklenebilir.";
+"sleep_timer_shake_to_extend" = "Uzatmak İçin Salla";
+"sleep_timer_shake_to_extend_desc" = "Son 5 dakikada veya ses kısılırken 15 dakika eklemek için iPhone'u hafifçe sallayın.";

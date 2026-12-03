@@ -9740,8 +9740,8 @@ extension AudioPlayerService {
             return
         }
         if isSystemMediaPlaybackActive {
-            // 放画面的有声内容停得久了,同样往回退一点再接着放(#363)。
-            if isMusicVideoPlaybackActive, currentItemIsSpokenWord, !isPlaying {
+            // 走系统播放器(视频/音频播客)的有声内容停得久了,同样往回退一点再接着放(#363)。
+            if currentItemIsSpokenWord, !isPlaying {
                 let rewind = spokenWordSmartRewindTarget(for: song, from: currentTime, seeksInPlace: true)
                 refreshServerSpokenWordState(for: song, resuming: true, resumingFrom: rewind)
                 if let rewind {

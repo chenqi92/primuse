@@ -8423,3 +8423,5 @@
 "custom_header_error_invalid_value" = "لا يمكن أن تحتوي القيمة على فواصل أسطر أو أحرف فارغة.";
 "custom_header_error_value_too_long" = "القيمة طويلة جدًا (4096 بايت كحد أقصى).";
 "custom_header_error_too_many" = "يمكن إضافة 16 رأسًا كحد أقصى.";
+"sleep_timer_shake_to_extend" = "الهز للتمديد";
+"sleep_timer_shake_to_extend_desc" = "خلال آخر 5 دقائق أو أثناء خفت الصوت، هزّ iPhone برفق لإضافة 15 دقيقة.";

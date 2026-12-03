@@ -8423,3 +8423,5 @@
 "custom_header_error_invalid_value" = "Значение не может содержать переводы строки и нулевые символы.";
 "custom_header_error_value_too_long" = "Значение слишком длинное (не более 4096 байт).";
 "custom_header_error_too_many" = "Можно добавить не более 16 заголовков.";
+"sleep_timer_shake_to_extend" = "Встряхнуть для продления";
+"sleep_timer_shake_to_extend_desc" = "В последние 5 минут или при затухании слегка встряхните iPhone, чтобы добавить 15 минут.";

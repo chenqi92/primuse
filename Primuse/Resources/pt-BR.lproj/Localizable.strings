@@ -8423,3 +8423,5 @@
 "custom_header_error_invalid_value" = "O valor não pode conter quebras de linha nem caracteres nulos.";
 "custom_header_error_value_too_long" = "O valor é longo demais (máximo de 4.096 bytes).";
 "custom_header_error_too_many" = "É possível adicionar no máximo 16 cabeçalhos.";
+"sleep_timer_shake_to_extend" = "Agitar para estender";
+"sleep_timer_shake_to_extend_desc" = "Nos últimos 5 minutos ou durante o fade-out, agite suavemente o iPhone para adicionar 15 minutos.";
