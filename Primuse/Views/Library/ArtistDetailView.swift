@@ -505,9 +505,8 @@ struct ArtistDetailView: View {
                             }
                         }
                     }
-                    if !songs.isEmpty {
-                        allSongsLink.padding(.horizontal, 20)
-                    }
+                    ArtistProfileSectionSlot(artist: artist, albums: catalogShelves.map { $0.release + $0.appearsOn }, tint: tint)
+                    if !songs.isEmpty { allSongsLink.padding(.horizontal, 20) }
                 }
             }
             .padding(.top, heightClass.isCompact ? 26 : 14)
@@ -841,6 +840,7 @@ struct ArtistDetailView: View {
                                 }
                             }
                         }
+                        ArtistProfileSectionSlot(artist: artist, albums: catalogShelves.map { $0.release + $0.appearsOn })
                         if !songs.isEmpty { allSongsLink }
                     }
                 }
