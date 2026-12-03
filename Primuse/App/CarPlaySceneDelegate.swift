@@ -2194,11 +2194,7 @@ extension CarPlaySceneDelegate {
            songID != player.currentSong?.id || player.isLiveRadio || player.currentItemIsSpokenWord {
             controller.dismissTemplate(animated: true, completion: nil)
         }
-        if let controller = interfaceController, let alert = controller.presentedTemplate as? CPAlertTemplate,
-           let context = alert.userInfo as? AudioQualityPopupContext,
-           context.songID != player.currentSong?.id || player.isLiveRadio {
-            controller.dismissTemplate(animated: true, completion: nil)
-        }
+        closeStaleAudioQuality()
         openNowPlayingMoreTemplate?.updateSections(nowPlayingMoreSections())
     }
 
@@ -2458,7 +2454,7 @@ extension CarPlaySceneDelegate {
 
     /// 「前往专辑」（系统的专辑 / 艺人键）先专辑、没有再艺人；「前往艺人」只看艺人，几位就先列出来。
     /// 和按钮亮不亮读的是同一处（`CarPlayNowPlayingNavigationCache.targets`），读完歌已经换了就不推。
-    fileprivate func openCurrentSong(artistsOnly: Bool) async {
+    func openCurrentSong(artistsOnly: Bool) async {
         let player = AppServices.shared.playerService
         guard !player.isLiveRadio, let song = player.currentSong else { return }
         let targets = await CarPlayNowPlayingNavigationCache.targets(for: song, in: AppServices.shared.musicLibrary)

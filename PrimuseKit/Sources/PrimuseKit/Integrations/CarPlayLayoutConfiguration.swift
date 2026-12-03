@@ -515,6 +515,9 @@ public struct CarPlayLayoutConfiguration: Codable, Equatable, Sendable {
 
 /// Pure presentation and bitrate-selection policy for the CarPlay Now Playing
 /// audio-quality modal popup (`CPAlertTemplate`).
+///
+/// 「前往专辑」「前往艺人」也放在这里:码率键一个不少地放得下时跟在码率键后面;放不下(能切码率的源
+/// 码率键已占满弹窗)就改成推一页列表 —— 正在播放页上只能再推列表,动作表单和弹窗一样只容几个键。
 public enum CarPlayAudioQualityPopupPolicy {
     public struct Labels: Sendable, Equatable {
         public let original: String
@@ -526,6 +529,8 @@ public enum CarPlayAudioQualityPopupPolicy {
         public let originalFilePrefix: String
         public let outputPrefix: String
         public let fallbackTitle: String
+        public let goToAlbum: String
+        public let goToArtist: String
 
         public init(
             original: String,
@@ -536,7 +541,9 @@ public enum CarPlayAudioQualityPopupPolicy {
             ok: String,
             originalFilePrefix: String,
             outputPrefix: String,
-            fallbackTitle: String
+            fallbackTitle: String,
+            goToAlbum: String,
+            goToArtist: String
         ) {
             self.original = original
             self.kbps320 = kbps320
@@ -547,6 +554,8 @@ public enum CarPlayAudioQualityPopupPolicy {
             self.originalFilePrefix = originalFilePrefix
             self.outputPrefix = outputPrefix
             self.fallbackTitle = fallbackTitle
+            self.goToAlbum = goToAlbum
+            self.goToArtist = goToArtist
         }
 
         public func title(for preference: StreamQualityPreference) -> String {
@@ -563,6 +572,27 @@ public enum CarPlayAudioQualityPopupPolicy {
     public enum ActionKind: Sendable, Equatable {
         case selectQuality(StreamQualityPreference)
         case dismiss
+        case goToAlbum
+        case goToArtist
+    }
+
+    /// 弹窗(`CPAlertTemplate`)还是推一页列表。
+    public enum Layout: Sendable, Equatable {
+        case alert
+        case list
+    }
+
+    /// 当前这首能去哪儿:和点下去走的是同一次读取(车机那边是 `CarPlayNowPlayingNavigationCache.targets`)。
+    public struct Navigation: Sendable, Equatable {
+        public let hasAlbum: Bool
+        public let hasArtist: Bool
+
+        public init(hasAlbum: Bool, hasArtist: Bool) {
+            self.hasAlbum = hasAlbum
+            self.hasArtist = hasArtist
+        }
+
+        public static let none = Self(hasAlbum: false, hasArtist: false)
     }
 
     public struct Action: Sendable, Equatable {
@@ -581,7 +611,9 @@ public enum CarPlayAudioQualityPopupPolicy {
 
     public struct Presentation: Sendable, Equatable {
         public let titleVariants: [String]
+        /// 弹窗时是弹窗上的键;列表时是列表里的行(规格那一行除外,它由 `titleVariants` 给)。
         public let actions: [Action]
+        public var layout: Layout = .alert
     }
 
     public static func presentation(
@@ -590,6 +622,7 @@ public enum CarPlayAudioQualityPopupPolicy {
         supportsBitrateSwitching: Bool,
         activePreference: StreamQualityPreference,
         maximumActionCount: Int,
+        navigation: Navigation = .none,
         labels: Labels
     ) -> Presentation {
         let titles = titleVariants(
@@ -598,25 +631,40 @@ public enum CarPlayAudioQualityPopupPolicy {
             labels: labels
         )
         let limit = max(1, maximumActionCount)
+        func qualityAction(_ preset: StreamQualityPreference) -> Action {
+            let selected = preset == activePreference
+            let baseTitle = labels.title(for: preset)
+            return Action(
+                title: selected ? "✓ \(baseTitle)" : baseTitle,
+                kind: selected ? .dismiss : .selectQuality(preset),
+                isSelected: selected,
+                isCancelStyle: selected
+            )
+        }
         let actions: [Action]
         if supportsBitrateSwitching, limit >= 2 {
-            let presets = horizontalPresets(activePreference: activePreference, limit: limit)
-            actions = presets.map { preset in
-                let selected = preset == activePreference
-                let baseTitle = labels.title(for: preset)
-                return Action(
-                    title: selected ? "✓ \(baseTitle)" : baseTitle,
-                    kind: selected ? .dismiss : .selectQuality(preset),
-                    isSelected: selected,
-                    isCancelStyle: selected
-                )
-            }
+            actions = horizontalPresets(activePreference: activePreference, limit: limit).map(qualityAction)
         } else {
             actions = [
                 Action(title: labels.ok, kind: .dismiss, isSelected: false, isCancelStyle: true)
             ]
         }
-        return Presentation(titleVariants: titles, actions: actions)
+        var destinations: [Action] = []
+        if navigation.hasAlbum {
+            destinations.append(Action(title: labels.goToAlbum, kind: .goToAlbum, isSelected: false, isCancelStyle: false))
+        }
+        if navigation.hasArtist {
+            destinations.append(Action(title: labels.goToArtist, kind: .goToArtist, isSelected: false, isCancelStyle: false))
+        }
+        guard !destinations.isEmpty else { return Presentation(titleVariants: titles, actions: actions) }
+        // 码率键原样留着、再加上去处还放得下:仍是弹窗。只有「好」时去处排在前面,「好」压最后。
+        if actions.count + destinations.count <= limit {
+            let combined = supportsBitrateSwitching && limit >= 2 ? actions + destinations : destinations + actions
+            return Presentation(titleVariants: titles, actions: combined)
+        }
+        // 放不下:推一页列表。列表没有弹窗那样的个数限制,码率各档全列出来(当前那档打勾,点了只是返回)。
+        let rows = (supportsBitrateSwitching ? StreamQualityPreference.allCases.map(qualityAction) : []) + destinations
+        return Presentation(titleVariants: titles, actions: rows, layout: .list)
     }
 
     public static func horizontalPresets(
