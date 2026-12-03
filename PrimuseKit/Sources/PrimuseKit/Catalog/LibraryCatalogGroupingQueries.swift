@@ -34,14 +34,14 @@ extension LibraryCatalog {
             let splitsLibrary = try Self.visibleSplitsLibrary(in: db)
             let filter = visibleOnly && splitsLibrary
                 ? """
-                  WHERE album.key IN (SELECT albumKey FROM albumSourceStat
+                  WHERE +album.key IN (SELECT albumKey FROM albumSourceStat
                       WHERE kind = 0 AND sourceKey IN (\(Self.enabledSourcesSQL)))
                   """
                 : ""
             var keys = ContiguousArray<Int32>()
             let cursor = try Int64.fetchCursor(db, sql: """
                 SELECT key FROM album \(filter)
-                ORDER BY title COLLATE \(LibraryCatalogSchema.localizedCollation), firstRowid
+                ORDER BY \(Self.albumWallOrder(db))
                 """)
             while let key = try cursor.next() { keys.append(try Self.rowid32(key)) }
             return LibraryCatalogKeyList(keys: keys, revision: revision)
@@ -62,9 +62,7 @@ extension LibraryCatalog {
     public func visibleAlbum(id: String) throws -> Album? {
         try pointReadOfGrouping { db in
             let splits = try Self.visibleSplitsLibrary(in: db)
-            let filter = splits
-                ? " AND key IN (SELECT albumKey FROM albumSourceStat WHERE kind = 0 AND sourceKey IN (\(Self.enabledSourcesSQL)))"
-                : ""
+            let filter = splits ? " AND \(Self.visibleAlbumProbe("album.key"))" : ""
             guard let key = try Int64.fetchOne(db, sql: "SELECT key FROM album WHERE id = ?\(filter)", arguments: [id]) else {
                 return nil
             }
@@ -79,9 +77,7 @@ extension LibraryCatalog {
         guard !requested.isEmpty else { return [] }
         return try reader.read { db in
             let splits = try Self.visibleSplitsLibrary(in: db)
-            let filter = splits
-                ? " AND key IN (SELECT albumKey FROM albumSourceStat WHERE kind = 0 AND sourceKey IN (\(Self.enabledSourcesSQL)))"
-                : ""
+            let filter = splits ? " AND \(Self.visibleAlbumProbe("album.key"))" : ""
             var keyByID: [String: Int32] = [:]
             for chunk in Self.chunks(of: Array(Set(requested))) {
                 let rows = try Row.fetchAll(db, sql: """
@@ -104,12 +100,10 @@ extension LibraryCatalog {
         let key = LibraryCatalogDerivedFields.keyData(LibraryCollationPolicy.key(for: trimmed))
         return try reader.read { db in
             let splits = try Self.visibleSplitsLibrary(in: db)
-            let filter = splits
-                ? " AND key IN (SELECT albumKey FROM albumSourceStat WHERE kind = 0 AND sourceKey IN (\(Self.enabledSourcesSQL)))"
-                : ""
+            let filter = splits ? " AND \(Self.visibleAlbumProbe("album.key"))" : ""
             let keys = try Int64.fetchAll(db, sql: """
                 SELECT key FROM album WHERE titleKey = ?\(filter)
-                ORDER BY title COLLATE \(LibraryCatalogSchema.localizedCollation), firstRowid
+                ORDER BY \(Self.albumWallOrder(db))
                 """, arguments: [key])
             let admitted = keys.prefix(LibraryScaleGuard.admitMaterialization(count: keys.count))
             return try Self.fetchAlbums(keys: try admitted.map(Self.rowid32), splits: splits, in: db)
@@ -178,14 +172,14 @@ extension LibraryCatalog {
             let splitsLibrary = try Self.visibleSplitsLibrary(in: db)
             let filter = visibleOnly && splitsLibrary
                 ? """
-                  WHERE artist.key IN (SELECT artistRef FROM artistSourceStat
+                  WHERE +artist.key IN (SELECT artistRef FROM artistSourceStat
                       WHERE kind = 0 AND sourceKey IN (\(Self.enabledSourcesSQL)))
                   """
                 : ""
             var keys = ContiguousArray<Int32>()
             let cursor = try Int64.fetchCursor(db, sql: """
                 SELECT key FROM artist \(filter)
-                ORDER BY name COLLATE \(LibraryCatalogSchema.localizedCollation), firstRowid, firstOrdinal
+                ORDER BY \(Self.artistWallOrder(db))
                 """)
             while let key = try cursor.next() { keys.append(try Self.rowid32(key)) }
             return LibraryCatalogKeyList(keys: keys, revision: revision)
@@ -205,9 +199,7 @@ extension LibraryCatalog {
     public func visibleArtist(id: String) throws -> Artist? {
         try pointReadOfGrouping { db in
             let splits = try Self.visibleSplitsLibrary(in: db)
-            let filter = splits
-                ? " AND key IN (SELECT artistRef FROM artistSourceStat WHERE kind = 0 AND sourceKey IN (\(Self.enabledSourcesSQL)))"
-                : ""
+            let filter = splits ? " AND \(Self.visibleArtistProbe("artist.key"))" : ""
             guard let key = try Int64.fetchOne(db, sql: """
                 SELECT key FROM artist WHERE key = (SELECT ref FROM artistRef WHERE id = ?)\(filter)
                 """, arguments: [id]) else { return nil }
@@ -261,14 +253,12 @@ extension LibraryCatalog {
             return nil
         }
         let splits = try Self.visibleSplitsLibrary(in: db)
-        let albumFilter = splits
-            ? " AND key IN (SELECT albumKey FROM albumSourceStat WHERE kind = 0 AND sourceKey IN (\(Self.enabledSourcesSQL)))"
-            : ""
+        let albumFilter = splits ? " AND \(Self.visibleAlbumProbe("album.key"))" : ""
         let keys = try Int64.fetchAll(db, sql: """
             SELECT key FROM album
             WHERE (artistRef = ?1 OR key IN (SELECT albumKey FROM albumArtistCredit WHERE artistRef = ?1)
                    OR artistName LIKE '% • %')\(albumFilter)
-            ORDER BY title COLLATE \(LibraryCatalogSchema.localizedCollation), firstRowid
+            ORDER BY \(Self.albumWallOrder(db))
             """, arguments: [ref])
         let albums = try Self.fetchAlbums(keys: try keys.map(Self.rowid32), splits: splits, in: db)
         var trackArtists: [String: Artist?] = [:]
@@ -443,7 +433,8 @@ extension LibraryCatalog {
             return
         }
         for chunk in chunks(of: albumIDs) {
-            let chunkTerms = terms + ["a.id IN (\(placeholders(chunk.count)))"]
+            // 按 id 的一小批:按行查统计表的主键(`visibleAlbumProbe`),不为每一批把整张统计表扫一遍。
+            let chunkTerms = (splits ? [visibleAlbumProbe("a.key")] : []) + ["a.id IN (\(placeholders(chunk.count)))"]
             try visit(try Row.fetchCursor(
                 db, sql: select + " WHERE " + chunkTerms.joined(separator: " AND "), arguments: StatementArguments(Array(chunk))
             ))
@@ -452,9 +443,7 @@ extension LibraryCatalog {
 
     /// 可见曲目艺人里的这一位(`visibleArtist(id:)` 在同一个读里)。
     private static func visibleTrackArtist(id: String, splits: Bool, in db: Database) throws -> Artist? {
-        let filter = splits
-            ? " AND key IN (SELECT artistRef FROM artistSourceStat WHERE kind = 0 AND sourceKey IN (\(Self.enabledSourcesSQL)))"
-            : ""
+        let filter = splits ? " AND \(Self.visibleArtistProbe("artist.key"))" : ""
         guard let key = try Int64.fetchOne(db, sql: """
             SELECT key FROM artist WHERE key = (SELECT ref FROM artistRef WHERE id = ?)\(filter)
             """, arguments: [id]) else { return nil }
@@ -468,12 +457,10 @@ extension LibraryCatalog {
         let key = LibraryCatalogDerivedFields.keyData(LibraryCollationPolicy.key(for: trimmed))
         return try reader.read { db in
             let splits = try Self.visibleSplitsLibrary(in: db)
-            let filter = splits
-                ? " AND key IN (SELECT artistRef FROM artistSourceStat WHERE kind = 0 AND sourceKey IN (\(Self.enabledSourcesSQL)))"
-                : ""
+            let filter = splits ? " AND \(Self.visibleArtistProbe("artist.key"))" : ""
             let keys = try Int64.fetchAll(db, sql: """
                 SELECT key FROM artist WHERE nameKey = ?\(filter)
-                ORDER BY name COLLATE \(LibraryCatalogSchema.localizedCollation), firstRowid, firstOrdinal
+                ORDER BY \(Self.artistWallOrder(db))
                 """, arguments: [key])
             let admitted = keys.prefix(LibraryScaleGuard.admitMaterialization(count: keys.count))
             return try Self.fetchArtists(keys: try admitted.map(Self.rowid32), splits: splits, in: db)
@@ -732,7 +719,9 @@ extension LibraryCatalog {
     /// 读 `flags` 里的 MV 位,不逐首解码;资料库入口与 Mac 侧栏的 MV 计数用它,歌曲模型不在内存里时照样答。
     public func musicVideoSongCount() throws -> Int {
         try reader.read { db in
-            let (sql, arguments) = try LibrarySongScope.visibleMusic.whereClause(in: db)
+            // 范围只当过滤用(`filterOnly`):优化器没有统计信息,会拿类别、源的条件去挑以它们打头的索引,把整张表的音乐行逐行
+            // 回表看标志位;只过滤时能用的只剩 MV 的部分索引(`song_mv`,一页),没有它就顺序扫表。
+            let (sql, arguments) = try LibrarySongScope.visibleMusic.whereClause(in: db, filterOnly: true)
             return try Int.fetchOne(
                 db,
                 sql: "SELECT count(*) FROM song s WHERE \(sql) AND (s.flags & \(LibraryCatalogSongFlags.hasMusicVideo)) != 0",

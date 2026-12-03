@@ -87,7 +87,21 @@ extension ScanService {
     static var pagedCommitFailAfterBatchesForTesting: Int?
     /// 测试:等确认的耐心(默认 60 秒)。
     static var pagedCommitAcknowledgementPatienceForTesting: Duration?
+    /// 测试:收尾比对时一次从暂存读多少行(默认 500)。
+    static var pagedCommitReadBatchSizeForTesting: Int?
+    /// 测试:收尾比对每按 id 取一段库里的行之前,在后台线程上调一次。
+    nonisolated(unsafe) static var pagedCommitCompareChunkForTesting: (@Sendable () -> Void)?
     #endif
+
+    /// 在后台读暂存与目录的那一段,把这一轮的取消转进去:`Task.detached` 不继承取消,以前取消扫描后这一段照样把暂存读完
+    /// (变化很少时一次调用走完整个暂存区,真机 34 万行七十多秒),一直占着暂存库唯一的连接和目录的一条读连接,
+    /// 下一轮扫描与界面都得等。
+    nonisolated static func detachedForwardingCancellation<T: Sendable>(
+        _ body: @escaping @Sendable () throws -> T
+    ) async throws -> T {
+        let worker = Task.detached(priority: .utility) { try body() }
+        return try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+    }
 
     static var pagedCommitBatchSize: Int {
         #if DEBUG
@@ -166,6 +180,11 @@ extension ScanService {
         let differences: PagedSongCatalogFieldDifferences? = nil
         #endif
         let batchSize = Self.pagedCommitBatchSize
+        #if DEBUG
+        let readBatchSize = Self.pagedCommitReadBatchSizeForTesting ?? 500
+        #else
+        let readBatchSize = 500
+        #endif
         var cursor = -1
         var batchCount = 0
         var largestBatch = 0
@@ -181,12 +200,15 @@ extension ScanService {
                 prefix: library.sourceIdentityResolver?(sourceID)
             )
             let after = cursor
-            let batch = try await Task.detached(priority: .utility) { () throws -> PagedSongCatalogChangedBatch in
+            let batch = try await Self.detachedForwardingCancellation { () throws -> PagedSongCatalogChangedBatch in
                 try Task.checkCancellation()
                 return try stagingStore.nextChangedBatch(
                     sourceID: sourceID, afterOrderKey: after, limit: batchSize,
-                    enrichment: enrichment, differences: differences
+                    enrichment: enrichment, readBatchSize: readBatchSize, differences: differences
                 ) { ids in
+                    #if DEBUG
+                    ScanService.pagedCommitCompareChunkForTesting?()
+                    #endif
                     let rows = try catalog.readingOneVersion { try $0.regroupRows(ids: ids) }.value
                     var byID: [String: Song] = [:]
                     byID.reserveCapacity(rows.count)
@@ -195,7 +217,7 @@ extension ScanService {
                     }
                     return byID
                 }
-            }.value
+            }
             cursor = batch.lastOrderKey
             if !batch.upserts.isEmpty {
                 try stillCurrent()
@@ -310,9 +332,9 @@ extension ScanService {
         // MARK: 同步状态、断点、收尾维护都在最后一批与删除之后
         try stillCurrent()
         let publishedIndex = syncStates[sourceID]?.index ?? SourceSyncIndex()
-        let index = try await Task.detached(priority: .utility) {
+        let index = try await Self.detachedForwardingCancellation {
             try stagingStore.loadHierarchyIndex(sourceID: sourceID, reusing: publishedIndex)
-        }.value
+        }
         try stillCurrent()
         let candidateState = pagedCandidateSyncState(
             sourceID: sourceID, scopeFingerprint: commit.scopeFingerprint,
@@ -367,7 +389,7 @@ extension ScanService {
         let catalog = lookup.catalog
         let stagingStore = commit.stagingStore
         let sourceID = commit.source.id
-        return try await Task.detached(priority: .utility) { () throws -> (Set<String>, Int) in
+        return try await Self.detachedForwardingCancellation { () throws -> (Set<String>, Int) in
             var missing = Set<String>()
             var libraryCount = 0
             var chunk: [String] = []
@@ -392,7 +414,7 @@ extension ScanService {
             let presentRetained = try stagingStore.stagedSongIDs(sourceID: sourceID, among: retainedList)
             for id in retainedList where !presentRetained.contains(id) { missing.insert(id) }
             return (missing, libraryCount + retained.count)
-        }.value
+        }
     }
 
     /// 服务端检查过元数据的歌:提交落地之后一块一块交给元数据补全(补全那边对已记过的 id 是跳过的,分块交与一次交完等价)。
@@ -402,9 +424,9 @@ extension ScanService {
         var cursor = -1
         while true {
             let after = cursor
-            let chunk = try await Task.detached(priority: .utility) {
+            let chunk = try await Self.detachedForwardingCancellation {
                 try stagingStore.nextInspectedSongIDs(sourceID: sourceID, afterOrderKey: after, limit: 5_000)
-            }.value
+            }
             guard !chunk.ids.isEmpty else { return }
             metadataInspectionHandler?(Set(chunk.ids))
             cursor = chunk.lastOrderKey

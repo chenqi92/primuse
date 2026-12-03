@@ -147,6 +147,9 @@ final class MacSongTableLayout {
     var rowDensity: MacSongsRowDensity {
         didSet { defaults.set(rowDensity.rawValue, forKey: key("rowDensity")) }
     }
+    var enablesMetadataLinks: Bool {
+        didSet { defaults.set(enablesMetadataLinks, forKey: key("enablesMetadataLinks")) }
+    }
     private(set) var columnWidths: [MacSongsColumn: CGFloat]
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -162,7 +165,13 @@ final class MacSongTableLayout {
         let storedOrder = defaults.stringArray(forKey: "\(prefix).columnOrder.v1") ?? []
         var seen: Set<MacSongsColumn> = []
         var order = storedOrder.compactMap(MacSongsColumn.init(rawValue:)).filter { seen.insert($0).inserted }
-        order.append(contentsOf: MacSongsColumn.allCases.filter { seen.insert($0).inserted })
+        for column in MacSongsColumn.allCases where seen.insert(column).inserted {
+            if column == .liked, let formatIndex = order.firstIndex(of: .format) {
+                order.insert(.liked, at: formatIndex + 1)
+            } else {
+                order.append(column)
+            }
+        }
         columnOrder = order
         let storedWidths = defaults.dictionary(forKey: "\(prefix).columnWidths.v1") ?? [:]
         columnWidths = Dictionary(uniqueKeysWithValues: MacSongsColumn.allCases.map { column in
@@ -173,17 +182,20 @@ final class MacSongTableLayout {
         showsHeader = defaults.object(forKey: "\(prefix).showsHeader.v1") as? Bool ?? true
         rowDensity = defaults.string(forKey: "\(prefix).rowDensity.v1")
             .flatMap(MacSongsRowDensity.init(rawValue:)) ?? .standard
+        enablesMetadataLinks = defaults.object(forKey: "\(prefix).enablesMetadataLinks.v1") as? Bool ?? false
     }
 }
 
 extension MacSongTableLayout {
     enum Scope {
-        case library, playlist
+        case library, playlist, album, artist
 
         var keyPrefix: String {
             switch self {
             case .library: "library.macSongTable"
             case .playlist: "playlist.macSongTable"
+            case .album: "album.macSongTable"
+            case .artist: "artist.macSongTable"
             }
         }
 
@@ -191,15 +203,17 @@ extension MacSongTableLayout {
             switch self {
             case .library: MacSongsColumn.defaultVisible
             case .playlist: [.title, .artist, .album, .format, .duration, .plays, .source]
+            case .album: [.title, .artist, .format, .duration]
+            case .artist: [.title, .artist, .album, .format, .duration]
             }
         }
     }
 
-    static let sharedLibrary: MacSongTableLayout = {
-        let layout = MacSongTableLayout(scope: .library)
+    static func makeLibrary(defaults: UserDefaults = .standard) -> MacSongTableLayout {
+        let layout = MacSongTableLayout(scope: .library, defaults: defaults)
         layout.migrateDefaultLibraryColumnsIfNeeded()
         return layout
-    }()
+    }
 
     func migrateDefaultLibraryColumnsIfNeeded() {
         guard scope == .library else { return }
@@ -257,6 +271,7 @@ extension MacSongTableLayout {
         columnWidths = Dictionary(uniqueKeysWithValues: MacSongsColumn.allCases.map { ($0, $0.defaultWidth) })
         showsHeader = true
         rowDensity = .standard
+        enablesMetadataLinks = false
         saveWidths()
     }
 
@@ -383,6 +398,10 @@ struct MacSongTableColumnOptions: View {
             Toggle("songs_show_column_headers", isOn: $layout.showsHeader)
                 .toggleStyle(.checkbox)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            Toggle("songs_clickable_artist_album_links", isOn: $layout.enablesMetadataLinks)
+                .toggleStyle(.checkbox)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("songTable.options.metadataLinks")
             Divider()
             VStack(alignment: .leading, spacing: 10) {
                 Text("songs_display_columns")
@@ -397,10 +416,8 @@ struct MacSongTableColumnOptions: View {
                     spacing: 10
                 ) {
                     ForEach(MacSongsColumn.allCases) { column in
-                        Toggle(isOn: Binding(
-                            get: { layout.visibleColumns.contains(column) },
-                            set: { _ in layout.toggle(column) }
-                        )) {
+                        // 快照绑定:macOS 辅助功能会在后台线程读勾选框的绑定(见 `Binding(snapshot:set:)`)。
+                        Toggle(isOn: Binding(snapshot: layout.visibleColumns.contains(column)) { [layout] _ in layout.toggle(column) }) {
                             Text(verbatim: column.title)
                                 .fixedSize(horizontal: false, vertical: true)
                         }

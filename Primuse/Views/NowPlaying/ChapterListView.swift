@@ -340,7 +340,7 @@ struct SpokenWordContentsView: View {
                 }
                 #if os(iOS)
                 .swipeActions {
-                    Button(role: .destructive) {
+                    Button(role: .destructive) { // crash-pattern: allow swipe-destructive-deferred 当场删书签
                         store.removeBookmark(id: entry.bookmark.id, songID: entry.bookmark.songID)
                     } label: {
                         Label(String(localized: "spoken_word_delete_bookmark"), systemImage: "trash")

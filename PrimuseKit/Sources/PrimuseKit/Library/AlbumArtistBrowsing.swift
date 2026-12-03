@@ -283,9 +283,9 @@ public enum AlbumArtistIndexBuilder {
         )
     }
 
-    /// 与曲目艺人列表同一个口径（`localizedCompare`），名字一样时按 id 定先后。
+    /// 与曲目艺人列表同一个口径（名字的二进制排序键 `LibrarySortKey`），键一样时按 id 定先后。
     static func precedes(_ lhs: Artist, _ rhs: Artist) -> Bool {
-        switch lhs.name.localizedCompare(rhs.name) {
+        switch LibrarySortKey.compare(lhs.name, rhs.name) {
         case .orderedAscending: return true
         case .orderedDescending: return false
         case .orderedSame: return lhs.id < rhs.id

@@ -35,6 +35,18 @@ enum CatalogUpgradeMigrationState: Equatable, Sendable {
     }
 }
 
+enum CatalogSnapshotReplaceState: Equatable, Sendable {
+    case idle
+    case replacing(imported: Int, total: Int, phase: CatalogUpgradeMigrationPhase)
+
+    static let progressThreshold = 5_000
+
+    var showsProgressUI: Bool {
+        if case .replacing(_, let total, _) = self { return total >= Self.progressThreshold }
+        return false
+    }
+}
+
 enum CatalogUpgradeLaunchSession {
     private static let processSessionID = UUID().uuidString
     #if DEBUG
@@ -53,6 +65,7 @@ enum CatalogUpgradeLaunchSession {
 @Observable
 final class CatalogUpgradeMigrationTracker {
     private(set) var state: CatalogUpgradeMigrationState
+    private(set) var snapshotReplaceState: CatalogSnapshotReplaceState = .idle
 
     init(initialState: CatalogUpgradeMigrationState = .idle) {
         self.state = initialState
@@ -63,6 +76,11 @@ extension CatalogUpgradeMigrationTracker {
     func update(_ next: CatalogUpgradeMigrationState) {
         guard state != next else { return }
         state = next
+    }
+
+    func updateSnapshotReplace(_ next: CatalogSnapshotReplaceState) {
+        guard snapshotReplaceState != next else { return }
+        snapshotReplaceState = next
     }
 }
 
@@ -322,7 +340,8 @@ extension LibraryCatalogMirror {
         snapshotImportID: String? = nil,
         pendingWrites: LibraryPendingSongWrites,
         replacedThrough: UInt64,
-        writer: (@Sendable (LibraryCatalog, [Song], String?) throws -> Void)? = nil
+        writer: (@Sendable (LibraryCatalog, [Song], String?) throws -> Void)? = nil,
+        onProgress: (@Sendable (Int, Int, CatalogUpgradeMigrationPhase) -> Void)? = nil
     ) throws {
         let catalog: LibraryCatalog
         if let existing = lock.withLock({ state.catalog }) {
@@ -335,7 +354,10 @@ extension LibraryCatalogMirror {
         if let writer {
             try writer(catalog, songs, snapshotImportID)
         } else {
-            try Self.defaultReplaceAll(in: catalog, songs: songs, snapshotImportID: snapshotImportID, chunkSize: environment.applyChunkSize)
+            try Self.defaultReplaceAll(
+                in: catalog, songs: songs, snapshotImportID: snapshotImportID,
+                chunkSize: environment.applyChunkSize, onProgress: onProgress
+            )
         }
         let rev = (try? catalog.songsContentRevision()) ?? 0
         lock.withLock {
@@ -350,15 +372,29 @@ extension LibraryCatalogMirror {
         pendingWrites.acknowledge(throughSequence: replacedThrough)
     }
 
-    static func defaultReplaceAll(in catalog: LibraryCatalog, songs: [Song], snapshotImportID: String?, chunkSize: Int) throws {
+    static func defaultReplaceAll(
+        in catalog: LibraryCatalog,
+        songs: [Song],
+        snapshotImportID: String?,
+        chunkSize: Int,
+        onProgress: (@Sendable (Int, Int, CatalogUpgradeMigrationPhase) -> Void)? = nil
+    ) throws {
         let existingIDs = try catalog.readingOneVersion { try $0.songIDSet(.everything) }.value
         let stale = existingIDs.subtracting(songs.map(\.id))
         if !stale.isEmpty { _ = try catalog.apply(upserts: [], deletingIDs: stale) }
         let step = max(1, chunkSize)
-        for start in stride(from: 0, to: songs.count, by: step) {
-            _ = try catalog.apply(upserts: Array(songs[start..<min(songs.count, start + step)]))
+        let total = songs.count
+        for start in stride(from: 0, to: total, by: step) {
+            let end = min(total, start + step)
+            try autoreleasepool {
+                _ = try catalog.apply(upserts: Array(songs[start..<end]))
+            }
+            onProgress?(end, total, .importingSongs)
         }
-        if try catalog.groupingNeedsRebuild { try catalog.rebuildGrouping() }
+        if try catalog.groupingNeedsRebuild {
+            onProgress?(total, total, .rebuildingGroups)
+            try catalog.rebuildGrouping()
+        }
         try catalog.markAuthoritative(minimumSongsContentRevision: songs.isEmpty ? 0 : 1)
         if let snapshotImportID { try catalog.setMirrorMetadata(["snapshot.lastImportID": snapshotImportID]) }
     }
@@ -615,7 +651,7 @@ extension LibraryCatalogMirror {
         excludingSong: (@Sendable (Song) -> Bool)?,
         pendingWrites: LibraryPendingSongWrites,
         tracker: CatalogUpgradeMigrationTracker,
-        onCompleted: @escaping @MainActor @Sendable (_ needsSonglessRewrite: Bool) -> Void
+        onCompleted: @escaping @MainActor @Sendable (_ needsSonglessRewrite: Bool, _ mayBeMissingSongsSince: Date?) -> Void
     ) {
         lock.withLock { state.inputs = initialInputs }
         let sessionID = CatalogUpgradeLaunchSession.currentID
@@ -643,6 +679,7 @@ extension LibraryCatalogMirror {
                 var finalTotal = (try? catalog.songCount(.everything)) ?? 0
                 // 导完与旧库对不上的地方:照样把目录标成真相(App 要能用),但记下来,旧文件不再自动清。
                 var discrepancy: String?
+                var importedFromFallbackFile = false
 
                 if isCatchUpOnly {
                     if case .incrementalStore(let storeURL, let storeCount, let storeRev, _) = legacy {
@@ -691,12 +728,13 @@ extension LibraryCatalogMirror {
                             finalTotal = (try? catalog.songCount(.everything)) ?? finalTotal
                         }
                         minimumContentRevision = max(storeRev, finalTotal > 0 ? 1 : 0)
-                    case .inlineJSONSnapshot(let jsonURL, _, _):
+                    case .inlineJSONSnapshot(let jsonURL, _, let isFallbackFile):
                         finalTotal = try self.runUpgradeInlineJSONImport(
                             jsonURL: jsonURL, artistNames: artistNames, excludingSong: excludingSong,
                             catalog: catalog, tracker: tracker
                         )
                         minimumContentRevision = finalTotal > 0 ? 1 : 0
+                        importedFromFallbackFile = isFallbackFile
                     case .none, .unreadable:
                         minimumContentRevision = finalTotal > 0 ? 1 : 0
                     }
@@ -717,11 +755,25 @@ extension LibraryCatalogMirror {
                 if let discrepancy {
                     self.environment.log("⚠️ catalog upgrade does not match the legacy store (\(discrepancy)); legacy files are kept")
                 }
+                if importedFromFallbackFile {
+                    // 兜底文件按天刷新,最近一天加的歌可能不在里面,又没有旧库可对:与对不上一样等扫描补齐。
+                    // 先记号再标真相,中途被杀也不会留下没有记号的真相目录。
+                    self.environment.log("⚠️ catalog upgrade imported the fallback song file; playlist cleanup waits for a rescan")
+                    try catalog.markRebuiltAfterCorruption()
+                }
                 try catalog.markAuthoritative(
                     migratedInSession: sessionID,
                     minimumSongsContentRevision: minimumContentRevision,
                     upgradeDiscrepancy: discrepancy
                 )
+                // 目录可能缺歌的记号(对不上、从兜底文件导入时上面记下的)交给主线程:目录这边初始化时读过一次,
+                // 在迁移之前;同一次启动里升级做完那一遍歌单清理要照新的跳过。读不出来时按记过算。
+                let mayBeMissingSongsSince: Date?
+                if let recorded = try? catalog.rebuiltAfterCorruptionAt() {
+                    mayBeMissingSongsSince = recorded
+                } else {
+                    mayBeMissingSongsSince = (discrepancy != nil || importedFromFallbackFile) ? Date() : nil
+                }
                 let rev = (try? catalog.songsContentRevision()) ?? minimumContentRevision
                 try? catalog.setMirrorMetadata([MetaKey.storeRevision: String(rev)])
 
@@ -741,7 +793,7 @@ extension LibraryCatalogMirror {
                 let needsRewrite = legacy.isInlineSnapshot
                 let completion = Task { @MainActor in
                     tracker.update(.ready)
-                    onCompleted(needsRewrite)
+                    onCompleted(needsRewrite, mayBeMissingSongsSince)
                 }
                 self.lock.withLock { self.state.upgradeCompletionTask = completion }
                 self.drainAuthoritativeWorkOnWorkQueue(pendingWrites: pendingWrites, skipIdleMaintenance: false)
@@ -843,6 +895,14 @@ extension LibraryCatalogMirror {
 extension MusicLibrary {
     var upgradeMigrationState: CatalogUpgradeMigrationState {
         catalogHost?.upgradeMigrationState ?? .ready
+    }
+
+    var snapshotReplaceState: CatalogSnapshotReplaceState {
+        catalogHost?.migrationTracker.snapshotReplaceState ?? .idle
+    }
+
+    var showsCatalogProgressUI: Bool {
+        upgradeMigrationState.showsProgressUI || snapshotReplaceState.showsProgressUI
     }
 
     nonisolated static func repairLegacySongForUpgrade(_ song: inout Song, configuration: ArtistNameConfiguration) {

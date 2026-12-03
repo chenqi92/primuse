@@ -5,8 +5,21 @@ import PrimuseKit
 
 @MainActor
 enum MacSongTableNavigation {
+    static func hasArtistID(for song: Song) -> Bool {
+        guard let id = song.artistID?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
+        return !id.isEmpty
+    }
+
+    static func hasAlbumID(for song: Song) -> Bool {
+        guard let id = song.albumID?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
+        return !id.isEmpty
+    }
+
     static func targetArtist(for song: Song, in library: MusicLibrary) -> Artist? {
-        if let id = song.artistID, let artist = library.visibleArtist(id: id) {
+        guard let id = song.artistID?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else {
+            return nil
+        }
+        if let artist = library.visibleArtist(id: id) {
             return artist
         }
         if let firstName = library.artistNames(for: song).first?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -18,14 +31,18 @@ enum MacSongTableNavigation {
     }
 
     static func targetArtist(named name: String, index: Int, for song: Song, in library: MusicLibrary) -> Artist? {
+        guard hasArtistID(for: song) else { return nil }
         if let artist = library.visibleArtist(named: name) {
             return artist
         }
-        guard index == 0, let id = song.artistID else { return nil }
+        guard index == 0,
+              let id = song.artistID?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !id.isEmpty else { return nil }
         return library.visibleArtist(id: id)
     }
 
     static func targetAlbum(for song: Song, in library: MusicLibrary) -> Album? {
+        guard hasAlbumID(for: song) else { return nil }
         if let album = library.linkedAlbum(for: song) {
             return album
         }
@@ -62,7 +79,8 @@ final class MacSongLikedCellView: NSTableCellView {
     private var onToggle: (@MainActor () -> Void)?
     private var isLiked = false
     private var isInteractive = true
-    private var isHovered = false
+    private var isRowHovered = false
+    private var isCellHovered = false
     private var hoverTrackingArea: NSTrackingArea?
 
     private static let filledHeart = NSImage(systemSymbolName: "heart.fill", accessibilityDescription: nil)?
@@ -88,27 +106,41 @@ final class MacSongLikedCellView: NSTableCellView {
         super.prepareForReuse()
         onToggle = nil
         isInteractive = true
-        isHovered = false
+        isRowHovered = false
+        isCellHovered = false
     }
 
     func configure(
         songID: String,
         isLiked: Bool,
         isInteractive: Bool = true,
+        isRowHovered: Bool = false,
         onToggle: @escaping @MainActor () -> Void
     ) {
         self.isLiked = isLiked
         self.isInteractive = isInteractive
+        self.isRowHovered = isRowHovered
         self.onToggle = isInteractive ? onToggle : nil
         button.setAccessibilityIdentifier("songTable.like.\(songID)")
         applyVisualState()
     }
 
+    func setRowHovered(_ hovered: Bool) {
+        guard isRowHovered != hovered else { return }
+        isRowHovered = hovered
+        applyVisualState()
+    }
+
     private func applyVisualState() {
-        button.image = isLiked ? Self.filledHeart : Self.outlineHeart
-        button.contentTintColor = isLiked
-            ? NSColor(PMColor.brand)
-            : NSColor(isInteractive && isHovered ? PMColor.text : PMColor.textFaint)
+        if isLiked {
+            button.image = Self.filledHeart
+            button.contentTintColor = NSColor(PMColor.brand)
+        } else if isInteractive && (isRowHovered || isCellHovered) {
+            button.image = Self.outlineHeart
+            button.contentTintColor = NSColor(isCellHovered ? PMColor.text : PMColor.textFaint)
+        } else {
+            button.image = nil
+        }
         let label = String(localized: isLiked ? "a11y_unlike" : "a11y_like")
         button.setAccessibilityLabel(label)
         button.toolTip = isInteractive ? label : nil
@@ -142,13 +174,13 @@ final class MacSongLikedCellView: NSTableCellView {
 
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
-        isHovered = true
+        isCellHovered = true
         applyVisualState()
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
-        isHovered = false
+        isCellHovered = false
         applyVisualState()
     }
 
@@ -161,10 +193,28 @@ final class MacSongLikedCellView: NSTableCellView {
 
 @MainActor
 final class MacSongLinkTextCellView: NSTableCellView {
+    private struct WidthKey: Hashable {
+        let text: String
+        let fontSize: CGFloat
+    }
+
+    static let passthroughModifiers: NSEvent.ModifierFlags = [.command, .shift, .option, .control]
+
+    static func hasBypassModifiers(_ flags: NSEvent.ModifierFlags) -> Bool {
+        !flags.intersection(passthroughModifiers).isEmpty
+    }
+
+    private static var textWidthCache: [WidthKey: CGFloat] = [:]
+
+    var modifierFlagsProvider: () -> NSEvent.ModifierFlags = {
+        NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
+    }
+
     private let button = NSButton()
     private var onOpen: (@MainActor () -> Void)?
     private var displayText = ""
     private var displayFont: NSFont = .systemFont(ofSize: 12.5)
+    private var measuredTextWidth: CGFloat = 0
     private var isInteractive = false
     private var isHovered = false
     private var hoverTrackingArea: NSTrackingArea?
@@ -183,6 +233,16 @@ final class MacSongLinkTextCellView: NSTableCellView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    private static func measuredWidth(for text: String, font: NSFont) -> CGFloat {
+        guard !text.isEmpty else { return 0 }
+        let key = WidthKey(text: text, fontSize: font.pointSize)
+        if let cached = textWidthCache[key] { return cached }
+        let width = ceil((text as NSString).size(withAttributes: [.font: font]).width) + 4
+        if textWidthCache.count >= 512 { textWidthCache.removeAll(keepingCapacity: true) }
+        textWidthCache[key] = width
+        return width
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
         onOpen = nil
@@ -197,15 +257,22 @@ final class MacSongLinkTextCellView: NSTableCellView {
         accessibilityIdentifier: String?,
         onOpen: (@MainActor () -> Void)?
     ) {
+        let textChanged = displayText != text || displayFont.pointSize != font.pointSize
+        let interactiveChanged = isInteractive != (onOpen != nil)
         displayText = text
         displayFont = font
+        if textChanged {
+            measuredTextWidth = Self.measuredWidth(for: text, font: font)
+        }
         self.onOpen = onOpen
         isInteractive = onOpen != nil
+        if !isInteractive { isHovered = false }
         button.toolTip = isInteractive ? help : nil
         button.setAccessibilityLabel(text)
         button.setAccessibilityHelp(isInteractive ? help : nil)
         button.setAccessibilityIdentifier(accessibilityIdentifier)
         applyAttributedTitle()
+        if interactiveChanged { updateTrackingAreas() }
         needsLayout = true
     }
 
@@ -225,19 +292,23 @@ final class MacSongLinkTextCellView: NSTableCellView {
     }
 
     @objc private func handleClick(_ sender: Any?) {
-        guard isInteractive else { return }
+        guard isInteractive, !Self.hasBypassModifiers(modifierFlagsProvider()) else { return }
         onOpen?()
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard isInteractive else { return nil }
+        guard isInteractive, !Self.hasBypassModifiers(modifierFlagsProvider()) else { return nil }
         let local = convert(point, from: superview)
         return button.frame.contains(local) ? button : nil
     }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        if let hoverTrackingArea {
+            removeTrackingArea(hoverTrackingArea)
+            self.hoverTrackingArea = nil
+        }
+        guard isInteractive else { return }
         let area = NSTrackingArea(
             rect: button.frame,
             options: [.mouseEnteredAndExited, .activeInKeyWindow, .cursorUpdate],
@@ -249,7 +320,7 @@ final class MacSongLinkTextCellView: NSTableCellView {
     }
 
     override func cursorUpdate(with event: NSEvent) {
-        if isInteractive {
+        if isInteractive && !Self.hasBypassModifiers(modifierFlagsProvider()) {
             NSCursor.pointingHand.set()
         } else {
             super.cursorUpdate(with: event)
@@ -258,7 +329,7 @@ final class MacSongLinkTextCellView: NSTableCellView {
 
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
-        guard isInteractive else { return }
+        guard isInteractive, !Self.hasBypassModifiers(modifierFlagsProvider()) else { return }
         isHovered = true
         applyAttributedTitle()
         NSCursor.pointingHand.set()
@@ -274,7 +345,7 @@ final class MacSongLinkTextCellView: NSTableCellView {
 
     override func layout() {
         super.layout()
-        let width = min(bounds.width, max(0, ceil(button.fittingSize.width)))
+        let width = min(bounds.width, measuredTextWidth)
         let height: CGFloat = 18
         let nextFrame = NSRect(x: 0, y: (bounds.height - height) / 2, width: width, height: height)
         if button.frame != nextFrame {
@@ -291,44 +362,63 @@ struct MacSongTableHorizontalContainer<Content: View>: View {
     let ordinalWidth: CGFloat
     var showsArtwork = true
     var isSelectionActive = false
+    var availableWidth: CGFloat? = nil
     var sortOrder: LibrarySongSortOrder? = nil
     var sortableCriteria: Set<LibrarySongSortCriterion>? = []
     var onSort: (LibrarySongSortCriterion) -> Void = { _ in }
     @ViewBuilder let content: (CGFloat) -> Content
 
-    @State private var viewportWidth: CGFloat = 0
+    @State private var fallbackViewportWidth: CGFloat = 0
 
     var body: some View {
         let tableWidth = layout.contentWidth(ordinalWidth: ordinalWidth, showsArtwork: showsArtwork)
             + MacSongTableLayout.horizontalPadding * 2
-        let renderedWidth = max(viewportWidth, tableWidth)
-        ScrollView(.horizontal, showsIndicators: tableWidth > viewportWidth + 1) {
-            VStack(alignment: .leading, spacing: 0) {
-                if layout.showsHeader {
-                    MacSongTableHeader(
-                        layout: layout,
-                        ordinalWidth: ordinalWidth,
-                        showsArtwork: showsArtwork,
-                        isSelectionActive: isSelectionActive,
-                        sortOrder: sortOrder,
-                        sortableCriteria: sortableCriteria,
-                        onSort: onSort
-                    )
-                    .padding(.horizontal, MacSongTableLayout.horizontalPadding)
-                    .padding(.vertical, 8)
-                    Rectangle().fill(PMColor.divider).frame(height: 0.5)
+        if let availableWidth {
+            let needsHorizontalScroll = availableWidth > 0 && tableWidth > availableWidth + 1
+            let renderedWidth = availableWidth > 0 ? max(availableWidth, tableWidth) : tableWidth
+            if needsHorizontalScroll {
+                ScrollView(.horizontal, showsIndicators: true) {
+                    tableStack(renderedWidth: renderedWidth)
                 }
+                .defaultScrollAnchor(.topLeading, for: .alignment)
+            } else {
+                tableStack(renderedWidth: renderedWidth)
+            }
+        } else {
+            let renderedWidth = max(fallbackViewportWidth, tableWidth)
+            ScrollView(.horizontal, showsIndicators: tableWidth > fallbackViewportWidth + 1) {
+                tableStack(renderedWidth: renderedWidth)
+            }
+            .defaultScrollAnchor(.topLeading, for: .alignment)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                if abs(fallbackViewportWidth - width) > 0.5 {
+                    fallbackViewportWidth = width
+                }
+            }
+        }
+    }
 
-                content(renderedWidth)
+    @ViewBuilder
+    private func tableStack(renderedWidth: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if layout.showsHeader {
+                MacSongTableHeader(
+                    layout: layout,
+                    ordinalWidth: ordinalWidth,
+                    showsArtwork: showsArtwork,
+                    isSelectionActive: isSelectionActive,
+                    sortOrder: sortOrder,
+                    sortableCriteria: sortableCriteria,
+                    onSort: onSort
+                )
+                .padding(.horizontal, MacSongTableLayout.horizontalPadding)
+                .padding(.vertical, 8)
+                Rectangle().fill(PMColor.divider).frame(height: 0.5)
             }
-            .frame(width: renderedWidth, alignment: .leading)
+
+            content(renderedWidth)
         }
-        .defaultScrollAnchor(.topLeading, for: .alignment)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-            if abs(viewportWidth - width) > 0.5 {
-                viewportWidth = width
-            }
-        }
+        .frame(width: renderedWidth, alignment: .leading)
     }
 }
 
@@ -358,11 +448,59 @@ struct MacSongTableOrdinalCell: View {
     }
 }
 
+private struct MacSongRowHoveredKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var macSongRowHovered: Bool {
+        get { self[MacSongRowHoveredKey.self] }
+        set { self[MacSongRowHoveredKey.self] = newValue }
+    }
+}
+
+private struct MacSongRowSurfaceModifier: ViewModifier {
+    let selected: Bool
+    var cornerRadius: CGFloat = PMRadius.s
+    @State private var isHovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.macSongRowHovered, isHovered)
+            .background {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(selected ? PMColor.brand.opacity(0.22)
+                          : (isHovered ? PMColor.rowHover : .clear))
+            }
+            .pmScrollingOnHover { isHovered = $0 }
+            .pmAnimation(.hover, value: isHovered)
+            .pmAnimation(.hover, value: selected)
+            .contentShape(Rectangle())
+    }
+}
+
+extension View {
+    func macSongScrollingRowSurface(selected: Bool = false, cornerRadius: CGFloat = PMRadius.s) -> some View {
+        modifier(MacSongRowSurfaceModifier(selected: selected, cornerRadius: cornerRadius))
+    }
+
+    @ViewBuilder
+    fileprivate func pmScrollingLinkPointer() -> some View {
+        if PMScrollingControls.registersPointerRegions {
+            pointerStyle(.link)
+        } else {
+            self
+        }
+    }
+}
+
 struct MacSongTableRowCells: View, Equatable {
     let song: Song
     let isEmphasized: Bool
     var isCatalogOnly = false
     var showsArtwork = true
+    var enablesMetadataLinks = false
+    var isSelectionActive = false
     let liked: Bool
     let plays: Int
     let artistName: String?
@@ -421,12 +559,14 @@ struct MacSongTableRowCells: View, Equatable {
             MacSongTableArtistCell(
                 song: song,
                 displayName: artistName,
-                currentArtistID: currentArtistID
+                currentArtistID: currentArtistID,
+                enablesLinks: enablesMetadataLinks && !isSelectionActive
             )
         case .album:
             MacSongTableAlbumCell(
                 song: song,
-                currentAlbumID: currentAlbumID
+                currentAlbumID: currentAlbumID,
+                enablesLinks: enablesMetadataLinks && !isSelectionActive
             )
         case .format:
             if isCatalogOnly {
@@ -438,7 +578,7 @@ struct MacSongTableRowCells: View, Equatable {
                 .labelStyle(.iconOnly)
                 .font(.system(size: 11))
                 .foregroundStyle(PMColor.textFaint)
-                .help(Text(verbatim: "Apple Music"))
+                .pmScrollingHelp(Text(verbatim: "Apple Music"))
             } else {
                 HStack(spacing: 5) {
                     PMFormatPill.forFormat(song.codecFormat.displayName)
@@ -546,7 +686,10 @@ struct MacSongTableMetadataLink: View {
     @State private var isHovered = false
 
     var body: some View {
-        Button(action: action) {
+        PMScrollingButton {
+            guard !MacSongLinkTextCellView.hasBypassModifiers(NSEvent.modifierFlags) else { return }
+            action()
+        } label: {
             Text(verbatim: title)
                 .font(.system(size: 12.5))
                 .underline(isHovered)
@@ -555,11 +698,9 @@ struct MacSongTableMetadataLink: View {
                 .truncationMode(.tail)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .pointerStyle(.link)
-        .onHover { isHovered = $0 }
-        .help(Text(help))
-        .accessibilityHint(Text(help))
+        .pmScrollingLinkPointer()
+        .pmScrollingOnHover { isHovered = $0 }
+        .pmScrollingHelp(Text(help))
         .accessibilityIdentifier(accessibilityIdentifier ?? "")
     }
 }
@@ -569,10 +710,12 @@ struct MacSongTableArtistCell: View {
     let song: Song
     let displayName: String?
     var currentArtistID: String? = nil
+    var enablesLinks = false
 
     var body: some View {
+        let canLink = enablesLinks && MacSongTableNavigation.hasArtistID(for: song)
         let names = library.artistNames(for: song)
-        if names.count > 1 {
+        if canLink && names.count > 1 {
             HStack(spacing: 0) {
                 ForEach(Array(names.enumerated()), id: \.offset) { index, name in
                     if index > 0 {
@@ -580,17 +723,15 @@ struct MacSongTableArtistCell: View {
                             .font(.system(size: 12.5))
                             .foregroundStyle(PMColor.textFaint)
                     }
-                    let isCurrent = currentArtistID != nil
-                        && MacSongTableNavigation.targetArtist(named: name, index: index, for: song, in: library)?.id == currentArtistID
-                    if !isCurrent {
+                    let target = MacSongTableNavigation.targetArtist(named: name, index: index, for: song, in: library)
+                    let isCurrent = currentArtistID != nil && target?.id == currentArtistID
+                    if let target, !isCurrent {
                         MacSongTableMetadataLink(
                             title: name,
                             help: "go_to_artist",
                             accessibilityIdentifier: index == 0 ? "songTable.artist.\(song.id)" : nil
                         ) {
-                            if let target = MacSongTableNavigation.targetArtist(named: name, index: index, for: song, in: library) {
-                                MacSongTableNavigation.openArtist(target)
-                            }
+                            MacSongTableNavigation.openArtist(target)
                         }
                     } else {
                         Text(verbatim: name)
@@ -608,7 +749,7 @@ struct MacSongTableArtistCell: View {
                 if let songArtistID = song.artistID { return songArtistID == currentArtistID }
                 return MacSongTableNavigation.targetArtist(for: song, in: library)?.id == currentArtistID
             }()
-            if !text.isEmpty && !isCurrent {
+            if canLink && !text.isEmpty && !isCurrent {
                 MacSongTableMetadataLink(
                     title: text,
                     help: "go_to_artist",
@@ -631,11 +772,13 @@ struct MacSongTableAlbumCell: View {
     @Environment(MusicLibrary.self) private var library
     let song: Song
     var currentAlbumID: String? = nil
+    var enablesLinks = false
 
     var body: some View {
         let text = song.albumTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let canLink = enablesLinks && MacSongTableNavigation.hasAlbumID(for: song)
         let isDifferentAlbum = currentAlbumID == nil || song.albumID != currentAlbumID
-        if !text.isEmpty && isDifferentAlbum {
+        if canLink && !text.isEmpty && isDifferentAlbum {
             MacSongTableMetadataLink(
                 title: text,
                 help: "go_to_album",
@@ -655,24 +798,26 @@ struct MacSongTableAlbumCell: View {
 
 struct MacSongTableLikeButton: View {
     @Environment(MusicLibrary.self) private var library
+    @Environment(\.macSongRowHovered) private var isRowHovered
     @State private var isHovered = false
     let songID: String
     let isLiked: Bool
 
     var body: some View {
-        Button {
+        let showsOutline = !isLiked && (isRowHovered || isHovered)
+        PMScrollingButton {
             PMHaptics.likeToggled(isLiked: !isLiked)
             library.toggleLiked(songID: songID)
         } label: {
             Image(systemName: isLiked ? "heart.fill" : "heart")
                 .font(.system(size: 12.5, weight: isLiked ? .semibold : .regular))
                 .foregroundStyle(isLiked ? PMColor.brand : (isHovered ? PMColor.text : PMColor.textFaint))
+                .opacity(isLiked || showsOutline ? 1 : 0)
                 .frame(width: 32, height: 28)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .help(Text(isLiked ? "a11y_unlike" : "a11y_like"))
+        .pmScrollingOnHover { isHovered = $0 }
+        .pmScrollingHelp(Text(isLiked ? "a11y_unlike" : "a11y_like"))
         .accessibilityLabel(Text(isLiked ? "a11y_unlike" : "a11y_like"))
         .accessibilityIdentifier("songTable.like.\(songID)")
     }
@@ -696,9 +841,12 @@ struct MacSongTableRowButton: View {
         }
         .padding(.horizontal, MacSongTableLayout.horizontalPadding)
         .frame(width: rowWidth, height: rowHeight, alignment: .leading)
-        .pmRowBackground(selected: isCurrent)
-        .contentShape(Rectangle())
+        .macSongScrollingRowSurface(selected: isCurrent)
         .onTapGesture(perform: action)
+        .allowsWindowActivationEvents(true)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(.default, action)
         .accessibilityAction(named: Text(cells.liked ? "a11y_unlike" : "a11y_like")) {
             guard !cells.isCatalogOnly else { return }
             PMHaptics.likeToggled(isLiked: !cells.liked)

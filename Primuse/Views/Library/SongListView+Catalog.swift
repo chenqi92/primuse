@@ -687,6 +687,7 @@ struct MacSongNativeTableConfig {
     let onPrefetchRange: @MainActor (Range<Int>) -> Void
     let onPlay: @MainActor (Song) -> Void
     let onSort: @MainActor (LibrarySongSortCriterion) -> Void
+    var enablesMetadataLinks: Bool = false
     var onOpenArtist: (@MainActor (Song) -> Void)? = nil
     var onOpenAlbum: (@MainActor (Song) -> Void)? = nil
     let buildContextMenu: @MainActor (Song) -> NSMenu

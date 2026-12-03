@@ -119,4 +119,26 @@ final class SubsonicArtworkPolicyTests: XCTestCase {
         }
     }
 
+    func testHasReferenceMatchesCacheIDPresenceWithoutHashing() {
+        let cases: [(sourceID: String?, reference: String?)] = [
+            (nil, nil),
+            ("server", ""),
+            ("server", "embedded-" + String(repeating: "a", count: 64) + ".jpg"),
+            ("server", "/music/album/cover.jpg"),
+            (nil, "/music/album/cover.jpg"),
+            ("server", "subsonic-cover/al-123"),
+            (nil, "subsonic-cover/al-123"),
+            (nil, "https://cdn.example.com/cover.jpg"),
+            (nil, "ftp://cdn.example.com/cover.jpg"),
+            ("server", SynologyAudioStationCoverReference.song(id: "music_42", revision: "1").rawValue),
+            (nil, SynologyAudioStationCoverReference.song(id: "music_42", revision: "1").rawValue),
+        ]
+        for item in cases {
+            XCTAssertEqual(
+                SourceArtworkPolicy.hasReference(sourceID: item.sourceID, reference: item.reference),
+                SourceArtworkPolicy.cacheID(sourceID: item.sourceID, reference: item.reference, maximumPixels: 480) != nil,
+                "sourceID=\(String(describing: item.sourceID)) ref=\(String(describing: item.reference))"
+            )
+        }
+    }
 }

@@ -35,11 +35,45 @@ extension LibraryCatalog {
     }
 
     /// 在一条刚准备好的连接上按当前的设置注册语句计时;没装就什么也不做。
+    ///
+    /// GRDB 每条连接只留一个跟踪回调,慢语句计时(`.profile`)与 DEBUG 下的「主线程上的连接池读」记录(`.statement`)
+    /// 合在同一个回调里。
     static func traceSlowStatements(on db: Database, connection: String) {
-        guard let configured = slowStatementLogState.withLock({ $0 }) else { return }
-        db.trace(options: .profile) { event in
-            guard case let .profile(statement, duration) = event, duration >= configured.threshold else { return }
-            configured.log(connection, duration * 1_000, statement.sql)
+        let configured = slowStatementLogState.withLock { $0 }
+        #if DEBUG
+        // 只看连接池的读连接(写连接也叫 "pool",它的配置不是只读)。
+        let watchesMainThread = connection == "pool" && db.configuration.readonly
+        #else
+        let watchesMainThread = false
+        #endif
+        guard configured != nil || watchesMainThread else { return }
+        var options: Database.TracingOptions = []
+        if configured != nil { options.insert(.profile) }
+        if watchesMainThread { options.insert(.statement) }
+        db.trace(options: options) { event in
+            if let configured, case let .profile(statement, duration) = event, duration >= configured.threshold {
+                configured.log(connection, duration * 1_000, statement.sql)
+            }
+            #if DEBUG
+            if watchesMainThread, Thread.isMainThread, case let .statement(statement) = event {
+                recordMainThreadPooledStatement(statement.sql)
+            }
+            #endif
         }
     }
+
+    #if DEBUG
+    private static let mainThreadPooledStatements = OSAllocatedUnfairLock<[String]?>(initialState: nil)
+
+    /// 测试:设成空数组之后记下主线程上在连接池读连接里跑的每条语句(带占位符的文本,不含绑定的值);nil 不记。
+    /// 主线程在连接池里等读连接,等的就是这些语句:扫描入库的一批里不该有。
+    public static var mainThreadPooledStatementsForTesting: [String]? {
+        get { mainThreadPooledStatements.withLock { $0 } }
+        set { mainThreadPooledStatements.withLock { $0 = newValue } }
+    }
+
+    private static func recordMainThreadPooledStatement(_ sql: String) {
+        mainThreadPooledStatements.withLock { $0?.append(String(sql.prefix(160))) }
+    }
+    #endif
 }

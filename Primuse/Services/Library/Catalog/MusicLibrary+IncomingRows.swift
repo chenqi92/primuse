@@ -868,7 +868,8 @@ extension MusicLibrary.IncomingRowsBase {
         var start = 0
         while start < present.count {
             let chunk = Array(present[start..<min(present.count, start + batchSize)])
-            for (id, rowid) in zip(chunk, try lookup.catalog.rowids(forIDs: chunk)) {
+            // 按 id 的连接:这一步在主线程上,不占连接池的读连接。
+            for (id, rowid) in zip(chunk, try lookup.catalog.rowidsAtPoint(forIDs: chunk)) {
                 if let rowid { rowids[id] = rowid }
             }
             start += chunk.count

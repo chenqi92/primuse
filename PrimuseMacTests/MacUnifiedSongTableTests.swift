@@ -6,7 +6,7 @@ import XCTest
 
 @MainActor
 final class MacUnifiedSongTableTests: XCTestCase {
-    func testRowDensityPersistsRecoversInvalidValuesResetsAndComputesContentWidth() throws {
+    func testDetailScopesPersistIndependentlyWithOriginalDefaults() throws {
         let defaults = try fixtureDefaults()
         XCTAssertEqual(MacSongsRowDensity.compact.rowHeight, 34)
         XCTAssertEqual(MacSongsRowDensity.standard.rowHeight, 40)
@@ -14,55 +14,107 @@ final class MacUnifiedSongTableTests: XCTestCase {
 
         let library = MacSongTableLayout(scope: .library, defaults: defaults)
         let playlist = MacSongTableLayout(scope: .playlist, defaults: defaults)
-        XCTAssertEqual(library.rowDensity, .standard)
-        XCTAssertEqual(playlist.rowDensity, .standard)
+        let album = MacSongTableLayout(scope: .album, defaults: defaults)
+        let artist = MacSongTableLayout(scope: .artist, defaults: defaults)
 
-        library.rowDensity = .relaxed
-        playlist.rowDensity = .compact
+        XCTAssertEqual(library.visibleColumns, MacSongsColumn.defaultVisible)
+        XCTAssertEqual(playlist.visibleColumns, [.title, .artist, .album, .format, .duration, .plays, .source])
+        XCTAssertEqual(album.visibleColumns, [.title, .artist, .format, .duration])
+        XCTAssertEqual(artist.visibleColumns, [.title, .artist, .album, .format, .duration])
+
+        for layout in [library, playlist, album, artist] {
+            XCTAssertEqual(layout.rowDensity, .standard)
+            XCTAssertTrue(layout.showsHeader)
+            XCTAssertFalse(layout.enablesMetadataLinks, "Artist/album links must be off by default")
+        }
+
+        album.toggle(.year)
+        album.resize(.title, to: 333)
+        album.saveWidths()
+        album.rowDensity = .compact
+        album.enablesMetadataLinks = true
+
+        artist.toggle(.plays)
+        artist.move(.duration, relativeTo: .title, after: true)
+        artist.rowDensity = .relaxed
+        artist.showsHeader = false
+
+        playlist.toggle(.liked)
+        playlist.enablesMetadataLinks = true
 
         let restoredLibrary = MacSongTableLayout(scope: .library, defaults: defaults)
+        let restoredAlbum = MacSongTableLayout(scope: .album, defaults: defaults)
+        let restoredArtist = MacSongTableLayout(scope: .artist, defaults: defaults)
         let restoredPlaylist = MacSongTableLayout(scope: .playlist, defaults: defaults)
-        XCTAssertEqual(restoredLibrary.rowDensity, .relaxed)
-        XCTAssertEqual(restoredPlaylist.rowDensity, .compact)
 
-        defaults.set("invalid-density", forKey: "library.macSongTable.rowDensity.v1")
-        let recovered = MacSongTableLayout(scope: .library, defaults: defaults)
+        XCTAssertEqual(restoredLibrary.visibleColumns, MacSongsColumn.defaultVisible)
+        XCTAssertEqual(restoredLibrary.rowDensity, .standard)
+        XCTAssertTrue(restoredLibrary.showsHeader)
+        XCTAssertFalse(restoredLibrary.enablesMetadataLinks)
+        XCTAssertEqual(restoredLibrary.width(.title), MacSongsColumn.title.defaultWidth)
+
+        XCTAssertTrue(restoredAlbum.visibleColumns.contains(.year))
+        XCTAssertEqual(restoredAlbum.width(.title), 333, accuracy: 0.5)
+        XCTAssertEqual(restoredAlbum.rowDensity, .compact)
+        XCTAssertTrue(restoredAlbum.enablesMetadataLinks)
+
+        XCTAssertTrue(restoredArtist.visibleColumns.contains(.plays))
+        XCTAssertEqual(Array(restoredArtist.activeColumns.prefix(2)), [.title, .duration])
+        XCTAssertEqual(restoredArtist.rowDensity, .relaxed)
+        XCTAssertFalse(restoredArtist.showsHeader)
+        XCTAssertFalse(restoredArtist.enablesMetadataLinks)
+
+        XCTAssertTrue(restoredPlaylist.visibleColumns.contains(.liked))
+        XCTAssertTrue(restoredPlaylist.enablesMetadataLinks)
+
+        defaults.set("invalid-density", forKey: "album.macSongTable.rowDensity.v1")
+        let recovered = MacSongTableLayout(scope: .album, defaults: defaults)
         XCTAssertEqual(recovered.rowDensity, .standard)
 
         let withArtwork = recovered.contentWidth(ordinalWidth: 32, showsArtwork: true)
         let withoutArtwork = recovered.contentWidth(ordinalWidth: 32, showsArtwork: false)
         XCTAssertEqual(withArtwork - withoutArtwork, MacSongTableLayout.artworkWidth + MacSongTableLayout.spacing, accuracy: 0.5)
 
-        restoredLibrary.showsHeader = false
-        restoredLibrary.toggle(.artist)
-        restoredLibrary.reset()
-        XCTAssertEqual(restoredLibrary.rowDensity, .standard)
-        XCTAssertTrue(restoredLibrary.showsHeader)
-        XCTAssertEqual(restoredLibrary.visibleColumns, MacSongsColumn.defaultVisible)
-        XCTAssertTrue(restoredLibrary.visibleColumns.contains(.liked))
-        XCTAssertTrue(restoredLibrary.visibleColumns.contains(.plays))
+        restoredAlbum.reset()
+        XCTAssertEqual(restoredAlbum.visibleColumns, [.title, .artist, .format, .duration])
+        XCTAssertEqual(restoredAlbum.rowDensity, .standard)
+        XCTAssertTrue(restoredAlbum.showsHeader)
+        XCTAssertFalse(restoredAlbum.enablesMetadataLinks)
     }
 
-    func testExistingLibraryLayoutMigratesLikedColumnOnceAndRespectsUserHide() throws {
+    func testSavedColumnOrderPlacesLikedAfterFormatAndMigratesLibraryOnce() throws {
         let defaults = try fixtureDefaults()
-        defaults.set(["title", "artist", "duration", "plays"], forKey: "library.macSongTable.visibleColumns.v1")
+        let legacyOrder = [
+            "title", "artist", "album", "format", "duration", "plays",
+            "sourcePlays", "downloaded", "source", "year", "rating",
+            "dateAdded", "bitRate", "bitDepth",
+        ]
+        defaults.set(legacyOrder, forKey: "library.macSongTable.columnOrder.v1")
+        defaults.set(["title", "artist", "format", "duration", "plays"], forKey: "library.macSongTable.visibleColumns.v1")
 
-        let firstLaunch = MacSongTableLayout(scope: .library, defaults: defaults)
-        firstLaunch.migrateDefaultLibraryColumnsIfNeeded()
+        let firstLaunch = MacSongTableLayout.makeLibrary(defaults: defaults)
         XCTAssertTrue(firstLaunch.visibleColumns.contains(.liked))
-        XCTAssertTrue(firstLaunch.visibleColumns.contains(.plays))
+        let formatIdx = try XCTUnwrap(firstLaunch.columnOrder.firstIndex(of: .format))
+        let likedIdx = try XCTUnwrap(firstLaunch.columnOrder.firstIndex(of: .liked))
+        XCTAssertEqual(likedIdx, formatIdx + 1, "Migrated Like column must land immediately after Format, not after Bit Depth")
 
+        // Reordered legacy order without Like also places Like right after Format.
+        defaults.set(["title", "duration", "format", "artist"], forKey: "album.macSongTable.columnOrder.v1")
+        let customAlbum = MacSongTableLayout(scope: .album, defaults: defaults)
+        let albumFormatIdx = try XCTUnwrap(customAlbum.columnOrder.firstIndex(of: .format))
+        XCTAssertEqual(customAlbum.columnOrder[albumFormatIdx + 1], .liked)
+
+        // Explicit saved Like position is preserved.
+        firstLaunch.move(.liked, relativeTo: .bitDepth, after: true)
         firstLaunch.toggle(.liked)
-        XCTAssertFalse(firstLaunch.visibleColumns.contains(.liked))
-
-        let secondLaunch = MacSongTableLayout(scope: .library, defaults: defaults)
-        secondLaunch.migrateDefaultLibraryColumnsIfNeeded()
+        let secondLaunch = MacSongTableLayout.makeLibrary(defaults: defaults)
         XCTAssertFalse(secondLaunch.visibleColumns.contains(.liked), "User choice to hide Like must persist")
+        XCTAssertEqual(secondLaunch.columnOrder.last, .liked, "Explicit user-chosen Like position must persist")
     }
 
     func testFormatCellPillFitsFormatLabelWithoutTruncation() throws {
         let cell = MacSongFormatCellView(frame: NSRect(x: 0, y: 0, width: MacSongsColumn.format.defaultWidth, height: 40))
-        for (format, sampleRate) in [("WAV", "22.1 kHz"), ("FLAC", "96 kHz"), ("ALAC", "44.1 kHz")] {
+        for (format, sampleRate) in [("WAV", "22.1 kHz"), ("FLAC", "96 kHz"), ("ALAC", "44.1 kHz"), ("DSD", "2.8 MHz")] {
             cell.configure(format: format, sampleRate: sampleRate, isCompact: false)
             cell.layoutSubtreeIfNeeded()
 
@@ -80,188 +132,43 @@ final class MacUnifiedSongTableTests: XCTestCase {
         }
     }
 
-    func testArtistAllSongsViewUsesNativeTableSyncedWithSharedAllSongsViewOptions() async throws {
-        let snapshot = captureSharedLibraryLayout()
-        defer { restoreSharedLibraryLayout(snapshot) }
+    func testLikeCellShowsOutlineOnlyOnHoverAndFilledWhenLiked() throws {
+        let likedCell = MacSongLikedCellView(frame: NSRect(x: 0, y: 0, width: 64, height: 40))
+        var toggleCount = 0
+        likedCell.configure(songID: "s-1", isLiked: false, isInteractive: true, isRowHovered: false) {
+            toggleCount += 1
+        }
+        likedCell.layoutSubtreeIfNeeded()
+        let button = try XCTUnwrap(likedCell.subviews.compactMap { $0 as? NSButton }.first)
 
-        let fixture = try await makeDetailFixture()
-        defer { fixture.cleanup() }
+        XCTAssertNil(button.image, "Unliked row must hide outline heart when not hovered")
+        XCTAssertTrue(likedCell.hitTest(NSPoint(x: 32, y: 20)) === button)
 
-        let layout = MacSongTableLayout.sharedLibrary
-        layout.reset()
+        likedCell.setRowHovered(true)
+        XCTAssertNotNil(button.image, "Hovering an unliked row must reveal outline heart")
 
-        let window = mountInWindow(
-            fixture.wrap(ArtistAllSongsView(artist: fixture.artist)),
-            width: 1280,
-            height: 700
-        )
-        defer { window.contentView = nil; window.orderOut(nil); window.close() }
-        let host = try XCTUnwrap(window.contentView)
+        likedCell.setRowHovered(false)
+        XCTAssertNil(button.image, "Leaving an unliked row must hide outline heart again")
 
-        try await settle(host)
+        button.performClick(nil)
+        XCTAssertEqual(toggleCount, 1)
+        XCTAssertNotNil(button.image, "Liked song must keep filled heart visible without hover")
 
-        let tableView = try XCTUnwrap(findDescendant(ofType: MacSongNativeTableNSView.self, in: host))
-        XCTAssertEqual(tableView.numberOfRows, fixture.songs.count)
-        XCTAssertNotNil(tableView.headerView)
-        XCTAssertEqual(tableView.rowHeight, MacSongsRowDensity.standard.rowHeight, accuracy: 0.5)
-        XCTAssertEqual(mountedColumns(in: tableView), layout.activeColumns)
-        XCTAssertTrue(mountedColumns(in: tableView).contains(.liked))
-        XCTAssertTrue(mountedColumns(in: tableView).contains(.plays))
-
-        // Verify interactive Like button toggles favorite state without starting playback.
-        let likedColIdx = tableView.column(withIdentifier: .init(MacSongsColumn.liked.rawValue))
-        XCTAssertGreaterThanOrEqual(likedColIdx, 0)
-        let firstSongID = try XCTUnwrap(displayedSongID(at: 0, in: tableView, songs: fixture.songs))
-        XCTAssertFalse(fixture.library.isLiked(songID: firstSongID))
-        let likedCell = try XCTUnwrap(
-            tableView.view(atColumn: likedColIdx, row: 0, makeIfNecessary: true) as? MacSongLikedCellView
-        )
-        let likeButton = try XCTUnwrap(likedCell.subviews.compactMap { $0 as? NSButton }.first)
-        likeButton.performClick(nil)
-        try await settle(host)
-        XCTAssertTrue(fixture.library.isLiked(songID: firstSongID))
-        XCTAssertNil(fixture.player.currentSong, "Clicking Like must not start playback")
-        likeButton.performClick(nil)
-        try await settle(host)
-        XCTAssertFalse(fixture.library.isLiked(songID: firstSongID))
-
-        // Verify Server Play Count renders the song's count.
-        let serverPlaysColIdx = tableView.column(withIdentifier: .init(MacSongsColumn.sourcePlays.rawValue))
-        XCTAssertGreaterThanOrEqual(serverPlaysColIdx, 0)
-        let serverPlaysCell = try XCTUnwrap(
-            tableView.view(atColumn: serverPlaysColIdx, row: 0, makeIfNecessary: true) as? MacSongTextCellView
-        )
-        let serverPlaysText = serverPlaysCell.subviews.compactMap { $0 as? NSTextField }.first?.stringValue
-        XCTAssertNotEqual(serverPlaysText, "—")
-
-        // Mutate shared All Songs View Options: toggle columns, reorder, resize, change row height.
-        layout.toggle(.artist)
-        layout.toggle(.year)
-        layout.move(.duration, relativeTo: .album, after: false)
-        layout.resize(.title, to: 310)
-        layout.saveWidths()
-        layout.rowDensity = .relaxed
-
-        try await settle(host)
-
-        XCTAssertEqual(mountedColumns(in: tableView), layout.activeColumns)
-        XCTAssertTrue(mountedColumns(in: tableView).contains(.year))
-        XCTAssertFalse(mountedColumns(in: tableView).contains(.artist))
-        XCTAssertEqual(tableView.rowHeight, MacSongsRowDensity.relaxed.rowHeight, accuracy: 0.5)
-        let titleColumn = try XCTUnwrap(tableView.tableColumn(withIdentifier: .init(MacSongsColumn.title.rawValue)))
-        XCTAssertEqual(titleColumn.width, 310, accuracy: 0.5)
-
-        // Toggling Show column headers hides and restores NSTableHeaderView.
-        layout.showsHeader = false
-        try await settle(host)
-        XCTAssertNil(tableView.headerView)
-
-        layout.showsHeader = true
-        try await settle(host)
-        XCTAssertNotNil(tableView.headerView)
-
-        // Clicking Title header sorts ascending, then descending.
-        tableView.delegate?.tableView?(tableView, didClick: titleColumn)
-        try await settle(host)
-        XCTAssertEqual(displayedTitles(in: tableView), ["Alpha Mist", "Beta Wave", "Gamma Tide"])
-
-        tableView.delegate?.tableView?(tableView, didClick: titleColumn)
-        try await settle(host)
-        XCTAssertEqual(displayedTitles(in: tableView), ["Gamma Tide", "Beta Wave", "Alpha Mist"])
-
-        // Resizing a column inside Artist All Songs syncs back to shared All Songs layout.
-        let albumColumn = try XCTUnwrap(tableView.tableColumn(withIdentifier: .init(MacSongsColumn.album.rawValue)))
-        albumColumn.width = 265
-        NotificationCenter.default.post(
-            name: NSTableView.columnDidResizeNotification,
-            object: tableView,
-            userInfo: ["NSTableColumn": albumColumn]
-        )
-        XCTAssertEqual(layout.width(.album), 265, accuracy: 0.5)
+        likedCell.configure(songID: "s-1", isLiked: false, isInteractive: false, isRowHovered: true) {
+            toggleCount += 1
+        }
+        likedCell.layoutSubtreeIfNeeded()
+        XCTAssertNil(button.image, "Non-interactive batch-selection row must not show hover outline heart")
+        XCTAssertNil(likedCell.hitTest(NSPoint(x: 32, y: 20)), "Disabled Like cell during batch selection must pass clicks to row")
+        button.performClick(nil)
+        XCTAssertEqual(toggleCount, 1)
     }
 
-    func testAlbumDetailViewRespectsSharedAllSongsViewOptions() async throws {
-        let snapshot = captureSharedLibraryLayout()
-        defer { restoreSharedLibraryLayout(snapshot) }
-
-        let fixture = try await makeDetailFixture()
-        defer { fixture.cleanup() }
-
-        let layout = MacSongTableLayout.sharedLibrary
-        layout.reset()
-        layout.toggle(.artist)
-        layout.toggle(.year)
-        layout.showsHeader = true
-        layout.rowDensity = .relaxed
-
-        let window = mountInWindow(
-            fixture.wrap(AlbumDetailView(album: fixture.album)),
-            width: 1280,
-            height: 760
-        )
-        defer { window.contentView = nil; window.orderOut(nil); window.close() }
-        let host = try XCTUnwrap(window.contentView)
-
-        try await settle(host)
-
-        let ids = accessibilityIdentifiers(in: host)
-        XCTAssertTrue(ids.contains("albumDetail.viewOptions"), "Expected View Options button in \(ids)")
-        XCTAssertTrue(ids.contains("songTable.header.title"), "Expected title column header in \(ids)")
-        XCTAssertTrue(ids.contains("songTable.header.liked"), "Expected liked column header in \(ids)")
-        XCTAssertTrue(ids.contains("songTable.header.plays"), "Expected plays column header in \(ids)")
-        XCTAssertTrue(ids.contains("songTable.header.year"), "Expected year column header enabled by View Options in \(ids)")
-        XCTAssertTrue(ids.contains("songTable.header.bitRate"), "Expected bitRate column header in \(ids)")
-        XCTAssertFalse(ids.contains("songTable.header.artist"), "Hidden artist column must not appear in \(ids)")
-
-        layout.showsHeader = false
-        try await settle(host)
-
-        let hiddenHeaderIDs = accessibilityIdentifiers(in: host)
-        XCTAssertFalse(hiddenHeaderIDs.contains("songTable.header.title"), "Header must hide when showsHeader is false")
-    }
-
-    func testArtistDetailTopSongsRespectsSharedAllSongsViewOptions() async throws {
-        let snapshot = captureSharedLibraryLayout()
-        defer { restoreSharedLibraryLayout(snapshot) }
-
-        let fixture = try await makeDetailFixture()
-        defer { fixture.cleanup() }
-
-        let layout = MacSongTableLayout.sharedLibrary
-        layout.reset()
-        layout.toggle(.album)
-        layout.toggle(.year)
-        layout.showsHeader = true
-        layout.rowDensity = .compact
-
-        let window = mountInWindow(
-            fixture.wrap(ArtistDetailView(artist: fixture.artist)),
-            width: 1280,
-            height: 760
-        )
-        defer { window.contentView = nil; window.orderOut(nil); window.close() }
-        let host = try XCTUnwrap(window.contentView)
-
-        try await settle(host)
-
-        let ids = accessibilityIdentifiers(in: host)
-        XCTAssertTrue(ids.contains("artistDetail.viewOptions"), "Expected View Options button in \(ids)")
-        XCTAssertTrue(ids.contains("songTable.header.title"), "Expected title column header in \(ids)")
-        XCTAssertTrue(ids.contains("songTable.header.liked"), "Expected liked column header in \(ids)")
-        XCTAssertTrue(ids.contains("songTable.header.plays"), "Expected plays column header in \(ids)")
-        XCTAssertTrue(ids.contains("songTable.header.year"), "Expected year column header enabled by View Options in \(ids)")
-        XCTAssertTrue(ids.contains("songTable.header.bitDepth"), "Expected bitDepth column header in \(ids)")
-        XCTAssertFalse(ids.contains("songTable.header.album"), "Hidden album column must not appear in \(ids)")
-
-        layout.showsHeader = false
-        try await settle(host)
-
-        let hiddenHeaderIDs = accessibilityIdentifiers(in: host)
-        XCTAssertFalse(hiddenHeaderIDs.contains("songTable.header.title"), "Header must hide when showsHeader is false")
-    }
-
-    func testLinkAndLikedCellsHitTestOnlyInteractiveTargetBounds() throws {
+    func testLinkCellIgnoresModifierClicksEmptyIDsAndHugsText() throws {
         let linkCell = MacSongLinkTextCellView(frame: NSRect(x: 0, y: 0, width: 220, height: 40))
+        var activeModifiers: NSEvent.ModifierFlags = []
+        linkCell.modifierFlagsProvider = { activeModifiers }
+
         var openCount = 0
         linkCell.configure(
             text: "Kieran Vale",
@@ -279,6 +186,14 @@ final class MacUnifiedSongTableTests: XCTestCase {
         XCTAssertTrue(linkCell.hitTest(NSPoint(x: 10, y: 20)) === linkButton)
         XCTAssertNil(linkCell.hitTest(NSPoint(x: 200, y: 20)), "Trailing whitespace must pass clicks to table row")
 
+        for modifier in [NSEvent.ModifierFlags.command, .shift, .option, .control] {
+            activeModifiers = modifier
+            XCTAssertNil(linkCell.hitTest(NSPoint(x: 10, y: 20)), "Modifier \(modifier.rawValue) click must pass through to table selection")
+            linkButton.performClick(nil)
+            XCTAssertEqual(openCount, 0, "Modifier click must not trigger navigation")
+        }
+
+        activeModifiers = []
         linkButton.performClick(nil)
         XCTAssertEqual(openCount, 1)
 
@@ -294,35 +209,29 @@ final class MacUnifiedSongTableTests: XCTestCase {
         linkButton.performClick(nil)
         XCTAssertEqual(openCount, 1)
 
-        let likedCell = MacSongLikedCellView(frame: NSRect(x: 0, y: 0, width: 64, height: 40))
-        var toggleCount = 0
-        likedCell.configure(songID: "s-1", isLiked: false, isInteractive: true) {
-            toggleCount += 1
-        }
-        likedCell.layoutSubtreeIfNeeded()
-        let likedButton = try XCTUnwrap(likedCell.subviews.compactMap { $0 as? NSButton }.first)
-        XCTAssertTrue(likedCell.hitTest(NSPoint(x: 32, y: 20)) === likedButton)
-        likedButton.performClick(nil)
-        XCTAssertEqual(toggleCount, 1)
-
-        likedCell.configure(songID: "s-1", isLiked: true, isInteractive: false) {
-            toggleCount += 1
-        }
-        likedCell.layoutSubtreeIfNeeded()
-        XCTAssertNil(likedCell.hitTest(NSPoint(x: 32, y: 20)), "Disabled Like cell during batch selection must pass clicks to row")
-        likedButton.performClick(nil)
-        XCTAssertEqual(toggleCount, 1)
+        let idlessSong = Song(
+            id: "no-ids",
+            title: "Loose Track",
+            albumID: nil,
+            artistID: "   ",
+            albumTitle: "Orphan Album",
+            artistName: "Orphan Artist",
+            duration: 120,
+            fileFormat: .mp3,
+            filePath: "/demo/loose.mp3",
+            sourceID: "demo-src"
+        )
+        XCTAssertFalse(MacSongTableNavigation.hasArtistID(for: idlessSong))
+        XCTAssertFalse(MacSongTableNavigation.hasAlbumID(for: idlessSong))
     }
 
-    func testArtistAllSongsClickableAlbumAndArtistCellsNavigateWithoutPlaying() async throws {
-        let snapshot = captureSharedLibraryLayout()
-        defer { restoreSharedLibraryLayout(snapshot) }
-
+    func testArtistAllSongsUsesArtistScopeSortsOffMainActorAndGatesLinks() async throws {
         let fixture = try await makeDetailFixture()
         defer { fixture.cleanup() }
 
-        let layout = MacSongTableLayout.sharedLibrary
-        layout.reset()
+        let libraryLayout = MacSongTableLayout(scope: .library, defaults: fixture.defaults)
+        let artistLayout = MacSongTableLayout(scope: .artist, defaults: fixture.defaults)
+        XCTAssertFalse(artistLayout.enablesMetadataLinks)
 
         var openedAlbums: [Album] = []
         let albumObserver = NotificationCenter.default.addObserver(
@@ -334,88 +243,299 @@ final class MacUnifiedSongTableTests: XCTestCase {
         }
         defer { NotificationCenter.default.removeObserver(albumObserver) }
 
-        var openedArtists: [Artist] = []
-        let artistObserver = NotificationCenter.default.addObserver(
-            forName: .primuseDetailOpenArtist, object: nil, queue: nil
-        ) { note in
-            if let artist = note.object as? Artist {
-                MainActor.assumeIsolated { openedArtists.append(artist) }
-            }
-        }
-        defer { NotificationCenter.default.removeObserver(artistObserver) }
-
         var inlineBackCount = 0
         let window = mountInWindow(
-            fixture.wrap(ArtistAllSongsView(artist: fixture.artist, onMacInlineBack: { inlineBackCount += 1 })),
+            fixture.wrap(
+                ArtistAllSongsView(
+                    artist: fixture.artist,
+                    onMacInlineBack: { inlineBackCount += 1 },
+                    tableLayout: artistLayout
+                )
+            ),
             width: 1280,
             height: 700
         )
         defer { window.contentView = nil; window.orderOut(nil); window.close() }
         let host = try XCTUnwrap(window.contentView)
 
-        try await settle(host)
-
+        try await waitUntil(in: host, "artist table mounted") {
+            guard let table = self.findDescendant(ofType: MacSongNativeTableNSView.self, in: host) else { return false }
+            return table.numberOfRows == fixture.songs.count
+        }
         let tableView = try XCTUnwrap(findDescendant(ofType: MacSongNativeTableNSView.self, in: host))
 
+        XCTAssertEqual(mountedColumns(in: tableView), [.title, .artist, .album, .format, .duration])
+        XCTAssertNotNil(tableView.headerView)
+        XCTAssertEqual(tableView.rowHeight, MacSongsRowDensity.standard.rowHeight, accuracy: 0.5)
+
+        // Links are OFF by default: artist and album cells must be plain text, not link buttons.
         let albumColIdx = tableView.column(withIdentifier: .init(MacSongsColumn.album.rawValue))
-        XCTAssertGreaterThanOrEqual(albumColIdx, 0)
+        let artistColIdx = tableView.column(withIdentifier: .init(MacSongsColumn.artist.rawValue))
+        XCTAssertTrue(tableView.view(atColumn: albumColIdx, row: 0, makeIfNecessary: true) is MacSongTextCellView)
+        XCTAssertTrue(tableView.view(atColumn: artistColIdx, row: 0, makeIfNecessary: true) is MacSongTextCellView)
+
+        // Turn links ON: songs with valid IDs render interactive links and navigate without playing.
+        artistLayout.enablesMetadataLinks = true
+        try await waitUntil(in: host, "metadata links enabled") {
+            tableView.view(atColumn: albumColIdx, row: 0, makeIfNecessary: true) is MacSongLinkTextCellView
+        }
         let albumCell = try XCTUnwrap(
             tableView.view(atColumn: albumColIdx, row: 0, makeIfNecessary: true) as? MacSongLinkTextCellView
         )
         let albumButton = try XCTUnwrap(albumCell.subviews.compactMap { $0 as? NSButton }.first)
         albumButton.performClick(nil)
         XCTAssertEqual(openedAlbums.map(\.id), [fixture.album.id])
-        XCTAssertNil(fixture.player.currentSong, "Clicking album link must not start playback")
+        XCTAssertNil(fixture.player.currentSong)
 
-        let artistColIdx = tableView.column(withIdentifier: .init(MacSongsColumn.artist.rawValue))
-        XCTAssertGreaterThanOrEqual(artistColIdx, 0)
         let artistCell = try XCTUnwrap(
             tableView.view(atColumn: artistColIdx, row: 0, makeIfNecessary: true) as? MacSongLinkTextCellView
         )
         let artistButton = try XCTUnwrap(artistCell.subviews.compactMap { $0 as? NSButton }.first)
         artistButton.performClick(nil)
-        XCTAssertEqual(inlineBackCount, 1, "Clicking the current artist inside ArtistAllSongsView pops back to ArtistDetailView")
-        XCTAssertTrue(openedArtists.isEmpty)
-        XCTAssertNil(fixture.player.currentSong, "Clicking artist link must not start playback")
+        XCTAssertEqual(inlineBackCount, 1)
+        XCTAssertNil(fixture.player.currentSong)
 
-        let song = try XCTUnwrap(fixture.library.song(id: "u-1"))
-        XCTAssertEqual(MacSongTableNavigation.targetArtist(for: song, in: fixture.library)?.id, fixture.artist.id)
-        XCTAssertEqual(MacSongTableNavigation.targetAlbum(for: song, in: fixture.library)?.id, fixture.album.id)
-        XCTAssertTrue(MacSongTableNavigation.openArtist(for: song, in: fixture.library))
-        XCTAssertEqual(openedArtists.map(\.id), [fixture.artist.id])
+        // Enable Like and Year columns on Artist scope; verify Like toggles without playing and Library scope stays untouched.
+        artistLayout.toggle(.liked)
+        artistLayout.toggle(.year)
+        artistLayout.rowDensity = .relaxed
+        try await waitUntil(in: host, "artist columns and row height updated") {
+            self.mountedColumns(in: tableView).contains(.liked)
+                && self.mountedColumns(in: tableView).contains(.year)
+                && abs(tableView.rowHeight - MacSongsRowDensity.relaxed.rowHeight) < 0.5
+        }
+        let reloadedLibrary = MacSongTableLayout(scope: .library, defaults: fixture.defaults)
+        XCTAssertEqual(reloadedLibrary.visibleColumns, libraryLayout.visibleColumns)
+        XCTAssertEqual(reloadedLibrary.rowDensity, .standard)
+        XCTAssertFalse(reloadedLibrary.enablesMetadataLinks)
+
+        let likedColIdx = tableView.column(withIdentifier: .init(MacSongsColumn.liked.rawValue))
+        let firstSongID = try XCTUnwrap(displayedSongID(at: 0, in: tableView, songs: fixture.songs))
+        let likedCell = try XCTUnwrap(
+            tableView.view(atColumn: likedColIdx, row: 0, makeIfNecessary: true) as? MacSongLikedCellView
+        )
+        let likeButton = try XCTUnwrap(likedCell.subviews.compactMap { $0 as? NSButton }.first)
+        XCTAssertNil(likeButton.image, "Unliked cell starts without outline heart before hover")
+        likeButton.performClick(nil)
+        try await waitUntil(in: host, "like toggled on") { fixture.library.isLiked(songID: firstSongID) }
+        XCTAssertNil(fixture.player.currentSong)
+
+        // Clicking Title header sorts off-main ascending, then descending.
+        let titleColumn = try XCTUnwrap(tableView.tableColumn(withIdentifier: .init(MacSongsColumn.title.rawValue)))
+        tableView.delegate?.tableView?(tableView, didClick: titleColumn)
+        try await waitUntil(in: host, "sorted ascending by title") {
+            self.displayedTitles(in: tableView) == ["Alpha Mist", "Beta Wave", "Gamma Tide"]
+        }
+
+        tableView.delegate?.tableView?(tableView, didClick: titleColumn)
+        try await waitUntil(in: host, "sorted descending by title") {
+            self.displayedTitles(in: tableView) == ["Gamma Tide", "Beta Wave", "Alpha Mist"]
+        }
+
+        // Verify worker executes off the main thread.
+        let ranOffMain = LockedFlag()
+        let offMainSorted = await ArtistAllSongsSorter.sortOffMainActor(
+            songs: fixture.songs,
+            order: .title,
+            sortValues: .empty,
+            onWorkerStart: { ranOffMain.set(!Thread.isMainThread) }
+        )
+        XCTAssertTrue(ranOffMain.value, "ArtistAllSongsSorter must sort off the main actor")
+        XCTAssertEqual(offMainSorted?.map(\.title), ["Alpha Mist", "Beta Wave", "Gamma Tide"])
+
+        // Toggle headers off/on.
+        artistLayout.showsHeader = false
+        try await waitUntil(in: host, "header hidden") { tableView.headerView == nil }
+        artistLayout.showsHeader = true
+        try await waitUntil(in: host, "header restored") { tableView.headerView != nil }
+    }
+
+    func testNativeTableSkipsLinkCellWhenSongLacksArtistOrAlbumID() async throws {
+        let fixture = try await makeDetailFixture()
+        defer { fixture.cleanup() }
+
+        let idlessSong = Song(
+            id: "orphan-1",
+            title: "Unlinked Signal",
+            albumID: nil,
+            artistID: nil,
+            albumTitle: "Unlinked Album",
+            artistName: "Unlinked Artist",
+            duration: 180,
+            fileFormat: .flac,
+            filePath: "/demo/unlinked.flac",
+            sourceID: "demo-src"
+        )
+        let layout = MacSongTableLayout(scope: .library, defaults: fixture.defaults)
+        layout.enablesMetadataLinks = true
+        let chrome = MacSongScrollChromeModel()
+        let selection = SongSelectionModel()
+        let columns: [MacSongsColumn] = [.title, .artist, .album, .duration]
+        let config = MacSongNativeTableConfig(
+            rowCount: 1,
+            rowRevision: 1,
+            loadedGeneration: 0,
+            visualRevision: 1,
+            isCompact: false,
+            rowHeight: 40,
+            showsRowNumbers: true,
+            ordinalWidth: 32,
+            showsHeader: true,
+            columns: columns,
+            columnWidths: Dictionary(uniqueKeysWithValues: columns.map { ($0, layout.width($0)) }),
+            sortOrder: nil,
+            currentSongID: nil,
+            locatedSongID: nil,
+            selectionIsActive: false,
+            selectionRevision: 0,
+            locale: Locale(identifier: "en"),
+            playCountsBySongID: [:],
+            isSongDownloaded: { _ in false },
+            sourceLookup: [:],
+            resetKey: "idless",
+            locateRequest: nil,
+            chromeModel: chrome,
+            tableLayout: layout,
+            library: fixture.library,
+            sourceManager: fixture.manager,
+            selection: selection,
+            songAt: { $0 == 0 ? idlessSong : nil },
+            cachedSongAt: { $0 == 0 ? idlessSong : nil },
+            orderedSongIDs: { [idlessSong.id] },
+            resolveAllSongIDs: { $0([idlessSong.id]) },
+            resolveRangeSongIDs: { _, done in done([idlessSong.id]) },
+            onPrefetchRange: { _ in },
+            onPlay: { _ in },
+            onSort: { _ in },
+            enablesMetadataLinks: true,
+            onOpenArtist: { _ in },
+            onOpenAlbum: { _ in },
+            buildContextMenu: { _ in NSMenu() },
+            onScrollInteractionChanged: { _ in },
+            onLocateRevealed: { _, _ in }
+        )
+
+        let window = mountInWindow(MacSongNativeTableView(config: config, reduceMotion: true), width: 960, height: 320)
+        defer { window.contentView = nil; window.orderOut(nil); window.close() }
+        let host = try XCTUnwrap(window.contentView)
+
+        try await waitUntil(in: host, "idless table mounted") {
+            self.findDescendant(ofType: MacSongNativeTableNSView.self, in: host)?.numberOfRows == 1
+        }
+        let tableView = try XCTUnwrap(findDescendant(ofType: MacSongNativeTableNSView.self, in: host))
+        let artistCol = tableView.column(withIdentifier: .init(MacSongsColumn.artist.rawValue))
+        let albumCol = tableView.column(withIdentifier: .init(MacSongsColumn.album.rawValue))
+        XCTAssertTrue(tableView.view(atColumn: artistCol, row: 0, makeIfNecessary: true) is MacSongTextCellView)
+        XCTAssertTrue(tableView.view(atColumn: albumCol, row: 0, makeIfNecessary: true) is MacSongTextCellView)
+    }
+
+    func testAlbumDetailUsesOwnAlbumScopeAndExposesAccessibleButtonRows() async throws {
+        let fixture = try await makeDetailFixture()
+        defer { fixture.cleanup() }
+
+        let albumLayout = MacSongTableLayout(scope: .album, defaults: fixture.defaults)
+        let window = mountInWindow(
+            fixture.wrap(AlbumDetailView(album: fixture.album, tableLayout: albumLayout)),
+            width: 1280,
+            height: 760
+        )
+        defer { window.contentView = nil; window.orderOut(nil); window.close() }
+        let host = try XCTUnwrap(window.contentView)
+
+        try await waitUntil(in: host, "album default headers rendered") {
+            let ids = self.accessibilityIdentifiers(in: host)
+            return ids.contains("albumDetail.viewOptions") && ids.contains("songTable.header.title")
+        }
+
+        let defaultIDs = accessibilityIdentifiers(in: host)
+        XCTAssertTrue(defaultIDs.contains("songTable.header.title"))
+        XCTAssertTrue(defaultIDs.contains("songTable.header.artist"))
+        XCTAssertTrue(defaultIDs.contains("songTable.header.format"))
+        XCTAssertTrue(defaultIDs.contains("songTable.header.duration"))
+        XCTAssertFalse(defaultIDs.contains("songTable.header.plays"), "Album defaults must not include All Songs plays column")
+        XCTAssertFalse(defaultIDs.contains("songTable.header.bitRate"), "Album defaults must not include All Songs bitRate column")
+
+        // Verify track rows expose accessible buttons for VoiceOver.
+        let buttonLabels = accessibilityButtonTexts(in: host)
+        XCTAssertTrue(
+            buttonLabels.contains { $0.contains("Gamma Tide") },
+            "Album track row must expose an accessible button for VoiceOver, got \(buttonLabels)"
+        )
+
+        albumLayout.toggle(.year)
+        albumLayout.toggle(.liked)
+        try await waitUntil(in: host, "album toggled columns visible") {
+            let ids = self.accessibilityIdentifiers(in: host)
+            return ids.contains("songTable.header.year") && ids.contains("songTable.header.liked")
+        }
+
+        let libraryLayout = MacSongTableLayout(scope: .library, defaults: fixture.defaults)
+        XCTAssertFalse(libraryLayout.visibleColumns.contains(.year), "Album View Options must not mutate All Songs scope")
+
+        albumLayout.showsHeader = false
+        try await waitUntil(in: host, "album header hidden") {
+            !self.accessibilityIdentifiers(in: host).contains("songTable.header.title")
+        }
+    }
+
+    func testArtistDetailPopularPreservesOriginalPlaysRowWithoutTableChrome() async throws {
+        let fixture = try await makeDetailFixture()
+        defer { fixture.cleanup() }
+
+        let window = mountInWindow(
+            fixture.wrap(ArtistDetailView(artist: fixture.artist)),
+            width: 1280,
+            height: 760
+        )
+        defer { window.contentView = nil; window.orderOut(nil); window.close() }
+        let host = try XCTUnwrap(window.contentView)
+
+        let expectedPlaysText = LibraryCountText.plays(0)
+        try await waitUntil(in: host, "artist popular rows rendered") {
+            self.accessibilityTexts(in: host).contains { $0.contains(expectedPlaysText) }
+        }
+
+        let ids = accessibilityIdentifiers(in: host)
+        XCTAssertFalse(ids.contains("artistDetail.viewOptions"), "Artist Popular must not show full-table View Options")
+        XCTAssertFalse(ids.contains("songTable.header.title"), "Artist Popular must keep its compact Popular rows without table headers")
+
+        let rowWindow = mountInWindow(
+            fixture.wrap(
+                MacArtistPopularSongRow(
+                    song: fixture.songs[0],
+                    index: 0,
+                    playCount: 12,
+                    isCurrent: false,
+                    showsRowNumbers: true,
+                    onPlay: {}
+                )
+            ),
+            width: 720,
+            height: 80
+        )
+        defer { rowWindow.contentView = nil; rowWindow.orderOut(nil); rowWindow.close() }
+        let rowHost = try XCTUnwrap(rowWindow.contentView)
+        let twelvePlays = LibraryCountText.plays(12)
+        try await waitUntil(in: rowHost, "popular row play count text") {
+            self.accessibilityTexts(in: rowHost).contains { $0.contains(twelvePlays) }
+        }
     }
 
     // MARK: - Helpers
 
-    private struct SharedLayoutSnapshot {
-        let visibleColumns: Set<MacSongsColumn>
-        let columnOrder: [MacSongsColumn]
-        let showsHeader: Bool
-        let rowDensity: MacSongsRowDensity
-        let widths: [MacSongsColumn: CGFloat]
-    }
+    private final class LockedFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var storage = false
 
-    private func captureSharedLibraryLayout() -> SharedLayoutSnapshot {
-        let layout = MacSongTableLayout.sharedLibrary
-        return SharedLayoutSnapshot(
-            visibleColumns: layout.visibleColumns,
-            columnOrder: layout.columnOrder,
-            showsHeader: layout.showsHeader,
-            rowDensity: layout.rowDensity,
-            widths: Dictionary(uniqueKeysWithValues: MacSongsColumn.allCases.map { ($0, layout.width($0)) })
-        )
-    }
-
-    private func restoreSharedLibraryLayout(_ snapshot: SharedLayoutSnapshot) {
-        let layout = MacSongTableLayout.sharedLibrary
-        layout.visibleColumns = snapshot.visibleColumns
-        layout.columnOrder = snapshot.columnOrder
-        layout.showsHeader = snapshot.showsHeader
-        layout.rowDensity = snapshot.rowDensity
-        for (column, width) in snapshot.widths {
-            layout.resize(column, to: width)
+        var value: Bool {
+            lock.lock(); defer { lock.unlock() }
+            return storage
         }
-        layout.saveWidths()
+
+        func set(_ newValue: Bool) {
+            lock.lock(); defer { lock.unlock() }
+            storage = newValue
+        }
     }
 
     private struct DetailFixture {
@@ -598,10 +718,27 @@ final class MacUnifiedSongTableTests: XCTestCase {
         return window
     }
 
-    private func settle(_ view: NSView) async throws {
+    private func waitUntil(
+        in view: NSView,
+        timeout: Duration = .seconds(3),
+        _ description: String,
+        condition: () -> Bool
+    ) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            view.layoutSubtreeIfNeeded()
+            if condition() { return }
+            await yieldMainRunLoop()
+        }
         view.layoutSubtreeIfNeeded()
-        try await Task.sleep(for: .milliseconds(160))
-        view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(condition(), "Timed out waiting for: \(description)")
+    }
+
+    private func yieldMainRunLoop() async {
+        await Task.yield()
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
     }
 
     private func mountedColumns(in tableView: NSTableView) -> [MacSongsColumn] {
@@ -637,34 +774,71 @@ final class MacUnifiedSongTableTests: XCTestCase {
         return nil
     }
 
-    private func accessibilityIdentifiers(in root: NSObject) -> Set<String> {
+    private func visitAccessibilityTree(in root: NSObject, _ visit: (NSObject) -> Void) {
         var visited = Set<ObjectIdentifier>()
-        var identifiers = Set<String>()
-        func collect(_ object: NSObject) {
+        func walk(_ object: NSObject) {
             guard visited.insert(ObjectIdentifier(object)).inserted else { return }
+            visit(object)
             if let ax = object as? NSAccessibilityProtocol {
-                if let id = ax.accessibilityIdentifier(), !id.isEmpty {
-                    identifiers.insert(id)
-                }
                 if let children = ax.accessibilityChildren() as? [NSObject] {
-                    for child in children { collect(child) }
+                    for child in children { walk(child) }
                 }
-            } else {
-                if object.responds(to: #selector(NSAccessibilityProtocol.accessibilityIdentifier)),
-                   let id = object.perform(#selector(NSAccessibilityProtocol.accessibilityIdentifier))?.takeUnretainedValue() as? String,
-                   !id.isEmpty {
-                    identifiers.insert(id)
-                }
-                if object.responds(to: #selector(NSAccessibilityProtocol.accessibilityChildren)),
-                   let children = object.perform(#selector(NSAccessibilityProtocol.accessibilityChildren))?.takeUnretainedValue() as? [NSObject] {
-                    for child in children { collect(child) }
-                }
+            } else if object.responds(to: #selector(NSAccessibilityProtocol.accessibilityChildren)),
+                      let children = object.perform(#selector(NSAccessibilityProtocol.accessibilityChildren))?.takeUnretainedValue() as? [NSObject] {
+                for child in children { walk(child) }
             }
             if let view = object as? NSView {
-                for subview in view.subviews { collect(subview) }
+                for subview in view.subviews { walk(subview) }
             }
         }
-        collect(root)
+        walk(root)
+    }
+
+    private func axString(_ object: NSObject, _ selector: Selector) -> String? {
+        guard object.responds(to: selector) else { return nil }
+        return object.perform(selector)?.takeUnretainedValue() as? String
+    }
+
+    private func accessibilityIdentifiers(in root: NSObject) -> Set<String> {
+        var identifiers = Set<String>()
+        visitAccessibilityTree(in: root) { object in
+            if let id = axString(object, #selector(NSAccessibilityProtocol.accessibilityIdentifier)), !id.isEmpty {
+                identifiers.insert(id)
+            }
+        }
         return identifiers
+    }
+
+    private func accessibilityTexts(in root: NSObject) -> [String] {
+        var texts: [String] = []
+        visitAccessibilityTree(in: root) { object in
+            for selector in [
+                #selector(NSAccessibilityProtocol.accessibilityLabel),
+                #selector(NSAccessibilityProtocol.accessibilityTitle),
+                #selector(NSAccessibilityProtocol.accessibilityValue),
+            ] {
+                if let text = axString(object, selector), !text.isEmpty {
+                    texts.append(text)
+                }
+            }
+        }
+        return texts
+    }
+
+    private func accessibilityButtonTexts(in root: NSObject) -> [String] {
+        var labels: [String] = []
+        visitAccessibilityTree(in: root) { object in
+            guard let role = axString(object, #selector(NSAccessibilityProtocol.accessibilityRole)),
+                  NSAccessibility.Role(rawValue: role) == .button else { return }
+            let parts = [
+                axString(object, #selector(NSAccessibilityProtocol.accessibilityLabel)),
+                axString(object, #selector(NSAccessibilityProtocol.accessibilityTitle)),
+                axString(object, #selector(NSAccessibilityProtocol.accessibilityValue)),
+            ]
+                .compactMap { $0 }
+                .filter { !$0.isEmpty }
+            if !parts.isEmpty { labels.append(parts.joined(separator: " ")) }
+        }
+        return labels
     }
 }

@@ -2133,7 +2133,7 @@ struct CachedArtworkView: View {
         // and source portraits, so neither can mask a newly available photo.
         if let artistID, let artistName {
             let isAppleMusicArtist = await MainActor.run {
-                AppServices.shared.musicLibrary.artistHasAppleMusicSongs(artistID)
+                AppServices.shared.musicLibrary.artistMayHaveAppleMusicSongs(artistID)
             }
             if let data = await ArtworkFetchService.shared.fetchArtistImage(
                 artistName: artistName, artistID: artistID, isAppleMusicArtist: isAppleMusicArtist),

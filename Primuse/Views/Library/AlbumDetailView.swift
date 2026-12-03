@@ -48,13 +48,22 @@ struct AlbumDetailView: View {
     /// 曲目右键菜单里的刮削数据、编辑标签、编辑歌词、重新读取文件标签，交给 `macSongActionHost`。
     @State private var macSongAction: SongRowActionRequest?
     @State private var showViewOptions = false
-    private var tableLayout: MacSongTableLayout { .sharedLibrary }
+    @State private var macViewportWidth: CGFloat = 0
+    @State private var tableLayout: MacSongTableLayout
     #endif
 
     init(album: Album, onMacInlineBack: (() -> Void)? = nil) {
-        self.album = album
-        self.onMacInlineBack = onMacInlineBack
+        self.album = album; self.onMacInlineBack = onMacInlineBack
+        #if os(macOS)
+        _tableLayout = State(initialValue: MacSongTableLayout(scope: .album))
+        #endif
     }
+    #if os(macOS)
+    init(album: Album, onMacInlineBack: (() -> Void)? = nil, tableLayout: MacSongTableLayout) {
+        self.album = album; self.onMacInlineBack = onMacInlineBack
+        _tableLayout = State(initialValue: tableLayout)
+    }
+    #endif
 
     private var locateCurrentButton: some View {
         LocateCurrentSongButton(
@@ -1027,6 +1036,7 @@ struct AlbumDetailView: View {
             }
             .padding(.bottom, 112)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if abs(macViewportWidth - $0) > 0.5 { macViewportWidth = $0 } }
         .background(PMColor.bg.ignoresSafeArea())
         .macSongActionHost(macSongAction)
         .navigationBarTitleDisplayMode(.inline)
@@ -1232,45 +1242,27 @@ struct AlbumDetailView: View {
             ? Dictionary(uniqueKeysWithValues: sourcesStore.sources.map { ($0.id, $0) })
             : [:]
         return MacSongTableHorizontalContainer(
-            layout: tableLayout,
-            ordinalWidth: ordinalWidth,
-            showsArtwork: showsTrackArtwork,
-            isSelectionActive: selection.isActive
+            layout: tableLayout, ordinalWidth: ordinalWidth, showsArtwork: showsTrackArtwork,
+            isSelectionActive: selection.isActive, availableWidth: max(0, macViewportWidth - PMSpace.xxxl * 2)
         ) { rowWidth in
-            VStack(alignment: .leading, spacing: 1) {
+            LazyVStack(alignment: .leading, spacing: 1) {
                 ForEach(discs) { disc in
-                    if showsDiscHeaders {
-                        macDiscHeader(disc, isFirst: disc.id == discs.first?.id)
-                    }
-
+                    if showsDiscHeaders { macDiscHeader(disc, isFirst: disc.id == discs.first?.id) }
                     ForEach(Array(disc.songs.enumerated()), id: \.element.id) { index, song in
                         let nextSongID = index < disc.songs.count - 1 ? disc.songs[index + 1].id : nil
                         let row = macTrackRow(
-                            song,
-                            index: index,
-                            nextSongID: nextSongID,
-                            ordinalWidth: ordinalWidth,
-                            rowWidth: rowWidth,
-                            rowHeight: rowHeight,
-                            columns: columns,
-                            columnWidths: columnWidths,
-                            playCount: playCounts[song.id, default: 0],
-                            source: sourcesByID[song.sourceID]
+                            song, index: index, nextSongID: nextSongID, ordinalWidth: ordinalWidth,
+                            rowWidth: rowWidth, rowHeight: rowHeight, columns: columns, columnWidths: columnWidths,
+                            playCount: playCounts[song.id, default: 0], source: sourcesByID[song.sourceID]
                         )
                         if isCatalogOnly(song) {
-                            row
-                                .songLocationRow(song.id)
-                                .contextMenu {
-                                    macCatalogTrackMenu(for: song)
-                                }
+                            row.songLocationRow(song.id).contextMenu { macCatalogTrackMenu(for: song) }
                         } else {
                             row
                                 .songLocationRow(song.id)
                                 .songSelectable(
-                                    songID: song.id,
-                                    selection: selection,
-                                    orderedIDs: { orderedSongIDs },
-                                    defaultAction: { playSong(song) }
+                                    songID: song.id, selection: selection,
+                                    orderedIDs: { orderedSongIDs }, defaultAction: { playSong(song) }
                                 )
                                 .contextMenu {
                                     // 菜单里读曲库、离线状态、有声分类、多选状态：放进小视图，建行时不读。
@@ -1435,44 +1427,26 @@ struct AlbumDetailView: View {
 
     /// 资料库里没有、按 Apple Music 目录补上的那几首压淡一档,格式那一列换成 Apple Music 标记。
     private func macTrackRow(
-        _ song: Song,
-        index: Int,
-        nextSongID: String?,
-        ordinalWidth: CGFloat,
-        rowWidth: CGFloat,
-        rowHeight: CGFloat,
-        columns: [MacSongsColumn],
-        columnWidths: [MacSongsColumn: CGFloat],
-        playCount: Int,
-        source: MusicSource?
+        _ song: Song, index: Int, nextSongID: String?, ordinalWidth: CGFloat,
+        rowWidth: CGFloat, rowHeight: CGFloat, columns: [MacSongsColumn],
+        columnWidths: [MacSongsColumn: CGFloat], playCount: Int, source: MusicSource?
     ) -> some View {
         let isCurrent = player.currentSong?.id == song.id
         let catalogOnly = isCatalogOnly(song)
         let trackNumber = AlbumTrackOrder.displayNumber(for: song, indexInDisc: index)
         return MacSongTableRowButton(
-            number: trackNumber,
-            isCurrent: isCurrent,
-            ordinalWidth: ordinalWidth,
-            rowWidth: rowWidth,
-            rowHeight: rowHeight,
+            number: trackNumber, isCurrent: isCurrent, ordinalWidth: ordinalWidth,
+            rowWidth: rowWidth, rowHeight: rowHeight,
             cells: MacSongTableRowCells(
-                song: song,
-                isEmphasized: isCurrent,
-                isCatalogOnly: catalogOnly,
-                showsArtwork: showsTrackArtwork,
-                liked: !catalogOnly && library.isLiked(songID: song.id),
-                plays: playCount,
-                artistName: columns.contains(.artist) ? library.artistDisplayName(for: song) : nil,
+                song: song, isEmphasized: isCurrent, isCatalogOnly: catalogOnly,
+                showsArtwork: showsTrackArtwork, enablesMetadataLinks: tableLayout.enablesMetadataLinks,
+                isSelectionActive: selection.isActive, liked: !catalogOnly && library.isLiked(songID: song.id),
+                plays: playCount, artistName: columns.contains(.artist) ? library.artistDisplayName(for: song) : nil,
                 sourceName: source.map(MacSongTableLayout.sourceDisplayName(for:)),
                 sourceDotColor: source.map(MacSongTableLayout.sourceDotColor(for:)),
-                nextSongID: nextSongID,
-                currentAlbumID: album.id,
-                columns: columns,
-                columnWidths: columnWidths
+                nextSongID: nextSongID, currentAlbumID: album.id, columns: columns, columnWidths: columnWidths
             )
-        ) {
-            playSong(song)
-        }
+        ) { playSong(song) }
     }
     #endif
 

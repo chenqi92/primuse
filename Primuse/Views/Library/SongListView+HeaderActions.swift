@@ -463,11 +463,15 @@ final class MacSongTextCellView: NSTableCellView {
 
 @MainActor
 final class MacSongFormatCellView: NSTableCellView {
+    private static let pillFont = NSFont.monospacedSystemFont(ofSize: 9.5, weight: .semibold)
+    private static var pillLabelWidthCache: [String: CGFloat] = [:]
+
     private let pillContainer = NSView()
-    private let pillLabel = makeTableLabel(font: .monospacedSystemFont(ofSize: 9.5, weight: .semibold), alignment: .center)
+    private let pillLabel = makeTableLabel(font: MacSongFormatCellView.pillFont, alignment: .center)
     private let sampleRateLabel = makeTableLabel(font: .monospacedSystemFont(ofSize: 10.5, weight: .regular))
 
     private var pillTintColor: NSColor = NSColor(PMColor.textMuted)
+    private var cachedPillLabelWidth: CGFloat = 0
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -480,6 +484,15 @@ final class MacSongFormatCellView: NSTableCellView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    private static func measuredLabelWidth(for text: String) -> CGFloat {
+        if let cached = pillLabelWidthCache[text] { return cached }
+        // NSTextFieldCell adds horizontal cell margin + lineFragmentPadding (4pt per edge).
+        let width = ceil((text as NSString).size(withAttributes: [.font: pillFont]).width) + 8
+        if pillLabelWidthCache.count >= 64 { pillLabelWidthCache.removeAll(keepingCapacity: true) }
+        pillLabelWidthCache[text] = width
+        return width
+    }
+
     func configure(format: String, sampleRate: String?, isCompact: Bool) {
         let upper = format.uppercased()
         let tint: NSColor
@@ -490,7 +503,9 @@ final class MacSongFormatCellView: NSTableCellView {
         default: tint = NSColor(PMColor.textMuted)
         }
         pillTintColor = tint
-        pillLabel.stringValue = upper.isEmpty ? "—" : upper
+        let display = upper.isEmpty ? "—" : upper
+        if pillLabel.stringValue != display { pillLabel.stringValue = display }
+        cachedPillLabelWidth = Self.measuredLabelWidth(for: display)
         pillLabel.textColor = tint
         effectiveAppearance.performAsCurrentDrawingAppearance {
             pillContainer.layer?.backgroundColor = tint.withAlphaComponent(0.18).cgColor
@@ -515,8 +530,7 @@ final class MacSongFormatCellView: NSTableCellView {
 
     override func layout() {
         super.layout()
-        let labelWidth = ceil(pillLabel.fittingSize.width)
-        let pillWidth = min(bounds.width, labelWidth + 8)
+        let pillWidth = min(bounds.width, cachedPillLabelWidth + 8)
         let pillHeight: CGFloat = 15
         pillContainer.frame = NSRect(x: 0, y: (bounds.height - pillHeight) / 2, width: pillWidth, height: pillHeight)
         pillLabel.frame = NSRect(x: 4, y: 1, width: max(0, pillWidth - 8), height: 13)

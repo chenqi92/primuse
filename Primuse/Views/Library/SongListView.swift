@@ -1257,6 +1257,7 @@ struct SongListView: View {
     #if os(macOS)
     @State private var macViewMode: MacSongsViewMode = .list
     @Environment(\.locale) private var locale
+    @State private var tableLayout = MacSongTableLayout.makeLibrary()
     @State private var macScrollChrome = MacSongScrollChromeModel()
     @State private var macFolderPath: [LibraryFolderNodeID] = []
     /// 当前选中的数据源过滤 (nil = 全部)。设计稿 SourceFilterChips 是可点切换的。
@@ -1407,8 +1408,6 @@ struct SongListView: View {
             }
         }
     }
-
-    private var tableLayout: MacSongTableLayout { .sharedLibrary }
 
     #endif
 
@@ -2575,6 +2574,7 @@ struct SongListView: View {
                 if showsFolderBrowser { folderFollowsListSort = true }
                 sortOrder = sortOrder.selecting(criterion)
             },
+            enablesMetadataLinks: tableLayout.enablesMetadataLinks,
             onOpenArtist: { MacSongTableNavigation.openArtist(for: $0, in: library) },
             onOpenAlbum: { MacSongTableNavigation.openAlbum(for: $0, in: library) },
             buildContextMenu: { buildMacSongContextMenu(for: $0) },

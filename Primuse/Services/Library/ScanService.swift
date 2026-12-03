@@ -3322,7 +3322,7 @@ extension ScanService {
                 nil
             }
             if storedState == nil || reusableState != nil {
-                workingState = Self.restoringLegacyPathIndexFromCatalog(
+                workingState = await Self.restoringLegacyPathIndexFromCatalogOffMain(
                     base: reusableState,
                     sourceID: source.id,
                     scopeFingerprint: scopeFingerprint,
@@ -3337,7 +3337,7 @@ extension ScanService {
             if !(connector is any ResumableSnapshotMusicSourceConnector), !source.type.usesOpaqueDirectoryIdentifiers,
                scopedState == nil || scopedState?.requiresDeepScan == true
                 || scopedState?.indexBaselineLost == true {
-                workingState = Self.restoringLegacyPathIndexFromCatalog(
+                workingState = await Self.restoringLegacyPathIndexFromCatalogOffMain(
                     base: scopedState, sourceID: source.id, scopeFingerprint: scopeFingerprint,
                     identityScopeFingerprint: identityScopeFingerprint, catalog: catalogStart,
                     directories: Array(folderRoots)
@@ -5889,7 +5889,7 @@ extension ScanService {
             } else if forcesCatalogCommit {
                 detectedCatalogChanges = false
             } else {
-                let librarySongCount = library.scanSongCount(forSourceID: sourceID)
+                let librarySongCount = await library.settledSongCount(forSourceID: sourceID)
                     .map { $0 - collectionOnlySongIDs.filter { library.storedSong(id: $0) != nil }.count }
                 detectedCatalogChanges = librarySongCount != fileWalk.knownSongCount
             }
@@ -6065,7 +6065,7 @@ extension ScanService {
         // present in the source card while the library actually filters it.
         // 最终提交要精确值: 缓存聚合只在"总数相等"时才被认为是新的, 并发扫描
         // 下这个条件可能被另一个源的中间 flush 偶然满足。仅歌单的行不算源里的歌。
-        let acceptedCount = (library.scanSongCount(forSourceID: sourceID) ?? library.songCountsBySourceID()[sourceID] ?? 0)
+        let acceptedCount = (await library.settledSongCount(forSourceID: sourceID) ?? library.songCountsBySourceID()[sourceID] ?? 0)
             - collectionOnlySongIDs.filter { library.storedSong(id: $0) != nil }.count
         sourceStore.updateLocal(sourceID) {
             $0.songCount = acceptedCount
@@ -6302,6 +6302,8 @@ extension ScanService {
             guard fence() else { throw CancellationError() }
             if let syncState = committedState {
                 let catalog = await Task.detached(priority: .utility) {
+                    let job = HeavyJobLedger.begin("scan.artistArtwork")
+                    defer { HeavyJobLedger.end(job) }
                     let built = SourceArtistArtworkCatalog(sourceID: source.id, index: syncState.index)
                     // 这是整源替换。整份索引里一张歌手图候选都没有时(服务器源的层级里只有歌名,
                     // 永远如此)引用必然为空, 每首歌的上级目录表用不上: 存一份空的,

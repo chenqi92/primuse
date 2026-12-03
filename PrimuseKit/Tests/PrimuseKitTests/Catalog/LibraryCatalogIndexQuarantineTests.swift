@@ -24,11 +24,24 @@ struct LibraryCatalogIndexQuarantineTests {
         Set(LibraryCatalogSchema.localizedIndexes.filter { $0.sql.contains(LibraryCatalogSchema.localizedCollation) }.map(\.name))
     }
 
-    static func openInconsistent(_ path: String, systemVersion: String? = nil) throws -> LibraryCatalog {
+    /// 与 GRDB 自带的 `localizedStandardCompare` 同名、先后相反的比较:只有文件名索引(普通列,`localizedStandardCompare`)用它,
+    /// 它不一致时改行、删行会真的报索引损坏。表达式索引(艺人、专辑)不一致时写入不报错,只有验证查得出。
+    static let reversedStandard = DatabaseCollation(LibraryCatalogSchema.localizedStandardCollation) { lhs, rhs in
+        lhs == rhs ? .orderedSame : (lhs < rhs ? .orderedDescending : .orderedAscending)
+    }
+
+    /// `reversingStandard`:连文件名索引也换成反向的比较。专辑、艺人名字的索引换成了键的索引之后,本地化比较这一路上
+    /// 没有普通列的索引了,要让写入真的失败只剩文件名索引这一条路。
+    static func openInconsistent(
+        _ path: String, systemVersion: String? = nil, reversingStandard: Bool = false
+    ) throws -> LibraryCatalog {
         try LibraryCatalog(
             path: path, locale: .current,
             systemVersion: systemVersion ?? ProcessInfo.processInfo.operatingSystemVersionString,
-            extraPrepare: { db in db.add(collation: reversedLocalized) }
+            extraPrepare: { db in
+                db.add(collation: reversedLocalized)
+                if reversingStandard { db.add(collation: reversedStandard) }
+            }
         )
     }
 
@@ -65,7 +78,7 @@ struct LibraryCatalogIndexQuarantineTests {
         let verification = try #require(outcome)
 
         #expect(verification.indexCount == Self.allLocalized.count)
-        #expect(verification.quarantined.contains("album_title"))
+        #expect(!verification.quarantined.isEmpty)
         #expect(Set(verification.quarantined).isSubset(of: Self.usesLocalizedCompare))
         #expect(events.map(\.name) == verification.quarantined)
         #expect(events.allSatisfy { $0.reason == .verification && !$0.detail.isEmpty })
@@ -136,7 +149,7 @@ struct LibraryCatalogIndexQuarantineTests {
 
         // 补建了一条索引:它没验证过,「已验证」记号随建索引一起清掉。
         try reopened.pool.write { db in
-            try db.execute(sql: "DROP INDEX album_title")
+            try db.execute(sql: "DROP INDEX song_sort_artist")
             try LibraryCatalog.notePendingSortIndexes(in: db)
         }
         #expect(try reopened.hasPendingSortIndexes())
@@ -158,7 +171,7 @@ struct LibraryCatalogIndexQuarantineTests {
         do {
             let catalog = try Self.openInconsistent(path)
             quarantined = Set(try #require(try catalog.verifyLocalizedIndexesIfNeeded()).quarantined)
-            #expect(quarantined.contains("album_title"))
+            #expect(!quarantined.isEmpty)
             catalog.close()
         }
 
@@ -267,8 +280,8 @@ struct LibraryCatalogIndexQuarantineTests {
         let albums = try Self.albumCount(fixture.temporary.catalog)
         fixture.temporary.catalog.close()
 
-        let catalog = try Self.openInconsistent(path)
-        // 还没验证过:写入先撞上不一致的索引。
+        let catalog = try Self.openInconsistent(path, reversingStandard: true)
+        // 还没验证过:写入先撞上不一致的索引(文件名索引是普通列上的,删行时找不到旧条目)。
         var failure: Error?
         do {
             try catalog.apply(upserts: [], deletingIDs: fixture.songs.map(\.id))

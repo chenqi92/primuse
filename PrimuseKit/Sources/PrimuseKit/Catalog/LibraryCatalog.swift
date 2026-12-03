@@ -167,6 +167,7 @@ public final class LibraryCatalog: @unchecked Sendable {
                 try Self.setMeta(MetaKey.collationSystem, systemVersion, in: db)
                 // 新建的空目录没有可验证的:直接记成这个身份下已验证,不必为它排一次后台验证。
                 try Self.markLocalizedIndexesVerifiedIfEmpty(in: db)
+                try Self.markMatchKeysVerifiedIfEmpty(in: db)
             } else if stored != identifier || storedSystem != systemVersion {
                 // GRDB 的本地化比较跟随当前语言,也跟随系统自带的排序数据:换了语言、升级了系统(或者这份目录是
                 // 还没记系统版本的旧版建的),索引里的先后都要重排。不重排,之后往这些索引里增删行会报
@@ -200,6 +201,11 @@ public final class LibraryCatalog: @unchecked Sendable {
                 try Self.setMeta(MetaKey.sortIndexesDeferred, "0", in: db)
                 try Self.notePendingSortIndexes(in: db)
             }
+            // 标题排序的二进制键索引:缺的记成待建(后台补建),旧的 `song_sort_title` 在新的已经在时拆掉。
+            try Self.dropLegacyTitleIndexIfSuperseded(in: db)
+            try Self.noteKeyedTitleIndexPendingIfMissing(in: db)
+            // 专辑墙、艺人列表的键列:缺的补上(几乎不花时间),空表当场切换,有数据的留给后台补键。
+            try Self.ensureNameSortKeys(in: db)
             return dropped
         }
     }
@@ -319,6 +325,10 @@ public final class LibraryCatalog: @unchecked Sendable {
             try db.execute(sql: "DROP INDEX IF EXISTS \(index.name)")
             dropped += 1
         }
+        // 旧版的标题索引已不在登记表里,但旧版建的目录里还有它:同样按旧排序建的,一并拆。
+        if try dropLegacyTitleIndex(in: db) { dropped += 1 }
+        // 专辑墙、艺人列表的旧索引(`album_title`、`artist_name`)同理:不再补建,切换之后墙走键的索引。
+        dropped += try dropLegacyNameIndexes(in: db)
         let definitions = try String.fetchAll(
             db, sql: "SELECT sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL"
         )
@@ -361,6 +371,8 @@ public final class LibraryCatalog: @unchecked Sendable {
         let previous = try revision(in: db)
         let next = previous &+ 1
         try setMeta(MetaKey.revision, String(next), in: db)
+        // 标题主体的键随修订号接力(见 `LibraryCatalog+MatchKeys.swift`):旧版的写不做这一步,记号就对不上。
+        try advanceMatchKeyChain(previous: previous, next: next, in: db)
         try noteDiscoveryRevision(previous: previous, next: next, relevant: discoveryRelevant, in: db)
         return next
     }

@@ -752,6 +752,10 @@
 "library_preparing" = "Préparation de la bibliothèque…";
 "library_upgrade_failed_title" = "Impossible d’ouvrir la bibliothèque";
 "library_upgrade_failed_message" = "Votre musique, vos playlists et votre historique d’écoute sont toujours sur cet appareil. Rien n’a été supprimé. Vérifiez qu’il reste de l’espace libre, puis quittez et rouvrez l’app.";
+"library_upgrade_rebuilding_groups" = "Organisation des albums et des artistes…";
+"library_upgrade_keep_open_hint" = "Mise à jour de la bibliothèque pour cette version. Veuillez garder l’app ouverte.";
+"library_snapshot_updating_title" = "Mise à jour de la bibliothèque…";
+"library_snapshot_keep_open_hint" = "Application de la mise à jour. Veuillez garder l’app ouverte.";
 "cache_size" = "Taille du cache";
 "clear_cache" = "Vider le cache";
 "clear_cache_confirm" = "Supprimer tous les fichiers en cache ?";
@@ -3553,7 +3557,7 @@
 "player_blur_inactive_lyrics_description" = "Floute légèrement les paroles synchronisées sauf la ligne actuelle afin de mettre en valeur ce qui est chanté.";
 "player_lyrics_motion" = "Changement de ligne";
 "player_lyrics_motion_pulse" = "Pulsation";
-"player_lyrics_motion_description" = "Pulsation : la ligne en cours grandit, rebondit doucement puis reprend sa taille de mise en évidence. Cascade : au changement de ligne, les paroles en dessous suivent l’une après l’autre et se posent avec un léger rebond ; plus une ligne est loin de la ligne en cours, plus elle est pâle et floue. Fluide : toutes les paroles défilent ensemble jusqu’à la ligne suivante. Avec « Réduire les animations », le mode économie d’énergie ou un appareil chaud, Fluide est toujours utilisé.";
+"player_lyrics_motion_description" = "Pulsation : la ligne en cours grandit, rebondit doucement puis reprend sa taille de mise en évidence. Cascade : au changement de ligne, les paroles en dessous suivent l’une après l’autre et se posent avec un léger rebond ; plus une ligne est loin de la ligne en cours, plus elle est pâle. Fluide : toutes les paroles défilent ensemble jusqu’à la ligne suivante. Avec « Réduire les animations », le mode économie d’énergie ou un appareil chaud, Fluide est toujours utilisé.";
 "player_lyrics_motion_standard" = "Fluide";
 "player_lyrics_motion_cascade" = "Cascade";
 "screen_idle_title" = "Garder l’écran allumé pendant la lecture";
@@ -5836,6 +5840,7 @@
 
 
 "songs_show_column_headers" = "Afficher les en-têtes de colonnes";
+"songs_clickable_artist_album_links" = "Liens cliquables d’artiste et d’album";
 "playlist_hide_network_notice" = "Masquer l’avis réseau";
 "playlist_show_network_notice" = "Afficher l’avis réseau";
 "hide_lyrics_island" = "Masquer l’îlot de paroles";
@@ -6524,7 +6529,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "Ces paroles ne tiennent pas dans du texte LRC";
 "lyrics_editor_source_text_unavailable_title" = "Modification en texte LRC impossible";
 "lyrics_editor_source_text_unavailable_message" = "Ces paroles contiennent un minutage mot à mot, des traductions, des chœurs ou une structure TTML que le texte LRC ferait perdre.";
-"lyrics_editor_source_text_unavailable_sources_message" = "Ces paroles contiennent un minutage mot à mot, des traductions, des chœurs ou une structure TTML que le texte LRC ferait perdre. Vous pouvez modifier directement le fichier d’origine dans « Sources des paroles ».";
+"lyrics_editor_source_text_unavailable_sources_message" = "Ces paroles contiennent des fins de mots explicites, des traductions, des chœurs ou une structure TTML que le texte LRC supprimerait (les débuts de mots sont conservés). Modifiez la source TTML ou convertissez en texte LRC.";
+"lyrics_editor_edit_ttml_source" = "Modifier la source TTML";
+"lyrics_editor_convert_lrc_source" = "Convertir en texte LRC";
 "lyrics_sources_title" = "Sources des paroles";
 "lyrics_sources_loading" = "Recherche des fichiers de paroles…";
 "lyrics_sources_count %lld" = "Sources des paroles : %lld";

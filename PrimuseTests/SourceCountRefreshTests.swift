@@ -16,6 +16,8 @@ final class SourceCountRefreshTests: IncomingRowsTwinTestCase {
         let library = await launch(storage, unloaded: true)
         try await waitUntilUsable(library)
         await library.waitForCatalogMirror()
+        // 每源歌数账本由一次权威读播种(启动时的刷新也会播;这里显式做一次,不依赖那个时序),入库的一批才按增量走。
+        library.refreshSourceCounts(publishing: .lookup)
         return library
     }
 

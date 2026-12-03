@@ -29,6 +29,11 @@ public final class PagedSongCatalogFieldDifferences: @unchecked Sendable {
 
     public init() {}
 
+    /// 分页扫描途中合并发布的预览页用:交来的行(已按库里的样子补好派生 id)与库里那一行直接比,没有补全这一步。
+    public func recordPreview(existing: Song, incoming: Song) {
+        record(existing: existing, beforeEnrichment: incoming, afterEnrichment: incoming)
+    }
+
     func record(existing: Song?, beforeEnrichment: Song, afterEnrichment: Song) {
         lock.withLock {
             comparedRows += 1
@@ -45,7 +50,21 @@ public final class PagedSongCatalogFieldDifferences: @unchecked Sendable {
             // 算「有变化」却没有一个落盘字段不同:差在不落盘的东西上,单独记一栏。
             if names.isEmpty { fieldCounts["(nothing persisted)", default: 0] += 1 }
             for name in names { fieldCounts[name, default: 0] += 1 }
+            // 标题不同的再分一下类(只计数,不记内容):真机上每轮都有同样几百首「标题不同」,写入时却判成没变。
+            if names.contains("title") {
+                fieldCounts["title~" + Self.titleDifferenceKind(existing.title, afterEnrichment.title), default: 0] += 1
+            }
+            if existing.userMetadataEditedAt != nil { fieldCounts["(user edited)", default: 0] += 1 }
         }
+    }
+
+    /// 两个标题差在哪:规范等价(Swift 判等,字节不同)、只差大小写、只差首尾空白、别的。
+    static func titleDifferenceKind(_ left: String, _ right: String) -> String {
+        if left == right { return "canonical" }
+        if left.lowercased() == right.lowercased() { return "case" }
+        let trimmed = { (text: String) in text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if trimmed(left) == trimmed(right) { return "space" }
+        return "other"
     }
 
     /// 两首歌按落盘的字段(`Codable` 的键)逐个比,返回不同的字段名。歌的存储是打包过的(公共字段、少见字段各一个盒子),
@@ -110,53 +129,60 @@ extension PagedSongCatalogStagingStore {
             var reachedEnd = false
             while upserts.count < safeLimit {
                 try Task.checkCancellation()
-                let rows = try Row.fetchAll(
-                    db,
-                    sql: """
-                        SELECT orderKey, payload FROM pagedCatalogSongs
-                        WHERE sourceID = ? AND orderKey > ? ORDER BY orderKey ASC LIMIT ?
-                        """,
-                    arguments: [sourceID, lastOrderKey, readSize]
-                )
-                guard !rows.isEmpty else {
-                    reachedEnd = true
-                    break
-                }
-                var decoded: [(orderKey: Int, staged: Song)] = []
-                decoded.reserveCapacity(rows.count)
-                for row in rows {
-                    try Task.checkCancellation()
-                    decoded.append((row["orderKey"], try Self.decodedPayload(Song.self, from: row["payload"], decoder: decoder)))
-                }
-                let existingMap = try existingSongsByID(decoded.map(\.staged.id))
-                var processedAll = true
-                for entry in decoded {
-                    if upserts.count >= safeLimit {
-                        processedAll = false
-                        break
+                // 每读一段就放掉这一段留下的自动释放对象(解码暂存的 JSON、按 id 取库里那一行、合并):变化很少时一次调用要
+                // 走完整个暂存区(真机 34 万行),不放就一直攒到调用结束 —— 真机 d10 在这七十多秒里涨了约 480 MB,提交一完
+                // 就落回去。整源比对的那一版(`SubsonicCatalogPagingPolicy` 的 `delta`)同样逐段放。
+                let stop: Bool = try autoreleasepool {
+                    let rows = try Row.fetchAll(
+                        db,
+                        sql: """
+                            SELECT orderKey, payload FROM pagedCatalogSongs
+                            WHERE sourceID = ? AND orderKey > ? ORDER BY orderKey ASC LIMIT ?
+                            """,
+                        arguments: [sourceID, lastOrderKey, readSize]
+                    )
+                    guard !rows.isEmpty else {
+                        reachedEnd = true
+                        return true
                     }
-                    let existing = existingMap[entry.staged.id]
-                    var song = enrichment?.applying(to: entry.staged) ?? entry.staged
-                    var plain = entry.staged
-                    if let existing {
-                        song = ServerSongCatalogMergePolicy.merged(existing: existing, incoming: song)
-                        if differences != nil {
-                            plain = ServerSongCatalogMergePolicy.merged(existing: existing, incoming: entry.staged)
+                    var decoded: [(orderKey: Int, staged: Song)] = []
+                    decoded.reserveCapacity(rows.count)
+                    for row in rows {
+                        try Task.checkCancellation()
+                        decoded.append((row["orderKey"], try Self.decodedPayload(Song.self, from: row["payload"], decoder: decoder)))
+                    }
+                    let existingMap = try existingSongsByID(decoded.map(\.staged.id))
+                    var processedAll = true
+                    for entry in decoded {
+                        if upserts.count >= safeLimit {
+                            processedAll = false
+                            break
+                        }
+                        let existing = existingMap[entry.staged.id]
+                        var song = enrichment?.applying(to: entry.staged) ?? entry.staged
+                        var plain = entry.staged
+                        if let existing {
+                            song = ServerSongCatalogMergePolicy.merged(existing: existing, incoming: song)
+                            if differences != nil {
+                                plain = ServerSongCatalogMergePolicy.merged(existing: existing, incoming: entry.staged)
+                            }
+                        }
+                        differences?.record(existing: existing, beforeEnrichment: plain, afterEnrichment: song)
+                        scanned += 1
+                        lastOrderKey = entry.orderKey
+                        if existing != song {
+                            song.id = existing?.id ?? song.id
+                            interner.intern(&song)
+                            upserts.append(song)
                         }
                     }
-                    differences?.record(existing: existing, beforeEnrichment: plain, afterEnrichment: song)
-                    scanned += 1
-                    lastOrderKey = entry.orderKey
-                    if existing != song {
-                        song.id = existing?.id ?? song.id
-                        interner.intern(&song)
-                        upserts.append(song)
+                    if processedAll, rows.count < readSize {
+                        reachedEnd = true
+                        return true
                     }
+                    return false
                 }
-                if processedAll, rows.count < readSize {
-                    reachedEnd = true
-                    break
-                }
+                if stop { break }
             }
             return PagedSongCatalogChangedBatch(
                 upserts: upserts, lastOrderKey: lastOrderKey, scannedRowCount: scanned, reachedEnd: reachedEnd

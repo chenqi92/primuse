@@ -180,8 +180,10 @@ extension LibraryCatalog {
     func folderLookups(ids: some Collection<String>) throws -> [String: LibraryCatalogFolderLookup] {
         guard !ids.isEmpty else { return [:] }
         var result: [String: LibraryCatalogFolderLookup] = [:]
-        try reader.read { db in
-            for chunk in Self.chunks(of: Array(Set(ids))) {
+        // 按 id 读专用的连接(只碰 `song` 与 `source`):首页的文件夹发现在主线程上用几千条播放记录问这个,
+        // 扫描收尾时池里两条读连接都被后台的整库遍历占着,排队要等好几秒(真机 d10)。
+        try pointRead { db in
+            for chunk in Self.chunks(of: Array(Set(ids)), size: Self.kindPointReadChunk) {
                 let rows = try Row.fetchCursor(
                     db,
                     sql: """

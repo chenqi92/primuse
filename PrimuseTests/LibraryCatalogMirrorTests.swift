@@ -257,7 +257,9 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         mirror.updateInputs(Self.defaultInputs)
         await mirror.waitUntilIdle()
 
-        // Drive applyInteraction via incrementalApplyGate check or direct pause check:
+        // 用户开始滑动:闸门与标志一起设。只设标志不设闸门的话,任何一次延后维护的重试都会按闸门(「允许」)把标志
+        // 重新清掉,写入在 300 ms 之前就落下(构建机负载高时偶发)。
+        scrolling.set(true)
         mirror.applyInteraction.set(true)
         let added = Self.makeSongs(1, prefix: "scroll")[0]
         let startedAt = ContinuousClock.now
@@ -428,8 +430,8 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         XCTAssertNotNil(mirror.readableCatalog, "the library stays usable")
         XCTAssertEqual(pending.pendingCount, 0)
         XCTAssertNotNil(try catalog.song(id: songs[0].id))
-        // 隔离之后后台会马上开始重验(空闲维护),所以不看隔离名单此刻的内容,看日志:六条都隔离过,写入重试过。
-        XCTAssertEqual(lines.values.filter { $0.contains("localized index quarantined") && $0.contains("write failure") }.count, 6)
+        // 隔离之后后台会马上开始重验(空闲维护),所以不看隔离名单此刻的内容,看日志:三条本地化索引都隔离过(标题、专辑墙、艺人列表的键索引不在其中),写入重试过。
+        XCTAssertEqual(lines.values.filter { $0.contains("localized index quarantined") && $0.contains("write failure") }.count, 3)
         XCTAssertTrue(lines.values.contains { $0.contains("write retried after quarantining") })
         try await waitForIndexMaintenance(mirror, catalog)
         await mirror.stop()
@@ -446,7 +448,7 @@ final class LibraryCatalogMirrorTests: XCTestCase {
     }
 
     /// 写入失败自愈隔离的索引,在空闲维护里由后台一条一条验证后补回来(`requalifyLocalizedIndexesIfNeeded`):
-    /// 平常的目录里六条都没问题,全部回来,隔离名单清空。
+    /// 平常的目录里三条都没问题,全部回来,隔离名单清空。
     func testHealthyIndexesComeBackInTheBackgroundAfterAHealedWrite() async throws {
         let calls = OSAllocatedCounter()
         let (mirror, pending, catalog) = try makeWriteRetryMirror(backoff: [.seconds(3)]) {
@@ -462,7 +464,7 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         try await waitForIndexMaintenance(mirror, catalog)
         XCTAssertFalse(try catalog.hasPendingIndexMaintenance())
         XCTAssertTrue(try catalog.quarantinedLocalizedIndexNames().isEmpty, "indexes that check out come back")
-        XCTAssertEqual(try catalog.existingLocalizedIndexNames().count, 6)
+        XCTAssertEqual(try catalog.existingLocalizedIndexNames().count, 3)
         XCTAssertNotNil(mirror.readableCatalog)
         await mirror.stop()
     }
@@ -473,16 +475,16 @@ final class LibraryCatalogMirrorTests: XCTestCase {
     /// 第二次拆掉其余的,第三次落下。镜像没有中毒。
     func testAWriteThatNeedsTwoHealsStillLandsAndDoesNotPoisonTheMirror() async throws {
         do {
-            // 先自愈一次(六条全拆、列进重验名单),再让重验停在第三条刚建好之后:此时有三条索引在,
-            // 其中 artist_name 是「已建、未验证」。
+            // 先自愈一次(三条全拆、列进重验名单),再让重验停在第二条刚建好之后:此时有两条索引在
+            // (song_sort_artist 已验证回来),其中 song_sort_album 是「已建、未验证」。
             let prepared = try LibraryCatalog(path: catalogURL.path)
             XCTAssertTrue(
                 try prepared.healLocalizedIndexesAfterCorruptWrite(LibraryCatalogWriteFailure.makeCorruptIndexErrorForTesting())
             )
             XCTAssertThrowsError(try prepared.requalifyLocalizedIndexesIfNeeded(afterBuild: { name in
-                if name == "artist_name" { throw StopRequalification() }
+                if name == "song_sort_album" { throw StopRequalification() }
             }))
-            XCTAssertEqual(try prepared.existingLocalizedIndexNames().count, 3)
+            XCTAssertEqual(try prepared.existingLocalizedIndexNames().count, 2)
             prepared.close()
         }
         let calls = OSAllocatedCounter()
@@ -504,14 +506,14 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         XCTAssertNotNil(try catalog.song(id: songs[0].id))
         XCTAssertEqual(lines.values.filter { $0.contains("write retried after quarantining") }.count, 2)
         XCTAssertTrue(try catalog.existingLocalizedIndexNames().isEmpty, "first the suspect, then everything else")
-        XCTAssertEqual(try catalog.quarantinedLocalizedIndexNames().count, 6)
+        XCTAssertEqual(try catalog.quarantinedLocalizedIndexNames().count, 3)
 
-        // 嫌疑 artist_name 是定论;其余在重验名单里,平常的目录里都验得过,回来。
+        // 嫌疑 song_sort_album 是定论;其余在重验名单里,平常的目录里都验得过,回来。
         let ready = try catalog.hasPendingIndexRequalification()
         XCTAssertTrue(ready)
         _ = try catalog.requalifyLocalizedIndexesIfNeeded()
-        XCTAssertEqual(try catalog.quarantinedLocalizedIndexNames(), ["artist_name"])
-        XCTAssertEqual(try catalog.existingLocalizedIndexNames().count, 5)
+        XCTAssertEqual(try catalog.quarantinedLocalizedIndexNames(), ["song_sort_album"])
+        XCTAssertEqual(try catalog.existingLocalizedIndexNames().count, 2)
         await mirror.stop()
     }
 

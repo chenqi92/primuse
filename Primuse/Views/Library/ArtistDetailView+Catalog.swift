@@ -57,8 +57,66 @@ struct ArtistCatalogShelves: Equatable {
 }
 
 #if os(macOS)
-private final class ArtistAllSongsSortCache {
-    struct Key: Equatable {
+struct MacArtistPopularSongRow: View {
+    let song: Song
+    let index: Int
+    let playCount: Int
+    let isCurrent: Bool
+    let showsRowNumbers: Bool
+    let onPlay: () -> Void
+
+    var body: some View {
+        PMScrollingButton(action: onPlay) {
+            HStack(spacing: 12) {
+                if showsRowNumbers {
+                    Text("\(index + 1)")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(PMColor.textFaint)
+                        .frame(width: 24)
+                }
+
+                CachedArtworkView(
+                    coverRef: song.coverArtFileName,
+                    songID: song.id,
+                    size: 32,
+                    cornerRadius: 4,
+                    sourceID: song.sourceID,
+                    filePath: song.filePath,
+                    fileFormat: song.fileFormat
+                )
+
+                Text(verbatim: song.title)
+                    .font(.system(size: 12.5, weight: isCurrent ? .semibold : .medium))
+                    .foregroundStyle(isCurrent ? PMColor.brand : PMColor.text)
+                    .lineLimit(1)
+
+                Spacer(minLength: 12)
+                PMFormatPill.forFormat(song.codecFormat.displayName)
+                    .frame(width: 70, alignment: .leading)
+
+                Text(verbatim: LibraryCountText.plays(playCount))
+                    .font(.system(size: 11, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(PMColor.textMuted)
+                    .frame(width: 72, alignment: .trailing)
+
+                Text(verbatim: song.duration.formattedDuration)
+                    .font(.system(size: 11, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(PMColor.textMuted)
+                    .frame(width: 58, alignment: .trailing)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .macSongScrollingRowSurface(selected: isCurrent)
+            // 行底色自带 0.12 的高亮动画, 序号与字色不跟上就会分两段到达。
+            .pmAnimation(.hover, value: isCurrent)
+        }
+    }
+}
+
+enum ArtistAllSongsSorter {
+    struct Request: Equatable {
         let songsKey: ArtistSongsCache.Key
         let sortOrder: LibrarySongSortOrder
         let playCountsVersion: UInt64
@@ -66,14 +124,24 @@ private final class ArtistAllSongsSortCache {
         let sourceSignature: [String]
     }
 
-    private var key: Key?
-    private var cached: [Song] = [] // crash-pattern: allow library-array-property bounded sorted songs of the single displayed artist
-
-    func songs(for key: Key, make: () -> [Song]) -> [Song] {
-        if key == self.key { return cached }
-        cached = make()
-        self.key = key
-        return cached
+    static func sortOffMainActor(
+        songs: [Song],
+        order: LibrarySongSortOrder,
+        sortValues: SongListSortValues,
+        onWorkerStart: (@Sendable () -> Void)? = nil
+    ) async -> [Song]? {
+        await Task.detached(priority: .userInitiated) {
+            onWorkerStart?()
+            guard !Task.isCancelled else { return nil }
+            guard let snapshot = try? SongListSnapshotBuilder.buildCancellable(
+                songs: songs,
+                order: order,
+                sortValues: sortValues
+            ) else { return nil }
+            guard !Task.isCancelled else { return nil }
+            let byID = Dictionary(uniqueKeysWithValues: songs.map { ($0.id, $0) })
+            return snapshot.orderedSongIDs.compactMap { byID[$0] }
+        }.value
     }
 }
 #endif
@@ -104,16 +172,36 @@ struct ArtistAllSongsView: View {
     @State private var selection = SongSelectionModel()
     @State private var songsCache = ArtistSongsCache()
     #if os(macOS)
-    @State private var sortCache = ArtistAllSongsSortCache()
     @State private var macScrollChrome = MacSongScrollChromeModel()
     @State private var showViewOptions = false
     @State private var sortOrder: LibrarySongSortOrder? = nil
+    // crash-pattern: allow library-array-property bounded sorted songs of the single displayed artist
+    @State private var sortedSongs: [Song] = []
+    @State private var sortedSongsKey: ArtistAllSongsSorter.Request?
+    @State private var sortedSongsRevision: UInt64 = 0
     // crash-pattern: allow song-id-collection-property bounded downloaded song IDs of the single displayed artist
     @State private var downloadedSongIDs: Set<String> = []
     @State private var downloadedRevision: UInt64 = 0
     @State private var macSongAction: SongRowActionRequest?
     @State private var playbackRangeRequest: SongPlaybackRangeEditor.Request?
-    private var tableLayout: MacSongTableLayout { .sharedLibrary }
+    @State private var tableLayout: MacSongTableLayout
+
+    init(
+        artist: Artist,
+        initialLocationID: String? = nil,
+        onMacInlineBack: (() -> Void)? = nil,
+        tableLayout: MacSongTableLayout? = nil
+    ) {
+        self.artist = artist
+        self.initialLocationID = initialLocationID
+        self.onMacInlineBack = onMacInlineBack
+        _tableLayout = State(initialValue: tableLayout ?? MacSongTableLayout(scope: .artist))
+    }
+    #else
+    init(artist: Artist, initialLocationID: String? = nil) {
+        self.artist = artist
+        self.initialLocationID = initialLocationID
+    }
     #endif
 
     private var songsKey: ArtistSongsCache.Key {
@@ -125,30 +213,26 @@ struct ArtistAllSongsView: View {
     }
 
     #if os(macOS)
-    private var displayedSongs: [Song] {
-        let base = songs
-        guard let sortOrder else { return base }
+    private var macSortRequest: ArtistAllSongsSorter.Request? {
+        guard let sortOrder else { return nil }
         let usesPlayCounts = sortOrder.criterion == .playCount
         let usesDownloaded = sortOrder.criterion == .downloaded
         let usesSources = sortOrder.criterion == .source
-        let sourceNamesByID = usesSources
-            ? Dictionary(uniqueKeysWithValues: sourcesStore.sources.map { ($0.id, $0.name) })
-            : [:]
-        let key = ArtistAllSongsSortCache.Key(
+        return ArtistAllSongsSorter.Request(
             songsKey: songsKey,
             sortOrder: sortOrder,
             playCountsVersion: usesPlayCounts ? PlayHistoryStore.shared.playCountsVersion : 0,
             downloadedRevision: usesDownloaded ? downloadedRevision : 0,
             sourceSignature: usesSources ? sourcesStore.sources.map { "\($0.id)=\($0.name)" } : []
         )
-        return sortCache.songs(for: key) {
-            let values = SongListSortValues(
-                playCountsBySongID: usesPlayCounts ? PlayHistoryStore.shared.playCountsBySongID : [:],
-                downloadedSongIDs: usesDownloaded ? downloadedSongIDs : [],
-                sourceNamesByID: sourceNamesByID
-            )
-            return SongListSnapshot.sortedSongs(base, order: sortOrder, sortValues: values)
+    }
+
+    private var displayedSongs: [Song] {
+        guard sortOrder != nil else { return songs }
+        if sortedSongsKey?.songsKey == songsKey {
+            return sortedSongs
         }
+        return songs
     }
     #endif
 
@@ -221,7 +305,6 @@ struct ArtistAllSongsView: View {
                             }
                         }
                     }
-                    .songRowColumnsContainer()
                     .accessibilityElement(children: .contain)
                 }
             }
@@ -307,6 +390,9 @@ struct ArtistAllSongsView: View {
         .task(id: macDownloadedProbe) {
             await refreshMacDownloadedSongIDs()
         }
+        .task(id: macSortRequest) {
+            await refreshMacSortedSongs(for: macSortRequest)
+        }
         .task(id: initialLocationID) {
             guard let initialLocationID else { return }
             await Task.yield()
@@ -360,6 +446,38 @@ struct ArtistAllSongsView: View {
         downloadedRevision &+= 1
     }
 
+    private func refreshMacSortedSongs(for request: ArtistAllSongsSorter.Request?) async {
+        guard let request else {
+            if sortedSongsKey != nil {
+                sortedSongs = []
+                sortedSongsKey = nil
+                sortedSongsRevision &+= 1
+            }
+            return
+        }
+        guard sortedSongsKey != request else { return }
+        let base = songs
+        let usesPlayCounts = request.sortOrder.criterion == .playCount
+        let usesDownloaded = request.sortOrder.criterion == .downloaded
+        let usesSources = request.sortOrder.criterion == .source
+        let values = SongListSortValues(
+            playCountsBySongID: usesPlayCounts ? PlayHistoryStore.shared.playCountsBySongID : [:],
+            downloadedSongIDs: usesDownloaded ? downloadedSongIDs : [],
+            sourceNamesByID: usesSources
+                ? Dictionary(uniqueKeysWithValues: sourcesStore.sources.map { ($0.id, $0.name) })
+                : [:]
+        )
+        guard let sorted = await ArtistAllSongsSorter.sortOffMainActor(
+            songs: base,
+            order: request.sortOrder,
+            sortValues: values
+        ) else { return }
+        guard !Task.isCancelled, macSortRequest == request else { return }
+        sortedSongs = sorted
+        sortedSongsKey = request
+        sortedSongsRevision &+= 1
+    }
+
     private func macTableConfig(for rows: [Song]) -> MacSongNativeTableConfig {
         let ordinalWidth = MacOrdinalColumn.width(
             for: max(1, rows.count), minimum: 32, fontSize: 11, locale: locale, showsNumbers: showsRowNumbers
@@ -381,6 +499,7 @@ struct ArtistAllSongsView: View {
         rowHasher.combine(artist.id)
         rowHasher.combine(library.visibleSongCollectionRevision)
         rowHasher.combine(sortOrder)
+        rowHasher.combine(sortedSongsRevision)
         rowHasher.combine(rows.count)
         if sortOrder?.criterion == .playCount {
             rowHasher.combine(PlayHistoryStore.shared.playCountsVersion)
@@ -440,6 +559,7 @@ struct ArtistAllSongsView: View {
             onSort: { criterion in
                 sortOrder = sortOrder?.selecting(criterion) ?? LibrarySongSortOrder.defaultOrder(for: criterion)
             },
+            enablesMetadataLinks: tableLayout.enablesMetadataLinks,
             onOpenArtist: { song in
                 guard let target = MacSongTableNavigation.targetArtist(for: song, in: library) else { return }
                 if target.id == artist.id {

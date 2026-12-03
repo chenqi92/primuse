@@ -460,6 +460,10 @@
 "library_preparing" = "正在準備資料庫…";
 "library_upgrade_failed_title" = "資料庫暫時無法開啟";
 "library_upgrade_failed_message" = "你的音樂、播放清單和播放記錄都還在這部裝置上，沒有被刪除。請確認裝置有可用空間，然後結束並重新開啟 App。";
+"library_upgrade_rebuilding_groups" = "正在整理專輯與藝人索引…";
+"library_upgrade_keep_open_hint" = "版本更新正在升級資料庫，完成前請勿關閉應用程式。";
+"library_snapshot_updating_title" = "正在同步更新資料庫…";
+"library_snapshot_keep_open_hint" = "正在寫入曲庫資料，完成前請勿關閉應用程式。";
 "cache_size" = "快取大小";
 "clear_cache" = "清除快取";
 "clear_cache_confirm" = "確定要清除所有快取檔案嗎？";
@@ -3543,7 +3547,7 @@
 "player_blur_inactive_lyrics_description" = "輕微模糊目前行以外的同步歌詞，突顯正在播放的歌詞。";
 "player_lyrics_motion" = "換句捲動";
 "player_lyrics_motion_pulse" = "躍動縮放";
-"player_lyrics_motion_description" = "躍動縮放：目前這句放大、輕輕回彈，再恢復高亮大小。層疊彈性：換句時下面的歌詞一行接一行跟上來，像彈簧一樣落位，離目前這句越遠越淡、越虛。整體平滑：整份歌詞一起捲到下一句。開著「減少動態效果」、低耗電模式或機身發熱時照舊整體平滑。";
+"player_lyrics_motion_description" = "躍動縮放：目前這句放大、輕輕回彈，再恢復高亮大小。層疊彈性：換句時下面的歌詞一行接一行跟上來，像彈簧一樣落位，離目前這句越遠越淡。整體平滑：整份歌詞一起捲到下一句。開著「減少動態效果」、低耗電模式或機身發熱時照舊整體平滑。";
 "player_lyrics_motion_standard" = "整體平滑";
 "player_lyrics_motion_cascade" = "層疊彈性";
 "screen_idle_title" = "播放時螢幕常亮";
@@ -5813,6 +5817,7 @@
 
 
 "songs_show_column_headers" = "顯示欄位標題";
+"songs_clickable_artist_album_links" = "點按演出者或專輯前往";
 "playlist_hide_network_notice" = "隱藏網路提示";
 "playlist_show_network_notice" = "顯示網路提示";
 "hide_lyrics_island" = "隱藏歌詞島";
@@ -6501,7 +6506,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "這份歌詞無法放進 LRC 文字";
 "lyrics_editor_source_text_unavailable_title" = "無法以 LRC 文字修改";
 "lyrics_editor_source_text_unavailable_message" = "這份歌詞含有逐字時間、譯文、和聲或 TTML 結構，寫成 LRC 文字會遺失這些內容。";
-"lyrics_editor_source_text_unavailable_sources_message" = "這份歌詞含有逐字時間、譯文、和聲或 TTML 結構，寫成 LRC 文字會遺失這些內容。可以到「歌詞來源」直接修改原始檔案。";
+"lyrics_editor_source_text_unavailable_sources_message" = "這份歌詞含有顯式詞尾間隔、譯文、和聲或 TTML 結構，直接轉為 LRC 文字會遺失這些擴充結構（逐字起始時間仍會保留）。可直接編輯 TTML 原文，或轉為 LRC 文字編輯。";
+"lyrics_editor_edit_ttml_source" = "編輯 TTML 原文";
+"lyrics_editor_convert_lrc_source" = "轉為 LRC 文字編輯";
 "lyrics_sources_title" = "歌詞來源";
 "lyrics_sources_loading" = "正在尋找歌詞檔案…";
 "lyrics_sources_count %lld" = "歌詞來源：%lld";

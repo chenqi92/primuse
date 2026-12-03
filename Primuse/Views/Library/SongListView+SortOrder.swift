@@ -237,6 +237,7 @@ struct MacSongNativeTableView: NSViewRepresentable {
         private var lastLocatedSongID: String?
         private var lastSelectionActive = false
         private var lastSelectionRevision: UInt64 = 0
+        private var lastEnablesMetadataLinks = false
         private var lastHoveredRow: Int?
         var selectionAnchorRow: Int?
         var selectionAnchorSongID: String?
@@ -415,6 +416,7 @@ struct MacSongNativeTableView: NSViewRepresentable {
                 || lastSelectionActive != config.selectionIsActive
                 || lastSelectionRevision != config.selectionRevision
                 || lastShowsRowNumbers != config.showsRowNumbers
+                || lastEnablesMetadataLinks != config.enablesMetadataLinks
                 || lastVisualRevision != config.visualRevision
 
             let pageLanded = lastLoadedGeneration != config.loadedGeneration
@@ -435,6 +437,7 @@ struct MacSongNativeTableView: NSViewRepresentable {
             lastSelectionActive = config.selectionIsActive
             lastSelectionRevision = config.selectionRevision
             lastShowsRowNumbers = config.showsRowNumbers
+            lastEnablesMetadataLinks = config.enablesMetadataLinks
 
             if selectionActivated, !(tableView.window?.firstResponder is NSTextView) {
                 tableView.window?.makeFirstResponder(tableView)
@@ -683,36 +686,49 @@ struct MacSongNativeTableView: NSViewRepresentable {
             case .artist:
                 let artistText = config.library.artistDisplayName(for: song)
                 let trimmed = artistText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let openAction: (@MainActor () -> Void)? =
-                    (!config.selectionIsActive && !trimmed.isEmpty)
-                    ? config.onOpenArtist.map { open in { open(song) } }
-                    : nil
-                let cell = (tableView.makeView(withIdentifier: MacSongTableCellID.linkText, owner: nil) as? MacSongLinkTextCellView)
-                    ?? { let v = MacSongLinkTextCellView(); v.identifier = MacSongTableCellID.linkText; return v }()
-                cell.configure(
-                    text: trimmed.isEmpty ? "—" : trimmed,
-                    font: config.isCompact ? Self.compactMutedFont : Self.mutedRegularFont,
-                    help: openAction != nil ? String(localized: "go_to_artist") : nil,
-                    accessibilityIdentifier: openAction != nil ? "songTable.artist.\(song.id)" : nil,
-                    onOpen: openAction
-                )
+                let font = config.isCompact ? Self.compactMutedFont : Self.mutedRegularFont
+                if config.enablesMetadataLinks,
+                   !config.selectionIsActive,
+                   !trimmed.isEmpty,
+                   MacSongTableNavigation.hasArtistID(for: song),
+                   let onOpenArtist = config.onOpenArtist {
+                    let cell = (tableView.makeView(withIdentifier: MacSongTableCellID.linkText, owner: nil) as? MacSongLinkTextCellView)
+                        ?? { let v = MacSongLinkTextCellView(); v.identifier = MacSongTableCellID.linkText; return v }()
+                    cell.configure(
+                        text: trimmed,
+                        font: font,
+                        help: String(localized: "go_to_artist"),
+                        accessibilityIdentifier: "songTable.artist.\(song.id)"
+                    ) {
+                        onOpenArtist(song)
+                    }
+                    return cell
+                }
+                let cell = dequeueTextCell(in: tableView)
+                cell.configure(text: trimmed.isEmpty ? "—" : trimmed, font: font, color: NSColor(PMColor.textMuted), alignment: .left)
                 return cell
 
             case .album:
                 let trimmed = song.albumTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let openAction: (@MainActor () -> Void)? =
-                    (!config.selectionIsActive && !trimmed.isEmpty)
-                    ? config.onOpenAlbum.map { open in { open(song) } }
-                    : nil
-                let cell = (tableView.makeView(withIdentifier: MacSongTableCellID.linkText, owner: nil) as? MacSongLinkTextCellView)
-                    ?? { let v = MacSongLinkTextCellView(); v.identifier = MacSongTableCellID.linkText; return v }()
-                cell.configure(
-                    text: trimmed.isEmpty ? "—" : trimmed,
-                    font: Self.mutedRegularFont,
-                    help: openAction != nil ? String(localized: "go_to_album") : nil,
-                    accessibilityIdentifier: openAction != nil ? "songTable.album.\(song.id)" : nil,
-                    onOpen: openAction
-                )
+                if config.enablesMetadataLinks,
+                   !config.selectionIsActive,
+                   !trimmed.isEmpty,
+                   MacSongTableNavigation.hasAlbumID(for: song),
+                   let onOpenAlbum = config.onOpenAlbum {
+                    let cell = (tableView.makeView(withIdentifier: MacSongTableCellID.linkText, owner: nil) as? MacSongLinkTextCellView)
+                        ?? { let v = MacSongLinkTextCellView(); v.identifier = MacSongTableCellID.linkText; return v }()
+                    cell.configure(
+                        text: trimmed,
+                        font: Self.mutedRegularFont,
+                        help: String(localized: "go_to_album"),
+                        accessibilityIdentifier: "songTable.album.\(song.id)"
+                    ) {
+                        onOpenAlbum(song)
+                    }
+                    return cell
+                }
+                let cell = dequeueTextCell(in: tableView)
+                cell.configure(text: trimmed.isEmpty ? "—" : trimmed, font: Self.mutedRegularFont, color: NSColor(PMColor.textMuted), alignment: .left)
                 return cell
 
             case .format:
@@ -733,7 +749,8 @@ struct MacSongNativeTableView: NSViewRepresentable {
                 cell.configure(
                     songID: songID,
                     isLiked: library.isLiked(songID: songID),
-                    isInteractive: !config.selectionIsActive
+                    isInteractive: !config.selectionIsActive,
+                    isRowHovered: row == lastHoveredRow
                 ) {
                     let nextLiked = !library.isLiked(songID: songID)
                     PMHaptics.likeToggled(isLiked: nextLiked)
@@ -885,9 +902,15 @@ struct MacSongNativeTableView: NSViewRepresentable {
             let previous = lastHoveredRow
             lastHoveredRow = nextRow
             guard let tableView else { return }
+            let likedColIdx = tableView.column(withIdentifier: .init(MacSongsColumn.liked.rawValue))
             for row in [previous, nextRow].compactMap({ $0 }) where row >= 0 && row < tableView.numberOfRows {
+                let hovered = row == nextRow
                 if let rowView = tableView.rowView(atRow: row, makeIfNecessary: false) as? MacSongNativeRowView {
-                    rowView.isHoveredRow = row == nextRow
+                    rowView.isHoveredRow = hovered
+                }
+                if likedColIdx >= 0,
+                   let likedCell = tableView.view(atColumn: likedColIdx, row: row, makeIfNecessary: false) as? MacSongLikedCellView {
+                    likedCell.setRowHovered(hovered)
                 }
             }
         }

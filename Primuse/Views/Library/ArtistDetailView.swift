@@ -133,11 +133,8 @@ struct ArtistDetailView: View {
     @State private var catalogShelves: ArtistCatalogShelves?
     @State private var songsCache = ArtistSongsCache()
     #if os(macOS)
-    @Environment(\.locale) private var locale
     /// 热门歌曲右键菜单里的刮削数据、编辑标签、编辑歌词、重新读取文件标签，交给 `macSongActionHost`。
     @State private var macSongAction: SongRowActionRequest?
-    @State private var showViewOptions = false
-    private var tableLayout: MacSongTableLayout { .sharedLibrary }
     #endif
 
     init(
@@ -933,37 +930,18 @@ struct ArtistDetailView: View {
     }
 
     private var macTopSongs: some View {
-        let popular = topSongs
-        let ordinalWidth = MacOrdinalColumn.width(
-            for: max(1, popular.count), minimum: 32, fontSize: 11, locale: locale, showsNumbers: showsRowNumbers
-        )
-        let columns = tableLayout.activeColumns
-        let columnWidths = Dictionary(uniqueKeysWithValues: columns.map { ($0, tableLayout.width($0)) })
-        let rowHeight = tableLayout.rowDensity.rowHeight
-        let sourcesByID = columns.contains(.source)
-            ? Dictionary(uniqueKeysWithValues: sourcesStore.sources.map { ($0.id, $0) })
-            : [:]
-        return VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 macSectionTitle(String(localized: "artist_popular"))
                 Text("artist_most_played_period")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(PMColor.textFaint)
                 Spacer()
-                HStack(spacing: 8) {
-                    locateCurrentButton
-                    MacControlIconButton(systemImage: "slider.horizontal.3", help: "songs_view_options") {
-                        showViewOptions.toggle()
-                    }
-                    .accessibilityIdentifier("artistDetail.viewOptions")
-                    .popover(isPresented: $showViewOptions, arrowEdge: .bottom) {
-                        MacSongTableViewOptionsPopover(layout: tableLayout)
-                    }
-                }
-                .macControlTier(.toolbar)
+                locateCurrentButton
+                    .macControlTier(.toolbar)
             }
 
-            if popular.isEmpty {
+            if topSongs.isEmpty {
                 Text("artist_most_played_empty")
                     .font(.system(size: 12))
                     .foregroundStyle(PMColor.textMuted)
@@ -977,41 +955,28 @@ struct ArtistDetailView: View {
                     }
                     .accessibilityIdentifier("artistDetail.mostPlayedEmpty")
             } else {
-                MacSongTableHorizontalContainer(
-                    layout: tableLayout,
-                    ordinalWidth: ordinalWidth,
-                    isSelectionActive: selection.isActive
-                ) { rowWidth in
-                    VStack(alignment: .leading, spacing: 1) {
-                        ForEach(Array(popular.enumerated()), id: \.element.id) { index, song in
-                            let isCurrent = player.currentSong?.id == song.id
-                            let source = sourcesByID[song.sourceID]
-                            MacSongTableRowButton(
-                                number: index + 1, isCurrent: isCurrent,
-                                ordinalWidth: ordinalWidth, rowWidth: rowWidth, rowHeight: rowHeight,
-                                cells: MacSongTableRowCells(
-                                    song: song, isEmphasized: isCurrent, liked: library.isLiked(songID: song.id),
-                                    // 这一栏按本地次数排（相同再看服务器次数），显示的也是本地次数，数字才跟着顺序走。
-                                    plays: listeningSnapshot.playCountsBySongID[song.id, default: 0],
-                                    artistName: columns.contains(.artist) ? library.artistDisplayName(for: song) : nil,
-                                    sourceName: source.map(MacSongTableLayout.sourceDisplayName(for:)),
-                                    sourceDotColor: source.map(MacSongTableLayout.sourceDotColor(for:)),
-                                    currentArtistID: artist.id,
-                                    columns: columns, columnWidths: columnWidths
-                                )
-                            ) { playSong(song) }
-                            .songLocationRow(song.id)
-                            .songSelectable(
-                                songID: song.id, selection: selection,
-                                orderedIDs: { selectableSongIDs }, defaultAction: { playSong(song) }
-                            )
-                            .contextMenu {
-                                // 菜单里读曲库、离线状态、多选状态：放进小视图，建行时不读。
-                                MacDeferredSongMenu { macTopSongContextMenu(for: song) }
-                            }
+                VStack(spacing: 1) {
+                    ForEach(Array(topSongs.enumerated()), id: \.element.id) { index, song in
+                        MacArtistPopularSongRow(
+                            song: song,
+                            index: index,
+                            // 这一栏按本地次数排（相同再看服务器次数），显示的也是本地次数，数字才跟着顺序走。
+                            playCount: listeningSnapshot.playCountsBySongID[song.id, default: 0],
+                            isCurrent: player.currentSong?.id == song.id,
+                            showsRowNumbers: showsRowNumbers
+                        ) { playSong(song) }
+                        .songLocationRow(song.id)
+                        .songSelectable(
+                            songID: song.id,
+                            selection: selection,
+                            orderedIDs: { selectableSongIDs },
+                            defaultAction: { playSong(song) }
+                        )
+                        .contextMenu {
+                            // 菜单里读曲库、离线状态、多选状态：放进小视图，建行时不读。
+                            MacDeferredSongMenu { macTopSongContextMenu(for: song) }
                         }
                     }
-                    .padding(.vertical, 4)
                 }
             }
         }

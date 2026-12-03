@@ -259,14 +259,21 @@ final class CarPlayEditorRenderingTests: XCTestCase {
         let popupPlayer = AudioPlayerService(playbackSettings: popupSettings, activateAudioSession: { _ in })
         popupPlayer.currentSong = navidromeSong
         popupPlayer.activeTranscodePlan = .transcode(bitRateKbps: 320, format: .mp3)
-        let switchingPopup = delegate.audioQualityPopupTemplate(
-            for: navidromeSong, sourcesStore: popupSources, player: popupPlayer, maximumActionCount: 3)
-        XCTAssertEqual(switchingPopup.actions.map(\.title), [
+        // 核对弹窗的决定(给哪几个选项、哪个是当前的),不读建好的 `CPAlertTemplate`:带 CarPlay 权限的构建里
+        // 车机框架会按 `CPAlertTemplate.maximumActionCount` 截掉多出来的按钮。
+        let switching = delegate.audioQualityPopupPresentation(
+            for: navidromeSong, sourcesStore: popupSources, sourceManager: AppServices.shared.sourceManager,
+            player: popupPlayer, maximumActionCount: 3
+        )
+        XCTAssertEqual(switching.actions.map { $0.title }, [
             StreamQualityPreference.original.displayName,
             "✓ \(StreamQualityPreference.kbps320.displayName)",
             StreamQualityPreference.kbps128.displayName,
         ])
-        XCTAssertEqual(switchingPopup.actions.map(\.style), [.default, .cancel, .default])
+        XCTAssertEqual(switching.actions.map { $0.isCancelStyle }, [false, true, false])
+        let switchingPopup = delegate.audioQualityPopupTemplate(
+            for: navidromeSong, sourcesStore: popupSources, player: popupPlayer, maximumActionCount: 3)
+        XCTAssertFalse(switchingPopup.actions.isEmpty)
         song.id = "carplay-spec-next"
         song.sampleRate = 44_100
         song.bitDepth = 16

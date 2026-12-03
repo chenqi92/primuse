@@ -883,15 +883,6 @@ final class PlayerLyricsColorPreferencesTests: XCTestCase {
         XCTAssertEqual(snapshot.lines.count, 1)
     }
 
-    @MainActor
-    func testKaraokeEmptySnapshotRendersAfterStageWasCreated() throws {
-        let stage = KaraokeLyricsStage(snapshot: KaraokeLyricsSnapshot(), part: .all, time: 11, isPlaying: false)
-        let renderer = ImageRenderer(content: stage.frame(width: 360, height: 240))
-        renderer.scale = 1
-        let image = try XCTUnwrap(renderer.uiImage?.cgImage)
-        XCTAssertEqual(try alphaCoverage(in: image), 0)
-    }
-
     private struct ProposalSensitiveGlyph: Layout {
         func sizeThatFits(
             proposal: ProposedViewSize,

@@ -1893,6 +1893,10 @@
 "library_preparing" = "Przygotowywanie biblioteki…";
 "library_upgrade_failed_title" = "Nie udało się otworzyć biblioteki";
 "library_upgrade_failed_message" = "Twoja muzyka, playlisty i historia odtwarzania nadal są na tym urządzeniu. Nic nie zostało usunięte. Upewnij się, że jest wolne miejsce, a następnie zamknij aplikację i otwórz ją ponownie.";
+"library_upgrade_rebuilding_groups" = "Porządkowanie albumów i wykonawców…";
+"library_upgrade_keep_open_hint" = "Aktualizowanie biblioteki dla tej wersji. Nie zamykaj aplikacji.";
+"library_snapshot_updating_title" = "Aktualizowanie biblioteki…";
+"library_snapshot_keep_open_hint" = "Zapisywanie aktualizacji biblioteki. Nie zamykaj aplikacji.";
 "library_add_quick_access" = "Dodaj do ulubionych";
 "library_browse" = "Przeglądaj bibliotekę";
 "library_browse_flat" = "Płaskie";
@@ -2708,7 +2712,7 @@
 "player_blur_inactive_lyrics_description" = "Nieznacznie rozmyj zsynchronizowany tekst inny niż bieżący wiersz, aby podkreślić to, co jest odtwarzane.";
 "player_lyrics_motion" = "Zmiana wersu";
 "player_lyrics_motion_pulse" = "Pulsowanie";
-"player_lyrics_motion_description" = "Pulsowanie: bieżący wers powiększa się, delikatnie sprężynuje i wraca do wyróżnionego rozmiaru. Kaskada: przy zmianie wersu tekst poniżej podąża wers po wersie i osiada z lekkim sprężynowaniem; im dalej od bieżącego wersu, tym bledszy i bardziej rozmyty. Płynnie: cały tekst przewija się razem do następnego wersu. Przy ograniczaniu ruchu, w trybie niskiego zużycia energii lub gdy urządzenie jest gorące zawsze używane jest Płynnie.";
+"player_lyrics_motion_description" = "Pulsowanie: bieżący wers powiększa się, delikatnie sprężynuje i wraca do wyróżnionego rozmiaru. Kaskada: przy zmianie wersu tekst poniżej podąża wers po wersie i osiada z lekkim sprężynowaniem; im dalej od bieżącego wersu, tym bledszy. Płynnie: cały tekst przewija się razem do następnego wersu. Przy ograniczaniu ruchu, w trybie niskiego zużycia energii lub gdy urządzenie jest gorące zawsze używane jest Płynnie.";
 "player_lyrics_motion_standard" = "Płynnie";
 "player_lyrics_motion_cascade" = "Kaskada";
 "player_current_lyric_color" = "Kolor bieżącego wersu";
@@ -5742,6 +5746,7 @@
 
 
 "songs_show_column_headers" = "Pokaż nagłówki kolumn";
+"songs_clickable_artist_album_links" = "Klikalne linki wykonawcy i albumu";
 "playlist_hide_network_notice" = "Ukryj komunikat sieciowy";
 "playlist_show_network_notice" = "Pokaż komunikat sieciowy";
 "hide_lyrics_island" = "Ukryj wyspę tekstu";
@@ -6430,7 +6435,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "Tego tekstu nie da się zapisać jako tekst LRC";
 "lyrics_editor_source_text_unavailable_title" = "Nie można edytować jako tekst LRC";
 "lyrics_editor_source_text_unavailable_message" = "Ten tekst zawiera czasy poszczególnych słów, tłumaczenia, chórki lub strukturę TTML, które przepadłyby po zapisaniu jako tekst LRC.";
-"lyrics_editor_source_text_unavailable_sources_message" = "Ten tekst zawiera czasy poszczególnych słów, tłumaczenia, chórki lub strukturę TTML, które przepadłyby po zapisaniu jako tekst LRC. Oryginalny plik możesz edytować bezpośrednio na stronie „Źródła tekstu”.";
+"lyrics_editor_source_text_unavailable_sources_message" = "Ten tekst zawiera jawne końce słów, tłumaczenia, chórki lub strukturę TTML, które przepadłyby w tekście LRC (czasy początku słów zostaną zachowane). Edytuj kod TTML lub przekonwertuj na tekst LRC.";
+"lyrics_editor_edit_ttml_source" = "Edytuj źródło TTML";
+"lyrics_editor_convert_lrc_source" = "Konwertuj na tekst LRC";
 "lyrics_sources_title" = "Źródła tekstu";
 "lyrics_sources_loading" = "Szukanie plików z tekstem…";
 "lyrics_sources_count %lld" = "Źródła tekstów: %lld";

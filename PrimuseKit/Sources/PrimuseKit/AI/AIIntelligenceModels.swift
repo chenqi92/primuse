@@ -1566,21 +1566,16 @@ public enum AIAudioTranscriptionLyricsFormatter {
 
         let lines = groups.compactMap { group -> EditableLyricLine? in
             guard let first = group.first else { return nil }
-            let tokens = normalizedTokens(group)
-            let text = tokens.joined()
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let pairs = Array(zip(group, normalizedTokens(group)))
+            let text = pairs.map(\.1).joined().trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return nil }
-            return EditableLyricLine(
-                timestamp: first.startTime,
-                text: text,
-                syllables: zip(group, tokens).map { word, token in
-                    LyricSyllable(
-                        text: token,
-                        start: word.startTime,
-                        end: word.endTime
-                    )
-                }
-            )
+            let syllables = pairs.indices.map { index -> LyricSyllable in
+                let (word, token) = pairs[index]
+                let isLast = index == pairs.count - 1
+                let end = max(word.startTime, isLast ? word.endTime : pairs[index + 1].0.startTime)
+                return LyricSyllable(text: token, start: word.startTime, end: end, endTiming: isLast ? .explicit : .inferred)
+            }
+            return EditableLyricLine(timestamp: first.startTime, text: text, syllables: syllables)
         }
         return LyricsEditorDocument(lines: lines)
     }

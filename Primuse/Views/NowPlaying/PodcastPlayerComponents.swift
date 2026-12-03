@@ -193,11 +193,11 @@ struct PodcastUpNextList: View {
         #if os(iOS)
         .swipeActions {
             if player.canRemoveUpcomingQueueEntries {
-                Button(role: .destructive) {
+                Button { // 不带 role(#475):移除可能被拒(队列刚变过),destructive 会先动画删掉这一行,列表与数据对不上就闪退
                     remove(item)
                 } label: {
                     Label("podcast_player_remove_from_up_next", systemImage: "minus.circle")
-                }
+                }.tint(.red)
             }
         }
         #endif

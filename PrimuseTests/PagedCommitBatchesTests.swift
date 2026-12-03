@@ -18,6 +18,8 @@ final class PagedCommitBatchesTests: IncomingRowsTwinTestCase {
         ScanService.pagedCommitEventsForTesting = nil
         ScanService.pagedCommitFailAfterBatchesForTesting = nil
         ScanService.pagedCommitAcknowledgementPatienceForTesting = nil
+        ScanService.pagedCommitReadBatchSizeForTesting = nil
+        ScanService.pagedCommitCompareChunkForTesting = nil
         ConnectorScanner.dateAddedForNewRowsForTesting = nil
         try await super.tearDown()
     }
@@ -305,6 +307,56 @@ final class PagedCommitBatchesTests: IncomingRowsTwinTestCase {
         XCTAssertEqual(library.songCountsBySourceID()[server.id] ?? 0, scenario.nextItems.count, "the next scan converges")
         XCTAssertNil(rig.scan.scanStates[server.id]?.failureMessage)
     }
+
+    /// 收尾比对读到一半这一轮被取消:取消转进后台那一段,比对当场停下(以前照样把暂存读完,一直占着暂存库与目录的读连接),
+    /// 这一轮干净地结束,之后的一轮收完。
+    func testCancellingDuringTheCompareStopsTheBackgroundRead() async throws {
+        let scenario = try await makeScenario("s2-cancel-compare")
+        let trio = try await launchTrio(scenario.storage, "s2-cancel-compare")
+        let library = trio.released
+        try await waitUntilSmallStateIsWritable(library)
+        let server = scenario.server
+        let before = library.songCountsBySourceID()[server.id] ?? 0
+
+        // 一次调用读完整个暂存(每批上限比暂存多),每读一行比对一次。
+        ScanService.pagedBatchedCommitThresholdForTesting = 0
+        ScanService.pagedCommitBatchSizeForTesting = 1_000
+        ScanService.pagedCommitReadBatchSizeForTesting = 1
+        let compares = CompareCounter()
+        let release = DispatchSemaphore(value: 0)
+        ScanService.pagedCommitCompareChunkForTesting = {
+            if compares.increment() == 1 { release.wait() } // 第一段停住,等这一轮被取消再放行
+        }
+        let rig = makeRig("s2-cancel-compare-run", items: scenario.nextItems, enriches: true, library: library, server: server)
+        XCTAssertTrue(rig.scan.scanSource(
+            server, mode: .deep, sourceManager: rig.manager, library: library, sourceStore: rig.store,
+            requestsContinuedProcessing: false
+        ))
+        let deadline = ContinuousClock.now + .seconds(30)
+        while compares.count == 0, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(compares.count, 1, "the compare started")
+        rig.scan.cancelScan(for: server.id)
+        release.signal()
+        await rig.scan.waitForActiveScansToComplete()
+        // 取消会立刻把这一轮从进行中摘掉,等不到后台那一段;以前放行后它接着逐行比对到暂存读完,给它一秒钟露出来。
+        let settle = ContinuousClock.now + .seconds(1)
+        while compares.count == 1, ContinuousClock.now < settle { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(compares.count, 1, "no further compare after the cancel")
+        XCTAssertEqual(library.songCountsBySourceID()[server.id] ?? 0, before + 2, "nothing was removed")
+
+        ScanService.pagedCommitCompareChunkForTesting = nil
+        ScanService.pagedCommitReadBatchSizeForTesting = nil
+        try await runScan(rig, server: server, library: library)
+        XCTAssertEqual(library.songCountsBySourceID()[server.id] ?? 0, scenario.nextItems.count, "the next scan converges")
+        XCTAssertNil(rig.scan.scanStates[server.id]?.failureMessage)
+    }
+}
+
+private final class CompareCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    var count: Int { lock.withLock { value } }
+    func increment() -> Int { lock.withLock { value += 1; return value } }
 }
 
 /// 带专辑补全的分页服务器连接器(同 `PagedServerCatalogConnector`,多一个只在收尾才给出的专辑信息)。

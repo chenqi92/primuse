@@ -147,28 +147,47 @@ extension MusicLibrary {
         if Self.serverSyncReadsCannotAnswerForTesting { return nil }
         #endif
         guard !itemIDs.isEmpty else { return [] }
+        return await serverRatedSongsOutsideTheModel(
+            sourceID: sourceID, sourceType: sourceType, matching: { itemIDs.contains($0) }, withAlbumIDs: withAlbumIDs
+        )
+    }
+
+    /// 同上,条目由 `matching` 判:调用方手里已经有按条目 id 的字典时直接问它,不在主线程上为这一问把整库规模的键再建成一个集合。
+    /// 调用方保证至少有一个条目可能命中(同上面「空集合直接答空」)。
+    func serverRatedSongsOutsideTheModel(
+        sourceID: String, sourceType: MusicSourceType, matching: @escaping @Sendable (String) -> Bool, withAlbumIDs: Bool
+    ) async -> [(songID: String, itemID: String, albumID: String?)]? {
+        await serverRatedSongsOutsideTheModel(
+            sourceID: sourceID, sourceType: sourceType, matchingRow: { _, itemID in matching(itemID) }, withAlbumIDs: withAlbumIDs
+        )
+    }
+
+    /// 同上,判的是整行(本机歌曲 id 与服务端条目 id 一起看):在目录那一遍里就把用不上的行丢掉,不先攒成整个源那么多行。
+    /// 结果与「先全攒下来再按同一个判断筛」相同、先后相同。`withAlbumIDs` 时专辑 id 与歌在同一条语句里读出。
+    func serverRatedSongsOutsideTheModel(
+        sourceID: String, sourceType: MusicSourceType,
+        matchingRow: @escaping @Sendable (_ songID: String, _ itemID: String) -> Bool, withAlbumIDs: Bool
+    ) async -> [(songID: String, itemID: String, albumID: String?)]? {
+        #if DEBUG
+        if Self.serverSyncReadsCannotAnswerForTesting { return nil }
+        #endif
         for _ in 1...3 {
             guard let token = await settledAuthoritativeServerSyncRead(),
                   let lookup = authoritativeCatalogLookup ?? lookupOutsideTheModel else { return nil }
             let catalog = lookup.catalog
             let rows = await Task.detached(priority: .utility) { () -> [(songID: String, itemID: String, albumID: String?)]? in
+                let job = HeavyJobLedger.begin("rating.walk")
+                defer { HeavyJobLedger.end(job) }
                 var found: [(songID: String, itemID: String, albumID: String?)] = []
                 do {
-                    try catalog.forEachSongPathAndCueFlag(.source(sourceID)) { id, filePath, isCueTrack in
+                    try catalog.forEachSongPathCueFlagAndAlbumID(.source(sourceID), withAlbumID: withAlbumIDs) { id, filePath, isCueTrack, albumID in
                         if let itemID = Self.serverRatingItemID(filePath: filePath, isCueTrack: isCueTrack, sourceType: sourceType),
-                           itemIDs.contains(itemID) {
-                            found.append((id, itemID, nil))
+                           matchingRow(id, itemID) {
+                            found.append((id, itemID, albumID))
                         }
                         return true
                     }
-                    guard withAlbumIDs, !found.isEmpty else { return found }
-                    var albums: [String: String] = [:]
-                    let ids = found.map(\.songID)
-                    for start in stride(from: 0, to: ids.count, by: LibraryScale.maxMaterializedRows) {
-                        let chunk = Array(ids[start..<min(ids.count, start + LibraryScale.maxMaterializedRows)])
-                        albums.merge(try catalog.visibleAlbumIDs(forSongIDs: chunk)) { first, _ in first }
-                    }
-                    return found.map { ($0.songID, $0.itemID, albums[$0.songID]) }
+                    return found
                 } catch {
                     return nil
                 }
@@ -177,6 +196,57 @@ extension MusicLibrary {
             guard authoritativeServerSyncReadToken() == token else { continue }
             guard !deviceLocalExcludedSongIdentities.isEmpty else { return rows }
             return rows.filter { storedSong(id: $0.songID) != nil }
+        }
+        return nil
+    }
+
+    /// 服务端专辑评分要的分组(本机专辑 → 它的歌落在哪几张服务端专辑),在目录那一遍里边走边建,内存与专辑数同阶,
+    /// 不先把整个源的歌攒成数组。本机移除了的歌要按 id 在主线程上筛(少见):那时走攒成数组的老路,结果相同。
+    /// nil:此刻答不了(同 `serverRatedSongsOutsideTheModel`)。
+    func serverAlbumGroupsOutsideTheModel(
+        sourceID: String, sourceType: MusicSourceType, songAlbumIDs: [String: String]
+    ) async -> ServerRatingSyncService.AlbumGroups? {
+        #if DEBUG
+        if Self.serverSyncReadsCannotAnswerForTesting { return nil }
+        #endif
+        guard !songAlbumIDs.isEmpty else { return ServerRatingSyncService.AlbumGroups() }
+        for _ in 1...3 {
+            guard let token = await settledAuthoritativeServerSyncRead(),
+                  let lookup = authoritativeCatalogLookup ?? lookupOutsideTheModel else { return nil }
+            if !deviceLocalExcludedSongIdentities.isEmpty {
+                guard let rows = await serverRatedSongsOutsideTheModel(
+                    sourceID: sourceID, sourceType: sourceType, matching: { songAlbumIDs[$0] != nil }, withAlbumIDs: true
+                ) else { return nil }
+                var groups = ServerRatingSyncService.AlbumGroups()
+                for row in rows {
+                    if let localAlbumID = row.albumID, let serverAlbumID = songAlbumIDs[row.itemID] {
+                        groups.add(localAlbumID: localAlbumID, serverAlbumID: serverAlbumID)
+                    }
+                }
+                return groups
+            }
+            let catalog = lookup.catalog
+            let groups = await Task.detached(priority: .utility) { () -> ServerRatingSyncService.AlbumGroups? in
+                let job = HeavyJobLedger.begin("rating.albums")
+                defer { HeavyJobLedger.end(job) }
+                var groups = ServerRatingSyncService.AlbumGroups()
+                do {
+                    try catalog.forEachSongPathCueFlagAndAlbumID(.source(sourceID), withAlbumID: true) { _, filePath, isCueTrack, albumID in
+                        if let albumID,
+                           let itemID = Self.serverRatingItemID(filePath: filePath, isCueTrack: isCueTrack, sourceType: sourceType),
+                           let serverAlbumID = songAlbumIDs[itemID] {
+                            groups.add(localAlbumID: albumID, serverAlbumID: serverAlbumID)
+                        }
+                        return true
+                    }
+                    return groups
+                } catch {
+                    return nil
+                }
+            }.value
+            guard let groups else { return nil }
+            guard authoritativeServerSyncReadToken() == token else { continue }
+            return groups
         }
         return nil
     }

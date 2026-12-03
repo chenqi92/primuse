@@ -187,7 +187,7 @@ public enum AutomaticLibraryUploadPolicy {
         interval: TimeInterval,
         now: Date
     ) -> Bookkeeping {
-        let withinWindow = lastRestartAt.map { now.timeIntervalSince($0) < interval && $0 <= now.addingTimeInterval(60) } ?? true
+        let withinWindow = lastRestartAt.map { now.timeIntervalSince($0) < interval && $0.timeIntervalSinceReferenceDate <= now.addingTimeInterval(60).timeIntervalSinceReferenceDate } ?? true
         let priorRestarts = (cooldownServed || !withinWindow) ? 0 : consecutiveRestarts
         switch end {
         case .succeeded:

@@ -86,6 +86,10 @@ extension MusicLibrary {
             totals = try? totalsLookup.songCountsBySource()
         }
         if totalsLookup != nil, let totals { songCountBySourceID = totals }
+        // 路上没有未落盘的改动时这一次读到的就是权威值:给每源歌数账本播种(之后入库的一批按增量走,不再整表读)。
+        if let totals, let playable, overlayAtRead?.isEmpty == true {
+            seedSourceCountLedger(totals: totals, playable: playable, publishing: false)
+        }
 
         guard var counts = playable else { return }
         if let lookup {

@@ -78,8 +78,10 @@ struct PlaylistDetailView: View {
     @State private var renamingPlaylist: Playlist?
     /// 「在歌单里找歌」的输入。只筛眼前的行：播放、加入队列、导出照旧按整张歌单。
     @State private var findText = ""
-    /// 只看本歌单里离线可用（本机、已下载或完整缓存）的歌曲。
+    /// 只看本歌单里离线可用（本机、已下载或完整缓存）的歌曲。顶栏菜单里的开关绑稳定的 `offlineOnlyMenuValue`
+    /// (镜像 `effectiveOfflineOnly`):闭包 `Binding` 在 iOS 18 导航栏里会反复失效,卡住主线程(#400)。
     @State private var showsOfflineOnly = false
+    @State private var offlineOnlyMenuValue = false
     // crash-pattern: allow song-id-collection-property 这张歌单里离线能放的歌,以歌单长度为界
     @State private var offlineSongIDs: Set<String>? = nil
     #if os(iOS)
@@ -812,6 +814,10 @@ struct PlaylistDetailView: View {
             locateCurrentButton.locateClearingFilters(songID)
         }
         #endif
+        .onChange(of: effectiveOfflineOnly, initial: true) { _, on in if offlineOnlyMenuValue != on { offlineOnlyMenuValue = on } }
+        .onChange(of: offlineOnlyMenuValue) { _, on in
+            if !sourceManager.isGlobalOfflineMode, showsOfflineOnly != on { showsOfflineOnly = on }
+        }
         .task(id: offlineFilterTaskKey) {
             await refreshOfflineSongIDs()
         }
@@ -956,12 +962,7 @@ struct PlaylistDetailView: View {
         }
 
         Section {
-            Toggle(
-                isOn: Binding(
-                    get: { effectiveOfflineOnly },
-                    set: { if !sourceManager.isGlobalOfflineMode { showsOfflineOnly = $0 } }
-                )
-            ) {
+            Toggle(isOn: $offlineOnlyMenuValue) {
                 Label("filter_offline_available", systemImage: "wifi.slash")
             }
             .disabled(sourceManager.isGlobalOfflineMode)
@@ -2154,14 +2155,12 @@ struct PlaylistDetailView: View {
             MacPlaylistSongCells(
                 song: song,
                 isEmphasized: isCurrent,
+                enablesLinks: tableLayout.enablesMetadataLinks && !selection.isActive,
                 liked: library.isLiked(songID: song.id),
                 plays: playCount,
                 artistName: columns.contains(.artist) ? library.artistDisplayName(for: song) : nil,
-                sourceName: source.map {
-                    $0.name.components(separatedBy: "·").first?
-                        .trimmingCharacters(in: .whitespaces) ?? $0.name
-                },
-                sourceDotColor: source.map { macSourceDotColor(for: $0) },
+                sourceName: source.map(MacSongTableLayout.sourceDisplayName(for:)),
+                sourceDotColor: source.map(MacSongTableLayout.sourceDotColor(for:)),
                 columns: columns,
                 columnWidths: Dictionary(uniqueKeysWithValues: columns.map { ($0, tableLayout.width($0)) })
             )
@@ -2171,8 +2170,7 @@ struct PlaylistDetailView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .frame(minHeight: 44)
-        .pmRowBackground(selected: isCurrent)
-        .contentShape(Rectangle())
+        .macSongScrollingRowSurface(selected: isCurrent)
         .onTapGesture { playSong(song) }
         .accessibilityElement(children: .combine)
     }
@@ -2327,17 +2325,6 @@ struct PlaylistDetailView: View {
             }
             .frame(maxHeight: .infinity, alignment: .center)
         }
-    }
-
-    /// 用源类型 hash 出稳定彩色点 (跟 sidebar 同算法)。
-    private func macSourceDotColor(for source: MusicSource) -> Color {
-        let palette: [Color] = [
-            PMColor.flac, PMColor.dsd, PMColor.warn, PMColor.brand,
-            Color(red: 0.4, green: 0.7, blue: 0.95),
-            Color(red: 0.7, green: 0.6, blue: 0.95),
-        ]
-        let h = source.type.rawValue.utf8.reduce(0) { ($0 + Int($1)) % palette.count }
-        return palette[h]
     }
     #endif
 
@@ -2885,6 +2872,7 @@ struct PlaylistReorderSheet: View {
 private struct MacPlaylistSongCells: View, Equatable {
     let song: Song
     let isEmphasized: Bool
+    var enablesLinks = false
     let liked: Bool
     let plays: Int
     let artistName: String?
@@ -2928,9 +2916,9 @@ private struct MacPlaylistSongCells: View, Equatable {
                     }
                 }
             case .artist:
-                MacSongTableArtistCell(song: song, displayName: artistName)
+                MacSongTableArtistCell(song: song, displayName: artistName, enablesLinks: enablesLinks)
             case .album:
-                MacSongTableAlbumCell(song: song)
+                MacSongTableAlbumCell(song: song, enablesLinks: enablesLinks)
             case .format:
                 HStack(spacing: 6) {
                     PMFormatPill.forFormat(song.codecFormat.displayName)

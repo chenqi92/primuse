@@ -268,7 +268,7 @@ extension LibraryCatalog {
     ) throws -> Bool {
         guard LibraryCatalogWriteFailure.isIndexCorruption(error) else { return false }
         let detail = (error as? DatabaseError)?.message ?? "-"
-        let added = try pool.write { db -> [String] in
+        let (added, droppedLegacyTitle) = try pool.write { db -> (added: [String], droppedLegacyTitle: Bool) in
             var requalification = try Self.requalificationState(in: db)
             if let suspect = requalification.current {
                 requalification.current = nil
@@ -277,21 +277,26 @@ extension LibraryCatalog {
                     // 真正的元凶若是另一条,重试还会失败,下一次自愈没有嫌疑了,再全部拆掉(镜像允许同一笔写入两次)。
                     requalification.names.remove(suspect)
                     try Self.saveRequalificationState(requalification, in: db)
-                    return try Self.quarantineIndexes([suspect], in: db)
+                    return (try Self.quarantineIndexes([suspect], in: db), false)
                 }
                 // 记号还在、索引已不在:只清记号,按没有嫌疑处理。
                 try Self.saveRequalificationState(requalification, in: db)
             }
             let added = try Self.quarantineIndexes(LibraryCatalogSchema.localizedIndexes.map(\.name), in: db)
+            // 旧版的标题索引不在登记表里,但失败的写入可能就是它造成的(它还没被二进制键索引换掉):也拆,不进隔离名单。
+            // 专辑墙、艺人列表的旧索引(切换之前还在的 `album_title`、`artist_name`)也一样。
+            let droppedTitle = try Self.dropLegacyTitleIndex(in: db)
+            let droppedNames = try Self.dropLegacyNameIndexes(in: db)
+            let droppedLegacyTitle = droppedTitle || droppedNames > 0
             // 没有剩下的本地化索引可验证了。
             try Self.setMeta(MetaKey.indexVerifiedIdentity, try Self.collationIdentity(in: db), in: db)
             // 这次新隔离的(不含早就隔离的,尤其不含验证隔离的)再得一次机会,在后台一条一条验证。
             try Self.offerForRequalification(added, in: db)
-            return added
+            return (added, droppedLegacyTitle)
         }
         for name in added {
             onQuarantined(LocalizedIndexQuarantine(name: name, reason: .writeFailure, detail: detail))
         }
-        return !added.isEmpty
+        return !added.isEmpty || droppedLegacyTitle
     }
 }
