@@ -325,12 +325,9 @@ struct MacContentView: View {
                             // 播放页铺满全屏窗口(全屏效果、原生全屏双栏、全屏 MV)才算沉浸画面,播放时屏幕常亮
                             // 只在这时起作用;点绿灯进的资料库全屏没有播放页,不算。
                             .screenIdleImmersiveSurface(isWindowFullScreen)
-                            .macSwipeBackHandler(
-                                priority: .overlay,
-                                action: isWindowFullScreen ? nil : {
-                                    pmWithAnimation(.panel) { nowPlayingPresented = false }
-                                }
-                            )
+                            .macSwipeBackHandler(priority: .overlay, action: isWindowFullScreen ? nil : {
+                                pmWithAnimation(.panel) { nowPlayingPresented = false }
+                            })
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                             .onAppear { homeModel.diagnostics.setCovered(true) }
                             .onDisappear { homeModel.diagnostics.setCovered(false) }
