@@ -508,28 +508,22 @@ struct RadioStationArtworkView: View {
     var cornerRadius: CGFloat
     var liveArtworkURLString: String? = nil
 
-    private var validLiveURL: URL? {
-        guard let raw = liveArtworkURLString?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !raw.isEmpty,
-              let url = URL(string: raw),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "https" || scheme == "http",
-              url.host?.isEmpty == false else { return nil }
-        return url
+    private var normalizedLiveArtworkURL: String? {
+        RadioLogoURLPolicy.normalized(liveArtworkURLString)
     }
 
     var body: some View {
         ZStack {
             RadioStationArtworkContent(station: station, decodeSize: size)
-            if let validLiveURL {
-                AsyncImage(url: validLiveURL) { phase in
-                    if case .success(let image) = phase {
-                        image
-                            .resizable()
-                            .scaledToFill()
-                    }
-                }
-                .id(validLiveURL)
+            if let liveURL = normalizedLiveArtworkURL {
+                CachedArtworkView(
+                    coverRef: liveURL,
+                    songID: nil,
+                    size: size,
+                    cornerRadius: 0,
+                    sourceID: RadioStation.playbackSourceID,
+                    showsPlaceholder: false
+                )
             }
         }
         .frame(width: size, height: size)

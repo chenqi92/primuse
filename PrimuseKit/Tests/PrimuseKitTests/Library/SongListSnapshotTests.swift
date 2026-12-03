@@ -15,7 +15,8 @@ struct SongListSnapshotTests {
         let ascending = LibrarySongSortOrder.title.selecting(.fileName)
         let descending = ascending.selecting(.fileName)
         #expect(sortedIDs(songs, by: ascending) == ["a", "b", "u", "z"])
-        #expect(sortedIDs(songs, by: descending) == ["z", "u", "a", "b"])
+        // 同名文件(a、b 都是 Track 2.flac)按 id 兜底,兜底也跟着方向:降序正好是升序倒过来。
+        #expect(sortedIDs(songs, by: descending) == ["z", "u", "b", "a"])
         #expect(descending.selecting(.fileName) == ascending)
     }
 
@@ -212,7 +213,9 @@ struct SongListSnapshotTests {
 
         let snapshot = SongListSnapshotBuilder.build(songs: songs, order: .dateAdded)
 
-        #expect(snapshot.rows.map(\.id) == ["a", "b", "z"])
+        // 新的在前(降序),同一时间加入的按 id 降序;最早加入在前时正好倒过来。
+        #expect(snapshot.rows.map(\.id) == ["b", "a", "z"])
+        #expect(SongListSnapshotBuilder.build(songs: songs, order: .dateAddedOldest).rows.map(\.id) == ["z", "a", "b"])
     }
 
     @Test("Title and date sorting support both directions")
@@ -241,7 +244,7 @@ struct SongListSnapshotTests {
             song(id: "a", title: "Newer A", lastModified: newer),
         ]
 
-        #expect(sortedIDs(songs, by: .sourceDate) == ["a", "b", "old", "missing"])
+        #expect(sortedIDs(songs, by: .sourceDate) == ["b", "a", "old", "missing"])
         #expect(sortedIDs(songs, by: .sourceDateOldest) == ["old", "a", "b", "missing"])
     }
 
@@ -356,11 +359,11 @@ struct SongListSnapshotTests {
         #expect(sortedIDs(songs, by: .serverPlayCount, values: values) == ["a", "b", "c"])
         #expect(sortedIDs(songs, by: .serverPlayCountDescending, values: values) == ["b", "a", "c"])
         #expect(sortedIDs(songs, by: .source, values: values) == ["b", "a", "c"])
-        #expect(sortedIDs(songs, by: .sourceDescending, values: values) == ["a", "c", "b"])
+        #expect(sortedIDs(songs, by: .sourceDescending, values: values) == ["c", "a", "b"])
         #expect(sortedIDs(songs, by: .yearDescending, values: values) == ["b", "a", "c"])
         #expect(sortedIDs(songs, by: .bitRate, values: values) == ["a", "b", "c"])
         #expect(sortedIDs(songs, by: .bitDepthDescending, values: values) == ["a", "b", "c"])
-        #expect(sortedIDs(songs, by: .downloadedFirst, values: values) == ["b", "a", "c"])
+        #expect(sortedIDs(songs, by: .downloadedFirst, values: values) == ["b", "c", "a"])
         #expect(sortedIDs(songs, by: .downloaded, values: values) == ["a", "c", "b"])
     }
 

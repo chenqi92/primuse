@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PrimuseKit
 
 extension MetadataBackfillService {
@@ -129,6 +130,47 @@ extension MetadataBackfillService {
         private static func singleSourceID(of scope: LibrarySongScope) -> String? {
             guard let sourceID = scope.sourceID, scope.kinds == nil, scope.includesDisabledSources else { return nil }
             return sourceID
+        }
+    }
+
+    #if DEBUG
+    /// 测试:设成空数组之后每走一遍「不许驱逐的封面」记一笔(哪个目录、是不是在主线程上);nil 时不记。
+    nonisolated static let evictionProtectionWalksOnMainForTesting = OSAllocatedUnfairLock<[(catalog: String, onMain: Bool)]?>(
+        initialState: nil
+    )
+    #endif
+
+    /// 「不许为了腾空间删掉」的封面(见 `evictionProtectedCoverRefs()`):整库走一遍,哪个线程都行。nil:走的时候目录答不了。
+    nonisolated static func evictionProtectedCoverRefs(in stream: CatalogSongStreamSnapshot, directIDs: Set<String>) -> Set<String>? {
+        #if DEBUG
+        let isMain = Thread.isMainThread, catalog = stream.catalog.path
+        evictionProtectionWalksOnMainForTesting.withLock { $0?.append((catalog, isMain)) }
+        #endif
+        var refs: Set<String> = []
+        do {
+            try stream.forEachSong { song in
+                guard directIDs.contains(song.sourceID) || song.isCueTrack || song.isStreamDescriptor,
+                      let ref = song.coverArtFileName, !ref.isEmpty,
+                      !ref.contains("/"), !ref.contains("://") else { return true }
+                refs.insert(ref)
+                return true
+            }
+            return refs
+        } catch {
+            return nil
+        }
+    }
+
+    /// 同上,在全局队列上走(DL9):定期清理在退到后台十几秒后到这里,以前在主线程上走,37 万首的真机上主线程被它卡了
+    /// 8 秒以上(还排在目录读连接池后面等)。`stream` 为 nil(曲库答不出来)时为 nil。
+    nonisolated static func evictionProtectedCoverRefsOffTheMain(
+        _ stream: CatalogSongStreamSnapshot?, directIDs: Set<String>
+    ) async -> Set<String>? {
+        guard let stream else { return nil }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                continuation.resume(returning: evictionProtectedCoverRefs(in: stream, directIDs: directIDs))
+            }
         }
     }
 

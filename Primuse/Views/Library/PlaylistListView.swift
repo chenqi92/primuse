@@ -397,8 +397,7 @@ struct PlaylistListView: View {
                     }
                     #endif
             } else {
-                NavigationLink(value: playlist) { playlistRow(playlist) }
-                    .mediaZoomSource(.playlist, id: playlist.id)
+                NavigationLink(value: playlist) { playlistRow(playlist, usesZoomSource: true) }
                     // 左滑仅弹出确认框而非立即删行，不能走 onDelete 或 destructive role，否则 UIKit 会按已删行提交动画导致集合视图断言崩溃。
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         if playlist.id != MusicLibrary.likedSongsPlaylistID {
@@ -425,7 +424,7 @@ struct PlaylistListView: View {
     }
 
     private func smartPlaylistLink(_ smart: SmartPlaylist) -> some View {
-        NavigationLink(value: smart) { smartPlaylistRow(smart) }
+        NavigationLink(value: smart) { smartPlaylistRow(smart, usesZoomSource: true) }
             .disabled(isOrderingPlaylists)
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 if !isOrderingPlaylists {
@@ -861,10 +860,11 @@ struct PlaylistListView: View {
         #endif
     }
 
-    private func playlistRow(_ playlist: Playlist) -> some View {
+    private func playlistRow(_ playlist: Playlist, usesZoomSource: Bool = false) -> some View {
         let summary = library.songSummary(forPlaylist: playlist.id)
         return HStack(spacing: 12) {
             PlaylistArtworkView(playlist: playlist, size: 48, cornerRadius: 8)
+                .if(usesZoomSource) { $0.mediaZoomSource(.playlist, id: playlist.id, shape: .roundedRect(8)) }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(playlist.name).font(.body)
@@ -883,7 +883,7 @@ struct PlaylistListView: View {
         }
     }
 
-    private func smartPlaylistRow(_ smart: SmartPlaylist) -> some View {
+    private func smartPlaylistRow(_ smart: SmartPlaylist, usesZoomSource: Bool = false) -> some View {
         let isAI = smart.effectiveKind == .ai
         return HStack(spacing: 12) {
             ZStack {
@@ -900,6 +900,7 @@ struct PlaylistListView: View {
                     .foregroundStyle(.white)
             }
             .frame(width: 48, height: 48)
+            .if(usesZoomSource) { $0.mediaZoomSource(.smartPlaylist, id: smart.id, shape: .roundedRect(8)) }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(smart.name).font(.body)
@@ -1707,7 +1708,7 @@ private struct SmartPlaylistDestinationModifier: ViewModifier {
             content
         } else {
             content.navigationDestination(for: SmartPlaylist.self) { smart in
-                SmartPlaylistDetailView(smartPlaylistID: smart.id)
+                SmartPlaylistDetailView(smartPlaylistID: smart.id).mediaZoomDestination(.smartPlaylist, id: smart.id)
             }
         }
     }

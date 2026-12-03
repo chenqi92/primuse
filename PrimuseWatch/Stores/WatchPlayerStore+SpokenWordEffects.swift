@@ -36,8 +36,11 @@ struct ContextSnapshot: Sendable {
     let outputKind: String
     let playbackRate: Double
     let volumeChangedAt: TimeInterval
-    let canToggleRadioVoiceEnhance: Bool
-    let radioVoiceEnhanceEnabled: Bool
+    let canToggleVoiceBoost: Bool
+    let voiceBoostEnabled: Bool
+    let canCycleSmartSpeed: Bool
+    let smartSpeedLevel: String
+    let canCyclePlaybackRate: Bool
 
     init(_ ctx: [String: Any]) {
         songID = ctx["songID"] as? String ?? ""
@@ -74,23 +77,84 @@ struct ContextSnapshot: Sendable {
         let rate = ctx["playbackRate"] as? Double ?? 1
         playbackRate = rate.isFinite && rate > 0 ? rate : 1
         volumeChangedAt = ctx["volumeChangedAt"] as? Double ?? 0
-        canToggleRadioVoiceEnhance = ctx["canToggleRadioVoiceEnhance"] as? Bool ?? false
-        radioVoiceEnhanceEnabled = ctx["radioVoiceEnhanceEnabled"] as? Bool ?? false
+        canToggleVoiceBoost = ctx["canToggleVoiceBoost"] as? Bool ?? false
+        voiceBoostEnabled = ctx["voiceBoostEnabled"] as? Bool ?? false
+        canCycleSmartSpeed = ctx["canCycleSmartSpeed"] as? Bool ?? false
+        smartSpeedLevel = ctx["smartSpeedLevel"] as? String ?? "off"
+        canCyclePlaybackRate = ctx["canCyclePlaybackRate"] as? Bool ?? false
     }
 }
 
 extension WatchPlayerStore {
-    func toggleRadioVoiceEnhance() {
-        guard canToggleRadioVoiceEnhance, !isOfflinePlayback else { return }
+    var offersSpokenWordEffectsControls: Bool {
+        !isOfflinePlayback && (canToggleVoiceBoost || canCycleSmartSpeed || canCyclePlaybackRate)
+    }
+
+    var formattedPlaybackRate: String {
+        let rounded = (playbackRate * 100).rounded() / 100
+        if abs(rounded - rounded.rounded()) < 0.005 {
+            return "\(Int(rounded.rounded()))×"
+        }
+        let tenths = (rounded * 10).rounded() / 10
+        if abs(rounded - tenths) < 0.005 {
+            return String(format: "%.1f×", rounded)
+        }
+        return String(format: "%.2f×", rounded)
+    }
+
+    var smartSpeedTitleKey: String {
+        switch smartSpeedLevel {
+        case "mild": return "ext.watch.smartSpeed.mild"
+        case "standard": return "ext.watch.smartSpeed.standard"
+        case "strong": return "ext.watch.smartSpeed.strong"
+        default: return "ext.watch.smartSpeed.off"
+        }
+    }
+
+    var smartSpeedIsActive: Bool {
+        smartSpeedLevel == "mild" || smartSpeedLevel == "standard" || smartSpeedLevel == "strong"
+    }
+
+    func toggleVoiceBoost() {
+        guard canToggleVoiceBoost, !isOfflinePlayback else { return }
         guard canSendRealtimeCommand else {
             requestCurrentState()
             return
         }
         WKInterfaceDevice.current().play(.click)
-        let previous = radioVoiceEnhanceEnabled
-        radioVoiceEnhanceEnabled.toggle()
-        send(["command": "toggleRadioVoiceEnhance"]) { [weak self] in
-            self?.radioVoiceEnhanceEnabled = previous
+        let previous = voiceBoostEnabled
+        voiceBoostEnabled.toggle()
+        send(["command": "toggleVoiceBoost"]) { [weak self] in
+            self?.voiceBoostEnabled = previous
         }
+    }
+
+    func cycleSmartSpeed() {
+        guard canCycleSmartSpeed, !isOfflinePlayback else { return }
+        guard canSendRealtimeCommand else {
+            requestCurrentState()
+            return
+        }
+        WKInterfaceDevice.current().play(.click)
+        let previous = smartSpeedLevel
+        switch smartSpeedLevel {
+        case "off": smartSpeedLevel = "mild"
+        case "mild": smartSpeedLevel = "standard"
+        case "standard": smartSpeedLevel = "strong"
+        default: smartSpeedLevel = "off"
+        }
+        send(["command": "cycleSmartSpeed"]) { [weak self] in
+            self?.smartSpeedLevel = previous
+        }
+    }
+
+    func cyclePlaybackRate() {
+        guard canCyclePlaybackRate, !isOfflinePlayback else { return }
+        guard canSendRealtimeCommand else {
+            requestCurrentState()
+            return
+        }
+        WKInterfaceDevice.current().play(.click)
+        send(["command": "cyclePlaybackRate"])
     }
 }

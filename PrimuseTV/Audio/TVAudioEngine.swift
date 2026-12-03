@@ -139,15 +139,16 @@ final class TVAudioEngine {
     var onRemotePreviousTrack: (() -> Void)?
     var onRemoteNextTrack: (() -> Void)?
 
-    private var player: AVPlayer
+    var player: AVPlayer
     private var timeObserver: Any?
     private var timeObservationID: UUID?
     private var endObserver: NSObjectProtocol?
-    private var stalledObserver: NSObjectProtocol?
+    var stalledObserver: NSObjectProtocol?
+    @ObservationIgnored var failedToPlayToEndObserver: NSObjectProtocol?
     private var segmentBoundaryObserver: Any?
     private var itemStatusObs: NSKeyValueObservation?
-    private var playerStatusObs: NSKeyValueObservation?
-    private var playerTimeControlObs: NSKeyValueObservation?
+    var playerStatusObs: NSKeyValueObservation?
+    var playerTimeControlObs: NSKeyValueObservation?
     private var sessionCategoryConfigured = false
     private var sessionIsActive = false
     /// 会话启停是同步的跨进程调用。暂停时的停用要通知其他 app,实测在主线程卡 600ms 以上,
@@ -156,25 +157,26 @@ final class TVAudioEngine {
     @ObservationIgnored private var pendingSessionDeactivation: Task<Void, Never>?
     private var resourceLoader: TVStreamResourceLoader?   // 自定义播放头时强引用(delegate 弱持有)
     private var protocolLoader: TVProtocolResourceLoader?  // 协议直连(SMB/NFS/FTP/SFTP)时强引用
-    private var activeItemID: ObjectIdentifier?
+    var activeItemID: ObjectIdentifier?
     private var playbackSegment = TVPlaybackSegment(cueStartTime: nil, cueEndTime: nil, storedDuration: 0)
     private var segmentEndHandled = false
     private var pendingStartID: UUID?
     @ObservationIgnored private var pendingSeekID: UUID?
     private var failureReportedForSelection = false
-    @ObservationIgnored private var liveStallTask: Task<Void, Never>?
+    @ObservationIgnored var liveStallTask: Task<Void, Never>?
     /// Watches a requested song that is not producing audio: ends the wait
     /// once the device has been offline a few seconds, or the buffer has not
     /// grown for a while (see `startWaitWatchdog`).
-    @ObservationIgnored private var waitWatchdogTask: Task<Void, Never>?
+    @ObservationIgnored var waitWatchdogTask: Task<Void, Never>?
     /// Why the current selection failed, when the network was the reason.
     /// The store does not retry such a failure on its own: Play retries it.
     private(set) var lastRemoteFailure: RemoteReadFailure?
+    @ObservationIgnored var lastLiveFailureShouldReconnect = true
     @ObservationIgnored private var audioSessionObservers: [NSObjectProtocol] = []
-    private var shouldResumeAfterInterruption = false
+    var shouldResumeAfterInterruption = false
     private var liveMetadataOutput: AVPlayerItemMetadataOutput?
     private var liveMetadataReceiver: TVLiveMetadataReceiver?
-    private var liveStartedAt: Date?
+    var liveStartedAt: Date?
     /// 这一次选歌(`prepareForSelection`)的时刻,出声后记一行用了多久就清掉;
     /// 真机日志靠它比较切歌之间的空白(#209)。
     @ObservationIgnored private var selectionRequestedAt: TimeInterval?
@@ -210,7 +212,7 @@ final class TVAudioEngine {
     private(set) var isKaraokeTapInstalled = false
     @ObservationIgnored private var remotePreviousTrackCommandEnabled = false
     @ObservationIgnored private var remoteNextTrackCommandEnabled = false
-    private var liveRequest: LiveRequest?
+    var liveRequest: LiveRequest?
 
     // 非原生格式(APE/WavPack/DSD 等 AVPlayer 解不了的)走 SFBAudioEngine。两引擎并列,
     // usingSFB 决定 play/pause/seek/时间读取走哪一个。
@@ -392,7 +394,7 @@ extension TVAudioEngine {
     }
 
     func setSpokenWordRate(_ rate: Double) {
-        let clamped = rate.isFinite ? min(2, max(0.5, rate)) : 1
+        let clamped = Double(SpokenWordPlaybackRatePolicy.clamped(Float(rate)))
         guard clamped != spokenWordRate else { return }
         currentTime = interpolatedTime()
         spokenWordRate = clamped
@@ -486,7 +488,7 @@ extension TVAudioEngine {
     /// 0 for an ordinary file. The karaoke tap sees file time.
     var playbackPhysicalStart: TimeInterval { playbackSegment.physicalStart }
 
-    private struct LiveRequest: Sendable {
+    struct LiveRequest: Sendable {
         let id: UUID
         let url: URL
         let headers: [String: String]
@@ -673,6 +675,7 @@ extension TVAudioEngine {
         segmentEndHandled = false
         failureReportedForSelection = false
         lastRemoteFailure = nil
+        lastLiveFailureShouldReconnect = true
         status = .loading
         if managesSystemPlayback {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -728,6 +731,7 @@ extension TVAudioEngine {
         status = .loading
         failureReportedForSelection = false
         lastRemoteFailure = nil
+        lastLiveFailureShouldReconnect = true
         let item: AVPlayerItem
         // 所有 http(s) 流都走 resource loader:它能接受自签证书(个人 NAS)、带自定义头
         // (UA/Bearer)、按 Range 取数支持 seek。裸 AVPlayerItem(url:) 对自签证书会
@@ -824,6 +828,7 @@ extension TVAudioEngine {
         liveStartedAt = nil
         failureReportedForSelection = false
         lastRemoteFailure = nil
+        lastLiveFailureShouldReconnect = true
         playbackSegment = TVPlaybackSegment(
             cueStartTime: nil,
             cueEndTime: nil,
@@ -885,7 +890,10 @@ extension TVAudioEngine {
         liveMetadataReceiver = receiver
         liveMetadataOutput = output
         finishLoad(item: item)
-        play()
+        _ = play()
+        if let expectedItemID = activeItemID {
+            scheduleLiveStallRecovery(expectedItemID: expectedItemID)
+        }
     }
 
     private func startDecodedLiveRadio(_ request: LiveRequest) {
@@ -1030,6 +1038,7 @@ extension TVAudioEngine {
         status = .loading
         failureReportedForSelection = false
         lastRemoteFailure = nil
+        lastLiveFailureShouldReconnect = true
         guard let url = TVProtocolResourceLoader.makeURL() else {
             reportFailure(PMString("ext.tv.playback.cannotBuildURL"))
             return
@@ -1068,6 +1077,7 @@ extension TVAudioEngine {
             let status = item.status
             let errorMessage = item.error?.localizedDescription
             let remoteFailure = TVRemoteFailureText.failure(for: item.error)
+            let shouldReconnectLive = RadioReconnectPolicy.shouldReconnect(error: item.error)
             let itemDuration = item.duration.seconds
             Task { @MainActor [weak self, weak item] in
                 guard let self, let item, self.player.currentItem === item,
@@ -1080,6 +1090,9 @@ extension TVAudioEngine {
                     plog("📺 TV engine: item FAILED — \(msg)")
                     if self.beginDecodedLiveRadioFallbackIfNeeded() {
                         return
+                    }
+                    if self.isLiveStream {
+                        self.lastLiveFailureShouldReconnect = shouldReconnectLive
                     }
                     if let remoteFailure, !self.isLiveStream {
                         self.reportRemoteFailure(remoteFailure)
@@ -1129,7 +1142,8 @@ extension TVAudioEngine {
                 case .waitingToPlayAtSpecifiedRate:
                     self.scheduleLiveStallRecovery(expectedItemID: observedItemID)
                 case .paused:
-                    break
+                    self.liveStallTask?.cancel()
+                    self.liveStallTask = nil
                 @unknown default:
                     self.scheduleLiveStallRecovery(expectedItemID: observedItemID)
                 }
@@ -1195,6 +1209,7 @@ extension TVAudioEngine {
         status = .loading
         failureReportedForSelection = false
         lastRemoteFailure = nil
+        lastLiveFailureShouldReconnect = true
         decodedTemporaryFileURL = fileURL
         selectionStartRoute = "decoded"
         usingSFB = true
@@ -2144,7 +2159,7 @@ extension TVAudioEngine {
         reportFailure(TVRemoteFailureText.message(for: failure))
     }
 
-    private func reportFailure(_ message: String) {
+    func reportFailure(_ message: String) {
         guard !failureReportedForSelection else { return }
         failureReportedForSelection = true
         removePeriodicObserver()
@@ -2169,59 +2184,6 @@ extension TVAudioEngine {
         // Call out only after local state is terminal. The owner may
         // synchronously select a replacement item from this callback.
         onFailure?(message)
-    }
-
-    private func installStalledObserver(
-        for item: AVPlayerItem,
-        expectedItemID: ObjectIdentifier
-    ) {
-        guard isLiveStream else { return }
-        stalledObserver = NotificationCenter.default.addObserver(
-            forName: AVPlayerItem.playbackStalledNotification,
-            object: item,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.scheduleLiveStallRecovery(expectedItemID: expectedItemID)
-            }
-        }
-    }
-
-    private func scheduleLiveStallRecovery(expectedItemID: ObjectIdentifier) {
-        guard isLiveStream,
-              activeItemID == expectedItemID,
-              liveStallTask == nil else { return }
-        let requestID = liveRequest?.id
-        let delay: Duration = liveStartedAt == nil ? .seconds(20) : .seconds(8)
-        liveStallTask = Task { @MainActor [weak self] in
-            do {
-                try await Task.sleep(for: delay)
-            } catch {
-                return
-            }
-            guard let self,
-                  self.isLiveStream,
-                  self.liveRequest?.id == requestID,
-                  self.activeItemID == expectedItemID,
-                  self.player.currentItem.map(ObjectIdentifier.init) == expectedItemID,
-                  self.player.timeControlStatus != .playing else { return }
-            self.liveStallTask = nil
-            self.reportFailure(PMString("ext.tv.playback.failed"))
-        }
-    }
-
-    private func removeStalledObserver() {
-        liveStallTask?.cancel()
-        liveStallTask = nil
-        waitWatchdogTask?.cancel()
-        waitWatchdogTask = nil
-        playerTimeControlObs?.invalidate()
-        playerTimeControlObs = nil
-        playerStatusObs?.invalidate()
-        playerStatusObs = nil
-        guard let stalledObserver else { return }
-        NotificationCenter.default.removeObserver(stalledObserver)
-        self.stalledObserver = nil
     }
 
     private func setupAudioSessionObservers() {
@@ -2460,6 +2422,7 @@ extension TVAudioEngine {
         liveMetadataReceiver = nil
         liveDidAttemptDecodedFallback = false
         liveDecodedFallbackNeedsValidation = false
+        lastLiveFailureShouldReconnect = true
         shouldResumeAfterInterruption = false
     }
 
@@ -2984,25 +2947,6 @@ enum TVRemoteFailureText {
             return failure(for: underlying)
         }
         return nil
-    }
-}
-
-/// Feeds `NetworkPathState` on the TV, so waits on remote audio can tell
-/// that the device has no network at all.
-enum TVNetworkPathRecorder {
-    nonisolated(unsafe) private static var monitor: NWPathMonitor?
-    private static let lock = NSLock()
-
-    static func start() {
-        lock.lock()
-        defer { lock.unlock() }
-        guard monitor == nil else { return }
-        let pathMonitor = NWPathMonitor()
-        pathMonitor.pathUpdateHandler = { path in
-            NetworkPathState.record(unsatisfied: path.status == .unsatisfied)
-        }
-        pathMonitor.start(queue: DispatchQueue(label: "com.welape.primuse.tv.network-path"))
-        monitor = pathMonitor
     }
 }
 #endif

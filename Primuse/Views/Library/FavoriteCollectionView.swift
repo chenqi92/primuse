@@ -159,21 +159,22 @@ struct FavoriteCollectionArtwork: View {
     let entry: FavoriteCollectionEntry
     let size: CGFloat
     var cornerRadius: CGFloat = 16
+    var usesZoomSource = false
 
     @AppStorage(QuickAccessCoverStyle.storageKey) private var style = QuickAccessCoverStyle.automatic
 
     var body: some View {
         switch entry {
         case .album(let album):
-            QuickAccessArtworkView(item: .album(album), size: size, cornerRadius: cornerRadius) {
+            QuickAccessArtworkView(item: .album(album), size: size, cornerRadius: cornerRadius, usesZoomSource: usesZoomSource) {
                 AlbumArtworkView(album: album, size: size, cornerRadius: cornerRadius)
             }
         case .artist(let artist):
-            QuickAccessArtworkView(item: .artist(artist), size: size, cornerRadius: cornerRadius) {
+            QuickAccessArtworkView(item: .artist(artist), size: size, cornerRadius: cornerRadius, usesZoomSource: usesZoomSource) {
                 ArtistArtworkView(artist: artist, size: size, cornerRadius: size / 2)
             }
         case .playlist(let playlist):
-            QuickAccessArtworkView(item: .playlist(playlist), size: size, cornerRadius: cornerRadius) {
+            QuickAccessArtworkView(item: .playlist(playlist), size: size, cornerRadius: cornerRadius, usesZoomSource: usesZoomSource) {
                 if playlist.id == MusicLibrary.likedSongsPlaylistID {
                     FavoriteLikedSongsArtwork(size: size, cornerRadius: cornerRadius)
                 } else {
@@ -184,6 +185,7 @@ struct FavoriteCollectionArtwork: View {
             HomeFolderArtwork(node: node, size: size, cornerRadius: style == .circle ? size / 2 : cornerRadius)
         case .book(let favorite):
             FavoriteBookArtwork(song: favorite.songs.first, size: size, cornerRadius: cornerRadius)
+                .if(usesZoomSource) { $0.mediaZoomSource(.spokenWordBook, id: favorite.book.id, shape: .roundedRect(cornerRadius)) }
         }
     }
 }
@@ -516,17 +518,14 @@ struct FavoriteCollectionView: View {
             NavigationLink(value: album) { cardLabel(entry) }
                 .buttonStyle(.pmPressable)
                 .contextMenu { menu(entry) }
-                .mediaZoomSource(.album, id: album.id)
         case .artist(let artist):
             NavigationLink(value: artist) { cardLabel(entry) }
                 .buttonStyle(.pmPressable)
                 .contextMenu { menu(entry) }
-                .mediaZoomSource(.artist, id: artist.id)
         case .playlist(let playlist):
             NavigationLink(value: playlist) { cardLabel(entry) }
                 .buttonStyle(.pmPressable)
                 .contextMenu { menu(entry) }
-                .mediaZoomSource(.playlist, id: playlist.id)
         case .folder(let node):
             NavigationLink {
                 HomeFolderBrowser(nodeID: node.id)
@@ -557,7 +556,7 @@ struct FavoriteCollectionView: View {
     private func cardLabel(_ entry: FavoriteCollectionEntry) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             GeometryReader { geometry in
-                FavoriteCollectionArtwork(entry: entry, size: geometry.size.width)
+                FavoriteCollectionArtwork(entry: entry, size: geometry.size.width, usesZoomSource: true)
                     .environment(folderModel)
             }
             .aspectRatio(1, contentMode: .fit)

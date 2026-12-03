@@ -1,5 +1,4 @@
 import Foundation
-import Observation
 
 /// 直播电台连接失败时是否值得自动重连的分类策略。
 /// 瞬时网络错误（超时、断网、DNS/主机暂时不可达等）应触发指数退避重连；
@@ -32,6 +31,12 @@ public enum RadioReconnectPolicy {
             return shouldReconnect(errorDomain: underlying.domain, errorCode: underlying.code)
         }
         return false
+    }
+
+    public static func backoffDelaySeconds(attempt: Int, immediate: Bool = false) -> TimeInterval {
+        guard !immediate else { return 0 }
+        let clampedExponent = min(max(0, attempt - 1), 4)
+        return min(pow(2.0, Double(clampedExponent)), 15.0)
     }
 }
 
@@ -138,70 +143,5 @@ public enum RadioStallWatchdogPolicy {
             return false
         }
         return hasPendingReconnect || !isPlaying
-    }
-}
-
-/// 按电台保存语音增强开关（所有既有与新建电台默认关闭，仅在用户主动切换时持久化）。
-@MainActor
-@Observable
-public final class RadioVoiceEnhancementPreferences {
-    public private(set) var revision = 0
-    private var enabledStationIDs: Set<String>
-    @ObservationIgnored private let defaults: UserDefaults
-
-    public init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        let stored = defaults.stringArray(forKey: Self.storageKey) ?? []
-        self.enabledStationIDs = Set(stored.filter { !$0.isEmpty })
-    }
-}
-
-extension RadioVoiceEnhancementPreferences {
-    public static let shared = RadioVoiceEnhancementPreferences()
-    public static let didChange = Notification.Name("primuse.radioVoiceEnhancementDidChange")
-    public static let storageKey = "primuse.radio.voiceEnhancementStationIDs.v1"
-
-    public func isEnabled(forStationID stationID: String) -> Bool {
-        guard !stationID.isEmpty else { return false }
-        return enabledStationIDs.contains(stationID)
-    }
-
-    public func setEnabled(_ enabled: Bool, forStationID stationID: String) {
-        guard !stationID.isEmpty else { return }
-        let changed: Bool
-        if enabled {
-            changed = enabledStationIDs.insert(stationID).inserted
-        } else {
-            changed = enabledStationIDs.remove(stationID) != nil
-        }
-        guard changed else { return }
-        persist()
-    }
-
-    @discardableResult
-    public func toggle(forStationID stationID: String) -> Bool {
-        guard !stationID.isEmpty else { return false }
-        let target = !enabledStationIDs.contains(stationID)
-        setEnabled(target, forStationID: stationID)
-        return target
-    }
-
-    public func clear(stationIDs: [String]) {
-        var removedAny = false
-        for stationID in stationIDs where enabledStationIDs.remove(stationID) != nil {
-            removedAny = true
-        }
-        guard removedAny else { return }
-        persist()
-    }
-
-    private func persist() {
-        revision &+= 1
-        if enabledStationIDs.isEmpty {
-            defaults.removeObject(forKey: Self.storageKey)
-        } else {
-            defaults.set(enabledStationIDs.sorted(), forKey: Self.storageKey)
-        }
-        NotificationCenter.default.post(name: Self.didChange, object: self)
     }
 }

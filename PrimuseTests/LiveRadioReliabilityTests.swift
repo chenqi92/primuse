@@ -19,11 +19,14 @@ final class LiveRadioReliabilityTests: XCTestCase {
     func testPerStationRadioVoiceEnhancementDefaultsOffAndRespectsHLSAndOutputMode() {
         let player = AudioPlayerService()
         let prevOutputMode = player.playbackSettings.outputMode
+        let prevSpokenWordVoice = player.playbackSettings.spokenWordVoiceBoostEnabled
         cleanups.append {
             player.stopRadioTransport(clearSelection: true)
             player.playbackSettings.outputMode = prevOutputMode
+            player.playbackSettings.spokenWordVoiceBoostEnabled = prevSpokenWordVoice
         }
         player.playbackSettings.outputMode = .effects
+        player.playbackSettings.spokenWordVoiceBoostEnabled = true
 
         let stationA = RadioStation(
             id: "radio-enhance-a-\(UUID().uuidString)",
@@ -38,7 +41,9 @@ final class LiveRadioReliabilityTests: XCTestCase {
             streamFormat: .mp3
         )
         cleanups.append {
-            RadioVoiceEnhancementPreferences.shared.clear(stationIDs: [stationA.id, stationB.id])
+            SpokenWordAudioEffectsPreferences.shared.clear(
+                forScopeIDs: [stationA.audioEffectsScopeID, stationB.audioEffectsScopeID]
+            )
         }
 
         player.playbackKind = .liveRadio
@@ -48,11 +53,13 @@ final class LiveRadioReliabilityTests: XCTestCase {
         player.radioResolvedStreamURL = URL(string: stationA.streamURL)
 
         XCTAssertTrue(player.canToggleCurrentRadioVoiceEnhancement)
+        XCTAssertFalse(player.currentEffectiveVoiceBoostEnabled)
         XCTAssertFalse(player.currentRadioVoiceEnhancementActive)
         XCTAssertFalse(player.audioEffectsService.voiceBoostActive)
         XCTAssertFalse(player.equalizerService.voiceBoostActive)
 
-        player.toggleCurrentRadioVoiceEnhancement()
+        player.toggleVoiceBoostForCurrentItem()
+        XCTAssertTrue(player.currentEffectiveVoiceBoostEnabled)
         XCTAssertTrue(player.currentRadioVoiceEnhancementActive)
         XCTAssertTrue(player.audioEffectsService.voiceBoostActive)
         XCTAssertTrue(player.equalizerService.voiceBoostActive)
@@ -61,18 +68,19 @@ final class LiveRadioReliabilityTests: XCTestCase {
         player.playbackSettings.outputMode = .highFidelity
         player.reconcileRadioTransportForAudioEffects()
         XCTAssertFalse(player.canToggleCurrentRadioVoiceEnhancement)
-        XCTAssertFalse(player.currentRadioVoiceEnhancementActive)
+        XCTAssertFalse(player.currentEffectiveVoiceBoostEnabled)
         XCTAssertFalse(player.audioEffectsService.voiceBoostActive)
 
         player.playbackSettings.outputMode = .effects
         player.reconcileRadioTransportForAudioEffects()
-        XCTAssertTrue(player.currentRadioVoiceEnhancementActive)
+        XCTAssertTrue(player.currentEffectiveVoiceBoostEnabled)
         XCTAssertTrue(player.audioEffectsService.voiceBoostActive)
 
-        player.toggleCurrentRadioVoiceEnhancement()
-        XCTAssertFalse(player.currentRadioVoiceEnhancementActive)
+        player.toggleVoiceBoostForCurrentItem()
+        XCTAssertFalse(player.currentEffectiveVoiceBoostEnabled)
         XCTAssertFalse(player.audioEffectsService.voiceBoostActive)
         XCTAssertFalse(player.equalizerService.voiceBoostActive)
+        XCTAssertFalse(SpokenWordAudioEffectsPreferences.shared.hasOverride(forScopeID: stationA.audioEffectsScopeID))
 
         let hlsStation = RadioStation(
             id: "radio-enhance-hls-\(UUID().uuidString)",
@@ -85,7 +93,7 @@ final class LiveRadioReliabilityTests: XCTestCase {
         player.radioStreamFormat = .hls
         player.radioResolvedStreamURL = URL(string: hlsStation.streamURL)
         XCTAssertFalse(player.canToggleCurrentRadioVoiceEnhancement)
-        XCTAssertFalse(player.currentRadioVoiceEnhancementActive)
+        XCTAssertFalse(player.currentEffectiveVoiceBoostEnabled)
     }
 
     func testFFmpegStreamDecoderDecodesChunkedAudioAndRejectsSeeking() throws {
@@ -210,12 +218,13 @@ final class LiveRadioReliabilityTests: XCTestCase {
         XCTAssertEqual(store.entries(forStationID: "station-2").count, 1)
     }
 
-    func testWatchOfflineLocalizationUsesNeutralVoiceEnhanceWordingAcrossAllLocales() {
+    func testWatchOfflineLocalizationUsesSingleNeutralVoiceBoostKeyAcrossAllLocales() {
         let locales = ["en", "zh-Hans", "zh-Hant", "de", "fr", "ja", "ko", "es-MX", "pt-BR", "ru", "uk", "ar", "hi", "pl", "tr", "th"]
         let forbidden = ["Voice Boost", "Smart Speed", "Overcast", "ボイスブースト", "वॉइस बूस्ट"]
         for locale in locales {
-            let label = WatchOfflineLocalization.string("ext.watch.voiceEnhance", language: locale)
-            XCTAssertNotNil(label, "Missing ext.watch.voiceEnhance for \(locale)")
+            let label = WatchOfflineLocalization.string("ext.watch.voiceBoost", language: locale)
+            XCTAssertNotNil(label, "Missing ext.watch.voiceBoost for \(locale)")
+            XCTAssertNil(WatchOfflineLocalization.string("ext.watch.voiceEnhance", language: locale))
             XCTAssertNotNil(WatchOfflineLocalization.string("ext.watch.on", language: locale))
             XCTAssertNotNil(WatchOfflineLocalization.string("ext.watch.off", language: locale))
             if let label {
@@ -227,11 +236,15 @@ final class LiveRadioReliabilityTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(WatchOfflineLocalization.string("ext.watch.voiceEnhance", language: "en"), "Enhance Voices")
+        XCTAssertEqual(WatchOfflineLocalization.string("ext.watch.voiceBoost", language: "en"), "Enhance Voices")
     }
 
     #if os(iOS)
-    func testWatchSessionBridgePopulatesAndTogglesRadioVoiceEnhance() {
+    func testWatchAndCarPlayFollowRadioControlLayoutAndUseUnifiedVoiceBoostCommand() throws {
+        let suite = "LiveRadioControlVisibility-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        cleanups.append { defaults.removePersistentDomain(forName: suite) }
+
         let player = AudioPlayerService()
         let prevOutputMode = player.playbackSettings.outputMode
         cleanups.append {
@@ -246,7 +259,9 @@ final class LiveRadioReliabilityTests: XCTestCase {
             streamURL: "https://radio.example.com/watch.aac",
             streamFormat: .aac
         )
-        cleanups.append { RadioVoiceEnhancementPreferences.shared.clear(stationIDs: [station.id]) }
+        cleanups.append {
+            SpokenWordAudioEffectsPreferences.shared.clear(forScopeIDs: [station.audioEffectsScopeID])
+        }
 
         player.playbackKind = .liveRadio
         player.currentRadioStation = station
@@ -255,14 +270,50 @@ final class LiveRadioReliabilityTests: XCTestCase {
         player.radioResolvedStreamURL = URL(string: station.streamURL)
 
         var extras = WatchStateExtras()
-        WatchSessionBridge.shared.populateLiveRadioExtras(&extras, player: player)
-        XCTAssertTrue(extras.canToggleRadioVoiceEnhance)
-        XCTAssertFalse(extras.radioVoiceEnhanceEnabled)
+        WatchSessionBridge.shared.populateSpokenWordEffectsExtras(&extras, player: player, defaults: defaults)
+        XCTAssertFalse(extras.canToggleVoiceBoost)
+        XCTAssertFalse(extras.voiceBoostEnabled)
+        XCTAssertFalse(CarPlaySceneDelegate.shouldShowLiveRadioVoiceBoostButton(
+            minimal: false,
+            isLiveRadio: true,
+            canToggleVoiceEnhancement: true,
+            defaults: defaults
+        ))
+        XCTAssertTrue(WatchSessionBridge.shared.handleSpokenWordEffectsCommand("toggleVoiceBoost", player: player, defaults: defaults))
+        XCTAssertFalse(player.currentEffectiveVoiceBoostEnabled)
 
-        XCTAssertTrue(WatchSessionBridge.shared.handleLiveRadioCommand("toggleRadioVoiceEnhance", player: player))
+        let enabledLayout = NowPlayingRadioControlLayout.default.settingItem(.voiceBoost, shown: true)
+        defaults.set(enabledLayout.encoded(), forKey: NowPlayingRadioControlLayout.storageKey)
+
         extras = WatchStateExtras()
-        WatchSessionBridge.shared.populateLiveRadioExtras(&extras, player: player)
-        XCTAssertTrue(extras.radioVoiceEnhanceEnabled)
+        WatchSessionBridge.shared.populateSpokenWordEffectsExtras(&extras, player: player, defaults: defaults)
+        XCTAssertTrue(extras.canToggleVoiceBoost)
+        XCTAssertFalse(extras.voiceBoostEnabled)
+        XCTAssertTrue(CarPlaySceneDelegate.shouldShowLiveRadioVoiceBoostButton(
+            minimal: false,
+            isLiveRadio: true,
+            canToggleVoiceEnhancement: true,
+            defaults: defaults
+        ))
+        XCTAssertFalse(CarPlaySceneDelegate.shouldShowLiveRadioVoiceBoostButton(
+            minimal: true,
+            isLiveRadio: true,
+            canToggleVoiceEnhancement: true,
+            defaults: defaults
+        ))
+        XCTAssertFalse(CarPlaySceneDelegate.shouldShowLiveRadioVoiceBoostButton(
+            minimal: false,
+            isLiveRadio: true,
+            canToggleVoiceEnhancement: false,
+            defaults: defaults
+        ))
+
+        XCTAssertTrue(WatchSessionBridge.shared.handleSpokenWordEffectsCommand("toggleVoiceBoost", player: player, defaults: defaults))
+        extras = WatchStateExtras()
+        WatchSessionBridge.shared.populateSpokenWordEffectsExtras(&extras, player: player, defaults: defaults)
+        XCTAssertTrue(extras.voiceBoostEnabled)
+        XCTAssertTrue(player.currentEffectiveVoiceBoostEnabled)
+        XCTAssertFalse(WatchSessionBridge.shared.handleSpokenWordEffectsCommand("toggleRadioVoiceEnhance", player: player, defaults: defaults))
     }
     #endif
 }

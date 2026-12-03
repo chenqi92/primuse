@@ -782,7 +782,7 @@ private struct MusicPortraitPreviewScreen: View {
                         GeometryReader { region in
                             let side = NowPlayingArtworkCardSize.fittedSide(preferred: artSize, in: region.size, scale: scale)
                             artwork(side: side, cornerRadius: 12)
-                                .shadow(color: .black.opacity(0.3), radius: 20, y: 8)
+                                .modifier(ArtworkCardStaticLook(subject: ArtworkCardGlowSubject(song: song, coverRevision: player.coverRevision), side: side, cornerRadius: 12, classicShadow: .init(opacity: 0.3, radius: 20, y: 8)))
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                         .frame(maxHeight: NowPlayingArtworkCardSize.regionHeight(preferred: artSize, scale: scale))

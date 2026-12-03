@@ -22,6 +22,14 @@ struct RadioPlaybackPolicyTests {
         #expect(RadioReconnectPolicy.shouldReconnect(error: URLError(.serverCertificateUntrusted)) == false)
         #expect(RadioReconnectPolicy.shouldReconnect(error: NSError(domain: "OtherDomain", code: -1001)) == false)
         #expect(RadioReconnectPolicy.shouldReconnect(error: nil) == false)
+
+        #expect(RadioReconnectPolicy.backoffDelaySeconds(attempt: 1) == 1)
+        #expect(RadioReconnectPolicy.backoffDelaySeconds(attempt: 2) == 2)
+        #expect(RadioReconnectPolicy.backoffDelaySeconds(attempt: 3) == 4)
+        #expect(RadioReconnectPolicy.backoffDelaySeconds(attempt: 4) == 8)
+        #expect(RadioReconnectPolicy.backoffDelaySeconds(attempt: 5) == 15)
+        #expect(RadioReconnectPolicy.backoffDelaySeconds(attempt: 9) == 15)
+        #expect(RadioReconnectPolicy.backoffDelaySeconds(attempt: 5, immediate: true) == 0)
     }
 
     @Test func streamCharacteristicsPreserveMetadataOnlyWhenURLIsUnchanged() throws {
@@ -188,26 +196,41 @@ struct RadioPlaybackPolicyTests {
         ))
     }
 
-    @Test @MainActor func perStationVoiceEnhancementPreferencesDefaultOffAndPersistPerStation() throws {
+    @Test @MainActor func radioStationsShareUnifiedVoiceBoostPreferencesAndPolicy() throws {
         let suiteName = "primuse.radio.voice-enhance.tests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        let prefs = RadioVoiceEnhancementPreferences(defaults: defaults)
-        #expect(prefs.isEnabled(forStationID: "station-a") == false)
-        #expect(prefs.isEnabled(forStationID: "station-b") == false)
-        #expect(prefs.isEnabled(forStationID: "") == false)
+        let scopeA = RadioStation.audioEffectsScopeID(forStationID: "station-a")
+        let scopeB = RadioStation.audioEffectsScopeID(forStationID: "station-b")
+        #expect(scopeA == "radio:station-a")
+        #expect(RadioStation.audioEffectsScopeID(forStationID: "") == "")
 
-        #expect(prefs.toggle(forStationID: "station-a") == true)
-        #expect(prefs.isEnabled(forStationID: "station-a") == true)
-        #expect(prefs.isEnabled(forStationID: "station-b") == false)
+        let prefs = SpokenWordAudioEffectsPreferences(defaults: defaults)
+        #expect(SpokenWordAudioEffectsPolicy.effectiveVoiceBoost(
+            space: .radio,
+            override: prefs.override(forScopeID: scopeA),
+            globalSpokenWordEnabled: true
+        ) == false)
 
-        let reloaded = RadioVoiceEnhancementPreferences(defaults: defaults)
-        #expect(reloaded.isEnabled(forStationID: "station-a") == true)
-        #expect(reloaded.isEnabled(forStationID: "station-b") == false)
+        prefs.setVoiceBoostEnabled(true, forScopeID: scopeA)
+        #expect(SpokenWordAudioEffectsPolicy.effectiveVoiceBoost(
+            space: .radio,
+            override: prefs.override(forScopeID: scopeA),
+            globalSpokenWordEnabled: false
+        ) == true)
+        #expect(SpokenWordAudioEffectsPolicy.effectiveVoiceBoost(
+            space: .radio,
+            override: prefs.override(forScopeID: scopeB),
+            globalSpokenWordEnabled: true
+        ) == false)
 
-        reloaded.clear(stationIDs: ["station-a"])
-        #expect(reloaded.isEnabled(forStationID: "station-a") == false)
-        #expect(defaults.stringArray(forKey: RadioVoiceEnhancementPreferences.storageKey) == nil)
+        let reloaded = SpokenWordAudioEffectsPreferences(defaults: defaults)
+        #expect(reloaded.override(forScopeID: scopeA)?.voiceBoostEnabled == true)
+        #expect(reloaded.override(forScopeID: scopeB) == nil)
+
+        reloaded.clear(forScopeIDs: [scopeA, scopeB])
+        #expect(reloaded.override(forScopeID: scopeA) == nil)
+        #expect(defaults.data(forKey: SpokenWordAudioEffectsPreferences.storageKey) == nil)
     }
 }

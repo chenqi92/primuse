@@ -219,8 +219,14 @@ final class WatchSessionBridge: NSObject {
                 _ = player.shuffleEnabled
                 _ = player.repeatMode
                 _ = player.radioStreamFormat
+                _ = player.radioResolvedStreamURL
                 _ = player.playbackSettings.outputMode
-                _ = RadioVoiceEnhancementPreferences.shared.revision
+                _ = player.playbackSettings.spokenWordPlaybackRate
+                _ = player.playbackSettings.spokenWordVoiceBoostEnabled
+                _ = player.playbackSettings.spokenWordSmartSpeedEnabled
+                _ = player.playbackSettings.spokenWordSmartSpeedLevel
+                _ = SpokenWordStore.shared.revision
+                _ = SpokenWordAudioEffectsPreferences.shared.revision
                 // 在 iPhone 上点了喜欢, 手表上的心也要跟着变。
                 _ = self.likeState(for: player.currentSong)
                 // 封面主色是异步提取的: 暂停时换歌, 颜色可能比状态晚到,
@@ -561,7 +567,7 @@ final class WatchSessionBridge: NSObject {
         extras.volumeChangedAt = lastVolumeChangeSignal?.timeIntervalSince1970 ?? 0
         guard let player, let song else { return extras }
         extras.canSwitchStation = player.canSwitchRadioStation
-        populateLiveRadioExtras(&extras, player: player)
+        populateSpokenWordEffectsExtras(&extras, player: player)
         guard !player.isLiveRadio else { return extras }
         // 倍速播放时手表按这个速度往前推进度, 表盘进度圈也按它算哪一刻放完。
         // 走系统播放器时倍速不生效 (会先退回 PCM 引擎), 按 1 倍报。
@@ -953,7 +959,7 @@ extension WatchSessionBridge: WCSessionDelegate {
                 pushLibraryDigest()
             }
         default:
-            if !handleLiveRadioCommand(cmd.command, player: player) {
+            if !handleSpokenWordEffectsCommand(cmd.command, player: player) {
                 plog("⌚️ unknown command: \(cmd.command)")
                 return
             }

@@ -696,7 +696,7 @@ struct NowPlayingControlsEditorView: View {
 
 extension NowPlayingControlsEditorView {
     /// 横竖屏切换只有手机上有(平板、Mac 不能手动转屏),别的设备上编辑页不列出来。
-    fileprivate static var offersOrientationControl: Bool {
+    static var offersOrientationControl: Bool {
         UIDevice.current.userInterfaceIdiom == .phone
     }
 
@@ -752,6 +752,7 @@ private struct MusicArtworkStyleSections: View {
                 FullBleedMiddleSofteningToggle()
             } else {
                 ArtworkCardSizeSlider(key: NowPlayingArtworkCardSize.musicKey)
+                ArtworkCardLookRows()
             }
             Toggle(isOn: $showsArtworkLyrics) {
                 SettingsInfoLabel("player_artwork_lyrics") {
@@ -1014,7 +1015,7 @@ private struct PlayerSharedLookSettingsSections: View {
 
 /// 「播放键样式」:播放 / 暂停键与上一首 / 下一首的样子。音乐、有声书、播客、电台各存一份,
 /// 只改正在编辑的这一页。有声书和播客的快退、快进是秒数键,那两页不放下面那一排。
-private struct NowPlayingTransportStyleSection: View {
+struct NowPlayingTransportStyleSection: View {
     let showsSkipRow: Bool
     let info: LocalizedStringKey
     /// 设置搜索落到这一节(只有音乐那一页登记了)。
@@ -1716,7 +1717,8 @@ private struct SpokenWordControlsSections: View {
                 scaleKey: NowPlayingArtworkCardSize.podcastKey,
                 title: "player_artwork_style_title",
                 footer: "player_artwork_style_podcast_footer",
-                offersTopSoftening: true
+                offersTopSoftening: true,
+                offersCardLook: true
             )
         }
 
@@ -1945,177 +1947,6 @@ private struct SpokenWordSlotPicker: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
-    }
-}
-
-// MARK: - 电台
-
-/// 电台播放页最下面那一排:按住拖动排序、开关显隐(隔空播放也能关)。另有音量条开关。
-private struct RadioControlsSections: View {
-    @Binding var storage: String
-
-    private var layout: NowPlayingRadioControlLayout { .decode(storage) }
-
-    var body: some View {
-        PlayerArtworkStyleSection(
-            key: PlayerAppearancePreferences.radioArtworkStyleKey,
-            scaleKey: NowPlayingArtworkCardSize.radioKey,
-            title: "player_radio_artwork_style_title",
-            footer: "player_artwork_style_radio_footer"
-        )
-
-        NowPlayingTransportStyleSection(
-            playKey: PlayerAppearancePreferences.radioPlayButtonStyleKey,
-            skipKey: PlayerAppearancePreferences.radioSkipButtonStyleKey,
-            info: "player_transport_style_radio_footer"
-        )
-
-        let items = layout.order.filter(\.isOfferedInEditor)
-        Section {
-            ForEach(items) { item in
-                Toggle(isOn: Binding(
-                    get: { layout.isShown(item) },
-                    set: { storage = layout.settingItem(item, shown: $0).encoded() }
-                )) {
-                    Label {
-                        Text(item.editorTitleKey)
-                    } icon: {
-                        Image(systemName: item.editorSymbol)
-                    }
-                }
-            }
-            .onMove { source, destination in
-                // 列表里可能少了不列的项(平板上的横竖屏切换),位置换回整串里的再挪。
-                let order = layout.order
-                let from = IndexSet(source.compactMap { order.firstIndex(of: items[$0]) })
-                var to = order.count
-                if destination < items.count, let index = order.firstIndex(of: items[destination]) {
-                    to = index
-                }
-                storage = layout.movingItems(fromOffsets: from, toOffset: to).encoded()
-            }
-        } header: {
-            Text("player_controls_radio_items_header")
-        } footer: {
-            Text("player_controls_radio_items_footer")
-        }
-
-        Section {
-            Toggle(isOn: Binding(
-                get: { layout.showsVolumeBar },
-                set: { storage = layout.settingShowsVolumeBar($0).encoded() }
-            )) {
-                Label("player_volume_bar", systemImage: "speaker.wave.2")
-            }
-        } footer: {
-            Text("player_controls_radio_volume_footer")
-        }
-
-        Section {
-            Button("player_controls_reset") {
-                storage = ""
-            }
-            .disabled(layout.isDefault)
-        }
-    }
-}
-
-/// 铺满时顶部柔化的开关(#338),音乐与播客共用一个键,哪一页选了铺满就在哪一页出现。
-private struct FullBleedTopSofteningToggle: View {
-    @Binding var isOn: Bool
-
-    var body: some View {
-        Toggle(isOn: $isOn) {
-            SettingsInfoLabel("player_full_bleed_top_softening") {
-                Text("player_full_bleed_top_softening_description")
-            }
-        }
-        .settingsAnchor("appearance.fullBleedTopSoftening")
-    }
-}
-
-private struct FullBleedMiddleSofteningToggle: View {
-    @AppStorage(PlayerAppearancePreferences.fullBleedMiddleSofteningKey)
-    private var isOn = PlayerAppearancePreferences.fullBleedMiddleSofteningByDefault
-
-    var body: some View {
-        Toggle("player_full_bleed_middle_softening", isOn: $isOn)
-            .settingsAnchor("appearance.fullBleedMiddleSoftening")
-    }
-}
-
-private struct ArtworkCardSizeSlider: View {
-    @AppStorage private var storedScale: Double
-
-    init(key: String) {
-        _storedScale = AppStorage(wrappedValue: NowPlayingArtworkCardSize.defaultScale, key)
-    }
-
-    var body: some View {
-        let scale = Binding(
-            get: { NowPlayingArtworkCardSize.scale(storedScale) },
-            set: { storedScale = $0 }
-        )
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("home_cover_size_title")
-                Spacer()
-                Text(scale.wrappedValue, format: .percent.precision(.fractionLength(0)))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-            Slider(value: scale, in: NowPlayingArtworkCardSize.range, step: 0.01) {
-                Text("home_cover_size_title")
-            }
-            .accessibilityValue(Text(scale.wrappedValue, format: .percent.precision(.fractionLength(0))))
-        }
-    }
-}
-
-/// 播客、电台那一页的封面(台标)样式:卡片或铺满,各存各的键;音乐的在 `MusicArtworkStyleSections`。
-private struct PlayerArtworkStyleSection: View {
-    @AppStorage private var rawValue: String
-    @AppStorage(PlayerAppearancePreferences.fullBleedTopSofteningKey)
-    private var fullBleedTopSoftening = PlayerAppearancePreferences.fullBleedTopSofteningByDefault
-    let title: LocalizedStringKey
-    let footer: LocalizedStringKey
-    /// 播客的单集封面铺满时也做顶部柔化;电台台标不做。
-    let offersTopSoftening: Bool
-    let scaleKey: String
-
-    init(key: String, scaleKey: String, title: LocalizedStringKey, footer: LocalizedStringKey, offersTopSoftening: Bool = false) {
-        _rawValue = AppStorage(wrappedValue: NowPlayingArtworkStyle.card.rawValue, key)
-        self.scaleKey = scaleKey
-        self.title = title
-        self.footer = footer
-        self.offersTopSoftening = offersTopSoftening
-    }
-
-    var body: some View {
-        Section {
-            Picker(selection: Binding(
-                get: { PlayerAppearancePreferences.artworkStyle(rawValue: rawValue) },
-                set: { rawValue = $0.rawValue }
-            )) {
-                ForEach(NowPlayingArtworkStyle.allCases, id: \.self) { style in
-                    Text(LocalizedStringKey(style.titleKey)).tag(style)
-                }
-            } label: {
-                Text(title)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            if PlayerAppearancePreferences.artworkStyle(rawValue: rawValue) == .card {
-                ArtworkCardSizeSlider(key: scaleKey)
-            } else if offersTopSoftening {
-                FullBleedTopSofteningToggle(isOn: $fullBleedTopSoftening)
-                FullBleedMiddleSofteningToggle()
-            }
-        } header: {
-            SettingsInfoHeader(title) {
-                Text(footer)
-            }
-        }
     }
 }
 
@@ -2823,34 +2654,6 @@ extension NowPlayingEffectPlayerSlot {
     }
 }
 
-extension NowPlayingRadioControlItem {
-    var editorSymbol: String {
-        switch self {
-        case .airPlay: "airplayaudio"
-        case .info: "waveform"
-        case .share: "square.and.arrow.up"
-        case .history: "clock.arrow.circlepath"
-        case .sleepTimer: "moon.zzz"
-        case .orientation: "rectangle.landscape.rotate"
-        }
-    }
-
-    var editorTitleKey: LocalizedStringKey {
-        switch self {
-        case .airPlay: "player_controls_action_airplay"
-        case .info: "player_controls_radio_info"
-        case .share: "share"
-        case .history: "radio_detail_heard_title"
-        case .sleepTimer: "sleep_timer"
-        case .orientation: "player_controls_action_orientation"
-        }
-    }
-
-    /// 这台设备的编辑页里列不列出来:横竖屏切换只在手机上列。
-    var isOfferedInEditor: Bool {
-        self != .orientation || NowPlayingControlsEditorView.offersOrientationControl
-    }
-}
 // MARK: - 一键套用
 
 /// 「播放页样式与按钮」最上面那一节的一键套用(#101、#332、#338)。只换音乐播放页封面那一面的样子:

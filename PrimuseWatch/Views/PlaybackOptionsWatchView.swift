@@ -21,9 +21,17 @@ struct WatchPlaybackOptionsView: View {
                 if store.offersPlaybackModes {
                     playbackModeRow
                 }
-                if !store.isOfflinePlayback, store.canToggleRadioVoiceEnhance {
+                if store.offersSpokenWordEffectsControls {
                     Section {
-                        radioVoiceEnhanceRow
+                        if store.canCyclePlaybackRate {
+                            playbackRateRow
+                        }
+                        if store.canToggleVoiceBoost {
+                            voiceBoostRow
+                        }
+                        if store.canCycleSmartSpeed {
+                            smartSpeedRow
+                        }
                     }
                 }
                 if !store.isLiveStream, store.duration > 0 {
@@ -76,25 +84,60 @@ struct WatchPlaybackOptionsView: View {
         .accessibilityValue(WatchString(store.playbackMode.titleKey))
     }
 
-    private var radioVoiceEnhanceRow: some View {
+    private var playbackRateRow: some View {
         Button {
-            store.toggleRadioVoiceEnhance()
+            store.cyclePlaybackRate()
         } label: {
             Label {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(WatchString("ext.watch.voiceEnhance"))
-                    Text(WatchString(store.radioVoiceEnhanceEnabled ? "ext.watch.on" : "ext.watch.off"))
-                        .font(.footnote)
-                        .foregroundStyle(store.radioVoiceEnhanceEnabled ? store.accent : Color.secondary)
+                    Text(WatchString("ext.watch.playbackSpeed"))
+                    Text(store.formattedPlaybackRate)
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(store.accent)
                 }
             } icon: {
-                Image(systemName: store.radioVoiceEnhanceEnabled ? "waveform.circle.fill" : "waveform")
-                    .foregroundStyle(store.radioVoiceEnhanceEnabled ? store.accent : Color.secondary)
+                Image(systemName: "speedometer")
+                    .foregroundStyle(store.accent)
+            }
+        }
+    }
+
+    private var voiceBoostRow: some View {
+        Button {
+            store.toggleVoiceBoost()
+        } label: {
+            Label {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(WatchString("ext.watch.voiceBoost"))
+                    Text(WatchString(store.voiceBoostEnabled ? "ext.watch.on" : "ext.watch.off"))
+                        .font(.footnote)
+                        .foregroundStyle(store.voiceBoostEnabled ? store.accent : Color.secondary)
+                }
+            } icon: {
+                Image(systemName: store.voiceBoostEnabled ? "waveform.circle.fill" : "waveform")
+                    .foregroundStyle(store.voiceBoostEnabled ? store.accent : Color.secondary)
                     .contentTransition(.symbolEffect(.replace))
             }
         }
     }
 
+    private var smartSpeedRow: some View {
+        Button {
+            store.cycleSmartSpeed()
+        } label: {
+            Label {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(WatchString("ext.watch.smartSpeed"))
+                    Text(WatchString(store.smartSpeedTitleKey))
+                        .font(.footnote)
+                        .foregroundStyle(store.smartSpeedIsActive ? store.accent : Color.secondary)
+                }
+            } icon: {
+                Image(systemName: store.smartSpeedIsActive ? "gauge.with.dots.needle.67percent" : "gauge.with.dots.needle.0percent")
+                    .foregroundStyle(store.smartSpeedIsActive ? store.accent : Color.secondary)
+            }
+        }
+    }
     private var outputRow: some View {
         HStack(spacing: 10) {
             Image(systemName: store.outputSymbol)

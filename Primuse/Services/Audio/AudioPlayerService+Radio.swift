@@ -601,7 +601,10 @@ extension AudioPlayerService {
         } else {
             radioReconnectAttempt += 1
         }
-        let delay: Double = immediate ? 0 : min(pow(2, Double(max(0, radioReconnectAttempt - 1))), 15)
+        let delay = RadioReconnectPolicy.backoffDelaySeconds(
+            attempt: radioReconnectAttempt,
+            immediate: immediate
+        )
         isLoading = true
         RadioNetworkRecoveryObserver.shared.start(for: self)
         radioReconnectTask = Task { @MainActor [weak self] in
@@ -718,7 +721,13 @@ extension AudioPlayerService {
     }
 
     func isRadioVoiceEnhancementEnabled(for station: RadioStation) -> Bool {
-        RadioVoiceEnhancementPreferences.shared.isEnabled(forStationID: station.id)
+        let override = SpokenWordAudioEffectsPreferences.shared.override(forScopeID: station.audioEffectsScopeID)
+        return SpokenWordAudioEffectsPolicy.effectiveVoiceBoost(
+            space: .radio,
+            override: override,
+            globalSpokenWordEnabled: playbackSettings.spokenWordVoiceBoostEnabled,
+            globalRadioEnabled: false
+        )
     }
 
     /// 只有非 HLS 电台在音效模式下支持本地解码与人声增强。
@@ -733,15 +742,11 @@ extension AudioPlayerService {
     }
 
     var currentRadioVoiceEnhancementActive: Bool {
-        _ = RadioVoiceEnhancementPreferences.shared.revision
-        guard canToggleCurrentRadioVoiceEnhancement, let station = currentRadioStation else { return false }
-        return RadioVoiceEnhancementPreferences.shared.isEnabled(forStationID: station.id)
+        isLiveRadio && currentEffectiveVoiceBoostEnabled
     }
 
     func toggleCurrentRadioVoiceEnhancement() {
-        guard canToggleCurrentRadioVoiceEnhancement, let station = currentRadioStation else { return }
-        _ = RadioVoiceEnhancementPreferences.shared.toggle(forStationID: station.id)
-        reconcileRadioTransportForAudioEffects()
+        toggleVoiceBoostForCurrentItem()
     }
 
     func reconcileRadioTransportForAudioEffects() {

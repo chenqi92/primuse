@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// 直播电台播放页快捷人声增强键（iOS 与 macOS 共用，按电台保存开关并复用音频引擎人声增强 DSP）。
+/// 直播电台播放页人声增强键（iOS 底部工具行与 macOS 浮动栏共用，按电台保存开关并复用统一人声增强链路）。
 struct RadioVoiceEnhanceToggleButton: View {
     enum Style {
-        case capsule(primary: Color, accent: Color)
+        case bottomRow(secondary: Color, accent: Color)
         case circle(primary: Color, onAccent: Color, accent: Color)
     }
 
@@ -12,30 +12,28 @@ struct RadioVoiceEnhanceToggleButton: View {
 
     var body: some View {
         if player.canToggleCurrentRadioVoiceEnhancement {
-            let active = player.currentRadioVoiceEnhancementActive
+            let active = player.currentEffectiveVoiceBoostEnabled
             Button {
-                player.toggleCurrentRadioVoiceEnhancement()
+                player.toggleVoiceBoostForCurrentItem()
             } label: {
                 switch style {
-                case let .capsule(primary, accent):
-                    HStack(spacing: 5) {
-                        Image(systemName: "waveform")
-                            .font(.caption.weight(.semibold))
-                        Text("spoken_word_voice_boost")
-                            .font(.caption.weight(.semibold))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(active ? Color.white : primary)
-                    .padding(.horizontal, 11)
-                    .frame(height: 30)
-                    .background(active ? AnyShapeStyle(accent) : AnyShapeStyle(.ultraThinMaterial), in: Capsule())
+                case let .bottomRow(secondary, accent):
+                    Image(systemName: active ? "waveform.circle.fill" : "waveform")
+                        .frame(width: 36, height: 36)
+                        .foregroundStyle(active ? accent : secondary)
+                        .contentTransition(.symbolEffect(.replace))
                 case let .circle(primary, onAccent, accent):
-                    Image(systemName: "waveform")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(active ? onAccent : primary)
-                        .frame(width: 34, height: 34)
-                        .background(active ? accent.opacity(0.9) : Color.clear, in: Circle())
-                        .contentShape(Circle())
+                    ZStack {
+                        if active {
+                            Circle().fill(accent.opacity(0.9))
+                        }
+                        Image(systemName: active ? "waveform.circle.fill" : "waveform")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(active ? onAccent : primary.opacity(0.85))
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                    .frame(width: 36, height: 36)
+                    .contentShape(Circle())
                 }
             }
             .buttonStyle(.plain)
@@ -51,3 +49,20 @@ struct RadioVoiceEnhanceToggleButton: View {
         }
     }
 }
+
+#if os(iOS)
+struct LiveRadioElapsedTime: View {
+    @Environment(AudioPlayerService.self) private var player
+    @Environment(\.playerSurfaceIsAwake) private var surfaceIsAwake
+    @State private var clock = PlayerClockSnapshot()
+
+    var body: some View {
+        let elapsed = clock.time(of: player, isAwake: surfaceIsAwake)
+        if elapsed > 0 {
+            Text("·")
+            Text(elapsed.formattedDuration)
+                .monospacedDigit()
+        }
+    }
+}
+#endif

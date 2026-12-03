@@ -136,6 +136,48 @@ actor TVSourceAssetReader {
         try await tingReaderClient(for: source, credential: credential).recentProgress()
     }
 
+    func recentAudiobookshelfProgress(source: MusicSource, credential: SourceCredential?) async throws -> [ServerListeningProgress] {
+        guard source.type == .audiobookshelf else { return [] }
+        let cache = audiobookshelfCache(for: source, credential: credential)
+        let records = AudiobookshelfAPIProtocol.recentProgressRecords(from: try await cache.client.mediaProgress())
+        let excluded = Set(source.excludedServerLibraryIDs)
+        var result: [ServerListeningProgress] = []
+        var missingItemIDs: Set<String> = []
+        for progress in records {
+            guard let stamp = progress.lastUpdate,
+                  !missingItemIDs.contains(progress.libraryItemID) else { continue }
+            let item: AudiobookshelfCatalogItem?
+            if let cached = cache.items[progress.libraryItemID] {
+                item = cached
+            } else {
+                do {
+                    let fetched = try await cache.client.item(id: progress.libraryItemID)
+                    cache.items[progress.libraryItemID] = fetched
+                    item = fetched
+                } catch AudiobookshelfServiceError.badServerResponse(403),
+                        AudiobookshelfServiceError.badServerResponse(404) {
+                    missingItemIDs.insert(progress.libraryItemID)
+                    continue
+                }
+            }
+            guard let item, !excluded.contains(item.libraryID) else { continue }
+            for track in item.trackProgress(from: progress) {
+                result.append(ServerListeningProgress(
+                    songPath: AudiobookshelfAPIProtocol.trackPath(
+                        itemID: item.id,
+                        kind: track.kind,
+                        fileExtension: track.fileExtension
+                    ),
+                    position: track.position,
+                    duration: track.duration,
+                    isFinished: track.isFinished,
+                    updatedAt: stamp
+                ))
+            }
+        }
+        return result
+    }
+
     /// 把本机这一章的位置报到 Ting Reader。服务端按章记,不用换算时间轴。
     func reportTingReaderProgress(
         song: Song,
@@ -190,14 +232,15 @@ actor TVSourceAssetReader {
                 guard let item = try await audiobookshelfItem(for: reference, lastModified: song.lastModified, in: cache) else { return nil }
                 // 书是整本一条进度,播客每集一条;换算到这个文件 / 这一集。
                 for record in records {
-                    guard let track = item.trackProgress(from: record).first(where: { $0.kind == reference.kind }) else {
+                    guard let stamp = record.lastUpdate,
+                          let track = item.trackProgress(from: record).first(where: { $0.kind == reference.kind }) else {
                         continue
                     }
                     return TVServerSpokenWordProgress(
                         position: track.position,
                         duration: track.duration,
                         isFinished: track.isFinished,
-                        updatedAt: record.lastUpdate ?? Date()
+                        updatedAt: stamp
                     )
                 }
                 return nil

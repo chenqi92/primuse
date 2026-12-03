@@ -127,6 +127,7 @@ struct MacNowPlayingView: View {
     @State private var showComments = false
     @AppStorage(FullscreenPlayerEffect.storageKey)
     private var fullscreenPlayerEffectRawValue = FullscreenPlayerEffect.defaultValue.rawValue
+    @AppStorage(NowPlayingArtworkCardLook.storageKey) private var artworkCardLookRawValue = NowPlayingArtworkCardLook.defaultValue.rawValue
     @AppStorage(PlayerAppearancePreferences.showsVolumeBarKey)
     private var showsPlayerVolumeBar = PlayerAppearancePreferences.showsVolumeBarByDefault
     @AppStorage(PlayerAppearancePreferences.audioInfoModeKey)
@@ -246,7 +247,7 @@ struct MacNowPlayingView: View {
         usesLightPlayerAppearance ? .black.opacity(0.64) : .white.opacity(0.72)
     }
     private var playerFaintColor: Color {
-        usesLightPlayerAppearance ? .black.opacity(0.46) : .white.opacity(0.5)
+        usesLightPlayerAppearance ? .black.opacity(0.46) : .white.opacity(NowPlayingDarkIconOpacity.macFaint)
     }
     private var playerGlassFill: Color {
         usesLightPlayerAppearance ? .black.opacity(0.07) : .white.opacity(0.12)
@@ -770,60 +771,13 @@ struct MacNowPlayingView: View {
     }
 
     private var radioFloatingControls: some View {
-        HStack(spacing: 8) {
-            // 「刚播过」: 这个台最近放过的标题, 在电台详情页里 (共用 iPhone 那一页)。
-            if let station = player.currentRadioStation {
-                Button { radioDetailStationID = station.id } label: {
-                    circleIcon("clock.arrow.circlepath")
-                }
-                .buttonStyle(.plain)
-                .pmGlassControl(Circle())
-                .help(Text("radio_detail_heard_title"))
-                .accessibilityLabel(Text("radio_detail_heard_title"))
-                .sheet(item: Binding(
-                    get: { radioDetailStationID.map(MacRadioDetailTarget.init) },
-                    set: { radioDetailStationID = $0?.id }
-                )) { target in
-                    RadioStationDetailView(stationID: target.id)
-                        .frame(minWidth: 420, minHeight: 540)
-                }
-            }
-            RadioVoiceEnhanceToggleButton(style: .circle(primary: playerPrimaryColor, onAccent: theme.onAccent, accent: theme.accentColor))
-            // 电台没有「更多」菜单, 睡眠定时直接放在这排。
-            Button { showsRadioSleepTimer.toggle() } label: {
-                circleIcon(player.isSleepTimerActive ? "moon.zzz.fill" : "moon.zzz",
-                           tint: player.isSleepTimerActive ? theme.onAccent : nil,
-                           fill: player.isSleepTimerActive ? theme.accentColor.opacity(0.9) : nil)
-                    .contentTransition(.symbolEffect(.replace))
-            }
-            .buttonStyle(.plain)
-            .pmGlassControl(Circle())
-            .help(player.isSleepTimerActive ? Text("sleep_timer_active") : Text("sleep_timer"))
-            .accessibilityLabel(player.isSleepTimerActive ? Text("sleep_timer_active") : Text("sleep_timer"))
-            .popover(isPresented: $showsRadioSleepTimer, arrowEdge: .bottom) {
-                MacSleepTimerPopover {
-                    showsRadioSleepTimer = false
-                }
-                .focusEffectDisabled()
-            }
-            if let url = player.currentRadioStation?.url {
-                ShareLink(item: url) {
-                    circleIcon("square.and.arrow.up")
-                }
-                .buttonStyle(.plain)
-                .pmGlassControl(Circle())
-                .help(Text("share"))
-                .accessibilityLabel(Text("share"))
-            }
-            if !isWindowFullScreen {
-                Button(action: onClose) { circleIcon("chevron.down") }
-                    .buttonStyle(.plain)
-                    .pmGlassControl(Circle())
-                    .help(Text("close"))
-                    .accessibilityLabel(Text("close"))
-                    .keyboardShortcut(.cancelAction)
-            }
-        }
+        MacRadioFloatingControls(
+            radioDetailStationID: $radioDetailStationID,
+            showsRadioSleepTimer: $showsRadioSleepTimer,
+            isWindowFullScreen: isWindowFullScreen,
+            primaryColor: playerPrimaryColor,
+            onClose: onClose
+        )
     }
 
     /// 1.6 重设计后的 ambient backdrop — 由 ThemeService 的动态 accent (从封面提取)
@@ -1085,6 +1039,7 @@ struct MacNowPlayingView: View {
                     .artworkCrossfade()
                     .aspectRatio(1, contentMode: .fit)
                     .frame(width: coverSize, height: coverSize)
+                    .modifier(ArtworkCardStaticLook(subject: ArtworkCardGlowSubject(song: song, coverRevision: player.coverRevision), side: coverSize, cornerRadius: coverRadius, isAwake: player.isPlaying && !showsImmersiveStage && scenePhase == .active && controlActiveState != .inactive))
                     .overlay(alignment: .bottom) {
                         MusicVideoPreparationBadge(songID: song.id)
                     }
@@ -1104,7 +1059,8 @@ struct MacNowPlayingView: View {
                     : .spring(response: 0.38, dampingFraction: 0.88),
                 value: player.isPlaying
             )
-            .shadow(color: .black.opacity(0.18), radius: 20, y: 8)
+            // 柔光样式下音乐封面的黑色投影换成封面色光晕(`ArtworkCardStaticLook`);MV、书封照旧。
+            .shadow(color: .black.opacity(ArtworkCardLookPolicy.classicShadowOpacity(0.18, emphasis: ArtworkCardLookPolicy.emphasis(look: NowPlayingArtworkCardLook(storedValue: artworkCardLookRawValue), isCardSlot: !isSpokenWord && player.currentSong != nil, fillsSlot: false, isMusicVideo: isShowingMusicVideo))), radius: 20, y: 8)
 
             if isSpokenWord {
                 spokenWordDetails(alignment: horizontalAlignment, frameAlignment: frameAlignment, width: coverSize)
@@ -3327,11 +3283,6 @@ private struct MacNowPlayingSpokenWordRow: View {
             set: { player.setSpokenWordRateForCurrentBook($0) }
         )
     }
-}
-
-/// `.sheet(item:)` 要一个 Identifiable; 电台详情只认 id。
-private struct MacRadioDetailTarget: Identifiable {
-    let id: String
 }
 
 private struct NowPlayingWindowResolver: NSViewRepresentable {

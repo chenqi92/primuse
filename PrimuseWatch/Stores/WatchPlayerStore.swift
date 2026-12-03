@@ -76,9 +76,12 @@ final class WatchPlayerStore: NSObject, WCSessionDelegate {
     private var sentTimeAnchor: TimeInterval = 0
     private var sentCurrentTime: TimeInterval = 0
     /// iPhone 那边的实际倍速 (有声书常开 1.5、2 倍), 外推进度按它走。
-    private var playbackRate: Double = 1
-    var canToggleRadioVoiceEnhance: Bool = false
-    var radioVoiceEnhanceEnabled: Bool = false
+    var playbackRate: Double = 1
+    var canToggleVoiceBoost: Bool = false
+    var voiceBoostEnabled: Bool = false
+    var canCycleSmartSpeed: Bool = false
+    var smartSpeedLevel: String = "off"
+    var canCyclePlaybackRate: Bool = false
 
     /// 用户最近一次主动 toggle play/pause 的时刻。1 秒内收到 iPhone 推过来
     /// 跟乐观值矛盾的 isPlaying 时暂不采纳 (大概率是命令到达 iPhone 之前
@@ -729,8 +732,9 @@ extension WatchPlayerStore {
         if !snap.skipForwardSymbol.isEmpty { skipForwardSymbol = snap.skipForwardSymbol }
         canSwitchStation = snap.canSwitchStation
         outputName = snap.outputName; outputKind = snap.outputKind; playbackRate = snap.playbackRate
-        canToggleRadioVoiceEnhance = snap.canToggleRadioVoiceEnhance
-        radioVoiceEnhanceEnabled = snap.radioVoiceEnhanceEnabled
+        canToggleVoiceBoost = snap.canToggleVoiceBoost; voiceBoostEnabled = snap.voiceBoostEnabled
+        canCycleSmartSpeed = snap.canCycleSmartSpeed; smartSpeedLevel = snap.smartSpeedLevel
+        canCyclePlaybackRate = snap.canCyclePlaybackRate
         if snap.volumeChangedAt > lastVolumeChangedAt {
             lastVolumeChangedAt = snap.volumeChangedAt
             if abs(now.timeIntervalSince1970 - snap.volumeChangedAt) < 3 { volumeActivity &+= 1 }
