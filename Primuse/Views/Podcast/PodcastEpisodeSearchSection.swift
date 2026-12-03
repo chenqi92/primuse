@@ -43,11 +43,6 @@ struct PodcastEpisodeSearchResultsSection: View {
 /// 播客页「在本页里找」结果汇总：依次展示命中的本机节目、已订阅节目以及跨节目匹配的单集。
 /// 单集搜索经防抖与后台缓存索引单次算好后传入子视图，不在 `body` 中反复扫描或解析节目说明。
 struct PodcastLibrarySearchResults: View {
-    private struct EpisodeSearchKey: Equatable {
-        let query: String
-        let catalogSignature: Int
-    }
-
     let navigation: PodcastNavigationModel
     let findText: String
     let findQuery: LibraryFindPolicy.Query
@@ -56,7 +51,8 @@ struct PodcastLibrarySearchResults: View {
 
     @Environment(MusicLibrary.self) private var library
     @State private var matchedEpisodes: [PodcastEpisode] = []
-    @State private var completedSearchKey: EpisodeSearchKey?
+    @State private var completedSearchKey: PodcastEpisodeSearchRequest?
+    @State private var searchEngine = PodcastEpisodeSearchEngine()
 
     private var store: PodcastStore { PodcastStore.shared }
     private static let debounceInterval: Duration = .milliseconds(150)
@@ -64,11 +60,11 @@ struct PodcastLibrarySearchResults: View {
     var body: some View {
         let localMatches = PodcastLocalShowsSection.hasMatches(findQuery, in: library, catalogAnswer: localFindAnswer)
         let subscriptionMatches = !PodcastShowsGrid.shows(matching: findQuery, in: store.shows).isEmpty
-        let searchKey = EpisodeSearchKey(query: findText, catalogSignature: store.searchCatalogSignature)
+        let request = store.episodeSearchRequest(query: findText)
         let episodeMatches = !matchedEpisodes.isEmpty
-        let isWaitingForEpisodes = completedSearchKey != searchKey
+        let isWaitingForEpisodes = completedSearchKey != request
 
-        Group {
+        VStack(spacing: 0) {
             if !subscriptionMatches && !localMatches && !episodeMatches && !isWaitingForEpisodes {
                 ContentUnavailableView.search(text: findText)
                     .frame(maxWidth: .infinity)
@@ -87,10 +83,11 @@ struct PodcastLibrarySearchResults: View {
                 }
             }
         }
-        .task(id: searchKey) {
-            if PodcastEpisodeSearchPolicy.tokens(from: searchKey.query).isEmpty {
+        .task(id: request) {
+            guard let request else {
                 matchedEpisodes = []
-                completedSearchKey = searchKey
+                completedSearchKey = nil
+                await searchEngine.discardIndex()
                 return
             }
             do {
@@ -98,16 +95,22 @@ struct PodcastLibrarySearchResults: View {
             } catch {
                 return
             }
-            let snapshot = store.searchableSnapshot()
-            let results = await PodcastEpisodeSearchEngine.shared.searchAll(
-                episodesByShow: snapshot.episodesByShow,
-                showTitles: snapshot.showTitles,
-                query: searchKey.query,
-                limit: PodcastEpisodeSearchResultsSection.defaultLimit
+            let results = await store.searchEpisodes(
+                request, limit: PodcastEpisodeSearchResultsSection.defaultLimit, using: searchEngine
             )
             guard !Task.isCancelled else { return }
             matchedEpisodes = results
-            completedSearchKey = searchKey
+            completedSearchKey = request
         }
+        .releasesPodcastSearchIndex(searchEngine)
+    }
+}
+
+extension View {
+    func releasesPodcastSearchIndex(_ engine: PodcastEpisodeSearchEngine) -> some View {
+        onDisappear { Task { await engine.discardIndex() } }
+            .onReceive(NotificationCenter.default.publisher(for: .primuseMemoryPressure)) { _ in
+                Task { await engine.discardIndex() }
+            }
     }
 }

@@ -8,7 +8,8 @@ struct PodcastLibrarySectionLayoutTests {
     func emptyStorageIsDefault() {
         let layout = PodcastLibrarySectionLayout.decode("")
         #expect(layout.visibleSections == [
-            .rememberedQueue, .myShows, .continueListening, .latestEpisodes, .likedEpisodes, .localShows, .listeningStats,
+            .rememberedQueue, .myShows, .continueListening, .smartPlaylists,
+            .latestEpisodes, .likedEpisodes, .localShows, .listeningStats,
         ])
         #expect(layout.isDefault)
         #expect(layout.encoded.isEmpty)
@@ -20,6 +21,7 @@ struct PodcastLibrarySectionLayoutTests {
         #expect(layout.visibleSections(hasSubscriptions: false, hasLibraryEpisodes: true) == [
             .rememberedQueue, .myShows, .continueListening, .likedEpisodes, .listeningStats,
         ])
+        #expect(!layout.visibleSections(hasSubscriptions: false, hasLibraryEpisodes: true).contains(.smartPlaylists))
         #expect(layout.visibleSections(hasSubscriptions: false, hasLibraryEpisodes: false).isEmpty)
         #expect(layout.visibleSections(hasSubscriptions: true, hasLibraryEpisodes: true) == layout.visibleSections)
     }
@@ -50,10 +52,35 @@ struct PodcastLibrarySectionLayoutTests {
             #"{"hidden":[],"order":["myShows","continueListening","latestEpisodes","likedEpisodes","localShows"]}"#
         )
         #expect(legacy.order == [
-            .rememberedQueue, .myShows, .continueListening, .latestEpisodes, .likedEpisodes, .localShows, .listeningStats,
+            .rememberedQueue, .myShows, .continueListening, .smartPlaylists,
+            .latestEpisodes, .likedEpisodes, .localShows, .listeningStats,
         ])
         #expect(legacy.isVisible(.rememberedQueue))
         #expect(legacy.isVisible(.listeningStats))
+    }
+
+    @Test("Smart playlists section can be hidden and reordered via section layout")
+    func smartPlaylistsCanHideAndReorder() {
+        var layout = PodcastLibrarySectionLayout()
+        #expect(PodcastLibrarySection.smartPlaylists.canHide)
+        #expect(layout.isVisible(.smartPlaylists))
+        layout.setVisible(false, for: .smartPlaylists)
+        #expect(!layout.isVisible(.smartPlaylists))
+        #expect(!layout.visibleSections(hasSubscriptions: true, hasLibraryEpisodes: false).contains(.smartPlaylists))
+
+        let decoded = PodcastLibrarySectionLayout.decode(layout.encoded)
+        #expect(decoded == layout)
+        #expect(!decoded.isVisible(.smartPlaylists))
+
+        // Older archives restore the missing sections at their default neighbours.
+        let legacy = PodcastLibrarySectionLayout.decode(
+            #"{"hidden":[],"order":["myShows","continueListening","latestEpisodes","likedEpisodes","localShows"]}"#
+        )
+        #expect(legacy.order == [
+            .rememberedQueue, .myShows, .continueListening, .smartPlaylists,
+            .latestEpisodes, .likedEpisodes, .localShows, .listeningStats,
+        ])
+        #expect(legacy.isVisible(.smartPlaylists))
     }
 
     @Test("Hiding library shows in a mixed library preserves the only show entry after the last unsubscribe")
@@ -73,10 +100,11 @@ struct PodcastLibrarySectionLayoutTests {
     @Test("Moving liked episodes above latest episodes round-trips through storage")
     func moveRoundTrips() {
         var layout = PodcastLibrarySectionLayout()
-        // List onMove: drag index 4 (liked) to before index 3 (latest).
-        layout.move(fromOffsets: IndexSet(integer: 4), toOffset: 3)
+        // List onMove: drag index 5 (liked) to before index 4 (latest).
+        layout.move(fromOffsets: IndexSet(integer: 5), toOffset: 4)
         #expect(layout.order == [
-            .rememberedQueue, .myShows, .continueListening, .likedEpisodes, .latestEpisodes, .localShows, .listeningStats,
+            .rememberedQueue, .myShows, .continueListening, .smartPlaylists,
+            .likedEpisodes, .latestEpisodes, .localShows, .listeningStats,
         ])
         let restored = PodcastLibrarySectionLayout.decode(layout.encoded)
         #expect(restored == layout)
@@ -88,7 +116,8 @@ struct PodcastLibrarySectionLayoutTests {
         // Drag the first row below the third: destination is the index after it.
         layout.move(fromOffsets: IndexSet(integer: 0), toOffset: 3)
         #expect(layout.order == [
-            .myShows, .continueListening, .rememberedQueue, .latestEpisodes, .likedEpisodes, .localShows, .listeningStats,
+            .myShows, .continueListening, .rememberedQueue, .smartPlaylists,
+            .latestEpisodes, .likedEpisodes, .localShows, .listeningStats,
         ])
     }
 
@@ -112,9 +141,10 @@ struct PodcastLibrarySectionLayoutTests {
         let decoded = PodcastLibrarySectionLayout.decode(
             #"{"hidden":["retired"],"order":["likedEpisodes","likedEpisodes","retired","myShows","latestEpisodes"]}"#
         )
-        // Missing sections follow their default predecessor: rememberedQueue at start, continue after myShows, localShows & listeningStats after liked.
+        // Missing sections are restored beside their default neighbours.
         #expect(decoded.order == [
-            .rememberedQueue, .likedEpisodes, .localShows, .listeningStats, .myShows, .continueListening, .latestEpisodes,
+            .rememberedQueue, .likedEpisodes, .localShows, .listeningStats,
+            .myShows, .continueListening, .smartPlaylists, .latestEpisodes,
         ])
         #expect(decoded.hidden.isEmpty)
     }

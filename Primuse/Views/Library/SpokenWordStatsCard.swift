@@ -5,20 +5,34 @@ import SwiftUI
 /// 复用 `PlayHistoryStore` 缓存的周/累计时长与 `SpokenWordSmartSpeedSavings` 阈值标记，
 /// 无有效收听与省时数据时不绘制任何内容（不占 `VStack` 间距）。
 struct PodcastListeningStatsSection: View {
-    @Environment(\.scenePhase) private var scenePhase
-
-    private var history: PlayHistoryStore { PlayHistoryStore.shared }
-    private var savings: SpokenWordSmartSpeedSavings { SpokenWordSmartSpeedSavings.shared }
-
     var body: some View {
-        let totals = history.cachedListeningTotals(for: .podcast)
-        if totals.hasListeningActivity || savings.hasMeaningfulSavings {
+        let totals = PlayHistoryStore.shared.podcastListeningTotals
+        if totals.hasListeningActivity || SpokenWordSmartSpeedSavings.shared.hasMeaningfulSavings {
             SpokenWordListeningStatsStrip(space: .podcast, totals: totals)
                 .padding(.horizontal, 16)
-                .onAppear { history.refreshSpaceListeningTotalsIfWeekChanged() }
-                .onChange(of: scenePhase) { _, phase in
-                    if phase == .active { history.refreshSpaceListeningTotalsIfWeekChanged() }
-                }
+        }
+    }
+}
+
+/// Attached to the section stack so an empty stats card occupies no space.
+struct PodcastListeningStatsObservation: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var observer = UUID()
+
+    var body: some View {
+        Color.clear
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+            .onAppear { updateObservation(scenePhase) }
+            .onChange(of: scenePhase) { _, phase in updateObservation(phase) }
+            .onDisappear { PlayHistoryStore.shared.endObservingPodcastStats(observer) }
+    }
+
+    private func updateObservation(_ phase: ScenePhase) {
+        if phase == .active {
+            PlayHistoryStore.shared.beginObservingPodcastStats(observer)
+        } else {
+            PlayHistoryStore.shared.endObservingPodcastStats(observer)
         }
     }
 }

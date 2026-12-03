@@ -497,23 +497,18 @@ struct HomeAudiobooksSection: View {
     /// 「在听的书」开着时,没挑过的情况下不再重复放听到一半的书。
     /// 挑过就完全照挑选来。
     var excludesInProgressWhenAutomatic = false
+    /// `snapshot` 是书架的第几份(`SpokenWordBooksModel.snapshotGeneration`):同一份时挑好的书直接沿用。
+    var snapshotGeneration: UInt? = nil
     var openSpace: (ListeningSpace) -> Void
 
     @AppStorage(HomeSpotlightSelection.booksStorageKey) private var selectionRawValue = ""
     @AppStorage("spokenWord.shelf.order") private var shelfOrderRawValue = ""
+    @State private var selectionCache = ObservedDerivation<SelectionInputs, [SpokenWordLibrarySnapshot.Entry]>()
 
     var body: some View {
-        let selection = HomeSpotlightSelection.decode(selectionRawValue)
-        let entries = snapshot.allEntries(shelfOrder: shelfOrderRawValue)
-        let candidates = selection.isAutomatic && excludesInProgressWhenAutomatic
-            ? entries.filter { !$0.book.isInProgress }
-            : entries
-        let resolved = selection.resolve(
-            candidates,
-            limit: limit,
-            id: \.id,
-            name: \.book.title,
-            lastListenedAt: \.book.lastListenedAt
+        let resolved = Self.resolvedEntries(
+            snapshot, generation: snapshotGeneration, cache: selectionCache, selectionRawValue: selectionRawValue,
+            shelfOrderRawValue: shelfOrderRawValue, limit: limit, excludesInProgressWhenAutomatic: excludesInProgressWhenAutomatic
         )
         if !resolved.isEmpty {
             VStack(alignment: .leading, spacing: 10) {

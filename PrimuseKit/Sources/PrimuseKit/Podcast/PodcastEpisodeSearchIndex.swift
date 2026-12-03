@@ -43,11 +43,7 @@ public struct PodcastEpisodeSearchEntry: Sendable, Hashable {
     }
 
     public func matches(tokens: [String]) -> Bool {
-        guard !tokens.isEmpty else { return true }
-        if tokens.allSatisfy({ primaryText.contains($0) }) { return true }
-        guard let summaryText else { return false }
-        let combined = primaryText + " " + summaryText
-        return tokens.allSatisfy { combined.contains($0) }
+        tokens.allSatisfy { primaryText.contains($0) || summaryText?.contains($0) == true }
     }
 }
 
@@ -56,21 +52,13 @@ public struct PodcastEpisodeSearchIndex: Sendable, Equatable {
     public static let defaultSummaryLimit = 400
 
     public let entries: [PodcastEpisodeSearchEntry]
-    public let entriesByShow: [String: [PodcastEpisodeSearchEntry]]
 
-    public init(entriesByShow: [String: [PodcastEpisodeSearchEntry]]) {
-        self.entriesByShow = entriesByShow
-        var all: [PodcastEpisodeSearchEntry] = []
-        all.reserveCapacity(entriesByShow.values.reduce(0) { $0 + $1.count })
-        for list in entriesByShow.values {
-            all.append(contentsOf: list)
+    public init(entries: [PodcastEpisodeSearchEntry]) {
+        self.entries = entries.sorted { lhs, rhs in
+            let left = lhs.publishedAt ?? .distantPast
+            let right = rhs.publishedAt ?? .distantPast
+            return left != right ? left > right : lhs.episodeID < rhs.episodeID
         }
-        all.sort { lhs, rhs in
-            let l = lhs.publishedAt ?? .distantPast
-            let r = rhs.publishedAt ?? .distantPast
-            return l != r ? l > r : lhs.episodeID < rhs.episodeID
-        }
-        self.entries = all
     }
 
     public init(
@@ -78,47 +66,31 @@ public struct PodcastEpisodeSearchIndex: Sendable, Equatable {
         showTitles: [String: String],
         summaryLimit: Int = Self.defaultSummaryLimit
     ) {
-        var byShow: [String: [PodcastEpisodeSearchEntry]] = [:]
-        byShow.reserveCapacity(episodesByShow.count)
-        for (showID, episodes) in episodesByShow {
-            let showTitle = showTitles[showID]
-            byShow[showID] = episodes.map {
-                PodcastEpisodeSearchEntry(episode: $0, showTitle: showTitle, summaryLimit: summaryLimit)
-            }
-        }
-        self.init(entriesByShow: byShow)
+        self.init(entries: episodesByShow.flatMap { showID, episodes in
+            episodes.map { PodcastEpisodeSearchEntry(episode: $0, showTitle: showTitles[showID], summaryLimit: summaryLimit) }
+        })
     }
 
-    /// 跨节目按时间从新到旧单遍匹配，命中满 `limit` 条即停。
+    /// Scan in release order, stopping once the requested number of eligible episodes is found.
     public func matchingEpisodeIDs(
         query: String,
         limit: Int,
-        including predicate: ((String) -> Bool)? = nil
+        including predicate: (PodcastEpisodeSearchEntry) -> Bool = { _ in true }
     ) -> [String] {
         guard limit > 0 else { return [] }
         let tokens = PodcastEpisodeSearchPolicy.tokens(from: query)
         var results: [String] = []
         results.reserveCapacity(min(limit, entries.count))
         for entry in entries {
-            if let predicate, !predicate(entry.episodeID) { continue }
-            guard entry.matches(tokens: tokens) else { continue }
+            if Task.isCancelled { return [] }
+            guard predicate(entry), entry.matches(tokens: tokens) else { continue }
             results.append(entry.episodeID)
             if results.count >= limit { break }
         }
         return results
     }
 
-    /// 单档节目内命中的单集 ID 集合；关键词为空时返回该节目全部已索引单集 ID。
     public func matchingEpisodeIDSet(inShowID showID: String, query: String) -> Set<String> {
-        guard let list = entriesByShow[showID] else { return [] }
-        let tokens = PodcastEpisodeSearchPolicy.tokens(from: query)
-        if tokens.isEmpty {
-            return Set(list.map(\.episodeID))
-        }
-        var matches: Set<String> = []
-        for entry in list where entry.matches(tokens: tokens) {
-            matches.insert(entry.episodeID)
-        }
-        return matches
+        Set(matchingEpisodeIDs(query: query, limit: entries.count) { $0.showID == showID })
     }
 }

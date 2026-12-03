@@ -74,19 +74,13 @@ struct PodcastShowNotesTestsChapters {
             enclosureURL: URL(string: "https://example.com/2.mp3")!,
             firstSeenAt: baseDate
         )
-        #expect(PodcastEpisodeSearchPolicy.matches(ep1, showTitle: "Compiler Weekly", query: "compiler actors"))
-        #expect(!PodcastEpisodeSearchPolicy.matches(ep1, showTitle: "Compiler Weekly", query: "coreaudio"))
-        #expect(PodcastEpisodeSearchPolicy.matches(ep2, showTitle: "Compiler Weekly", query: "coreaudio dsp"))
-
-        let results = PodcastEpisodeListPolicy.latest(
+        let index = PodcastEpisodeSearchIndex(
             episodesByShow: ["show-a": [ep1, ep2]],
-            state: { _ in .untouched },
-            filter: .all,
-            query: "coreaudio",
-            showTitle: { _ in "Compiler Weekly" },
-            limit: 1
+            showTitles: ["show-a": "Compiler Weekly"]
         )
-        #expect(results.map(\.id) == ["s-2"])
+        #expect(index.matchingEpisodeIDs(query: "compiler actors", limit: 2) == ["s-1"])
+        #expect(index.matchingEpisodeIDs(query: "coreaudio dsp", limit: 2) == ["s-2"])
+        #expect(index.matchingEpisodeIDs(query: "coreaudio", limit: 1) == ["s-2"])
     }
 
     @Test("PodcastQueueMemoryPolicy skips finished episodes and preserves Up Next order")

@@ -19,6 +19,7 @@ struct MacPodcastLibraryView: View {
     @State private var page: Page = .library
     @State private var feedPreviewURL: URL?
     @State private var matchedEpisodes: [PodcastEpisode] = []
+    @State private var episodeSearchEngine = PodcastEpisodeSearchEngine()
     @FocusState private var searchFocused: Bool
 
     @Environment(MusicLibrary.self) private var library
@@ -37,6 +38,7 @@ struct MacPodcastLibraryView: View {
     }
 
     var body: some View {
+        let request = store.episodeSearchRequest(query: search.trimmedQuery)
         VStack(alignment: .leading, spacing: 0) {
             header
             ScrollView {
@@ -57,7 +59,8 @@ struct MacPodcastLibraryView: View {
             if loaded { store.refreshAllIfDue() }
         }
         .task(id: search.trimmedQuery) { await search.run() }
-        .task(id: episodeSearchKey) { await runEpisodeSearch() }
+        .task(id: request) { await runEpisodeSearch(request) }
+        .releasesPodcastSearchIndex(episodeSearchEngine)
         .navigationDestination(item: $feedPreviewURL) { url in
             PodcastShowDetailView(source: .feed(url))
         }
@@ -183,6 +186,14 @@ struct MacPodcastLibraryView: View {
 
     private var moreMenu: some View {
         Menu {
+            if !store.shows.isEmpty {
+                Button {
+                    navigation.showsNewSmartPlaylist = true
+                } label: {
+                    Label("podcast_smart_playlist_new", systemImage: "sparkles.rectangle.stack")
+                }
+                Divider()
+            }
             PodcastActionsMenuItems(navigation: navigation, library: library)
         } label: {
             Image(systemName: "ellipsis")
@@ -238,16 +249,10 @@ struct MacPodcastLibraryView: View {
         navigation.pushedDirectoryShow = show
     }
 
-    private var episodeSearchKey: String {
-        let trimmed = search.trimmedQuery
-        guard !trimmed.isEmpty else { return "" }
-        return "\(trimmed)|\(store.searchCatalogSignature)"
-    }
-
-    private func runEpisodeSearch() async {
-        let query = search.trimmedQuery
-        guard !PodcastEpisodeSearchPolicy.tokens(from: query).isEmpty else {
+    private func runEpisodeSearch(_ request: PodcastEpisodeSearchRequest?) async {
+        guard let request else {
             matchedEpisodes = []
+            await episodeSearchEngine.discardIndex()
             return
         }
         do {
@@ -255,12 +260,8 @@ struct MacPodcastLibraryView: View {
         } catch {
             return
         }
-        let snapshot = store.searchableSnapshot()
-        let results = await PodcastEpisodeSearchEngine.shared.searchAll(
-            episodesByShow: snapshot.episodesByShow,
-            showTitles: snapshot.showTitles,
-            query: query,
-            limit: PodcastEpisodeSearchResultsSection.defaultLimit
+        let results = await store.searchEpisodes(
+            request, limit: PodcastEpisodeSearchResultsSection.defaultLimit, using: episodeSearchEngine
         )
         guard !Task.isCancelled else { return }
         matchedEpisodes = results

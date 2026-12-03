@@ -23,6 +23,7 @@ struct PodcastShowDetailView: View {
     @State private var searchText = ""
     /// 由后台搜索索引防抖计算出的命中单集 ID；搜索框为空时为 nil（不做搜索过滤）。
     @State private var matchedSearchEpisodeIDs: Set<String>?
+    @State private var searchEngine = PodcastEpisodeSearchEngine()
     @State private var expandsSummary = false
     @State private var showsSettings = false
     @State private var shareSelection: ListeningShareSelection?
@@ -93,29 +94,21 @@ struct PodcastShowDetailView: View {
 
     private struct ShowSearchKey: Equatable {
         let showID: String
-        let showTitle: String
+        let version: PodcastEpisodeSearchVersion
         let query: String
-        let episodeCount: Int
-        let firstEpisodeID: String?
-        let lastEpisodeID: String?
     }
 
     private func content(_ show: PodcastShow) -> some View {
         let all = store.episodes(forShowID: show.id)
+        let searchKey = PodcastEpisodeSearchPolicy.tokens(from: searchText).isEmpty ? nil : ShowSearchKey(
+            showID: show.id, version: store.episodeSearchVersion(for: show), query: searchText
+        )
+        let searchMatches = searchKey == nil ? nil : matchedSearchEpisodeIDs
         let ordered = PodcastEpisodeListPolicy.ordered(all, order: show.effectiveEpisodeOrder)
         let visible = ordered.filter { episode in
-            filter.includes(store.state(for: episode))
-                && (matchedSearchEpisodeIDs?.contains(episode.id) ?? true)
+            filter.includes(store.state(for: episode)) && (searchMatches?.contains(episode.id) ?? true)
         }
         let groups = PodcastEpisodeListPolicy.seasonGroups(visible, order: show.effectiveEpisodeOrder)
-        let searchKey = ShowSearchKey(
-            showID: show.id,
-            showTitle: show.title,
-            query: searchText,
-            episodeCount: all.count,
-            firstEpisodeID: all.first?.id,
-            lastEpisodeID: all.last?.id
-        )
         return List {
             Section {
                 #if os(macOS)
@@ -172,14 +165,10 @@ struct PodcastShowDetailView: View {
         .refreshable {
             if store.isSubscribed(show.id) { await store.refresh(showID: show.id) }
         }
-        .onChange(of: searchText) { _, next in
-            if PodcastEpisodeSearchPolicy.tokens(from: next).isEmpty {
-                matchedSearchEpisodeIDs = nil
-            }
-        }
         .task(id: searchKey) {
-            if PodcastEpisodeSearchPolicy.tokens(from: searchKey.query).isEmpty {
+            guard let searchKey else {
                 matchedSearchEpisodeIDs = nil
+                await searchEngine.discardIndex()
                 return
             }
             do {
@@ -187,16 +176,17 @@ struct PodcastShowDetailView: View {
             } catch {
                 return
             }
+            guard let currentShow = store.show(id: searchKey.showID),
+                  store.episodeSearchVersion(for: currentShow) == searchKey.version else { return }
             let currentEpisodes = store.episodes(forShowID: searchKey.showID)
-            let matches = await PodcastEpisodeSearchEngine.shared.matchingEpisodeIDs(
-                showID: searchKey.showID,
-                showTitle: searchKey.showTitle,
-                episodes: currentEpisodes,
-                query: searchKey.query
+            let source = PodcastEpisodeSearchSource(version: searchKey.version, episodes: currentEpisodes)
+            let matches = await searchEngine.matchingEpisodeIDs(
+                sources: [searchKey.showID: source], query: searchKey.query, limit: currentEpisodes.count
             )
             guard !Task.isCancelled else { return }
-            matchedSearchEpisodeIDs = matches
+            matchedSearchEpisodeIDs = Set(matches)
         }
+        .releasesPodcastSearchIndex(searchEngine)
         .sheet(item: $shareSelection) { ListeningShareExportView(selection: $0) }
         .sheet(isPresented: $showsSettings) {
             NavigationStack { PodcastShowSettingsView(showID: show.id) }

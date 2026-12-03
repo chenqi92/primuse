@@ -353,20 +353,11 @@ private struct PodcastEpisodeActions: View {
 
 /// 所有订阅的单集按发布时间排:主页「最新单集」的「全部」。可筛未播、听到一半、已下载。
 struct PodcastEpisodeFeedView: View {
-    private struct FeedSearchKey: Equatable {
-        let query: String
-        let filter: PodcastEpisodeFilter
-        let catalogSignature: Int
-        let finishedCount: Int
-        let positionCount: Int
-        let spokenWordRevision: Int
-        let downloadCount: Int
-    }
-
     @AppStorage("primuse.podcast.feed.filter") private var filterRawValue = PodcastEpisodeFilter.unplayed.rawValue
     @State private var searchText = ""
     @State private var searchedEpisodes: [PodcastEpisode] = []
-    @State private var completedSearchKey: FeedSearchKey?
+    @State private var completedSearchKey: PodcastEpisodeSearchRequest?
+    @State private var searchEngine = PodcastEpisodeSearchEngine()
     @State private var pushedEpisodeID: String?
     @State private var pushedShowID: String?
 
@@ -374,24 +365,9 @@ struct PodcastEpisodeFeedView: View {
     private var filter: PodcastEpisodeFilter { PodcastEpisodeFilter(rawValue: filterRawValue) ?? .unplayed }
     private static let feedLimit = 300
 
-    private var currentSearchKey: FeedSearchKey {
-        FeedSearchKey(
-            query: searchText,
-            filter: filter,
-            catalogSignature: store.searchCatalogSignature,
-            finishedCount: SpokenWordStore.shared.finishedAt.count,
-            positionCount: SpokenWordStore.shared.positions.count,
-            spokenWordRevision: SpokenWordStore.shared.revision,
-            downloadCount: PodcastDownloadStore.shared.records.count
-        )
-    }
-
     var body: some View {
-        let isSearching = !PodcastEpisodeSearchPolicy.tokens(from: searchText).isEmpty
-        let searchKey = currentSearchKey
-        let episodes = isSearching
-            ? searchedEpisodes
-            : store.latestEpisodes(limit: Self.feedLimit, filter: filter)
+        let request = store.episodeSearchRequest(query: searchText, filter: filter)
+        let episodes = request == nil ? store.latestEpisodes(limit: Self.feedLimit, filter: filter) : searchedEpisodes
         return List {
             #if os(macOS)
             HStack(spacing: 12) {
@@ -417,7 +393,7 @@ struct PodcastEpisodeFeedView: View {
                 .labelsHidden()
                 .listRowSeparator(.hidden)
             }
-            if episodes.isEmpty && (!isSearching || completedSearchKey == searchKey) {
+            if episodes.isEmpty && (request == nil || completedSearchKey == request) {
                 Text("podcast_no_matching_episodes")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -456,13 +432,8 @@ struct PodcastEpisodeFeedView: View {
         .searchable(text: $searchText, prompt: Text("podcast_search_episodes_prompt"))
         #endif
         .refreshable { await store.refreshAll() }
-        .onChange(of: searchText) { _, next in
-            if PodcastEpisodeSearchPolicy.tokens(from: next).isEmpty {
-                searchedEpisodes = []
-                completedSearchKey = nil
-            }
-        }
-        .task(id: searchKey) { await runSearch(for: searchKey) }
+        .task(id: request) { await runSearch(request) }
+        .releasesPodcastSearchIndex(searchEngine)
         .navigationDestination(item: $pushedEpisodeID) { id in
             PodcastEpisodeDetailView(episodeID: id)
         }
@@ -471,10 +442,11 @@ struct PodcastEpisodeFeedView: View {
         }
     }
 
-    private func runSearch(for searchKey: FeedSearchKey) async {
-        guard !PodcastEpisodeSearchPolicy.tokens(from: searchKey.query).isEmpty else {
+    private func runSearch(_ request: PodcastEpisodeSearchRequest?) async {
+        guard let request else {
             searchedEpisodes = []
             completedSearchKey = nil
+            await searchEngine.discardIndex()
             return
         }
         do {
@@ -482,20 +454,10 @@ struct PodcastEpisodeFeedView: View {
         } catch {
             return
         }
-        let snapshot = store.searchableSnapshot()
-        let filterSnapshot: PodcastEpisodeFilterSnapshot? = searchKey.filter == .all
-            ? nil
-            : PodcastEpisodeFilterSnapshot.capture(filter: searchKey.filter, store: store)
-        let results = await PodcastEpisodeSearchEngine.shared.searchAll(
-            episodesByShow: snapshot.episodesByShow,
-            showTitles: snapshot.showTitles,
-            query: searchKey.query,
-            limit: Self.feedLimit,
-            filter: filterSnapshot
-        )
+        let results = await store.searchEpisodes(request, limit: Self.feedLimit, using: searchEngine)
         guard !Task.isCancelled else { return }
         searchedEpisodes = results
-        completedSearchKey = searchKey
+        completedSearchKey = request
     }
 }
 

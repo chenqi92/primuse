@@ -20,21 +20,22 @@ import PrimuseKit
 final class PlayHistoryStore {
 
     private(set) var entries: [Entry] = [] {
-        didSet { entriesMutation &+= 1; recomputeSpaceListeningTotals() }
+        didSet { entriesMutation &+= 1 }
     }
-    @ObservationIgnored private var entriesMutation: UInt64 = 0
+    @ObservationIgnored private(set) var entriesMutation: UInt64 = 0
     @ObservationIgnored private var playCountsCache: (mutation: UInt64, counts: [String: Int])?
     /// Legacy override sets retained for unit tests and pre-content history entries.
     // crash-pattern: allow song-id-collection-property legacy spoken-word override IDs for pre-content history entries and tests
-    var spokenWordSongIDs: Set<String> = [] { didSet { recomputeSpaceListeningTotals() } }
+    var spokenWordSongIDs: Set<String> = []
     // crash-pattern: allow song-id-collection-property legacy ambient override IDs for pre-content history entries and tests
-    var ambientSongIDs: Set<String> = [] { didSet { recomputeSpaceListeningTotals() } }
+    var ambientSongIDs: Set<String> = []
     private(set) var classificationRevision = 0
     private(set) var resolutionRevision = 0
     var podcastListeningTotals: SpokenWordListeningTotals = .zero
-    var spokenWordListeningTotals: SpokenWordListeningTotals = .zero
-    @ObservationIgnored var spaceListeningTotalsWeekStart: Date?
-    @ObservationIgnored var spaceListeningTotalsScanCount = 0
+    @ObservationIgnored var podcastListeningTotalsCache: PodcastListeningTotalsCache?
+    @ObservationIgnored var podcastStatsObservers: Set<UUID> = []
+    @ObservationIgnored var podcastStatsRefresh: Task<Void, Never>?
+    @ObservationIgnored var podcastStatsScanCount = 0
     @ObservationIgnored private weak var library: MusicLibrary?
     @ObservationIgnored private var classificationInputs: SpokenWordClassificationInputs?
     @ObservationIgnored private var classificationLegacyIDs: Set<String> = []
@@ -313,16 +314,6 @@ extension PlayHistoryStore {
         )
     }
 
-    struct SnapshotRevision: Equatable {
-        let history: Int
-        let classification: Int
-    }
-
-    var snapshotRevision: SnapshotRevision {
-        _ = entries
-        return SnapshotRevision(history: revision, classification: classificationRevision)
-    }
-
     func expandingResolvedSongIDs(_ ids: [String]) -> [String] {
         _ = resolutionRevision
         return ListeningSongIdentity.expandingCandidateIDs(ids, candidates: resolvedSongIDsByHistoryID)
@@ -369,11 +360,9 @@ extension PlayHistoryStore {
         }
         let enriched = entries.map(context.enriching)
         if enriched != entries {
-            entries = enriched
+            replaceEntries(enriched)
             scheduleSave()
             notifyChanged()
-        } else {
-            recomputeSpaceListeningTotals()
         }
         scheduleLegacyClassificationRecovery(context)
     }
@@ -403,7 +392,7 @@ extension PlayHistoryStore {
                 originals[entry.id] == entry ? resolved.enriching(entry) : entry
             }
             guard enriched != entries else { return }
-            entries = enriched
+            replaceEntries(enriched)
             scheduleSave()
             notifyChanged()
         }
@@ -573,10 +562,11 @@ extension PlayHistoryStore {
         entry.content = Content(kind: identity != .music ? identity : ListeningHistorySpacePolicy.space(of: kind),
                                 filePath: song.filePath, genre: song.genre, serverLibraryID: song.serverLibraryID,
                                 sourceID: song.sourceID, duration: songDuration)
+        let overflow = max(0, entries.count + 1 - Self.maxRetainedEntries)
+        let evicted = Array(entries.suffix(overflow))
         entries.insert(entry, at: 0)
-        if entries.count > Self.maxRetainedEntries {
-            entries.removeLast(entries.count - Self.maxRetainedEntries)
-        }
+        if overflow > 0 { entries.removeLast(overflow) }
+        updatePodcastListeningTotals(afterRecording: entry, evicted: evicted)
         scheduleSave()
         notifyChanged()
         scheduleMissingSongResolution()
@@ -584,7 +574,7 @@ extension PlayHistoryStore {
     private static let clearedAtDefaultsKey = "primuse.listeningStats.clearedAt"
 
     func clearAll() {
-        entries.removeAll()
+        replaceEntries([])
         clearSongResolutionCache()
         try? FileManager.default.removeItem(at: storeURL)
         clearedAt = Date()
@@ -622,8 +612,9 @@ extension PlayHistoryStore {
             mergedByID[entry.id] = entry
         }
         let merged = mergedByID.values.sorted { $0.playedAt > $1.playedAt }
-        entries = Array(merged.prefix(Self.maxRetainedEntries))
-        guard entries != previous else { return }
+        let window = Array(merged.prefix(Self.maxRetainedEntries))
+        guard window != previous else { return }
+        replaceEntries(window)
         scheduleSave()
         notifyChanged(origin: "remote")
         scheduleLegacyClassificationRecovery(context)
@@ -632,7 +623,7 @@ extension PlayHistoryStore {
 
     func clearFromRemote() {
         guard !entries.isEmpty else { return }
-        entries.removeAll()
+        replaceEntries([])
         clearSongResolutionCache()
         try? FileManager.default.removeItem(at: storeURL)
         notifyChanged(origin: "remote")
@@ -886,15 +877,20 @@ extension PlayHistoryStore {
 
     func remapSongIDs(_ replacements: [String: String]) {
         guard entries.contains(where: { replacements[$0.songID] != nil }) else { return }
-        entries = entries.map { entry in
+        replaceEntries(entries.map { entry in
             Entry(songID: replacements[entry.songID] ?? entry.songID,
                   songTitle: entry.songTitle, artistName: entry.artistName,
                   albumTitle: entry.albumTitle, playedAt: entry.playedAt,
                   listenedSec: entry.listenedSec, sourceID: entry.sourceID, content: entry.content)
-        }
+        })
         flush()
         notifyChanged()
         scheduleMissingSongResolution()
+    }
+
+    private func replaceEntries(_ replacement: [Entry]) {
+        entries = replacement
+        invalidatePodcastListeningTotals()
     }
 
     private func load() {

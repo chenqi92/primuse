@@ -46,6 +46,7 @@ final class PodcastStore {
     /// 节目 id → 在当前店面目录里核过的结果(见 `PodcastRegionGate`)。只在中国大陆店面用得上。
     private(set) var regionChecks: [String: PodcastRegionGate.Check] = [:]
     private(set) var episodesByShow: [String: [PodcastEpisode]] = [:]
+    private(set) var episodeSearchVersions: [String: UUID] = [:]
     private(set) var isLoaded = false
     private(set) var refreshingShowIDs: Set<String> = []
     /// 节目 id → 最近一次刷新失败的原因。成功一次就清掉。
@@ -147,6 +148,7 @@ extension PodcastStore {
             self.regionChecks = self.loadRegionChecks()
             self.removed = loaded.0.removed ?? [:]
             self.episodesByShow = loaded.1
+            self.episodeSearchVersions.merge(loaded.1.mapValues { _ in UUID() }) { _, loaded in loaded }
             if let liked = loaded.2 {
                 self.likeDocument = liked.document
                 self.likedSnapshots = Dictionary(liked.snapshots.map { ($0.episode.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -265,19 +267,6 @@ extension PodcastStore {
         updateDefinition(showID) { $0.newEpisodesSeenAt = Date() }
     }
 
-    func latestEpisodes(limit: Int, includeFinished: Bool = false) -> [PodcastEpisode] {
-        latestEpisodes(limit: limit, filter: includeFinished ? .all : .unplayed)
-    }
-    func latestEpisodes(limit: Int, filter: PodcastEpisodeFilter, query: String = "") -> [PodcastEpisode] {
-        PodcastEpisodeListPolicy.latest(episodesByShow: visibleEpisodesByShow, state: state(for:), filter: filter, query: query, showTitle: { self.show(id: $0)?.title }, limit: limit)
-    }
-
-    private var visibleEpisodesByShow: [String: [PodcastEpisode]] {
-        guard !PodcastAvailabilityService.shared.policy.allowsCustomFeeds else { return episodesByShow }
-        let visible = Set(shows.map(\.id))
-        return episodesByShow.filter { visible.contains($0.key) }
-    }
-
     func inProgressEpisodes(limit: Int = 20) -> [(episode: PodcastEpisode, show: PodcastShow, updatedAt: Date)] {
         SpokenWordStore.shared.positions
             .filter { PodcastIdentity.isEpisodeID($0.key) }
@@ -336,6 +325,7 @@ extension PodcastStore {
         show.httpETag = etag
         show.httpLastModified = lastModified
         previews[show.id] = (show, result.episodes)
+        episodeSearchVersions[show.id] = UUID()
         return show
     }
 
@@ -380,7 +370,7 @@ extension PodcastStore {
         show.subscribedAt = now
         show.definitionModifiedAt = now
         subscribedShows.append(show)
-        episodesByShow[show.id] = preview.episodes
+        replaceEpisodes(for: show.id, with: preview.episodes)
         removed.removeValue(forKey: show.id)
         rebuildIndex()
         markDirty(showID: show.id, showsChanged: true)
@@ -404,6 +394,7 @@ extension PodcastStore {
         for show in gone {
             // 退订后这档还能当预览看:节目页不会停在转圈上,正在放的这一集也还找得到说明和章节。
             previews[show.id] = (show, episodesByShow.removeValue(forKey: show.id) ?? [])
+            episodeSearchVersions[show.id] = UUID()
             refreshFailures.removeValue(forKey: show.id)
             removed[show.id] = now
         }
@@ -674,7 +665,10 @@ extension PodcastStore {
         if feedMoved { show.definitionModifiedAt = max(Date(), current.definitionModifiedAt.addingTimeInterval(1)) }
         let episodesChanged = episodesByShow[show.id] != merged.episodes
         subscribedShows[index] = show
-        if episodesChanged { episodesByShow[show.id] = merged.episodes; rebuildIndex() }
+        if episodesChanged {
+            replaceEpisodes(for: show.id, with: merged.episodes)
+            rebuildIndex()
+        }
         let added = Set(merged.addedEpisodeIDs)
         var autoDownloadTargets = added
         if show.settings.keepOnlyLatestEpisode, !added.isEmpty || episodesChanged {
@@ -821,6 +815,7 @@ extension PodcastStore {
                 previews[id] = (show, episodesByShow[id] ?? [])
             }
             episodesByShow.removeValue(forKey: id)
+            episodeSearchVersions[id] = previews[id] == nil ? nil : UUID()
             PodcastDownloadStore.shared.deleteAll(showID: id, keeping: nowPlayingEpisodeIDs)
             dirtyShowIDs.insert(id)
         }
@@ -1002,6 +997,11 @@ extension PodcastStore {
     }
 
     // MARK: - Persistence
+
+    private func replaceEpisodes(for showID: String, with episodes: [PodcastEpisode]) {
+        episodesByShow[showID] = episodes
+        episodeSearchVersions[showID] = UUID()
+    }
 
     private func rebuildIndex() {
         var index: [String: (showID: String, index: Int)] = [:]

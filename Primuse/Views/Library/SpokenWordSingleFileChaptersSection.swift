@@ -325,6 +325,9 @@ struct SpokenWordBookChapterRowButton: View {
                 )
             }
             Button {
+                // Everything before this chapter counts as
+                // heard: the usual way to pick up a series
+                // that was started elsewhere.
                 let earlier = book.items.prefix(index).map(\.id)
                 store.markFinished(true, songIDs: Array(earlier))
             } label: {

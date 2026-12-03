@@ -262,78 +262,53 @@ final class PodcastChaptersClipsQueueStatsTests: XCTestCase {
             enclosureURL: URL(string: "https://example.com/2.mp3")!,
             firstSeenAt: base
         )
-        let episodesByShow = ["show-a": [ep1], "show-b": [ep2]]
-        let showTitles = ["show-a": "Compiler Weekly", "show-b": "Audio Lab"]
+        let compiler = PodcastEpisodeSearchSource(
+            version: PodcastEpisodeSearchVersion(title: "Compiler Weekly", episodes: UUID()), episodes: [ep1]
+        )
+        let audio = PodcastEpisodeSearchSource(
+            version: PodcastEpisodeSearchVersion(title: "Audio Lab", episodes: UUID()), episodes: [ep2]
+        )
+        var sources = ["show-a": compiler, "show-b": audio]
 
-        let first = await engine.searchAll(
-            episodesByShow: episodesByShow,
-            showTitles: showTitles,
-            query: "coreaudio",
-            limit: 50
-        )
-        XCTAssertEqual(first.map(\.id), ["podcast:idx-2"])
-        let buildsAfterFirst = await engine.builtEntryCount
-        XCTAssertEqual(buildsAfterFirst, 2)
+        let first = await engine.matchingEpisodeIDs(sources: sources, query: "coreaudio", limit: 50)
+        XCTAssertEqual(first, ["podcast:idx-2"])
+        let second = await engine.matchingEpisodeIDs(sources: sources, query: "compiler isolation", limit: 50)
+        XCTAssertEqual(second, ["podcast:idx-1"])
+        let initialBuilds = await engine.builtEntryCount
+        XCTAssertEqual(initialBuilds, 2)
 
-        // Subsequent queries across all shows and single-show detail reuse the cached index without re-parsing HTML.
-        let second = await engine.searchAll(
-            episodesByShow: episodesByShow,
-            showTitles: showTitles,
-            query: "compiler isolation",
-            limit: 50
+        // The episode keeps its ID and date when the feed replaces its description.
+        var updated = ep1
+        updated.showNotes = "<p>Compile-time plugins.</p>"
+        sources["show-a"] = PodcastEpisodeSearchSource(
+            version: PodcastEpisodeSearchVersion(title: "Compiler Weekly", episodes: UUID()), episodes: [updated]
         )
-        XCTAssertEqual(second.map(\.id), ["podcast:idx-1"])
-        let singleShowMatches = await engine.matchingEpisodeIDs(
-            showID: "show-b",
-            showTitle: "Audio Lab",
-            episodes: [ep2],
-            query: "spatial"
-        )
-        XCTAssertEqual(singleShowMatches, ["podcast:idx-2"])
-        let buildsAfterCachedQueries = await engine.builtEntryCount
-        XCTAssertEqual(buildsAfterCachedQueries, 2)
+        let refreshed = await engine.matchingEpisodeIDs(sources: sources, query: "plugins", limit: 50)
+        XCTAssertEqual(refreshed, [ep1.id])
+        let stale = await engine.matchingEpisodeIDs(sources: sources, query: "isolation", limit: 50)
+        XCTAssertTrue(stale.isEmpty)
+        let refreshBuilds = await engine.builtEntryCount
+        XCTAssertEqual(refreshBuilds, 3)
 
-        // Adding a single new episode to one show only indexes that new episode.
-        let ep3 = PodcastEpisode(
-            id: "podcast:idx-3",
-            showID: "show-a",
-            guid: "g3",
-            title: "Macro Expansion",
-            showNotes: "<p>Compile-time plugins.</p>",
-            publishedAt: base.addingTimeInterval(600),
-            enclosureURL: URL(string: "https://example.com/3.mp3")!,
-            firstSeenAt: base
-        )
-        let refreshed = await engine.searchAll(
-            episodesByShow: ["show-a": [ep3, ep1], "show-b": [ep2]],
-            showTitles: showTitles,
-            query: "plugins",
-            limit: 50
-        )
-        XCTAssertEqual(refreshed.map(\.id), ["podcast:idx-3"])
-        let buildsAfterRefresh = await engine.builtEntryCount
-        XCTAssertEqual(buildsAfterRefresh, 3)
+        let playing = PodcastEpisodeFilterSnapshot.Played(episodeIDs: [ep1.id], shows: [:])
+        let filtered = await engine.matchingEpisodeIDs(sources: sources, query: "lab", limit: 1, filter: .unplayed(playing))
+        XCTAssertEqual(filtered, [ep2.id])
+        sources.removeValue(forKey: "show-b")
+        let removed = await engine.matchingEpisodeIDs(sources: sources, query: "dsp spatial", limit: 50)
+        XCTAssertTrue(removed.isEmpty)
+        let remainingEntries = await engine.indexedEpisodeCount
+        XCTAssertEqual(remainingEntries, 1)
 
-        // Filter snapshot filters before applying limit in a single pass.
-        let filterSnapshot = PodcastEpisodeFilterSnapshot(
-            filter: .unplayed,
-            finishedEpisodeIDs: ["podcast:idx-3"],
-            inProgressEpisodeIDs: [],
-            downloadedEpisodeIDs: [],
-            playedThroughByShow: [:],
-            reopenedByShow: [:]
-        )
-        let filtered = await engine.searchAll(
-            episodesByShow: ["show-a": [ep3, ep1], "show-b": [ep2]],
-            showTitles: showTitles,
-            query: "compiler",
-            limit: 1,
-            filter: filterSnapshot
-        )
-        XCTAssertEqual(filtered.map(\.id), ["podcast:idx-1"])
+        await engine.discardIndex()
+        let retainedEntries = await engine.indexedEpisodeCount
+        XCTAssertEqual(retainedEntries, 0)
+        let reopened = await engine.matchingEpisodeIDs(sources: sources, query: "plugins", limit: 1)
+        XCTAssertEqual(reopened, [ep1.id])
+        let rebuiltAfterDiscard = await engine.builtEntryCount
+        XCTAssertEqual(rebuiltAfterDiscard, 4)
     }
 
-    func testPlayHistoryTotalsCacheAndSavingsTickIsolation() throws {
+    func testPlayHistoryTotalsCacheAndSavingsTickIsolation() async throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("history-cache-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -377,28 +352,28 @@ final class PodcastChaptersClipsQueueStatsTests: XCTestCase {
         )
 
         // Initially empty -> no activity (hidden).
-        XCTAssertFalse(history.cachedListeningTotals(for: .podcast).hasListeningActivity)
+        XCTAssertFalse(history.podcastListeningTotals.hasListeningActivity)
         XCTAssertFalse(savings.hasMeaningfulSavings)
 
-        // Recording a podcast listen updates cached totals in a single scan.
-        let scansBeforeRecord = history.spaceListeningTotalsScanCount
-        history.record(song: podcastSong, startedAt: now.addingTimeInterval(-600), listenedSec: 600)
-        XCTAssertEqual(history.spaceListeningTotalsScanCount, scansBeforeRecord + 1)
+        // Recording while the stats section is closed never scans the history.
+        let scansBeforeRecord = history.podcastStatsScanCount
+        history.record(song: podcastSong, startedAt: now, listenedSec: 600)
+        XCTAssertEqual(history.podcastStatsScanCount, scansBeforeRecord)
 
         // Repeated reads of cached totals do zero additional history scans.
-        let scansAfterRecord = history.spaceListeningTotalsScanCount
+        let scansAfterRecord = history.podcastStatsScanCount
         for _ in 0..<10 {
-            let totals = history.cachedListeningTotals(for: .podcast)
+            let totals = history.podcastListeningTotals
             XCTAssertEqual(totals.weekSeconds, 600, accuracy: 0.5)
             XCTAssertEqual(totals.allTimeSeconds, 600, accuracy: 0.5)
             XCTAssertTrue(totals.hasListeningActivity)
         }
-        XCTAssertEqual(history.spaceListeningTotalsScanCount, scansAfterRecord)
+        XCTAssertEqual(history.podcastStatsScanCount, scansAfterRecord)
 
         // Recording a music play does not invalidate observers of podcast listening totals.
         let podcastTotalsInvalidated = OSAllocatedUnfairLock(initialState: false)
         withObservationTracking {
-            _ = history.cachedListeningTotals(for: .podcast)
+            _ = history.podcastListeningTotals
         } onChange: {
             podcastTotalsInvalidated.withLock { $0 = true }
         }
@@ -412,7 +387,7 @@ final class PodcastChaptersClipsQueueStatsTests: XCTestCase {
         let stripContainerInvalidated = OSAllocatedUnfairLock(initialState: false)
         let savingsLabelInvalidated = OSAllocatedUnfairLock(initialState: false)
         withObservationTracking {
-            _ = history.cachedListeningTotals(for: .podcast)
+            _ = history.podcastListeningTotals
             _ = savings.hasMeaningfulSavings
         } onChange: {
             stripContainerInvalidated.withLock { $0 = true }
@@ -423,21 +398,92 @@ final class PodcastChaptersClipsQueueStatsTests: XCTestCase {
             savingsLabelInvalidated.withLock { $0 = true }
         }
 
-        let scansBeforeTicks = history.spaceListeningTotalsScanCount
+        let scansBeforeTicks = history.podcastStatsScanCount
         savings.add(0.4)
         savings.add(0.8)
-        XCTAssertEqual(history.spaceListeningTotalsScanCount, scansBeforeTicks)
+        XCTAssertEqual(history.podcastStatsScanCount, scansBeforeTicks)
         XCTAssertFalse(stripContainerInvalidated.withLock { $0 })
         XCTAssertTrue(savingsLabelInvalidated.withLock { $0 })
 
-        // Week rollover recomputes only when entering a new calendar week.
-        history.refreshSpaceListeningTotalsIfWeekChanged(now: now)
-        XCTAssertEqual(history.spaceListeningTotalsScanCount, scansBeforeTicks)
+        let observer = UUID()
         let nextWeek = now.addingTimeInterval(8 * 86_400)
-        history.refreshSpaceListeningTotalsIfWeekChanged(now: nextWeek)
-        XCTAssertEqual(history.spaceListeningTotalsScanCount, scansBeforeTicks + 1)
-        XCTAssertEqual(history.cachedListeningTotals(for: .podcast).weekSeconds, 0, accuracy: 0.5)
-        XCTAssertEqual(history.cachedListeningTotals(for: .podcast).allTimeSeconds, 600, accuracy: 0.5)
+        history.refreshPodcastListeningTotalsIfNeeded(now: nextWeek)
+        XCTAssertEqual(history.podcastStatsScanCount, scansBeforeTicks)
+        history.beginObservingPodcastStats(observer)
+        XCTAssertEqual(history.podcastStatsScanCount, scansBeforeTicks)
+        history.refreshPodcastListeningTotalsIfNeeded(now: nextWeek)
+        await history.podcastStatsRefresh?.value
+        XCTAssertEqual(history.podcastStatsScanCount, scansBeforeTicks + 1)
+        XCTAssertEqual(history.podcastListeningTotals.weekSeconds, 0, accuracy: 0.5)
+        XCTAssertEqual(history.podcastListeningTotals.allTimeSeconds, 600, accuracy: 0.5)
+        history.endObservingPodcastStats(observer)
+    }
+
+    func testInactivePodcastStatsSkipHistoryScanAndActiveTotalsSubtractEviction() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        cleanups.append { try? FileManager.default.removeItem(at: directory) }
+        let suite = "primuse.test.statsEviction.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        cleanups.append { defaults.removePersistentDomain(forName: suite) }
+        let now = Date()
+        let podcastID = "podcast:retained"
+        let legacyEntries = (0..<PlayHistoryStore.maxRetainedEntries).map { index in
+            PlayHistoryStore.Entry(
+                songID: index == 0 ? podcastID : "music-\(index)", songTitle: "Title",
+                artistName: "", albumTitle: "", playedAt: now.addingTimeInterval(Double(index - 6_000)),
+                listenedSec: 60, sourceID: "source"
+            )
+        }
+        let historyURL = directory.appendingPathComponent("history.json")
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        try encoder.encode(legacyEntries).write(to: historyURL)
+        let history = PlayHistoryStore(
+            storeURL: historyURL, defaults: defaults,
+            spokenWordStore: SpokenWordStore(storeURL: directory.appendingPathComponent("positions.json"))
+        )
+        XCTAssertEqual(history.podcastStatsScanCount, 0)
+        let observer = UUID()
+        history.beginObservingPodcastStats(observer)
+        await history.podcastStatsRefresh?.value
+        XCTAssertEqual(history.podcastStatsScanCount, 1)
+        XCTAssertEqual(history.podcastListeningTotals.allTimeSeconds, 60)
+
+        history.endObservingPodcastStats(observer)
+        let song = Song(id: "podcast:new", title: "New", duration: 120, fileFormat: .mp3,
+                        filePath: "/new.mp3", sourceID: "source")
+        history.record(song: song, startedAt: now, listenedSec: 120)
+        XCTAssertEqual(history.entries.count, PlayHistoryStore.maxRetainedEntries)
+        XCTAssertFalse(history.entries.contains { $0.songID == podcastID })
+        XCTAssertEqual(history.podcastStatsScanCount, 1)
+        XCTAssertEqual(history.podcastListeningTotals.allTimeSeconds, 120)
+        history.clearAll()
+        XCTAssertEqual(history.podcastListeningTotals, .zero)
+        XCTAssertEqual(history.podcastStatsScanCount, 1)
+    }
+
+    func testFeedSearchFilterKeysIgnorePositionChangesWithinAnEpisode() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        cleanups.append { try? FileManager.default.removeItem(at: directory) }
+        let store = SpokenWordStore(storeURL: directory.appendingPathComponent("positions.json"))
+        func snapshot(_ filter: PodcastEpisodeFilter) -> PodcastEpisodeFilterSnapshot {
+            .capture(filter: filter, shows: [], spokenWord: store)
+        }
+        let unplayed = snapshot(.unplayed)
+        let noPositions = snapshot(.inProgress)
+        let episodeID = "podcast:in-progress"
+        store.rememberPosition(60, duration: 600, forSongID: episodeID)
+        let inProgress = snapshot(.inProgress)
+        XCTAssertNotEqual(inProgress, noPositions)
+        XCTAssertEqual(snapshot(.unplayed), unplayed)
+        store.rememberPosition(75, duration: 600, forSongID: episodeID)
+        XCTAssertEqual(snapshot(.inProgress), inProgress)
+        XCTAssertEqual(snapshot(.unplayed), unplayed)
+        store.markFinished(true, songIDs: [episodeID])
+        XCTAssertNotEqual(snapshot(.inProgress), inProgress)
+        XCTAssertNotEqual(snapshot(.unplayed), unplayed)
     }
 
     func testChapterArtworkThumbnailUsesDeterministicCacheKey() throws {

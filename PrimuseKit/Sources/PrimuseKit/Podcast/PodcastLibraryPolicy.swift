@@ -155,7 +155,7 @@ public struct PodcastEpisodeState: Sendable, Hashable {
     public static let untouched = PodcastEpisodeState()
 }
 
-public enum PodcastEpisodeFilter: String, CaseIterable, Sendable {
+public enum PodcastEpisodeFilter: String, Codable, CaseIterable, Sendable {
     case all
     case unplayed
     case inProgress
@@ -171,7 +171,6 @@ public enum PodcastEpisodeFilter: String, CaseIterable, Sendable {
     }
 }
 
-/// 列表排序、分季、跨节目的「最新单集」、播完接着放哪几集。都是纯函数,界面和播放器共用。
 public enum PodcastEpisodeSearchPolicy {
     public static func tokens(from query: String) -> [String] {
         query
@@ -179,29 +178,6 @@ public enum PodcastEpisodeSearchPolicy {
             .split(whereSeparator: \.isWhitespace)
             .map { normalized(String($0)) }
             .filter { !$0.isEmpty }
-    }
-
-    public static func matches(
-        _ episode: PodcastEpisode,
-        showTitle: String? = nil,
-        query: String
-    ) -> Bool {
-        let tokens = tokens(from: query)
-        guard !tokens.isEmpty else { return true }
-        return matches(episode, showTitle: showTitle, tokens: tokens)
-    }
-
-    public static func matches(
-        _ episode: PodcastEpisode,
-        showTitle: String? = nil,
-        tokens: [String]
-    ) -> Bool {
-        guard !tokens.isEmpty else { return true }
-        let primary = normalized([episode.title, episode.subtitle, showTitle].compactMap { $0 }.joined(separator: " "))
-        if tokens.allSatisfy({ primary.contains($0) }) { return true }
-        guard let summary = PodcastShowNotes.plainSummary(episode.showNotes, limit: 400) else { return false }
-        let combined = primary + " " + normalized(summary)
-        return tokens.allSatisfy { combined.contains($0) }
     }
 
     public static func normalized(_ text: String) -> String {
@@ -239,6 +215,7 @@ public enum PodcastQueueMemoryPolicy {
     }
 }
 
+/// 列表排序、分季、跨节目的「最新单集」、播完接着放哪几集。都是纯函数,界面和播放器共用。
 public enum PodcastEpisodeListPolicy {
     /// `episodes` 约定是从新到旧(`PodcastFeedMerge` 的输出)。
     public static func ordered(_ episodes: [PodcastEpisode], order: PodcastEpisodeOrder) -> [PodcastEpisode] {
@@ -311,30 +288,22 @@ public enum PodcastEpisodeListPolicy {
         )
     }
 
-    /// 所有订阅里符合筛选条件且最近发布的单集,从新到旧。先筛选与搜索再截断,较早下载、听到一半或命中关键词的单集不会被新集挤掉。
+    /// 所有订阅里符合筛选条件且最近发布的单集,从新到旧。先筛选再截断,较早下载或听到一半的单集不会被新集挤掉。
     public static func latest(
         episodesByShow: [String: [PodcastEpisode]],
         state: (PodcastEpisode) -> PodcastEpisodeState,
         filter: PodcastEpisodeFilter,
-        query: String = "",
-        showTitle: (String) -> String? = { _ in nil },
         since: Date? = nil,
         limit: Int
     ) -> [PodcastEpisode] {
         guard limit > 0 else { return [] }
-        let tokens = PodcastEpisodeSearchPolicy.tokens(from: query)
         var candidates: [PodcastEpisode] = []
-        for (showID, episodes) in episodesByShow {
-            let resolvedShowTitle = tokens.isEmpty ? nil : showTitle(showID)
+        for episodes in episodesByShow.values {
             var taken = 0
             for episode in episodes {
                 guard taken < limit else { break }
                 if let since, let published = episode.publishedAt, published < since { break }
-                guard filter.includes(state(episode)) else { continue }
-                if !tokens.isEmpty,
-                   !PodcastEpisodeSearchPolicy.matches(episode, showTitle: resolvedShowTitle, tokens: tokens) {
-                    continue
-                }
+                guard filter == .all || filter.includes(state(episode)) else { continue }
                 candidates.append(episode)
                 taken += 1
             }
@@ -414,6 +383,7 @@ public enum PodcastLibrarySection: String, CaseIterable, Sendable {
     case rememberedQueue
     case myShows
     case continueListening
+    case smartPlaylists
     case latestEpisodes
     case likedEpisodes
     case localShows

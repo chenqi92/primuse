@@ -401,19 +401,6 @@ struct PodcastRememberedQueueSection: View {
     }
 }
 
-/// 切去听音乐/电台后再回播客列表时展示的「恢复播客队列」横幅，一键恢复上次的 Up Next 队列。
-struct PodcastRememberedQueueBanner: View {
-    @Environment(AudioPlayerService.self) private var player
-
-    var body: some View {
-        let _ = PodcastQueueMemoryStore.shared.memory
-        let _ = SpokenWordStore.shared.finishedAt.count
-        if let summary = player.rememberedPodcastQueueSummary {
-            PodcastRememberedQueueBannerContent(summary: summary)
-        }
-    }
-}
-
 private struct PodcastRememberedQueueBannerContent: View {
     let summary: (lead: PodcastQueueMemoryStore.Item, remainingCount: Int)
     @Environment(AudioPlayerService.self) private var player

@@ -47,7 +47,7 @@ struct PodcastEpisodeSearchIndexTests {
         #expect(index.matchingEpisodeIDs(query: "compiler actors", limit: 50) == ["ep-1"])
         #expect(index.matchingEpisodeIDs(query: "coreaudio", limit: 50) == ["ep-3", "ep-2"])
         #expect(index.matchingEpisodeIDs(query: "coreaudio", limit: 1) == ["ep-3"])
-        #expect(index.matchingEpisodeIDs(query: "coreaudio", limit: 1, including: { $0 != "ep-3" }) == ["ep-2"])
+        #expect(index.matchingEpisodeIDs(query: "coreaudio", limit: 1, including: { $0.episodeID != "ep-3" }) == ["ep-2"])
         #expect(index.matchingEpisodeIDs(query: "unmatched-token", limit: 50).isEmpty)
 
         #expect(index.matchingEpisodeIDSet(inShowID: "show-a", query: "dsp") == ["ep-2"])
