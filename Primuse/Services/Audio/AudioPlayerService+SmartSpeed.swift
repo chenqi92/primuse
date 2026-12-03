@@ -186,8 +186,15 @@ extension AudioPlayerService {
     // MARK: - Pause shortening & per-item audio effects
 
     func audioEffectsScopeID(for song: Song?) -> String? {
-        guard let song, listeningSpace(of: song).playbackFamily == .spokenWord else { return nil }
-        return spokenWordBookID(for: song)
+        guard let song else { return nil }
+        let space = listeningSpace(of: song)
+        if space.playbackFamily == .spokenWord {
+            return spokenWordBookID(for: song)
+        }
+        if space == .radio {
+            return song.id
+        }
+        return nil
     }
 
     var globalSmartSpeedLevel: SmartSpeedLevel {
@@ -224,12 +231,20 @@ extension AudioPlayerService {
 
     func effectiveVoiceBoostActive(for song: Song?) -> Bool {
         guard let song else { return false }
+        let space = listeningSpace(of: song)
+        if space == .radio {
+            let supported = (song.id == currentSong?.id && isLiveRadio)
+                ? canToggleCurrentRadioVoiceEnhancement
+                : (playbackSettings.outputMode == .effects && !isCastingMode)
+            guard supported else { return false }
+        }
         let scopeID = audioEffectsScopeID(for: song)
         let override = scopeID.flatMap { SpokenWordAudioEffectsPreferences.shared.override(forScopeID: $0) }
         return SpokenWordAudioEffectsPolicy.effectiveVoiceBoost(
-            space: listeningSpace(of: song),
+            space: space,
             override: override,
-            globalSpokenWordEnabled: playbackSettings.spokenWordVoiceBoostEnabled
+            globalSpokenWordEnabled: playbackSettings.spokenWordVoiceBoostEnabled,
+            globalRadioEnabled: false
         )
     }
 
@@ -239,7 +254,18 @@ extension AudioPlayerService {
     }
 
     func toggleVoiceBoostForCurrentItem() {
-        guard let song = currentSong, currentItemIsSpokenWord, !isLiveRadio else { return }
+        if isLiveRadio {
+            guard canToggleCurrentRadioVoiceEnhancement, let station = currentRadioStation else { return }
+            let target = !isRadioVoiceEnhancementEnabled(for: station)
+            let stored = SpokenWordAudioEffectsPolicy.storedVoiceBoostOverride(for: target, global: false)
+            SpokenWordAudioEffectsPreferences.shared.setVoiceBoostEnabled(
+                stored,
+                forScopeID: station.audioEffectsScopeID
+            )
+            reconcileRadioTransportForAudioEffects()
+            return
+        }
+        guard let song = currentSong, currentItemIsSpokenWord else { return }
         let target = !effectiveVoiceBoostActive(for: song)
         if let scopeID = audioEffectsScopeID(for: song) {
             let stored = SpokenWordAudioEffectsPolicy.storedVoiceBoostOverride(
@@ -322,7 +348,7 @@ extension AudioPlayerService {
 
     // MARK: - Voice boost
 
-    /// 有声内容在放、语音增强打开时,均衡和压缩器换成说话用的设定;其余时候照用户自己的设置。
+    /// 有声内容或支持人声增强的电台在放且开关打开时,均衡和压缩器换成说话用的设定;其余时候照用户自己的设置。
     func applySpokenWordVoiceBoost() {
         let active = effectiveVoiceBoostActive(for: currentSong)
         audioEffectsService.voiceBoostActive = active
@@ -331,19 +357,20 @@ extension AudioPlayerService {
 
     // MARK: - Settings
 
-    /// 开关及按节目/按书覆盖改了马上生效:语音增强直接切;缩短停顿强度变化时,有声内容正在本机放
-    /// 就在原位重建一次(和换输出模式一样)。
+    /// 开关及按节目/按书/按电台覆盖改了马上生效:语音增强直接切(必要时切直播电台链路);
+    /// 缩短停顿强度变化时,有声内容正在本机放就在原位重建一次(和换输出模式一样)。
     func observeSpokenWordListeningAids() {
         let activeSmartSpeedLevel = currentEffectiveSmartSpeedLevel
         withObservationTracking {
             _ = playbackSettings.spokenWordSmartSpeedEnabled
             _ = playbackSettings.spokenWordSmartSpeedLevel
             _ = playbackSettings.spokenWordVoiceBoostEnabled
+            _ = playbackSettings.outputMode
             _ = SpokenWordAudioEffectsPreferences.shared.revision
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.applySpokenWordVoiceBoost()
+                self.reconcileRadioTransportForAudioEffects()
                 if self.currentEffectiveSmartSpeedLevel != activeSmartSpeedLevel,
                    self.currentItemIsSpokenWord,
                    !self.isCastingMode,

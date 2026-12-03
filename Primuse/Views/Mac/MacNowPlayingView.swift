@@ -671,7 +671,8 @@ struct MacNowPlayingView: View {
                 RadioStationArtworkView(
                     station: station,
                     size: size,
-                    cornerRadius: isWindowFullScreen ? 24 : 18
+                    cornerRadius: isWindowFullScreen ? 24 : 18,
+                    liveArtworkURLString: player.radioNowPlayingArtworkURL
                 )
                 .shadow(color: .black.opacity(0.30), radius: 28, y: 14)
             }
@@ -770,59 +771,13 @@ struct MacNowPlayingView: View {
     }
 
     private var radioFloatingControls: some View {
-        HStack(spacing: 8) {
-            // 「刚播过」: 这个台最近放过的标题, 在电台详情页里 (共用 iPhone 那一页)。
-            if let station = player.currentRadioStation {
-                Button { radioDetailStationID = station.id } label: {
-                    circleIcon("clock.arrow.circlepath")
-                }
-                .buttonStyle(.plain)
-                .pmGlassControl(Circle())
-                .help(Text("radio_detail_heard_title"))
-                .accessibilityLabel(Text("radio_detail_heard_title"))
-                .sheet(item: Binding(
-                    get: { radioDetailStationID.map(MacRadioDetailTarget.init) },
-                    set: { radioDetailStationID = $0?.id }
-                )) { target in
-                    RadioStationDetailView(stationID: target.id)
-                        .frame(minWidth: 420, minHeight: 540)
-                }
-            }
-            // 电台没有「更多」菜单, 睡眠定时直接放在这排。
-            Button { showsRadioSleepTimer.toggle() } label: {
-                circleIcon(player.isSleepTimerActive ? "moon.zzz.fill" : "moon.zzz",
-                           tint: player.isSleepTimerActive ? theme.onAccent : nil,
-                           fill: player.isSleepTimerActive ? theme.accentColor.opacity(0.9) : nil)
-                    .contentTransition(.symbolEffect(.replace))
-            }
-            .buttonStyle(.plain)
-            .pmGlassControl(Circle())
-            .help(player.isSleepTimerActive ? Text("sleep_timer_active") : Text("sleep_timer"))
-            .accessibilityLabel(player.isSleepTimerActive ? Text("sleep_timer_active") : Text("sleep_timer"))
-            .popover(isPresented: $showsRadioSleepTimer, arrowEdge: .bottom) {
-                MacSleepTimerPopover {
-                    showsRadioSleepTimer = false
-                }
-                .focusEffectDisabled()
-            }
-            if let url = player.currentRadioStation?.url {
-                ShareLink(item: url) {
-                    circleIcon("square.and.arrow.up")
-                }
-                .buttonStyle(.plain)
-                .pmGlassControl(Circle())
-                .help(Text("share"))
-                .accessibilityLabel(Text("share"))
-            }
-            if !isWindowFullScreen {
-                Button(action: onClose) { circleIcon("chevron.down") }
-                    .buttonStyle(.plain)
-                    .pmGlassControl(Circle())
-                    .help(Text("close"))
-                    .accessibilityLabel(Text("close"))
-                    .keyboardShortcut(.cancelAction)
-            }
-        }
+        MacRadioFloatingControls(
+            radioDetailStationID: $radioDetailStationID,
+            showsRadioSleepTimer: $showsRadioSleepTimer,
+            isWindowFullScreen: isWindowFullScreen,
+            primaryColor: playerPrimaryColor,
+            onClose: onClose
+        )
     }
 
     /// 1.6 重设计后的 ambient backdrop — 由 ThemeService 的动态 accent (从封面提取)
@@ -3328,11 +3283,6 @@ private struct MacNowPlayingSpokenWordRow: View {
             set: { player.setSpokenWordRateForCurrentBook($0) }
         )
     }
-}
-
-/// `.sheet(item:)` 要一个 Identifiable; 电台详情只认 id。
-private struct MacRadioDetailTarget: Identifiable {
-    let id: String
 }
 
 private struct NowPlayingWindowResolver: NSViewRepresentable {

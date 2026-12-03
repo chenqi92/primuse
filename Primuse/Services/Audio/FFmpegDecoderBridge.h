@@ -27,6 +27,13 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) BOOL hasPresentationTime;
 @end
 
+/// Sequential input callback for non-seekable live HTTP radio streams.
+typedef NSData * _Nullable (^FFmpegStreamReadBlock)(
+    NSInteger maximumLength,
+    BOOL *atEOF,
+    NSError **error
+);
+
 /// Objective-C ownership layer over FFmpeg. The bridge exposes only Foundation
 /// and AVFoundation values to Swift, keeping all AVFormat/AVCodec/Swr lifetime
 /// rules and pointer arithmetic on one serial decoder task.
@@ -46,6 +53,12 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable instancetype)initWithURL:(NSURL *)url
                            ioTimeout:(NSTimeInterval)ioTimeout
                                error:(NSError **)error;
+/// Opens a non-seekable live stream fed by `readBlock` (e.g. HTTP radio MP3/AAC/Ogg/Opus)
+/// so live radio can reuse AudioEngine DSP (voice enhancement, EQ, compressor).
+- (nullable instancetype)initWithStreamReadBlock:(FFmpegStreamReadBlock)readBlock
+                                      formatHint:(nullable NSString *)formatHint
+                                       ioTimeout:(NSTimeInterval)ioTimeout
+                                           error:(NSError **)error;
 - (nullable FFmpegAudioReadResult *)readNextBufferWithError:(NSError **)error;
 - (BOOL)seekToTime:(NSTimeInterval)time error:(NSError **)error;
 /// Interrupts an in-flight open/read/seek operation. Safe to call from a

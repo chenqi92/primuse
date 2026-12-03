@@ -408,6 +408,8 @@ public enum NowPlayingRadioControlItem: String, CaseIterable, Codable, Hashable,
     /// 这个台听过的歌(电台详情)。
     case history
     case sleepTimer
+    /// 人声增强(按电台切换,仅非 HLS 直播流在音效模式下可用),默认隐藏。
+    case voiceBoost
     /// 横竖屏切换,只在手机上出现。电台页没有「更多」可补,默认就摆在这一排末尾,不要可以关掉。
     case orientation
 
@@ -420,9 +422,17 @@ public struct NowPlayingRadioControlLayout: Equatable, Sendable {
 
     public static let storageKey = "primuse.player.controls.radio.v1"
     public static let defaultOrder: [Item] = Item.allCases
-    /// 默认关着的项(现在没有)。打开了才记下来(`shown`),旧版本读不到这个字段,照样当它关着。
-    public static let defaultHidden: Set<Item> = []
+    /// 默认关着的项。打开了才记下来(`shown`),旧版本读不到这个字段,照样当它关着。
+    public static let defaultHidden: Set<Item> = [.voiceBoost]
     public static let `default` = NowPlayingRadioControlLayout(order: defaultOrder, hidden: defaultHidden, showsVolumeBar: true)
+
+    public static func current(in defaults: UserDefaults = .standard) -> NowPlayingRadioControlLayout {
+        decode(defaults.string(forKey: storageKey) ?? "")
+    }
+
+    public static func isVoiceBoostControlShown(in defaults: UserDefaults = .standard) -> Bool {
+        current(in: defaults).isShown(.voiceBoost)
+    }
 
     /// 全部项,按用户排的顺序(含藏起来的)。
     public private(set) var order: [Item]
