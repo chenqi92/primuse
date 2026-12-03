@@ -941,7 +941,7 @@ private struct MacSidebarRow<Label: View>: View {
                         .fill(hover && !selected ? PMColor.rowHover : .clear)
                         .pmAnimation(.hover, value: hover)
                 }
-                .pmScrollingOnHover { hover = $0 }
+                .onHover { hover = $0 }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

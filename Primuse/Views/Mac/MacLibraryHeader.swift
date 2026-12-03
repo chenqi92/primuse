@@ -137,7 +137,7 @@ struct MacLibraryHeader: View {
                         Button(action: favorite.toggle) {
                             Image(systemName: favorite.isLiked ? "heart.fill" : "heart")
                                 .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(favorite.isLiked ? Color.red : Color.white)
+                                .foregroundStyle(.white)
                                 .contentTransition(.symbolEffect(.replace))
                                 .pmLikeBurst(
                                     isLiked: favorite.isLiked,
